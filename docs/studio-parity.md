@@ -1,7 +1,7 @@
 # Silhouette Studio parity
 
 How Cutline compares with Silhouette Studio 5.0.556.1, feature by feature, as
-of 2026-11-26.
+of 2026-11-29.
 
 | Mark | Meaning |
 |---|---|
@@ -119,7 +119,7 @@ either frontend is partial.
 | Scan the marks on the cutter | Studio's captured sequence; found the marks from Linux | ✅ |
 | Print from Studio | Export a printable SVG or a matched Print & Cut ZIP; no direct printing | 🟡 |
 | Print bleed and print border | Both have Trace and Bleed, print margin and border; Qt shows trace prerequisites before export | ✅ |
-| Calibration | A stored offset from a pen test; no guided print-and-scan calibration | 🟡 |
+| Calibration and Distance Adjustment | Studio's commands, stored in the cutter and read back; calibration sheet, squares and distance lines; not yet used for a physical cut | 🟡 |
 
 ## Send
 

@@ -104,8 +104,18 @@ between readings; Studio's polling shows the same.
 and a full run over the same paths, using no new command bytes (2026-11-20).
 Passes stays the total.
 
-**Calibration.** A fixed per-machine offset between where the sensor finds the
-marks and where the blade lands. The verifier subtracts it again before
+**Calibration.** Two corrections, as in Studio. The machine's own, under
+Machine Calibration or `cutline calibrate`, lives in the cutter: an offset
+written with `TB72` and a distance adjustment written with `FB`, each read
+back with `TB71` or `FA` before Cutline reports success. A calibration sheet
+with eight crosses is scanned by its registration marks and cut with a
+square in each cross's corner; the distance lines are cut 200 mm apart
+across and along the mat on an unregistered sheet. Readings taken with a
+correction already stored are added to it. Both sheets go through the usual
+job checks and are cut with no Cutline offset applied.
+
+Cutline's own offset is the older, separate correction: a fixed shift added
+to every job on this computer. The verifier subtracts it again before
 measuring, and tests check that it moves the whole sheet rather than growing
 across it.
 

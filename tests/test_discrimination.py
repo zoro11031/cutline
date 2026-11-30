@@ -19,7 +19,7 @@ import io
 import unittest
 from unittest import mock
 
-from cutline import (actions, config, corner_test, pixscan, cutters, editor_model, graphtec, job, regmarks, rfcomm, sheet,
+from cutline import (actions, calibration, config, corner_test, pixscan, cutters, editor_model, graphtec, job, regmarks, rfcomm, sheet,
                          starting_guide, sticker_print, testcut, tooling, transport, verify)
 
 
@@ -53,6 +53,22 @@ def refuse_sticker_ink(*args):
 
 
 CASES = (
+    (calibration, "value_errors", lambda *a: [], "machine calibration range always allows",
+     ["tests.test_guards.TestMachineCalibrationGuards"]),
+    (calibration, "value_errors", lambda *a: ["out of range"], "machine calibration range always refuses",
+     ["tests.test_guards.TestMachineCalibrationGuards"]),
+    (calibration, "machine_errors", lambda *a: [], "every cutter accepted for machine calibration",
+     ["tests.test_guards.TestMachineCalibrationGuards"]),
+    (calibration, "machine_errors", lambda *a: ["unsupported"], "every cutter refused for machine calibration",
+     ["tests.test_guards.TestMachineCalibrationGuards"]),
+    (calibration, "nothing_measured", lambda *a, **k: False, "untouched readings always stored",
+     ["tests.test_guards.TestMachineCalibrationGuards"]),
+    (calibration, "nothing_measured", lambda *a, **k: True, "measured readings never stored",
+     ["tests.test_guards.TestMachineCalibrationGuards"]),
+    (calibration, "readback_errors", lambda *a: [], "calibration read-back always accepted",
+     ["tests.test_guards.TestMachineCalibrationGuards"]),
+    (calibration, "readback_errors", lambda *a: ["mismatch"], "calibration read-back always refused",
+     ["tests.test_guards.TestMachineCalibrationGuards"]),
     (cutters, "wireless_refusal", lambda *a: "", "unverified Bluetooth always accepted",
      ["tests.test_guards.TestWirelessVerification"]),
     (cutters, "wireless_refusal", lambda *a: "refused", "verified Bluetooth always refused",

@@ -2753,6 +2753,47 @@ class TestDesignWorkspace(unittest.TestCase):
 
 
 @unittest.skipUnless(gui is not None, 'PyGObject is not installed')
+@unittest.skipUnless(gui is not None, 'GTK and PyGObject are required')
+class TestMachineCalibrationGtk(unittest.TestCase):
+    setUp = TestDesignWorkspace.setUp
+    make_window = TestDesignWorkspace.make_window
+
+    def test_reads_stores_and_resets_through_the_cutter(self):
+        from contextlib import nullcontext
+        from cutline.calibration import MachineCalibration
+        from tests.test_calibration import SimulatedCutter
+        win = self.make_window()
+        cutter = SimulatedCutter(stored=MachineCalibration(10, -6, 0, 0))
+
+        class Now:
+            def __init__(self, target, daemon=None):
+                self.target = target
+
+            def start(self):
+                self.target()
+
+        def confirm(_kind, then, _label, destructive=False):
+            then()
+
+        with mock.patch.object(gui.threading, "Thread", Now), \
+             mock.patch.object(gui.GLib, "idle_add", lambda fn, *a: fn(*a)), \
+             mock.patch.object(gui.cutters, "open_link", return_value=nullcontext(cutter)), \
+             mock.patch.object(win, "machine_ready", return_value=True), \
+             mock.patch.object(win, "_machine_confirm", side_effect=confirm), \
+             mock.patch.object(win, "toast") as toast:
+            win.read_machine_calibration()
+            self.assertIn("X +0.50 mm", win.machine_status.get_subtitle())
+            win.r_machine_x.set_value(-0.5)
+            win.store_machine_calibration("offset")
+            self.assertEqual(cutter.stored.offset_x, 0)
+            win.r_machine_along.set_value(198.5)
+            win.store_machine_calibration("distance")
+            self.assertEqual(cutter.stored.stretch_y, 76)
+            win.store_machine_calibration("reset")
+            self.assertEqual(cutter.stored, MachineCalibration())
+        self.assertEqual(toast.call_args.args[0], gui.MACHINE_CALIBRATION["stored"])
+
+
 class TestOpenDialogs(unittest.TestCase):
     def test_svg_button_opens_a_filtered_file_dialog(self):
         window = mock.Mock(_job_locked=False, _sending=False)

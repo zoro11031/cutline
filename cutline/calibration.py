@@ -1,0 +1,451 @@
+"""Machine calibration: Silhouette Studio's Calibration and Distance Adjustment.
+
+Studio keeps both corrections inside the cutter, not on the computer. On a
+Cameo 4 (firmware 1.20) with Studio 5.0.556.1, each ruler move wrote straight
+to the machine (USB capture, 2026-11-29; docs/studying-studio.md):
+
+* Calibration, the X and Y rulers: ``TB72,<y>,<x>`` in 0.05 mm steps, signed
+  as the rulers are (right and down positive). Read back with ``TB71``.
+* Distance Adjustment, A–B across the mat and 1–2 along it:
+  ``FB<y>,<x>`` in 0.01 % steps, ``round((200 / measured - 1) * 10000)``.
+  Read back with ``FA``.
+
+Neither write is answered; the next status poll reports busy for a moment.
+Studio's preference files did not change, and Studio read both queries on
+reconnecting and showed the stored values, so the cutter is the record.
+
+What has not been shown: that these values move a cut on paper the way
+Studio's wording implies. The bytes are Studio's; the effect on the blade is
+untested here. The sheets below therefore measure the residual with the
+correction already in place, and a second sheet after writing shows whether
+it went the right way.
+
+The cut sheets are Cutline's own geometry, built through `job.build` so the
+usual decoding, measurement and liveness checks apply. Studio's own
+calibration cut and test-line job were not captured (they need a blade in
+Tool 1 and a printed page); Studio's calibration also starts from moving the
+blade to a printed cross by hand, which Cutline replaces with the
+registration marks a Print & Cut job uses.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import math
+import re
+import time
+
+from . import graphtec, importer, regmarks, template
+from .geometry import Rect
+
+OFFSET_WRITE = "TB72"      # captured: TB72,<y>,<x>
+OFFSET_READ = "TB71"       # captured reply: "    0,   10"
+STRETCH_WRITE = "FB"       # captured: FB<y>,<x>
+STRETCH_READ = "FA"        # captured reply: "    0,  -50"
+
+OFFSET_STEP_MM = 0.05      # one TB72 unit; 0.50 mm was sent as 10
+STRETCH_STEP = 0.0001      # one FB unit, 0.01 %; 201.0 mm was sent as -50
+OFFSET_LIMIT_MM = 2.0      # Studio's calibration rulers span -2..+2 mm
+DISTANCE_SPREAD = 0.02     # Studio's distance rulers span 196..204 mm for 200 mm
+STRETCH_LIMIT = 204        # round((200 / 196 - 1) * 10000), the ruler's end
+SEPARATION_MM = 200.0      # Studio's A–B and 1–2 distance on a full page
+
+# Captured on this model only. Other models may well take the same commands,
+# but nothing here has shown it.
+CAPTURED_PRODUCT_IDS = frozenset({0x1137})
+
+# Calibration sheet. Studio's page prints crosses 40 mm across with 0.5 mm
+# lines and a square in each upper-left quadrant (calibration_c.studio3).
+CROSS_ARM_MM = 20.0
+CROSS_LINE_MM = 0.5
+SQUARE_MM = 15.0
+TICK_MM = 10.0
+EDGE_MM = 5.0              # keep test lines at least this far inside the sheet
+
+
+@dataclasses.dataclass(frozen=True)
+class MachineCalibration:
+    """The values stored in the cutter, in its own units."""
+
+    offset_x: int = 0
+    offset_y: int = 0
+    stretch_x: int = 0
+    stretch_y: int = 0
+
+    @property
+    def offset_mm(self) -> tuple[float, float]:
+        return (round(self.offset_x * OFFSET_STEP_MM, 3), round(self.offset_y * OFFSET_STEP_MM, 3))
+
+    @property
+    def stretch_percent(self) -> tuple[float, float]:
+        return (self.stretch_x / 100, self.stretch_y / 100)
+
+    @property
+    def is_zero(self) -> bool:
+        return not any((self.offset_x, self.offset_y, self.stretch_x, self.stretch_y))
+
+    def commands(self) -> tuple[str, str]:
+        """The writes that set exactly these values, in (y, x) order."""
+        return (f"{OFFSET_WRITE},{self.offset_y},{self.offset_x}",
+                f"{STRETCH_WRITE}{self.stretch_y},{self.stretch_x}")
+
+    def describe(self) -> str:
+        (ox, oy), (sx, sy) = self.offset_mm, self.stretch_percent
+        return (f"offset X {ox:+.2f} mm, Y {oy:+.2f} mm; "
+                f"distance across {sx:+.2f} %, along {sy:+.2f} %")
+
+
+def parse_pair(reply: str) -> tuple[int, int]:
+    """A TB71 or FA reply, ``"    0,   10"``, as (first, second) = (y, x)."""
+    match = re.fullmatch(r"\s*(-?\d+)\s*,\s*(-?\d+)\s*", reply or "")
+    if not match:
+        raise ValueError(f"Unexpected calibration reply {reply!r}.")
+    return int(match.group(1)), int(match.group(2))
+
+
+def from_replies(offset_reply: str, stretch_reply: str) -> MachineCalibration:
+    oy, ox = parse_pair(offset_reply)
+    sy, sx = parse_pair(stretch_reply)
+    return MachineCalibration(ox, oy, sx, sy)
+
+
+# ---- the arithmetic -------------------------------------------------------
+
+def _finite(*values) -> None:
+    if not all(isinstance(v, (int, float)) and math.isfinite(v) for v in values):
+        raise ValueError("Enter numbers.")
+
+
+def offset_units(mm: float) -> int:
+    """A ruler reading in millimetres as TB72 units."""
+    _finite(mm)
+    return int(round(mm / OFFSET_STEP_MM))
+
+
+def adjusted_offset(current: int, measured_mm: float) -> int:
+    """The new stored offset after measuring `measured_mm` with `current` in place.
+
+    The stored value is the cut's offset before correction, so a residual
+    measured with a correction applied adds to it.
+    """
+    return current + offset_units(measured_mm)
+
+
+def stretch_units(measured_mm: float, expected_mm: float = SEPARATION_MM, current: int = 0) -> int:
+    """FB units after measuring `measured_mm` where `expected_mm` was cut.
+
+    With nothing stored this is Studio's own value. With a stretch already
+    stored the cut was made with it, so the new factor carries it forward.
+    """
+    _finite(measured_mm, expected_mm)
+    if expected_mm <= 0 or not distance_in_range(measured_mm, expected_mm):
+        low, high = expected_mm * (1 - DISTANCE_SPREAD), expected_mm * (1 + DISTANCE_SPREAD)
+        raise ValueError(f"{measured_mm:g} mm is outside {low:g}–{high:g} mm. "
+                         "Measure between the cuts again.")
+    factor = expected_mm * (1 + current * STRETCH_STEP) / measured_mm
+    return int(round((factor - 1) / STRETCH_STEP))
+
+
+def distance_in_range(measured_mm: float, expected_mm: float = SEPARATION_MM) -> bool:
+    return abs(measured_mm / expected_mm - 1) <= DISTANCE_SPREAD + 1e-12
+
+
+def measured_distance(units: int, expected_mm: float = SEPARATION_MM) -> float:
+    """What a stored stretch corresponds to on Studio's distance ruler."""
+    return expected_mm / (1 + units * STRETCH_STEP)
+
+
+def target_for(current: MachineCalibration, kind: str, *, x=None, y=None, across=None, along=None,
+               separation: float = SEPARATION_MM, absolute: bool = False) -> MachineCalibration:
+    """What to store after measuring, for "offset", "distance" or "reset".
+
+    A reading left as None keeps the stored value. Measurements are taken
+    with the stored correction in place unless `absolute`, which is how
+    Studio's rulers behave.
+    """
+    if kind == "reset":
+        return MachineCalibration()
+    base = MachineCalibration() if absolute else current
+    if kind == "offset":
+        if x is None and y is None:
+            raise ValueError("Enter the measured X or Y offset.")
+        return dataclasses.replace(
+            current,
+            offset_x=current.offset_x if x is None else adjusted_offset(base.offset_x, x),
+            offset_y=current.offset_y if y is None else adjusted_offset(base.offset_y, y))
+    if kind == "distance":
+        if across is None and along is None:
+            raise ValueError("Enter the measured A–B or 1–2 distance.")
+        return dataclasses.replace(
+            current,
+            stretch_x=current.stretch_x if across is None else stretch_units(across, separation, base.stretch_x),
+            stretch_y=current.stretch_y if along is None else stretch_units(along, separation, base.stretch_y))
+    raise ValueError(f"Unknown calibration step {kind!r}.")
+
+
+def nothing_measured(kind: str, *, x=None, y=None, across=None, along=None,
+                     separation: float = SEPARATION_MM) -> bool:
+    """True when the readings would store what is already there."""
+    if kind == "offset":
+        return not x and not y
+    if kind == "distance":
+        return all(v is None or v == separation for v in (across, along))
+    return False
+
+
+def job_options(options: dict) -> dict:
+    """The parts of a desktop job's options a calibration sheet is cut with."""
+    keys = ("cutter", "preset_name", "force", "speed", "passes", "depth", "blade_options",
+            "mat", "end_position", "end_feed_mm", "manual_depth")
+    return {key: options[key] for key in keys if key in options}
+
+
+# ---- guards ---------------------------------------------------------------
+
+def value_errors(target: MachineCalibration) -> list[str]:
+    """Values the cutter must not be sent."""
+    errors = []
+    limit = int(round(OFFSET_LIMIT_MM / OFFSET_STEP_MM))
+    for axis, value in (("X", target.offset_x), ("Y", target.offset_y)):
+        if not isinstance(value, int) or abs(value) > limit:
+            errors.append(f"Offset {axis} must be within ±{OFFSET_LIMIT_MM:g} mm, as on Studio's ruler. "
+                          "A larger error is usually a sheet printed at the wrong scale.")
+    for axis, value in (("across", target.stretch_x), ("along", target.stretch_y)):
+        if not isinstance(value, int) or abs(value) > STRETCH_LIMIT:
+            errors.append(f"Distance {axis} must be within ±{STRETCH_LIMIT / 100:g} %, as on Studio's ruler.")
+    return errors
+
+
+def machine_errors(device: graphtec.Device | None, can_read: bool) -> list[str]:
+    """Reasons this cutter connection cannot hold a machine calibration."""
+    if device is None or device.product_id not in CAPTURED_PRODUCT_IDS:
+        name = device.name if device is not None else "This cutter"
+        return [f"{name} isn't supported yet. Machine calibration works with a Cameo 4 only."]
+    if not can_read:
+        return ["Connect over USB or Bluetooth to calibrate. This connection can't read the cutter."]
+    return []
+
+
+def readback_errors(expected: MachineCalibration, got: MachineCalibration) -> list[str]:
+    if expected == got:
+        return []
+    return [f"The cutter didn't keep the new values. It reports {got.describe()}."]
+
+
+# ---- talking to the cutter ------------------------------------------------
+
+def read(cutter) -> MachineCalibration:
+    """Read the stored values with the queries Studio sends on connecting."""
+    return from_replies(cutter.query_text(OFFSET_READ, timeout_ms=1000),
+                        cutter.query_text(STRETCH_READ, timeout_ms=1000))
+
+
+def _settle(cutter, timeout_s: float = 5.0, sleep=time.sleep) -> None:
+    """Wait out the busy status the cutter reports just after a write."""
+    deadline = time.monotonic() + timeout_s
+    while cutter.status() == "moving":
+        if time.monotonic() > deadline:
+            raise ValueError("The cutter stayed busy after the calibration write.")
+        sleep(0.2)
+
+
+def write(cutter, target: MachineCalibration, sleep=time.sleep) -> MachineCalibration:
+    """Store `target` in the cutter and prove it by reading it back.
+
+    Only the commands whose values change are sent, as Studio does.
+    """
+    errors = machine_errors(getattr(cutter, "device", None), getattr(cutter, "can_read", False))
+    errors += value_errors(target)
+    if errors:
+        raise ValueError(errors[0])
+    current = read(cutter)
+    offset, stretch = target.commands()
+    if (current.offset_x, current.offset_y) != (target.offset_x, target.offset_y):
+        cutter.write(graphtec.frame(offset))
+        _settle(cutter, sleep=sleep)
+    if (current.stretch_x, current.stretch_y) != (target.stretch_x, target.stretch_y):
+        cutter.write(graphtec.frame(stretch))
+        _settle(cutter, sleep=sleep)
+    got = read(cutter)
+    errors = readback_errors(target, got)
+    if errors:
+        raise ValueError(errors[0])
+    return got
+
+
+# ---- the sheets -----------------------------------------------------------
+
+@dataclasses.dataclass(frozen=True)
+class Target:
+    number: int
+    x: float               # centre of the printed cross
+    y: float
+
+
+def targets(width: float, height: float) -> tuple[Target, ...]:
+    """Two columns of four crosses, as on Studio's page, inside the marks."""
+    marks = regmarks.marks(width, height)
+    clear = marks.inset_mm + max(marks.length_mm, regmarks.SQUARE_MM) + CROSS_ARM_MM + EDGE_MM
+    usable_h = height - 2 * clear
+    if width < 2 * clear + 40 or usable_h < 3 * (CROSS_ARM_MM * 2 + EDGE_MM):
+        raise ValueError("The calibration sheet needs Letter or A4 paper or larger.")
+    xs = (width / 2 - 30.0, width / 2 + 30.0)
+    rows = 4
+    ys = [clear + usable_h * i / (rows - 1) for i in range(rows)]
+    return tuple(Target(i * 2 + j + 1, x, y) for i, y in enumerate(ys) for j, x in enumerate(xs))
+
+
+def calibration_paths(width: float, height: float) -> tuple[template.CutPath, ...]:
+    """A square in each upper-left quadrant, its lower-right corner on the cross."""
+    out = []
+    for t in targets(width, height):
+        x, y, s = t.x, t.y, SQUARE_MM
+        out.append(template.CutPath(((x - s, y - s), (x, y - s), (x, y), (x - s, y)),
+                                    closed=True, label=f"calibration square {t.number}"))
+    return tuple(out)
+
+
+@dataclasses.dataclass(frozen=True)
+class DistanceLines:
+    width: float
+    height: float
+    separation: float
+    left: float            # x of cut A; B is `separation` to the right
+    across_y: float        # where A and B start
+    top: float             # y of cut 1; 2 is `separation` below
+    along_x: float         # where 1 and 2 start
+
+    def paths(self) -> tuple[template.CutPath, ...]:
+        a, b = self.left, self.left + self.separation
+        top, bottom = self.top, self.top + self.separation
+        return (
+            template.CutPath(((a, self.across_y), (a, self.across_y + TICK_MM)), False, label="distance A"),
+            template.CutPath(((b, self.across_y), (b, self.across_y + TICK_MM)), False, label="distance B"),
+            template.CutPath(((self.along_x, top), (self.along_x + TICK_MM, top)), False, label="distance 1"),
+            template.CutPath(((self.along_x, bottom), (self.along_x + TICK_MM, bottom)), False,
+                             label="distance 2"),
+        )
+
+
+def distance_lines(width: float, height: float, separation: float = SEPARATION_MM) -> DistanceLines:
+    """Studio's A–B and 1–2 test lines, laid out for one sheet."""
+    _finite(width, height, separation)
+    if separation <= 0:
+        raise ValueError("Use a positive distance between the test lines.")
+    if separation + 2 * EDGE_MM > width or separation + TICK_MM + 2 * EDGE_MM > height:
+        raise ValueError(f"A {separation:g} mm test needs a sheet at least "
+                         f"{separation + 2 * EDGE_MM:g} × {separation + TICK_MM + 2 * EDGE_MM:g} mm.")
+    left = (width - separation) / 2
+    across_y = 2 * EDGE_MM
+    top = across_y + TICK_MM + 2 * EDGE_MM
+    if top + separation > height - EDGE_MM:
+        top = height - EDGE_MM - separation
+    along_x = width - EDGE_MM * 4 - TICK_MM
+    return DistanceLines(width, height, separation, left, across_y, top, along_x)
+
+
+def _imported(paths, width, height, source):
+    return importer.Imported(paths, width, height, source, "millimetres",
+                             page_size_mm=(width, height), use_document_page=True)
+
+
+def build_calibration_job(width: float, height: float, **options):
+    """The registered calibration cut, through the normal job checks.
+
+    No standing offset is applied: the sheet measures the machine itself.
+    """
+    from . import job
+    return job.build(imported=_imported(calibration_paths(width, height), width, height,
+                                        "Calibration sheet"),
+                     use_document_page=True, registration=True, offset_mm=(0.0, 0.0), **options)
+
+
+def build_distance_job(width: float, height: float, separation: float = SEPARATION_MM, **options):
+    """The unregistered A–B and 1–2 test lines, through the normal job checks."""
+    from . import job
+    lines = distance_lines(width, height, separation)
+    return lines, job.build(imported=_imported(lines.paths(), width, height, "Distance test lines"),
+                            use_document_page=True, registration=False, offset_mm=(0.0, 0.0),
+                            **options)
+
+
+def _n(v: float) -> str:
+    return f"{v:.3f}".rstrip("0").rstrip(".") or "0"
+
+
+def write_calibration_sheet(path, plan) -> str:
+    """The page to print: the plan's own marks, the crosses, and how to read them.
+
+    It is a print file, not a cut file, so it carries text and marks.
+    """
+    width, height = plan.grid.sheet_w_mm, plan.grid.sheet_h_mm
+    marks = plan.marks
+    out = ['<?xml version="1.0" encoding="UTF-8"?>',
+           f'<svg xmlns="http://www.w3.org/2000/svg" version="1.1" width="{_n(width)}mm" '
+           f'height="{_n(height)}mm" viewBox="0 0 {_n(width)} {_n(height)}">',
+           '  <title>Cutline calibration sheet</title>',
+           '  <desc>PRINT AT 100 %. Not a cut file. ' + marks.describe() + '</desc>',
+           '  <g id="registration-marks-DO-NOT-CUT" fill="#000000">']
+    if marks.square is not None:
+        s = marks.square
+        out.append(f'    <rect x="{_n(s.x)}" y="{_n(s.y)}" width="{_n(s.w)}" height="{_n(s.h)}"/>')
+    out.append(f'    <g stroke="#000000" stroke-width="{_n(marks.thickness_mm)}" stroke-linecap="butt">')
+    for ell in marks.ells:
+        for x1, y1, x2, y2 in ell.arms():
+            out.append(f'      <line x1="{_n(x1)}" y1="{_n(y1)}" x2="{_n(x2)}" y2="{_n(y2)}"/>')
+    out += ['    </g>', '  </g>', '  <g id="targets">']
+    for t in targets(width, height):
+        a, w = CROSS_ARM_MM, CROSS_LINE_MM
+        out.append(f'    <rect x="{_n(t.x - SQUARE_MM)}" y="{_n(t.y - SQUARE_MM)}" width="{_n(SQUARE_MM)}" '
+                   f'height="{_n(SQUARE_MM)}" fill="#d6f5c8"/>')
+        out.append(f'    <rect x="{_n(t.x - w / 2)}" y="{_n(t.y - a)}" width="{_n(w)}" height="{_n(2 * a)}" '
+                   'fill="#000000"/>')
+        out.append(f'    <rect x="{_n(t.x - a)}" y="{_n(t.y - w / 2)}" width="{_n(2 * a)}" height="{_n(w)}" '
+                   'fill="#000000"/>')
+        out.append(f'    <text x="{_n(t.x + 3)}" y="{_n(t.y + 8)}" font-family="sans-serif" '
+                   f'font-size="4" fill="#000000">{t.number}</text>')
+    out.append('  </g>')
+    # Between the first two rows, well away from the marks the sensor reads.
+    first = targets(width, height)[0]
+    lines = ("Print at 100 %. Cut it with Cutline's calibration cut.",
+             "X: how far each cut square's right edge sits right of the line (left is negative).",
+             "Y: how far its bottom edge sits below the line (above is negative).",
+             "Average the crosses and enter X and Y as measured.")
+    for i, text in enumerate(lines):
+        out.append(f'  <text x="{_n(width / 2)}" y="{_n(first.y + CROSS_ARM_MM + 6 + i * 4)}" '
+                   f'text-anchor="middle" font-family="sans-serif" font-size="3" '
+                   f'fill="#444444">{text}</text>')
+    out.append('</svg>')
+    text = "\n".join(out) + "\n"
+    if path is not None:
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(text)
+    return text
+
+
+def write_distance_map(path, lines: DistanceLines) -> str:
+    """A labelled map of where the test lines are cut. Not a cut file."""
+    w, h = lines.width, lines.height
+    out = ['<?xml version="1.0" encoding="UTF-8"?>',
+           f'<svg xmlns="http://www.w3.org/2000/svg" version="1.1" width="{_n(w)}mm" height="{_n(h)}mm" '
+           f'viewBox="0 0 {_n(w)} {_n(h)}">',
+           '  <title>Cutline distance test map</title>',
+           '  <desc>MAP, NOT A CUT FILE. Do not send this to the cutter.</desc>',
+           f'  <rect x="0" y="0" width="{_n(w)}" height="{_n(h)}" fill="#ffffff" stroke="#cccccc" '
+           'stroke-width="0.2"/>']
+    for path_ in lines.paths():
+        (x1, y1), (x2, y2) = path_.points
+        out.append(f'  <line x1="{_n(x1)}" y1="{_n(y1)}" x2="{_n(x2)}" y2="{_n(y2)}" stroke="#ff0000" '
+                   'stroke-width="0.3"/>')
+        name = path_.label.rsplit(" ", 1)[1]
+        out.append(f'  <text x="{_n(x2 + 1.5)}" y="{_n(y2 + 1.5)}" font-family="sans-serif" font-size="4">'
+                   f'{name}</text>')
+    out.append(f'  <text x="{_n(lines.left)}" y="{_n(lines.across_y + TICK_MM + 7)}" font-family="sans-serif" '
+               f'font-size="3" fill="#444444">Measure A to B (across) and 1 to 2 (along). Cut '
+               f'{_n(lines.separation)} mm apart.</text>')
+    out.append('</svg>')
+    text = "\n".join(out) + "\n"
+    if path is not None:
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(text)
+    return text

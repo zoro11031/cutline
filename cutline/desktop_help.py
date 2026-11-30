@@ -99,7 +99,7 @@ CUT_PROBLEMS = {
     "Cut is in the wrong place": (
         "1. Verify cut file and PDF match (compare Overlay preview in Sheet).\n"
         "2. Check paper edge and feed arrow, then run Test Registration.\n"
-        "3. If offset is uniform, calibrate under Send → Advanced Options → Calibration.\n"
+        "3. If offset is uniform, calibrate under Send → Advanced Options → Machine Calibration.\n"
         + TRACK_OFF, OPEN_SHEET),
     "Front and back are offset": (
         "1. Check printer duplex settings: Card Maker layouts use long-edge flip.\n"
@@ -110,7 +110,8 @@ CUT_PROBLEMS = {
     "Cards print or cut at the wrong size": (
         "1. Print at Actual size (100%) and verify selected sheet size matches.\n"
         "2. Measure mark spacing with a ruler in both directions.\n"
-        "3. Fix printer scaling at 100% before adjusting cutter calibration.",
+        "3. Fix printer scaling at 100% before adjusting cutter calibration.\n"
+        "4. If the cuts are still the wrong size, use Cut Distance Lines under Machine Calibration.",
         OPEN_SHEET),
     "Laminate lifts or the sheet curls": (
         "1. Test pouches on offcuts with different heat and speed settings.\n"
@@ -123,3 +124,26 @@ CUT_PROBLEMS = {
         CUT_SETTINGS),
 }
 REGISTRATION_PROBLEM = next(iter(CUT_PROBLEMS))
+
+
+# Machine calibration, stored in the cutter as Silhouette Studio stores it.
+MACHINE_CALIBRATION = {
+    "status": "Stored in the cutter. Read it to see the current values.",
+    "sheet_saved": "Saved a {sheet} calibration sheet. Print it at 100 %, with no fit-to-page.",
+    "squares_title": "Cut Calibration Squares?",
+    "squares_prompt": "Load the printed calibration sheet face-up. The cutter scans the marks, then cuts 8 squares.",
+    "squares_hint": "Measure each square's right edge from the vertical line and its bottom edge from the "
+                    "horizontal line. Right and down are positive. Enter the averages.",
+    "lines_title": "Cut Distance Lines?",
+    "lines_prompt": "Registration is off. Load a full sheet aligned to the mat's top-left corner.",
+    "lines_hint": "Measure from A to B and from 1 to 2.",
+    "offset_title": "Store Offset in the Cutter?",
+    "offset_prompt": "The cutter adds this to its current offset and uses it in every program.",
+    "distance_title": "Store Distances in the Cutter?",
+    "distance_prompt": "The cutter stretches or shrinks every cut by this amount, in every program.",
+    "reset_title": "Reset Cutter Calibration?",
+    "reset_prompt": "Set the cutter's offset and distance adjustment back to zero.",
+    "nothing_measured": "Enter what you measured first.",
+    "stored": "Stored in the cutter and read back. Cut again to check.",
+    "read": "Read from the cutter.",
+}

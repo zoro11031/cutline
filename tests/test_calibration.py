@@ -1,0 +1,304 @@
+"""Machine calibration stored in the cutter, as Silhouette Studio stores it.
+
+The command bytes and units are pinned to Studio 5.0.556.1 traffic captured
+on a Cameo 4 (firmware 1.20) on 2026-11-29; see docs/studying-studio.md. The
+simulated cutter below holds the values the way the real one was seen to:
+TB72 and FB set them without a reply, TB71 and FA read them back.
+"""
+
+import io
+import re
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from cutline import calibration, cli, geometry, graphtec, transport, verify
+from cutline.calibration import MachineCalibration
+
+
+class SimulatedCutter(transport.Transport):
+    """Stores TB72 and FB, answers TB71, FA and status like the Cameo 4 did."""
+
+    name = "simulated"
+    can_read = True
+
+    def __init__(self, model="Silhouette Cameo 4", stored=MachineCalibration(), *, ignore_writes=False,
+                 busy_polls=1, can_read=True):
+        self.device = graphtec.device_by_name(model)
+        self.stored = stored
+        self.ignore_writes = ignore_writes
+        self.busy_polls = busy_polls
+        self.busy = 0
+        self.can_read = can_read
+        self.written = []
+        self.replies = []
+
+    def write(self, data):
+        self.written.append(data)
+        text = data.decode()
+        if data == graphtec.CMD_ESC + graphtec.ESC_ENQ:
+            self.replies.append(b"1\x03" if self.busy else b"0\x03")
+            self.busy = max(0, self.busy - 1)
+        elif text == "TB71\x03":
+            self.replies.append(f"{self.stored.offset_y:5d},{self.stored.offset_x:5d}\x03".encode())
+        elif text == "FA\x03":
+            self.replies.append(f"{self.stored.stretch_y:5d},{self.stored.stretch_x:5d}\x03".encode())
+        elif match := re.fullmatch(r"TB72,(-?\d+),(-?\d+)\x03", text):
+            self.busy = self.busy_polls
+            if not self.ignore_writes:
+                y, x = map(int, match.groups())
+                self.stored = MachineCalibration(x, y, self.stored.stretch_x, self.stored.stretch_y)
+        elif match := re.fullmatch(r"FB(-?\d+),(-?\d+)\x03", text):
+            self.busy = self.busy_polls
+            if not self.ignore_writes:
+                y, x = map(int, match.groups())
+                self.stored = MachineCalibration(self.stored.offset_x, self.stored.offset_y, x, y)
+        return len(data)
+
+    def read(self, size=64, timeout_ms=10000):
+        if not self.replies:
+            raise transport.TransportError("nothing left to say")
+        return self.replies.pop(0)
+
+    def commands(self):
+        return [w for w in self.written if w[:1] != graphtec.CMD_ESC and w not in (b"TB71\x03", b"FA\x03")]
+
+
+class TestCapturedEncoding(unittest.TestCase):
+    """Each case is a ruler position and the bytes Studio sent for it."""
+
+    def test_offset_rulers(self):
+        for x, y, sent in ((0.5, 0.0, "TB72,0,10"), (0.5, -0.3, "TB72,-6,10"),
+                           (0.0, -0.3, "TB72,-6,0"), (0.0, 0.0, "TB72,0,0")):
+            with self.subTest(x=x, y=y):
+                target = MachineCalibration(calibration.offset_units(x), calibration.offset_units(y))
+                self.assertEqual(target.commands()[0], sent)
+
+    def test_distance_rulers(self):
+        for across, along, sent in ((201.0, 200.0, "FB0,-50"), (201.0, 198.5, "FB76,-50"),
+                                    (200.0, 200.0, "FB0,0")):
+            with self.subTest(across=across, along=along):
+                target = MachineCalibration(stretch_x=calibration.stretch_units(across),
+                                            stretch_y=calibration.stretch_units(along))
+                self.assertEqual(target.commands()[1], sent)
+
+    def test_replies_read_back_in_y_x_order(self):
+        stored = calibration.from_replies("    0,   10", "    0,  -50")
+        self.assertEqual(stored, MachineCalibration(offset_x=10, stretch_x=-50))
+        self.assertEqual(stored.offset_mm, (0.5, 0.0))
+        self.assertEqual(stored.stretch_percent, (-0.5, 0.0))
+        self.assertEqual(calibration.from_replies("   -6,   10", "   76,  -50"),
+                         MachineCalibration(10, -6, -50, 76))
+        for bad in ("", "0", "a,b", "1,2,3"):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                calibration.parse_pair(bad)
+
+    def test_studio_shows_a_stored_stretch_as_a_measured_distance(self):
+        # Studio read FA = -50 on reconnecting and showed 201.0 mm (-0.50 %).
+        self.assertAlmostEqual(calibration.measured_distance(-50), 201.0, places=1)
+        self.assertEqual(calibration.measured_distance(0), 200.0)
+
+
+class TestMeasuringWithACorrectionInPlace(unittest.TestCase):
+    def test_a_residual_offset_adds_to_the_stored_one(self):
+        self.assertEqual(calibration.adjusted_offset(10, 0.0), 10)
+        self.assertEqual(calibration.adjusted_offset(10, -0.5), 0)
+        self.assertEqual(calibration.adjusted_offset(-6, 0.1), -4)
+
+    def test_an_exact_distance_keeps_the_stored_stretch(self):
+        self.assertEqual(calibration.stretch_units(200.0, current=-50), -50)
+        self.assertEqual(calibration.stretch_units(200.0, current=76), 76)
+        # Still 0.4 mm long with -0.50 % in place: shrink further.
+        self.assertLess(calibration.stretch_units(200.4, current=-50), -50)
+
+    def test_target_for_each_step(self):
+        current = MachineCalibration(10, -6, -50, 76)
+        self.assertEqual(calibration.target_for(current, "reset"), MachineCalibration())
+        self.assertEqual(calibration.target_for(current, "offset", x=-0.5),
+                         MachineCalibration(0, -6, -50, 76))
+        self.assertEqual(calibration.target_for(current, "offset", x=0.5, absolute=True),
+                         MachineCalibration(10, -6, -50, 76))
+        self.assertEqual(calibration.target_for(current, "distance", across=201.0, absolute=True),
+                         MachineCalibration(10, -6, -50, 76))
+        self.assertEqual(calibration.target_for(current, "distance", along=200.0),
+                         MachineCalibration(10, -6, -50, 76))
+        for kind, readings in (("offset", {}), ("distance", {}), ("other", {"x": 1})):
+            with self.subTest(kind=kind), self.assertRaises(ValueError):
+                calibration.target_for(current, kind, **readings)
+
+    def test_measurements_outside_studios_rulers_are_refused(self):
+        for measured in (195.9, 204.1, float("nan"), float("inf")):
+            with self.subTest(measured=measured), self.assertRaises(ValueError):
+                calibration.stretch_units(measured)
+        self.assertEqual(calibration.stretch_units(196.0), 204)
+        self.assertEqual(calibration.stretch_units(204.0), -196)
+        with self.assertRaises(ValueError):
+            calibration.offset_units(float("nan"))
+
+
+class TestWritingToTheCutter(unittest.TestCase):
+    def test_only_changed_values_are_written_and_then_read_back(self):
+        cutter = SimulatedCutter()
+        got = calibration.write(cutter, MachineCalibration(10, 0, 0, 0), sleep=lambda s: None)
+        self.assertEqual(got, MachineCalibration(10, 0, 0, 0))
+        self.assertEqual(cutter.commands(), [b"TB72,0,10\x03"])
+        self.assertEqual(cutter.written[-2:], [b"TB71\x03", b"FA\x03"])
+        got = calibration.write(cutter, MachineCalibration(10, 0, -50, 76), sleep=lambda s: None)
+        self.assertEqual(cutter.commands(), [b"TB72,0,10\x03", b"FB76,-50\x03"])
+        self.assertEqual(got, cutter.stored)
+
+    def test_an_unchanged_target_sends_nothing(self):
+        cutter = SimulatedCutter(stored=MachineCalibration(1, 2, 3, 4))
+        calibration.write(cutter, MachineCalibration(1, 2, 3, 4), sleep=lambda s: None)
+        self.assertEqual(cutter.commands(), [])
+
+    def test_waits_out_the_busy_status_after_a_write(self):
+        cutter = SimulatedCutter(busy_polls=3)
+        sleeps = []
+        calibration.write(cutter, MachineCalibration(0, 1, 0, 0), sleep=sleeps.append)
+        self.assertEqual(len(sleeps), 3)
+
+    def test_read_uses_studios_queries(self):
+        cutter = SimulatedCutter(stored=MachineCalibration(10, -6, -50, 76))
+        self.assertEqual(calibration.read(cutter), MachineCalibration(10, -6, -50, 76))
+        self.assertEqual(cutter.written, [b"TB71\x03", b"FA\x03"])
+
+
+class TestSheets(unittest.TestCase):
+    def test_squares_sit_in_each_crosss_upper_left_quadrant(self):
+        for name in ("Letter", "A4"):
+            w, h = geometry.sheet(name).size(True)
+            targets = calibration.targets(w, h)
+            self.assertEqual(len(targets), 8)
+            for target, path in zip(targets, calibration.calibration_paths(w, h)):
+                with self.subTest(sheet=name, target=target.number):
+                    xs = [p[0] for p in path.points]
+                    ys = [p[1] for p in path.points]
+                    self.assertEqual((max(xs), max(ys)), (target.x, target.y))
+                    self.assertAlmostEqual(max(xs) - min(xs), calibration.SQUARE_MM)
+                    self.assertTrue(path.closed)
+
+    def test_too_small_a_sheet_is_refused(self):
+        with self.assertRaises(ValueError):
+            calibration.targets(100.0, 150.0)
+        with self.assertRaises(ValueError):
+            calibration.distance_lines(150.0, 150.0)
+
+    def test_the_calibration_cut_verifies_and_decodes_to_the_squares(self):
+        plan = calibration.build_calibration_job(215.9, 279.4)
+        self.assertEqual(plan.blocked, [])
+        self.assertTrue(plan.registration)
+        self.assertEqual(plan.offset_mm, (0.0, 0.0))
+        decoded = verify.decode(plan.stream)
+        ox, oy = plan.marks.origin_mm
+        # Compared in the cutter's own 0.05 mm steps, which the stream is rounded to.
+        su = graphtec.su
+        corners = sorted((su(max(x for x, _ in p)), su(max(y for _, y in p))) for p in decoded.paths)
+        wanted = sorted((su(t.x - ox), su(t.y - oy)) for t in calibration.targets(215.9, 279.4))
+        self.assertEqual(corners, wanted)
+
+    def test_the_calibration_cut_ignores_the_standing_offset(self):
+        with mock.patch("cutline.config.cut_offset", return_value=(1.0, -1.0)):
+            plan = calibration.build_calibration_job(215.9, 279.4)
+        self.assertEqual(plan.offset_mm, (0.0, 0.0))
+
+    def test_distance_lines_are_cut_the_separation_apart(self):
+        lines, plan = calibration.build_distance_job(215.9, 279.4)
+        self.assertEqual(plan.blocked, [])
+        self.assertFalse(plan.registration)
+        decoded = verify.decode(plan.stream)
+        self.assertEqual(len(decoded.paths), 4)
+        a, b, one, two = decoded.paths
+        self.assertAlmostEqual(b[0][0] - a[0][0], 200.0, places=2)
+        self.assertAlmostEqual(two[0][1] - one[0][1], 200.0, places=2)
+        self.assertAlmostEqual(lines.paths()[1].points[0][0] - lines.paths()[0].points[0][0], 200.0)
+
+    def test_the_printed_sheet_carries_the_jobs_own_marks_and_every_cross(self):
+        plan = calibration.build_calibration_job(215.9, 279.4)
+        svg = calibration.write_calibration_sheet(None, plan)
+        self.assertIn('width="215.9mm" height="279.4mm"', svg)
+        self.assertIn(plan.marks.describe(), svg)
+        for target in calibration.targets(215.9, 279.4):
+            self.assertIn(f">{target.number}</text>", svg)
+        s = plan.marks.square
+        self.assertIn(f'<rect x="{calibration._n(s.x)}" y="{calibration._n(s.y)}"', svg)
+        self.assertNotIn('id="cut"', svg)
+
+    @unittest.skipUnless(shutil.which("rsvg-convert"), "rsvg-convert is not installed")
+    def test_the_printed_sheet_renders_at_letter_size(self):
+        plan = calibration.build_calibration_job(215.9, 279.4)
+        with tempfile.TemporaryDirectory() as folder:
+            svg, png = Path(folder) / "sheet.svg", Path(folder) / "sheet.png"
+            calibration.write_calibration_sheet(svg, plan)
+            subprocess.run(["rsvg-convert", "-d", "150", "-p", "150", str(svg), "-o", str(png)], check=True)
+            header = png.read_bytes()[16:24]
+            self.assertEqual((int.from_bytes(header[:4], "big"), int.from_bytes(header[4:], "big")),
+                             (1275, 1650))
+
+
+class TestCli(unittest.TestCase):
+    def run_cli(self, *args, cutter=None):
+        out = io.StringIO()
+        patches = [mock.patch.object(cli, "say", lambda msg="", style=None: out.write(f"{msg}\n"))]
+        if cutter is not None:
+            cutter.__enter__ = lambda self=cutter: self
+            patches.append(mock.patch.object(transport, "open_transport", return_value=cutter))
+        with contextlib_exit(patches):
+            code = cli.main(["calibrate", *args])
+        return code, out.getvalue()
+
+    def test_dry_runs_offline(self):
+        with tempfile.TemporaryDirectory() as folder:
+            sheet = Path(folder) / "cal.svg"
+            self.assertEqual(self.run_cli("sheet", "--out", str(sheet))[0], 0)
+            self.assertIn("<svg", sheet.read_text())
+        with mock.patch.object(transport, "open_transport") as opened:
+            self.assertEqual(self.run_cli("cut", "--dry-run")[0], 0)
+            self.assertEqual(self.run_cli("distance-cut", "--dry-run", "--sheet", "A4")[0], 0)
+        self.assertEqual(opened.call_count, 0)
+
+    def test_offset_dry_run_reads_but_does_not_write(self):
+        cutter = SimulatedCutter(stored=MachineCalibration(4, 0, 0, 0))
+        code, out = self.run_cli("offset", "--x", "0.3", "--dry-run", cutter=cutter)
+        self.assertEqual(code, 0)
+        self.assertIn("TB72,0,10", out)
+        self.assertEqual(cutter.commands(), [])
+
+    def test_distance_writes_studios_bytes_and_reads_them_back(self):
+        cutter = SimulatedCutter()
+        code, out = self.run_cli("distance", "--across", "201", "--along", "198.5", "-y", cutter=cutter)
+        self.assertEqual(code, 0)
+        self.assertEqual(cutter.commands(), [b"FB76,-50\x03"])
+        self.assertIn("read back", out)
+
+    def test_reset_and_refusals(self):
+        cutter = SimulatedCutter(stored=MachineCalibration(10, -6, -50, 76))
+        self.assertEqual(self.run_cli("reset", "-y", cutter=cutter)[0], 0)
+        self.assertEqual(cutter.stored, MachineCalibration())
+        for model in ("Silhouette Cameo 3", "Silhouette Cameo 5"):
+            with self.subTest(model=model), self.assertRaises(SystemExit):
+                self.run_cli("reset", "-y", cutter=SimulatedCutter(model))
+        with self.assertRaises(SystemExit):
+            self.run_cli("offset", "--x", "3", "-y", cutter=SimulatedCutter())
+        with self.assertRaises(SystemExit):
+            self.run_cli("offset", "--x", "0.5", "-y", cutter=SimulatedCutter(ignore_writes=True))
+
+
+class contextlib_exit:
+    def __init__(self, managers):
+        self.managers = managers
+
+    def __enter__(self):
+        for manager in self.managers:
+            manager.__enter__()
+
+    def __exit__(self, *exc):
+        for manager in reversed(self.managers):
+            manager.__exit__(*exc)
+
+
+if __name__ == "__main__":
+    unittest.main()

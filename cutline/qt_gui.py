@@ -19,8 +19,9 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFileDialog, 
 
 from . import (actions, bluetooth, bundle, config, confirmation, corner_test, editor_model, geometry, graphtec, importer, job,
                layout_presets, materials, presets, regmarks, sheet, starting_guide, template, testcut, toolpath, transport)
-from .desktop_help import (BLADE_VALUE_TEXT, CONTROL_HELP, CUT_PROBLEMS, CUT_SETTINGS, DIAL_IN, OPEN_SHEET,
-                           REGISTRATION_PROBLEM, SETUP_STEPS)
+from . import calibration as machine_calibration
+from .desktop_help import (BLADE_VALUE_TEXT, CONTROL_HELP, CUT_PROBLEMS, CUT_SETTINGS, DIAL_IN, MACHINE_CALIBRATION,
+                           OPEN_SHEET, REGISTRATION_PROBLEM, SETUP_STEPS)
 from .holder_settings import HolderSettings, for_holder
 from . import tooling
 from .qt_canvas import PREVIEW_MODES, Preview, ZoomControls
@@ -621,6 +622,26 @@ class Window(QMainWindow):
         self.cal_x.setToolTip("Move the cut horizontally after a pen alignment test. Positive is right.")
         self.cal_y.setToolTip("Move the cut vertically after a pen alignment test. Positive is down.")
         calibration.push("Save Calibration", self.save_calibration)
+        machine = advanced.group("Machine Calibration")
+        self.machine_status = machine.note(MACHINE_CALIBRATION["status"])
+        self.machine_read = machine.push("Read From Cutter", self.read_machine_calibration)
+        self.machine_sheet = machine.push("Save Calibration Sheet…", self.save_calibration_sheet)
+        self.machine_squares = machine.push("Cut Calibration Squares…", self.cut_calibration_squares)
+        self.machine_x = machine.number("Measured X (mm)", 0, -2, 2, 0.05, 2)
+        self.machine_y = machine.number("Measured Y (mm)", 0, -2, 2, 0.05, 2)
+        self.machine_x.setToolTip("How far the cut squares sit right of the printed lines. Left is negative.")
+        self.machine_y.setToolTip("How far the cut squares sit below the printed lines. Above is negative.")
+        machine.note(MACHINE_CALIBRATION["squares_hint"])
+        self.machine_offset = machine.push("Store Offset in Cutter…",
+                                           lambda *_: self.store_machine_calibration("offset"))
+        self.machine_lines = machine.push("Cut Distance Lines…", self.cut_distance_lines)
+        self.machine_across = machine.number("A–B measured (mm)", 200, 196, 204, 0.1, 1)
+        self.machine_along = machine.number("1–2 measured (mm)", 200, 196, 204, 0.1, 1)
+        machine.note(MACHINE_CALIBRATION["lines_hint"])
+        self.machine_distance = machine.push("Store Distances in Cutter…",
+                                             lambda *_: self.store_machine_calibration("distance"))
+        self.machine_reset = machine.push("Reset Cutter Calibration…",
+                                          lambda *_: self.store_machine_calibration("reset"))
         tests = advanced.group("Test-Cut Matrix")
         self.test_shape = tests.choice("Shape", testcut.TEST_SHAPES)
         self.test_force = tests.text("Force values", "25,29,33")
@@ -960,6 +981,124 @@ class Window(QMainWindow):
             self.message(str(error))
             return
         self.message("Calibration saved.")
+
+    # ---- machine calibration, stored in the cutter ------------------------
+    def calibration_sheet_name(self):
+        name = self.choice("sheet")
+        return name if name in geometry.SHEETS else config.DEFAULT_SHEET
+
+    def calibration_sheet_size(self):
+        return geometry.sheet(self.calibration_sheet_name()).size(portrait=True)
+
+    def build_calibration_squares(self):
+        return machine_calibration.build_calibration_job(
+            *self.calibration_sheet_size(), **machine_calibration.job_options(self.job_options()))
+
+    def build_distance_lines(self):
+        return machine_calibration.build_distance_job(
+            *self.calibration_sheet_size(), **machine_calibration.job_options(self.job_options()))[1]
+
+    def save_calibration_sheet(self):
+        try:
+            plan = self.build_calibration_squares()
+        except (ValueError, KeyError) as error:
+            self.message(str(error))
+            return
+        if plan.blocked:
+            self.message(plan.blocked[0])
+            return
+        path = self.choose_output("Save Calibration Sheet", "calibration-sheet.svg", "SVG (*.svg)")
+        if path is None:
+            return
+        try:
+            machine_calibration.write_calibration_sheet(path, plan)
+        except OSError as error:
+            self.message(str(error))
+            return
+        self.message(MACHINE_CALIBRATION["sheet_saved"].format(sheet=self.calibration_sheet_name()))
+
+    def cut_calibration_squares(self):
+        self.send_calibration_cut(self.build_calibration_squares, "squares", "Calibration cut sent.")
+
+    def cut_distance_lines(self):
+        self.send_calibration_cut(self.build_distance_lines, "lines", "Distance lines sent.")
+
+    def send_calibration_cut(self, build, kind, success):
+        connection = self.connection()
+        if self.busy or cutters.wireless_refusal(connection, self.verified_wireless):
+            self.message("Connect an available cutter first.")
+            return
+        try:
+            plan = build()
+        except (ValueError, KeyError) as error:
+            self.message(str(error))
+            return
+        if plan.blocked:
+            self.message(plan.blocked[0])
+            return
+        if self.confirm(MACHINE_CALIBRATION[f"{kind}_title"], MACHINE_CALIBRATION[f"{kind}_prompt"]):
+            if not self.busy and self.connection() == connection:
+                self.send_steps(plan.device, connection, plan.steps, success, test=True)
+            else:
+                self.message("The cutter connection changed. Try again.")
+
+    def machine_readings(self):
+        return dict(x=self.machine_x.value(), y=self.machine_y.value(),
+                    across=self.machine_across.value(), along=self.machine_along.value())
+
+    def read_machine_calibration(self):
+        self.run_machine_calibration(None)
+
+    def store_machine_calibration(self, kind):
+        destructive = kind == "reset"
+        readings = self.machine_readings()
+        if kind == "offset":
+            readings.update(across=None, along=None)
+        elif kind == "distance":
+            readings.update(x=None, y=None)
+        if machine_calibration.nothing_measured(kind, **readings):
+            self.message(MACHINE_CALIBRATION["nothing_measured"])
+            return
+        if not self.confirm(MACHINE_CALIBRATION[f"{kind}_title"], MACHINE_CALIBRATION[f"{kind}_prompt"],
+                            confirm_label="Reset" if destructive else "Store", destructive=destructive):
+            return
+        self.run_machine_calibration(kind, readings)
+
+    def run_machine_calibration(self, kind, readings=None):
+        connection = self.connection()
+        if self.busy or cutters.wireless_refusal(connection, self.verified_wireless):
+            self.message("Connect an available cutter first.")
+            return
+        self.checking_status = True
+        self.update_enabled_fields()
+
+        def work():
+            with self.open_link(connection) as cutter:
+                errors = machine_calibration.machine_errors(cutter.device, cutter.can_read)
+                if errors:
+                    raise ValueError(errors[0])
+                current = machine_calibration.read(cutter)
+                if kind is None:
+                    return current
+                return machine_calibration.write(
+                    cutter, machine_calibration.target_for(current, kind, **(readings or {})))
+
+        def done(stored, error):
+            self.checking_status = False
+            self.update_enabled_fields()
+            if error:
+                self.message(str(error))
+                return
+            self.machine_status.setText(f"In the cutter: {stored.describe()}")
+            if kind == "offset":
+                self.machine_x.setValue(0)
+                self.machine_y.setValue(0)
+            elif kind == "distance":
+                self.machine_across.setValue(200)
+                self.machine_along.setValue(200)
+            self.message(MACHINE_CALIBRATION["read" if kind is None else "stored"])
+
+        self.tasks.run(work, done)
 
     def apply_layout_preset(self):
         if self.loading:
@@ -1604,6 +1743,12 @@ class Window(QMainWindow):
         connection = self.connection()
         self.test_button.setEnabled(not self.busy and (
             not cutters.wireless_refusal(connection, self.verified_wireless)))
+        reachable = (not self.busy and not self.settings_locked() and bool(connection[1])
+                     and not cutters.wireless_refusal(connection, self.verified_wireless))
+        for name in ("machine_read", "machine_squares", "machine_offset", "machine_lines",
+                     "machine_distance", "machine_reset"):
+            if hasattr(self, name):
+                getattr(self, name).setEnabled(reachable)
         can_check = not self.busy and bool(self.connection()[1])
         self.refresh_cutter.setEnabled(can_check)
         if self.bundle and self.report is not None and not self.bundle_checked:

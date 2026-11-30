@@ -85,6 +85,43 @@ bar patterns were decoded from Studio's specification code and cross-checked
 against the copy in its DLL. Which mat each one belongs to, and where its
 frame sits relative to the cutter, are still unknown.
 
+**Calibration and Distance Adjustment** (USB capture of Studio 5.0.556.1 on a
+Cameo 4, firmware 1.20, 2026-11-29; no paper loaded, nothing cut). The cutter
+was passed through to the guest with QEMU recording its traffic. Opening
+Send → right-click the machine → Calibration showed the `calibration_c` page.
+Each change was made alone and the traffic was read after it:
+
+| Change in Studio | Sent |
+|---|---|
+| Calibration X ruler to +0.50 mm | `TB72,0,10` |
+| then Y ruler to −0.30 mm | `TB72,-6,10` |
+| Distance A–B (horizontal) to 201.0 mm, shown as −0.49% | `FB0,-50` |
+| then 1–2 (vertical) to 198.5 mm, shown as 0.75% | `FB76,-50` |
+| Restore Original Settings | `FB0,0` |
+| rulers back to 0 | `TB72,-6,0`, then `TB72,0,0` |
+
+So Studio writes both corrections into the cutter as soon as a ruler moves,
+in (y, x) order like the cut coordinates. `TB72` is the offset in 0.05 mm
+steps, signed the same way as Studio's rulers. `FB` is the stretch in
+0.01% steps: the value matches `round((200 / measured − 1) × 10000)`, and
+Studio truncates it for display. Neither write gets a reply of its own; the
+status polls just afterward briefly reported busy.
+
+They read back. With `TB72,0,10` and `FB0,-50` set, Cutline on Linux read
+`TB71` as `0, 10` and `FA` as `0, -50`. When the cutter was handed back,
+Studio read the same queries on connecting and showed −0.50%, so it treats
+the cutter as the record. Studio's preference files were byte-identical
+before and after, and nothing was sent when the screen was closed. Studio
+also reads `TC` on connecting (`0, 0` here). The cutter started at
+`0, 0` / `0, 0` and was returned to that, confirmed by reading it again.
+
+The test pages (`calibration.studio3`, `_c`, `_d` for Letter, `_e`) carry
+eight crosshair targets (four on Letter), each with a square in its upper-left
+quadrant, plus Distance Adjustment ticks: A and B 200 mm apart across the
+sheet, and 1 and 2 200 mm apart along it (180 mm on `_e`, 100 mm on `_d`).
+**Not captured yet:** the Calibrate cut and the Cut Test Lines job. Both need a
+blade in Tool 1 and a printed page on the mat.
+
 ## Compared with inkscape-silhouette
 
 Compared at commit [`e782d59`](https://github.com/fablabnbg/inkscape-silhouette/tree/e782d599b799861b8e2aaacc49bb2ccc7ec78633),

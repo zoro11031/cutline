@@ -34,6 +34,17 @@ own projects. It's a hobby project, and I'm sharing it so others can use it too.
 
 ![Lighter first passes in Cut Settings](screenshots/lighter-first-passes.png)
 
+### Machine calibration
+
+- If cuts land in the same wrong place on every sheet, or come out slightly
+  too big or small, calibrate the cutter as Silhouette Studio does. Find it
+  under Send → Advanced Options → Machine Calibration, or run
+  `cutline calibrate`.
+- Print the calibration sheet, cut it, and enter how far the cuts missed. Cut
+  the distance lines and enter the distances you measure. The cutter keeps
+  both corrections, so other programs use them too.
+- Writing the calibration is limited to the Cameo 4 for now.
+
 ## Getting started
 
 Download the AppImage, Flatpak, or experimental Windows installer.

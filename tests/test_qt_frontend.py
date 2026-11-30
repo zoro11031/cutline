@@ -56,6 +56,57 @@ class TestQtFrontend(unittest.TestCase):
             self.window.refresh_usb()
         self.addCleanup(self.window.deleteLater)
 
+    def test_machine_calibration_reads_stores_resets_and_cuts(self):
+        from contextlib import nullcontext
+        from cutline.calibration import MachineCalibration
+        from tests.test_calibration import SimulatedCutter
+        window = self.window
+        cutter = SimulatedCutter(stored=MachineCalibration(10, -6, 0, 0))
+
+        def run_now(work, done):
+            try:
+                value = work()
+            except Exception as error:      # noqa: BLE001
+                done(None, error)
+            else:
+                done(value, None)
+
+        with mock.patch.object(window.tasks, "run", side_effect=run_now), \
+             mock.patch.object(window, "open_link", return_value=nullcontext(cutter)), \
+             mock.patch.object(window, "confirm", return_value=True):
+            window.read_machine_calibration()
+            self.assertIn("X +0.50 mm, Y -0.30 mm", window.machine_status.text())
+            with mock.patch.object(window, "confirm") as untouched:
+                window.store_machine_calibration("offset")
+                window.store_machine_calibration("distance")
+            self.assertEqual(untouched.call_count, 0)
+            window.machine_x.setValue(-0.5)
+            window.store_machine_calibration("offset")
+            self.assertEqual((cutter.stored.offset_x, cutter.stored.offset_y), (0, -6))
+            self.assertEqual(window.machine_x.value(), 0)
+            window.machine_across.setValue(201)
+            window.store_machine_calibration("distance")
+            self.assertEqual((cutter.stored.stretch_x, cutter.stored.stretch_y), (-50, 0))
+            window.store_machine_calibration("reset")
+            self.assertEqual(cutter.stored, MachineCalibration())
+            with mock.patch.object(window, "send_steps") as send:
+                window.cut_calibration_squares()
+                window.cut_distance_lines()
+            self.assertEqual(send.call_count, 2)
+        with mock.patch.object(window, "open_link",
+                               return_value=nullcontext(SimulatedCutter("Silhouette Cameo 3"))), \
+             mock.patch.object(window.tasks, "run", side_effect=run_now), \
+             mock.patch.object(window, "message") as message:
+            window.read_machine_calibration()
+        self.assertIn("Cameo 4 only", message.call_args.args[0])
+
+    def test_calibration_sheet_is_saved_where_chosen(self):
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "cal.svg"
+            with mock.patch.object(self.window, "choose_output", return_value=path):
+                self.window.save_calibration_sheet()
+            self.assertIn("Cutline calibration sheet", path.read_text())
+
     def test_multiple_usb_cutters_require_an_endpoint_choice(self):
         window = self.window
         device = qt_gui.graphtec.device_by_name("Silhouette Cameo 4")

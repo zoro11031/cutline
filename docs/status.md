@@ -1,6 +1,6 @@
 # Status and open questions
 
-Where every claim stands, as of 2026-11-25. **Verified** means measured, or
+Where every claim stands, as of 2026-11-29. **Verified** means measured, or
 checked against a published reference or a capture of Studio. **Untested**
 means the bytes are checked but no cutter has done it yet. Details are in
 [How Cutline works](how-it-works.md) and
@@ -41,8 +41,16 @@ means the bytes are checked but no cutter has done it yet. Details are in
   inquiry, paired by Just Works through BlueZ, then read, from both windows
   and the command line (2026-11-22). Windows and macOS still need the
   system's Bluetooth settings.
+- Machine calibration storage: Cutline wrote an offset and a distance
+  adjustment with `TB72` and `FB`, read the same values back with `TB71` and
+  `FA`, then set both to zero and read zero back (USB, firmware 1.20,
+  2026-11-29). Nothing was cut.
 
 **In Studio's own traffic or files**
+
+- Calibration and Distance Adjustment: Studio writes `TB72,<y>,<x>` in
+  0.05 mm steps and `FB<y>,<x>` in 0.01 % steps into the cutter as the
+  rulers move, and keeps nothing on the computer (USB capture, 2026-11-29).
 
 - The registration sequence and its replies (USB capture).
 - The Bluetooth search and connection: classic inquiry, RFCOMM on channel 1,
@@ -65,6 +73,11 @@ bytes are checked, but no cutter has done them yet:
 - **Staged passes**: stream-verified; the benefit on laminated, core and foil
   stock is users' reports.
 - **The test sheet and the calibration offset**: stream-verified only.
+- **Machine calibration on paper**: the calibration squares and distance
+  lines have not been cut, and whether the stored offset and stretch move a
+  cut the way Studio's rulers imply is not yet shown. Studio's own
+  calibration cut and test-line job were not captured; Cutline cuts its own
+  sheets instead. Writes are limited to the Cameo 4, the only model captured.
 - **Tool codes other than 0, 1, 2, 4 and 255** are names from
   inkscape-silhouette's table, not replies seen here.
 - **DXF bulge corners** are SCM's finding, taken on trust.

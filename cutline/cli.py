@@ -724,7 +724,23 @@ def _testcut(args, link, options):
 # calibrate
 # --------------------------------------------------------------------------
 
+MACHINE_STEPS = """
+Machine calibration, as Silhouette Studio does it (stored in the cutter):
+
+  1. cutline calibrate sheet --out cal.svg    print it at 100 %
+  2. cutline calibrate cut                    scans the marks, cuts 8 squares
+  3. cutline calibrate offset --x DX --y DY   what you measured
+  4. cutline calibrate distance-cut           on a sheet aligned to the mat
+  5. cutline calibrate distance --across MM --along MM
+  6. Repeat 2-3 and 4-5: the readings should now be near zero."""
+
+
 def cmd_calibrate(args):
+    action = getattr(args, "cal_action", None)
+    if action is not None:
+        return {"show": _calibrate_show, "sheet": _calibrate_sheet, "cut": _calibrate_cut,
+                "distance-cut": _calibrate_distance_cut, "offset": _calibrate_write,
+                "distance": _calibrate_write, "reset": _calibrate_write}[action](args)
     dx, dy = config.cut_offset()
     if args.clear:
         config.save_cut_offset(0.0, 0.0)
@@ -747,6 +763,7 @@ and where the tool actually lands. It is a property of the machine, so it is
 measured once and applied to every job afterwards. It is NOT a fix for a
 sheet that printed at the wrong scale - check that first, because no offset
 can correct it.""", style="dim")
+        say(MACHINE_STEPS, style="dim")
         return 0
     nx = dx if args.x is None else args.x
     ny = dy if args.y is None else args.y
@@ -757,6 +774,174 @@ can correct it.""", style="dim")
     path = config.save_cut_offset(nx, ny)
     say(f"Calibration set to {nx:+g}, {ny:+g} mm and saved to {path}",
         style="bold green")
+    return 0
+
+
+@contextlib.contextmanager
+def _machine_link(args):
+    """An open cutter that can hold a machine calibration."""
+    from . import calibration
+    with cut_connection(args) as (link, options):
+        try:
+            tr = contextlib.nullcontext(link) if link else transport.open_transport(args.transport, **options)
+        except transport.TransportError as exc:
+            fail(str(exc))
+        with tr as cutter:
+            errors = calibration.machine_errors(cutter.device, cutter.can_read)
+            if errors:
+                fail(errors[0])
+            yield cutter
+
+
+def _calibrate_show(args):
+    from . import calibration
+    with _machine_link(args) as cutter:
+        try:
+            current = calibration.read(cutter)
+        except (transport.TransportError, ValueError) as exc:
+            fail(str(exc))
+    say(f"\n{cutter.device.name}: {current.describe()}", style="bold")
+    sx, sy = current.stretch_x, current.stretch_y
+    say(f"  Studio's rulers would read A-B {calibration.measured_distance(sx):.1f} mm, "
+        f"1-2 {calibration.measured_distance(sy):.1f} mm.", style="dim")
+    dx, dy = config.cut_offset()
+    if dx or dy:
+        warn(f"Cutline also adds its own offset of {dx:+g}, {dy:+g} mm to every job. "
+             "Clear it with `cutline calibrate --clear` once the machine is calibrated.")
+    return 0
+
+
+def _calibration_sheet_size(args):
+    return geometry.sheet(args.sheet).size(portrait=True)
+
+
+def _calibration_options(args):
+    return dict(cutter=args.cutter or "Silhouette Cameo 4", preset_name=args.preset,
+                blade_options=advanced_settings(args), mat=args.mat,
+                end_position=args.end_position, end_feed_mm=args.feed_mm)
+
+
+def _calibration_plan(args):
+    from . import calibration
+    w, h = _calibration_sheet_size(args)
+    try:
+        plan = calibration.build_calibration_job(w, h, **_calibration_options(args))
+    except (ValueError, KeyError) as exc:
+        fail(str(exc))
+    if plan.blocked:
+        for reason in plan.blocked:
+            say(f"  {reason}", style="red")
+        fail("The calibration cut did not verify.")
+    return plan
+
+
+def _calibrate_sheet(args):
+    from . import calibration
+    plan = _calibration_plan(args)
+    calibration.write_calibration_sheet(args.out, plan)
+    say(f"sheet  {args.out}", style="bold green")
+    say(f"Print it on {args.sheet} portrait at 100 % (no fit-to-page), then run "
+        "`cutline calibrate cut`.", style="dim")
+    return 0
+
+
+def _send_calibration_job(args, plan, prompt):
+    if args.dump:
+        pathlib.Path(args.dump).write_bytes(plan.stream)
+        say(f"stream {args.dump} ({len(plan.stream):,} bytes)", style="bold green")
+    if args.dry_run:
+        say("\nDry run: nothing sent.", style="bold")
+        return 0
+    with cut_connection(args) as (link, options):
+        try:
+            tr = contextlib.nullcontext(link) if link else transport.open_transport(
+                args.transport, device=plan.device, **options)
+        except transport.TransportError as exc:
+            say(f"\n{exc}", style="bold red")
+            fail("No way to reach the cutter. Use --dry-run.")
+        with tr as cutter:
+            if cutter.can_read:
+                state = cutter.status()
+                if state != "ready":
+                    fail(f"The cutter is not ready ({state}).")
+            if not args.yes and not ask_yes(f"\n{prompt}", "n"):
+                say("Cancelled.")
+                return 0
+            try:
+                sent = cutter.run(plan.steps, log=lambda m: say("  " + m))
+            except transport.TransportError as exc:
+                fail(str(exc))
+            say(f"Sent {sent:,} bytes.", style="bold green")
+    return 0
+
+
+def _calibrate_cut(args):
+    plan = _calibration_plan(args)
+    say(f"\nCalibration cut: 8 squares on {args.sheet}, registration {plan.marks.describe()}",
+        style="bold")
+    say("No standing offset is applied; this sheet measures the machine as it is.", style="dim")
+    dx, dy = config.cut_offset()
+    if dx or dy:
+        warn(f"Cutline's own offset ({dx:+g}, {dy:+g} mm) is left out of this cut.")
+    say("\nMeasure each square's right edge against the vertical line (right is +) "
+        "and its bottom edge against the horizontal line (down is +). Then run\n"
+        "  cutline calibrate offset --x <mean X> --y <mean Y>", style="dim")
+    return _send_calibration_job(args, plan, "Load the printed calibration sheet face-up. Cut it now?")
+
+
+def _calibrate_distance_cut(args):
+    from . import calibration
+    w, h = _calibration_sheet_size(args)
+    try:
+        lines, plan = calibration.build_distance_job(w, h, args.separation, **_calibration_options(args))
+    except (ValueError, KeyError) as exc:
+        fail(str(exc))
+    if plan.blocked:
+        for reason in plan.blocked:
+            say(f"  {reason}", style="red")
+        fail("The distance test lines did not verify.")
+    say(f"\nDistance test: A and B {lines.separation:g} mm apart across the mat, "
+        f"1 and 2 {lines.separation:g} mm apart along it.", style="bold")
+    say("Registration is off. Put a full sheet on the mat, aligned to its top-left corner.", style="dim")
+    if args.out:
+        calibration.write_distance_map(args.out, lines)
+        say(f"map    {args.out}", style="bold green")
+    say("\nMeasure A to B and 1 to 2, then run\n"
+        f"  cutline calibrate distance --across <A-B> --along <1-2> --separation {lines.separation:g}",
+        style="dim")
+    return _send_calibration_job(args, plan, "Cut the distance test lines now?")
+
+
+def _calibrate_write(args):
+    from . import calibration
+    with _machine_link(args) as cutter:
+        try:
+            current = calibration.read(cutter)
+            readings = {key: getattr(args, key, None) for key in ("x", "y", "across", "along")}
+            target = calibration.target_for(
+                current, args.cal_action, separation=getattr(args, "separation", calibration.SEPARATION_MM),
+                absolute=getattr(args, "absolute", False), **readings)
+        except (transport.TransportError, ValueError) as exc:
+            fail(str(exc))
+        errors = calibration.value_errors(target)
+        if errors:
+            fail(errors[0])
+        say(f"\nStored now: {current.describe()}")
+        say(f"Write:      {target.describe()}", style="bold")
+        if target == current:
+            say("Nothing to change.")
+            return 0
+        if args.dry_run:
+            say(f"\nDry run: would send {', '.join(target.commands())}.", style="bold")
+            return 0
+        if not args.yes and not ask_yes("\nStore this in the cutter?", "n"):
+            say("Cancelled.")
+            return 0
+        try:
+            got = calibration.write(cutter, target)
+        except (transport.TransportError, ValueError) as exc:
+            fail(str(exc))
+    say(f"The cutter now holds {got.describe()} (read back).", style="bold green")
     return 0
 
 
@@ -806,9 +991,18 @@ def cmd_materials(args):
 # --------------------------------------------------------------------------
 
 def show_device_diagnostics(cutter, firmware=True):
-    for label, value in cutter.diagnostics():
+    from . import calibration
+    values = dict(cutter.diagnostics())
+    for label, value in values.items():
         if firmware or label != "Firmware":
             say(f"  {label}: {value}")
+    if calibration.OFFSET_READ in values and calibration.STRETCH_READ in values:
+        try:
+            stored = calibration.from_replies(values[calibration.OFFSET_READ],
+                                              values[calibration.STRETCH_READ])
+        except ValueError:
+            return
+        say(f"  Machine calibration: {stored.describe()}")
 
 
 def cmd_status(args):
@@ -1146,7 +1340,61 @@ def main(argv=None):
     cal.add_argument("--x", type=float, help="mm, positive is right")
     cal.add_argument("--y", type=float, help="mm, positive is down")
     cal.add_argument("--clear", action="store_true")
-    cal.set_defaults(func=cmd_calibrate)
+    cal.set_defaults(func=cmd_calibrate, cal_action=None)
+    machine = cal.add_subparsers(dest="cal_action", metavar="STEP",
+                                 help="machine calibration stored in the cutter, as Studio does it")
+
+    def sheet_args(mp, separation=False):
+        mp.add_argument("--sheet", default=config.DEFAULT_SHEET, choices=sorted(geometry.SHEETS))
+        mp.add_argument("--cutter")
+        mp.add_argument("--preset", default=config.DEFAULT_PRESET)
+        advanced_cut_args(mp)
+        media_handling_args(mp)
+        if separation:
+            mp.add_argument("--separation", type=float, default=200.0, metavar="MM",
+                           help="distance between the test lines (Studio uses 200 mm)")
+
+    def link_args(mp):
+        connection_args(mp)
+        mp.add_argument("--cutter")
+        mp.add_argument("--dry-run", action="store_true")
+        mp.add_argument("-y", "--yes", action="store_true")
+
+    mp = machine.add_parser("show", help="read the values stored in the cutter")
+    connection_args(mp)
+    mp.add_argument("--cutter")
+    mp.set_defaults(dry_run=False)
+    mp = machine.add_parser("sheet", help="write the calibration sheet to print")
+    sheet_args(mp)
+    mp.add_argument("--out", required=True, help="SVG file to print at 100 %%")
+    mp = machine.add_parser("cut", help="scan the printed sheet and cut the calibration squares")
+    sheet_args(mp)
+    connection_args(mp)
+    mp.add_argument("--dump", metavar="PATH")
+    mp.add_argument("--dry-run", action="store_true")
+    mp.add_argument("-y", "--yes", action="store_true")
+    mp = machine.add_parser("distance-cut", help="cut Studio's A-B and 1-2 test lines")
+    sheet_args(mp, separation=True)
+    connection_args(mp)
+    mp.add_argument("--out", help="also write a labelled map SVG here")
+    mp.add_argument("--dump", metavar="PATH")
+    mp.add_argument("--dry-run", action="store_true")
+    mp.add_argument("-y", "--yes", action="store_true")
+    mp = machine.add_parser("offset", help="store the measured offset of the calibration cut")
+    mp.add_argument("--x", type=float, help="mm the cut sits right of the line (left is negative)")
+    mp.add_argument("--y", type=float, help="mm the cut sits below the line (above is negative)")
+    mp.add_argument("--absolute", action="store_true",
+                   help="set the value outright, as Studio's ruler does, instead of adding to it")
+    link_args(mp)
+    mp = machine.add_parser("distance", help="store the measured distances between the test lines")
+    mp.add_argument("--across", type=float, metavar="MM", help="measured from A to B")
+    mp.add_argument("--along", type=float, metavar="MM", help="measured from 1 to 2")
+    mp.add_argument("--separation", type=float, default=200.0, metavar="MM")
+    mp.add_argument("--absolute", action="store_true",
+                   help="ignore the stretch already stored, as Studio's ruler does")
+    link_args(mp)
+    mp = machine.add_parser("reset", help="set the cutter's calibration back to zero")
+    link_args(mp)
 
     ma = sub.add_parser("materials",
                         help="Silhouette's own material settings, read from "

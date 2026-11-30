@@ -16,7 +16,7 @@ These tests use fake transports to exercise failure paths without USB.
 import unittest
 from unittest import mock
 
-from cutline import (cutters, editor_model, geometry, graphtec, job as job_mod, regmarks,
+from cutline import (calibration, cutters, editor_model, geometry, graphtec, job as job_mod, regmarks,
                          template, transport)
 from cutline.graphtec import CutSettings, Step
 
@@ -143,6 +143,56 @@ class FakeTransport(transport.Transport):
         if not self.replies:
             raise transport.TransportError("nothing left to say")
         return self.replies.pop(0)
+
+
+class TestMachineCalibrationGuards(unittest.TestCase):
+    """Values written into the cutter stay there for every program, so each
+    refusal is fired, and each allowed case is shown to pass."""
+
+    def test_values_beyond_studios_rulers_are_refused(self):
+        M = calibration.MachineCalibration
+        for bad in (M(41, 0, 0, 0), M(0, -41, 0, 0), M(0, 0, 205, 0), M(0, 0, 0, -205), M(0.5, 0, 0, 0)):
+            with self.subTest(bad=bad):
+                self.assertTrue(calibration.value_errors(bad))
+        self.assertEqual(calibration.value_errors(M(40, -40, 204, -204)), [])
+
+    def test_only_the_captured_model_with_a_readable_link_is_accepted(self):
+        cameo4 = graphtec.device_by_name("Silhouette Cameo 4")
+        for device, readable in ((graphtec.device_by_name("Silhouette Cameo 3"), True),
+                                 (graphtec.device_by_name("Silhouette Cameo 5"), True),
+                                 (None, True), (cameo4, False)):
+            with self.subTest(device=device, readable=readable):
+                self.assertTrue(calibration.machine_errors(device, readable))
+        self.assertEqual(calibration.machine_errors(cameo4, True), [])
+
+    def test_a_value_the_cutter_does_not_read_back_is_refused(self):
+        from tests.test_calibration import SimulatedCutter
+        M = calibration.MachineCalibration
+        self.assertEqual(calibration.readback_errors(M(10), M(10)), [])
+        self.assertTrue(calibration.readback_errors(M(10), M(0)))
+        with self.assertRaises(ValueError):
+            calibration.write(SimulatedCutter(ignore_writes=True), M(10), sleep=lambda s: None)
+        self.assertEqual(calibration.write(SimulatedCutter(), M(10), sleep=lambda s: None), M(10))
+
+    def test_untouched_readings_are_not_stored(self):
+        for kind, readings in (("offset", dict(x=0.0, y=0.0)), ("distance", dict(across=200.0, along=200.0)),
+                               ("distance", dict(across=None, along=200.0))):
+            with self.subTest(kind=kind, readings=readings):
+                self.assertTrue(calibration.nothing_measured(kind, **readings))
+        for kind, readings in (("offset", dict(x=0.05, y=0.0)), ("distance", dict(across=200.0, along=199.0)),
+                               ("reset", {})):
+            with self.subTest(kind=kind, readings=readings):
+                self.assertFalse(calibration.nothing_measured(kind, **readings))
+
+    def test_a_refused_write_sends_nothing(self):
+        from tests.test_calibration import SimulatedCutter
+        for cutter, target in ((SimulatedCutter(), calibration.MachineCalibration(99)),
+                               (SimulatedCutter("Silhouette Cameo 3"), calibration.MachineCalibration(1)),
+                               (SimulatedCutter(can_read=False), calibration.MachineCalibration(1))):
+            with self.subTest(cutter=cutter.device.name, target=target):
+                with self.assertRaises(ValueError):
+                    calibration.write(cutter, target, sleep=lambda s: None)
+                self.assertEqual(cutter.written, [])
 
 
 class TestInstalledTools(unittest.TestCase):
