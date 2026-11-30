@@ -133,10 +133,27 @@ class TestMeasuringWithACorrectionInPlace(unittest.TestCase):
         for measured in (195.9, 204.1, float("nan"), float("inf")):
             with self.subTest(measured=measured), self.assertRaises(ValueError):
                 calibration.stretch_units(measured)
+        self.assertFalse(calibration.distance_in_range(200.0, 0.0))
+        with self.assertRaisesRegex(ValueError, "positive distance"):
+            calibration.stretch_units(200.0, expected_mm=0.0)
         self.assertEqual(calibration.stretch_units(196.0), 204)
         self.assertEqual(calibration.stretch_units(204.0), -196)
         with self.assertRaises(ValueError):
             calibration.offset_units(float("nan"))
+
+    def test_previews_and_studio_ruler_mode(self):
+        stored = MachineCalibration(10, -6, -50, 76)
+        self.assertTrue(calibration.nothing_measured("offset", x=0.01, y=0.0))
+        self.assertTrue(calibration.nothing_measured("offset", x=0.5, y=-0.3, absolute=True, current=stored))
+        self.assertFalse(calibration.nothing_measured("offset", x=0.0, y=-0.3, absolute=True, current=stored))
+        preview = calibration.store_preview("offset", {"x": 0.2, "y": 0.0}, current=stored)
+        self.assertIn("+0.50 → +0.70 mm", preview)
+        direct = calibration.store_preview("offset", {"x": 0.0, "y": 0.0}, current=stored, absolute=True)
+        self.assertIn("directly to X +0.00 mm", direct)
+        with self.assertRaises(ValueError):
+            calibration.store_preview("offset", {"x": 2.0, "y": 0.0}, current=stored)
+        self.assertIn("-0.50 %", calibration.distance_readout(201.0, 200.0, absolute=True))
+        self.assertIn("A–B 201.0 mm", stored.describe_rulers())
 
 
 class TestWritingToTheCutter(unittest.TestCase):
@@ -146,7 +163,7 @@ class TestWritingToTheCutter(unittest.TestCase):
         self.assertEqual(got, MachineCalibration(10, 0, 0, 0))
         self.assertEqual(cutter.commands(), [b"TB72,0,10\x03"])
         self.assertEqual(cutter.written[-2:], [b"TB71\x03", b"FA\x03"])
-        got = calibration.write(cutter, MachineCalibration(10, 0, -50, 76), sleep=lambda s: None)
+        got = calibration.write(cutter, MachineCalibration(10, 0, -50, 76), sleep=lambda s: None, current=got)
         self.assertEqual(cutter.commands(), [b"TB72,0,10\x03", b"FB76,-50\x03"])
         self.assertEqual(got, cutter.stored)
 
@@ -182,10 +199,22 @@ class TestSheets(unittest.TestCase):
                     self.assertTrue(path.closed)
 
     def test_too_small_a_sheet_is_refused(self):
-        with self.assertRaises(ValueError):
-            calibration.targets(100.0, 150.0)
+        for size in ((100.0, 150.0), (140.0, 279.4), (215.9, 220.0)):
+            with self.subTest(size=size), self.assertRaises(ValueError):
+                calibration.targets(*size)
         with self.assertRaises(ValueError):
             calibration.distance_lines(150.0, 150.0)
+
+    def test_cut_summary_highlights_active_settings_and_cautions(self):
+        plan = calibration.build_calibration_job(215.9, 279.4, force=12, passes=1, depth=2)
+        summary = calibration.cut_summary(plan)
+        self.assertIn("Force 12", summary)
+        self.assertNotIn("Note:", summary)
+        heavy = calibration.build_calibration_job(215.9, 279.4, passes=3, blade_options={"holder": 2})
+        heavy_summary = calibration.cut_summary(heavy)
+        self.assertIn("Holder 2", heavy_summary)
+        self.assertIn("3 passes", heavy_summary)
+        self.assertIn("Note:", heavy_summary)
 
     def test_the_calibration_cut_verifies_and_decodes_to_the_squares(self):
         plan = calibration.build_calibration_job(215.9, 279.4)
@@ -300,8 +329,12 @@ class TestCli(unittest.TestCase):
             self.assertEqual(self.run_cli("sheet", "--out", str(svg))[0], 0)
             self.assertIn("<svg", svg.read_text())
         with mock.patch.object(transport, "open_transport") as opened:
-            self.assertEqual(self.run_cli("cut", "--dry-run")[0], 0)
+            code, out = self.run_cli("cut", "--dry-run", "--force", "12", "--passes", "1", "--depth", "2")
+            self.assertEqual(code, 0)
+            self.assertIn("Force 12", out)
             self.assertEqual(self.run_cli("distance-cut", "--dry-run", "--sheet", "A4")[0], 0)
+            with self.assertRaises(SystemExit):
+                self.run_cli("cut", "--dry-run", "--cutter", "Silhouette Cameo 3")
         self.assertEqual(opened.call_count, 0)
 
     def test_offset_dry_run_reads_but_does_not_write(self):

@@ -128,22 +128,32 @@ REGISTRATION_PROBLEM = next(iter(CUT_PROBLEMS))
 
 # Machine calibration, stored in the cutter as Silhouette Studio stores it.
 MACHINE_CALIBRATION = {
-    "status": "Stored in the cutter. Read it to see the current values.",
-    "sheet_saved": "Saved a {sheet} calibration sheet. Print it at 100 %, with no fit-to-page.",
+    "status": "Cameo 4 only. Stored in the cutter — read it to see current values.",
+    "unsupported": "Machine calibration works with a Cameo 4 only.",
+    "reading": "Reading from cutter…",
+    "storing": "Storing in cutter…",
+    "sheet_saved": "Saved a {sheet} portrait calibration sheet. Print it at 100%, no fit-to-page.",
+    "map_saved": "Saved a {sheet} portrait distance map. Reference only — do not cut it.",
     "squares_title": "Cut Calibration Squares?",
     "squares_prompt": "Load the printed calibration sheet face-up. The cutter scans the marks, then cuts 8 squares.",
-    "squares_hint": "Measure each square's right edge from the vertical line and its bottom edge from the "
-                    "horizontal line. Right and down are positive. Enter the averages.",
+    "squares_hint": "Measure each square's right edge from the vertical line (right is +) and its bottom edge "
+                    "from the horizontal line (down is +). Enter the averages.",
     "lines_title": "Cut Distance Lines?",
-    "lines_prompt": "Registration is off. Load a full sheet aligned to the mat's top-left corner.",
-    "lines_hint": "Measure from A to B and from 1 to 2.",
-    "offset_title": "Store Offset in the Cutter?",
+    "lines_prompt": "Registration is off. Load a full sheet aligned to the mat's top-left corner.\n"
+                    "Cuts two top slits (A–B across) and two right-edge slits (1–2 along), 200 mm apart.",
+    "lines_hint": "Measure between the two top slits (A–B, across) and the two right-edge slits (1–2, along). "
+                  "Nominal is 200 mm.",
+    "offset_title": "Store Offset in Cutter?",
     "offset_prompt": "The cutter adds this to its current offset and uses it in every program.",
-    "distance_title": "Store Distances in the Cutter?",
-    "distance_prompt": "The cutter stretches or shrinks every cut by this amount, in every program.",
+    "distance_title": "Store Distances in Cutter?",
+    "distance_prompt": "The cutter adjusts scale for every cut, in every program.",
     "reset_title": "Reset Cutter Calibration?",
     "reset_prompt": "Set the cutter's offset and distance adjustment back to zero.",
-    "nothing_measured": "Enter what you measured first.",
+    "nothing_measured": "Enter a non-zero measurement first.",
     "stored": "Stored in the cutter and read back. Cut again to check.",
+    "reset_done": "Cutter calibration reset to zero and read back.",
     "read": "Read from the cutter.",
+    "software_offset_warning": "Cutline also adds a software offset ({dx:+g}, {dy:+g} mm) to every job. "
+                               "Clear it once machine calibration is set.",
+    "software_offset_hint": "Added to every job on this computer. On a Cameo 4, prefer Machine Calibration below.",
 }

@@ -34,9 +34,9 @@ import dataclasses
 import math
 import re
 import time
+from xml.sax.saxutils import escape as xml_escape
 
 from . import graphtec, importer, regmarks, template
-from .geometry import Rect
 
 OFFSET_WRITE = "TB72"      # captured: TB72,<y>,<x>
 OFFSET_READ = "TB71"       # captured reply: "    0,   10"
@@ -94,10 +94,17 @@ class MachineCalibration:
         return (f"offset X {ox:+.2f} mm, Y {oy:+.2f} mm; "
                 f"distance across {sx:+.2f} %, along {sy:+.2f} %")
 
+    def describe_rulers(self) -> str:
+        """Studio's equivalent ruler readings for the stored distance stretch."""
+        return (f"A–B {measured_distance(self.stretch_x):.1f} mm, "
+                f"1–2 {measured_distance(self.stretch_y):.1f} mm")
+
 
 def parse_pair(reply: str) -> tuple[int, int]:
     """A TB71 or FA reply, ``"    0,   10"``, as (first, second) = (y, x)."""
-    match = re.fullmatch(r"\s*(-?\d+)\s*,\s*(-?\d+)\s*", reply or "")
+    if not isinstance(reply, str):
+        raise ValueError(f"Unexpected calibration reply {reply!r}.")
+    match = re.fullmatch(r"\s*(-?\d+)\s*,\s*(-?\d+)\s*", reply)
     if not match:
         raise ValueError(f"Unexpected calibration reply {reply!r}.")
     return int(match.group(1)), int(match.group(2))
@@ -138,7 +145,9 @@ def stretch_units(measured_mm: float, expected_mm: float = SEPARATION_MM, curren
     stored the cut was made with it, so the new factor carries it forward.
     """
     _finite(measured_mm, expected_mm)
-    if expected_mm <= 0 or not distance_in_range(measured_mm, expected_mm):
+    if expected_mm <= 0:
+        raise ValueError("Use a positive distance between the test lines.")
+    if not distance_in_range(measured_mm, expected_mm):
         low, high = expected_mm * (1 - DISTANCE_SPREAD), expected_mm * (1 + DISTANCE_SPREAD)
         raise ValueError(f"{measured_mm:g} mm is outside {low:g}–{high:g} mm. "
                          "Measure between the cuts again.")
@@ -147,6 +156,8 @@ def stretch_units(measured_mm: float, expected_mm: float = SEPARATION_MM, curren
 
 
 def distance_in_range(measured_mm: float, expected_mm: float = SEPARATION_MM) -> bool:
+    if expected_mm <= 0:
+        return False
     return abs(measured_mm / expected_mm - 1) <= DISTANCE_SPREAD + 1e-12
 
 
@@ -184,13 +195,111 @@ def target_for(current: MachineCalibration, kind: str, *, x=None, y=None, across
 
 
 def nothing_measured(kind: str, *, x=None, y=None, across=None, along=None,
-                     separation: float = SEPARATION_MM) -> bool:
+                     separation: float = SEPARATION_MM, absolute: bool = False,
+                     current: MachineCalibration | None = None) -> bool:
     """True when the readings would store what is already there."""
+    if absolute and kind in ("offset", "distance"):
+        if current is None:
+            return False
+        try:
+            target = target_for(current, kind, x=x, y=y, across=across, along=along,
+                                separation=separation, absolute=True)
+        except ValueError:
+            return False
+        return target == current
     if kind == "offset":
-        return not x and not y
+        return (x is None or offset_units(x) == 0) and (y is None or offset_units(y) == 0)
     if kind == "distance":
-        return all(v is None or v == separation for v in (across, along))
+        return all(v is None or abs(v - separation) < 1e-9 for v in (across, along))
     return False
+
+
+def cut_summary(plan) -> str:
+    """Summary of the active sheet and blade settings for cut confirmations."""
+    s = plan.settings
+    depth = f", Depth {s.depth}" if s.depth is not None else ""
+    passes = f"{s.passes} pass" if s.passes == 1 else f"{s.passes} passes"
+    line = (f"{plan.grid.sheet_name} portrait · {plan.preset.name} · "
+            f"Holder {s.holder}, Force {s.force}, Speed {s.speed}, {passes}{depth}")
+    cautions = []
+    if s.holder != 1:
+        cautions.append(f"Holder {s.holder} is selected (Studio calibrates Tool 1)")
+    if s.passes > 1:
+        cautions.append(f"{s.passes} passes are active")
+    if cautions:
+        line += "\nNote: " + "; ".join(cautions) + ". Check Cut Settings before cutting plain paper."
+    return line
+
+
+def distance_readout(across: float, along: float, *, current: MachineCalibration | None = None,
+                     separation: float = SEPARATION_MM, absolute: bool = False) -> str:
+    """Live percentage readout for Distance Adjustment, matching Studio's display."""
+    base = MachineCalibration() if (absolute or current is None) else current
+    sx = stretch_units(across, separation, base.stretch_x) / 100
+    sy = stretch_units(along, separation, base.stretch_y) / 100
+    prefix = "New stretch" if (absolute or current is not None) else "Adjustment"
+    return f"{prefix}: across {sx:+.2f} %, along {sy:+.2f} %"
+
+
+def store_preview(kind: str, readings: dict, current: MachineCalibration | None = None,
+                  separation: float = SEPARATION_MM, *, absolute: bool = False) -> str:
+    """Plain-language summary of what Store/Reset will write into the cutter."""
+    if kind == "reset":
+        if current is not None and not current.is_zero:
+            return (f"Current: {current.describe()}.\n"
+                    "Set the cutter's offset and distance adjustment back to zero.")
+        return "Set the cutter's offset and distance adjustment back to zero."
+    if kind == "offset":
+        dx, dy = readings.get("x") or 0.0, readings.get("y") or 0.0
+        if absolute:
+            target = target_for(current or MachineCalibration(), "offset",
+                                x=readings.get("x"), y=readings.get("y"), absolute=True)
+            errors = value_errors(target)
+            if errors:
+                raise ValueError(errors[0])
+            tx, ty = target.offset_mm
+            lines = [f"Set the cutter's offset directly to X {tx:+.2f} mm, Y {ty:+.2f} mm."]
+            if current is not None:
+                cx, cy = current.offset_mm
+                lines.append(f"Previous offset: X {cx:+.2f} mm, Y {cy:+.2f} mm.")
+        else:
+            lines = [f"Add X {dx:+.2f} mm, Y {dy:+.2f} mm to the cutter's offset."]
+            if current is not None:
+                target = target_for(current, "offset", x=readings.get("x"), y=readings.get("y"))
+                errors = value_errors(target)
+                if errors:
+                    raise ValueError(errors[0])
+                (cx, cy), (tx, ty) = current.offset_mm, target.offset_mm
+                lines.append(f"Stored offset: X {cx:+.2f} → {tx:+.2f} mm, Y {cy:+.2f} → {ty:+.2f} mm.")
+        lines.append("Used in every program.")
+        return "\n".join(lines)
+    if kind == "distance":
+        across = readings.get("across", separation)
+        along = readings.get("along", separation)
+        if absolute:
+            target = target_for(current or MachineCalibration(), "distance",
+                                across=across, along=along, separation=separation, absolute=True)
+            errors = value_errors(target)
+            if errors:
+                raise ValueError(errors[0])
+            tx, ty = target.stretch_percent
+            lines = [f"Set distance adjustment directly from A–B {across:.1f} mm ({tx:+.2f} %), "
+                     f"1–2 {along:.1f} mm ({ty:+.2f} %)."]
+            if current is not None:
+                cx, cy = current.stretch_percent
+                lines.append(f"Previous distance: across {cx:+.2f} %, along {cy:+.2f} %.")
+        else:
+            lines = [f"Measured A–B (across) {across:.1f} mm, 1–2 (along) {along:.1f} mm."]
+            if current is not None:
+                target = target_for(current, "distance", across=across, along=along, separation=separation)
+                errors = value_errors(target)
+                if errors:
+                    raise ValueError(errors[0])
+                (cx, cy), (tx, ty) = current.stretch_percent, target.stretch_percent
+                lines.append(f"Stored distance: across {cx:+.2f} % → {tx:+.2f} %, along {cy:+.2f} % → {ty:+.2f} %.")
+        lines.append("The cutter adjusts scale for every cut, in every program.")
+        return "\n".join(lines)
+    raise ValueError(f"Unknown calibration step {kind!r}.")
 
 
 def job_options(options: dict) -> dict:
@@ -249,7 +358,8 @@ def _settle(cutter, timeout_s: float = 5.0, sleep=time.sleep) -> None:
         sleep(0.2)
 
 
-def write(cutter, target: MachineCalibration, sleep=time.sleep) -> MachineCalibration:
+def write(cutter, target: MachineCalibration, sleep=time.sleep, *,
+          current: MachineCalibration | None = None) -> MachineCalibration:
     """Store `target` in the cutter and prove it by reading it back.
 
     Only the commands whose values change are sent, as Studio does.
@@ -258,7 +368,8 @@ def write(cutter, target: MachineCalibration, sleep=time.sleep) -> MachineCalibr
     errors += value_errors(target)
     if errors:
         raise ValueError(errors[0])
-    current = read(cutter)
+    if current is None:
+        current = read(cutter)
     offset, stretch = target.commands()
     if (current.offset_x, current.offset_y) != (target.offset_x, target.offset_y):
         cutter.write(graphtec.frame(offset))
@@ -285,13 +396,18 @@ class Target:
 def targets(width: float, height: float) -> tuple[Target, ...]:
     """Two columns of four crosses, as on Studio's page, inside the marks."""
     marks = regmarks.marks(width, height)
-    clear = marks.inset_mm + max(marks.length_mm, regmarks.SQUARE_MM) + CROSS_ARM_MM + EDGE_MM
-    usable_h = height - 2 * clear
-    if width < 2 * clear + 40 or usable_h < 3 * (CROSS_ARM_MM * 2 + EDGE_MM):
+    # Crosses sit in two centered columns (width/2 ± 30 mm) and must clear the
+    # full 20 mm corner marks horizontally while leaving room for the four
+    # instruction lines between rows 1 and 2.
+    mark_clear_x = marks.inset_mm + regmarks.MAX_LENGTH_MM + EDGE_MM
+    clear_y = marks.inset_mm + regmarks.SQUARE_MM + CROSS_ARM_MM + EDGE_MM
+    usable_h = height - 2 * clear_y
+    text_gap = 6 + (len(INSTRUCTIONS) - 1) * 4 + 4
+    if width < 2 * (mark_clear_x + 30.0 + CROSS_ARM_MM) or usable_h < 3 * (CROSS_ARM_MM * 2 + text_gap):
         raise ValueError("The calibration sheet needs Letter or A4 paper or larger.")
     xs = (width / 2 - 30.0, width / 2 + 30.0)
     rows = 4
-    ys = [clear + usable_h * i / (rows - 1) for i in range(rows)]
+    ys = [clear_y + usable_h * i / (rows - 1) for i in range(rows)]
     return tuple(Target(i * 2 + j + 1, x, y) for i, y in enumerate(ys) for j, x in enumerate(xs))
 
 
@@ -422,12 +538,12 @@ def calibration_sheet_svg(plan) -> str:
            f'<svg xmlns="http://www.w3.org/2000/svg" version="1.1" width="{_n(width)}mm" '
            f'height="{_n(height)}mm" viewBox="0 0 {_n(width)} {_n(height)}">',
            '  <title>Cutline calibration sheet</title>',
-           '  <desc>PRINT AT 100 %. Not a cut file. ' + plan.marks.describe() + '</desc>']
+           '  <desc>PRINT AT 100 %. Not a cut file. ' + xml_escape(plan.marks.describe()) + '</desc>']
     for x, y, w, h, colour in rects:
         out.append(f'  <rect x="{_n(x)}" y="{_n(y)}" width="{_n(w)}" height="{_n(h)}" fill="{hexcolour(colour)}"/>')
     for x, y, size, text, colour in texts:
         out.append(f'  <text x="{_n(x)}" y="{_n(y)}" font-family="Helvetica, Arial, sans-serif" '
-                   f'font-size="{_n(size)}" fill="{hexcolour(colour)}">{text}</text>')
+                   f'font-size="{_n(size)}" fill="{hexcolour(colour)}">{xml_escape(text)}</text>')
     out.append('</svg>')
     return "\n".join(out) + "\n"
 
@@ -437,22 +553,21 @@ def calibration_sheet_pdf(plan) -> bytes:
     width, height = plan.grid.sheet_w_mm, plan.grid.sheet_h_mm
     rects, texts = sheet_items(plan)
     pt = 72 / 25.4
-    num = lambda v: f"{v:.3f}".rstrip("0").rstrip(".") or "0"
-    rgb = lambda c: " ".join(num(v / 255) for v in c)
+    rgb = lambda c: " ".join(_n(v / 255) for v in c)
     # PDF measures up from the bottom-left; the sheet measures down from the top.
-    ops = [f"{num(pt)} 0 0 {num(-pt)} 0 {num(height * pt)} cm"]
+    ops = [f"{_n(pt)} 0 0 {_n(-pt)} 0 {_n(height * pt)} cm"]
     for x, y, w, h, colour in rects:
-        ops.append(f"{rgb(colour)} rg {num(x)} {num(y)} {num(w)} {num(h)} re f")
+        ops.append(f"{rgb(colour)} rg {_n(x)} {_n(y)} {_n(w)} {_n(h)} re f")
     for x, y, size, text, colour in texts:
         escaped = text.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
         # Undo the flip for the glyphs so the text reads upright.
-        ops.append(f"BT {rgb(colour)} rg /F1 1 Tf {num(size)} 0 0 {num(-size)} {num(x)} {num(y)} Tm "
+        ops.append(f"BT {rgb(colour)} rg /F1 1 Tf {_n(size)} 0 0 {_n(-size)} {_n(x)} {_n(y)} Tm "
                    f"({escaped}) Tj ET")
-    stream = "\n".join(ops).encode("latin-1")
+    stream = "\n".join(ops).encode("cp1252")
     objects = [
         b"<< /Type /Catalog /Pages 2 0 R >>",
         b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-        (f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {num(width * pt)} {num(height * pt)}] "
+        (f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {_n(width * pt)} {_n(height * pt)}] "
          f"/Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>").encode(),
         b"<< /Length %d >>\nstream\n" % len(stream) + stream + b"\nendstream",
         b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",

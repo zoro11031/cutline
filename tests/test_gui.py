@@ -2752,13 +2752,12 @@ class TestDesignWorkspace(unittest.TestCase):
                 refresh.assert_not_called()
 
 
-@unittest.skipUnless(gui is not None, 'PyGObject is not installed')
 @unittest.skipUnless(gui is not None, 'GTK and PyGObject are required')
 class TestMachineCalibrationGtk(unittest.TestCase):
     setUp = TestDesignWorkspace.setUp
     make_window = TestDesignWorkspace.make_window
 
-    def test_reads_stores_and_resets_through_the_cutter(self):
+    def test_reads_stores_resets_and_cuts_through_the_cutter(self):
         from contextlib import nullcontext
         from cutline.calibration import MachineCalibration
         from tests.test_calibration import SimulatedCutter
@@ -2772,26 +2771,61 @@ class TestMachineCalibrationGtk(unittest.TestCase):
             def start(self):
                 self.target()
 
-        def confirm(_kind, then, _label, destructive=False):
+        confirmed = []
+
+        def confirm(kind, then, label, *, body=None, destructive=False):
+            confirmed.append((kind, label, body, destructive))
             then()
 
         with mock.patch.object(gui.threading, "Thread", Now), \
              mock.patch.object(gui.GLib, "idle_add", lambda fn, *a: fn(*a)), \
              mock.patch.object(gui.cutters, "open_link", return_value=nullcontext(cutter)), \
-             mock.patch.object(win, "machine_ready", return_value=True), \
+             mock.patch.object(gui.cutters, "usb_refusal", return_value=""), \
+             mock.patch.object(win, "_connection", return_value=("auto", (1, 2))), \
              mock.patch.object(win, "_machine_confirm", side_effect=confirm), \
              mock.patch.object(win, "toast") as toast:
             win.read_machine_calibration()
             self.assertIn("X +0.50 mm", win.machine_status.get_subtitle())
+            self.assertIn("A–B 200.0 mm", win.machine_status.get_subtitle())
             win.r_machine_x.set_value(-0.5)
             win.store_machine_calibration("offset")
             self.assertEqual(cutter.stored.offset_x, 0)
+            self.assertEqual(toast.call_args.args[0], gui.MACHINE_CALIBRATION["stored"])
+            self.assertIn("+0.50 → +0.00 mm", confirmed[-1][2])
             win.r_machine_along.set_value(198.5)
             win.store_machine_calibration("distance")
             self.assertEqual(cutter.stored.stretch_y, 76)
+            # Studio ruler (absolute) mode prefills from stored values and writes directly.
+            win.r_machine_absolute.set_active(True)
+            self.assertAlmostEqual(win.r_machine_y.get_value(), -0.3, places=2)
+            self.assertAlmostEqual(win.r_machine_along.get_value(), 198.5, places=1)
+            win.r_machine_x.set_value(0.25)
+            win.store_machine_calibration("offset")
+            self.assertEqual(cutter.stored.offset_x, 5)
             win.store_machine_calibration("reset")
             self.assertEqual(cutter.stored, MachineCalibration())
-        self.assertEqual(toast.call_args.args[0], gui.MACHINE_CALIBRATION["stored"])
+            self.assertEqual(toast.call_args.args[0], gui.MACHINE_CALIBRATION["reset_done"])
+            win.cut_calibration_squares()
+            win.cut_distance_lines()
+            self.assertEqual(confirmed[-2][1], "Cut")
+            self.assertTrue(confirmed[-2][3])
+            self.assertIn("Force", confirmed[-2][2])
+            # Unsupported model is refused before cutting.
+            win.r_cutter.set_selected(
+                [d.name for d in gui.graphtec.DEVICES].index("Silhouette Cameo 3"))
+            count_before = len(confirmed)
+            win.cut_calibration_squares()
+            self.assertEqual(len(confirmed), count_before)
+            self.assertIn("Cameo 4 only", toast.call_args.args[0])
+
+    def test_software_offset_warning_and_clear(self):
+        win = self.make_window()
+        win.r_cal_x.set_value(0.5)
+        win.on_save_calibration()
+        self.assertTrue(win.machine_offset_warning.get_visible())
+        win.clear_software_offset()
+        self.assertFalse(win.machine_offset_warning.get_visible())
+        self.assertEqual(gui.config.cut_offset(), (0.0, 0.0))
 
 
 class TestOpenDialogs(unittest.TestCase):

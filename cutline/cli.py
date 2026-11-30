@@ -816,9 +816,13 @@ def _calibration_sheet_size(args):
 
 
 def _calibration_options(args):
-    return dict(cutter=args.cutter or "Silhouette Cameo 4", preset_name=args.preset,
-                blade_options=advanced_settings(args), mat=args.mat,
-                end_position=args.end_position, end_feed_mm=args.feed_mm)
+    options = dict(cutter=args.cutter or "Silhouette Cameo 4", preset_name=args.preset,
+                   force=getattr(args, "force", None), speed=getattr(args, "speed", None),
+                   passes=getattr(args, "passes", None), blade_options=advanced_settings(args),
+                   mat=args.mat, end_position=args.end_position, end_feed_mm=args.feed_mm)
+    if getattr(args, "depth", None) is not None:
+        options["depth"] = None if args.depth == -1 else args.depth
+    return options
 
 
 def _calibration_plan(args):
@@ -846,6 +850,10 @@ def _calibrate_sheet(args):
 
 
 def _send_calibration_job(args, plan, prompt):
+    from . import calibration
+    errors = calibration.machine_errors(plan.device, True)
+    if errors:
+        fail(errors[0])
     if args.dump:
         pathlib.Path(args.dump).write_bytes(plan.stream)
         say(f"stream {args.dump} ({len(plan.stream):,} bytes)", style="bold green")
@@ -860,6 +868,9 @@ def _send_calibration_job(args, plan, prompt):
             say(f"\n{exc}", style="bold red")
             fail("No way to reach the cutter. Use --dry-run.")
         with tr as cutter:
+            errors = calibration.machine_errors(cutter.device, cutter.can_read)
+            if errors:
+                fail(errors[0])
             if cutter.can_read:
                 state = cutter.status()
                 if state != "ready":
@@ -876,9 +887,11 @@ def _send_calibration_job(args, plan, prompt):
 
 
 def _calibrate_cut(args):
+    from . import calibration
     plan = _calibration_plan(args)
     say(f"\nCalibration cut: 8 squares on {args.sheet}, registration {plan.marks.describe()}",
         style="bold")
+    say(f"Settings: {calibration.cut_summary(plan)}", style="dim")
     say("No standing offset is applied; this sheet measures the machine as it is.", style="dim")
     dx, dy = config.cut_offset()
     if dx or dy:
@@ -902,6 +915,7 @@ def _calibrate_distance_cut(args):
         fail("The distance test lines did not verify.")
     say(f"\nDistance test: A and B {lines.separation:g} mm apart across the mat, "
         f"1 and 2 {lines.separation:g} mm apart along it.", style="bold")
+    say(f"Settings: {calibration.cut_summary(plan)}", style="dim")
     say("Registration is off. Put a full sheet on the mat, aligned to its top-left corner.", style="dim")
     if args.out:
         calibration.write_distance_map(args.out, lines)
@@ -1346,10 +1360,7 @@ def main(argv=None):
 
     def sheet_args(mp, separation=False):
         mp.add_argument("--sheet", default=config.DEFAULT_SHEET, choices=sorted(geometry.SHEETS))
-        mp.add_argument("--cutter")
-        mp.add_argument("--preset", default=config.DEFAULT_PRESET)
-        advanced_cut_args(mp)
-        media_handling_args(mp)
+        common_cut_args(mp)
         if separation:
             mp.add_argument("--separation", type=float, default=200.0, metavar="MM",
                            help="distance between the test lines (Studio uses 200 mm)")

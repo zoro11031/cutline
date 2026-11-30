@@ -638,6 +638,8 @@ class Window(Adw.ApplicationWindow):
         self.tool_selection = tooling.ToolSelection()
         self.tools_connection = None
         self.corrected_tools = None
+        self._machine_cal = None
+        self._machine_cal_connection = None
         self._bundle_locked = False
         self._job_locked = False
         self._job_control_states = {}
@@ -1622,8 +1624,11 @@ class Window(Adw.ApplicationWindow):
         self.guide_button(help_group, "Troubleshoot a Cut…", self.troubleshoot_cut)
         extras.append(help_group)
 
+        advanced.append(self.build_machine_calibration())
+
         gcal = Adw.PreferencesGroup(
-            title="Calibration", description="Use a pen test to measure how far to shift the cut.")
+            title="Software Offset (Cutline only)",
+            description=MACHINE_CALIBRATION["software_offset_hint"])
         dx, dy = config.cut_offset()
         self.r_cal_x = _spin("Offset X", -5, 5, dx, 0.05, 2,
                              subtitle="mm, positive is right")
@@ -1631,8 +1636,8 @@ class Window(Adw.ApplicationWindow):
                              subtitle="mm, positive is down")
         gcal.add(self.r_cal_x)
         gcal.add(self.r_cal_y)
-        save_cal = Adw.ActionRow(title="Save calibration",
-                                 subtitle="Applied to every job afterwards")
+        save_cal = Adw.ActionRow(title="Save software offset",
+                                 subtitle="Applied to every job afterwards on this computer")
         cal_btn = Gtk.Button(label="Save")
         cal_btn.set_valign(Gtk.Align.CENTER)
         cal_btn.connect("clicked", self.on_save_calibration)
@@ -1641,7 +1646,6 @@ class Window(Adw.ApplicationWindow):
         advanced.append(gcal)
         for r in (self.r_cal_x, self.r_cal_y):
             r.connect("notify::value", self.on_changed)
-        advanced.append(self.build_machine_calibration())
 
         gtest = Adw.PreferencesGroup(
             title="Test-Cut Matrix",
@@ -3116,6 +3120,15 @@ class Window(Adw.ApplicationWindow):
         dy = round(self.r_cal_y.get_value(), 3)
         config.save_cut_offset(dx, dy)
         self.toast(f"Calibration saved: {dx:+g}, {dy:+g} mm")
+        self.update_machine_calibration()
+        self.rebuild()
+
+    def clear_software_offset(self, *_a):
+        config.save_cut_offset(0.0, 0.0)
+        self.r_cal_x.set_value(0.0)
+        self.r_cal_y.set_value(0.0)
+        self.toast("Cutline software offset cleared.")
+        self.update_machine_calibration()
         self.rebuild()
 
     @staticmethod
@@ -3402,49 +3415,81 @@ class Window(Adw.ApplicationWindow):
 
     # ---- machine calibration, stored in the cutter ------------------------
     def build_machine_calibration(self):
-        group = Adw.PreferencesGroup(
-            title="Machine Calibration",
-            description="Silhouette Studio's Calibration and Distance Adjustment, stored in the cutter.")
+        self._machine_cal = None
+        self._machine_cal_connection = None
         self.machine_buttons = []
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
 
-        def action(title, subtitle, label, callback):
+        def action(group, title, subtitle, label, callback, *, destructive=False):
             row = Adw.ActionRow(title=title, subtitle=subtitle)
             row.set_subtitle_lines(0)
             button = Gtk.Button(label=label)
             button.set_valign(Gtk.Align.CENTER)
+            if destructive:
+                button.add_css_class("destructive-action")
             button.connect("clicked", lambda *_: callback())
             row.add_suffix(button)
             group.add(row)
             return row, button
 
-        self.machine_status, read = action("In the cutter", MACHINE_CALIBRATION["status"],
+        status_group = Adw.PreferencesGroup(
+            title="Machine Calibration",
+            description="Silhouette Studio's Calibration and Distance Adjustment, stored in the cutter (Cameo 4 only).")
+        self.machine_status, read = action(status_group, "In the cutter", MACHINE_CALIBRATION["status"],
                                            "Read From Cutter", self.read_machine_calibration)
-        _, sheet = action("Calibration sheet", "Print it at 100 %.", "Save Calibration Sheet…",
-                          self.save_calibration_sheet)
-        _, squares = action("Calibration squares", "Scans the marks, then cuts eight squares.",
-                            "Cut Calibration Squares…", self.cut_calibration_squares)
+        self.machine_offset_warning, _ = action(
+            status_group, "Software offset active", "", "Clear Software Offset", self.clear_software_offset)
+        self.machine_offset_warning.set_visible(False)
+        self.r_machine_absolute = Adw.SwitchRow(
+            title="Set exact values directly (Studio rulers)",
+            subtitle="Replace stored values instead of adding what you measured.")
+        self.r_machine_absolute.connect("notify::active", self.on_machine_mode_changed)
+        status_group.add(self.r_machine_absolute)
+        box.append(status_group)
+
+        offset_group = Adw.PreferencesGroup(title="1. Offset Calibration")
+        self.machine_sheet_row, _sheet = action(
+            offset_group, "Calibration sheet", "Print it at 100%, no fit-to-page.",
+            "Save Sheet…", self.save_calibration_sheet)
+        _, squares = action(offset_group, "Calibration squares", "Scans the marks, then cuts eight squares.",
+                            "Cut Squares…", self.cut_calibration_squares)
         self.r_machine_x = _spin("Measured X (mm)", -2, 2, 0, 0.05, 2, subtitle="right of the line is positive")
         self.r_machine_y = _spin("Measured Y (mm)", -2, 2, 0, 0.05, 2, subtitle="below the line is positive")
-        group.add(self.r_machine_x)
-        group.add(self.r_machine_y)
+        offset_group.add(self.r_machine_x)
+        offset_group.add(self.r_machine_y)
         hint = Adw.ActionRow(title="How to measure", subtitle=MACHINE_CALIBRATION["squares_hint"])
         hint.set_subtitle_lines(0)
-        group.add(hint)
-        _, offset = action("Offset", "Adds the measured offset to the cutter's value.",
+        offset_group.add(hint)
+        _, offset = action(offset_group, "Store offset", "Updates the cutter's stored offset.",
                            "Store Offset in Cutter…", lambda: self.store_machine_calibration("offset"))
-        _, lines = action("Distance lines", "A–B and 1–2, 200 mm apart, registration off.",
+        box.append(offset_group)
+
+        distance_group = Adw.PreferencesGroup(title="2. Distance Adjustment")
+        _, _map = action(distance_group, "Distance map", "Reference SVG showing A–B (top) and 1–2 (right).",
+                         "Save Distance Map…", self.save_distance_map)
+        _, lines = action(distance_group, "Distance lines",
+                          "Two top slits (A–B across) and two right-edge slits (1–2 along), 200 mm apart.",
                           "Cut Distance Lines…", self.cut_distance_lines)
-        self.r_machine_across = _spin("A–B measured (mm)", 196, 204, 200, 0.1, 1,
-                                      subtitle=MACHINE_CALIBRATION["lines_hint"])
-        self.r_machine_along = _spin("1–2 measured (mm)", 196, 204, 200, 0.1, 1)
-        group.add(self.r_machine_across)
-        group.add(self.r_machine_along)
-        _, distance = action("Distance adjustment", "Stretches or shrinks every cut.",
+        self.r_machine_across = _spin("A–B across top (mm)", 196, 204, 200, 0.1, 1,
+                                      subtitle="between the two top slits")
+        self.r_machine_along = _spin("1–2 along right (mm)", 196, 204, 200, 0.1, 1,
+                                     subtitle="between the two right-edge slits")
+        self.r_machine_across.connect("notify::value", lambda *_: self.update_machine_distance_preview())
+        self.r_machine_along.connect("notify::value", lambda *_: self.update_machine_distance_preview())
+        distance_group.add(self.r_machine_across)
+        distance_group.add(self.r_machine_along)
+        self.machine_distance_preview = Adw.ActionRow(
+            title="Distance preview", subtitle=MACHINE_CALIBRATION["lines_hint"])
+        self.machine_distance_preview.set_subtitle_lines(0)
+        distance_group.add(self.machine_distance_preview)
+        _, distance = action(distance_group, "Store distances", "Adjusts scale for every cut.",
                              "Store Distances in Cutter…", lambda: self.store_machine_calibration("distance"))
-        _, reset = action("Reset", MACHINE_CALIBRATION["reset_prompt"], "Reset Cutter Calibration…",
-                          lambda: self.store_machine_calibration("reset"))
+        _, reset = action(distance_group, "Reset", MACHINE_CALIBRATION["reset_prompt"],
+                          "Reset Cutter Calibration…", lambda: self.store_machine_calibration("reset"),
+                          destructive=True)
+        box.append(distance_group)
         self.machine_buttons = [read, squares, offset, lines, distance, reset]
-        return group
+        return box
 
     def calibration_sheet_name(self):
         name = self._text(self.r_sheet)
@@ -3461,22 +3506,102 @@ class Window(Adw.ApplicationWindow):
         return machine_calibration.build_distance_job(
             *self.calibration_sheet_size(), **machine_calibration.job_options(self.options()))[1]
 
+    def machine_calibration_reason(self, connection=None):
+        connection = self._connection() if connection is None else connection
+        if self._sending or self._checking_status or self._job_locked:
+            return "Wait for the current cutter action to finish."
+        if self.selected_cutter() in cutters.LEGACY:
+            return f"{self.selected_cutter()} isn't supported yet. {MACHINE_CALIBRATION['unsupported']}"
+        device = graphtec.device_by_name(self._text(self.r_cutter))
+        errors = machine_calibration.machine_errors(device, True)
+        if errors:
+            return errors[0]
+        if not connection[1]:
+            return "Connect a Cameo 4 first."
+        wireless = cutters.wireless_refusal(connection, self.verified_wireless)
+        if wireless:
+            return wireless
+        return ""
+
     def machine_ready(self):
-        return (not (self._sending or self._checking_status or self._job_locked)
-                and bool(self._connection()[1]) and self.wireless_ready())
+        return not self.machine_calibration_reason()
+
+    def format_machine_status(self, stored=None):
+        if stored is not None:
+            return f"{stored.describe()} ({stored.describe_rulers()})"
+        device = graphtec.device_by_name(self._text(self.r_cutter))
+        if (self.selected_cutter() in cutters.LEGACY
+                or device.product_id not in machine_calibration.CAPTURED_PRODUCT_IDS):
+            return MACHINE_CALIBRATION["unsupported"]
+        return MACHINE_CALIBRATION["status"]
+
+    def reset_machine_calibration_status(self):
+        self._machine_cal = None
+        self._machine_cal_connection = None
+        if hasattr(self, "machine_status"):
+            self.machine_status.set_subtitle(self.format_machine_status())
+
+    def sync_machine_inputs(self, stored=None):
+        if self.r_machine_absolute.get_active() and stored is not None:
+            ox, oy = stored.offset_mm
+            across = round(machine_calibration.measured_distance(stored.stretch_x), 1)
+            along = round(machine_calibration.measured_distance(stored.stretch_y), 1)
+            self.r_machine_x.set_value(ox)
+            self.r_machine_y.set_value(oy)
+            self.r_machine_across.set_value(across)
+            self.r_machine_along.set_value(along)
+        elif not self.r_machine_absolute.get_active():
+            self.r_machine_x.set_value(0)
+            self.r_machine_y.set_value(0)
+            self.r_machine_across.set_value(200)
+            self.r_machine_along.set_value(200)
+        self.update_machine_distance_preview()
+
+    def on_machine_mode_changed(self, *_args):
+        known = self._machine_cal if self._machine_cal_connection == self._connection() else None
+        self.sync_machine_inputs(known)
+
+    def update_machine_distance_preview(self):
+        if not hasattr(self, "machine_distance_preview"):
+            return
+        known = self._machine_cal if self._machine_cal_connection == self._connection() else None
+        readout = machine_calibration.distance_readout(
+            self.r_machine_across.get_value(), self.r_machine_along.get_value(),
+            current=known, absolute=self.r_machine_absolute.get_active())
+        self.machine_distance_preview.set_subtitle(f"{readout}. {MACHINE_CALIBRATION['lines_hint']}")
 
     def update_machine_calibration(self):
-        ready = self.machine_ready()
+        connection = self._connection()
+        reason = self.machine_calibration_reason(connection)
         for button in getattr(self, "machine_buttons", ()):
-            button.set_sensitive(ready)
+            button.set_sensitive(not reason)
+            button.set_tooltip_text(reason or None)
+        if hasattr(self, "machine_sheet_row"):
+            self.machine_sheet_row.set_subtitle(
+                f"{self.calibration_sheet_name()} portrait · Print at 100%, no fit-to-page.")
+        if hasattr(self, "machine_offset_warning"):
+            dx, dy = config.cut_offset()
+            has_offset = bool(dx or dy)
+            self.machine_offset_warning.set_visible(has_offset)
+            if has_offset:
+                self.machine_offset_warning.set_subtitle(
+                    MACHINE_CALIBRATION["software_offset_warning"].format(dx=dx, dy=dy))
+        if hasattr(self, "machine_status") and not self._checking_status:
+            if self._machine_cal_connection != connection:
+                self._machine_cal = None
+                self._machine_cal_connection = None
+            known = self._machine_cal if self._machine_cal_connection == connection else None
+            self.machine_status.set_subtitle(self.format_machine_status(known))
+        self.update_machine_distance_preview()
 
-    def _machine_confirm(self, kind, then, label, destructive=False):
+    def _machine_confirm(self, kind, then, label, *, body=None, destructive=False):
         dialog = Adw.AlertDialog(heading=MACHINE_CALIBRATION[f"{kind}_title"],
-                                 body=MACHINE_CALIBRATION[f"{kind}_prompt"])
+                                 body=MACHINE_CALIBRATION[f"{kind}_prompt"] if body is None else body)
         dialog.add_response("cancel", "Cancel")
         dialog.add_response("ok", label)
         dialog.set_response_appearance("ok", Adw.ResponseAppearance.DESTRUCTIVE if destructive
                                        else Adw.ResponseAppearance.SUGGESTED)
+        dialog.set_close_response("cancel")
         dialog.set_default_response("cancel")
         dialog.connect("response", lambda _d, response: then() if response == "ok" else None)
         dialog.present(self)
@@ -3507,6 +3632,29 @@ class Window(Adw.ApplicationWindow):
 
         dialog.save(self, None, chosen)
 
+    def save_distance_map(self):
+        try:
+            lines = machine_calibration.distance_lines(*self.calibration_sheet_size())
+        except ValueError as error:
+            self.toast(str(error))
+            return
+        dialog = Gtk.FileDialog(title="Save Distance Map", initial_name="distance-map.svg")
+
+        def chosen(chooser, result):
+            try:
+                path = chooser.save_finish(result).get_path()
+                if path is None:
+                    return
+                machine_calibration.write_distance_map(path, lines)
+            except GLib.Error:
+                return
+            except OSError as error:
+                self.toast(str(error))
+            else:
+                self.toast(MACHINE_CALIBRATION["map_saved"].format(sheet=self.calibration_sheet_name()))
+
+        dialog.save(self, None, chosen)
+
     def cut_calibration_squares(self):
         self.send_calibration_cut(self.build_calibration_squares, "squares", "Calibration cut sent")
 
@@ -3514,8 +3662,10 @@ class Window(Adw.ApplicationWindow):
         self.send_calibration_cut(self.build_distance_lines, "lines", "Distance lines sent")
 
     def send_calibration_cut(self, build, kind, success):
-        if not self.machine_ready():
-            self.toast("Connect an available cutter first.")
+        connection = self._connection()
+        reason = self.machine_calibration_reason(connection)
+        if reason:
+            self.toast(reason)
             return
         try:
             plan = build()
@@ -3525,7 +3675,10 @@ class Window(Adw.ApplicationWindow):
         if plan.blocked:
             self.toast(plan.blocked[0])
             return
-        connection = self._connection()
+        refusal = cutters.usb_refusal(connection, plan.device, self.selected_cutter())
+        if refusal:
+            self.toast(refusal)
+            return
 
         def send():
             if not self.machine_ready() or self._connection() != connection:
@@ -3535,12 +3688,17 @@ class Window(Adw.ApplicationWindow):
             if refusal:
                 self.toast(refusal)
                 return
+            self.lock_job_controls(True)
+            self.guide.moved()
             self._sending = True
             self.update_send_actions()
 
             def work():
                 try:
                     with cutters.open_link(connection, plan.device) as cutter:
+                        errors = machine_calibration.machine_errors(cutter.device, cutter.can_read)
+                        if errors:
+                            raise ValueError(errors[0])
                         if cutter.can_read:
                             state = cutter.status()
                             if state != "ready":
@@ -3554,46 +3712,69 @@ class Window(Adw.ApplicationWindow):
 
             threading.Thread(target=work, daemon=True).start()
 
-        self._machine_confirm(kind, send, "Cut", destructive=True)
+        body = f"{MACHINE_CALIBRATION[f'{kind}_prompt']}\n\n{machine_calibration.cut_summary(plan)}"
+        self._machine_confirm(kind, send, "Cut", body=body, destructive=True)
 
     def read_machine_calibration(self):
         self.run_machine_calibration(None)
 
     def store_machine_calibration(self, kind):
+        if not self.machine_ready():
+            self.toast(self.machine_calibration_reason() or "Connect an available cutter first.")
+            return
+        absolute = self.r_machine_absolute.get_active()
         readings = dict(x=self.r_machine_x.get_value(), y=self.r_machine_y.get_value(),
                         across=self.r_machine_across.get_value(), along=self.r_machine_along.get_value())
         if kind == "offset":
             readings.update(across=None, along=None)
         elif kind == "distance":
             readings.update(x=None, y=None)
-        if machine_calibration.nothing_measured(kind, **readings):
+        known = self._machine_cal if self._machine_cal_connection == self._connection() else None
+        if machine_calibration.nothing_measured(kind, absolute=absolute, current=known, **readings):
             self.toast(MACHINE_CALIBRATION["nothing_measured"])
             return
-        self._machine_confirm(kind, lambda: self.run_machine_calibration(kind, readings),
-                              "Reset" if kind == "reset" else "Store", destructive=kind == "reset")
+        try:
+            body = machine_calibration.store_preview(kind, readings, current=known, absolute=absolute)
+        except ValueError as error:
+            self.toast(str(error))
+            return
+        self._machine_confirm(
+            kind, lambda: self.run_machine_calibration(kind, readings, absolute=absolute),
+            "Reset" if kind == "reset" else "Store", body=body, destructive=kind == "reset")
 
-    def run_machine_calibration(self, kind, readings=None):
+    def run_machine_calibration(self, kind, readings=None, *, absolute=False):
         if not self.machine_ready():
-            self.toast("Connect an available cutter first.")
+            self.toast(self.machine_calibration_reason() or "Connect an available cutter first.")
             return
         connection = self._connection()
+        previous_status = self.machine_status.get_subtitle()
         self._checking_status = True
+        self.machine_status.set_subtitle(MACHINE_CALIBRATION["reading" if kind is None else "storing"])
         self.update_send_actions()
 
         def done(stored, error):
             self._checking_status = False
-            self.update_send_actions()
             if error:
+                if self._connection() == connection:
+                    self.machine_status.set_subtitle(previous_status)
+                self.update_send_actions()
                 self.toast(error)
                 return
-            self.machine_status.set_subtitle(stored.describe())
-            if kind == "offset":
+            if self._connection() == connection:
+                self._machine_cal = stored
+                self._machine_cal_connection = connection
+                self.machine_status.set_subtitle(self.format_machine_status(stored))
+            if self.r_machine_absolute.get_active():
+                self.sync_machine_inputs(stored)
+            elif kind == "offset":
                 self.r_machine_x.set_value(0)
                 self.r_machine_y.set_value(0)
             elif kind == "distance":
                 self.r_machine_across.set_value(200)
                 self.r_machine_along.set_value(200)
-            self.toast(MACHINE_CALIBRATION["read" if kind is None else "stored"])
+            self.update_send_actions()
+            key = "read" if kind is None else "reset_done" if kind == "reset" else "stored"
+            self.toast(MACHINE_CALIBRATION[key])
 
         def work():
             try:
@@ -3603,7 +3784,9 @@ class Window(Adw.ApplicationWindow):
                         raise ValueError(errors[0])
                     current = machine_calibration.read(cutter)
                     stored = current if kind is None else machine_calibration.write(
-                        cutter, machine_calibration.target_for(current, kind, **(readings or {})))
+                        cutter, machine_calibration.target_for(
+                            current, kind, absolute=absolute, **(readings or {})),
+                        current=current)
             except Exception as exc:              # noqa: BLE001
                 GLib.idle_add(done, None, str(exc))
             else:
@@ -3915,6 +4098,8 @@ class Window(Adw.ApplicationWindow):
         if self.tools_connection is not None and self.tools_connection != self._connection():
             self.detected_tools = ()
             self.tools_connection = self.corrected_tools = None
+        if self._machine_cal_connection is not None and self._machine_cal_connection != self._connection():
+            self.reset_machine_calibration_status()
         changed = self.update_holder_labels()
         self.connection_status.set_subtitle("Not checked")
         self.scan_result.set_visible(False)
@@ -4147,7 +4332,7 @@ class Window(Adw.ApplicationWindow):
         self.update_send_actions()
         self.connection_status.set_subtitle(pending)
 
-        def done(text, device, codes):
+        def done(text, device, codes, cal=None):
             self._checking_status = False
             self.update_send_actions()
             if original != self._connection():
@@ -4191,11 +4376,18 @@ class Window(Adw.ApplicationWindow):
                 self.r_cutter.set_selected(graphtec.DEVICES.index(device))
             if codes is not None:
                 self.apply_tool_detection(codes)
+            if cal is not None and self._connection() == connection:
+                self._machine_cal = cal
+                self._machine_cal_connection = connection
+                self.machine_status.set_subtitle(self.format_machine_status(cal))
+                if self.r_machine_absolute.get_active():
+                    self.sync_machine_inputs(cal)
             self.update_send_actions()
 
         def work():
             device = None
             codes = None
+            cal = None
             try:
                 with cutters.open_link(connection) as cutter:
                     device = cutter.device
@@ -4203,13 +4395,19 @@ class Window(Adw.ApplicationWindow):
                     text = f"{device.name} · {status}"
                     if mode in bluetooth.BLUETOOTH_MODES:
                         text += f" · {cutter.firmware_version()}"
+                    if (cutter.can_read and device is not None
+                            and device.product_id in machine_calibration.CAPTURED_PRODUCT_IDS):
+                        try:
+                            cal = machine_calibration.read(cutter)
+                        except (transport.TransportError, ValueError):
+                            cal = None
             except transport.NotFound:
                 device = None
                 text = cutters.NOT_DETECTED_TEXT
             except Exception as exc:
                 device = None
                 text = f"Could not read cutter status. {exc}"
-            GLib.idle_add(done, text, device, codes)
+            GLib.idle_add(done, text, device, codes, cal)
 
         threading.Thread(target=work, daemon=True).start()
 

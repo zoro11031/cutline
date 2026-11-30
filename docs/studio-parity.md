@@ -1,13 +1,16 @@
 # Silhouette Studio parity
 
-How Cutline compares with Silhouette Studio 5.0.556.1, feature by feature, as
-of 2026-11-29.
+How Cutline compares with Silhouette Studio 5.0.556.1 and the Silhouette Studio
+5.0 User's Manual (`SS-UM-101`, 1st edition, 2024-12-01), feature by feature,
+as of 2026-11-30. Rows the manual does not describe, such as text warp,
+firmware updates, and cutting without a mat, come from Studio itself.
 
 | Mark | Meaning |
 |---|---|
 | ✅ | Works: in Cutline and checked, by the tests or on a Cameo 4. |
 | 🟡 | Partial: there with gaps, or uses an unconfirmed cutter command. |
 | ❌ | Missing. |
+| ➖ | Not applicable: out of scope, and left out of the score. |
 
 Cutline has cut several registered Print & Cut sheets on a Cameo 4 over USB
 (see [Status](status.md)). Options that drive the cutter through already
@@ -15,7 +18,7 @@ verified commands (such as path ordering, weed paths, test cuts, action
 filtering, and end position) count as working; options whose protocol
 commands are not yet confirmed on hardware stay partial.
 
-**Parity: 72.8%** (48 ✅, 22 🟡, 11 ❌ across 81 features; ✅ counts 1, 🟡 counts ½).
+**Parity: 63.9%** (46 ✅, 32 🟡, 19 ❌ across 97 features; 3 ➖ not counted; ✅ counts 1, 🟡 counts ½).
 
 ## Design walkthrough
 
@@ -43,6 +46,17 @@ and drag reordering in the undo history, persisted in version 7 template project
 Both offer a nine-point transform origin, Shift/Alt drawing constraints, and the
 Knife, Eraser, and Eyedropper tools.
 
+## Workspace and preferences
+
+| Silhouette Studio | Cutline | |
+|---|---|---|
+| Home screen and Starter / Guide mode | Setup Guide and Dial In a Material exist; no Home screen, Starter mode, or step-by-step Send Guide mode | ❌ |
+| Multiple document tabs | One project per window | ❌ |
+| Merge file, Open Recent, and Save Selection | Import Artwork merges SVG, DXF, or `.studio3` onto the page; no Open Recent or Save Selection | 🟡 |
+| Drag-and-drop files onto the canvas | Qt Design canvas accepts dropped files; GTK does not | 🟡 |
+| Reveal Cutting Mat transparency and Rotate View | Separate paper and mat grid toggles; no mat transparency slider or Rotate View | ❌ |
+| Preferences (units, defaults, theme, language) | Display units (mm / in) in both frontends and system light/dark themes; no Preferences dialog, default style overrides, or localization | 🟡 |
+
 ## Design: drawing and editing
 
 Coverage in these two sections refers to both Qt and GTK unless a row
@@ -69,32 +83,37 @@ either frontend is partial.
 | Undo, redo, cut, copy, paste, paste in front, duplicate | Both | ✅ |
 | Select All and Select Same | Both, Select Same by line or fill colour | ✅ |
 | Basic shapes library (hearts, stars, arrows…) | Keyboard-accessible Add Shape in Qt and GTK covers the basic drawing tools | 🟡 |
+| Line styles and perforated cuts (dashed/dotted, caps, print lines) | Both show solid, dashed, and dotted strokes and widths on canvas; cuts are always continuous with no dashed perforation or Print Lines toggle | 🟡 |
 
 ## Design: panels
 
 | Silhouette Studio | Cutline | |
 |---|---|---|
 | Page Setup: size, mat, registration marks | Page Setup in both panel pickers; blank designs open it in Qt | ✅ |
-| Transform: move, rotate, scale, shear, mirror | Both edit numeric selection bounds and expose flips. Qt adds shear | 🟡 |
+| Transform: move, rotate, scale, shear, mirror | Both edit numeric selection bounds, flips, and 9-point transform origin; Qt adds shear; no draggable custom Center of Rotation crosshair | 🟡 |
 | Align and distribute | Align panel | ✅ |
 | Arrange (front and back) | Object → Arrange | ✅ |
 | Group and ungroup | Both | ✅ |
-| Replicate | Both replicate in rows and columns; Qt adds directional, rotated and path copies | 🟡 |
+| Replicate | Both replicate in rows and columns; Qt adds directional, rotated, Fill Page, and path copies | 🟡 |
 | Modify: weld, subtract, intersect, divide, crop | Both expose path operations, including Subtract All and Detach Lines | ✅ |
 | Compound paths | Make and release compound paths | ✅ |
 | Offset and internal offset | Both expose offset; Qt adds a separate Internal Offset action | 🟡 |
 | Trace: threshold, high pass, outer edge, detach | Both offer Trace and Bleed and show when sticker export can proceed. Qt adds trace-area preview and trace styles | 🟡 |
-| Nesting | Qt nests to the cut area or a selected border with rotation and padding | 🟡 |
-| Text Style: fonts, size, bold, italic, spacing, justification | Qt has the Text Style panel; GTK has a Type tool with contextual font, size, and alignment and edits text in a dialog | 🟡 |
+| Nesting (Designer / Business) | Qt nests to the cut area or a selected border with rotation and padding; no non-destructive Media Layout preview, Interlock Shapes, Maintain Grain, or Whole Words | 🟡 |
+| Text Style: fonts, size, bold, italic, underline, spacing, justification | Qt has the Text Style panel; GTK has a Type tool with contextual font, size, and alignment in a dialog; no underline, mixed inline styles, or draggable wrap box | 🟡 |
 | Text on a path | Qt has Text to Path and Release Path | 🟡 |
 | Text warp | — | ❌ |
 | Line and fill colour | Line and Fill panel | ✅ |
 | Pattern and gradient fills | — | ❌ |
-| Grid and snap | Both have grid and snapping; Qt adds rulers, guides and crosshairs | 🟡 |
+| Shadow: offset, colour, transparency (Designer edition) | — | ❌ |
+| Grid and snap | Both have square grid and snapping; Qt adds isometric grid, rulers, guides, and crosshairs | 🟡 |
 | Layers | Objects supports custom names, locking, visibility, collapsible groups, drag reordering, and context menus. Full multi-level layer hierarchies remain partial. | 🟡 |
 | Image effects (brightness, colour) | — | ❌ |
-| Sketch and Rhinestone | — | ❌ |
-| Emboss | — | ❌ |
+| Sketch fills and edges | — | ❌ |
+| Rhinestones (single, multi-pattern, custom library, counts) | — | ❌ |
+| Stipple (edge, fill patterns, Stipple Trace, Stipple Tool) | — | ❌ |
+| Emboss, Score & Emboss, and Print & Emboss | — | ❌ |
+| Specialty tools (Power Engraver, Heat Pen, Leather Punch / Knife) | — | ❌ |
 
 ## Files
 
@@ -105,21 +124,25 @@ either frontend is partial.
 | Import SVG (Designer edition) | SVG import with Inkscape layers and marks in Send. Both Design frontends let you pick an Inkscape page to open or import. | ✅ |
 | Import DXF | DXF import | ✅ |
 | Export DXF | DXF export with true arcs (Studio opens it 2.84% too large) | ✅ |
-| Import PDF (Designer edition) | Open Print File on the Sheet tab checks PDF registration marks | 🟡 |
-| Place an image (PNG, JPG) | Place Image | ✅ |
-| PixScan | Import PixScan Photo; only tried on synthetic photos | 🟡 |
-| Library and Design Store | — | ❌ |
-| Cloud sync | — | ❌ |
+| Import PDF (Designer edition) | Open Print File on the Sheet tab checks PDF registration marks; no direct PDF vector import into Design | 🟡 |
+| Import GSD / GST (ROBO Master) | — | ❌ |
+| Import Ai, EPS, and CDR (Business edition) | — | ❌ |
+| Import embroidery files — PES, DST, EXP, JEF, XXX (Designer Plus) | — | ❌ |
+| Place an image (PNG, JPG, BMP, TIFF, GIF, WMF) | Place Image supports PNG, JPEG, and WEBP; no BMP, TIFF, GIF, or WMF | 🟡 |
+| PixScan (file, scanner, multi-pass stitch, camera calibration) | Single-photo file import only (synthetic photos tested); no scanner import, multi-pass stitching, or camera calibration profiles | 🟡 |
+| Offline design library (folders, tags, search, backup) | `cutline library` CLI saves, searches, deletes, and exports/imports ZIP archives; no GUI Library panel, thumbnails, or Recycle Bin | 🟡 |
+| Silhouette Design Store and Cloud sync | Proprietary account services with no public interface; the offline library covers local designs | ➖ |
+| Send to Silhouette 3D | Proprietary companion app | ➖ |
 
 ## Print & Cut
 
 | Silhouette Studio | Cutline | |
 |---|---|---|
-| Registration marks on the page | Studio's patterns, Card Maker's geometry | ✅ |
+| Registration marks: pattern, length, thickness, inset | Studio's three- and four-mark patterns with Card Maker's geometry; inset, arm length, and thickness in Page Setup, with arm length searched for a clear fit | ✅ |
 | Scan the marks on the cutter | Studio's captured sequence; found the marks from Linux | ✅ |
 | Print from Studio | Export a printable SVG or a matched Print & Cut ZIP; no direct printing | 🟡 |
 | Print bleed and print border | Both have Trace and Bleed, print margin and border; Qt shows trace prerequisites before export | ✅ |
-| Calibration and Distance Adjustment | Studio's commands, stored in the cutter and read back; calibration sheet, squares and distance lines; not yet used for a physical cut | 🟡 |
+| Calibration and Distance Adjustment | Studio's commands, read on connect and after every write; calibration PDF/SVG, squares, distance lines/map, live `%` readout, and residual or Studio-ruler direct mode; not yet used for a physical cut | 🟡 |
 
 ## Send
 
@@ -128,14 +151,17 @@ either frontend is partial.
 | Material list | Studio's own table, bundled, or imported from an installation | ✅ |
 | Custom materials | Save, update and delete presets | ✅ |
 | Force, speed, passes, blade depth | All, used on real cuts | ✅ |
-| Cut, score or no action per object | Cut, Score, None. Removing all cut paths from the active design blocks its Send handoff. | ✅ |
-| Send by line colour, fill colour or layer | Send by line or fill colour; layers from SVG and the command line | 🟡 |
+| Cut style per object: Cut, Cut Edge, Perforate Edge, No Cut | Cut, Score, None (removing all cut paths blocks Send handoff); no automatic Cut Edge outer-contour suppression or Perforate Edge | 🟡 |
+| Send by line colour, fill colour, or layer (order, auto-weld, pauses) | Send by line or fill colour; layers from SVG and CLI; per-group order and holder; no per-group auto-weld or scheduled tool-change pauses | 🟡 |
 | Two tool holders | Tool Holder 1 and 2 per object, used on registered cuts | ✅ |
+| Blade type (AutoBlade, ratchet, deep-cut, Kraft, Rotary) | Per-holder picker that follows the connected cutter; only the AutoBlade has cut, and Kraft or Rotary in holder 2 is unconfirmed | 🟡 |
+| Cutting mat size and cutting without a mat | Every Cameo and Portrait mat plus No cutting mat, from inkscape-silhouette's mat commands; no-mat cutting not yet tried on a cutter | 🟡 |
 | Tool detection | Reads both holders, over USB and Bluetooth | ✅ |
 | Line segment overcut | Line Segment Overcut | 🟡 |
 | Track Enhancing | Track Enhancing, tested on a Cameo 4 | ✅ |
 | Cut order and interior first | Path order, pass order, interior first, delicate media | ✅ |
-| Weed lines and border | Weed Lines and Weed Border | ✅ |
+| Intelligent Path Technology (anti-shift sequencing) | Delicate Media Path, interior contours first, and minimize roller movement; no Studio IPT sequencing | 🟡 |
+| Weed lines and border (Business edition) | Weed Lines and Weed Border | ✅ |
 | Test cut | Corner Test Cut, Test-Cut Matrix, Dial In a Material | ✅ |
 | Pause and cancel | Pause Cut and Cancel Cut, tested on a Cameo 4 | ✅ |
 | Feed and end position | Feed Options and end position | ✅ |
@@ -151,8 +177,9 @@ either frontend is partial.
 | Cutter status and firmware version | Check Status verifies a Bluetooth selection while layout editing stays available | ✅ |
 | Cut over USB | Registered Print & Cut sheets cut; placement slightly off-centre | ✅ |
 | Cut over Bluetooth | Tested on a Cameo 4 | ✅ |
-| Firmware updates | — | ❌ |
-| Several cutters at once (Business edition) | One at a time | ❌ |
+| Firmware updates | Out of scope: the update protocol is undocumented and a bad write could brick the cutter; use Studio | ➖ |
+| Several cutters at once and machine naming (Business edition) | One at a time; no custom machine names | ❌ |
+| Media Layout View and Matrix Copy (Business edition) | — | ❌ |
 | Tiling a large design (Business edition) | — | ❌ |
 | Other cutters (Portrait, Curio) | Portrait 1–4 and every Cameo are known; only a Cameo 4 has been tried; no Curio | 🟡 |
 | Windows and macOS | Linux; an experimental Windows installer; no macOS package | ❌ |

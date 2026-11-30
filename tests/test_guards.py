@@ -175,7 +175,8 @@ class TestMachineCalibrationGuards(unittest.TestCase):
         self.assertEqual(calibration.write(SimulatedCutter(), M(10), sleep=lambda s: None), M(10))
 
     def test_untouched_readings_are_not_stored(self):
-        for kind, readings in (("offset", dict(x=0.0, y=0.0)), ("distance", dict(across=200.0, along=200.0)),
+        for kind, readings in (("offset", dict(x=0.0, y=0.0)), ("offset", dict(x=0.01, y=0.0)),
+                               ("distance", dict(across=200.0, along=200.0)),
                                ("distance", dict(across=None, along=200.0))):
             with self.subTest(kind=kind, readings=readings):
                 self.assertTrue(calibration.nothing_measured(kind, **readings))

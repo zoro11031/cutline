@@ -174,6 +174,8 @@ QGroupBox[role="card"]::title {
     padding: 1px 6px;
 }
 QGroupBox[role="card"] QLabel { font-weight: normal; }
+QGroupBox[role="card"] QLabel[role="heading"] { font-weight: 650; }
+QGroupBox[role="card"] QLabel[role="warning"] { font-weight: 600; }
 QGroupBox[role="card"] QAbstractSpinBox, QGroupBox[role="card"] QComboBox,
 QGroupBox[role="card"] QLineEdit, QGroupBox[role="card"] QPushButton { min-height: 28px; }
 QCheckBox::indicator:unchecked {
