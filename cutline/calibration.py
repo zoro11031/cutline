@@ -373,54 +373,117 @@ def _n(v: float) -> str:
     return f"{v:.3f}".rstrip("0").rstrip(".") or "0"
 
 
-def write_calibration_sheet(path, plan) -> str:
-    """The page to print: the plan's own marks, the crosses, and how to read them.
+# The sheet's ink, shared by the PDF and the SVG so the two cannot differ.
+BLACK, GREEN, GREY = (0, 0, 0), (0xd6, 0xf5, 0xc8), (0x44, 0x44, 0x44)
+INSTRUCTIONS = ("Print at 100 %, no fit-to-page. Cut it with Cutline's calibration cut.",
+                "X: how far each cut square's right edge sits right of the line (left is negative).",
+                "Y: how far its bottom edge sits below the line (above is negative).",
+                "Average the crosses and enter X and Y as measured.")
 
-    It is a print file, not a cut file, so it carries text and marks.
+
+def sheet_items(plan):
+    """Filled rectangles (x, y, w, h, colour) and texts (x, baseline, size, text, colour), in mm.
+
+    Mark arms are butt-capped strokes, so each is exactly the rectangle
+    around its centre line.
     """
     width, height = plan.grid.sheet_w_mm, plan.grid.sheet_h_mm
     marks = plan.marks
+    rects, texts = [], []
+    if marks.square is not None:
+        sq = marks.square
+        rects.append((sq.x, sq.y, sq.w, sq.h, BLACK))
+    half = marks.thickness_mm / 2
+    for ell in marks.ells:
+        for x1, y1, x2, y2 in ell.arms():
+            if y1 == y2:
+                rects.append((min(x1, x2), y1 - half, abs(x2 - x1), marks.thickness_mm, BLACK))
+            else:
+                rects.append((x1 - half, min(y1, y2), marks.thickness_mm, abs(y2 - y1), BLACK))
+    found = targets(width, height)
+    a, w = CROSS_ARM_MM, CROSS_LINE_MM
+    for t in found:
+        rects.append((t.x - SQUARE_MM, t.y - SQUARE_MM, SQUARE_MM, SQUARE_MM, GREEN))
+        rects.append((t.x - w / 2, t.y - a, w, 2 * a, BLACK))
+        rects.append((t.x - a, t.y - w / 2, 2 * a, w, BLACK))
+        texts.append((t.x + 3, t.y + 8, 4.0, str(t.number), BLACK))
+    # Between the first two rows, well away from the marks the sensor reads.
+    first = found[0]
+    for i, line in enumerate(INSTRUCTIONS):
+        texts.append((first.x - a, first.y + a + 6 + i * 4, 3.0, line, GREY))
+    return rects, texts
+
+
+def calibration_sheet_svg(plan) -> str:
+    width, height = plan.grid.sheet_w_mm, plan.grid.sheet_h_mm
+    rects, texts = sheet_items(plan)
+    hexcolour = lambda c: "#%02x%02x%02x" % c
     out = ['<?xml version="1.0" encoding="UTF-8"?>',
            f'<svg xmlns="http://www.w3.org/2000/svg" version="1.1" width="{_n(width)}mm" '
            f'height="{_n(height)}mm" viewBox="0 0 {_n(width)} {_n(height)}">',
            '  <title>Cutline calibration sheet</title>',
-           '  <desc>PRINT AT 100 %. Not a cut file. ' + marks.describe() + '</desc>',
-           '  <g id="registration-marks-DO-NOT-CUT" fill="#000000">']
-    if marks.square is not None:
-        s = marks.square
-        out.append(f'    <rect x="{_n(s.x)}" y="{_n(s.y)}" width="{_n(s.w)}" height="{_n(s.h)}"/>')
-    out.append(f'    <g stroke="#000000" stroke-width="{_n(marks.thickness_mm)}" stroke-linecap="butt">')
-    for ell in marks.ells:
-        for x1, y1, x2, y2 in ell.arms():
-            out.append(f'      <line x1="{_n(x1)}" y1="{_n(y1)}" x2="{_n(x2)}" y2="{_n(y2)}"/>')
-    out += ['    </g>', '  </g>', '  <g id="targets">']
-    for t in targets(width, height):
-        a, w = CROSS_ARM_MM, CROSS_LINE_MM
-        out.append(f'    <rect x="{_n(t.x - SQUARE_MM)}" y="{_n(t.y - SQUARE_MM)}" width="{_n(SQUARE_MM)}" '
-                   f'height="{_n(SQUARE_MM)}" fill="#d6f5c8"/>')
-        out.append(f'    <rect x="{_n(t.x - w / 2)}" y="{_n(t.y - a)}" width="{_n(w)}" height="{_n(2 * a)}" '
-                   'fill="#000000"/>')
-        out.append(f'    <rect x="{_n(t.x - a)}" y="{_n(t.y - w / 2)}" width="{_n(2 * a)}" height="{_n(w)}" '
-                   'fill="#000000"/>')
-        out.append(f'    <text x="{_n(t.x + 3)}" y="{_n(t.y + 8)}" font-family="sans-serif" '
-                   f'font-size="4" fill="#000000">{t.number}</text>')
-    out.append('  </g>')
-    # Between the first two rows, well away from the marks the sensor reads.
-    first = targets(width, height)[0]
-    lines = ("Print at 100 %. Cut it with Cutline's calibration cut.",
-             "X: how far each cut square's right edge sits right of the line (left is negative).",
-             "Y: how far its bottom edge sits below the line (above is negative).",
-             "Average the crosses and enter X and Y as measured.")
-    for i, text in enumerate(lines):
-        out.append(f'  <text x="{_n(width / 2)}" y="{_n(first.y + CROSS_ARM_MM + 6 + i * 4)}" '
-                   f'text-anchor="middle" font-family="sans-serif" font-size="3" '
-                   f'fill="#444444">{text}</text>')
+           '  <desc>PRINT AT 100 %. Not a cut file. ' + plan.marks.describe() + '</desc>']
+    for x, y, w, h, colour in rects:
+        out.append(f'  <rect x="{_n(x)}" y="{_n(y)}" width="{_n(w)}" height="{_n(h)}" fill="{hexcolour(colour)}"/>')
+    for x, y, size, text, colour in texts:
+        out.append(f'  <text x="{_n(x)}" y="{_n(y)}" font-family="Helvetica, Arial, sans-serif" '
+                   f'font-size="{_n(size)}" fill="{hexcolour(colour)}">{text}</text>')
     out.append('</svg>')
-    text = "\n".join(out) + "\n"
-    if path is not None:
-        with open(path, "w", encoding="utf-8") as fh:
-            fh.write(text)
-    return text
+    return "\n".join(out) + "\n"
+
+
+def calibration_sheet_pdf(plan) -> bytes:
+    """One page at the sheet's exact size, using only PDF's built-in Helvetica."""
+    width, height = plan.grid.sheet_w_mm, plan.grid.sheet_h_mm
+    rects, texts = sheet_items(plan)
+    pt = 72 / 25.4
+    num = lambda v: f"{v:.3f}".rstrip("0").rstrip(".") or "0"
+    rgb = lambda c: " ".join(num(v / 255) for v in c)
+    # PDF measures up from the bottom-left; the sheet measures down from the top.
+    ops = [f"{num(pt)} 0 0 {num(-pt)} 0 {num(height * pt)} cm"]
+    for x, y, w, h, colour in rects:
+        ops.append(f"{rgb(colour)} rg {num(x)} {num(y)} {num(w)} {num(h)} re f")
+    for x, y, size, text, colour in texts:
+        escaped = text.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+        # Undo the flip for the glyphs so the text reads upright.
+        ops.append(f"BT {rgb(colour)} rg /F1 1 Tf {num(size)} 0 0 {num(-size)} {num(x)} {num(y)} Tm "
+                   f"({escaped}) Tj ET")
+    stream = "\n".join(ops).encode("latin-1")
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        (f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {num(width * pt)} {num(height * pt)}] "
+         f"/Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>").encode(),
+        b"<< /Length %d >>\nstream\n" % len(stream) + stream + b"\nendstream",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+        b"<< /Title (Cutline calibration sheet) /Creator (Cutline) >>",
+    ]
+    out = bytearray(b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")
+    offsets = []
+    for number, body in enumerate(objects, 1):
+        offsets.append(len(out))
+        out += b"%d 0 obj\n" % number + body + b"\nendobj\n"
+    xref = len(out)
+    out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objects) + 1)
+    out += b"".join(b"%010d 00000 n \n" % offset for offset in offsets)
+    out += (b"trailer\n<< /Size %d /Root 1 0 R /Info 6 0 R >>\nstartxref\n%d\n%%%%EOF\n"
+            % (len(objects) + 1, xref))
+    return bytes(out)
+
+
+def write_calibration_sheet(path, plan):
+    """The page to print: a PDF, or an SVG when `path` ends in .svg.
+
+    It is a print file, not a cut file: it carries the plan's own marks, the
+    crosses, and how to read them.
+    """
+    if str(path).lower().endswith(".svg"):
+        data = calibration_sheet_svg(plan).encode("utf-8")
+    else:
+        data = calibration_sheet_pdf(plan)
+    with open(path, "wb") as fh:
+        fh.write(data)
+    return data
 
 
 def write_distance_map(path, lines: DistanceLines) -> str:

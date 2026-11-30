@@ -727,7 +727,7 @@ def _testcut(args, link, options):
 MACHINE_STEPS = """
 Machine calibration, as Silhouette Studio does it (stored in the cutter):
 
-  1. cutline calibrate sheet --out cal.svg    print it at 100 %
+  1. cutline calibrate sheet --out cal.pdf    print it at 100 %
   2. cutline calibrate cut                    scans the marks, cuts 8 squares
   3. cutline calibrate offset --x DX --y DY   what you measured
   4. cutline calibrate distance-cut           on a sheet aligned to the mat
@@ -1366,7 +1366,7 @@ def main(argv=None):
     mp.set_defaults(dry_run=False)
     mp = machine.add_parser("sheet", help="write the calibration sheet to print")
     sheet_args(mp)
-    mp.add_argument("--out", required=True, help="SVG file to print at 100 %%")
+    mp.add_argument("--out", required=True, help="PDF to print at 100 %% (or a .svg)")
     mp = machine.add_parser("cut", help="scan the printed sheet and cut the calibration squares")
     sheet_args(mp)
     connection_args(mp)

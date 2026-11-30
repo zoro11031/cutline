@@ -218,13 +218,14 @@ class TestSheets(unittest.TestCase):
 
     def test_the_printed_sheet_carries_the_jobs_own_marks_and_every_cross(self):
         plan = calibration.build_calibration_job(215.9, 279.4)
-        svg = calibration.write_calibration_sheet(None, plan)
+        svg = calibration.calibration_sheet_svg(plan)
         self.assertIn('width="215.9mm" height="279.4mm"', svg)
         self.assertIn(plan.marks.describe(), svg)
         for target in calibration.targets(215.9, 279.4):
             self.assertIn(f">{target.number}</text>", svg)
         s = plan.marks.square
-        self.assertIn(f'<rect x="{calibration._n(s.x)}" y="{calibration._n(s.y)}"', svg)
+        self.assertIn(f'<rect x="{calibration._n(s.x)}" y="{calibration._n(s.y)}" '
+                      f'width="{calibration._n(s.w)}"', svg)
         self.assertNotIn('id="cut"', svg)
 
     @unittest.skipUnless(shutil.which("rsvg-convert"), "rsvg-convert is not installed")
@@ -237,6 +238,46 @@ class TestSheets(unittest.TestCase):
             header = png.read_bytes()[16:24]
             self.assertEqual((int.from_bytes(header[:4], "big"), int.from_bytes(header[4:], "big")),
                              (1275, 1650))
+
+
+class TestPrintedPdf(unittest.TestCase):
+    """The PDF is what gets printed, so it is read back by the same mark
+    finder `cutline check-sheet` uses, not just inspected as text."""
+
+    def test_pdf_structure_and_page_size(self):
+        plan = calibration.build_calibration_job(210.0, 297.0)
+        data = calibration.calibration_sheet_pdf(plan)
+        self.assertTrue(data.startswith(b"%PDF-1.4"))
+        self.assertTrue(data.rstrip().endswith(b"%%EOF"))
+        self.assertIn(b"/MediaBox [0 0 595.276 841.89]", data)
+        start = int(data.rsplit(b"startxref", 1)[1].split()[0])
+        self.assertTrue(data[start:].startswith(b"xref"))
+        for offset in re.findall(rb"(\d{10}) 00000 n", data):
+            self.assertRegex(data[int(offset):int(offset) + 12], rb"^\d+ 0 obj")
+
+    def test_pdf_and_svg_draw_the_same_rectangles(self):
+        plan = calibration.build_calibration_job(215.9, 279.4)
+        rects, texts = calibration.sheet_items(plan)
+        pdf = calibration.calibration_sheet_pdf(plan)
+        svg = calibration.calibration_sheet_svg(plan)
+        self.assertEqual(pdf.count(b" re f"), len(rects))
+        self.assertEqual(svg.count("<rect "), len(rects))
+        self.assertEqual(pdf.count(b"Tj ET"), len(texts))
+
+    @unittest.skipUnless(shutil.which("pdftoppm") and shutil.which("pdfinfo"), "poppler is not installed")
+    def test_the_printed_marks_are_where_the_cut_expects_them(self):
+        from cutline import sheet
+        for name in ("Letter", "A4"):
+            w, h = geometry.sheet(name).size(True)
+            plan = calibration.build_calibration_job(w, h)
+            with self.subTest(sheet=name), tempfile.TemporaryDirectory() as folder:
+                pdf = Path(folder) / "cal.pdf"
+                calibration.write_calibration_sheet(pdf, plan)
+                report = sheet.measure(pdf, plan.marks)
+                self.assertAlmostEqual(report.page_w_mm, w, places=1)
+                self.assertAlmostEqual(report.page_h_mm, h, places=1)
+                self.assertEqual(len(report.found), len(report.marks))
+                self.assertLess(report.worst_error_mm, 0.1)
 
 
 class TestCli(unittest.TestCase):
@@ -252,9 +293,12 @@ class TestCli(unittest.TestCase):
 
     def test_dry_runs_offline(self):
         with tempfile.TemporaryDirectory() as folder:
-            sheet = Path(folder) / "cal.svg"
+            sheet = Path(folder) / "cal.pdf"
             self.assertEqual(self.run_cli("sheet", "--out", str(sheet))[0], 0)
-            self.assertIn("<svg", sheet.read_text())
+            self.assertTrue(sheet.read_bytes().startswith(b"%PDF-1.4"))
+            svg = Path(folder) / "cal.svg"
+            self.assertEqual(self.run_cli("sheet", "--out", str(svg))[0], 0)
+            self.assertIn("<svg", svg.read_text())
         with mock.patch.object(transport, "open_transport") as opened:
             self.assertEqual(self.run_cli("cut", "--dry-run")[0], 0)
             self.assertEqual(self.run_cli("distance-cut", "--dry-run", "--sheet", "A4")[0], 0)

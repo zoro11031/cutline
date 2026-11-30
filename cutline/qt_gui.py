@@ -1007,7 +1007,7 @@ class Window(QMainWindow):
         if plan.blocked:
             self.message(plan.blocked[0])
             return
-        path = self.choose_output("Save Calibration Sheet", "calibration-sheet.svg", "SVG (*.svg)")
+        path = self.choose_output("Save Calibration Sheet", "calibration-sheet.pdf", "PDF (*.pdf);;SVG (*.svg)")
         if path is None:
             return
         try:

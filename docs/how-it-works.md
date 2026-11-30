@@ -108,7 +108,8 @@ Passes stays the total.
 Machine Calibration or `cutline calibrate`, lives in the cutter: an offset
 written with `TB72` and a distance adjustment written with `FB`, each read
 back with `TB71` or `FA` before Cutline reports success. A calibration sheet
-with eight crosses is scanned by its registration marks and cut with a
+with eight crosses, saved as a one-page PDF at the paper's exact size by a
+standard-library writer, is scanned by its registration marks and cut with a
 square in each cross's corner; the distance lines are cut 200 mm apart
 across and along the mat on an unregistered sheet. Readings taken with a
 correction already stored are added to it. Both sheets go through the usual

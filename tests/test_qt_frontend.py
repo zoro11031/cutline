@@ -102,10 +102,10 @@ class TestQtFrontend(unittest.TestCase):
 
     def test_calibration_sheet_is_saved_where_chosen(self):
         with TemporaryDirectory() as folder:
-            path = Path(folder) / "cal.svg"
+            path = Path(folder) / "cal.pdf"
             with mock.patch.object(self.window, "choose_output", return_value=path):
                 self.window.save_calibration_sheet()
-            self.assertIn("Cutline calibration sheet", path.read_text())
+            self.assertIn(b"/Title (Cutline calibration sheet)", path.read_bytes())
 
     def test_multiple_usb_cutters_require_an_endpoint_choice(self):
         window = self.window

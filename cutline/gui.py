@@ -3490,7 +3490,7 @@ class Window(Adw.ApplicationWindow):
         if plan.blocked:
             self.toast(plan.blocked[0])
             return
-        dialog = Gtk.FileDialog(title="Save Calibration Sheet", initial_name="calibration-sheet.svg")
+        dialog = Gtk.FileDialog(title="Save Calibration Sheet", initial_name="calibration-sheet.pdf")
 
         def chosen(chooser, result):
             try:
