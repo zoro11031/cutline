@@ -18,7 +18,7 @@ verified commands (such as path ordering, weed paths, test cuts, action
 filtering, and end position) count as working; options whose protocol
 commands are not yet confirmed on hardware stay partial.
 
-**Parity: 70.1%** (57 ✅, 22 🟡, 18 ❌ across 97 features; 3 ➖ not counted; ✅ counts 1, 🟡 counts ½).
+**Parity: 74.2%** (61 ✅, 22 🟡, 14 ❌ across 97 features; 3 ➖ not counted; ✅ counts 1, 🟡 counts ½).
 
 ## Design walkthrough
 
@@ -103,12 +103,12 @@ either frontend is partial.
 | Text Style: fonts, size, bold, italic, underline, spacing, justification | Both set font, size, bold, italic, alignment, character and line spacing, and box width (Qt in the Text Style panel, GTK in the text dialog); no underline, mixed inline styles, or draggable wrap box | 🟡 |
 | Text on a path | Both have Text to Path (offset and start) and Release Path; Qt also adjusts offset and start live in Text Style | ✅ |
 | Text warp | — | ❌ |
-| Line and fill colour | Line and Fill panel | ✅ |
-| Pattern and gradient fills | — | ❌ |
-| Shadow: offset, colour, transparency (Designer edition) | — | ❌ |
+| Line and fill colour | Line and Fill panel; fills print on the Print & Cut sheet with placed images, in stacking order | ✅ |
+| Pattern and gradient fills | Line and Fill in both: a linear gradient from the fill colour to an end colour at an angle, or a pattern tiled from an image at a chosen width; shown on the canvas and printed on the Print & Cut sheet | ✅ |
+| Shadow: offset, colour, transparency (Designer edition) | Line and Fill in both: X and Y offset, colour, and opacity; shown under filled shapes and images and printed on the Print & Cut sheet; never cut | ✅ |
 | Grid and snap | Both have square and isometric grids with divisions and color, rulers, crosshairs, guides dragged from the rulers (and back to remove), grid snapping, and smart snapping | ✅ |
 | Layers | Objects supports custom names, locking, visibility, collapsible groups, drag reordering, and context menus. Full multi-level layer hierarchies remain partial. | 🟡 |
-| Image effects (brightness, colour) | — | ❌ |
+| Image effects (brightness, colour) | Image Effects panel in both: brightness, contrast, saturation, and hue on a placed image, kept as settings (the original is untouched), shown on the canvas and printed; tracing reads the original | ✅ |
 | Sketch fills and edges | — | ❌ |
 | Rhinestones (single, multi-pattern, custom library, counts) | — | ❌ |
 | Stipple (edge, fill patterns, Stipple Trace, Stipple Tool) | — | ❌ |
@@ -124,9 +124,9 @@ either frontend is partial.
 | Import SVG (Designer edition) | SVG import with Inkscape layers and marks in Send. Both Design frontends let you pick an Inkscape page to open or import. | ✅ |
 | Import DXF | DXF import | ✅ |
 | Export DXF | DXF export with true arcs (Studio opens it 2.84% too large) | ✅ |
-| Import PDF (Designer edition) | Opening a printed PDF in Send checks its registration marks; no direct PDF vector import into Design | 🟡 |
+| Import PDF (Designer edition) | Design opens, imports, or takes a dropped PDF page as vectors at true size (text as outlines, a page picker for several pages, through Poppler); a printed PDF opened in Send is checked for its registration marks | ✅ |
 | Import GSD / GST (ROBO Master) | — | ❌ |
-| Import Ai, EPS, and CDR (Business edition) | — | ❌ |
+| Import Ai, EPS, and CDR (Business edition) | Ai files saved with PDF compatibility (Illustrator's default) and EPS files (through Ghostscript) import into Design and Send; no CDR | 🟡 |
 | Import embroidery files — PES, DST, EXP, JEF, XXX (Designer Plus) | — | ❌ |
 | Place an image (PNG, JPG, BMP, TIFF, GIF, WMF) | Place Image and drag-and-drop take PNG, JPEG, WebP, BMP, TIFF, and still GIF; no WMF, which Pillow reads only on Windows | 🟡 |
 | PixScan (file, scanner, multi-pass stitch, camera calibration) | Single-photo file import in both frontends (synthetic photos tested); no scanner import, multi-pass stitching, or camera calibration profiles | 🟡 |

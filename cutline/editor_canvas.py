@@ -1,5 +1,6 @@
 """Design page, mat, registration overlay and live drawing feedback."""
 
+import base64
 from functools import lru_cache
 from io import BytesIO
 import math
@@ -8,9 +9,36 @@ import cairo
 
 from gi.repository import Adw, Gdk, Gtk
 
-from . import editor_model, path_edit, sticker_trace
+from . import editor_model, path_edit, sticker_print, sticker_trace
 from .design_tools import (HANDLE_ROTATE_MODES, HANDLE_SCALE_MODES, ROTATE_MODES, SCALE_MODES, TRANSFORM_MODES, TURN_RIGHT, grid_lines, radius_handle,
                            rotation_handle, zoom_percent)
+
+
+def fill_source(shape):
+    """The fill as it prints: a colour, Studio's linear gradient (0° runs left
+    to right), or a pattern tiled from the shape's top-left corner."""
+    box = editor_model.bounds((shape,))
+    if shape.pattern:
+        encoded, tile_mm = shape.pattern
+        tile = _sticker_surface(base64.b64decode(encoded))
+        source = cairo.SurfacePattern(tile)
+        source.set_extend(cairo.EXTEND_REPEAT)
+        scale = tile.get_width() / tile_mm
+        matrix = cairo.Matrix(scale, 0, 0, scale, -box.x * scale, -box.y * scale)
+        source.set_matrix(matrix)
+        return source
+    if shape.gradient:
+        colour, angle = shape.gradient
+        cos, sin = math.cos(math.radians(angle)), math.sin(math.radians(angle))
+        corners = [x * cos + y * sin for x in (box.x, box.x2) for y in (box.y, box.y2)]
+        offset = (max(corners) - min(corners)) / 2
+        centre_x, centre_y = box.x + box.w / 2, box.y + box.h / 2
+        source = cairo.LinearGradient(centre_x - cos * offset, centre_y - sin * offset,
+                                      centre_x + cos * offset, centre_y + sin * offset)
+        source.add_color_stop_rgb(0, *_rgb(shape.fill))
+        source.add_color_stop_rgb(1, *_rgb(colour))
+        return source
+    return cairo.SolidPattern(*_rgb(shape.fill))
 
 
 @lru_cache(maxsize=4)
@@ -281,6 +309,8 @@ class DesignCanvas(Gtk.DrawingArea):
         mode = editor.active_tool
         for i, shape in enumerate(project.shapes):
             if shape.visible:
+                if shape.shadow:
+                    self.draw_shadow(cr, shape)
                 self.draw_shape(cr, shape, i in indices, scale)
         traced = editor.traced_image() if hasattr(editor, 'trace_preview') else None
         if traced is not None and editor.trace_preview.get_active() and editor.active_panel_key() == 'trace':
@@ -635,6 +665,29 @@ class DesignCanvas(Gtk.DrawingArea):
         cr.fill()
 
     @staticmethod
+    def draw_shadow(cr, shape):
+        """Studio's Shadow, as it prints: the object's coverage, offset, in
+        the shadow colour and opacity. Only printed objects cast one."""
+        dx, dy, colour, opacity = shape.shadow
+        cr.save()
+        cr.set_source_rgba(*_rgb(colour), opacity / 100)
+        if shape.sticker:
+            image = _sticker_surface(shape.sticker.png_bytes())
+            (x, y), (rx, ry), _, (bx, by) = shape.frame().points
+            cr.transform(cairo.Matrix((rx - x) / image.get_width(), (ry - y) / image.get_width(),
+                                      (bx - x) / image.get_height(), (by - y) / image.get_height(), x + dx, y + dy))
+            cr.mask_surface(image, 0, 0)
+        elif sticker_print.prints(shape):
+            cr.set_fill_rule(cairo.FILL_RULE_EVEN_ODD)
+            for path in shape.paths():
+                cr.move_to(path.points[0][0] + dx, path.points[0][1] + dy)
+                for px, py in path.points[1:]:
+                    cr.line_to(px + dx, py + dy)
+                cr.close_path()
+            cr.fill()
+        cr.restore()
+
+    @staticmethod
     def draw_shape(cr, shape, selected, scale):
         if shape.sticker:
             image = _sticker_surface(shape.sticker.png_bytes())
@@ -654,10 +707,10 @@ class DesignCanvas(Gtk.DrawingArea):
                 cr.line_to(*point)
             if path.closed:
                 cr.close_path()
-        if paths[0].closed and shape.fill:
+        if paths[0].closed and (shape.fill or shape.pattern):
             cr.save()
             cr.set_fill_rule(cairo.FILL_RULE_EVEN_ODD)
-            cr.set_source_rgb(*_rgb(shape.fill))
+            cr.set_source(fill_source(shape))
             cr.fill_preserve()
             cr.restore()
         color = _rgb(shape.stroke or {1: '#b2323a', 2: '#244b9a'}.get(shape.holder, '#384552'))

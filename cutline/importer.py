@@ -77,10 +77,11 @@ class ImportError_(ValueError):
 
 
 class InkscapePageRequired(ImportError_):
-    def __init__(self, count: int):
-        self.count = count
+    def __init__(self, count: int, kind: str = "Inkscape"):
+        self.count, self.kind = count, kind
         super().__init__(f"Select an Inkscape page from 1 to {count} with --svg-page, "
-                         "or export separate SVG files.")
+                         "or export separate SVG files." if kind == "Inkscape" else
+                         f"Select a page from 1 to {count} of this {kind}.")
 
 
 @dataclasses.dataclass
@@ -1141,14 +1142,99 @@ def load_studio3(path, tolerance: float = CHORD_TOLERANCE_MM) -> Imported:
 
 def load(path, tolerance: float = CHORD_TOLERANCE_MM, *,
          page: int | None = None) -> Imported:
-    """Read an SVG, DXF or Studio3 template, chosen by extension."""
+    """Read an SVG, DXF, Studio3, or PDF file, chosen by extension."""
     name = str(path).lower()
     if name.endswith(".svg"):
         return load_svg(path, tolerance, page=page)
+    if name.endswith(".pdf"):
+        return load_pdf(path, tolerance, page=page)
+    if name.endswith(".ai"):
+        return load_ai(path, tolerance, page=page)
+    if name.endswith(".eps"):
+        return load_eps(path, tolerance)
     if page is not None:
         raise ImportError_("Page selection requires an Inkscape SVG.")
     if name.endswith(".dxf"):
         return load_dxf(path, tolerance)
     if name.endswith(".studio3"):
         return load_studio3(path, tolerance)
-    raise ImportError_(f"Unsupported cut file {path}. Expected SVG, DXF or Studio3.")
+    raise ImportError_(f"Unsupported cut file {path}. Expected SVG, DXF, Studio3, PDF, Ai, or EPS.")
+
+
+def load_ai(path, tolerance: float = CHORD_TOLERANCE_MM, *, page: int | None = None) -> Imported:
+    """Studio's Ai import (Business edition). Illustrator saves a PDF inside
+    the file when PDF compatibility is on, which is its default."""
+    from pathlib import Path
+    with open(path, "rb") as source:
+        if not source.read(5) == b"%PDF-":
+            raise ImportError_(f"Save {Path(path).name} from Illustrator with Create PDF Compatible File on, "
+                               "or export it as PDF or SVG.")
+    drawing = load_pdf(path, tolerance, page=page)
+    return dataclasses.replace(drawing, scale_note=drawing.scale_note.replace("PDF page", "Illustrator page", 1))
+
+
+def load_eps(path, tolerance: float = CHORD_TOLERANCE_MM) -> Imported:
+    """Studio's EPS import (Business edition): Ghostscript turns the file into
+    a PDF cropped to its bounding box, read as any PDF page."""
+    import subprocess
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as folder:
+        pdf = Path(folder) / "page.pdf"
+        try:
+            done = subprocess.run(["gs", "-q", "-dSAFER", "-dBATCH", "-dNOPAUSE", "-dEPSCrop", "-sDEVICE=pdfwrite",
+                                   f"-sOutputFile={pdf}", str(path)], capture_output=True, text=True, timeout=120)
+        except FileNotFoundError:
+            raise ImportError_("Install Ghostscript (gs) to import EPS files.") from None
+        if done.returncode or not pdf.is_file():
+            raise ImportError_(f"Could not read {Path(path).name} as EPS: {done.stderr.strip()[:200]}")
+        drawing = load_pdf(pdf, tolerance, page=1)
+    return dataclasses.replace(drawing, scale_note=drawing.scale_note.replace("PDF page", "EPS", 1))
+
+
+def _poppler_document(path):
+    try:
+        import gi
+        gi.require_version("Poppler", "0.18")
+        from gi.repository import GLib, Poppler
+    except (ImportError, ValueError):
+        raise ImportError_("Install Poppler's GLib bindings (poppler-glib) to import PDF vectors.") from None
+    from pathlib import Path
+    try:
+        return Poppler.Document.new_from_file(Path(path).resolve().as_uri(), None)
+    except GLib.Error as error:
+        raise ImportError_(f"Could not read {Path(path).name} as a PDF: {error.message}") from None
+
+
+def load_pdf(path, tolerance: float = CHORD_TOLERANCE_MM, *, page: int | None = None) -> Imported:
+    """Studio's PDF import (Designer edition): one page's vectors, text as
+    outlines, at true size. Poppler draws the page into an SVG of exactly
+    the page's size, which the SVG reader then measures like any other file.
+    (pdftocairo's SVG output is not used: it lays pages on whole-point paper
+    and moves or shrinks them by up to 0.2 mm.)"""
+    import tempfile
+    from pathlib import Path
+
+    try:
+        import cairo
+    except ImportError:
+        raise ImportError_("Install pycairo to import PDF vectors.") from None
+    document = _poppler_document(path)
+    count = document.get_n_pages()
+    if page is None and count > 1:
+        raise InkscapePageRequired(count, "PDF")
+    page = page or 1
+    if not 1 <= page <= count:
+        raise ImportError_(f"Choose a page from 1 to {count}.")
+    source = document.get_page(page - 1)
+    width, height = source.get_size()
+    with tempfile.TemporaryDirectory() as folder:
+        svg = Path(folder) / "page.svg"
+        surface = cairo.SVGSurface(str(svg), width, height)
+        surface.set_document_unit(cairo.SVGUnit.PT)
+        source.render_for_printing(cairo.Context(surface))
+        surface.finish()
+        drawing = load_svg(svg, tolerance)
+    note = f"PDF page {page} of {count}" if count > 1 else "PDF page"
+    return dataclasses.replace(drawing, scale_note=f"{note}; {drawing.scale_note}")

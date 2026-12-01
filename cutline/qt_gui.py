@@ -1334,7 +1334,7 @@ class Window(QMainWindow):
         elif target == "cut":
             self.load_artwork(path)
         else:
-            self.message(f"Cutline can't open {path.name}. Open a design, an SVG, DXF, or Studio3 cut file, "
+            self.message(f"Cutline can't open {path.name}. Open a design, an SVG, DXF, Studio3, Ai, or EPS cut file, "
                          "or a PDF or Print & Cut ZIP.")
 
     def edit_in_design(self):
@@ -1358,7 +1358,8 @@ class Window(QMainWindow):
         try:
             drawing = importer.load(path, page=page)
         except importer.InkscapePageRequired as error:
-            page, accepted = QInputDialog.getInt(self, "Choose an Inkscape Page", "Page", 1, 1, error.count)
+            page, accepted = QInputDialog.getInt(self, f"Choose {'an Inkscape' if error.kind == 'Inkscape' else 'a PDF'} Page",
+                                                 "Page", 1, 1, error.count)
             if accepted:
                 self.load_artwork(path, page)
             return

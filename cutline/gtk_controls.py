@@ -89,8 +89,8 @@ def menu_item(label, action, shortcut=None):
         item.set_attribute_value("accel", GLib.Variant.new_string(shortcut.split("|")[0]))
     return item
 
-def choose_inkscape_page(parent, path, count, opened):
-    dialog = Adw.AlertDialog(heading="Choose an Inkscape page",
+def choose_inkscape_page(parent, path, count, opened, kind="Inkscape"):
+    dialog = Adw.AlertDialog(heading=f"Choose {'an Inkscape' if kind == 'Inkscape' else 'a ' + kind} page",
                              body=f"{path.name} contains {count} pages.")
     selector = Gtk.SpinButton.new_with_range(1, count, 1)
     selector.update_property([Gtk.AccessibleProperty.LABEL], ["Page number"])

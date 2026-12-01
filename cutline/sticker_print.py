@@ -85,7 +85,7 @@ def stamp(shape):
     from PIL import ImageChops
 
     Image = sticker_assets.pillow()
-    image = shape.sticker.image()
+    image = shape.sticker.shown_image()
     paths = tuple(path.points for path in shape.paths())
     outer = (vector_regions.modify("Offset", (paths,), distance=shape.sticker.bleed_mm)
              if paths and shape.sticker.bleed_mm else paths)
@@ -116,6 +116,85 @@ def stamp(shape):
     return pixels, left / _SCALE, top / _SCALE, _SCALE
 
 
+def prints(shape):
+    """What the print sheet carries, as Studio prints it: placed images, and
+    closed shapes with a fill colour."""
+    if not shape.visible:
+        return False
+    if shape.sticker:
+        return True
+    paths = shape.paths()
+    return (bool(shape.fill) or bool(shape.pattern)) and bool(paths) and all(path.closed for path in paths)
+
+
+def fill_paint(shape, size, origin):
+    """The fill as an RGB image of `size` pixels whose top-left is at `origin`
+    (mm): a plain colour, Studio's linear gradient from the fill colour to
+    the end colour at an angle (0° runs left to right), or a pattern tiled
+    from the shape's top-left corner."""
+    Image = sticker_assets.pillow()
+    if shape.pattern:
+        encoded, tile_mm = shape.pattern
+        tile = editor_model.pattern_image(encoded).convert("RGBA")
+        width = max(1, round(tile_mm * _SCALE))
+        height = max(1, round(width * tile.height / tile.width))
+        tile = tile.resize((width, height), Image.Resampling.LANCZOS)
+        paint = Image.new("RGBA", size, (255, 255, 255, 0))
+        for top in range(0, size[1], height):
+            for left in range(0, size[0], width):
+                paint.paste(tile, (left, top))
+        return paint
+    start = tuple(int(shape.fill[i:i + 2], 16) for i in (1, 3, 5))
+    if not shape.gradient:
+        return Image.new("RGBA", size, (*start, 255))
+    colour, angle = shape.gradient
+    end = tuple(int(colour[i:i + 2], 16) for i in (1, 3, 5))
+    cos, sin = math.cos(math.radians(angle)), math.sin(math.radians(angle))
+    corners = [x * cos + y * sin for x in (0, size[0]) for y in (0, size[1])]
+    low, span = min(corners), max(max(corners) - min(corners), 1e-9)
+    strip = Image.linear_gradient("L").rotate(90, expand=True).resize((256, 1))
+    scale = 255 / span
+    mask = strip.transform(size, Image.Transform.AFFINE, (cos * scale, sin * scale, -low * scale, 0, 0, 0),
+                           resample=Image.Resampling.BILINEAR)
+    paint = Image.composite(Image.new("RGB", size, end), Image.new("RGB", size, start), mask)
+    paint.putalpha(255)
+    return paint
+
+
+def stamp_fill(shape):
+    """Rasterize one filled shape in physical page space at the print
+    resolution, holes cut by the even-odd rule."""
+    from PIL import ImageChops, ImageDraw
+
+    Image = sticker_assets.pillow()
+    rings = tuple(path.points for path in shape.paths())
+    xs, ys = zip(*(point for ring in rings for point in ring))
+    left, top = math.floor(min(xs) * _SCALE) - 1, math.floor(min(ys) * _SCALE) - 1
+    right, bottom = math.ceil(max(xs) * _SCALE) + 1, math.ceil(max(ys) * _SCALE) + 1
+    size = (right - left, bottom - top)
+    mask = Image.new("1", size, 0)
+    for ring in rings:
+        single = Image.new("1", size, 0)
+        ImageDraw.Draw(single).polygon([(x * _SCALE - left, y * _SCALE - top) for x, y in ring], fill=1)
+        mask = ImageChops.logical_xor(mask, single)
+    pixels = fill_paint(shape, size, (left / _SCALE, top / _SCALE))
+    coverage = mask.convert("L").point(lambda value: 255 if value else 0)
+    pixels.putalpha(ImageChops.multiply(pixels.getchannel("A"), coverage))
+    return pixels, left / _SCALE, top / _SCALE, _SCALE
+
+
+def stamp_shadow(placed, shadow):
+    """Studio's Shadow for a printed object: its coverage in the shadow's
+    colour and opacity, offset under it."""
+    pixels, x, y, scale = placed
+    dx, dy, colour, opacity = shadow
+    rgb = tuple(int(colour[i:i + 2], 16) for i in (1, 3, 5))
+    Image = sticker_assets.pillow()
+    shade = Image.new("RGBA", pixels.size, (*rgb, 0))
+    shade.putalpha(pixels.getchannel("A").point(lambda value: round(value * opacity / 100)))
+    return shade, x + dx, y + dy, scale
+
+
 def check_print_area(name, placed, marks):
     """Refuse artwork that would print off-page or across a registration mark."""
     pixels, x, y, scale = placed
@@ -136,20 +215,21 @@ def check_print_area(name, placed, marks):
 
 
 def export_readiness(project):
-    """Return the visible stickers, first sticker to trace, and any prerequisite."""
-    stickers = tuple(shape for shape in project.shapes if shape.visible and shape.sticker)
-    if not stickers:
-        return stickers, None, "Place a sticker image before exporting Print & Cut."
+    """Return what will print (placed images and filled shapes), the first
+    image to trace, and any prerequisite."""
+    printed = tuple(shape for shape in project.shapes if prints(shape))
+    if not printed:
+        return printed, None, "Place an image or fill a shape before exporting Print & Cut."
     for index, shape in enumerate(project.shapes):
         if shape.visible and shape.sticker and shape.action == "Cut" and not shape.contours:
-            return stickers, index, f"Trace {shape.sticker.name} or set its action to None to print it without cutting."
-    if not any(shape.action == "Cut" for shape in stickers):
-        return stickers, None, "Set a traced sticker to Cut before exporting Print & Cut."
-    return stickers, None, ""
+            return printed, index, f"Trace {shape.sticker.name} or set its action to None to print it without cutting."
+    if not any(shape.visible and shape.action == "Cut" and shape.paths() for shape in project.shapes):
+        return printed, None, "Set a traced image or a shape to Cut before exporting Print & Cut."
+    return printed, None, ""
 
 
 def export(path, project, *, cutter):
-    stickers, _, prerequisite = export_readiness(project)
+    printed, _, prerequisite = export_readiness(project)
     if prerequisite:
         raise ValueError(prerequisite)
     registration = project.registration or editor_model.Registration.from_marks(regmarks.marks(project.width, project.height))
@@ -170,9 +250,15 @@ def export(path, project, *, cutter):
                 "sheets": [dict(sheet=1, frontPage=1, backPage=None, cards=len(drawing.paths), svg="sheet-1.svg")]}
 
     def print_images():
-        for shape in stickers:
-            placed = stamp(shape)
-            check_print_area(shape.sticker.name, placed, marks)
+        # In stacking order, so a fill under an image prints under it.
+        for shape in printed:
+            placed = stamp(shape) if shape.sticker else stamp_fill(shape)
+            name = shape.sticker.name if shape.sticker else shape.name or shape.kind
+            if shape.shadow:
+                shade = stamp_shadow(placed, shape.shadow)
+                check_print_area(f"The shadow of {name}", shade, marks)
+                yield shade
+            check_print_area(name, placed, marks)
             yield placed
 
     target = Path(path)

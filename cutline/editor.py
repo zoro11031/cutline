@@ -223,6 +223,7 @@ class DesignWorkspace:
         self.measurement = None
         self.rotation_centre = None
         self.guide_preview = None
+        self.refreshing_effects = False  # true while the Image Effects fields follow the selection
         self.trace_area = None        # (left, top, right, bottom) in 0..1 of the selected image
         self.tracing_area = False
         self.knife = None
@@ -361,6 +362,7 @@ class DesignWorkspace:
             ('line', 'Line and Fill', self.style_panel),
             ('trace', 'Trace', self.trace_panel),
             ('nesting', 'Nesting', self.nesting_panel),
+            ('effects', 'Image Effects', self.effects_panel),
         )
         for key, label, build in self._panels:
             scroll, content = panel(260)
@@ -1731,6 +1733,39 @@ class DesignWorkspace:
             return
         self.commit(shapes, selected)
 
+    def effects_panel(self, inspector):
+        """Studio's Image Effects, as in Qt: changes to how a placed image looks
+        and prints, kept as settings so the original is never altered."""
+        self.heading(inspector, 'Image Effects')
+        inspector.append(Gtk.Label(label='Select a placed image. Tracing still reads the original.', xalign=0,
+                                   wrap=True, css_classes=['dim-label', 'caption']))
+        self.effect_fields = {}
+        for field, label, low, high in design_tools.IMAGE_EFFECTS:
+            spin = self.spin(inspector, label, low, high, 0, step=5, digits=0)
+            spin.connect('value-changed', lambda _spin, field=field: self.change_effect(field))
+            self.effect_fields[field] = spin
+        self.effects_reset = self.button(inspector, 'Reset Effects', lambda *_: self.reset_effects())
+
+    def change_effect(self, field):
+        image = self.traced_image()
+        if self.refreshing_effects or image is None:
+            return
+        index = self.selected_indices()[0]
+        sticker = replace(image.sticker, **{field: int(self.effect_fields[field].get_value())})
+        if sticker != image.sticker:
+            shapes = list(self.project.shapes)
+            shapes[index] = replace(image, sticker=sticker)
+            self.commit(shapes, (index,))
+
+    def reset_effects(self):
+        image = self.traced_image()
+        if image is not None:
+            index = self.selected_indices()[0]
+            shapes = list(self.project.shapes)
+            shapes[index] = replace(image, sticker=replace(image.sticker, brightness=0, contrast=0,
+                                                           saturation=0, hue=0))
+            self.commit(shapes, (index,))
+
     def nesting_panel(self, inspector):
         """Studio's Nesting, as in Qt: pack the selection into the cut area
         or into a selected border shape."""
@@ -1868,6 +1903,30 @@ class DesignWorkspace:
             self.colors[field] = entry
             self.color_pickers[field] = picker
         self.button(inspector, 'Apply Colors', self.apply_colors)
+        # Studio's fills: a colour, a gradient from the fill colour, or a tiled pattern.
+        self.fill_kinds = ('colour', 'gradient', 'pattern')
+        kind_row = Gtk.Box(spacing=6)
+        kind_row.append(Gtk.Label(label='Fill type', xalign=0, hexpand=True))
+        self.fill_kind = Gtk.DropDown.new_from_strings(['Colour', 'Gradient', 'Pattern'])
+        self.fill_kind.update_property([Gtk.AccessibleProperty.LABEL], ['Fill type'])
+        self.fill_kind.set_tooltip_text('Fills print on the Print & Cut sheet.')
+        self.fill_kind.connect('notify::selected', lambda *_: self.change_fill_kind())
+        kind_row.append(self.fill_kind)
+        inspector.append(kind_row)
+        self.gradient_row = Gtk.Box(spacing=6)
+        self.gradient_row.append(Gtk.Label(label='End color', xalign=0, hexpand=True))
+        self.gradient_end = Gtk.ColorDialogButton(dialog=Gtk.ColorDialog(with_alpha=False))
+        white = Gdk.RGBA()
+        white.parse('#ffffff')
+        self.gradient_end.set_rgba(white)
+        self.gradient_end.connect('notify::rgba', lambda *_: self.change_gradient())
+        self.gradient_row.append(self.gradient_end)
+        inspector.append(self.gradient_row)
+        self.gradient_angle = self.spin(inspector, 'Angle (°)', -360, 360, 0, step=15, digits=0)
+        self.gradient_angle.connect('value-changed', lambda *_: self.change_gradient())
+        self.pattern_button = self.button(inspector, 'Choose Pattern Image…', lambda *_: self.choose_pattern())
+        self.pattern_width = self.spin(inspector, 'Tile width (mm)', 1, 500, 20, step=1, digits=1)
+        self.pattern_width.connect('value-changed', lambda *_: self.change_pattern_width())
         self.heading(inspector, 'Line Style')
         self.line_style = Gtk.DropDown.new_from_strings(list(editor_model.LINE_STYLES.values()))
         self.line_style.set_tooltip_text('Appearance only. The cutter follows the whole line.')
@@ -1880,6 +1939,81 @@ class DesignWorkspace:
         self.action = Gtk.DropDown.new_from_strings(ACTIONS)
         self.action.connect('notify::selected', self.change_action)
         inspector.append(self.action)
+        # One tick box; its settings appear only while it is on.
+        self.shadow_check = Gtk.CheckButton(label='Shadow', margin_top=6)
+        self.shadow_check.set_tooltip_text("Studio's Shadow: an offset copy in one colour, printed under filled "
+                                           "shapes and images. It is never cut.")
+        self.shadow_check.connect('toggled', lambda *_: self.change_shadow())
+        inspector.append(self.shadow_check)
+        self.shadow_x = self.spin(inspector, 'X offset (mm)', -50, 50, 1.5, step=0.5)
+        self.shadow_y = self.spin(inspector, 'Y offset (mm)', -50, 50, 1.5, step=0.5)
+        color_row = self.shadow_color_row = Gtk.Box(spacing=6)
+        color_row.append(Gtk.Label(label='Shadow color', xalign=0, hexpand=True))
+        self.shadow_color = Gtk.ColorDialogButton(dialog=Gtk.ColorDialog(with_alpha=False))
+        black = Gdk.RGBA()
+        black.parse('#000000')
+        self.shadow_color.set_rgba(black)
+        self.shadow_color.connect('notify::rgba', lambda *_: self.change_shadow())
+        color_row.append(self.shadow_color)
+        inspector.append(color_row)
+        self.shadow_opacity = self.spin(inspector, 'Opacity (%)', 1, 100, 50, step=5, digits=0)
+        for spin in (self.shadow_x, self.shadow_y, self.shadow_opacity):
+            spin.connect('value-changed', lambda *_: self.change_shadow())
+
+    @staticmethod
+    def rgba_hex(button):
+        rgba = button.get_rgba()
+        return '#{:02x}{:02x}{:02x}'.format(*(round(channel * 255) for channel in (rgba.red, rgba.green, rgba.blue)))
+
+    def change_fill_kind(self):
+        if self.loading:
+            return
+        kind = self.fill_kinds[self.fill_kind.get_selected()]
+        shapes = [self.project.shapes[i] for i in self.selected_indices()]
+        if kind == 'colour':
+            self.change_properties(gradient=(), pattern=())
+        elif kind == 'gradient':
+            start = next((shape.fill for shape in shapes if shape.fill), '#000000')
+            self.change_properties(fill=start, gradient=(self.rgba_hex(self.gradient_end),
+                                                         int(self.gradient_angle.get_value())), pattern=())
+        else:
+            self.choose_pattern()
+
+    def change_gradient(self):
+        if self.loading or self.fill_kinds[self.fill_kind.get_selected()] != 'gradient':
+            return
+        self.change_properties(gradient=(self.rgba_hex(self.gradient_end), int(self.gradient_angle.get_value())))
+
+    def choose_pattern(self):
+        if not self.selected_indices():
+            return
+
+        def chosen(path):
+            sticker, _ = sticker_assets.load(path)
+            self.change_properties(pattern=(sticker.png, round(self.pattern_width.get_value(), 1)), gradient=())
+
+        self.file_dialog('Choose Pattern Image', chosen, filters=sticker_assets.file_patterns())
+
+    def change_pattern_width(self):
+        if self.loading:
+            return
+        indices = self.selected_indices()
+        if not indices or self.refuse_locked(indices):
+            return
+        width = round(self.pattern_width.get_value(), 1)
+        self.commit(tuple(replace(shape, pattern=(shape.pattern[0], width)) if i in indices and shape.pattern
+                          else shape for i, shape in enumerate(self.project.shapes)), indices)
+
+    def change_shadow(self):
+        if self.loading:
+            return
+        if not self.shadow_check.get_active():
+            self.change_properties(shadow=())
+            return
+        rgba = self.shadow_color.get_rgba()
+        colour = '#{:02x}{:02x}{:02x}'.format(*(round(channel * 255) for channel in (rgba.red, rgba.green, rgba.blue)))
+        self.change_properties(shadow=(round(self.shadow_x.get_value(), 2), round(self.shadow_y.get_value(), 2),
+                                       colour, int(self.shadow_opacity.get_value())))
 
     def pick_color(self, picker, field):
         color = picker.get_rgba()
@@ -2241,13 +2375,14 @@ class DesignWorkspace:
         self.menu_actions.lookup_action('undo').set_enabled(bool(self.history.past))
         self.menu_actions.lookup_action('redo').set_enabled(bool(self.history.future))
         stickers, next_trace, requirement = sticker_print.export_readiness(p)
-        self.review.set_visible(bool(stickers))
+        images = any(shape.sticker for shape in stickers)
+        self.review.set_visible(images)
         ready = not requirement and not self.exporting_stickers
         self.review.set_sensitive(ready)
         self.review.set_tooltip_text(requirement or None)
         self.menu_actions.lookup_action('export-stickers').set_enabled(ready)
         self.trace_next.set_visible(next_trace is not None)
-        if stickers and requirement:
+        if images and requirement:
             self.status.set_text(requirement)
         self.refresh_tool_hint()
         self.canvas.queue_draw()
@@ -2299,6 +2434,12 @@ class DesignWorkspace:
         image = len(indices) == 1 and can_trace
         for widget in self.trace_controls:
             widget.set_sensitive(image)
+        self.refreshing_effects = True
+        for field, spin in self.effect_fields.items():
+            spin.set_sensitive(image)
+            spin.set_value(getattr(obj.sticker, field) if image else 0)
+        self.refreshing_effects = False
+        self.effects_reset.set_sensitive(bool(image and any(obj.sticker.effects)))
         if not image:
             self.trace_area = None
         self.menu_actions.lookup_action('trace-sticker').set_enabled(can_trace)
@@ -2340,6 +2481,33 @@ class DesignWorkspace:
                                      else Gtk.INVALID_LIST_POSITION)
         self.line_width.set_sensitive(bool(indices))
         self.line_width.set_value(obj.line_width_mm if obj else 0)
+        kind = 'pattern' if obj and obj.pattern else 'gradient' if obj and obj.gradient else 'colour'
+        self.fill_kind.set_selected(self.fill_kinds.index(kind))
+        self.fill_kind.set_sensitive(bool(indices))
+        if obj and obj.gradient:
+            end = Gdk.RGBA()
+            end.parse(obj.gradient[0])
+            self.gradient_end.set_rgba(end)
+            self.gradient_angle.set_value(obj.gradient[1])
+        if obj and obj.pattern:
+            self.pattern_width.set_value(obj.pattern[1])
+        self.gradient_row.set_visible(kind == 'gradient')
+        self.gradient_angle.get_parent().set_visible(kind == 'gradient')
+        self.pattern_button.set_visible(kind == 'pattern')
+        self.pattern_width.get_parent().set_visible(kind == 'pattern')
+        shadow = obj.shadow if obj else ()
+        self.shadow_check.set_active(bool(shadow))
+        x, y, colour, opacity = shadow or editor_model.SHADOW_DEFAULT
+        self.shadow_x.set_value(x)
+        self.shadow_y.set_value(y)
+        rgba = Gdk.RGBA()
+        rgba.parse(colour)
+        self.shadow_color.set_rgba(rgba)
+        self.shadow_opacity.set_value(opacity)
+        self.shadow_check.set_sensitive(bool(indices))
+        for row in (self.shadow_x.get_parent(), self.shadow_y.get_parent(), self.shadow_color_row,
+                    self.shadow_opacity.get_parent()):
+            row.set_visible(bool(shadow))
         self.action.set_sensitive(bool(indices))
         object_actions = {shapes[index].action for index in indices}
         self.action.set_selected(ACTIONS.index(object_actions.pop()) if len(object_actions) == 1
@@ -3404,13 +3572,13 @@ class DesignWorkspace:
             opened(drawing)
         except importer.InkscapePageRequired as error:
             choose_inkscape_page(self.parent, path, error.count,
-                                 lambda page: self.load_vector(path, opened, page))
+                                 lambda page: self.load_vector(path, opened, page), error.kind)
         except (OSError, ValueError) as error:
             self.show_message(str(error), level='warning')
 
     def open_project(self, _button):
         self.file_dialog('Open Design', self.open_path, filters=('*.scc-template', '*.svg', '*.SVG',
-                         '*.dxf', '*.DXF', '*.studio3', '*.STUDIO3'))
+                         '*.dxf', '*.DXF', '*.studio3', '*.STUDIO3', '*.pdf', '*.PDF', '*.ai', '*.AI', '*.eps', '*.EPS'))
 
     def open_path(self, path):
         native_project = path.suffix.lower() == '.scc-template'
@@ -3565,7 +3733,7 @@ class DesignWorkspace:
             continuation()
 
     def import_vector(self, _button):
-        self.file_dialog('Import Artwork', self.import_art_path, filters=('*.svg','*.dxf','*.SVG','*.DXF','*.studio3','*.STUDIO3'))
+        self.file_dialog('Import Artwork', self.import_art_path, filters=('*.svg','*.dxf','*.SVG','*.DXF','*.studio3','*.STUDIO3','*.pdf','*.PDF','*.ai','*.AI','*.eps','*.EPS'))
 
     def import_art_path(self, path):
         def opened(drawing):

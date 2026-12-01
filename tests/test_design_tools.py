@@ -133,11 +133,11 @@ class TestDroppedFiles(unittest.TestCase):
 
     def test_unsupported_files_are_skipped_and_named(self):
         from cutline import design_tools
-        drop = design_tools.sort_drop([Path("notes.txt"), Path("a.svg"), Path("scan.pdf")])
+        drop = design_tools.sort_drop([Path("notes.txt"), Path("a.svg"), Path("scan.cdr")])
         self.assertEqual([p.name for p in drop.artwork], ["a.svg"])
-        self.assertEqual([p.name for p in drop.skipped], ["notes.txt", "scan.pdf"])
+        self.assertEqual([p.name for p in drop.skipped], ["notes.txt", "scan.cdr"])
         self.assertIn("notes.txt", drop.notice)
-        self.assertIn("scan.pdf", drop.notice)
+        self.assertIn("scan.cdr", drop.notice)
         self.assertEqual(drop.refusal, "")
 
 

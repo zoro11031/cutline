@@ -104,6 +104,14 @@ class Shape:
     handles: tuple = ()
     name: str = ""
     locked: bool = False
+    # Studio's Shadow: (x offset mm, y offset mm, "#rrggbb", opacity percent),
+    # or () for none. Printed and shown under the object; never cut.
+    shadow: tuple = ()
+    # Studio's gradient fill: ("#rrggbb" end colour, angle in degrees),
+    # blending from `fill`; or () for a plain fill.
+    gradient: tuple = ()
+    # Studio's pattern fill: (PNG as base64, tile width in mm), or ().
+    pattern: tuple = ()
 
     def paths(self):
         if self.kind not in MULTI_CONTOUR_KINDS:
@@ -650,6 +658,42 @@ def replicate(shapes, indices, columns, rows, gap_x, gap_y):
     return _copy_selection(shapes, indices, offsets)
 
 
+SHADOW_DEFAULT = (1.5, 1.5, "#000000", 50)
+
+
+def valid_shadow(shadow):
+    """A shadow as Studio's Shadow panel sets one: offsets within 50 mm, a
+    colour, and an opacity from 1 to 100 percent."""
+    return (isinstance(shadow, (tuple, list)) and len(shadow) == 4
+            and _number(shadow[0], -50, 50) and _number(shadow[1], -50, 50)
+            and isinstance(shadow[2], str) and bool(_COLOR.fullmatch(shadow[2]))
+            and type(shadow[3]) is int and 1 <= shadow[3] <= 100)
+
+
+def valid_gradient(gradient):
+    """A linear gradient: an end colour and an angle from -360° to 360°."""
+    return (isinstance(gradient, (tuple, list)) and len(gradient) == 2 and isinstance(gradient[0], str)
+            and bool(_COLOR.fullmatch(gradient[0])) and _number(gradient[1], -360, 360))
+
+
+def valid_pattern(pattern):
+    """A pattern: a PNG image and a tile width from 1 to 500 mm."""
+    if not (isinstance(pattern, (tuple, list)) and len(pattern) == 2 and isinstance(pattern[0], str)
+            and _number(pattern[1], 1, 500)):
+        return False
+    try:
+        pattern_image(pattern[0])
+    except ValueError:
+        return False
+    return True
+
+
+def pattern_image(encoded):
+    """A pattern's tile image, checked as a placed image is."""
+    from . import sticker_assets
+    return sticker_assets._image(encoded)
+
+
 def stroke_color(value):
     if value == "":
         return value
@@ -785,6 +829,12 @@ def project_version(project):
         version = 6
     if any(shape.name or shape.locked for shape in project.shapes):
         version = 7
+    if any(shape.sticker and any(shape.sticker.effects) for shape in project.shapes):
+        version = 8
+    if any(shape.shadow for shape in project.shapes):
+        version = 9
+    if any(shape.gradient or shape.pattern for shape in project.shapes):
+        version = 10
     return version
 
 
@@ -794,9 +844,15 @@ def project_document(project):
         fields = asdict(shape)
         for name, default in (("holder", None), ("line_style", "solid"), ("line_width_mm", 0.0),
                               ("text", None), ("contours", ()), ("sticker", None), ("layer", ""),
-                              ("handles", ()), ("name", ""), ("locked", False)):
+                              ("handles", ()), ("name", ""), ("locked", False), ("shadow", ()),
+                              ("gradient", ()), ("pattern", ())):
             if fields[name] == default:
                 del fields[name]
+        if fields.get("sticker"):
+            # Unused image effects stay out, so older releases still open the file.
+            for effect in ("brightness", "contrast", "saturation", "hue"):
+                if fields["sticker"][effect] == 0:
+                    del fields["sticker"][effect]
         objects.append(fields)
     document = {"version": project_version(project), "page_mm": [project.width, project.height],
                 "registration": asdict(project.registration) if project.registration else None,
@@ -1037,7 +1093,7 @@ def _valid_handles(handles, count):
 
 def load_project(path, legacy_registration=None):
     document = json.loads(path.read_text(encoding="utf-8"))
-    if not isinstance(document, dict) or document.get("version") not in (1, 2, 3, 4, 5, 6, 7):
+    if not isinstance(document, dict) or document.get("version") not in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10):
         raise ValueError("Unsupported template project version.")
     page = document.get("page_mm")
     if not isinstance(page, list) or len(page) != 2 or not all(_number(v, 1) for v in page):
@@ -1075,7 +1131,8 @@ def load_project(path, legacy_registration=None):
             fields = {"kind", "x", "y", "width", "height", "radius"} if legacy else Shape.__dataclass_fields__.keys()
             required = fields if legacy else fields - {"stroke", "fill", "group", "holder", "line_style",
                                                         "line_width_mm", "contours", "text", "sticker", "layer",
-                                                        "handles", "name", "locked"}
+                                                        "handles", "name", "locked", "shadow", "gradient",
+                                                        "pattern"}
             if not isinstance(item, dict) or not required <= item.keys() <= fields:
                 raise TypeError("incomplete shape")
             shape = Shape(**item)
@@ -1096,8 +1153,14 @@ def load_project(path, legacy_registration=None):
                      isinstance(shape.name, str) and len(shape.name) <= 100 and "\0" not in shape.name and
                      (not shape.name or document["version"] >= 7) and
                      type(shape.locked) is bool and (not shape.locked or document["version"] >= 7) and
+                     (not shape.shadow or (document["version"] >= 9 and valid_shadow(shape.shadow))) and
+                     (not shape.gradient or (document["version"] >= 10 and valid_gradient(shape.gradient))) and
+                     (not shape.pattern or (document["version"] >= 10 and valid_pattern(shape.pattern))) and
                      all(type(v) is bool for v in (shape.closed, shape.visible, shape.flip_x, shape.flip_y)))
-            shape = replace(shape, stroke=stroke_color(shape.stroke), fill=stroke_color(shape.fill))
+            shape = replace(shape, stroke=stroke_color(shape.stroke), fill=stroke_color(shape.fill),
+                            shadow=tuple(shape.shadow) if valid and shape.shadow else (),
+                            gradient=tuple(shape.gradient) if valid and shape.gradient else (),
+                            pattern=tuple(shape.pattern) if valid and shape.pattern else ())
             if shape.kind == "Path":
                 points = tuple(tuple(p) for p in shape.points)
                 valid = (valid and len(points) >= 2 and min(shape.width, shape.height) >= 0 and
@@ -1128,6 +1191,7 @@ def load_project(path, legacy_registration=None):
             if shape.kind == "Sticker" and valid:
                 sticker = Sticker(**shape.sticker)
                 sticker.validate()
+                valid = valid and (not any(sticker.effects) or document["version"] >= 8)
                 shape = replace(shape, sticker=sticker)
             else:
                 valid = valid and shape.sticker is None

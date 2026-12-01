@@ -4,6 +4,8 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+import zipfile
+from unittest import mock
 
 from cutline import bundle, editor_model, job, regmarks, sheet, sticker_print, sticker_trace
 
@@ -154,3 +156,187 @@ class TestPlaceImageFormats(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "still"):
                 sticker_assets.load(animated)
         self.assertIn("*.TIFF", sticker_assets.file_patterns())
+
+
+class TestImageEffects(unittest.TestCase):
+    def sticker(self):
+        from PIL import Image
+        from cutline import sticker_assets
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, "art.png")
+            Image.new("RGBA", (20, 10), (100, 50, 200, 128)).save(path)
+            return sticker_assets.load(path)[0]
+
+    def test_effects_change_what_is_shown_not_what_is_traced(self):
+        sticker = self.sticker()
+        bright = replace(sticker, brightness=50)
+        bright.validate()
+        self.assertEqual(bright.image().getpixel((0, 0)), (100, 50, 200, 128), "tracing reads the original")
+        r, g, b, a = bright.shown_image().getpixel((0, 0))
+        self.assertGreater(r, 100)
+        self.assertEqual(a, 128, "transparency is kept")
+        grey = replace(sticker, saturation=-100).shown_image().getpixel((0, 0))
+        self.assertEqual(grey[0], grey[1])
+        turned = replace(sticker, hue=180).shown_image().getpixel((0, 0))
+        self.assertNotEqual(turned[:3], (100, 50, 200))
+        self.assertEqual(sticker.shown_image().getpixel((0, 0)), (100, 50, 200, 128))
+        for bad in ({"brightness": 101}, {"hue": 181}, {"contrast": 1.5}):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                replace(sticker, **bad).validate()
+
+    def test_effects_are_printed_and_shown(self):
+        sticker = self.sticker()
+        plain = editor_model.Shape("Sticker", 10, 10, 20, 10, sticker=sticker)
+        bright = replace(plain, sticker=replace(sticker, brightness=60))
+        printed = [sticker_print.stamp(shape)[0] for shape in (plain, bright)]
+        centre = tuple(size // 2 for size in printed[0].size)
+        self.assertGreater(printed[1].getpixel(centre)[0], printed[0].getpixel(centre)[0])
+        self.assertNotEqual(bright.sticker.png_bytes(), plain.sticker.png_bytes(), "the canvas shows the effect")
+
+    def test_effects_save_as_version_8_and_older_files_stay_older(self):
+        sticker = self.sticker()
+        plain = editor_model.Shape("Sticker", 10, 10, 20, 10, sticker=sticker)
+        project = editor_model.Project(100, 100, (plain,))
+        document = editor_model.project_document(project)
+        self.assertEqual(document["version"], 4)
+        self.assertNotIn("brightness", document["objects"][0]["sticker"])
+        adjusted = editor_model.Project(100, 100, (replace(plain, sticker=replace(sticker, contrast=20, hue=-30)),))
+        self.assertEqual(editor_model.project_document(adjusted)["version"], 8)
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, "d.scc-template")
+            editor_model.save_project(path, adjusted)
+            self.assertEqual(editor_model.load_project(path).shapes[0].sticker.effects, (0, 20, 0, -30))
+
+
+class TestFilledShapesPrint(unittest.TestCase):
+    """Studio prints a shape's fill: Print & Cut works for ordinary shapes too."""
+
+    def test_a_fill_stamps_its_colour_and_leaves_holes_empty(self):
+        ring = editor_model.compound_shape((((20, 20), (60, 20), (60, 60), (20, 60)),
+                                            ((30, 30), (50, 30), (50, 50), (30, 50))))
+        shape = replace(ring, fill="#d0202e")
+        self.assertTrue(sticker_print.prints(shape))
+        self.assertFalse(sticker_print.prints(replace(shape, fill="")))
+        self.assertFalse(sticker_print.prints(editor_model.Shape("Line", 10, 10, 20, 0, fill="#000000")))
+        pixels, x, y, scale = sticker_print.stamp_fill(shape)
+        inside = (round((25 - x) * scale), round((40 - y) * scale))
+        hole = (round((40 - x) * scale), round((40 - y) * scale))
+        self.assertEqual(pixels.getpixel(inside), (0xd0, 0x20, 0x2e, 255))
+        self.assertEqual(pixels.getpixel(hole)[3], 0)
+
+    def test_readiness_names_what_is_missing(self):
+        page = (215.9, 279.4)
+        empty = editor_model.Project(*page, (editor_model.Shape("Rectangle", 50, 50, 30, 30),))
+        self.assertIn("fill a shape", sticker_print.export_readiness(empty)[2])
+        unfilled_cut = editor_model.Project(*page, (editor_model.Shape("Rectangle", 50, 50, 30, 30, fill="#2a6",
+                                                                        action="None"),))
+        self.assertIn("to Cut", sticker_print.export_readiness(unfilled_cut)[2])
+        ready = editor_model.Project(*page, (editor_model.Shape("Rectangle", 50, 50, 30, 30, fill="#22aa66"),))
+        printed, trace, requirement = sticker_print.export_readiness(ready)
+        self.assertEqual((len(printed), trace, requirement), (1, None, ""))
+
+    def test_a_design_without_images_exports_its_fills(self):
+        shapes = (editor_model.Shape("Rectangle", 50, 60, 40, 30, fill="#22aa66"),
+                  editor_model.Shape("Ellipse", 110, 60, 30, 30, fill="#d0202e"))
+        project = editor_model.Project(215.9, 279.4, shapes)
+        written = []
+
+        def capture(path, marks, images):
+            written.extend(images)
+            Path(path).write_bytes(b"%PDF-1.4 stub")
+
+        with tempfile.TemporaryDirectory() as folder, \
+                mock.patch.object(sticker_print.sticker_pdf, "write", side_effect=capture), \
+                mock.patch.object(sticker_print.bundle, "load"):
+            sticker_print.export(Path(folder, "fills.zip"), project, cutter="Silhouette Cameo 4")
+        self.assertEqual(len(written), 2, "both fills print, in stacking order")
+        first = written[0][0]
+        self.assertEqual(first.getpixel((first.width // 2, first.height // 2))[:3], (0x22, 0xaa, 0x66))
+
+
+    @unittest.skipUnless(shutil.which("pdftoppm"), "requires Poppler")
+    def test_a_real_export_of_fills_loads_and_prints_where_the_shape_is(self):
+        from PIL import Image
+        project = editor_model.Project(215.9, 279.4, (editor_model.Shape("Rectangle", 60, 80, 40, 30, fill="#22aa66"),))
+        with tempfile.TemporaryDirectory() as folder:
+            archive = sticker_print.export(Path(folder, "fills.zip"), project, cutter="Silhouette Cameo 4")
+            matched = bundle.load(archive)
+            self.assertEqual(len(matched.artwork(matched.row()).paths), 1)
+            with zipfile.ZipFile(archive) as zipped:
+                Path(folder, "print.pdf").write_bytes(zipped.read("print.pdf"))
+            subprocess.run(["pdftoppm", "-r", "50", "-png", "-singlefile", str(Path(folder, "print.pdf")),
+                            str(Path(folder, "page"))], check=True)
+            page = Image.open(Path(folder, "page.png")).convert("RGB")
+            dots = 50 / 25.4
+            for got, wanted in zip(page.getpixel((round(80 * dots), round(95 * dots))), (0x22, 0xaa, 0x66)):
+                self.assertAlmostEqual(got, wanted, delta=2)
+            self.assertEqual(page.getpixel((round(30 * dots), round(150 * dots))), (255, 255, 255))
+
+
+class TestShadow(unittest.TestCase):
+    def test_a_shadow_prints_offset_under_its_object_in_its_colour(self):
+        shape = editor_model.Shape("Rectangle", 50, 60, 40, 30, fill="#22aa66", shadow=(2.0, 3.0, "#000000", 50))
+        written = []
+
+        def capture(path, marks, images):
+            written.extend(images)
+            Path(path).write_bytes(b"%PDF-1.4 stub")
+
+        with tempfile.TemporaryDirectory() as folder, \
+                mock.patch.object(sticker_print.sticker_pdf, "write", side_effect=capture), \
+                mock.patch.object(sticker_print.bundle, "load"):
+            sticker_print.export(Path(folder, "s.zip"), editor_model.Project(215.9, 279.4, (shape,)),
+                                 cutter="Silhouette Cameo 4")
+        (shade, sx, sy, _), (fill, fx, fy, _) = written
+        self.assertAlmostEqual(sx - fx, 2.0)
+        self.assertAlmostEqual(sy - fy, 3.0)
+        centre = (shade.width // 2, shade.height // 2)
+        self.assertEqual(shade.getpixel(centre), (0, 0, 0, 128))
+
+    def test_shadows_save_as_version_9_and_are_checked_on_load(self):
+        shape = editor_model.Shape("Rectangle", 50, 60, 40, 30, shadow=editor_model.SHADOW_DEFAULT)
+        project = editor_model.Project(215.9, 279.4, (shape,))
+        self.assertEqual(editor_model.project_document(project)["version"], 9)
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, "s.scc-template")
+            editor_model.save_project(path, project)
+            self.assertEqual(editor_model.load_project(path).shapes[0].shadow, editor_model.SHADOW_DEFAULT)
+        self.assertFalse(editor_model.valid_shadow((60, 0, "#000000", 50)))
+        self.assertFalse(editor_model.valid_shadow((1, 1, "black", 50)))
+        self.assertFalse(editor_model.valid_shadow((1, 1, "#000000", 0)))
+
+
+class TestGradientAndPatternFills(unittest.TestCase):
+    def tile(self):
+        from PIL import Image
+        import base64, io
+        image = Image.new("RGBA", (10, 10), (200, 30, 40, 255))
+        data = io.BytesIO()
+        image.save(data, "PNG")
+        return base64.b64encode(data.getvalue()).decode("ascii")
+
+    def test_a_gradient_prints_from_the_fill_to_its_end_colour(self):
+        shape = editor_model.Shape("Rectangle", 10, 10, 40, 20, fill="#000000", gradient=("#ffffff", 0))
+        pixels, *_ = sticker_print.stamp_fill(shape)
+        row = pixels.height // 2
+        left, middle, right = (pixels.getpixel((x, row))[0] for x in (4, pixels.width // 2, pixels.width - 5))
+        self.assertLess(left, 10)
+        self.assertAlmostEqual(middle, 127, delta=4)
+        self.assertGreater(right, 245)
+
+    def test_a_pattern_prints_its_image_and_saves_as_version_10(self):
+        shape = editor_model.Shape("Rectangle", 10, 10, 40, 20, pattern=(self.tile(), 5.0))
+        self.assertTrue(sticker_print.prints(shape), "a pattern prints without a fill colour")
+        pixels, *_ = sticker_print.stamp_fill(shape)
+        self.assertEqual(pixels.getpixel((pixels.width // 2, pixels.height // 2)), (200, 30, 40, 255))
+        project = editor_model.Project(100, 100, (shape, editor_model.Shape("Ellipse", fill="#000000",
+                                                                            gradient=("#ff0000", 30))))
+        self.assertEqual(editor_model.project_document(project)["version"], 10)
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, "f.scc-template")
+            editor_model.save_project(path, project)
+            loaded = editor_model.load_project(path)
+        self.assertEqual(loaded.shapes[0].pattern, shape.pattern)
+        self.assertEqual(loaded.shapes[1].gradient, ("#ff0000", 30))
+        self.assertFalse(editor_model.valid_pattern(("not an image", 5)))
+        self.assertFalse(editor_model.valid_gradient(("#ff0000", 400)))

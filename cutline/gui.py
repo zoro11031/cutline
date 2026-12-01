@@ -2575,7 +2575,7 @@ class Window(Adw.ApplicationWindow):
         elif target == "cut":
             self.load_artwork_file(path)
         else:
-            self.toast(f"Cutline can't open {path.name}. Open a design, an SVG, DXF, or Studio3 cut file, "
+            self.toast(f"Cutline can't open {path.name}. Open a design, an SVG, DXF, Studio3, Ai, or EPS cut file, "
                        "or a PDF or Print & Cut ZIP.")
 
     def edit_in_design(self):
@@ -2593,7 +2593,7 @@ class Window(Adw.ApplicationWindow):
         try:
             artwork = importer.load(path, page=page)
         except importer.InkscapePageRequired as exc:
-            choose_inkscape_page(self, path, exc.count, lambda page: self.load_artwork_file(path, page))
+            choose_inkscape_page(self, path, exc.count, lambda page: self.load_artwork_file(path, page), exc.kind)
             return
         except Exception as exc:              # noqa: BLE001
             self.toast(f"Could not read {path.name}: {exc}")

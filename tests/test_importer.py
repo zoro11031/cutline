@@ -14,6 +14,7 @@ import math
 import pathlib
 import tempfile
 import unittest
+from unittest import mock
 
 from cutline import geometry, importer, job as job_mod, template
 from cutline.importer import ImportError_
@@ -546,3 +547,97 @@ class TestImportedJobsAreVerified(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestPdfImport(unittest.TestCase):
+    """Studio's PDF import: a page's vectors, text as outlines, at true size."""
+
+    @staticmethod
+    def box(path):
+        xs, ys = zip(*path.points)
+        return min(xs), min(ys), max(xs) - min(xs)
+
+    def require_poppler(self):
+        try:
+            import gi
+            gi.require_version("Poppler", "0.18")
+        except (ImportError, ValueError):
+            self.skipTest("Poppler's GLib bindings are needed to read a PDF")
+
+    def make_pdf(self, folder, pages=1):
+        # Drawn with Cairo at exact millimetres: rsvg-convert's PDFs carry a
+        # 0.998 scale in the page itself, which would hide an importer error.
+        import shutil
+        try:
+            import cairo
+        except ImportError:
+            self.skipTest("pycairo is needed to make a test PDF")
+        self.require_poppler()
+        pdf = pathlib.Path(folder, "art.pdf")
+        mm = 72 / 25.4
+        surface = cairo.PDFSurface(str(pdf), 100 * mm, 80 * mm)
+        context = cairo.Context(surface)
+        context.scale(mm, mm)
+        for page in range(pages):
+            context.rectangle(10 + page * 20, 10, 30, 20)
+            context.set_line_width(0.3)
+            context.stroke()
+            context.show_page()
+        surface.finish()
+        return pdf
+
+    def test_one_page_imports_at_true_size(self):
+        with tempfile.TemporaryDirectory() as folder:
+            drawing = importer.load(self.make_pdf(folder))
+        self.assertEqual(len(drawing.paths), 1)
+        x, _, width = self.box(drawing.paths[0])
+        self.assertAlmostEqual(x, 10, delta=0.002)
+        self.assertAlmostEqual(width, 30, delta=0.002)
+        self.assertAlmostEqual(drawing.page_size_mm[0], 100, delta=0.01)
+        self.assertTrue(drawing.scale_note.startswith("PDF page"))
+
+    def test_a_multi_page_pdf_asks_which_page(self):
+        with tempfile.TemporaryDirectory() as folder:
+            pdf = self.make_pdf(folder, pages=2)
+            with self.assertRaises(importer.InkscapePageRequired) as asked:
+                importer.load(pdf)
+            self.assertEqual((asked.exception.count, asked.exception.kind), (2, "PDF"))
+            second = importer.load(pdf, page=2)
+        self.assertAlmostEqual(self.box(second.paths[0])[0], 30, delta=0.002)
+        self.assertIn("PDF page 2 of 2", second.scale_note)
+
+    def test_illustrator_files_with_pdf_compatibility_import(self):
+        import shutil
+        with tempfile.TemporaryDirectory() as folder:
+            ai = pathlib.Path(folder, "art.ai")
+            shutil.copy(self.make_pdf(folder), ai)
+            drawing = importer.load(ai)
+            self.assertAlmostEqual(self.box(drawing.paths[0])[0], 10, delta=0.002)
+            self.assertTrue(drawing.scale_note.startswith("Illustrator page"))
+            legacy = pathlib.Path(folder, "old.ai")
+            legacy.write_bytes(b"%!PS-Adobe-3.0\n")
+            with self.assertRaisesRegex(ValueError, "PDF Compatible"):
+                importer.load(legacy)
+
+    def test_eps_imports_through_ghostscript(self):
+        import shutil
+        if not shutil.which("gs"):
+            self.skipTest("Ghostscript is needed to read EPS")
+        self.require_poppler()
+        mm = 72 / 25.4
+        with tempfile.TemporaryDirectory() as folder:
+            eps = pathlib.Path(folder, "art.eps")
+            eps.write_text(f"%!PS-Adobe-3.0 EPSF-3.0\n%%BoundingBox: 0 0 283 227\n"
+                           f"%%HiResBoundingBox: 0 0 {100 * mm:.4f} {80 * mm:.4f}\n"
+                           f"newpath {10 * mm} {50 * mm} moveto {30 * mm} 0 rlineto 0 {20 * mm} rlineto "
+                           f"{-30 * mm} 0 rlineto closepath 0.3 setlinewidth stroke showpage\n")
+            drawing = importer.load(eps)
+        x, _, width = self.box(drawing.paths[0])
+        self.assertAlmostEqual(x, 10, delta=0.01)
+        self.assertAlmostEqual(width, 30, delta=0.01)
+        self.assertTrue(drawing.scale_note.startswith("EPS"))
+
+    def test_missing_poppler_says_what_to_install(self):
+        with mock.patch.dict("sys.modules", {"gi": None}):
+            with self.assertRaisesRegex(ValueError, "Install Poppler"):
+                importer.load(pathlib.Path("art.pdf"))

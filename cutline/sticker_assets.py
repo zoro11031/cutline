@@ -36,20 +36,68 @@ class Sticker:
     trace_source: str = "Automatic"
     threshold: int = 128
     keep_holes: bool = True
+    # Studio's Image Effects, kept as settings so the original stays intact:
+    # percent changes for brightness, contrast, and saturation, and a hue
+    # turn in degrees. They change what is shown and printed, not tracing.
+    brightness: int = 0
+    contrast: int = 0
+    saturation: int = 0
+    hue: int = 0
 
     def validate(self):
         if (not isinstance(self.name, str) or not self.name or len(self.name) > 255
                 or type(self.bleed_mm) not in (int, float) or not 0 <= self.bleed_mm <= 5
                 or self.trace_source not in SOURCES or type(self.threshold) is not int
-                or not 1 <= self.threshold <= 254 or type(self.keep_holes) is not bool):
+                or not 1 <= self.threshold <= 254 or type(self.keep_holes) is not bool
+                or any(type(value) is not int or not -100 <= value <= 100
+                       for value in (self.brightness, self.contrast, self.saturation))
+                or type(self.hue) is not int or not -180 <= self.hue <= 180):
             raise ValueError("Invalid sticker settings.")
         self.image()
 
+    @property
+    def effects(self):
+        return self.brightness, self.contrast, self.saturation, self.hue
+
     def image(self):
+        """The image as placed: what tracing reads."""
         return _image(self.png)
 
+    def shown_image(self):
+        """The image with its effects: what is drawn and printed."""
+        return _shown_image(self.png, self.effects)
+
     def png_bytes(self):
-        return _png_bytes(self.png)
+        return _png_bytes(self.png) if not any(self.effects) else _shown_png(self.png, self.effects)
+
+
+@lru_cache(maxsize=8)
+def _shown_image(encoded, effects):
+    image = _image(encoded)
+    brightness, contrast, saturation, hue = effects
+    if not any(effects):
+        return image
+    from PIL import ImageEnhance
+    Image = pillow()
+    alpha = image.getchannel("A")
+    rgb = image.convert("RGB")
+    if hue:
+        h, s, v = rgb.convert("HSV").split()
+        h = h.point(lambda value: (value + round(hue * 256 / 360)) % 256)
+        rgb = Image.merge("HSV", (h, s, v)).convert("RGB")
+    for enhancer, amount in ((ImageEnhance.Brightness, brightness), (ImageEnhance.Contrast, contrast),
+                             (ImageEnhance.Color, saturation)):
+        if amount:
+            rgb = enhancer(rgb).enhance(1 + amount / 100)
+    rgb.putalpha(alpha)
+    return rgb
+
+
+@lru_cache(maxsize=8)
+def _shown_png(encoded, effects):
+    data = BytesIO()
+    _shown_image(encoded, effects).save(data, "PNG")
+    return data.getvalue()
 
 
 @lru_cache(maxsize=4)

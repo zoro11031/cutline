@@ -14,6 +14,21 @@ def gui_canvas_overlay():
     return editor_canvas._trace_overlay
 
 
+
+def cairo_pdf(path):
+    """A one-page PDF with a 30 × 20 mm rectangle at (10, 10) mm, drawn exactly."""
+    import cairo
+    mm = 72 / 25.4
+    surface = cairo.PDFSurface(str(path), 100 * mm, 80 * mm)
+    context = cairo.Context(surface)
+    context.scale(mm, mm)
+    context.rectangle(10, 10, 30, 20)
+    context.set_line_width(0.3)
+    context.stroke()
+    surface.finish()
+    return path
+
+
 DROP_SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="80mm" viewBox="0 0 100 80"><rect x="10" y="10" width="30" height="20" fill="none" stroke="red"/></svg>'
 
 try:
@@ -670,6 +685,99 @@ class TestDesignWorkspace(unittest.TestCase):
         win.edit_in_design()
         self.assertEqual(win.workspaces.get_visible_child_name(), 'design')
         self.assertTrue(win.design.project.shapes, "Send's cut paths, as a design")
+
+    def test_a_pdf_imports_into_design_at_true_size(self):
+        try:
+            import cairo  # noqa: F401
+            from cutline import importer
+            importer._poppler_document(Path('missing.pdf'))
+        except ImportError:
+            self.skipTest('pycairo is needed')
+        except ValueError as error:
+            if 'Install' in str(error):
+                self.skipTest(str(error))
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        design.history = editor_model.History(editor_model.Project(215.9, 279.4, ()))
+        with tempfile.TemporaryDirectory() as folder:
+            design.import_art_path(cairo_pdf(Path(folder, 'art.pdf')))
+        shape, = design.project.shapes
+        box = editor_model.bounds((shape,))
+        self.assertAlmostEqual(box.x, 10, delta=0.01)
+        self.assertAlmostEqual(box.w, 30, delta=0.01)
+
+    def test_image_effects_panel_adjusts_a_placed_image(self):
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        design.history = editor_model.History(editor_model.Project(215.9, 279.4, (
+            editor_model.Shape('Rectangle', 10, 10, 20, 20),)))
+        design.refresh_objects((0,))
+        self.assertFalse(design.effect_fields['brightness'].get_sensitive())
+        with tempfile.TemporaryDirectory() as folder:
+            image = Path(folder, 'sticker.png')
+            make_image(image)
+            design.place_image_path(image)
+        design.effect_fields['saturation'].set_value(-100)
+        self.assertEqual(design.project.shapes[1].sticker.effects, (0, 0, -100, 0))
+        design.refresh_objects((0,))
+        self.assertEqual(design.effect_fields['saturation'].get_value(), 0)
+        self.assertEqual(design.project.shapes[1].sticker.effects, (0, 0, -100, 0))
+        design.refresh_objects((1,))
+        self.assertTrue(design.effects_reset.get_sensitive())
+        design.effects_reset.emit('clicked')
+        self.assertEqual(design.project.shapes[1].sticker.effects, (0, 0, 0, 0))
+
+    def test_shadow_is_set_shown_and_cleared_from_line_and_fill(self):
+        import cairo
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        design.history = editor_model.History(editor_model.Project(215.9, 279.4, (
+            editor_model.Shape('Rectangle', 10, 10, 20, 20, fill='#22aa66'),)))
+        design.refresh_objects((0,))
+        self.assertFalse(design.shadow_check.get_active())
+        self.assertFalse(design.shadow_color_row.get_visible(), 'settings hide while Shadow is off')
+        design.shadow_check.set_active(True)
+        self.assertEqual(design.project.shapes[0].shadow, editor_model.SHADOW_DEFAULT)
+        self.assertTrue(design.shadow_color_row.get_visible())
+        design.shadow_y.set_value(4)
+        self.assertEqual(design.project.shapes[0].shadow, (1.5, 4.0, '#000000', 50))
+        with mock.patch.object(design.canvas, 'draw_shadow', wraps=design.canvas.draw_shadow) as shadow:
+            design.canvas.draw(design.canvas, cairo.Context(cairo.ImageSurface(cairo.FORMAT_ARGB32, 400, 300)),
+                               400, 300)
+        shadow.assert_called_once()
+        design.shadow_check.set_active(False)
+        self.assertEqual(design.project.shapes[0].shadow, ())
+        self.assertFalse(design.shadow_x.get_parent().get_visible())
+
+    def test_gradient_and_pattern_fills_from_line_and_fill(self):
+        import cairo
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        design.history = editor_model.History(editor_model.Project(215.9, 279.4, (
+            editor_model.Shape('Rectangle', 10, 10, 40, 20, fill='#000000'),)))
+        design.refresh_objects((0,))
+        self.assertFalse(design.gradient_row.get_visible())
+        design.fill_kind.set_selected(1)
+        self.assertEqual(design.project.shapes[0].gradient, ('#ffffff', 0))
+        self.assertTrue(design.gradient_row.get_visible())
+        design.gradient_angle.set_value(45)
+        self.assertEqual(design.project.shapes[0].gradient, ('#ffffff', 45))
+        with tempfile.TemporaryDirectory() as folder:
+            image = Path(folder, 'tile.png')
+            make_image(image)
+            with mock.patch.object(design, 'file_dialog', side_effect=lambda _t, chosen, **_: chosen(image)):
+                design.fill_kind.set_selected(2)
+        shape = design.project.shapes[0]
+        self.assertEqual((shape.gradient, shape.pattern[1]), ((), 20))
+        design.pattern_width.set_value(10)
+        self.assertEqual(design.project.shapes[0].pattern[1], 10)
+        design.canvas.draw(design.canvas, cairo.Context(cairo.ImageSurface(cairo.FORMAT_ARGB32, 400, 300)), 400, 300)
+        design.fill_kind.set_selected(0)
+        self.assertEqual((design.project.shapes[0].gradient, design.project.shapes[0].pattern), ((), ()))
 
     def test_passes_is_a_count_without_a_slider(self):
         win = self.make_window()

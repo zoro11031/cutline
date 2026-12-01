@@ -38,7 +38,7 @@ def draw_contours(scene, contours, line, fill=Qt.BrushStyle.NoBrush):
                 path.lineTo(*point)
             if contour.closed:
                 path.closeSubpath()
-    return None if path.isEmpty() else scene.addPath(path, line, QBrush(fill))
+    return None if path.isEmpty() else scene.addPath(path, line, fill if isinstance(fill, QBrush) else QBrush(fill))
 
 
 def draw_marks(scene, marks, *, ink=True, outline=False):

@@ -12,6 +12,21 @@ from cutline import cli, corner_test, cutters, editor_model, job, materials, pat
 from tests.test_vector_editing import compound_project
 from tests.test_sticker_print import make_image
 
+
+def cairo_pdf(path):
+    """A one-page PDF with a 30 × 20 mm rectangle at (10, 10) mm, drawn exactly."""
+    import cairo
+    mm = 72 / 25.4
+    surface = cairo.PDFSurface(str(path), 100 * mm, 80 * mm)
+    context = cairo.Context(surface)
+    context.scale(mm, mm)
+    context.rectangle(10, 10, 30, 20)
+    context.set_line_width(0.3)
+    context.stroke()
+    surface.finish()
+    return path
+
+
 DROP_SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="80mm" viewBox="0 0 100 80"><rect x="10" y="10" width="30" height="20" fill="none" stroke="red"/></svg>'
 
 try:
@@ -2648,6 +2663,87 @@ class TestQtDesignEditor(unittest.TestCase):
             walk(action.menu())
         self.assertEqual(SHARED_DESIGN_COMMANDS - labels, set(), "GTK has these and Qt does not")
 
+    def test_a_pdf_imports_into_design_at_true_size(self):
+        try:
+            import cairo  # noqa: F401
+            from cutline import importer
+            importer._poppler_document(Path("missing.pdf"))
+        except ImportError:
+            self.skipTest("pycairo is needed")
+        except ValueError as error:
+            if "Install" in str(error):
+                self.skipTest(str(error))
+        design = self.editor()
+        with TemporaryDirectory() as folder:
+            design.import_art_path(cairo_pdf(Path(folder, "art.pdf")))
+        shape, = design.project.shapes
+        box = editor_model.bounds((shape,))
+        self.assertAlmostEqual(box.x, 10, delta=0.01)
+        self.assertAlmostEqual(box.w, 30, delta=0.01)
+
+    def test_image_effects_panel_adjusts_a_placed_image(self):
+        design = self.editor(editor_model.Project(279.4, 215.9, (editor_model.Shape("Rectangle", 10, 10, 20, 20),)))
+        design.select((0,))
+        self.assertFalse(design.effect_fields["brightness"].isEnabled())
+        with TemporaryDirectory() as folder:
+            image = Path(folder, "sticker.png")
+            make_image(image)
+            design.place_image_path(image)
+        design.effect_fields["brightness"].setValue(40)
+        design.effect_fields["hue"].setValue(-90)
+        self.assertEqual(design.project.shapes[1].sticker.effects, (40, 0, 0, -90))
+        self.assertTrue(design.effects_reset.isEnabled())
+        design.select((0,))
+        self.assertEqual(design.effect_fields["brightness"].value(), 0, "the fields follow the selection")
+        self.assertEqual(design.project.shapes[1].sticker.effects, (40, 0, 0, -90))
+        design.select((1,))
+        self.assertEqual(design.effect_fields["brightness"].value(), 40)
+        design.effects_reset.click()
+        self.assertEqual(design.project.shapes[1].sticker.effects, (0, 0, 0, 0))
+
+    def test_shadow_is_set_shown_and_cleared_from_line_and_fill(self):
+        from PySide6.QtWidgets import QGraphicsPathItem
+        design = self.editor(editor_model.Project(279.4, 215.9, (
+            editor_model.Shape("Rectangle", 10, 10, 20, 20, fill="#22aa66"),)))
+        design.select((0,))
+        self.assertFalse(design.shadow_check.isChecked())
+        self.assertFalse(design.shadow_form.isRowVisible(design.shadow_x), "settings hide while Shadow is off")
+        design.shadow_check.setChecked(True)
+        self.assertEqual(design.project.shapes[0].shadow, editor_model.SHADOW_DEFAULT)
+        self.assertTrue(design.shadow_form.isRowVisible(design.shadow_x))
+        design.shadow_x.setValue(4)
+        design.shadow_opacity.setValue(30)
+        self.assertEqual(design.project.shapes[0].shadow, (4.0, 1.5, "#000000", 30))
+        shadows = [item for item in design.canvas.scene().items()
+                   if isinstance(item, QGraphicsPathItem) and abs(item.opacity() - 0.3) < 1e-6]
+        self.assertEqual(len(shadows), 1, "the shadow is drawn under the shape")
+        self.assertAlmostEqual(shadows[0].path().boundingRect().x(), 14, delta=0.01)
+        design.shadow_check.setChecked(False)
+        self.assertEqual(design.project.shapes[0].shadow, ())
+        self.assertFalse(design.shadow_form.isRowVisible(design.shadow_opacity))
+
+    def test_gradient_and_pattern_fills_from_line_and_fill(self):
+        design = self.editor(editor_model.Project(279.4, 215.9, (
+            editor_model.Shape("Rectangle", 10, 10, 40, 20, fill="#000000"),)))
+        design.select((0,))
+        self.assertFalse(design.fill_form.isRowVisible(design.gradient_angle))
+        design.fill_kind.setCurrentIndex(design.fill_kind.findData("gradient"))
+        self.assertEqual(design.project.shapes[0].gradient, ("#ffffff", 0))
+        self.assertTrue(design.fill_form.isRowVisible(design.gradient_angle))
+        design.gradient_angle.setValue(90)
+        self.assertEqual(design.project.shapes[0].gradient, ("#ffffff", 90))
+        with TemporaryDirectory() as folder:
+            image = Path(folder, "tile.png")
+            make_image(image)
+            with mock.patch.object(QFileDialog, "getOpenFileName", return_value=(str(image), "")):
+                design.fill_kind.setCurrentIndex(design.fill_kind.findData("pattern"))
+        shape = design.project.shapes[0]
+        self.assertEqual((shape.gradient, shape.pattern[1]), ((), 20))
+        design.pattern_width.setValue(10)
+        self.assertEqual(design.project.shapes[0].pattern[1], 10)
+        design.fill_kind.setCurrentIndex(design.fill_kind.findData("colour"))
+        self.assertEqual((design.project.shapes[0].gradient, design.project.shapes[0].pattern), ((), ()))
+
     def test_trace_controls_follow_a_placed_image(self):
         design = self.editor(editor_model.Project(279.4, 215.9, (editor_model.Shape("Rectangle", 10, 10, 20, 20),)))
         design.select((0,))
@@ -2759,7 +2855,7 @@ class TestQtDesignEditor(unittest.TestCase):
         self.app.processEvents()
         dock = design.dock
         self.assertEqual(list(dock.panels), ["page", "grid", "transform", "align", "replicate", "modify", "offset",
-                                             "trace", "nesting", "text", "line"])
+                                             "trace", "effects", "nesting", "text", "line"])
         self.assertEqual(dock.shown(), ["transform"])
         self.assertEqual(dock.heading.text(), "Transform")
         self.assertTrue(design.objects.isVisibleTo(design), "Objects stays visible alongside the inspector")

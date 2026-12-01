@@ -411,6 +411,10 @@ PANEL_ICONS = {
                     (_box(3, 3, 21, 21),
                      _box(5, 5, 10.5, 14), _box(12.5, 5, 19, 9),
                      _box(12.5, 11, 19, 14), _box(5, 16, 19, 19))),
+    "effects": Tool("Image Effects", "", "Brightness, contrast, saturation, and hue of a placed image.",
+                    (_circle(12, 12, 4.5), ((12, 2.5), (12, 5)), ((12, 19), (12, 21.5)), ((2.5, 12), (5, 12)),
+                     ((19, 12), (21.5, 12)), ((5.3, 5.3), (7, 7)), ((17, 17), (18.7, 18.7)),
+                     ((5.3, 18.7), (7, 17)), ((17, 7), (18.7, 5.3)))),
     "text": Tool("Text Style", "", "Font, size, spacing and alignment of text.",
                  (((5, 5), (19, 5)), ((5, 5), (5, 7.5)), ((19, 5), (19, 7.5)),
                   ((12, 5), (12, 19)), ((8.5, 19), (15.5, 19)))),
@@ -462,7 +466,7 @@ def contextual_hint(tool, *, shape_count, selected_count, is_sticker=False, is_t
 
 
 PROJECT_SUFFIX = ".scc-template"
-ARTWORK_SUFFIXES = (".svg", ".dxf", ".studio3")
+ARTWORK_SUFFIXES = (".svg", ".dxf", ".studio3", ".pdf", ".ai", ".eps")
 from .sticker_assets import SUFFIXES as IMAGE_SUFFIXES  # noqa: E402
 
 
@@ -484,7 +488,7 @@ class Drop:
         if not self.skipped:
             return ""
         names = ", ".join(path.name for path in self.skipped)
-        return (f"Skipped {names}. Drop SVG, DXF, or Studio3 artwork, a PNG, JPEG, WebP, BMP, TIFF, "
+        return (f"Skipped {names}. Drop SVG, DXF, Studio3, PDF, Ai, or EPS artwork, a PNG, JPEG, WebP, BMP, TIFF, "
                 "or GIF image, or one design project.")
 
 
@@ -708,3 +712,8 @@ SHARED_DESIGN_COMMANDS = frozenset((
 def menu_label(label):
     """A menu label as SHARED_DESIGN_COMMANDS spells it."""
     return label.replace("&&", "&").replace("_", "").rstrip("…")
+
+
+# Studio's Image Effects panel: (field on the sticker, label, lowest, highest).
+IMAGE_EFFECTS = (("brightness", "Brightness (%)", -100, 100), ("contrast", "Contrast (%)", -100, 100),
+                 ("saturation", "Saturation (%)", -100, 100), ("hue", "Hue (°)", -180, 180))

@@ -4,12 +4,13 @@ from __future__ import annotations
 
 from dataclasses import replace
 from functools import lru_cache
+import base64
 import math
 from math import dist
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QSignalBlocker, QPointF, QRect, QRectF, QSize, Qt, Signal, QTimer
-from PySide6.QtGui import QAction, QBrush, QColor, QKeySequence, QPainter, QPainterPath, QPen, QPixmap, QTransform
+from PySide6.QtGui import QAction, QBrush, QColor, QImage, QKeySequence, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap, QTransform
 from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QApplication, QCheckBox, QColorDialog, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
                                QFileDialog, QFormLayout, QFrame, QGridLayout, QHBoxLayout, QInputDialog, QLabel, QLayout, QLineEdit, QListWidget,
                                QListWidgetItem, QMenu, QMessageBox, QPlainTextEdit, QSizePolicy, QSpinBox, QSplitter,
@@ -20,7 +21,7 @@ from . import (config, design_text, design_tools, editor_model as model, geometr
                sticker_assets,
                sticker_print, sticker_trace, template)
 from .design_tools import (ALIGNMENT_ROWS, CLICK_PATH_TOOLS, COMMAND_ICONS, DRAWING_TOOLS, OBJECT_ICONS, PANEL_ICONS,
-                           TRANSFORM_FIELDS, TRANSFORM_ICONS, TURN_RIGHT, WORKSPACE_KEYS, WORKSPACE_TOOLS, contextual_hint,
+                           IMAGE_EFFECTS, TRANSFORM_FIELDS, TRANSFORM_ICONS, TURN_RIGHT, WORKSPACE_KEYS, WORKSPACE_TOOLS, contextual_hint,
                            grid_lines, guide_at, place_guide, radius_at, radius_handle, rotation_handle,
                            scale_from_corner, segment_measurement, stretch_factor)
 from .qt_canvas import (SheetView, ZoomControls, draw_contours, draw_feed_arrow, draw_guides, draw_marks, draw_paper,
@@ -30,7 +31,9 @@ from .qt_controls import (ColorSwatch, DesignIconButton, DockPanel, OriginGrid, 
                           footer_bar_widget, icon_outline, rail_scroll, ribbon_button, set_choices, styled_label,
                           workspace_header, workspace_layout)
 
-DESIGN_FILTER = "Design projects (*.scc-template);;Cut templates (*.svg *.SVG *.dxf *.DXF *.studio3 *.STUDIO3)"
+FILL_KINDS = {"colour": "Colour", "gradient": "Gradient", "pattern": "Pattern"}
+DESIGN_FILTER = ("Design projects (*.scc-template);;"
+                 "Artwork (*.svg *.SVG *.dxf *.DXF *.studio3 *.STUDIO3 *.pdf *.PDF *.ai *.AI *.eps *.EPS)")
 ACTION_LABELS = {"Cut": "Cut", "Score": "Score", "None": "None (not cut)"}
 # One clipboard for every Design document, so an outline traced on one page
 # can be pasted into a new one, as in Studio's template workflow.
@@ -384,6 +387,48 @@ def _trace_preview(sticker, area, threshold, high_pass, smoothing):
     pixmap = QPixmap()
     pixmap.loadFromData(sticker_trace.preview_png(sticker, area, threshold, high_pass, smoothing), "PNG")
     return pixmap
+
+
+@lru_cache(maxsize=8)
+def _pattern_pixmap(encoded):
+    return QPixmap.fromImage(QImage.fromData(base64.b64decode(encoded), "PNG"))
+
+
+def fill_brush(shape):
+    """The fill as it prints: a colour, Studio's linear gradient (0° runs left
+    to right), or a pattern tiled from the shape's top-left corner."""
+    box = model.bounds((shape,))
+    if shape.pattern:
+        encoded, tile_mm = shape.pattern
+        pixmap = _pattern_pixmap(encoded)
+        brush = QBrush(pixmap)
+        scale = tile_mm / pixmap.width()
+        brush.setTransform(QTransform(scale, 0, 0, scale, box.x, box.y))
+        return brush
+    if shape.gradient:
+        colour, angle = shape.gradient
+        cos, sin = math.cos(math.radians(angle)), math.sin(math.radians(angle))
+        corners = [(x * cos + y * sin, (x, y)) for x in (box.x, box.x2) for y in (box.y, box.y2)]
+        low, high = min(corners)[0], max(corners)[0]
+        centre_x, centre_y = box.x + box.w / 2, box.y + box.h / 2
+        offset = (high - low) / 2
+        gradient = QLinearGradient(centre_x - cos * offset, centre_y - sin * offset,
+                                   centre_x + cos * offset, centre_y + sin * offset)
+        gradient.setColorAt(0, QColor(shape.fill))
+        gradient.setColorAt(1, QColor(colour))
+        return QBrush(gradient)
+    return QBrush(QColor(shape.fill))
+
+
+@lru_cache(maxsize=8)
+def _shadow_pixmap(png, colour):
+    """A placed image's coverage in one colour: its shadow on the canvas."""
+    image = QImage.fromData(png, "PNG").convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)
+    painter = QPainter(image)
+    painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceIn)
+    painter.fillRect(image.rect(), QColor(colour))
+    painter.end()
+    return QPixmap.fromImage(image)
 
 
 @lru_cache(maxsize=4)
@@ -780,6 +825,8 @@ class Canvas(SheetView):
         for index, shape in enumerate(project.shapes):
             if not shape.visible:
                 continue
+            if shape.shadow:
+                self.draw_shadow(scene, shape)
             if shape.sticker:
                 pixmap = _sticker_pixmap(shape.sticker.png_bytes())
                 (x, y), (rx, ry), _, (bx, by) = shape.frame().points
@@ -803,7 +850,7 @@ class Canvas(SheetView):
                                                          x, y))
             selected = index in selection and not (point_edit and path_edit.editable(shape))
             color = accent if selected else shape.stroke or {1: "#b2323a", 2: "#244b9a"}.get(shape.holder, "#313945")
-            fill = QColor(shape.fill) if shape.closed and shape.fill else Qt.BrushStyle.NoBrush
+            fill = fill_brush(shape) if shape.closed and (shape.fill or shape.pattern) else Qt.BrushStyle.NoBrush
             line = pen(color, shape.line_width_mm, dashed=shape.action == "Score" or shape.line_style == "dashed")
             if shape.line_style == "dotted":
                 line.setStyle(Qt.PenStyle.DotLine)
@@ -865,6 +912,29 @@ class Canvas(SheetView):
         for tick in range(1, int(box.height() / spacing) + 1):
             y = tick * spacing
             scene.addLine(0, y, box.width(), y, brush)
+
+    def draw_shadow(self, scene, shape):
+        """Studio's Shadow, as it prints: the object's coverage, offset, in
+        the shadow colour and opacity. Only printed objects cast one."""
+        dx, dy, colour, opacity = shape.shadow
+        if shape.sticker:
+            pixmap = _shadow_pixmap(shape.sticker.png_bytes(), colour)
+            (x, y), (rx, ry), _, (bx, by) = shape.frame().points
+            item = scene.addPixmap(pixmap)
+            item.setTransform(QTransform((rx - x) / pixmap.width(), (ry - y) / pixmap.width(),
+                                         (bx - x) / pixmap.height(), (by - y) / pixmap.height(), x + dx, y + dy))
+        elif sticker_print.prints(shape):
+            outline = QPainterPath()
+            outline.setFillRule(Qt.FillRule.OddEvenFill)
+            for path in shape.paths():
+                outline.moveTo(path.points[0][0] + dx, path.points[0][1] + dy)
+                for px, py in path.points[1:]:
+                    outline.lineTo(px + dx, py + dy)
+                outline.closeSubpath()
+            item = scene.addPath(outline, QPen(Qt.PenStyle.NoPen), QBrush(QColor(colour)))
+        else:
+            return
+        item.setOpacity(opacity / 100)
 
     def page_grid(self, scene, page):
         """Studio's grid: spacing, divisions, square or isometric, in a chosen color."""
@@ -1571,6 +1641,7 @@ class Design(QWidget):
         self.saved = project
         self.path = None
         self.source = None
+        self.refreshing_effects = False  # true while the Image Effects fields follow the selection
         self.device = device
         self.loading = False
         self._restoring_ui = True
@@ -2307,6 +2378,7 @@ class Design(QWidget):
                 ("modify", "Modify", self.modify_panel),
                 ("offset", "Offset", self.offset_panel),
                 ("trace", "Trace", self.trace_panel),
+                ("effects", "Image Effects", self.effects_panel),
                 ("nesting", "Nesting", self.nesting_panel),
                 ("text", "Text Style", self.text_panel),
                 ("line", "Line and Fill", self.style_panel)):
@@ -2566,7 +2638,87 @@ class Design(QWidget):
         self.line_style.setToolTip("Appearance only. The cutter follows the whole line.")
         self.line_width.setSpecialValueText("Hairline")
         fill = panel.form("Fill")
+        self.fill_form = fill
         self.fill_color = self.color_field(fill, "Fill color", "fill")
+        self.fill_kind = fill.choice("Fill type", FILL_KINDS, changed=self.change_fill_kind)
+        self.fill_kind.setToolTip("Studio's fills: a colour, a gradient from the fill colour, or a tiled pattern. "
+                                  "Fills print on the Print & Cut sheet.")
+        self.gradient_end = ColorSwatch("Gradient end color")
+        self.gradient_end.set_color("#ffffff")
+        self.gradient_end.picked.connect(lambda _value: self.change_gradient())
+        fill.addRow("End color", self.gradient_end)
+        self.gradient_angle = fill.number("Angle (°)", 0, -360, 360, 15, 0, self.change_gradient)
+        self.pattern_button = button("Choose Pattern Image…", self.choose_pattern)
+        fill.addRow(self.pattern_button)
+        self.pattern_width = fill.number("Tile width (mm)", 20, 1, 500, 1, 1, self.change_pattern_width)
+        # One tick box; its settings appear only while it is on.
+        shadow = panel.form()
+        self.shadow_form = shadow
+        self.shadow_check = shadow.check("Shadow", changed=self.change_shadow)
+        self.shadow_check.setToolTip("Studio's Shadow: an offset copy in one colour, printed under filled "
+                                     "shapes and images. It is never cut.")
+        self.shadow_x = shadow.number("X offset (mm)", 1.5, -50, 50, 0.5, 2, self.change_shadow)
+        self.shadow_y = shadow.number("Y offset (mm)", 1.5, -50, 50, 0.5, 2, self.change_shadow)
+        self.shadow_color = ColorSwatch("Shadow color")
+        self.shadow_color.set_color("#000000")
+        self.shadow_color.picked.connect(lambda _value: self.change_shadow())
+        shadow.addRow("Color", self.shadow_color)
+        self.shadow_opacity = shadow.number("Opacity (%)", 50, 1, 100, 5, 0, self.change_shadow)
+
+    def change_fill_kind(self):
+        if self.loading:
+            return
+        kind = self.fill_kind.currentData()
+        shapes = [self.project.shapes[i] for i in self.selection()]
+        if kind == "colour":
+            self.change_selected(gradient=(), pattern=())
+        elif kind == "gradient":
+            start = next((shape.fill for shape in shapes if shape.fill), "#000000")
+            self.change_selected(fill=start, gradient=(self.gradient_end.color or "#ffffff",
+                                                      int(self.gradient_angle.value())), pattern=())
+        else:
+            self.choose_pattern()
+        self.refresh_selection()
+
+    def change_gradient(self):
+        if self.loading or self.fill_kind.currentData() != "gradient":
+            return
+        self.change_selected(gradient=(self.gradient_end.color or "#ffffff", int(self.gradient_angle.value())))
+
+    def choose_pattern(self):
+        if not self.selection():
+            return
+        name, _ = QFileDialog.getOpenFileName(self, "Choose Pattern Image", "",
+                                              f"Images ({' '.join(sticker_assets.file_patterns())})")
+        if not name:
+            self.refresh_selection()
+            return
+        try:
+            sticker, _ = sticker_assets.load(Path(name))
+        except ValueError as error:
+            self.message(str(error), level="warning")
+            return
+        self.change_selected(pattern=(sticker.png, round(self.pattern_width.value(), 1)), gradient=())
+        self.refresh_selection()
+
+    def change_pattern_width(self):
+        if self.loading:
+            return
+        selection = self.selection()
+        if selection and self.refuse_locked(selection):
+            return
+        self.commit_shapes(tuple(replace(shape, pattern=(shape.pattern[0], round(self.pattern_width.value(), 1)))
+                                 if index in selection and shape.pattern else shape
+                                 for index, shape in enumerate(self.project.shapes)), selection)
+
+    def change_shadow(self):
+        if self.loading:
+            return
+        if not self.shadow_check.isChecked():
+            self.change_selected(shadow=())
+            return
+        self.change_selected(shadow=(round(self.shadow_x.value(), 2), round(self.shadow_y.value(), 2),
+                                     self.shadow_color.color or "#000000", int(self.shadow_opacity.value())))
 
     def text_button_row(self, panel, *specs, columns=4):
         """Small labelled buttons in rows, as Studio's panel presets."""
@@ -2874,6 +3026,40 @@ class Design(QWidget):
         self.trace_button = self.dock_button("Trace and Bleed…", self.trace_sticker)
         self.trace_button.setToolTip("Print & Cut stickers: trace the image's own cut line with a print bleed.")
         panel.row(self.trace_button)
+
+    def effects_panel(self, panel):
+        """Studio's Image Effects: changes to how a placed image looks and
+        prints, kept as settings so the original is never altered."""
+        panel.layout_.addWidget(styled_label("Select a placed image. Tracing still reads the original.",
+                                             role="caption"))
+        form = panel.form()
+        self.effect_fields = {}
+        for field, label, low, high in IMAGE_EFFECTS:
+            spin = form.number(label, 0, low, high, 5, 0, lambda field=field: self.change_effect(field), slider=True)
+            self.effect_fields[field] = spin
+        self.effects_reset = self.dock_button("Reset Effects", self.reset_effects)
+        panel.row(self.effects_reset)
+
+    def change_effect(self, field):
+        selection = self.selection()
+        if self.refreshing_effects or len(selection) != 1 or not self.project.shapes[selection[0]].sticker:
+            return
+        index = selection[0]
+        shape = self.project.shapes[index]
+        sticker = replace(shape.sticker, **{field: int(self.effect_fields[field].value())})
+        if sticker != shape.sticker:
+            shapes = list(self.project.shapes)
+            shapes[index] = replace(shape, sticker=sticker)
+            self.commit_shapes(shapes, (index,))
+
+    def reset_effects(self):
+        selection = self.selection()
+        if len(selection) == 1 and self.project.shapes[selection[0]].sticker:
+            index, shape = selection[0], self.project.shapes[selection[0]]
+            shapes = list(self.project.shapes)
+            shapes[index] = replace(shape, sticker=replace(shape.sticker, brightness=0, contrast=0,
+                                                           saturation=0, hue=0))
+            self.commit_shapes(shapes, (index,))
 
     def nesting_panel(self, panel):
         form = panel.form()
@@ -3405,11 +3591,12 @@ class Design(QWidget):
     def refresh_sticker_actions(self):
         stickers, next_trace, requirement = sticker_print.export_readiness(self.project)
         ready = not requirement and not self.exporting_stickers
-        self.review_button.setVisible(bool(stickers))
+        images = any(shape.sticker for shape in stickers)
+        self.review_button.setVisible(images)
         self.review_button.setEnabled(ready)
         self.export_action.setEnabled(ready)
         self.trace_next_button.setVisible(next_trace is not None)
-        show_requirement = bool(stickers and requirement)
+        show_requirement = bool(images and requirement)
         self.status.setVisible(not show_requirement)
         self.export_requirement.setVisible(show_requirement)
         self.export_requirement.setText(requirement)
@@ -3751,6 +3938,12 @@ class Design(QWidget):
         for widget in (*self.trace_styles.values(), self.trace_area_button, self.trace_area_clear,
                        self.trace_threshold, self.trace_high_pass, self.trace_smoothing, self.trace_preview):
             widget.setEnabled(image)
+        self.refreshing_effects = True
+        for field, spin in self.effect_fields.items():
+            spin.setEnabled(image)
+            spin.setValue(getattr(shape.sticker, field) if image else 0)
+        self.refreshing_effects = False
+        self.effects_reset.setEnabled(image and any(shape.sticker.effects))
         if self.canvas.rotation_centre and not indices:
             self.centre_check.setChecked(False)
         for widget in (self.action, self.line_color, self.line_style, self.line_width, self.fill_color):
@@ -3788,6 +3981,27 @@ class Design(QWidget):
         styles = {shapes[i].line_style for i in indices}
         self.line_style.setCurrentIndex(self.line_style.findData(styles.pop()) if len(styles) == 1 else -1)
         self.line_width.setValue(shape.line_width_mm if shape else 0)
+        kind = "pattern" if shape and shape.pattern else "gradient" if shape and shape.gradient else "colour"
+        self.fill_kind.setCurrentIndex(self.fill_kind.findData(kind))
+        self.fill_kind.setEnabled(bool(indices))
+        if shape and shape.gradient:
+            self.gradient_end.set_color(shape.gradient[0])
+            self.gradient_angle.setValue(shape.gradient[1])
+        if shape and shape.pattern:
+            self.pattern_width.setValue(shape.pattern[1])
+        for widget, shown in ((self.gradient_end, kind == "gradient"), (self.gradient_angle, kind == "gradient"),
+                              (self.pattern_button, kind == "pattern"), (self.pattern_width, kind == "pattern")):
+            self.fill_form.setRowVisible(widget, shown)
+        shadow = shape.shadow if shape else ()
+        self.shadow_check.setChecked(bool(shadow))
+        x, y, colour, opacity = shadow or model.SHADOW_DEFAULT
+        self.shadow_x.setValue(x)
+        self.shadow_y.setValue(y)
+        self.shadow_color.set_color(colour)
+        self.shadow_opacity.setValue(opacity)
+        self.shadow_check.setEnabled(bool(indices))
+        for widget in (self.shadow_x, self.shadow_y, self.shadow_color, self.shadow_opacity):
+            self.shadow_form.setRowVisible(widget, bool(shadow))
         self.objects_rename.setEnabled(len(indices) == 1)
         self.objects_visibility.setEnabled(bool(indices))
         all_visible = bool(indices) and all(shapes[i].visible for i in indices)
@@ -4325,7 +4539,7 @@ class Design(QWidget):
         try:
             return importer.load(path)
         except importer.InkscapePageRequired as error:
-            page, ok = QInputDialog.getInt(self, "Choose a Page", "Inkscape page", 1, 1, error.count)
+            page, ok = QInputDialog.getInt(self, "Choose a Page", f"{error.kind} page", 1, 1, error.count)
             return importer.load(path, page=page) if ok else None
 
     def open_project(self):
