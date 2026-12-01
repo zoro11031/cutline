@@ -680,3 +680,31 @@ def basic_shape(name, page_width, page_height, size=40.0):
     height = min(width / aspect, page_height * 0.8)
     return Shape("Path", (page_width - width) / 2, (page_height - height) / 2, width, height,
                  points=points, closed=True, name=name)
+
+
+# Every Design command both frontends must offer in their menus, by label
+# (a trailing "…" aside). Tests in both frontends check their menus against
+# it, so a command added to one window and not the other fails a test.
+SHARED_DESIGN_COMMANDS = frozenset((
+    'Import PixScan Photo',
+    'Add Shape', 'Add or Edit Text', 'Align Bottom', 'Align Left', 'Align Right', 'Align Top', 'Arrow',
+    'Bring Forward', 'Bring to Front', 'Center Horizontally', 'Center Vertically', 'Clear Recent',
+    'Convert to Path', 'Copy', 'Crop', 'Cross', 'Crosshairs', 'Cut', 'Cut Border', 'Cutting Mat', 'Delete',
+    'Deselect', 'Diamond', 'Divide', 'Document Properties', 'Double Arrow', 'Duplicate', 'Export Print & Cut',
+    'Fill Color', 'Fit All', 'Fit to Mat', 'Fit to Page', 'Fit to Selection', 'Flip Horizontally',
+    'Flip Vertically', 'Grid & Guides', 'Group', 'Guides', 'Heart', 'Hexagon', 'Import Artwork', 'Inches (in)',
+    'Intersect', 'Left', 'Library', 'Line Color', 'Lock / Unlock', 'Make Compound Path', 'Mat Grid',
+    'Millimetres (mm)', 'New', 'Octagon', 'Offset', 'Open', 'Page Focus', 'Paper Grid', 'Paste',
+    'Paste in Front', 'Pentagon', 'Place Image', 'Print Border', 'Redo', 'Registration Marks',
+    'Release Compound Path', 'Release Path', 'Rename', 'Replicate', 'Right', 'Right Triangle',
+    'Rotate 90° Clockwise', 'Rotate 90° Counterclockwise', 'Rulers', 'Save', 'Save As', 'Save Selection',
+    'Select All', 'Send Backward', 'Send to Back', 'Show or Hide Panels', 'Simplify', 'Smart Snapping',
+    'Snap to Grid', 'Space Horizontally', 'Space Vertically', 'Star', 'Subtract', 'Subtract All',
+    'Switch to Send', 'Text to Path', 'Tool Holder 1', 'Tool Holder 2', 'Trace and Bleed', 'Triangle', 'Undo',
+    'Ungroup', 'Use Current Settings', 'Weld', 'Zoom In', 'Zoom Out',
+))
+
+
+def menu_label(label):
+    """A menu label as SHARED_DESIGN_COMMANDS spells it."""
+    return label.replace("&&", "&").replace("_", "").rstrip("…")

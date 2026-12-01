@@ -401,10 +401,10 @@ class TestQtFrontend(unittest.TestCase):
         self.assertEqual(window.choice("layout_preset"), "")
         self.assertTrue(window.controls["card"].isEnabled())
 
-    def test_draw_in_design_replaces_only_after_confirmation(self):
+    def test_a_blank_design_replaces_only_after_confirmation(self):
         window = self.window
         original_job = window.job
-        window.draw_in_design_btn.click()
+        window.open_design(blank=True)
         design = window.design
         self.assertEqual(design.project.shapes, ())
         self.assertEqual(design.dock.current_title(), "Page Setup")
@@ -417,20 +417,20 @@ class TestQtFrontend(unittest.TestCase):
         design.send_workspace.click()
         previous = design.project
         with mock.patch.object(qt_gui.QMessageBox, "question", return_value=qt_gui.QMessageBox.StandardButton.Cancel):
-            window.draw_in_design_btn.click()
+            window.open_design(blank=True)
         self.assertEqual(design.project, previous)
         self.assertIsNot(window.workspaces.currentWidget(), design)
         window.open_design()
         self.assertEqual(design.project, previous)
         with mock.patch.object(qt_gui.QMessageBox, "question", return_value=qt_gui.QMessageBox.StandardButton.Discard):
-            window.draw_in_design_btn.click()
+            window.open_design(blank=True)
         self.assertEqual(design.project.shapes, ())
         design.add_default_shape()
         previous = design.project
         target = self.config_path / "saved.scc-template"
         with mock.patch.object(qt_gui.QMessageBox, "question", return_value=qt_gui.QMessageBox.StandardButton.Save), \
                 mock.patch.object(QFileDialog, "getSaveFileName", return_value=(str(target), "")):
-            window.draw_in_design_btn.click()
+            window.open_design(blank=True)
         self.assertEqual(editor_model.load_project(target), previous)
         self.assertEqual(design.project.shapes, ())
         window.open_design(replace_design=True)
@@ -439,7 +439,7 @@ class TestQtFrontend(unittest.TestCase):
     def test_add_shape_by_keyboard_focuses_transform_and_undoes(self):
         window = self.window
         window.show()
-        window.draw_in_design_btn.click()
+        window.open_design(blank=True)
         design = window.design
         design.tool.setCurrentText("Ellipse")
         design.add_shape_button.setFocus()
@@ -458,7 +458,7 @@ class TestQtFrontend(unittest.TestCase):
 
     def test_sticker_readiness_follows_multiple_images_and_undo(self):
         from dataclasses import replace
-        self.window.draw_in_design_btn.click()
+        self.window.open_design(blank=True)
         design = self.window.design
         image = self.config_path / "sticker.png"
         make_image(image)
@@ -506,6 +506,67 @@ class TestQtFrontend(unittest.TestCase):
         self.assertEqual(design.project.shapes[0].name, "Card 1")
         self.assertTrue(design.objects.item(0).text().startswith("Card 1"))
 
+    def test_send_is_one_column_with_send_to_cutter_from_any_section(self):
+        window = self.window
+        window.show()
+        self.app.processEvents()
+        self.assertIsInstance(window.tabs, qt_gui.SectionColumn)
+        for name in ("Layout", "Sheet", "Send"):
+            window.tabs.setCurrentIndex(window.tab(name))
+            window.refresh_send()
+            self.assertTrue(window.send_button.isVisible(), name)
+            self.assertFalse(window.review_button.isVisible(), name)
+        # Every section is on the one page, so the PDF check is never on a hidden tab.
+        self.assertTrue(window.measure_button.isVisibleTo(window.tabs))
+        window.open_material_guide()
+        self.assertFalse(window.tabs.section(window.tab("Layout")).isVisibleTo(window.tabs))
+        self.assertFalse(window.tabs.section(window.tab("Sheet")).isVisibleTo(window.tabs))
+        window.close_material_guide()
+        self.assertTrue(window.tabs.section(window.tab("Layout")).isVisibleTo(window.tabs))
+
+    def test_cutter_model_shows_only_when_it_adds_something(self):
+        window = self.window
+        window.refresh_usb()
+        index = next(i for i in range(window.detected.count()) if window.detected.itemData(i))
+        window.detected.setCurrentIndex(index)
+        window.select("cutter", "Silhouette Cameo 4")
+        window.cutter_model.setCurrentIndex(window.cutter_model.findData(qt_gui.cutters.AUTO))
+        window.refresh_send()
+        self.assertFalse(window.cutter_form.isRowVisible(window.cutter_model))
+        forced = next(i for i in range(window.cutter_model.count())
+                      if window.cutter_model.itemData(i) != qt_gui.cutters.AUTO)
+        window.cutter_model.setCurrentIndex(forced)
+        window.refresh_send()
+        self.assertTrue(window.cutter_form.isRowVisible(window.cutter_model), "a forced model stays in view")
+
+    def test_what_to_cut_names_the_source_and_open_routes_by_type(self):
+        window = self.window
+        self.assertTrue(window.source_label.text().startswith("Card layout"))
+        self.assertFalse(window.use_generated.isEnabled())
+        with TemporaryDirectory() as folder:
+            svg = Path(folder, "deck.svg")
+            svg.write_text(DROP_SVG)
+            window.open_any_path(svg)
+            self.assertTrue(window.source_label.text().startswith("Cut file: deck.svg"))
+            self.assertTrue(window.use_generated.isEnabled())
+            project = Path(folder, "tag.scc-template")
+            editor_model.save_project(project, editor_model.Project(200, 150, (editor_model.Shape("Ellipse", 10, 10, 20, 20),)))
+            window.open_any_path(project)
+            self.assertIs(window.workspaces.currentWidget(), window.design)
+            self.assertEqual([s.kind for s in window.design.project.shapes], ["Ellipse"])
+            window.design.send_workspace.click()
+            self.assertTrue(window.source_label.text().startswith("Design: tag.scc-template"))
+            with mock.patch.object(window, "measure_sheet"):
+                window.open_any_path(Path(folder, "print.pdf"))
+            self.assertEqual(window.pdf, Path(folder, "print.pdf"))
+            window.open_any_path(Path(folder, "notes.txt"))
+            self.assertIn("can't open notes.txt", window.statusBar().currentMessage())
+        window.use_generated.click()
+        self.assertTrue(window.source_label.text().startswith("Card layout"))
+        window.edit_in_design()
+        self.assertIs(window.workspaces.currentWidget(), window.design)
+        self.assertTrue(window.design.project.shapes, "Send's cut paths, as a design")
+
     def test_design_keeps_the_help_menu(self):
         window = self.window
         window.open_design()
@@ -548,17 +609,25 @@ class TestQtFrontend(unittest.TestCase):
         self.assertEqual(len(design.project.artwork().paths), 3)
         self.assertIn("Export Print", design.review_button.text())
         target = self.config_path / "stickers.zip"
+        # The export opens in Printed Sheet by itself: no trip through the file manager.
         with mock.patch.object(QFileDialog, "getSaveFileName", return_value=(str(target), "")), \
-             mock.patch.object(design.export_tasks, "run", side_effect=lambda work, done: done(work(), None)):
-            design.review_button.click()
-        design.send_workspace.click()
-        with mock.patch.object(window, "select_open", return_value=target), \
+             mock.patch.object(design.export_tasks, "run", side_effect=lambda work, done: done(work(), None)), \
              mock.patch.object(window.tasks, "run", side_effect=lambda work, done: done(work(), None)):
-            window.open_sheet()
-        self.assertEqual(window.tabs.currentIndex(), window.tab("Sheet"))
+            design.review_button.click()
+        self.assertEqual(window.pdf, target)
+        self.assertIn("opened it in Send", design.status.text())
+        design.send_workspace.click()
+        self.assertIs(window.workspaces.currentWidget(), window.send_view)
+        self.assertEqual(window.pdf, target, "Send keeps the exported Print & Cut file")
         self.assertTrue(window.bundle_checked)
         self.assertEqual(len(window.job.paths), 3)
         self.assertFalse(window.job.blocked)
+        # Editing the design after the export: Send says to export again.
+        window.open_design()
+        design.commit_shapes(design.project.shapes + (editor_model.Shape("Rectangle", 5, 5, 5, 5),),
+                             (len(design.project.shapes),))
+        design.send_workspace.click()
+        self.assertIn("changed after its Print & Cut export", window.statusBar().currentMessage())
 
     def test_wheel_moves_the_pane_without_changing_the_focused_setting(self):
         window = self.window
@@ -663,7 +732,7 @@ class TestQtFrontend(unittest.TestCase):
     def test_send_does_not_reuse_deleted_design_paths(self):
         window = self.window
         window.show()
-        window.draw_in_design_btn.click()
+        window.open_design(blank=True)
         design = window.design
         design.commit_shapes((editor_model.Shape("Rectangle", 30, 30),), (0,))
         design.send_workspace.click()
@@ -742,12 +811,10 @@ class TestQtFrontend(unittest.TestCase):
         for keys, page in (("Ctrl+1", "Layout"), ("Ctrl+2", "Sheet"), ("Ctrl+3", "Send")):
             self.send_shortcut(keys).trigger()
             self.assertEqual(window.tabs.currentIndex(), window.tab(page), keys)
-        with mock.patch.object(qt_gui.QFileDialog, "getOpenFileName", return_value=("", "")) as artwork:
+        # One Open…, for designs, cut files, and print files alike.
+        with mock.patch.object(window, "select_open", return_value=None) as opened:
             self.send_shortcut("Ctrl+O").trigger()
-        artwork.assert_called_once()
-        with mock.patch.object(window, "select_open", return_value=None) as sheet:
-            self.send_shortcut("Ctrl+Shift+O").trigger()
-        sheet.assert_called_once()
+        opened.assert_called_once()
         levels = []
         window.preview.zoom_changed.connect(levels.append)
         self.send_shortcut("Ctrl+=").trigger()
@@ -759,7 +826,7 @@ class TestQtFrontend(unittest.TestCase):
         # Nothing that moves the cutter is one keystroke away: these are all of them.
         self.assertEqual(sorted(action.text() for action in window.send_view.actions()),
                          ["Cut Job", "Design", "Fit Preview", "Layout",
-                          "Open Cut Template…", "Open Print File…", "Sheet", "Zoom In", "Zoom Out"])
+                          "Open…", "Printed Sheet", "Zoom In", "Zoom Out"])
 
     def test_troubleshooting_opens_the_controls_its_advice_names(self):
         window = self.window
@@ -788,7 +855,8 @@ class TestQtFrontend(unittest.TestCase):
         window = self.window
         window.send_workspace.click()
         file_menu, *_ = window.menu_bar.actions()
-        open_print = file_menu.menu().actions()[1]
+        open_print = file_menu.menu().actions()[0]
+        self.assertEqual(open_print.text(), "Open…")
         with mock.patch.object(window, "select_open", return_value=None):
             open_print.trigger()
         self.assertEqual(window.tabs.currentIndex(), window.tab("Send"))
@@ -1061,7 +1129,8 @@ class TestQtFrontend(unittest.TestCase):
         split = window.workspace_split
         self.assertEqual(split.sizes()[1], 480)
         self.assertIs(window.menu_bar.parentWidget(), window.design_button.parentWidget().parentWidget())
-        self.assertEqual(window.preview_bar.height(), window.tabs.tabBar().height())
+        # One column of titled sections; no tab bar to line up with the preview bar.
+        self.assertEqual([window.tabs.tabText(i) for i in range(window.tabs.count())], ["Layout", "Printed Sheet", "Cut Job"])
 
         total = sum(split.sizes())
         split.setSizes([total - 530, 530])
@@ -1113,7 +1182,7 @@ class TestQtFrontend(unittest.TestCase):
             self.assertFalse(window.send_button.isVisible())
             self.assertFalse(window.send_button.isEnabled())
             self.assertTrue(window.review_button.isVisible())
-            self.assertEqual(window.review_button.text(), "Review Sheet")
+            self.assertEqual(window.review_button.text(), "Review Printed Sheet")
             window.review_button.click()
             window.sheet_page_number.setValue(1)
             self.assertIsNotNone(window.artwork)
@@ -1346,7 +1415,7 @@ class TestQtFrontend(unittest.TestCase):
     def test_corner_test_sends_only_one_square_and_leaves_the_layout_in_place(self):
         window = self.window
         self.assertEqual(tuple(window.tabs.tabText(i) for i in range(window.tabs.count())),
-                         ("Layout", "Sheet", "Cut Job"))
+                         ("Layout", "Printed Sheet", "Cut Job"))
         window.blade["passes"].setValue(4)
         plan = window.job
         sample = corner_test.build(plan, bleed_mm=window.controls["bleed_mm"].value())
@@ -2562,6 +2631,22 @@ class TestQtDesignEditor(unittest.TestCase):
         next(a for a in basic.actions() if a.text() == "Star").trigger()
         self.assertEqual(design.project.shapes[-1].name, "Star")
         self.assertEqual(design.selection(), (len(design.project.shapes) - 1,))
+
+    def test_design_menus_offer_every_shared_command(self):
+        from cutline.design_tools import SHARED_DESIGN_COMMANDS, menu_label
+        design = self.editor()
+        labels = set()
+
+        def walk(menu):
+            for action in menu.actions():
+                if action.menu():
+                    walk(action.menu())
+                elif not action.isSeparator():
+                    labels.add(menu_label(action.text()))
+
+        for action in design.menu_bar.actions():
+            walk(action.menu())
+        self.assertEqual(SHARED_DESIGN_COMMANDS - labels, set(), "GTK has these and Qt does not")
 
     def test_trace_controls_follow_a_placed_image(self):
         design = self.editor(editor_model.Project(279.4, 215.9, (editor_model.Shape("Rectangle", 10, 10, 20, 20),)))

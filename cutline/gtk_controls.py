@@ -60,7 +60,12 @@ def protect_settings_wheel(widget):
 
 
 def _scroll_settings_pane(controller, _dx, delta):
+    # The nearest pane that actually scrolls: a section in Send's column is a
+    # scrolled window that no longer scrolls on its own.
     pane = controller.get_widget().get_ancestor(Gtk.ScrolledWindow)
+    while pane is not None and pane.get_policy()[1] == Gtk.PolicyType.NEVER:
+        parent = pane.get_parent()
+        pane = parent.get_ancestor(Gtk.ScrolledWindow) if parent is not None else None
     if pane is not None:
         adjustment = pane.get_vadjustment()
         step = adjustment.get_step_increment() if controller.get_unit() == Gdk.ScrollUnit.WHEEL else 1

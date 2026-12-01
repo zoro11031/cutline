@@ -576,3 +576,26 @@ def render(mat: Mat, pixels_per_mm: float = 4.0, margin_mm: float = 12.0):
                             ((box[2] - left) * pixels_per_mm - 1, (box[3] - top) * pixels_per_mm - 1)],
                            fill=(20, 20, 20))
     return image, (left, top)
+
+
+PHOTO_PATTERNS = ("*.jpg", "*.JPG", "*.jpeg", "*.JPEG", "*.png", "*.PNG", "*.webp", "*.WEBP")
+PLACED_NOTE = ("Placed at true size and not cut. Where the photo area sits on the cutting mat is not "
+               "known yet, so position it yourself.")
+
+
+def import_photo(path):
+    """Studio's PixScan import: a photo of a PixScan mat, straightened to true
+    size, as a placed image. Returns (shape, report)."""
+    from pathlib import Path
+    from . import sticker_assets
+
+    path = Path(path)
+    Image = sticker_assets.pillow()
+    try:
+        with Image.open(path) as photo:
+            if photo.width * photo.height > 60_000_000:
+                raise ValueError("Choose a photo under 60 megapixels.")
+            result = scan(photo)
+    except (OSError, Image.DecompressionBombError) as error:
+        raise ValueError(f"Could not open {path.name} as a photo.") from error
+    return result.sticker_shape(path.name), f"{result.report()} {PLACED_NOTE}"

@@ -217,7 +217,7 @@ class TestDesignWorkspace(unittest.TestCase):
     def test_draw_in_design_starts_blank_and_prompts_before_replacing(self):
         win = self.make_window()
         original = win.job
-        win.draw_in_design_btn.emit('clicked')
+        win.on_edit_template(blank=True)
         design = win.design
         self.assertEqual(design.project.shapes, ())
         self.assertEqual((design.project.width, design.project.height),
@@ -232,7 +232,7 @@ class TestDesignWorkspace(unittest.TestCase):
         def respond(response):
             with mock.patch.object(gui.Adw.AlertDialog, 'present',
                                    lambda dialog, _parent: dialog.emit('response', response)):
-                win.draw_in_design_btn.emit('clicked')
+                win.on_edit_template(blank=True)
 
         respond('cancel')
         self.assertEqual(design.project, project)
@@ -253,7 +253,7 @@ class TestDesignWorkspace(unittest.TestCase):
 
     def test_send_does_not_reuse_deleted_design_paths(self):
         window = self.make_window()
-        window.draw_in_design_btn.emit('clicked')
+        window.on_edit_template(blank=True)
         design = window.design
         design.commit((editor_model.Shape("Rectangle", 30, 30),), (0,))
         design.send_workspace.emit('clicked')
@@ -338,8 +338,8 @@ class TestDesignWorkspace(unittest.TestCase):
             action = keys[trigger].removeprefix('action(').removesuffix(')')
             win.workspaces.activate_action(action)
             self.assertEqual(win.stack.get_visible_child_name(), page, trigger)
-        self.assertIn('open-artwork', keys['<Control>o'])
-        self.assertIn('open-print', keys['<Shift><Control>o'])
+        self.assertIn('open-any', keys['<Control>o'])
+        self.assertNotIn('<Shift><Control>o', keys, 'one Open… for every kind of file')
         self.assertIn('show-design', keys['<Control>F1'])
         levels = []
         win.preview.connect('zoom-changed', lambda _preview, value: levels.append(value))
@@ -348,7 +348,7 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertEqual(len(levels), 3)
         # Nothing that moves the cutter is one keystroke away: these are all of them.
         self.assertEqual(sorted(a.removeprefix('action(workspace.').removesuffix(')') for a in keys.values()),
-                         ['cut', 'fit-preview', 'layout', 'open-artwork', 'open-print',
+                         ['cut', 'fit-preview', 'layout', 'open-any',
                           'sheet', 'show-design', 'zoom-in', 'zoom-out'])
 
     def test_one_cutter_menu_in_both_workspaces_and_no_settings_menu(self):
@@ -404,7 +404,7 @@ class TestDesignWorkspace(unittest.TestCase):
     def test_file_menu_changes_pages_only_after_opening_the_print_file(self):
         win = self.make_window()
         win.send_workspace.emit('clicked')
-        action = win.workspace_actions.lookup_action('open-print')
+        action = win.workspace_actions.lookup_action('open-any')
         with mock.patch.object(gui.Gtk, 'FileDialog') as chooser, \
              mock.patch.object(win, 'measure_sheet') as measure:
             action.activate(None)
@@ -430,9 +430,7 @@ class TestDesignWorkspace(unittest.TestCase):
              mock.patch.object(config, "CONFIG_DIR", Path(folder)), \
              mock.patch.object(presets, "factory_presets", return_value={}):
             win = self.make_window()
-            pages = win.stack.get_pages()
-            self.assertEqual([pages.get_item(i).get_name() for i in range(pages.get_n_items())],
-                             ['layout', 'sheet', 'cut'])
+            self.assertEqual(list(win.stack.sections), ['layout', 'sheet', 'cut'])
             presets.save_blade_settings(presets.STARTING_NAME, new_name="Sample", force=16,
                                         speed=5, depth=None, passes=2)
             win.refresh_preset_choices()
@@ -556,6 +554,122 @@ class TestDesignWorkspace(unittest.TestCase):
         win = self.make_window()
         win.on_edit_template()
         self.assertEqual([shape.name for shape in win.design.project.shapes][:2], ['Card 1', 'Card 2'])
+
+    def test_send_is_one_column_with_send_to_cutter_from_any_section(self):
+        win = self.make_window()
+        self.assertIsInstance(win.stack, gui.SectionStack)
+        self.assertEqual([section.heading.get_label() for section in win.stack.sections.values()],
+                         ['Layout', 'Printed Sheet', 'Cut Job'])
+        for name in ('layout', 'sheet', 'cut'):
+            win.stack.set_visible_child_name(name)
+            win.update_send_actions()
+            self.assertTrue(win.cut_button.get_visible(), name)
+            self.assertFalse(win.review_send.get_visible(), name)
+        self.assertTrue(win.measure_button.is_ancestor(win.stack), 'the PDF check is on the same page')
+        win.open_material_guide()
+        self.assertFalse(win.stack.get_child_by_name('layout').get_visible())
+        self.assertFalse(win.stack.get_child_by_name('sheet').get_visible())
+        win.close_material_guide()
+        self.assertTrue(win.stack.get_child_by_name('layout').get_visible())
+
+    def test_cutter_model_shows_only_when_it_adds_something(self):
+        win = self.make_window()
+        auto = list(gui.cutters.MODELS).index(gui.cutters.AUTO)
+        win.r_send_cutter.set_selected(auto)
+        win.r_bluetooth.set_selected(0)
+        win.update_send_actions()
+        self.assertTrue(win.r_send_cutter.get_visible(), 'no cutter chosen: prepare for a model')
+        if win.r_bluetooth.get_model().get_n_items() > 1:
+            win.r_bluetooth.set_selected(1)
+            win.r_send_cutter.set_selected(auto)
+            win.update_send_actions()
+            self.assertFalse(win.r_send_cutter.get_visible())
+        win.r_send_cutter.set_selected(auto + 1 if auto == 0 else 0)
+        win.update_send_actions()
+        self.assertTrue(win.r_send_cutter.get_visible(), 'a forced model stays in view')
+
+    def test_design_menus_offer_every_shared_command(self):
+        from cutline.design_tools import SHARED_DESIGN_COMMANDS, menu_label
+        win = self.make_window()
+        win.on_edit_template()
+        labels = set()
+
+        def walk(model):
+            for i in range(model.get_n_items()):
+                for kind in ('submenu', 'section'):
+                    link = model.get_item_link(i, kind)
+                    if link is not None:
+                        walk(link)
+                label = model.get_item_attribute_value(i, 'label')
+                if label is not None and model.get_item_link(i, 'submenu') is None:
+                    labels.add(menu_label(label.get_string()))
+
+        walk(win.design.menu_bar.get_menu_model())
+        self.assertEqual(SHARED_DESIGN_COMMANDS - labels, set(), 'Qt has these and GTK does not')
+
+    def test_a_pixscan_photo_is_placed_at_true_size_and_not_cut(self):
+        from tests.test_pixscan import photograph
+        from cutline import pixscan
+        from PIL import Image
+
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        design.history = editor_model.History(editor_model.Project(279.4, 215.9, ()))
+        with tempfile.TemporaryDirectory() as folder:
+            good, blank = Path(folder, 'mat.png'), Path(folder, 'blank.png')
+            photograph(pixscan.MATS[2]).save(good)
+            Image.new('RGB', (400, 300), 'white').save(blank)
+
+            def choose(path):
+                # As file_dialog does: a ValueError becomes a warning.
+                def dialog(_title, opened, **_):
+                    try:
+                        opened(path)
+                    except ValueError as error:
+                        design.show_message(str(error), level='warning')
+                return mock.patch.object(design, 'file_dialog', side_effect=dialog)
+
+            with choose(blank):
+                design.menu_actions.activate_action('import-pixscan', None)
+            self.assertEqual(design.project.shapes, ())
+            self.assertIn('No PixScan markers', design.notice_label.get_text())
+            with choose(good):
+                design.menu_actions.activate_action('import-pixscan', None)
+        photo, = design.project.shapes
+        self.assertEqual((photo.kind, photo.width, photo.height, photo.action), ('Sticker', 275, 215, 'None'))
+        self.assertEqual(design.selected_indices(), (0,))
+        self.assertIn('not known yet', design.notice_label.get_text())
+
+    def test_what_to_cut_names_the_source_and_open_routes_by_type(self):
+        win = self.make_window()
+        self.assertEqual(win.import_row.get_title(), 'Card layout')
+        self.assertFalse(win.use_generated.get_sensitive())
+        with tempfile.TemporaryDirectory() as folder:
+            svg = Path(folder, 'deck.svg')
+            svg.write_text(DROP_SVG)
+            win.open_any_path(svg)
+            self.assertEqual(win.import_row.get_title(), 'Cut file: deck.svg')
+            self.assertTrue(win.use_generated.get_sensitive())
+            project = Path(folder, 'tag.scc-template')
+            editor_model.save_project(project, editor_model.Project(
+                200, 150, (editor_model.Shape('Ellipse', 10, 10, 20, 20),)))
+            win.open_any_path(project)
+            self.assertEqual(win.workspaces.get_visible_child_name(), 'design')
+            self.assertEqual([s.kind for s in win.design.project.shapes], ['Ellipse'])
+            win.design.send_workspace.emit('clicked')
+            self.assertEqual(win.import_row.get_title(), 'Design: tag.scc-template')
+            with mock.patch.object(win, 'measure_sheet'):
+                win.open_any_path(Path(folder, 'print.pdf'))
+            self.assertEqual(win.pdf_path, Path(folder, 'print.pdf'))
+            with mock.patch.object(win, 'toast') as toast:
+                win.open_any_path(Path(folder, 'notes.txt'))
+            self.assertIn("can't open notes.txt", toast.call_args.args[0])
+        win.use_generated.emit('clicked')
+        self.assertEqual(win.import_row.get_title(), 'Card layout')
+        win.edit_in_design()
+        self.assertEqual(win.workspaces.get_visible_child_name(), 'design')
+        self.assertTrue(win.design.project.shapes, "Send's cut paths, as a design")
 
     def test_passes_is_a_count_without_a_slider(self):
         win = self.make_window()
@@ -1067,6 +1181,17 @@ class TestDesignWorkspace(unittest.TestCase):
             with mock.patch.object(design, 'file_dialog', side_effect=lambda _title, opened, **_: opened(target)), \
                  mock.patch.object(gui.threading, 'Thread', side_effect=lambda target, **_: mock.Mock(start=target)):
                 design.review.emit('clicked')
+                context = gui.GLib.MainContext.default()
+                while context.pending():
+                    context.iteration(False)
+                # The export opens in Printed Sheet by itself.
+                self.assertEqual(win.pdf_path, target)
+                self.assertIn('opened it in Send', design.status.get_text())
+                design.send_workspace.emit('clicked')
+                self.assertEqual(win.pdf_path, target, 'Send keeps the exported Print & Cut file')
+                win.on_edit_template()
+                self.assertEqual(win.workspaces.get_visible_child_name(), 'design',
+                                 "the design's own export does not lock it")
                 design.send_workspace.emit('clicked')
                 with mock.patch.object(gui.Gtk, 'FileDialog') as chooser:
                     win.on_pick_pdf()
@@ -1432,7 +1557,7 @@ class TestDesignWorkspace(unittest.TestCase):
     def test_design_vector_page_picker_cancels_and_imports_one_undo_step(self):
         win = self.make_window()
         win.present()
-        win.draw_in_design_btn.emit('clicked')
+        win.on_edit_template(blank=True)
         design = win.design
         with tempfile.TemporaryDirectory() as folder:
             source = Path(folder) / 'pages.svg'
@@ -1478,7 +1603,7 @@ class TestDesignWorkspace(unittest.TestCase):
 
     def test_workspace_context_geometry_and_object_order_are_undoable(self):
         win = self.make_window()
-        win.draw_in_design_btn.emit('clicked')
+        win.on_edit_template(blank=True)
         design = win.design
         shapes = (editor_model.Shape('Rectangle', 20, 20, 25, 15),
                   editor_model.Shape('Ellipse', 70, 35, 20, 10))
@@ -1499,7 +1624,7 @@ class TestDesignWorkspace(unittest.TestCase):
 
     def test_numeric_transform_moves_and_scales_selection_as_one_box(self):
         win = self.make_window()
-        win.draw_in_design_btn.emit('clicked')
+        win.on_edit_template(blank=True)
         design = win.design
         shapes = (editor_model.Shape('Rectangle', 20, 20, 60, 40),
                   editor_model.Shape('Ellipse', 100, 30, 40, 40))
@@ -1520,7 +1645,7 @@ class TestDesignWorkspace(unittest.TestCase):
         from gi.repository import Gdk
 
         win = self.make_window()
-        win.draw_in_design_btn.emit('clicked')
+        win.on_edit_template(blank=True)
         design = win.design
         self.assertIn('Blank page', design.tool_hint.get_label())
         self.assertFalse(design.selection_tools.get_visible())
@@ -1653,7 +1778,7 @@ class TestDesignWorkspace(unittest.TestCase):
         from gi.repository import Gdk
 
         win = self.make_window()
-        win.draw_in_design_btn.emit('clicked')
+        win.on_edit_template(blank=True)
         design = win.design
         gesture = mock.Mock()
         gesture.get_current_event_state.return_value = Gdk.ModifierType(0)
@@ -1719,7 +1844,7 @@ class TestDesignWorkspace(unittest.TestCase):
         from gi.repository import Gdk
 
         win = self.make_window()
-        win.draw_in_design_btn.emit('clicked')
+        win.on_edit_template(blank=True)
         design = win.design
         source = (editor_model.Shape('Rectangle', 20, 30, group=1),
                   editor_model.Shape('Ellipse', 70, 30, group=1))
@@ -1745,7 +1870,7 @@ class TestDesignWorkspace(unittest.TestCase):
         from cutline import path_edit
 
         win = self.make_window()
-        win.draw_in_design_btn.emit('clicked')
+        win.on_edit_template(blank=True)
         design = win.design
         shape = editor_model.Shape('Rectangle', 20, 25, 30, 20, action='Score')
         design.commit((shape,), (0,))
@@ -1779,7 +1904,7 @@ class TestDesignWorkspace(unittest.TestCase):
 
         win = self.make_window()
         win.present()
-        win.draw_in_design_btn.emit('clicked')
+        win.on_edit_template(blank=True)
         design = win.design
         shape = editor_model.Shape('Rectangle', 20, 25, 30, 20)
         design.commit((shape,), (0,))
@@ -1808,7 +1933,7 @@ class TestDesignWorkspace(unittest.TestCase):
         from cutline import path_edit
 
         win = self.make_window()
-        win.draw_in_design_btn.emit('clicked')
+        win.on_edit_template(blank=True)
         design = win.design
         shape = editor_model.Shape('Ellipse', 20, 25, 30, 20)
         design.commit((shape,), (0,))
@@ -1852,7 +1977,7 @@ class TestDesignWorkspace(unittest.TestCase):
         from cutline import path_edit
 
         win = self.make_window()
-        win.draw_in_design_btn.emit('clicked')
+        win.on_edit_template(blank=True)
         design = win.design
         shape = editor_model.Shape('Ellipse', 20, 25, 30, 20)
         design.commit((shape,), (0,))
@@ -1920,8 +2045,8 @@ class TestDesignWorkspace(unittest.TestCase):
         from dataclasses import replace
 
         win = self.make_window()
-        self.assertTrue(win.review_send.get_visible())
-        win.review_send.emit('clicked')
+        # One column: with nothing to review first, Send to Cutter shows at once.
+        self.assertFalse(win.review_send.get_visible())
         self.assertTrue(win.cut_button.get_visible())
         win.on_edit_template()
         design = win.design
@@ -2490,7 +2615,7 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertTrue(win.review_send.get_visible())
         self.assertFalse(win.measure_button.get_sensitive())
         self.assertEqual(win.measure_button.get_label(), "Checking PDF Marks…")
-        self.assertEqual(win.send_review_destination(), ("sheet", "Review Sheet"))
+        self.assertEqual(win.send_review_destination(), ("sheet", "Review Printed Sheet"))
         self.assertFalse(win.cut_button.get_sensitive())
         self.assertFalse(win.corner_button.get_sensitive())
         self.assertFalse(win.scan_button.get_sensitive())
@@ -2499,7 +2624,7 @@ class TestDesignWorkspace(unittest.TestCase):
         # Failed check
         win.pdf_check_state = sheet.RegistrationDecision.FAILED
         win.update_send_actions()
-        self.assertEqual(win.send_review_destination(), ("sheet", "Review Sheet"))
+        self.assertEqual(win.send_review_destination(), ("sheet", "Review Printed Sheet"))
         self.assertFalse(win.cut_button.get_sensitive())
         self.assertFalse(win.corner_button.get_sensitive())
         self.assertFalse(win.scan_button.get_sensitive())
@@ -2519,7 +2644,7 @@ class TestDesignWorkspace(unittest.TestCase):
         # Error check
         win.pdf_check_state = sheet.RegistrationDecision.ERROR
         win.update_send_actions()
-        self.assertEqual(win.send_review_destination(), ("sheet", "Review Sheet"))
+        self.assertEqual(win.send_review_destination(), ("sheet", "Review Printed Sheet"))
         self.assertFalse(win.cut_button.get_sensitive())
         self.assertFalse(win.corner_button.get_sensitive())
         self.assertFalse(win.scan_button.get_sensitive())
@@ -2864,7 +2989,7 @@ class TestDesignWorkspace(unittest.TestCase):
         from gi.repository import Gdk
 
         win = self.make_window()
-        win.draw_in_design_btn.emit('clicked')
+        win.on_edit_template(blank=True)
         design = win.design
         shapes = (
             editor_model.Shape('Rectangle', 20, 20, 40, 30, group=1),
@@ -2927,7 +3052,7 @@ class TestDesignWorkspace(unittest.TestCase):
         from gi.repository import Gdk
 
         win = self.make_window()
-        win.draw_in_design_btn.emit('clicked')
+        win.on_edit_template(blank=True)
         design = win.design
         design.commit((), ())
         gesture = mock.Mock()
@@ -3021,7 +3146,7 @@ class TestDesignWorkspace(unittest.TestCase):
 
     def test_gtk_design_to_send_walkthrough_compound_save_and_last_path_undo(self):
         win = self.make_window()
-        win.draw_in_design_btn.emit('clicked')
+        win.on_edit_template(blank=True)
         design = win.design
         outer = editor_model.Shape('Rectangle', 30, 30, 60, 60, name='Frame')
         inner = editor_model.Shape('Rectangle', 45, 45, 30, 30)

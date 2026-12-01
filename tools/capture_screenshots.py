@@ -21,6 +21,7 @@ os.environ["CUTLINE_TEMPLATES"] = str(pathlib.Path(_scratch.name) / "templates")
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+from PySide6.QtCore import QPoint  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from cutline import cutters, editor_model, graphtec, qt_gui, template, transport  # noqa: E402
@@ -104,8 +105,8 @@ def capture_all():
         win = _window()
         win.open_material_guide()
         scroll = win.tabs.widget(win.tab("Send"))
-        if hasattr(scroll, "verticalScrollBar"):
-            scroll.verticalScrollBar().setValue(win.guide_box.y() - 12)
+        QApplication.processEvents()
+        scroll.verticalScrollBar().setValue(win.guide_box.mapTo(scroll.widget(), QPoint()).y() - 12)
         _save(app, win, "material-guide.png")
 
         # 5. Lighter first passes, shown in the Cut Settings panel.

@@ -66,7 +66,7 @@ either frontend is partial.
 | Silhouette Studio | Cutline | |
 |---|---|---|
 | Select, move, scale and rotate | Both move, scale from a corner, stretch from a side, rotate, and drag a rounded rectangle's red radius point, all from the Select tool's handles | ✅ |
-| Point editing | Both support keyboard and pointer node edits, Bézier handles, node commands, and joining open ends. Release compound paths before editing individual points. | 🟡 |
+| Point editing | Both support keyboard and pointer node edits, Bézier handles, node commands, and joining open ends. Compound paths' vertices drag in place; inserting, deleting, or curving their points needs Release Compound Path first | 🟡 |
 | Line | Both draw lines with Shift 45° angle constraints | ✅ |
 | Rectangle and rounded rectangle | Both draw rectangles and rounded rectangles with Shift and Alt modifiers | ✅ |
 | Ellipse | Both draw ellipses with Shift circle and Alt center modifiers | ✅ |
@@ -124,12 +124,12 @@ either frontend is partial.
 | Import SVG (Designer edition) | SVG import with Inkscape layers and marks in Send. Both Design frontends let you pick an Inkscape page to open or import. | ✅ |
 | Import DXF | DXF import | ✅ |
 | Export DXF | DXF export with true arcs (Studio opens it 2.84% too large) | ✅ |
-| Import PDF (Designer edition) | Open Print File on the Sheet tab checks PDF registration marks; no direct PDF vector import into Design | 🟡 |
+| Import PDF (Designer edition) | Opening a printed PDF in Send checks its registration marks; no direct PDF vector import into Design | 🟡 |
 | Import GSD / GST (ROBO Master) | — | ❌ |
 | Import Ai, EPS, and CDR (Business edition) | — | ❌ |
 | Import embroidery files — PES, DST, EXP, JEF, XXX (Designer Plus) | — | ❌ |
 | Place an image (PNG, JPG, BMP, TIFF, GIF, WMF) | Place Image and drag-and-drop take PNG, JPEG, WebP, BMP, TIFF, and still GIF; no WMF, which Pillow reads only on Windows | 🟡 |
-| PixScan (file, scanner, multi-pass stitch, camera calibration) | Single-photo file import only (synthetic photos tested); no scanner import, multi-pass stitching, or camera calibration profiles | 🟡 |
+| PixScan (file, scanner, multi-pass stitch, camera calibration) | Single-photo file import in both frontends (synthetic photos tested); no scanner import, multi-pass stitching, or camera calibration profiles | 🟡 |
 | Offline design library (folders, tags, search, backup) | File → Library in both: search by name, category, and tag, filter by category, Insert or Open, save the selection with tags, a Recycle Bin, and Back Up / Restore Backup archives; `cutline library` on the command line; no thumbnails | ✅ |
 | Silhouette Design Store and Cloud sync | Proprietary account services with no public interface; the offline library covers local designs | ➖ |
 | Send to Silhouette 3D | Proprietary companion app | ➖ |

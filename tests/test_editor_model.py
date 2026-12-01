@@ -522,3 +522,14 @@ class TestSaveSelection(unittest.TestCase):
         self.assertEqual((saved.width, saved.height, saved.guides), (200, 100, (("h", 5),)))
         with self.assertRaisesRegex(ValueError, "Select the objects"):
             editor_model.selection_project(project, ())
+
+
+class TestArrange(unittest.TestCase):
+    def test_front_and_back_keep_the_selection_order(self):
+        a, b, c, d = (editor_model.Shape("Rectangle", x=i) for i in range(4))
+        shapes, made = editor_model.arrange((a, b, c, d), (0, 2), "front")
+        self.assertEqual(shapes, (b, d, a, c))
+        self.assertEqual(tuple(made), (2, 3))
+        shapes, made = editor_model.arrange((a, b, c, d), (1, 3), "back")
+        self.assertEqual(shapes, (b, d, a, c))
+        self.assertEqual(tuple(made), (0, 1))

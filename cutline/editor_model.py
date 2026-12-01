@@ -806,6 +806,17 @@ def project_document(project):
     return document
 
 
+def arrange(shapes, indices, where):
+    """Bring to Front ("front") or Send to Back ("back"), keeping the
+    selection's own order. Returns (shapes, new indices of the selection)."""
+    chosen = set(indices)
+    moving = [shape for i, shape in enumerate(shapes) if i in chosen]
+    rest = [shape for i, shape in enumerate(shapes) if i not in chosen]
+    ordered = rest + moving if where == "front" else moving + rest
+    start = len(rest) if where == "front" else 0
+    return tuple(ordered), range(start, start + len(moving))
+
+
 def selection_project(project, indices):
     """Studio's Save Selection: the same page with only the selected objects,
     whole groups included, in their stacking order."""

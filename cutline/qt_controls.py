@@ -311,6 +311,7 @@ QTabBar[role="document"]::tab {
     background: @chrome;
 }
 QLabel[role="panelTitle"] { font-size: @panel_title_pt; font-weight: 650; padding: 2px 0; }
+QLabel[role="sendSection"] { font-size: @panel_title_pt; font-weight: 650; }
 QLabel[role="dockSection"] { font-size: @section_pt; font-weight: 600; padding-top: 3px; padding-bottom: 1px; color: @muted_text; }
 QWidget[role="dockBody"] QAbstractSpinBox, QWidget[role="dockBody"] QComboBox,
 QWidget[role="dockBody"] QLineEdit, QWidget[role="dockBody"] QPushButton,
@@ -769,6 +770,74 @@ def scroll(content):
     return area
 
 
+class SectionColumn(QScrollArea):
+    """Send's settings as one scrolling column of titled sections, in task
+    order, instead of tabs. It keeps the few QTabWidget methods the window
+    uses: choosing a "tab" scrolls its section to the top."""
+
+    currentChanged = Signal(int)
+
+    def __init__(self):
+        super().__init__()
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        self.setProperty("role", "settings")
+        self.setWidgetResizable(True)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        content = QWidget()
+        content.setProperty("role", "settingsPage")
+        self.column = QVBoxLayout(content)
+        self.column.setContentsMargins(0, 0, 0, 0)
+        self.column.setSpacing(0)
+        self.column.addStretch(1)
+        self.setWidget(content)
+        self.sections, self.titles = [], []
+        self._current = 0
+
+    def addTab(self, page, title):
+        heading = QLabel(title)
+        heading.setProperty("role", "sendSection")
+        heading.setContentsMargins(9, 12, 9, 0)
+        holder = QWidget()
+        layout = QVBoxLayout(holder)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        layout.addWidget(heading)
+        layout.addWidget(page)
+        holder.heading = heading
+        self.column.insertWidget(self.column.count() - 1, holder)
+        self.sections.append(holder)
+        self.titles.append(title)
+        return len(self.sections) - 1
+
+    def count(self):
+        return len(self.sections)
+
+    def tabText(self, index):
+        return self.titles[index]
+
+    def widget(self, _index=None):
+        """The scroll area itself: callers scroll it or map into its content."""
+        return self if _index is None or 0 <= _index < len(self.sections) else None
+
+    def currentWidget(self):
+        return self
+
+    def section(self, index):
+        return self.sections[index]
+
+    def currentIndex(self):
+        return self._current
+
+    def setCurrentIndex(self, index):
+        if not 0 <= index < len(self.sections):
+            return
+        self._current = index
+        target = self.sections[index]
+        QTimer.singleShot(0, self, lambda: self.verticalScrollBar().setValue(
+            target.mapTo(QScrollArea.widget(self), QPoint()).y()))
+        self.currentChanged.emit(index)
+
+
 class Page(QWidget):
     def __init__(self):
         super().__init__()
@@ -809,6 +878,10 @@ class Page(QWidget):
     def finish(self):
         self.body.addStretch(1)
         return scroll(self)
+
+    def finish_section(self):
+        """The page as one section of a SectionColumn: no scroll of its own."""
+        return self
 
 
 class Note(QLabel):

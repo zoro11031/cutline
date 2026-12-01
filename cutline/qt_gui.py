@@ -18,14 +18,15 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFileDialog, 
                                QWidget)
 
 from . import (actions, bluetooth, bundle, config, confirmation, corner_test, editor_model, geometry, graphtec, importer, job,
-               layout_presets, materials, presets, regmarks, sheet, starting_guide, template, testcut, toolpath, transport)
+               layout_presets, materials, presets, regmarks, sheet, sources, starting_guide, template, testcut, toolpath,
+               transport)
 from . import calibration as machine_calibration
 from .desktop_help import (BLADE_VALUE_TEXT, CONTROL_HELP, CUT_PROBLEMS, CUT_SETTINGS, DIAL_IN, MACHINE_CALIBRATION,
                            OPEN_SHEET, REGISTRATION_PROBLEM, SETUP_STEPS)
 from .holder_settings import HolderSettings, for_holder
 from . import tooling
 from .qt_canvas import PREVIEW_MODES, Preview, ZoomControls
-from .qt_controls import (AdaptiveActions, Form, Page, SettingsWheel, Tasks, bar, button, design_divider,
+from .qt_controls import (AdaptiveActions, Form, Page, SectionColumn, SettingsWheel, Tasks, bar, button, design_divider,
                           footer_bar_widget, set_choices, styled_label, workspace_header, workspace_layout,
                           workspace_style, workspace_tools)
 
@@ -109,6 +110,7 @@ class Window(QMainWindow):
         self.update_setup = self.update_dialog = None
         self.settings = config.load_settings()
         self.job = self.artwork = self.project_shapes = self.design = self.reviewed_design = self.design_origin = None
+        self.exported_design = None  # (bundle path, design project) from Design's last Print & Cut export
         self.pdf = self.bundle = self.sheet_token = self.report = None
         self.bundle_row_error = None
         self.bundle_checked = self.loading = False
@@ -147,13 +149,11 @@ class Window(QMainWindow):
         self.workspace_split = split = QSplitter(Qt.Orientation.Horizontal)
         split.setChildrenCollapsible(False)
         split.setHandleWidth(4)
-        self.tabs = QTabWidget()
-        self.tabs.setProperty("role", "settings")
+        # One column of sections in task order: what to cut, the printed
+        # sheet, then the cutter and how to cut. Choosing a section scrolls to it.
+        self.tabs = SectionColumn()
         self.tabs.setMinimumWidth(345)
         self.tabs.setAccessibleName("Cut settings")
-        self.tabs.setDocumentMode(True)
-        self.tabs.tabBar().setDrawBase(False)
-        self.tabs.setUsesScrollButtons(True)
         self.tabs.currentChanged.connect(self.change_page)
 
         preview_panel = QWidget()
@@ -270,10 +270,6 @@ class Window(QMainWindow):
             width = self.workspace_split.width()
             settings_width = min(480, max(360, round(width * 0.36)))
             self.workspace_split.setSizes([width - settings_width, settings_width])
-            tabs = self.tabs.tabBar()
-            height = max(tabs.sizeHint().height(), self.preview_bar.sizeHint().height())
-            tabs.setMinimumHeight(height)
-            self.preview_bar.setMinimumHeight(height)
 
     @contextmanager
     def editing(self):
@@ -288,7 +284,7 @@ class Window(QMainWindow):
         return self.pages[name]
 
     def install_page(self, name, page, *, title=None):
-        self.pages[name] = self.tabs.addTab(page.finish(), title or name)
+        self.pages[name] = self.tabs.addTab(page.finish_section(), title or name)
 
     def build_workspace_menus(self):
         # Shortcuts are scoped to the Send page, so Design's own keys (Ctrl+O
@@ -304,8 +300,8 @@ class Window(QMainWindow):
             return action
 
         files = self.menu_bar.addMenu("&File")
-        self.open_artwork_action = command(files, "Open Cut Template…", self.open_artwork, "Ctrl+O")
-        self.open_print_action = command(files, "Open Print File…", self.open_sheet, "Ctrl+Shift+O")
+        # One Open…: designs go to Design, cut files to Send, PDFs and ZIPs to the printed sheet.
+        self.open_artwork_action = self.open_print_action = command(files, "Open…", self.open_any, "Ctrl+O")
         self.close_print_action = command(files, "Close Print File", self.close_printed_sheet)
         self.paired_cut_action = command(files, "Save Paired Cut File…", self.save_bundle_file)
         files.addSeparator()
@@ -313,7 +309,7 @@ class Window(QMainWindow):
 
         edit = self.menu_bar.addMenu("&Edit")
         command(edit, "Edit Current Cut Template", lambda: self.open_design(replace_design=True))
-        self.reset_layout_action = command(edit, "Use Generated Layout", self.reset_artwork)
+        self.reset_layout_action = command(edit, "Use Card Layout", self.reset_artwork)
 
         view = self.menu_bar.addMenu("&View")
         # The same keys switch workspace in Design: Ctrl+F1 Design, Ctrl+F2 Send.
@@ -403,11 +399,17 @@ class Window(QMainWindow):
 
     def layout_page(self):
         page = Page()
-        source = page.group("Cut template")
-        self.source_label = source.note("Generated card layout")
-        self.open_artwork_button = source.push("Open Cut Template…", self.open_artwork)
-        self.draw_in_design_btn = source.push("Draw in Design", lambda: self.open_design(blank=True))
-        self.use_generated = source.push("Use Generated Layout", self.reset_artwork)
+        # What Send will cut, said once, with the ways to change it beside it.
+        source = page.group("What to cut")
+        self.source_kind, self.source_name = sources.CARD, ""
+        self.source_label = source.note(sources.headline(sources.CARD))
+        self.open_artwork_button = source.push("Open…", self.open_any)
+        self.open_artwork_button.setToolTip("Open a design, a cut file (SVG, DXF, Studio3), or a printed sheet "
+                                            "(PDF, or a Print & Cut ZIP).")
+        self.draw_in_design_btn = source.push("Edit in Design", self.edit_in_design)
+        self.draw_in_design_btn.setToolTip("Open what Send will cut in Design.")
+        self.use_generated = source.push("Use Card Layout", self.reset_artwork)
+        self.use_generated.setToolTip("Cut the card layout from the settings below instead.")
         layout = page.group("Media and cards")
         self.choose(layout, "layout_preset", "Layout preset",
                     {"": "Custom", **{key: value.name for key, value in layout_presets.desktop_presets().items()}},
@@ -459,7 +461,7 @@ class Window(QMainWindow):
         self.sheet_advanced = advanced = page.advanced()
         self.sheet_dpi = advanced.group("PDF check").choice("Measurement resolution", (150, 200, 300), 200, self.measure_sheet)
         self.update_sheet_controls()
-        self.install_page("Sheet", page)
+        self.install_page("Sheet", page, title="Printed Sheet")
 
     def add_advanced_cut_settings(self, advanced):
         blade_details = advanced.group("Blade details")
@@ -772,7 +774,8 @@ class Window(QMainWindow):
                 pass
         self.refresh_send()
         scroll = self.tabs.widget(index)
-        QTimer.singleShot(0, self, lambda: scroll.verticalScrollBar().setValue(self.guide_box.y() - 12))
+        QTimer.singleShot(0, self, lambda: scroll.verticalScrollBar().setValue(
+            self.guide_box.mapTo(scroll.widget(), QPoint()).y() - 12))
 
     def open_send_workspace(self):
         """The Send workspace toggle. An open material test stays open:
@@ -781,7 +784,7 @@ class Window(QMainWindow):
 
     def close_material_guide(self):
         self.tuning = False
-        self.tabs.widget(self.tab("Send")).verticalScrollBar().setValue(0)
+        self.tabs.setCurrentIndex(self.tab("Send"))
         self.refresh_send()
 
     def change_page(self, index):
@@ -1307,9 +1310,40 @@ class Window(QMainWindow):
             self.controls["auto_search"].setChecked(True)
             self.skip.clear()
         if isinstance(profile, layout_presets.PublishedTemplate):
-            self.use_artwork(profile.artwork(), profile.name)
+            self.use_artwork(profile.artwork(), profile.name, kind=sources.TEMPLATE)
         else:
-            self.use_artwork(None, "Generated card layout")
+            self.use_artwork(None, "", kind=sources.CARD)
+
+    def open_any(self):
+        """Send's one Open…: a design opens in Design, a cut file in Send, and
+        a PDF or Print & Cut ZIP as the printed sheet."""
+        if not self.can_import_template():
+            return
+        path = self.select_open("Open", f"Designs, cut files, and print files ({' '.join(sources.OPEN_PATTERNS)})")
+        if path is not None:
+            self.open_any_path(path)
+
+    def open_any_path(self, path):
+        target = sources.open_target(path)
+        if target == "design":
+            self.open_design()
+            if self.design is not None and self.workspaces.currentWidget() is self.design:
+                self.design.open_path(path)
+        elif target == "print":
+            self.open_sheet_path(path)
+        elif target == "cut":
+            self.load_artwork(path)
+        else:
+            self.message(f"Cutline can't open {path.name}. Open a design, an SVG, DXF, or Studio3 cut file, "
+                         "or a PDF or Print & Cut ZIP.")
+
+    def edit_in_design(self):
+        """Open what Send will cut in Design: the design itself, or Send's
+        cut paths as a new design."""
+        if self.source_kind == sources.DESIGN and self.design is not None:
+            self.open_design()
+        else:
+            self.open_design(replace_design=True)
 
     def open_artwork(self):
         if not self.can_import_template():
@@ -1336,7 +1370,7 @@ class Window(QMainWindow):
         self.forget_sent_design()
         with self.editing():
             self.select("layout_preset", "")
-        self.use_artwork(drawing, path.name + (f" · Page {page}" if page else ""))
+        self.use_artwork(drawing, path.name + (f" · Page {page}" if page else ""), kind=sources.CUT_FILE)
 
     def reset_artwork(self):
         if self.settings_locked():
@@ -1346,15 +1380,18 @@ class Window(QMainWindow):
         self.forget_sent_design()
         with self.editing():
             self.select("layout_preset", "")
-        self.use_artwork(None, "Generated card layout")
+        self.use_artwork(None, "", kind=sources.CARD)
 
-    def use_artwork(self, drawing, label, send_mode="simple", group_defaults=None):
+    def use_artwork(self, drawing, label, send_mode="simple", group_defaults=None, *, kind=None):
         self.artwork = drawing
+        self.source_kind = kind or (sources.CARD if drawing is None else sources.CUT_FILE)
+        self.source_name = label
         self.clear_scan_result()
         self.group_choices.clear()
         if group_defaults:
             self.group_choices["layer"] = group_defaults
-        self.source_label.setText(label + ("\n" + drawing.describe() if drawing else ""))
+        headline = sources.headline(self.source_kind, "" if self.source_kind == sources.CARD else label)
+        self.source_label.setText(headline + ("\n" + drawing.describe() if drawing else ""))
         if drawing and drawing.warnings:
             self.source_label.setText(self.source_label.text() + "\n" + "\n".join(drawing.warnings))
         sizes = sorted(geometry.SHEETS)
@@ -1872,6 +1909,15 @@ class Window(QMainWindow):
         target = self.review_tab()
         index = self.tabs.currentIndex()
         self.cutter_box.setVisible(not self.tuning)
+        # Cutter model matters only when no cutter is chosen (prepare for a
+        # model) or when one was forced; on Auto with a cutter chosen it
+        # repeats what Selected cutter already says.
+        self.cutter_form.setRowVisible(self.cutter_model, not (
+            self.cutter_model.currentData() == cutters.AUTO and bool(self.detected.currentData())))
+        # A material test uses its own blank sheet: the layout and printed
+        # sheet sections don't apply while it runs.
+        for name in ("Layout", "Sheet"):
+            self.tabs.section(self.tab(name)).setVisible(not self.tuning)
         self.group_box.setVisible(self.shows_cut_groups())
         self.registration_box.setVisible(not self.tuning)
         self.send_advanced.disclosure.setVisible(not self.tuning)
@@ -1881,11 +1927,14 @@ class Window(QMainWindow):
         self.preset_actions.setVisible(not self.tuning)
         self.guide_page.setVisible(self.tuning)
         self.update_stages(rebuild=False)
-        self.review_button.setText(f"Review {'Cut Job' if target == 'Send' else target}")
+        # One column: the primary button is Send to Cutter, unless a step must
+        # come first (an unchecked printed sheet, unsent Design changes); then
+        # it names that step and takes you to it.
+        self.review_button.setText("Review Printed Sheet" if target == "Sheet" else f"Review {target}")
         editable = not self.settings_locked()
         for control in (self.open_artwork_action, self.open_artwork_button):
             control.setEnabled(self.can_import_template())
-        for control in (self.open_print_action, self.open_print_button):
+        for control in (self.open_print_button, self.draw_in_design_btn):
             control.setEnabled(editable)
         self.close_print_action.setEnabled(editable and self.pdf is not None)
         self.update_sheet_controls()
@@ -1895,11 +1944,11 @@ class Window(QMainWindow):
         self.use_generated.setEnabled(can_reset)
         self.back_to_send.setText("Exit Material Test")
         self.back_to_send.setVisible(self.tuning)
-        self.guide_send.setVisible(self.tuning and index == self.tab("Send"))
-        self.review_button.setVisible(not self.tuning and (target == "Design" or index != self.tab(target)))
+        self.guide_send.setVisible(self.tuning)
+        self.review_button.setVisible(not self.tuning and target != "Send")
         control = self.cut_control
         at_send = not self.tuning and target == "Send" and control is None
-        self.send_button.setVisible(at_send and index == self.tab("Send"))
+        self.send_button.setVisible(at_send)
         self.scan_button.setVisible(not self.tuning and bool(self.job and self.job.registration_steps()))
         self.corner_button.setVisible(not self.tuning)
         for button in (self.pause_cut, self.cancel_cut):
@@ -2136,7 +2185,11 @@ class Window(QMainWindow):
             return
         path = self.select_open("Open Print File", "Print files (*.pdf *.PDF *.zip *.ZIP)",
                                 options=QFileDialog.Option.HideNameFilterDetails)
-        if not path or self.settings_locked():
+        if path:
+            self.open_sheet_path(path)
+
+    def open_sheet_path(self, path):
+        if self.settings_locked():
             return
         if path.suffix.casefold() == ".zip" or zipfile.is_zipfile(path):
             try:
@@ -2179,7 +2232,8 @@ class Window(QMainWindow):
         self.sheet_file.setText(
             f"{self.pdf.name} · Sheet {row['sheet']} · PDF front page {row['frontPage']}\n"
             + self.bundle.mat_placement())
-        self.use_artwork(drawing, row.get("svg") or row["cutFile"])
+        self.use_artwork(drawing, self.pdf.name if self.pdf else (row.get("svg") or row["cutFile"]),
+                         kind=sources.PRINT_AND_CUT)
         self.update_sheet_controls()
         if error:
             self.sheet_result.setText(error)
@@ -3122,6 +3176,13 @@ class Window(QMainWindow):
                 self.message("The settings or cutter connection changed. Review the test cut again.")
 
     def open_design(self, *, blank=False, replace_design=False):
+        exported = self.exported_design
+        if (self.bundle and exported is not None and self.pdf == exported[0] and self.design is not None
+                and not (blank or replace_design)):
+            # The bundle is this design's own export: go back to the design.
+            # Send says to export again if it changes.
+            self.workspaces.setCurrentWidget(self.design)
+            return
         if self.bundle:
             dialog = QMessageBox(self)
             dialog.setWindowTitle("Matched Cut Paths Locked")
@@ -3154,6 +3215,7 @@ class Window(QMainWindow):
             if self.design is None:
                 self.design = Design(project, plan.device, self.send_from_design, self.review_design)
                 self.fill_cutter_menu(self.design.menu_bar.addMenu("&Cutter"), before=self.leave_design)
+                self.design.on_exported = self.open_exported_bundle
                 help_menu = self.design.menu_bar.addMenu("&Help")
                 help_menu.addAction("Setup Guide", self.show_setup_guide)
                 help_menu.addAction("Troubleshoot a Cut…", self.troubleshoot_cut)
@@ -3180,11 +3242,32 @@ class Window(QMainWindow):
             self.review_design(self.design.project, detail)
             return
         if verdict == "stickers":
-            self.message("Sticker sheets are cut from their Print & Cut file. Choose Export Print & Cut, "
-                         "then open the file in Sheet.")
+            exported = self.exported_design
+            if exported is None or self.bundle is None or self.pdf != exported[0]:
+                self.message("Sticker sheets are cut from their Print & Cut file. Choose File → Export "
+                             "Print & Cut; it opens in Printed Sheet.")
+            elif self.design.project != exported[1]:
+                self.message("The design changed after its Print & Cut export. Export it again, and print "
+                             "the new file, before cutting.")
+            else:
+                self.message(f"Cutting {exported[0].name}, the Print & Cut file exported from this design.")
         if verdict != "keep":
             self.forget_sent_design()
         self.leave_design()
+
+    def open_exported_bundle(self, path, project):
+        """Export Print & Cut from Design: open it in Printed Sheet straight
+        away instead of a trip through the file manager. Returns whether it opened."""
+        if self.settings_locked():
+            return False
+        try:
+            self.load_bundle(path)
+        except (OSError, ValueError) as error:
+            self.message(str(error))
+            return False
+        self.exported_design = (path, project)
+        self.refresh_send()
+        return True
 
     def forget_sent_design(self):
         """Send has artwork of its own now: the design as it stands counts as
@@ -3220,7 +3303,8 @@ class Window(QMainWindow):
                     self.controls[f"mark_{field}"].setValue(getattr(marks, field))
         groups = editor_model.holder_defaults(artwork)
         grouped = groups or action == editor_model.ALL_ACTIONS
-        self.use_artwork(artwork, f"Design · {action}", "layer" if grouped else "simple", groups)
+        name = self.design.path.name if self.design is not None and self.design.path else "Untitled"
+        self.use_artwork(artwork, name, "layer" if grouped else "simple", groups, kind=sources.DESIGN)
         self.leave_design()
         self.tabs.setCurrentIndex(self.tab("Send"))
 

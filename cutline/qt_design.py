@@ -1633,6 +1633,8 @@ class Design(QWidget):
         workspace.addWidget(panes, 1)
         self.export_tasks = Tasks(self)
         self.exporting_stickers = False
+        # Set by the window: loads a finished Print & Cut export into Send.
+        self.on_exported = None
         panes.addWidget(self.document_frame())
 
         self.sidebar = QSplitter(Qt.Orientation.Vertical)
@@ -3155,6 +3157,7 @@ class Design(QWidget):
         view.addAction(self.page_focus)
         view.addActions((self.snap, self.smart_snap))
         command(view, "Grid && Guides…", lambda: self.dock.open("grid"))
+        command(view, "Registration Marks…", lambda: self.dock.open("page"))
         view.addSeparator()
         view.addAction(self.command("Show or Hide Panels", self.toggle_panels, "F9"))
         command(view, "Document Properties", self.show_document)
@@ -3197,6 +3200,10 @@ class Design(QWidget):
             command(basic, name, lambda name=name: self.add_shape(
                 design_tools.basic_shape(name, self.project.width, self.project.height)))
         command(objects, "Add or Edit Text…", self.text_dialog)
+        command(objects, "Text to Path", self.text_to_path)
+        command(objects, "Release Path", self.release_text_path)
+        command(objects, "Rename…", self.begin_inline_rename)
+        command(objects, "Lock / Unlock", self.toggle_lock)
         self.trace_action = command(objects, "Trace and Bleed…", self.trace_sticker)
 
     def show_document(self):
@@ -3328,27 +3335,20 @@ class Design(QWidget):
         """A photo of a PixScan mat, straightened to true size, as in Studio's
         PixScan import. The mat geometry is read from Studio itself."""
         name, _ = QFileDialog.getOpenFileName(self, "Import PixScan Photo", "",
-                                              "Photos (*.jpg *.JPG *.jpeg *.JPEG *.png *.PNG *.webp *.WEBP)")
+                                              f"Photos ({' '.join(pixscan.PHOTO_PATTERNS)})")
         if not name:
             return
-        path = Path(name)
-        Image = sticker_assets.pillow()
         self.setCursor(Qt.CursorShape.WaitCursor)
         try:
-            with Image.open(path) as photo:
-                if photo.width * photo.height > 60_000_000:
-                    raise ValueError("Choose a photo under 60 megapixels.")
-                result = pixscan.scan(photo)
-            shape = result.sticker_shape(path.name)
-        except (OSError, ValueError, Image.DecompressionBombError) as error:
+            shape, report = pixscan.import_photo(Path(name))
+        except ValueError as error:
             self.message(str(error))
             return
         finally:
             self.unsetCursor()
         shapes = self.project.shapes
         self.commit_shapes((*shapes, shape), (len(shapes),))
-        self.message(f"{result.report()} Placed at true size and not cut. "
-                     "Where the photo area sits on the cutting mat is not known yet, so position it yourself.")
+        self.message(report)
 
     def trace_sticker(self):
         selection = self.selection()
@@ -3438,7 +3438,13 @@ class Design(QWidget):
         def done(path, error):
             self.exporting_stickers = False
             self.refresh_sticker_actions()
-            self.message(str(error) if error else f"Saved {path.name}. Open it in Send → Sheet.")
+            if error:
+                self.message(str(error))
+            elif self.on_exported is not None and self.on_exported(path, project):
+                self.message(f"Saved {path.name} and opened it in Send → Printed Sheet. Print its print.pdf at "
+                             "100%, then choose Send.")
+            else:
+                self.message(f"Saved {path.name}. Open it in Send → Printed Sheet.")
 
         self.export_tasks.run(lambda: sticker_print.export(target, project, cutter=cutter), done)
 
@@ -4161,15 +4167,9 @@ class Design(QWidget):
 
     def arrange(self, where):
         """Bring to Front or Send to Back, keeping the selection's own order."""
-        shapes = self.project.shapes
-        chosen = set(self.selection())
-        if not chosen:
+        if not self.selection():
             return
-        moving = [shape for i, shape in enumerate(shapes) if i in chosen]
-        rest = [shape for i, shape in enumerate(shapes) if i not in chosen]
-        ordered = rest + moving if where == "front" else moving + rest
-        start = len(rest) if where == "front" else 0
-        self.commit_shapes(ordered, range(start, start + len(moving)))
+        self.commit_shapes(*model.arrange(self.project.shapes, self.selection(), where))
 
     def fill_context_menu(self, menu):
         has = bool(self.selection())

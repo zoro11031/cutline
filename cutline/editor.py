@@ -9,7 +9,7 @@ import threading
 import cairo
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango
 
-from . import config, design_text, design_tools, editor_model, geometry, graphtec, importer, path_edit, regmarks, sticker_assets, sticker_print, sticker_trace, template, transforms
+from . import config, design_text, design_tools, editor_model, geometry, graphtec, importer, path_edit, pixscan, regmarks, sticker_assets, sticker_print, sticker_trace, template, transforms
 from .design_tools import (ALIGNMENT_ROWS, CLICK_PATH_TOOLS, COMMAND_ICONS, OBJECT_ICONS, PANEL_ICONS, ROTATE_MODES, SCALE_MODES,
                            GTK_TOOL_GROUPS as TOOL_GROUPS, GTK_TOOL_KEYS as TOOL_KEYS, GTK_TOOL_NAMES as TOOL_NAMES,
                            GTK_TOOLS as TOOLS, TRANSFORM_FIELDS, TRANSFORM_ICONS, TRANSFORM_MODES,
@@ -1196,10 +1196,16 @@ class DesignWorkspace:
         command(files, 'Save Selection…', 'save-selection', self.save_selection)
         command(files, 'Library…', 'library', self.open_library, '<Control>l')
         command(files, 'Place Image…', 'place-sticker', self.place_sticker)
+        command(files, 'Import PixScan Photo…', 'import-pixscan', self.import_pixscan)
         command(files, 'Export Print & Cut…', 'export-stickers', self.export_stickers)
         edit = Gio.Menu()
         command(edit, 'Undo', 'undo', lambda: self.change_history(self.history.undo))
         command(edit, 'Redo', 'redo', lambda: self.change_history(self.history.redo))
+        command(edit, 'Deselect', 'deselect', lambda: self.set_selection(()), '<Control><Shift>a', canvas=True)
+        same = Gio.Menu()
+        edit.append_submenu('Select Same', same)
+        for label, field in (('Line Color', 'stroke'), ('Fill Color', 'fill')):
+            command(same, label, f'select-{field}', lambda channel=field: self.select_color(channel))
         command(edit, 'Select All', 'select-all', lambda: self.set_selection(
             i for i, shape in enumerate(self.project.shapes) if shape.visible))
         command(edit, 'Cut', 'cut', lambda: self.copy(cut=True), '<Control>x', canvas=True)
@@ -1229,44 +1235,44 @@ class DesignWorkspace:
         view.append_submenu('Units', units)
         command(units, 'Millimetres (mm)', 'units-mm', lambda: self.set_unit('mm'))
         command(units, 'Inches (in)', 'units-in', lambda: self.set_unit('in'))
-        for label, name, field in (
-                ('Show Rulers', 'rulers', self.show_rulers),
-                ('Show Paper Grid', 'grid', self.show_grid),
-                ('Show Guides', 'guides', self.show_guides),
-                ('Show Cutting Mat', 'mat', self.show_mat),
-                ('Show Mat Grid', 'mat-grid', self.show_mat_grid),
-                ('Snap to Grid', 'snap', self.snap),
-                ('Enable Smart Snapping', 'smart-snap', self.smart_snap),
-                ('Show Print Border', 'print-border', self.print_border),
-                ('Show Cut Border', 'cut-border', self.show_cut_border)):
-            command(view, label, name, lambda toggle=field: toggle.set_active(not toggle.get_active()), field=field)
-        command(view, 'Grid Options…', 'grid-options', lambda: self.show_page_options(self.show_grid))
+        # Qt's View menu: a Show submenu, then the snapping toggles.
+        show = Gio.Menu()
+        view.append_submenu('Show', show)
+        for menu, label, name, field in (
+                (show, 'Rulers', 'rulers', self.show_rulers),
+                (show, 'Paper Grid', 'grid', self.show_grid),
+                (show, 'Guides', 'guides', self.show_guides),
+                (show, 'Cutting Mat', 'mat', self.show_mat),
+                (show, 'Mat Grid', 'mat-grid', self.show_mat_grid),
+                (show, 'Cut Border', 'cut-border', self.show_cut_border),
+                (show, 'Print Border', 'print-border', self.print_border),
+                (show, 'Crosshairs', 'crosshairs', self.crosshairs),
+                (view, 'Snap to Grid', 'snap', self.snap),
+                (view, 'Smart Snapping', 'smart-snap', self.smart_snap)):
+            command(menu, label, name, lambda toggle=field: toggle.set_active(not toggle.get_active()), field=field)
+        command(view, 'Grid & Guides…', 'grid-options', lambda: self.show_page_options(self.show_grid))
         command(view, 'Registration Marks…', 'registration', lambda: self.show_page_options(self.mark_pattern))
-        command(view, 'Show Design Page Settings…', 'page-options', lambda: self.open_panel(0))
+        command(view, 'Document Properties', 'page-options', lambda: self.open_panel(0))
         command(view, 'Switch to Send', 'send', lambda: self.send_workspace.emit('clicked'), '<Control>F2')
 
         panels = Gio.Menu()
         for label, name, index in (('Page Setup', 'page-setup', 0), ('Fill Color', 'fill', 3),
                                    ('Line Style', 'line', 3), ('Transform', 'transform', 1), ('Replicate', 'replicate', 2)):
             command(panels, label, name, lambda panel=index: self.open_panel(panel))
-        colors = Gio.Menu()
-        panels.append_submenu('Select by Color', colors)
-        for label, field in (('Same Line Color', 'stroke'), ('Same Fill Color', 'fill')):
-            command(colors, label, f'select-{field}', lambda channel=field: self.select_color(channel))
         command(panels, 'Offset…', 'offset-panel', self.offset_selection)
 
         objects = Gio.Menu()
-        for title, first, second in (
-                ('Mirror', ('Horizontally', 'horizontal'), ('Vertically', 'vertical')),
-                ('Rotate', ('Left', 'left'), ('Right', 'right'))):
-            menu = Gio.Menu()
-            objects.append_submenu(title, menu)
-            for label, operation in (first, second):
-                command(menu, label, operation, lambda op=operation: self.transform_objects(op))
+        transform = Gio.Menu()
+        objects.append_submenu('Transform', transform)
+        for label, operation in (('Rotate 90° Counterclockwise', 'left'), ('Rotate 90° Clockwise', 'right'),
+                                 ('Flip Horizontally', 'horizontal'), ('Flip Vertically', 'vertical')):
+            command(transform, label, operation, lambda op=operation: self.transform_objects(op))
         arrange = Gio.Menu()
         objects.append_submenu('Arrange', arrange)
+        command(arrange, 'Bring to Front', 'front', lambda: self.arrange('front'))
         command(arrange, 'Bring Forward', 'forward', lambda: self.reorder(1))
         command(arrange, 'Send Backward', 'backward', lambda: self.reorder(-1))
+        command(arrange, 'Send to Back', 'back', lambda: self.arrange('back'))
         align = Gio.Menu()
         objects.append_submenu('Align', align)
         for index, label in enumerate(ALIGNMENTS):
@@ -1301,6 +1307,7 @@ class DesignWorkspace:
                 self.project.shapes + (design_tools.basic_shape(name, self.project.width, self.project.height),),
                 (len(self.project.shapes),)))
         objects.append_submenu('Basic Shapes', basic)
+        command(objects, 'Add Shape', 'add-shape', lambda: self.add_shape(None))
         command(objects, 'Add or Edit Text…', 'text', self.text_dialog)
         command(objects, 'Text to Path…', 'text-to-path', self.text_to_path_dialog)
         command(objects, 'Release Path', 'release-path', self.release_text_path)
@@ -1546,6 +1553,15 @@ class DesignWorkspace:
         self.file_dialog('Place Sticker Image', self.place_image_path,
                          filters=sticker_assets.file_patterns())
 
+    def import_pixscan(self):
+        """A photo of a PixScan mat, straightened to true size, as in Qt and Studio."""
+        def opened(path):
+            shape, report = pixscan.import_photo(path)
+            self.commit((*self.project.shapes, shape), (len(self.project.shapes),))
+            self.show_message(report)
+
+        self.file_dialog('Import PixScan Photo', opened, filters=pixscan.PHOTO_PATTERNS)
+
     def place_image_path(self, path):
         project = self.project
         shape = sticker_trace.place(path, project.width, project.height)
@@ -1621,9 +1637,13 @@ class DesignWorkspace:
             self.refresh_status()
             self.status.set_text('Exporting Print & Cut…')
 
-            def done(message):
+            def done(message, result):
                 self.exporting_stickers = False
                 self.refresh_status()
+                opener = getattr(self.parent, 'open_exported_bundle', None)
+                if result is not None and callable(opener) and opener(result, project):
+                    message = (f'Saved {result.name} and opened it in Send → Printed Sheet. Print its '
+                               'print.pdf at 100%, then choose Send.')
                 self.status.set_text(message)
                 return GLib.SOURCE_REMOVE
 
@@ -1631,10 +1651,10 @@ class DesignWorkspace:
                 try:
                     result = sticker_print.export(target, project, cutter=cutter)
                 except (OSError, ValueError) as error:
-                    message = str(error)
+                    message, result = str(error), None
                 else:
-                    message = f'Saved {result.name}. Open it in Send → Sheet.'
-                GLib.idle_add(done, message)
+                    message = f'Saved {result.name}. Open it in Send → Printed Sheet.'
+                GLib.idle_add(done, message, result)
 
             threading.Thread(target=write, daemon=True).start()
 
@@ -2623,6 +2643,10 @@ class DesignWorkspace:
             self.commit(out, ())
         else:
             self.canvas.queue_draw()
+
+    def arrange(self, where):
+        if self.selected_indices() and not self.refuse_locked():
+            self.commit(*editor_model.arrange(self.project.shapes, self.selected_indices(), where))
 
     def reorder(self, step):
         shapes, indices = list(self.project.shapes), self.selected_indices()

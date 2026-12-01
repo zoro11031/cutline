@@ -40,7 +40,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango  # noqa: E402
 
-from . import (actions, bluetooth, bundle, config, confirmation, corner_test, geometry, graphtec, job as job_mod, layout_presets, presets, regmarks,
+from . import (actions, bluetooth, bundle, config, confirmation, corner_test, geometry, graphtec, job as job_mod, layout_presets, presets, regmarks, sources,
                sheet as sheet_mod, starting_guide, template, testcut, toolpath, tooling, transport)  # noqa: E402
 from . import calibration as machine_calibration  # noqa: E402
 from .design_tools import zoom_percent  # noqa: E402
@@ -239,6 +239,59 @@ class ControlPage(Gtk.ScrolledWindow):
 
     def add(self, group):
         self.controls.append(group)
+
+
+class SectionStack(Gtk.ScrolledWindow):
+    """Send's settings as one scrolling column of titled sections, in task
+    order, instead of a switcher of pages. It keeps the Gtk.Stack calls the
+    window uses: showing a "page" scrolls its section to the top."""
+
+    visible_child_name = GObject.Property(type=str, default="", nick="visible-child-name")
+
+    def __init__(self):
+        super().__init__(hscrollbar_policy=Gtk.PolicyType.NEVER,
+                         vscrollbar_policy=Gtk.PolicyType.AUTOMATIC, hexpand=True, vexpand=True)
+        self.column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        self.set_child(self.column)
+        self.sections = {}
+
+    def add_titled(self, page, name, title):
+        # The page stops scrolling on its own and takes its natural height.
+        page.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.NEVER)
+        page.set_propagate_natural_height(True)
+        page.set_vexpand(False)
+        heading = Gtk.Label(label=title, xalign=0, css_classes=['title-3'],
+                            margin_start=16, margin_top=16)
+        section = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        section.append(heading)
+        section.append(page)
+        section.heading = heading
+        self.column.append(section)
+        self.sections[name] = section
+        if not self.visible_child_name:
+            self.visible_child_name = name
+
+    def get_visible_child_name(self):
+        return self.visible_child_name
+
+    def get_child_by_name(self, name):
+        return self.sections.get(name)
+
+    def get_visible_child(self):
+        """The column itself: one scrolling pane holds every section."""
+        return self
+
+    def set_visible_child_name(self, name):
+        if name not in self.sections:
+            return
+        self.visible_child_name = name
+        GLib.idle_add(self.scroll_to, self.sections[name])
+
+    def scroll_to(self, widget, margin=0):
+        placed, bounds = widget.compute_bounds(self.column)
+        if placed:
+            self.get_vadjustment().set_value(max(0, bounds.get_y() - margin))
+        return GLib.SOURCE_REMOVE
 
 
 # --------------------------------------------------------------------------
@@ -665,6 +718,7 @@ class Window(Adw.ApplicationWindow):
         self._send_rows = []
         self.template_shapes = ()
         self.design = None
+        self.exported_design = None  # (bundle path, design project) from Design's last Print & Cut export
         self.reviewed_design = self.design_origin = None
         self._close_confirmed = False
         self._building = False
@@ -689,9 +743,9 @@ class Window(Adw.ApplicationWindow):
 
         header, self.design_button, self.send_workspace = workspace_header(
             self.on_edit_template, self.open_send_workspace, active="Send")
-        self.stack = Gtk.Stack()
-        switcher = Gtk.StackSwitcher(stack=self.stack, margin_start=12, margin_end=12,
-                                     css_classes=["linked", "scc-tabs"])
+        # One column of sections in task order: what to cut, the printed
+        # sheet, then the cutter and how to cut. Showing a section scrolls to it.
+        self.stack = SectionStack()
         outer.add_top_bar(header)
 
         self.banner = Adw.Banner(revealed=False)
@@ -710,7 +764,6 @@ class Window(Adw.ApplicationWindow):
         self.split = split
         settings = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
         settings.set_size_request(440, -1)
-        settings.append(switcher)
         settings.append(self.stack)
         split.set_end_child(settings)
 
@@ -843,8 +896,9 @@ class Window(Adw.ApplicationWindow):
             return action
 
         files = Gio.Menu()
-        self.open_artwork_action = command(files, "Open Cut Template…", "open-artwork", self.on_open_artwork, "<Control>o")
-        self.open_print_action = command(files, "Open Print File…", "open-print", self.on_pick_pdf, "<Control><Shift>o")
+        # One Open…: designs go to Design, cut files to Send, PDFs and ZIPs to the printed sheet.
+        self.open_artwork_action = self.open_print_action = command(
+            files, "Open…", "open-any", self.on_open_any, "<Control>o")
         self.close_print_action = command(files, "Close Print File", "close-print", self.close_printed_sheet)
         self.paired_cut_action = command(files, "Save Paired Cut File…", "paired-cut", self.on_save_bundle_file)
         command(files, "Export Cut Templates…", "export-templates", self.on_export)
@@ -852,7 +906,7 @@ class Window(Adw.ApplicationWindow):
         edit = Gio.Menu()
         command(edit, "Edit Current Cut Template", "design",
                 lambda: self.on_edit_template(replace_design=True))
-        self.reset_layout_action = command(edit, "Use Generated Layout", "reset-layout", self.on_clear_artwork)
+        self.reset_layout_action = command(edit, "Use Card Layout", "reset-layout", self.on_clear_artwork)
 
         view = Gio.Menu()
         # The same keys switch workspace in Design: Ctrl+F1 Design, Ctrl+F2 Send.
@@ -943,12 +997,12 @@ class Window(Adw.ApplicationWindow):
             return "design", "Review Design"
         if self.pdf_bundle:
             if self.imported is None:
-                return "sheet", "Review Sheet"
+                return "sheet", "Review Printed Sheet"
             if not self.bundle_checked:
-                return "sheet", "Review Sheet"
+                return "sheet", "Review Printed Sheet"
         elif self.pdf_path is not None and self.job and self.job.registration:
             if self.pdf_check_state != sheet_mod.RegistrationDecision.PASSED:
-                return "sheet", "Review Sheet"
+                return "sheet", "Review Printed Sheet"
         return "cut", "Review Cut Job"
 
     def on_review_send(self, *_args):
@@ -983,6 +1037,16 @@ class Window(Adw.ApplicationWindow):
         page = self.stack.get_visible_child_name()
         destination, label = self.send_review_destination()
         self.review_send.set_label(label)
+        # A material test uses its own blank sheet: the layout and printed
+        # sheet sections don't apply while it runs.
+        for name in ("layout", "sheet"):
+            self.stack.get_child_by_name(name).set_visible(not self.tuning)
+        # Cutter model matters only when no cutter is chosen (prepare for a
+        # model) or when one was forced; on Auto with a cutter chosen it
+        # repeats what Selected cutter already says.
+        self.r_send_cutter.set_visible(not (
+            list(cutters.MODELS)[self.r_send_cutter.get_selected()] == cutters.AUTO
+            and self.r_bluetooth.get_selected() > 0))
         editable = not (self._job_locked or self._sending)
         device = graphtec.device_by_name(self._text(self.r_cutter))
         for button in self.send_holder_buttons.values():
@@ -1003,8 +1067,10 @@ class Window(Adw.ApplicationWindow):
             if can_reset_layout
             else "Already using the generated layout."
         )
-        self.review_send.set_visible(not self.tuning and page != destination)
-        at_send = not self.tuning and destination == page == "cut" and self.cut_control is None
+        # One column: the primary button is Send to Cutter, unless a step must
+        # come first; then it names that step and takes you to it.
+        self.review_send.set_visible(not self.tuning and destination != "cut")
+        at_send = not self.tuning and destination == "cut" and self.cut_control is None
         self.cut_button.set_visible(at_send)
         show_scan_test = not self.tuning and bool(self.job and self.job.registration_steps())
         self.registration_test.set_visible(show_scan_test)
@@ -1171,19 +1237,16 @@ class Window(Adw.ApplicationWindow):
         self.stack.set_visible_child_name("cut")
         self.tuning = True
         self.start_guide_slots()
-        self.send_page.get_vadjustment().set_value(0)
         self.update_send_actions()
 
     def scroll_send_to(self, target):
         if target.get_mapped():
-            placed, bounds = target.compute_bounds(self.send_page.controls)
-            if placed:
-                self.send_page.get_vadjustment().set_value(max(0, bounds.get_y() - 12))
+            self.stack.scroll_to(target, 12)
         return GLib.SOURCE_REMOVE
 
     def close_material_guide(self, *_args):
         self.tuning = False
-        self.send_page.get_vadjustment().set_value(0)
+        self.stack.set_visible_child_name("cut")
         self.update_send_actions()
 
     GUIDE_SLOT_KEYS = ("force", "speed", "depth")
@@ -1289,20 +1352,22 @@ class Window(Adw.ApplicationWindow):
         group.add(self.r_layout_preset)
         page.add(group)
 
-        gsrc = Adw.PreferencesGroup(
-            title="Cut template",
-            description="Use a card layout or open your cut file.")
+        # What Send will cut, said once, with the ways to change it beside it.
+        gsrc = Adw.PreferencesGroup(title="What to cut")
+        self.source_kind = sources.CARD
         self.import_row = Adw.ActionRow(
-            title="Generated layout",
+            title=sources.headline(sources.CARD),
             subtitle="Using the sheet and card settings below")
         self.import_row.set_subtitle_lines(0)
-        self.open_artwork_button = open_btn = Gtk.Button(label="Open Cut Template…")
-        open_btn.set_tooltip_text("Open an SVG, DXF, or Studio3 file.")
-        open_btn.connect("clicked", self.on_open_artwork)
-        self.draw_in_design_btn = draw_btn = Gtk.Button(label="Draw in Design")
-        draw_btn.set_tooltip_text("Open the Design workspace to draw custom cut paths.")
-        draw_btn.connect("clicked", lambda *_: self.on_edit_template(blank=True))
-        self.use_generated = Gtk.Button(label="Use Generated Layout", sensitive=False)
+        self.open_artwork_button = open_btn = Gtk.Button(label="Open…")
+        open_btn.set_tooltip_text("Open a design, a cut file (SVG, DXF, Studio3), or a printed sheet "
+                                  "(PDF, or a Print & Cut ZIP).")
+        open_btn.connect("clicked", self.on_open_any)
+        self.draw_in_design_btn = draw_btn = Gtk.Button(label="Edit in Design")
+        draw_btn.set_tooltip_text("Open what Send will cut in Design.")
+        draw_btn.connect("clicked", lambda *_: self.edit_in_design())
+        self.use_generated = Gtk.Button(label="Use Card Layout", sensitive=False)
+        self.use_generated.set_tooltip_text("Cut the card layout from the settings below instead.")
         self.use_generated.connect("clicked", self.on_clear_artwork)
         actions = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6,
                           margin_top=6, margin_bottom=6, margin_start=12, margin_end=12)
@@ -1441,7 +1506,7 @@ class Window(Adw.ApplicationWindow):
         advanced.append(pdf_options)
 
         self.update_sheet_controls()
-        self.stack.add_titled(page, "sheet", "Sheet")
+        self.stack.add_titled(page, "sheet", "Printed Sheet")
 
     def add_advanced_cut_settings(self, advanced):
         blade = Adw.PreferencesGroup(title="Blade details")
@@ -1860,7 +1925,8 @@ class Window(Adw.ApplicationWindow):
         self.imported = None
         self.forget_sent_design()
         self.template_shapes = ()
-        self.import_row.set_title('Generated layout')
+        self.source_kind = sources.CARD
+        self.import_row.set_title(sources.headline(sources.CARD))
         self.import_row.set_subtitle('Using the sheet and card settings below')
         self.r_colour.set_model(Gtk.StringList.new(['all colours']))
         self.r_colour.set_selected(0)
@@ -1880,7 +1946,7 @@ class Window(Adw.ApplicationWindow):
         self.r_auto.set_active(True)
         self._suppress = was
         if isinstance(profile, layout_presets.PublishedTemplate):
-            self.set_artwork(profile.artwork(), profile.name)
+            self.set_artwork(profile.artwork(), profile.name, kind=sources.TEMPLATE)
         else:
             self._update_document_sheet(None)
             self.on_changed()
@@ -2471,6 +2537,55 @@ class Window(Adw.ApplicationWindow):
 
         dialog.open(self, None, done)
 
+    def on_open_any(self, *_args):
+        """Send's one Open…: a design opens in Design, a cut file in Send, and
+        a PDF or Print & Cut ZIP as the printed sheet."""
+        if self._job_locked or self._sending:
+            return
+        dialog = Gtk.FileDialog(title="Open")
+        chooser = Gtk.FileFilter()
+        chooser.set_name("Designs, cut files, and print files")
+        for pattern in sources.OPEN_PATTERNS:
+            chooser.add_suffix(pattern[2:])
+        filters = Gio.ListStore.new(Gtk.FileFilter)
+        filters.append(chooser)
+        dialog.set_filters(filters)
+
+        def done(d, result):
+            try:
+                gfile = d.open_finish(result)
+            except GLib.Error:
+                return
+            filename = gfile.get_path()
+            if filename is None:
+                self.toast("Choose a local file.")
+                return
+            self.open_any_path(pathlib.Path(filename))
+
+        dialog.open(self, None, done)
+
+    def open_any_path(self, path):
+        target = sources.open_target(path)
+        if target == "design":
+            self.on_edit_template()
+            if self.design is not None and self.workspaces.get_visible_child_name() == 'design':
+                self.design.open_path(path)
+        elif target == "print":
+            self.open_print_path(path)
+        elif target == "cut":
+            self.load_artwork_file(path)
+        else:
+            self.toast(f"Cutline can't open {path.name}. Open a design, an SVG, DXF, or Studio3 cut file, "
+                       "or a PDF or Print & Cut ZIP.")
+
+    def edit_in_design(self):
+        """Open what Send will cut in Design: the design itself, or Send's cut
+        paths as a new design."""
+        if self.source_kind == sources.DESIGN and self.design is not None:
+            self.on_edit_template()
+        else:
+            self.on_edit_template(replace_design=True)
+
     def load_artwork_file(self, path, page=None):
         if self._job_locked or self._sending:
             return
@@ -2489,6 +2604,13 @@ class Window(Adw.ApplicationWindow):
         self.set_artwork(artwork, name)
 
     def on_edit_template(self, *_args, blank=False, replace_design=False):
+        exported = self.exported_design
+        if (self.pdf_bundle and exported is not None and self.pdf_path == exported[0] and self.design is not None
+                and not (blank or replace_design)):
+            # The bundle is this design's own export: go back to the design.
+            # Send says to export again if it changes.
+            self.workspaces.set_visible_child_name('design')
+            return
         if self.pdf_bundle:
             dialog = Adw.AlertDialog(
                 heading="Matched Cut Paths Locked",
@@ -2557,8 +2679,13 @@ class Window(Adw.ApplicationWindow):
             self.review_design(self.design.project, detail)
             return
         if verdict == "stickers":
-            self.toast("Sticker sheets are cut from their Print & Cut file. Choose Export Print & Cut, "
-                       "then open the file in Sheet.")
+            exported = self.exported_design
+            if exported is None or self.pdf_bundle is None or self.pdf_path != exported[0]:
+                self.toast("Sticker sheets are cut from their Print & Cut file. Choose File → Export "
+                           "Print & Cut; it opens in Printed Sheet.")
+            elif self.design.project != exported[1]:
+                self.toast("The design changed after its Print & Cut export. Export it again, and print "
+                           "the new file, before cutting.")
         if verdict != "keep":
             self.forget_sent_design()
         self.leave_design()
@@ -2626,16 +2753,18 @@ class Window(Adw.ApplicationWindow):
                 self.r_thickness.set_value(marks.thickness_mm)
         finally:
             self._suppress = False
-        self.set_artwork(artwork, f'Design · {action}', group_defaults)
+        design_path = getattr(self.design, 'project_path', None)
+        self.set_artwork(artwork, design_path.name if design_path else 'Untitled', group_defaults, kind=sources.DESIGN)
         self.reviewed_design = project
         self.leave_design()
         self.stack.set_visible_child_name("cut")
 
-    def set_artwork(self, artwork, name, group_defaults=None):
+    def set_artwork(self, artwork, name, group_defaults=None, *, kind=None):
         self.forget_sent_design()
         self.imported = artwork
+        self.source_kind = kind or (sources.CARD if artwork is None else sources.CUT_FILE)
         self._send_defaults = group_defaults or {}
-        self.import_row.set_title(name)
+        self.import_row.set_title(sources.headline(self.source_kind, name))
         lines = [artwork.describe(), *artwork.warnings] if artwork else ['Cut template for Silhouette Studio']
         self.import_row.set_subtitle("\n".join(lines))
         was, self._suppress = self._suppress, True
@@ -2674,7 +2803,8 @@ class Window(Adw.ApplicationWindow):
         self.r_colour.set_model(Gtk.StringList.new(["all colours"]))
         self.r_colour.set_selected(0)
         self._suppress = was
-        self.import_row.set_title("Generated layout")
+        self.source_kind = sources.CARD
+        self.import_row.set_title(sources.headline(sources.CARD))
         self.import_row.set_subtitle(
             "Using the sheet and card settings below")
         self.on_changed()
@@ -2787,7 +2917,8 @@ class Window(Adw.ApplicationWindow):
         self.preview.set_pdf()
         self.scan_result.set_visible(False)
         self.update_sheet_controls()
-        self.set_artwork(artwork, row.get('svg') or row['cutFile'])
+        self.set_artwork(artwork, self.pdf_path.name if self.pdf_path else (row.get('svg') or row['cutFile']),
+                         kind=sources.PRINT_AND_CUT)
         if self.bundle_row_error:
             self.sheet_result.set_title("Could not open cut paths")
             self.sheet_result.set_subtitle(self.bundle_row_error)
@@ -2857,48 +2988,68 @@ class Window(Adw.ApplicationWindow):
             if filename is None:
                 self.toast('Choose a local print file.')
                 return
-            path = pathlib.Path(filename)
-            if path.suffix.lower() == '.zip' or zipfile.is_zipfile(path):
-                try:
-                    matched = bundle.load(path)
-                    row = matched.rows[0]
-                    artwork = matched.artwork(row) if 'svg' in row else None
-                except bundle.BundleError as exc:
-                    self.toast(str(exc))
-                    return
-                self.clear_bundle()
-                self.pdf_bundle = matched
-                self.bundle_export.set_visible(True)
-                self.lock_bundle_layout(True)
-                self.pdf_path = path
-                self._sheet_token = self.sheet_report = None
-                self.preview.set_sheet(None)
-                self.preview.set_pdf()
-                self.sheet_row.set_title(path.name)
-                self._suppress = True
-                self.r_sheet_page.set_title('Matched sheet')
-                self.r_sheet_page.set_subtitle('which matched sheet to check and cut')
-                self.r_sheet_page.get_adjustment().set_upper(len(matched.rows))
-                self.r_sheet_page.set_value(1)
-                self._suppress = False
-                self.describe_bundle_sheet(row)
-                self.update_sheet_controls()
-                self.set_artwork(artwork, row.get('svg') or row['cutFile'])
-                self.stack.set_visible_child_name("sheet")
-                return
-            if self.pdf_bundle:
-                self.on_clear_artwork()
-            self.pdf_path = path
-            self.preview.set_pdf()
-            with self.r_sheet_page.handler_block(self.sheet_page_changed_id):
-                self.r_sheet_page.set_value(1)
-            self.sheet_row.set_title(self.pdf_path.name)
-            self.sheet_row.set_subtitle(str(self.pdf_path.parent))
-            self.update_sheet_controls()
-            self.measure_sheet()
-            self.stack.set_visible_child_name("sheet")
+            self.open_print_path(pathlib.Path(filename))
 
         dialog.open(self, None, done)
+
+    def open_print_path(self, path):
+        """A printed sheet: a PDF to check, or a matched Print & Cut ZIP."""
+        if self._job_locked or self._sending:
+            return
+        if path.suffix.lower() == '.zip' or zipfile.is_zipfile(path):
+            if self.load_bundle_path(path):
+                self.stack.set_visible_child_name("sheet")
+            return
+        if self.pdf_bundle:
+            self.on_clear_artwork()
+        self.pdf_path = path
+        self.preview.set_pdf()
+        with self.r_sheet_page.handler_block(self.sheet_page_changed_id):
+            self.r_sheet_page.set_value(1)
+        self.sheet_row.set_title(self.pdf_path.name)
+        self.sheet_row.set_subtitle(str(self.pdf_path.parent))
+        self.update_sheet_controls()
+        self.measure_sheet()
+        self.stack.set_visible_child_name("sheet")
+
+    def open_exported_bundle(self, path, project):
+        """Export Print & Cut from Design: open it in Printed Sheet straight
+        away instead of a trip through the file manager. Returns whether it opened."""
+        if self._job_locked or self._sending or not self.load_bundle_path(path):
+            return False
+        self.exported_design = (path, project)
+        self.update_send_actions()
+        return True
+
+    def load_bundle_path(self, path):
+        """A matched Print & Cut file as Send's printed sheet and cut paths."""
+        try:
+            matched = bundle.load(path)
+            row = matched.rows[0]
+            artwork = matched.artwork(row) if 'svg' in row else None
+        except bundle.BundleError as exc:
+            self.toast(str(exc))
+            return False
+        self.clear_bundle()
+        self.pdf_bundle = matched
+        self.bundle_export.set_visible(True)
+        self.lock_bundle_layout(True)
+        self.pdf_path = path
+        self._sheet_token = self.sheet_report = None
+        self.preview.set_sheet(None)
+        self.preview.set_pdf()
+        self.sheet_row.set_title(path.name)
+        self._suppress = True
+        self.r_sheet_page.set_title('Matched sheet')
+        self.r_sheet_page.set_subtitle('which matched sheet to check and cut')
+        self.r_sheet_page.get_adjustment().set_upper(len(matched.rows))
+        self.r_sheet_page.set_value(1)
+        self._suppress = False
+        self.describe_bundle_sheet(row)
+        self.update_sheet_controls()
+        self.set_artwork(artwork, self.pdf_path.name if self.pdf_path else (row.get('svg') or row['cutFile']),
+                         kind=sources.PRINT_AND_CUT)
+        return True
 
     def on_pdf_page_changed(self, *_a):
         if self._suppress or self.pdf_path is None:
