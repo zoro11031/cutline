@@ -112,6 +112,20 @@ class TestNesting(unittest.TestCase):
         self.assertEqual(round(out[0].rotation) % 180, 90)
 
 
+    def test_selected_border_is_the_front_most_closed_shape_not_a_line(self):
+        piece = model.Shape("Rectangle", 300, 300, 20, 20)
+        border = model.Shape("Rectangle", 0, 0, 100, 60)
+        line = model.Shape("Line", 400, 400, 10, 0)  # front-most, but open: not a border
+        out, placed, _ = transforms.nest_selection((piece, border, line), (0, 1, 2), "selected", (0, 0, 1, 1),
+                                                   padding=0, rotations=1)
+        self.assertIn(0, placed)
+        box = model.bounds((out[0],))
+        self.assertTrue(0 <= box.x and box.x + box.w <= 100, "nested in the rectangle, not the line")
+        with self.assertRaisesRegex(ValueError, "border to nest them in"):
+            transforms.nest_selection((piece, line), (1,), "selected", (0, 0, 1, 1))
+        self.assertEqual(transforms.nest_report((1, 2), (3,)),
+                         "Nested 2 object(s); 1 did not fit and stayed where they were.")
+
 class TestModifyAndOffset(unittest.TestCase):
     pair = (model.Shape("Rectangle", 0, 0, 40, 40), model.Shape("Rectangle", 20, 20, 40, 40))
 

@@ -5,7 +5,15 @@ from dataclasses import dataclass
 from functools import lru_cache
 from io import BytesIO
 
-FORMATS = ("PNG", "JPEG", "WEBP")
+FORMATS = ("PNG", "JPEG", "WEBP", "BMP", "TIFF", "GIF")
+# Studio's Place image formats, less WMF, which Pillow reads only on Windows.
+SUFFIXES = (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff", ".gif")
+FORMAT_NAMES = "PNG, JPEG, WebP, BMP, TIFF, or GIF"
+
+
+def file_patterns():
+    """Both spellings of each suffix, for file dialogs that match case."""
+    return tuple(pattern for suffix in SUFFIXES for pattern in (f"*{suffix}", f"*{suffix.upper()}"))
 MAX_PIXELS = 24_000_000
 MAX_EDGE = 3200
 MAX_ENCODED_BYTES = 56_000_000
@@ -73,7 +81,7 @@ def load(path):
             if source.width * source.height > MAX_PIXELS:
                 raise ValueError("Choose a sticker image under 24 megapixels.")
             if getattr(source, "n_frames", 1) != 1:
-                raise ValueError("Choose a still PNG, JPEG, or WebP image.")
+                raise ValueError(f"Choose a still {FORMAT_NAMES} image.")
             dpi = source.info.get("dpi", (300, 300))
             ppi = dpi[0] if isinstance(dpi, tuple) and dpi and 72 <= dpi[0] <= 2400 else 300
             image = ImageOps.exif_transpose(source).convert("RGBA")
@@ -82,5 +90,5 @@ def load(path):
             data = BytesIO()
             image.save(data, "PNG")
     except (OSError, Image.DecompressionBombError) as error:
-        raise ValueError(f"Could not open {path.name} as a still PNG, JPEG, or WebP image.") from error
+        raise ValueError(f"Could not open {path.name} as a still {FORMAT_NAMES} image.") from error
     return Sticker(base64.b64encode(data.getvalue()).decode("ascii"), path.name), size_mm

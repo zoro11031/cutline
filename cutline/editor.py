@@ -360,6 +360,7 @@ class DesignWorkspace:
             ('replicate', 'Replicate', self.replicate_panel),
             ('line', 'Line and Fill', self.style_panel),
             ('trace', 'Trace', self.trace_panel),
+            ('nesting', 'Nesting', self.nesting_panel),
         )
         for key, label, build in self._panels:
             scroll, content = panel(260)
@@ -865,6 +866,10 @@ class DesignWorkspace:
         self.mat = Gtk.DropDown.new_from_strings(list(graphtec.MAT_OPTIONS.values()))
         self.mat.connect('notify::selected', self.change_mat)
         inspector.append(self.mat)
+        self.reveal_mat = self.spin(inspector, 'Reveal cutting mat (%)', 0, 100, 0, step=5, digits=0)
+        self.reveal_mat.set_tooltip_text("Studio's Reveal Cutting Mat: let the mat show through the paper to "
+                                         "see where the media sits on it.")
+        self.reveal_mat.connect('value-changed', lambda *_: self.canvas.queue_draw())
         self.heading(inspector, 'Registration Marks')
         self.register = Gtk.CheckButton(label='Enable Registration Marks')
         self.register.connect('toggled', self.change_registration)
@@ -1181,6 +1186,15 @@ class DesignWorkspace:
                 ('Save As…', 'save-as', '<Control><Shift>s', self.save_as),
                 ('Import Artwork…', 'import-artwork', '<Control>i', self.import_vector)):
             command(files, label, name, lambda handler=callback: handler(None), shortcut)
+        # Studio's Open Recent, rebuilt whenever the list changes.
+        self.recent_menu = Gio.Menu()
+        files.insert_submenu(2, 'Open Recent', self.recent_menu)
+        open_recent = Gio.SimpleAction.new('open-recent', GLib.VariantType.new('s'))
+        open_recent.connect('activate', lambda _action, path: self.open_recent(Path(path.get_string())))
+        self.menu_actions.add_action(open_recent)
+        command(self.recent_menu, 'Clear Recent', 'clear-recent', self.clear_recent)
+        command(files, 'Save Selection…', 'save-selection', self.save_selection)
+        command(files, 'Library…', 'library', self.open_library, '<Control>l')
         command(files, 'Place Image…', 'place-sticker', self.place_sticker)
         command(files, 'Export Print & Cut…', 'export-stickers', self.export_stickers)
         edit = Gio.Menu()
@@ -1281,6 +1295,12 @@ class DesignWorkspace:
         for operation in editor_model.PATH_OPERATIONS:
             command(modify, operation, operation.lower().replace(' ', '-'),
                     lambda name=operation: self.modify_shapes(name))
+        basic = Gio.Menu()
+        for name in design_tools.BASIC_SHAPES:
+            command(basic, name, 'shape-' + name.lower().replace(' ', '-'), lambda name=name: self.commit(
+                self.project.shapes + (design_tools.basic_shape(name, self.project.width, self.project.height),),
+                (len(self.project.shapes),)))
+        objects.append_submenu('Basic Shapes', basic)
         command(objects, 'Add or Edit Text…', 'text', self.text_dialog)
         command(objects, 'Text to Path…', 'text-to-path', self.text_to_path_dialog)
         command(objects, 'Release Path', 'release-path', self.release_text_path)
@@ -1290,6 +1310,7 @@ class DesignWorkspace:
                                     ('Troubleshoot a Cut…', 'troubleshoot-cut', 'troubleshoot_cut')):
             if callable(getattr(self.parent, method, None)):
                 command(help_menu, label, name, lambda method=method: getattr(self.parent, method)())
+        self.refresh_recent_menu()
         menus = Gio.Menu()
         for title, menu in (('_File', files), ('_Edit', edit), ('_View', view),
                             ('_Panels', panels), ('_Object', objects)):
@@ -1523,7 +1544,7 @@ class DesignWorkspace:
 
     def place_sticker(self):
         self.file_dialog('Place Sticker Image', self.place_image_path,
-                         filters=('*.png', '*.PNG', '*.jpg', '*.JPG', '*.jpeg', '*.JPEG', '*.webp', '*.WEBP'))
+                         filters=sticker_assets.file_patterns())
 
     def place_image_path(self, path):
         project = self.project
@@ -1689,6 +1710,33 @@ class DesignWorkspace:
             self.show_message(str(error), level='warning')
             return
         self.commit(shapes, selected)
+
+    def nesting_panel(self, inspector):
+        """Studio's Nesting, as in Qt: pack the selection into the cut area
+        or into a selected border shape."""
+        self.heading(inspector, 'Nesting')
+        self.nest_area = Gtk.DropDown.new_from_strings(list(transforms.NEST_AREAS.values()))
+        self.nest_area.update_property([Gtk.AccessibleProperty.LABEL], ['Nest in'])
+        self.nest_area.set_tooltip_text('Selected border: the front-most selected shape is the area to nest into.')
+        inspector.append(self.nest_area)
+        self.nest_rotations = Gtk.DropDown.new_from_strings(list(transforms.NEST_ROTATIONS.values()))
+        self.nest_rotations.update_property([Gtk.AccessibleProperty.LABEL], ['Rotations'])
+        self.nest_rotations.set_selected(list(transforms.NEST_ROTATIONS).index(4))
+        inspector.append(self.nest_rotations)
+        self.nest_padding = self.spin(inspector, 'Padding (mm)', 0, 50, 1, step=0.5)
+        self.nest_button = self.button(inspector, 'Nest', lambda *_: self.nest_selection())
+
+    def nest_selection(self):
+        try:
+            out, placed, left = transforms.nest_selection(
+                self.project.shapes, self.selected_indices(), list(transforms.NEST_AREAS)[self.nest_area.get_selected()],
+                transforms.cut_area(self.project, self.cutter), padding=self.nest_padding.get_value(),
+                rotations=list(transforms.NEST_ROTATIONS)[self.nest_rotations.get_selected()])
+        except ValueError as error:
+            self.show_message(str(error), level='warning')
+            return
+        self.commit(out, placed)
+        self.show_message(transforms.nest_report(placed, left))
 
     def trace_panel(self, inspector):
         """Studio's Trace panel, as in Qt: what to trace, how, and a yellow
@@ -2234,6 +2282,7 @@ class DesignWorkspace:
         if not image:
             self.trace_area = None
         self.menu_actions.lookup_action('trace-sticker').set_enabled(can_trace)
+        self.menu_actions.lookup_action('save-selection').set_enabled(bool(indices))
         self.loading = True
         box = editor_model.bounds(shapes[i] for i in indices) if len(indices) > 1 else None
         bounds_fields = {'x': box.x, 'y': box.y, 'width': box.w, 'height': box.h} if box else {}
@@ -2299,7 +2348,7 @@ class DesignWorkspace:
         for name in ('paste', 'paste-front'):
             self.menu_actions.lookup_action(name).set_enabled(bool(self.clipboard))
         self.replicate_button.set_sensitive(bool(indices))
-        for widget in (self.preset_button, self.direction_button):
+        for widget in (self.preset_button, self.direction_button, self.nest_button):
             widget.set_sensitive(bool(indices))
         self.path_button.set_sensitive(len(indices) >= 2)
         can_group = (len(indices) >= 2 and
@@ -3344,6 +3393,7 @@ class DesignWorkspace:
         def replace_project(project, details=''):
             def confirmed():
                 self.replace_document(project, path if native_project else None, path.name)
+                self.remember_design(path)
                 notice = design_text.unavailable_fonts(project) or details
                 if notice:
                     self.show_message(notice)
@@ -3385,6 +3435,58 @@ class DesignWorkspace:
                 self.show_message(f'Could not open {path.name}. {error}', level='warning')
         if drop.notice:
             self.show_message(drop.notice, level='warning')
+
+    def open_library(self):
+        """Studio's Library: the user's own designs, kept offline."""
+        from .gtk_library import LibraryDialog
+
+        self.library_dialog = LibraryDialog(self)
+        self.library_dialog.present()
+
+    def refresh_recent_menu(self):
+        menu = self.recent_menu
+        menu.remove_all()
+        recent = config.recent_designs()
+        designs = Gio.Menu()
+        for path in recent:
+            item = Gio.MenuItem.new(path.name, None)
+            item.set_action_and_target_value('design.open-recent', GLib.Variant.new_string(str(path)))
+            designs.append_item(item)
+        menu.append_section(None, designs)
+        menu.append_item(menu_item('Clear Recent', 'design.clear-recent'))
+        self.menu_actions.lookup_action('clear-recent').set_enabled(bool(recent))
+
+    def remember_design(self, path):
+        config.remember_design(path)
+        self.refresh_recent_menu()
+
+    def open_recent(self, path):
+        try:
+            self.open_path(path)
+        except (OSError, ValueError) as error:
+            self.show_message(f'Could not open {path.name}. {error}', level='warning')
+
+    def clear_recent(self):
+        config.clear_recent_designs()
+        self.refresh_recent_menu()
+
+    def save_selection(self):
+        """Studio's Save Selection: the selected objects as a new design file;
+        the open design keeps its own name and unsaved state."""
+        try:
+            project = editor_model.selection_project(self.project, self.selected_indices())
+        except ValueError as error:
+            self.show_message(str(error), level='warning')
+            return
+
+        def write(path):
+            if path.suffix.lower() != '.scc-template':
+                path = path.with_name(path.name + '.scc-template')
+            save_project(path, project)
+            self.remember_design(path)
+            self.show_message(f'Saved {len(project.shapes)} object(s) to {path.name}.')
+
+        self.file_dialog('Save Selection', write, save_name='selection.scc-template')
 
     def replace_document(self, project, path=None, source=None):
         self.cancel_drag()
@@ -3432,6 +3534,7 @@ class DesignWorkspace:
             return
         self.project_path = path
         self.saved = self.project
+        self.remember_design(path)
         self.refresh_status()
         self.show_message(f'Saved {path.name}')
         if continuation:

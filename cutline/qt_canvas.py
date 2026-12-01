@@ -58,12 +58,14 @@ def draw_marks(scene, marks, *, ink=True, outline=False):
                 scene.addLine(*arm, stroke)
 
 
-def draw_paper(scene, page, shadow=True):
+def draw_paper(scene, page, shadow=True, reveal=0):
+    """The media. `reveal` (0-100) is Studio's Reveal Cutting Mat: how much
+    of the mat shows through the paper."""
     no_pen = QPen(Qt.PenStyle.NoPen)
     if shadow:
         for shift, alpha in ((2.6, 12), (1.8, 17), (0.9, 24)):
             scene.addRect(page.translated(shift, shift), no_pen, QBrush(QColor(12, 23, 37, alpha)))
-    scene.addRect(page, pen("#9aa7b4"), QBrush(Qt.GlobalColor.white))
+    scene.addRect(page, pen("#9aa7b4"), QBrush(QColor(255, 255, 255, round(255 * (1 - reveal / 100)))))
 
 
 def draw_guides(scene, page, guides):

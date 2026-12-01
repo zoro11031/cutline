@@ -131,3 +131,26 @@ class TestStickerPrint(unittest.TestCase):
         outside = sticker_print.stamp(replace(shape, x=-8, y=50))
         with self.assertRaisesRegex(ValueError, 'off the page'):
             sticker_print.check_print_area('art.png', outside, marks)
+
+
+class TestPlaceImageFormats(unittest.TestCase):
+    def test_studio_raster_formats_place_and_animations_are_refused(self):
+        from PIL import Image
+        from cutline import design_tools, sticker_assets
+
+        with tempfile.TemporaryDirectory() as folder:
+            for suffix in (".bmp", ".tif", ".gif"):
+                with self.subTest(suffix=suffix):
+                    path = Path(folder, f"art{suffix}")
+                    Image.new("RGB", (60, 40), "#a52664").save(path)
+                    sticker, (width, height) = sticker_assets.load(path)
+                    self.assertAlmostEqual(width / height, 1.5)
+                    self.assertEqual(sticker.image().size, (60, 40))
+                    self.assertIn(suffix, design_tools.IMAGE_SUFFIXES)
+                    self.assertEqual(design_tools.sort_drop([path]).images, (path,))
+            animated = Path(folder, "spin.gif")
+            frames = [Image.new("RGB", (20, 20), color) for color in ("red", "blue")]
+            frames[0].save(animated, save_all=True, append_images=frames[1:])
+            with self.assertRaisesRegex(ValueError, "still"):
+                sticker_assets.load(animated)
+        self.assertIn("*.TIFF", sticker_assets.file_patterns())

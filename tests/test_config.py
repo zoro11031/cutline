@@ -20,6 +20,22 @@ class TestConfig(unittest.TestCase):
         self.patch.start()
         self.addCleanup(self.patch.stop)
 
+    def test_recent_designs_are_newest_first_unique_and_still_on_disk(self):
+        files = [self.config_dir / f'design{n}.scc-template' for n in range(12)]
+        for path in files:
+            path.write_text('{}')
+            config.remember_design(path)
+        config.remember_design(files[3])
+        recent = config.recent_designs()
+        self.assertEqual(len(recent), config.RECENT_LIMIT)
+        self.assertEqual(recent[0], files[3].resolve())
+        self.assertEqual(recent[1], files[11].resolve())
+        self.assertEqual(len(set(recent)), len(recent))
+        files[11].unlink()
+        self.assertNotIn(files[11].resolve(), config.recent_designs())
+        config.clear_recent_designs()
+        self.assertEqual(config.recent_designs(), [])
+
     def test_load_settings_missing_file(self):
         self.assertEqual(config.load_settings(), {})
 

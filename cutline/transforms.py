@@ -295,3 +295,33 @@ def cut_area(project, device):
         x, y = marks.origin_mm
         return x, y, min(width - x, marks.reg_width_mm), min(height - y, marks.reg_length_mm)
     return 0.0, 0.0, width, height
+
+
+NEST_AREAS = {"cut": "Cut area", "selected": "Selected border"}
+NEST_ROTATIONS = {1: "None", 2: "180°", 4: "90°", 8: "45°"}
+
+
+def nest_selection(shapes, selection, where, cut_area_box, *, padding=1.0, rotations=4):
+    """Studio's Nesting: the selection packed into the cut area, or into the
+    front-most selected closed shape when `where` is "selected".
+    Returns (shapes, placed, left over)."""
+    selection = list(selection)
+    if where == "selected":
+        def closed(shape):
+            paths = shape.paths()
+            return bool(paths) and all(path.closed for path in paths)
+
+        border = max((i for i in selection if closed(shapes[i])), default=None)
+        if border is None or len(selection) < 2:
+            raise ValueError("Select the shapes to nest and, front-most, the border to nest them in.")
+        box = model.bounds((shapes[border],))
+        area = (box.x, box.y, box.w, box.h)
+        selection.remove(border)
+    else:
+        area = cut_area_box
+    return nest(shapes, selection, area, padding=padding, rotations=rotations)
+
+
+def nest_report(placed, left):
+    return f"Nested {len(placed)} object(s)" + (f"; {len(left)} did not fit and stayed where they were."
+                                                if left else ".")

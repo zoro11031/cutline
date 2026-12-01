@@ -508,3 +508,17 @@ class TestCardShapes(unittest.TestCase):
                  template.CutPath(((20, 0), (30, 0), (30, 10), (20, 10)), True))
         self.assertEqual([s.name for s in editor_model.card_shapes(paths, 2)], ["Card 1", "Card 2"])
         self.assertEqual([s.name for s in editor_model.card_shapes(paths, 3)], ["", ""])
+
+
+class TestSaveSelection(unittest.TestCase):
+    def test_selection_keeps_the_page_and_whole_groups(self):
+        shapes = (editor_model.Shape("Rectangle", 0, 0, 10, 10),
+                  editor_model.Shape("Ellipse", 20, 0, 10, 10, group=1),
+                  editor_model.Shape("Line", 40, 0, 10, 0, group=1),
+                  editor_model.Shape("Rectangle", 60, 0, 10, 10))
+        project = editor_model.Project(200, 100, shapes, guides=(("h", 5),))
+        saved = editor_model.selection_project(project, (1,))
+        self.assertEqual(saved.shapes, shapes[1:3])
+        self.assertEqual((saved.width, saved.height, saved.guides), (200, 100, (("h", 5),)))
+        with self.assertRaisesRegex(ValueError, "Select the objects"):
+            editor_model.selection_project(project, ())

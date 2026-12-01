@@ -18,7 +18,7 @@ verified commands (such as path ordering, weed paths, test cuts, action
 filtering, and end position) count as working; options whose protocol
 commands are not yet confirmed on hardware stay partial.
 
-**Parity: 68.0%** (54 ✅, 24 🟡, 19 ❌ across 97 features; 3 ➖ not counted; ✅ counts 1, 🟡 counts ½).
+**Parity: 70.1%** (57 ✅, 22 🟡, 18 ❌ across 97 features; 3 ➖ not counted; ✅ counts 1, 🟡 counts ½).
 
 ## Design walkthrough
 
@@ -52,9 +52,9 @@ Knife, Eraser, and Eyedropper tools.
 |---|---|---|
 | Home screen and Starter / Guide mode | Setup Guide and Dial In a Material exist; no Home screen, Starter mode, or step-by-step Send Guide mode | ❌ |
 | Multiple document tabs | One project per window | ❌ |
-| Merge file, Open Recent, and Save Selection | Import Artwork merges SVG, DXF, or `.studio3` onto the page; no Open Recent or Save Selection | 🟡 |
+| Merge file, Open Recent, and Save Selection | Import Artwork merges SVG, DXF, or `.studio3` onto the page; File → Open Recent lists the last 10 designs opened or saved; Save Selection writes the selected objects to a new design | ✅ |
 | Drag-and-drop files onto the canvas | Both Design canvases take dropped files: SVG, DXF, and Studio3 are imported, images are placed, and a design project dropped on its own opens | ✅ |
-| Reveal Cutting Mat transparency and Rotate View | Separate paper and mat grid toggles; no mat transparency slider or Rotate View | ❌ |
+| Reveal Cutting Mat transparency and Rotate View | Both have a Reveal cutting mat slider in Page Setup and separate paper and mat grid toggles; no Rotate View | 🟡 |
 | Preferences (units, defaults, theme, language) | Display units (mm / in) in both frontends and system light/dark themes; no Preferences dialog, default style overrides, or localization | 🟡 |
 
 ## Design: drawing and editing
@@ -82,7 +82,7 @@ either frontend is partial.
 | Pan and zoom | Both have Hand and Zoom tools, fit-to-selection, and temporary Space-drag panning | ✅ |
 | Undo, redo, cut, copy, paste, paste in front, duplicate | Both | ✅ |
 | Select All and Select Same | Both, Select Same by line or fill colour | ✅ |
-| Basic shapes library (hearts, stars, arrows…) | Keyboard-accessible Add Shape in Qt and GTK covers the basic drawing tools | 🟡 |
+| Basic shapes library (hearts, stars, arrows…) | Object → Basic Shapes in both places a triangle, right triangle, diamond, pentagon, hexagon, octagon, star, heart, arrow, double arrow, or cross as an editable path; Add Shape places the drawing tools' shapes | ✅ |
 | Line styles and perforated cuts (dashed/dotted, caps, print lines) | Both show solid, dashed, and dotted strokes and widths on canvas; cuts are always continuous with no dashed perforation or Print Lines toggle | 🟡 |
 
 ## Design: panels
@@ -99,7 +99,7 @@ either frontend is partial.
 | Compound paths | Make and release compound paths | ✅ |
 | Offset and internal offset | Both have Apply Offset and Internal Offset with Corner or Round joins; open lines in a mixed selection are skipped | ✅ |
 | Trace: threshold, high pass, outer edge, detach | Both have the Trace panel: threshold, high pass, smoothing, a dragged trace area, the yellow preview, Trace, Trace Outer Edge, Trace and Detach, and Trace and Bleed | ✅ |
-| Nesting (Designer / Business) | Qt nests to the cut area or a selected border with rotation and padding; no non-destructive Media Layout preview, Interlock Shapes, Maintain Grain, or Whole Words | 🟡 |
+| Nesting (Designer / Business) | Both nest to the cut area or a selected border with padding and None, 180° (Studio's Maintain Grain), 90°, or 45° rotations; groups and texts stay whole (Maintain Groups, Whole Words); no non-destructive Media Layout preview or Interlock Shapes | 🟡 |
 | Text Style: fonts, size, bold, italic, underline, spacing, justification | Both set font, size, bold, italic, alignment, character and line spacing, and box width (Qt in the Text Style panel, GTK in the text dialog); no underline, mixed inline styles, or draggable wrap box | 🟡 |
 | Text on a path | Both have Text to Path (offset and start) and Release Path; Qt also adjusts offset and start live in Text Style | ✅ |
 | Text warp | — | ❌ |
@@ -128,9 +128,9 @@ either frontend is partial.
 | Import GSD / GST (ROBO Master) | — | ❌ |
 | Import Ai, EPS, and CDR (Business edition) | — | ❌ |
 | Import embroidery files — PES, DST, EXP, JEF, XXX (Designer Plus) | — | ❌ |
-| Place an image (PNG, JPG, BMP, TIFF, GIF, WMF) | Place Image supports PNG, JPEG, and WEBP; no BMP, TIFF, GIF, or WMF | 🟡 |
+| Place an image (PNG, JPG, BMP, TIFF, GIF, WMF) | Place Image and drag-and-drop take PNG, JPEG, WebP, BMP, TIFF, and still GIF; no WMF, which Pillow reads only on Windows | 🟡 |
 | PixScan (file, scanner, multi-pass stitch, camera calibration) | Single-photo file import only (synthetic photos tested); no scanner import, multi-pass stitching, or camera calibration profiles | 🟡 |
-| Offline design library (folders, tags, search, backup) | `cutline library` CLI saves, searches, deletes, and exports/imports ZIP archives; no GUI Library panel, thumbnails, or Recycle Bin | 🟡 |
+| Offline design library (folders, tags, search, backup) | File → Library in both: search by name, category, and tag, filter by category, Insert or Open, save the selection with tags, a Recycle Bin, and Back Up / Restore Backup archives; `cutline library` on the command line; no thumbnails | ✅ |
 | Silhouette Design Store and Cloud sync | Proprietary account services with no public interface; the offline library covers local designs | ➖ |
 | Send to Silhouette 3D | Proprietary companion app | ➖ |
 

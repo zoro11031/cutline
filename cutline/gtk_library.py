@@ -1,0 +1,234 @@
+"""Studio's Library panel for the GTK Design window, matching the Qt one:
+the offline library of the user's own designs, searchable by name,
+category, and tag, with a Recycle Bin and a backup archive."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from gi.repository import Adw, Gtk
+
+from . import editor_model as model, library
+
+ALL = library.ALL_CATEGORIES
+describe = library.describe
+
+
+class LibraryDialog:
+    def __init__(self, design, directory: Path | None = None):
+        self.design, self.directory = design, directory
+        self.dialog = Adw.Dialog(title='Library', content_width=560, content_height=460)
+        view = Adw.ToolbarView()
+        view.add_top_bar(Adw.HeaderBar())
+        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8,
+                       margin_start=12, margin_end=12, margin_top=8, margin_bottom=12)
+        view.set_content(body)
+        self.dialog.set_child(view)
+
+        filters = Gtk.Box(spacing=6)
+        self.search = Gtk.SearchEntry(placeholder_text='Search names, categories, and tags', hexpand=True)
+        self.search.update_property([Gtk.AccessibleProperty.LABEL], ['Search the library'])
+        self.search.connect('search-changed', lambda *_: self.refresh())
+        self.category_names = [ALL]
+        self.category = Gtk.DropDown.new_from_strings(self.category_names)
+        self.category.update_property([Gtk.AccessibleProperty.LABEL], ['Category'])
+        self.category_signal = self.category.connect('notify::selected', lambda *_: self.refresh())
+        self.recycled = Gtk.CheckButton(label='Recycle Bin')
+        self.recycled.set_tooltip_text('Designs deleted from the library, until the bin is emptied.')
+        self.recycled.connect('toggled', lambda *_: self.refresh())
+        for widget in (self.search, self.category, self.recycled):
+            filters.append(widget)
+        body.append(filters)
+
+        self.entries = Gtk.ListBox(selection_mode=Gtk.SelectionMode.SINGLE)
+        self.entries.update_property([Gtk.AccessibleProperty.LABEL], ['Designs'])
+        self.entries.connect('row-selected', lambda *_: self.update_buttons())
+        self.entries.connect('row-activated', lambda *_: self.insert())
+        scroll = Gtk.ScrolledWindow(vexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER)
+        scroll.set_child(self.entries)
+        body.append(scroll)
+        self.empty = Gtk.Label(xalign=0, wrap=True, css_classes=['dim-label'])
+        body.append(self.empty)
+
+        actions = Gtk.Box(spacing=6)
+        self.insert_button = self.button(actions, 'Insert', self.insert, 'Add the design to the page.')
+        self.open_button = self.button(actions, 'Open', self.open, 'Open the design in place of this one.')
+        self.delete_button = self.button(actions, 'Delete', self.delete, 'Move the design to the Recycle Bin.')
+        self.restore_button = self.button(actions, 'Restore', self.restore, 'Move the design back to the library.')
+        self.empty_bin_button = self.button(actions, 'Empty Recycle Bin', self.empty_bin,
+                                            'Delete everything in the Recycle Bin for good.')
+        body.append(actions)
+        more = Gtk.Box(spacing=6)
+        self.save_button = self.button(more, 'Save Selection to Library…', self.save_selection,
+                                       'Keep the selected objects in the library.')
+        self.button(more, 'Back Up…', self.export, 'Save the whole library as one archive.')
+        self.button(more, 'Restore Backup…', self.import_archive, 'Add the designs from a library archive.')
+        body.append(more)
+        self.shown = []
+        self.refresh()
+
+    @staticmethod
+    def button(row, label, callback, tip):
+        widget = Gtk.Button(label=label, tooltip_text=tip)
+        widget.connect('clicked', lambda *_: callback())
+        row.append(widget)
+        return widget
+
+    def present(self):
+        self.dialog.present(self.design.parent)
+
+    def refresh(self):
+        in_bin = self.recycled.get_active()
+        entries = library.recycled_entries(self.directory) if in_bin else library.list_entries(self.directory)
+        categories = sorted({entry.category for entry in entries})
+        current = self.category_names[self.category.get_selected()] if self.category_names else ALL
+        self.category_names = [ALL, *categories]
+        self.category.handler_block(self.category_signal)
+        self.category.set_model(Gtk.StringList.new(self.category_names))
+        self.category.set_selected(self.category_names.index(current) if current in self.category_names else 0)
+        self.category.handler_unblock(self.category_signal)
+        query = self.search.get_text().strip().lower()
+        chosen = self.category_names[self.category.get_selected()]
+        self.shown = [entry for entry in entries
+                      if (chosen == ALL or entry.category == chosen)
+                      and (not query or query in ' '.join((entry.name, entry.category, *entry.tags)).lower())]
+        self.entries.remove_all()
+        for entry in self.shown:
+            row = Gtk.Label(label=describe(entry), xalign=0, ellipsize=3, margin_top=6, margin_bottom=6,
+                            margin_start=6, tooltip_text=str(entry.file_path))
+            self.entries.append(row)
+        if self.shown:
+            self.empty.set_text('')
+        elif in_bin:
+            self.empty.set_text('The Recycle Bin is empty.')
+        elif entries:
+            self.empty.set_text('No designs match. Clear the search or choose All categories.')
+        else:
+            self.empty.set_text('The library is empty. Select objects and choose Save Selection to Library.')
+        self.update_buttons()
+
+    def selected(self):
+        row = self.entries.get_selected_row()
+        return self.shown[row.get_index()] if row is not None else None
+
+    def update_buttons(self):
+        in_bin = self.recycled.get_active()
+        chosen = self.selected() is not None
+        for widget in (self.insert_button, self.open_button, self.delete_button):
+            widget.set_visible(not in_bin)
+            widget.set_sensitive(chosen)
+        self.restore_button.set_visible(in_bin)
+        self.restore_button.set_sensitive(chosen)
+        self.empty_bin_button.set_visible(in_bin)
+        self.empty_bin_button.set_sensitive(bool(self.shown))
+        self.save_button.set_sensitive(bool(self.design.selected_indices()) and not in_bin)
+
+    def load(self):
+        entry = self.selected()
+        if entry is None:
+            return None
+        try:
+            return library.load_entry(entry.file_path, self.directory)
+        except (OSError, ValueError) as error:
+            self.design.show_message(str(error), level='warning')
+            return None
+
+    def insert(self):
+        project = self.load()
+        if project is None:
+            return
+        shapes = self.design.project.shapes
+        self.design.commit(shapes + project.shapes, range(len(shapes), len(shapes) + len(project.shapes)))
+        self.design.show_message(f'Inserted {self.selected().name}.')
+
+    def open(self):
+        project, entry = self.load(), self.selected()
+        if project is None:
+            return
+
+        def replace():
+            self.design.replace_document(project, None, entry.name)
+            self.dialog.close()
+
+        self.design.confirm_discard(replace)
+
+    def delete(self):
+        entry = self.selected()
+        if entry is not None:
+            library.recycle_entry(entry.file_path, self.directory)
+            self.design.show_message(f'Moved {entry.name} to the Recycle Bin.')
+            self.refresh()
+
+    def restore(self):
+        entry = self.selected()
+        if entry is not None:
+            library.restore_entry(entry.file_path, self.directory)
+            self.refresh()
+
+    def empty_bin(self):
+        count = len(self.shown)
+        alert = Adw.AlertDialog(heading='Empty Recycle Bin?',
+                                body=f"Delete {count} design{'s' if count != 1 else ''} for good?")
+        alert.add_response('cancel', 'Cancel')
+        alert.add_response('discard', 'Empty Recycle Bin')
+        alert.set_response_appearance('discard', Adw.ResponseAppearance.DESTRUCTIVE)
+        alert.set_default_response('cancel')
+        alert.set_close_response('cancel')
+        alert.connect('response::discard', lambda *_: (library.empty_recycle_bin(self.directory), self.refresh()))
+        self.empty_alert = alert
+        alert.present(self.design.parent)
+
+    def save_selection(self):
+        try:
+            project = model.selection_project(self.design.project, self.design.selected_indices())
+        except ValueError as error:
+            self.design.show_message(str(error), level='warning')
+            return
+        alert = Adw.AlertDialog(heading='Save to Library')
+        fields = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        name = Gtk.Entry(placeholder_text='Name', activates_default=True)
+        name.update_property([Gtk.AccessibleProperty.LABEL], ['Name'])
+        tags = Gtk.Entry(placeholder_text='Tags, separated by commas (optional)', activates_default=True)
+        tags.update_property([Gtk.AccessibleProperty.LABEL], ['Tags'])
+        fields.append(name)
+        fields.append(tags)
+        alert.set_extra_child(fields)
+        alert.add_response('cancel', 'Cancel')
+        alert.add_response('save', 'Save')
+        alert.set_default_response('save')
+        alert.set_close_response('cancel')
+        alert.set_response_appearance('save', Adw.ResponseAppearance.SUGGESTED)
+
+        def save(*_):
+            title = name.get_text().strip()
+            if not title:
+                return
+            chosen = self.category_names[self.category.get_selected()]
+            try:
+                library.save_to_library(title, project, category=chosen if chosen != ALL else 'User Designs',
+                                        tags=[tag.strip() for tag in tags.get_text().split(',') if tag.strip()],
+                                        directory=self.directory, width=project.width, height=project.height)
+            except (OSError, ValueError) as error:
+                self.design.show_message(str(error), level='warning')
+                return
+            self.recycled.set_active(False)
+            self.refresh()
+
+        alert.connect('response::save', save)
+        self.name_alert, self.name_entry, self.tags_entry = alert, name, tags
+        alert.present(self.design.parent)
+
+    def export(self):
+        def write(path):
+            library.export_library(path, self.directory)
+            self.design.show_message(f'Saved the library to {path.name}.')
+
+        self.design.file_dialog('Back Up Library', write, save_name='cutline-library.zip')
+
+    def import_archive(self):
+        def read(path):
+            count = library.import_library(path, self.directory)
+            self.design.show_message(f"Added {count} design{'s' if count != 1 else ''} to the library.")
+            self.refresh()
+
+        self.design.file_dialog('Restore Library Backup', read, filters=('*.zip', '*.ZIP'))

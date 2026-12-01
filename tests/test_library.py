@@ -83,6 +83,20 @@ class TestLibrary(unittest.TestCase):
         self.assertEqual(json.loads(plain_path.read_text(encoding="utf-8"))["version"], 2)
         self.assertEqual(library.load_entry("Plain", self.folder), plain)
 
+    def test_recycle_bin_keeps_deleted_designs_until_emptied(self):
+        project = model.Project(100, 100, (model.Shape("Rectangle", 10, 10, 20, 20),))
+        path = library.save_to_library("Tag", project, directory=self.folder)
+        recycled = library.recycle_entry(path, self.folder)
+        self.assertEqual(library.list_entries(self.folder), [])
+        self.assertEqual([e.name for e in library.recycled_entries(self.folder)], ["Tag"])
+        restored = library.restore_entry(recycled, self.folder)
+        self.assertEqual([e.name for e in library.list_entries(self.folder)], ["Tag"])
+        library.recycle_entry(restored, self.folder)
+        self.assertEqual(library.empty_recycle_bin(self.folder), 1)
+        self.assertEqual(library.recycled_entries(self.folder), [])
+        with self.assertRaisesRegex(ValueError, "in the library"):
+            library.recycle_entry(Path("/etc/passwd"), self.folder)
+
     def test_delete_entry(self):
         s = model.Shape("Line", 10, 10, 50, 50)
         library.save_to_library("To Delete", (s,), directory=self.folder)

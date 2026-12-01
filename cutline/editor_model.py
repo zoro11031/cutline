@@ -806,6 +806,17 @@ def project_document(project):
     return document
 
 
+def selection_project(project, indices):
+    """Studio's Save Selection: the same page with only the selected objects,
+    whole groups included, in their stacking order."""
+    chosen = set()
+    for index in indices:
+        chosen.update(group_members(project.shapes, index))
+    if not chosen:
+        raise ValueError("Select the objects to save.")
+    return replace(project, shapes=tuple(shape for i, shape in enumerate(project.shapes) if i in chosen))
+
+
 def save_project(path, project):
     document = project_document(project)
     content = json.dumps(document, indent=2, allow_nan=False) + "\n"

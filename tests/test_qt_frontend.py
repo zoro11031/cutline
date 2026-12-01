@@ -2480,6 +2480,89 @@ class TestQtDesignEditor(unittest.TestCase):
         design.undo()
         self.assertEqual(len(design.project.guides), 1, "each guide change is one undo step")
 
+    def test_open_recent_and_save_selection(self):
+        shapes = (editor_model.Shape("Rectangle", 10, 10, 20, 20), editor_model.Shape("Ellipse", 50, 10, 20, 20))
+        design = self.editor(editor_model.Project(279.4, 215.9, shapes))
+        design.select(())
+        self.assertFalse(design.save_selection_action.isEnabled())
+        with TemporaryDirectory() as folder:
+            target = Path(folder, "part.scc-template")
+            design.select((1,))
+            with mock.patch.object(QFileDialog, "getSaveFileName", return_value=(str(target), "")):
+                design.save_selection_action.trigger()
+            saved = editor_model.load_project(target)
+            self.assertEqual([shape.kind for shape in saved.shapes], ["Ellipse"])
+            self.assertIsNone(design.path, "the open design keeps its own name")
+            design.fill_recent_menu()
+            items = [action for action in design.recent_menu.actions() if not action.isSeparator()]
+            self.assertEqual(items[0].text(), "part.scc-template")
+            self.assertEqual(items[-1].text(), "Clear Recent")
+            items[0].trigger()
+            self.assertEqual([shape.kind for shape in design.project.shapes], ["Ellipse"])
+            items[-1].trigger()
+            design.fill_recent_menu()
+            self.assertEqual([a.text() for a in design.recent_menu.actions()], ["Clear Recent"])
+
+    def test_reveal_cutting_mat_lets_the_mat_show_through_the_paper(self):
+        from PySide6.QtWidgets import QGraphicsRectItem
+        design = self.editor(editor_model.Project(215.9, 279.4, (), mat="cameo-12x12"))
+        design.show_mat.setChecked(True)
+        self.assertIsNotNone(design.mat_bounds())
+
+        def paper_alpha():
+            design.canvas.redraw()
+            rects = [item for item in design.canvas.scene().items() if isinstance(item, QGraphicsRectItem)
+                     and item.rect().width() == 215.9 and item.rect().height() == 279.4
+                     and item.brush().color().red() == 255]
+            return rects[0].brush().color().alpha()
+
+        self.assertEqual(paper_alpha(), 255)
+        design.reveal_mat.setValue(60)
+        self.assertEqual(paper_alpha(), round(255 * 0.4))
+
+    def test_library_saves_searches_inserts_and_recycles(self):
+        from cutline import library
+        shapes = (editor_model.Shape("Rectangle", 10, 10, 20, 20), editor_model.Shape("Ellipse", 50, 10, 20, 20))
+        design = self.editor(editor_model.Project(279.4, 215.9, shapes))
+        design.select((1,))
+        design.open_library()
+        dialog = design.library_dialog
+        self.assertIn("library is empty", dialog.empty.text())
+        self.assertTrue(dialog.save_button.isEnabled())
+        with mock.patch.object(QInputDialog, "getText", side_effect=[("Round tag", True), ("gift, circle", True)]):
+            dialog.save_button.click()
+        self.assertEqual(dialog.entries.count(), 1)
+        self.assertTrue(dialog.entries.item(0).text().startswith("Round tag — User Designs · gift, circle"))
+        dialog.search.setText("square")
+        self.assertEqual(dialog.entries.count(), 0)
+        self.assertIn("No designs match", dialog.empty.text())
+        dialog.search.setText("round")
+        dialog.entries.setCurrentRow(0)
+        dialog.insert_button.click()
+        self.assertEqual([s.kind for s in design.project.shapes], ["Rectangle", "Ellipse", "Ellipse"])
+        self.assertEqual(design.selection(), (2,))
+        dialog.entries.setCurrentRow(0)
+        dialog.delete_button.click()
+        self.assertEqual(dialog.entries.count(), 0)
+        dialog.recycled.setChecked(True)
+        self.assertEqual(dialog.entries.count(), 1)
+        self.assertTrue(dialog.restore_button.isVisible() or not dialog.isVisible())
+        dialog.entries.setCurrentRow(0)
+        dialog.restore_button.click()
+        dialog.recycled.setChecked(False)
+        self.assertEqual([e.name for e in library.list_entries()], ["Round tag"])
+        dialog.close()
+
+    def test_basic_shapes_menu_places_each_shape(self):
+        design = self.editor()
+        objects = next(a.menu() for a in design.menu_bar.actions() if a.text() == "&Object")
+        basic = next(a.menu() for a in objects.actions() if a.text() == "Basic Shapes")
+        names = [a.text() for a in basic.actions()]
+        self.assertIn("Heart", names)
+        next(a for a in basic.actions() if a.text() == "Star").trigger()
+        self.assertEqual(design.project.shapes[-1].name, "Star")
+        self.assertEqual(design.selection(), (len(design.project.shapes) - 1,))
+
     def test_trace_controls_follow_a_placed_image(self):
         design = self.editor(editor_model.Project(279.4, 215.9, (editor_model.Shape("Rectangle", 10, 10, 20, 20),)))
         design.select((0,))

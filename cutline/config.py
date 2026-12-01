@@ -280,3 +280,36 @@ def save_design_ui(updates: dict) -> pathlib.Path:
             current[key] = value
     data["design_ui"] = current
     return save_settings(data)
+
+
+RECENT_LIMIT = 10
+
+
+def recent_designs() -> list[pathlib.Path]:
+    """Studio's Open Recent: designs opened or saved, newest first, that still exist."""
+    raw = load_settings().get("recent_designs")
+    if not isinstance(raw, list):
+        return []
+    found = []
+    for item in raw:
+        if isinstance(item, str) and item:
+            path = pathlib.Path(item)
+            if path.is_file() and path not in found:
+                found.append(path)
+    return found[:RECENT_LIMIT]
+
+
+def remember_design(path) -> pathlib.Path:
+    """Put a design at the top of Open Recent."""
+    path = pathlib.Path(path).resolve()
+    data = load_settings()
+    raw = data.get("recent_designs")
+    previous = [item for item in raw if isinstance(item, str)] if isinstance(raw, list) else []
+    data["recent_designs"] = [str(path), *(item for item in previous if item != str(path))][:RECENT_LIMIT]
+    return save_settings(data)
+
+
+def clear_recent_designs() -> pathlib.Path:
+    data = load_settings()
+    data["recent_designs"] = []
+    return save_settings(data)

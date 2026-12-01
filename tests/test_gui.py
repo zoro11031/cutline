@@ -761,6 +761,115 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertGreater(len(design.project.shapes), before)
         self.assertIsNone(design.trace_area)
 
+    def test_open_recent_and_save_selection(self):
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        shapes = (editor_model.Shape('Rectangle', 10, 10, 20, 20), editor_model.Shape('Ellipse', 50, 10, 20, 20))
+        design.history = editor_model.History(editor_model.Project(215.9, 279.4, shapes))
+        design.saved = design.project
+        design.refresh_objects(())
+        actions = design.menu_actions
+        self.assertFalse(actions.lookup_action('save-selection').get_enabled())
+        with tempfile.TemporaryDirectory() as folder:
+            target = Path(folder, 'part.scc-template')
+            design.refresh_objects((1,))
+            with mock.patch.object(design, 'file_dialog', side_effect=lambda _title, write, **_: write(target)):
+                actions.activate_action('save-selection', None)
+            self.assertEqual([s.kind for s in editor_model.load_project(target).shapes], ['Ellipse'])
+            self.assertIsNone(design.project_path, 'the open design keeps its own name')
+            recent = design.recent_menu.get_item_link(0, 'section')
+            self.assertEqual(recent.get_item_attribute_value(0, 'label').get_string(), 'part.scc-template')
+            actions.activate_action('open-recent', gui.GLib.Variant.new_string(str(target.resolve())))
+            self.assertEqual([s.kind for s in design.project.shapes], ['Ellipse'])
+            self.assertTrue(actions.lookup_action('clear-recent').get_enabled())
+            actions.activate_action('clear-recent', None)
+            self.assertEqual(design.recent_menu.get_item_link(0, 'section').get_n_items(), 0)
+            self.assertFalse(actions.lookup_action('clear-recent').get_enabled())
+
+    def test_reveal_cutting_mat_lets_the_mat_show_through_the_paper(self):
+        import cairo
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        design.show_mat.set_active(True)
+        canvas = design.canvas
+        alphas = []
+        real = cairo.Context.set_source_rgba
+
+        class Recorder(cairo.Context):
+            def set_source_rgba(self, r, g, b, a=1.0):
+                if (r, g, b) == (1, 1, 1):
+                    alphas.append(a)
+                return real(self, r, g, b, a)
+
+        design.reveal_mat.set_value(60)
+        surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, 400, 300)
+        canvas.draw(canvas, Recorder(surface), 400, 300)
+        self.assertIn(0.4, [round(a, 6) for a in alphas])
+
+    def test_library_saves_searches_inserts_and_recycles(self):
+        from cutline import library
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        shapes = (editor_model.Shape('Rectangle', 10, 10, 20, 20), editor_model.Shape('Ellipse', 50, 10, 20, 20))
+        design.history = editor_model.History(editor_model.Project(215.9, 279.4, shapes))
+        design.refresh_objects((1,))
+        design.menu_actions.activate_action('library', None)
+        dialog = design.library_dialog
+        self.assertIn('library is empty', dialog.empty.get_text())
+        dialog.save_button.emit('clicked')
+        dialog.name_entry.set_text('Round tag')
+        dialog.tags_entry.set_text('gift, circle')
+        dialog.name_alert.emit('response::save', 'save')
+        self.assertEqual(len(dialog.shown), 1)
+        self.assertEqual(dialog.shown[0].tags, ('gift', 'circle'))
+        dialog.search.set_text('circle')
+        dialog.refresh()
+        self.assertEqual(len(dialog.shown), 1, 'tags are searched')
+        dialog.search.set_text('square')
+        dialog.refresh()
+        self.assertIn('No designs match', dialog.empty.get_text())
+        dialog.search.set_text('round')
+        dialog.refresh()
+        dialog.entries.select_row(dialog.entries.get_row_at_index(0))
+        dialog.insert_button.emit('clicked')
+        self.assertEqual([s.kind for s in design.project.shapes], ['Rectangle', 'Ellipse', 'Ellipse'])
+        dialog.entries.select_row(dialog.entries.get_row_at_index(0))
+        dialog.delete_button.emit('clicked')
+        self.assertEqual(dialog.shown, [])
+        dialog.recycled.set_active(True)
+        self.assertEqual(len(dialog.shown), 1)
+        dialog.entries.select_row(dialog.entries.get_row_at_index(0))
+        dialog.restore_button.emit('clicked')
+        self.assertEqual([e.name for e in library.list_entries()], ['Round tag'])
+
+    def test_basic_shapes_menu_places_each_shape(self):
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        before = len(design.project.shapes)
+        design.menu_actions.activate_action('shape-heart', None)
+        self.assertEqual(len(design.project.shapes), before + 1)
+        self.assertEqual(design.project.shapes[-1].name, 'Heart')
+        self.assertEqual(design.selected_indices(), (before,))
+
+    def test_nesting_panel_packs_the_selection(self):
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        shapes = tuple(editor_model.Shape('Rectangle', 300 + 5 * i, 300, 30, 20) for i in range(3))
+        design.history = editor_model.History(editor_model.Project(215.9, 279.4, shapes))
+        design.refresh_objects(())
+        self.assertFalse(design.nest_button.get_sensitive())
+        design.refresh_objects((0, 1, 2))
+        design.nest_button.emit('clicked')
+        for shape in design.project.shapes:
+            box = editor_model.bounds((shape,))
+            self.assertTrue(0 <= box.x and box.x + box.w <= 215.9, box)
+        self.assertIn('Nested 3 object(s)', design.notice_label.get_text())
+
     def test_text_dialog_sets_studio_text_style(self):
         from cutline import design_text
         try:

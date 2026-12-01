@@ -207,3 +207,23 @@ class TestHandles(unittest.TestCase):
         from cutline.design_tools import stretch_factor
         self.assertEqual(stretch_factor((50, 10), (75, 99), (0, 10), 0), 1.5)
         self.assertEqual(stretch_factor((5, 10), (5, 30), (5, 10), 1), 1)
+
+
+class TestBasicShapes(unittest.TestCase):
+    def test_every_basic_shape_is_a_closed_path_filling_its_box(self):
+        from cutline.design_tools import BASIC_SHAPES, basic_shape
+        for name in BASIC_SHAPES:
+            with self.subTest(name=name):
+                shape = basic_shape(name, 200, 100)
+                self.assertEqual((shape.kind, shape.closed, shape.name), ("Path", True, name))
+                xs, ys = zip(*shape.points)
+                self.assertEqual((min(xs), max(xs), min(ys), max(ys)), (0, 1, 0, 1))
+                self.assertAlmostEqual(shape.x + shape.width / 2, 100)
+                self.assertAlmostEqual(shape.y + shape.height / 2, 50)
+                self.assertGreater(model.bounds((shape,)).w, 0)
+                self.assertTrue(shape.paths()[0].closed)
+
+    def test_star_has_ten_points_and_heart_is_smooth(self):
+        from cutline.design_tools import basic_shape
+        self.assertEqual(len(basic_shape("Star", 200, 100).points), 10)
+        self.assertGreater(len(basic_shape("Heart", 200, 100).points), 60)

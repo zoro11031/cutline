@@ -270,3 +270,68 @@ def import_library(
                 continue
 
     return imported_count
+
+
+RECYCLE_BIN = "Recycle Bin"
+
+
+def _bin(directory: Path | None = None) -> Path:
+    folder = library_dir(directory) / RECYCLE_BIN
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder
+
+
+def _inside(path: Path, folder: Path) -> Path:
+    path = Path(path).resolve()
+    try:
+        path.relative_to(folder.resolve())
+    except ValueError:
+        raise ValueError("Choose a design in the library.") from None
+    return path
+
+
+def recycle_entry(path: Path, directory: Path | None = None) -> Path:
+    """Studio's library delete: the design moves to the Recycle Bin, from
+    where it can be restored until the bin is emptied."""
+    folder = library_dir(directory)
+    path = _inside(path, folder)
+    if path.parent != folder.resolve() or not path.is_file():
+        raise ValueError("Choose a design in the library.")
+    target = _bin(directory) / path.name
+    if target.exists():
+        target = target.with_name(f"{path.stem}_{datetime.datetime.now():%Y%m%d%H%M%S%f}{path.suffix}")
+    return Path(shutil.move(str(path), target))
+
+
+def recycled_entries(directory: Path | None = None) -> list[LibraryEntry]:
+    return list_entries(_bin(directory))
+
+
+def restore_entry(path: Path, directory: Path | None = None) -> Path:
+    """Move a design back from the Recycle Bin into the library."""
+    path = _inside(path, _bin(directory))
+    folder = library_dir(directory)
+    target = folder / path.name
+    if target.exists():
+        target = target.with_name(f"{path.stem}_restored{path.suffix}")
+    return Path(shutil.move(str(path), target))
+
+
+def empty_recycle_bin(directory: Path | None = None) -> int:
+    """Delete everything in the Recycle Bin for good."""
+    removed = 0
+    for path in _bin(directory).glob("*.json"):
+        path.unlink()
+        removed += 1
+    return removed
+
+
+ALL_CATEGORIES = "All categories"
+
+
+def describe(entry: LibraryEntry) -> str:
+    """One line a person can scan in the Library window: name, where it
+    lives, size, contents."""
+    tags = f" · {', '.join(entry.tags)}" if entry.tags else ""
+    count = f"{entry.shapes_count} object{'s' if entry.shapes_count != 1 else ''}"
+    return f"{entry.name} — {entry.category}{tags} · {entry.width:g} × {entry.height:g} mm · {count}"

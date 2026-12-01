@@ -752,7 +752,8 @@ class Canvas(SheetView):
             if editor.show_mat_grid.isChecked():
                 self.grid(scene, mat, 25.4, "#929ba3")
             draw_feed_arrow(scene, mat.width(), "#535e68")
-        draw_paper(scene, page, shadow=not mat_visible)
+        draw_paper(scene, page, shadow=not mat_visible,
+                   reveal=editor.reveal_mat.value() if mat_visible and hasattr(editor, "reveal_mat") else 0)
         if editor.print_border.isChecked():
             margin = editor.print_margin.value()
             print_area = page.adjusted(margin, margin, -margin, -margin)
@@ -2337,6 +2338,9 @@ class Design(QWidget):
         self.media_width = media.number("Width (mm)", 100, 1, 1000, 0.1, 3, self.change_dimensions)
         self.media_height = media.number("Height (mm)", 100, 1, 1000, 0.1, 3, self.change_dimensions)
         self.mat = media.choice("Cutting mat", graphtec.MAT_OPTIONS, changed=self.change_mat)
+        self.reveal_mat = media.number("Reveal cutting mat (%)", 0, 0, 100, 5, 0, self.canvas.redraw, slider=True)
+        self.reveal_mat.setToolTip("Studio's Reveal Cutting Mat: let the mat show through the paper to "
+                                   "see where the media sits on it.")
         self.unit_choice = media.choice("Units", {"mm": "Millimetres (mm)", "in": "Inches (in)"},
                                         self.unit, changed=lambda: self.set_unit(self.unit_choice.currentData()))
         printing = panel.form("Print")
@@ -2871,9 +2875,9 @@ class Design(QWidget):
 
     def nesting_panel(self, panel):
         form = panel.form()
-        self.nest_area = form.choice("Nest in", {"cut": "Cut area", "selected": "Selected border"})
+        self.nest_area = form.choice("Nest in", transforms.NEST_AREAS)
         self.nest_area.setToolTip("Selected border: the front-most selected shape is the area to nest into.")
-        self.nest_rotations = form.choice("Rotations", {1: "None", 2: "180°", 4: "90°", 8: "45°"}, 4)
+        self.nest_rotations = form.choice("Rotations", transforms.NEST_ROTATIONS, 4)
         self.nest_padding = form.number("Padding (mm)", 1, 0, 50, 0.5, 2)
         self.nest_button = self.dock_button("Nest", self.nest_selection)
         panel.row(self.nest_button)
@@ -2939,27 +2943,15 @@ class Design(QWidget):
                              rotate=self.path_rotate.isChecked())
 
     def nest_selection(self):
-        selection = list(self.selection())
-        shapes = self.project.shapes
-        if self.nest_area.currentData() == "selected":
-            border = max((i for i in selection if shapes[i].closed), default=None)
-            if border is None or len(selection) < 2:
-                self.message("Select the shapes to nest and, front-most, the border to nest them in.")
-                return
-            box = model.bounds((shapes[border],))
-            area = (box.x, box.y, box.w, box.h)
-            selection.remove(border)
-        else:
-            area = self.cut_area()
         try:
-            out, placed, left = transforms.nest(shapes, selection, area, padding=self.nest_padding.value(),
-                                                rotations=self.nest_rotations.currentData())
+            out, placed, left = transforms.nest_selection(
+                self.project.shapes, self.selection(), self.nest_area.currentData(), self.cut_area(),
+                padding=self.nest_padding.value(), rotations=self.nest_rotations.currentData())
         except ValueError as error:
             self.message(str(error))
             return
         self.commit_shapes(out, placed)
-        self.message(f"Nested {len(placed)} object(s)" + (f"; {len(left)} did not fit and stayed where they were."
-                                                         if left else "."))
+        self.message(transforms.nest_report(placed, left))
 
     def clear_trace_area(self):
         self.canvas.trace_area = None
@@ -3099,8 +3091,13 @@ class Design(QWidget):
         new, open_file, save, save_as, import_art = file_actions
         files = self.menu_bar.addMenu("&File")
         files.addActions((new, open_file))
+        self.recent_menu = files.addMenu("Open Recent")
+        self.recent_menu.aboutToShow.connect(self.fill_recent_menu)
+        self.fill_recent_menu()
         files.addSeparator()
         files.addActions((save, save_as))
+        self.save_selection_action = command(files, "Save Selection…", self.save_selection)
+        command(files, "Library…", self.open_library, "Ctrl+L")
         files.addSeparator()
         files.addAction(import_art)
         command(files, "Place Image…", self.place_sticker)
@@ -3195,6 +3192,10 @@ class Design(QWidget):
         self.second_holder_action.setEnabled(self.device.two_tools)
         objects.addSeparator()
         command(objects, "Add Shape", self.add_default_shape)
+        basic = objects.addMenu("Basic Shapes")
+        for name in design_tools.BASIC_SHAPES:
+            command(basic, name, lambda name=name: self.add_shape(
+                design_tools.basic_shape(name, self.project.width, self.project.height)))
         command(objects, "Add or Edit Text…", self.text_dialog)
         self.trace_action = command(objects, "Trace and Bleed…", self.trace_sticker)
 
@@ -3310,7 +3311,7 @@ class Design(QWidget):
 
     def place_sticker(self):
         name, _ = QFileDialog.getOpenFileName(self, "Place Sticker Image", "",
-                                             "Images (*.png *.PNG *.jpg *.JPG *.jpeg *.JPEG *.webp *.WEBP)")
+                                             f"Images ({' '.join(sticker_assets.file_patterns())})")
         if name:
             self.place_image_path(Path(name))
 
@@ -3795,6 +3796,7 @@ class Design(QWidget):
             collapsed = all(g in self.collapsed_groups for g in selected_groups)
             self.objects_toggle_group.setText("Expand Group" if collapsed else "Collapse Group")
         for widget in (self.objects_duplicate, self.objects_delete, self.duplicate_action, self.delete_action,
+                       self.save_selection_action,
                        self.duplicate_ribbon_button, self.delete_ribbon_button,
                        self.cut_action, self.copy_action):
             widget.setEnabled(bool(indices))
@@ -4353,6 +4355,7 @@ class Design(QWidget):
             return
         if self.may_replace():
             self.replace_document(project, path if native else None, path.name)
+            config.remember_design(path)
             notice = design_text.unavailable_fonts(project) or details
             if notice:
                 self.message(notice)
@@ -4424,6 +4427,50 @@ class Design(QWidget):
             return self.save()
         return choice == QMessageBox.StandardButton.Discard
 
+    def open_library(self):
+        """Studio's Library: the user's own designs, kept offline."""
+        from .qt_library import LibraryDialog
+
+        self.library_dialog = LibraryDialog(self)
+        self.library_dialog.open()
+
+    def fill_recent_menu(self):
+        """Studio's Open Recent: designs opened or saved, newest first."""
+        menu = self.recent_menu
+        menu.clear()
+        recent = config.recent_designs()
+        for path in recent:
+            action = menu.addAction(path.name, lambda path=path: self.open_path(path))
+            action.setToolTip(str(path))
+        if recent:
+            menu.addSeparator()
+        clear = menu.addAction("Clear Recent", config.clear_recent_designs)
+        clear.setEnabled(bool(recent))
+
+    def save_selection(self):
+        """Studio's Save Selection: the selected objects as a new design file;
+        the open design keeps its own name and unsaved state."""
+        self.finish_text()
+        try:
+            project = model.selection_project(self.project, self.selection())
+        except ValueError as error:
+            self.message(str(error), level="warning")
+            return
+        value, _ = QFileDialog.getSaveFileName(self, "Save Selection", "selection.scc-template",
+                                               "Design projects (*.scc-template)")
+        if not value:
+            return
+        path = Path(value)
+        if path.suffix.casefold() != ".scc-template":
+            path = path.with_name(path.name + ".scc-template")
+        try:
+            model.save_project(path, project)
+        except (OSError, ValueError) as error:
+            self.message(str(error), level="warning")
+            return
+        config.remember_design(path)
+        self.message(f"Saved {len(project.shapes)} object(s) to {path.name}.")
+
     def save(self, *, as_new=False):
         self.finish_text()
         path = self.path
@@ -4444,6 +4491,7 @@ class Design(QWidget):
             self.message(str(error), level="warning")
             return False
         self.path, self.saved = path, self.project
+        config.remember_design(path)
         self.refresh_status()
         self.message(f"Saved {path.name}.")
         return True

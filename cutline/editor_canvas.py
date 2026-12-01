@@ -207,7 +207,9 @@ class DesignCanvas(Gtk.DrawingArea):
         mat = editor.mat_size if editor.show_mat.get_active() else None
         if mat:
             self.draw_mat(cr, *mat, scale, editor.show_mat_grid.get_active())
-        cr.set_source_rgb(1, 1, 1)
+        # Studio's Reveal Cutting Mat: the mat shows through the paper.
+        reveal = editor.reveal_mat.get_value() / 100 if mat and hasattr(editor, 'reveal_mat') else 0
+        cr.set_source_rgba(1, 1, 1, 1 - reveal)
         cr.rectangle(0, 0, w, h)
         cr.fill_preserve()
         cr.set_source_rgb(0.68, 0.71, 0.74)

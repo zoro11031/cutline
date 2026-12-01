@@ -463,7 +463,7 @@ def contextual_hint(tool, *, shape_count, selected_count, is_sticker=False, is_t
 
 PROJECT_SUFFIX = ".scc-template"
 ARTWORK_SUFFIXES = (".svg", ".dxf", ".studio3")
-IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".webp")
+from .sticker_assets import SUFFIXES as IMAGE_SUFFIXES  # noqa: E402
 
 
 @dataclass(frozen=True)
@@ -484,8 +484,8 @@ class Drop:
         if not self.skipped:
             return ""
         names = ", ".join(path.name for path in self.skipped)
-        return (f"Skipped {names}. Drop SVG, DXF, Studio3, PNG, JPEG, or WEBP files, "
-                "or one design project.")
+        return (f"Skipped {names}. Drop SVG, DXF, or Studio3 artwork, a PNG, JPEG, WebP, BMP, TIFF, "
+                "or GIF image, or one design project.")
 
 
 def drop_refusal(projects, others):
@@ -626,3 +626,57 @@ def stretch_factor(start, point, anchor, axis):
     """How far a side handle has stretched the box along one axis."""
     reach = start[axis] - anchor[axis]
     return (point[axis] - anchor[axis]) / reach if reach else 1
+
+
+def _polygon(sides, rotation=-90.0, inner=None):
+    """Points of a regular polygon, or a star when `inner` sets the inner radius."""
+    points = []
+    count = sides * (2 if inner else 1)
+    for k in range(count):
+        radius = inner if inner and k % 2 else 1.0
+        angle = math.radians(rotation + 360 * k / count)
+        points.append((radius * math.cos(angle), radius * math.sin(angle)))
+    return points
+
+
+def _heart():
+    points = []
+    for k in range(96):
+        t = 2 * math.pi * k / 96
+        points.append((16 * math.sin(t) ** 3,
+                       -(13 * math.cos(t) - 5 * math.cos(2 * t) - 2 * math.cos(3 * t) - math.cos(4 * t))))
+    return points
+
+
+# Studio's Basic Shapes library: closed outlines placed as editable paths.
+# Each is (outline, width:height of its box).
+BASIC_SHAPES = {
+    "Triangle": ([(0.5, 0), (1, 1), (0, 1)], 1.15),
+    "Right Triangle": ([(0, 0), (1, 1), (0, 1)], 1.0),
+    "Diamond": ([(0.5, 0), (1, 0.5), (0.5, 1), (0, 0.5)], 0.75),
+    "Pentagon": (_polygon(5), 1.05),
+    "Hexagon": (_polygon(6, rotation=0), 1.15),
+    "Octagon": (_polygon(8, rotation=22.5), 1.0),
+    "Star": (_polygon(5, inner=0.4), 1.05),
+    "Heart": (_heart(), 1.1),
+    "Arrow": ([(0, 0.3), (0.6, 0.3), (0.6, 0), (1, 0.5), (0.6, 1), (0.6, 0.7), (0, 0.7)], 1.6),
+    "Double Arrow": ([(0, 0.5), (0.3, 0), (0.3, 0.3), (0.7, 0.3), (0.7, 0), (1, 0.5), (0.7, 1), (0.7, 0.7),
+                      (0.3, 0.7), (0.3, 1)], 2.0),
+    "Cross": ([(0.35, 0), (0.65, 0), (0.65, 0.35), (1, 0.35), (1, 0.65), (0.65, 0.65), (0.65, 1),
+               (0.35, 1), (0.35, 0.65), (0, 0.65), (0, 0.35), (0.35, 0.35)], 1.0),
+}
+
+
+def basic_shape(name, page_width, page_height, size=40.0):
+    """One of BASIC_SHAPES as an editable closed path at the centre of the page."""
+    from .editor_model import Shape
+
+    outline, aspect = BASIC_SHAPES[name]
+    xs, ys = zip(*outline)
+    left, top = min(xs), min(ys)
+    span_x, span_y = max(xs) - left, max(ys) - top
+    points = tuple((round((x - left) / span_x, 6), round((y - top) / span_y, 6)) for x, y in outline)
+    width = min(size, page_width * 0.8)
+    height = min(width / aspect, page_height * 0.8)
+    return Shape("Path", (page_width - width) / 2, (page_height - height) / 2, width, height,
+                 points=points, closed=True, name=name)
