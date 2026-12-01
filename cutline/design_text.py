@@ -300,3 +300,39 @@ def edit(project, spec, index=None):
         return (*shapes, new), (len(shapes),)
     updated = shape(spec, 0, 0, shapes[index])
     return (*shapes[:index], updated, *shapes[index + 1:]), (index,)
+
+
+def set_on_path(shapes, selection, offset=0.0, start=0.0):
+    """Studio's Text to Path for a selection of one text and one line or
+    shape: the text follows the guide, and the guide stops cutting (Studio
+    greys it out). Returns (shapes, selection)."""
+    texts = [i for i in selection if shapes[i].text]
+    guides = [i for i in selection if not shapes[i].text and not shapes[i].sticker]
+    if len(texts) != 1 or len(guides) != 1:
+        raise ValueError("Select one text and the one line or shape to set it on.")
+    text_index, guide_index = texts[0], guides[0]
+    line = shapes[guide_index].paths()[0]
+    points = tuple(line.points) + ((line.points[0],) if line.closed else ())
+    old = shapes[text_index]
+    spec = replace(old.text, path=tuple((round(x, 4), round(y, 4)) for x, y in points),
+                   path_offset=offset, path_start=start)
+    out = list(shapes)
+    out[text_index] = shape(spec, old.x, old.y, old)
+    out[guide_index] = replace(shapes[guide_index], action="None")
+    return tuple(out), (text_index,)
+
+
+def release_path(shapes, selection):
+    """Studio's Release Path: the text goes back to an ordinary line of text
+    where it was, keeping its action, colours, group, and holder."""
+    if len(selection) != 1 or not shapes[selection[0]].text or not shapes[selection[0]].text.path:
+        raise ValueError("Select text that is set on a path.")
+    index = selection[0]
+    old = shapes[index]
+    updated = shape(replace(old.text, path=()), old.x, old.y, None)
+    updated = replace(updated, x=old.x, y=old.y, action=old.action, stroke=old.stroke, fill=old.fill,
+                      group=old.group, holder=old.holder)
+    return shapes[:index] + (updated,) + shapes[index + 1:], (index,)
+
+
+PATH_NOTICE = "The guide line is set not to cut. Set its action to Cut in Line and Fill to cut it too."

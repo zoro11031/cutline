@@ -190,6 +190,50 @@ class TestTrace(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Nothing"):
             sticker_trace.trace_shapes(shape, area=(0, 0, 0.08, 0.15))
 
+    def test_apply_trace_keeps_the_image_and_groups_the_cut_lines(self):
+        from cutline import sticker_trace
+
+        shape = self.image()
+        other = model.Shape("Rectangle", 150, 10, 10, 10)
+        shapes, made = sticker_trace.apply_trace((other, shape), 1, style="Trace Outer Edge")
+        self.assertEqual(tuple(made), (2, 3))
+        self.assertIs(shapes[1], shape)
+        self.assertEqual(shapes[2].group, shapes[3].group)
+        self.assertIsNotNone(shapes[2].group)
+        with self.assertRaisesRegex(ValueError, "placed image"):
+            sticker_trace.apply_trace((other,), 0)
+
+    def test_dragged_box_becomes_a_clamped_fraction_of_the_image(self):
+        from cutline import sticker_trace
+
+        shape = self.image()  # x 10..110, y 10..60
+        self.assertEqual(sticker_trace.area_from_box(shape, (60, 0, 200, 35)), (0.5, 0.0, 1.0, 0.5))
+
+    def test_preview_is_a_yellow_overlay_where_trace_will_cut(self):
+        from cutline import sticker_trace
+
+        png = sticker_trace.preview_png(self.image().sticker)
+        overlay = Image.open(io.BytesIO(png))
+        self.assertEqual(overlay.mode, "RGBA")
+        self.assertEqual(overlay.getpixel((30, 30))[:3], (250, 214, 0))
+        self.assertGreater(overlay.getpixel((30, 30))[3], 0)
+        self.assertEqual(overlay.getpixel((5, 5))[3], 0)
+
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestReplicatePresets(unittest.TestCase):
+    def test_each_preset_is_its_transform(self):
+        from cutline import transforms
+        shapes = (model.Shape("Rectangle", 40, 40, 20, 10),)
+        self.assertEqual(transforms.replicate_preset(shapes, (0,), "Duplicate right", 2),
+                         transforms.duplicate_side(shapes, (0,), "right", 2))
+        self.assertEqual(transforms.replicate_preset(shapes, (0,), "Column of 4", 1),
+                         transforms.replicate_line(shapes, (0,), 4, 1, 1))
+        self.assertEqual(transforms.replicate_preset(shapes, (0,), "Rotate 3 copies around the centre", 9),
+                         transforms.rotate_copies(shapes, (0,), 3))
+        self.assertEqual(len(transforms.REPLICATE_PRESETS), 16)
+        with self.assertRaises(ValueError):
+            transforms.replicate_preset(shapes, (0,), "Spiral", 1)

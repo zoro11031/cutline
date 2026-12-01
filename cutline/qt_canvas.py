@@ -7,6 +7,7 @@ from PySide6.QtGui import QBrush, QColor, QImage, QPainter, QPainterPath, QPen, 
 from PySide6.QtWidgets import QFrame, QGraphicsScene, QGraphicsView, QHBoxLayout, QWidget
 
 from . import toolpath
+from .design_tools import zoom_percent
 from .qt_controls import button, styled_label
 
 PREVIEW_MODES = ("Cut paths", "Print PDF", "Overlay")
@@ -107,12 +108,16 @@ class SheetView(QGraphicsView):
         self.fit_scale = 1.0
         self.setAccessibleName("Sheet preview")
 
+    def actual_percent(self):
+        """100% is actual size: scene units are millimetres."""
+        return zoom_percent(self.transform().m11(), self.logicalDpiX())
+
     def fit(self):
         if not self.page_bounds.isEmpty():
             self.fitInView(self.page_bounds, Qt.AspectRatioMode.KeepAspectRatio)
             self.fitted = True
             self.fit_scale = self.transform().m11()
-            self.zoom_changed.emit(100)
+            self.zoom_changed.emit(self.actual_percent())
 
     def set_page_bounds(self, bounds):
         changed = bounds != self.page_bounds
@@ -130,7 +135,7 @@ class SheetView(QGraphicsView):
         self.setTransformationAnchor(anchor)
         self.scale(factor, factor)
         self.fitted = False
-        self.zoom_changed.emit(round(100 * ratio))
+        self.zoom_changed.emit(self.actual_percent())
 
     def resizeEvent(self, event):
         super().resizeEvent(event)

@@ -112,5 +112,28 @@ class TestTextOutlines(unittest.TestCase):
         self.assertAlmostEqual(later.x, level.x + 20, delta=0.05)
 
 
+
+class TestTextToPathCommands(unittest.TestCase):
+    def setUp(self):
+        _font_or_skip(self)
+        self.text = design_text.shape(model.TextSpec("Hi", FAMILY, 10), 10, 10, None)
+        self.guide = model.Shape("Line", 10, 50, 100, 0)
+
+    def test_text_follows_the_guide_and_the_guide_stops_cutting(self):
+        shapes, selected = design_text.set_on_path((self.guide, self.text), (0, 1), offset=2.0, start=5.0)
+        self.assertEqual(selected, (1,))
+        self.assertEqual(shapes[0].action, "None")
+        self.assertTrue(shapes[1].text.path)
+        self.assertEqual((shapes[1].text.path_offset, shapes[1].text.path_start), (2.0, 5.0))
+        released, selected = design_text.release_path(shapes, (1,))
+        self.assertEqual(released[1].text.path, ())
+        self.assertEqual((released[1].x, released[1].y), (shapes[1].x, shapes[1].y))
+
+    def test_both_commands_say_what_to_select(self):
+        with self.assertRaisesRegex(ValueError, "one text and the one line"):
+            design_text.set_on_path((self.guide, self.text), (1,))
+        with self.assertRaisesRegex(ValueError, "set on a path"):
+            design_text.release_path((self.guide, self.text), (1,))
+
 if __name__ == "__main__":
     unittest.main()

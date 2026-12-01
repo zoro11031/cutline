@@ -15,13 +15,14 @@ from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QApplication,
                                QListWidgetItem, QMenu, QMessageBox, QPlainTextEdit, QSizePolicy, QSpinBox, QSplitter,
                                QStackedWidget, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QToolButton, QVBoxLayout, QWidget, QWidgetAction)
 
-from . import (config, design_text, editor_model as model, geometry, graphtec, importer, path_edit, pixscan, regmarks,
+from . import (config, design_text, design_tools, editor_model as model, geometry, graphtec, importer, path_edit, pixscan, regmarks,
                transforms,
                sticker_assets,
                sticker_print, sticker_trace, template)
 from .design_tools import (ALIGNMENT_ROWS, CLICK_PATH_TOOLS, COMMAND_ICONS, DRAWING_TOOLS, OBJECT_ICONS, PANEL_ICONS,
                            TRANSFORM_FIELDS, TRANSFORM_ICONS, TURN_RIGHT, WORKSPACE_KEYS, WORKSPACE_TOOLS, contextual_hint,
-                           rotation_handle, scale_from_corner, segment_measurement)
+                           grid_lines, guide_at, place_guide, radius_at, radius_handle, rotation_handle,
+                           scale_from_corner, segment_measurement, stretch_factor)
 from .qt_canvas import (SheetView, ZoomControls, draw_contours, draw_feed_arrow, draw_guides, draw_marks, draw_paper,
                         draw_path, pen, rect)
 from .qt_controls import (ColorSwatch, DesignIconButton, DockPanel, OriginGrid, PanelDock, Tasks, ToggleSwitch,
@@ -380,16 +381,8 @@ class TextBox(QPlainTextEdit):
 @lru_cache(maxsize=8)
 def _trace_preview(sticker, area, threshold, high_pass, smoothing):
     """Studio paints what Trace will outline in yellow; cached per setting."""
-    mask = sticker_trace.trace_mask(model.Shape("Sticker", sticker=sticker), area=area, threshold=threshold,
-                                    high_pass=high_pass, smoothing=smoothing)
-    Image = sticker_assets.pillow()
-    overlay = Image.new("RGBA", mask.size, (250, 214, 0, 150))
-    overlay.putalpha(mask.point(lambda v: 150 if v else 0))
-    from io import BytesIO
-    data = BytesIO()
-    overlay.save(data, "PNG")
     pixmap = QPixmap()
-    pixmap.loadFromData(data.getvalue(), "PNG")
+    pixmap.loadFromData(sticker_trace.preview_png(sticker, area, threshold, high_pass, smoothing), "PNG")
     return pixmap
 
 
@@ -409,6 +402,8 @@ class Canvas(SheetView):
         self.setDragMode(self.DragMode.NoDrag)
         self.setViewportUpdateMode(self.ViewportUpdateMode.FullViewportUpdate)
         self.setAccessibleName("Design canvas")
+        self.setAcceptDrops(True)
+        self.viewport().setAcceptDrops(True)
         self.start = self.edit = self.anchor = self.pan = None
         self.polygon = []
         self.freehand = []
@@ -428,6 +423,8 @@ class Canvas(SheetView):
         self.dragging = False
         self.sampling = None        # "stroke" or "fill" while Pick from Canvas waits for a click
         self.rotation_centre = None  # Studio's centre of rotation (O), in page mm
+        self.guide_drag = None       # (guide index or None for a new one, "h" or "v")
+        self.guide_preview = None    # (orient, position) while a guide is dragged
         self.last_selected = None
         self.trace_area = None       # (left, top, right, bottom) in 0..1 of the selected image
         self.tracing_area = False
@@ -446,14 +443,7 @@ class Canvas(SheetView):
 
     def radius_handle(self):
         """Studio's red control point on a selected rounded rectangle."""
-        selection = self.design.selection()
-        if len(selection) != 1:
-            return None
-        shape = self.design.project.shapes[selection[0]]
-        if shape.kind != "Rounded rectangle" or not shape.visible:
-            return None
-        r = max(0.0, min(shape.radius, shape.width / 2, shape.height / 2))
-        return shape._cut_path(((shape.x + r, shape.y),), False).points[0]
+        return radius_handle(self.design.project.shapes, self.design.selection())
 
     def drawForeground(self, painter, area):
         super().drawForeground(painter, area)
@@ -489,6 +479,18 @@ class Canvas(SheetView):
     def paint_guides(self, painter):
         """Centre of rotation, crosshairs and edge rulers, over everything else."""
         scale = self.transform().m11()
+        if self.guide_preview is not None:
+            orient, position = self.guide_preview
+            project = self.design.project
+            painter.save()
+            dashed = pen("#4c64ad", 1.2 / scale)
+            dashed.setStyle(Qt.PenStyle.DashLine)
+            painter.setPen(dashed)
+            if orient == "h":
+                painter.drawLine(QPointF(0, position), QPointF(project.width, position))
+            else:
+                painter.drawLine(QPointF(position, 0), QPointF(position, project.height))
+            painter.restore()
         if self.rotation_centre:
             x, y = self.rotation_centre
             painter.save()
@@ -706,10 +708,9 @@ class Canvas(SheetView):
         if mark_fitted:
             self.fitted = True
             self.fit_scale = max(0.01, scale)
-            self.zoom_changed.emit(100)
         else:
             self.fitted = False
-            self.zoom_changed.emit(round(100 * scale / max(0.01, self.fit_scale)))
+        self.zoom_changed.emit(self.actual_percent())
 
     def fit(self):
         if not self.page_bounds.isEmpty():
@@ -871,50 +872,9 @@ class Canvas(SheetView):
         major = QColor(editor.grid_color.color or "#dce1e5")
         minor = QColor(major)
         minor.setAlpha(90)
-        if editor.grid_style.currentData() == "isometric":
-            h = spacing * math.sqrt(3) / 2
-            rows = int(page.height() / h) + 1
-            for row in range(rows + 1):
-                y = row * h
-                if y <= page.height():
-                    scene.addLine(0, y, page.width(), y, pen(major))
-            slope = math.tan(math.radians(60))
-            span = page.height() / slope
-            k = -span
-            while k <= page.width() + span:
-                for direction in (1, -1):
-                    x1, x2 = k, k + direction * span
-                    scene.addLine(*self.clip_line((x1, 0), (x2, page.height()), page), pen(major))
-                k += spacing
-            return
-        step = spacing / divisions
-        count_x, count_y = int(page.width() / step), int(page.height() / step)
-        for tick in range(1, count_x + 1):
-            x = tick * step
-            scene.addLine(x, 0, x, page.height(), pen(major if tick % divisions == 0 else minor))
-        for tick in range(1, count_y + 1):
-            y = tick * step
-            scene.addLine(0, y, page.width(), y, pen(major if tick % divisions == 0 else minor))
-
-    @staticmethod
-    def clip_line(a, b, box):
-        """A line clipped to the page (Liang-Barsky), as four coordinates."""
-        (x1, y1), (x2, y2) = a, b
-        dx, dy = x2 - x1, y2 - y1
-        t0, t1 = 0.0, 1.0
-        for p, q in ((-dx, x1 - box.left()), (dx, box.right() - x1), (-dy, y1 - box.top()), (dy, box.bottom() - y1)):
-            if p == 0:
-                if q < 0:
-                    return 0, 0, 0, 0
-                continue
-            t = q / p
-            if p < 0:
-                t0 = max(t0, t)
-            else:
-                t1 = min(t1, t)
-        if t0 > t1:
-            return 0, 0, 0, 0
-        return x1 + dx * t0, y1 + dy * t0, x1 + dx * t1, y1 + dy * t1
+        for (x1, y1), (x2, y2), is_major in grid_lines(page.width(), page.height(), spacing, divisions,
+                                                         editor.grid_style.currentData()):
+            scene.addLine(x1, y1, x2, y2, pen(major if is_major else minor))
 
     # ---- pointer helpers ------------------------------------------------------
     def point(self, point):
@@ -989,6 +949,9 @@ class Canvas(SheetView):
         if (editor.rulers.isChecked() and event.button() == Qt.MouseButton.LeftButton
                 and event.position().x() <= self.RULER_BAND and event.position().y() <= self.RULER_BAND):
             editor.set_unit("in" if editor.unit == "mm" else "mm")
+            event.accept()
+            return
+        if event.button() == Qt.MouseButton.LeftButton and self.begin_guide(event.position()):
             event.accept()
             return
         if self.tracing_area and event.button() == Qt.MouseButton.LeftButton:
@@ -1143,10 +1106,36 @@ class Canvas(SheetView):
         shapes = self.design.project.shapes if shapes is None else shapes
         return shapes[:index] + (shape,) + shapes[index + 1:]
 
+    def begin_guide(self, position):
+        """Studio's guides: press in a ruler and drag one out, or grab one
+        on the page where no object is under the pointer."""
+        editor = self.design
+        band = self.RULER_BAND if editor.rulers.isChecked() else 0
+        if band and (position.y() <= band) != (position.x() <= band):
+            self.guide_drag = (None, "h" if position.y() <= band else "v")
+            return True
+        if editor.tool.currentData() != "Select" or not editor.show_guides.isChecked():
+            return False
+        point = self.mapToScene(position.toPoint())
+        index = guide_at(editor.project.guides, (point.x(), point.y()), self.px(4))
+        if index is None or self.shape_at(point) is not None:
+            return False
+        self.guide_drag = (index, editor.project.guides[index][0])
+        return True
+
+    def guide_position(self, position, orient):
+        point = self.mapToScene(position.toPoint())
+        return point.y() if orient == "h" else point.x()
+
     def mouseMoveEvent(self, event):
         self.pointer = self.mapToScene(event.position().toPoint())
         if self.design.crosshairs.isChecked() or self.design.rulers.isChecked():
             self.viewport().update()
+        if self.guide_drag is not None:
+            orient = self.guide_drag[1]
+            self.guide_preview = (orient, self.guide_position(event.position(), orient))
+            self.viewport().update()
+            return
         if self.pan is not None:
             delta = event.position() - self.pan
             self.horizontalScrollBar().setValue(self.horizontalScrollBar().value() - round(delta.x()))
@@ -1201,8 +1190,7 @@ class Canvas(SheetView):
                 self.draft = None
         elif self.edit == "stretch":
             anchor, axis = self.scale_anchor
-            reach = (self.start.x(), self.start.y())[axis] - anchor[axis]
-            factor = ((point.x(), point.y())[axis] - anchor[axis]) / reach if reach else 1
+            factor = stretch_factor((self.start.x(), self.start.y()), (point.x(), point.y()), anchor, axis)
             try:
                 self.draft = path_edit.stretch_selection(base, self.active, anchor, axis, factor)
             except ValueError:
@@ -1210,9 +1198,7 @@ class Canvas(SheetView):
         elif self.edit == "radius":
             index = self.active[0]
             shape = base[index]
-            local = shape.local_point((point.x(), point.y()))
-            radius = max(0.0, min(local[0] - shape.x, shape.width / 2, shape.height / 2))
-            self.draft = self.replaced(index, replace(shape, radius=round(radius, 3)), base)
+            self.draft = self.replaced(index, replace(shape, radius=radius_at(shape, (point.x(), point.y()))), base)
         elif self.edit == "move" and self.active:
             anchor = base[self.active[0]]
             x, y = self.point(QPointF(anchor.x + delta.x(), anchor.y + delta.y()))
@@ -1297,7 +1283,47 @@ class Canvas(SheetView):
             return None
         return model.Shape(tool, left, top, width, height)
 
+    @staticmethod
+    def dropped_paths(event):
+        urls = event.mimeData().urls() if event.mimeData().hasUrls() else ()
+        return [Path(url.toLocalFile()) for url in urls if url.isLocalFile()]
+
+    def dragEnterEvent(self, event):
+        if self.dropped_paths(event):
+            event.acceptProposedAction()
+        else:
+            event.ignore()
+
+    def dragMoveEvent(self, event):
+        if self.dropped_paths(event):
+            event.acceptProposedAction()
+        else:
+            event.ignore()
+
+    def dropEvent(self, event):
+        paths = self.dropped_paths(event)
+        if not paths:
+            event.ignore()
+            return
+        event.acceptProposedAction()
+        # Finish the drop before a dialog (a page choice, Save Design?) can open.
+        QTimer.singleShot(0, lambda: self.design.open_dropped(paths))
+
     def mouseReleaseEvent(self, event):
+        if self.guide_drag is not None and event.button() == Qt.MouseButton.LeftButton:
+            (index, orient), self.guide_drag, self.guide_preview = self.guide_drag, None, None
+            editor = self.design
+            band = self.RULER_BAND if editor.rulers.isChecked() else 0
+            on_ruler = band and (event.position().y() <= band if orient == "h" else event.position().x() <= band)
+            position = -1.0 if on_ruler else self.guide_position(event.position(), orient)
+            project = editor.project
+            guides = place_guide(project.guides, index, orient, position, project.width, project.height)
+            if guides != project.guides:
+                editor.show_guides.setChecked(True)
+                editor.history.commit(replace(project, guides=guides))
+                editor.refresh(editor.selection())
+            self.viewport().update()
+            return
         if self.pan is not None and event.button() in (Qt.MouseButton.MiddleButton, Qt.MouseButton.LeftButton):
             self.pan = None
             if self.space or self.design.tool.currentData() == "Hand":
@@ -1392,10 +1418,7 @@ class Canvas(SheetView):
             self.design.message("Select one placed image, then drag over the part to trace.")
             self.redraw()
             return
-        corners = [shape.local_point((box.left(), box.top())), shape.local_point((box.right(), box.bottom()))]
-        u = sorted(max(0.0, min(1.0, (x - shape.x) / shape.width)) for x, _ in corners)
-        v = sorted(max(0.0, min(1.0, (y - shape.y) / shape.height)) for _, y in corners)
-        self.trace_area = (u[0], v[0], u[1], v[1])
+        self.trace_area = sticker_trace.area_from_box(shape, (box.left(), box.top(), box.right(), box.bottom()))
         self.redraw()
 
     def finish_polygon(self, closed=False):
@@ -1854,7 +1877,7 @@ class Design(QWidget):
 
         self.show_grid = toggle("Paper Grid", "grid")
         self.show_mat_grid = toggle("Mat Grid", "mat_grid")
-        self.rulers = toggle("Rulers", "rulers", "Show horizontal and vertical rulers.", refit=True)
+        self.rulers = toggle("Rulers", "rulers", "Show rulers. Drag from a ruler to add a guide; drag a guide back onto it to remove it.", refit=True)
         self.show_guides = toggle("Guides", "guides", "Show alignment guides on the page.")
         self.crosshairs = QAction("Crosshairs", self)
         self.crosshairs.setCheckable(True)
@@ -2507,48 +2530,22 @@ class Design(QWidget):
         self.commit_shapes(shapes, selection)
 
     def text_to_path(self):
-        selection = self.selection()
-        shapes = self.project.shapes
-        texts = [i for i in selection if shapes[i].text]
-        guides = [i for i in selection if not shapes[i].text and not shapes[i].sticker]
-        if len(texts) != 1 or len(guides) != 1:
-            self.message("Select one text and the one line or shape to set it on.")
-            return
-        text_index, guide_index = texts[0], guides[0]
-        line = shapes[guide_index].paths()[0]
-        points = tuple(line.points) + ((line.points[0],) if line.closed else ())
-        old = shapes[text_index]
-        spec = replace(old.text, path=tuple((round(x, 4), round(y, 4)) for x, y in points),
-                       path_offset=self.path_offset.value(), path_start=self.path_start.value())
         try:
-            updated = design_text.shape(spec, old.x, old.y, old)
+            shapes, selected = design_text.set_on_path(self.project.shapes, self.selection(),
+                                                       self.path_offset.value(), self.path_start.value())
         except ValueError as error:
             self.message(str(error))
             return
-        out = list(shapes)
-        out[text_index] = updated
-        # Studio greys the guide out: it stops being cut once text sits on it.
-        out[guide_index] = replace(shapes[guide_index], action="None")
-        self.commit_shapes(out, (text_index,))
-        self.message("The guide line is set not to cut. Set its action to Cut in Line and Fill to cut it too.")
+        self.commit_shapes(shapes, selected)
+        self.message(design_text.PATH_NOTICE)
 
     def release_text_path(self):
-        selection = self.selection()
-        if len(selection) != 1 or not self.project.shapes[selection[0]].text \
-                or not self.project.shapes[selection[0]].text.path:
-            self.message("Select text that is set on a path.")
-            return
-        index = selection[0]
-        old = self.project.shapes[index]
         try:
-            updated = design_text.shape(replace(old.text, path=()), old.x, old.y, None)
+            shapes, selected = design_text.release_path(self.project.shapes, self.selection())
         except ValueError as error:
             self.message(str(error))
             return
-        updated = replace(updated, x=old.x, y=old.y, action=old.action, stroke=old.stroke, fill=old.fill,
-                          group=old.group, holder=old.holder)
-        shapes = self.project.shapes
-        self.commit_shapes(shapes[:index] + (updated,) + shapes[index + 1:], (index,))
+        self.commit_shapes(shapes, selected)
 
     def style_panel(self, panel):
         cutting = panel.form("Cut style")
@@ -2807,28 +2804,13 @@ class Design(QWidget):
         self.replicate_gap = gap.number("Spacing (mm)", 1, 0, 1000, 0.5, 2)
         self.replicate_gap.setToolTip("The space Studio's presets leave between copies.")
         spacing = lambda: self.replicate_gap.value()  # noqa: E731
-        panel.layout_.addWidget(styled_label("Duplicate", role="dockSection"))
-        buttons = self.text_button_row(panel, *(
-            (side.title(), lambda side=side: self.apply_transform(transforms.duplicate_side, side, spacing()))
-            for side in transforms.SIDES))
-        panel.layout_.addWidget(styled_label("Mirror copy", role="dockSection"))
-        buttons.update({f"Mirror {k}": v for k, v in self.text_button_row(panel, *(
-            (side.title(), lambda side=side: self.apply_transform(transforms.mirror_copy, side, spacing()))
-            for side in transforms.SIDES)).items()})
-        panel.layout_.addWidget(styled_label("Rows and columns", role="dockSection"))
-        buttons.update(self.text_button_row(panel, *(
-            (label, lambda count=count, axis=axis: self.apply_transform(transforms.replicate_line, count, axis,
-                                                                        spacing()))
-            for label, count, axis in (("Row of 3", 3, 0), ("Row of 4", 4, 0), ("Column of 3", 3, 1),
-                                       ("Column of 4", 4, 1))), columns=2))
-        panel.layout_.addWidget(styled_label("Rotate copies", role="dockSection"))
-        buttons.update({f"Rotate {k}": v for k, v in self.text_button_row(panel, *(
-            (str(count), lambda count=count: self.apply_transform(transforms.rotate_copies, count))
-            for count in (1, 2, 3, 5))).items()})
-        buttons["Fill Page"] = self.dock_button("Fill Page", lambda: self.apply_transform(
-            transforms.fill_page, self.cut_area(), spacing()))
-        panel.row(buttons["Fill Page"])
-        self.replicate_buttons = buttons
+        # Studio's presets, from the list GTK uses too, in one picker rather
+        # than a wall of buttons.
+        presets = panel.form("Presets")
+        labels = [name for name, *_ in transforms.REPLICATE_PRESETS] + ["Fill Page"]
+        self.replicate_preset = presets.choice("Preset", {label: label for label in labels})
+        self.preset_button = self.dock_button("Apply Preset", self.apply_replicate_preset)
+        panel.row(self.preset_button)
 
         grid = panel.form("Grid")
         self.columns = grid.number("Columns", 2, 1, 32)
@@ -2938,14 +2920,14 @@ class Design(QWidget):
     # ---- chapter 06 actions ------------------------------------------------------
     def cut_area(self):
         """The area the cutter can reach on this page: Studio's cut area."""
-        project = self.project
-        width = min(project.width, self.device.width_mm)
-        height = min(project.height, self.device.length_mm)
-        marks = project.registration.on_page(project.width, project.height) if project.registration else None
-        if marks:
-            x, y = marks.origin_mm
-            return x, y, min(width - x, marks.reg_width_mm), min(height - y, marks.reg_length_mm)
-        return 0.0, 0.0, width, height
+        return transforms.cut_area(self.project, self.device)
+
+    def apply_replicate_preset(self):
+        label = self.replicate_preset.currentData()
+        if label == "Fill Page":
+            self.apply_transform(transforms.fill_page, self.cut_area(), self.replicate_gap.value())
+        else:
+            self.apply_transform(transforms.replicate_preset, label, self.replicate_gap.value())
 
     def place_on_path(self):
         selection = self.selection()
@@ -2990,20 +2972,16 @@ class Design(QWidget):
             self.message("Select one placed image to trace.")
             return
         try:
-            image, traced = sticker_trace.trace_shapes(
-                shape, area=self.canvas.trace_area, threshold=self.trace_threshold.value(),
-                high_pass=self.trace_high_pass.isChecked(), smoothing=self.trace_smoothing.value(), style=style)
+            shapes, made = sticker_trace.apply_trace(
+                self.project.shapes, selection[0], style=style, area=self.canvas.trace_area,
+                threshold=self.trace_threshold.value(), high_pass=self.trace_high_pass.isChecked(),
+                smoothing=self.trace_smoothing.value(), styled=self.styled)
         except ValueError as error:
             self.message(str(error))
             return
-        shapes = list(self.project.shapes)
-        shapes[selection[0]] = image
-        group = model._next_group(shapes) if len(traced) > 1 else None
-        traced = tuple(replace(self.styled(t), group=group) for t in traced)
-        start = len(shapes)
         self.canvas.trace_area = None
-        self.commit_shapes((*shapes, *traced), range(start, start + len(traced)))
-        self.message(f"{style}: {len(traced)} cut line object(s) made.")
+        self.commit_shapes(shapes, made)
+        self.message(f"{style}: {len(made)} cut line object(s) made.")
 
     def objects_pane(self):
         pane = QFrame()
@@ -3182,7 +3160,7 @@ class Design(QWidget):
         command(view, "Grid && Guides…", lambda: self.dock.open("grid"))
         view.addSeparator()
         view.addAction(self.command("Show or Hide Panels", self.toggle_panels, "F9"))
-        command(view, "Document Properties", self.show_document, "Ctrl+F1")
+        command(view, "Document Properties", self.show_document)
         command(view, "Switch to Send", self.send_workspace.click, "Ctrl+F2")
 
         objects = self.menu_bar.addMenu("&Object")
@@ -3276,19 +3254,13 @@ class Design(QWidget):
             self.commit_shapes(shapes, selected)
 
     def offset_from_panel(self, internal=False):
-        selection = [i for i in self.selection() if self.project.shapes[i].closed]
-        if not selection:
-            self.message("Select a closed shape to offset.")
-            return
-        before = self.project.shapes
-        distance = -abs(self.offset_distance.value()) if internal else self.offset_distance.value()
         try:
-            copies = tuple(model.offset_shape(before[index], distance, self.offset_join.currentData())
-                           for index in selection)
+            shapes, made = model.offset_copies(self.project.shapes, self.selection(), self.offset_distance.value(),
+                                               self.offset_join.currentData(), internal=internal)
         except ValueError as error:
             self.message(str(error))
         else:
-            self.commit_shapes(before + copies, range(len(before), len(before) + len(copies)))
+            self.commit_shapes(shapes, made)
 
     def modify_shapes(self, operation):
         if self.refuse_locked():
@@ -3339,11 +3311,13 @@ class Design(QWidget):
     def place_sticker(self):
         name, _ = QFileDialog.getOpenFileName(self, "Place Sticker Image", "",
                                              "Images (*.png *.PNG *.jpg *.JPG *.jpeg *.JPEG *.webp *.WEBP)")
-        if not name:
-            return
+        if name:
+            self.place_image_path(Path(name))
+
+    def place_image_path(self, path):
         project = self.project
         try:
-            shape = sticker_trace.place(Path(name), project.width, project.height)
+            shape = sticker_trace.place(path, project.width, project.height)
         except (OSError, ValueError) as error:
             self.message(str(error))
         else:
@@ -3763,11 +3737,12 @@ class Design(QWidget):
         self.origin_grid.setEnabled(bool(indices))
         for widget in (*self.rotate_buttons.values(), self.rotate_by_button, *self.scale_buttons.values(),
                        self.scale_button, self.shear_button, *self.shear_buttons.values(), self.move_by_button,
-                       *self.replicate_buttons.values(), self.direction_button, self.nest_button):
+                       self.preset_button, self.direction_button, self.nest_button):
             widget.setEnabled(bool(indices))
         self.path_button.setEnabled(len(indices) >= 2)
         image = bool(shape and shape.sticker)
-        for widget in (*self.trace_styles.values(), self.trace_area_button, self.trace_area_clear):
+        for widget in (*self.trace_styles.values(), self.trace_area_button, self.trace_area_clear,
+                       self.trace_threshold, self.trace_high_pass, self.trace_smoothing, self.trace_preview):
             widget.setEnabled(image)
         if self.canvas.rotation_centre and not indices:
             self.centre_check.setChecked(False)
@@ -4354,9 +4329,11 @@ class Design(QWidget):
     def open_project(self):
         self.finish_text()
         value, _ = QFileDialog.getOpenFileName(self, "Open Design", "", DESIGN_FILTER)
-        if not value:
-            return
-        path = Path(value)
+        if value:
+            self.open_path(Path(value))
+
+    def open_path(self, path):
+        self.finish_text()
         native = path.suffix.casefold() == ".scc-template"
         try:
             if native:
@@ -4383,10 +4360,13 @@ class Design(QWidget):
     def import_art(self):
         self.finish_text()
         value, _ = QFileDialog.getOpenFileName(self, "Import Artwork", "", DESIGN_FILTER.split(";;")[-1])
-        if not value:
-            return
+        if value:
+            self.import_art_path(Path(value))
+
+    def import_art_path(self, path):
+        self.finish_text()
         try:
-            drawing = self.load_vector(Path(value))
+            drawing = self.load_vector(path)
             if drawing is not None:
                 shapes, details = model.editable_import(drawing)
                 start = len(self.project.shapes)
@@ -4394,6 +4374,21 @@ class Design(QWidget):
                 self.message(details)
         except (ValueError, OSError) as error:
             self.message(str(error), level="warning")
+
+    def open_dropped(self, paths):
+        """Files dropped on the canvas, opened by the command for each kind."""
+        drop = design_tools.sort_drop(paths)
+        if drop.refusal:
+            self.message(drop.refusal, level="warning")
+            return
+        if drop.project is not None:
+            self.open_path(drop.project)
+        for path in drop.artwork:
+            self.import_art_path(path)
+        for path in drop.images:
+            self.place_image_path(path)
+        if drop.notice:
+            self.message(drop.notice, level="warning")
 
     def replace_document(self, project, path=None, source=None):
         self.finish_text()

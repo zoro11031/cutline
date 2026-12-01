@@ -9,6 +9,13 @@ from cutline import config, corner_test, cutters, editor_model, graphtec, import
 from tests.test_vector_editing import compound_project
 from tests.test_sticker_print import make_image
 
+def gui_canvas_overlay():
+    from cutline import editor_canvas
+    return editor_canvas._trace_overlay
+
+
+DROP_SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="80mm" viewBox="0 0 100 80"><rect x="10" y="10" width="30" height="20" fill="none" stroke="red"/></svg>'
+
 try:
     from cutline import gui
 except ImportError:
@@ -333,7 +340,7 @@ class TestDesignWorkspace(unittest.TestCase):
             self.assertEqual(win.stack.get_visible_child_name(), page, trigger)
         self.assertIn('open-artwork', keys['<Control>o'])
         self.assertIn('open-print', keys['<Shift><Control>o'])
-        self.assertIn('design', keys['<Control>F1'])
+        self.assertIn('show-design', keys['<Control>F1'])
         levels = []
         win.preview.connect('zoom-changed', lambda _preview, value: levels.append(value))
         for trigger in ('<Control>equal|<Control>plus', '<Control>minus', '<Control>0'):
@@ -341,8 +348,30 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertEqual(len(levels), 3)
         # Nothing that moves the cutter is one keystroke away: these are all of them.
         self.assertEqual(sorted(a.removeprefix('action(workspace.').removesuffix(')') for a in keys.values()),
-                         ['cut', 'design', 'fit-preview', 'layout', 'open-artwork', 'open-print',
-                          'sheet', 'zoom-in', 'zoom-out'])
+                         ['cut', 'fit-preview', 'layout', 'open-artwork', 'open-print',
+                          'sheet', 'show-design', 'zoom-in', 'zoom-out'])
+
+    def test_one_cutter_menu_in_both_workspaces_and_no_settings_menu(self):
+        win = self.make_window()
+
+        def titles(bar):
+            model = bar.get_menu_model()
+            return [model.get_item_attribute_value(i, 'label').get_string() for i in range(model.get_n_items())]
+
+        send_bar = next(w for w in self.descendants(win) if isinstance(w, gui.Gtk.PopoverMenuBar))
+        self.assertEqual(titles(send_bar), ['_File', '_Edit', '_View', '_Cutter', '_Help'])
+        win.on_edit_template()
+        design_titles = titles(win.design.menu_bar)
+        self.assertEqual(design_titles[-2:], ['_Cutter', '_Help'])
+        model = win.design.menu_bar.get_menu_model()
+        self.assertIs(model.get_item_link(len(design_titles) - 2, 'submenu'), win.cutter_menu_model)
+        labels = [win.cutter_menu_model.get_item_attribute_value(i, 'label').get_string()
+                  for i in range(win.cutter_menu_model.get_n_items())]
+        self.assertIn('Machine Calibration…', labels)
+        self.assertNotIn('cutter', ''.join(self.shortcuts(win.send_shortcuts).values()))
+        win.workspaces.activate_action('workspace.cutter-dial-in', None)
+        self.assertEqual(win.workspaces.get_visible_child_name(), 'tools')
+        self.assertTrue(win.tuning)
 
     def test_add_shape_works_with_the_default_select_tool(self):
         from cutline import editor_model
@@ -515,6 +544,379 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertIsNone(win.imported)
         self.assertEqual(win.r_layout_preset.get_selected(), 0)
         self.assertTrue(win.r_card.get_sensitive())
+
+    def test_card_sizes_show_their_dimensions_and_still_choose_the_card(self):
+        win = self.make_window()
+        labels = [win.r_card.get_model().get_string(i) for i in range(win.r_card.get_model().get_n_items())]
+        self.assertIn('Standard (63 × 88 mm)', labels)
+        win.r_card.set_selected(labels.index('Tarot (70 × 120 mm)'))
+        self.assertEqual(win.options()['card'], 'tarot')
+
+    def test_generated_cards_open_in_design_as_named_cards(self):
+        win = self.make_window()
+        win.on_edit_template()
+        self.assertEqual([shape.name for shape in win.design.project.shapes][:2], ['Card 1', 'Card 2'])
+
+    def test_passes_is_a_count_without_a_slider(self):
+        win = self.make_window()
+        self.assertFalse(win.send_sliders['passes'].get_visible())
+        self.assertTrue(win.r_passes.get_visible())
+        self.assertTrue(win.send_sliders['force'].get_visible())
+
+    def test_design_keeps_the_help_menu(self):
+        win = self.make_window()
+        win.on_edit_template()
+        model = win.design.menu_bar.get_menu_model()
+        titles = [model.get_item_attribute_value(i, 'label').get_string() for i in range(model.get_n_items())]
+        self.assertEqual(titles[-1], '_Help')
+        help_menu = model.get_item_link(model.get_n_items() - 1, 'submenu')
+        labels = [help_menu.get_item_attribute_value(i, 'label').get_string() for i in range(help_menu.get_n_items())]
+        self.assertEqual(labels, ['Setup Guide', 'Troubleshoot a Cut…'])
+        with mock.patch.object(win, 'show_setup_guide') as guide:
+            win.design.menu_actions.activate_action('setup-guide', None)
+        guide.assert_called_once()
+
+    def test_advanced_transform_matches_studio_and_qt(self):
+        from cutline import transforms
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        shapes = (editor_model.Shape('Rectangle', 30, 40, 20, 10),)
+        design.history = editor_model.History(editor_model.Project(215.9, 279.4, shapes))
+        design.refresh_objects(())
+        controls = design.advanced_transform
+        self.assertFalse(any(button.get_sensitive() for button in controls['buttons'].values()))
+        # Every row fits the 260 px panel less its 12 px margins.
+        for label, button in controls['buttons'].items():
+            minimum = button.get_parent().measure(gui.Gtk.Orientation.HORIZONTAL, -1)[0]
+            self.assertLessEqual(minimum, 236, label)
+        design.refresh_objects((0,))
+        self.assertTrue(all(button.get_sensitive() for button in controls['buttons'].values()))
+
+        controls['buttons']['+90°'].emit('clicked')
+        self.assertEqual(design.project.shapes, transforms.rotate_by(shapes, (0,), 90))
+        design.change_history(design.history.undo)
+        controls['scale'].set_value(200)
+        controls['buttons']['Scale'].emit('clicked')
+        self.assertEqual(design.project.shapes, transforms.scale_by(shapes, (0,), 200))
+        design.change_history(design.history.undo)
+        controls['shear_h'].set_value(15)
+        controls['buttons']['Shear'].emit('clicked')
+        self.assertEqual(design.project.shapes, transforms.shear(shapes, (0,), 15, 0))
+        design.change_history(design.history.undo)
+        controls['move_x'].set_value(5)
+        controls['move_y'].set_value(-3)
+        controls['buttons']['Move By'].emit('clicked')
+        self.assertEqual((design.project.shapes[0].x, design.project.shapes[0].y), (35, 37))
+        self.assertEqual(design.selected_indices(), (0,))
+
+        design.change_history(design.history.undo)
+        design.centre_check.set_active(True)
+        self.assertEqual(design.rotation_centre, (40, 45))
+        design.rotation_centre = (30, 40)
+        controls['buttons']['+90°'].emit('clicked')
+        self.assertEqual(design.project.shapes, transforms.rotate_by(shapes, (0,), 90, (30, 40)))
+        design.refresh_objects(())
+        self.assertIsNone(design.rotation_centre)
+        self.assertFalse(design.centre_check.get_active())
+
+        locked = (editor_model.Shape('Rectangle', 30, 40, 20, 10, locked=True),)
+        design.history = editor_model.History(editor_model.Project(215.9, 279.4, locked))
+        design.refresh_objects((0,))
+        controls['buttons']['Shear'].emit('clicked')
+        self.assertEqual(design.project.shapes, locked)
+        self.assertIn('lock', design.notice_label.get_text().lower())
+
+    def test_replicate_offers_studio_presets_direction_fill_page_and_path(self):
+        from cutline import transforms
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        shapes = (editor_model.Shape('Rectangle', 30, 40, 20, 10),
+                  editor_model.Shape('Line', 10, 150, 150, 0))
+        design.history = editor_model.History(editor_model.Project(215.9, 279.4, shapes))
+        design.refresh_objects((0,))
+        self.assertFalse(design.path_button.get_sensitive(), 'Place on Path needs the path selected too')
+        labels = [design.replicate_preset.get_model().get_string(i)
+                  for i in range(design.replicate_preset.get_model().get_n_items())]
+        self.assertEqual(labels[:2], ['Duplicate left', 'Duplicate right'])
+        self.assertEqual(labels[-1], 'Fill Page')
+
+        design.replicate_gap.set_value(3)
+        design.replicate_preset.set_selected(labels.index('Row of 3'))
+        design.preset_button.emit('clicked')
+        self.assertEqual(design.project.shapes, transforms.replicate_line(shapes, (0,), 3, 0, 3)[0])
+        design.change_history(design.history.undo)
+        design.refresh_objects((0,))
+        design.replicate_preset.set_selected(labels.index('Fill Page'))
+        design.preset_button.emit('clicked')
+        area = transforms.cut_area(design.project, design.cutter)
+        self.assertEqual(len(design.project.shapes),
+                         len(transforms.fill_page(shapes, (0,), area, 3)[0]))
+        design.change_history(design.history.undo)
+        design.refresh_objects((0,))
+        design.direction_button.emit('clicked')
+        self.assertEqual(len(design.project.shapes), len(shapes) + 3)
+        design.change_history(design.history.undo)
+        design.refresh_objects((0, 1))
+        self.assertTrue(design.path_button.get_sensitive())
+        design.path_button.emit('clicked')
+        self.assertEqual(design.project.shapes,
+                         transforms.along_path(shapes, (0, 1), 1, 6, rotate=True)[0])
+
+    def test_grid_has_divisions_isometric_style_color_and_crosshairs(self):
+        import cairo
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        design.show_grid.set_active(True)
+        design.grid_divisions.set_value(4)
+        design.grid_style.set_selected(1)
+        canvas = design.canvas
+        drawn = []
+        with mock.patch('cutline.editor_canvas.grid_lines', wraps=__import__('cutline.design_tools', fromlist=['x']).grid_lines) as lines:
+            surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, 700, 450)
+            with mock.patch.object(canvas, 'get_width', return_value=700), \
+                 mock.patch.object(canvas, 'get_height', return_value=450):
+                canvas.draw(canvas, cairo.Context(surface), 700, 450)
+            drawn = lines.call_args
+        self.assertEqual(drawn.args[4], 'isometric')
+        self.assertEqual(drawn.args[2] / design.grid_spacing.get_value() % 1, 0)
+        self.assertFalse(design.crosshairs.get_active())
+        with mock.patch.object(canvas, 'queue_draw') as redraw:
+            canvas.track_pointer(None, 10, 10)
+            design.show_rulers.set_active(False)
+            redraw.reset_mock()
+            canvas.track_pointer(None, 12, 12)
+            redraw.assert_not_called()
+            design.crosshairs.set_active(True)
+            redraw.reset_mock()
+            canvas.track_pointer(None, 14, 14)
+            redraw.assert_called()
+
+    def test_guides_are_dragged_from_the_rulers_moved_and_dropped_back(self):
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        design.history = editor_model.History(editor_model.Project(279.4, 215.9, ()))
+        design.show_rulers.set_active(True)
+        canvas = design.canvas
+        with mock.patch.object(canvas, 'get_width', return_value=900), \
+             mock.patch.object(canvas, 'get_height', return_value=600):
+            left, top, scale = canvas.viewport(900, 600)
+            page_x, page_y = left + 100 * scale, top + 80 * scale
+            band = canvas.RULER_BAND
+            design.drag_begin(None, page_x, band / 2)
+            design.drag_update(None, 0, page_y - band / 2)
+            self.assertEqual(design.guide_preview[0], 'h')
+            design.drag_end(None, 0, page_y - band / 2)
+            self.assertEqual(len(design.project.guides), 1)
+            self.assertAlmostEqual(design.project.guides[0][1], 80, delta=0.01)
+            self.assertIsNone(design.guide_preview)
+            self.assertTrue(design.show_guides.get_active())
+            design.drag_begin(None, page_x, page_y)
+            design.drag_end(None, 0, band / 2 - page_y)
+            self.assertEqual(design.project.guides, ())
+            design.change_history(design.history.undo)
+            self.assertEqual(len(design.project.guides), 1, 'each guide change is one undo step')
+
+    def test_trace_panel_traces_an_area_with_a_preview(self):
+        import cairo
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        design.history = editor_model.History(editor_model.Project(215.9, 279.4, (
+            editor_model.Shape('Rectangle', 150, 10, 10, 10),)))
+        design.refresh_objects((0,))
+        self.assertFalse(any(widget.get_sensitive() for widget in design.trace_controls))
+        with tempfile.TemporaryDirectory() as folder:
+            image = Path(folder, 'sticker.png')
+            make_image(image)
+            design.place_image_path(image)
+        self.assertTrue(all(widget.get_sensitive() for widget in design.trace_controls))
+        design.open_panel([key for key, *_ in design._panels].index('trace'))
+        for widget in design.trace_controls:
+            self.assertLessEqual(widget.get_parent().measure(gui.Gtk.Orientation.HORIZONTAL, -1)[0], 236,
+                                 'every trace row fits the 260 px panel')
+        sticker = design.project.shapes[1]
+
+        canvas = design.canvas
+        with mock.patch.object(canvas, 'viewport', return_value=(0, 0, 1)):
+            design.trace_area_button.emit('clicked')
+            self.assertTrue(design.tracing_area)
+            design.drag_begin(None, sticker.x, sticker.y)
+            design.drag_end(None, sticker.width / 2, sticker.height)
+        self.assertFalse(design.tracing_area)
+        for got, wanted in zip(design.trace_area, (0.0, 0.0, 0.5, 1.0)):
+            self.assertAlmostEqual(got, wanted)
+
+        surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, 400, 300)
+        with mock.patch('cutline.editor_canvas._trace_overlay', wraps=gui_canvas_overlay()) as overlay:
+            canvas.draw(canvas, cairo.Context(surface), 400, 300)
+        overlay.assert_called_once()
+        self.assertEqual(overlay.call_args.args[1], design.trace_area)
+
+        before = len(design.project.shapes)
+        design.trace_styles['Trace'].emit('clicked')
+        self.assertGreater(len(design.project.shapes), before)
+        self.assertIsNone(design.trace_area)
+
+    def test_text_dialog_sets_studio_text_style(self):
+        from cutline import design_text
+        try:
+            families = design_text.installed_families()
+        except ValueError:
+            families = ()
+        if 'DejaVu Sans' not in families:
+            self.skipTest('test font DejaVu Sans is not installed')
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        text = design_text.shape(editor_model.TextSpec('Hi there', 'DejaVu Sans', 10), 10, 10, None)
+        design.history = editor_model.History(editor_model.Project(215.9, 279.4, (text,)))
+        design.refresh_objects((0,))
+        design.text_dialog()
+        parts = design.text_dialog_parts
+        parts['bold'].set_active(True)
+        parts['italic'].set_active(True)
+        parts['align'].set_selected(1)
+        parts['char_spacing'].set_value(150)
+        parts['line_spacing'].set_value(120)
+        parts['wrap'].set_value(30)
+        parts['apply'].emit('clicked')
+        spec = design.project.shapes[0].text
+        self.assertEqual((spec.bold, spec.italic, spec.align), (True, True, 'center'))
+        self.assertEqual((spec.char_spacing, spec.line_spacing, spec.wrap_mm), (150, 120, 30))
+        self.assertEqual(spec.value, 'Hi there')
+
+    def test_text_can_be_set_on_a_path_and_released(self):
+        from cutline import design_text
+        try:
+            families = design_text.installed_families()
+        except ValueError:
+            families = ()
+        if 'DejaVu Sans' not in families:
+            self.skipTest('test font DejaVu Sans is not installed')
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        text = design_text.shape(editor_model.TextSpec('Hi', 'DejaVu Sans', 10), 10, 10, None)
+        guide = editor_model.Shape('Line', 10, 50, 100, 0)
+        design.history = editor_model.History(editor_model.Project(215.9, 279.4, (guide, text)))
+        actions = design.menu_actions
+        design.refresh_objects((1,))
+        self.assertFalse(actions.lookup_action('text-to-path').get_enabled())
+        design.refresh_objects((0, 1))
+        self.assertTrue(actions.lookup_action('text-to-path').get_enabled())
+        actions.activate_action('text-to-path', None)
+        design.text_path_dialog.emit('response::apply', 'apply')
+        self.assertTrue(design.project.shapes[1].text.path)
+        self.assertEqual(design.project.shapes[0].action, 'None')
+        self.assertTrue(actions.lookup_action('release-path').get_enabled())
+        actions.activate_action('release-path', None)
+        self.assertEqual(design.project.shapes[1].text.path, ())
+
+    def test_select_stretches_from_a_side_and_drags_the_corner_radius(self):
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        card = editor_model.Shape('Rounded rectangle', 20, 20, 60, 80, radius=3)
+        design.history = editor_model.History(editor_model.Project(215.9, 279.4, (card,)))
+        design.refresh_objects((0,))
+        from gi.repository import Gdk
+        gesture = mock.Mock()
+        gesture.get_current_event_state.return_value = Gdk.ModifierType(0)
+        # Select has every handle, as in Studio and Qt.
+        self.assertEqual(design.active_tool, 'Select')
+        with mock.patch.object(design.canvas, 'viewport', return_value=(0, 0, 1)):
+            # The right side's handle: width doubles, height stays.
+            design.drag_begin(gesture, 80, 60)
+            self.assertEqual(design.drag.mode, 'stretch')
+            design.drag_end(gesture, 60, 0)
+            self.assertAlmostEqual(design.project.shapes[0].width, 120, places=3)
+            self.assertAlmostEqual(design.project.shapes[0].height, 80, places=3)
+            design.change_history(design.history.undo)
+            design.refresh_objects((0,))
+            # The red radius point sits 3 mm in from the top-left corner.
+            design.drag_begin(gesture, 23, 20)
+            self.assertEqual(design.drag.mode, 'radius')
+            design.drag_end(gesture, 5, 0)
+            self.assertEqual(design.project.shapes[0].radius, 8)
+
+    def test_offset_dialog_offers_internal_offset_and_round_corners(self):
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        shapes = (editor_model.Shape('Rectangle', 30, 40, 20, 10), editor_model.Shape('Line', 0, 0, 10, 0))
+        design.history = editor_model.History(editor_model.Project(215.9, 279.4, shapes))
+        design.refresh_objects((0, 1))
+        design.offset_selection()
+        dialog = design.offset_dialog
+        self.assertEqual([dialog.get_response_label(r) for r in ('cancel', 'internal', 'offset')],
+                         ['Cancel', 'Internal Offset', 'Apply Offset'])
+        dialog.emit('response::internal', 'internal')
+        self.assertEqual(len(design.project.shapes), 3)
+        self.assertEqual(editor_model.bounds(design.project.shapes[2:]), editor_model.geometry.Rect(31, 41, 18, 8))
+        self.assertEqual(design.selected_indices(), (2,))
+
+        design.refresh_objects((0,))
+        design.offset_selection()
+        corners = next(child for child in self.descendants(design.offset_dialog.get_extra_child())
+                       if isinstance(child, gui.Gtk.DropDown))
+        corners.set_selected(1)
+        design.offset_dialog.emit('response::offset', 'offset')
+        rounded = design.project.shapes[3]
+        self.assertEqual(editor_model.bounds((rounded,)), editor_model.geometry.Rect(29, 39, 22, 12))
+        self.assertGreater(sum(len(path.points) for path in rounded.paths()), 8, 'round corners add points')
+
+        design.refresh_objects((1,))
+        design.offset_selection()
+        design.offset_dialog.emit('response::offset', 'offset')
+        self.assertEqual(len(design.project.shapes), 4)
+        self.assertIn('closed shape', design.notice_label.get_text())
+
+    @staticmethod
+    def descendants(widget):
+        yield widget
+        child = widget.get_first_child()
+        while child is not None:
+            yield from TestDesignWorkspace.descendants(child)
+            child = child.get_next_sibling()
+
+    def test_files_dropped_on_the_canvas_are_imported_placed_skipped_or_refused(self):
+        from gi.repository import Gdk, Gio, Gtk
+
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        design.history = editor_model.History(editor_model.Project(215.9, 279.4))
+        design.saved = design.project
+        design.refresh_objects()
+        targets = [c for c in design.canvas.observe_controllers() if isinstance(c, Gtk.DropTarget)]
+        self.assertEqual([target.get_gtypes() for target in targets], [[Gdk.FileList.__gtype__]])
+        with tempfile.TemporaryDirectory() as folder, \
+             mock.patch('cutline.editor.GLib.idle_add', side_effect=lambda callback: callback()):
+            svg, image, note = Path(folder, 'art.svg'), Path(folder, 'sticker.png'), Path(folder, 'notes.txt')
+            svg.write_text(DROP_SVG)
+            make_image(image)
+            note.write_text('not artwork')
+            files = Gdk.FileList.new_from_list([Gio.File.new_for_path(str(path)) for path in (svg, image, note)])
+            self.assertTrue(design.files_dropped(targets[0], files, 0, 0))
+            kinds = [shape.kind for shape in design.project.shapes]
+            self.assertEqual(len(kinds), 2)
+            self.assertEqual(kinds[-1], 'Sticker')
+            self.assertIn('notes.txt', design.notice_label.get_text())
+
+            project = Path(folder, 'saved.scc-template')
+            editor_model.save_project(project, editor_model.Project(200, 150, (editor_model.Shape('Ellipse', 10, 10, 20, 20),)))
+            before = design.project
+            design.open_dropped([project, svg])
+            self.assertIs(design.project, before)
+            self.assertIn('on its own', design.notice_label.get_text())
+            design.saved = design.project
+            design.open_dropped([project])
+        self.assertEqual((design.project.width, design.project.height), (200, 150))
+        self.assertEqual([shape.kind for shape in design.project.shapes], ['Ellipse'])
 
     def test_sticker_workspace_traces_exports_and_loads_paired_geometry(self):
         from cutline import editor_model
@@ -805,12 +1207,16 @@ class TestDesignWorkspace(unittest.TestCase):
 
     def test_material_guide_shows_fresh_spots_and_restores_the_cut_preview(self):
         win = self.make_window()
-        win.preview.zoom_by(1.25)
-        self.assertEqual(win.preview_zoom.get_text(), '125%')
-        win.r_speed.set_value(18)
-        self.assertEqual(win.preview_zoom.get_text(), '125%')
         win.preview.fit()
-        self.assertEqual(win.preview_zoom.get_text(), '100%')
+        fitted = win.preview.actual_percent()
+        self.assertEqual(win.preview_zoom.get_text(), f'{fitted}%')
+        win.preview.zoom_by(1.25)
+        zoomed = win.preview_zoom.get_text()
+        self.assertAlmostEqual(int(zoomed[:-1]), fitted * 1.25, delta=1)
+        win.r_speed.set_value(18)
+        self.assertEqual(win.preview_zoom.get_text(), zoomed)
+        win.preview.fit()
+        self.assertEqual(win.preview_zoom.get_text(), f'{fitted}%')
 
         original = win.job
         win.open_material_guide()
@@ -1512,10 +1918,12 @@ class TestDesignWorkspace(unittest.TestCase):
             x, y, scale = canvas.viewport(700, 450)
             self.assertAlmostEqual(x + location[0] * scale, anchor[0])
             self.assertAlmostEqual(y + location[1] * scale, anchor[1])
-            self.assertEqual(design.zoom_readout.get_label(), '125%')
+            # 100% is actual size: millimetres at 96 px per inch.
+            self.assertEqual(design.zoom_readout.get_label(), f'{round(scale * 25.4 / 96 * 100)}%')
             design.fit(None)
+            _, _, fitted = canvas.viewport(700, 450)
+            self.assertEqual(design.zoom_readout.get_label(), f'{round(fitted * 25.4 / 96 * 100)}%')
         self.assertEqual((canvas.pan, canvas.zoom), ((0, 0), 1))
-        self.assertEqual(design.zoom_readout.get_label(), '100%')
 
     def test_sheet_measurement_survives_blade_edits_but_not_registration_changes(self):
         win = self.make_window()
@@ -2482,8 +2890,9 @@ class TestDesignWorkspace(unittest.TestCase):
             self.assertTrue(design.canvas_key(None, Gdk.KEY_k, 0, Gdk.ModifierType(0)))
             self.assertEqual(design.active_tool, 'Knife')
             gesture.get_current_event_state.return_value = Gdk.ModifierType(0)
-            design.drag_begin(gesture, 220, 20)
-            design.drag_end(gesture, 0, 120)
+            # Below the 24 px ruler band: a press on the ruler drags out a guide.
+            design.drag_begin(gesture, 220, 30)
+            design.drag_end(gesture, 0, 110)
             self.assertEqual(len(design.project.shapes), 3)
             design.change_history(design.history.undo)
             self.assertEqual(len(design.project.shapes), 2)
@@ -2494,9 +2903,9 @@ class TestDesignWorkspace(unittest.TestCase):
             self.assertEqual(design.active_tool, 'Eraser')
             self.assertTrue(design.eraser_options.get_visible())
             design.eraser_size.set_value(6)
-            design.drag_begin(gesture, 220, 20)
-            design.drag_update(gesture, 0, 60)
-            design.drag_end(gesture, 0, 120)
+            design.drag_begin(gesture, 220, 30)
+            design.drag_update(gesture, 0, 50)
+            design.drag_end(gesture, 0, 110)
             self.assertGreaterEqual(len(design.project.shapes), 3)
             design.change_history(design.history.undo)
             self.assertEqual(len(design.project.shapes), 2)

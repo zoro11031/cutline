@@ -260,3 +260,38 @@ def nest(shapes, indices, area, *, padding=1.0, rotations=4):
         placed_boxes.append((x, y, w, h))
         placed.extend(unit)
     return tuple(out), tuple(sorted(placed)), tuple(sorted(left_out))
+
+
+# Studio's Replicate panel presets, in Studio's order, shared by both
+# frontends. Each is (label, operation, arguments before the spacing,
+# whether the panel's spacing applies).
+REPLICATE_PRESETS = (
+    *((f"Duplicate {side}", duplicate_side, (side,), True) for side in SIDES),
+    *((f"Mirror copy {side}", mirror_copy, (side,), True) for side in SIDES),
+    ("Row of 3", replicate_line, (3, 0), True),
+    ("Row of 4", replicate_line, (4, 0), True),
+    ("Column of 3", replicate_line, (3, 1), True),
+    ("Column of 4", replicate_line, (4, 1), True),
+    *((f"Rotate {count} {'copy' if count == 1 else 'copies'} around the centre", rotate_copies, (count,), False)
+      for count in (1, 2, 3, 5)),
+)
+
+
+def replicate_preset(shapes, indices, label, gap=0.0):
+    """Run one of REPLICATE_PRESETS by its label."""
+    for name, operation, args, spaced in REPLICATE_PRESETS:
+        if name == label:
+            return operation(shapes, indices, *args, *((gap,) if spaced else ()))
+    raise ValueError(f"Unknown replicate preset: {label}")
+
+
+def cut_area(project, device):
+    """The area the cutter can reach on this page: Studio's cut area,
+    inside the registration marks when the page has them."""
+    width = min(project.width, device.width_mm)
+    height = min(project.height, device.length_mm)
+    marks = project.registration.on_page(project.width, project.height) if project.registration else None
+    if marks:
+        x, y = marks.origin_mm
+        return x, y, min(width - x, marks.reg_width_mm), min(height - y, marks.reg_length_mm)
+    return 0.0, 0.0, width, height

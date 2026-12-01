@@ -8,13 +8,21 @@ import cairo
 
 from gi.repository import Adw, Gdk, Gtk
 
-from . import editor_model, path_edit
-from .design_tools import ROTATE_MODES, SCALE_MODES, TRANSFORM_MODES, TURN_RIGHT, rotation_handle
+from . import editor_model, path_edit, sticker_trace
+from .design_tools import (HANDLE_ROTATE_MODES, HANDLE_SCALE_MODES, ROTATE_MODES, SCALE_MODES, TRANSFORM_MODES, TURN_RIGHT, grid_lines, radius_handle,
+                           rotation_handle, zoom_percent)
 
 
 @lru_cache(maxsize=4)
 def _sticker_surface(png):
     return cairo.ImageSurface.create_from_png(BytesIO(png))
+
+
+@lru_cache(maxsize=8)
+def _trace_overlay(sticker, area, threshold, high_pass, smoothing):
+    """Studio paints what Trace will outline in yellow; cached per setting."""
+    return cairo.ImageSurface.create_from_png(BytesIO(
+        sticker_trace.preview_png(sticker, area, threshold, high_pass, smoothing)))
 
 
 def _rgb(value):
@@ -60,6 +68,7 @@ class DesignCanvas(Gtk.DrawingArea):
         self.pointer = None
         self.set_draw_func(self.draw)
         move = Gtk.GestureDrag(button=1)
+        self.connect('resize', self.show_zoom)
         move.connect('drag-begin', editor.drag_begin)
         move.connect('drag-update', editor.drag_update)
         move.connect('drag-end', editor.drag_end)
@@ -94,7 +103,7 @@ class DesignCanvas(Gtk.DrawingArea):
 
     def track_pointer(self, _motion, x, y):
         self.pointer = (x, y)
-        if self.editor.show_rulers.get_active():
+        if self.editor.show_rulers.get_active() or self.editor.crosshairs.get_active():
             self.queue_draw()
 
     def scroll_zoom(self, controller, _dx, dy):
@@ -112,7 +121,7 @@ class DesignCanvas(Gtk.DrawingArea):
         x, y, scale = self.viewport(width, height)
         self.pan = (self.pan[0] + px - x - paper_x * scale,
                     self.pan[1] + py - y - paper_y * scale)
-        self.editor.zoom_readout.set_label(f'{self.zoom:.0%}')
+        self.show_zoom()
         self.queue_draw()
 
     def pan_update(self, _gesture, x, y):
@@ -137,7 +146,7 @@ class DesignCanvas(Gtk.DrawingArea):
         cy = band + (height - band) / 2
         self.pan = (cx - left - (bx + bw / 2) * scale,
                     cy - top - (by + bh / 2) * scale)
-        self.editor.zoom_readout.set_label(f'{self.zoom:.0%}')
+        self.show_zoom()
         self.queue_draw()
 
     def fit_page(self):
@@ -166,6 +175,11 @@ class DesignCanvas(Gtk.DrawingArea):
         x, y = left + point[0] * scale, top + point[1] * scale
         self.pan = (self.pan[0] + min(width - 24, max(24, x)) - x,
                     self.pan[1] + min(height - 24, max(24, y)) - y)
+
+    def show_zoom(self, *_args):
+        """100% is actual size: the canvas draws in millimetres at 96 px per inch."""
+        _, _, scale = self.viewport(max(1, self.get_width()), max(1, self.get_height()))
+        self.editor.zoom_readout.set_label(f'{zoom_percent(scale)}%')
 
     def viewport(self, width, height):
         project = self.editor.project
@@ -208,10 +222,37 @@ class DesignCanvas(Gtk.DrawingArea):
                 cr.stroke()
                 cr.set_dash([])
         if editor.show_grid.get_active():
+            # Studio's grid, from the geometry Qt draws too. Too dense to see
+            # at this zoom: widen the spacing and drop the minor lines.
             spacing = editor.grid_spacing.get_value()
-            spacing *= max(1, math.ceil(4 / (spacing * scale)))
-            cr.set_source_rgb(0.89, 0.91, 0.93)
-            _grid(cr, w, h, spacing)
+            divisions = int(editor.grid_divisions.get_value())
+            widen = max(1, math.ceil(4 / (spacing * scale)))
+            if widen > 1 or spacing / divisions * scale < 4:
+                divisions = 1
+            style = ('square', 'isometric')[editor.grid_style.get_selected()]
+            color = editor.grid_color.get_rgba()
+            cr.set_line_width(max(0.5, 1 / scale) * 0.8)
+            for major in (False, True):
+                cr.set_source_rgba(color.red, color.green, color.blue, 1.0 if major else 0.35)
+                for (x1, y1), (x2, y2), is_major in grid_lines(w, h, spacing * widen, divisions, style):
+                    if is_major == major:
+                        cr.move_to(x1, y1)
+                        cr.line_to(x2, y2)
+                cr.stroke()
+        if (preview := getattr(editor, 'guide_preview', None)) is not None:
+            orient, position = preview
+            cr.save()
+            cr.set_source_rgba(0.30, 0.39, 0.68, 0.95)
+            cr.set_line_width(1.2 / scale)
+            cr.set_dash([4 / scale, 3 / scale])
+            if orient == 'h':
+                cr.move_to(0, position)
+                cr.line_to(w, position)
+            else:
+                cr.move_to(position, 0)
+                cr.line_to(position, h)
+            cr.stroke()
+            cr.restore()
         if getattr(editor, 'show_guides', None) and editor.show_guides.get_active() and project.guides:
             cr.save()
             cr.set_source_rgba(0.30, 0.45, 0.72, 0.85)
@@ -239,6 +280,22 @@ class DesignCanvas(Gtk.DrawingArea):
         for i, shape in enumerate(project.shapes):
             if shape.visible:
                 self.draw_shape(cr, shape, i in indices, scale)
+        traced = editor.traced_image() if hasattr(editor, 'trace_preview') else None
+        if traced is not None and editor.trace_preview.get_active() and editor.active_panel_key() == 'trace':
+            try:
+                settings = editor.trace_settings()
+                overlay = _trace_overlay(traced.sticker, settings['area'], settings['threshold'],
+                                         settings['high_pass'], settings['smoothing'])
+            except ValueError:
+                overlay = None
+            if overlay is not None:
+                (x0, y0), (rx, ry), _, (bx, by) = traced.frame().points
+                cr.save()
+                cr.transform(cairo.Matrix((rx - x0) / overlay.get_width(), (ry - y0) / overlay.get_width(),
+                                          (bx - x0) / overlay.get_height(), (by - y0) / overlay.get_height(), x0, y0))
+                cr.set_source_surface(overlay, 0, 0)
+                cr.paint()
+                cr.restore()
         point_edit = mode == 'Point Edit' and len(indices) == 1
         if indices and not editor.drawing and not point_edit:
             box = editor_model.bounds(project.shapes[i] for i in indices)
@@ -246,15 +303,23 @@ class DesignCanvas(Gtk.DrawingArea):
             cr.set_source_rgba(0.30, 0.39, 0.68, 0.9)
             cr.set_line_width(1.2 / scale)
             cr.stroke()
-        if mode in TRANSFORM_MODES:
+        if mode in ('Select', *TRANSFORM_MODES) and not editor.drawing:
             drag = editor.drag
             handle = rotation_handle(project.shapes, indices, scale)
             if handle:
-                if mode in SCALE_MODES:
+                if mode in HANDLE_SCALE_MODES:
                     self.draw_scale_handles(cr, handle, scale)
-                if mode in ROTATE_MODES:
+                if mode in HANDLE_ROTATE_MODES:
                     self.draw_rotation_handle(cr, drag.rotation if drag and drag.rotation else handle,
                                               drag.angle if drag else 0, scale)
+            if mode in HANDLE_SCALE_MODES and (corner := radius_handle(project.shapes, indices)):
+                # Studio's red control point: drag it to set the corner radius.
+                cr.arc(corner[0], corner[1], 3.2 / scale, 0, 2 * math.pi)
+                cr.set_source_rgb(0.88, 0.19, 0.25)
+                cr.fill_preserve()
+                cr.set_source_rgb(0.75, 0.12, 0.18)
+                cr.set_line_width(1.2 / scale)
+                cr.stroke()
         if point_edit:
             shape = project.shapes[indices[0]]
             if path_edit.editable(shape):
@@ -330,6 +395,16 @@ class DesignCanvas(Gtk.DrawingArea):
             cr.set_source_rgba(0.30, 0.39, 0.68, 0.88)
             cr.stroke()
         cr.restore()
+        if editor.crosshairs.get_active() and self.pointer is not None:
+            # Lines through the pointer across the whole view, as Qt's Crosshairs.
+            px, py = self.pointer
+            cr.set_source_rgba(0.30, 0.39, 0.68, 0.55)
+            cr.set_line_width(1)
+            cr.move_to(round(px) + 0.5, 0)
+            cr.line_to(round(px) + 0.5, height)
+            cr.move_to(0, round(py) + 0.5)
+            cr.line_to(width, round(py) + 0.5)
+            cr.stroke()
         if editor.show_rulers.get_active():
             self.draw_rulers(cr, width, height, x, y, scale, dark, getattr(editor, 'unit', 'mm'))
 
@@ -337,7 +412,7 @@ class DesignCanvas(Gtk.DrawingArea):
     def draw_scale_handles(cr, handle, scale):
         half = 3.5 / scale
         cr.set_line_width(1.3 / scale)
-        for x, y in handle.corners():
+        for x, y in (*handle.corners(), *handle.sides()):
             cr.rectangle(x - half, y - half, 2 * half, 2 * half)
             cr.set_source_rgb(1, 1, 1)
             cr.fill_preserve()

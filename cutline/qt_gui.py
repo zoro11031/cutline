@@ -312,21 +312,25 @@ class Window(QMainWindow):
         command(files, "Export Cut Templates…", self.export_job)
 
         edit = self.menu_bar.addMenu("&Edit")
-        command(edit, "Edit Current Cut Template", lambda: self.open_design(replace_design=True), "Ctrl+F1")
+        command(edit, "Edit Current Cut Template", lambda: self.open_design(replace_design=True))
         self.reset_layout_action = command(edit, "Use Generated Layout", self.reset_artwork)
 
         view = self.menu_bar.addMenu("&View")
+        # The same keys switch workspace in Design: Ctrl+F1 Design, Ctrl+F2 Send.
+        command(view, "Design", self.open_design, "Ctrl+F1")
+        view.addSeparator()
         for number, index in enumerate(self.pages.values(), 1):
             command(view, self.tabs.tabText(index), lambda page=index: self.tabs.setCurrentIndex(page),
                     f"Ctrl+{number}")
+        command(view, "Cut Settings", self.open_cut_settings)
+        command(view, "Advanced Send Settings", self.open_send_advanced)
         view.addSeparator()
         command(view, "Zoom In", lambda: self.preview.zoom_by(1.25), "Ctrl+=", "Ctrl++")
         command(view, "Zoom Out", lambda: self.preview.zoom_by(0.8), "Ctrl+-")
         command(view, "Fit Preview", self.preview.fit, "Ctrl+0")
 
-        settings = self.menu_bar.addMenu("&Settings")
-        command(settings, "Cut Settings", self.open_cut_settings)
-        command(settings, "Advanced Send Settings", self.open_send_advanced)
+        self.cutter_menu = self.menu_bar.addMenu("&Cutter")
+        self.fill_cutter_menu(self.cutter_menu)
         help_menu = self.menu_bar.addMenu("&Help")
         command(help_menu, "Setup Guide", self.show_setup_guide)
         command(help_menu, "Troubleshoot a Cut…", self.troubleshoot_cut)
@@ -354,6 +358,26 @@ class Window(QMainWindow):
             page.verticalScrollBar().setValue(max(0, position - 8))
 
         QTimer.singleShot(0, self, reveal_settings)
+
+    def fill_cutter_menu(self, menu, before=lambda: None):
+        """The hardware commands, in one menu in both workspaces. `before`
+        switches to Send first when the menu belongs to Design. None of them
+        has a shortcut: nothing that moves the cutter is one keystroke away."""
+        def item(label, callback):
+            menu.addAction(label, lambda: (before(), callback()))
+
+        item("Refresh Cutters", self.find_cutters)
+        item("Check Status", lambda: self.check_device())
+        item(cutters.SCAN_LABEL, self.on_scan_cutters)
+        menu.addSeparator()
+        item("Dial In a Material…", self.open_material_guide)
+        item("Corner Test Cut…", self.confirm_corner_test)
+        item("Machine Calibration…", self.open_machine_calibration)
+
+    def open_machine_calibration(self):
+        self.open_send_advanced()
+        page = self.tabs.widget(self.tab("Send"))
+        QTimer.singleShot(0, self, lambda: page.ensureWidgetVisible(self.machine_status))
 
     def open_send_advanced(self):
         self.tabs.setCurrentIndex(self.tab("Send"))
@@ -390,7 +414,8 @@ class Window(QMainWindow):
                     default=layout_presets.DEFAULT_KEY, changed=self.apply_layout_preset)
         self.choose(layout, "sheet", "Sheet", sorted(geometry.SHEETS), config.DEFAULT_SHEET)
         self.choose(layout, "portrait", "Orientation", {"best": "Best fit", True: "Portrait", False: "Landscape"})
-        self.choose(layout, "card", "Card size", sorted(geometry.CARDS), config.DEFAULT_CARD)
+        self.choose(layout, "card", "Card size", {key: geometry.card_label(key) for key in sorted(geometry.CARDS)},
+                    config.DEFAULT_CARD)
         self.layout_advanced = advanced = page.advanced()
         format_options = advanced.group("Cut layout")
         self.choose(format_options, "engine", "Layout engine", {"scm": "Silhouette Card Maker", "centered": "Centered grid"})
@@ -507,6 +532,13 @@ class Window(QMainWindow):
                 self.blade[key] = settings.number(label, low, low, high, step, decimals, self.rebuild,
                                                   slider=True, special_text=BLADE_VALUE_TEXT.get(key, ""))
             if key == "passes":
+                # A whole count from 1 to 10: steppers, not a slider. The
+                # slider keeps its space so the value box lines up with the rest.
+                slider = self.blade[key].slider
+                policy = slider.sizePolicy()
+                policy.setRetainSizeWhenHidden(True)
+                slider.setSizePolicy(policy)
+                slider.hide()
                 self.add_stage_controls(settings)
         # One width for every value box, so the sliders beside them line up
         # even when a box reads "Same as Speed".
@@ -1729,8 +1761,8 @@ class Window(QMainWindow):
                     f"{current.preset.name} · {current.settings.passes} {passes}")
                 orientation = "portrait" if current.grid.portrait else "landscape"
                 ver_text = confirmation.verification_statement(current)
-                summary = (f"{ver_text}\n"
-                           f"{current.grid.sheet_name} {orientation} · "
+                # What to do comes first; the verification detail last.
+                summary = (f"{current.grid.sheet_name} {orientation} · "
                            f"{current.grid.sheet_w_mm:g} × {current.grid.sheet_h_mm:g} mm · "
                            f"{caption}")
                 if problems:
@@ -1743,6 +1775,7 @@ class Window(QMainWindow):
                     summary += "\n" + current.cover_note()
                 elif current.warnings:
                     summary += "\n" + current.warnings[0]
+                summary += f"\n{ver_text}"
         marks = self.job.marks if self.job else None
         orientation_changed = self.checked_scm_orientation != layout_presets.is_published(self.artwork)
         if (self.pdf and not self.bundle and self.checked_marks is not None
@@ -3112,7 +3145,7 @@ class Window(QMainWindow):
             try:
                 shapes = () if blank else (self.project_shapes or (
                     editor_model.editable_import(self.artwork)[0] if self.artwork else
-                    editor_model.shapes_from_paths(plan.paths)))
+                    editor_model.card_shapes(plan.paths, len(plan.grid.cards))))
             except ValueError as error:
                 self.message(str(error))
                 return
@@ -3120,8 +3153,11 @@ class Window(QMainWindow):
             project = editor_model.Project(plan.grid.sheet_w_mm, plan.grid.sheet_h_mm, shapes, registration, plan.mat)
             if self.design is None:
                 self.design = Design(project, plan.device, self.send_from_design, self.review_design)
+                self.fill_cutter_menu(self.design.menu_bar.addMenu("&Cutter"), before=self.leave_design)
+                help_menu = self.design.menu_bar.addMenu("&Help")
+                help_menu.addAction("Setup Guide", self.show_setup_guide)
+                help_menu.addAction("Troubleshoot a Cut…", self.troubleshoot_cut)
                 if self.can_update_windows:
-                    help_menu = self.design.menu_bar.addMenu("&Help")
                     help_menu.addAction("Check for Updates…", self.check_for_updates)
                 self.workspaces.addWidget(self.design)
             elif self.design.may_replace():

@@ -22,6 +22,28 @@ from cutline.graphtec import CutSettings, Step
 
 
 
+class TestDroppedProjectGuard(unittest.TestCase):
+    """A project replaces the design, so it is only opened when dropped on its own."""
+
+    def test_a_project_with_other_files_or_a_second_project_is_refused(self):
+        from pathlib import Path
+        from cutline import design_tools
+        for paths in ([Path("a.scc-template"), Path("b.svg")],
+                      [Path("a.scc-template"), Path("b.scc-template")],
+                      [Path("a.png"), Path("a.scc-template")]):
+            with self.subTest(paths=paths):
+                drop = design_tools.sort_drop(paths)
+                self.assertIn("on its own", drop.refusal)
+                self.assertEqual((drop.project, drop.artwork, drop.images), (None, (), ()))
+
+    def test_a_lone_project_and_plain_artwork_are_allowed(self):
+        from pathlib import Path
+        from cutline import design_tools
+        for paths in ([Path("a.scc-template")], [Path("a.svg"), Path("b.png")]):
+            with self.subTest(paths=paths):
+                self.assertEqual(design_tools.sort_drop(paths).refusal, "")
+
+
 class TestEmptyDesignHandoff(unittest.TestCase):
     def test_refuses_empty_edits_to_the_current_send_job(self):
         blank = editor_model.Project(279.4, 215.9)

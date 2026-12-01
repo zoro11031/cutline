@@ -12,6 +12,8 @@ from cutline import cli, corner_test, cutters, editor_model, job, materials, pat
 from tests.test_vector_editing import compound_project
 from tests.test_sticker_print import make_image
 
+DROP_SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="80mm" viewBox="0 0 100 80"><rect x="10" y="10" width="30" height="20" fill="none" stroke="red"/></svg>'
+
 try:
     from PySide6.QtCore import QPoint, QPointF, Qt
     from PySide6.QtGui import QColor, QImage, QPalette, QWheelEvent
@@ -474,6 +476,44 @@ class TestQtFrontend(unittest.TestCase):
         design.undo()
         self.assertFalse(design.export_action.isEnabled())
 
+    def test_card_sizes_show_their_dimensions_and_still_choose_the_card(self):
+        window = self.window
+        picker = window.controls["card"]
+        self.assertEqual(picker.itemText(picker.findData("standard")), "Standard (63 × 88 mm)")
+        window.select("card", "tarot")
+        self.assertEqual(window.choice("card"), "tarot")
+
+    def test_summary_puts_the_sheet_and_scan_cover_before_the_verification_detail(self):
+        window = self.window
+        window.rebuild()
+        lines = window.summary.text().split("\n")
+        self.assertTrue(lines[0].startswith("Letter landscape"), lines)
+        self.assertIn("decoded and measured", lines[-1])
+        if window.job.mask_hints:
+            self.assertIn("Cover card", lines[1])
+
+    def test_passes_is_a_count_without_a_slider(self):
+        window = self.window
+        window.show()
+        self.assertTrue(window.blade["passes"].slider.isHidden())
+        self.assertFalse(window.blade["passes"].isHidden())
+        self.assertFalse(window.blade["force"].slider.isHidden())
+
+    def test_generated_cards_open_in_design_as_named_cards(self):
+        window = self.window
+        window.open_design()
+        design = window.design
+        self.assertEqual(design.project.shapes[0].name, "Card 1")
+        self.assertTrue(design.objects.item(0).text().startswith("Card 1"))
+
+    def test_design_keeps_the_help_menu(self):
+        window = self.window
+        window.open_design()
+        menus = {action.text(): action.menu() for action in window.design.menu_bar.actions()}
+        self.assertIn("&Help", menus)
+        labels = [action.text() for action in menus["&Help"].actions()]
+        self.assertEqual(labels[:2], ["Setup Guide", "Troubleshoot a Cut…"])
+
     def test_sticker_workspace_traces_exports_and_loads_paired_geometry(self):
         window = self.window
         window.open_design()
@@ -563,6 +603,19 @@ class TestQtFrontend(unittest.TestCase):
             self.assertEqual(primary[1], accent_color(palette).name())
             self.assertGreaterEqual(_contrast(*(QColor(color) for color in disabled.groups())), 4.5)
             self.assertGreaterEqual(_contrast(*(QColor(color) for color in primary.groups())), 4.5)
+            # ... and still visibly dimmer than enabled text, which reads at well over 4.5:1.
+            enabled = _contrast(QColor(text), QColor(background))
+            self.assertLess(_contrast(*(QColor(color) for color in disabled.groups())), enabled / 2.5)
+
+    def test_only_the_primary_action_is_filled_with_the_accent(self):
+        import re
+        from cutline.qt_controls import accent_color, workspace_style
+
+        palette = QPalette()
+        style = workspace_style(palette)
+        holder = re.search(r'QPushButton\[role="holder"\]:checked \{[^}]*background: (#[0-9a-f]+)', style)
+        self.assertIsNotNone(holder)
+        self.assertNotEqual(holder[1], accent_color(palette).name())
 
     def test_checkbox_outlines_stand_out_in_light_and_dark_themes(self):
         import re
@@ -705,7 +758,7 @@ class TestQtFrontend(unittest.TestCase):
         self.assertIs(window.workspaces.currentWidget(), window.design)
         # Nothing that moves the cutter is one keystroke away: these are all of them.
         self.assertEqual(sorted(action.text() for action in window.send_view.actions()),
-                         ["Cut Job", "Edit Current Cut Template", "Fit Preview", "Layout",
+                         ["Cut Job", "Design", "Fit Preview", "Layout",
                           "Open Cut Template…", "Open Print File…", "Sheet", "Zoom In", "Zoom Out"])
 
     def test_troubleshooting_opens_the_controls_its_advice_names(self):
@@ -832,8 +885,8 @@ class TestQtFrontend(unittest.TestCase):
         window = self.window
         workspace_actions = window.menu_bar.actions()
         menus = {action.text().replace("&", ""): action.menu() for action in workspace_actions}
-        self.assertEqual(tuple(menus), ("File", "Edit", "View", "Settings", "Help"))
-        advanced = next(action for action in menus["Settings"].actions() if action.text() == "Advanced Send Settings")
+        self.assertEqual(tuple(menus), ("File", "Edit", "View", "Cutter", "Help"))
+        advanced = next(action for action in menus["View"].actions() if action.text() == "Advanced Send Settings")
         advanced.trigger()
         self.assertEqual(window.tabs.currentIndex(), window.tab("Send"))
         self.assertTrue(window.send_advanced.disclosure.isChecked())
@@ -844,7 +897,19 @@ class TestQtFrontend(unittest.TestCase):
         design = window.design
         design_actions = design.menu_bar.actions()
         menus = {action.text().replace("&", ""): action.menu() for action in design_actions}
-        self.assertEqual(tuple(menus), ("File", "Edit", "View", "Object"))
+        self.assertEqual(tuple(menus), ("File", "Edit", "View", "Object", "Cutter", "Help"))
+        cutter_items = [action.text() for action in menus["Cutter"].actions() if not action.isSeparator()]
+        send_items = [action.text() for action in window.cutter_menu.actions() if not action.isSeparator()]
+        self.assertEqual(cutter_items, send_items, "one Cutter menu in both workspaces")
+        self.assertIn("Machine Calibration…", cutter_items)
+        self.assertTrue(all(action.shortcut().isEmpty() for action in menus["Cutter"].actions()),
+                        "nothing that moves the cutter is one keystroke away")
+        guide = next(action for action in menus["Cutter"].actions() if action.text() == "Dial In a Material…")
+        guide.trigger()
+        self.assertIs(window.workspaces.currentWidget(), window.send_view)
+        self.assertTrue(window.tuning)
+        window.close_material_guide()
+        window.open_design()
         self.assertIn(design.save_action, menus["File"].actions())
         select_all = next(action for action in menus["Edit"].actions() if action.text() == "Select All")
         select_all.trigger()
@@ -1420,13 +1485,17 @@ class TestQtFrontend(unittest.TestCase):
         window = self.window
         window.show()
         self.app.processEvents()
+        fitted = window.preview_zoom.level.text()
         window.preview_zoom.in_button.click()
         scale = window.preview.transform().m11()
-        self.assertEqual(window.preview_zoom.level.text(), "125%")
+        # 100% is actual size: the preview draws in millimetres.
+        actual = round(scale * 25.4 / window.preview.logicalDpiX() * 100)
+        self.assertEqual(window.preview_zoom.level.text(), f"{actual}%")
+        self.assertAlmostEqual(actual, int(fitted[:-1]) * 1.25, delta=1)
         window.blade["speed"].setValue(12)
         self.assertAlmostEqual(window.preview.transform().m11(), scale)
         window.preview_zoom.fit_button.click()
-        self.assertEqual(window.preview_zoom.level.text(), "100%")
+        self.assertEqual(window.preview_zoom.level.text(), fitted)
 
     def test_material_guide_requires_a_selected_cutter_to_send(self):
         window = self.window
@@ -2352,6 +2421,108 @@ class TestQtDesignEditor(unittest.TestCase):
     def click(self, canvas, point):
         QTest.mouseClick(canvas.viewport(), Qt.MouseButton.LeftButton, pos=canvas.mapFromScene(QPointF(*point)))
 
+    def drop_on_canvas(self, design, paths):
+        from PySide6.QtCore import QMimeData, QUrl
+        from PySide6.QtGui import QDragEnterEvent, QDropEvent
+
+        mime = QMimeData()
+        mime.setUrls([QUrl.fromLocalFile(str(path)) for path in paths])
+        viewport = design.canvas.viewport()
+        # Qt delivers a drop only to the widget that accepted the drag's entry.
+        enter = QDragEnterEvent(viewport.rect().center(), Qt.DropAction.CopyAction, mime,
+                                Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
+        QApplication.sendEvent(viewport, enter)
+        self.assertTrue(enter.isAccepted())
+        event = QDropEvent(QPointF(viewport.rect().center()), Qt.DropAction.CopyAction, mime,
+                           Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
+        QApplication.sendEvent(viewport, event)
+        self.app.processEvents()
+        return event
+
+    def test_replicate_presets_are_one_picker_shared_with_gtk(self):
+        from cutline import transforms
+        design = self.editor(editor_model.Project(279.4, 215.9, (editor_model.Shape("Rectangle", 10, 10, 20, 20),)))
+        picker = design.replicate_preset
+        labels = [picker.itemData(i) for i in range(picker.count())]
+        self.assertEqual(labels, [name for name, *_ in transforms.REPLICATE_PRESETS] + ["Fill Page"])
+        design.select(())
+        self.assertFalse(design.preset_button.isEnabled())
+        design.select((0,))
+        picker.setCurrentIndex(picker.findData("Rotate 3 copies around the centre"))
+        design.preset_button.click()
+        self.assertEqual(len(design.project.shapes), 4)
+
+    def test_guides_are_dragged_from_the_rulers_moved_and_dropped_back(self):
+        design = self.editor(editor_model.Project(279.4, 215.9, ()))
+        design.resize(1000, 700)
+        design.show()
+        design.rulers.setChecked(True)
+        self.app.processEvents()
+        canvas = design.canvas
+        viewport = canvas.viewport()
+        band = canvas.RULER_BAND
+        page_point = canvas.mapFromScene(QPointF(100, 80))
+        # From the top ruler, straight down onto the page: a horizontal guide.
+        start = QPoint(page_point.x(), band // 2)
+        QTest.mousePress(viewport, Qt.MouseButton.LeftButton, pos=start)
+        QTest.mouseMove(viewport, page_point)
+        QTest.mouseRelease(viewport, Qt.MouseButton.LeftButton, pos=page_point)
+        self.assertEqual(len(design.project.guides), 1)
+        orient, position = design.project.guides[0]
+        self.assertEqual(orient, "h")
+        self.assertAlmostEqual(position, 80, delta=1)
+        self.assertTrue(design.show_guides.isChecked())
+        # Grab it on the page and drop it back on the ruler: removed.
+        QTest.mousePress(viewport, Qt.MouseButton.LeftButton, pos=page_point)
+        QTest.mouseMove(viewport, start)
+        QTest.mouseRelease(viewport, Qt.MouseButton.LeftButton, pos=start)
+        self.assertEqual(design.project.guides, ())
+        design.undo()
+        self.assertEqual(len(design.project.guides), 1, "each guide change is one undo step")
+
+    def test_trace_controls_follow_a_placed_image(self):
+        design = self.editor(editor_model.Project(279.4, 215.9, (editor_model.Shape("Rectangle", 10, 10, 20, 20),)))
+        design.select((0,))
+        trace = (*design.trace_styles.values(), design.trace_area_button, design.trace_threshold,
+                 design.trace_high_pass, design.trace_smoothing, design.trace_preview)
+        self.assertFalse(any(widget.isEnabled() for widget in trace))
+        with TemporaryDirectory() as folder:
+            image = Path(folder, "sticker.png")
+            make_image(image)
+            design.place_image_path(image)
+        self.assertEqual(design.selection(), (1,))
+        self.assertTrue(all(widget.isEnabled() for widget in trace))
+
+    def test_files_dropped_on_the_canvas_are_imported_placed_or_skipped(self):
+        design = self.editor()
+        self.assertTrue(design.canvas.acceptDrops())
+        with TemporaryDirectory() as folder:
+            svg, image, note = Path(folder, "art.svg"), Path(folder, "sticker.png"), Path(folder, "notes.txt")
+            svg.write_text(DROP_SVG)
+            make_image(image)
+            note.write_text("not artwork")
+            event = self.drop_on_canvas(design, [svg, image, note])
+        self.assertTrue(event.isAccepted())
+        kinds = [shape.kind for shape in design.project.shapes]
+        self.assertEqual(len(kinds), 2)
+        self.assertEqual(kinds[-1], "Sticker")
+        self.assertIsNotNone(design.project.shapes[-1].sticker)
+        self.assertIn("notes.txt", design.notice_label.text())
+
+    def test_a_project_dropped_alone_opens_and_one_mixed_with_artwork_is_refused(self):
+        design = self.editor()
+        with TemporaryDirectory() as folder:
+            project = Path(folder, "saved.scc-template")
+            editor_model.save_project(project, editor_model.Project(200, 150, (editor_model.Shape("Ellipse", 10, 10, 20, 20),)))
+            svg = Path(folder, "art.svg")
+            svg.write_text(DROP_SVG)
+            self.drop_on_canvas(design, [project, svg])
+            self.assertEqual(design.project.shapes, ())
+            self.assertIn("on its own", design.notice_label.text())
+            self.drop_on_canvas(design, [project])
+        self.assertEqual((design.project.width, design.project.height), (200, 150))
+        self.assertEqual([shape.kind for shape in design.project.shapes], ["Ellipse"])
+
     def test_workspace_context_geometry_visibility_and_order_keep_project_history(self):
         shapes = (editor_model.Shape("Rectangle", 20, 20, 25, 15),
                   editor_model.Shape("Ellipse", 70, 35, 20, 10))
@@ -2942,20 +3113,24 @@ class TestQtDesignEditor(unittest.TestCase):
         design = self.editor(editor_model.Project(279.4, 215.9, (editor_model.Shape("Rectangle", 10, 10, 20, 20),)))
         design.select((0,))
         design.replicate_gap.setValue(2)
-        design.replicate_buttons["Row of 3"].click()
+        design.replicate_preset.setCurrentIndex(design.replicate_preset.findData("Row of 3"))
+        design.preset_button.click()
         self.assertEqual([s.x for s in design.project.shapes], [10, 32, 54])
         self.assertEqual(design.selection(), (1, 2))
         design.undo()
         design.select((0,))
-        design.replicate_buttons["Mirror Right"].click()
+        design.replicate_preset.setCurrentIndex(design.replicate_preset.findData("Mirror copy right"))
+        design.preset_button.click()
         self.assertTrue(design.project.shapes[1].flip_x)
         design.undo()
         design.select((0,))
-        design.replicate_buttons["Rotate 3"].click()
+        design.replicate_preset.setCurrentIndex(design.replicate_preset.findData("Rotate 3 copies around the centre"))
+        design.preset_button.click()
         self.assertEqual(len(design.project.shapes), 4)
         design.undo()
         design.select((0,))
-        design.replicate_buttons["Fill Page"].click()
+        design.replicate_preset.setCurrentIndex(design.replicate_preset.findData("Fill Page"))
+        design.preset_button.click()
         x, y, w, h = design.cut_area()
         self.assertEqual(len(design.project.shapes), int((w + 2) // 22) * int((h + 2) // 22))
 

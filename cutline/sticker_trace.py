@@ -155,3 +155,47 @@ def trace_shapes(shape, *, area=None, threshold=128, high_pass=False, smoothing=
         sticker.validate()
         image = replace(shape, sticker=sticker)
     return image, tuple(traced)
+
+
+TRACE_STYLES = ("Trace", "Trace Outer Edge", "Trace and Detach")
+
+
+def apply_trace(shapes, index, *, style="Trace", area=None, threshold=128, high_pass=False, smoothing=0.0,
+                styled=lambda shape: shape):
+    """Studio's Trace panel on one placed image, as both frontends commit
+    it: the image (detached when asked) stays at `index`, and the cut lines
+    follow it, grouped when there are several. Returns (shapes, new indices)."""
+    shape = shapes[index]
+    if not shape.sticker:
+        raise ValueError("Select one placed image to trace.")
+    image, traced = trace_shapes(shape, area=area, threshold=threshold, high_pass=high_pass,
+                                 smoothing=smoothing, style=style)
+    shapes = list(shapes)
+    shapes[index] = image
+    group = model._next_group(shapes) if len(traced) > 1 else None
+    traced = tuple(replace(styled(line), group=group) for line in traced)
+    start = len(shapes)
+    return (*shapes, *traced), range(start, start + len(traced))
+
+
+def area_from_box(shape, box):
+    """A dragged page box as Studio's trace area: (left, top, right, bottom)
+    in 0..1 of the image, in the image's own frame, clamped to it."""
+    left, top, right, bottom = box
+    corners = [shape.local_point((left, top)), shape.local_point((right, bottom))]
+    u = sorted(max(0.0, min(1.0, (x - shape.x) / shape.width)) for x, _ in corners)
+    v = sorted(max(0.0, min(1.0, (y - shape.y) / shape.height)) for _, y in corners)
+    return u[0], v[0], u[1], v[1]
+
+
+def preview_png(sticker, area=None, threshold=128, high_pass=False, smoothing=0.0):
+    """Studio paints what Trace will outline in yellow: that overlay, as PNG."""
+    from io import BytesIO
+    mask = trace_mask(model.Shape("Sticker", sticker=sticker), area=area, threshold=threshold,
+                      high_pass=high_pass, smoothing=smoothing)
+    Image = sticker_assets.pillow()
+    overlay = Image.new("RGBA", mask.size, (250, 214, 0, 150))
+    overlay.putalpha(mask.point(lambda value: 150 if value else 0))
+    data = BytesIO()
+    overlay.save(data, "PNG")
+    return data.getvalue()

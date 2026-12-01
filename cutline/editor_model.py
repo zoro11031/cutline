@@ -389,6 +389,22 @@ def offset_shape(shape, distance, join="corner"):
     return replace(styled_contours(tuple(template.CutPath(ring, True) for ring in result), shape), group=None)
 
 
+def offset_copies(shapes, selection, distance, join="corner", *, internal=False):
+    """Studio's Offset and Internal Offset: one new copy per selected closed
+    shape, added above the originals. Internal Offset always insets."""
+    def closed(shape):
+        paths = shape.paths()
+        return bool(paths) and all(path.closed for path in paths)
+
+    sources = [index for index in selection if closed(shapes[index])]
+    if not sources:
+        raise ValueError("Select a closed shape to offset.")
+    if internal:
+        distance = -abs(distance)
+    copies = tuple(offset_shape(shapes[index], distance, join) for index in sources)
+    return shapes + copies, range(len(shapes), len(shapes) + len(copies))
+
+
 def slice_shape(shape, p1, p2):
     """Slice a closed shape with a line from p1 to p2 into multiple shapes."""
     contours = _closed_contours(shape)
@@ -838,6 +854,15 @@ def shape_from_path(contour):
 
 def shapes_from_paths(paths):
     return tuple(shape_from_path(contour) for contour in paths)
+
+
+def card_shapes(paths, cards):
+    """A generated layout's cut paths, named Card 1, Card 2... in slot order
+    when there is one path per card. Cross-cut layouts keep plain names."""
+    shapes = shapes_from_paths(paths)
+    if len(shapes) != cards:
+        return shapes
+    return tuple(replace(shape, name=f"Card {number}") for number, shape in enumerate(shapes, 1))
 
 
 def styled_contours(paths, original, *, compound=False):

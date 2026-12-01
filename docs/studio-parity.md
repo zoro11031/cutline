@@ -18,7 +18,7 @@ verified commands (such as path ordering, weed paths, test cuts, action
 filtering, and end position) count as working; options whose protocol
 commands are not yet confirmed on hardware stay partial.
 
-**Parity: 63.9%** (46 ✅, 32 🟡, 19 ❌ across 97 features; 3 ➖ not counted; ✅ counts 1, 🟡 counts ½).
+**Parity: 68.0%** (54 ✅, 24 🟡, 19 ❌ across 97 features; 3 ➖ not counted; ✅ counts 1, 🟡 counts ½).
 
 ## Design walkthrough
 
@@ -53,7 +53,7 @@ Knife, Eraser, and Eyedropper tools.
 | Home screen and Starter / Guide mode | Setup Guide and Dial In a Material exist; no Home screen, Starter mode, or step-by-step Send Guide mode | ❌ |
 | Multiple document tabs | One project per window | ❌ |
 | Merge file, Open Recent, and Save Selection | Import Artwork merges SVG, DXF, or `.studio3` onto the page; no Open Recent or Save Selection | 🟡 |
-| Drag-and-drop files onto the canvas | Qt Design canvas accepts dropped files; GTK does not | 🟡 |
+| Drag-and-drop files onto the canvas | Both Design canvases take dropped files: SVG, DXF, and Studio3 are imported, images are placed, and a design project dropped on its own opens | ✅ |
 | Reveal Cutting Mat transparency and Rotate View | Separate paper and mat grid toggles; no mat transparency slider or Rotate View | ❌ |
 | Preferences (units, defaults, theme, language) | Display units (mm / in) in both frontends and system light/dark themes; no Preferences dialog, default style overrides, or localization | 🟡 |
 
@@ -65,7 +65,7 @@ either frontend is partial.
 
 | Silhouette Studio | Cutline | |
 |---|---|---|
-| Select, move, scale and rotate | Both have selection and transforms; Qt has side stretch and on-canvas corner radius | 🟡 |
+| Select, move, scale and rotate | Both move, scale from a corner, stretch from a side, rotate, and drag a rounded rectangle's red radius point, all from the Select tool's handles | ✅ |
 | Point editing | Both support keyboard and pointer node edits, Bézier handles, node commands, and joining open ends. Release compound paths before editing individual points. | 🟡 |
 | Line | Both draw lines with Shift 45° angle constraints | ✅ |
 | Rectangle and rounded rectangle | Both draw rectangles and rounded rectangles with Shift and Alt modifiers | ✅ |
@@ -90,23 +90,23 @@ either frontend is partial.
 | Silhouette Studio | Cutline | |
 |---|---|---|
 | Page Setup: size, mat, registration marks | Page Setup in both panel pickers; blank designs open it in Qt | ✅ |
-| Transform: move, rotate, scale, shear, mirror | Both edit numeric selection bounds, flips, and 9-point transform origin; Qt adds shear; no draggable custom Center of Rotation crosshair | 🟡 |
+| Transform: move, rotate, scale, shear, mirror | Both edit numeric selection bounds, flips, and 9-point transform origin, and have Move By, Rotate By, Scale, Shear, and a draggable Center of Rotation (O) | ✅ |
 | Align and distribute | Align panel | ✅ |
 | Arrange (front and back) | Object → Arrange | ✅ |
 | Group and ungroup | Both | ✅ |
-| Replicate | Both replicate in rows and columns; Qt adds directional, rotated, Fill Page, and path copies | 🟡 |
+| Replicate | Both have rows and columns, Studio's presets (duplicate, mirror, row/column of 3 or 4, rotated copies), Fill Page, copies in a direction, and copies along a path | ✅ |
 | Modify: weld, subtract, intersect, divide, crop | Both expose path operations, including Subtract All and Detach Lines | ✅ |
 | Compound paths | Make and release compound paths | ✅ |
-| Offset and internal offset | Both expose offset; Qt adds a separate Internal Offset action | 🟡 |
-| Trace: threshold, high pass, outer edge, detach | Both offer Trace and Bleed and show when sticker export can proceed. Qt adds trace-area preview and trace styles | 🟡 |
+| Offset and internal offset | Both have Apply Offset and Internal Offset with Corner or Round joins; open lines in a mixed selection are skipped | ✅ |
+| Trace: threshold, high pass, outer edge, detach | Both have the Trace panel: threshold, high pass, smoothing, a dragged trace area, the yellow preview, Trace, Trace Outer Edge, Trace and Detach, and Trace and Bleed | ✅ |
 | Nesting (Designer / Business) | Qt nests to the cut area or a selected border with rotation and padding; no non-destructive Media Layout preview, Interlock Shapes, Maintain Grain, or Whole Words | 🟡 |
-| Text Style: fonts, size, bold, italic, underline, spacing, justification | Qt has the Text Style panel; GTK has a Type tool with contextual font, size, and alignment in a dialog; no underline, mixed inline styles, or draggable wrap box | 🟡 |
-| Text on a path | Qt has Text to Path and Release Path | 🟡 |
+| Text Style: fonts, size, bold, italic, underline, spacing, justification | Both set font, size, bold, italic, alignment, character and line spacing, and box width (Qt in the Text Style panel, GTK in the text dialog); no underline, mixed inline styles, or draggable wrap box | 🟡 |
+| Text on a path | Both have Text to Path (offset and start) and Release Path; Qt also adjusts offset and start live in Text Style | ✅ |
 | Text warp | — | ❌ |
 | Line and fill colour | Line and Fill panel | ✅ |
 | Pattern and gradient fills | — | ❌ |
 | Shadow: offset, colour, transparency (Designer edition) | — | ❌ |
-| Grid and snap | Both have square grid and snapping; Qt adds isometric grid, rulers, guides, and crosshairs | 🟡 |
+| Grid and snap | Both have square and isometric grids with divisions and color, rulers, crosshairs, guides dragged from the rulers (and back to remove), grid snapping, and smart snapping | ✅ |
 | Layers | Objects supports custom names, locking, visibility, collapsible groups, drag reordering, and context menus. Full multi-level layer hierarchies remain partial. | 🟡 |
 | Image effects (brightness, colour) | — | ❌ |
 | Sketch fills and edges | — | ❌ |

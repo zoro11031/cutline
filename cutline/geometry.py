@@ -136,6 +136,12 @@ CARDS: dict[str, Card] = {
     "american_mini": Card("american_mini", 41.0, 63.0, 3.0),
 }
 
+def card_label(name: str) -> str:
+    """What a picker shows: "Standard (63 × 88 mm)"."""
+    card = CARDS[name]
+    return f"{name.replace('_', ' ').capitalize()} ({card.width_mm:g} × {card.height_mm:g} mm)"
+
+
 # Other common names for them, so a user can say either.
 CARD_ALIASES = {"mtg": "standard", "euro_poker": "standard", "mini_euro": "euro_mini"}
 

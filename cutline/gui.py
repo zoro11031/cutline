@@ -43,6 +43,7 @@ from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango  # noqa: E402
 from . import (actions, bluetooth, bundle, config, confirmation, corner_test, geometry, graphtec, job as job_mod, layout_presets, presets, regmarks,
                sheet as sheet_mod, starting_guide, template, testcut, toolpath, tooling, transport)  # noqa: E402
 from . import calibration as machine_calibration  # noqa: E402
+from .design_tools import zoom_percent  # noqa: E402
 from .desktop_help import (BLADE_VALUE_TEXT, CONTROL_HELP, CUT_PROBLEMS, CUT_SETTINGS,  # noqa: E402
                            DIAL_IN, MACHINE_CALIBRATION, OPEN_SHEET, REGISTRATION_PROBLEM, SETUP_STEPS)
 from .editor_canvas import DesignCanvas, draw_feed_arrow  # noqa: E402
@@ -248,7 +249,7 @@ class Preview(Gtk.DrawingArea):
     """Draws the sheet, the marks, their exclusion zones and the cut paths."""
 
     __gsignals__ = {"pdf-changed": (GObject.SignalFlags.RUN_LAST, None, ()),
-                    "zoom-changed": (GObject.SignalFlags.RUN_LAST, None, (float,))}
+                    "zoom-changed": (GObject.SignalFlags.RUN_LAST, None, (int,))}
 
     def __init__(self):
         super().__init__()
@@ -323,15 +324,25 @@ class Preview(Gtk.DrawingArea):
             return self.job.grid.sheet_w_mm, self.job.grid.sheet_h_mm
         return self.pdf_size_mm
 
+    def actual_percent(self, *_args):
+        """100% is actual size: the preview draws in millimetres at 96 px per inch."""
+        size = self.page_size()
+        if not size:
+            return 100
+        sheet_w, sheet_h = size
+        width, height = max(64, self.get_width()), max(64, self.get_height())
+        _, _, scale = self.viewport(width, height, sheet_w, sheet_h)
+        return zoom_percent(max(0.01, scale * self.zoom))
+
     def fit(self):
         self.zoom = 1.0
         self.pan = (0, 0)
-        self.emit("zoom-changed", self.zoom)
+        self.emit("zoom-changed", self.actual_percent())
         self.queue_draw()
 
     def zoom_by(self, factor):
         self.zoom = min(8.0, max(0.3, self.zoom * factor))
-        self.emit("zoom-changed", self.zoom)
+        self.emit("zoom-changed", self.actual_percent())
         self.queue_draw()
 
     def scroll_zoom(self, controller, _dx, dy):
@@ -723,7 +734,8 @@ class Window(Adw.ApplicationWindow):
             not self.tuning and preview.pdf_surface is not None))
         preview_bar.append(self.preview_mode)
         zoom, self.preview_zoom = zoom_controls(self.preview.zoom_by, self.preview.fit)
-        self.preview.connect("zoom-changed", lambda _preview, value: self.preview_zoom.set_label(f"{value:.0%}"))
+        self.preview.connect("zoom-changed", lambda _preview, value: self.preview_zoom.set_label(f"{value}%"))
+        self.preview.connect("resize", lambda *_: self.preview_zoom.set_label(f"{self.preview.actual_percent()}%"))
         preview_bar.append(zoom)
         outer.add_top_bar(preview_bar)
         frame = Gtk.Frame()
@@ -839,26 +851,40 @@ class Window(Adw.ApplicationWindow):
 
         edit = Gio.Menu()
         command(edit, "Edit Current Cut Template", "design",
-                lambda: self.on_edit_template(replace_design=True), "<Control>F1")
+                lambda: self.on_edit_template(replace_design=True))
         self.reset_layout_action = command(edit, "Use Generated Layout", "reset-layout", self.on_clear_artwork)
 
         view = Gio.Menu()
+        # The same keys switch workspace in Design: Ctrl+F1 Design, Ctrl+F2 Send.
+        command(view, "Design", "show-design", self.on_edit_template, "<Control>F1")
         pages = (("Layout", "layout"), ("Sheet", "sheet"), ("Cut Job", "cut"))
         for number, (label, name) in enumerate(pages, 1):
             command(view, label, name, lambda page=name: self.stack.set_visible_child_name(page), f"<Control>{number}")
         command(view, "Zoom In", "zoom-in", lambda: self.preview.zoom_by(1.25), "<Control>equal|<Control>plus")
         command(view, "Zoom Out", "zoom-out", lambda: self.preview.zoom_by(0.8), "<Control>minus")
         command(view, "Fit Preview", "fit-preview", self.preview.fit, "<Control>0")
+        command(view, "Cut Settings", "cut-settings", self.open_cut_settings)
+        command(view, "Advanced Send Settings", "advanced-settings", self.open_send_advanced)
 
-        settings = Gio.Menu()
-        command(settings, "Cut Settings", "cut-settings", self.open_cut_settings)
-        command(settings, "Advanced Send Settings", "advanced-settings", self.open_send_advanced)
+        # One Cutter menu, shared with Design, whose menu bar shows this same
+        # model. No shortcuts: nothing that moves the cutter is one keystroke away.
+        self.cutter_menu_model = cutter = Gio.Menu()
+
+        def hardware(label, name, callback):
+            command(cutter, label, name, lambda: (self.show_send_workspace(), callback()))
+
+        hardware("Refresh Cutters", "cutter-refresh", lambda: self._scan_bluetooth(None))
+        hardware("Check Status", "cutter-status", self.on_refresh_status)
+        hardware(cutters.SCAN_LABEL, "cutter-scan", self.on_scan_cutters)
+        hardware("Dial In a Material…", "cutter-dial-in", self.open_material_guide)
+        hardware("Corner Test Cut…", "cutter-corner-test", lambda: self.on_cut(corner=True))
+        hardware("Machine Calibration…", "cutter-calibration", self.open_machine_calibration)
         help_menu = Gio.Menu()
         command(help_menu, "Setup Guide", "setup-guide", self.show_setup_guide)
         command(help_menu, "Troubleshoot a Cut…", "troubleshoot-cut", self.troubleshoot_cut)
         menus = Gio.Menu()
         for label, menu in (("_File", files), ("_Edit", edit), ("_View", view),
-                            ("_Settings", settings), ("_Help", help_menu)):
+                            ("_Cutter", cutter), ("_Help", help_menu)):
             menus.append_submenu(label, menu)
         return Gtk.PopoverMenuBar.new_from_model(menus)
 
@@ -867,6 +893,14 @@ class Window(Adw.ApplicationWindow):
         only Exit Material Test closes one."""
         self.stack.set_visible_child_name("cut")
         GLib.idle_add(self.scroll_send_to, self.cut_settings)
+
+    def show_send_workspace(self):
+        if self.workspaces.get_visible_child_name() != 'tools':
+            self.leave_design()
+
+    def open_machine_calibration(self):
+        self.open_send_advanced()
+        GLib.idle_add(self.scroll_send_to, self.machine_status)
 
     def open_send_advanced(self):
         self.stack.set_visible_child_name("cut")
@@ -1288,7 +1322,7 @@ class Window(Adw.ApplicationWindow):
             subtitle="Match how your cards were laid out on the page.")
         self.r_sheet = _combo("Sheet", sorted(geometry.SHEETS),
                               sorted(geometry.SHEETS).index("Letter"))
-        self.r_card = _combo("Card size", sorted(geometry.CARDS),
+        self.r_card = _combo("Card size", [geometry.card_label(key) for key in sorted(geometry.CARDS)],
                              sorted(geometry.CARDS).index("standard"))
         self.r_orient = _combo("Orientation",
                                ["Best fit", "Portrait", "Landscape"])
@@ -1728,6 +1762,8 @@ class Window(Adw.ApplicationWindow):
             self.send_sliders[field] = slider
             self.send_rows[field] = row
             if field == "passes":
+                # A whole count from 1 to 10: steppers, not a slider.
+                slider.set_visible(False)
                 group.add(self._stage_expander())
         # The staging note spells out the full passes too, so it follows them.
         for field in (self.r_force, self.r_speed, self.r_passes):
@@ -1863,7 +1899,7 @@ class Window(Adw.ApplicationWindow):
         send_mode = self._active_send_mode()
         options = dict(
             sheet=self._text(self.r_sheet),
-            card=self._text(self.r_card),
+            card=sorted(geometry.CARDS)[self.r_card.get_selected()],
             portrait=portrait,
             engine=engine,
             preset_name=self._text(self.r_preset),
@@ -2327,7 +2363,8 @@ class Window(Adw.ApplicationWindow):
         orientation = 'portrait' if j.grid.portrait else 'landscape'
         dimensions = f'{j.grid.sheet_w_mm:g} × {j.grid.sheet_h_mm:g} mm'
         ver_text = confirmation.verification_statement(j)
-        self.summary_layout.set_label(f'{ver_text}\n{j.grid.sheet_name} {orientation} · {dimensions}')
+        # What to do comes first; the verification detail last.
+        self.summary_layout.set_label(f'{j.grid.sheet_name} {orientation} · {dimensions}\n{ver_text}')
         if j.action_groups:
             holders = ", ".join(str(holder) for holder in sorted({group.settings.holder for group in j.action_groups}))
             caption = f"{len(j.action_groups)} send groups · Tool holders: {holders}"
@@ -2479,11 +2516,11 @@ class Window(Adw.ApplicationWindow):
             self.toast('Select a sheet before opening Design.')
             return
         from .editor import DesignWorkspace
-        from .editor_model import Project, Registration, editable_import, shapes_from_paths
+        from .editor_model import Project, Registration, card_shapes, editable_import
 
         try:
             shapes = () if blank else (self.template_shapes or (
-                editable_import(self.imported)[0] if self.imported else shapes_from_paths(self.job.paths)))
+                editable_import(self.imported)[0] if self.imported else card_shapes(self.job.paths, len(self.job.grid.cards))))
         except ValueError as error:
             self.toast(str(error))
             return

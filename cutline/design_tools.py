@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 import math
+from pathlib import Path
 
 from .editor_model import ADD_SHAPE_TIP, ALIGNMENTS, KINDS, bounds, rotate_point
 from .geometry import Rect
@@ -31,6 +32,10 @@ TRANSFORM_FIELDS = (("x", "X", "X (mm)"), ("y", "Y", "Y (mm)"),
                     ("rotation", "°", "Rotation (degrees)"))
 ROTATE_MODES = ("Transform", "Rotate")
 SCALE_MODES = ("Transform", "Scale")
+# Which tools show which selection handles. Select shows them all, as in
+# Studio and Qt; the Rotate and Scale tools keep only their own.
+HANDLE_ROTATE_MODES = ("Select", *ROTATE_MODES)
+HANDLE_SCALE_MODES = ("Select", *SCALE_MODES)
 
 # The first tool in each slot is its default. A slot remembers its last choice.
 TOOL_GROUPS = (
@@ -454,3 +459,170 @@ def contextual_hint(tool, *, shape_count, selected_count, is_sticker=False, is_t
             return "Use [ or ] to select a point."
         return "Use [ or ] to select. Arrows move."
     return tool.hint
+
+
+PROJECT_SUFFIX = ".scc-template"
+ARTWORK_SUFFIXES = (".svg", ".dxf", ".studio3")
+IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".webp")
+
+
+@dataclass(frozen=True)
+class Drop:
+    """Files dropped on the canvas, sorted by the command that opens them.
+
+    Artwork goes through Import Artwork, images through Place Image, and a
+    project through Open, as in Studio's File menu."""
+
+    project: Path | None = None
+    artwork: tuple[Path, ...] = ()
+    images: tuple[Path, ...] = ()
+    skipped: tuple[Path, ...] = ()
+    refusal: str = ""
+
+    @property
+    def notice(self):
+        if not self.skipped:
+            return ""
+        names = ", ".join(path.name for path in self.skipped)
+        return (f"Skipped {names}. Drop SVG, DXF, Studio3, PNG, JPEG, or WEBP files, "
+                "or one design project.")
+
+
+def drop_refusal(projects, others):
+    """Opening a project replaces the design, so it must arrive on its own."""
+    if projects > 1 or (projects and others):
+        return "Drop a design project on its own to open it."
+    return ""
+
+
+def sort_drop(paths):
+    projects, artwork, images, skipped = [], [], [], []
+    for path in map(Path, paths):
+        suffix = path.suffix.casefold()
+        if suffix == PROJECT_SUFFIX:
+            projects.append(path)
+        elif suffix in ARTWORK_SUFFIXES:
+            artwork.append(path)
+        elif suffix in IMAGE_SUFFIXES:
+            images.append(path)
+        else:
+            skipped.append(path)
+    refusal = drop_refusal(len(projects), len(artwork) + len(images))
+    if refusal:
+        return Drop(skipped=tuple(skipped), refusal=refusal)
+    return Drop(projects[0] if projects else None, tuple(artwork), tuple(images), tuple(skipped))
+
+
+def zoom_percent(pixels_per_mm, dpi=96):
+    """Zoom as print tools show it: 100% is actual size on a screen of this dpi."""
+    return max(1, round(pixels_per_mm * 25.4 / max(1, dpi) * 100))
+
+
+GRID_STYLES = {"square": "Square", "isometric": "Isometric"}
+
+
+def _clip(a, b, width, height):
+    """A segment clipped to the page rectangle (Liang-Barsky), or None."""
+    (x1, y1), (x2, y2) = a, b
+    dx, dy = x2 - x1, y2 - y1
+    t0, t1 = 0.0, 1.0
+    for p, q in ((-dx, x1), (dx, width - x1), (-dy, y1), (dy, height - y1)):
+        if p == 0:
+            if q < 0:
+                return None
+            continue
+        t = q / p
+        if p < 0:
+            t0 = max(t0, t)
+        else:
+            t1 = min(t1, t)
+    if t0 > t1:
+        return None
+    return (x1 + dx * t0, y1 + dy * t0), (x1 + dx * t1, y1 + dy * t1)
+
+
+def grid_lines(width, height, spacing, divisions=1, style="square"):
+    """Studio's page grid as segments in page millimetres: (start, end, major).
+
+    Square grids draw a major line every `spacing` and `divisions - 1` minor
+    lines between. Isometric grids draw horizontals `spacing` × √3/2 apart
+    and two families of 60° lines `spacing` apart, all major."""
+    if spacing <= 0 or width <= 0 or height <= 0:
+        return []
+    lines = []
+    if style == "isometric":
+        rise = spacing * math.sqrt(3) / 2
+        row = 1
+        while row * rise < height:
+            lines.append(((0.0, row * rise), (width, row * rise), True))
+            row += 1
+        span = height / math.tan(math.radians(60))
+        k = -span
+        while k <= width + span:
+            for direction in (1, -1):
+                clipped = _clip((k, 0.0), (k + direction * span, height), width, height)
+                if clipped and clipped[0] != clipped[1]:
+                    lines.append((*clipped, True))
+            k += spacing
+        return lines
+    divisions = max(1, int(divisions))
+    step = spacing / divisions
+    for tick in range(1, int(width / step) + 1):
+        x = tick * step
+        if x < width:
+            lines.append(((x, 0.0), (x, height), tick % divisions == 0))
+    for tick in range(1, int(height / step) + 1):
+        y = tick * step
+        if y < height:
+            lines.append(((0.0, y), (width, y), tick % divisions == 0))
+    return lines
+
+
+def guide_at(guides, point, tolerance):
+    """The guide within `tolerance` of a page point, front-most first, or None."""
+    x, y = point
+    for index in reversed(range(len(guides))):
+        orient, position = guides[index]
+        if abs((y if orient == "h" else x) - position) <= tolerance:
+            return index
+    return None
+
+
+def place_guide(guides, index, orient, position, width, height):
+    """Studio's ruler guides: drop a new guide (index None) or move one.
+    A guide dropped off the page, back on its ruler, is removed."""
+    guides = list(guides)
+    limit = height if orient == "h" else width
+    if not 0 <= position <= limit:
+        if index is not None:
+            del guides[index]
+        return tuple(guides)
+    guide = (orient, round(position, 4))
+    if index is None:
+        guides.append(guide)
+    else:
+        guides[index] = guide
+    return tuple(guides)
+
+
+def radius_handle(shapes, selection):
+    """Studio's red control point on one selected rounded rectangle, or None."""
+    if len(selection) != 1:
+        return None
+    shape = shapes[selection[0]]
+    if shape.kind != "Rounded rectangle" or not shape.visible:
+        return None
+    r = max(0.0, min(shape.radius, shape.width / 2, shape.height / 2))
+    return shape._cut_path(((shape.x + r, shape.y),), False).points[0]
+
+
+def radius_at(shape, point):
+    """The corner radius the red control point sets when dragged to `point`."""
+    local = shape.local_point(point)
+    return round(max(0.0, min(local[0] - shape.x, shape.width / 2, shape.height / 2)), 3)
+
+
+def stretch_factor(start, point, anchor, axis):
+    """How far a side handle has stretched the box along one axis."""
+    reach = start[axis] - anchor[axis]
+    return (point[axis] - anchor[axis]) / reach if reach else 1

@@ -110,3 +110,100 @@ class TestDesignTools(unittest.TestCase):
             self.assertTrue(half.closed)
             # Center of each half is solid, but the previous hole region is open
             self.assertFalse(model.hit(half, (50, 50), 0))
+
+
+class TestDroppedFiles(unittest.TestCase):
+    """Files dropped on the canvas go to the command that already handles them."""
+
+    def test_each_kind_goes_to_its_command(self):
+        from cutline import design_tools
+        drop = design_tools.sort_drop([Path("a.SVG"), Path("b.dxf"), Path("c.studio3"),
+                                       Path("d.png"), Path("e.JPEG"), Path("f.webp")])
+        self.assertEqual(drop.refusal, "")
+        self.assertIsNone(drop.project)
+        self.assertEqual([p.name for p in drop.artwork], ["a.SVG", "b.dxf", "c.studio3"])
+        self.assertEqual([p.name for p in drop.images], ["d.png", "e.JPEG", "f.webp"])
+        self.assertEqual(drop.notice, "")
+
+    def test_a_project_dropped_alone_opens(self):
+        from cutline import design_tools
+        drop = design_tools.sort_drop([Path("deck.scc-template")])
+        self.assertEqual(drop.project, Path("deck.scc-template"))
+        self.assertEqual((drop.artwork, drop.images, drop.refusal), ((), (), ""))
+
+    def test_unsupported_files_are_skipped_and_named(self):
+        from cutline import design_tools
+        drop = design_tools.sort_drop([Path("notes.txt"), Path("a.svg"), Path("scan.pdf")])
+        self.assertEqual([p.name for p in drop.artwork], ["a.svg"])
+        self.assertEqual([p.name for p in drop.skipped], ["notes.txt", "scan.pdf"])
+        self.assertIn("notes.txt", drop.notice)
+        self.assertIn("scan.pdf", drop.notice)
+        self.assertEqual(drop.refusal, "")
+
+
+class TestZoomPercent(unittest.TestCase):
+    def test_one_hundred_percent_is_actual_size(self):
+        from cutline.design_tools import zoom_percent
+        self.assertEqual(zoom_percent(96 / 25.4), 100)
+        self.assertEqual(zoom_percent(2 * 96 / 25.4), 200)
+        self.assertEqual(zoom_percent(144 / 25.4, dpi=144), 100)
+        self.assertEqual(zoom_percent(0.0001), 1)
+
+
+class TestGridLines(unittest.TestCase):
+    def test_square_grid_has_majors_every_spacing_and_minors_between(self):
+        from cutline.design_tools import grid_lines
+        lines = grid_lines(20, 10, 5, divisions=5)
+        verticals = [line for line in lines if line[0][0] == line[1][0]]
+        self.assertEqual(len(verticals), 19)
+        self.assertEqual([line[0][0] for line in verticals if line[2]], [5, 10, 15])
+
+    def test_isometric_lines_stay_on_the_page_at_sixty_degrees(self):
+        import math
+        from cutline.design_tools import grid_lines
+        lines = grid_lines(50, 40, 10, style="isometric")
+        self.assertTrue(lines)
+        for (x1, y1), (x2, y2), _ in lines:
+            for x, y in ((x1, y1), (x2, y2)):
+                self.assertTrue(-1e-9 <= x <= 50 + 1e-9 and -1e-9 <= y <= 40 + 1e-9)
+            if y1 != y2:
+                self.assertAlmostEqual(abs(math.degrees(math.atan2(y2 - y1, x2 - x1))) % 180 in (60.0, 120.0) or
+                                       round(abs(math.degrees(math.atan2(y2 - y1, x2 - x1))), 6) in (60.0, 120.0), True)
+
+    def test_degenerate_grids_draw_nothing(self):
+        from cutline.design_tools import grid_lines
+        self.assertEqual(grid_lines(0, 10, 5), [])
+        self.assertEqual(grid_lines(10, 10, 0), [])
+
+
+class TestRulerGuides(unittest.TestCase):
+    def test_guides_are_added_moved_and_removed_by_dropping_them_off_the_page(self):
+        from cutline.design_tools import guide_at, place_guide
+        guides = place_guide((), None, "h", 50, 200, 100)
+        self.assertEqual(guides, (("h", 50),))
+        guides = place_guide(guides, None, "v", 120.123456, 200, 100)
+        self.assertEqual(guides[1], ("v", 120.1235))
+        self.assertEqual(guide_at(guides, (5, 51), 2), 0)
+        self.assertEqual(guide_at(guides, (121, 5), 2), 1)
+        self.assertIsNone(guide_at(guides, (60, 60), 2))
+        guides = place_guide(guides, 0, "h", 70, 200, 100)
+        self.assertEqual(guides[0], ("h", 70))
+        self.assertEqual(place_guide(guides, 0, "h", -3, 200, 100), (("v", 120.1235),))
+        self.assertEqual(place_guide(guides, None, "v", 250, 200, 100), guides, "a new guide dropped off the page is not added")
+
+
+class TestHandles(unittest.TestCase):
+    def test_radius_handle_sits_on_the_top_edge_and_drags_to_a_radius(self):
+        from cutline.design_tools import radius_at, radius_handle
+        card = model.Shape("Rounded rectangle", 10, 20, 60, 80, radius=3)
+        self.assertEqual(radius_handle((card,), (0,)), (13, 20))
+        self.assertIsNone(radius_handle((model.Shape("Rectangle"),), (0,)))
+        self.assertIsNone(radius_handle((card, card), (0, 1)))
+        self.assertEqual(radius_at(card, (18, 25)), 8)
+        self.assertEqual(radius_at(card, (500, 25)), 30, "no more than half the short side")
+        self.assertEqual(radius_at(card, (0, 25)), 0)
+
+    def test_stretch_factor_follows_one_axis(self):
+        from cutline.design_tools import stretch_factor
+        self.assertEqual(stretch_factor((50, 10), (75, 99), (0, 10), 0), 1.5)
+        self.assertEqual(stretch_factor((5, 10), (5, 30), (5, 10), 1), 1)

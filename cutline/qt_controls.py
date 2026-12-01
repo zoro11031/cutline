@@ -372,9 +372,13 @@ QListWidget[role="designObjects"]::item:hover:!selected {
     background: @hover_surface;
 }
 QPushButton[role="holder"]:checked {
-    background: @accent;
-    color: @accent_text;
+    /* A scope, not an action: the selection tint, so the filled accent stays
+       reserved for the one primary action (Send to Cutter). */
+    background: @design_selection;
+    color: palette(button-text);
+    border: 1px solid @accent;
     border-radius: 4px;
+    font-weight: 600;
 }
 QPushButton:disabled { background: @disabled_button; color: @disabled_text; }
 QComboBox:disabled { background: @disabled_button; color: @disabled_text; }
@@ -510,6 +514,23 @@ def _legible(preferred, background):
     return max((QColor("black"), QColor("white")), key=lambda color: _contrast(color, background))
 
 
+def _dimmest_legible(text, background, minimum=4.6):
+    """The colour nearest the background, on the line toward the text, that
+    still reads at the minimum contrast. Disabled controls stay legible but
+    look clearly different from enabled ones; a fixed mix toward the text
+    left them nearly identical on a high-contrast theme."""
+    if _contrast(text, background) <= minimum:
+        return text
+    low, high = 0.0, 1.0
+    for _ in range(24):
+        middle = (low + high) / 2
+        if _contrast(_mix(background, text, middle), background) >= minimum:
+            high = middle
+        else:
+            low = middle
+    return _mix(background, text, high)
+
+
 def _control_edge(surface, text):
     """An outline between the surface and its text, just far enough toward
     the text to reach the 3:1 that a control's boundary needs. A theme's
@@ -546,8 +567,7 @@ def workspace_style(palette, base_pt=None):
     pt = max(9.0, pt)
 
     label = _legible(palette.color(active, role.ButtonText), button)
-    subdued = _mix(button, label, 0.72)
-    disabled = subdued if _contrast(subdued, button) >= 4.5 else label
+    disabled = _dimmest_legible(label, button)
 
     accent = accent_color(palette)
     accent_hover = accent.lighter(114) if dark else accent.darker(110)

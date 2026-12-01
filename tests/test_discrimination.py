@@ -19,7 +19,7 @@ import io
 import unittest
 from unittest import mock
 
-from cutline import (actions, calibration, config, corner_test, pixscan, cutters, editor_model, graphtec, job, regmarks, rfcomm, sheet,
+from cutline import (actions, calibration, config, corner_test, design_tools, pixscan, cutters, editor_model, graphtec, job, regmarks, rfcomm, sheet,
                          starting_guide, sticker_print, testcut, tooling, transport, verify)
 
 
@@ -205,6 +205,12 @@ CASES += tuple(
       "tests.test_actions.TestStagedPasses.test_light_passes_below_the_total_are_allowed"])
     for stub, description in ((lambda *a: None, "every light pass count accepted"),
                               (lambda key, s: "refused", "every light pass count refused"))
+)
+
+CASES += tuple(
+    (design_tools, "drop_refusal", stub, description, ["tests.test_guards.TestDroppedProjectGuard"])
+    for stub, description in ((lambda *a: "", "every dropped project mix accepted"),
+                              (lambda *a: "Drop a project on its own.", "every drop refused"))
 )
 
 CASES += tuple(

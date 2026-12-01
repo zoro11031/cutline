@@ -91,6 +91,29 @@ class TestEditorModel(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "closed shape"):
             editor_model.offset_shape(editor_model.Shape("Line"), 2.0)
 
+    def test_offset_copies_adds_one_copy_per_closed_shape_and_selects_them(self):
+        shapes = (editor_model.Shape("Rectangle", 30, 40, 20, 10),
+                  editor_model.Shape("Line", 0, 0, 10, 0),
+                  editor_model.Shape("Ellipse", 80, 40, 20, 20))
+        result, selected = editor_model.offset_copies(shapes, (0, 1, 2), 2.0)
+        self.assertEqual(result[:3], shapes)
+        self.assertEqual(len(result), 5)
+        self.assertEqual(tuple(selected), (3, 4))
+        self.assertEqual(editor_model.bounds((result[3],)), editor_model.geometry.Rect(28, 38, 24, 14))
+
+    def test_internal_offset_always_insets_whatever_the_sign(self):
+        shape = editor_model.Shape("Rectangle", 30, 40, 20, 10)
+        for distance in (2.0, -2.0):
+            with self.subTest(distance=distance):
+                result, _ = editor_model.offset_copies((shape,), (0,), distance, internal=True)
+                self.assertEqual(editor_model.bounds((result[1],)), editor_model.geometry.Rect(32, 42, 16, 6))
+
+    def test_offset_copies_needs_a_closed_shape(self):
+        with self.assertRaisesRegex(ValueError, "Select a closed shape"):
+            editor_model.offset_copies((editor_model.Shape("Line"),), (0,), 2.0)
+        with self.assertRaisesRegex(ValueError, "Select a closed shape"):
+            editor_model.offset_copies((editor_model.Shape("Rectangle"),), (), 2.0)
+
     def test_shapes_go_through_the_checked_job_pipeline(self):
         shapes = tuple(editor_model.Shape(kind, x=40 + i * 47)
                        for i, kind in enumerate(editor_model.KINDS))
@@ -476,3 +499,12 @@ class TestObjectNamesLocksAndGroups(unittest.TestCase):
         self.assertEqual(editor_model.object_display_name(cards, 0, unit="in"), "Path 1 · 2.48 × 3.46 in")
         single = (editor_model.Shape("Rectangle", 0, 0, 40, 30),)
         self.assertEqual(editor_model.object_display_name(single, 0), "Rectangle · 40 × 30")
+
+
+class TestCardShapes(unittest.TestCase):
+    def test_generated_cards_are_named_in_slot_order(self):
+        from cutline import template
+        paths = (template.CutPath(((0, 0), (10, 0), (10, 10), (0, 10)), True),
+                 template.CutPath(((20, 0), (30, 0), (30, 10), (20, 10)), True))
+        self.assertEqual([s.name for s in editor_model.card_shapes(paths, 2)], ["Card 1", "Card 2"])
+        self.assertEqual([s.name for s in editor_model.card_shapes(paths, 3)], ["", ""])

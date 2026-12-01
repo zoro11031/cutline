@@ -9,12 +9,12 @@ import threading
 import cairo
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango
 
-from . import config, design_text, editor_model, geometry, graphtec, importer, path_edit, regmarks, sticker_assets, sticker_print, sticker_trace, template
+from . import config, design_text, design_tools, editor_model, geometry, graphtec, importer, path_edit, regmarks, sticker_assets, sticker_print, sticker_trace, template, transforms
 from .design_tools import (ALIGNMENT_ROWS, CLICK_PATH_TOOLS, COMMAND_ICONS, OBJECT_ICONS, PANEL_ICONS, ROTATE_MODES, SCALE_MODES,
                            GTK_TOOL_GROUPS as TOOL_GROUPS, GTK_TOOL_KEYS as TOOL_KEYS, GTK_TOOL_NAMES as TOOL_NAMES,
                            GTK_TOOLS as TOOLS, TRANSFORM_FIELDS, TRANSFORM_ICONS, TRANSFORM_MODES,
-                           RotationHandle, constrain_angle, contextual_hint, rotation_handle, scale_from_corner,
-                           segment_measurement)
+                           HANDLE_ROTATE_MODES, HANDLE_SCALE_MODES, RotationHandle, constrain_angle, contextual_hint, radius_at, radius_handle,
+                           rotation_handle, scale_from_corner, segment_measurement, stretch_factor)
 from .editor_canvas import DesignCanvas, draw_strokes
 from .editor_model import (ACTIONS, ALIGNMENTS,
                            History, Registration, Shape,
@@ -36,7 +36,7 @@ class Drag:
     start_pan: tuple[float, float] | None = None
     rotation: RotationHandle | None = None
     angle: float = 0
-    scale_anchor: tuple[float, float] | None = None
+    scale_anchor: tuple | None = None  # a corner, or (anchor, axis) for a side stretch
 
 
 def panel(width):
@@ -222,6 +222,9 @@ class DesignWorkspace:
         self.selected_node = None
         self.measurement = None
         self.rotation_centre = None
+        self.guide_preview = None
+        self.trace_area = None        # (left, top, right, bottom) in 0..1 of the selected image
+        self.tracing_area = False
         self.knife = None
         self.eraser_stroke = []
         self.collapsed_groups = set()
@@ -346,6 +349,9 @@ class DesignWorkspace:
 
         self.canvas = DesignCanvas(self)
         self.canvas.set_cursor_from_name('default')
+        file_drop = Gtk.DropTarget.new(Gdk.FileList, Gdk.DragAction.COPY)
+        file_drop.connect('drop', self.files_dropped)
+        self.canvas.add_controller(file_drop)
         properties = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         self.inspector = Gtk.Stack(vexpand=True)
         self._panels = (
@@ -353,6 +359,7 @@ class DesignWorkspace:
             ('transform', 'Transform', self.transform_panel),
             ('replicate', 'Replicate', self.replicate_panel),
             ('line', 'Line and Fill', self.style_panel),
+            ('trace', 'Trace', self.trace_panel),
         )
         for key, label, build in self._panels:
             scroll, content = panel(260)
@@ -886,11 +893,32 @@ class DesignWorkspace:
         self.print_margin.set_tooltip_text('Set the margin you use on your printer.')
         self.print_margin.connect('value-changed', lambda *_: self.canvas.queue_draw())
         self.show_rulers = self.view_toggle(inspector, 'Show Rulers', state['rulers'], 'rulers')
+        self.show_rulers.set_tooltip_text('Show rulers. Drag from a ruler to add a guide; drag a guide back onto it to remove it.')
         self.snap = self.view_toggle(inspector, 'Snap to Grid', state['snap'], 'snap')
         self.smart_snap = self.view_toggle(inspector, 'Enable Smart Snapping', state['smart_snap'], 'smart_snap')
         self.smart_snap.set_tooltip_text('Line up moving shapes with nearby edges or centers.')
         self.grid_spacing = self.spin(inspector, 'Spacing (mm)', 0.5, 100, 5, step=0.5)
         self.grid_spacing.connect('value-changed', lambda *_: self.canvas.queue_draw())
+        self.grid_divisions = self.spin(inspector, 'Divisions', 1, 10, 1, step=1, digits=0)
+        self.grid_divisions.connect('value-changed', lambda *_: self.canvas.queue_draw())
+        style_row = Gtk.Box(spacing=6)
+        style_row.append(Gtk.Label(label='Grid style', xalign=0, hexpand=True))
+        self.grid_style = Gtk.DropDown.new_from_strings(list(design_tools.GRID_STYLES.values()))
+        self.grid_style.update_property([Gtk.AccessibleProperty.LABEL], ['Grid style'])
+        self.grid_style.connect('notify::selected', lambda *_: self.canvas.queue_draw())
+        style_row.append(self.grid_style)
+        inspector.append(style_row)
+        color_row = Gtk.Box(spacing=6)
+        color_row.append(Gtk.Label(label='Grid color', xalign=0, hexpand=True))
+        self.grid_color = Gtk.ColorDialogButton(dialog=Gtk.ColorDialog(with_alpha=False))
+        grid_rgba = Gdk.RGBA()
+        grid_rgba.parse('#dce1e5')
+        self.grid_color.set_rgba(grid_rgba)
+        self.grid_color.connect('notify::rgba', lambda *_: self.canvas.queue_draw())
+        color_row.append(self.grid_color)
+        inspector.append(color_row)
+        self.crosshairs = self.view_toggle(inspector, 'Crosshairs', False)
+        self.crosshairs.set_tooltip_text('Lines through the pointer across the whole page.')
 
     def view_toggle(self, parent, label, active=False, state_key=None):
         toggle = Gtk.CheckButton(label=label, active=active)
@@ -985,6 +1013,86 @@ class DesignWorkspace:
             self.flips[field] = toggle
         self.fields['radius'] = self.spin(advanced, 'Corner radius (mm)', 0, 1000, 0, digits=3)
         self.fields['radius'].connect('value-changed', self.change_field, 'radius')
+        self.build_advanced_transform(advanced)
+
+    def build_advanced_transform(self, advanced):
+        """Studio's Transform panel beyond position and size, as in Qt's
+        Advanced Transform: Move By, Rotate By, Scale, and Shear."""
+        buttons = {}
+
+        def row(*widgets):
+            box = Gtk.Box(spacing=4, homogeneous=False)
+            for widget in widgets:
+                box.append(widget)
+            advanced.append(box)
+
+        def action(label, operation, *values):
+            button = Gtk.Button(label=label, hexpand=True)
+            button.connect('clicked', lambda *_: self.apply_transform(
+                operation, *(value() if callable(value) else value for value in values)))
+            buttons[label] = button
+            return button
+
+        def number(label, low, high, value, step, digits):
+            spin = Gtk.SpinButton.new_with_range(low, high, step)
+            spin.set_value(value)
+            spin.set_digits(digits)
+            spin.set_numeric(True)
+            spin.set_hexpand(True)
+            # Narrow enough that two fit the 260 px panel.
+            spin.set_width_chars(4)
+            spin.update_property([Gtk.AccessibleProperty.LABEL], [label])
+            spin.set_tooltip_text(label)
+            return spin
+
+        self.heading(advanced, 'Move')
+        move_x = number('Move by X (mm)', -1000, 1000, 0, 1, 2)
+        move_y = number('Move by Y (mm)', -1000, 1000, 0, 1, 2)
+        row(move_x, move_y)
+        row(action('Move By', transforms.move_by, move_x.get_value, move_y.get_value))
+
+        self.heading(advanced, 'Rotate')
+        centre = lambda: self.rotation_centre  # noqa: E731
+        presets = [action(f'{angle:+g}°', transforms.rotate_by, angle, centre) for angle in (-90, -45, 45, 90, 180)]
+        row(*presets[:3])
+        row(*presets[3:])
+        rotate = number('Rotate By (°)', -360, 360, 0, 5, 2)
+        row(rotate, action('Rotate By', transforms.rotate_by, rotate.get_value, centre))
+        self.centre_check = Gtk.CheckButton(label='Center of rotation (O)')
+        self.centre_check.set_tooltip_text('Show a crosshair you can drag; rotations turn about it.')
+        self.centre_check.connect('toggled', lambda check: self.set_rotation_centre(check.get_active()))
+        advanced.append(self.centre_check)
+
+        self.heading(advanced, 'Scale')
+        steps = [action(f'{percent}%', transforms.scale_by, percent) for percent in (50, 90, 110, 200)]
+        row(*steps[:2])
+        row(*steps[2:])
+        scale = number('Scale (%)', 1, 1000, 100, 5, 1)
+        row(scale, action('Scale', transforms.scale_by, scale.get_value))
+
+        self.heading(advanced, 'Shear')
+        shear_h = number('Horizontal shear (°)', -80, 80, 0, 1, 1)
+        shear_v = number('Vertical shear (°)', -80, 80, 0, 1, 1)
+        row(shear_h, shear_v)
+        row(action('Shear', transforms.shear, shear_h.get_value, shear_v.get_value))
+        self.advanced_transform = {'buttons': buttons, 'move_x': move_x, 'move_y': move_y, 'rotate': rotate,
+                                   'scale': scale, 'shear_h': shear_h, 'shear_v': shear_v}
+
+    def apply_transform(self, operation, *args, **kwargs):
+        """One shared transforms operation on the selection, as one undo step."""
+        selection = self.selected_indices()
+        if self.refuse_locked(selection):
+            return
+        try:
+            result = operation(self.project.shapes, selection, *args, **kwargs)
+        except ValueError as error:
+            self.show_message(str(error), level='warning')
+            return
+        if isinstance(result, tuple) and len(result) == 2 and isinstance(result[1], tuple):
+            shapes, made = result
+            self.commit(shapes, made or selection)
+        else:
+            self.commit(result, selection)
 
     def build_origin_grid(self):
         overlay = Gtk.Overlay()
@@ -1120,8 +1228,7 @@ class DesignWorkspace:
             command(view, label, name, lambda toggle=field: toggle.set_active(not toggle.get_active()), field=field)
         command(view, 'Grid Options…', 'grid-options', lambda: self.show_page_options(self.show_grid))
         command(view, 'Registration Marks…', 'registration', lambda: self.show_page_options(self.mark_pattern))
-        command(view, 'Show Design Page Settings…', 'page-options', lambda: self.open_panel(0),
-                '<Control>F1')
+        command(view, 'Show Design Page Settings…', 'page-options', lambda: self.open_panel(0))
         command(view, 'Switch to Send', 'send', lambda: self.send_workspace.emit('clicked'), '<Control>F2')
 
         panels = Gio.Menu()
@@ -1175,11 +1282,24 @@ class DesignWorkspace:
             command(modify, operation, operation.lower().replace(' ', '-'),
                     lambda name=operation: self.modify_shapes(name))
         command(objects, 'Add or Edit Text…', 'text', self.text_dialog)
+        command(objects, 'Text to Path…', 'text-to-path', self.text_to_path_dialog)
+        command(objects, 'Release Path', 'release-path', self.release_text_path)
         command(objects, 'Trace and Bleed…', 'trace-sticker', self.trace_sticker)
+        help_menu = Gio.Menu()
+        for label, name, method in (('Setup Guide', 'setup-guide', 'show_setup_guide'),
+                                    ('Troubleshoot a Cut…', 'troubleshoot-cut', 'troubleshoot_cut')):
+            if callable(getattr(self.parent, method, None)):
+                command(help_menu, label, name, lambda method=method: getattr(self.parent, method)())
         menus = Gio.Menu()
         for title, menu in (('_File', files), ('_Edit', edit), ('_View', view),
                             ('_Panels', panels), ('_Object', objects)):
             menus.append_submenu(title, menu)
+        # Send's own Cutter menu: its actions live on the workspace stack, so
+        # they resolve here too and switch to Send before they run.
+        cutter = getattr(self.parent, 'cutter_menu_model', None)
+        if isinstance(cutter, Gio.MenuModel):
+            menus.append_submenu('_Cutter', cutter)
+        menus.append_submenu('_Help', help_menu)
         return Gtk.PopoverMenuBar.new_from_model(menus)
 
     def show_page_options(self, field):
@@ -1274,27 +1394,38 @@ class DesignWorkspace:
     def offset_selection(self):
         if not self.selected_indices():
             return
-        dialog = Adw.AlertDialog(heading='Offset', body='Use a negative distance to inset the shape.')
-        options = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        dialog = Adw.AlertDialog(heading='Offset',
+                                 body='Positive outlines the shape; negative or Internal Offset insets it.')
+        options = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         amount = self.spin(options, 'Distance (mm)', -20, 20, 1)
+        corners_row = Gtk.Box(spacing=6)
+        corners_row.append(Gtk.Label(label='Corners', xalign=0, hexpand=True))
+        corners = Gtk.DropDown.new_from_strings(['Corner', 'Round'])
+        corners.update_property([Gtk.AccessibleProperty.LABEL], ['Corners'])
+        corners_row.append(corners)
+        options.append(corners_row)
         protect_settings_wheel(options)
         dialog.set_extra_child(options)
         dialog.add_response('cancel', 'Cancel')
-        dialog.add_response('offset', 'Create Offset')
+        dialog.add_response('internal', 'Internal Offset')
+        dialog.add_response('offset', 'Apply Offset')
         dialog.set_close_response('cancel')
         dialog.set_default_response('offset')
         dialog.set_response_appearance('offset', Adw.ResponseAppearance.SUGGESTED)
 
-        def apply(*_):
-            before = self.project.shapes
+        def apply(_dialog, response):
+            join = ('corner', 'round')[corners.get_selected()]
             try:
-                copies = tuple(editor_model.offset_shape(before[i], amount.get_value()) for i in self.selected_indices())
+                shapes, made = editor_model.offset_copies(self.project.shapes, self.selected_indices(),
+                                                          amount.get_value(), join, internal=response == 'internal')
             except ValueError as error:
-                self.status.set_text(str(error))
+                self.show_message(str(error), level='warning')
             else:
-                self.commit(before + copies, range(len(before), len(before) + len(copies)))
+                self.commit(shapes, made)
 
         dialog.connect('response::offset', apply)
+        dialog.connect('response::internal', apply)
+        self.offset_dialog = dialog
         dialog.present(self.parent)
 
     def modify_shapes(self, operation):
@@ -1339,6 +1470,23 @@ class DesignWorkspace:
         fonts.update_property([Gtk.AccessibleProperty.LABEL], ['Font'])
         form.append(fonts)
         size = self.spin(form, 'Size (mm)', 1, 100, spec.size_mm if spec else self.type_size.get_value())
+        # Studio's Text Style options, as Qt's Text Style panel has them.
+        styles = Gtk.Box(spacing=12)
+        bold = Gtk.CheckButton(label='Bold', active=bool(spec and spec.bold))
+        italic = Gtk.CheckButton(label='Italic', active=bool(spec and spec.italic))
+        align = Gtk.DropDown.new_from_strings(['Left', 'Center', 'Right'])
+        align.update_property([Gtk.AccessibleProperty.LABEL], ['Alignment'])
+        align.set_selected(editor_model.TEXT_ALIGNMENTS.index(spec.align) if spec
+                           else self.type_align.get_selected())
+        for widget in (bold, italic, align):
+            styles.append(widget)
+        form.append(styles)
+        char_spacing = self.spin(form, 'Character spacing (%)', 10, 500, spec.char_spacing if spec else 100,
+                                 step=5, digits=0)
+        line_spacing = self.spin(form, 'Line spacing (%)', 10, 500, spec.line_spacing if spec else 100,
+                                 step=5, digits=0)
+        wrap = self.spin(form, 'Box width (mm, 0 for no wrap)', 0, 1000, spec.wrap_mm if spec else 0,
+                         step=5, digits=1)
         status = Gtk.Label(label=notice, xalign=0, wrap=True)
         fonts.connect('notify::selected', lambda *_: status.set_text(''))
         form.append(status)
@@ -1347,9 +1495,12 @@ class DesignWorkspace:
         def apply(_button):
             buffer = value.get_buffer()
             text = buffer.get_text(*buffer.get_bounds(), False)
-            updated = (replace(spec, value=text, family=families[fonts.get_selected()], size_mm=size.get_value())
-                       if spec else editor_model.TextSpec(text, families[fonts.get_selected()], size.get_value(),
-                            align=('left', 'center', 'right')[self.type_align.get_selected()]))
+            style = dict(family=families[fonts.get_selected()], size_mm=size.get_value(),
+                         bold=bold.get_active(), italic=italic.get_active(),
+                         align=editor_model.TEXT_ALIGNMENTS[align.get_selected()],
+                         char_spacing=char_spacing.get_value(), line_spacing=line_spacing.get_value(),
+                         wrap_mm=wrap.get_value())
+            updated = (replace(spec, value=text, **style) if spec else editor_model.TextSpec(text, **style))
             try:
                 shapes, selected = design_text.edit(self.project, updated, selection[0] if spec else None)
                 if at is not None and not spec:
@@ -1364,18 +1515,21 @@ class DesignWorkspace:
         button = Gtk.Button(label='Apply' if spec else 'Add', css_classes=['suggested-action'])
         button.connect('clicked', apply)
         header.pack_end(button)
+        self.text_dialog_parts = dict(dialog=dialog, value=value, bold=bold, italic=italic, align=align,
+                                      char_spacing=char_spacing, line_spacing=line_spacing, wrap=wrap,
+                                      apply=button)
         dialog.present(self.parent)
         value.grab_focus()
 
     def place_sticker(self):
-        def opened(path):
-            project = self.project
-            shape = sticker_trace.place(path, project.width, project.height)
-            self.commit((*project.shapes, shape), (len(project.shapes),))
-            self.status.set_text('Select Trace and Bleed to create the cut outline.')
-
-        self.file_dialog('Place Sticker Image', opened,
+        self.file_dialog('Place Sticker Image', self.place_image_path,
                          filters=('*.png', '*.PNG', '*.jpg', '*.JPG', '*.jpeg', '*.JPEG', '*.webp', '*.WEBP'))
+
+    def place_image_path(self, path):
+        project = self.project
+        shape = sticker_trace.place(path, project.width, project.height)
+        self.commit((*project.shapes, shape), (len(project.shapes),))
+        self.status.set_text('Select Trace and Bleed to create the cut outline.')
 
     def trace_sticker(self):
         selection = self.selected_indices()
@@ -1472,6 +1626,158 @@ class DesignWorkspace:
         self.column_gap = self.spin(inspector, 'Column Spacing (mm)', 0, 1000, 2)
         self.row_gap = self.spin(inspector, 'Row Spacing (mm)', 0, 1000, 2)
         self.replicate_button = self.button(inspector, 'Replicate Selection', self.replicate_selection)
+
+        # Studio's presets, from the list Qt uses too, in one picker rather
+        # than a wall of buttons.
+        self.heading(inspector, 'Presets')
+        self.replicate_gap = self.spin(inspector, 'Spacing (mm)', 0, 1000, 1)
+        labels = [name for name, *_ in transforms.REPLICATE_PRESETS] + ['Fill Page']
+        self.replicate_preset = Gtk.DropDown.new_from_strings(labels)
+        self.replicate_preset.update_property([Gtk.AccessibleProperty.LABEL], ['Preset'])
+        inspector.append(self.replicate_preset)
+        self.preset_button = self.button(inspector, 'Apply Preset', lambda *_: self.apply_replicate_preset())
+
+        self.heading(inspector, 'In a direction')
+        self.copies = self.spin(inspector, 'Copies', 1, 100, 3, step=1, digits=0)
+        self.copy_gap = self.spin(inspector, 'Distance (mm)', 0, 1000, 2)
+        self.copy_angle = self.spin(inspector, 'Direction (°)', -360, 360, 0, step=15, digits=1)
+        self.copy_angle.set_tooltip_text('0° to the right, 90° downward.')
+        self.direction_button = self.button(inspector, 'Replicate in Direction', lambda *_: self.apply_transform(
+            transforms.replicate_direction, int(self.copies.get_value()), self.copy_gap.get_value(),
+            self.copy_angle.get_value()))
+
+        self.heading(inspector, 'Along a path')
+        self.path_copies = self.spin(inspector, 'Copies', 1, 200, 6, step=1, digits=0)
+        self.path_rotate = Gtk.CheckButton(label='Turn to follow the path', active=True)
+        inspector.append(self.path_rotate)
+        self.path_button = self.button(inspector, 'Place on Path', lambda *_: self.place_on_path())
+        self.path_button.set_tooltip_text('Select the object and the path; the front-most selected object is the path.')
+
+    def text_to_path_dialog(self):
+        """Studio's Text to Path: the selected text set on the selected line."""
+        dialog = Adw.AlertDialog(heading='Text to Path',
+                                 body='Positive offset lifts the text above the line; negative drops it below.')
+        options = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        offset = self.spin(options, 'Offset (mm)', -100, 100, 0, step=0.5)
+        start = self.spin(options, 'Start (mm)', 0, 10000, 0, step=1, digits=1)
+        protect_settings_wheel(options)
+        dialog.set_extra_child(options)
+        dialog.add_response('cancel', 'Cancel')
+        dialog.add_response('apply', 'Set on Path')
+        dialog.set_close_response('cancel')
+        dialog.set_default_response('apply')
+        dialog.set_response_appearance('apply', Adw.ResponseAppearance.SUGGESTED)
+
+        def apply(*_):
+            try:
+                shapes, selected = design_text.set_on_path(self.project.shapes, self.selected_indices(),
+                                                           offset.get_value(), start.get_value())
+            except ValueError as error:
+                self.show_message(str(error), level='warning')
+                return
+            self.commit(shapes, selected)
+            self.show_message(design_text.PATH_NOTICE)
+
+        dialog.connect('response::apply', apply)
+        self.text_path_dialog = dialog
+        dialog.present(self.parent)
+
+    def release_text_path(self):
+        try:
+            shapes, selected = design_text.release_path(self.project.shapes, self.selected_indices())
+        except ValueError as error:
+            self.show_message(str(error), level='warning')
+            return
+        self.commit(shapes, selected)
+
+    def trace_panel(self, inspector):
+        """Studio's Trace panel, as in Qt: what to trace, how, and a yellow
+        preview of what the trace will outline."""
+        self.heading(inspector, 'Trace')
+        inspector.append(Gtk.Label(label='Select a placed image, then choose a trace style.', xalign=0,
+                                   wrap=True, css_classes=['dim-label', 'caption']))
+        # Stacked: side by side, the two labels need 300 px of a 260 px panel.
+        area = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        self.trace_area_button = Gtk.Button(label='Select Trace Area')
+        self.trace_area_button.connect('clicked', lambda *_: self.begin_trace_area())
+        self.trace_area_clear = Gtk.Button(label='Whole Image')
+        self.trace_area_clear.connect('clicked', lambda *_: self.clear_trace_area())
+        area.append(self.trace_area_button)
+        area.append(self.trace_area_clear)
+        inspector.append(area)
+        self.trace_threshold = self.spin(inspector, 'Threshold', 1, 254, 128, step=1, digits=0)
+        self.trace_high_pass = Gtk.CheckButton(label='High pass filter')
+        inspector.append(self.trace_high_pass)
+        self.trace_smoothing = self.spin(inspector, 'Scale (smoothing)', 0, 10, 0, step=0.5, digits=1)
+        self.trace_preview = Gtk.CheckButton(label='Show trace preview', active=True)
+        inspector.append(self.trace_preview)
+        for widget, signal in ((self.trace_threshold, 'value-changed'), (self.trace_smoothing, 'value-changed'),
+                               (self.trace_high_pass, 'toggled'), (self.trace_preview, 'toggled')):
+            widget.connect(signal, lambda *_: self.canvas.queue_draw())
+        self.trace_styles = {}
+        for style in sticker_trace.TRACE_STYLES:
+            button = Gtk.Button(label=style)
+            button.connect('clicked', lambda *_, style=style: self.trace_image(style))
+            inspector.append(button)
+            self.trace_styles[style] = button
+        self.trace_bleed_button = self.button(inspector, 'Trace and Bleed…', lambda *_: self.trace_sticker())
+        self.trace_bleed_button.set_tooltip_text("Print & Cut stickers: trace the image's own cut line "
+                                                 "with a print bleed.")
+        self.trace_controls = (self.trace_area_button, self.trace_area_clear, self.trace_threshold,
+                               self.trace_high_pass, self.trace_smoothing, self.trace_preview,
+                               *self.trace_styles.values(), self.trace_bleed_button)
+
+    def traced_image(self):
+        selection = self.selected_indices()
+        shape = self.project.shapes[selection[0]] if len(selection) == 1 else None
+        return shape if shape is not None and shape.sticker else None
+
+    def trace_settings(self):
+        return dict(area=self.trace_area, threshold=int(self.trace_threshold.get_value()),
+                    high_pass=self.trace_high_pass.get_active(), smoothing=self.trace_smoothing.get_value())
+
+    def trace_image(self, style):
+        selection = self.selected_indices()
+        if self.traced_image() is None:
+            self.show_message('Select one placed image to trace.', level='warning')
+            return
+        try:
+            shapes, made = sticker_trace.apply_trace(self.project.shapes, selection[0], style=style,
+                                                     **self.trace_settings())
+        except ValueError as error:
+            self.show_message(str(error), level='warning')
+            return
+        self.trace_area = None
+        self.commit(shapes, made)
+        self.show_message(f'{style}: {len(made)} cut line object(s) made.')
+
+    def begin_trace_area(self):
+        if self.traced_image() is None:
+            self.show_message('Select one placed image, then drag over the part to trace.', level='warning')
+            return
+        self.tracing_area = True
+        self.canvas.set_cursor_from_name('crosshair')
+        self.status.set_text('Drag over the part of the image to trace.')
+
+    def clear_trace_area(self):
+        self.trace_area = None
+        self.canvas.queue_draw()
+
+    def apply_replicate_preset(self):
+        label = self.replicate_preset.get_model().get_string(self.replicate_preset.get_selected())
+        if label == 'Fill Page':
+            self.apply_transform(transforms.fill_page, transforms.cut_area(self.project, self.cutter),
+                                 self.replicate_gap.get_value())
+        else:
+            self.apply_transform(transforms.replicate_preset, label, self.replicate_gap.get_value())
+
+    def place_on_path(self):
+        selection = self.selected_indices()
+        if len(selection) < 2:
+            self.show_message('Select the object to place and the path to place it on.', level='warning')
+            return
+        self.apply_transform(transforms.along_path, max(selection), int(self.path_copies.get_value()),
+                             rotate=self.path_rotate.get_active())
 
     def style_panel(self, inspector):
         self.heading(inspector, 'Line and Fill')
@@ -1919,6 +2225,14 @@ class DesignWorkspace:
         obj = shapes[indices[0]] if len(indices) == 1 else None
         can_trace = bool(obj and obj.sticker)
         self.trace_button.set_sensitive(can_trace)
+        texts = [i for i in indices if shapes[i].text]
+        self.menu_actions.lookup_action('text-to-path').set_enabled(len(indices) == 2 and len(texts) == 1)
+        self.menu_actions.lookup_action('release-path').set_enabled(bool(obj and obj.text and obj.text.path))
+        image = len(indices) == 1 and can_trace
+        for widget in self.trace_controls:
+            widget.set_sensitive(image)
+        if not image:
+            self.trace_area = None
         self.menu_actions.lookup_action('trace-sticker').set_enabled(can_trace)
         self.loading = True
         box = editor_model.bounds(shapes[i] for i in indices) if len(indices) > 1 else None
@@ -1974,6 +2288,8 @@ class DesignWorkspace:
         self.origin_grid.set_sensitive(bool(indices))
         if self.rotation_centre is not None and not indices:
             self.rotation_centre = None
+            if self.centre_check.get_active():
+                self.centre_check.set_active(False)
         self.menu_actions.lookup_action('rename-object').set_enabled(len(indices) == 1)
         self.menu_actions.lookup_action('toggle-lock').set_enabled(bool(indices))
         for btn in (self.duplicate, self.remove, self.duplicate_ribbon_button, self.delete_ribbon_button):
@@ -1983,6 +2299,9 @@ class DesignWorkspace:
         for name in ('paste', 'paste-front'):
             self.menu_actions.lookup_action(name).set_enabled(bool(self.clipboard))
         self.replicate_button.set_sensitive(bool(indices))
+        for widget in (self.preset_button, self.direction_button):
+            widget.set_sensitive(bool(indices))
+        self.path_button.set_sensitive(len(indices) >= 2)
         can_group = (len(indices) >= 2 and
                      (shapes[indices[0]].group is None or len({shapes[i].group for i in indices}) > 1))
         self.group_button.set_sensitive(can_group)
@@ -2008,7 +2327,7 @@ class DesignWorkspace:
             self.compact_selection.append_submenu('Align', align)
         self.trace_button.set_visible(can_trace)
         self.edit_text_ribbon_button.set_visible(bool(obj and obj.text))
-        for command in self.transform_buttons.values():
+        for command in (*self.transform_buttons.values(), *self.advanced_transform['buttons'].values()):
             command.set_sensitive(bool(indices))
         for option, command in self.alignment_buttons.items():
             space = option.startswith('Space ')
@@ -2277,7 +2596,7 @@ class DesignWorkspace:
     def fit(self, _button):
         self.canvas.pan = (0, 0)
         self.canvas.zoom = 1.0
-        self.zoom_readout.set_label('100%')
+        self.canvas.show_zoom()
         self.canvas.queue_draw()
 
     @property
@@ -2372,9 +2691,15 @@ class DesignWorkspace:
 
     def drag_begin(self, gesture, x, y):
         self.canvas.grab_focus()
+        raw_x, raw_y = x, y
         left, top, scale = self.canvas.viewport(self.canvas.get_width(), self.canvas.get_height())
         x, y = (x-left)/scale, (y-top)/scale
         mode = 'Hand' if self.space_pan else self.active_tool
+        if self.tracing_area:
+            self.drag = Drag('trace-area', x, y, scale)
+            return
+        if self.begin_guide(raw_x, raw_y, x, y, scale, mode):
+            return
         if mode == 'Measure':
             self.measurement = ((x, y), (x, y))
             self.drag = Drag('measure', x, y, scale)
@@ -2434,18 +2759,32 @@ class DesignWorkspace:
             self.drag = Drag('centre', x, y, scale, indices)
             self.canvas.set_cursor_from_name('grabbing')
             return
-        handle = rotation_handle(self.project.shapes, indices, scale) if mode in TRANSFORM_MODES else None
-        scale_anchor = handle.opposite_corner((x, y)) if handle and mode in SCALE_MODES else None
-        if handle and mode in ROTATE_MODES and handle.hit((x, y)):
+        handle = rotation_handle(self.project.shapes, indices, scale) if mode in ('Select', *TRANSFORM_MODES) else None
+        scale_anchor = handle.opposite_corner((x, y)) if handle and mode in HANDLE_SCALE_MODES else None
+        if handle and mode in HANDLE_ROTATE_MODES and handle.hit((x, y)):
             if self.refuse_locked(indices):
                 return
             self.drag = Drag('rotate', x, y, scale, indices, rotation=handle)
+            self.canvas.set_cursor_from_name('grabbing')
+            return
+        corner = radius_handle(self.project.shapes, indices) if mode in HANDLE_SCALE_MODES else None
+        if corner and math.dist(corner, (x, y)) <= 6 / scale:
+            if self.refuse_locked(indices):
+                return
+            self.drag = Drag('radius', x, y, scale, indices)
             self.canvas.set_cursor_from_name('grabbing')
             return
         if scale_anchor is not None:
             if self.refuse_locked(indices):
                 return
             self.drag = Drag('scale', x, y, scale, indices, scale_anchor=scale_anchor)
+            self.canvas.set_cursor_from_name('grabbing')
+            return
+        side = handle.side_at((x, y)) if handle and mode in HANDLE_SCALE_MODES else None
+        if side is not None:
+            if self.refuse_locked(indices):
+                return
+            self.drag = Drag('stretch', x, y, scale, indices, scale_anchor=side)
             self.canvas.set_cursor_from_name('grabbing')
             return
         for index in reversed(range(len(self.project.shapes))):
@@ -2557,8 +2896,29 @@ class DesignWorkspace:
         radius = self.shape_radius.get_value() if drag.mode == 'Rounded rectangle' else 3
         return Shape(drag.mode, left, top, w, h, radius=radius)
 
+    def begin_guide(self, raw_x, raw_y, x, y, scale, mode):
+        """Studio's guides: press in a ruler and drag one out, or grab one on
+        the page where no object is under the pointer."""
+        band = self.canvas.RULER_BAND if self.show_rulers.get_active() else 0
+        if band and (raw_y <= band) != (raw_x <= band):
+            self.drag = Drag('guide', x, y, scale, points=[None, 'h' if raw_y <= band else 'v', raw_x, raw_y])
+            return True
+        if mode != 'Select' or not self.show_guides.get_active():
+            return False
+        index = design_tools.guide_at(self.project.guides, (x, y), 4 / scale)
+        if index is None or any(shape.visible and editor_model.hit(shape, (x, y), 5 / scale)
+                                for shape in self.project.shapes):
+            return False
+        self.drag = Drag('guide', x, y, scale, points=[index, self.project.guides[index][0], raw_x, raw_y])
+        return True
+
     def drag_update(self, gesture, dx, dy, *, final=False):
         drag = self.drag
+        if drag is not None and drag.mode == 'guide':
+            orient = drag.points[1]
+            self.guide_preview = (orient, drag.y + dy / drag.scale if orient == 'h' else drag.x + dx / drag.scale)
+            self.canvas.queue_draw()
+            return
         if drag is None or (self.draft is None and abs(dx) + abs(dy) < 2):
             return
         x, y = drag.x + dx / drag.scale, drag.y + dy / drag.scale
@@ -2576,7 +2936,7 @@ class DesignWorkspace:
             self.eraser_stroke.append((x, y))
         elif drag.mode == 'pan':
             self.canvas.pan = drag.start_pan[0] + dx, drag.start_pan[1] + dy
-        elif drag.mode == 'marquee':
+        elif drag.mode in ('marquee', 'trace-area'):
             self.marquee = geometry.Rect(min(drag.x, x), min(drag.y, y),
                                          abs(x - drag.x), abs(y - drag.y))
         elif drag.mode == 'node':
@@ -2629,6 +2989,20 @@ class DesignWorkspace:
                     self.draft, drag.angle = None, 0
                 else:
                     self.draft, drag.angle = replace(base, shapes=rotated), angle
+        elif drag.mode == 'stretch':
+            anchor, axis = drag.scale_anchor
+            try:
+                stretched = path_edit.stretch_selection(base.shapes, drag.indices, anchor, axis,
+                                                        stretch_factor((drag.x, drag.y), (x, y), anchor, axis))
+            except ValueError:
+                self.draft = None
+            else:
+                self.draft = replace(base, shapes=stretched)
+        elif drag.mode == 'radius':
+            index = drag.indices[0]
+            shapes = list(base.shapes)
+            shapes[index] = replace(shapes[index], radius=radius_at(shapes[index], (x, y)))
+            self.draft = replace(base, shapes=tuple(shapes))
         elif drag.mode == 'scale':
             factor = scale_from_corner((drag.x, drag.y), (x, y), drag.scale_anchor)
             try:
@@ -2665,6 +3039,20 @@ class DesignWorkspace:
     def drag_end(self, gesture, dx, dy):
         if self.drag is None:
             return
+        if self.drag.mode == 'guide':
+            drag, self.drag, self.guide_preview = self.drag, None, None
+            index, orient, raw_x, raw_y = drag.points
+            band = self.canvas.RULER_BAND if self.show_rulers.get_active() else 0
+            on_ruler = band and ((raw_y + dy) <= band if orient == 'h' else (raw_x + dx) <= band)
+            position = -1.0 if on_ruler else (drag.y + dy / drag.scale if orient == 'h' else drag.x + dx / drag.scale)
+            project = self.project
+            guides = design_tools.place_guide(project.guides, index, orient, position, project.width, project.height)
+            if guides != project.guides:
+                self.show_guides.set_active(True)
+                self.history.commit(replace(project, guides=guides))
+                self.refresh_objects(self.selected_indices())
+            self.canvas.queue_draw()
+            return
         if dx or dy or self.drag.mode in ('rotate', 'scale', 'Freehand', 'Smooth Freehand', 'knife', 'erase'):
             self.drag_update(gesture, dx, dy, final=True)
         if self.drag.mode == 'knife':
@@ -2680,6 +3068,19 @@ class DesignWorkspace:
             return
         if self.drag.mode == 'centre':
             self.cancel_drag()
+            self.canvas.queue_draw()
+            return
+        if self.drag.mode == 'trace-area':
+            box = self.marquee
+            shape = self.traced_image()
+            self.cancel_drag()
+            self.tracing_area = False
+            self.canvas.set_cursor_from_name('default')
+            if shape is None or box is None or not box.w or not box.h:
+                self.show_message('Select one placed image, then drag over the part to trace.', level='warning')
+            else:
+                self.trace_area = sticker_trace.area_from_box(shape, (box.x, box.y, box.x + box.w, box.y + box.h))
+                self.refresh_status()
             self.canvas.queue_draw()
             return
         indices = self.selected_indices()
@@ -2706,7 +3107,7 @@ class DesignWorkspace:
             self.set_selection(indices)
 
     def cancel_drag(self, *_args):
-        if self.drag and self.drag.mode in ('rotate', 'scale', 'centre'):
+        if self.drag and self.drag.mode in ('rotate', 'scale', 'stretch', 'radius', 'centre'):
             self.refresh_cursor()
         self.drag = self.draft = self.marquee = self.knife = None
         self.eraser_stroke = []
@@ -2935,30 +3336,55 @@ class DesignWorkspace:
             self.show_message(str(error), level='warning')
 
     def open_project(self, _button):
-        def opened(path):
-            native_project = path.suffix.lower() == '.scc-template'
-            def replace_project(project, details=''):
-                def confirmed():
-                    self.replace_document(project, path if native_project else None, path.name)
-                    notice = design_text.unavailable_fonts(project) or details
-                    if notice:
-                        self.show_message(notice)
-                self.confirm_discard(confirmed)
-
-            def vector(drawing):
-                shapes, details = editor_model.editable_import(drawing)
-                size = drawing.page_size_mm or (self.project.width, self.project.height)
-                if not all(1 <= mm <= editor_model.SHAPE_LIMIT for mm in size):
-                    raise ValueError('Design supports page dimensions from 1 to 1,000 mm.')
-                replace_project(editor_model.Project(*size, shapes, mat=self.project.mat), details)
-
-            if native_project:
-                replace_project(load_project(path, legacy_registration=self.project.registration))
-            else:
-                self.load_vector(path, vector)
-
-        self.file_dialog('Open Design', opened, filters=('*.scc-template', '*.svg', '*.SVG',
+        self.file_dialog('Open Design', self.open_path, filters=('*.scc-template', '*.svg', '*.SVG',
                          '*.dxf', '*.DXF', '*.studio3', '*.STUDIO3'))
+
+    def open_path(self, path):
+        native_project = path.suffix.lower() == '.scc-template'
+        def replace_project(project, details=''):
+            def confirmed():
+                self.replace_document(project, path if native_project else None, path.name)
+                notice = design_text.unavailable_fonts(project) or details
+                if notice:
+                    self.show_message(notice)
+            self.confirm_discard(confirmed)
+
+        def vector(drawing):
+            shapes, details = editor_model.editable_import(drawing)
+            size = drawing.page_size_mm or (self.project.width, self.project.height)
+            if not all(1 <= mm <= editor_model.SHAPE_LIMIT for mm in size):
+                raise ValueError('Design supports page dimensions from 1 to 1,000 mm.')
+            replace_project(editor_model.Project(*size, shapes, mat=self.project.mat), details)
+
+        if native_project:
+            replace_project(load_project(path, legacy_registration=self.project.registration))
+        else:
+            self.load_vector(path, vector)
+
+    def files_dropped(self, _target, files, _x, _y):
+        paths = [Path(name) for name in (file.get_path() for file in files.get_files()) if name]
+        if not paths:
+            return False
+        # Return before a dialog (a page choice, Save Design?) can open.
+        GLib.idle_add(lambda: self.open_dropped(paths) and False)
+        return True
+
+    def open_dropped(self, paths):
+        """Files dropped on the canvas, opened by the command for each kind."""
+        drop = design_tools.sort_drop(paths)
+        if drop.refusal:
+            self.show_message(drop.refusal, level='warning')
+            return
+        commands = ([(self.open_path, drop.project)] if drop.project is not None else []) + \
+            [(self.import_art_path, path) for path in drop.artwork] + \
+            [(self.place_image_path, path) for path in drop.images]
+        for command, path in commands:
+            try:
+                command(path)
+            except (OSError, ValueError) as error:
+                self.show_message(f'Could not open {path.name}. {error}', level='warning')
+        if drop.notice:
+            self.show_message(drop.notice, level='warning')
 
     def replace_document(self, project, path=None, source=None):
         self.cancel_drag()
@@ -3012,11 +3438,13 @@ class DesignWorkspace:
             continuation()
 
     def import_vector(self, _button):
+        self.file_dialog('Import Artwork', self.import_art_path, filters=('*.svg','*.dxf','*.SVG','*.DXF','*.studio3','*.STUDIO3'))
+
+    def import_art_path(self, path):
         def opened(drawing):
             shapes, details = editor_model.editable_import(drawing)
             start = len(self.project.shapes)
             self.commit(self.project.shapes + shapes, range(start, start + len(shapes)))
             self.show_message(details)
 
-        self.file_dialog('Import Artwork', lambda path: self.load_vector(path, opened), filters=('*.svg','*.dxf','*.SVG','*.DXF','*.studio3','*.STUDIO3'))
-
+        self.load_vector(path, opened)
