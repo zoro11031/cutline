@@ -110,7 +110,10 @@ written with `TB72` and a distance adjustment written with `FB`, each read
 back with `TB71` or `FA` before Cutline reports success. A calibration sheet
 with eight crosses, saved as a one-page PDF at the paper's exact size by a
 standard-library writer, is scanned by its registration marks and cut with a
-square in each cross's corner; the distance lines are cut 200 mm apart
+square in each cross's corner. Each cross carries two rulers, ticked every
+0.5 mm within 3 mm of the centre and every 1 mm out to 5 mm: the X scale
+hangs below the horizontal arm, where the square's right edge meets it, and
+the Y scale points right of the vertical arm. The distance lines are cut 200 mm apart
 across and along the mat on an unregistered sheet. Readings taken with a
 correction already stored are added to it. Both sheets go through the usual
 job checks and are cut with no Cutline offset applied.

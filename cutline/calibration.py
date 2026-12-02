@@ -60,6 +60,12 @@ CROSS_ARM_MM = 20.0
 CROSS_LINE_MM = 0.5
 SQUARE_MM = 15.0
 TICK_MM = 10.0
+# Rulers on each cross, read against the cut square's edges: ticks every
+# 0.5 mm within ±3 mm of the centre and every 1 mm out to ±5 mm, longer at
+# whole millimetres and longest at 5 mm. Studio's readings span ±2 mm.
+RULER_FINE_MM, RULER_END_MM, RULER_TICK_W_MM = 3.0, 5.0, 0.1
+RULER_TICK_MM = {0.5: 0.8, 1: 1.4, 5: 2.4}
+RULER_CLEARANCE_MM = 0.15  # between the X and Y ticks in the lower-right quadrant
 EDGE_MM = 5.0              # keep test lines at least this far inside the sheet
 
 
@@ -494,7 +500,35 @@ BLACK, GREEN, GREY = (0, 0, 0), (0xd6, 0xf5, 0xc8), (0x44, 0x44, 0x44)
 INSTRUCTIONS = ("Print at 100 %, no fit-to-page. Cut it with Cutline's calibration cut.",
                 "X: how far each cut square's right edge sits right of the line (left is negative).",
                 "Y: how far its bottom edge sits below the line (above is negative).",
-                "Average the crosses and enter X and Y as measured.")
+                "Average the crosses and enter X and Y as measured.",
+                "Ruler ticks: every 0.5 mm near the centre, longer at each 1 mm, longest at 5 mm.")
+
+
+def ruler_ticks():
+    """(offset, length) for each tick on one arm, in mm from the cross centre.
+    The centre itself is the cross's other line."""
+    ticks = []
+    steps = round(RULER_END_MM * 2)
+    for half_mm in range(-steps, steps + 1):
+        offset = half_mm / 2
+        if offset == 0 or (abs(offset) > RULER_FINE_MM and half_mm % 2):
+            continue
+        if half_mm % 10 == 0:
+            length = RULER_TICK_MM[5]
+        elif half_mm % 2 == 0:
+            length = RULER_TICK_MM[1]
+        else:
+            length = RULER_TICK_MM[0.5]
+        if offset > 0:
+            # Lower-right quadrant: both scales meet. A tick starts at the
+            # arm's edge and stops short of the other scale's tick at the
+            # same offset; one too short to see is left out.
+            reach = offset - CROSS_LINE_MM / 2 - RULER_TICK_W_MM / 2 - RULER_CLEARANCE_MM
+            length = min(length, reach)
+            if length < 0.2:
+                continue
+        ticks.append((offset, length))
+    return tuple(ticks)
 
 
 def sheet_items(plan):
@@ -522,6 +556,13 @@ def sheet_items(plan):
         rects.append((t.x - SQUARE_MM, t.y - SQUARE_MM, SQUARE_MM, SQUARE_MM, GREEN))
         rects.append((t.x - w / 2, t.y - a, w, 2 * a, BLACK))
         rects.append((t.x - a, t.y - w / 2, 2 * a, w, BLACK))
+        # X scale hangs below the horizontal arm, where the square's right
+        # edge meets it from above; Y scale points right of the vertical arm.
+        # Neither touches the square in the upper-left quadrant.
+        tw = RULER_TICK_W_MM
+        for offset, length in ruler_ticks():
+            rects.append((t.x + offset - tw / 2, t.y + w / 2, tw, length, BLACK))
+            rects.append((t.x + w / 2, t.y + offset - tw / 2, length, tw, BLACK))
         texts.append((t.x + 3, t.y + 8, 4.0, str(t.number), BLACK))
     # Between the first two rows, well away from the marks the sensor reads.
     first = found[0]

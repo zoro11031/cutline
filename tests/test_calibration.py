@@ -257,6 +257,38 @@ class TestSheets(unittest.TestCase):
                       f'width="{calibration._n(s.w)}"', svg)
         self.assertNotIn('id="cut"', svg)
 
+    def test_every_cross_carries_rulers_that_touch_nothing_else(self):
+        plan = calibration.build_calibration_job(215.9, 279.4)
+        rects, texts = calibration.sheet_items(plan)
+        ticks = [r for r in rects if abs(min(r[2], r[3]) - calibration.RULER_TICK_W_MM) < 1e-9]
+        per_cross = len(ticks) // 8
+        self.assertEqual(len(ticks), per_cross * 8)
+        offsets = [offset for offset, _ in calibration.ruler_ticks()]
+        # Both sides of Studio's ±2 mm range at every half millimetre, then whole ones to ±5.
+        for wanted in (-5, -2, -1.5, -0.5, 1.5, 2, 5):
+            self.assertIn(wanted, offsets)
+        self.assertNotIn(-3.5, offsets)
+        lengths = dict(calibration.ruler_ticks())
+        self.assertGreater(lengths[-5.0], lengths[-1.0])
+        self.assertGreater(lengths[-1.0], lengths[-0.5])
+
+        def overlaps(a, b):
+            return a[0] < b[0] + b[2] and b[0] < a[0] + a[2] and a[1] < b[1] + b[3] and b[1] < a[1] + a[3]
+
+        for target in calibration.targets(215.9, 279.4):
+            mine = [r for r in ticks if abs(r[0] - target.x) < 6 and abs(r[1] - target.y) < 6]
+            self.assertEqual(len(mine), per_cross)
+            square = (target.x - calibration.SQUARE_MM, target.y - calibration.SQUARE_MM,
+                      calibration.SQUARE_MM, calibration.SQUARE_MM)
+            number = (target.x + 3, target.y + 8 - 4.0, 4.0, 4.0)
+            for i, tick in enumerate(mine):
+                self.assertFalse(overlaps(tick, square), (target.number, tick))
+                self.assertFalse(overlaps(tick, number), (target.number, tick))
+                for other in mine[i + 1:]:
+                    self.assertFalse(overlaps(tick, other), (target.number, tick, other))
+        svg = calibration.calibration_sheet_svg(plan)
+        self.assertIn("Ruler ticks: every 0.5 mm", svg)
+
     @unittest.skipUnless(shutil.which("rsvg-convert"), "rsvg-convert is not installed")
     def test_the_printed_sheet_renders_at_letter_size(self):
         plan = calibration.build_calibration_job(215.9, 279.4)
