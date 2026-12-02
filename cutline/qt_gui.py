@@ -340,7 +340,8 @@ class Window(QMainWindow):
 
         self._machine_cal = None
         self._machine_cal_connection = None
-        self.calibration_dialog = dialog = QDialog(self)
+        # Parented to the styled workspace so its controls match the rest of Cutline.
+        self.calibration_dialog = dialog = QDialog(self.workspaces)
         dialog.setWindowTitle("Calibrate Cutter")
         dialog.setMinimumWidth(460)
         outer = QVBoxLayout(dialog)

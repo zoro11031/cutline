@@ -2906,7 +2906,8 @@ class TestQtDesignEditor(unittest.TestCase):
         self.assertEqual(design.selection(), (0, 1, 2))
         design.tool.setCurrentText("Point Edit")
         self.app.processEvents()
-        self.assertTrue(design.adaptive_points.overflow.isVisible())
+        # Inline when they fit (the hint now lives in the status bar), else in the overflow menu.
+        self.assertTrue(design.adaptive_points.inline.isVisible() or design.adaptive_points.overflow.isVisible())
 
     def test_design_inspector_switches_between_named_panels(self):
         shapes = (editor_model.Shape("Rectangle", 20, 20, 60, 40),
@@ -3040,6 +3041,13 @@ class TestQtDesignEditor(unittest.TestCase):
         QTest.keyClick(design.canvas, Qt.Key.Key_T)
         self.assertEqual(palette.currentData(), "Type")
 
+        shape_items = [action.text() for action in palette.menus["Shape tools"].actions()]
+        self.assertIn("Add a shape", shape_items)
+        heart = next(action for action in palette.menus["Shape tools"].actions() if action.text() == "Heart")
+        before = len(design.project.shapes)
+        heart.trigger()
+        self.assertEqual(len(design.project.shapes), before + 1, "a basic shape from the shape flyout")
+        design.undo()
         palette.show_group["Path tools"]()
         menu = palette.menus["Path tools"]
         self.assertTrue(menu.isVisible())

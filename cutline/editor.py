@@ -338,6 +338,19 @@ class DesignWorkspace:
         self.tools = TOOL_NAMES
         self.tool = GtkToolStrip(changed=self.tool_changed)
         self.tool.add_css_class('scc-design-rail')
+        # Studio's basic shapes, where people look for shapes: under the shape tools.
+        shapes_menu = self.tool.menus['Shape tools']
+        shape_list = shapes_menu.get_child()
+        shape_list.append(Gtk.Separator(margin_top=4, margin_bottom=2))
+        shape_list.append(Gtk.Label(label='Add a shape', xalign=0, margin_start=8,
+                                    css_classes=['dim-label', 'caption']))
+        for name in design_tools.BASIC_SHAPES:
+            item = Gtk.Button(label=name, css_classes=['flat'])
+            item.get_child().set_xalign(0)
+            item.connect('clicked', lambda _button, name=name: (shapes_menu.popdown(), self.commit(
+                self.project.shapes + (design_tools.basic_shape(name, self.project.width, self.project.height),),
+                (len(self.project.shapes),))))
+            shape_list.append(item)
         self.place_image_button = design_icon_button(COMMAND_ICONS['image'], size=38, icon_size=22)
         self.place_image_button.set_halign(Gtk.Align.START)
         self.place_image_button.connect('clicked', lambda *_: self.place_sticker())
@@ -446,7 +459,8 @@ class DesignWorkspace:
         self.view.set_content(workspace)
 
         footer = Gtk.Box(spacing=8, margin_start=12, margin_end=12, margin_top=6, margin_bottom=8)
-        self.status = Gtk.Label(xalign=0, hexpand=True, wrap=True)
+        footer.append(self.tool_hint)
+        self.status = Gtk.Label(xalign=1, hexpand=True, wrap=True)
         footer.append(self.status)
         self.option_grid.set_active(self.show_grid.get_active())
         self.option_grid.connect('toggled', lambda widget: self.show_grid.set_active(widget.get_active()))
@@ -620,10 +634,10 @@ class DesignWorkspace:
         self.unit_button.update_property([Gtk.AccessibleProperty.LABEL], ['Units'])
         self.unit_button.set_selected(0 if self.unit == 'mm' else 1)
         self.unit_button.connect('notify::selected', lambda drop, _p: self.set_unit(('mm', 'in')[drop.get_selected()]))
-        self.tool_hint = Gtk.Label(label=TOOLS[0].hint, xalign=1, hexpand=True,
+        # Shown in the status bar, left, as in Qt: what the tool does next.
+        self.tool_hint = Gtk.Label(label=TOOLS[0].hint, xalign=0, hexpand=True,
                                    css_classes=['dim-label', 'caption'], ellipsize=Pango.EllipsizeMode.END)
         self.tool_hint.set_tooltip_text(TOOLS[0].hint)
-        row.append(self.tool_hint)
         return frame
 
     def refresh_measurement(self):
@@ -2395,7 +2409,7 @@ class DesignWorkspace:
         )
         self.tool_hint.set_label(hint)
         point_edit = self.active_tool == 'Point Edit'
-        self.tool_hint.set_visible(point_edit)
+        self.tool_hint.set_visible(True)
         self.point_menu.set_visible(point_edit)
         chosen = point_edit and obj is not None and self.active_node(obj) is not None
         for index, action in enumerate(path_edit.POINT_ACTIONS):

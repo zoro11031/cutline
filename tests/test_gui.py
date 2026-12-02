@@ -1821,6 +1821,18 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertFalse(design.option_snap.get_active())
         palette.menu_buttons['Transform tools'].popup()
         self.assertTrue(palette.menus['Transform tools'].get_visible())
+        # Basic shapes sit under the shape tools.
+        shape_buttons = {}
+        child = palette.menus['Shape tools'].get_child().get_first_child()
+        while child is not None:
+            if isinstance(child, gui.Gtk.Button) and isinstance(child.get_child(), gui.Gtk.Label):
+                shape_buttons[child.get_child().get_label()] = child
+            child = child.get_next_sibling()
+        before = len(design.project.shapes)
+        shape_buttons['Heart'].emit('clicked')
+        self.assertEqual(len(design.project.shapes), before + 1)
+        design.change_history(design.history.undo)
+        design.set_selection((0,))
         palette.choices['Scale'].emit('clicked')
         self.assertEqual(design.active_tool, 'Scale')
         self.assertTrue(design.context_transform.get_visible())

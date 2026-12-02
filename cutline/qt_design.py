@@ -1683,6 +1683,12 @@ class Design(QWidget):
         self.redo_action = self.command("Redo", self.redo, QKeySequence.StandardKey.Redo, tip="Redo (Ctrl+Y)")
 
         self.tool = ToolStrip(changed=self.change_tool)
+        # Studio's basic shapes, where people look for shapes: under the shape tools.
+        shapes_menu = self.tool.menus["Shape tools"]
+        shapes_menu.addSection("Add a shape")
+        for name in design_tools.BASIC_SHAPES:
+            shapes_menu.addAction(name, lambda name=name: self.add_shape(
+                design_tools.basic_shape(name, self.project.width, self.project.height)))
         self.canvas = Canvas(self)
         self.canvas.setMinimumWidth(240)
         self.view_options()
@@ -1751,8 +1757,10 @@ class Design(QWidget):
         footer.setContentsMargins(0, 0, 0, 0)
         footer.setSpacing(8)
         footer_column.addLayout(footer)
+        footer.addWidget(self.tool_hint, 1)
         self.status = styled_label(role="body")
         self.status.setWordWrap(True)
+        self.status.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         footer.addWidget(self.status, 1)
         # View state people change while working: labelled, in the status
         # bar, as in Inkscape and Affinity. The rest is under View → Show.
@@ -2243,9 +2251,9 @@ class Design(QWidget):
 
         self.tool_hint = ElidedLabel()
         self.tool_hint.setProperty("role", "caption")
-        self.tool_hint.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        self.tool_hint.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Preferred)
-        row.addWidget(self.tool_hint)
+        self.tool_hint.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        self.tool_hint.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        # Shown in the status bar, left, as in Inkscape: what the tool does next.
 
         self._update_context_field_widths()
         return options
@@ -4477,7 +4485,7 @@ class Design(QWidget):
             node_selected=self.canvas.node_point is not None and bool(self.canvas.edited_nodes()),
         )
         self.tool_hint.setText(hint)
-        self.tool_hint.setVisible(tool.name == "Point Edit")
+        self.tool_hint.setVisible(True)
         self.status.setToolTip(hint)
         self.tool_hint.setToolTip(f"{tool.tooltip}\n{hint}" if hint != tool.hint else tool.tooltip)
 
