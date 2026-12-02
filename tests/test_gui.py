@@ -984,7 +984,7 @@ class TestDesignWorkspace(unittest.TestCase):
         for hint, body in ((design.trace_hint, design.trace_body), (design.effects_hint, design.effects_body)):
             self.assertFalse(hint.get_visible())
             self.assertTrue(body.get_visible())
-        design.open_panel([key for key, *_ in design._panels].index('trace'))
+        design.open_panel('trace')
         for widget in design.trace_controls:
             self.assertLessEqual(widget.get_parent().measure(gui.Gtk.Orientation.HORIZONTAL, -1)[0], 236,
                                  'every trace row fits the 260 px panel')
@@ -1528,7 +1528,7 @@ class TestDesignWorkspace(unittest.TestCase):
         design.menu_actions.lookup_action('holder-1').activate(None)
         design.set_selection((1,))
         design.menu_actions.lookup_action('holder-2').activate(None)
-        design.menu_actions.lookup_action('registration').activate(None)
+        design.menu_actions.lookup_action('grid-options').activate(None)
         self.assertTrue(design.page_advanced.get_expanded())
         design.menu_actions.lookup_action('print-border').activate(None)
         self.assertTrue(design.print_border.get_active())
@@ -1799,8 +1799,8 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertTrue(design.group_ribbon_button.get_visible())
         self.assertTrue(design.align_button.get_visible())
         self.assertEqual(design.save_state.get_label(), 'Unsaved')
-        self.assertEqual(design.active_panel_index(), 1)
-        self.assertEqual(design.panel_heading.get_text(), 'Transform')
+        self.assertEqual(design.shown_panels(), ['line'], 'Properties follows the selection')
+        self.assertEqual(design.panel_heading.get_text(), 'Properties')
         self.assertIn('2 selected', design.tool_hint.get_label())
         self.assertTrue(design.canvas_key(None, Gdk.KEY_Escape, 0, Gdk.ModifierType(0)))
         self.assertFalse(design.selection_tools.get_visible())
@@ -1824,9 +1824,6 @@ class TestDesignWorkspace(unittest.TestCase):
         palette.choices['Scale'].emit('clicked')
         self.assertEqual(design.active_tool, 'Scale')
         self.assertTrue(design.context_transform.get_visible())
-        self.assertFalse(design.option_snap.get_visible())
-        self.assertEqual(design.active_panel_index(), 1)
-        self.assertEqual(design.panel_heading.get_text(), 'Transform')
         palette.slots['Select'].emit('clicked')
         palette.slots['Transform tools'].emit('clicked')
         self.assertEqual(design.active_tool, 'Scale')
@@ -1873,8 +1870,6 @@ class TestDesignWorkspace(unittest.TestCase):
         design.commit(shapes, (0, 1))
         self.assertTrue(design.canvas_key(None, Gdk.KEY_t, 0, Gdk.ModifierType(0)))
         self.assertEqual(design.active_tool, 'Transform')
-        self.assertEqual(design.active_panel_index(), 1)
-        self.assertEqual(design.panel_heading.get_text(), 'Transform')
         self.assertTrue(design.alignment_buttons['Align Left'].get_sensitive())
         self.assertFalse(design.alignment_buttons['Space Horizontally'].get_sensitive())
         handle = rotation_handle(shapes, (0, 1), 2)
@@ -3345,15 +3340,15 @@ class TestDesignWorkspace(unittest.TestCase):
             self.assertTrue(row_labels[0].startswith('Path 1 · 63 × 88'))
             self.assertTrue(row_labels[7].startswith('Path 8 · 63 × 88'))
 
-            # Panel rail switches panels and collapses/expands the sidebar.
-            design.panel_buttons['replicate'].emit('clicked')
-            self.assertEqual(design.active_panel_key(), 'replicate')
-            self.assertEqual(design.panel_heading.get_text(), 'Replicate')
-            design.panel_buttons['replicate'].emit('clicked')
-            self.assertFalse(design.dock.get_visible())
-            design.panel_buttons['transform'].emit('clicked')
-            self.assertTrue(design.dock.get_visible())
-            self.assertEqual(design.active_panel_key(), 'transform')
+            # Properties follows the selection; one-shot operations open as windows.
+            design.set_selection(())
+            self.assertEqual(design.shown_panels(), [])
+            self.assertTrue(design.properties_empty.get_visible())
+            design.set_selection((0,))
+            self.assertEqual(design.shown_panels(), ['line'])
+            with mock.patch.object(gui.Adw.Dialog, 'present') as present:
+                design.open_panel('replicate')
+            present.assert_called_once()
 
             # Interactive 3x3 Origin Grid updates rotation centre.
             design.origin_cells[(0.0, 0.0)].emit('clicked')
@@ -3373,7 +3368,6 @@ class TestDesignWorkspace(unittest.TestCase):
             saved = config.load_design_ui()
             self.assertEqual(saved['units'], 'in')
             self.assertTrue(saved['sidebar_collapsed'])
-            self.assertEqual(saved['active_panel'], 'transform')
 
             # Distinct fit actions and Page Focus execute cleanly without changing physical mat.
             design.canvas.fit_mat()

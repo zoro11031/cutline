@@ -313,7 +313,7 @@ class DesignCanvas(Gtk.DrawingArea):
                     self.draw_shadow(cr, shape)
                 self.draw_shape(cr, shape, i in indices, scale)
         traced = editor.traced_image() if hasattr(editor, 'trace_preview') else None
-        if traced is not None and editor.trace_preview.get_active() and editor.active_panel_key() == 'trace':
+        if traced is not None and editor.trace_preview.get_active() and 'trace' in editor.shown_panels():
             try:
                 settings = editor.trace_settings()
                 overlay = _trace_overlay(traced.sticker, settings['area'], settings['threshold'],

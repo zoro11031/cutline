@@ -469,7 +469,7 @@ class TestQtFrontend(unittest.TestCase):
         window.open_design(blank=True)
         design = window.design
         self.assertEqual(design.project.shapes, ())
-        self.assertEqual(design.dock.current_title(), "Page Setup")
+        self.assertTrue(design.dock.empty.isVisibleTo(design), "an empty design offers Page Setup")
         self.assertEqual((design.project.width, design.project.height),
                          (original_job.grid.sheet_w_mm, original_job.grid.sheet_h_mm))
         self.assertEqual(design.project.mat, original_job.mat)
@@ -510,9 +510,8 @@ class TestQtFrontend(unittest.TestCase):
         shape, = design.project.shapes
         self.assertEqual(shape.kind, "Ellipse")
         self.assertEqual(design.selection(), (0,))
-        self.assertEqual(design.dock.current_title(), "Transform")
-        self.assertTrue(design.fields["x"].hasFocus())
-        design.fields["x"].setValue(42)
+        self.assertTrue(design.context_fields["x"].hasFocus())
+        design.context_fields["x"].setValue(42)
         self.assertEqual(design.project.shapes[0].x, 42)
         design.undo()
         design.undo()
@@ -1038,7 +1037,7 @@ class TestQtFrontend(unittest.TestCase):
         design = window.design
         design_actions = design.menu_bar.actions()
         menus = {action.text().replace("&", ""): action.menu() for action in design_actions}
-        self.assertEqual(tuple(menus), ("File", "Edit", "View", "Object", "Cutter", "Help"))
+        self.assertEqual(tuple(menus), ("File", "Edit", "View", "Object", "Path", "Image", "Cutter", "Help"))
         cutter_items = [action.text() for action in menus["Cutter"].actions() if not action.isSeparator()]
         send_items = [action.text() for action in window.cutter_menu.actions() if not action.isSeparator()]
         self.assertEqual(cutter_items, send_items, "one Cutter menu in both workspaces")
@@ -2870,18 +2869,11 @@ class TestQtDesignEditor(unittest.TestCase):
         self.assertEqual([shape.kind for shape in design.project.shapes], ["Ellipse", "Rectangle"])
         design.undo()
         self.assertEqual([shape.kind for shape in design.project.shapes], ["Rectangle", "Ellipse"])
-        expanded = design.sidebar.sizes()
-        design.dock.disclosure.setChecked(False)
-        self.app.processEvents()
-        self.assertFalse(design.dock.pages.isVisible())
-        self.assertTrue(design.objects.isVisible())
-        collapsed = design.sidebar.sizes()
-        self.assertLess(collapsed[0], 60, "a collapsed panel keeps only its header")
-        self.assertGreater(collapsed[1], expanded[1], "Objects takes the freed height")
-        design.dock.open("transform")
-        self.app.processEvents()
-        self.assertTrue(design.dock.pages.isVisible())
-        self.assertGreater(design.sidebar.sizes()[0], collapsed[0])
+        # Properties and Objects have no collapse toggles: a split handle
+        # sets their heights, and the canvas always keeps its own.
+        self.assertFalse(hasattr(design.dock, "disclosure"))
+        self.assertFalse(hasattr(design, "objects_disclosure"))
+        self.assertEqual(design.sidebar_holder.height(), design.panes.height())
 
     def test_design_ribbon_fits_and_preserves_selection_during_resize(self):
         from PySide6.QtGui import QFont
@@ -2909,7 +2901,7 @@ class TestQtDesignEditor(unittest.TestCase):
         self.assertTrue(design.import_button.isVisible() and design.add_shape_button.isVisible())
         self.assertTrue(design.objects.isVisible())
         self.assertEqual(design.objects.horizontalScrollBar().maximum(), 0)
-        self.assertEqual(design.dock.pages.currentWidget().horizontalScrollBar().maximum(), 0)
+        self.assertEqual(design.dock.pages.horizontalScrollBar().maximum(), 0)
         self.assertGreaterEqual(design.canvas.width(), 340)
         self.assertEqual(design.selection(), (0, 1, 2))
         design.tool.setCurrentText("Point Edit")
@@ -2926,30 +2918,30 @@ class TestQtDesignEditor(unittest.TestCase):
         design.select(())
         self.app.processEvents()
         dock = design.dock
-        self.assertEqual(list(dock.panels), ["page", "grid", "transform", "align", "replicate", "modify", "offset",
-                                             "trace", "effects", "nesting", "text", "line"])
-        self.assertEqual(dock.shown(), ["transform"])
-        self.assertEqual(dock.heading.text(), "Transform")
-        self.assertTrue(design.objects.isVisibleTo(design), "Objects stays visible alongside the inspector")
-        dock.rail.buttons["replicate"].click()
-        self.assertEqual(dock.shown(), ["replicate"])
-        self.assertEqual(dock.heading.text(), "Replicate")
-        self.assertTrue(dock.panels["replicate"].isVisibleTo(design))
-        self.assertTrue(design.objects.isVisibleTo(design))
-        # Clicking the active panel rail icon collapses the sidebar; clicking again re-opens it.
-        dock.rail.buttons["replicate"].click()
-        self.assertFalse(design.sidebar.isVisibleTo(design))
+        self.assertEqual(list(dock.panels), ["line", "text", "effects", "align", "page", "grid", "transform",
+                                             "replicate", "modify", "offset", "trace", "nesting"])
+        # Nothing selected: Properties says so and offers Page Setup.
         self.assertEqual(dock.shown(), [])
-        dock.rail.buttons["transform"].click()
-        self.assertTrue(design.sidebar.isVisibleTo(design))
-        self.assertEqual(dock.current_title(), "Transform")
-        self.assertTrue(dock.panels["transform"].body.isVisibleTo(design))
-        self.assertFalse(dock.panels["replicate"].isVisibleTo(design))
-
-        dock.open("line")
-        design.select((1,))
-        self.assertEqual(dock.shown(), ["line"], "selecting a shape keeps the user's chosen inspector panel")
-        dock.open("transform")
+        self.assertTrue(dock.empty.isVisibleTo(design))
+        self.assertEqual(dock.heading.text(), "Properties")
+        self.assertTrue(design.objects.isVisibleTo(design), "Objects stays visible alongside Properties")
+        # Sections follow the selection, all visible together.
+        design.select((0,))
+        self.assertEqual(dock.shown(), ["line"])
+        self.assertFalse(dock.empty.isVisibleTo(design))
+        design.select((0, 1))
+        self.assertEqual(dock.shown(), ["line", "align"])
+        # One-shot operations open as windows and leave Properties alone.
+        dock.open("replicate")
+        self.assertTrue(dock.window("replicate").isVisible())
+        self.assertEqual(dock.shown(), ["line", "align", "replicate"])
+        self.assertEqual(dock.current_title(), "Replicate")
+        # One Replicate method at a time.
+        design.replicate_method.setCurrentIndex(design.replicate_method.findData("grid"))
+        self.assertTrue(design.replicate_bodies["grid"].isVisibleTo(dock.window("replicate")))
+        self.assertFalse(design.replicate_bodies["preset"].isVisibleTo(dock.window("replicate")))
+        dock.close_windows()
+        self.assertNotIn("replicate", dock.shown())
 
         # Controls follow the selection by enabling, not by moving.
         design.select(())
@@ -3011,7 +3003,7 @@ class TestQtDesignEditor(unittest.TestCase):
             design.show_grid.setChecked(True)
         self.assertEqual(redraw.call_count, 1)
         self.assertTrue(design.grid_check.isChecked(), "the Grid panel follows View → Show → Paper Grid")
-        grid = next(action for action in menus["View"].actions() if action.text() == "Grid && Guides…")
+        grid = next(action for action in menus["View"].actions() if action.text() == "Grid Settings…")
         grid.trigger()
         self.assertIn("grid", design.dock.shown())
         design.spacing.setValue(10)
@@ -3067,7 +3059,7 @@ class TestQtDesignEditor(unittest.TestCase):
         dock = design.dock.mapTo(design, QPoint())
         self.assertLess(palette.mapTo(design, QPoint()).x(), canvas.x())
         self.assertLess(canvas.x(), dock.x())
-        self.assertEqual(design.dock.shown(), ["page"])
+        self.assertEqual(design.dock.shown(), [], "no selection: Properties offers Page Setup")
         self.assertFalse(design.fields["x"].isVisibleTo(design))
         self.assertTrue(design.tools_bar.isVisibleTo(design))
         self.assertTrue(design.import_button.isVisibleTo(design))
@@ -3084,7 +3076,7 @@ class TestQtDesignEditor(unittest.TestCase):
         self.assertTrue(design.group_ribbon_button.isVisibleTo(design))
         self.assertTrue(design.align_button.isVisibleTo(design))
         self.assertEqual(design.save_state.text(), "Unsaved")
-        self.assertEqual(design.dock.shown(), ["transform"])
+        self.assertEqual(design.dock.shown(), ["line", "align"], "two shapes: Cut and Fill plus Arrange")
 
     def test_new_shapes_take_the_options_bar_settings(self):
         design = self.editor()
@@ -3898,18 +3890,15 @@ class TestQtDesignEditor(unittest.TestCase):
         design.set_unit("in")
         self.assertEqual(design.unit, "in")
         self.assertIn("in", design.status.text())
-        design.dock.rail.buttons["offset"].click()
         design.set_sidebar_visible(False)
         saved = config.load_design_ui()
         self.assertEqual(saved["units"], "in")
-        self.assertEqual(saved["active_panel"], "offset")
         self.assertTrue(saved["sidebar_collapsed"])
 
         reopened = qt_design.Design(editor_model.Project(279.4, 215.9, shapes),
                                     graphtec.device_by_name("Silhouette Cameo 4"), lambda: None, lambda *_a: None)
         self.addCleanup(reopened.deleteLater)
         self.assertEqual(reopened.unit, "in")
-        self.assertEqual(reopened.dock.current_key(), "offset")
         self.assertFalse(reopened.sidebar.isVisible())
 
     def test_third_pass_toolbar_compactness_splitter_behavior_page_focus_and_precision(self):
@@ -3959,14 +3948,6 @@ class TestQtDesignEditor(unittest.TestCase):
         self.assertEqual(design.project.mat, orig_mat)
         design.page_focus.setChecked(False)
         self.assertTrue(design.show_mat.isChecked())
-
-        # Panel rail supports Up/Down keyboard focus navigation.
-        first_btn = design.dock.rail.buttons["page"]
-        first_btn.setFocus()
-        self.app.processEvents()
-        down = QKeyEvent(QKeyEvent.Type.KeyPress, Qt.Key.Key_Down, Qt.KeyboardModifier.NoModifier)
-        design.dock.rail.keyPressEvent(down)
-        self.assertTrue(design.dock.rail.buttons["grid"].hasFocus())
 
         # Objects metadata preserves distinct cut action alongside visibility and lock.
         meta_none = design.objects.item(1).data(qt_design.OBJECT_META_ROLE)

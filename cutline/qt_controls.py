@@ -5,12 +5,12 @@ import threading
 from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRectF, QSize, Qt, QTimer, Signal, Slot
 from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPalette, QPen, QPixmap, QPolygonF, QWheelEvent
 from PySide6.QtWidgets import (QAbstractScrollArea, QAbstractSpinBox, QApplication, QBoxLayout, QButtonGroup, QCheckBox,
-                               QComboBox, QDoubleSpinBox, QFormLayout, QFrame, QGridLayout, QGroupBox, QHBoxLayout, QLayout,
+                               QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QFrame, QGridLayout, QGroupBox, QHBoxLayout, QLayout,
                                QLabel, QLineEdit, QMenu, QMenuBar, QPushButton, QScrollArea, QSizePolicy, QSlider, QSpinBox, QStackedWidget, QStyle,
                                QStyleOptionToolButton, QStylePainter, QTabBar, QToolButton, QVBoxLayout, QWidget,
                                QWidgetAction)
 
-from .design_tools import PANEL_GROUPS, WORKSPACE_TOOL_GROUPS as TOOL_GROUPS, WORKSPACE_TOOL_NAMES as TOOL_NAMES, \
+from .design_tools import WORKSPACE_TOOL_GROUPS as TOOL_GROUPS, WORKSPACE_TOOL_NAMES as TOOL_NAMES, \
     WORKSPACE_TOOLS as TOOLS
 
 # Shared sizing and spacing tokens (logical pixels; scaled by Qt HiDPI and OS fonts).
@@ -1152,8 +1152,8 @@ def ribbon_button(tool, callback=None, *, label=None, menu=None, tip=""):
     widget = RibbonButton(tool, icon_size=18)
     widget.setProperty("role", "designRibbonMenu" if menu is not None else "designRibbon")
     widget.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-    widget.setText(label or tool.name)
-    widget.setAccessibleName(tool.name)
+    widget.setText(label or tool.label)
+    widget.setAccessibleName(tool.label)
     widget.setToolTip(tip or tool.tooltip)
     widget.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
     if menu is not None:
@@ -1180,8 +1180,8 @@ class DesignIconButton(QToolButton):
             self.setToolTip(action.toolTip())
 
     def set_tool(self, tool):
-        self.setText(tool.name)
-        self.setAccessibleName(tool.name)
+        self.setText(tool.label)
+        self.setAccessibleName(tool.label)
         self.setAccessibleDescription(tool.hint)
         self.setToolTip(tool.tooltip)
         self.outline = icon_outline(tool.strokes)
@@ -1277,7 +1277,7 @@ class ToolStrip(QFrame):
         menu.setAccessibleName(title)
         self.menus[title] = menu
         for tool in tools:
-            name = f"{tool.name}\t{tool.shortcut}" if tool.shortcut else tool.name
+            name = f"{tool.label}\t{tool.shortcut}" if tool.shortcut else tool.label
             command = menu.addAction(name)
             command.setCheckable(True)
             command.setChecked(tool is tools[0])
@@ -1327,7 +1327,7 @@ class ToolStrip(QFrame):
                 self.choices[tool.name].setChecked(True)
             self._index = index
             primary.setChecked(True)
-            self.active_label.setText(tool.name)
+            self.active_label.setText(tool.label)
             self._changed()
 
     def setCurrentText(self, text):
@@ -1528,188 +1528,138 @@ class OriginGrid(QWidget):
         painter.end()
 
 
-class PanelRail(QFrame):
-    """Persistent vertical icon switcher along the far-right edge of Design."""
+class Inspector(QFrame):
+    """Design's Properties: every section that applies to the selection,
+    stacked and visible together. Page settings and one-shot operations
+    (Replicate, Offset, Trace, …) open as small windows from the menus.
 
-    panel_clicked = Signal(str)
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setObjectName("designPanelRail")
-        self.setAccessibleName("Design panels")
-        self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Expanding)
-        self.rail_layout = QVBoxLayout(self)
-        self.rail_layout.setContentsMargins(5, 8, 5, 8)
-        self.rail_layout.setSpacing(4)
-        self.buttons = {}
-        self._order = []
-        self._group_for = {key: idx for idx, group in enumerate(PANEL_GROUPS) for key in group}
-        self._last_group = None
-        self._stretch_added = False
-
-    def add_button(self, key, title, icon):
-        if self._stretch_added:
-            item = self.rail_layout.takeAt(self.rail_layout.count() - 1)
-            del item
-            self._stretch_added = False
-        group = self._group_for.get(key)
-        if self._last_group is not None and group != self._last_group:
-            divider = design_divider()
-            self.rail_layout.addWidget(divider)
-        self._last_group = group
-        widget = DesignIconButton(icon, checkable=True, size=UI_TOKENS["panel_tab"],
-                                  icon_size=UI_TOKENS["panel_icon"], role="panelTab")
-        widget.setAccessibleName(title)
-        widget.setToolTip(f"{title}\n{icon.hint}" if icon.hint else title)
-        widget.clicked.connect(lambda _checked=False, name=key: self.panel_clicked.emit(name))
-        self.buttons[key] = widget
-        self._order.append(key)
-        self.rail_layout.addWidget(widget)
-        self.rail_layout.addStretch(1)
-        self._stretch_added = True
-        return widget
-
-    def keyPressEvent(self, event):
-        focused = QApplication.focusWidget()
-        if focused in self.buttons.values():
-            keys = self._order
-            idx = next((i for i, k in enumerate(keys) if self.buttons[k] is focused), -1)
-            if idx >= 0:
-                if event.key() == Qt.Key.Key_Down:
-                    self.buttons[keys[(idx + 1) % len(keys)]].setFocus()
-                    event.accept()
-                    return
-                if event.key() == Qt.Key.Key_Up:
-                    self.buttons[keys[(idx - 1) % len(keys)]].setFocus()
-                    event.accept()
-                    return
-                if event.key() == Qt.Key.Key_Home:
-                    self.buttons[keys[0]].setFocus()
-                    event.accept()
-                    return
-                if event.key() == Qt.Key.Key_End:
-                    self.buttons[keys[-1]].setFocus()
-                    event.accept()
-                    return
-        super().keyPressEvent(event)
-
-    def set_active(self, key, *, sidebar_open=True):
-        for name, widget in self.buttons.items():
-            widget.setChecked(sidebar_open and name == key)
-
-
-class PanelDock(QFrame):
-    """Properties inspector controlled by the persistent far-right PanelRail."""
+    Keeps the old dock's calls: open(key), panels, shown(), current_key()."""
 
     changed = Signal()
     sidebar_toggled = Signal(bool)
 
-    def __init__(self):
+    def __init__(self, window):
         super().__init__()
         self.setObjectName("designDock")
-        self.panels = {}
-        self._order = []
-        self._titles = {}
-        self._current_key = None
+        self.window_parent = window
+        self.panels, self._titles, self._sections, self._dialogs = {}, {}, {}, {}
+        self._context, self._pinned, self._current_key = frozenset(), None, None
         self._sidebar_open = True
-        self.rail = PanelRail()
-        self.rail.panel_clicked.connect(self._rail_clicked)
-        self.rail_scroll = rail_scroll(self.rail, 46)
-
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
-
         header_frame = QFrame()
         header = QHBoxLayout(header_frame)
         header.setContentsMargins(12, 8, 8, 8)
-        header.setSpacing(8)
-        self.heading = styled_label("", role="panelTitle")
-        self.heading.setAccessibleName("Active panel")
+        self.heading = styled_label("Properties", role="panelTitle")
         header.addWidget(self.heading, 1)
-        self.disclosure = QToolButton(checkable=True, checked=True, arrowType=Qt.ArrowType.DownArrow)
-        self.disclosure.setProperty("role", "panelHeaderAction")
-        self.disclosure.setFixedSize(28, 28)
-        self.disclosure.setAccessibleName("Show properties")
-        self.disclosure.setToolTip("Collapse or expand properties")
-        self.disclosure.toggled.connect(self.show_properties)
-        header.addWidget(self.disclosure)
         self._header_frame = header_frame
         layout.addWidget(header_frame)
         layout.addWidget(design_divider())
-
-        self.pages = QStackedWidget()
+        self.pages = QScrollArea()
+        self.pages.setFrameShape(QFrame.Shape.NoFrame)
+        self.pages.setWidgetResizable(True)
+        self.pages.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        content = QWidget()
+        self.column = QVBoxLayout(content)
+        self.column.setContentsMargins(0, 0, 0, 0)
+        self.column.setSpacing(0)
+        self.empty = QWidget()
+        self.empty_layout = QVBoxLayout(self.empty)
+        self.empty_layout.setContentsMargins(12, 10, 12, 10)
+        self.empty_layout.setSpacing(8)
+        hint = styled_label("Select an object to see its properties.", role="caption")
+        hint.setWordWrap(True)
+        self.empty_layout.addWidget(hint)
+        self.column.addWidget(self.empty)
+        self.column.addStretch(1)
+        self.pages.setWidget(content)
         layout.addWidget(self.pages, 1)
 
-    def preferred_content_height(self):
-        """Natural vertical height needed by the active properties panel without dead void."""
-        header_h = max(40, self._header_frame.sizeHint().height()) + 2
-        if not self.pages.isVisible():
-            return header_h
-        page = self.pages.currentWidget()
-        panel = page.widget() if isinstance(page, QScrollArea) else None
-        if panel is None:
-            return header_h + 240
-        panel.layout().activate()
-        return header_h + panel.sizeHint().height() + 6
-
-    def show_properties(self, expanded):
-        self.pages.setVisible(expanded)
-        self.disclosure.setArrowType(Qt.ArrowType.DownArrow if expanded else Qt.ArrowType.RightArrow)
-        self.setMaximumHeight(16777215 if expanded else self.layout().minimumSize().height())
-
-    def add(self, key, title, icon):
+    def add(self, key, title, _icon=None, *, window=False):
         panel = DockPanel(title)
         self.panels[key] = panel
-        self._order.append(key)
         self._titles[key] = title
-        scroll_area = QScrollArea()
-        scroll_area.setFrameShape(QFrame.Shape.NoFrame)
-        scroll_area.setWidgetResizable(True)
-        scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        scroll_area.setWidget(panel)
-        self.pages.addWidget(scroll_area)
-        self.rail.add_button(key, title, icon)
-        if self._current_key is None:
-            self._select_panel(key, emit=False)
+        if window:
+            dialog = QDialog(self.window_parent)
+            dialog.setWindowTitle(title)
+            box = QVBoxLayout(dialog)
+            box.setContentsMargins(0, 6, 0, 8)
+            box.addWidget(panel)
+            close = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+            close.setContentsMargins(12, 0, 12, 0)
+            close.rejected.connect(dialog.reject)
+            box.addWidget(close)
+            dialog.finished.connect(lambda *_: self.changed.emit())
+            self._dialogs[key] = dialog
+        else:
+            section = QWidget()
+            column = QVBoxLayout(section)
+            column.setContentsMargins(0, 8, 0, 0)
+            column.setSpacing(0)
+            heading = styled_label(title, role="dockSection")
+            heading.setContentsMargins(12, 0, 12, 0)
+            column.addWidget(heading)
+            column.addWidget(panel)
+            column.addWidget(design_divider())
+            section.hide()
+            self.column.insertWidget(self.column.count() - 1, section)
+            self._sections[key] = section
         return panel
 
-    def _rail_clicked(self, key):
-        if self._sidebar_open and key == self._current_key:
-            self.set_sidebar_open(False)
-            self.sidebar_toggled.emit(False)
-            return
-        was_closed = not self._sidebar_open
-        self._sidebar_open = True
-        self.disclosure.setChecked(True)
-        self._select_panel(key, emit=True)
-        if was_closed:
-            self.sidebar_toggled.emit(True)
+    def finish(self):
+        """Called once every panel is built: windows size to their contents."""
+        for dialog in self._dialogs.values():
+            dialog.adjustSize()
 
-    def _select_panel(self, key, *, emit=True):
-        if key not in self.panels:
-            return
-        index = self._order.index(key)
-        self._current_key = key
-        self.pages.setCurrentIndex(index)
-        self.heading.setText(self._titles[key])
-        self.rail.set_active(key, sidebar_open=self._sidebar_open)
-        if emit:
-            self.changed.emit()
+    def set_context(self, keys):
+        """Show the sections that apply now. A section opened by hand stays
+        until the selection changes what applies."""
+        keys = frozenset(keys)
+        if keys != self._context:
+            self._pinned = None
+        self._context = keys
+        self._update()
 
-    def set_sidebar_open(self, open_):
-        self._sidebar_open = bool(open_)
-        self.rail.set_active(self._current_key, sidebar_open=self._sidebar_open)
+    def _update(self):
+        shown = set(self._context)
+        if self._pinned in self._sections:
+            shown.add(self._pinned)
+        for key, section in self._sections.items():
+            section.setVisible(key in shown)
+        self.empty.setVisible(not shown)
 
     def open(self, key):
         if key not in self.panels:
             return
-        was_closed = not self._sidebar_open
-        self._sidebar_open = True
-        self.disclosure.setChecked(True)
-        self._select_panel(key, emit=True)
-        if was_closed:
-            self.sidebar_toggled.emit(True)
+        self._current_key = key
+        if key in self._dialogs:
+            dialog = self._dialogs[key]
+            dialog.show()
+            dialog.raise_()
+            dialog.activateWindow()
+        else:
+            self._pinned = key
+            self._update()
+            if not self._sidebar_open:
+                self._sidebar_open = True
+                self.sidebar_toggled.emit(True)
+            section = self._sections[key]
+            QTimer.singleShot(0, self, lambda: self.pages.ensureWidgetVisible(section, 0, 0))
+        self.changed.emit()
+
+    def is_window(self, key):
+        return key in self._dialogs
+
+    def window(self, key):
+        return self._dialogs.get(key)
+
+    def close_windows(self):
+        for dialog in self._dialogs.values():
+            dialog.hide()
+
+    def set_sidebar_open(self, open_):
+        self._sidebar_open = bool(open_)
 
     def current_key(self):
         return self._current_key
@@ -1718,7 +1668,14 @@ class PanelDock(QFrame):
         return self._titles.get(self._current_key, "")
 
     def shown(self):
-        return [self._current_key] if (self._current_key is not None and self._sidebar_open) else []
+        return [key for key in self.panels
+                if (key in self._sections and self._sections[key].isVisibleTo(self))
+                or (key in self._dialogs and self._dialogs[key].isVisible())]
+
+    def preferred_content_height(self):
+        header = max(40, self._header_frame.sizeHint().height()) + 2
+        self.pages.widget().layout().activate()
+        return header + self.pages.widget().sizeHint().height() + 6
 
 
 # Studio's basic colour menu, a plain palette that reads on screen and in print.

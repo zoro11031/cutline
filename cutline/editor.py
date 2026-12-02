@@ -10,7 +10,7 @@ import cairo
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango
 
 from . import config, design_text, design_tools, editor_model, geometry, graphtec, importer, path_edit, pixscan, regmarks, sticker_assets, sticker_print, sticker_trace, template, transforms
-from .design_tools import (ALIGNMENT_ROWS, CLICK_PATH_TOOLS, COMMAND_ICONS, OBJECT_ICONS, PANEL_ICONS, ROTATE_MODES, SCALE_MODES,
+from .design_tools import (ALIGNMENT_ROWS, CLICK_PATH_TOOLS, COMMAND_ICONS, OBJECT_ICONS, ROTATE_MODES, SCALE_MODES,
                            GTK_TOOL_GROUPS as TOOL_GROUPS, GTK_TOOL_KEYS as TOOL_KEYS, GTK_TOOL_NAMES as TOOL_NAMES,
                            GTK_TOOLS as TOOLS, TRANSFORM_FIELDS, TRANSFORM_ICONS, TRANSFORM_MODES,
                            HANDLE_ROTATE_MODES, HANDLE_SCALE_MODES, RotationHandle, constrain_angle, contextual_hint, radius_at, radius_handle,
@@ -142,14 +142,14 @@ class GtkToolStrip(Gtk.Box):
         for tool in tools:
             entry = Gtk.Box(spacing=10)
             entry.append(tool_image(tool))
-            entry.append(Gtk.Label(label=tool.name, xalign=0, hexpand=True))
+            entry.append(Gtk.Label(label=tool.label, xalign=0, hexpand=True))
             if tool.shortcut:
                 entry.append(Gtk.Label(label=tool.shortcut, css_classes=["dim-label", "caption"]))
             check = Gtk.Label(label="✓", opacity=1 if tool is tools[0] else 0)
             entry.append(check)
             self._checks[tool.name] = check
             command = Gtk.Button(child=entry, css_classes=["flat"], tooltip_text=tool.tooltip)
-            command.update_property([Gtk.AccessibleProperty.LABEL], [tool.name])
+            command.update_property([Gtk.AccessibleProperty.LABEL], [tool.label])
             command.connect("clicked", lambda _button, name=tool.name: self.choose(menu, name))
             self.choices[tool.name] = command
             choices.append(command)
@@ -193,7 +193,7 @@ class GtkToolStrip(Gtk.Box):
                 self._last_choice[primary] = index
             self._selected = index
             primary.set_active(True)
-            self.active_label.set_label(tool.name)
+            self.active_label.set_label(tool.label)
             self._changed()
 
 
@@ -248,12 +248,11 @@ class DesignWorkspace:
         self.tools_bar = toolbar = workspace_tools(margin_start=8, margin_end=8, margin_top=4, margin_bottom=4)
         self.commands.append(toolbar)
         doc_tools = Gtk.Box(spacing=4)
-        self.icon_button(doc_tools, 'new', self.new_project)
-        self.icon_button(doc_tools, 'open', self.open_project)
+        # Save and Import only: New and Open live in the File menu (Ctrl+N, Ctrl+O).
         self.save_button = self.icon_button(doc_tools, 'save', self.save)
         self.save_button.set_tooltip_text('Save (Ctrl+S)\nSave the design.')
         self.import_button = self.icon_button(doc_tools, 'import', lambda *_: self.import_vector(None))
-        self.import_button.set_tooltip_text('Import Artwork… (Ctrl+I)\nImport an SVG, DXF, or Studio3 file.')
+        self.import_button.set_tooltip_text('Import… (Ctrl+I)\nAdd artwork or an image to the page.')
         toolbar.append(doc_tools)
         toolbar.append(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL, margin_top=6, margin_bottom=6))
         edit_tools = Gtk.Box(spacing=4)
@@ -342,7 +341,6 @@ class DesignWorkspace:
         self.place_image_button = design_icon_button(COMMAND_ICONS['image'], size=38, icon_size=22)
         self.place_image_button.set_halign(Gtk.Align.START)
         self.place_image_button.connect('clicked', lambda *_: self.place_sticker())
-        self.tool.insert_child_after(self.place_image_button, self.tool.slots['Type'].get_parent())
         self.clipboard = ()
         self.options_bar = self.tool_options_bar()
         self.commands.append(self.options_bar)
@@ -353,56 +351,64 @@ class DesignWorkspace:
         file_drop = Gtk.DropTarget.new(Gdk.FileList, Gdk.DragAction.COPY)
         file_drop.connect('drop', self.files_dropped)
         self.canvas.add_controller(file_drop)
+        # Properties: the sections that apply to the selection, stacked and
+        # visible together. Page settings and one-shot operations open as
+        # windows from the menus, as in Qt.
         properties = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
-        self.inspector = Gtk.Stack(vexpand=True)
+        self.inspector = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        self.panel_windows, self.panel_sections, self.panel_scrolls = {}, {}, {}
+        self._panel_context, self._pinned_panel = frozenset(), None
         self._panels = (
-            ('page', 'Page Setup', self.page_panel),
-            ('transform', 'Transform', self.transform_panel),
-            ('replicate', 'Replicate', self.replicate_panel),
-            ('line', 'Line and Fill', self.style_panel),
-            ('trace', 'Trace', self.trace_panel),
-            ('nesting', 'Nesting', self.nesting_panel),
-            ('effects', 'Image Effects', self.effects_panel),
+            ('line', 'Cut and Fill', self.style_panel, False),
+            ('effects', 'Image', self.effects_panel, False),
+            ('page', 'Page Setup', self.page_panel, True),
+            ('transform', 'Transform', self.transform_panel, True),
+            ('replicate', 'Replicate', self.replicate_panel, True),
+            ('trace', 'Trace', self.trace_panel, True),
+            ('nesting', 'Nest', self.nesting_panel, True),
         )
-        for key, label, build in self._panels:
+        self.properties_empty = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8,
+                                        margin_start=12, margin_end=12, margin_top=10)
+        self.properties_empty.append(Gtk.Label(label='Select an object to see its properties.', xalign=0,
+                                               wrap=True, css_classes=['dim-label']))
+        page_setup = Gtk.Button(label='Page Setup…', halign=Gtk.Align.START)
+        page_setup.connect('clicked', lambda *_: self.open_panel('page'))
+        self.properties_empty.append(page_setup)
+        self.inspector.append(self.properties_empty)
+        for key, label, build, window in self._panels:
             scroll, content = panel(260)
             build(content)
-            self.inspector.add_named(scroll, label)
+            self.panel_scrolls[key] = scroll
+            if window:
+                dialog = Adw.Dialog(title=label, content_width=340, content_height=520)
+                view = Adw.ToolbarView()
+                view.add_top_bar(Adw.HeaderBar())
+                view.set_content(scroll)
+                dialog.set_child(view)
+                dialog.connect('closed', lambda *_: self.canvas.queue_draw())
+                self.panel_windows[key] = dialog
+            else:
+                scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.NEVER)
+                scroll.set_vexpand(False)
+                section = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, visible=False)
+                section.append(Gtk.Label(label=label, xalign=0, margin_start=12, margin_top=8,
+                                         css_classes=['heading']))
+                section.append(scroll)
+                section.append(Gtk.Separator())
+                self.panel_sections[key] = section
+                self.inspector.append(section)
         self.option_snap.set_active(self.snap.get_active())
         self.option_snap.connect('toggled', lambda widget: self.snap.set_active(widget.get_active()))
         self.snap.connect('toggled', lambda widget: self.option_snap.set_active(widget.get_active()))
 
-        # Persistent far-right vertical icon panel switcher (replaces dropdown)
-        self.panel_rail = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4,
-                                  margin_start=4, margin_end=4, margin_top=8, margin_bottom=8,
-                                  css_classes=['scc-panel-rail'])
-        self.panel_rail.update_property([Gtk.AccessibleProperty.LABEL], ['Design panels'])
-        self.panel_buttons = {}
-        self._active_panel_index = 1 if project.shapes else 0
-        for idx, (key, label, _build) in enumerate(self._panels):
-            if idx == 1 or idx == 3:
-                self.panel_rail.append(Gtk.Separator(margin_top=2, margin_bottom=2))
-            icon = PANEL_ICONS[key]
-            btn = design_icon_button(icon, toggle=True, size=36, icon_size=20)
-            btn.set_tooltip_text(f'{label}\n{icon.hint}' if icon.hint else label)
-            btn.update_property([Gtk.AccessibleProperty.LABEL], [label])
-            btn.connect('clicked', lambda _b, index=idx: self._on_panel_rail_clicked(index))
-            self.panel_buttons[key] = btn
-            self.panel_rail.append(btn)
-
         property_header = Gtk.Box(spacing=8, margin_start=12, margin_end=8, margin_top=8, margin_bottom=4)
-        self.panel_heading = Gtk.Label(label='Transform' if project.shapes else 'Page Setup',
-                                       xalign=0, hexpand=True, css_classes=['heading'])
+        self.panel_heading = Gtk.Label(label='Properties', xalign=0, hexpand=True, css_classes=['heading'])
         property_header.append(self.panel_heading)
-        self.property_disclosure = collapse = Gtk.ToggleButton(
-            icon_name='pan-down-symbolic', active=True, css_classes=['flat'], tooltip_text='Show properties')
-        collapse.update_property([Gtk.AccessibleProperty.LABEL], ['Show properties'])
-        collapse.connect('toggled', lambda button: self.toggle_inspector_section(
-            button, self.inspector, property_header, properties=True))
-        property_header.append(collapse)
         properties.append(property_header)
         properties.append(Gtk.Separator())
-        properties.append(self.inspector)
+        inspector_scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, vexpand=True)
+        inspector_scroll.set_child(self.inspector)
+        properties.append(inspector_scroll)
         self._user_split = self._ui_state['sidebar_split_user']
         default_pos = round(600 * self._ui_state['properties_ratio']) if self._user_split else 340
         self.property_position = self.object_position = default_pos
@@ -437,19 +443,24 @@ class DesignWorkspace:
         self.rail_divider = Gtk.Separator(orientation=Gtk.Orientation.VERTICAL)
         workspace.append(self.rail_divider)
         workspace.append(workspace_panes)
-        self.panel_rail_divider = Gtk.Separator(orientation=Gtk.Orientation.VERTICAL)
-        workspace.append(self.panel_rail_divider)
-        workspace.append(self.panel_rail)
         self.view.set_content(workspace)
 
         footer = Gtk.Box(spacing=8, margin_start=12, margin_end=12, margin_top=6, margin_bottom=8)
         self.status = Gtk.Label(xalign=0, hexpand=True, wrap=True)
         footer.append(self.status)
+        self.option_grid.set_active(self.show_grid.get_active())
+        self.option_grid.connect('toggled', lambda widget: self.show_grid.set_active(widget.get_active()))
+        self.show_grid.connect('toggled', lambda widget: self.option_grid.set_active(widget.get_active()))
+        for widget in (self.option_snap, self.option_grid, self.unit_button):
+            footer.append(widget)
         footer.append(zoom)
         self.trace_next = self.button(footer, 'Trace and Bleed…', self.trace_next_sticker)
         self.review = self.button(footer, 'Export Print & Cut…', lambda *_: self.export_stickers())
-        self.trace_next.add_css_class('suggested-action')
-        self.review.add_css_class('suggested-action')
+        # A design with nothing to print goes straight to the cutter.
+        self.cut_button = self.button(footer, 'Cut…', lambda *_: self.send_workspace.emit('clicked'))
+        self.cut_button.set_tooltip_text('Send this design to the cutter. (Ctrl+F2)')
+        for widget in (self.trace_next, self.review, self.cut_button):
+            widget.add_css_class('suggested-action')
         self.view.add_bottom_bar(footer)
         self.menu_bar = self.build_design_menus(shortcuts)
         header.pack_start(self.menu_bar)
@@ -457,9 +468,6 @@ class DesignWorkspace:
         self.view.add_css_class('scc-workspace')
         self.view.add_css_class('scc-design')
         self.refresh_objects((0,) if project.shapes else ())
-        saved_key = self._ui_state['active_panel']
-        saved_idx = next((i for i, (k, _, _) in enumerate(self._panels) if k == saved_key), None)
-        self.open_panel(saved_idx if (project.shapes and saved_idx is not None) else (1 if project.shapes else 0))
         if not self._sidebar_open:
             self.set_sidebar_visible(False, persist=False)
         self.tool_changed()
@@ -481,56 +489,48 @@ class DesignWorkspace:
             self._user_split = True
             self._persist_ui(properties_ratio=self.dock.get_position() / height, sidebar_split_user=True)
 
-    def _sync_panel_rail(self):
-        for idx, (key, _label, _build) in enumerate(self._panels):
-            btn = self.panel_buttons[key]
-            active = self._sidebar_open and idx == self._active_panel_index
-            if btn.get_active() != active:
-                prev, self._restoring_ui = self._restoring_ui, True
-                btn.set_active(active)
-                self._restoring_ui = prev
-
-    def _on_panel_rail_clicked(self, index):
-        if self._restoring_ui:
-            return
-        if self._sidebar_open and index == self._active_panel_index:
-            self.set_sidebar_visible(False)
-            return
-        self.open_panel(index)
-
     def set_sidebar_visible(self, visible, *, persist=True):
         self._sidebar_open = bool(visible)
         self.dock.set_visible(self._sidebar_open)
-        self._sync_panel_rail()
         if persist:
             self._persist_ui(sidebar_collapsed=not self._sidebar_open)
 
-    def active_panel_index(self):
-        return self._active_panel_index
+    def set_panel_context(self, keys):
+        """Show the Properties sections that apply now. One opened by hand
+        stays until the selection changes what applies."""
+        keys = frozenset(keys)
+        if keys != self._panel_context:
+            self._pinned_panel = None
+        self._panel_context = keys
+        shown = set(keys) | ({self._pinned_panel} if self._pinned_panel in self.panel_sections else set())
+        for key, section in self.panel_sections.items():
+            section.set_visible(key in shown)
+        self.properties_empty.set_visible(not shown)
 
-    def active_panel_key(self):
-        return self._panels[self._active_panel_index][0]
+    def shown_panels(self):
+        return [key for key, *_ in self._panels
+                if (key in self.panel_sections and self.panel_sections[key].get_visible())
+                or (key in self.panel_windows and self.panel_windows[key].get_parent() is not None)]
 
-    def open_panel(self, index):
-        if isinstance(index, str):
-            index = next((i for i, (k, _, _) in enumerate(self._panels) if k == index), 0)
-        index = max(0, min(len(self._panels) - 1, index))
-        self._active_panel_index = index
-        key, label, _ = self._panels[index]
-        self._sidebar_open = True
-        self.dock.set_visible(True)
-        self.property_disclosure.set_active(True)
-        self.inspector.set_visible_child_name(label)
-        self.panel_heading.set_text(label)
-        self._sync_panel_rail()
-        self._persist_ui(active_panel=key, sidebar_collapsed=False)
+    def open_panel(self, key):
+        if key in self.panel_windows:
+            self.panel_windows[key].present(self.parent)
+            return
+        if key in self.panel_sections:
+            self._pinned_panel = key
+            self._sidebar_open = True
+            self.dock.set_visible(True)
+            self.set_panel_context(self._panel_context)
+            self._pinned_panel = key
 
     def set_unit(self, unit, *, persist=True):
         if unit not in ('mm', 'in'):
             return
         self.unit = unit
         if hasattr(self, 'unit_button'):
-            self.unit_button.set_label(unit)
+            index = 0 if unit == 'mm' else 1
+            if self.unit_button.get_selected() != index:
+                self.unit_button.set_selected(index)
         self.refresh_objects(self.selected_indices())
         if persist:
             self._persist_ui(units=unit)
@@ -548,20 +548,6 @@ class DesignWorkspace:
 
     def _from_unit(self, value):
         return value * 25.4 if self.unit == 'in' else value
-
-    def toggle_inspector_section(self, button, contents, header, *, properties):
-        expanded = button.get_active()
-        button.set_icon_name('pan-down-symbolic' if expanded else 'pan-end-symbolic')
-        position = 'property_position' if properties else 'object_position'
-        if not expanded:
-            setattr(self, position, self.dock.get_position())
-        contents.set_visible(expanded)
-        if expanded:
-            self.dock.set_position(getattr(self, position))
-        elif properties:
-            self.dock.set_position(header.get_height() + 12)
-        else:
-            self.dock.set_position(self.dock.get_height() - header.get_height() - 12)
 
     def tool_options_bar(self):
         frame = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, css_classes=['scc-design-options'])
@@ -627,13 +613,13 @@ class DesignWorkspace:
         self.point_menu = Gtk.MenuButton(label='Point Actions', menu_model=self.point_menu_items,
                                          visible=False)
         row.append(self.point_menu)
-        row.append(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL))
-        self.option_snap = design_icon_button(COMMAND_ICONS['snap'], toggle=True, size=30, icon_size=16)
-        row.append(self.option_snap)
-        self.unit_button = Gtk.Button(label=self.unit, tooltip_text='Switch display units between mm and inches')
-        self.unit_button.update_property([Gtk.AccessibleProperty.LABEL], ['Measurement units'])
-        self.unit_button.connect('clicked', lambda *_: self.set_unit('in' if self.unit == 'mm' else 'mm'))
-        row.append(self.unit_button)
+        # Snap, Grid and units sit in the status bar, labelled, as in Qt.
+        self.option_snap = Gtk.CheckButton(label='Snap', tooltip_text='Snap to the grid')
+        self.option_grid = Gtk.CheckButton(label='Grid', tooltip_text='Show the grid')
+        self.unit_button = Gtk.DropDown.new_from_strings(['mm', 'in'])
+        self.unit_button.update_property([Gtk.AccessibleProperty.LABEL], ['Units'])
+        self.unit_button.set_selected(0 if self.unit == 'mm' else 1)
+        self.unit_button.connect('notify::selected', lambda drop, _p: self.set_unit(('mm', 'in')[drop.get_selected()]))
         self.tool_hint = Gtk.Label(label=TOOLS[0].hint, xalign=1, hexpand=True,
                                    css_classes=['dim-label', 'caption'], ellipsize=Pango.EllipsizeMode.END)
         self.tool_hint.set_tooltip_text(TOOLS[0].hint)
@@ -772,10 +758,6 @@ class DesignWorkspace:
         panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6,
                         margin_start=8, margin_end=8, margin_top=6, margin_bottom=8)
         header = Gtk.Box(spacing=4)
-        collapse = Gtk.ToggleButton(icon_name='pan-down-symbolic', active=True, css_classes=['flat'],
-                                    tooltip_text='Show objects')
-        collapse.update_property([Gtk.AccessibleProperty.LABEL], ['Show objects'])
-        header.append(collapse)
         header.append(Gtk.Label(label='Objects', xalign=0, hexpand=True, css_classes=['heading']))
         self.add_button = design_icon_button(COMMAND_ICONS['plus'], size=28, icon_size=16)
         self.add_button.set_tooltip_text(editor_model.ADD_SHAPE_TIP)
@@ -829,8 +811,6 @@ class DesignWorkspace:
         scroller.set_child(self.objects)
         scroller.set_min_content_height(72)
         panel.append(scroller)
-        collapse.connect('toggled', lambda button: self.toggle_inspector_section(
-            button, scroller, header, properties=False))
         return panel
 
     @staticmethod
@@ -1186,7 +1166,7 @@ class DesignWorkspace:
                 ('Open…', 'open', '<Control>o', self.open_project),
                 ('Save', 'save', '<Control>s', self.save),
                 ('Save As…', 'save-as', '<Control><Shift>s', self.save_as),
-                ('Import Artwork…', 'import-artwork', '<Control>i', self.import_vector)):
+                ('Import…', 'import-artwork', '<Control>i', self.import_vector)):
             command(files, label, name, lambda handler=callback: handler(None), shortcut)
         # Studio's Open Recent, rebuilt whenever the list changes.
         self.recent_menu = Gio.Menu()
@@ -1197,8 +1177,7 @@ class DesignWorkspace:
         command(self.recent_menu, 'Clear Recent', 'clear-recent', self.clear_recent)
         command(files, 'Save Selection…', 'save-selection', self.save_selection)
         command(files, 'Library…', 'library', self.open_library, '<Control>l')
-        command(files, 'Place Image…', 'place-sticker', self.place_sticker)
-        command(files, 'Import PixScan Photo…', 'import-pixscan', self.import_pixscan)
+        command(files, 'Page Setup…', 'page-options', lambda: self.open_panel('page'))
         command(files, 'Export Print & Cut…', 'export-stickers', self.export_stickers)
         edit = Gio.Menu()
         command(edit, 'Undo', 'undo', lambda: self.change_history(self.history.undo))
@@ -1252,23 +1231,19 @@ class DesignWorkspace:
                 (view, 'Snap to Grid', 'snap', self.snap),
                 (view, 'Smart Snapping', 'smart-snap', self.smart_snap)):
             command(menu, label, name, lambda toggle=field: toggle.set_active(not toggle.get_active()), field=field)
-        command(view, 'Grid & Guides…', 'grid-options', lambda: self.show_page_options(self.show_grid))
-        command(view, 'Registration Marks…', 'registration', lambda: self.show_page_options(self.mark_pattern))
-        command(view, 'Document Properties', 'page-options', lambda: self.open_panel(0))
+        command(view, 'Grid Settings…', 'grid-options', lambda: self.show_page_options(self.show_grid))
         command(view, 'Switch to Send', 'send', lambda: self.send_workspace.emit('clicked'), '<Control>F2')
 
-        panels = Gio.Menu()
-        for label, name, index in (('Page Setup', 'page-setup', 0), ('Fill Color', 'fill', 3),
-                                   ('Line Style', 'line', 3), ('Transform', 'transform', 1), ('Replicate', 'replicate', 2)):
-            command(panels, label, name, lambda panel=index: self.open_panel(panel))
-        command(panels, 'Offset…', 'offset-panel', self.offset_selection)
-
         objects = Gio.Menu()
+        command(objects, 'Group', 'group', self.group_selected, '<Control>g', canvas=True)
+        command(objects, 'Ungroup', 'ungroup', lambda: self.group_selected(release=True), '<Control><Shift>g',
+                canvas=True)
         transform = Gio.Menu()
         objects.append_submenu('Transform', transform)
         for label, operation in (('Rotate 90° Counterclockwise', 'left'), ('Rotate 90° Clockwise', 'right'),
                                  ('Flip Horizontally', 'horizontal'), ('Flip Vertically', 'vertical')):
             command(transform, label, operation, lambda op=operation: self.transform_objects(op))
+        command(transform, 'Transform…', 'transform-window', lambda: self.open_panel('transform'))
         arrange = Gio.Menu()
         objects.append_submenu('Arrange', arrange)
         command(arrange, 'Bring to Front', 'front', lambda: self.arrange('front'))
@@ -1279,9 +1254,8 @@ class DesignWorkspace:
         objects.append_submenu('Align', align)
         for index, label in enumerate(ALIGNMENTS):
             command(align, label, f'align-{index}', lambda option=label: self.align_objects(option))
-        command(objects, 'Replicate…', 'object-replicate', lambda: self.open_panel(2))
-        command(objects, 'Group', 'group', self.group_selected)
-        command(objects, 'Ungroup', 'ungroup', lambda: self.group_selected(release=True))
+        command(objects, 'Replicate…', 'object-replicate', lambda: self.open_panel('replicate'))
+        command(objects, 'Nest…', 'object-nest', lambda: self.open_panel('nesting'))
         command(objects, 'Rename…', 'rename-object', self.rename_object)
         command(objects, 'Lock / Unlock', 'toggle-lock', self.toggle_lock)
         holders = Gio.Menu()
@@ -1295,14 +1269,13 @@ class DesignWorkspace:
             action = Gio.SimpleAction.new(name, None)
             action.connect('activate', lambda *_args, option=label: self.point_action(option))
             self.menu_actions.add_action(action)
-        command(objects, 'Convert to Path', 'convert', self.convert_selection)
-        command(objects, 'Simplify', 'simplify', lambda: self.convert_selection(True), '<Control>j')
-        modify = Gio.Menu()
-        objects.append_submenu('Modify', modify)
-        command(modify, 'Offset…', 'offset', self.offset_selection)
+        paths = Gio.Menu()
         for operation in editor_model.PATH_OPERATIONS:
-            command(modify, operation, operation.lower().replace(' ', '-'),
+            command(paths, operation, operation.lower().replace(' ', '-'),
                     lambda name=operation: self.modify_shapes(name))
+        command(paths, 'Offset…', 'offset', self.offset_selection)
+        command(paths, 'Simplify', 'simplify', lambda: self.convert_selection(True), '<Control>j')
+        command(paths, 'Convert to Path', 'convert', self.convert_selection)
         basic = Gio.Menu()
         for name in design_tools.BASIC_SHAPES:
             command(basic, name, 'shape-' + name.lower().replace(' ', '-'), lambda name=name: self.commit(
@@ -1311,9 +1284,14 @@ class DesignWorkspace:
         objects.append_submenu('Basic Shapes', basic)
         command(objects, 'Add Shape', 'add-shape', lambda: self.add_shape(None))
         command(objects, 'Add or Edit Text…', 'text', self.text_dialog)
-        command(objects, 'Text to Path…', 'text-to-path', self.text_to_path_dialog)
-        command(objects, 'Release Path', 'release-path', self.release_text_path)
-        command(objects, 'Trace and Bleed…', 'trace-sticker', self.trace_sticker)
+        command(paths, 'Text to Path…', 'text-to-path', self.text_to_path_dialog)
+        command(paths, 'Release Path', 'release-path', self.release_text_path)
+        images = Gio.Menu()
+        command(images, 'Place Image…', 'place-sticker', self.place_sticker)
+        command(images, 'Import PixScan Photo…', 'import-pixscan', self.import_pixscan)
+        command(images, 'Trace…', 'trace-window', lambda: self.open_panel('trace'))
+        command(images, 'Trace and Bleed…', 'trace-sticker', self.trace_sticker)
+        command(images, 'Image Effects', 'image-effects', lambda: self.open_panel('effects'))
         help_menu = Gio.Menu()
         for label, name, method in (('Setup Guide', 'setup-guide', 'show_setup_guide'),
                                     ('Troubleshoot a Cut…', 'troubleshoot-cut', 'troubleshoot_cut')):
@@ -1322,7 +1300,7 @@ class DesignWorkspace:
         self.refresh_recent_menu()
         menus = Gio.Menu()
         for title, menu in (('_File', files), ('_Edit', edit), ('_View', view),
-                            ('_Panels', panels), ('_Object', objects)):
+                            ('_Object', objects), ('_Path', paths), ('_Image', images)):
             menus.append_submenu(title, menu)
         # Send's own Cutter menu: its actions live on the workspace stack, so
         # they resolve here too and switch to Send before they run.
@@ -1333,13 +1311,13 @@ class DesignWorkspace:
         return Gtk.PopoverMenuBar.new_from_model(menus)
 
     def show_page_options(self, field):
-        self.open_panel(0)
+        self.open_panel('page')
         self.page_advanced.set_expanded(True)
 
         def reveal():
             placed, bounds = field.compute_bounds(self.page_options)
             if placed:
-                scroll = self.inspector.get_child_by_name('Page Setup')
+                scroll = self.panel_scrolls['page']
                 scroll.get_vadjustment().set_value(max(0, bounds.get_y() - 12))
             return GLib.SOURCE_REMOVE
 
@@ -1347,7 +1325,7 @@ class DesignWorkspace:
 
     def toggle_panels(self):
         show = not self.tool.get_visible()
-        for panel in (self.tool, self.rail_divider, self.commands, self.panel_rail, self.panel_rail_divider):
+        for panel in (self.tool, self.rail_divider, self.commands):
             panel.set_visible(show)
         self.set_sidebar_visible(show, persist=False)
         self.canvas.grab_focus()
@@ -1751,6 +1729,8 @@ class DesignWorkspace:
             spin.connect('value-changed', lambda _spin, field=field: self.change_effect(field))
             self.effect_fields[field] = spin
         self.effects_reset = self.button(body, 'Reset Effects', lambda *_: self.reset_effects())
+        self.image_trace_button = self.button(body, 'Trace…', lambda *_: self.open_panel('trace'))
+        self.image_bleed_button = self.button(body, 'Trace and Bleed…', lambda *_: self.trace_sticker())
 
     def change_effect(self, field):
         image = self.traced_image()
@@ -1917,7 +1897,7 @@ class DesignWorkspace:
         self.fill_kinds = ('colour', 'gradient', 'pattern')
         kind_row = Gtk.Box(spacing=6)
         kind_row.append(Gtk.Label(label='Fill type', xalign=0, hexpand=True))
-        self.fill_kind = Gtk.DropDown.new_from_strings(['Colour', 'Gradient', 'Pattern'])
+        self.fill_kind = Gtk.DropDown.new_from_strings(['Color', 'Gradient', 'Pattern'])
         self.fill_kind.update_property([Gtk.AccessibleProperty.LABEL], ['Fill type'])
         self.fill_kind.set_tooltip_text('Fills print on the Print & Cut sheet.')
         self.fill_kind.connect('notify::selected', lambda *_: self.change_fill_kind())
@@ -2386,7 +2366,9 @@ class DesignWorkspace:
         self.menu_actions.lookup_action('redo').set_enabled(bool(self.history.future))
         stickers, next_trace, requirement = sticker_print.export_readiness(p)
         images = any(shape.sticker for shape in stickers)
-        self.review.set_visible(images)
+        self.review.set_visible(bool(stickers))
+        if hasattr(self, 'cut_button'):
+            self.cut_button.set_visible(not stickers and bool(p.shapes))
         ready = not requirement and not self.exporting_stickers
         self.review.set_sensitive(ready)
         self.review.set_tooltip_text(requirement or None)
@@ -2442,6 +2424,7 @@ class DesignWorkspace:
         self.menu_actions.lookup_action('text-to-path').set_enabled(len(indices) == 2 and len(texts) == 1)
         self.menu_actions.lookup_action('release-path').set_enabled(bool(obj and obj.text and obj.text.path))
         image = len(indices) == 1 and can_trace
+        self.set_panel_context((['line'] if indices else []) + (['effects'] if image else []))
         for widget in self.trace_controls:
             widget.set_sensitive(image)
         self.refreshing_effects = True
@@ -2602,10 +2585,6 @@ class DesignWorkspace:
         shapes = tuple(shapes)
         self.history.commit(replace(self.history.current, shapes=shapes))
         self.refresh_objects(selection)
-        if not shapes:
-            self.open_panel(0)
-        elif self.active_panel_index() == 0 and selection:
-            self.open_panel(1)
 
     def change_history(self, callback):
         indices = self.selected_indices()
@@ -2731,9 +2710,12 @@ class DesignWorkspace:
         self.commit(p.shapes + (shape,), (len(p.shapes),))
         if not self.dock.get_visible():
             self.toggle_panels()
-        self.open_panel(1)
-        self.fields['x'].grab_focus()
-        self.fields['x'].select_region(0, -1)
+        # The position fields show with the Select tool; type the new shape's place at once.
+        self.tool.set_selected(next(i for i, tool in enumerate(TOOLS) if tool.name == 'Select'))
+        self.refresh_context_fields()
+        entry, _label = self.context_fields['x']
+        entry.grab_focus()
+        entry.select_region(0, -1)
 
     def group_selected(self, *, release=False):
         shapes, indices = self.project.shapes, self.selected_indices()
@@ -2866,10 +2848,7 @@ class DesignWorkspace:
         self.measure_options.set_visible(self.active_tool == 'Measure')
         self.refresh_measurement()
         tool = TOOLS[self.tool.get_selected()]
-        transforming = tool.name in TRANSFORM_MODES
         self.refresh_cursor()
-        self.option_snap.set_visible(tool.name not in (
-            'Rotate', 'Scale', 'Hand', 'Zoom', 'Measure', 'Knife', 'Eraser', 'Eyedropper'))
         self.eraser_options.set_visible(tool.name == 'Eraser')
         self.sides_option.set_visible(tool.name == "Regular Polygon")
         self.close_polygon.set_visible(tool.name in CLICK_PATH_TOOLS)
@@ -2877,8 +2856,6 @@ class DesignWorkspace:
         self.refresh_context_type()
         self.radius_option.set_visible(tool.name == 'Rounded rectangle')
         self.refresh_tool_hint()
-        if transforming:
-            self.open_panel(1)
 
     def refresh_cursor(self):
         if self.space_pan:
@@ -3716,7 +3693,6 @@ class DesignWorkspace:
             self.last_registration = project.registration
         self.fit(None)
         self.refresh_objects((0,) if project.shapes else ())
-        self.open_panel(1 if project.shapes else 0)
 
     def new_project(self, _button):
         self.confirm_discard(lambda: self.replace_document(replace(self.project, shapes=())))
@@ -3753,7 +3729,11 @@ class DesignWorkspace:
             continuation()
 
     def import_vector(self, _button):
-        self.file_dialog('Import Artwork', self.import_art_path, filters=('*.svg','*.dxf','*.SVG','*.DXF','*.studio3','*.STUDIO3','*.pdf','*.PDF','*.ai','*.AI','*.eps','*.EPS'))
+        """One Import… for artwork and images, routed by file type."""
+        images = tuple(pattern for suffix in sticker_assets.SUFFIXES for pattern in (f'*{suffix}', f'*{suffix.upper()}'))
+        self.file_dialog('Import', lambda path: self.open_dropped([path]),
+                         filters=('*.svg', '*.dxf', '*.SVG', '*.DXF', '*.studio3', '*.STUDIO3', '*.pdf', '*.PDF',
+                                  '*.ai', '*.AI', '*.eps', '*.EPS', *images))
 
     def import_art_path(self, path):
         def opened(drawing):

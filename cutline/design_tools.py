@@ -16,8 +16,13 @@ class Tool:
     strokes: tuple[tuple[tuple[float, float], ...], ...]
 
     @property
+    def label(self):
+        """What the user sees. The text tool keeps its internal name, Type."""
+        return "Text" if self.name == "Type" else self.name
+
+    @property
     def tooltip(self):
-        title = f"{self.name} ({self.shortcut})" if self.shortcut else self.name
+        title = f"{self.label} ({self.shortcut})" if self.shortcut else self.label
         return f"{title}\n{self.hint}"
 
 
@@ -168,7 +173,7 @@ COMMAND_ICONS = {
     "ungroup": Tool("Ungroup", "", "Separate the grouped objects.",
                     (((3, 3), (12, 3), (12, 12), (3, 12), (3, 3)),
                      ((12, 12), (21, 12), (21, 21), (12, 21), (12, 12)))),
-    "import": Tool("Import Artwork…", "", "Import an SVG, DXF, or Studio3 file onto the page.",
+    "import": Tool("Import…", "", "Add artwork or an image to the page.",
                    (((6, 3), (15, 3), (19, 7), (19, 21), (6, 21), (6, 3)),
                     ((15, 3), (15, 7), (19, 7)),
                     ((12, 10), (12, 18)), ((9, 13), (12, 10), (15, 13)))),
@@ -380,64 +385,6 @@ def _circle(cx, cy, r, steps=16):
                   round(cy + r * math.sin(2 * math.pi * i / steps), 2)) for i in range(steps + 1))
 
 
-PANEL_ICONS = {
-    "page": Tool("Page Setup", "", "Page size, cutting mat and registration marks.",
-                 (((5.5, 3), (14.5, 3), (18.5, 7), (18.5, 21), (5.5, 21), (5.5, 3)),
-                  ((14.5, 3), (14.5, 7), (18.5, 7)),
-                  ((8.5, 11.5), (15.5, 11.5)), ((8.5, 15.5), (13.5, 15.5)))),
-    "grid": Tool("Grid & Guides", "", "Grid, snapping, rulers and crosshairs.",
-                 (_box(4, 4, 20, 20), ((9.3, 4), (9.3, 20)), ((14.7, 4), (14.7, 20)),
-                  ((4, 9.3), (20, 9.3)), ((4, 14.7), (20, 14.7)))),
-    "transform": Tool("Transform", "", "Position, dimensions, rotation, reference point and shear.",
-                      (_box(6, 6, 18, 18),
-                       _box(3.5, 3.5, 6.5, 6.5), _box(17.5, 3.5, 20.5, 6.5),
-                       _box(3.5, 17.5, 6.5, 20.5), _box(17.5, 17.5, 20.5, 20.5),
-                       ((10, 12), (14, 12)), ((12, 10), (12, 14)))),
-    "align": Tool("Align", "", "Align and space selected objects.",
-                  (((4, 3.5), (4, 20.5)), _box(7.5, 6, 16.5, 10), _box(7.5, 14, 20, 18))),
-    "replicate": Tool("Replicate", "", "Copies in rows, columns, rotations or a full page.",
-                      (_box(3.5, 3.5, 10, 10), _box(14, 3.5, 20.5, 10),
-                       _box(3.5, 14, 10, 20.5), _box(14, 14, 20.5, 20.5))),
-    "modify": Tool("Modify", "", "Weld, subtract, intersect, divide and crop overlapping shapes.",
-                   (_box(3.5, 3.5, 14, 14), _circle(15, 15, 5.8))),
-    "offset": Tool("Offset", "", "Outline or inset a shape at a distance.",
-                   (_box(8, 8, 16, 16), _box(3.5, 3.5, 20.5, 20.5),
-                    ((3.5, 3.5), (6, 6)), ((20.5, 3.5), (18, 6)),
-                    ((3.5, 20.5), (6, 18)), ((20.5, 20.5), (18, 18)))),
-    "trace": Tool("Trace", "", "Make cut lines from a placed image.",
-                  (((4, 9), (4, 4), (9, 4)), ((15, 4), (20, 4), (20, 9)), ((20, 15), (20, 20), (15, 20)),
-                   ((9, 20), (4, 20), (4, 15)), ((7.5, 16), (11, 9), (14, 13), (16.5, 11), (17.5, 16), (7.5, 16)))),
-    "nesting": Tool("Nesting", "", "Pack shapes into the cut area or a border to save material.",
-                    (_box(3, 3, 21, 21),
-                     _box(5, 5, 10.5, 14), _box(12.5, 5, 19, 9),
-                     _box(12.5, 11, 19, 14), _box(5, 16, 19, 19))),
-    "effects": Tool("Image Effects", "", "Brightness, contrast, saturation, and hue of a placed image.",
-                    (_circle(12, 12, 4.5), ((12, 2.5), (12, 5)), ((12, 19), (12, 21.5)), ((2.5, 12), (5, 12)),
-                     ((19, 12), (21.5, 12)), ((5.3, 5.3), (7, 7)), ((17, 17), (18.7, 18.7)),
-                     ((5.3, 18.7), (7, 17)), ((17, 7), (18.7, 5.3)))),
-    "text": Tool("Text Style", "", "Font, size, spacing and alignment of text.",
-                 (((5, 5), (19, 5)), ((5, 5), (5, 7.5)), ((19, 5), (19, 7.5)),
-                  ((12, 5), (12, 19)), ((8.5, 19), (15.5, 19)))),
-    "line": Tool("Line and Fill", "", "Cut action, line color and style, and fill.",
-                 (((4, 19.5), (19.5, 4)), ((4, 13.5), (13.5, 4)), _circle(16.5, 16.5, 4))),
-    "objects": Tool("Objects", "", "Every object in the design, front to back.",
-                    (((4, 8), (12, 4), (20, 8), (12, 12), (4, 8)), ((4, 12), (12, 16), (20, 12)),
-                     ((4, 16), (12, 20), (20, 16)))),
-}
-
-# Logical grouping for the persistent far-right icon panel switcher:
-# 1. Document and page setup
-# 2. Transformation, alignment, and replication
-# 3. Geometry, path modification, offset, trace, and nesting
-# 4. Text and appearance
-PANEL_GROUPS = (
-    ("page", "grid"),
-    ("transform", "align", "replicate"),
-    ("modify", "offset", "trace", "nesting"),
-    ("text", "line"),
-)
-
-
 def segment_measurement(start, end):
     dx, dy = end[0] - start[0], end[1] - start[1]
     return math.hypot(dx, dy), math.degrees(math.atan2(-dy, dx))
@@ -448,7 +395,7 @@ def contextual_hint(tool, *, shape_count, selected_count, is_sticker=False, is_t
     """Short next-step cue for the options bar based on document and tool state."""
     if tool.name == "Select":
         if shape_count == 0:
-            return "Blank page — draw with a tool, click Add Shape, or Import Artwork."
+            return "Blank page — draw with a tool, click Add Shape, or Import."
         if selected_count == 1 and is_sticker:
             return ("Image selected — click Trace and Bleed… to make its cut outline."
                     if needs_trace else "Image selected — drag to place, or Trace and Bleed… to adjust.")
@@ -474,7 +421,7 @@ from .sticker_assets import SUFFIXES as IMAGE_SUFFIXES  # noqa: E402
 class Drop:
     """Files dropped on the canvas, sorted by the command that opens them.
 
-    Artwork goes through Import Artwork, images through Place Image, and a
+    Artwork is imported, images placed, and a
     project through Open, as in Studio's File menu."""
 
     project: Path | None = None
@@ -694,17 +641,17 @@ SHARED_DESIGN_COMMANDS = frozenset((
     'Add Shape', 'Add or Edit Text', 'Align Bottom', 'Align Left', 'Align Right', 'Align Top', 'Arrow',
     'Bring Forward', 'Bring to Front', 'Center Horizontally', 'Center Vertically', 'Clear Recent',
     'Convert to Path', 'Copy', 'Crop', 'Cross', 'Crosshairs', 'Cut', 'Cut Border', 'Cutting Mat', 'Delete',
-    'Deselect', 'Diamond', 'Divide', 'Document Properties', 'Double Arrow', 'Duplicate', 'Export Print & Cut',
+    'Deselect', 'Diamond', 'Divide', 'Double Arrow', 'Duplicate', 'Export Print & Cut',
     'Fill Color', 'Fit All', 'Fit to Mat', 'Fit to Page', 'Fit to Selection', 'Flip Horizontally',
-    'Flip Vertically', 'Grid & Guides', 'Group', 'Guides', 'Heart', 'Hexagon', 'Import Artwork', 'Inches (in)',
+    'Flip Vertically', 'Grid Settings', 'Group', 'Guides', 'Heart', 'Hexagon', 'Image Effects', 'Import', 'Inches (in)',
     'Intersect', 'Left', 'Library', 'Line Color', 'Lock / Unlock', 'Make Compound Path', 'Mat Grid',
-    'Millimetres (mm)', 'New', 'Octagon', 'Offset', 'Open', 'Page Focus', 'Paper Grid', 'Paste',
-    'Paste in Front', 'Pentagon', 'Place Image', 'Print Border', 'Redo', 'Registration Marks',
+    'Millimetres (mm)', 'Nest', 'New', 'Octagon', 'Offset', 'Open', 'Page Focus', 'Page Setup', 'Paper Grid', 'Paste',
+    'Paste in Front', 'Pentagon', 'Place Image', 'Print Border', 'Redo',
     'Release Compound Path', 'Release Path', 'Rename', 'Replicate', 'Right', 'Right Triangle',
     'Rotate 90° Clockwise', 'Rotate 90° Counterclockwise', 'Rulers', 'Save', 'Save As', 'Save Selection',
     'Select All', 'Send Backward', 'Send to Back', 'Show or Hide Panels', 'Simplify', 'Smart Snapping',
     'Snap to Grid', 'Space Horizontally', 'Space Vertically', 'Star', 'Subtract', 'Subtract All',
-    'Switch to Send', 'Text to Path', 'Tool Holder 1', 'Tool Holder 2', 'Trace and Bleed', 'Triangle', 'Undo',
+    'Switch to Send', 'Text to Path', 'Tool Holder 1', 'Tool Holder 2', 'Trace', 'Trace and Bleed', 'Transform', 'Triangle', 'Undo',
     'Ungroup', 'Use Current Settings', 'Weld', 'Zoom In', 'Zoom Out',
 ))
 

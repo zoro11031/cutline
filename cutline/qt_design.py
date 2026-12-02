@@ -20,18 +20,18 @@ from . import (config, design_text, design_tools, editor_model as model, geometr
                transforms,
                sticker_assets,
                sticker_print, sticker_trace, template)
-from .design_tools import (ALIGNMENT_ROWS, CLICK_PATH_TOOLS, COMMAND_ICONS, DRAWING_TOOLS, OBJECT_ICONS, PANEL_ICONS,
+from .design_tools import (ALIGNMENT_ROWS, CLICK_PATH_TOOLS, COMMAND_ICONS, DRAWING_TOOLS, OBJECT_ICONS,
                            IMAGE_EFFECTS, TRANSFORM_FIELDS, TRANSFORM_ICONS, TURN_RIGHT, WORKSPACE_KEYS, WORKSPACE_TOOLS, contextual_hint,
                            grid_lines, guide_at, place_guide, radius_at, radius_handle, rotation_handle,
                            scale_from_corner, segment_measurement, stretch_factor)
 from .qt_canvas import (SheetView, ZoomControls, draw_contours, draw_feed_arrow, draw_guides, draw_marks, draw_paper,
                         draw_path, pen, rect)
-from .qt_controls import (ColorSwatch, DesignIconButton, DockPanel, OriginGrid, PanelDock, Tasks, ToggleSwitch,
+from .qt_controls import (ColorSwatch, DesignIconButton, DockPanel, Inspector, OriginGrid, Tasks, ToggleSwitch,
                           ToolStrip, UI_TOKENS, accent_color, bar, button, design_divider, design_icon,
                           footer_bar_widget, icon_outline, rail_scroll, ribbon_button, set_choices, styled_label,
                           workspace_header, workspace_layout)
 
-FILL_KINDS = {"colour": "Colour", "gradient": "Gradient", "pattern": "Pattern"}
+FILL_KINDS = {"colour": "Color", "gradient": "Gradient", "pattern": "Pattern"}
 DESIGN_FILTER = ("Design projects (*.scc-template);;"
                  "Artwork (*.svg *.SVG *.dxf *.DXF *.studio3 *.STUDIO3 *.pdf *.PDF *.ai *.AI *.eps *.EPS)")
 ACTION_LABELS = {"Cut": "Cut", "Score": "Score", "None": "None (not cut)"}
@@ -1678,8 +1678,7 @@ class Design(QWidget):
         open_file = self.command("Open…", self.open_project, QKeySequence.StandardKey.Open)
         self.save_action = self.command("Save", self.save, QKeySequence.StandardKey.Save, tip="Save (Ctrl+S)")
         save_as = self.command("Save As…", lambda: self.save(as_new=True), QKeySequence.StandardKey.SaveAs)
-        import_art = self.command("Import Artwork…", self.import_art, "Ctrl+I",
-                                  tip="Import Artwork… (Ctrl+I)")
+        import_art = self.command("Import…", self.import_art, "Ctrl+I", tip="Import… (Ctrl+I)")
         self.undo_action = self.command("Undo", self.undo, QKeySequence.StandardKey.Undo, tip="Undo (Ctrl+Z)")
         self.redo_action = self.command("Redo", self.redo, QKeySequence.StandardKey.Redo, tip="Redo (Ctrl+Y)")
 
@@ -1719,18 +1718,25 @@ class Design(QWidget):
         self.sidebar.setStretchFactor(1, 1)
         ratio = self._saved_split_ratio
         self.sidebar.setSizes([round(600 * ratio), round(600 * (1 - ratio))])
-        panes.addWidget(self.sidebar)
+        # With both Line and Fill and Objects collapsed the splitter is only
+        # two headers tall; the stretch below takes the rest, so the sidebar
+        # never caps the height of the canvas beside it.
+        self.sidebar_holder = QWidget()
+        holder = QVBoxLayout(self.sidebar_holder)
+        holder.setContentsMargins(0, 0, 0, 0)
+        holder.setSpacing(0)
+        holder.addWidget(self.sidebar, 1)
+        holder.addStretch(0)
+        panes.addWidget(self.sidebar_holder)
         panes.setStretchFactor(0, 1)
         panes.setStretchFactor(1, 0)
         panes.setSizes([900, self._saved_sidebar_width])
-        workspace.addWidget(self.dock.rail_scroll)
         body.addLayout(workspace, 1)
 
         self.panes.splitterMoved.connect(self._on_panes_resized)
         self.sidebar.splitterMoved.connect(self._on_sidebar_split)
         self.dock.sidebar_toggled.connect(self.set_sidebar_visible)
         self.dock.changed.connect(self._on_panel_changed)
-        self.dock.disclosure.toggled.connect(self._on_properties_toggled)
         self.build_design_menus((new, open_file, self.save_action, save_as, import_art))
 
         footer_bar, footer_body = footer_bar_widget(self)
@@ -1748,6 +1754,26 @@ class Design(QWidget):
         self.status = styled_label(role="body")
         self.status.setWordWrap(True)
         footer.addWidget(self.status, 1)
+        # View state people change while working: labelled, in the status
+        # bar, as in Inkscape and Affinity. The rest is under View → Show.
+        self.option_snap = QCheckBox("Snap")
+        self.option_snap.setToolTip("Snap to the grid")
+        self.option_snap.setChecked(self.snap.isChecked())
+        self.option_snap.toggled.connect(self.snap.setChecked)
+        self.snap.toggled.connect(self.option_snap.setChecked)
+        self.option_grid = QCheckBox("Grid")
+        self.option_grid.setToolTip("Show the grid")
+        self.option_grid.setChecked(self.show_grid.isChecked())
+        self.option_grid.toggled.connect(self.show_grid.setChecked)
+        self.show_grid.toggled.connect(self.option_grid.setChecked)
+        self.unit_button = QComboBox()
+        self.unit_button.setAccessibleName("Units")
+        self.unit_button.addItem("mm", "mm")
+        self.unit_button.addItem("in", "in")
+        self.unit_button.setCurrentIndex(self.unit_button.findData(self.unit))
+        self.unit_button.activated.connect(lambda _index: self.set_unit(self.unit_button.currentData()))
+        for widget in (self.option_snap, self.option_grid, self.unit_button):
+            footer.addWidget(widget)
         self.fit_button = DesignIconButton(COMMAND_ICONS["fit"], size=28, icon_size=16)
         self.fit_button.setToolTip("Fit view (click for menu: Fit to Page, Fit to Mat, Fit to Selection)")
         self.fit_menu = QMenu(self.fit_button)
@@ -1767,22 +1793,14 @@ class Design(QWidget):
         # sticker sheet has a step of its own, its Print & Cut export.
         self.review_button = button("Export Print && Cut…", self.export_stickers, primary=True)
         footer.addWidget(self.review_button)
+        # A design with nothing to print goes straight to the cutter.
+        self.cut_button = button("Cut…", lambda: self.send_workspace.click(), primary=True)
+        self.cut_button.setToolTip("Send this design to the cutter. (Ctrl+F2)")
+        footer.addWidget(self.cut_button)
         body.addWidget(footer_bar)
 
-        for label, key, callback in (("Group", "Ctrl+G", self.group),
-                                     ("Ungroup", "Ctrl+Shift+G", lambda: self.group(release=True))):
-            action = QAction(label, self)
-            action.setShortcut(QKeySequence(key))
-            action.setShortcutContext(Qt.ShortcutContext.WidgetShortcut)
-            action.triggered.connect(lambda checked=False, call=callback: call())
-            self.canvas.addAction(action)
 
         # Restore persisted panel/collapsed state after widgets exist
-        saved_panel = self._ui_state["active_panel"]
-        if project.shapes and saved_panel in self.dock.panels:
-            self.dock.open(saved_panel)
-        else:
-            self.dock.open("transform" if project.shapes else "page")
         if self._ui_state["sidebar_collapsed"]:
             self.set_sidebar_visible(False, persist=False)
 
@@ -1809,9 +1827,6 @@ class Design(QWidget):
     def _apply_default_sidebar_split(self):
         """Place Objects neatly beneath the active panel unless the user dragged the split."""
         if self._user_split or not hasattr(self, "sidebar") or not self.sidebar.isVisible():
-            return
-        if not self.dock.disclosure.isChecked():
-            self._on_properties_toggled(False)
             return
         total = self.sidebar.height()
         if total < 220:
@@ -1846,7 +1861,7 @@ class Design(QWidget):
         sizes = self.sidebar.sizes()
         total = sum(sizes)
         # A drag while the properties are collapsed is not a chosen split.
-        if len(sizes) == 2 and total > 0 and self.dock.disclosure.isChecked():
+        if len(sizes) == 2 and total > 0:
             self._user_split = True
             self._saved_split_ratio = sizes[0] / total
             self._persist_ui(properties_ratio=self._saved_split_ratio, sidebar_split_user=True)
@@ -1857,28 +1872,13 @@ class Design(QWidget):
             self._persist_ui(active_panel=key)
         self._apply_default_sidebar_split()
 
-    def _on_properties_toggled(self, expanded):
-        """Collapsing the properties hands their height to Objects; expanding
-        gives it back, at the user's split if they dragged one."""
-        total = sum(self.sidebar.sizes())
-        if total <= 0:
-            return
-        if not expanded:
-            top = self.dock.preferred_content_height()
-        elif self._user_split:
-            top = round(total * self._saved_split_ratio)
-        else:
-            self._apply_default_sidebar_split()
-            return
-        self.sidebar.setSizes([top, max(120, total - top)])
-
     def set_sidebar_visible(self, visible, *, persist=True):
         visible = bool(visible)
         if not visible and self.sidebar.isVisible():
             sizes = self.panes.sizes()
             if len(sizes) == 2 and sizes[1] >= 220:
                 self._saved_sidebar_width = sizes[1]
-        self.sidebar.setVisible(visible)
+        self.sidebar_holder.setVisible(visible)
         self.dock.set_sidebar_open(visible)
         if visible:
             self._apply_sidebar_width()
@@ -1891,7 +1891,8 @@ class Design(QWidget):
             return
         self.unit = unit
         if hasattr(self, "unit_button"):
-            self.unit_button.setText(unit)
+            with QSignalBlocker(self.unit_button):
+                self.unit_button.setCurrentIndex(self.unit_button.findData(unit))
         if hasattr(self, "unit_choice"):
             with QSignalBlocker(self.unit_choice):
                 self.unit_choice.setCurrentIndex(self.unit_choice.findData(unit))
@@ -2006,23 +2007,17 @@ class Design(QWidget):
         row.setSpacing(4)
         btn_sz, ico_sz = UI_TOKENS["toolbar_btn"], UI_TOKENS["toolbar_icon"]
 
-        # Group 1: Global document & artwork actions
-        for name, action in (("new", new), ("open", open_file)):
-            widget = DesignIconButton(COMMAND_ICONS[name], size=btn_sz, icon_size=ico_sz)
-            widget.clicked.connect(lambda _checked=False, command=action: command.trigger())
-            row.addWidget(widget)
+        # Save and Import only: New and Open live in the File menu (Ctrl+N, Ctrl+O).
         self.save_button = DesignIconButton(COMMAND_ICONS["save"], action=self.save_action, size=btn_sz, icon_size=ico_sz)
         row.addWidget(self.save_button)
         self.import_button = DesignIconButton(COMMAND_ICONS["import"], size=btn_sz, icon_size=ico_sz)
-        self.import_button.setToolTip("Import Artwork… (Ctrl+I)\nImport an SVG, DXF, or Studio3 file onto the page.")
+        self.import_button.setToolTip("Import… (Ctrl+I)\nAdd artwork or an image to the page.")
         self.import_button.clicked.connect(lambda _checked=False: self.import_art())
         row.addWidget(self.import_button)
 
         self.place_image_button = DesignIconButton(COMMAND_ICONS["image"], size=UI_TOKENS["primary_tool"],
                                                    icon_size=UI_TOKENS["primary_icon"])
         self.place_image_button.clicked.connect(lambda _checked: self.place_sticker())
-        rail = self.tool.layout()
-        rail.insertWidget(rail.indexOf(self.tool.slots["Type"]) + 1, self.place_image_button)
 
         row.addWidget(design_divider(vertical=True))
 
@@ -2243,51 +2238,6 @@ class Design(QWidget):
                 fields.addWidget(self.context_lock_ratio)
         row.addWidget(self.context_transform)
 
-        # Group 6: Snapping & measurement options (adjacent to contextual controls, never stranded)
-        self.snap_divider = design_divider(vertical=True)
-        row.addWidget(self.snap_divider)
-
-        view_inline = QWidget()
-        view_inline.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Preferred)
-        vq = QHBoxLayout(view_inline)
-        vq.setContentsMargins(0, 0, 0, 0)
-        vq.setSpacing(4)
-        view_menu = QMenu(options)
-        for icon_key, action in (("rulers", self.rulers), ("grid", self.show_grid),
-                                 ("guides", self.show_guides), ("mat", self.show_mat)):
-            btn = DesignIconButton(COMMAND_ICONS[icon_key], checkable=True, size=30, icon_size=16,
-                                   role="toolbarToggle")
-            btn.setChecked(action.isChecked())
-            btn.setToolTip(action.toolTip())
-            btn.toggled.connect(action.setChecked)
-            action.toggled.connect(btn.setChecked)
-            vq.addWidget(btn)
-            view_menu.addAction(action)
-        view_menu.addSeparator()
-        view_menu.addAction(self.page_focus)
-        view_overflow = DesignIconButton(COMMAND_ICONS["rulers"], size=30, icon_size=16, role="toolbarToggle")
-        view_overflow.setToolTip("Canvas overlays (Rulers, Grid, Guides, Cutting Mat, Page Focus)")
-        view_overflow.setMenu(view_menu)
-        view_overflow.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        self.view_quick_bar = AdaptiveCommands(view_inline, view_overflow)
-        row.addWidget(self.view_quick_bar)
-
-        self.option_snap = DesignIconButton(COMMAND_ICONS["snap"], checkable=True, size=30, icon_size=16,
-                                            role="toolbarToggle")
-        self.option_snap.setChecked(self.snap.isChecked())
-        self.option_snap.toggled.connect(self.snap.setChecked)
-        self.snap.toggled.connect(self.option_snap.setChecked)
-        row.addWidget(self.option_snap)
-
-        self.unit_button = QToolButton(text=self.unit)
-        self.unit_button.setProperty("role", "designRibbon")
-        self.unit_button.setAccessibleName("Measurement units")
-        self.unit_button.setToolTip("Click to switch display units between mm and inches")
-        self.unit_button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        self.unit_button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
-        self.unit_button.clicked.connect(lambda _checked=False: self.set_unit("in" if self.unit == "mm" else "mm"))
-        row.addWidget(self.unit_button)
-
         # Expanding spacer AFTER all logical control groups so empty space sits at the end.
         row.addStretch(1)
 
@@ -2310,7 +2260,6 @@ class Design(QWidget):
         selection = self.selection()
         transform = tool == "Select" and bool(selection)
         self.context_transform.setVisible(transform)
-        self.view_quick_bar.setVisible(True)
         for key, spin in self.context_fields.items():
             source = self.fields[key]
             enabled = source.isEnabled()
@@ -2387,25 +2336,30 @@ class Design(QWidget):
         return None
 
     def build_dock(self):
-        self.dock = dock = PanelDock()
+        """Properties shows the sections that apply to the selection; page
+        settings and one-shot operations open as windows from the menus."""
+        self.dock = dock = Inspector(self)
         dock.setMinimumWidth(260)
-        for key, title, build in (
-                ("page", "Page Setup", self.page_panel),
-                ("grid", "Grid & Guides", self.grid_panel),
-                ("transform", "Transform", self.transform_panel),
-                ("align", "Align", self.align_panel),
-                ("replicate", "Replicate", self.replicate_panel),
-                ("modify", "Modify", self.modify_panel),
-                ("offset", "Offset", self.offset_panel),
-                ("trace", "Trace", self.trace_panel),
-                ("effects", "Image Effects", self.effects_panel),
-                ("nesting", "Nesting", self.nesting_panel),
-                ("text", "Text Style", self.text_panel),
-                ("line", "Line and Fill", self.style_panel)):
-            panel = dock.add(key, title, PANEL_ICONS[key])
+        for key, title, build, window in (
+                ("line", "Cut and Fill", self.style_panel, False),
+                ("text", "Text", self.text_panel, False),
+                ("effects", "Image", self.effects_panel, False),
+                ("align", "Arrange", self.align_panel, False),
+                ("page", "Page Setup", self.page_panel, True),
+                ("grid", "Grid and Guides", self.grid_panel, True),
+                ("transform", "Transform", self.transform_panel, True),
+                ("replicate", "Replicate", self.replicate_panel, True),
+                ("modify", "Path Operations", self.modify_panel, True),
+                ("offset", "Offset", self.offset_panel, True),
+                ("trace", "Trace", self.trace_panel, True),
+                ("nesting", "Nest", self.nesting_panel, True)):
+            panel = dock.add(key, title, window=window)
             build(panel)
-            panel.layout_.addStretch(1)
-        dock.open("transform" if self.project.shapes else "page")
+            if window:
+                panel.layout_.addStretch(1)
+        dock.empty_layout.addWidget(self.dock_button("Page Setup…", lambda: dock.open("page")),
+                                    alignment=Qt.AlignmentFlag.AlignLeft)
+        dock.finish()
         dock.changed.connect(self.canvas.redraw)
         return dock
 
@@ -2435,8 +2389,6 @@ class Design(QWidget):
         self.reveal_mat = media.number("Reveal cutting mat (%)", 0, 0, 100, 5, 0, self.canvas.redraw, slider=True)
         self.reveal_mat.setToolTip("Studio's Reveal Cutting Mat: let the mat show through the paper to "
                                    "see where the media sits on it.")
-        self.unit_choice = media.choice("Units", {"mm": "Millimetres (mm)", "in": "Inches (in)"},
-                                        self.unit, changed=lambda: self.set_unit(self.unit_choice.currentData()))
         printing = panel.form("Print")
         self.print_margin = printing.number("Print margin (mm)", 5, 0, 25, 0.5, 1, self.canvas.redraw)
         self.print_margin.setToolTip("Set the margin you use on your printer. View → Show → Print Border shows it.")
@@ -2646,7 +2598,7 @@ class Design(QWidget):
         self.commit_shapes(shapes, selected)
 
     def style_panel(self, panel):
-        cutting = panel.form("Cut style")
+        cutting = panel.form()
         self.action = cutting.choice("Action", ACTION_LABELS, changed=self.change_action)
         self.action.setToolTip("Cut through, score, or leave the object out of the cut.")
         line = panel.form("Line")
@@ -2978,27 +2930,36 @@ class Design(QWidget):
             panel.row(*buttons.values())
 
     def replicate_panel(self, panel):
+        # One method at a time: a choice at the top shows only its settings.
+        method = panel.form()
+        self.replicate_method = method.choice("Method", {"preset": "Preset", "grid": "Grid",
+                                                         "direction": "In a direction", "path": "Along a path"})
+        start = panel.layout_.count()
         gap = panel.form()
         self.replicate_gap = gap.number("Spacing (mm)", 1, 0, 1000, 0.5, 2)
         self.replicate_gap.setToolTip("The space Studio's presets leave between copies.")
         spacing = lambda: self.replicate_gap.value()  # noqa: E731
         # Studio's presets, from the list GTK uses too, in one picker rather
         # than a wall of buttons.
-        presets = panel.form("Presets")
+        presets = panel.form()
         labels = [name for name, *_ in transforms.REPLICATE_PRESETS] + ["Fill Page"]
         self.replicate_preset = presets.choice("Preset", {label: label for label in labels})
         self.preset_button = self.dock_button("Apply Preset", self.apply_replicate_preset)
         panel.row(self.preset_button)
+        bodies = {"preset": self.gather_body(panel, start)}
 
-        grid = panel.form("Grid")
+        start = panel.layout_.count()
+        grid = panel.form()
         self.columns = grid.number("Columns", 2, 1, 32)
         self.rows = grid.number("Rows", 2, 1, 32)
         self.x_gap = grid.number("Column spacing (mm)", 2, 0, 1000, 0.1, 2)
         self.y_gap = grid.number("Row spacing (mm)", 2, 0, 1000, 0.1, 2)
         self.replicate_button = self.dock_button("Replicate", self.replicate_from_panel)
         panel.row(self.replicate_button)
+        bodies["grid"] = self.gather_body(panel, start)
 
-        advanced = panel.form("Advanced")
+        start = panel.layout_.count()
+        advanced = panel.form()
         self.copies = advanced.number("Copies", 3, 1, 100)
         self.copy_gap = advanced.number("Distance (mm)", 2, 0, 1000, 0.5, 2)
         self.copy_angle = advanced.number("Direction (°)", 0, -360, 360, 15, 1)
@@ -3006,13 +2967,27 @@ class Design(QWidget):
         self.direction_button = self.dock_button("Replicate in Direction", lambda: self.apply_transform(
             transforms.replicate_direction, self.copies.value(), self.copy_gap.value(), self.copy_angle.value()))
         panel.row(self.direction_button)
+        bodies["direction"] = self.gather_body(panel, start)
 
-        along = panel.form("Object to path")
+        start = panel.layout_.count()
+        along = panel.form()
         self.path_copies = along.number("Copies", 6, 1, 200)
         self.path_rotate = along.check("Turn to follow the path", True)
         self.path_button = self.dock_button("Place on Path", self.place_on_path)
         self.path_button.setToolTip("Select the object, then Shift-click the path last.")
         panel.row(self.path_button)
+        bodies["path"] = self.gather_body(panel, start)
+        self.replicate_bodies = bodies
+
+        def show_method():
+            for key, body in bodies.items():
+                body.setVisible(key == self.replicate_method.currentData())
+            dialog = self.window()
+            if panel.window() is not dialog:
+                panel.window().adjustSize()
+
+        self.replicate_method.currentIndexChanged.connect(lambda _index: show_method())
+        show_method()
 
     def modify_panel(self, panel):
         self.modify_buttons = {}
@@ -3083,6 +3058,9 @@ class Design(QWidget):
             self.effect_fields[field] = spin
         self.effects_reset = self.dock_button("Reset Effects", self.reset_effects)
         panel.row(self.effects_reset)
+        self.image_trace_button = self.dock_button("Trace…", lambda: self.dock.open("trace"))
+        self.image_bleed_button = self.dock_button("Trace and Bleed…", self.trace_sticker)
+        panel.row(self.image_trace_button, self.image_bleed_button)
         self.effects_body = self.gather_body(panel, start)
 
     def change_effect(self, field):
@@ -3219,11 +3197,8 @@ class Design(QWidget):
         header = QHBoxLayout()
         header.setContentsMargins(4, 0, 0, 0)
         header.setSpacing(4)
-        disclosure = QToolButton(text="Objects", checkable=True, checked=True, arrowType=Qt.ArrowType.DownArrow,
-                                 toolButtonStyle=Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-        disclosure.setProperty("role", "panelHeaderAction")
-        disclosure.setAccessibleName("Show objects")
-        header.addWidget(disclosure)
+        # A heading, not a toggle: the split handle sets how tall the list is.
+        header.addWidget(styled_label("Objects", role="panelTitle"))
         header.addStretch(1)
 
         self.add_shape_button = DesignIconButton(COMMAND_ICONS["plus"], size=28, icon_size=16)
@@ -3283,13 +3258,7 @@ class Design(QWidget):
         self.object_list.addWidget(empty)
         layout.addWidget(self.object_list, 1)
 
-        def show_objects(expanded):
-            self.object_list.setVisible(expanded)
-            disclosure.setArrowType(Qt.ArrowType.DownArrow if expanded else Qt.ArrowType.RightArrow)
-            pane.setMinimumHeight(120 if expanded else 0)
-            pane.setMaximumHeight(16777215 if expanded else layout.minimumSize().height())
-
-        disclosure.toggled.connect(show_objects)
+        pane.setMinimumHeight(120)
         return pane
 
     @staticmethod
@@ -3330,11 +3299,11 @@ class Design(QWidget):
         files.addSeparator()
         files.addActions((save, save_as))
         self.save_selection_action = command(files, "Save Selection…", self.save_selection)
-        command(files, "Library…", self.open_library, "Ctrl+L")
         files.addSeparator()
         files.addAction(import_art)
-        command(files, "Place Image…", self.place_sticker)
-        command(files, "Import PixScan Photo…", self.import_pixscan)
+        command(files, "Library…", self.open_library, "Ctrl+L")
+        files.addSeparator()
+        command(files, "Page Setup…", lambda: self.dock.open("page"))
         files.addSeparator()
         self.export_action = command(files, "Export Print && Cut…", self.export_stickers)
 
@@ -3387,19 +3356,22 @@ class Design(QWidget):
         self.addAction(self.page_focus)
         view.addAction(self.page_focus)
         view.addActions((self.snap, self.smart_snap))
-        command(view, "Grid && Guides…", lambda: self.dock.open("grid"))
-        command(view, "Registration Marks…", lambda: self.dock.open("page"))
+        command(view, "Grid Settings…", lambda: self.dock.open("grid"))
         view.addSeparator()
         view.addAction(self.command("Show or Hide Panels", self.toggle_panels, "F9"))
-        command(view, "Document Properties", self.show_document)
         command(view, "Switch to Send", self.send_workspace.click, "Ctrl+F2")
 
         objects = self.menu_bar.addMenu("&Object")
+        command(objects, "Group", self.group, "Ctrl+G", canvas=True)
+        command(objects, "Ungroup", lambda: self.group(release=True), "Ctrl+Shift+G", canvas=True)
+        objects.addSeparator()
         transform = objects.addMenu("Transform")
         command(transform, "Rotate 90° Counterclockwise", lambda: self.transform_objects("left"))
         command(transform, "Rotate 90° Clockwise", lambda: self.transform_objects("right"))
         command(transform, "Flip Horizontally", lambda: self.transform_objects("horizontal"))
         command(transform, "Flip Vertically", lambda: self.transform_objects("vertical"))
+        transform.addSeparator()
+        command(transform, "Transform…", lambda: self.dock.open("transform"))
         arrange = objects.addMenu("Arrange")
         command(arrange, "Bring to Front", lambda: self.arrange("front"), "Ctrl+Shift+]", canvas=True)
         command(arrange, "Bring Forward", lambda: self.reorder(1), "Ctrl+]", canvas=True)
@@ -3409,21 +3381,8 @@ class Design(QWidget):
         for choice in model.ALIGNMENTS:
             command(align, choice, lambda option=choice: self.align_objects(option))
         objects.addSeparator()
-        command(objects, "Group", self.group)
-        command(objects, "Ungroup", lambda: self.group(release=True))
         command(objects, "Replicate…", lambda: self.dock.open("replicate"))
-        objects.addSeparator()
-        command(objects, "Convert to Path", self.convert_selection)
-        command(objects, "Simplify", lambda: self.convert_selection(True), "Ctrl+J")
-        modify = objects.addMenu("Modify")
-        command(modify, "Offset…", lambda: self.dock.open("offset"))
-        for operation in model.PATH_OPERATIONS:
-            command(modify, operation, lambda name=operation: self.modify_shapes(name))
-        holders = objects.addMenu("Tool Holder")
-        command(holders, "Use Current Settings", lambda: self.change_selected(holder=None))
-        command(holders, "Tool Holder 1", lambda: self.change_selected(holder=1))
-        self.second_holder_action = command(holders, "Tool Holder 2", lambda: self.change_selected(holder=2))
-        self.second_holder_action.setEnabled(self.device.two_tools)
+        command(objects, "Nest…", lambda: self.dock.open("nesting"))
         objects.addSeparator()
         command(objects, "Add Shape", self.add_default_shape)
         basic = objects.addMenu("Basic Shapes")
@@ -3431,18 +3390,42 @@ class Design(QWidget):
             command(basic, name, lambda name=name: self.add_shape(
                 design_tools.basic_shape(name, self.project.width, self.project.height)))
         command(objects, "Add or Edit Text…", self.text_dialog)
-        command(objects, "Text to Path", self.text_to_path)
-        command(objects, "Release Path", self.release_text_path)
+        objects.addSeparator()
         command(objects, "Rename…", self.begin_inline_rename)
         command(objects, "Lock / Unlock", self.toggle_lock)
-        self.trace_action = command(objects, "Trace and Bleed…", self.trace_sticker)
+        holders = objects.addMenu("Tool Holder")
+        command(holders, "Use Current Settings", lambda: self.change_selected(holder=None))
+        command(holders, "Tool Holder 1", lambda: self.change_selected(holder=1))
+        self.second_holder_action = command(holders, "Tool Holder 2", lambda: self.change_selected(holder=2))
+        self.second_holder_action.setEnabled(self.device.two_tools)
+
+        paths = self.menu_bar.addMenu("&Path")
+        for operation in model.PATH_OPERATIONS:
+            command(paths, operation, lambda name=operation: self.modify_shapes(name))
+            if operation in ("Crop",):
+                paths.addSeparator()
+        paths.addSeparator()
+        command(paths, "Offset…", lambda: self.dock.open("offset"))
+        command(paths, "Simplify", lambda: self.convert_selection(True), "Ctrl+J")
+        command(paths, "Convert to Path", self.convert_selection)
+        paths.addSeparator()
+        command(paths, "Text to Path", self.text_to_path)
+        command(paths, "Release Path", self.release_text_path)
+
+        images = self.menu_bar.addMenu("&Image")
+        command(images, "Place Image…", self.place_sticker)
+        command(images, "Import PixScan Photo…", self.import_pixscan)
+        images.addSeparator()
+        command(images, "Trace…", lambda: self.dock.open("trace"))
+        self.trace_action = command(images, "Trace and Bleed…", self.trace_sticker)
+        command(images, "Image Effects", lambda: self.dock.open("effects"))
 
     def show_document(self):
         self.dock.open("page")
 
     def toggle_panels(self):
         show = self.tool_scroll.isHidden()
-        for panel in (self.tool_scroll, self.tool, self.commands, self.dock.rail_scroll, self.dock.rail):
+        for panel in (self.tool_scroll, self.tool, self.commands):
             panel.setVisible(show)
         self.set_sidebar_visible(show, persist=False)
         self.canvas.setFocus()
@@ -3637,7 +3620,8 @@ class Design(QWidget):
         stickers, next_trace, requirement = sticker_print.export_readiness(self.project)
         ready = not requirement and not self.exporting_stickers
         images = any(shape.sticker for shape in stickers)
-        self.review_button.setVisible(images)
+        self.review_button.setVisible(bool(stickers))
+        self.cut_button.setVisible(not stickers and bool(self.project.shapes))
         self.review_button.setEnabled(ready)
         self.export_action.setEnabled(ready)
         self.trace_next_button.setVisible(next_trace is not None)
@@ -3961,6 +3945,12 @@ class Design(QWidget):
         shape = shapes[indices[0]] if len(indices) == 1 else None
         units = len(model.selected_units(shapes, indices))
         is_text = bool(shape and shape.text)
+        tool_name = WORKSPACE_TOOLS[self.tool.currentIndex()].name if hasattr(self, "tool") else ""
+        self.dock.set_context(
+            (["line"] if indices else [])
+            + (["text"] if is_text or tool_name == "Type" else [])
+            + (["effects"] if shape is not None and shape.sticker else [])
+            + (["align"] if len(indices) >= 2 else []))
         if is_text and self.text_box is None:
             self.show_text_settings(shape.text)
         texts = [i for i in indices if shapes[i].text]
@@ -4229,16 +4219,6 @@ class Design(QWidget):
         shapes = tuple(shapes)
         self.history.commit(replace(self.history.current, shapes=shapes))
         self.refresh(selection)
-        if not shapes:
-            self.dock.open("page")
-        elif self.dock.current_key() == "page" and selection:
-            first = shapes[selection[0]]
-            if len(selection) == 1 and first.sticker:
-                self.dock.open("trace")
-            elif len(selection) == 1 and first.text:
-                self.dock.open("text")
-            else:
-                self.dock.open("transform")
 
     def styled(self, shape):
         """A new object takes the options bar's settings, as a Photoshop shape does."""
@@ -4254,8 +4234,10 @@ class Design(QWidget):
             self.toggle_panels()
         if self.sidebar.isHidden():
             self.set_sidebar_visible(True)
-        self.dock.open("transform")
-        field = self.fields["x"]
+        # The position fields show with the Select tool; type the new shape's place at once.
+        self.tool.setCurrentText("Select")
+        self.refresh_context_options()
+        field = self.context_fields["x"]
 
         def focus_position():
             field.setFocus()
@@ -4515,11 +4497,12 @@ class Design(QWidget):
         cue = "Use [ or ] to select. Arrows move."
         self.tool_hint.setMinimumWidth(self.tool_hint.fontMetrics().horizontalAdvance(cue) + 24 if point_edit else 0)
         self.measure_options.setVisible(tool.name == "Measure")
-        self.option_snap.setVisible(tool.name not in ("Hand", "Zoom", "Measure"))
         self.canvas.measure = None
         self.measured()
         self.refresh_tool_hint()
         self.refresh_context_options()
+        if not self.loading:
+            self.refresh_selection()  # the Text section follows the Text tool
         self.canvas.redraw()
 
     def undo(self):
@@ -4625,10 +4608,13 @@ class Design(QWidget):
                 self.message(notice)
 
     def import_art(self):
+        """One Import… for artwork and images, routed by file type."""
         self.finish_text()
-        value, _ = QFileDialog.getOpenFileName(self, "Import Artwork", "", DESIGN_FILTER.split(";;")[-1])
+        patterns = DESIGN_FILTER.split(";;")[-1].split("(")[1].rstrip(")") + " " + " ".join(
+            f"*{suffix} *{suffix.upper()}" for suffix in sticker_assets.SUFFIXES)
+        value, _ = QFileDialog.getOpenFileName(self, "Import", "", f"Artwork and images ({patterns})")
         if value:
-            self.import_art_path(Path(value))
+            self.open_dropped([Path(value)])
 
     def import_art_path(self, path):
         self.finish_text()
@@ -4673,7 +4659,6 @@ class Design(QWidget):
         self.media.setCurrentIndex(0)
         self.loading = prev
         self.refresh((0,) if project.shapes else ())
-        self.dock.open("transform" if project.shapes else "page")
         self.canvas.fit()
 
     def new_project(self):
