@@ -73,6 +73,41 @@ class TestQtFrontend(unittest.TestCase):
             self.window.refresh_usb()
         self.addCleanup(self.window.deleteLater)
 
+    def test_a_busy_cutter_never_traps_the_window(self):
+        from PySide6.QtGui import QCloseEvent
+        window = self.window
+        window.checking_status = True
+        try:
+            with mock.patch.object(window, "confirm", return_value=False) as confirm:
+                event = QCloseEvent()
+                window.closeEvent(event)
+            self.assertFalse(event.isAccepted(), "Keep Working keeps the window")
+            self.assertIn("busy", confirm.call_args.args[0])
+            with mock.patch.object(window, "confirm", return_value=True), \
+                    mock.patch.object(window, "cut_control") as control:
+                event = QCloseEvent()
+                event.ignore()
+                window.closeEvent(event)
+            self.assertTrue(event.isAccepted(), "Quit Anyway closes")
+            control.cancel.assert_called_once()
+        finally:
+            window.checking_status = False
+
+    def test_calibrate_cutter_is_its_own_window_that_says_why_it_cannot_run(self):
+        from PySide6.QtWidgets import QPushButton
+        window = self.window
+        self.assertTrue(window.calibrate_button.isVisibleTo(window.tabs))
+        with mock.patch.object(window, "connection", return_value=("usb", "")):
+            window.open_machine_calibration()
+            self.app.processEvents()
+            self.assertTrue(window.calibration_dialog.isVisible())
+            self.assertEqual(window.machine_status.text(), "Connect a cutter to calibrate.")
+            self.assertFalse(window.machine_squares.isEnabled())
+        # Enter in a reading must not press Read or anything else.
+        self.assertFalse(any(b.autoDefault() or b.isDefault()
+                             for b in window.calibration_dialog.findChildren(QPushButton)))
+        window.calibration_dialog.close()
+
     def test_machine_calibration_reads_stores_resets_and_cuts(self):
         from contextlib import nullcontext
         from cutline.calibration import MachineCalibration
@@ -149,14 +184,14 @@ class TestQtFrontend(unittest.TestCase):
              mock.patch.object(window.tasks, "run", side_effect=run_now), \
              mock.patch.object(window, "message") as message:
             window.read_machine_calibration()
-        self.assertIn("Cameo 4 only", message.call_args.args[0])
+        self.assertIn("can't store a calibration", message.call_args.args[0])
         # Selecting a non-Cameo-4 cutter blocks cutting squares before opening the cutter.
         window.select("cutter", "Silhouette Cameo 3")
         with mock.patch.object(window, "confirm") as refused_confirm, \
              mock.patch.object(window, "message") as refused_msg:
             window.cut_calibration_squares()
         self.assertEqual(refused_confirm.call_count, 0)
-        self.assertIn("Cameo 4 only", refused_msg.call_args.args[0])
+        self.assertIn("can't store a calibration", refused_msg.call_args.args[0])
 
     def test_calibration_sheet_and_distance_map_are_saved_where_chosen(self):
         with TemporaryDirectory() as folder:
@@ -1007,7 +1042,7 @@ class TestQtFrontend(unittest.TestCase):
         cutter_items = [action.text() for action in menus["Cutter"].actions() if not action.isSeparator()]
         send_items = [action.text() for action in window.cutter_menu.actions() if not action.isSeparator()]
         self.assertEqual(cutter_items, send_items, "one Cutter menu in both workspaces")
-        self.assertIn("Machine Calibration…", cutter_items)
+        self.assertIn("Calibrate Cutter…", cutter_items)
         self.assertTrue(all(action.shortcut().isEmpty() for action in menus["Cutter"].actions()),
                         "nothing that moves the cutter is one keystroke away")
         guide = next(action for action in menus["Cutter"].actions() if action.text() == "Dial In a Material…")

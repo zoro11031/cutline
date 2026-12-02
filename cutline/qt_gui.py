@@ -21,7 +21,7 @@ from . import (actions, bluetooth, bundle, config, confirmation, corner_test, ed
                layout_presets, materials, presets, regmarks, sheet, sources, starting_guide, template, testcut, toolpath,
                transport)
 from . import calibration as machine_calibration
-from .desktop_help import (BLADE_VALUE_TEXT, CONTROL_HELP, CUT_PROBLEMS, CUT_SETTINGS, DIAL_IN, MACHINE_CALIBRATION,
+from .desktop_help import (BLADE_VALUE_TEXT, CONTROL_HELP, CUT_PROBLEMS, CUT_SETTINGS, DIAL_IN, MACHINE_CALIBRATION, QUIT_BUSY,
                            OPEN_SHEET, REGISTRATION_PROBLEM, SETUP_STEPS)
 from .holder_settings import HolderSettings, for_holder
 from . import tooling
@@ -333,6 +333,113 @@ class Window(QMainWindow):
         if self.can_update_windows:
             command(help_menu, "Check for Updates…", self.check_for_updates)
 
+    def build_calibration_dialog(self):
+        """Calibrate Cutter: Studio's offset and distance calibration, stored
+        in the cutter, as three numbered steps in a window of its own."""
+        from PySide6.QtWidgets import QDialog
+
+        self._machine_cal = None
+        self._machine_cal_connection = None
+        self.calibration_dialog = dialog = QDialog(self)
+        dialog.setWindowTitle("Calibrate Cutter")
+        dialog.setMinimumWidth(460)
+        outer = QVBoxLayout(dialog)
+        outer.setContentsMargins(18, 16, 18, 14)
+        outer.setSpacing(10)
+
+        def step(number, text, *buttons):
+            row = QHBoxLayout()
+            row.setSpacing(8)
+            label = styled_label(f"{number}  {text}", "body")
+            label.setWordWrap(True)
+            row.addWidget(label, 1)
+            for widget in buttons:
+                row.addWidget(widget)
+            outer.addLayout(row)
+            return label
+
+        status = QHBoxLayout()
+        self.machine_status = styled_label(MACHINE_CALIBRATION["status"], "body")
+        self.machine_status.setWordWrap(True)
+        status.addWidget(self.machine_status, 1)
+        self.machine_read = button("Read", self.read_machine_calibration)
+        # Back to no correction at all: offset and distance to zero.
+        self.machine_reset = button("Reset…", lambda *_: self.store_machine_calibration("reset"),
+                                    role="destructive")
+        self.machine_reset.setToolTip("Set the cutter's offset and distance back to zero.")
+        status.addWidget(self.machine_read)
+        status.addWidget(self.machine_reset)
+        outer.addLayout(status)
+        self.machine_offset_box = QWidget()
+        offset_box = QHBoxLayout(self.machine_offset_box)
+        offset_box.setContentsMargins(0, 0, 0, 0)
+        self.machine_offset_warning = styled_label("", "warning")
+        self.machine_offset_warning.setWordWrap(True)
+        self.machine_clear_offset = button("Clear", self.clear_software_offset)
+        offset_box.addWidget(self.machine_offset_warning, 1)
+        offset_box.addWidget(self.machine_clear_offset)
+        outer.addWidget(self.machine_offset_box)
+        outer.addWidget(design_divider())
+
+        self.machine_sheet = button("Save Sheet…", self.save_calibration_sheet)
+        self.machine_squares = button("Cut Squares…", self.cut_calibration_squares)
+        step(1, "Print the calibration sheet at 100 %.", self.machine_sheet)
+        step(2, "Put it on the mat and cut the squares.", self.machine_squares)
+        step(3, "Read where each square's corner meets the rulers.")
+        readings = QWidget()
+        form = Form(readings)
+        form.setContentsMargins(22, 0, 0, 0)
+        self.machine_x = form.number("X (mm)", 0, -2, 2, 0.05, 2)
+        self.machine_y = form.number("Y (mm)", 0, -2, 2, 0.05, 2)
+        form.note(MACHINE_CALIBRATION["squares_hint"])
+        self.machine_absolute = form.check("Type totals, not corrections", False, self.on_machine_mode_changed)
+        self.machine_absolute.setToolTip("Off: your readings are added to what the cutter has. "
+                                         "On: they replace it, like Studio's rulers.")
+        self.machine_offset = form.push("Save Offset",
+                                        lambda *_: self.store_machine_calibration("offset"))
+        outer.addWidget(readings)
+
+        def disclosure(title):
+            toggle = QToolButton(text=title, checkable=True, arrowType=Qt.ArrowType.RightArrow,
+                                 toolButtonStyle=Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+            toggle.setProperty("role", "disclosure")
+            body = QWidget()
+            body.hide()
+            toggle.toggled.connect(body.setVisible)
+            toggle.toggled.connect(lambda shown: toggle.setArrowType(
+                Qt.ArrowType.DownArrow if shown else Qt.ArrowType.RightArrow))
+            outer.addWidget(toggle, alignment=Qt.AlignmentFlag.AlignLeft)
+            outer.addWidget(body)
+            form = Form(body)
+            form.setContentsMargins(22, 0, 0, 0)
+            return form
+
+        # Cuts the wrong size: Studio's distance adjustment, rarely needed.
+        distance = disclosure("Wrong size? Adjust distance")
+        self.machine_lines = button("Cut Lines…", self.cut_distance_lines)
+        self.machine_map = button("Save Map…", self.save_distance_map)
+        self.machine_map.setToolTip("Shows where the slits are. Don't cut it.")
+        distance.actions(self.machine_lines, self.machine_map)
+        self.machine_across = distance.number("A to B (mm)", 200, 196, 204, 0.1, 1,
+                                              self.update_machine_distance_preview)
+        self.machine_along = distance.number("1 to 2 (mm)", 200, 196, 204, 0.1, 1,
+                                             self.update_machine_distance_preview)
+        distance.note(MACHINE_CALIBRATION["lines_hint"])
+        self.machine_distance_preview = distance.note()
+        self.machine_distance = distance.push("Save Distance",
+                                              lambda *_: self.store_machine_calibration("distance"))
+        outer.addStretch(1)
+        close = button("Close", dialog.close)
+        # No default button: Enter in a reading commits the number, nothing else.
+        for widget in dialog.findChildren(QPushButton):
+            widget.setAutoDefault(False)
+            widget.setDefault(False)
+        close.setAutoDefault(False)
+        footer = QHBoxLayout()
+        footer.addStretch(1)
+        footer.addWidget(close)
+        outer.addLayout(footer)
+
     def check_for_updates(self):
         from .qt_update import UpdateDialog
 
@@ -368,12 +475,16 @@ class Window(QMainWindow):
         menu.addSeparator()
         item("Dial In a Material…", self.open_material_guide)
         item("Corner Test Cut…", self.confirm_corner_test)
-        item("Machine Calibration…", self.open_machine_calibration)
+        item("Calibrate Cutter…", self.open_machine_calibration)
 
     def open_machine_calibration(self):
-        self.open_send_advanced()
-        page = self.tabs.widget(self.tab("Send"))
-        QTimer.singleShot(0, self, lambda: page.ensureWidgetVisible(self.machine_status))
+        self.refresh_send()
+        # Reading moves nothing, so the stored values show without a click.
+        if self._machine_cal is None and not self.machine_calibration_reason():
+            self.read_machine_calibration()
+        self.calibration_dialog.show()
+        self.calibration_dialog.raise_()
+        self.calibration_dialog.activateWindow()
 
     def open_send_advanced(self):
         self.tabs.setCurrentIndex(self.tab("Send"))
@@ -508,7 +619,9 @@ class Window(QMainWindow):
         cutter.setRowVisible(self.scan_cutters, False)
         self.discover = button("Refresh Cutters", self.find_cutters)
         self.refresh_cutter = button("Check Status", lambda: self.check_device())
-        cutter.actions(self.discover, self.refresh_cutter)
+        self.calibrate_button = button("Calibrate…", self.open_machine_calibration)
+        self.calibrate_button.setToolTip("Fix cuts that land off the print.")
+        cutter.actions(self.discover, self.refresh_cutter, self.calibrate_button)
 
         groups = normal.group("Cut groups")
         self.group_box = groups.parentWidget()
@@ -654,65 +767,15 @@ class Window(QMainWindow):
         self.guide_advice = help_form.note()
         help_form.note(starting_guide.TUNING_TIPS)
         help_form.push("Troubleshoot a Cut…", self.troubleshoot_cut)
-        self._machine_cal = None
-        self._machine_cal_connection = None
-        machine = advanced.group("Machine Calibration")
-        self.machine_status = machine.note(MACHINE_CALIBRATION["status"])
-        self.machine_read = machine.push("Read From Cutter", self.read_machine_calibration)
-        self.machine_offset_box = QWidget()
-        offset_box = QVBoxLayout(self.machine_offset_box)
-        offset_box.setContentsMargins(0, 4, 0, 4)
-        offset_box.setSpacing(6)
-        self.machine_offset_warning = styled_label("", "warning")
-        self.machine_offset_warning.setWordWrap(True)
-        self.machine_clear_offset = button("Clear Software Offset", self.clear_software_offset)
-        offset_box.addWidget(self.machine_offset_warning)
-        offset_box.addWidget(self.machine_clear_offset)
-        machine.addRow(self.machine_offset_box)
-        self.machine_absolute = machine.check("Set exact values directly (Studio rulers)", False,
-                                              self.on_machine_mode_changed)
-        self.machine_absolute.setToolTip(
-            "When off, entered values are added to what is already in the cutter. "
-            "When on, values replace what is stored, like Silhouette Studio's rulers.")
-        machine.addRow(design_divider())
-        machine.addRow(styled_label("1. Offset Calibration", "heading"))
-        self.machine_sheet = button("Save Sheet…", self.save_calibration_sheet)
-        self.machine_squares = button("Cut Squares…", self.cut_calibration_squares)
-        machine.actions(self.machine_sheet, self.machine_squares)
-        self.machine_x = machine.number("Measured X (mm)", 0, -2, 2, 0.05, 2)
-        self.machine_y = machine.number("Measured Y (mm)", 0, -2, 2, 0.05, 2)
-        self.machine_x.setToolTip("How far the cut squares sit right of the printed lines. Left is negative.")
-        self.machine_y.setToolTip("How far the cut squares sit below the printed lines. Above is negative.")
-        machine.note(MACHINE_CALIBRATION["squares_hint"])
-        self.machine_offset = machine.push("Store Offset in Cutter…",
-                                           lambda *_: self.store_machine_calibration("offset"))
-        machine.addRow(design_divider())
-        machine.addRow(styled_label("2. Distance Adjustment", "heading"))
-        self.machine_map = button("Save Distance Map…", self.save_distance_map)
-        self.machine_lines = button("Cut Distance Lines…", self.cut_distance_lines)
-        machine.actions(self.machine_map, self.machine_lines)
-        self.machine_across = machine.number("A–B across top (mm)", 200, 196, 204, 0.1, 1,
-                                             self.update_machine_distance_preview)
-        self.machine_along = machine.number("1–2 along right (mm)", 200, 196, 204, 0.1, 1,
-                                            self.update_machine_distance_preview)
-        self.machine_across.setToolTip("Measured distance between the two top slits across the mat.")
-        self.machine_along.setToolTip("Measured distance between the two right-edge slits along the mat.")
-        self.machine_distance_preview = machine.note()
-        machine.note(MACHINE_CALIBRATION["lines_hint"])
-        self.machine_distance = machine.push("Store Distances in Cutter…",
-                                             lambda *_: self.store_machine_calibration("distance"))
-        machine.addRow(design_divider())
-        self.machine_reset = button("Reset Cutter Calibration…",
-                                    lambda *_: self.store_machine_calibration("reset"), role="destructive")
-        machine.addRow(self.machine_reset)
-        calibration = advanced.group("Software Offset (Cutline only)")
+        self.build_calibration_dialog()
+        calibration = advanced.group("Cutline Offset")
         calibration.note(MACHINE_CALIBRATION["software_offset_hint"])
         dx, dy = config.cut_offset()
-        self.cal_x = calibration.number("Offset X (mm)", dx, -5, 5, 0.05, 2, self.rebuild)
-        self.cal_y = calibration.number("Offset Y (mm)", dy, -5, 5, 0.05, 2, self.rebuild)
-        self.cal_x.setToolTip("Move the cut horizontally after a pen alignment test. Positive is right.")
-        self.cal_y.setToolTip("Move the cut vertically after a pen alignment test. Positive is down.")
-        calibration.push("Save Calibration", self.save_calibration)
+        self.cal_x = calibration.number("X (mm)", dx, -5, 5, 0.05, 2, self.rebuild)
+        self.cal_y = calibration.number("Y (mm)", dy, -5, 5, 0.05, 2, self.rebuild)
+        self.cal_x.setToolTip("Right is +.")
+        self.cal_y.setToolTip("Down is +.")
+        calibration.push("Save Offset", self.save_calibration)
         tests = advanced.group("Test-Cut Matrix")
         self.test_shape = tests.choice("Shape", testcut.TEST_SHAPES)
         self.test_force = tests.text("Force values", "25,29,33")
@@ -1053,7 +1116,7 @@ class Window(QMainWindow):
             self.message(str(error))
             return
         self.refresh_send()
-        self.message("Calibration saved.")
+        self.message("Offset saved.")
 
     def clear_software_offset(self):
         try:
@@ -1065,7 +1128,7 @@ class Window(QMainWindow):
             self.cal_x.setValue(0.0)
             self.cal_y.setValue(0.0)
         self.rebuild()
-        self.message("Cutline software offset cleared.")
+        self.message("Cutline offset cleared.")
 
     # ---- machine calibration, stored in the cutter ------------------------
     def calibration_sheet_name(self):
@@ -1088,13 +1151,13 @@ class Window(QMainWindow):
         if self.busy or self.settings_locked():
             return "Wait for the current cutter action to finish."
         if self.cutter_model.currentData() in cutters.LEGACY:
-            return f"{self.cutter_model.currentData()} isn't supported yet. {MACHINE_CALIBRATION['unsupported']}"
+            return f"{self.cutter_model.currentData()} can't store a calibration yet."
         device = graphtec.device_by_name(self.choice("cutter"))
         errors = machine_calibration.machine_errors(device, True)
         if errors:
             return errors[0]
         if not connection[1]:
-            return "Connect a Cameo 4 first."
+            return "Connect a cutter to calibrate."
         wireless = cutters.wireless_refusal(connection, self.verified_wireless)
         if wireless:
             return wireless
@@ -1102,10 +1165,11 @@ class Window(QMainWindow):
 
     def format_machine_status(self, stored=None):
         if stored is not None:
-            return f"In the cutter: {stored.describe()} ({stored.describe_rulers()})"
+            (ox, oy) = stored.offset_mm
+            return f"In the cutter: X {ox:+.2f} mm, Y {oy:+.2f} mm. Distance: {stored.describe_rulers()}."
         device = graphtec.device_by_name(self.choice("cutter"))
         if (self.cutter_model.currentData() in cutters.LEGACY
-                or device.product_id not in machine_calibration.CAPTURED_PRODUCT_IDS):
+                or not machine_calibration.can_calibrate(device)):
             return MACHINE_CALIBRATION["unsupported"]
         return MACHINE_CALIBRATION["status"]
 
@@ -1995,7 +2059,7 @@ class Window(QMainWindow):
                 widget.setEnabled(not machine_reason)
                 widget.setToolTip(machine_reason)
         if hasattr(self, "machine_sheet"):
-            self.machine_sheet.setText(f"Save Sheet ({self.calibration_sheet_name()})…")
+            self.machine_sheet.setText("Save Sheet…")
         if hasattr(self, "machine_offset_box"):
             dx, dy = config.cut_offset()
             has_offset = bool(dx or dy)
@@ -2008,7 +2072,9 @@ class Window(QMainWindow):
                 self._machine_cal = None
                 self._machine_cal_connection = None
             known = self._machine_cal if self._machine_cal_connection == connection else None
-            self.machine_status.setText(self.format_machine_status(known))
+            # When calibration can't run, say why where the eye lands first.
+            self.machine_status.setText(machine_reason if machine_reason and known is None
+                                        else self.format_machine_status(known))
         self.update_machine_distance_preview()
         can_check = not self.busy and bool(self.connection()[1])
         self.refresh_cutter.setEnabled(can_check)
@@ -2656,7 +2722,7 @@ class Window(QMainWindow):
                 status, codes = cutter.status_and_tools()
                 cal = None
                 if (cutter.can_read and cutter.device is not None
-                        and cutter.device.product_id in machine_calibration.CAPTURED_PRODUCT_IDS):
+                        and machine_calibration.can_calibrate(cutter.device)):
                     try:
                         cal = machine_calibration.read(cutter)
                     except (transport.TransportError, ValueError):
@@ -3339,9 +3405,18 @@ class Window(QMainWindow):
 
     def closeEvent(self, event):
         if self.busy:
-            self.message("Finish or cancel the cutter operation before closing.")
-            event.ignore()
-        elif self.design and not self.design.may_replace():
+            title, prompt, label = QUIT_BUSY
+            if not self.confirm(title, prompt, confirm_label=label, destructive=True):
+                event.ignore()
+                return
+            if self.cut_control is not None:
+                try:
+                    self.cut_control.cancel()
+                except Exception:  # noqa: BLE001 - quitting anyway; the cutter is left as it is
+                    pass
+            event.accept()
+            return
+        if self.design and not self.design.may_replace():
             event.ignore()
         else:
             if self.update_setup is not None:

@@ -178,14 +178,16 @@ class TestMachineCalibrationGuards(unittest.TestCase):
                 self.assertTrue(calibration.value_errors(bad))
         self.assertEqual(calibration.value_errors(M(40, -40, 204, -204)), [])
 
-    def test_only_the_captured_model_with_a_readable_link_is_accepted(self):
+    def test_only_studios_calibrating_models_with_a_readable_link_are_accepted(self):
         cameo4 = graphtec.device_by_name("Silhouette Cameo 4")
         for device, readable in ((graphtec.device_by_name("Silhouette Cameo 3"), True),
-                                 (graphtec.device_by_name("Silhouette Cameo 5"), True),
+                                 (graphtec.device_by_name("Silhouette Portrait 3"), True),
                                  (None, True), (cameo4, False)):
             with self.subTest(device=device, readable=readable):
                 self.assertTrue(calibration.machine_errors(device, readable))
-        self.assertEqual(calibration.machine_errors(cameo4, True), [])
+        for name in ("Silhouette Cameo 4", "Silhouette Cameo 5", "Silhouette Cameo 5 Alpha"):
+            with self.subTest(name=name):
+                self.assertEqual(calibration.machine_errors(graphtec.device_by_name(name), True), [])
 
     def test_a_value_the_cutter_does_not_read_back_is_refused(self):
         from tests.test_calibration import SimulatedCutter

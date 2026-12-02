@@ -44,7 +44,10 @@ means the bytes are checked but no cutter has done it yet. Details are in
 - Machine calibration storage: Cutline wrote an offset and a distance
   adjustment with `TB72` and `FB`, read the same values back with `TB71` and
   `FA`, then set both to zero and read zero back (USB, firmware 1.20,
-  2026-11-29). Nothing was cut.
+  2026-11-29). Nothing was cut. Calibration is also offered on the Cameo 4
+  Plus and Pro, Cameo 5 and 5 Plus, and Cameo 5 Alpha and Alpha Plus, as in
+  Studio; those models have not been captured, and each write is refused
+  unless the cutter reads the same values back.
 
 **In Studio's own traffic or files**
 

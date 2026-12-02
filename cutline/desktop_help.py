@@ -99,7 +99,7 @@ CUT_PROBLEMS = {
     "Cut is in the wrong place": (
         "1. Verify cut file and PDF match (compare Overlay preview in Sheet).\n"
         "2. Check paper edge and feed arrow, then run Test Registration.\n"
-        "3. If offset is uniform, calibrate under Send → Advanced Options → Machine Calibration.\n"
+        "3. If every cut is off by the same amount, use Cutter → Calibrate Cutter….\n"
         + TRACK_OFF, OPEN_SHEET),
     "Front and back are offset": (
         "1. Check printer duplex settings: Card Maker layouts use long-edge flip.\n"
@@ -111,7 +111,7 @@ CUT_PROBLEMS = {
         "1. Print at Actual size (100%) and verify selected sheet size matches.\n"
         "2. Measure mark spacing with a ruler in both directions.\n"
         "3. Fix printer scaling at 100% before adjusting cutter calibration.\n"
-        "4. If the cuts are still the wrong size, use Cut Distance Lines under Machine Calibration.",
+        "4. If the cuts are still the wrong size, use Distance in Cutter → Calibrate Cutter….",
         OPEN_SHEET),
     "Laminate lifts or the sheet curls": (
         "1. Test pouches on offcuts with different heat and speed settings.\n"
@@ -127,33 +127,34 @@ REGISTRATION_PROBLEM = next(iter(CUT_PROBLEMS))
 
 
 # Machine calibration, stored in the cutter as Silhouette Studio stores it.
+# Closing while the cutter is busy: allowed, after one plain warning.
+QUIT_BUSY = ("Quit while the cutter is busy?", "Cutline stops sending. The cutter may finish what it already received.", "Quit Anyway")
+
 MACHINE_CALIBRATION = {
-    "status": "Cameo 4 only. Stored in the cutter — read it to see current values.",
-    "unsupported": "Machine calibration works with a Cameo 4 only.",
-    "reading": "Reading from cutter…",
-    "storing": "Storing in cutter…",
-    "sheet_saved": "Saved a {sheet} portrait calibration sheet. Print it at 100%, no fit-to-page.",
-    "map_saved": "Saved a {sheet} portrait distance map. Reference only — do not cut it.",
-    "squares_title": "Cut Calibration Squares?",
-    "squares_prompt": "Load the printed calibration sheet face-up. The cutter scans the marks, then cuts 8 squares.",
-    "squares_hint": "Measure each square's right edge from the vertical line (right is +) and its bottom edge "
-                    "from the horizontal line (down is +). Enter the averages.",
-    "lines_title": "Cut Distance Lines?",
-    "lines_prompt": "Registration is off. Load a full sheet aligned to the mat's top-left corner.\n"
-                    "Cuts two top slits (A–B across) and two right-edge slits (1–2 along), 200 mm apart.",
-    "lines_hint": "Measure between the two top slits (A–B, across) and the two right-edge slits (1–2, along). "
-                  "Nominal is 200 mm.",
-    "offset_title": "Store Offset in Cutter?",
-    "offset_prompt": "The cutter adds this to its current offset and uses it in every program.",
-    "distance_title": "Store Distances in Cutter?",
-    "distance_prompt": "The cutter adjusts scale for every cut, in every program.",
-    "reset_title": "Reset Cutter Calibration?",
-    "reset_prompt": "Set the cutter's offset and distance adjustment back to zero.",
-    "nothing_measured": "Enter a non-zero measurement first.",
-    "stored": "Stored in the cutter and read back. Cut again to check.",
-    "reset_done": "Cutter calibration reset to zero and read back.",
+    "status": "Not read yet.",
+    "unsupported": "This cutter can't store a calibration yet.",
+    "reading": "Reading…",
+    "storing": "Saving…",
+    "sheet_saved": "Saved. Print it at 100 %, not fit to page.",
+    "map_saved": "Saved. Use it to check the slits; don't cut it.",
+    "squares_title": "Cut the calibration squares?",
+    "squares_prompt": "Load the printed sheet face up. The cutter reads the marks, then cuts 8 squares.",
+    "squares_hint": "Right and down are +. Use the average of the crosses.",
+    "lines_title": "Cut the distance lines?",
+    "lines_prompt": "Load a plain sheet in the mat's top-left corner. No marks are read.\n"
+                    "Cuts two pairs of slits 200 mm apart: A and B across, 1 and 2 along.",
+    "lines_hint": "Measure A to B and 1 to 2. Both should be 200 mm.",
+    "offset_title": "Save offset to the cutter?",
+    "offset_prompt": "The cutter uses it for every cut, in any program.",
+    "distance_title": "Save distances to the cutter?",
+    "distance_prompt": "The cutter uses it for every cut, in any program.",
+    "reset_title": "Reset the cutter's calibration?",
+    "reset_prompt": "Sets offset and distance back to zero.",
+    "nothing_measured": "Enter a measurement first.",
+    "stored": "Saved to the cutter. Cut again to check.",
+    "reset_done": "Calibration reset.",
     "read": "Read from the cutter.",
-    "software_offset_warning": "Cutline also adds a software offset ({dx:+g}, {dy:+g} mm) to every job. "
-                               "Clear it once machine calibration is set.",
-    "software_offset_hint": "Added to every job on this computer. On a Cameo 4, prefer Machine Calibration below.",
+    "software_offset_warning": "Cutline also shifts every job by X {dx:+g}, Y {dy:+g} mm. "
+                               "Clear it once the cutter is calibrated.",
+    "software_offset_hint": "Shifts every job on this computer. Only for cutters that can't store a calibration.",
 }

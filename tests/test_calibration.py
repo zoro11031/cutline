@@ -387,7 +387,7 @@ class TestCli(unittest.TestCase):
         cutter = SimulatedCutter(stored=MachineCalibration(10, -6, -50, 76))
         self.assertEqual(self.run_cli("reset", "-y", cutter=cutter)[0], 0)
         self.assertEqual(cutter.stored, MachineCalibration())
-        for model in ("Silhouette Cameo 3", "Silhouette Cameo 5"):
+        for model in ("Silhouette Cameo 3", "Silhouette Portrait 3"):
             with self.subTest(model=model), self.assertRaises(SystemExit):
                 self.run_cli("reset", "-y", cutter=SimulatedCutter(model))
         with self.assertRaises(SystemExit):

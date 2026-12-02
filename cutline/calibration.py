@@ -50,9 +50,18 @@ DISTANCE_SPREAD = 0.02     # Studio's distance rulers span 196..204 mm for 200 m
 STRETCH_LIMIT = 204        # round((200 / 196 - 1) * 10000), the ruler's end
 SEPARATION_MM = 200.0      # Studio's A–B and 1–2 distance on a full page
 
-# Captured on this model only. Other models may well take the same commands,
-# but nothing here has shown it.
-CAPTURED_PRODUCT_IDS = frozenset({0x1137})
+# Studio offers Calibration and Distance Adjustment on the Cameo 4 and Cameo 5
+# families. The commands were captured on a Cameo 4 (2026-11-29); every write
+# is read back and refused if the cutter reports anything else.
+CALIBRATING_MODELS = frozenset({
+    "Silhouette Cameo 4", "Silhouette Cameo 4 Plus", "Silhouette Cameo 4 Pro",
+    "Silhouette Cameo 5", "Silhouette Cameo 5 Plus",
+    "Silhouette Cameo 5 Alpha", "Silhouette Cameo 5 Alpha Plus",
+})
+
+
+def can_calibrate(device) -> bool:
+    return device is not None and device.name in CALIBRATING_MODELS
 
 # Calibration sheet. Studio's page prints crosses 40 mm across with 0.5 mm
 # lines and a square in each upper-left quadrant (calibration_c.studio3).
@@ -243,7 +252,7 @@ def distance_readout(across: float, along: float, *, current: MachineCalibration
     base = MachineCalibration() if (absolute or current is None) else current
     sx = stretch_units(across, separation, base.stretch_x) / 100
     sy = stretch_units(along, separation, base.stretch_y) / 100
-    prefix = "New stretch" if (absolute or current is not None) else "Adjustment"
+    prefix = "Scale after saving" if (absolute or current is not None) else "Scale change"
     return f"{prefix}: across {sx:+.2f} %, along {sy:+.2f} %"
 
 
@@ -333,9 +342,9 @@ def value_errors(target: MachineCalibration) -> list[str]:
 
 def machine_errors(device: graphtec.Device | None, can_read: bool) -> list[str]:
     """Reasons this cutter connection cannot hold a machine calibration."""
-    if device is None or device.product_id not in CAPTURED_PRODUCT_IDS:
+    if not can_calibrate(device):
         name = device.name if device is not None else "This cutter"
-        return [f"{name} isn't supported yet. Machine calibration works with a Cameo 4 only."]
+        return [f"{name} can't store a calibration yet."]
     if not can_read:
         return ["Connect over USB or Bluetooth to calibrate. This connection can't read the cutter."]
     return []

@@ -382,7 +382,7 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertIs(model.get_item_link(len(design_titles) - 2, 'submenu'), win.cutter_menu_model)
         labels = [win.cutter_menu_model.get_item_attribute_value(i, 'label').get_string()
                   for i in range(win.cutter_menu_model.get_n_items())]
-        self.assertIn('Machine Calibration…', labels)
+        self.assertIn('Calibrate Cutter…', labels)
         self.assertNotIn('cutter', ''.join(self.shortcuts(win.send_shortcuts).values()))
         win.workspaces.activate_action('workspace.cutter-dial-in', None)
         self.assertEqual(win.workspaces.get_visible_child_name(), 'tools')
@@ -655,6 +655,22 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertEqual((photo.kind, photo.width, photo.height, photo.action), ('Sticker', 275, 215, 'None'))
         self.assertEqual(design.selected_indices(), (0,))
         self.assertIn('not known yet', design.notice_label.get_text())
+
+    def test_a_busy_cutter_never_traps_the_window(self):
+        win = self.make_window()
+        win._sending = True
+        shown = []
+        with mock.patch.object(gui.Adw.AlertDialog, 'present', lambda dialog, _parent: shown.append(dialog)), \
+                mock.patch.object(win, 'cut_control') as control, \
+                mock.patch.object(win, 'close') as close:
+            self.assertTrue(win.confirm_window_close())
+            self.assertEqual(len(shown), 1)
+            shown[0].emit('response', 'keep')
+            close.assert_not_called()
+            shown[0].emit('response', 'quit')
+            control.cancel.assert_called_once()
+            close.assert_called_once()
+        win._sending = False
 
     def test_what_to_cut_names_the_source_and_open_routes_by_type(self):
         win = self.make_window()
@@ -3579,7 +3595,7 @@ class TestMachineCalibrationGtk(unittest.TestCase):
             count_before = len(confirmed)
             win.cut_calibration_squares()
             self.assertEqual(len(confirmed), count_before)
-            self.assertIn("Cameo 4 only", toast.call_args.args[0])
+            self.assertIn("can't store a calibration", toast.call_args.args[0])
 
     def test_software_offset_warning_and_clear(self):
         win = self.make_window()
