@@ -61,6 +61,9 @@ BLADE_CHOICES = (
     ("pass_order", "Pass order", toolpath.PASS_ORDERS),
 )
 QUICK_NUMBERS = {"force", "speed", "passes", "acceleration", "depth"}
+# In Cut Settings itself, with Track Enhancing. Acceleration and Line Segment
+# Overcut sit in Advanced Options with the other settings people rarely change.
+EVERYDAY_NUMBERS = QUICK_NUMBERS - {"acceleration"}
 
 
 def _app_icon():
@@ -305,11 +308,11 @@ class Window(QMainWindow):
         self.close_print_action = command(files, "Close Print File", self.close_printed_sheet)
         self.paired_cut_action = command(files, "Save Paired Cut File…", self.save_bundle_file)
         files.addSeparator()
+        # The same two choices as Send's "What to cut", by the same names.
+        command(files, "Edit in Design", self.edit_in_design)
+        self.reset_layout_action = command(files, "Use Card Layout", self.reset_artwork)
+        files.addSeparator()
         command(files, "Export Cut Templates…", self.export_job)
-
-        edit = self.menu_bar.addMenu("&Edit")
-        command(edit, "Edit Current Cut Template", lambda: self.open_design(replace_design=True))
-        self.reset_layout_action = command(edit, "Use Card Layout", self.reset_artwork)
 
         view = self.menu_bar.addMenu("&View")
         # The same keys switch workspace in Design: Ctrl+F1 Design, Ctrl+F2 Send.
@@ -584,8 +587,11 @@ class Window(QMainWindow):
         blade_details = advanced.group("Blade details")
         for key, label, lo, hi, step, decimals in BLADE_NUMBERS:
             if key not in self.blade and key not in STAGE_NUMBERS:
-                self.blade[key] = blade_details.number(label, lo, lo, hi, step, decimals, self.rebuild)
+                self.blade[key] = blade_details.number(label, lo, lo, hi, step, decimals, self.rebuild,
+                                                       slider=key in QUICK_NUMBERS,
+                                                       special_text=BLADE_VALUE_TEXT.get(key, ""))
         self.blade["lift_head"] = blade_details.check("Lift head", changed=self.rebuild)
+        self.blade["sharpen_corners"] = blade_details.check("Line Segment Overcut", changed=self.rebuild)
         path_settings = advanced.group("Cut paths")
         for key, label, choices in BLADE_CHOICES:
             self.blade[key] = path_settings.choice(label, choices, changed=self.rebuild)
@@ -649,7 +655,7 @@ class Window(QMainWindow):
                                   if hasattr(self.tested_preset_check, "caption")
                                   else self.tested_preset_check)
         for key, label, low, high, step, decimals in BLADE_NUMBERS:
-            if key in QUICK_NUMBERS:
+            if key in EVERYDAY_NUMBERS:
                 self.blade[key] = settings.number(label, low, low, high, step, decimals, self.rebuild,
                                                   slider=True, special_text=BLADE_VALUE_TEXT.get(key, ""))
             if key == "passes":
@@ -663,14 +669,13 @@ class Window(QMainWindow):
                 self.add_stage_controls(settings)
         # One width for every value box, so the sliders beside them line up
         # even when a box reads "Same as Speed".
-        values = [self.blade[key] for key, *_ in BLADE_NUMBERS if key in QUICK_NUMBERS or key in STAGE_NUMBERS]
+        values = [self.blade[key] for key, *_ in BLADE_NUMBERS if key in EVERYDAY_NUMBERS or key in STAGE_NUMBERS]
         widest = max(field.sizeHint().width() for field in values)
         for field in values:
             field.setFixedWidth(widest)
         self.update_stages(rebuild=False)
         self.automatic_depth_maximum = self.blade["depth"].maximum()
-        for key, label in BLADE_SWITCHES[1:3]:
-            self.blade[key] = settings.check(label, changed=self.rebuild)
+        self.blade["track_enhancing"] = settings.check("Track Enhancing", changed=self.rebuild)
         self.save_preset_btn = button("Update Preset", self.save_preset, role="secondary")
         self.save_new_preset_btn = button("Save as New…", self.save_new_preset, role="secondary")
         self.preset_actions = AdaptiveActions((self.save_preset_btn, self.save_new_preset_btn))
@@ -1965,7 +1970,7 @@ class Window(QMainWindow):
         if refusal := cutters.wireless_refusal(connection, self.verified_wireless):
             return refusal
         if scan_only and not plan.registration_steps():
-            return "Enable registration to test the scan."
+            return "Turn on Scan for printed marks to test the scan."
         if not scan_only and plan.settings.passes <= 0:
             return "Set at least one pass to send cut paths."
         return ""

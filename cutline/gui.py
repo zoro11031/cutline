@@ -901,12 +901,10 @@ class Window(Adw.ApplicationWindow):
             files, "Open…", "open-any", self.on_open_any, "<Control>o")
         self.close_print_action = command(files, "Close Print File", "close-print", self.close_printed_sheet)
         self.paired_cut_action = command(files, "Save Paired Cut File…", "paired-cut", self.on_save_bundle_file)
+        # The same two choices as Send's "What to cut", by the same names.
+        command(files, "Edit in Design", "design", lambda: self.edit_in_design())
+        self.reset_layout_action = command(files, "Use Card Layout", "reset-layout", self.on_clear_artwork)
         command(files, "Export Cut Templates…", "export-templates", self.on_export)
-
-        edit = Gio.Menu()
-        command(edit, "Edit Current Cut Template", "design",
-                lambda: self.on_edit_template(replace_design=True))
-        self.reset_layout_action = command(edit, "Use Card Layout", "reset-layout", self.on_clear_artwork)
 
         view = Gio.Menu()
         # The same keys switch workspace in Design: Ctrl+F1 Design, Ctrl+F2 Send.
@@ -937,7 +935,7 @@ class Window(Adw.ApplicationWindow):
         command(help_menu, "Setup Guide", "setup-guide", self.show_setup_guide)
         command(help_menu, "Troubleshoot a Cut…", "troubleshoot-cut", self.troubleshoot_cut)
         menus = Gio.Menu()
-        for label, menu in (("_File", files), ("_Edit", edit), ("_View", view),
+        for label, menu in (("_File", files), ("_View", view),
                             ("_Cutter", cutter), ("_Help", help_menu)):
             menus.append_submenu(label, menu)
         return Gtk.PopoverMenuBar.new_from_model(menus)
@@ -1525,6 +1523,16 @@ class Window(Adw.ApplicationWindow):
         self.r_corner_end = _spin("End Extension (mm)", 0, 0.9, 0.1, 0.1, 1)
         for row in (self.r_diameter, self.r_lift, self.r_corner_start, self.r_corner_end):
             blade.add(row)
+        # Rarely changed, so here rather than in Cut Settings; Track Enhancing stays there.
+        self.send_sliders, self.send_rows = getattr(self, "send_sliders", {}), getattr(self, "send_rows", {})
+        row, self.r_acceleration, slider = self._slider_row("acceleration", "Acceleration", -1, 3, -1,
+                                                            self.on_changed)
+        self.send_sliders["acceleration"], self.send_rows["acceleration"] = slider, row
+        blade.add(row)
+        self.r_corners = Gtk.CheckButton(label="Line Segment Overcut", margin_start=12, margin_top=6,
+                                         margin_bottom=6)
+        self.r_corners.connect("notify::active", self.on_changed)
+        blade.add(Adw.PreferencesRow(child=self.r_corners, activatable=False, selectable=False))
         advanced.append(blade)
 
         paths = Adw.PreferencesGroup(title="Cut paths")
@@ -1826,11 +1834,10 @@ class Window(Adw.ApplicationWindow):
         self.preset_tested_id = self.r_preset_tested.connect("notify::active", self.on_toggle_preset_tested)
         self.preset_tested_row = Adw.PreferencesRow(child=self.r_preset_tested, activatable=False, selectable=False)
         group.add(self.preset_tested_row)
-        self.send_sliders, self.send_rows = {}, {}
+        self.send_sliders, self.send_rows = getattr(self, "send_sliders", {}), getattr(self, "send_rows", {})
         for field, title, low, high, value in (
                 ("force", "Force", 1, 40, 30), ("speed", "Speed", 1, 30, 3),
-                ("passes", "Passes", 1, graphtec.MAX_PASSES, 3), ("depth", "Blade Depth", -1, 10, 7),
-                ("acceleration", "Acceleration", -1, 3, -1)):
+                ("passes", "Passes", 1, graphtec.MAX_PASSES, 3), ("depth", "Blade Depth", -1, 10, 7)):
             row, precision, slider = self._slider_row(field, title, low, high, value, self.on_changed)
             group.add(row)
             setattr(self, f"r_{field}", precision)
@@ -1844,11 +1851,9 @@ class Window(Adw.ApplicationWindow):
         for field in (self.r_force, self.r_speed, self.r_passes):
             field.connect("value-changed", self._refresh_stage_note)
         toggles = Gtk.Box(spacing=16, css_classes=["cut-toggles"])
-        self.r_corners = Gtk.CheckButton(label="Line Segment Overcut")
         self.r_track = Gtk.CheckButton(label="Track Enhancing")
-        for row in (self.r_corners, self.r_track):
-            row.connect("notify::active", self.on_changed)
-            toggles.append(row)
+        self.r_track.connect("notify::active", self.on_changed)
+        toggles.append(self.r_track)
         group.add(Adw.PreferencesRow(child=toggles, activatable=False, selectable=False))
         # One place to choose a material: where it comes from is the Material
         # row's subtitle, and saving the tuned values sits after the values.

@@ -374,7 +374,7 @@ class TestDesignWorkspace(unittest.TestCase):
             return [model.get_item_attribute_value(i, 'label').get_string() for i in range(model.get_n_items())]
 
         send_bar = next(w for w in self.descendants(win) if isinstance(w, gui.Gtk.PopoverMenuBar))
-        self.assertEqual(titles(send_bar), ['_File', '_Edit', '_View', '_Cutter', '_Help'])
+        self.assertEqual(titles(send_bar), ['_File', '_View', '_Cutter', '_Help'])
         win.on_edit_template()
         design_titles = titles(win.design.menu_bar)
         self.assertEqual(design_titles[-2:], ['_Cutter', '_Help'])
@@ -655,6 +655,15 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertEqual((photo.kind, photo.width, photo.height, photo.action), ('Sticker', 275, 215, 'None'))
         self.assertEqual(design.selected_indices(), (0,))
         self.assertIn('not known yet', design.notice_label.get_text())
+
+    def test_rare_cut_settings_wait_in_advanced_but_track_enhancing_does_not(self):
+        win = self.make_window()
+        # A collapsed Gtk.Expander detaches its child, so compare against the child itself.
+        advanced = win.send_advanced.get_child()
+        self.assertTrue(win.r_acceleration.is_ancestor(advanced))
+        self.assertTrue(win.r_corners.is_ancestor(advanced))
+        self.assertFalse(win.r_track.is_ancestor(advanced))
+        self.assertTrue(win.r_track.is_ancestor(win.cut_settings))
 
     def test_a_busy_cutter_never_traps_the_window(self):
         win = self.make_window()

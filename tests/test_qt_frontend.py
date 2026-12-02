@@ -1025,7 +1025,7 @@ class TestQtFrontend(unittest.TestCase):
         window = self.window
         workspace_actions = window.menu_bar.actions()
         menus = {action.text().replace("&", ""): action.menu() for action in workspace_actions}
-        self.assertEqual(tuple(menus), ("File", "Edit", "View", "Cutter", "Help"))
+        self.assertEqual(tuple(menus), ("File", "View", "Cutter", "Help"))
         advanced = next(action for action in menus["View"].actions() if action.text() == "Advanced Send Settings")
         advanced.trigger()
         self.assertEqual(window.tabs.currentIndex(), window.tab("Send"))
@@ -1321,7 +1321,11 @@ class TestQtFrontend(unittest.TestCase):
         window.send_workspace.click()
         self.app.processEvents()
         self.assertTrue(window.send_advanced.isHidden())
-        self.assertTrue(window.blade["acceleration"].slider.isVisible())
+        # Acceleration and Line Segment Overcut wait in Advanced Options;
+        # Track Enhancing stays in Cut Settings.
+        self.assertFalse(window.blade["acceleration"].isVisible())
+        self.assertFalse(window.blade["sharpen_corners"].isVisible())
+        self.assertTrue(window.blade["track_enhancing"].isVisible())
         self.assertTrue(window.corner_button.isVisible())
         window.blade["force"].slider.setValue(28)
         window.blade["holder"].holders.button(2).click()
@@ -1947,7 +1951,7 @@ class TestQtFrontend(unittest.TestCase):
         self.assertTrue(window.send_button.isEnabled())
         self.assertTrue(window.corner_button.isEnabled())
         # Scan only is refused when registration is off
-        self.assertIn("Enable registration", window.send_refusal(window.job, window.connection(), scan_only=True))
+        self.assertIn("Scan for printed marks", window.send_refusal(window.job, window.connection(), scan_only=True))
 
         # No PDF open: device scan allowed when registration is on
         window.controls["registration"].setChecked(True)
@@ -3743,9 +3747,9 @@ class TestQtDesignEditor(unittest.TestCase):
         self.app.processEvents()
         caption = getattr(design.register, "caption", None)
         self.assertIsNotNone(caption, "the registration checkbox should carry a wrapping label")
-        self.assertEqual(caption.text(), "Enable registration")
+        self.assertEqual(caption.text(), "Add registration marks")
         self.assertTrue(caption.wordWrap())
-        self.assertEqual(design.register.accessibleName(), "Enable registration")
+        self.assertEqual(design.register.accessibleName(), "Add registration marks")
         initial = design.register.isChecked()
         QTest.mouseClick(caption, Qt.MouseButton.LeftButton)
         self.assertEqual(design.register.isChecked(), not initial)

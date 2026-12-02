@@ -867,7 +867,7 @@ class DesignWorkspace:
                                          "see where the media sits on it.")
         self.reveal_mat.connect('value-changed', lambda *_: self.canvas.queue_draw())
         self.heading(inspector, 'Registration Marks')
-        self.register = Gtk.CheckButton(label='Enable Registration Marks')
+        self.register = Gtk.CheckButton(label='Add registration marks')
         self.register.connect('toggled', self.change_registration)
         inspector.append(self.register)
         inspector, self.page_advanced = disclosure(inspector)
@@ -918,6 +918,18 @@ class DesignWorkspace:
         self.grid_color.connect('notify::rgba', lambda *_: self.canvas.queue_draw())
         color_row.append(self.grid_color)
         inspector.append(color_row)
+        # Spacing matters while the grid shows or snapping uses it; style and
+        # color only while it shows.
+        def show_grid_settings(*_args):
+            shown, snapping = self.show_grid.get_active(), self.snap.get_active()
+            for row in (self.grid_spacing.get_parent(), self.grid_divisions.get_parent()):
+                row.set_visible(shown or snapping)
+            for row in (style_row, color_row):
+                row.set_visible(shown)
+
+        self.show_grid.connect('toggled', show_grid_settings)
+        self.snap.connect('toggled', show_grid_settings)
+        show_grid_settings()
         self.crosshairs = self.view_toggle(inspector, 'Crosshairs', False)
         self.crosshairs.set_tooltip_text('Lines through the pointer across the whole page.')
 

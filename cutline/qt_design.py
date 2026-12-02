@@ -2402,7 +2402,7 @@ class Design(QWidget):
         self.print_margin.setToolTip("Set the margin you use on your printer. View → Show → Print Border shows it.")
         marks = panel.form("Registration marks")
         self.marks_form = marks
-        self.register = marks.check("Enable registration", changed=self.change_marks)
+        self.register = marks.check("Add registration marks", changed=self.change_marks)
         self.pattern = marks.choice("Pattern", {regmarks.THREE: "Type 1 (3 marks)", regmarks.FOUR: "4 marks"},
                                     changed=self.change_marks)
         self.inset = marks.number("Inset (mm)", 10, 2, 40, 0.1, 3, self.change_marks)
@@ -3115,6 +3115,18 @@ class Design(QWidget):
         self.grid_color.picked.connect(lambda _value: self.canvas.redraw())
         self.grid_color.pick_from_canvas.connect(lambda: self.message("Pick a grid color from the menu."))
         form.addRow("Color", self.grid_color)
+        # Spacing matters while the grid shows or snapping uses it; style and
+        # color only while it shows.
+        def show_grid_settings(*_args):
+            shown, snapping = self.show_grid.isChecked(), self.snap.isChecked()
+            for widget in (self.spacing, self.grid_divisions):
+                form.setRowVisible(widget, shown or snapping)
+            for widget in (self.grid_style, self.grid_color):
+                form.setRowVisible(widget, shown)
+
+        self.show_grid.toggled.connect(show_grid_settings)
+        self.snap.toggled.connect(show_grid_settings)
+        show_grid_settings()
         self.snap_check = form.check("Snap to grid", self.snap.isChecked(),
                                      lambda: self.snap.setChecked(self.snap_check.isChecked()))
         self.snap.toggled.connect(self.snap_check.setChecked)
