@@ -1730,6 +1730,7 @@ class Design(QWidget):
         self.sidebar.splitterMoved.connect(self._on_sidebar_split)
         self.dock.sidebar_toggled.connect(self.set_sidebar_visible)
         self.dock.changed.connect(self._on_panel_changed)
+        self.dock.disclosure.toggled.connect(self._on_properties_toggled)
         self.build_design_menus((new, open_file, self.save_action, save_as, import_art))
 
         footer_bar, footer_body = footer_bar_widget(self)
@@ -1809,6 +1810,9 @@ class Design(QWidget):
         """Place Objects neatly beneath the active panel unless the user dragged the split."""
         if self._user_split or not hasattr(self, "sidebar") or not self.sidebar.isVisible():
             return
+        if not self.dock.disclosure.isChecked():
+            self._on_properties_toggled(False)
+            return
         total = self.sidebar.height()
         if total < 220:
             total = max(480, (self.height() or 800) - 140)
@@ -1841,7 +1845,8 @@ class Design(QWidget):
     def _on_sidebar_split(self, _pos=0, _index=0):
         sizes = self.sidebar.sizes()
         total = sum(sizes)
-        if len(sizes) == 2 and total > 0:
+        # A drag while the properties are collapsed is not a chosen split.
+        if len(sizes) == 2 and total > 0 and self.dock.disclosure.isChecked():
             self._user_split = True
             self._saved_split_ratio = sizes[0] / total
             self._persist_ui(properties_ratio=self._saved_split_ratio, sidebar_split_user=True)
@@ -1851,6 +1856,21 @@ class Design(QWidget):
         if key:
             self._persist_ui(active_panel=key)
         self._apply_default_sidebar_split()
+
+    def _on_properties_toggled(self, expanded):
+        """Collapsing the properties hands their height to Objects; expanding
+        gives it back, at the user's split if they dragged one."""
+        total = sum(self.sidebar.sizes())
+        if total <= 0:
+            return
+        if not expanded:
+            top = self.dock.preferred_content_height()
+        elif self._user_split:
+            top = round(total * self._saved_split_ratio)
+        else:
+            self._apply_default_sidebar_split()
+            return
+        self.sidebar.setSizes([top, max(120, total - top)])
 
     def set_sidebar_visible(self, visible, *, persist=True):
         visible = bool(visible)
@@ -3010,8 +3030,31 @@ class Design(QWidget):
         self.internal_offset_button = self.dock_button("Internal Offset", lambda: self.offset_from_panel(internal=True))
         panel.row(self.offset_button, self.internal_offset_button)
 
+    @staticmethod
+    def hidden_until_image(panel, hint):
+        """Until an image is selected a panel is one line: the controls
+        built after this call are moved into a body that stays hidden."""
+        label = styled_label(hint, role="caption")
+        label.setWordWrap(True)
+        panel.layout_.addWidget(label)
+        return label, panel.layout_.count()
+
+    @staticmethod
+    def gather_body(panel, start):
+        body = QWidget()
+        column = QVBoxLayout(body)
+        column.setContentsMargins(0, 0, 0, 0)
+        column.setSpacing(panel.layout_.spacing())
+        while panel.layout_.count() > start:
+            widget = panel.layout_.takeAt(start).widget()
+            if widget is not None:
+                column.addWidget(widget)
+        panel.layout_.addWidget(body)
+        body.hide()
+        return body
+
     def trace_panel(self, panel):
-        panel.layout_.addWidget(styled_label("Select a placed image, then choose a trace style.", role="caption"))
+        self.trace_hint, start = self.hidden_until_image(panel, design_tools.TRACE_HINT)
         self.trace_area_button = self.dock_button("Select Trace Area", self.canvas.begin_trace_area)
         self.trace_area_clear = self.dock_button("Whole Image", self.clear_trace_area)
         panel.row(self.trace_area_button, self.trace_area_clear)
@@ -3026,12 +3069,13 @@ class Design(QWidget):
         self.trace_button = self.dock_button("Trace and Bleed…", self.trace_sticker)
         self.trace_button.setToolTip("Print & Cut stickers: trace the image's own cut line with a print bleed.")
         panel.row(self.trace_button)
+        self.trace_body = self.gather_body(panel, start)
 
     def effects_panel(self, panel):
         """Studio's Image Effects: changes to how a placed image looks and
         prints, kept as settings so the original is never altered."""
-        panel.layout_.addWidget(styled_label("Select a placed image. Tracing still reads the original.",
-                                             role="caption"))
+        self.effects_hint, start = self.hidden_until_image(panel, design_tools.EFFECTS_HINT)
+        panel.layout_.addWidget(styled_label(design_tools.EFFECTS_NOTE, role="caption"))
         form = panel.form()
         self.effect_fields = {}
         for field, label, low, high in IMAGE_EFFECTS:
@@ -3039,6 +3083,7 @@ class Design(QWidget):
             self.effect_fields[field] = spin
         self.effects_reset = self.dock_button("Reset Effects", self.reset_effects)
         panel.row(self.effects_reset)
+        self.effects_body = self.gather_body(panel, start)
 
     def change_effect(self, field):
         selection = self.selection()
@@ -3608,10 +3653,12 @@ class Design(QWidget):
         if requirement:
             self.message(requirement)
             return
-        name, _ = QFileDialog.getSaveFileName(self, "Export Print & Cut", "stickers.zip", "Print & Cut files (*.zip)",
+        name, _ = QFileDialog.getSaveFileName(self, "Export Print & Cut", str(config.save_folder() / "stickers.zip"),
+                                              "Print & Cut files (*.zip)",
                                               options=QFileDialog.Option.HideNameFilterDetails)
         if not name:
             return
+        config.remember_save_folder(name)
         try:
             target = sticker_print.destination(Path(name))
         except ValueError as error:
@@ -3944,6 +3991,9 @@ class Design(QWidget):
             spin.setValue(getattr(shape.sticker, field) if image else 0)
         self.refreshing_effects = False
         self.effects_reset.setEnabled(image and any(shape.sticker.effects))
+        for hint, body in ((self.trace_hint, self.trace_body), (self.effects_hint, self.effects_body)):
+            hint.setVisible(not image)
+            body.setVisible(image)
         if self.canvas.rotation_centre and not indices:
             self.centre_check.setChecked(False)
         for widget in (self.action, self.line_color, self.line_style, self.line_width, self.fill_color):
@@ -4670,7 +4720,7 @@ class Design(QWidget):
         except ValueError as error:
             self.message(str(error), level="warning")
             return
-        value, _ = QFileDialog.getSaveFileName(self, "Save Selection", "selection.scc-template",
+        value, _ = QFileDialog.getSaveFileName(self, "Save Selection", str(config.design_folder() / "selection.scc-template"),
                                                "Design projects (*.scc-template)")
         if not value:
             return
@@ -4689,7 +4739,8 @@ class Design(QWidget):
         self.finish_text()
         path = self.path
         if path is None or as_new:
-            default = str(path) if path else str(Path(self.source or "design").with_suffix(".scc-template"))
+            default = str(path) if path else str(
+                config.design_folder() / Path(self.source or "design").with_suffix(".scc-template").name)
             value, _ = QFileDialog.getSaveFileName(self, "Save Design", default, "Design projects (*.scc-template)")
             if not value:
                 return False

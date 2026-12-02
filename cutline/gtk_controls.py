@@ -2,6 +2,8 @@
 
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 
+from . import config
+
 
 def workspace_header(design, send, *, active):
     header = Adw.HeaderBar()
@@ -80,6 +82,24 @@ def disclosure(parent, title="Advanced Options"):
     toggle.set_child(body)
     parent.append(toggle)
     return body, toggle
+
+
+def save_file(parent, title, name, chosen):
+    """Save a sheet or file: the dialog starts in the last folder saved to,
+    else Downloads, and `chosen` gets the path the user picked."""
+    dialog = Gtk.FileDialog(title=title, initial_name=name)
+    dialog.set_initial_folder(Gio.File.new_for_path(str(config.save_folder())))
+
+    def done(chooser, result):
+        try:
+            path = chooser.save_finish(result).get_path()
+        except GLib.Error:
+            return
+        if path is not None:
+            config.remember_save_folder(path)
+            chosen(path)
+
+    dialog.save(parent, None, done)
 
 
 def menu_item(label, action, shortcut=None):

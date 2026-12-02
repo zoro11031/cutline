@@ -717,3 +717,9 @@ def menu_label(label):
 # Studio's Image Effects panel: (field on the sticker, label, lowest, highest).
 IMAGE_EFFECTS = (("brightness", "Brightness (%)", -100, 100), ("contrast", "Contrast (%)", -100, 100),
                  ("saturation", "Saturation (%)", -100, 100), ("hue", "Hue (°)", -180, 180))
+
+
+# Trace and Image Effects show one line until an image is selected.
+TRACE_HINT = "Select a placed image to trace it."
+EFFECTS_HINT = "Select a placed image to adjust it."
+EFFECTS_NOTE = "Changes show and print. Tracing reads the original."

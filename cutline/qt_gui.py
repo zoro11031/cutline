@@ -403,13 +403,16 @@ class Window(QMainWindow):
         source = page.group("What to cut")
         self.source_kind, self.source_name = sources.CARD, ""
         self.source_label = source.note(sources.headline(sources.CARD))
-        self.open_artwork_button = source.push("Open…", self.open_any)
+        self.open_artwork_button = button("Open…", self.open_any)
         self.open_artwork_button.setToolTip("Open a design, a cut file (SVG, DXF, Studio3), or a printed sheet "
                                             "(PDF, or a Print & Cut ZIP).")
-        self.draw_in_design_btn = source.push("Edit in Design", self.edit_in_design)
+        self.draw_in_design_btn = button("Edit in Design", self.edit_in_design)
         self.draw_in_design_btn.setToolTip("Open what Send will cut in Design.")
+        source.actions(self.open_artwork_button, self.draw_in_design_btn)
+        # Shown only when there is something else to go back from.
         self.use_generated = source.push("Use Card Layout", self.reset_artwork)
         self.use_generated.setToolTip("Cut the card layout from the settings below instead.")
+        self.use_generated.hide()
         layout = page.group("Media and cards")
         self.choose(layout, "layout_preset", "Layout preset",
                     {"": "Custom", **{key: value.name for key, value in layout_presets.desktop_presets().items()}},
@@ -437,7 +440,7 @@ class Window(QMainWindow):
 
     def sheet_page(self):
         page = Page()
-        form = page.group("Printed sheet")
+        form = page.group("Print file")
         self.sheet_file = form.note("Open the PDF you printed.")
         self.close_print = button("Close File", self.close_printed_sheet)
         self.open_print_button = button("Open Print File…", self.open_sheet)
@@ -449,7 +452,9 @@ class Window(QMainWindow):
         self.sheet_page_number = form.number("Page", 1, 1, 999, changed=self.change_sheet_page)
         self.sheet_page_label = form.labelForField(self.sheet_page_number)
         self.measure_button = form.push("Check PDF Marks", self.measure_sheet)
-        result = page.group("PDF registration check")
+        self.sheet_form = form
+        self.sheet_result_form = result = page.group("PDF registration check")
+        self.sheet_result_box = result.parentWidget()
         self.sheet_result = result.note("Not measured")
         scan = page.group("Last cutter scan")
         self.scan_box = scan.parentWidget()
@@ -1577,6 +1582,7 @@ class Window(QMainWindow):
         self.group_box.setVisible(self.shows_cut_groups())
         can_reset = self.artwork is not None or self.bundle is not None
         self.use_generated.setEnabled(can_reset)
+        self.use_generated.setVisible(can_reset)
         self.use_generated.setToolTip(
             "Discard the custom cut template and restore the generated card layout."
             if can_reset
@@ -1943,6 +1949,7 @@ class Window(QMainWindow):
         can_reset = editable and (self.artwork is not None or self.bundle is not None)
         self.reset_layout_action.setEnabled(can_reset)
         self.use_generated.setEnabled(can_reset)
+        self.use_generated.setVisible(self.artwork is not None or self.bundle is not None)
         self.back_to_send.setText("Exit Material Test")
         self.back_to_send.setVisible(self.tuning)
         self.guide_send.setVisible(self.tuning)
@@ -2059,8 +2066,12 @@ class Window(QMainWindow):
         return Path(value) if value else None
 
     def choose_output(self, title, name, filters=""):
-        value, _ = QFileDialog.getSaveFileName(self, title, name, filters)
-        return Path(value) if value else None
+        """Sheets and files start in the last folder saved to, else Downloads."""
+        value, _ = QFileDialog.getSaveFileName(self, title, str(config.save_folder() / name), filters)
+        if not value:
+            return None
+        config.remember_save_folder(value)
+        return Path(value)
 
     def export_job(self):
         if self.job is None:
@@ -2136,6 +2147,13 @@ class Window(QMainWindow):
             else (self.bundle_row_error or "Open a PDF first.")
         )
         self.sheet_dpi.setEnabled(editable and loaded)
+        # Before a PDF is open the section is one note and one button.
+        self.close_print.setVisible(loaded)
+        self.measure_button.setVisible(loaded)
+        self.sheet_form.setRowVisible(self.sheet_page_number, loaded)
+        self.sheet_result_box.setVisible(loaded)
+        self.sheet_advanced.disclosure.setVisible(loaded)
+        self.sheet_advanced.setVisible(loaded and self.sheet_advanced.disclosure.isChecked())
         self.sheet_page_label.setText("Matched sheet" if self.bundle else "PDF page")
         self.sheet_page_number.setEnabled(editable and loaded and (not self.bundle or len(self.bundle.rows) > 1))
 

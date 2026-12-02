@@ -1737,14 +1737,20 @@ class DesignWorkspace:
         """Studio's Image Effects, as in Qt: changes to how a placed image looks
         and prints, kept as settings so the original is never altered."""
         self.heading(inspector, 'Image Effects')
-        inspector.append(Gtk.Label(label='Select a placed image. Tracing still reads the original.', xalign=0,
-                                   wrap=True, css_classes=['dim-label', 'caption']))
+        # Until an image is selected the panel is this one line.
+        self.effects_hint = Gtk.Label(label=design_tools.EFFECTS_HINT, xalign=0, wrap=True,
+                                      css_classes=['dim-label', 'caption'])
+        inspector.append(self.effects_hint)
+        self.effects_body = body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, visible=False)
+        inspector.append(body)
+        body.append(Gtk.Label(label=design_tools.EFFECTS_NOTE, xalign=0, wrap=True,
+                              css_classes=['dim-label', 'caption']))
         self.effect_fields = {}
         for field, label, low, high in design_tools.IMAGE_EFFECTS:
-            spin = self.spin(inspector, label, low, high, 0, step=5, digits=0)
+            spin = self.spin(body, label, low, high, 0, step=5, digits=0)
             spin.connect('value-changed', lambda _spin, field=field: self.change_effect(field))
             self.effect_fields[field] = spin
-        self.effects_reset = self.button(inspector, 'Reset Effects', lambda *_: self.reset_effects())
+        self.effects_reset = self.button(body, 'Reset Effects', lambda *_: self.reset_effects())
 
     def change_effect(self, field):
         image = self.traced_image()
@@ -1797,8 +1803,12 @@ class DesignWorkspace:
         """Studio's Trace panel, as in Qt: what to trace, how, and a yellow
         preview of what the trace will outline."""
         self.heading(inspector, 'Trace')
-        inspector.append(Gtk.Label(label='Select a placed image, then choose a trace style.', xalign=0,
-                                   wrap=True, css_classes=['dim-label', 'caption']))
+        # Until an image is selected the panel is this one line.
+        self.trace_hint = Gtk.Label(label=design_tools.TRACE_HINT, xalign=0, wrap=True,
+                                    css_classes=['dim-label', 'caption'])
+        inspector.append(self.trace_hint)
+        self.trace_body = inspector = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, visible=False)
+        self.trace_hint.get_parent().append(inspector)
         # Stacked: side by side, the two labels need 300 px of a 260 px panel.
         area = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
         self.trace_area_button = Gtk.Button(label='Select Trace Area')
@@ -2440,6 +2450,9 @@ class DesignWorkspace:
             spin.set_value(getattr(obj.sticker, field) if image else 0)
         self.refreshing_effects = False
         self.effects_reset.set_sensitive(bool(image and any(obj.sticker.effects)))
+        for hint, body in ((self.trace_hint, self.trace_body), (self.effects_hint, self.effects_body)):
+            hint.set_visible(not image)
+            body.set_visible(image)
         if not image:
             self.trace_area = None
         self.menu_actions.lookup_action('trace-sticker').set_enabled(can_trace)
@@ -3551,6 +3564,11 @@ class DesignWorkspace:
             dialog.set_filters(store)
         if save_name:
             dialog.set_initial_name(save_name)
+            # Designs start in Cutline's folder; sheets and exports in the last
+            # folder saved to, else Downloads.
+            is_design = save_name.endswith('.scc-template')
+            folder = config.design_folder() if is_design else config.save_folder()
+            dialog.set_initial_folder(Gio.File.new_for_path(str(folder)))
 
         def finish(d, result):
             try:
@@ -3558,6 +3576,8 @@ class DesignWorkspace:
                 filename = file.get_path()
                 if filename is None:
                     raise ValueError('Choose a local file.')
+                if save_name and not is_design:
+                    config.remember_save_folder(filename)
                 callback(Path(filename))
             except GLib.Error:
                 return

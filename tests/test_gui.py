@@ -660,12 +660,17 @@ class TestDesignWorkspace(unittest.TestCase):
         win = self.make_window()
         self.assertEqual(win.import_row.get_title(), 'Card layout')
         self.assertFalse(win.use_generated.get_sensitive())
+        self.assertFalse(win.use_generated.get_visible(), 'already the card layout')
+        # Before a PDF is open, the Printed Sheet section is one note and one button.
+        for widget in (win.close_print, win.r_sheet_page, win.remeasure_row, win.sheet_result_group):
+            self.assertFalse(widget.get_visible())
         with tempfile.TemporaryDirectory() as folder:
             svg = Path(folder, 'deck.svg')
             svg.write_text(DROP_SVG)
             win.open_any_path(svg)
             self.assertEqual(win.import_row.get_title(), 'Cut file: deck.svg')
             self.assertTrue(win.use_generated.get_sensitive())
+            self.assertTrue(win.use_generated.get_visible())
             project = Path(folder, 'tag.scc-template')
             editor_model.save_project(project, editor_model.Project(
                 200, 150, (editor_model.Shape('Ellipse', 10, 10, 20, 20),)))
@@ -951,11 +956,18 @@ class TestDesignWorkspace(unittest.TestCase):
             editor_model.Shape('Rectangle', 150, 10, 10, 10),)))
         design.refresh_objects((0,))
         self.assertFalse(any(widget.get_sensitive() for widget in design.trace_controls))
+        # Until an image is selected each panel is one line.
+        for hint, body in ((design.trace_hint, design.trace_body), (design.effects_hint, design.effects_body)):
+            self.assertTrue(hint.get_visible())
+            self.assertFalse(body.get_visible())
         with tempfile.TemporaryDirectory() as folder:
             image = Path(folder, 'sticker.png')
             make_image(image)
             design.place_image_path(image)
         self.assertTrue(all(widget.get_sensitive() for widget in design.trace_controls))
+        for hint, body in ((design.trace_hint, design.trace_body), (design.effects_hint, design.effects_body)):
+            self.assertFalse(hint.get_visible())
+            self.assertTrue(body.get_visible())
         design.open_panel([key for key, *_ in design._panels].index('trace'))
         for widget in design.trace_controls:
             self.assertLessEqual(widget.get_parent().measure(gui.Gtk.Orientation.HORIZONTAL, -1)[0], 236,

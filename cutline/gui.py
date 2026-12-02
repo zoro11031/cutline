@@ -47,7 +47,7 @@ from .design_tools import zoom_percent  # noqa: E402
 from .desktop_help import (BLADE_VALUE_TEXT, CONTROL_HELP, CUT_PROBLEMS, CUT_SETTINGS,  # noqa: E402
                            DIAL_IN, MACHINE_CALIBRATION, OPEN_SHEET, REGISTRATION_PROBLEM, SETUP_STEPS)
 from .editor_canvas import DesignCanvas, draw_feed_arrow  # noqa: E402
-from .gtk_controls import (choose_inkscape_page, disclosure, menu_item, protect_settings_wheel, workspace_header,  # noqa: E402
+from .gtk_controls import (choose_inkscape_page, disclosure, menu_item, protect_settings_wheel, save_file, workspace_header,  # noqa: E402
                            workspace_tools, zoom_controls)
 from .holder_settings import HolderSettings, for_holder  # noqa: E402
 
@@ -1062,6 +1062,7 @@ class Window(Adw.ApplicationWindow):
         can_reset_layout = self.imported is not None or self.pdf_bundle is not None
         self.reset_layout_action.set_enabled(editable and can_reset_layout)
         self.use_generated.set_sensitive(editable and can_reset_layout)
+        self.use_generated.set_visible(can_reset_layout)
         self.use_generated.set_tooltip_text(
             "Discard the custom cut template and restore the generated card layout."
             if can_reset_layout
@@ -1366,13 +1367,16 @@ class Window(Adw.ApplicationWindow):
         self.draw_in_design_btn = draw_btn = Gtk.Button(label="Edit in Design")
         draw_btn.set_tooltip_text("Open what Send will cut in Design.")
         draw_btn.connect("clicked", lambda *_: self.edit_in_design())
-        self.use_generated = Gtk.Button(label="Use Card Layout", sensitive=False)
+        # Shown only when there is something else to go back from.
+        self.use_generated = Gtk.Button(label="Use Card Layout", sensitive=False, visible=False)
         self.use_generated.set_tooltip_text("Cut the card layout from the settings below instead.")
         self.use_generated.connect("clicked", self.on_clear_artwork)
         actions = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6,
                           margin_top=6, margin_bottom=6, margin_start=12, margin_end=12)
-        actions.append(open_btn)
-        actions.append(draw_btn)
+        pair = Gtk.Box(spacing=6, homogeneous=True)
+        pair.append(open_btn)
+        pair.append(draw_btn)
+        actions.append(pair)
         actions.append(self.use_generated)
         gsrc.add(self.import_row)
         gsrc.add(Adw.PreferencesRow(child=actions, activatable=False, selectable=False))
@@ -1450,7 +1454,7 @@ class Window(Adw.ApplicationWindow):
 
     def _page_sheet(self):
         page = ControlPage()
-        g = Adw.PreferencesGroup(title="Printed sheet", description="Check the PDF’s registration marks against your layout.")
+        g = Adw.PreferencesGroup(title="Print file")
         self.sheet_row = Adw.ActionRow(title="No print file open",
                                        subtitle="Open the PDF you printed.")
         self.sheet_row.set_subtitle_lines(0)
@@ -1481,7 +1485,7 @@ class Window(Adw.ApplicationWindow):
         self.sheet_page_changed_id = self.r_sheet_page.connect('notify::value', self.on_sheet_number_changed)
         self.r_sheet_dpi.connect('notify::selected', self.on_pdf_page_changed)
 
-        remeasure = Adw.ActionRow(
+        self.remeasure_row = remeasure = Adw.ActionRow(
             title="Registration marks",
             subtitle="Check again after changing the layout or marks.")
         self.measure_button = Gtk.Button(label="Check PDF Marks", valign=Gtk.Align.CENTER)
@@ -1490,7 +1494,7 @@ class Window(Adw.ApplicationWindow):
         g.add(remeasure)
         page.add(g)
 
-        g2 = Adw.PreferencesGroup(title="PDF registration check")
+        self.sheet_result_group = g2 = Adw.PreferencesGroup(title="PDF registration check")
         self.sheet_result = Adw.ActionRow(title="Not measured", subtitle="")
         self.sheet_result.set_subtitle_lines(0)
         g2.add(self.sheet_result)
@@ -2497,17 +2501,17 @@ class Window(Adw.ApplicationWindow):
         if self.job is None:
             self.toast("Nothing to save yet.")
             return
-        dialog = Gtk.FileDialog(initial_name="cut-stream.bin")
+        stream = self.job.stream
 
-        def done(d, result):
+        def chosen(path):
             try:
-                gfile = d.save_finish(result)
-            except GLib.Error:
-                return
-            pathlib.Path(gfile.get_path()).write_bytes(self.job.stream)
-            self.toast(f"Wrote {len(self.job.stream):,} bytes")
+                pathlib.Path(path).write_bytes(stream)
+            except OSError as error:
+                self.toast(str(error))
+            else:
+                self.toast(f"Wrote {len(stream):,} bytes")
 
-        dialog.save(self, None, done)
+        save_file(self, "Save Verified Stream", "cut-stream.bin", chosen)
 
     # ---- imported artwork --------------------------------------------
     def on_open_artwork(self, *_a):
@@ -2870,6 +2874,11 @@ class Window(Adw.ApplicationWindow):
             else (self.bundle_row_error or "Open a PDF first.")
         )
         self.r_sheet_page.set_sensitive(loaded and (not self.pdf_bundle or len(self.pdf_bundle.rows) > 1))
+        # Before a PDF is open the section is one note and one button.
+        for widget in (self.close_print, self.r_sheet_page, self.remeasure_row, self.sheet_result,
+                       self.sheet_advanced):
+            widget.set_visible(loaded)
+        self.sheet_result_group.set_visible(loaded or self.scan_result.get_visible())
 
     def clear_printed_sheet(self):
         self.bundle_checked = False
@@ -2946,19 +2955,13 @@ class Window(Adw.ApplicationWindow):
             self.save_bundle_member("Save Print PDF", pathlib.Path(matched.pdf).name, matched.save_print_pdf)
 
     def save_bundle_member(self, title, name, save):
-        dialog = Gtk.FileDialog(title=title, initial_name=name)
-
-        def done(chooser, result):
+        def chosen(path):
             try:
-                path = chooser.save_finish(result).get_path()
-                if path is not None:
-                    self.toast(f"Saved {save(path).name}.")
-            except GLib.Error:
-                return
+                self.toast(f"Saved {save(path).name}.")
             except bundle.BundleError as error:
                 self.toast(str(error))
 
-        dialog.save(self, None, done)
+        save_file(self, title, name, chosen)
 
     def on_pick_pdf(self, *_a):
         if self._job_locked or self._sending:
@@ -3803,22 +3806,15 @@ class Window(Adw.ApplicationWindow):
         if plan.blocked:
             self.toast(plan.blocked[0])
             return
-        dialog = Gtk.FileDialog(title="Save Calibration Sheet", initial_name="calibration-sheet.pdf")
-
-        def chosen(chooser, result):
+        def chosen(path):
             try:
-                path = chooser.save_finish(result).get_path()
-                if path is None:
-                    return
                 machine_calibration.write_calibration_sheet(path, plan)
-            except GLib.Error:
-                return
             except OSError as error:
                 self.toast(str(error))
             else:
                 self.toast(MACHINE_CALIBRATION["sheet_saved"].format(sheet=self.calibration_sheet_name()))
 
-        dialog.save(self, None, chosen)
+        save_file(self, "Save Calibration Sheet", "calibration-sheet.pdf", chosen)
 
     def save_distance_map(self):
         try:
@@ -3826,22 +3822,15 @@ class Window(Adw.ApplicationWindow):
         except ValueError as error:
             self.toast(str(error))
             return
-        dialog = Gtk.FileDialog(title="Save Distance Map", initial_name="distance-map.svg")
-
-        def chosen(chooser, result):
+        def chosen(path):
             try:
-                path = chooser.save_finish(result).get_path()
-                if path is None:
-                    return
                 machine_calibration.write_distance_map(path, lines)
-            except GLib.Error:
-                return
             except OSError as error:
                 self.toast(str(error))
             else:
                 self.toast(MACHINE_CALIBRATION["map_saved"].format(sheet=self.calibration_sheet_name()))
 
-        dialog.save(self, None, chosen)
+        save_file(self, "Save Distance Map", "distance-map.svg", chosen)
 
     def cut_calibration_squares(self):
         self.send_calibration_cut(self.build_calibration_squares, "squares", "Calibration cut sent")
@@ -3983,16 +3972,9 @@ class Window(Adw.ApplicationWindow):
         threading.Thread(target=work, daemon=True).start()
 
     def save_guide_marked_sheet(self, *_args):
-        dialog = Gtk.FileDialog(title="Save Marked Test Sheet", initial_name="material-test.svg")
-
-        def chosen(chooser, result):
+        def chosen(path):
             try:
-                path = chooser.save_finish(result).get_path()
-                if path is None:
-                    return
                 self.guide.write_marked_sheet(path, self.job, self.options())
-            except GLib.Error:
-                return
             except (OSError, ValueError, KeyError) as error:
                 self.toast(str(error))
             else:
@@ -4000,7 +3982,7 @@ class Window(Adw.ApplicationWindow):
             self.update_guide()
             self.update_tuning_preview()
 
-        dialog.save(self, None, chosen)
+        save_file(self, "Save Marked Test Sheet", "material-test.svg", chosen)
 
     def guide_proposal(self):
         return self.guide.prepare(self._connection(), self.options(), self.job)
@@ -4799,6 +4781,7 @@ class Window(Adw.ApplicationWindow):
         self.scan_result.set_title(heading)
         self.scan_result.set_subtitle(diagnostics)
         self.scan_result.set_visible(True)
+        self.sheet_result_group.set_visible(True)
         dialog = Adw.AlertDialog(heading=heading, body=detail)
         dialog.add_response("close", "Close")
         dialog.add_response("copy", "Copy scan details")

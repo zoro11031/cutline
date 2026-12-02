@@ -10,7 +10,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFileDialog, QHBoxLayout, QInputDialog, QLabel,
                                QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPushButton, QVBoxLayout)
 
-from . import editor_model as model, library
+from . import config, editor_model as model, library
 
 ALL = library.ALL_CATEGORIES
 describe = library.describe
@@ -192,8 +192,10 @@ class LibraryDialog(QDialog):
         self.refresh()
 
     def export(self):
-        value, _ = QFileDialog.getSaveFileName(self, "Back Up Library", "cutline-library.zip", "Zip archives (*.zip)")
+        value, _ = QFileDialog.getSaveFileName(self, "Back Up Library", str(config.save_folder() / "cutline-library.zip"),
+                                               "Zip archives (*.zip)")
         if value:
+            config.remember_save_folder(value)
             library.export_library(Path(value), self.directory)
             self.design.message(f"Saved the library to {Path(value).name}.")
 

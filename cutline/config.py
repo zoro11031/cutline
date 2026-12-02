@@ -313,3 +313,49 @@ def clear_recent_designs() -> pathlib.Path:
     data = load_settings()
     data["recent_designs"] = []
     return save_settings(data)
+
+
+def downloads_dir() -> pathlib.Path:
+    """The desktop's Downloads folder: XDG user-dirs on Linux, ~/Downloads
+    elsewhere, the home folder when neither exists."""
+    home = pathlib.Path.home()
+    user_dirs = pathlib.Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config") / "user-dirs.dirs"
+    try:
+        for line in user_dirs.read_text().splitlines():
+            key, _, value = line.partition("=")
+            if key.strip() == "XDG_DOWNLOAD_DIR":
+                folder = pathlib.Path(value.strip().strip('"').replace("$HOME", str(home)))
+                if folder.is_dir():
+                    return folder
+    except OSError:
+        pass
+    folder = home / "Downloads"
+    return folder if folder.is_dir() else home
+
+
+def save_folder() -> pathlib.Path:
+    """Where a sheet or file save starts: the last folder saved to, else Downloads."""
+    last = load_settings().get("last_save_folder")
+    if isinstance(last, str) and last and pathlib.Path(last).is_dir():
+        return pathlib.Path(last)
+    return downloads_dir()
+
+
+def remember_save_folder(path) -> pathlib.Path | None:
+    folder = str(pathlib.Path(path).resolve().parent)
+    data = load_settings()
+    if data.get("last_save_folder") == folder:
+        return None
+    data["last_save_folder"] = folder
+    try:
+        return save_settings(data)
+    except OSError:
+        return None
+
+
+def design_folder() -> pathlib.Path:
+    """Where a new design is first saved: Cutline's templates folder."""
+    try:
+        return template_dir()
+    except OSError:
+        return pathlib.Path.home()

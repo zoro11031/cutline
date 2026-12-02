@@ -36,6 +36,24 @@ class TestConfig(unittest.TestCase):
         config.clear_recent_designs()
         self.assertEqual(config.recent_designs(), [])
 
+    def test_saves_start_in_downloads_then_the_last_folder_saved_to(self):
+        home = self.config_dir / 'home'
+        (home / '.config').mkdir(parents=True)
+        with mock.patch.object(Path, 'home', return_value=home), mock.patch.dict('os.environ', {'XDG_CONFIG_HOME': ''}):
+            self.assertEqual(config.save_folder(), home, 'no Downloads folder: home')
+            (home / 'Downloads').mkdir()
+            self.assertEqual(config.save_folder(), home / 'Downloads')
+            # The desktop's own name for Downloads wins.
+            (home / 'Téléchargements').mkdir()
+            (home / '.config' / 'user-dirs.dirs').write_text('XDG_DOWNLOAD_DIR="$HOME/Téléchargements"\n')
+            self.assertEqual(config.save_folder(), home / 'Téléchargements')
+            sheets = home / 'sheets'
+            sheets.mkdir()
+            config.remember_save_folder(sheets / 'calibration-sheet.pdf')
+            self.assertEqual(config.save_folder(), sheets.resolve())
+            sheets.rmdir()
+            self.assertEqual(config.save_folder(), home / 'Téléchargements', 'a deleted folder falls back')
+
     def test_load_settings_missing_file(self):
         self.assertEqual(config.load_settings(), {})
 

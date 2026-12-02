@@ -169,6 +169,18 @@ class TestQtFrontend(unittest.TestCase):
                 self.window.save_distance_map()
             self.assertIn("Cutline distance test map", dist.read_text())
 
+    def test_save_dialogs_start_in_the_save_folder_and_remember_it(self):
+        with TemporaryDirectory() as folder:
+            downloads = Path(folder)
+            with mock.patch.object(qt_gui.config, "save_folder", return_value=downloads), \
+                    mock.patch.object(qt_gui.config, "remember_save_folder") as remember, \
+                    mock.patch.object(QFileDialog, "getSaveFileName",
+                                      return_value=(str(downloads / "cal.pdf"), "")) as dialog:
+                chosen = self.window.choose_output("Save Calibration Sheet", "calibration-sheet.pdf")
+            self.assertEqual(dialog.call_args.args[2], str(downloads / "calibration-sheet.pdf"))
+            self.assertEqual(chosen, downloads / "cal.pdf")
+            remember.assert_called_once_with(str(downloads / "cal.pdf"))
+
     def test_multiple_usb_cutters_require_an_endpoint_choice(self):
         window = self.window
         device = qt_gui.graphtec.device_by_name("Silhouette Cameo 4")
@@ -531,8 +543,19 @@ class TestQtFrontend(unittest.TestCase):
             window.refresh_send()
             self.assertTrue(window.send_button.isVisible(), name)
             self.assertFalse(window.review_button.isVisible(), name)
+        # Before a PDF is open, the Printed Sheet section is one note and one button.
+        self.assertTrue(window.open_print_button.isVisibleTo(window.tabs))
+        for control in (window.measure_button, window.close_print, window.sheet_page_number,
+                        window.sheet_result_box, window.sheet_advanced.disclosure):
+            self.assertFalse(control.isVisibleTo(window.tabs))
+        self.assertFalse(window.use_generated.isVisibleTo(window.tabs), "already the card layout")
+        window.pdf = object()
+        window.update_sheet_controls()
         # Every section is on the one page, so the PDF check is never on a hidden tab.
         self.assertTrue(window.measure_button.isVisibleTo(window.tabs))
+        self.assertTrue(window.sheet_result_box.isVisibleTo(window.tabs))
+        window.pdf = None
+        window.update_sheet_controls()
         window.open_material_guide()
         self.assertFalse(window.tabs.section(window.tab("Layout")).isVisibleTo(window.tabs))
         self.assertFalse(window.tabs.section(window.tab("Sheet")).isVisibleTo(window.tabs))
@@ -2750,12 +2773,19 @@ class TestQtDesignEditor(unittest.TestCase):
         trace = (*design.trace_styles.values(), design.trace_area_button, design.trace_threshold,
                  design.trace_high_pass, design.trace_smoothing, design.trace_preview)
         self.assertFalse(any(widget.isEnabled() for widget in trace))
+        # Until an image is selected each panel is one line.
+        for hint, body in ((design.trace_hint, design.trace_body), (design.effects_hint, design.effects_body)):
+            self.assertFalse(hint.isHidden())
+            self.assertTrue(body.isHidden())
         with TemporaryDirectory() as folder:
             image = Path(folder, "sticker.png")
             make_image(image)
             design.place_image_path(image)
         self.assertEqual(design.selection(), (1,))
         self.assertTrue(all(widget.isEnabled() for widget in trace))
+        for hint, body in ((design.trace_hint, design.trace_body), (design.effects_hint, design.effects_body)):
+            self.assertTrue(hint.isHidden())
+            self.assertFalse(body.isHidden())
 
     def test_files_dropped_on_the_canvas_are_imported_placed_or_skipped(self):
         design = self.editor()
@@ -2805,11 +2835,18 @@ class TestQtDesignEditor(unittest.TestCase):
         self.assertEqual([shape.kind for shape in design.project.shapes], ["Ellipse", "Rectangle"])
         design.undo()
         self.assertEqual([shape.kind for shape in design.project.shapes], ["Rectangle", "Ellipse"])
+        expanded = design.sidebar.sizes()
         design.dock.disclosure.setChecked(False)
+        self.app.processEvents()
         self.assertFalse(design.dock.pages.isVisible())
         self.assertTrue(design.objects.isVisible())
+        collapsed = design.sidebar.sizes()
+        self.assertLess(collapsed[0], 60, "a collapsed panel keeps only its header")
+        self.assertGreater(collapsed[1], expanded[1], "Objects takes the freed height")
         design.dock.open("transform")
+        self.app.processEvents()
         self.assertTrue(design.dock.pages.isVisible())
+        self.assertGreater(design.sidebar.sizes()[0], collapsed[0])
 
     def test_design_ribbon_fits_and_preserves_selection_during_resize(self):
         from PySide6.QtGui import QFont
