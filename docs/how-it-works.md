@@ -44,6 +44,19 @@ The default is Letter or A4, eight up, landscape. At the standard 10 mm mark
 inset, nine-up fits only with a 3.5 mm inset, or on Legal portrait.
 `cutline layouts` prints the whole table.
 
+**Standard portrait (9 cards)** is the second card layout preset, beside the
+landscape default. It is Card Maker's borderless standard sheet: 3×3, portrait,
+marks at the 3.5 mm inset, 3 mm corners. The layout engine places the cards
+within 0.04 mm of the bundled borderless templates on Letter and A4 (checked
+2026-12-02, held by a test). The automatic arm search gives 7.25 mm on Letter,
+but Card Maker prints 7.45 mm (10.5 mm on A4), and the arm is part of the scan
+command, so a standard portrait sheet at 3.5 mm takes the arm from the bundled
+template, as the landscape sheets do. Studio refuses a mark inset under 10 mm,
+so Card Maker's borderless guide declares the media 13 mm larger and places
+the sheet 6.5 mm in from the mat grid. Cutline sends the scan itself and does
+not need that. Whether the Cameo finds marks 3.5 mm from the paper edge is
+untested; see [status](status.md).
+
 **Marks follow Card Maker's code, not its prose.** The specification puts the
 square's centre at the inset; the code, which its published templates were cut
 against, puts the corner there. Cutline follows the code.

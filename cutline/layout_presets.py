@@ -14,6 +14,7 @@ _SCM_SOURCE = "Silhouette Card Maker template"
 
 
 DEFAULT_KEY = 'default'
+PORTRAIT_KEY = 'default-portrait'
 
 
 class DefaultLayout:
@@ -27,10 +28,42 @@ class DefaultLayout:
                     pattern=regmarks.THREE, bleed_mm=0.0)
 
 
+class PortraitLayout:
+    """Card Maker's borderless standard sheet: nine cards, 3x3, portrait,
+    marks at the 3.5 mm inset. The arm comes from the bundled borderless
+    template for the chosen sheet (see job.build), and the 3 mm corner is
+    the template's own."""
+
+    name = 'Letter · Standard portrait (9 cards)'
+
+    @staticmethod
+    def options():
+        return dict(DefaultLayout.options(), portrait=True, radius_mm=3.0,
+                    mark_inset_mm=regmarks.BORDERLESS_INSET_MM)
+
+
+CARD_LAYOUTS = {DEFAULT_KEY: DefaultLayout(), PORTRAIT_KEY: PortraitLayout()}
+
+
+def matching_card_layout(options):
+    """The card-layout preset these options are, or None."""
+    if (options["imported"] is not None or options["skip"]
+            or not options["registration"] or not options["auto_search"]):
+        return None
+    for key, layout in CARD_LAYOUTS.items():
+        if all(options[name] == value for name, value in layout.options().items()):
+            return key
+    return None
+
+
 def uses_default(options):
-    return (options["imported"] is None and not options["skip"]
-            and options["registration"] and options["auto_search"]
-            and all(options[key] == value for key, value in DefaultLayout.options().items()))
+    return matching_card_layout(options) == DEFAULT_KEY
+
+
+def borderless_arm_mm(sheet):
+    """The arm Card Maker prints on its borderless standard sheet, or None."""
+    published = available().get(f"scm-{sheet.lower()}-standard-borderless")
+    return published.arm_mm if published is not None else None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -96,7 +129,7 @@ def available():
 
 
 def desktop_presets():
-    return {**available(), DEFAULT_KEY: DefaultLayout()}
+    return {**available(), **CARD_LAYOUTS}
 
 
 def is_published(drawing):

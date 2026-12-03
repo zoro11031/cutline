@@ -1,6 +1,6 @@
 # Status and open questions
 
-Where every claim stands, as of 2026-11-29. **Verified** means measured, or
+Where every claim stands, as of 2026-12-02. **Verified** means measured, or
 checked against a published reference or a capture of Studio. **Untested**
 means the bytes are checked but no cutter has done it yet. Details are in
 [How Cutline works](how-it-works.md) and
@@ -73,6 +73,11 @@ bytes are checked, but no cutter has done them yet:
 - **Every preset except Silhouette's own** has not been cut. The speed scale
   is disputed (Silhouette's table never exceeds 10; the Card Maker guide uses
   25 on a Cameo 5).
+- **Nine-up portrait at the 3.5 mm inset** (the Standard portrait preset and
+  Card Maker's borderless templates): the layout, marks and scan command are
+  stream-verified (2026-12-02). No sheet with marks this close to the edge
+  has been scanned, so whether the Cameo's sensor finds them, and where the
+  blade lands, is open. Try it on plain paper first.
 - **Staged passes**: stream-verified; the benefit on laminated, core and foil
   stock is users' reports.
 - **The test sheet and the calibration offset**: stream-verified only.

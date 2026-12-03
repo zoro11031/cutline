@@ -1348,7 +1348,9 @@ class Window(Adw.ApplicationWindow):
             description='Choose the layout you printed.')
         self.r_layout_preset = _combo(
             'Layout preset', ['Custom'] + [p.name for p in layout_presets.desktop_presets().values()])
-        self.default_layout_index = tuple(layout_presets.desktop_presets()).index(layout_presets.DEFAULT_KEY) + 1
+        keys = tuple(layout_presets.desktop_presets())
+        self.card_layout_index = {key: keys.index(key) + 1 for key in layout_presets.CARD_LAYOUTS}
+        self.default_layout_index = self.card_layout_index[layout_presets.DEFAULT_KEY]
         self.r_layout_preset.set_selected(self.default_layout_index)
         self.r_layout_preset.connect('notify::selected', self.on_layout_preset)
         group.add(self.r_layout_preset)
@@ -2395,12 +2397,11 @@ class Window(Adw.ApplicationWindow):
         self._building = True
         try:
             opts = self.options()
-            if self.r_layout_preset.get_selected() in (0, self.default_layout_index):
+            if self.r_layout_preset.get_selected() in (0, *self.card_layout_index.values()):
+                matched = self.pdf_bundle is None and layout_presets.matching_card_layout(opts)
                 self._suppress = True
                 try:
-                    self.r_layout_preset.set_selected(self.default_layout_index
-                                                      if self.pdf_bundle is None and layout_presets.uses_default(opts)
-                                                      else 0)
+                    self.r_layout_preset.set_selected(self.card_layout_index.get(matched, 0))
                 finally:
                     self._suppress = False
             j = job_mod.build(**opts)

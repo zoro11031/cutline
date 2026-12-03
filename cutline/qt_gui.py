@@ -1859,10 +1859,10 @@ class Window(QMainWindow):
         else:
             try:
                 options = self.job_options()
-                if self.choice("layout_preset") in ("", layout_presets.DEFAULT_KEY):
+                if self.choice("layout_preset") in ("", *layout_presets.CARD_LAYOUTS):
                     with self.editing():
-                        self.select("layout_preset", layout_presets.DEFAULT_KEY
-                                    if self.bundle is None and layout_presets.uses_default(options) else "")
+                        self.select("layout_preset", (self.bundle is None and
+                                                      layout_presets.matching_card_layout(options)) or "")
                 self.job = job.build(**options)
             except (ValueError, KeyError) as error:
                 title = "Layout needs attention"
