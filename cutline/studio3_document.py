@@ -12,6 +12,7 @@ from __future__ import annotations
 import base64
 import dataclasses
 import math
+import numbers
 import re
 import secrets
 import struct
@@ -84,20 +85,27 @@ class Style:
     fill_rgba: tuple | None = None
 
 
+def _real(x):
+    return isinstance(x, numbers.Real) and not isinstance(x, bool)
+
+
 def _rgba(c, what):
-    try:
-        if len(c) == 4 and all(0.0 <= float(x) <= 1.0 for x in c):
-            return struct.pack("<4f", *map(float, c))
-    except (TypeError, ValueError):
-        pass
+    if isinstance(c, (tuple, list)) and len(c) == 4 and all(_real(x) and 0.0 <= float(x) <= 1.0 for x in c):
+        return struct.pack("<4f", *map(float, c))
     raise Studio3Error(f"{what} must be (r, g, b, a) with each value in 0..1, got {c!r}")
+
+
+MAX_LINE_WIDTH_MM = 1000.0   # shortcut: Studio's own limit is unmeasured; this only keeps the f32 sane
 
 
 def _style_bytes(style):
     """(line rgba, line width, fill bytes) for a Style; every value is checked here."""
-    w = float(style.line_width_mm) if isinstance(style.line_width_mm, (int, float)) else math.nan
-    if not (math.isfinite(w) and w >= 0):
-        raise Studio3Error(f"line_width_mm must be a finite number >= 0, got {style.line_width_mm!r}")
+    if not isinstance(style, Style):
+        raise Studio3Error(f"styles must hold Style values, got {style!r}")
+    w = style.line_width_mm
+    if not (_real(w) and 0.0 <= float(w) <= MAX_LINE_WIDTH_MM):
+        raise Studio3Error(f"line_width_mm must be a number in 0..{MAX_LINE_WIDTH_MM:g}, got {w!r}")
+    w = float(w)
     fill = b"\x00" if style.fill_rgba is None else b"\x01" + _rgba(style.fill_rgba, "fill_rgba")
     return _rgba(style.line_rgba, "line_rgba"), struct.pack("<f", w / 100), fill
 

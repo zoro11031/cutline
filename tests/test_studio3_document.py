@@ -292,6 +292,7 @@ class StyleTest(unittest.TestCase):
         one = [rect(20, 20, 60, 40)]
         for bad in ([W.Style(line_rgba=(1, 0, 0))], [W.Style(line_rgba=(2, 0, 0, 1))], [W.Style(line_width_mm=-1)],
                     [W.Style(line_width_mm=float("nan"))], [W.Style(line_width_mm="1")], [W.Style(fill_rgba=(0, 0, 0))],
-                    [W.Style(), W.Style()]):
+                    [W.Style(line_width_mm=True)], [W.Style(line_width_mm=1e300)], [W.Style(line_rgba="0001")],
+                    [W.Style(line_rgba=(True, 0, 0, 1))], [None], [{"line_rgba": (0, 0, 0, 1)}], [W.Style(), W.Style()]):
             with self.subTest(bad=bad), self.assertRaises(Studio3Error):
                 write_document(one, styles=bad)
