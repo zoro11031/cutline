@@ -36,6 +36,7 @@ MAX_LENGTH_MM = 20.0
 MIN_THICKNESS_MM = 0.5
 MAX_THICKNESS_MM = 1.0
 MIN_INSET_MM = 10.0
+INSET_SIDES = ("left", "top", "right", "bottom")  # the order of Studio's separate insets
 MAX_INSET_MM = 86.36
 PADDING_MM = 1.5            # extra clearance SCM keeps around a mark
 
@@ -103,6 +104,8 @@ class Marks:
     thickness_mm: float
     square: Rect | None
     ells: tuple[Ell, ...]
+    # Studio's separate insets (left, top, right, bottom); None when all four are inset_mm.
+    insets_mm: tuple[float, float, float, float] | None = None
 
     # ---- what the cutter is told -------------------------------------
     @property
@@ -191,7 +194,8 @@ def marks(sheet_w_mm: float, sheet_h_mm: float,
           length_mm: float = MIN_LENGTH_MM,
           thickness_mm: float = DEFAULT_THICKNESS_MM,
           pattern: str = THREE, *,
-          window_mm: tuple[float, float, float, float] | None = None) -> Marks:
+          window_mm: tuple[float, float, float, float] | None = None,
+          insets_mm: tuple[float, float, float, float] | None = None) -> Marks:
     """Build the marks for one sheet.
 
     Corner assignment follows SCM exactly:
@@ -199,12 +203,19 @@ def marks(sheet_w_mm: float, sheet_h_mm: float,
     * THREE - a filled 5x5 square at the top-left, L marks at the bottom-left
       and the top-right, and **nothing at the bottom-right**.
     * FOUR - L marks at all four corners and no square (Cameo 5 Alpha).
+
+    `insets_mm` is Studio's separate insets, (left, top, right, bottom) from
+    the paper edges; `inset_mm` then reports the largest, for clearances.
     """
     if pattern not in PATTERNS:
         raise ValueError(
             f"unknown pattern {pattern!r}; known: {', '.join(PATTERNS)}")
     inset, length, thickness = clamp(inset_mm, length_mm, thickness_mm)
     W, H = sheet_w_mm, sheet_h_mm
+    if insets_mm is not None:
+        left, top, right, bottom = (min(float(side), MAX_INSET_MM) for side in insets_mm)
+        insets_mm = (left, top, right, bottom)
+        window_mm, inset = (left, top, W - right, H - bottom), max(insets_mm)
 
     # Generated sheets have equal insets. Imported Inkscape marks can
     # provide all four window edges independently.
@@ -218,15 +229,16 @@ def marks(sheet_w_mm: float, sheet_h_mm: float,
 
     if pattern == FOUR:
         return Marks(pattern, W, H, inset, length, thickness,
-                     None, (tl, tr, bl, br))
-    return Marks(pattern, W, H, inset, length, thickness, square, (tr, bl))
+                     None, (tl, tr, bl, br), insets_mm)
+    return Marks(pattern, W, H, inset, length, thickness, square, (tr, bl), insets_mm)
 
 
 def for_grid(grid: Grid, inset_mm: float = DEFAULT_INSET_MM,
              length_mm: float | None = None,
              thickness_mm: float = DEFAULT_THICKNESS_MM,
              pattern: str = THREE,
-             bleed_mm: float | None = None) -> Marks:
+             bleed_mm: float | None = None,
+             insets_mm: tuple[float, float, float, float] | None = None) -> Marks:
     """Marks sized for a grid, defaulting the arm to the longest that clears.
 
     `Grid.max_mark_length_mm` is a per-engine estimate and only the Card
@@ -252,7 +264,7 @@ def for_grid(grid: Grid, inset_mm: float = DEFAULT_INSET_MM,
         bleed_mm = grid.card_distance_mm or SCM_SAFETY_MM
     if length_mm is not None:
         return marks(grid.sheet_w_mm, grid.sheet_h_mm, inset_mm, length_mm,
-                     thickness_mm, pattern)
+                     thickness_mm, pattern, insets_mm=insets_mm)
 
     best = None
     # Quarter-millimetre steps: finer than the sensor cares about, and the
@@ -261,7 +273,7 @@ def for_grid(grid: Grid, inset_mm: float = DEFAULT_INSET_MM,
     candidate = MIN_LENGTH_MM
     while candidate <= MAX_LENGTH_MM + 1e-9:
         mk = marks(grid.sheet_w_mm, grid.sheet_h_mm, inset_mm, candidate,
-                   thickness_mm, pattern)
+                   thickness_mm, pattern, insets_mm=insets_mm)
         if collisions(grid, mk, bleed_mm=bleed_mm):
             break
         best = mk
@@ -272,7 +284,7 @@ def for_grid(grid: Grid, inset_mm: float = DEFAULT_INSET_MM,
         # job and say which cards are in the way, which is more use than
         # an exception from in here.
         return marks(grid.sheet_w_mm, grid.sheet_h_mm, inset_mm,
-                     MIN_LENGTH_MM, thickness_mm, pattern)
+                     MIN_LENGTH_MM, thickness_mm, pattern, insets_mm=insets_mm)
     return best
 
 

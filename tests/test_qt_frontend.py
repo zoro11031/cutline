@@ -1408,6 +1408,31 @@ class TestQtFrontend(unittest.TestCase):
         self.assertEqual(sorted(window.group_rows), ["Cut", "Score"], "mixed actions get their own groups")
         self.assertNotIn("design", window.send_refusal(window.job, window.connection()).lower())
 
+    def test_separate_insets_reach_the_job_from_send_and_from_a_design(self):
+        window = self.window
+        separate = window.controls["separate_insets"]
+        self.assertFalse(window.marks_form.isRowVisible(window.controls["mark_left_inset_mm"]))
+        separate.setChecked(True)
+        self.assertFalse(window.marks_form.isRowVisible(window.controls["mark_inset_mm"]))
+        self.assertTrue(window.marks_form.isRowVisible(window.controls["mark_left_inset_mm"]))
+        window.controls["mark_left_inset_mm"].setValue(8)
+        window.controls["mark_top_inset_mm"].setValue(9)
+        self.assertEqual(window.job_options()["mark_insets_mm"], (8, 9, 10, 10))
+        window.rebuild()
+        self.assertEqual(window.job.marks.origin_mm, (8, 9))
+        separate.setChecked(False)
+        self.assertIsNone(window.job_options()["mark_insets_mm"])
+        window.open_design()
+        design = window.design
+        design.commit_shapes((editor_model.Shape("Rectangle", 60, 60),), (0,))
+        design.register.setChecked(True)
+        design.separate_insets.setChecked(True)
+        design.side_insets[0].setValue(6)
+        design.send_workspace.click()
+        self.assertTrue(separate.isChecked())
+        self.assertEqual(window.job.marks.origin_mm, (6, 10))
+        self.assertEqual(window.job.blocked, [])
+
     def test_newly_opened_send_artwork_is_not_replaced_by_an_older_design(self):
         window = self.window
         window.open_design()
@@ -2648,6 +2673,18 @@ class TestQtDesignEditor(unittest.TestCase):
             items[-1].trigger()
             design.fill_recent_menu()
             self.assertEqual([a.text() for a in design.recent_menu.actions()], ["Clear Recent"])
+
+    def test_separate_insets_replace_the_one_inset_in_page_setup(self):
+        design = self.editor()
+        design.register.setChecked(True)
+        self.assertFalse(design.marks_form.isRowVisible(design.side_insets[0]))
+        design.separate_insets.setChecked(True)
+        self.assertFalse(design.marks_form.isRowVisible(design.inset))
+        self.assertTrue(design.marks_form.isRowVisible(design.side_insets[0]))
+        design.side_insets[2].setValue(12)
+        self.assertEqual(design.project.registration.insets_mm, (10, 10, 12, 10))
+        design.separate_insets.setChecked(False)
+        self.assertIsNone(design.project.registration.insets_mm)
 
     def test_reveal_cutting_mat_lets_the_mat_show_through_the_paper(self):
         from PySide6.QtWidgets import QGraphicsRectItem

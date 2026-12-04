@@ -131,6 +131,9 @@ def common_layout_args(p, bundles=False):
     p.add_argument("--mark-inset", type=float, default=None, metavar="MM",
                    help="distance from the paper edge to the marks "
                         "(10 = standard, 3.5 = borderless)")
+    p.add_argument("--mark-insets", type=float, nargs=4, default=None,
+                   metavar=("LEFT", "TOP", "RIGHT", "BOTTOM"),
+                   help="Studio's separate insets, in mm; replaces --mark-inset")
     p.add_argument("--mark-length", type=float, default=None, metavar="MM")
     p.add_argument("--mark-thickness", type=float, default=None, metavar="MM")
     p.add_argument("--bleed", type=float, default=0.0, metavar="MM",
@@ -263,7 +266,7 @@ def build_from_args(args, matched=None, bundle_row=None) -> job_mod.Job:
         preset_name=getattr(args, "preset", config.DEFAULT_PRESET),
         cutter=getattr(args, "cutter", None) or "Silhouette Cameo 4",
         mode=args.mode, radius_mm=args.radius,
-        mark_inset_mm=args.mark_inset, mark_length_mm=args.mark_length,
+        mark_inset_mm=args.mark_inset, mark_insets_mm=args.mark_insets, mark_length_mm=args.mark_length,
         mark_thickness_mm=args.mark_thickness, pattern=args.pattern,
         passes=getattr(args, "passes", None),
         force=getattr(args, "force", None),

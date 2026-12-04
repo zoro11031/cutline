@@ -735,14 +735,15 @@ class Registration:
     length_mm: float
     thickness_mm: float
     pattern: str
+    insets_mm: tuple[float, float, float, float] | None = None  # Studio's separate insets: left, top, right, bottom
 
     @classmethod
     def from_marks(cls, marks):
-        return cls(marks.inset_mm, marks.length_mm, marks.thickness_mm, marks.pattern)
+        return cls(marks.inset_mm, marks.length_mm, marks.thickness_mm, marks.pattern, marks.insets_mm)
 
     def on_page(self, width, height):
         return regmarks.marks(width, height, self.inset_mm, self.length_mm,
-                              self.thickness_mm, self.pattern)
+                              self.thickness_mm, self.pattern, insets_mm=self.insets_mm)
 
 
 @dataclass(frozen=True)
@@ -835,7 +836,20 @@ def project_version(project):
         version = 9
     if any(shape.gradient or shape.pattern for shape in project.shapes):
         version = 10
+    if project.registration and project.registration.insets_mm:
+        version = 11
     return version
+
+
+def _registration_document(registration):
+    if registration is None:
+        return None
+    fields = asdict(registration)
+    if fields["insets_mm"] is None:
+        del fields["insets_mm"]  # so older releases still open the file
+    else:
+        fields["insets_mm"] = list(fields["insets_mm"])
+    return fields
 
 
 def project_document(project):
@@ -855,7 +869,7 @@ def project_document(project):
                     del fields["sticker"][effect]
         objects.append(fields)
     document = {"version": project_version(project), "page_mm": [project.width, project.height],
-                "registration": asdict(project.registration) if project.registration else None,
+                "registration": _registration_document(project.registration),
                 "mat": project.mat, "objects": objects}
     if project.guides:
         document["guides"] = [list(g) for g in project.guides]
@@ -1093,7 +1107,7 @@ def _valid_handles(handles, count):
 
 def load_project(path, legacy_registration=None):
     document = json.loads(path.read_text(encoding="utf-8"))
-    if not isinstance(document, dict) or document.get("version") not in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10):
+    if not isinstance(document, dict) or document.get("version") not in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11):
         raise ValueError("Unsupported template project version.")
     page = document.get("page_mm")
     if not isinstance(page, list) or len(page) != 2 or not all(_number(v, 1) for v in page):
@@ -1103,6 +1117,12 @@ def load_project(path, legacy_registration=None):
     if not legacy and document.get('registration') is not None:
         try:
             registration = Registration(**document['registration'])
+            insets = registration.insets_mm
+            if insets is not None:
+                if (document['version'] < 11 or not isinstance(insets, list) or len(insets) != 4 or
+                        not all(_number(side, 2, 40) for side in insets)):
+                    raise ValueError('Invalid project registration settings.')
+                registration = replace(registration, insets_mm=tuple(insets))
             if (registration.pattern not in regmarks.PATTERNS or
                     not _number(registration.inset_mm, 2, 40) or
                     not _number(registration.length_mm, regmarks.MIN_LENGTH_MM, regmarks.MAX_LENGTH_MM) or

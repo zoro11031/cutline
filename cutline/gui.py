@@ -1421,16 +1421,21 @@ class Window(Adw.ApplicationWindow):
             "Pattern", list(regmarks.PATTERNS),
             subtitle="Four marks are for Cameo 5 Alpha.")
         self.r_inset = _spin("Inset (mm)", 2, 40, 10.0, 0.5, 1)
+        self.r_separate = _switch("Separate insets", False)
+        self.r_side_insets = tuple(_spin(f"{side.title()} (mm)", 2, 40, 10.0, 0.5, 1)
+                                   for side in regmarks.INSET_SIDES)
+        self.r_separate.connect("notify::active", lambda *_: self._show_insets())
         self.r_length = _spin("Arm length (mm)", 0, 20, 0.0, 0.5, 1)
         _special_value(self.r_length, 0, "Auto")
         self.r_thickness = _spin("Line thickness (mm)", 0.5, 1.0, 1.0, 0.1, 1)
         self.r_bleed = _spin("Bleed (mm)", 0, 5, 0.0, 0.25, 2)
         self.r_skip = Adw.EntryRow(title="Skip slots")
         self.r_skip.set_tooltip_text("Enter card numbers to skip, such as 0, 3. The first card is 0.")
-        for r in (self.r_pattern, self.r_inset, self.r_length,
+        for r in (self.r_pattern, self.r_inset, self.r_separate, *self.r_side_insets, self.r_length,
                   self.r_thickness, self.r_bleed, self.r_skip):
             g3.add(r)
         advanced.append(g3)
+        self._show_insets()
 
         g4 = Adw.PreferencesGroup(title="Templates")
         row = Adw.ActionRow(
@@ -1448,8 +1453,9 @@ class Window(Adw.ApplicationWindow):
                   self.r_mode, self.r_pattern):
             r.connect("notify::selected", self.on_changed)
         for r in (self.r_radius, self.r_inset, self.r_length,
-                  self.r_thickness, self.r_bleed):
+                  self.r_thickness, self.r_bleed, *self.r_side_insets):
             r.connect("notify::value", self.on_changed)
+        self.r_separate.connect("notify::active", self.on_changed)
         self.r_skip.connect("changed", self.on_changed)
 
         self.stack.add_titled(page, "layout", "Layout")
@@ -1908,7 +1914,7 @@ class Window(Adw.ApplicationWindow):
             "sharpen_corners": self.r_corners, "corner_start_mm": self.r_corner_start, "corner_end_mm": self.r_corner_end,
             "track_enhancing": self.r_track, "path_order": self.r_path_order, "pass_order": self.r_pass_order,
             "interior_first": self.r_interiors, "delicate_media": self.r_delicate, "overcut_mm": self.r_overcut,
-            "registration": self.r_register, "auto_search": self.r_auto, "mark_inset_mm": self.r_inset,
+            "registration": self.r_register, "auto_search": self.r_auto, "mark_inset_mm": self.r_inset, "separate_insets": self.r_separate,
             "mark_length_mm": self.r_length, "mark_thickness_mm": self.r_thickness, "bleed_mm": self.r_bleed,
             "mat": self.r_mat, "end_position": self.r_end_position, "end_feed_mm": self.r_feed,
         }.items():
@@ -1953,6 +1959,7 @@ class Window(Adw.ApplicationWindow):
         self.r_radius.set_value(options['radius_mm'])
         self.r_pattern.set_selected(0)
         self.r_inset.set_value(options['mark_inset_mm'])
+        self.r_separate.set_active(False)
         self.r_length.set_value(options['mark_length_mm'] or 0)
         self.r_thickness.set_value(options['mark_thickness_mm'])
         self.r_bleed.set_value(options['bleed_mm'])
@@ -1988,6 +1995,8 @@ class Window(Adw.ApplicationWindow):
             mode=self._text(self.r_mode),
             radius_mm=self.r_radius.get_value(),
             mark_inset_mm=self.r_inset.get_value(),
+            mark_insets_mm=(tuple(r.get_value() for r in self.r_side_insets)
+                            if self.r_separate.get_active() else None),
             mark_length_mm=(None if length <= 0 else length),
             mark_thickness_mm=self.r_thickness.get_value(),
             pattern=self._text(self.r_pattern),
@@ -2783,6 +2792,9 @@ class Window(Adw.ApplicationWindow):
             if (marks := project.registration) is not None:
                 self.r_pattern.set_selected(regmarks.PATTERNS.index(marks.pattern))
                 self.r_inset.set_value(marks.inset_mm)
+                self.r_separate.set_active(marks.insets_mm is not None)
+                for row, value in zip(self.r_side_insets, marks.insets_mm or ()):
+                    row.set_value(value)
                 self.r_length.set_value(marks.length_mm)
                 self.r_thickness.set_value(marks.thickness_mm)
         finally:
@@ -2843,11 +2855,17 @@ class Window(Adw.ApplicationWindow):
             "Using the sheet and card settings below")
         self.on_changed()
 
+    def _show_insets(self):
+        separate = self.r_separate.get_active()
+        self.r_inset.set_visible(not separate)
+        for row in self.r_side_insets:
+            row.set_visible(separate)
+
     # ---- the printed sheet -------------------------------------------
     def bundle_locked_controls(self):
         return (self.r_layout_preset, self.r_sheet, self.r_orient, self.r_engine,
-                self.r_card, self.r_pattern, self.r_inset, self.r_length,
-                self.r_thickness, self.r_bleed, self.r_register, self.r_mode,
+                self.r_card, self.r_pattern, self.r_inset, self.r_separate, *self.r_side_insets,
+                self.r_length, self.r_thickness, self.r_bleed, self.r_register, self.r_mode,
                 self.r_radius, self.r_skip, self.r_colour)
 
     def lock_bundle_layout(self, locked):

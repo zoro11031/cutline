@@ -329,6 +329,25 @@ class TestEditorModel(unittest.TestCase):
                 self.assertEqual(json.loads(target.read_text())['version'], expected)
                 self.assertEqual(editor_model.load_project(target), project)
 
+    def test_separate_insets_round_trip_and_older_files_still_open(self):
+        setup = editor_model.Registration(10, 20, 1, regmarks.THREE, (6, 8, 12, 14))
+        project = editor_model.Project(215.9, 279.4, (), setup)
+        document = editor_model.project_document(project)
+        self.assertEqual((document['version'], document['registration']['insets_mm']), (11, [6, 8, 12, 14]))
+        self.assertNotIn('insets_mm', editor_model.project_document(replace(project, registration=replace(
+            setup, insets_mm=None)))['registration'], "a file without separate insets stays readable by older releases")
+        self.assertEqual(setup.on_page(215.9, 279.4).origin_mm, (6, 8))
+        with tempfile.TemporaryDirectory() as folder:
+            target = pathlib.Path(folder) / 'insets.scc-template'
+            target.write_text(json.dumps(document))
+            self.assertEqual(editor_model.load_project(target), project)
+            for version, insets in ((10, [6, 8, 12, 14]), (11, [6, 8, 12]), (11, [6, 8, 12, 99])):
+                with self.subTest(version=version, insets=insets):
+                    target.write_text(json.dumps(dict(document, version=version, registration=dict(
+                        document['registration'], insets_mm=insets))))
+                    with self.assertRaisesRegex(ValueError, 'registration'):
+                        editor_model.load_project(target)
+
     def test_layers_and_guides_are_refused_by_versions_that_never_carried_them(self):
         with tempfile.TemporaryDirectory() as folder:
             target = pathlib.Path(folder) / 'old.scc-template'

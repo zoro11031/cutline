@@ -15,6 +15,7 @@ from .design_tools import (ALIGNMENT_ROWS, CLICK_PATH_TOOLS, COMMAND_ICONS, OBJE
                            GTK_TOOLS as TOOLS, TRANSFORM_FIELDS, TRANSFORM_ICONS, TRANSFORM_MODES,
                            HANDLE_ROTATE_MODES, HANDLE_SCALE_MODES, RotationHandle, constrain_angle, contextual_hint, radius_at, radius_handle,
                            rotation_handle, scale_from_corner, segment_measurement, stretch_factor)
+from .desktop_help import CONTROL_HELP
 from .editor_canvas import DesignCanvas, draw_strokes
 from .editor_model import (ACTIONS, ALIGNMENTS,
                            History, Registration, Shape,
@@ -880,11 +881,17 @@ class DesignWorkspace:
         self.mark_pattern.connect('notify::selected', self.change_registration)
         inspector.append(self.mark_pattern)
         self.mark_inset = self.spin(inspector, 'Inset (mm)', 2, 40, 10)
+        self.separate_insets = Gtk.CheckButton(label='Separate insets')
+        self.separate_insets.set_tooltip_text(CONTROL_HELP['separate_insets'])
+        self.separate_insets.connect('toggled', self.change_registration)
+        inspector.append(self.separate_insets)
+        self.side_insets = tuple(self.spin(inspector, f'{side.title()} (mm)', 2, 40, 10)
+                                 for side in regmarks.INSET_SIDES)
         self.mark_length = self.spin(inspector, 'Length (mm)', regmarks.MIN_LENGTH_MM,
                                      regmarks.MAX_LENGTH_MM, 20)
         self.mark_thickness = self.spin(inspector, 'Thickness (mm)', regmarks.MIN_THICKNESS_MM,
                                         regmarks.MAX_THICKNESS_MM, 1, step=0.05)
-        for spin in (self.mark_inset, self.mark_length, self.mark_thickness):
+        for spin in (self.mark_inset, self.mark_length, self.mark_thickness, *self.side_insets):
             spin.connect('value-changed', self.change_registration)
         self.heading(inspector, 'Canvas')
         state = self._ui_state
@@ -2363,10 +2370,16 @@ class DesignWorkspace:
         self.mat.set_selected(list(graphtec.MAT_OPTIONS).index(p.mat))
         reg = p.registration or self.last_registration
         self.register.set_active(p.registration is not None)
-        for widget in (self.mark_pattern, self.mark_inset, self.mark_length, self.mark_thickness):
+        for widget in (self.mark_pattern, self.mark_inset, self.mark_length, self.mark_thickness,
+                       self.separate_insets, *self.side_insets):
             widget.set_sensitive(self.register.get_active())
         self.mark_pattern.set_selected(regmarks.PATTERNS.index(reg.pattern))
         self.mark_inset.set_value(reg.inset_mm)
+        self.separate_insets.set_active(reg.insets_mm is not None)
+        self.mark_inset.get_parent().set_visible(reg.insets_mm is None)
+        for spin, value in zip(self.side_insets, reg.insets_mm or (reg.inset_mm,) * 4):
+            spin.set_value(value)
+            spin.get_parent().set_visible(reg.insets_mm is not None)
         self.mark_length.set_value(reg.length_mm)
         self.mark_thickness.set_value(reg.thickness_mm)
         self.loading = previous
@@ -2730,9 +2743,11 @@ class DesignWorkspace:
             return
         setup = None
         if self.register.get_active():
+            insets = (tuple(spin.get_value() for spin in self.side_insets)
+                      if self.separate_insets.get_active() else None)
             setup = Registration(inset_mm=self.mark_inset.get_value(), length_mm=self.mark_length.get_value(),
                                  thickness_mm=self.mark_thickness.get_value(),
-                                 pattern=regmarks.PATTERNS[self.mark_pattern.get_selected()])
+                                 pattern=regmarks.PATTERNS[self.mark_pattern.get_selected()], insets_mm=insets)
             self.last_registration = setup
         self.history.commit(replace(self.history.current, registration=setup))
         self.refresh_page()

@@ -1692,6 +1692,27 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertEqual((win.job.marks.inset_mm, win.job.marks.length_mm), (14, 9))
         self.assertEqual(win.job.blocked, [])
 
+    def test_design_separate_insets_reach_the_cut_job(self):
+        from cutline.editor_model import Shape
+
+        win = self.make_window()
+        win.design_button.emit('clicked')
+        design = win.design
+        design.commit((Shape('Rectangle', x=60, y=60, width=20, height=30),), (0,))
+        design.register.set_active(True)
+        self.assertFalse(design.side_insets[0].get_parent().get_visible())
+        design.separate_insets.set_active(True)
+        self.assertFalse(design.mark_inset.get_parent().get_visible())
+        self.assertTrue(design.side_insets[0].get_parent().get_visible())
+        design.side_insets[0].set_value(6)
+        design.side_insets[1].set_value(8)
+        self.assertEqual(design.project.registration.insets_mm, (6, 8, 10, 10))
+        design.send_workspace.emit('clicked')
+        self.assertTrue(win.r_separate.get_active())
+        self.assertFalse(win.r_inset.get_visible())
+        self.assertEqual(win.job.marks.origin_mm, (6, 8))
+        self.assertEqual(win.job.blocked, [])
+
     def test_design_icon_palette_tracks_canvas_shortcuts_and_object_keys(self):
         from gi.repository import Gdk
 

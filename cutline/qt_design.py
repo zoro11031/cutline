@@ -20,6 +20,7 @@ from . import (config, design_text, design_tools, editor_model as model, geometr
                transforms,
                sticker_assets,
                sticker_print, sticker_trace, template)
+from .desktop_help import CONTROL_HELP
 from .design_tools import (ALIGNMENT_ROWS, CLICK_PATH_TOOLS, COMMAND_ICONS, DRAWING_TOOLS, OBJECT_ICONS,
                            IMAGE_EFFECTS, TRANSFORM_FIELDS, TRANSFORM_ICONS, TURN_RIGHT, WORKSPACE_KEYS, WORKSPACE_TOOLS, contextual_hint,
                            grid_lines, guide_at, place_guide, radius_at, radius_handle, rotation_handle,
@@ -2409,6 +2410,10 @@ class Design(QWidget):
         self.pattern = marks.choice("Pattern", {regmarks.THREE: "Type 1 (3 marks)", regmarks.FOUR: "4 marks"},
                                     changed=self.change_marks)
         self.inset = marks.number("Inset (mm)", 10, 2, 40, 0.1, 3, self.change_marks)
+        self.separate_insets = marks.check("Separate insets", changed=self.change_marks)
+        self.separate_insets.setToolTip(CONTROL_HELP["separate_insets"])
+        self.side_insets = tuple(marks.number(f"{side.title()} (mm)", 10, 2, 40, 0.1, 3, self.change_marks)
+                                 for side in regmarks.INSET_SIDES)
         self.length = marks.number("Length (mm)", 20, regmarks.MIN_LENGTH_MM,
                                    regmarks.MAX_LENGTH_MM, 0.1, 4, self.change_marks)
         self.thickness = marks.number("Thickness (mm)", 1, regmarks.MIN_THICKNESS_MM,
@@ -3952,8 +3957,17 @@ class Design(QWidget):
         for field, value in ((self.inset, reg.inset_mm), (self.length, reg.length_mm),
                              (self.thickness, reg.thickness_mm)):
             field.setValue(value)
-        for field in (self.pattern, self.inset, self.length, self.thickness):
-            self.marks_form.setRowVisible(field, self.register.isChecked())
+        self.separate_insets.setChecked(reg.insets_mm is not None)
+        for field, value in zip(self.side_insets, reg.insets_mm or (reg.inset_mm,) * 4):
+            field.setValue(value)
+        shown, separate = self.register.isChecked(), reg.insets_mm is not None
+        separate_row = self.separate_insets.parentWidget() if hasattr(self.separate_insets, "caption") \
+            else self.separate_insets
+        for field in (self.pattern, self.length, self.thickness, separate_row):
+            self.marks_form.setRowVisible(field, shown)
+        self.marks_form.setRowVisible(self.inset, shown and not separate)
+        for field in self.side_insets:
+            self.marks_form.setRowVisible(field, shown and separate)
         self.loading = prev
 
     def refresh_selection(self):
@@ -4178,8 +4192,9 @@ class Design(QWidget):
             return
         setup = None
         if self.register.isChecked():
+            insets = tuple(field.value() for field in self.side_insets) if self.separate_insets.isChecked() else None
             self.last_marks = setup = model.Registration(self.inset.value(), self.length.value(),
-                                                         self.thickness.value(), self.pattern.currentData())
+                                                         self.thickness.value(), self.pattern.currentData(), insets)
         self.change_project(registration=setup)
 
     def change_project(self, **updates):

@@ -29,6 +29,7 @@ CONTROL_HELP = {
     "registration": "Use printed marks to line up the cut.",
     "auto_search": "Let the cutter find the first mark on its own.",
     "mark_inset_mm": "Distance from the paper edge to the marks.",
+    "separate_insets": "Set the left, top, right and bottom insets one by one, as Studio's More settings does.",
     "mark_length_mm": "Length of the marks. Auto fits them around your cards.",
     "mark_thickness_mm": "Width of the printed mark lines.",
     "bleed_mm": "How far the artwork extends past each card edge.",

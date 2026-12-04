@@ -61,6 +61,7 @@ BLADE_CHOICES = (
     ("pass_order", "Pass order", toolpath.PASS_ORDERS),
 )
 QUICK_NUMBERS = {"force", "speed", "passes", "acceleration", "depth"}
+INSET_KEYS = tuple(f"mark_{side}_inset_mm" for side in regmarks.INSET_SIDES)
 # In Cut Settings itself, with Track Enhancing. Acceleration and Line Segment
 # Overcut sit in Advanced Options with the other settings people rarely change.
 EVERYDAY_NUMBERS = QUICK_NUMBERS - {"acceleration"}
@@ -542,9 +543,12 @@ class Window(QMainWindow):
         self.choose(format_options, "mode", "Cut mode", dict(zip(template.MODES, ("Rounded", "Square", "Cross-cuts"))))
         self.number(format_options, "radius_mm", "Corner radius (mm)", 3.2, 0, 10, 0.1, 1)
         self.choose(format_options, "colour", "Line color", {"": "All colors"})
-        marks = advanced.group("Registration Marks")
+        self.marks_form = marks = advanced.group("Registration Marks")
         self.choose(marks, "pattern", "Pattern", {regmarks.THREE: "Type 1 (3 marks)", regmarks.FOUR: "4 marks"})
         self.number(marks, "mark_inset_mm", "Inset (mm)", 10, 2, 40, 0.1, 2)
+        self.check(marks, "separate_insets", "Separate insets")
+        for side in regmarks.INSET_SIDES:
+            self.number(marks, f"mark_{side}_inset_mm", f"{side.title()} (mm)", 10, 2, 40, 0.1, 2)
         self.number(marks, "mark_length_mm", "Arm length (mm)", 0, 0, regmarks.MAX_LENGTH_MM, 0.1, 4)
         self.controls["mark_length_mm"].setSpecialValueText("Auto")
         self.number(marks, "mark_thickness_mm", "Thickness (mm)", 1, regmarks.MIN_THICKNESS_MM, regmarks.MAX_THICKNESS_MM, 0.05, 2)
@@ -1381,6 +1385,7 @@ class Window(QMainWindow):
                 self.select(key, "best" if key == "portrait" and settings[key] is None else settings[key])
             for key in ("radius_mm", "mark_inset_mm", "mark_length_mm", "mark_thickness_mm", "bleed_mm"):
                 self.controls[key].setValue(settings[key] or 0)
+            self.controls["separate_insets"].setChecked(False)
             self.controls["registration"].setChecked(True)
             self.controls["auto_search"].setChecked(True)
             self.skip.clear()
@@ -1538,6 +1543,8 @@ class Window(QMainWindow):
         options.update({key: self.controls[key].value() for key in (
             "radius_mm", "mark_inset_mm", "mark_length_mm", "mark_thickness_mm", "bleed_mm", "end_feed_mm")})
         options["mark_length_mm"] = options["mark_length_mm"] or None
+        options["mark_insets_mm"] = (tuple(self.controls[key].value() for key in INSET_KEYS)
+                                     if self.controls["separate_insets"].isChecked() else None)
         options["auto_search"] = self.controls["auto_search"].isChecked()
         options["registration"] = self.controls["registration"].isChecked()
         values = self.blade_values()
@@ -1648,6 +1655,10 @@ class Window(QMainWindow):
             self.artwork is not None and self.choice("send_mode") == "simple" and self.bundle is None)
         self.controls["end_feed_mm"].setEnabled(self.choice("end_position") == "below")
         self.controls["auto_search"].setEnabled(self.controls["registration"].isChecked())
+        separate = self.controls["separate_insets"].isChecked()
+        self.marks_form.setRowVisible(self.controls["mark_inset_mm"], not separate)
+        for key in INSET_KEYS:
+            self.marks_form.setRowVisible(self.controls[key], separate)
         self.group_mode_box.setVisible(self.artwork is not None)
         self.group_box.setVisible(self.shows_cut_groups())
         can_reset = self.artwork is not None or self.bundle is not None
@@ -2189,8 +2200,8 @@ class Window(QMainWindow):
             self.preview_mode.hide()
 
     BUNDLE_LOCKED = ("layout_preset", "sheet", "portrait", "engine", "card", "mode", "radius_mm",
-                     "pattern", "mark_inset_mm", "mark_length_mm", "mark_thickness_mm", "bleed_mm",
-                     "registration")
+                     "pattern", "mark_inset_mm", "separate_insets", *INSET_KEYS, "mark_length_mm",
+                     "mark_thickness_mm", "bleed_mm", "registration")
 
     def lock_bundle_controls(self, locked):
         self.bundle_locked = bool(locked)
@@ -3392,6 +3403,9 @@ class Window(QMainWindow):
                 self.select("pattern", marks.pattern)
                 for field in ("inset_mm", "length_mm", "thickness_mm"):
                     self.controls[f"mark_{field}"].setValue(getattr(marks, field))
+                self.controls["separate_insets"].setChecked(marks.insets_mm is not None)
+                for key, value in zip(INSET_KEYS, marks.insets_mm or ()):
+                    self.controls[key].setValue(value)
         groups = editor_model.holder_defaults(artwork)
         grouped = groups or action == editor_model.ALL_ACTIONS
         name = self.design.path.name if self.design is not None and self.design.path else "Untitled"

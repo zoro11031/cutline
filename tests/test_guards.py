@@ -22,6 +22,14 @@ from cutline.graphtec import CutSettings, Step
 
 
 
+class TestSeparateInsetGuard(unittest.TestCase):
+    def test_separate_insets_must_be_four_sides_in_range(self):
+        for insets in ((10, 10, 10), (10, 0, 10, 10), (10, 10, 10, regmarks.MAX_INSET_MM + 1)):
+            with self.subTest(insets=insets), self.assertRaisesRegex(ValueError, "separate inset"):
+                job_mod.build(sheet="Letter", portrait=False, mark_insets_mm=insets)
+        self.assertEqual(job_mod.build(sheet="Letter", portrait=False, mark_insets_mm=(10,) * 4).blocked, [])
+
+
 class TestDroppedProjectGuard(unittest.TestCase):
     """A project replaces the design, so it is only opened when dropped on its own."""
 

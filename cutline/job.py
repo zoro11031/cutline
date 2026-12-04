@@ -213,6 +213,7 @@ def build(sheet: str = config.DEFAULT_SHEET,
           mode: str = template.ROUNDED,
           radius_mm: float | None = None,
           mark_inset_mm: float | None = None,
+          mark_insets_mm: tuple[float, float, float, float] | None = None,
           mark_length_mm: float | None = None,
           mark_thickness_mm: float | None = None,
           pattern: str = regmarks.THREE,
@@ -247,6 +248,13 @@ def build(sheet: str = config.DEFAULT_SHEET,
         requested.depth = None
     if requested.passes < 1:
         raise ValueError("Set at least one cutting pass.")
+    if mark_insets_mm is not None:
+        sides = tuple(mark_insets_mm)
+        if len(sides) != 4 or not all(
+                isinstance(side, (int, float)) and 0 < side <= regmarks.MAX_INSET_MM for side in sides):
+            raise ValueError(f"Set each separate inset between 0 and {regmarks.MAX_INSET_MM:g} mm.")
+        # The layout clears the largest inset; the marks then sit at each side's own.
+        mark_insets_mm, mark_inset_mm = (sides[0], sides[1], sides[2], sides[3]), max(sides)
 
     groups = ()
     if send_mode not in actions.SEND_MODES:
@@ -299,7 +307,7 @@ def build(sheet: str = config.DEFAULT_SHEET,
 
     # Stock landscape jobs and bare cut files share the printed paper preset.
     if (length is None and not grid.portrait and card == "standard"
-            and inset == 10 and grid_settings is None and pattern == regmarks.THREE):
+            and inset == 10 and mark_insets_mm is None and grid_settings is None and pattern == regmarks.THREE):
         layout_preset = layout_presets.BUILTIN.get(f"mtg-cameo-{sheet.lower()}")
         if layout_preset is not None:
             length = layout_preset.arm_mm
@@ -308,7 +316,7 @@ def build(sheet: str = config.DEFAULT_SHEET,
     if use_document_page and imported is not None:
         grid = _grid_from_paths(imported, grid)
     mk = regmarks.for_grid(grid, inset_mm=inset, length_mm=length,
-                           thickness_mm=thickness, pattern=pattern)
+                           thickness_mm=thickness, pattern=pattern, insets_mm=mark_insets_mm)
     collisions = regmarks.collisions(grid, mk, bleed_mm=bleed_mm)
     off = regmarks.off_sheet(grid, mk)
 
@@ -325,7 +333,7 @@ def build(sheet: str = config.DEFAULT_SHEET,
             grid = _grid_from_paths(imported, grid)
             if engine == "scm":
                 mk = regmarks.for_grid(grid, inset_mm=inset, length_mm=length,
-                                       thickness_mm=thickness, pattern=pattern)
+                                       thickness_mm=thickness, pattern=pattern, insets_mm=mark_insets_mm)
         inkscape_marks = imported.inkscape_marks if registration else None
         if inkscape_marks:
             mk = regmarks.marks(grid.sheet_w_mm, grid.sheet_h_mm,
