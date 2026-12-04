@@ -1712,6 +1712,10 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertFalse(win.r_inset.get_visible())
         self.assertEqual(win.job.marks.origin_mm, (6, 8))
         self.assertEqual(win.job.blocked, [])
+        win.design_button.emit('clicked')
+        design.register.set_active(False)
+        design.send_workspace.emit('clicked')
+        self.assertFalse(win.r_separate.get_active(), "a design without marks clears Send's separate insets")
 
     def test_design_icon_palette_tracks_canvas_shortcuts_and_object_keys(self):
         from gi.repository import Gdk

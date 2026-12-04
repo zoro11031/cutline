@@ -59,7 +59,7 @@ class Bundle:
     def marks(self):
         opts = self.layout
         return regmarks.marks(*self.mat_size, opts['mark_inset_mm'], opts['mark_length_mm'],
-                              opts['mark_thickness_mm'], opts['pattern'])
+                              opts['mark_thickness_mm'], opts['pattern'], insets_mm=opts['mark_insets_mm'])
 
     def mat_placement(self):
         orientation = 'portrait' if self.layout['portrait'] else 'landscape'

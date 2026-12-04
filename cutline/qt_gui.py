@@ -3398,6 +3398,7 @@ class Window(QMainWindow):
             self.select("mat", project.mat)
             self.skip.clear()
             self.controls["registration"].setChecked(project.registration is not None)
+            self.controls["separate_insets"].setChecked(False)
             if project.registration:
                 marks = project.registration
                 self.select("pattern", marks.pattern)

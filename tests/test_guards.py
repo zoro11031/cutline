@@ -29,6 +29,13 @@ class TestSeparateInsetGuard(unittest.TestCase):
                 job_mod.build(sheet="Letter", portrait=False, mark_insets_mm=insets)
         self.assertEqual(job_mod.build(sheet="Letter", portrait=False, mark_insets_mm=(10,) * 4).blocked, [])
 
+    def test_separate_insets_that_meet_across_the_page_are_refused(self):
+        page = editor_model.Project(120, 120, (editor_model.Shape("Rectangle", 50, 50, 10, 10),))
+        build = lambda insets: job_mod.build(imported=page.artwork(), use_document_page=True, mark_insets_mm=insets)
+        with self.assertRaisesRegex(ValueError, "no room between the marks"):
+            build((60, 10, 60, 10))
+        build((40, 10, 40, 10))
+
 
 class TestDroppedProjectGuard(unittest.TestCase):
     """A project replaces the design, so it is only opened when dropped on its own."""

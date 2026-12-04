@@ -1432,6 +1432,10 @@ class TestQtFrontend(unittest.TestCase):
         self.assertTrue(separate.isChecked())
         self.assertEqual(window.job.marks.origin_mm, (6, 10))
         self.assertEqual(window.job.blocked, [])
+        window.open_design()
+        design.register.setChecked(False)
+        design.send_workspace.click()
+        self.assertFalse(separate.isChecked(), "a design without marks clears Send's separate insets")
 
     def test_newly_opened_send_artwork_is_not_replaced_by_an_older_design(self):
         window = self.window

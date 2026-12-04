@@ -97,6 +97,11 @@ class TestSeparateInsets(unittest.TestCase):
                 mock.patch.object(cli, "say"):
             self.assertEqual(cli.main(["cut", "--dry-run", "--mark-insets", "8", "9", "10", "10"]), 0)
         self.assertEqual(build.call_args.kwargs["mark_insets_mm"], [8, 9, 10, 10])
+        with mock.patch.object(cli.job_mod, "build", wraps=cli.job_mod.build) as build, \
+                mock.patch.object(cli, "say"):
+            self.assertEqual(cli.main(["cut", "--dry-run", "--layout-preset", "mtg-cameo-letter",
+                                       "--mark-insets", "3", "3", "3", "3"]), 0)
+        self.assertIsNone(build.call_args.kwargs["mark_insets_mm"], "a layout preset's printed marks win")
 
 
 class TestMediaHandling(unittest.TestCase):

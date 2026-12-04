@@ -2789,6 +2789,7 @@ class Window(Adw.ApplicationWindow):
             self.r_send_mode.set_selected(list(actions.SEND_MODES).index(send_mode))
             self.r_skip.set_text('')
             self.r_register.set_active(project.registration is not None)
+            self.r_separate.set_active(False)
             if (marks := project.registration) is not None:
                 self.r_pattern.set_selected(regmarks.PATTERNS.index(marks.pattern))
                 self.r_inset.set_value(marks.inset_mm)

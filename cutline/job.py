@@ -317,6 +317,8 @@ def build(sheet: str = config.DEFAULT_SHEET,
         grid = _grid_from_paths(imported, grid)
     mk = regmarks.for_grid(grid, inset_mm=inset, length_mm=length,
                            thickness_mm=thickness, pattern=pattern, insets_mm=mark_insets_mm)
+    if mark_insets_mm and (mk.reg_width_mm <= 0 or mk.reg_length_mm <= 0):
+        raise ValueError("The separate insets leave no room between the marks on this page.")
     collisions = regmarks.collisions(grid, mk, bleed_mm=bleed_mm)
     off = regmarks.off_sheet(grid, mk)
 

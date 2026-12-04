@@ -71,6 +71,7 @@ class TestStickerPrint(unittest.TestCase):
         self.assertEqual(matched.layout['mark_insets_mm'], (6, 8, 12, 14))
         plan = job.build(cutter='Silhouette Cameo 4', imported=matched.artwork(matched.row()), **matched.layout)
         self.assertEqual(plan.marks.origin_mm, (6, 8))
+        self.assertEqual(matched.marks(), plan.marks, "Check PDF Marks measures the marks the job cuts from")
         plain = sticker_print.export(self.folder / 'plain.zip', replace(project, registration=None),
                                      cutter='Silhouette Cameo 4')
         self.assertIsNone(bundle.load(plain).layout['mark_insets_mm'])

@@ -289,7 +289,8 @@ def build_from_args(args, matched=None, bundle_row=None) -> job_mod.Job:
     selected = getattr(args, 'layout_preset', None)
     if selected:
         preset = layout_presets.available()[selected]
-        options.update(preset.options(), use_document_page=False)
+        # A preset's printed marks win over --mark-inset and --mark-insets alike.
+        options.update(preset.options(), use_document_page=False, mark_insets_mm=None)
         if isinstance(preset, layout_presets.PublishedTemplate) and imported is None:
             options.update(imported=preset.artwork(), use_document_page=True)
     if matched:
