@@ -2675,7 +2675,16 @@ class TestQtDesignEditor(unittest.TestCase):
         design.rotate_objects.setChecked(True)
         design.orientation.setCurrentIndex(design.orientation.findData(False))
         self.assertEqual(design.project, editor_model.rotate_page(project, True))
-        self.assertEqual(design.orientation.currentData(), False)
+        design.orientation.setCurrentIndex(design.orientation.findData(True))
+        self.assertEqual(design.project, project)
+
+    def test_a_refused_turn_keeps_showing_the_page_orientation(self):
+        project = editor_model.Project(215.9, 279.4, (editor_model.Shape("Rectangle", 900, -990, 30, 40),))
+        design = self.editor(project)
+        design.rotate_objects.setChecked(True)
+        design.orientation.setCurrentIndex(design.orientation.findData(False))
+        self.assertEqual(design.project, project)
+        self.assertEqual(design.orientation.currentData(), True)
 
     def test_library_saves_searches_inserts_and_recycles(self):
         from cutline import library

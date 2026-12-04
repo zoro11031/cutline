@@ -853,8 +853,8 @@ class DesignWorkspace:
         self.orientation = Gtk.DropDown.new_from_strings(('Portrait', 'Landscape'))
         inspector.append(self.orientation)
         self.rotate_objects = Gtk.CheckButton(label='Rotate objects with page')
-        self.rotate_objects.set_tooltip_text('Turn the design a quarter turn clockwise with the page when '
-                                             'the orientation changes, instead of leaving objects where they are.')
+        self.rotate_objects.set_tooltip_text('Turn the design with the page when the orientation changes: '
+                                             'clockwise into landscape, back again into portrait.')
         inspector.append(self.rotate_objects)
         self.page_width = self.spin(inspector, 'Width (mm)', 1, 1000, self.project.width)
         self.page_height = self.spin(inspector, 'Height (mm)', 1, 1000, self.project.height)
@@ -2710,7 +2710,8 @@ class DesignWorkspace:
         short, long = sorted((self.project.width, self.project.height))
         size = (short, long) if self.orientation.get_selected() == 0 else (long, short)
         if self.rotate_objects.get_active() and size != (self.project.width, self.project.height):
-            self.rotate_page(True)
+            self.rotate_page(size[0] > size[1])
+            self.refresh_page()  # a refused turn leaves the page as it was: show that, not the choice
         else:
             self.set_media_size(*size)
 

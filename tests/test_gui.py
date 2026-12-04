@@ -1081,7 +1081,20 @@ class TestDesignWorkspace(unittest.TestCase):
         design.rotate_objects.set_active(True)
         design.orientation.set_selected(1)
         self.assertEqual(design.project, editor_model.rotate_page(project, True))
-        self.assertEqual(design.orientation.get_selected(), 1)
+        design.orientation.set_selected(0)
+        self.assertEqual(design.project, project)
+
+    def test_a_refused_turn_keeps_showing_the_page_orientation(self):
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        project = editor_model.Project(215.9, 279.4, (editor_model.Shape('Rectangle', 900, -990, 30, 40),))
+        design.history = editor_model.History(project)
+        design.refresh_objects(())
+        design.rotate_objects.set_active(True)
+        design.orientation.set_selected(1)
+        self.assertEqual(design.project, project)
+        self.assertEqual(design.orientation.get_selected(), 0)
 
     def test_library_saves_searches_inserts_and_recycles(self):
         from cutline import library
