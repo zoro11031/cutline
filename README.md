@@ -46,8 +46,8 @@ own projects. It's a hobby project, and I'm sharing it so others can use it too.
 
 ## Getting started
 
-Download the Windows installer from
-[GitHub Releases](https://github.com/CircuitBoardGames/cutline/releases).
+Download the Windows installer (Windows 10 version 1903 or later, or Windows 11)
+from [GitHub Releases](https://github.com/CircuitBoardGames/cutline/releases).
 It is not code-signed, so Windows SmartScreen may say "Windows protected your
 PC": choose **More info**, then **Run anyway**. The Linux AppImage and Flatpak
 are on [upstream's releases](https://github.com/zoro11031/cutline/releases).

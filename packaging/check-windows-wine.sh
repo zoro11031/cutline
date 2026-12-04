@@ -28,6 +28,10 @@ wine "$setup" /S
 echo "cut --dry-run"
 wine "$folder\\app\\python.exe" "$folder\\app\\launcher.py" cut --dry-run
 
+# Qt 6 (PySide6 6.12) links Windows' own ICU, icuuc.dll in System32 since Windows 10 1903. Wine has none, so there
+# Qt cannot load at all ("icuuc.dll ... not found", 2026-12-04, Wine 10.0): say so rather than fail the payload.
+qt="checked"
+if [ -e "$WINEPREFIX/drive_c/windows/system32/icuuc.dll" ]; then
 echo "Qt startup"
 wine "$folder\\app\\python.exe" -c "
 import sys; sys.path.insert(0, r'$folder\\app')
@@ -38,6 +42,10 @@ app = QApplication([])
 assert windows_update.installed()
 window = qt_gui.Window(); window.show(); app.processEvents()
 print('Qt window opened, version', __version__)"
+else
+    qt="NOT checked: Wine has no icuuc.dll (Windows' ICU), which Qt 6 needs -- check it on Windows"
+    echo "Qt startup: $qt"
+fi
 
 echo "uninstall"
 wine "$folder\\Uninstall.exe" /S
@@ -45,4 +53,4 @@ wine "$folder\\Uninstall.exe" /S
 i=0
 while [ -e "$unix_folder/app" ] && [ $i -lt 60 ]; do sleep 1; i=$((i + 1)); done
 [ ! -e "$unix_folder/app" ] || { echo "FAIL: uninstall left $unix_folder/app" >&2; exit 1; }
-echo "OK: Cutline $expected installs, dry-runs a cut, opens its window and uninstalls under Wine"
+echo "OK: Cutline $expected installs, dry-runs a cut and uninstalls under Wine; Qt window $qt"

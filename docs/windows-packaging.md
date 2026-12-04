@@ -39,8 +39,11 @@ workflows do not run here. Each release is built and checked by hand:
    `makensis` (nsis), `rsvg-convert`, Pillow, `glib-compile-schemas` and
    `zstd`, and it downloads only files pinned in
    `packaging/windows-dependencies.json`.
-3. Under Wine, check a silent install, a `cut --dry-run`, Qt startup and an
-   uninstall (`packaging/check-windows-wine.sh`).
+3. Under Wine, check a silent install, a `cut --dry-run` and an uninstall
+   (`packaging/check-windows-wine.sh`). Qt startup cannot be checked there:
+   Qt 6 needs Windows' own ICU (`icuuc.dll`, in System32 since Windows 10
+   1903), which Wine lacks. That is also why Cutline needs Windows 10 1903 or
+   later.
 4. On a real Windows PC, run the installer over an existing installation and
    open Cutline. Wine is not Windows, so this step decides the release.
 5. Tag `v<version>` on the forge, and once the mirror has pushed the tag,
