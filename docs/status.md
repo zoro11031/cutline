@@ -41,13 +41,16 @@ means the bytes are checked but no cutter has done it yet. Details are in
   inquiry, paired by Just Works through BlueZ, then read, from both windows
   and the command line (2026-11-22). Windows and macOS still need the
   system's Bluetooth settings.
-- Machine calibration storage: Cutline wrote an offset and a distance
-  adjustment with `TB72` and `FB`, read the same values back with `TB71` and
-  `FA`, then set both to zero and read zero back (USB, firmware 1.20,
-  2026-11-29). Nothing was cut. Calibration is also offered on the Cameo 4
-  Plus and Pro, Cameo 5 and 5 Plus, and Cameo 5 Alpha and Alpha Plus, as in
-  Studio; those models have not been captured, and each write is refused
-  unless the cutter reads the same values back.
+- Machine calibration storage and X-offset direction: Cutline wrote an offset
+  and a distance adjustment with `TB72` and `FB`, read the same values back
+  with `TB71` and `FA`, then set both to zero and read zero back (USB,
+  firmware 1.20, 2026-11-29). On paper (Cameo 4, 2026-12-04), storing
+  `X -0.50 mm` (`TB72,0,-10`) shifted cut borders further to the left,
+  confirming that positive `TB72` X shifts cuts right and negative shifts cuts
+  left. Calibration is also offered on the Cameo 4 Plus and Pro, Cameo 5 and
+  5 Plus, and Cameo 5 Alpha and Alpha Plus, as in Studio; those models have
+  not been captured, and each write is refused unless the cutter reads the
+  same values back.
 
 **In Studio's own traffic or files**
 
@@ -81,11 +84,11 @@ bytes are checked, but no cutter has done them yet:
 - **Staged passes**: stream-verified; the benefit on laminated, core and foil
   stock is users' reports.
 - **The test sheet and the calibration offset**: stream-verified only.
-- **Machine calibration on paper**: the calibration squares and distance
-  lines have not been cut, and whether the stored offset and stretch move a
-  cut the way Studio's rulers imply is not yet shown. Studio's own
-  calibration cut and test-line job were not captured; Cutline cuts its own
-  sheets instead. Writes are limited to the Cameo 4, the only model captured.
+- **Machine calibration on paper**: `TB72` X sign was confirmed on paper on
+  2026-12-04 (`-0.50 mm` shifted cuts further left), but Y offset, the
+  calibration squares sheet, and Distance Adjustment (`FB`) have not been
+  tested on paper yet. Studio's own calibration cut and test-line job were not
+  captured; Cutline cuts its own sheets instead.
 - **Tool codes other than 0, 1, 2, 4 and 255** are names from
   inkscape-silhouette's table, not replies seen here.
 - **DXF bulge corners** are SCM's finding, taken on trust.

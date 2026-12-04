@@ -39,9 +39,10 @@ own projects. It's a hobby project, and I'm sharing it so others can use it too.
 - If cuts land in the same wrong place on every sheet, or come out slightly
   too big or small, calibrate the cutter as Silhouette Studio does: Cutter →
   Calibrate Cutter…, the Calibrate… button in Send, or `cutline calibrate`.
-- Print the calibration sheet, cut it, and enter how far the cuts missed. Cut
-  the distance lines and enter the distances you measure. The cutter keeps
-  both corrections, so other programs use them too.
+- Print the calibration sheet, cut it, and enter how far to move the cuts
+  (`+` right/down, `-` left/up). Cut the distance lines and enter the
+  distances you measure. The cutter keeps both corrections, so other programs
+  use them too.
 - Works with the Cameo 4 and Cameo 5 families, including the 5 Alpha.
 
 ## Getting started

@@ -148,6 +148,7 @@ class TestMeasuringWithACorrectionInPlace(unittest.TestCase):
         self.assertFalse(calibration.nothing_measured("offset", x=0.0, y=-0.3, absolute=True, current=stored))
         preview = calibration.store_preview("offset", {"x": 0.2, "y": 0.0}, current=stored)
         self.assertIn("+0.50 → +0.70 mm", preview)
+        self.assertIn("+ moves cuts right (X) and down (Y)", preview)
         direct = calibration.store_preview("offset", {"x": 0.0, "y": 0.0}, current=stored, absolute=True)
         self.assertIn("directly to X +0.00 mm", direct)
         with self.assertRaises(ValueError):
@@ -288,6 +289,8 @@ class TestSheets(unittest.TestCase):
                     self.assertFalse(overlaps(tick, other), (target.number, tick, other))
         svg = calibration.calibration_sheet_svg(plan)
         self.assertIn("Ruler ticks: every 0.5 mm", svg)
+        self.assertIn("(+ right, - left)", svg)
+        self.assertIn("(+ down, - up)", svg)
 
     @unittest.skipUnless(shutil.which("rsvg-convert"), "rsvg-convert is not installed")
     def test_the_printed_sheet_renders_at_letter_size(self):

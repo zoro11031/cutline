@@ -1752,8 +1752,8 @@ class Window(Adw.ApplicationWindow):
             title="Cutline Offset",
             description=MACHINE_CALIBRATION["software_offset_hint"])
         dx, dy = config.cut_offset()
-        self.r_cal_x = _spin("X (mm)", -5, 5, dx, 0.05, 2, subtitle="Right is +.")
-        self.r_cal_y = _spin("Y (mm)", -5, 5, dy, 0.05, 2, subtitle="Down is +.")
+        self.r_cal_x = _spin("X (mm)", -5, 5, dx, 0.05, 2, subtitle="+ moves cuts right, − moves left.")
+        self.r_cal_y = _spin("Y (mm)", -5, 5, dy, 0.05, 2, subtitle="+ moves cuts down, − moves up.")
         gcal.add(self.r_cal_x)
         gcal.add(self.r_cal_y)
         save_cal = Adw.ActionRow(title="Save the offset")
@@ -3682,16 +3682,17 @@ class Window(Adw.ApplicationWindow):
             "Save Sheet…", self.save_calibration_sheet)
         _, squares = action(offset_group, "2  Cut the squares", "Put the printed sheet on the mat.",
                             "Cut Squares…", self.cut_calibration_squares)
-        rulers = Adw.ActionRow(title="3  Read the rulers", subtitle=MACHINE_CALIBRATION["squares_hint"])
+        rulers = Adw.ActionRow(title="3  Enter how far to move the cut onto the cross",
+                               subtitle=MACHINE_CALIBRATION["squares_hint"])
         rulers.set_subtitle_lines(0)
         offset_group.add(rulers)
-        self.r_machine_x = _spin("X (mm)", -2, 2, 0, 0.05, 2)
-        self.r_machine_y = _spin("Y (mm)", -2, 2, 0, 0.05, 2)
+        self.r_machine_x = _spin("X (mm)", -2, 2, 0, 0.05, 2, subtitle="+ moves cuts right, − moves left.")
+        self.r_machine_y = _spin("Y (mm)", -2, 2, 0, 0.05, 2, subtitle="+ moves cuts down, − moves up.")
         offset_group.add(self.r_machine_x)
         offset_group.add(self.r_machine_y)
         self.r_machine_absolute = Adw.SwitchRow(
-            title="Type totals, not corrections",
-            subtitle="Off: your readings are added to what the cutter has.")
+            title="Set exact total instead of adding",
+            subtitle="Off: added to what the cutter already has.")
         self.r_machine_absolute.connect("notify::active", self.on_machine_mode_changed)
         offset_group.add(self.r_machine_absolute)
         offset = Gtk.Button(label="Save Offset", halign=Gtk.Align.END, margin_top=8,

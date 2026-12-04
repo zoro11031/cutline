@@ -126,10 +126,12 @@ standard-library writer, is scanned by its registration marks and cut with a
 square in each cross's corner. Each cross carries two rulers, ticked every
 0.5 mm within 3 mm of the centre and every 1 mm out to 5 mm: the X scale
 hangs below the horizontal arm, where the square's right edge meets it, and
-the Y scale points right of the vertical arm. The distance lines are cut 200 mm apart
-across and along the mat on an unregistered sheet. Readings taken with a
-correction already stored are added to it. Both sheets go through the usual
-job checks and are cut with no Cutline offset applied.
+the Y scale points right of the vertical arm. Positive X moves cuts right and
+negative moves them left (confirmed on paper on a Cameo 4, 2026-12-04; Y and
+distance stretch are not yet confirmed on paper). The distance lines are cut
+200 mm apart across and along the mat on an unregistered sheet. Additional
+shifts entered with a correction already stored are added to it. Both sheets go
+through the usual job checks and are cut with no Cutline offset applied.
 
 Cutline's own offset is the older, separate correction: a fixed shift added
 to every job on this computer. The verifier subtracts it again before

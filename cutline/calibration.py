@@ -14,11 +14,13 @@ Neither write is answered; the next status poll reports busy for a moment.
 Studio's preference files did not change, and Studio read both queries on
 reconnecting and showed the stored values, so the cutter is the record.
 
-What has not been shown: that these values move a cut on paper the way
-Studio's wording implies. The bytes are Studio's; the effect on the blade is
-untested here. The sheets below therefore measure the residual with the
-correction already in place, and a second sheet after writing shows whether
-it went the right way.
+Physical cut check (Cameo 4, firmware 1.20, 2026-12-04): storing X -0.50 mm
+(``TB72,0,-10``) shifted cuts further to the left on paper, so positive
+``TB72`` X shifts cuts right and negative shifts cuts left. Y (the first
+``TB72`` argument) and Distance Adjustment (``FB``) have not yet been
+confirmed on paper. The sheets below measure any remaining shift with the
+stored correction already in place, and a second sheet after writing checks
+that it landed on the line.
 
 The cut sheets are Cutline's own geometry, built through `job.build` so the
 usual decoding, measurement and liveness checks apply. Studio's own
@@ -144,13 +146,13 @@ def offset_units(mm: float) -> int:
     return int(round(mm / OFFSET_STEP_MM))
 
 
-def adjusted_offset(current: int, measured_mm: float) -> int:
-    """The new stored offset after measuring `measured_mm` with `current` in place.
+def adjusted_offset(current: int, shift_mm: float) -> int:
+    """The new stored offset after shifting cuts by `shift_mm` with `current` in place.
 
-    The stored value is the cut's offset before correction, so a residual
-    measured with a correction applied adds to it.
+    Positive ``TB72`` X shifts cuts right (confirmed on a Cameo 4, 2026-12-04),
+    so an additional shift measured with `current` active adds to it.
     """
-    return current + offset_units(measured_mm)
+    return current + offset_units(shift_mm)
 
 
 def stretch_units(measured_mm: float, expected_mm: float = SEPARATION_MM, current: int = 0) -> int:
@@ -286,6 +288,7 @@ def store_preview(kind: str, readings: dict, current: MachineCalibration | None 
                     raise ValueError(errors[0])
                 (cx, cy), (tx, ty) = current.offset_mm, target.offset_mm
                 lines.append(f"Stored offset: X {cx:+.2f} → {tx:+.2f} mm, Y {cy:+.2f} → {ty:+.2f} mm.")
+        lines.append("+ moves cuts right (X) and down (Y); − moves them left and up.")
         lines.append("Used in every program.")
         return "\n".join(lines)
     if kind == "distance":
@@ -507,9 +510,9 @@ def _n(v: float) -> str:
 # The sheet's ink, shared by the PDF and the SVG so the two cannot differ.
 BLACK, GREEN, GREY = (0, 0, 0), (0xd6, 0xf5, 0xc8), (0x44, 0x44, 0x44)
 INSTRUCTIONS = ("Print at 100 %, no fit-to-page. Cut it with Cutline's calibration cut.",
-                "X: how far each cut square's right edge sits right of the line (left is negative).",
-                "Y: how far its bottom edge sits below the line (above is negative).",
-                "Average the crosses and enter X and Y as measured.",
+                "X: how far to move the cut square's right edge to the line (+ right, - left).",
+                "Y: how far to move its bottom edge to the line (+ down, - up).",
+                "Average the crosses and enter X and Y.",
                 "Ruler ticks: every 0.5 mm near the centre, longer at each 1 mm, longest at 5 mm.")
 
 

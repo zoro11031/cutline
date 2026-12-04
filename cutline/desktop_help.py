@@ -139,7 +139,7 @@ MACHINE_CALIBRATION = {
     "map_saved": "Saved. Use it to check the slits; don't cut it.",
     "squares_title": "Cut the calibration squares?",
     "squares_prompt": "Load the printed sheet face up. The cutter reads the marks, then cuts 8 squares.",
-    "squares_hint": "Right and down are +. Use the average of the crosses.",
+    "squares_hint": "+ moves cuts right (X) and down (Y); − moves them left and up. Average the crosses.",
     "lines_title": "Cut the distance lines?",
     "lines_prompt": "Load a plain sheet in the mat's top-left corner. No marks are read.\n"
                     "Cuts two pairs of slits 200 mm apart: A and B across, 1 and 2 along.",
@@ -150,7 +150,7 @@ MACHINE_CALIBRATION = {
     "distance_prompt": "The cutter uses it for every cut, in any program.",
     "reset_title": "Reset the cutter's calibration?",
     "reset_prompt": "Sets offset and distance back to zero.",
-    "nothing_measured": "Enter a measurement first.",
+    "nothing_measured": "Enter a change first.",
     "stored": "Saved to the cutter. Cut again to check.",
     "reset_done": "Calibration reset.",
     "read": "Read from the cutter.",
