@@ -70,15 +70,21 @@ def _area(vs):
     return abs(sum(vs[i][0] * vs[(i + 1) % n][1] - vs[(i + 1) % n][0] * vs[i][1] for i in range(n))) / 2
 
 
-Y_WEIGHT = 1.79   # fitted, middle of the window: all 18 samples match for 1.755..1.825 only (15's 120-gon and 18 pin it)
+# Two weights on page-y (the feed axis), measured separately (cutline#5):
+# - PICK_WEIGHT chooses WHICH subpath is cut next. Ladder probes re-saved by Studio put its crossover between 1.9
+#   and 2.05 on four geometries (2.0 vs 2.05 on one, 1.9 vs 2.0 on two); 1.79 mis-orders 3 of 6 such re-saves.
+# - START_WEIGHT chooses WHERE a closed subpath starts: sample 15's 120-gon starts where only 1.711..1.826 put it.
+# With 2.0 / 1.79 all 20 samples and the 6 ladder re-saves in tests/fixtures/studio3/studio5 are byte-exact.
+PICK_WEIGHT = 2.0
+START_WEIGHT = 1.79
 
 
-def _cost(p, v):
+def _cost(p, v, w):
     """Pen travel cost from p to vertex v, both in page mm as stored (f32), NOT rounded to cutter
     units (17, 18: rounding turns exact ties into false preferences): Euclidean with page-y (the
-    feed axis) weighted by Y_WEIGHT. Plain Euclidean or max-norm each fail several samples."""
+    feed axis) weighted by w. Plain Euclidean or max-norm each fail several samples."""
     dx, dy = v[0] - p[0], v[1] - p[1]
-    return math.hypot(dx, Y_WEIGHT * dy)
+    return math.hypot(dx, w * dy)
 
 
 def _start(sub, p):
@@ -87,11 +93,11 @@ def _start(sub, p):
     Open: the cheaper end, reversed when that is the last vertex (11, 13, 15)."""
     closed, vs = sub
     if closed:
-        k = min(range(len(vs)), key=lambda k: (_cost(p, vs[k]), -cu(vs[k][0]), -cu(vs[k][1])))
-        return _cost(p, vs[k]), (True, vs, k)
-    if _cost(p, vs[-1]) < _cost(p, vs[0]):
-        return _cost(p, vs[-1]), (False, _rev(vs), 0)
-    return _cost(p, vs[0]), (False, vs, 0)
+        k = min(range(len(vs)), key=lambda k: (_cost(p, vs[k], START_WEIGHT), -cu(vs[k][0]), -cu(vs[k][1])))
+        return _cost(p, vs[k], PICK_WEIGHT), (True, vs, k)
+    if _cost(p, vs[-1], START_WEIGHT) < _cost(p, vs[0], START_WEIGHT):
+        return _cost(p, vs[-1], PICK_WEIGHT), (False, _rev(vs), 0)
+    return _cost(p, vs[0], PICK_WEIGHT), (False, vs, 0)
 
 
 def _outline(closed, vs, steps=16):
@@ -142,7 +148,7 @@ def cut_order(shapes):
     (document order on a tie) and fixes its start; then, before cutting it, it cuts nearest-first any
     subpath that lies inside its bounding box without being wholly inside it (19; one sample), and
     finally cuts it from the start fixed when it was picked. The pen rests where the last cut ended.
-    Exact on all 20 samples."""
+    Exact on all 26 samples (20 documents and 6 ladder probes, all re-saved by Studio)."""
     # 18: a zero-length subpath (both points equal) is not cut at all. shortcut: judged on the
     # rounded cutter units; whether a zero-length subpath on the page is also dropped, or only one
     # off the page as in 18, is unsampled.
