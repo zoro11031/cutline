@@ -1,0 +1,123 @@
+# Writing `.studio3` documents
+
+`cutline/studio3_document.py` writes complete Silhouette Studio 5 documents: any number
+of shapes, closed and open paths, cubic Béziers, compound paths, a page size, and the
+12×12 or 12×24 CAMEO mat. `cutline/studio3_derived.py` recomputes the sections Studio
+derives from geometry. This page records how the layout was established and what each
+part of the writer rests on.
+
+## Method (2026-12-03)
+
+Silhouette Studio 5.0.414 (the Windows build, signed by Silhouette Research &
+Technology Ltd) ran under Wine 10.0 on Linux with a virtual display, driven by
+synthetic input. Its licence was accepted by the operator.
+
+- **Controlled saves.** Studio opened DXF files with known shapes and saved them:
+  a blank page, one square, the same square saved twice, two squares, a triangle, a
+  circle (Béziers), Letter and custom pages, and the 12×24 mat. Diffing these
+  located each field. Studio fits an opened DXF to the page, so "moved" and
+  "resized" squares came out identical and were used as a same-content control.
+- **Opening written files.** Every writer feature was checked by opening its output
+  in Studio, then having Studio re-save it and decoding the re-save.
+- **Negative controls.** A written file with stale block lengths is refused ("could
+  not be loaded. It may be corrupt."); with a stale record count, Studio opens it
+  and silently drops the extra shapes.
+- **Holdouts.** Four documents of random shapes, made after the cut-order rules were
+  fitted, were re-saved by Studio and compared byte for byte (below).
+
+The 20 re-saved and saved documents are the fixtures in
+`tests/fixtures/studio3/studio5/`.
+
+## Container
+
+| Where | What |
+|---|---|
+| 0x000 | `silhouette05;` |
+| 0x010..0x078 | 14 x u64 section lengths. Sections follow 0x400 end to end; 0x400 + sum = file size. |
+| 0x3E8.. | three u64 (500000414, 300000000, 300000000): version numbers (guess) |
+| 0x400 | section 0x10: the document. `silhouette05;` again, then the root block at 0x40D |
+| after it | 0x18 constant (17 B); **0x20 PNG thumbnail**; 0x28 RGB565 preview 124x172; 0x30 u32 array (content box in 1/20 mm at [1..4]); **0x38, 0x40 cut-command streams, XOR 0xA9**; 0x58 CSV + root_uuid; 0x60/0x68/0x78 base64 JSON with root_uuid |
+
+Blocks are `01 [u32 len] body`, ending at start + 1 + len.
+
+## Document section
+
+| Offset | Field | Status |
+|---|---|---|
+| 0x40D | root block | length kept in step with every insertion (verified: T3 without it, "could not be loaded") |
+| 0x44F | page-setup block | length follows the media id |
+| 0x47D | f32 page width, height (mm) | verified (Letter page opens as Letter) |
+| 0x499 | f32 page top-left on the mat, centred: ((304.8-w)/2, (304.8-h)/2) | from 3 Studio samples |
+| 0x51B | u32 len + media id: `auto:auto` (12x12), `constant:letter`, empty for custom | writer writes empty (custom), as Studio does |
+| media end | `01 a4 ..` block: cut-margin box 10,10,w-10,h-10 at +0x27 (w-10, h-10) | from 3 Studio samples |
+| 0x4AE, +0x3A | mat name "12x12" / "12x24" (twice per page-setup copy) | verified (12x24 document opens on the 12x24 mat) |
+| 0x4B3 | f32 mat outer size: mat + (20, 40) mm | from 12x12 and 12x24 samples |
+| ~0x2586, ~0x28F0 | page-setup copies 2 and 3 (after the root block), same layout found from their mat name: copy 2 = page as copy 1 but media id always `auto:auto`; copy 3 = the mat's size, offset 0, `auto:auto`; all three carry the page's margin box | Studio re-saves our three copies unchanged (W2 Letter, W3 12x24) |
+| 0x7C5 | record container: `01 [u32 len] [i32 records-1]` | verified: a wrong count makes Studio drop shapes silently |
+| 0x7CE | record "Layer 1" (opens the layer) | copied |
+| 0xA6C | shape record (one per shape) | written |
+| after shapes | record "Layer 0" (closes the layer) | copied |
+| 0x1DD4 | root object (877 B), cached content box at +0x2CA.. | written (Studio recomputes it on save) |
+
+## Shape record
+
+```
+01 [u32 len] 00
+  01 [u32 len]  properties ... ; last child = local geometry:
+      01 [u32 len] [i32 subpaths-1]
+        subpath: 01 [u32 len] [u8 closed] [i32 vertices-1]
+          vertex: 01 [u32 len] [f32 x][f32 y] [handle in][handle out] 00 00 00
+  transform: 9 x f32 (3x3, local -> page mm) + 6 x f32 (box centre, transformed half-axes) + 5 bytes
+  page path: 01 [u32 len] [i32 subpaths-1] { [u32 size][u8 closed][i32 n-1] { f32 x, f32 y, handle, handle } }
+  01 [u64 serial]  ... name "Polygon" ... [u32 32][32 lowercase hex id] ...
+handle = 00 | 01 f32 dx f32 dy   (offset from the vertex)
+```
+
+Studio writes local coordinates in the source's own units with y up and a transform that scales and
+flips; the writer writes local = (x, -y) with the matrix diag(1, -1, 1). Studio opened, drew and re-saved
+such files with identical geometry (W1, W2). Several subpaths in one record are a compound path.
+
+## Per-save identifiers
+
+Five ids (document x4, layer group x3 incl. `@surf:<id>`, Layer 1, Layer 0, root object) and root_uuid
+(CSV + three base64 copies) change on every save; the writer replaces every copy with fresh random hex.
+Each shape record gets its own id and a serial above every serial in the template.
+
+## Derived sections (studio3_writer/derived.py)
+
+| Section | Content | Match against Studio |
+|---|---|---|
+| 0x38 / 0x40 | cut commands, each byte XOR 0xA9, separated by 0x03: `FN0 TB50,0 \30,30 Z<h-30>,<w-30>` (20 units/mm, y first), paths as `M`+`E` (relative, max 21 pairs per E) and `BZ0/1` (absolute cubic), `L0 \0,0 M0,0 ...`; 0x40 wraps the same paths in `TG1`/`TG2` (mat) `J1 ... J0` | byte-exact on every Studio sample (cut order rules in derived.py) |
+| 0x30 | 98 x u32: [0] len(0x38), [1..4] content box floor(mm*20), [5..8] Z, [21] has shapes, [96] mat | byte-exact on every sample |
+| root object +0x2CA | content box as a matrix + centre + half axes | exact except 8 ulp in one field on 2 samples |
+| 0x28 | 124x172 RGB565 cutter preview, rotated | placement solved, pixel values approximate |
+| 0x20 | 512x512 RGBA PNG thumbnail | placement and style match, not pixel-exact |
+
+## Cut order
+
+Studio regenerates the cut streams whenever it saves or sends; Cutline writes them so
+that a file is consistent before Studio has touched it. Rules, fitted to Studio's
+output and exact on all 20 fixtures:
+
+- Subpaths are ordered individually, not by shape. A closed subpath waits until every
+  subpath lying wholly inside it (boundary included) has been cut.
+- From the pen, starting at (0, 0), the next subpath is the cheapest that is not
+  waiting, ties going to document order. The cost is √(dx² + (w·dy)²) in millimetres
+  with w = 1.79 (y is the feed axis); the fixtures bound w to 1.755–1.825.
+- A closed subpath starts at its cheapest vertex (exact ties: larger x, then larger y);
+  an open one at its cheaper end, reversed if that is its last vertex.
+- Before a picked subpath is cut, subpaths inside its bounding box but not wholly inside
+  it are cut first, nearest first; the picked one keeps the start chosen when it was
+  picked. This rests on one fixture.
+- Curved segments are absolute `BZ`; straight runs are relative `E`, at most 21
+  pairs each; zero-length subpaths are skipped.
+
+The weight and the partly-inside rule are fits, not decoded constants.
+
+## Limits
+
+- The cutter preview (section 0x28) and the PNG thumbnail match Studio's placement and
+  style but not its pixels.
+- Every shape takes the template's line colour, fill, cut settings and layer. Text,
+  images and registration marks are not written.
+- Only Studio 5.0.414 was studied, and no written document has been cut on a cutter.

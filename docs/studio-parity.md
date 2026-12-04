@@ -120,7 +120,7 @@ either frontend is partial.
 | Silhouette Studio | Cutline | |
 |---|---|---|
 | Open `.studio3` | Paths, compound paths, curves and page size; not registration, colours, images or effects | 🟡 |
-| Save `.studio3` | Card Maker template rewriter and native path-block encoder; Studio compatibility remains unverified | 🟡 |
+| Save `.studio3` | Complete documents: any shapes, curves, compound paths, page size, 12×12 or 12×24 mat; Studio 5.0.414 opens and re-saves them. No colours, fill, cut settings or layers yet | 🟡 |
 | Import SVG (Designer edition) | SVG import with Inkscape layers and marks in Send. Both Design frontends let you pick an Inkscape page to open or import. | ✅ |
 | Import DXF | DXF import | ✅ |
 | Export DXF | DXF export with true arcs (Studio opens it 2.84% too large) | ✅ |

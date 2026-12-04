@@ -25,7 +25,7 @@ connection, and `./run-tests.sh` runs entirely offline.
 | Area | Modules |
 |---|---|
 | Layout and marks | `geometry.py`, `regmarks.py`, `sheet.py` |
-| Files | `importer.py`, `template.py`, `studio3.py`, `pixscan.py` |
+| Files | `importer.py`, `template.py`, `studio3.py`, `studio3_document.py`, `studio3_derived.py`, `pixscan.py` |
 | The cut stream | `graphtec.py`, `job.py`, `actions.py` |
 | Verification | `verify.py` |
 | Materials and tests | `presets.py`, `materials.py`, `testcut.py`, `starting_guide.py` |
@@ -170,8 +170,9 @@ remain unidentified. Cutline rewrites coordinates in place without changing
 the file's length, so undecoded fields stay valid; the card count cannot
 change. Whether Studio opens a rewritten file has not been checked. The path-block
 encoder supports open and closed compound outlines and relative Bézier handles.
-Writing a complete document also requires its local geometry, transforms and
-container metadata.
+`studio3_document.py` writes complete documents (any shapes, page size and mat) from
+one Studio-saved template; Studio 5.0.414 opened and re-saved them unchanged
+(2026-12-03). See [Writing `.studio3` documents](studio3-format.md).
 
 **PixScan photos** are straightened using the mat's bar pattern, whose
 geometry was read out of Studio (2026-11-20). The fit is refused if it is

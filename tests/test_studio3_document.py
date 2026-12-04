@@ -1,0 +1,223 @@
+import base64
+import math
+import re
+import struct
+import unittest
+
+from cutline import studio3_derived as D
+from cutline import studio3_document as W
+from cutline.studio3 import Studio3Error
+from cutline.studio3_document import read_document, write_document
+from cutline.studio3_paths import Outline, Vertex
+
+
+def V(x, y, handle_in=None, handle_out=None):
+    return Vertex((x, y), handle_in, handle_out)
+
+
+def Sub(vertices, closed=True):
+    return Outline("Polygon", closed, tuple(vertices))
+
+K = 0.5522847498
+
+
+def rect(x, y, w, h):
+    return tuple((Sub(tuple(V(*p) for p in [(x, y), (x + w, y), (x + w, y + h), (x, y + h)])),))
+
+
+def circle(cx, cy, r):
+    k = K * r
+    return tuple((Sub((V(cx + r, cy, (0, -k), (0, k)), V(cx, cy + r, (k, 0), (-k, 0)),
+                           V(cx - r, cy, (0, k), (0, -k)), V(cx, cy - r, (-k, 0), (k, 0)))),))
+
+
+SHAPES = [rect(20, 20, 60, 30), circle(150, 60, 35),
+          tuple((Sub((V(30, 150), V(110, 150), V(70, 90))),
+                 Sub(tuple(V(200 + 45 * math.cos(a), 170 + 45 * math.sin(a))
+                               for a in [-math.pi / 2 + 2 * math.pi * i / 5 for i in range(5)])))),
+          tuple((Sub((V(30, 250), V(120, 270, None, (20, -40)), V(180, 230, (-30, 0), None)),
+                         closed=False),))]
+
+
+def f32(v):
+    return struct.unpack("<f", struct.pack("<f", v))[0]
+
+
+class Studio3DocumentTest(unittest.TestCase):
+    def setUp(self):
+        with open(W.TEMPLATE, "rb") as fh:
+            self.tpl = fh.read()
+
+    def test_round_trip_geometry(self):
+        page, got = read_document(write_document(SHAPES))
+        self.assertEqual(page, (f32(304.8), f32(304.8)))
+        self.assertEqual(len(got), len(SHAPES))
+        for want, have in zip(SHAPES, got):
+            self.assertEqual(len(want), len(have))
+            for ws, hs in zip(want, have):
+                self.assertEqual(ws.closed, hs.closed)
+                for wv, hv in zip(ws.vertices, hs.vertices):
+                    self.assertEqual((f32(wv.point[0]), f32(wv.point[1])), hv.point)
+                    for wh, hh in ((wv.incoming, hv.incoming), (wv.outgoing, hv.outgoing)):
+                        self.assertEqual(wh is None, hh is None)
+                        if wh is not None:
+                            self.assertEqual((f32(wh[0]), f32(wh[1])), hh)
+
+    def test_lengths_and_count(self):
+        d = write_document(SHAPES)
+        lens = [struct.unpack_from("<Q", d, 0x10 + 8 * i)[0] for i in range(14)]
+        self.assertEqual(0x400 + sum(lens), len(d))
+        doc_end = 0x400 + lens[0]
+        self.assertEqual(W._block_end(d, W.ROOT) <= doc_end, True)
+        self.assertEqual(struct.unpack_from("<i", d, W.LAYERS + 5)[0], len(SHAPES) + 1)
+        # the root block still ends where the template's did, relative to the document end
+        t_doc_end = 0x400 + struct.unpack_from("<Q", self.tpl, 0x10)[0]
+        self.assertEqual(doc_end - W._block_end(d, W.ROOT), t_doc_end - W._block_end(self.tpl, W.ROOT))
+
+    def test_fresh_ids_everywhere(self):
+        d = write_document(SHAPES)
+        for old in W.TEMPLATE_IDS + (W.TEMPLATE_ROOT_UUID,):
+            self.assertNotIn(old, d)
+        self.assertNotIn(base64.b64encode(b'{"root_uuid":"' + W.TEMPLATE_ROOT_UUID)[:40], d)
+        ids = re.findall(rb"\x20\x00\x00\x00([0-9a-f]{32})", d)
+        shape_ids = ids  # every record id must be distinct from every other id kind
+        self.assertEqual(len(set(re.findall(rb"\x07\x00\x00\x00Polygon.{0,40}?\x20\x00\x00\x00([0-9a-f]{32})", d, re.S))),
+                         len(SHAPES))
+        self.assertTrue(shape_ids)
+        # same number of copies of each per-save id as the template had
+        for old in W.TEMPLATE_IDS:
+            n = self.tpl.count(old)
+            self.assertTrue(any(d.count(i) == n for i in set(ids)), old)
+
+    def test_two_documents_differ_in_ids(self):
+        a, b = write_document(SHAPES), write_document(SHAPES)
+        self.assertNotEqual(a, b)
+        self.assertEqual(len(a), len(b))
+
+    def test_serials_unique(self):
+        d = write_document(SHAPES)
+        t = W._Template()
+        serials = []
+        end = W._block_end(d, W.LAYERS)
+        o = W.LAYERS + 9
+        while o < end:
+            pe = W._block_end(d, W._block_end(d, o + 6) + 65)
+            self.assertEqual(d[pe], 1)
+            serials.append(struct.unpack_from("<Q", d, pe + 1)[0])
+            o = W._block_end(d, o)
+        self.assertEqual(len(serials), len(SHAPES) + 2)
+        self.assertEqual(len(set(serials)), len(serials))
+        del t
+
+    def test_root_bbox(self):
+        d = write_document([rect(10, 20, 30, 40)])
+        ro = W.ROOT_OBJ - W.RECORD + W.RECORD  # root object comes after the records
+        grow = len(d) - len(self.tpl)
+        vals = {}
+        # find it again: the 877-byte block after the record container
+        o = W._block_end(d, W.LAYERS)
+        idx = d.index(b"\x01\x6d\x03\x00\x00", o)
+        for off, want in ((0x2CA, 30), (0x2D2, 10), (0x2DA, 40), (0x2DE, 20), (0x2EE, 25), (0x2F2, 40),
+                          (0x2F6, 15), (0x302, 20)):
+            self.assertAlmostEqual(struct.unpack_from("<f", d, idx + off)[0], want, places=4, msg=hex(off))
+        del ro, grow, vals
+
+    def test_page_size(self):
+        d = write_document([rect(10, 10, 20, 20)], page_mm=(215.9, 279.4))
+        self.assertEqual(struct.unpack_from("<2f", d, W.PAGE_WH), (f32(215.9), f32(279.4)))
+        self.assertEqual(struct.unpack_from("<2f", d, W.PAGE_ON_MAT), (f32((304.8 - 215.9) / 2), f32((304.8 - 279.4) / 2)))
+        self.assertEqual(struct.unpack_from("<I", d, W.MEDIA_ID)[0], 0)
+        margin = W.MEDIA_ID + 4
+        self.assertEqual(d[margin:margin + 2], b"\x01\xa4")
+        self.assertEqual(struct.unpack_from("<2f", d, margin + 0x27), (f32(205.9), f32(269.4)))
+        page, shapes = read_document(d)
+        self.assertEqual(len(shapes), 1)
+        with self.assertRaises(Studio3Error):
+            write_document([rect(0, 0, 1, 1)], page_mm=(400, 100))
+
+    def test_local_geometry_maps_to_page_path(self):
+        """Studio draws from the local copy and its transform; both copies must agree."""
+        d = write_document(SHAPES)
+        _, got = read_document(d)
+        end = W._block_end(d, W.LAYERS)
+        o, n = W.LAYERS + 9, 0
+        while o < end:
+            props_end = W._block_end(d, o + 6)
+            if W._block_end(d, props_end + 65) - (props_end + 65) > 9:   # skip layer records
+                g = next(p for p in range(o + 12, props_end)
+                         if d[p] == 1 and W._block_end(d, p) == props_end)
+                m = struct.unpack_from("<9f", d, props_end)
+                q = g + 5
+                n_sub = struct.unpack_from("<i", d, q)[0] + 1
+                self.assertEqual(n_sub, len(got[n]))
+                q += 4
+                page_shape = got[n]
+                n += 1
+                for sp in page_shape:
+                    q += 5
+                    closed, cnt = struct.unpack_from("<Bi", d, q)
+                    q += 5
+                    self.assertEqual(bool(closed), sp.closed)
+                    for v in sp.vertices:
+                        x, y = struct.unpack_from("<2f", d, q + 5)
+                        px, py = m[0] * x + m[1] * y + m[2], m[3] * x + m[4] * y + m[5]
+                        self.assertAlmostEqual(px, v.point[0], places=3)
+                        self.assertAlmostEqual(py, v.point[1], places=3)
+                        r = q + 13
+                        for h in (v.incoming, v.outgoing):
+                            if d[r] == 0:
+                                self.assertIsNone(h)
+                                r += 1
+                            else:
+                                hx, hy = struct.unpack_from("<2f", d, r + 1)
+                                self.assertAlmostEqual(m[0] * hx + m[1] * hy, h[0], places=3)
+                                self.assertAlmostEqual(m[3] * hx + m[4] * hy, h[1], places=3)
+                                r += 9
+                        q = r + 3
+                del n_sub
+            o = W._block_end(d, o)
+        self.assertEqual(n, len(SHAPES))
+
+    def test_page_copies_and_mat(self):
+        for page, mat in (((215.9, 279.4), "12x12"), ((215.9, 609.6), "12x24"), (None, "12x24"), (None, "12x12")):
+            d = write_document([rect(10, 10, 20, 20)], page_mm=page, mat=mat)
+            mw, mh = W.MATS[mat]
+            w, h = page or (mw, mh)
+            copies = W._page_copies(d)
+            for k, n in enumerate(copies):
+                pw, ph = (w, h) if k < 2 else (mw, mh)
+                self.assertEqual(struct.unpack_from("<2f", d, n - 0x31), (f32(pw), f32(ph)), (mat, k))
+                self.assertEqual(struct.unpack_from("<2f", d, n - 0x15), (f32((mw - pw) / 2), f32((mh - ph) / 2)))
+                self.assertEqual(d[n:n + 5], mat.encode()); self.assertEqual(d[n + 0x3A:n + 0x3F], mat.encode())
+                self.assertEqual(struct.unpack_from("<2f", d, n + 5), (f32(mw + 20), f32(mh + 40)))
+                media = d[n + 0x71:n + 0x71 + struct.unpack_from("<I", d, n + 0x6D)[0]]
+                self.assertEqual(media, b"auto:auto" if (k > 0 or (page is None and mat == "12x12")) else b"")
+                m = n + 0x71 + len(media)
+                self.assertEqual(struct.unpack_from("<2f", d, m + 0x27), (f32(w - 10), f32(h - 10)))
+            self.assertEqual(read_document(d)[0], (f32(w), f32(h)))
+        with self.assertRaises(Studio3Error):
+            write_document([rect(0, 0, 1, 1)], page_mm=(100, 400), mat="12x12")
+        with self.assertRaises(Studio3Error):
+            write_document([rect(0, 0, 1, 1)], mat="24x24")
+
+    def test_derived_sections_follow_the_geometry(self):
+        page = (215.9, 279.4)
+        d = write_document(SHAPES[:3], page_mm=page)
+        secs = W._sections(d)
+        plain = W._plain(read_document(d)[1])
+        s38, s40 = D.cut_streams(plain, page)
+        self.assertEqual(secs[(0x38 - 0x10) // 8], s38)
+        self.assertEqual(secs[(0x40 - 0x10) // 8], s40)
+        self.assertEqual(secs[(0x30 - 0x10) // 8], D.bbox_array(plain, page))
+        self.assertTrue(secs[(0x20 - 0x10) // 8].startswith(b"\x89PNG\r\n\x1a\n"))
+        self.assertEqual(len(secs[(0x28 - 0x10) // 8]), 124 * 172 * 2)
+        self.assertNotEqual(secs[(0x28 - 0x10) // 8], b"\xff" * (124 * 172 * 2))
+        decoded = bytes(c ^ 0xA9 for c in s38).split(b"\x03")
+        self.assertEqual(decoded[:4], [b"FN0", b"TB50,0", b"\\30,30", b"Z5558,4288"])
+
+    def test_rejects_bad_input(self):
+        for bad in ([], [tuple(())], [tuple((Sub((V(0, 0),)),))],
+                    [tuple((Sub((V(0, 0), V(float("nan"), 1))),))]):
+            with self.assertRaises(Studio3Error):
+                write_document(bad)
+

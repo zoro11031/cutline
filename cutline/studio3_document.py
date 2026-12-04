@@ -1,0 +1,344 @@
+"""Write Silhouette Studio 5 `.studio3` documents: any number of shapes, closed and open
+paths, cubic Beziers, compound paths, a page size and the 12x12 or 12x24 mat.
+
+A shape is a sequence of `studio3_paths.Outline` subpaths (several make a compound path) in
+page millimetres, y down, with handles as offsets from their vertex, the same form
+`studio3_paths.load_vectors` reads. The writer reshapes one document Silhouette Studio saved
+(assets/studio3/one-polygon.studio3) and rewrites only decoded parts; docs/studio3-format.md
+describes them. Sections Studio derives from geometry come from studio3_derived.
+"""
+from __future__ import annotations
+
+import base64
+import math
+import re
+import secrets
+import struct
+from pathlib import Path
+
+from . import studio3_derived as derived
+from .studio3 import MAGIC, Studio3Error
+from .studio3_paths import Outline, Vertex
+
+TEMPLATE = Path(__file__).parent / "assets" / "studio3" / "one-polygon.studio3"
+
+# Offsets inside the bundled template, each checked against the bytes in _Template().
+ROOT = 0x40D            # root block: 01 [u32 len]
+PAGE_BLOCK = 0x44F      # page-setup block: 01 [u32 len]
+PAGE_WH = 0x47D         # f32 page width, height (mm)
+PAGE_ON_MAT = 0x499     # f32 x, y of the page's top-left on the mat (mm)
+MEDIA_ID = 0x51B        # u32 len + ASCII media id ("auto:auto"; "" for a custom size)
+LAYERS = 0x7C5          # record container: 01 [u32 len] [i32 records - 1]
+RECORD = 0xA6C          # the template's Polygon record: 01 [u32 len]
+MAT_MM = 304.8          # the template's mat (CAMEO 12x12in)
+MATS = {"12x12": (304.8, 304.8), "12x24": (304.8, 609.6)}   # CAMEO mats, as Studio names them
+ROOT_OBJ = 0x1DD4       # root object block (tag 0x1AE25): cached content bounding box
+SECTIONS = 0x10         # 14 x u64 section lengths; sections follow 0x400 end to end
+
+# IDs Studio makes fresh on every save (02 vs 03 differ only in these), with copies:
+# document id x4, layer-group id x3 (one as "@surf:<id>"), Layer 1, Layer 0, root object.
+TEMPLATE_IDS = (b"fe5cffb5ef24fe3207bc1c6542edf29a", b"4f3add644fbad49dc12b848045d46b59",
+                b"c1ced5008a8a5eab2aa9bec043396f0e", b"2811f5184af4f9cb26c0f465289cf37e",
+                b"ffeec35df565673fcc920d47a375d2b3")
+TEMPLATE_ROOT_UUID = b"52e02cd0a5829d0d5971b28e78331d6b"   # in the CSV and 3 base64 sections
+
+
+def _u32(d, o):
+    return struct.unpack_from("<I", d, o)[0]
+
+
+def _block_end(d, o):
+    if d[o] != 1:
+        raise Studio3Error(f"expected a block marker at {o:#x}")
+    return o + 1 + _u32(d, o + 1)
+
+
+def _f(v):
+    v = float(v)
+    if not math.isfinite(v):
+        raise Studio3Error(f"non-finite coordinate {v!r}")
+    return struct.pack("<f", v)
+
+
+def _handle(h, flip):
+    if h is None:
+        return b"\x00"
+    return b"\x01" + _f(h[0]) + _f(-h[1] if flip else h[1])
+
+
+def _check_shape(shape):
+    if not shape:
+        raise Studio3Error("a shape needs at least one subpath")
+    for sp in shape:
+        if len(sp.vertices) < 2:
+            raise Studio3Error("a subpath needs at least two vertices")
+
+
+def _local_geometry(shape) -> bytes:
+    """The object's own geometry. Local coordinates are (x, -y) and the transform
+    written next to it flips y back, which is the convention Studio itself uses."""
+    subs = b""
+    for sp in shape:
+        verts = b"".join(
+            b"\x01" + struct.pack("<I", 4 + 8 + len(hi) + len(ho) + 3) + _f(v.point[0]) + _f(-v.point[1]) + hi + ho + b"\x00" * 3
+            for v in sp.vertices
+            for hi, ho in [(_handle(v.incoming, True), _handle(v.outgoing, True))])
+        body = struct.pack("<Bi", 1 if sp.closed else 0, len(sp.vertices) - 1) + verts
+        subs += b"\x01" + struct.pack("<I", 4 + len(body)) + body
+    body = struct.pack("<i", len(shape) - 1) + subs
+    return b"\x01" + struct.pack("<I", 4 + len(body)) + body
+
+
+def _page_path(shape) -> bytes:
+    """Page-space copy (mm, y down): the block cutline's studio3_paths reads."""
+    subs = []
+    for sp in shape:
+        verts = b"".join(_f(v.point[0]) + _f(v.point[1]) + _handle(v.incoming, False) + _handle(v.outgoing, False)
+                         for v in sp.vertices)
+        subs.append(struct.pack("<IBi", 9 + len(verts), 1 if sp.closed else 0, len(sp.vertices) - 1) + verts)
+    body = struct.pack("<i", len(subs) - 1) + b"".join(subs)
+    return b"\x01" + struct.pack("<I", len(body) + 4) + body
+
+
+def _plain(shapes):
+    """Shapes in derived.py's plain form."""
+    return [[(sp.closed, [(v.point[0], v.point[1], v.incoming, v.outgoing) for v in sp.vertices]) for sp in s]
+            for s in shapes]
+
+
+def _bounds(shape):
+    """Tight box of the drawn outline (curve extremes, not handle tips), as Studio computes it."""
+    return derived.bounds(_plain([shape]))
+
+
+def _transform(shape) -> bytes:
+    x0, y0, x1, y1 = _bounds(shape)
+    cx, cy, hx, hy = (x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0) / 2, (y1 - y0) / 2
+    # 3x3 matrix mapping local (x, -y) back to page (x, y), then the box as centre and
+    # the two transformed half-axes, then Studio's 5 trailing bytes.
+    return (struct.pack("<9f", 1, 0, 0, 0, -1, 0, 0, 0, 1)
+            + struct.pack("<6f", cx, cy, hx, 0, 0, -hy))
+
+
+class _Template:
+    def __init__(self, path=TEMPLATE):
+        with open(path, "rb") as fh:
+            d = fh.read()
+        if not d.startswith(MAGIC) or d[0x400:0x40D] != MAGIC:
+            raise Studio3Error("template is not a silhouette05 document")
+        self.d = d
+        self.doc_end = 0x400 + struct.unpack_from("<Q", d, 0x10)[0]
+        assert _block_end(d, ROOT) <= self.doc_end
+        assert _block_end(d, PAGE_BLOCK) <= _block_end(d, ROOT)
+        assert d[MEDIA_ID + 4:MEDIA_ID + 4 + _u32(d, MEDIA_ID)] == b"auto:auto"
+        assert struct.unpack_from("<i", d, LAYERS + 5)[0] == 2, "template must hold exactly one shape"
+        self.rec_end = _block_end(d, RECORD)
+        self.props = RECORD + 6                    # 00 then the properties block
+        assert d[RECORD + 5] == 0
+        self.props_end = _block_end(d, self.props)
+        # the local geometry block is the properties block's last child
+        self.geom = next(o for o in range(self.props + 6, self.props_end)
+                         if d[o] == 1 and o + 1 + _u32(d, o + 1) == self.props_end)
+        self.xform = self.props_end                # 60 bytes of floats + 5 trailing bytes
+        self.path = self.xform + 65
+        self.path_end = _block_end(d, self.path)
+        name_at = d.index(b"\x07\x00\x00\x00Polygon", self.path_end, self.rec_end)
+        self.id_at = d.index(b"\x20\x00\x00\x00", name_at) + 4
+        assert all(c in b"0123456789abcdef" for c in d[self.id_at:self.id_at + 32])
+        assert d[ROOT_OBJ] == 1 and _u32(d, ROOT_OBJ + 1) == 877
+        assert struct.unpack_from("<f", d, ROOT_OBJ + 0x2EA)[0] == 1.0
+        for i in TEMPLATE_IDS:
+            assert i in d[:self.doc_end], i
+        # serials: 01 + u64 right after each record's page path; must stay unique
+        assert d[self.path_end] == 1
+        self.serial_at = self.path_end + 1 - RECORD           # inside a record
+        self.next_serial = 1 + max(struct.unpack_from("<Q", d, o)[0]
+                                   for o in (self.path_end + 1, 0xA0D, 0xF9C, ROOT_OBJ + 0x315))
+
+    def record(self, shape, serial: int) -> bytes:
+        d = self.d
+        geom, xf, path = _local_geometry(shape), _transform(shape), _page_path(shape)
+        head = bytearray(d[RECORD:self.geom])
+        tail = bytearray(d[self.xform + 60:self.path] + path + d[self.path_end:self.rec_end])
+        id_off = self.id_at - self.path_end + (len(d[self.xform + 60:self.path]) + len(path))
+        tail[id_off:id_off + 32] = secrets.token_hex(16).encode()
+        rec = head + geom + xf + tail
+        struct.pack_into("<I", rec, 1, len(rec) - 1)                          # record length
+        struct.pack_into("<I", rec, 7, self.geom - (self.props + 1) + len(geom))  # properties length
+        serial_at = len(head) + len(geom) + len(xf) + len(d[self.xform + 60:self.path]) + len(path) + 1
+        assert rec[serial_at - 1] == 1
+        struct.pack_into("<Q", rec, serial_at, serial)
+        return bytes(rec)
+
+
+def write_document(shapes, page_mm=None, mat="12x12", template=TEMPLATE) -> bytes:
+    """Return the bytes of a .studio3 document holding these shapes.
+
+    page_mm: (width, height) in millimetres, at most the mat; None makes the page the mat's size.
+    mat: "12x12" or "12x24" (CAMEO cutting mats).
+    """
+    if mat not in MATS:
+        raise Studio3Error(f"mat must be one of {sorted(MATS)}")
+    page_mm = tuple(page_mm) if page_mm is not None else MATS[mat]
+    shapes = list(shapes)
+    if not shapes:
+        raise Studio3Error("at least one shape is required")
+    for s in shapes:
+        _check_shape(s)
+    t = _Template(template)
+    out = bytearray(t.d)
+    _fresh_ids(out)
+    _root_bbox(out, shapes)                       # template coordinates: before any splice
+    records = b"".join(t.record(s, t.next_serial + i) for i, s in enumerate(shapes))
+    out = out[:RECORD] + records + out[t.rec_end:]
+    grow = len(records) - (t.rec_end - RECORD)
+    struct.pack_into("<i", out, LAYERS + 5, 2 + len(shapes) - 1)
+    for off in (LAYERS, ROOT):
+        struct.pack_into("<I", out, off + 1, _u32(out, off + 1) + grow)
+    struct.pack_into("<Q", out, SECTIONS, struct.unpack_from("<Q", out, SECTIONS)[0] + grow)
+    out = _set_page(out, page_mm, mat)
+    out = _replace_sections(out, _derived_sections(shapes, page_mm, mat))
+    return bytes(out)
+
+
+def _fresh_ids(out: bytearray) -> None:
+    """Every per-save id gets a new random value, in every copy (same length, no shifts)."""
+    for old in TEMPLATE_IDS:
+        new = secrets.token_hex(16).encode()
+        out[:] = out.replace(old, new)
+    new = secrets.token_hex(16).encode()
+    out[:] = out.replace(TEMPLATE_ROOT_UUID, new)           # the CSV copy
+    old64 = base64.encodebytes(b'{"root_uuid":"' + TEMPLATE_ROOT_UUID + b'","children":{}}')
+    new64 = base64.encodebytes(b'{"root_uuid":"' + new + b'","children":{}}')
+    for a, b in ((old64, new64), (old64.replace(b"\n", b"\r\n"), new64.replace(b"\n", b"\r\n"))):
+        out[:] = out.replace(a.rstrip(), b.rstrip())
+
+
+def _root_bbox(out: bytearray, shapes) -> None:
+    """Root object's cached content box, exactly as Studio writes it."""
+    box = derived.root_bbox(_plain(shapes))
+    out[ROOT_OBJ + derived.ROOT_BBOX_OFFSET:ROOT_OBJ + derived.ROOT_BBOX_OFFSET + len(box)] = box
+
+
+def _sections(out):
+    lens = [struct.unpack_from("<Q", out, SECTIONS + 8 * i)[0] for i in range(14)]
+    if 0x400 + sum(lens) != len(out):
+        raise Studio3Error("section table does not add up to the file size")
+    o, res = 0x400, []
+    for n in lens:
+        res.append(bytes(out[o:o + n]))
+        o += n
+    return res
+
+
+def _replace_sections(out: bytearray, new: dict) -> bytearray:
+    """new: {header field offset: section bytes}; lengths in the header follow."""
+    secs = _sections(out)
+    for field, data in new.items():
+        secs[(field - SECTIONS) // 8] = data
+    head = bytearray(out[:0x400])
+    for i, s in enumerate(secs):
+        struct.pack_into("<Q", head, SECTIONS + 8 * i, len(s))
+    return head + b"".join(secs)
+
+
+def _derived_sections(shapes, page_mm, mat) -> dict:
+    """Sections Studio computes from the geometry (derived.py): cut-command streams and their
+    box exactly as Studio writes them; preview raster and PNG thumbnail approximately."""
+    plain = _plain(shapes)
+    s38, s40 = derived.cut_streams(plain, page_mm, mat)
+    return {0x20: derived.thumbnail_png(plain), 0x28: derived.preview_rgb565(plain, page_mm),
+            0x30: derived.bbox_array(plain, page_mm, mat), 0x38: s38, 0x40: s40}
+
+
+_MAT_NAME = re.compile(rb"\x05\x00\x00\x0012x(12|24)")
+
+
+def _page_copies(out):
+    """The document holds the page setup three times (one in the root block, two after it);
+    each copy is found by its first mat name, the next match being the same copy's second."""
+    names = [m.start() + 4 for m in _MAT_NAME.finditer(out, 0x400, 0x400 + struct.unpack_from("<Q", out, SECTIONS)[0])]
+    if len(names) != 6:
+        raise Studio3Error(f"expected 3 page-setup copies, found {len(names) / 2}")
+    return names[0::2]
+
+
+def _set_page(out: bytearray, page, mat) -> bytearray:
+    """Page size and mat in all three copies, as Studio writes them: copies 1 and 2 hold the page
+    centred on the mat, copy 3 the mat itself; all three carry the page's cut-margin box. Only
+    copy 1 names the media; a custom size is an empty name there, 'auto:auto' elsewhere."""
+    w, h = (float(v) for v in page)
+    mw, mh = MATS[mat]
+    if not (0 < w <= mw and 0 < h <= mh):
+        raise Studio3Error(f"page {w}x{h} mm does not fit the {mat} mat ({mw}x{mh} mm)")
+    copies = _page_copies(out)
+    assert copies[0] + 0x6D == MEDIA_ID and copies[0] - 0x31 == PAGE_WH
+    for k, n in enumerate(copies):
+        pw, ph = (w, h) if k < 2 else (mw, mh)
+        struct.pack_into("<2f", out, n - 0x31, pw, ph)
+        struct.pack_into("<2f", out, n - 0x15, (mw - pw) / 2, (mh - ph) / 2)
+        out[n:n + 5] = out[n + 0x3A:n + 0x3F] = mat.encode()
+        struct.pack_into("<2f", out, n + 5, mw + 20, mh + 40)
+        media = n + 0x6D
+        margin = media + 4 + _u32(out, media)
+        if out[margin:margin + 2] != b"\x01\xa4":
+            raise Studio3Error("page-setup copy is not laid out as expected")
+        struct.pack_into("<2f", out, margin + 0x27, w - 10, h - 10)
+    if (w, h) != MATS["12x12"] or mat != "12x12":
+        old = _u32(out, MEDIA_ID)
+        out = out[:MEDIA_ID] + struct.pack("<I", 0) + out[MEDIA_ID + 4 + old:]
+        for off in (PAGE_BLOCK, ROOT):
+            struct.pack_into("<I", out, off + 1, _u32(out, off + 1) - old)
+        struct.pack_into("<Q", out, SECTIONS, struct.unpack_from("<Q", out, SECTIONS)[0] - old)
+    return out
+
+
+def _read_handle(d, o):
+    if d[o] == 0:
+        return None, o + 1
+    return struct.unpack_from("<2f", d, o + 1), o + 9
+
+
+def _read_page_path(d, o):
+    end = _block_end(d, o)
+    o += 5
+    n_sub = struct.unpack_from("<i", d, o)[0] + 1
+    o += 4
+    subs = []
+    for _ in range(n_sub):
+        size, closed, n = struct.unpack_from("<IBi", d, o)
+        stop, o = o + size, o + 9
+        verts = []
+        for _ in range(n + 1):
+            x, y = struct.unpack_from("<2f", d, o)
+            hi, o = _read_handle(d, o + 8)
+            ho, o = _read_handle(d, o)
+            verts.append(Vertex((x, y), hi, ho))
+        if o != stop:
+            raise Studio3Error(f"subpath size mismatch at {o:#x}")
+        subs.append(Outline("Polygon", bool(closed), tuple(verts)))
+    if o != end:
+        raise Studio3Error(f"path size mismatch at {o:#x}")
+    return tuple(subs)
+
+
+def read_document(data: bytes):
+    """(page_mm, shapes): walks the record container the way write_document lays it out.
+    Records with no geometry (Studio's layer records) are skipped."""
+    if not data.startswith(MAGIC):
+        raise Studio3Error("not a silhouette05 document")
+    page = struct.unpack_from("<2f", data, PAGE_WH)
+    layers = LAYERS + _u32(data, MEDIA_ID) - len(b"auto:auto")   # the media id moves what follows
+    end = _block_end(data, layers)
+    n = struct.unpack_from("<i", data, layers + 5)[0] + 1
+    o, shapes = layers + 9, []
+    for _ in range(n):
+        rec_end = _block_end(data, o)
+        props_end = _block_end(data, o + 6)
+        subs = _read_page_path(data, props_end + 65)
+        if subs:
+            shapes.append(subs)
+        o = rec_end
+    if o != end:
+        raise Studio3Error(f"record container ends at {end:#x}, records at {o:#x}")
+    return page, shapes
