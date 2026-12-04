@@ -77,6 +77,18 @@ Studio writes local coordinates in the source's own units with y up and a transf
 flips; the writer writes local = (x, -y) with the matrix diag(1, -1, 1). Studio opened, drew and re-saved
 such files with identical geometry (W1, W2). Several subpaths in one record are a compound path.
 
+Style, at offsets from the properties block's start (cutline#6: each set once in Studio 5.0.414 and diffed
+against a plain re-save of the same document):
+
+| Offset | Field |
+|---|---|
+| +0x12 | line colour, 4 x f32 RGBA in 0..1 (Studio's default: black) |
+| +0x26 | line width, f32 in mm / 100 (2 pt is 0.0070556; 0 is a hairline) |
+| +0x6C | after the 2nd "rounded": `00` no fill, or `01` then 4 x f32 RGBA; a fill adds 16 bytes, so the properties block and its children at +0x5 and +0xB grow by 16 |
+
+Studio re-saved a document the writer styled this way with every value kept
+(tests/fixtures/studio3/studio5-style). Not decoded yet: the cut setting (the 'cut'/'Cut' strings near +0x40).
+
 ## Per-save identifiers
 
 Five ids (document x4, layer group x3 incl. `@surf:<id>`, Layer 1, Layer 0, root object) and root_uuid

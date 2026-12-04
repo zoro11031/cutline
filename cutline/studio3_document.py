@@ -10,6 +10,7 @@ describes them. Sections Studio derives from geometry come from studio3_derived.
 from __future__ import annotations
 
 import base64
+import dataclasses
 import math
 import re
 import secrets
@@ -34,6 +35,12 @@ MAT_MM = 304.8          # the template's mat (CAMEO 12x12in)
 MATS = {"12x12": (304.8, 304.8), "12x24": (304.8, 609.6)}   # CAMEO mats, as Studio names them
 ROOT_OBJ = 0x1DD4       # root object block (tag 0x1AE25): cached content bounding box
 SECTIONS = 0x10         # 14 x u64 section lengths; sections follow 0x400 end to end
+# Style fields in the record's properties block (it starts at RECORD + 6), measured by setting each in Studio
+# 5.0.414 and diffing its save against a plain re-save (cutline#6):
+LINE_RGBA = 0x12        # 4 x f32 line colour, 0..1 (the template's: black)
+LINE_WIDTH = 0x26       # f32 line width in mm / 100 (2 pt is 0.0070556; the template's: 0, a hairline)
+FILL = 0x6C             # after the 2nd "rounded": 00 no fill, or 01 then 4 x f32 RGBA (16 more bytes)
+FILL_BLOCKS = (0x5, 0xB)  # the two blocks inside the properties block that enclose FILL, each [tag][u32 len]
 
 # IDs Studio makes fresh on every save (02 vs 03 differ only in these), with copies:
 # document id x4, layer-group id x3 (one as "@surf:<id>"), Layer 1, Layer 0, root object.
@@ -67,6 +74,32 @@ def _handle(h, flip):
     if h is None:
         return b"\x00"
     return b"\x01" + _f(h[0]) + _f(-h[1] if flip else h[1])
+
+
+@dataclasses.dataclass(frozen=True)
+class Style:
+    """How Studio draws a shape: line colour and fill as (r, g, b, a) in 0..1, line width in mm."""
+    line_rgba: tuple = (0.0, 0.0, 0.0, 1.0)
+    line_width_mm: float = 0.0
+    fill_rgba: tuple | None = None
+
+
+def _rgba(c, what):
+    try:
+        if len(c) == 4 and all(0.0 <= float(x) <= 1.0 for x in c):
+            return struct.pack("<4f", *map(float, c))
+    except (TypeError, ValueError):
+        pass
+    raise Studio3Error(f"{what} must be (r, g, b, a) with each value in 0..1, got {c!r}")
+
+
+def _style_bytes(style):
+    """(line rgba, line width, fill bytes) for a Style; every value is checked here."""
+    w = float(style.line_width_mm) if isinstance(style.line_width_mm, (int, float)) else math.nan
+    if not (math.isfinite(w) and w >= 0):
+        raise Studio3Error(f"line_width_mm must be a finite number >= 0, got {style.line_width_mm!r}")
+    fill = b"\x00" if style.fill_rgba is None else b"\x01" + _rgba(style.fill_rgba, "fill_rgba")
+    return _rgba(style.line_rgba, "line_rgba"), struct.pack("<f", w / 100), fill
 
 
 def _check_shape(shape):
@@ -156,6 +189,12 @@ class _Template:
         self.geom = next(o for o in range(self.props + 6, self.props_end)
                          if d[o] == 1 and o + 1 + _u32(d, o + 1) == self.props_end)
         self.xform = self.props_end                # 60 bytes of floats + 5 trailing bytes
+        p = self.props
+        assert struct.unpack_from("<4f", d, p + LINE_RGBA) == (0.0, 0.0, 0.0, 1.0)
+        assert struct.unpack_from("<f", d, p + LINE_WIDTH)[0] == 0.0
+        assert d[p + FILL - 7:p + FILL] == b"rounded" and d[p + FILL] == 0
+        for b in FILL_BLOCKS:
+            assert p + b < p + FILL < p + b + 1 + _u32(d, p + b + 1), "a fill block does not enclose FILL"
         self.path = self.xform + 65
         self.path_end = _block_end(d, self.path)
         name_at = d.index(b"\x07\x00\x00\x00Polygon", self.path_end, self.rec_end)
@@ -171,27 +210,35 @@ class _Template:
         self.next_serial = 1 + max(struct.unpack_from("<Q", d, o)[0]
                                    for o in (self.path_end + 1, 0xA0D, 0xF9C, ROOT_OBJ + 0x315))
 
-    def record(self, shape, serial: int) -> bytes:
+    def record(self, shape, serial: int, style: Style = Style()) -> bytes:
         d = self.d
         geom, xf, path = _local_geometry(shape), _transform(shape), _page_path(shape)
         head = bytearray(d[RECORD:self.geom])
+        line, width, fill = _style_bytes(style)
+        p = self.props - RECORD
+        head[p + LINE_RGBA:p + LINE_RGBA + 16] = line
+        head[p + LINE_WIDTH:p + LINE_WIDTH + 4] = width
+        head[p + FILL:p + FILL + 1] = fill
+        for b in FILL_BLOCKS:
+            struct.pack_into("<I", head, p + b + 1, _u32(head, p + b + 1) + len(fill) - 1)
         tail = bytearray(d[self.xform + 60:self.path] + path + d[self.path_end:self.rec_end])
         id_off = self.id_at - self.path_end + (len(d[self.xform + 60:self.path]) + len(path))
         tail[id_off:id_off + 32] = secrets.token_hex(16).encode()
         rec = head + geom + xf + tail
         struct.pack_into("<I", rec, 1, len(rec) - 1)                          # record length
-        struct.pack_into("<I", rec, 7, self.geom - (self.props + 1) + len(geom))  # properties length
+        struct.pack_into("<I", rec, 7, self.geom - (self.props + 1) + len(fill) - 1 + len(geom))  # properties length
         serial_at = len(head) + len(geom) + len(xf) + len(d[self.xform + 60:self.path]) + len(path) + 1
         assert rec[serial_at - 1] == 1
         struct.pack_into("<Q", rec, serial_at, serial)
         return bytes(rec)
 
 
-def write_document(shapes, page_mm=None, mat="12x12") -> bytes:
+def write_document(shapes, page_mm=None, mat="12x12", styles=None) -> bytes:
     """Return the bytes of a .studio3 document holding these shapes.
 
     page_mm: (width, height) in millimetres, at most the mat; None makes the page the mat's size.
     mat: "12x12" or "12x24" (CAMEO cutting mats).
+    styles: one Style per shape; None draws every shape as Studio's default (black hairline, no fill).
     """
     if mat not in MATS:
         raise Studio3Error(f"mat must be one of {sorted(MATS)}")
@@ -205,11 +252,16 @@ def write_document(shapes, page_mm=None, mat="12x12") -> bytes:
         raise Studio3Error("at least one shape is required")
     for s in shapes:
         _check_shape(s)
+    styles = [Style()] * len(shapes) if styles is None else list(styles)
+    if len(styles) != len(shapes):
+        raise Studio3Error(f"styles must have one Style per shape ({len(shapes)}), got {len(styles)}")
+    for st in styles:
+        _style_bytes(st)
     t = _Template()
     out = bytearray(t.d)
     _fresh_ids(out)
     _root_bbox(out, shapes)                       # template coordinates: before any splice
-    records = b"".join(t.record(s, t.next_serial + i) for i, s in enumerate(shapes))
+    records = b"".join(t.record(s, t.next_serial + i, st) for i, (s, st) in enumerate(zip(shapes, styles)))
     out = out[:RECORD] + records + out[t.rec_end:]
     grow = len(records) - (t.rec_end - RECORD)
     struct.pack_into("<i", out, LAYERS + 5, 2 + len(shapes) - 1)

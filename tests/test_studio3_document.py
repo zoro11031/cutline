@@ -1,5 +1,6 @@
 import base64
 import math
+import pathlib
 import re
 import struct
 import unittest
@@ -248,3 +249,49 @@ class Studio3DocumentTest(unittest.TestCase):
                 read_document(bytes(bad))
             o = W._block_end(d, o)
 
+
+STYLE_FIXTURE = (pathlib.Path(__file__).parent / "fixtures" / "studio3" / "studio5-style"
+                 / "two-styled-rects-resaved-by-studio.studio3")
+# What tests/fixtures/studio3/studio5-style was written with before Studio 5.0.414 opened and re-saved it (cutline#6).
+STYLES = [W.Style(line_rgba=(0.1, 0.4, 0.7, 1.0), line_width_mm=2 * 25.4 / 72, fill_rgba=(0.0, 1.0, 0.0, 1.0)),
+          W.Style(line_rgba=(1.0, 0.0, 0.0, 1.0))]
+
+
+def style_fields(d, n):
+    """(line rgba, line width, fill, lengths of the properties block and the blocks enclosing the fill) bytes of
+    the first n shape records."""
+    o, out = W.RECORD, []
+    for _ in range(n):
+        p = o + 6
+        fill = p + W.FILL
+        out.append((d[p + W.LINE_RGBA:p + W.LINE_RGBA + 16], d[p + W.LINE_WIDTH:p + W.LINE_WIDTH + 4],
+                    d[fill:fill + (17 if d[fill] else 1)], [d[b + 1:b + 5] for b in (p, *(p + x for x in W.FILL_BLOCKS))]))
+        o = W._block_end(d, o)
+    return out
+
+
+class StyleTest(unittest.TestCase):
+    def test_styles_are_written_as_studio_keeps_them(self):
+        studio = style_fields(STYLE_FIXTURE.read_bytes(), 2)
+        self.assertEqual(studio[0][2][:1], b"\x01", "the fixture's first shape must be filled, or this checks nothing")
+        self.assertNotEqual(studio[1][0], studio[0][0])
+        got = style_fields(write_document([rect(20, 20, 60, 40), rect(120, 20, 40, 40)], styles=STYLES), 2)
+        self.assertEqual(got, studio)
+
+    def test_a_fill_adds_its_16_bytes_and_the_document_still_reads(self):
+        shapes = [rect(20, 20, 60, 40)]
+        plain, filled = write_document(shapes), write_document(shapes, styles=[W.Style(fill_rgba=(0, 1, 0, 1))])
+        self.assertEqual(len(filled) - len(plain), 16)
+        self.assertEqual(read_document(filled), read_document(plain))
+
+    def test_no_styles_is_studios_default(self):
+        d = write_document([rect(20, 20, 60, 40)])
+        self.assertEqual([f[:3] for f in style_fields(d, 1)], [(struct.pack("<4f", 0, 0, 0, 1), struct.pack("<f", 0), b"\x00")])
+
+    def test_bad_styles_are_refused(self):
+        one = [rect(20, 20, 60, 40)]
+        for bad in ([W.Style(line_rgba=(1, 0, 0))], [W.Style(line_rgba=(2, 0, 0, 1))], [W.Style(line_width_mm=-1)],
+                    [W.Style(line_width_mm=float("nan"))], [W.Style(line_width_mm="1")], [W.Style(fill_rgba=(0, 0, 0))],
+                    [W.Style(), W.Style()]):
+            with self.subTest(bad=bad), self.assertRaises(Studio3Error):
+                write_document(one, styles=bad)
