@@ -105,8 +105,9 @@ output and exact on all 26 fixtures:
   waiting, ties going to document order. The cost is √(dx² + (w·dy)²) in millimetres
   (y is the feed axis) with two weights, measured separately: w = 2.0 picks which
   subpath is next (ladder probes re-saved by Studio cross over between 1.9 and 2.05 on
-  four geometries), and w = 1.79 picks where a closed subpath starts (sample 15's
-  120-gon allows only 1.711–1.826). One weight cannot do both.
+  four geometries; three are fixtures 21-26), and w = 1.79 picks where a closed subpath starts (sample 15's
+  120-gon allows only 1.711–1.826). One weight cannot do both. Which one picks an open
+  path's starting end is unmeasured (1.79 is used).
 - A closed subpath starts at its cheapest vertex (exact ties: larger x, then larger y);
   an open one at its cheaper end, reversed if that is its last vertex.
 - Before a picked subpath is cut, subpaths inside its bounding box but not wholly inside

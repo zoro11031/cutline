@@ -75,6 +75,7 @@ def _area(vs):
 #   and 2.05 on four geometries (2.0 vs 2.05 on one, 1.9 vs 2.0 on two); 1.79 mis-orders 3 of 6 such re-saves.
 # - START_WEIGHT chooses WHERE a closed subpath starts: sample 15's 120-gon starts where only 1.711..1.826 put it.
 # With 2.0 / 1.79 all 20 samples and the 6 ladder re-saves in tests/fixtures/studio3/studio5 are byte-exact.
+# Which weight chooses an OPEN path's starting end is unmeasured: no sample decides it (START is used).
 PICK_WEIGHT = 2.0
 START_WEIGHT = 1.79
 
@@ -148,7 +149,7 @@ def cut_order(shapes):
     (document order on a tie) and fixes its start; then, before cutting it, it cuts nearest-first any
     subpath that lies inside its bounding box without being wholly inside it (19; one sample), and
     finally cuts it from the start fixed when it was picked. The pen rests where the last cut ended.
-    Exact on all 26 samples (20 documents and 6 ladder probes, all re-saved by Studio)."""
+    Exact on all 26 samples (20 documents Studio saved, and 6 ladder probes it re-saved)."""
     # 18: a zero-length subpath (both points equal) is not cut at all. shortcut: judged on the
     # rounded cutter units; whether a zero-length subpath on the page is also dropped, or only one
     # off the page as in 18, is unsampled.

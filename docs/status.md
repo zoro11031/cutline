@@ -105,7 +105,7 @@ setting changed at a time and an unchanged repeat as a control.
 | Overcut | Toggle Studio's overcut alone on a square. Do not equate it with `FE`/`FF`/`FC` without a capture. |
 | Second tool | Capture a compatible tool in each holder; holder selection (`J`) alone does not prove Kraft or Rotary support. |
 | DXF import | Repeat a known 100 mm square, one import preference at a time, to explain the 2.84%. |
-| `.studio3` | Controlled saves with one style setting changed (line colour, fill, cut action) to decode styling; probes to pin the cut-order weight and the partly-inside rule; opening a file from the Card Maker rewriter. |
+| `.studio3` | Controlled saves with one style setting changed (line colour, fill, cut action) to decode styling; probes for the partly-inside pre-cut rule, ties and nesting (the cut-order weights are measured, cutline#5); opening a file from the Card Maker rewriter. |
 | Material resource | How `SPEC_CUTTER/materials` is encoded, and whether Studio still reads `condition.csv`. |
 | PixScan | Which physical mat each key is, and where each frame sits on the cutting mat. |
 | Unknown queries | What `ESC 0x16`, `TI` and `TO` report. |

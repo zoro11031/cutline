@@ -11,6 +11,9 @@ from cutline import studio3_derived as D
 
 FIXTURES = pathlib.Path(__file__).parent / "fixtures" / "studio3" / "studio5"
 SAMPLES = sorted(p.stem for p in FIXTURES.glob("*.studio3"))
+CUT_ORDER_PROBES = {"21-ladder-main-1.900-resaved-by-studio", "22-ladder-main-2.100-resaved-by-studio",
+                    "23-ladder-mixed-1.900-resaved-by-studio", "24-ladder-mixed-2.100-resaved-by-studio",
+                    "25-ladder-diag-1.900-resaved-by-studio", "26-ladder-diag-2.400-resaved-by-studio"}
 
 
 def u32(d, o): return struct.unpack_from('<I', d, o)[0]
@@ -136,11 +139,11 @@ class Studio3DerivedTest(unittest.TestCase):
 
     def test_preview_overlaps_studio(self):
         for name, d, page, shapes, mat in self.each():
-            if "-ladder-" in name:
-                continue    # cut-order probes: 1 mm triangles, where the approximate raster overlaps 0.2..0.42
             with self.subTest(name):
                 got, want = D.preview_rgb565(shapes, page), section(d, 0x28)
                 self.assertEqual(len(got), len(want))
+                if name in CUT_ORDER_PROBES:
+                    continue    # 1 mm triangles: the approximate raster overlaps Studio's ink only 0.2..0.61
                 # core ink only: Studio adds an antialiased fringe the approximation does not draw
                 ink = lambda b: {i for i in range(0, len(b), 2) if b[i] <= 0xD6}
                 if not shapes:
