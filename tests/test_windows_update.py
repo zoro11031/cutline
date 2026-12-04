@@ -11,6 +11,12 @@ from cutline import windows_update as updater
 
 
 class WindowsUpdateTests(unittest.TestCase):
+    def test_updates_come_from_this_forks_releases(self):
+        # an installer built here must not update itself to upstream's build, which lacks this fork's work
+        self.assertEqual(updater.RELEASES, "https://github.com/CircuitBoardGames/cutline/releases")
+        self.assertEqual(updater.LATEST, "https://api.github.com/repos/CircuitBoardGames/cutline/releases/latest")
+        self.assertTrue(updater.Update("0.5.0", "x.exe", 1, "d").url.startswith(updater.RELEASES + "/download/v0.5.0/"))
+
     payload = b"installer bytes"
     name = "Cutline-0.10.0-Windows-x86_64-Setup.exe"
     digest = hashlib.sha256(payload).hexdigest()

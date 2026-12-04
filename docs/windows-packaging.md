@@ -24,3 +24,29 @@ The Inno Setup preview workflow compiles the same offline payload with
 LZMA2 and tests fresh setup and migration from the released default and
 custom NSIS installs. Download the preview from its workflow artifacts.
 The release workflow still publishes the NSIS installer.
+
+## Releasing this fork
+
+This fork publishes its own Windows installers on
+[CircuitBoardGames/cutline's releases](https://github.com/CircuitBoardGames/cutline/releases),
+and its updater reads them, so an installation never updates itself to an
+upstream build without this fork's changes. Upstream's GitHub Actions
+workflows do not run here. Each release is built and checked by hand:
+
+1. Set the version in `cutline/__init__.py` (and in `packaging/cutline.spec`
+   and `packaging/aur/PKGBUILD`), then merge it.
+2. Build with `python3 packaging/build-windows.py` on Linux. It needs pip,
+   `makensis` (nsis), `rsvg-convert`, Pillow, `glib-compile-schemas` and
+   `zstd`, and it downloads only files pinned in
+   `packaging/windows-dependencies.json`.
+3. Under Wine, check a silent install, a `cut --dry-run`, Qt startup and an
+   uninstall (`packaging/check-windows-wine.sh`).
+4. On a real Windows PC, run the installer over an existing installation and
+   open Cutline. Wine is not Windows, so this step decides the release.
+5. Tag `v<version>` on the forge, and once the mirror has pushed the tag,
+   publish a GitHub release on it with
+   `Cutline-<version>-Windows-x86_64-Setup.exe` attached. The updater takes
+   only a release that is neither a draft nor a prerelease.
+
+The installer is not code-signed, so SmartScreen warns about an unknown
+publisher until signing is set up.

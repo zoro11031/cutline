@@ -46,10 +46,15 @@ own projects. It's a hobby project, and I'm sharing it so others can use it too.
 
 ## Getting started
 
-Download the AppImage, Flatpak, or experimental Windows installer.
-[GitHub Releases](https://github.com/zoro11031/cutline/releases)
+Download the Windows installer from
+[GitHub Releases](https://github.com/CircuitBoardGames/cutline/releases).
+It is not code-signed, so Windows SmartScreen may say "Windows protected your
+PC": choose **More info**, then **Run anyway**. The Linux AppImage and Flatpak
+are on [upstream's releases](https://github.com/zoro11031/cutline/releases).
 
 On Windows, run the first update-enabled Setup over your existing installation.
+Setup over an upstream installation keeps its settings, and from then on
+updates come from this fork's releases.
 For later updates, choose **Help → Check for Updates…** in Cutline. Download
 the update, then choose **Quit and Run Setup** when you are ready to install.
 

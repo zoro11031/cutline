@@ -11,7 +11,7 @@ AllowSkipFiles off
 
 !define APP_NAME "Cutline"
 !define APP_PUBLISHER "Cutline contributors"
-!define APP_URL "https://github.com/zoro11031/cutline"
+!define APP_URL "https://github.com/CircuitBoardGames/cutline"
 !define APP_DESCRIPTION "Design, print and cut with Silhouette cutters"
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_NAME}"
 

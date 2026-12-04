@@ -8,8 +8,8 @@ import re
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-RELEASES = "https://github.com/zoro11031/cutline/releases"
-LATEST = "https://api.github.com/repos/zoro11031/cutline/releases/latest"
+RELEASES = "https://github.com/CircuitBoardGames/cutline/releases"
+LATEST = "https://api.github.com/repos/CircuitBoardGames/cutline/releases/latest"
 ASSET_HOSTS = {"github.com", "release-assets.githubusercontent.com"}
 
 

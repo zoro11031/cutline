@@ -182,7 +182,7 @@ either frontend is partial.
 | Media Layout View and Matrix Copy (Business edition) | — | ❌ |
 | Tiling a large design (Business edition) | — | ❌ |
 | Other cutters (Portrait, Curio) | Portrait 1–4 and every Cameo are known; only a Cameo 4 has been tried; no Curio | 🟡 |
-| Windows and macOS | Linux; an experimental Windows installer; no macOS package | ❌ |
+| Windows and macOS | Linux; a Windows installer (unsigned); no macOS package | 🟡 |
 | Help | Setup Guide and Troubleshoot a Cut | ✅ |
 
 ## Only in Cutline
