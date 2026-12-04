@@ -18,7 +18,7 @@ verified commands (such as path ordering, weed paths, test cuts, action
 filtering, and end position) count as working; options whose protocol
 commands are not yet confirmed on hardware stay partial.
 
-**Parity: 74.2%** (61 ✅, 22 🟡, 14 ❌ across 97 features; 3 ➖ not counted; ✅ counts 1, 🟡 counts ½).
+**Parity: 74.7%** (61 ✅, 23 🟡, 13 ❌ across 97 features; 3 ➖ not counted; ✅ counts 1, 🟡 counts ½).
 
 ## Design walkthrough
 

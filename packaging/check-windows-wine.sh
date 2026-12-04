@@ -13,7 +13,8 @@ if [ -z "${DISPLAY:-}" ] && [ -z "${CUTLINE_WINE_XVFB:-}" ]; then
     CUTLINE_WINE_XVFB=1 exec xvfb-run -a "$0" "$@"
 fi
 
-export WINEPREFIX="${CUTLINE_WINE_PREFIX:-$HOME/.cache/cutline-wine-check}" WINEDEBUG=-all
+# Always this prefix: the script deletes it first, so it must never be a path someone passes in.
+export WINEPREFIX="$HOME/.cache/cutline-wine-check" WINEDEBUG=-all
 export WINEDLLOVERRIDES="mscoree,mshtml="          # no Mono or Gecko prompts in a fresh prefix
 rm -rf "${WINEPREFIX:?}"
 wineboot -i >/dev/null 2>&1
@@ -28,6 +29,14 @@ wine "$setup" /S
 echo "cut --dry-run"
 wine "$folder\\app\\python.exe" "$folder\\app\\launcher.py" cut --dry-run
 
+echo "version and update install check"
+wine "$folder\\app\\python.exe" -c "
+import sys; sys.path.insert(0, r'$folder\\app')
+from cutline import __version__, windows_update
+assert __version__ == '$expected', __version__
+assert windows_update.installed()
+print('version', __version__, 'and the updater sees its installation')"
+
 # Qt 6 (PySide6 6.12) links Windows' own ICU, icuuc.dll in System32 since Windows 10 1903. Wine has none, so there
 # Qt cannot load at all ("icuuc.dll ... not found", 2026-12-04, Wine 10.0): say so rather than fail the payload.
 qt="checked"
@@ -36,12 +45,10 @@ echo "Qt startup"
 wine "$folder\\app\\python.exe" -c "
 import sys; sys.path.insert(0, r'$folder\\app')
 from PySide6.QtWidgets import QApplication
-from cutline import __version__, qt_gui, windows_update
-assert __version__ == '$expected', __version__
+from cutline import qt_gui
 app = QApplication([])
-assert windows_update.installed()
 window = qt_gui.Window(); window.show(); app.processEvents()
-print('Qt window opened, version', __version__)"
+print('Qt window opened')"
 else
     qt="NOT checked: Wine has no icuuc.dll (Windows' ICU), which Qt 6 needs -- check it on Windows"
     echo "Qt startup: $qt"

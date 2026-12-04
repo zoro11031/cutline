@@ -10,7 +10,8 @@ dependencies and rerun the Windows install checks.
 On November 26, 2026, an NSIS rebuild of the v0.3.2 payload with the Qt pruning
 rules reduced setup from 90,127,519 to 80,967,189 bytes. The comparison used
 the released installer and its extracted payload. Both builds opened a Qt
-application in Wine.
+application in Wine; since PySide6 6.12, Qt needs Windows' own ICU, and no
+longer opens in Wine (see the release steps below).
 
 A WiX MSI would support standard Windows Installer deployment and upgrades
 between MSI versions. Switching Cutline would also require migrating the
@@ -33,8 +34,8 @@ and its updater reads them, so an installation never updates itself to an
 upstream build without this fork's changes. Upstream's GitHub Actions
 workflows do not run here. Each release is built and checked by hand:
 
-1. Set the version in `cutline/__init__.py` (and in `packaging/cutline.spec`
-   and `packaging/aur/PKGBUILD`), then merge it.
+1. Set the version in `cutline/__init__.py`, `packaging/install-cutline.sh`,
+   `packaging/cutline.spec` and `packaging/aur/PKGBUILD`, then merge it.
 2. Build with `python3 packaging/build-windows.py` on Linux. It needs pip,
    `makensis` (nsis), `rsvg-convert`, Pillow, `glib-compile-schemas` and
    `zstd`, and it downloads only files pinned in
