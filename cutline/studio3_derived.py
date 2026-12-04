@@ -147,8 +147,8 @@ def cut_order(shapes):
     A closed subpath waits until every subpath wholly inside it (of any shape) is cut (15, 16). From
     the pen at (0, 0) Studio repeatedly picks the cheapest-to-reach subpath that is not waiting
     (document order on a tie) and fixes its start; then, before cutting it, it cuts nearest-first any
-    subpath that lies inside its bounding box without being wholly inside it (19; probes 27 and 28 show
-    the box decides: a subpath with vertices or its centroid inside, but not inside the box, waits), and
+    subpath that lies inside its bounding box without being wholly inside it (19; probes 27 and 28 rule
+    out a vertex-inside or centroid-inside rule: such a subpath outside the box is cut in the normal order), and
     finally cuts it from the start fixed when it was picked. The pen rests where the last cut ended.
     Exact on all 28 samples (20 documents Studio saved, and 8 probes it re-saved)."""
     # 18: a zero-length subpath (both points equal) is not cut at all. shortcut: judged on the
