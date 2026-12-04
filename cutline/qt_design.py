@@ -2391,6 +2391,9 @@ class Design(QWidget):
         self.media = media.choice("Size", names, changed=self.change_size)
         self.orientation = media.choice("Orientation", {True: "Portrait", False: "Landscape"},
                                         changed=self.change_orientation)
+        self.rotate_objects = media.check("Rotate objects with page")
+        self.rotate_objects.setToolTip("Turn the design a quarter turn clockwise with the page when "
+                                       "the orientation changes, instead of leaving objects where they are.")
         self.media_width = media.number("Width (mm)", 100, 1, 1000, 0.1, 3, self.change_dimensions)
         self.media_height = media.number("Height (mm)", 100, 1, 1000, 0.1, 3, self.change_dimensions)
         self.mat = media.choice("Cutting mat", graphtec.MAT_OPTIONS, changed=self.change_mat)
@@ -4156,7 +4159,10 @@ class Design(QWidget):
         if self.loading:
             return
         width, height = sorted((self.project.width, self.project.height), reverse=not self.orientation.currentData())
-        self.change_project(width=width, height=height)
+        if self.rotate_objects.isChecked() and (width, height) != (self.project.width, self.project.height):
+            self.rotate_page(True)
+        else:
+            self.change_project(width=width, height=height)
 
     def change_dimensions(self):
         if not self.loading and self.media.currentData() == "Custom":

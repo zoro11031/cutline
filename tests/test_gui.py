@@ -1,4 +1,5 @@
 """GUI handlers and a display-backed Design button smoke test."""
+from dataclasses import replace
 import os
 import tempfile
 from pathlib import Path
@@ -1066,6 +1067,21 @@ class TestDesignWorkspace(unittest.TestCase):
         surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, 400, 300)
         canvas.draw(canvas, Recorder(surface), 400, 300)
         self.assertIn(0.4, [round(a, 6) for a in alphas])
+
+    def test_orientation_turns_objects_with_the_page_only_when_ticked(self):
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        project = editor_model.Project(215.9, 279.4, (editor_model.Shape('Rectangle', 10, 20, 30, 40),))
+        design.history = editor_model.History(project)
+        design.refresh_objects(())
+        design.orientation.set_selected(1)
+        self.assertEqual(design.project, replace(project, width=279.4, height=215.9))
+        design.orientation.set_selected(0)
+        design.rotate_objects.set_active(True)
+        design.orientation.set_selected(1)
+        self.assertEqual(design.project, editor_model.rotate_page(project, True))
+        self.assertEqual(design.orientation.get_selected(), 1)
 
     def test_library_saves_searches_inserts_and_recycles(self):
         from cutline import library

@@ -1,5 +1,6 @@
 """Exercise the Qt frontend without a display or a hardware cutter."""
 
+from dataclasses import replace
 import io
 import math
 import os
@@ -2664,6 +2665,17 @@ class TestQtDesignEditor(unittest.TestCase):
         self.assertEqual(paper_alpha(), 255)
         design.reveal_mat.setValue(60)
         self.assertEqual(paper_alpha(), round(255 * 0.4))
+
+    def test_orientation_turns_objects_with_the_page_only_when_ticked(self):
+        project = editor_model.Project(215.9, 279.4, (editor_model.Shape("Rectangle", 10, 20, 30, 40),))
+        design = self.editor(project)
+        design.orientation.setCurrentIndex(design.orientation.findData(False))
+        self.assertEqual(design.project, replace(project, width=279.4, height=215.9))
+        design.orientation.setCurrentIndex(design.orientation.findData(True))
+        design.rotate_objects.setChecked(True)
+        design.orientation.setCurrentIndex(design.orientation.findData(False))
+        self.assertEqual(design.project, editor_model.rotate_page(project, True))
+        self.assertEqual(design.orientation.currentData(), False)
 
     def test_library_saves_searches_inserts_and_recycles(self):
         from cutline import library
