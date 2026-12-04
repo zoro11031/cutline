@@ -3,6 +3,7 @@ import math
 import re
 import struct
 import unittest
+from collections import Counter
 
 from cutline import studio3_derived as D
 from cutline import studio3_document as W
@@ -68,7 +69,7 @@ class Studio3DocumentTest(unittest.TestCase):
         lens = [struct.unpack_from("<Q", d, 0x10 + 8 * i)[0] for i in range(14)]
         self.assertEqual(0x400 + sum(lens), len(d))
         doc_end = 0x400 + lens[0]
-        self.assertEqual(W._block_end(d, W.ROOT) <= doc_end, True)
+        self.assertLessEqual(W._block_end(d, W.ROOT), doc_end)
         self.assertEqual(struct.unpack_from("<i", d, W.LAYERS + 5)[0], len(SHAPES) + 1)
         # the root block still ends where the template's did, relative to the document end
         t_doc_end = 0x400 + struct.unpack_from("<Q", self.tpl, 0x10)[0]
@@ -79,15 +80,14 @@ class Studio3DocumentTest(unittest.TestCase):
         for old in W.TEMPLATE_IDS + (W.TEMPLATE_ROOT_UUID,):
             self.assertNotIn(old, d)
         self.assertNotIn(base64.b64encode(b'{"root_uuid":"' + W.TEMPLATE_ROOT_UUID)[:40], d)
-        ids = re.findall(rb"\x20\x00\x00\x00([0-9a-f]{32})", d)
-        shape_ids = ids  # every record id must be distinct from every other id kind
-        self.assertEqual(len(set(re.findall(rb"\x07\x00\x00\x00Polygon.{0,40}?\x20\x00\x00\x00([0-9a-f]{32})", d, re.S))),
-                         len(SHAPES))
-        self.assertTrue(shape_ids)
-        # same number of copies of each per-save id as the template had
-        for old in W.TEMPLATE_IDS:
-            n = self.tpl.count(old)
-            self.assertTrue(any(d.count(i) == n for i in set(ids)), old)
+        shape_ids = re.findall(rb"\x07\x00\x00\x00Polygon.{0,40}?\x20\x00\x00\x00([0-9a-f]{32})", d, re.S)
+        self.assertEqual(len(set(shape_ids)), len(SHAPES))
+        # each per-save id became one new id with as many copies as the template had, and the
+        # new ids are distinct from each other and from the shape ids
+        hexes = Counter(re.findall(rb"(?<![0-9a-f])[0-9a-f]{32}(?![0-9a-f])", d))
+        new = Counter({i: n for i, n in hexes.items() if i not in self.tpl and i not in shape_ids})
+        want = [self.tpl.count(i) for i in W.TEMPLATE_IDS + (W.TEMPLATE_ROOT_UUID,)]
+        self.assertEqual(sorted(new.values()), sorted(want))
 
     def test_two_documents_differ_in_ids(self):
         a, b = write_document(SHAPES), write_document(SHAPES)
@@ -96,7 +96,6 @@ class Studio3DocumentTest(unittest.TestCase):
 
     def test_serials_unique(self):
         d = write_document(SHAPES)
-        t = W._Template()
         serials = []
         end = W._block_end(d, W.LAYERS)
         o = W.LAYERS + 9
@@ -107,20 +106,15 @@ class Studio3DocumentTest(unittest.TestCase):
             o = W._block_end(d, o)
         self.assertEqual(len(serials), len(SHAPES) + 2)
         self.assertEqual(len(set(serials)), len(serials))
-        del t
 
     def test_root_bbox(self):
         d = write_document([rect(10, 20, 30, 40)])
-        ro = W.ROOT_OBJ - W.RECORD + W.RECORD  # root object comes after the records
-        grow = len(d) - len(self.tpl)
-        vals = {}
         # find it again: the 877-byte block after the record container
         o = W._block_end(d, W.LAYERS)
         idx = d.index(b"\x01\x6d\x03\x00\x00", o)
         for off, want in ((0x2CA, 30), (0x2D2, 10), (0x2DA, 40), (0x2DE, 20), (0x2EE, 25), (0x2F2, 40),
                           (0x2F6, 15), (0x302, 20)):
             self.assertAlmostEqual(struct.unpack_from("<f", d, idx + off)[0], want, places=4, msg=hex(off))
-        del ro, grow, vals
 
     def test_page_size(self):
         d = write_document([rect(10, 10, 20, 20)], page_mm=(215.9, 279.4))
@@ -217,7 +211,40 @@ class Studio3DocumentTest(unittest.TestCase):
 
     def test_rejects_bad_input(self):
         for bad in ([], [tuple(())], [tuple((Sub((V(0, 0),)),))],
-                    [tuple((Sub((V(0, 0), V(float("nan"), 1))),))]):
-            with self.assertRaises(Studio3Error):
+                    [tuple((Sub((V(0, 0), V(float("nan"), 1))),))],
+                    [rect(-5, 10, 20, 20)], [rect(10, -0.001, 20, 20)],          # above or left of the page
+                    [rect(-300, -300, 300.001, 300.001)],                        # once ran out of memory
+                    [rect(1e39, 0, 1, 1)], [rect(3e8, 0, 1, 1)],                 # past f32, past u32 units
+                    [tuple((Sub((V(0, 0), V("x", 1))),))],
+                    [tuple((Sub((V(0, 0), V(1, 1, (1, 2, 3)))),))]):
+            with self.subTest(bad=repr(bad)[:60]), self.assertRaises(Studio3Error):
                 write_document(bad)
+        for page in ((100, 100, 1), (100,), ("a", 100), 5):
+            with self.subTest(page=page), self.assertRaises(Studio3Error):
+                write_document([rect(10, 10, 20, 20)], page_mm=page)
+
+    def test_content_on_the_page_edges(self):
+        for shape in (tuple((Sub((V(0, 10), V(0, 100)), closed=False),)),     # left edge: max x = 0
+                      tuple((Sub((V(10, 0), V(100, 0)), closed=False),)),     # top edge: max y = 0
+                      tuple((Sub((V(0, 0), V(0, 0)), closed=False),))):      # zero length at the origin
+            with self.subTest(shape=shape):
+                self.assertEqual(len(read_document(write_document([shape]))[1]), 1)
+
+    def test_computed_12x12_page_is_the_mat(self):
+        media = lambda d: d[W.MEDIA_ID + 4:W.MEDIA_ID + 4 + struct.unpack_from("<I", d, W.MEDIA_ID)[0]]
+        self.assertEqual(media(write_document([rect(10, 10, 20, 20)], page_mm=(12 * 25.4, 12 * 25.4))), b"auto:auto")
+
+    def test_read_refuses_truncated_documents(self):
+        d = write_document(SHAPES)
+        for n in (100, 0x800, len(d) // 2, len(d) - 1):
+            with self.subTest(n=n), self.assertRaises(Studio3Error):
+                read_document(d[:n])
+        # full size, but one record's page path claims 10**6 subpaths
+        o, end = W.LAYERS + 9, W._block_end(d, W.LAYERS)
+        while o < end:
+            bad = bytearray(d)
+            struct.pack_into("<i", bad, W._block_end(d, o + 6) + 65 + 5, 10 ** 6)
+            with self.subTest(record=hex(o)), self.assertRaises(Studio3Error):
+                read_document(bytes(bad))
+            o = W._block_end(d, o)
 

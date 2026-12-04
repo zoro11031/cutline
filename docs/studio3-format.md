@@ -47,8 +47,8 @@ Blocks are `01 [u32 len] body`, ending at start + 1 + len.
 | 0x40D | root block | length kept in step with every insertion (verified: T3 without it, "could not be loaded") |
 | 0x44F | page-setup block | length follows the media id |
 | 0x47D | f32 page width, height (mm) | verified (Letter page opens as Letter) |
-| 0x499 | f32 page top-left on the mat, centred: ((304.8-w)/2, (304.8-h)/2) | from 3 Studio samples |
-| 0x51B | u32 len + media id: `auto:auto` (12x12), `constant:letter`, empty for custom | writer writes empty (custom), as Studio does |
+| 0x499 | f32 page top-left on the mat, centred: ((mat w - w)/2, (mat h - h)/2), e.g. 304.8 or 609.6 | from 3 Studio samples |
+| 0x51B | u32 len + media id: `auto:auto` (12x12), `constant:letter`, empty for custom | writer writes `auto:auto` for a full 12x12 page on the 12x12 mat, else empty (custom); for Letter Studio writes `constant:letter` |
 | media end | `01 a4 ..` block: cut-margin box 10,10,w-10,h-10 at +0x27 (w-10, h-10) | from 3 Studio samples |
 | 0x4AE, +0x3A | mat name "12x12" / "12x24" (twice per page-setup copy) | verified (12x24 document opens on the 12x24 mat) |
 | 0x4B3 | f32 mat outer size: mat + (20, 40) mm | from 12x12 and 12x24 samples |
@@ -83,13 +83,13 @@ Five ids (document x4, layer group x3 incl. `@surf:<id>`, Layer 1, Layer 0, root
 (CSV + three base64 copies) change on every save; the writer replaces every copy with fresh random hex.
 Each shape record gets its own id and a serial above every serial in the template.
 
-## Derived sections (studio3_writer/derived.py)
+## Derived sections (cutline/studio3_derived.py)
 
 | Section | Content | Match against Studio |
 |---|---|---|
 | 0x38 / 0x40 | cut commands, each byte XOR 0xA9, separated by 0x03: `FN0 TB50,0 \30,30 Z<h-30>,<w-30>` (20 units/mm, y first), paths as `M`+`E` (relative, max 21 pairs per E) and `BZ0/1` (absolute cubic), `L0 \0,0 M0,0 ...`; 0x40 wraps the same paths in `TG1`/`TG2` (mat) `J1 ... J0` | byte-exact on every Studio sample (cut order rules in derived.py) |
 | 0x30 | 98 x u32: [0] len(0x38), [1..4] content box floor(mm*20), [5..8] Z, [21] has shapes, [96] mat | byte-exact on every sample |
-| root object +0x2CA | content box as a matrix + centre + half axes | exact except 8 ulp in one field on 2 samples |
+| root object +0x2CA | content box as a matrix + centre + half axes | byte-exact on every sample |
 | 0x28 | 124x172 RGB565 cutter preview, rotated | placement solved, pixel values approximate |
 | 0x20 | 512x512 RGBA PNG thumbnail | placement and style match, not pixel-exact |
 

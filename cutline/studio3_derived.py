@@ -142,7 +142,7 @@ def cut_order(shapes):
     (document order on a tie) and fixes its start; then, before cutting it, it cuts nearest-first any
     subpath that lies inside its bounding box without being wholly inside it (19; one sample), and
     finally cuts it from the start fixed when it was picked. The pen rests where the last cut ended.
-    Exact on all 19 samples."""
+    Exact on all 20 samples."""
     # 18: a zero-length subpath (both points equal) is not cut at all. shortcut: judged on the
     # rounded cutter units; whether a zero-length subpath on the page is also dropped, or only one
     # off the page as in 18, is unsampled.
@@ -363,7 +363,7 @@ def _fit(shapes, W, H, rotate, margin=0.0):
     """Scale and offsets of Studio's content fit: the box (0,0)-(xmax,ymax) of the page,
     scaled to the canvas and centred on the short axis; the preview is rotated (page x up)."""
     b = bounds(shapes)
-    x1, y1 = b[2], b[3]
+    x1, y1 = b[2] or 1.0, b[3] or 1.0   # content on the page's left or top edge: any scale fits a 0 axis
     if rotate:     # preview: canvas x <- page y, canvas y <- -page x
         s = min((W - margin) / y1, (H - margin) / x1)
         ox, oy = (W - s * y1) / 2, (H + s * x1) / 2
@@ -383,7 +383,7 @@ def preview_rgb565(shapes, page):
     W, H = PREVIEW_W, PREVIEW_H
     if not shapes or bounds(shapes) is None:
         return b'\xff' * (W * H * 2)
-    # fitted by grid search over 02-08 (fitprev2.py): scale to (W-1, H-1), a quarter pixel left,
+    # fitted offline by grid search over samples 02-08 (the script is not kept): scale to (W-1, H-1), a quarter pixel left,
     # a 0.75 px line, ink where coverage >= 0.35
     m = _fit(shapes, W, H, True, margin=1.0)
     lines = [[(x - .25, y) for x, y in (m(*p) for p in pts)] for pts in _polylines(shapes)]
@@ -411,7 +411,7 @@ def thumbnail_png(shapes, size=512):
     rgba = bytearray(b'\xff' * (W * H * 4))
     if shapes and bounds(shapes) is not None:
         # measured on 02's edges (1.5 px profiles at 38.914 and 509.896): scale = (512 - 3.64) / extent,
-        # centred, then 0.28 px up-left; fitpng.py's grid search agrees (margin 4, shift -0.25)
+        # centred, then 0.28 px up-left; an offline grid search agrees (margin 4, shift -0.25)
         m = _fit(shapes, W, H, False, margin=3.64)
         lines = [[(x - .28, y - .28) for x, y in (m(*p) for p in pts)] for pts in _polylines(shapes)]
         cov = _coverage(W, H, lines, 1.5)

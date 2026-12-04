@@ -170,7 +170,7 @@ remain unidentified. Cutline rewrites coordinates in place without changing
 the file's length, so undecoded fields stay valid; the card count cannot
 change. Whether Studio opens a rewritten file has not been checked. The path-block
 encoder supports open and closed compound outlines and relative Bézier handles.
-`studio3_document.py` writes complete documents (any shapes, page size and mat) from
+`studio3_document.py` writes complete documents (any shapes on or right of and below the page origin, page size and mat) from
 one Studio-saved template; Studio 5.0.414 opened and re-saved them unchanged
 (2026-12-03). See [Writing `.studio3` documents](studio3-format.md).
 

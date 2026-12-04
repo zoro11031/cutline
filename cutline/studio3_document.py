@@ -54,10 +54,13 @@ def _block_end(d, o):
 
 
 def _f(v):
-    v = float(v)
-    if not math.isfinite(v):
-        raise Studio3Error(f"non-finite coordinate {v!r}")
-    return struct.pack("<f", v)
+    try:
+        v = float(v)
+        if math.isfinite(v):
+            return struct.pack("<f", v)
+    except (TypeError, ValueError, OverflowError):
+        pass
+    raise Studio3Error(f"coordinate {v!r} is not a finite f32 number")
 
 
 def _handle(h, flip):
@@ -67,11 +70,24 @@ def _handle(h, flip):
 
 
 def _check_shape(shape):
+    """Every value is checked here, before derived code reads any of it."""
     if not shape:
         raise Studio3Error("a shape needs at least one subpath")
     for sp in shape:
         if len(sp.vertices) < 2:
             raise Studio3Error("a subpath needs at least two vertices")
+        for v in sp.vertices:
+            for xy in (v.point, v.incoming, v.outgoing):
+                if xy is not None:
+                    if len(xy) != 2:
+                        raise Studio3Error(f"a point or handle needs two values, got {xy!r}")
+                    _f(xy[0]), _f(xy[1])
+    # The box at section 0x30 is u32 cutter units: content may run off the page's right or bottom
+    # (sample 18) but not above or left of it. shortcut: Studio's handling of negative coordinates
+    # is unsampled, so they are refused rather than guessed.
+    x0, y0, x1, y1 = _bounds(shape)
+    if x0 < 0 or y0 < 0 or max(x1, y1) * derived.UNITS >= 2 ** 32:
+        raise Studio3Error(f"shape box {x0, y0, x1, y1} mm lies outside 0 .. 2**32/{derived.UNITS} mm")
 
 
 def _local_geometry(shape) -> bytes:
@@ -171,7 +187,7 @@ class _Template:
         return bytes(rec)
 
 
-def write_document(shapes, page_mm=None, mat="12x12", template=TEMPLATE) -> bytes:
+def write_document(shapes, page_mm=None, mat="12x12") -> bytes:
     """Return the bytes of a .studio3 document holding these shapes.
 
     page_mm: (width, height) in millimetres, at most the mat; None makes the page the mat's size.
@@ -179,13 +195,17 @@ def write_document(shapes, page_mm=None, mat="12x12", template=TEMPLATE) -> byte
     """
     if mat not in MATS:
         raise Studio3Error(f"mat must be one of {sorted(MATS)}")
-    page_mm = tuple(page_mm) if page_mm is not None else MATS[mat]
+    try:
+        w, h = page_mm if page_mm is not None else MATS[mat]
+        page_mm = (float(w), float(h))
+    except (TypeError, ValueError) as e:
+        raise Studio3Error(f"page_mm must be (width, height) in mm, got {page_mm!r}") from e
     shapes = list(shapes)
     if not shapes:
         raise Studio3Error("at least one shape is required")
     for s in shapes:
         _check_shape(s)
-    t = _Template(template)
+    t = _Template()
     out = bytearray(t.d)
     _fresh_ids(out)
     _root_bbox(out, shapes)                       # template coordinates: before any splice
@@ -267,7 +287,7 @@ def _set_page(out: bytearray, page, mat) -> bytearray:
     """Page size and mat in all three copies, as Studio writes them: copies 1 and 2 hold the page
     centred on the mat, copy 3 the mat itself; all three carry the page's cut-margin box. Only
     copy 1 names the media; a custom size is an empty name there, 'auto:auto' elsewhere."""
-    w, h = (float(v) for v in page)
+    w, h = page
     mw, mh = MATS[mat]
     if not (0 < w <= mw and 0 < h <= mh):
         raise Studio3Error(f"page {w}x{h} mm does not fit the {mat} mat ({mw}x{mh} mm)")
@@ -284,7 +304,7 @@ def _set_page(out: bytearray, page, mat) -> bytearray:
         if out[margin:margin + 2] != b"\x01\xa4":
             raise Studio3Error("page-setup copy is not laid out as expected")
         struct.pack_into("<2f", out, margin + 0x27, w - 10, h - 10)
-    if (w, h) != MATS["12x12"] or mat != "12x12":
+    if struct.pack("<2f", w, h) != struct.pack("<2f", *MATS["12x12"]) or mat != "12x12":   # as stored
         old = _u32(out, MEDIA_ID)
         out = out[:MEDIA_ID] + struct.pack("<I", 0) + out[MEDIA_ID + 4 + old:]
         for off in (PAGE_BLOCK, ROOT):
@@ -325,8 +345,16 @@ def _read_page_path(d, o):
 def read_document(data: bytes):
     """(page_mm, shapes): walks the record container the way write_document lays it out.
     Records with no geometry (Studio's layer records) are skipped."""
-    if not data.startswith(MAGIC):
+    if not data.startswith(MAGIC) or len(data) < 0x400:
         raise Studio3Error("not a silhouette05 document")
+    _sections(data)                               # refuses a truncated file
+    try:
+        return _read_records(data)
+    except (struct.error, IndexError) as e:
+        raise Studio3Error(f"document is not laid out as write_document writes it: {e}") from e
+
+
+def _read_records(data):
     page = struct.unpack_from("<2f", data, PAGE_WH)
     layers = LAYERS + _u32(data, MEDIA_ID) - len(b"auto:auto")   # the media id moves what follows
     end = _block_end(data, layers)
