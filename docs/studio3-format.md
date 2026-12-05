@@ -94,30 +94,33 @@ Studio re-saved a document the writer styled this way with every value kept
 Studio 5 has no per-shape cut switch. Send's "Cut by Line Color" keeps one per line colour, and it
 exists in a document only once the document has been through Send in that mode. Measured with three saves of
 the two-rect style fixture through Send (both on, blue off, red off) and three of a single black square
-(Design re-save, on, off). The writer reproduces both cut-off saves in every field below
-(tests/fixtures/studio3/studio5-style/*-cut-off-by-studio).
+(Design re-save, on, off). The three cut-off saves are committed
+(tests/fixtures/studio3/studio5-style/*-cut-off-by-studio), and the writer reproduces each of them in every field
+below.
 
 - **The cut-settings map** (template 0x1023): `01 [u32 len] [u32 mode] 00 [u32 entries - 1]`, then entries
   `[u32 klen] key [u32 elen] body`, where elen counts its own 4 bytes, then a byte, `[u32 len]` and the current key.
   Standard mode: mode 4, ten `layer_@c…`/`layer_@weed:` entries, current key `01` + `@cper:`.
 - **"Cut by Line Color"** sets mode 2, appends one 326-byte entry per line colour present, keyed
   `layer_@line:RRGGBB` (upper-case hex of the RGB, alpha left out), and makes the current key `00` + `@line:RRGGBB`
-  (the row last clicked). The entries are byte-identical apart from the colour, which appears twice, and the cut
+  (the row last clicked: in all three saves the colour switched off, so the writer names the last colour that is
+  off). The entries are byte-identical apart from the colour, which appears twice, and the cut
   byte at entry offset 77 (`01` cut, `00` don't). Studio always keeps an FF0000 entry, cut on, even with no red
-  shape: it comes first in both Send saves, and when Studio re-saved a writer document whose table lacked one, it
-  appended one. The writer puts FF0000 first, then the other colours in order of first appearance. The order of
-  several non-red colours is unsampled.
+  shape: it comes first in all three Send saves, and when Studio re-saved a writer document whose table lacked one,
+  it appended one (fixture one-square-written-cut-off-resaved-by-studio). The writer puts FF0000 first, then the
+  other colours in order of first appearance. The order of several non-red colours is unsampled.
 - **Each shape's record**: the first of the 5 bytes after its transform goes from `02` to `01`, for every shape,
-  whether its colour is cut or not. A Design re-save puts it back to `02` and keeps the table, so it records the
-  page last used, not a setting.
-
-Round trip: Studio opened two writer documents with a colour switched off (two rects, blue off; one black square)
-and re-saved them. It kept every flag, mode 2 and sections 0x30/0x38/0x40, so it cut what the writer said to cut.
+  whether its colour is cut or not. A Design re-save puts it back to `02` and keeps the table (same fixture), so
+  it records the page last used, not a setting.
 - **What Studio derives for cutting uses only the shapes whose colour cuts**: sections 0x30, 0x38 and 0x40 and the
   root object's cached box (at +0x2CA) all match `studio3_derived` run on those shapes alone; with nothing cut they
   are the empty-document values. The thumbnail (0x20) and preview (0x28) still draw every shape.
 - Not reproduced: a view float at 0x677 (1.0 to about 0.64, Send's zoom) and the Standard-mode entries' small
   differences between Design re-saves and the template.
+
+Round trip: Studio opened two writer documents with a colour switched off (two rects with blue off; one black
+square) and re-saved them. It kept every cut flag, mode 2 and sections 0x30/0x38/0x40: Studio reads the table the
+writer writes. The square's re-save is committed and tested. No such document has been cut on a cutter.
 
 The writer leaves the map alone unless some Style has `cut=False`, so documents where everything is cut are
 unchanged.

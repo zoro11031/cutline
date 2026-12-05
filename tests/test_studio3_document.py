@@ -305,15 +305,16 @@ CUT_OFF_FIXTURES = {i: STYLE_FIXTURE.with_name(f"two-styled-rects-{c}-cut-off-by
                     for i, c in ((0, "blue"), (1, "red"))}
 # One black square through Send, its cut switched off (the predecessor's sample; cutline#6).
 SQUARE_CUT_OFF = STYLE_FIXTURE.with_name("one-square-cut-off-by-studio.studio3")
+# write_document([rect(30, 30, 50, 50)], styles=[Style(cut=False)]), opened and re-saved by Studio 5.0.414 in Design.
+SQUARE_WRITTEN_RESAVED = STYLE_FIXTURE.with_name("one-square-written-cut-off-resaved-by-studio.studio3")
 
 
 def cut_fields(d, n=2):
-    """What a cut setting changes: the cut-settings map's mode and count, its line-colour entries (the current
-    key's colour, which is only the row last clicked, left out), each shape's cut mode, the root object's
-    cached box and the sections Studio derives from what it cuts."""
+    """What a cut setting changes: the cut-settings map's mode and count, its line-colour entries and current
+    key, each shape's cut mode, the root object's cached box and the sections Studio derives from what it cuts."""
     o = d.index(b"layer_@cnon:") - 18
     m = d[o:W._block_end(d, o)]
-    lines = m[m.index(b"\x12\x00\x00\x00layer_@line:"):-6]
+    lines = m[m.index(b"\x12\x00\x00\x00layer_@line:"):]
     root = d.index(bytes.fromhex("25ae0100")) - 0xB + D.ROOT_BBOX_OFFSET
     modes, r = [], W.RECORD
     for _ in range(n):
@@ -347,10 +348,32 @@ class CutTest(unittest.TestCase):
         self.assertNotEqual(blue[2], red[2])
         self.assertNotEqual(blue[6], red[6])
 
-    def test_everything_cut_writes_no_table(self):
+    def test_everything_cut_leaves_the_template_standard_mode(self):
         d = write_document(self.shapes, styles=STYLES)
         self.assertNotIn(b"layer_@line:", d)
-        self.assertEqual(len(d), len(write_document(self.shapes, styles=[dataclasses.replace(s, cut=True) for s in STYLES])))
+        tpl = W.TEMPLATE.read_bytes()
+        cut_map = lambda b, o: b[o:W._block_end(b, o)]
+        self.assertEqual(cut_map(d, d.index(b"layer_@cnon:") - 18), cut_map(tpl, W.CUT_MAP))
+        r = W.RECORD
+        for _ in self.shapes:
+            self.assertEqual(d[W._block_end(d, r + 6) + 60], 2)
+            r = W._block_end(d, r)
+
+    def test_cut_off_keeps_the_root_block_and_sections_consistent(self):
+        d = write_document(SHAPES, styles=[W.Style(), W.Style(line_rgba=(0, 0, 1, 1), cut=False), W.Style(), W.Style()])
+        tpl = W.TEMPLATE.read_bytes()
+        doc_end, t_doc_end = (0x400 + struct.unpack_from("<Q", b, 0x10)[0] for b in (d, tpl))
+        self.assertEqual(doc_end - W._block_end(d, W.ROOT), t_doc_end - W._block_end(tpl, W.ROOT))
+        self.assertEqual(0x400 + sum(len(s) for s in W._sections(bytearray(d))), len(d))
+        self.assertEqual(read_document(d)[1], read_document(write_document(SHAPES))[1])
+
+    def test_studio_keeps_a_written_cut_off(self):
+        d = SQUARE_WRITTEN_RESAVED.read_bytes()
+        flags = [(m.group(1), d[m.start() - 4 + W.LINE_ENTRY_CUT]) for m in re.finditer(rb"layer_@line:([0-9A-F]{6})", d)]
+        self.assertEqual(flags, [(b"000000", 0), (b"FF0000", 1)], "Studio appends the FF0000 entry a table lacks")
+        sec = W._sections(bytearray(d))
+        self.assertEqual((sec[4], sec[5], sec[6]), (D.bbox_array([], (304.8, 304.8)), *D.cut_streams([], (304.8, 304.8))))
+        self.assertEqual(d[W._block_end(d, W.RECORD + 6) + 60], 2, "a Design save puts the shape's cut mode back to 02")
 
     def test_nothing_cut_leaves_empty_cut_data_and_the_drawing(self):
         styles = [dataclasses.replace(s, cut=False) for s in STYLES]

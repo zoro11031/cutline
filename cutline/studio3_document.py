@@ -316,6 +316,8 @@ def _cut_by_line_colour(out: bytearray, cut_by_colour: dict) -> None:
     """Send's "Cut by Line Color" table: one entry per line colour, appended to the cut-settings map,
     then the map's current key names a colour instead of Standard's "@cper:"."""
     entry = LINE_ENTRY.read_bytes()
+    if len(entry) != 326 or entry.count(b"line:000000") != 2 or entry[LINE_ENTRY_CUT] != 1:
+        raise Studio3Error(f"{LINE_ENTRY.name} is not the 000000 entry Studio wrote")
     # Studio always keeps an FF0000 entry (cut, unless a red shape says otherwise), first in its Send saves, and adds
     # it to a table that lacks one. shortcut: the other colours' order is unsampled (each sample had one); they go
     # in order of first appearance. Get a 3-colour Send sample if a reader turns out to care.
@@ -323,10 +325,12 @@ def _cut_by_line_colour(out: bytearray, cut_by_colour: dict) -> None:
     keys = list(cut_by_colour)
     new = bytearray()
     for k in keys:
-        e = bytearray(entry.replace(b"000000", k.encode()))
+        e = bytearray(entry.replace(b"line:000000", b"line:" + k.encode()))
         e[LINE_ENTRY_CUT] = cut_by_colour[k]
         new += e
-    new += b"\x00" + struct.pack("<I", 12) + b"@line:" + keys[-1].encode()
+    # The current key is the row last clicked; in each sample that was the colour switched off.
+    current = [k for k in keys if not cut_by_colour[k]][-1]
+    new += b"\x00" + struct.pack("<I", 12) + b"@line:" + current.encode()
     end = _block_end(out, CUT_MAP)
     out[end - 11:end] = new                      # replaces 01 [u32 6] "@cper:"
     grow = len(new) - 11
