@@ -117,6 +117,61 @@ class TestEditorModel(unittest.TestCase):
         choose(True, True)
         self.assertEqual(history.current, portrait)
 
+    def test_page_turn_after_undo_takes_the_turn_of_the_project_it_was_edited_from(self):
+        portrait = editor_model.Project(215.9, 279.4, (editor_model.Shape("Rectangle", 10, 20, 30, 40),))
+
+        def session(before_open=None):
+            history = editor_model.History(portrait)
+            if before_open:
+                before_open(history)
+            turn = editor_model.PageTurn(history.current, history)
+
+            def choose(as_portrait, ticked):
+                history.commit(turn.apply(history.current, as_portrait, ticked))
+                turn.record(history.current)
+            return history, choose
+
+        def nudge(history):
+            moved = history.current.shapes[0]
+            history.commit(replace(history.current, shapes=(replace(moved, x=moved.x + 1),)))
+
+        def state(history):
+            return history.current.width > history.current.height, history.current.shapes[0].rotation
+
+        # A: turned, undone back to the opening page, an edit, then Landscape with the box still ticked: turned.
+        history, choose = session()
+        choose(False, False)
+        choose(False, True)
+        history.undo()
+        history.undo()
+        nudge(history)
+        choose(False, True)
+        self.assertEqual(state(history), (True, 90))
+        # B: an edit made before the turn, then the turn undone and done again: turned once.
+        history, choose = session()
+        nudge(history)
+        choose(False, True)
+        history.undo()
+        choose(False, True)
+        self.assertEqual(state(history), (True, 90))
+        # C: an edit from before Page Setup opened, then the turn undone past nothing it knows: turned once.
+        history, choose = session(before_open=nudge)
+        choose(False, True)
+        history.undo()
+        history.undo()
+        choose(False, True)
+        self.assertEqual(state(history), (True, 90))
+        # E: untick undone (turned again), an edit, then Portrait unticked turns back; Landscape ticked turns once.
+        history, choose = session()
+        choose(False, True)
+        choose(False, False)
+        history.undo()
+        nudge(history)
+        choose(True, False)
+        self.assertEqual(state(history), (False, 0))
+        choose(False, True)
+        self.assertEqual(state(history), (True, 90))
+
     def test_page_rotation_repositions_geometry_and_swaps_dimensions(self):
         shape = editor_model.Shape("Rectangle", 30, 40, 20, 10, holder=2, line_style="dashed")
         project = editor_model.Project(200, 100, (shape,))

@@ -1099,6 +1099,12 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertEqual(design.project, editor_model.rotate_page(project, True))
         design.rotate_objects.set_active(False)
         self.assertEqual(design.project, landscape)
+        design.open_page_setup()  # raised again while open: it still remembers the portrait it opened with
+        design.rotate_objects.set_active(True)
+        self.assertEqual(design.project, editor_model.rotate_page(project, True))
+        design.rotate_objects.set_active(False)
+        design.panel_windows['page'].close()  # closed
+        self.assertNotIn('page', design.shown_panels())
         design.open_page_setup()  # opened again: the page as it is now is the one to turn from
         design.rotate_objects.set_active(True)
         self.assertEqual(design.project, landscape)
@@ -1115,6 +1121,22 @@ class TestDesignWorkspace(unittest.TestCase):
         design.rotate_objects.set_active(True)
         self.assertEqual(design.project, replace(project, width=279.4, height=215.9))
         self.assertFalse(design.rotate_objects.get_active())
+
+    def test_a_refused_untick_leaves_the_box_ticked(self):
+        project = editor_model.Project(215.9, 279.4, (editor_model.Shape('Rectangle', 10, 20, 30, 40),))
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        design.history = editor_model.History(project)
+        design.refresh_objects(())
+        design.open_page_setup()
+        design.orientation.set_selected(1)
+        design.rotate_objects.set_active(True)
+        moved = design.project.shapes[0]
+        design.history.commit(replace(design.project, shapes=(replace(moved, y=1000),)))
+        design.rotate_objects.set_active(False)
+        self.assertEqual(design.project.shapes[0].rotation, 90)
+        self.assertTrue(design.rotate_objects.get_active())
 
     def test_a_refused_turn_keeps_showing_the_page_orientation(self):
         win = self.make_window()

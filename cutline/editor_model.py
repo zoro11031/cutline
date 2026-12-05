@@ -290,16 +290,22 @@ def page_orientation(project, portrait, rotate, origin_portrait, turned):
 class PageTurn:
     """What Page Setup remembers while it is open: the orientation it opened with, and whether the objects of each
     project it has produced are turned. Undo and redo bring back a project it has seen, so the turn comes back with
-    it; any other edit keeps the turn as it was, since only an orientation change turns objects. `history` is the
-    document's: another document (a new History) starts a new PageTurn."""
+    it; an edit keeps the turn of the project it was made on, since only an orientation change turns objects.
+    `history` is the document's: another document (a new History) starts a new PageTurn."""
 
     def __init__(self, project, history=None):
         self.origin, self.turned, self.history = project.width <= project.height, False, history
         self._seen = [(project, False)]   # the projects themselves, so `is` never matches a recycled id
 
+    def turn_of(self, project):
+        """Whether `project`'s objects are turned: its own record, else that of the newest project it was edited from
+        (the History's past, undone steps already off it), else not turned."""
+        chain = (project, *reversed(self.history.past)) if self.history and project is self.history.current else (project,)
+        return next((turned for p in chain for seen, turned in reversed(self._seen) if seen is p), False)
+
     def apply(self, project, portrait, rotate):
         """The project for this orientation and box; page_orientation's ValueError on a refused turn."""
-        self.turned = next((turned for seen, turned in reversed(self._seen) if seen is project), self.turned)
+        self.turned = self.turn_of(project)
         result, turned = page_orientation(project, portrait, rotate, self.origin, self.turned)
         self.turned = turned
         return result

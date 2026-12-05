@@ -4173,7 +4173,8 @@ class Design(QWidget):
     _page_turn = None   # model.PageTurn: what Page Setup remembers from when it was opened
 
     def open_page_setup(self):
-        self._page_turn = model.PageTurn(self.project, self.history)
+        if "page" not in self.dock.shown():   # opened, not raised again: what it remembers starts here
+            self._page_turn = model.PageTurn(self.project, self.history)
         self.dock.open("page")
 
     def change_orientation(self, *_args):
@@ -4181,9 +4182,9 @@ class Design(QWidget):
             self.turn_page()
 
     def change_rotate_objects(self, checked):
-        if not self.loading and not self.turn_page() and checked:
+        if not self.loading and not self.turn_page():
             self.loading = True   # a refused turn: the box says what the objects are, not what was asked
-            self.rotate_objects.setChecked(False)
+            self.rotate_objects.setChecked(not checked)
             self.loading = False
 
     def turn_page(self):

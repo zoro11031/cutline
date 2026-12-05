@@ -2730,6 +2730,12 @@ class TestQtDesignEditor(unittest.TestCase):
         self.assertEqual(design.project, editor_model.rotate_page(project, True))
         design.rotate_objects.setChecked(False)
         self.assertEqual(design.project, landscape)
+        design.open_page_setup()  # raised again while open: it still remembers the portrait it opened with
+        design.rotate_objects.setChecked(True)
+        self.assertEqual(design.project, editor_model.rotate_page(project, True))
+        design.rotate_objects.setChecked(False)
+        design.dock.window("page").reject()  # closed
+        self.assertNotIn("page", design.dock.shown())
         design.open_page_setup()  # opened again: the page as it is now is the one to turn from
         design.rotate_objects.setChecked(True)
         self.assertEqual(design.project, landscape)
@@ -2742,6 +2748,18 @@ class TestQtDesignEditor(unittest.TestCase):
         design.rotate_objects.setChecked(True)
         self.assertEqual(design.project, replace(project, width=279.4, height=215.9))
         self.assertFalse(design.rotate_objects.isChecked())
+
+    def test_a_refused_untick_leaves_the_box_ticked(self):
+        project = editor_model.Project(215.9, 279.4, (editor_model.Shape("Rectangle", 10, 20, 30, 40),))
+        design = self.editor(project)
+        design.open_page_setup()
+        design.orientation.setCurrentIndex(design.orientation.findData(False))
+        design.rotate_objects.setChecked(True)
+        moved = design.project.shapes[0]
+        design.history.commit(replace(design.project, shapes=(replace(moved, y=1000),)))
+        design.rotate_objects.setChecked(False)
+        self.assertEqual(design.project.shapes[0].rotation, 90)
+        self.assertTrue(design.rotate_objects.isChecked())
 
     def test_a_refused_turn_keeps_showing_the_page_orientation(self):
         project = editor_model.Project(215.9, 279.4, (editor_model.Shape("Rectangle", 900, -990, 30, 40),))

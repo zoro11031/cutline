@@ -2721,7 +2721,8 @@ class DesignWorkspace:
     _page_turn = None   # editor_model.PageTurn: what Page Setup remembers from when it was opened
 
     def open_page_setup(self):
-        self._page_turn = editor_model.PageTurn(self.project, self.history)
+        if 'page' not in self.shown_panels():   # opened, not raised again: what it remembers starts here
+            self._page_turn = editor_model.PageTurn(self.project, self.history)
         self.open_panel('page')
 
     def change_orientation(self, *_args):
@@ -2729,9 +2730,9 @@ class DesignWorkspace:
             self.turn_page()
 
     def change_rotate_objects(self, *_args):
-        if not self.loading and not self.turn_page() and self.rotate_objects.get_active():
+        if not self.loading and not self.turn_page():
             self.loading = True   # a refused turn: the box says what the objects are, not what was asked
-            self.rotate_objects.set_active(False)
+            self.rotate_objects.set_active(not self.rotate_objects.get_active())
             self.loading = False
 
     def turn_page(self):
