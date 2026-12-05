@@ -90,13 +90,14 @@ def _cost(p, v, w):
 
 
 def _start(sub, p, w=START_WEIGHT):
-    """(cost, (closed, verts, start)). Closed: the cheapest vertex by weight w; on an exact tie the lower one
-    (larger y), then on a clockwise subpath (y down) the larger x, on an anticlockwise one the smaller x: the
-    bottom vertex the outline reaches first along that edge (13, 16; tie probes 36-38).
+    """(cost, (closed, verts, start)). Closed: the cheapest vertex by weight w; on an exact tie the larger y,
+    then the larger x if the subpath winds clockwise (y down; positive signed anchor area), else the smaller x
+    (13, 16 and probes 36-41; 40 and 41 separate winding from triangle vs square).
     Open: the cheaper end, reversed when that is the last vertex (11, 13, 15)."""
     closed, vs = sub
     if closed:
-        # shortcut: winding from the anchors only (handles ignored); a curve-only tie is unsampled
+        # shortcut: winding from the anchors only (handles ignored; zero area counts as anticlockwise);
+        # a tie on a curve-only or self-intersecting subpath is unsampled
         cw = sum(vs[i][0] * vs[(i + 1) % len(vs)][1] - vs[(i + 1) % len(vs)][0] * vs[i][1] for i in range(len(vs))) > 0
         k = min(range(len(vs)), key=lambda k: (_cost(p, vs[k], w), -cu(vs[k][1]), -cu(vs[k][0]) if cw else cu(vs[k][0])))
         return _cost(p, vs[k], PICK_WEIGHT), (True, vs, k)
@@ -155,7 +156,7 @@ def cut_order(shapes):
     centroid-inside rule), and if it cut any, it chooses the picked one's start again from the pen with
     the pick weight (probes 29-35). The pen rests where the last cut ended.
     An island inside a hole waits like any other content: its container's hole is cut after it (39).
-    Exact on 38 of 39 samples (20 documents Studio saved, 19 probes it re-saved). The exception is 19,
+    Exact on 40 of 41 samples (20 documents Studio saved, 21 probes it re-saved). The exception is 19,
     where Studio keeps the start the octagon had when picked: ten probes, including its own cluster
     entered the same way (35), choose again, and the cause was not found (cutline#5).
     """

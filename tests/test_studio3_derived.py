@@ -117,7 +117,7 @@ def iou(a, b):
 
 class Studio3DerivedTest(unittest.TestCase):
     def setUp(self):
-        self.assertEqual(len(SAMPLES), 39)
+        self.assertEqual(len(SAMPLES), 41)
 
     def each(self):
         for name in SAMPLES:
