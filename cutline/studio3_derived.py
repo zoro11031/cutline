@@ -76,7 +76,8 @@ def _area(vs):
 #   (19's cluster turned 180 deg, entered as in 19) needs >= 2.03; the fixtures allow 2.03..2.09, and the
 #   ladder re-saves that are not fixtures put the crossover below 2.05, so 2.04.
 # - START_WEIGHT chooses WHERE a closed subpath starts: sample 15's 120-gon starts where only 1.711..1.826 put it.
-# Which weight chooses an OPEN path's starting end is unmeasured: no sample decides it (START is used).
+# An OPEN path's starting end is chosen with PICK_WEIGHT: probes 42 and 43 (one line, both vertex orders) start
+#   at the end only a weight of 1.9 or more prefers.
 PICK_WEIGHT = 2.04
 START_WEIGHT = 1.79
 
@@ -101,7 +102,7 @@ def _start(sub, p, w=START_WEIGHT):
         cw = sum(vs[i][0] * vs[(i + 1) % len(vs)][1] - vs[(i + 1) % len(vs)][0] * vs[i][1] for i in range(len(vs))) > 0
         k = min(range(len(vs)), key=lambda k: (_cost(p, vs[k], w), -cu(vs[k][1]), -cu(vs[k][0]) if cw else cu(vs[k][0])))
         return _cost(p, vs[k], PICK_WEIGHT), (True, vs, k)
-    if _cost(p, vs[-1], w) < _cost(p, vs[0], w):
+    if _cost(p, vs[-1], PICK_WEIGHT) < _cost(p, vs[0], PICK_WEIGHT):   # open ends: the pick weight (42, 43)
         return _cost(p, vs[-1], PICK_WEIGHT), (False, _rev(vs), 0)
     return _cost(p, vs[0], PICK_WEIGHT), (False, vs, 0)
 
@@ -156,7 +157,7 @@ def cut_order(shapes):
     centroid-inside rule), and if it cut any, it chooses the picked one's start again from the pen with
     the pick weight (probes 29-35). The pen rests where the last cut ended.
     An island inside a hole waits like any other content: its container's hole is cut after it (39).
-    Exact on 40 of 41 samples (20 documents Studio saved, 21 probes it re-saved). The exception is 19,
+    Exact on 42 of 43 samples (20 documents Studio saved, 23 probes it re-saved). The exception is 19,
     where Studio keeps the start the octagon had when picked: ten probes, including its own cluster
     entered the same way (35), choose again, and the cause was not found (cutline#5).
     """

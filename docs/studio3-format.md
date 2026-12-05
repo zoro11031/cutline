@@ -109,7 +109,7 @@ Each shape record gets its own id and a serial above every serial in the templat
 
 Studio regenerates the cut streams whenever it saves or sends; Cutline writes them so
 that a file is consistent before Studio has touched it. Rules, measured against Studio's
-output and exact on 40 of 41 fixtures (the exception is below):
+output and exact on 42 of 43 fixtures (the exception is below):
 
 - Subpaths are ordered individually, not by shape. A closed subpath waits until every
   subpath lying wholly inside it (boundary included) has been cut, an island inside a hole
@@ -120,7 +120,7 @@ output and exact on 40 of 41 fixtures (the exception is below):
   subpath is next (the fixtures allow 2.03–2.09, fixture 35 setting the floor; ladder
   re-saves that are not fixtures put the main geometry's crossover between 2.0 and 2.05), and w = 1.79 picks where a closed
   subpath starts (sample 15's 120-gon allows only 1.711–1.826). One weight cannot do
-  both. Which one picks an open path's starting end is unmeasured (1.79 is used).
+  both. An open path's starting end is chosen with the pick weight (fixtures 42, 43).
 - A closed subpath starts at its cheapest vertex. On an exact tie: the larger y, then the
   larger x if the subpath winds clockwise (y down), else the smaller x (fixtures 13, 16,
   36-41; 40 and 41 are a clockwise triangle and an anticlockwise square, so it is the

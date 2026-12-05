@@ -14,7 +14,8 @@ SAMPLES = sorted(p.stem for p in FIXTURES.glob("*.studio3"))
 CUT_ORDER_PROBES = {"21-ladder-main-1.900-resaved-by-studio", "22-ladder-main-2.100-resaved-by-studio",
                     "23-ladder-mixed-1.900-resaved-by-studio", "24-ladder-mixed-2.100-resaved-by-studio",
                     "25-ladder-diag-1.900-resaved-by-studio", "26-ladder-diag-2.400-resaved-by-studio",
-                    "27-partial-vertex-resaved-by-studio"}
+                    "27-partial-vertex-resaved-by-studio",
+                    "42-openend-resaved-by-studio", "43-openend-reversed-resaved-by-studio"}
 # Studio keeps the octagon's pick-time start after a pre-cut here; ten probes (29-35, and three not kept as
 # fixtures) choose it again, so the model does, and 19's cut stream is pinned as differing (cutline#5).
 KNOWN_ORDER_EXCEPTIONS = {"19-H3-holdout-resaved-by-studio"}
@@ -117,7 +118,7 @@ def iou(a, b):
 
 class Studio3DerivedTest(unittest.TestCase):
     def setUp(self):
-        self.assertEqual(len(SAMPLES), 41)
+        self.assertEqual(len(SAMPLES), 43)
 
     def each(self):
         for name in SAMPLES:
@@ -156,7 +157,7 @@ class Studio3DerivedTest(unittest.TestCase):
                 got, want = D.preview_rgb565(shapes, page), section(d, 0x28)
                 self.assertEqual(len(got), len(want))
                 if name in CUT_ORDER_PROBES:
-                    continue    # probes of cut order, not ink: the approximate raster overlaps Studio's only 0.2..0.61
+                    continue    # probes of cut order, not ink: the approximate raster overlaps Studio's only 0.15..0.61
                 # core ink only: Studio adds an antialiased fringe the approximation does not draw
                 ink = lambda b: {i for i in range(0, len(b), 2) if b[i] <= 0xD6}
                 if not shapes:
