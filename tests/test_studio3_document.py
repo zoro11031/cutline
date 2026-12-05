@@ -1,4 +1,5 @@
 import base64
+import dataclasses
 import math
 import pathlib
 import re
@@ -293,6 +294,81 @@ class StyleTest(unittest.TestCase):
         for bad in ([W.Style(line_rgba=(1, 0, 0))], [W.Style(line_rgba=(2, 0, 0, 1))], [W.Style(line_width_mm=-1)],
                     [W.Style(line_width_mm=float("nan"))], [W.Style(line_width_mm="1")], [W.Style(fill_rgba=(0, 0, 0))],
                     [W.Style(line_width_mm=True)], [W.Style(line_width_mm=1e300)], [W.Style(line_rgba="0001")],
-                    [W.Style(line_rgba=(True, 0, 0, 1))], [None], [{"line_rgba": (0, 0, 0, 1)}], [W.Style(), W.Style()]):
+                    [W.Style(line_rgba=(True, 0, 0, 1))], [None], [{"line_rgba": (0, 0, 0, 1)}], [W.Style(), W.Style()],
+                    [W.Style(cut=0)], [W.Style(cut=None)]):
             with self.subTest(bad=bad), self.assertRaises(Studio3Error):
                 write_document(one, styles=bad)
+
+
+# Studio 5.0.414's saves of STYLE_FIXTURE after Send > "Cut by Line Color", with one colour's cut switched off (cutline#6).
+CUT_OFF_FIXTURES = {i: STYLE_FIXTURE.with_name(f"two-styled-rects-{c}-cut-off-by-studio.studio3")
+                    for i, c in ((0, "blue"), (1, "red"))}
+# One black square through Send, its cut switched off (the predecessor's sample; cutline#6).
+SQUARE_CUT_OFF = STYLE_FIXTURE.with_name("one-square-cut-off-by-studio.studio3")
+
+
+def cut_fields(d, n=2):
+    """What a cut setting changes: the cut-settings map's mode and count, its line-colour entries (the current
+    key's colour, which is only the row last clicked, left out), each shape's cut mode, the root object's
+    cached box and the sections Studio derives from what it cuts."""
+    o = d.index(b"layer_@cnon:") - 18
+    m = d[o:W._block_end(d, o)]
+    lines = m[m.index(b"\x12\x00\x00\x00layer_@line:"):-6]
+    root = d.index(bytes.fromhex("25ae0100")) - 0xB + D.ROOT_BBOX_OFFSET
+    modes, r = [], W.RECORD
+    for _ in range(n):
+        modes.append(d[W._block_end(d, r + 6) + 60])     # the byte after the record's transform
+        r = W._block_end(d, r)
+    sec = W._sections(bytearray(d))
+    return (m[5], m[10], lines, modes, d[root:root + 60], sec[4], sec[5], sec[6])
+
+
+class CutTest(unittest.TestCase):
+    shapes = [rect(20, 20, 60, 40), rect(120, 20, 40, 40)]
+
+    def test_cut_off_is_written_as_studio_keeps_it(self):
+        for i, path in CUT_OFF_FIXTURES.items():
+            with self.subTest(off=path.name):
+                styles = list(STYLES)
+                styles[i] = dataclasses.replace(styles[i], cut=False)
+                studio = cut_fields(path.read_bytes())
+                self.assertEqual(studio[2].count(b"layer_@line:"), 2)
+                self.assertEqual(cut_fields(write_document(self.shapes, styles=styles)), studio)
+
+    def test_one_black_square_cut_off_is_written_as_studio_keeps_it(self):
+        studio = SQUARE_CUT_OFF.read_bytes()
+        page, shapes = read_document(studio)
+        self.assertEqual(len(shapes), 1)
+        self.assertEqual(cut_fields(studio, 1)[2].count(b"layer_@line:"), 2, "Studio keeps an FF0000 entry too")
+        self.assertEqual(cut_fields(write_document(shapes, page, styles=[W.Style(cut=False)]), 1), cut_fields(studio, 1))
+
+    def test_the_fixtures_differ_in_what_is_cut(self):
+        blue, red = (cut_fields(p.read_bytes()) for p in CUT_OFF_FIXTURES.values())
+        self.assertNotEqual(blue[2], red[2])
+        self.assertNotEqual(blue[6], red[6])
+
+    def test_everything_cut_writes_no_table(self):
+        d = write_document(self.shapes, styles=STYLES)
+        self.assertNotIn(b"layer_@line:", d)
+        self.assertEqual(len(d), len(write_document(self.shapes, styles=[dataclasses.replace(s, cut=True) for s in STYLES])))
+
+    def test_nothing_cut_leaves_empty_cut_data_and_the_drawing(self):
+        styles = [dataclasses.replace(s, cut=False) for s in STYLES]
+        d = write_document(self.shapes, styles=styles)
+        sec = W._sections(bytearray(d))
+        plain = W._plain(self.shapes)
+        self.assertEqual((sec[5], sec[6]), D.cut_streams([], (304.8, 304.8)))
+        self.assertEqual(sec[4], D.bbox_array([], (304.8, 304.8)))
+        self.assertEqual(sec[2], D.thumbnail_png(plain))
+        self.assertEqual(read_document(d), read_document(write_document(self.shapes, styles=STYLES)))
+
+    def test_shapes_sharing_a_line_colour_must_agree_on_cut(self):
+        red = W.Style(line_rgba=(1, 0, 0, 1))
+        with self.assertRaises(Studio3Error):
+            write_document(self.shapes, styles=[red, dataclasses.replace(red, cut=False)])
+        d = write_document(self.shapes, styles=[dataclasses.replace(red, cut=False)] * 2)
+        self.assertEqual(d.count(b"layer_@line:FF0000"), 1)
+
+    def test_line_key_is_studios_hex(self):
+        self.assertEqual(W._line_key(STYLES[0].line_rgba), "1A66B2")      # Studio shows RGB(26, 102, 178)
+        self.assertEqual(W._line_key((1, 0, 0, 0.5)), "FF0000")

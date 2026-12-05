@@ -120,7 +120,7 @@ either frontend is partial.
 | Silhouette Studio | Cutline | |
 |---|---|---|
 | Open `.studio3` | Paths, compound paths, curves and page size; not registration, colours, images or effects | 🟡 |
-| Save `.studio3` | Complete documents: any shapes, curves, compound paths, page size, 12×12 or 12×24 mat; Studio 5.0.414 opens and re-saves them. No colours, fill, cut settings or layers yet | 🟡 |
+| Save `.studio3` | Complete documents: any shapes, curves, compound paths, page size, 12×12 or 12×24 mat; line colour, width and fill per shape; cut on/off per line colour (Send's "Cut by Line Color" table); Studio 5.0.414 opens and re-saves them and keeps the cut settings. No layers or material settings yet | 🟡 |
 | Import SVG (Designer edition) | SVG import with Inkscape layers and marks in Send. Both Design frontends let you pick an Inkscape page to open or import. | ✅ |
 | Import DXF | DXF import | ✅ |
 | Export DXF | DXF export with true arcs (Studio opens it 2.84% too large) | ✅ |

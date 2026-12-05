@@ -42,6 +42,12 @@ LINE_RGBA = 0x12        # 4 x f32 line colour, 0..1 (the template's: black)
 LINE_WIDTH = 0x26       # f32 line width in mm / 100 (2 pt is 0.0070556; the template's: 0, a hairline)
 FILL = 0x6C             # after the 2nd "rounded": 00 no fill, or 01 then 4 x f32 RGBA (16 more bytes)
 FILL_BLOCKS = (0x5, 0xB)  # the two blocks inside the properties block that enclose FILL, each [tag][u32 len]
+# Cut on/off is per line colour, in the table Send's "Cut by Line Color" adds to the cut-settings map (cutline#6):
+CUT_MAP = 0x1023        # cut-settings map: 01 [u32 len] [u32 mode] 00 [u32 entries - 1], entries, current key
+CUT_MODE_BY_LINE = 2    # the map's mode after "Cut by Line Color" (the template's 4 is Standard)
+LINE_ENTRY = TEMPLATE.parent / "line-cut-entry.bin"   # one colour's entry as Studio writes it, for 000000
+LINE_ENTRY_CUT = 77     # its cut byte: 01 cut, 00 don't
+# Per shape, the first of the 5 bytes after the record's transform: 02 as Design saves it, 01 once cut by line colour.
 
 # IDs Studio makes fresh on every save (02 vs 03 differ only in these), with copies:
 # document id x4, layer-group id x3 (one as "@surf:<id>"), Layer 1, Layer 0, root object.
@@ -79,10 +85,12 @@ def _handle(h, flip):
 
 @dataclasses.dataclass(frozen=True)
 class Style:
-    """How Studio draws a shape: line colour and fill as (r, g, b, a) in 0..1, line width in mm."""
+    """How Studio draws a shape: line colour and fill as (r, g, b, a) in 0..1, line width in mm, and whether
+    the cutter cuts it. Studio keeps cut per line colour, so shapes sharing a line colour must agree on it."""
     line_rgba: tuple = (0.0, 0.0, 0.0, 1.0)
     line_width_mm: float = 0.0
     fill_rgba: tuple | None = None
+    cut: bool = True
 
 
 def _real(x):
@@ -106,6 +114,8 @@ def _style_bytes(style):
     if not (_real(w) and 0.0 <= float(w) <= MAX_LINE_WIDTH_MM):
         raise Studio3Error(f"line_width_mm must be a number in 0..{MAX_LINE_WIDTH_MM:g}, got {w!r}")
     w = float(w)
+    if not isinstance(style.cut, bool):
+        raise Studio3Error(f"cut must be True or False, got {style.cut!r}")
     fill = b"\x00" if style.fill_rgba is None else b"\x01" + _rgba(style.fill_rgba, "fill_rgba")
     return _rgba(style.line_rgba, "line_rgba"), struct.pack("<f", w / 100), fill
 
@@ -208,6 +218,10 @@ class _Template:
         name_at = d.index(b"\x07\x00\x00\x00Polygon", self.path_end, self.rec_end)
         self.id_at = d.index(b"\x20\x00\x00\x00", name_at) + 4
         assert all(c in b"0123456789abcdef" for c in d[self.id_at:self.id_at + 32])
+        assert d[self.xform + 60] == 2                       # the shape's cut mode (see CUT_MAP)
+        assert d[CUT_MAP] == 1 and _u32(d, CUT_MAP + 5) == 4 and _u32(d, CUT_MAP + 10) == 9
+        assert self.rec_end < CUT_MAP and _block_end(d, CUT_MAP) < ROOT_OBJ
+        assert d[_block_end(d, CUT_MAP) - 11:_block_end(d, CUT_MAP)] == b"\x01\x06\x00\x00\x00@cper:"
         assert d[ROOT_OBJ] == 1 and _u32(d, ROOT_OBJ + 1) == 877
         assert struct.unpack_from("<f", d, ROOT_OBJ + 0x2EA)[0] == 1.0
         for i in TEMPLATE_IDS:
@@ -218,7 +232,7 @@ class _Template:
         self.next_serial = 1 + max(struct.unpack_from("<Q", d, o)[0]
                                    for o in (self.path_end + 1, 0xA0D, 0xF9C, ROOT_OBJ + 0x315))
 
-    def record(self, shape, serial: int, style: Style = Style()) -> bytes:
+    def record(self, shape, serial: int, style: Style = Style(), by_line=False) -> bytes:
         d = self.d
         geom, xf, path = _local_geometry(shape), _transform(shape), _page_path(shape)
         head = bytearray(d[RECORD:self.geom])
@@ -232,6 +246,8 @@ class _Template:
         tail = bytearray(d[self.xform + 60:self.path] + path + d[self.path_end:self.rec_end])
         id_off = self.id_at - self.path_end + (len(d[self.xform + 60:self.path]) + len(path))
         tail[id_off:id_off + 32] = secrets.token_hex(16).encode()
+        if by_line:
+            tail[0] = 1                          # d[self.xform + 60]: the shape's cut mode
         rec = head + geom + xf + tail
         struct.pack_into("<I", rec, 1, len(rec) - 1)                          # record length
         struct.pack_into("<I", rec, 7, self.geom - (self.props + 1) + len(fill) - 1 + len(geom))  # properties length
@@ -246,7 +262,8 @@ def write_document(shapes, page_mm=None, mat="12x12", styles=None) -> bytes:
 
     page_mm: (width, height) in millimetres, at most the mat; None makes the page the mat's size.
     mat: "12x12" or "12x24" (CAMEO cutting mats).
-    styles: one Style per shape; None draws every shape as Studio's default (black hairline, no fill).
+    styles: one Style per shape; None draws every shape as Studio's default (black hairline, no fill, cut).
+    A Style with cut=False writes Send's "Cut by Line Color" table, which turns cutting off for its line colour.
     """
     if mat not in MATS:
         raise Studio3Error(f"mat must be one of {sorted(MATS)}")
@@ -265,11 +282,20 @@ def write_document(shapes, page_mm=None, mat="12x12", styles=None) -> bytes:
         raise Studio3Error(f"styles must have one Style per shape ({len(shapes)}), got {len(styles)}")
     for st in styles:
         _style_bytes(st)
+    cut_by_colour = {}
+    for st in styles:
+        key = _line_key(st.line_rgba)
+        if cut_by_colour.setdefault(key, st.cut) != st.cut:
+            raise Studio3Error(f"shapes with line colour {key} disagree on cut: Studio keeps one setting per line colour")
+    by_line = not all(cut_by_colour.values())
+    cut = [s for s, st in zip(shapes, styles) if st.cut]   # Studio derives cut data from these alone
     t = _Template()
     out = bytearray(t.d)
     _fresh_ids(out)
-    _root_bbox(out, shapes)                       # template coordinates: before any splice
-    records = b"".join(t.record(s, t.next_serial + i, st) for i, (s, st) in enumerate(zip(shapes, styles)))
+    _root_bbox(out, cut)                          # template coordinates: before any splice
+    if by_line:
+        _cut_by_line_colour(out, cut_by_colour)   # after the records' place, so RECORD still holds
+    records = b"".join(t.record(s, t.next_serial + i, st, by_line) for i, (s, st) in enumerate(zip(shapes, styles)))
     out = out[:RECORD] + records + out[t.rec_end:]
     grow = len(records) - (t.rec_end - RECORD)
     struct.pack_into("<i", out, LAYERS + 5, 2 + len(shapes) - 1)
@@ -277,8 +303,38 @@ def write_document(shapes, page_mm=None, mat="12x12", styles=None) -> bytes:
         struct.pack_into("<I", out, off + 1, _u32(out, off + 1) + grow)
     struct.pack_into("<Q", out, SECTIONS, struct.unpack_from("<Q", out, SECTIONS)[0] + grow)
     out = _set_page(out, page_mm, mat)
-    out = _replace_sections(out, _derived_sections(shapes, page_mm, mat))
+    out = _replace_sections(out, _derived_sections(shapes, cut, page_mm, mat))
     return bytes(out)
+
+
+def _line_key(rgba) -> str:
+    """Studio's name for a line colour in the cut table: RRGGBB, upper-case hex (alpha is not part of it)."""
+    return "".join(f"{math.floor(derived.f32(c) * 255 + 0.5):02X}" for c in rgba[:3])
+
+
+def _cut_by_line_colour(out: bytearray, cut_by_colour: dict) -> None:
+    """Send's "Cut by Line Color" table: one entry per line colour, appended to the cut-settings map,
+    then the map's current key names a colour instead of Standard's "@cper:"."""
+    entry = LINE_ENTRY.read_bytes()
+    # Studio always keeps an FF0000 entry (cut, unless a red shape says otherwise), first in its Send saves, and adds
+    # it to a table that lacks one. shortcut: the other colours' order is unsampled (each sample had one); they go
+    # in order of first appearance. Get a 3-colour Send sample if a reader turns out to care.
+    cut_by_colour = {"FF0000": cut_by_colour.get("FF0000", True), **cut_by_colour}
+    keys = list(cut_by_colour)
+    new = bytearray()
+    for k in keys:
+        e = bytearray(entry.replace(b"000000", k.encode()))
+        e[LINE_ENTRY_CUT] = cut_by_colour[k]
+        new += e
+    new += b"\x00" + struct.pack("<I", 12) + b"@line:" + keys[-1].encode()
+    end = _block_end(out, CUT_MAP)
+    out[end - 11:end] = new                      # replaces 01 [u32 6] "@cper:"
+    grow = len(new) - 11
+    struct.pack_into("<I", out, CUT_MAP + 5, CUT_MODE_BY_LINE)
+    struct.pack_into("<I", out, CUT_MAP + 10, _u32(out, CUT_MAP + 10) + len(keys))
+    for off in (CUT_MAP, ROOT):
+        struct.pack_into("<I", out, off + 1, _u32(out, off + 1) + grow)
+    struct.pack_into("<Q", out, SECTIONS, struct.unpack_from("<Q", out, SECTIONS)[0] + grow)
 
 
 def _fresh_ids(out: bytearray) -> None:
@@ -322,13 +378,14 @@ def _replace_sections(out: bytearray, new: dict) -> bytearray:
     return head + b"".join(secs)
 
 
-def _derived_sections(shapes, page_mm, mat) -> dict:
+def _derived_sections(shapes, cut, page_mm, mat) -> dict:
     """Sections Studio computes from the geometry (derived.py): cut-command streams and their
-    box exactly as Studio writes them; preview raster and PNG thumbnail approximately."""
-    plain = _plain(shapes)
-    s38, s40 = derived.cut_streams(plain, page_mm, mat)
+    box exactly as Studio writes them, from the shapes it cuts; preview raster and PNG thumbnail
+    approximately, from every shape."""
+    plain, cut = _plain(shapes), _plain(cut)
+    s38, s40 = derived.cut_streams(cut, page_mm, mat)
     return {0x20: derived.thumbnail_png(plain), 0x28: derived.preview_rgb565(plain, page_mm),
-            0x30: derived.bbox_array(plain, page_mm, mat), 0x38: s38, 0x40: s40}
+            0x30: derived.bbox_array(cut, page_mm, mat), 0x38: s38, 0x40: s40}
 
 
 _MAT_NAME = re.compile(rb"\x05\x00\x00\x0012x(12|24)")

@@ -86,7 +86,8 @@ bytes are checked, but no cutter has done them yet:
 - **DXF bulge corners** are SCM's finding, taken on trust.
 - **Rewritten `.studio3` files** have not been opened in Studio.
 - **Written `.studio3` documents** open in Studio 5.0.414 and survive its re-save
-  (2026-12-03), but none has been cut, and only that Studio version was used.
+  (2026-12-03; with a line colour's cut switched off, 2026-12-05), but none has been
+  cut, and only that Studio version was used.
 - **PixScan** has not seen a real photograph, and which mat each key
   describes is unknown.
 - **Bluetooth LE** has not carried a reply from a Cameo 4 on Linux.
