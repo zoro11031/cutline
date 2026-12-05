@@ -90,12 +90,15 @@ def _cost(p, v, w):
 
 
 def _start(sub, p, w=START_WEIGHT):
-    """(cost, (closed, verts, start)). Closed: the cheapest vertex by weight w; on an exact tie the one with
-    the larger x, then the larger y (13 and 16 tie; index order and last index both fail 16).
+    """(cost, (closed, verts, start)). Closed: the cheapest vertex by weight w; on an exact tie the lower one
+    (larger y), then on a clockwise subpath (y down) the larger x, on an anticlockwise one the smaller x: the
+    bottom vertex the outline reaches first along that edge (13, 16; tie probes 36-38).
     Open: the cheaper end, reversed when that is the last vertex (11, 13, 15)."""
     closed, vs = sub
     if closed:
-        k = min(range(len(vs)), key=lambda k: (_cost(p, vs[k], w), -cu(vs[k][0]), -cu(vs[k][1])))
+        # shortcut: winding from the anchors only (handles ignored); a curve-only tie is unsampled
+        cw = sum(vs[i][0] * vs[(i + 1) % len(vs)][1] - vs[(i + 1) % len(vs)][0] * vs[i][1] for i in range(len(vs))) > 0
+        k = min(range(len(vs)), key=lambda k: (_cost(p, vs[k], w), -cu(vs[k][1]), -cu(vs[k][0]) if cw else cu(vs[k][0])))
         return _cost(p, vs[k], PICK_WEIGHT), (True, vs, k)
     if _cost(p, vs[-1], w) < _cost(p, vs[0], w):
         return _cost(p, vs[-1], PICK_WEIGHT), (False, _rev(vs), 0)
@@ -151,7 +154,8 @@ def cut_order(shapes):
     inside its bounding box without being wholly inside it (probes 27 and 28 rule out a vertex-inside or
     centroid-inside rule), and if it cut any, it chooses the picked one's start again from the pen with
     the pick weight (probes 29-35). The pen rests where the last cut ended.
-    Exact on 34 of 35 samples (20 documents Studio saved, 15 probes it re-saved). The exception is 19,
+    An island inside a hole waits like any other content: its container's hole is cut after it (39).
+    Exact on 38 of 39 samples (20 documents Studio saved, 19 probes it re-saved). The exception is 19,
     where Studio keeps the start the octagon had when picked: ten probes, including its own cluster
     entered the same way (35), choose again, and the cause was not found (cutline#5).
     """

@@ -109,10 +109,11 @@ Each shape record gets its own id and a serial above every serial in the templat
 
 Studio regenerates the cut streams whenever it saves or sends; Cutline writes them so
 that a file is consistent before Studio has touched it. Rules, measured against Studio's
-output and exact on 34 of 35 fixtures (the exception is below):
+output and exact on 38 of 39 fixtures (the exception is below):
 
 - Subpaths are ordered individually, not by shape. A closed subpath waits until every
-  subpath lying wholly inside it (boundary included) has been cut.
+  subpath lying wholly inside it (boundary included) has been cut, an island inside a hole
+  included (fixture 39).
 - From the pen, starting at (0, 0), the next subpath is the cheapest that is not
   waiting, ties going to document order. The cost is √(dx² + (w·dy)²) in millimetres
   (y is the feed axis) with two weights, measured separately: w = 2.04 picks which
@@ -120,7 +121,9 @@ output and exact on 34 of 35 fixtures (the exception is below):
   re-saves that are not fixtures put the main geometry's crossover between 2.0 and 2.05), and w = 1.79 picks where a closed
   subpath starts (sample 15's 120-gon allows only 1.711–1.826). One weight cannot do
   both. Which one picks an open path's starting end is unmeasured (1.79 is used).
-- A closed subpath starts at its cheapest vertex (exact ties: larger x, then larger y);
+- A closed subpath starts at its cheapest vertex. On an exact tie: the lower one (larger y),
+  then on a clockwise subpath (y down) the larger x, on an anticlockwise one the smaller x,
+  i.e. the bottom vertex the outline reaches first (fixtures 13, 16, 36-38);
   an open one at its cheaper end, reversed if that is its last vertex.
 - Before a picked subpath is cut, subpaths inside its bounding box but not wholly inside
   it are cut first, nearest first. The bounding box decides: a subpath with vertices or
