@@ -77,7 +77,7 @@ def _area(vs):
 #   ladder re-saves that are not fixtures put the crossover below 2.05, so 2.04.
 # - START_WEIGHT chooses WHERE a closed subpath starts: sample 15's 120-gon starts where only 1.711..1.826 put it.
 # An OPEN path's starting end is chosen with PICK_WEIGHT: probes 42 and 43 (one line, both vertex orders) start
-#   at the end only a weight of 1.9 or more prefers.
+#   at the end only a weight above 1.9 prefers (the ends tie at 1.9); fixture 13 caps it near 2.4.
 PICK_WEIGHT = 2.04
 START_WEIGHT = 1.79
 
@@ -94,7 +94,7 @@ def _start(sub, p, w=START_WEIGHT):
     """(cost, (closed, verts, start)). Closed: the cheapest vertex by weight w; on an exact tie the larger y,
     then the larger x if the subpath winds clockwise (y down; positive signed anchor area), else the smaller x
     (13, 16 and probes 36-41; 40 and 41 separate winding from triangle vs square).
-    Open: the cheaper end, reversed when that is the last vertex (11, 13, 15)."""
+    Open: the cheaper end by PICK_WEIGHT (42, 43), reversed when that is the last vertex (11, 13, 15)."""
     closed, vs = sub
     if closed:
         # shortcut: winding from the anchors only (handles ignored; zero area counts as anticlockwise);
