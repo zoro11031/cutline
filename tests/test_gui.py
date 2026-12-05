@@ -1103,6 +1103,19 @@ class TestDesignWorkspace(unittest.TestCase):
         design.rotate_objects.set_active(True)
         self.assertEqual(design.project, landscape)
 
+    def test_a_refused_tick_leaves_the_box_unticked(self):
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        project = editor_model.Project(215.9, 279.4, (editor_model.Shape('Rectangle', 900, -990, 30, 40),))
+        design.history = editor_model.History(project)
+        design.refresh_objects(())
+        design.open_page_setup()
+        design.orientation.set_selected(1)
+        design.rotate_objects.set_active(True)
+        self.assertEqual(design.project, replace(project, width=279.4, height=215.9))
+        self.assertFalse(design.rotate_objects.get_active())
+
     def test_a_refused_turn_keeps_showing_the_page_orientation(self):
         win = self.make_window()
         win.on_edit_template()

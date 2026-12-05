@@ -2395,7 +2395,7 @@ class Design(QWidget):
         self.rotate_objects = media.check("Rotate objects with page")
         self.rotate_objects.setToolTip("Turn the design with the page when its orientation differs from the one "
                                        "Page Setup opened with: clockwise into landscape, back into portrait.")
-        self.rotate_objects.toggled.connect(self.change_orientation)
+        self.rotate_objects.toggled.connect(self.change_rotate_objects)
         self.media_width = media.number("Width (mm)", 100, 1, 1000, 0.1, 3, self.change_dimensions)
         self.media_height = media.number("Height (mm)", 100, 1, 1000, 0.1, 3, self.change_dimensions)
         self.mat = media.choice("Cutting mat", graphtec.MAT_OPTIONS, changed=self.change_mat)
@@ -4170,31 +4170,38 @@ class Design(QWidget):
         else:
             self.sync_page()
 
-    # Page Setup remembers the orientation it opened with (model.page_orientation); anything else that changes the
-    # project meanwhile (an edit, an undo) makes the next change start from the page as it is, never turning twice.
-    _page_turn_project, _page_origin, _page_turned = None, True, False
+    _page_turn = None   # model.PageTurn: what Page Setup remembers from when it was opened
 
     def open_page_setup(self):
-        self._page_turn_project = None
+        self._page_turn = model.PageTurn(self.project, self.history)
         self.dock.open("page")
 
     def change_orientation(self, *_args):
-        if self.loading:
-            return
-        if self.project is not self._page_turn_project:
-            self._page_origin, self._page_turned = self.project.width <= self.project.height, False
+        if not self.loading:
+            self.turn_page()
+
+    def change_rotate_objects(self, checked):
+        if not self.loading and not self.turn_page() and checked:
+            self.loading = True   # a refused turn: the box says what the objects are, not what was asked
+            self.rotate_objects.setChecked(False)
+            self.loading = False
+
+    def turn_page(self):
+        if self._page_turn is None or self._page_turn.history is not self.history:   # not opened, or another document
+            self._page_turn = model.PageTurn(self.project, self.history)
         try:
-            project, turned = model.page_orientation(self.project, self.orientation.currentData(),
-                                                     self.rotate_objects.isChecked(), self._page_origin,
-                                                     self._page_turned)
+            project = self._page_turn.apply(self.project, self.orientation.currentData(),
+                                            self.rotate_objects.isChecked())
         except ValueError as error:
             self.message(str(error))
-        else:
-            if project != self.project:
-                self.history.commit(project)
-            self._page_turned, self._page_turn_project = turned, self.project
+            self.sync_page()  # a refused turn leaves the page as it was: show that, not the choice
+            return False
+        if project != self.project:
+            self.history.commit(project)
             self.refresh(self.selection())
-        self.sync_page()  # a refused turn leaves the page as it was: show that, not the choice
+        self._page_turn.record(self.project)
+        self.sync_page()
+        return True
 
     def change_dimensions(self):
         if not self.loading and self.media.currentData() == "Custom":

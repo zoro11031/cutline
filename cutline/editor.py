@@ -861,7 +861,7 @@ class DesignWorkspace:
         self.page_height = self.spin(inspector, 'Height (mm)', 1, 1000, self.project.height)
         self.page.connect('notify::selected', self.change_page)
         self.orientation.connect('notify::selected', self.change_orientation)
-        self.rotate_objects.connect('toggled', self.change_orientation)
+        self.rotate_objects.connect('toggled', self.change_rotate_objects)
         for spin in (self.page_width, self.page_height):
             spin.connect('value-changed', self.change_custom_page)
         self.heading(inspector, 'Cutting Mat')
@@ -2718,32 +2718,41 @@ class DesignWorkspace:
         else:
             self.set_media_size(*geometry.SHEETS[name].size(self.orientation.get_selected() == 0))
 
-    # Page Setup remembers the orientation it opened with (editor_model.page_orientation); anything else that changes
-    # the project meanwhile (an edit, an undo) makes the next change start from the page as it is, never turning twice.
-    _page_turn_project, _page_origin, _page_turned = None, True, False
+    _page_turn = None   # editor_model.PageTurn: what Page Setup remembers from when it was opened
 
     def open_page_setup(self):
-        self._page_turn_project = None
+        self._page_turn = editor_model.PageTurn(self.project, self.history)
         self.open_panel('page')
 
     def change_orientation(self, *_args):
-        if self.loading:
-            return
-        if self.project is not self._page_turn_project:
-            self._page_origin, self._page_turned = self.project.width <= self.project.height, False
+        if not self.loading:
+            self.turn_page()
+
+    def change_rotate_objects(self, *_args):
+        if not self.loading and not self.turn_page() and self.rotate_objects.get_active():
+            self.loading = True   # a refused turn: the box says what the objects are, not what was asked
+            self.rotate_objects.set_active(False)
+            self.loading = False
+
+    def turn_page(self):
+        if self._page_turn is None or self._page_turn.history is not self.history:   # not opened, or another document
+            self._page_turn = editor_model.PageTurn(self.project, self.history)
+        before = (self.project.width, self.project.height)
         try:
-            project, turned = editor_model.page_orientation(self.project, self.orientation.get_selected() == 0,
-                                                            self.rotate_objects.get_active(), self._page_origin,
-                                                            self._page_turned)
+            project = self._page_turn.apply(self.project, self.orientation.get_selected() == 0,
+                                            self.rotate_objects.get_active())
         except ValueError as error:
             self.status.set_text(str(error))
-        else:
-            if project != self.project:
-                self.history.commit(project)
-                self.refresh_objects(self.selected_indices())
-                self.fit(None)
-            self._page_turned, self._page_turn_project = turned, self.project
-        self.refresh_page()  # a refused turn leaves the page as it was: show that, not the choice
+            self.refresh_page()  # a refused turn leaves the page as it was: show that, not the choice
+            return False
+        if project != self.project:
+            self.history.commit(project)
+            self.refresh_objects(self.selected_indices())
+            if (project.width, project.height) != before:
+                self.fit(None)   # a new page shape needs a new fit; a turn on the same page keeps the view
+        self._page_turn.record(self.project)
+        self.refresh_page()
+        return True
 
     def change_custom_page(self, *_args):
         if not self.loading and self.page_sizes[self.page.get_selected()] == 'Custom':

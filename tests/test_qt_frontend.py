@@ -2734,6 +2734,15 @@ class TestQtDesignEditor(unittest.TestCase):
         design.rotate_objects.setChecked(True)
         self.assertEqual(design.project, landscape)
 
+    def test_a_refused_tick_leaves_the_box_unticked(self):
+        project = editor_model.Project(215.9, 279.4, (editor_model.Shape("Rectangle", 900, -990, 30, 40),))
+        design = self.editor(project)
+        design.open_page_setup()
+        design.orientation.setCurrentIndex(design.orientation.findData(False))
+        design.rotate_objects.setChecked(True)
+        self.assertEqual(design.project, replace(project, width=279.4, height=215.9))
+        self.assertFalse(design.rotate_objects.isChecked())
+
     def test_a_refused_turn_keeps_showing_the_page_orientation(self):
         project = editor_model.Project(215.9, 279.4, (editor_model.Shape("Rectangle", 900, -990, 30, 40),))
         design = self.editor(project)

@@ -287,6 +287,28 @@ def page_orientation(project, portrait, rotate, origin_portrait, turned):
     return replace(project, **size(portrait)), want
 
 
+class PageTurn:
+    """What Page Setup remembers while it is open: the orientation it opened with, and whether the objects of each
+    project it has produced are turned. Undo and redo bring back a project it has seen, so the turn comes back with
+    it; any other edit keeps the turn as it was, since only an orientation change turns objects. `history` is the
+    document's: another document (a new History) starts a new PageTurn."""
+
+    def __init__(self, project, history=None):
+        self.origin, self.turned, self.history = project.width <= project.height, False, history
+        self._seen = [(project, False)]   # the projects themselves, so `is` never matches a recycled id
+
+    def apply(self, project, portrait, rotate):
+        """The project for this orientation and box; page_orientation's ValueError on a refused turn."""
+        self.turned = next((turned for seen, turned in reversed(self._seen) if seen is project), self.turned)
+        result, turned = page_orientation(project, portrait, rotate, self.origin, self.turned)
+        self.turned = turned
+        return result
+
+    def record(self, project):
+        """The project the editor holds after applying, under the turn it has."""
+        self._seen.append((project, self.turned))
+
+
 def transform_selection(shapes, indices, operation):
     if operation in ("left", "right"):
         return rotate_selection(shapes, indices, -90 if operation == "left" else 90)

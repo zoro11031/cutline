@@ -84,6 +84,39 @@ class TestEditorModel(unittest.TestCase):
         with self.assertRaises(ValueError):
             orient(replace(far, width=279.4, height=215.9), False, True, True, False)
 
+    def test_page_turn_remembers_the_opening_orientation_through_edits_undo_and_redo(self):
+        portrait = editor_model.Project(215.9, 279.4, (editor_model.Shape("Rectangle", 10, 20, 30, 40),))
+        history = editor_model.History(portrait)
+        turn = editor_model.PageTurn(history.current, history)
+
+        def choose(as_portrait, ticked):
+            history.commit(turn.apply(history.current, as_portrait, ticked))
+            turn.record(history.current)
+
+        choose(False, False)
+        landscape = history.current
+        choose(False, True)
+        turned = history.current
+        self.assertEqual(turned, editor_model.rotate_page(portrait, True))
+        # Undo the tick, the box still ticked, then Portrait: the objects are as they were, not turned back past it.
+        history.undo()
+        self.assertIs(history.current, landscape)
+        choose(True, True)
+        self.assertEqual(history.current, portrait)
+        # Turned again, then an edit: unticking still turns them back.
+        choose(False, True)
+        turned_again = history.current
+        moved = turned_again.shapes[0]
+        history.commit(replace(history.current, shapes=(replace(moved, x=moved.x + 1),)))
+        choose(False, False)
+        self.assertEqual((history.current.width, history.current.shapes[0].rotation), (279.4, 0))
+        # Undo the untick and the edit: the turned project brings its turn back, so Portrait turns back.
+        history.undo()
+        history.undo()
+        self.assertIs(history.current, turned_again)
+        choose(True, True)
+        self.assertEqual(history.current, portrait)
+
     def test_page_rotation_repositions_geometry_and_swaps_dimensions(self):
         shape = editor_model.Shape("Rectangle", 30, 40, 20, 10, holder=2, line_style="dashed")
         project = editor_model.Project(200, 100, (shape,))
