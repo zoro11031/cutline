@@ -2366,7 +2366,7 @@ class Design(QWidget):
             build(panel)
             if window:
                 panel.layout_.addStretch(1)
-        dock.empty_layout.addWidget(self.dock_button("Page Setup…", lambda: dock.open("page")),
+        dock.empty_layout.addWidget(self.dock_button("Page Setup…", self.open_page_setup),
                                     alignment=Qt.AlignmentFlag.AlignLeft)
         dock.finish()
         dock.changed.connect(self.canvas.redraw)
@@ -2393,8 +2393,9 @@ class Design(QWidget):
         self.orientation = media.choice("Orientation", {True: "Portrait", False: "Landscape"},
                                         changed=self.change_orientation)
         self.rotate_objects = media.check("Rotate objects with page")
-        self.rotate_objects.setToolTip("Turn the design with the page when the orientation changes: "
-                                       "clockwise into landscape, back again into portrait.")
+        self.rotate_objects.setToolTip("Turn the design with the page when its orientation differs from the one "
+                                       "Page Setup opened with: clockwise into landscape, back into portrait.")
+        self.rotate_objects.toggled.connect(self.change_orientation)
         self.media_width = media.number("Width (mm)", 100, 1, 1000, 0.1, 3, self.change_dimensions)
         self.media_height = media.number("Height (mm)", 100, 1, 1000, 0.1, 3, self.change_dimensions)
         self.mat = media.choice("Cutting mat", graphtec.MAT_OPTIONS, changed=self.change_mat)
@@ -3331,7 +3332,7 @@ class Design(QWidget):
         files.addAction(import_art)
         command(files, "Library…", self.open_library, "Ctrl+L")
         files.addSeparator()
-        command(files, "Page Setup…", lambda: self.dock.open("page"))
+        command(files, "Page Setup…", self.open_page_setup)
         files.addSeparator()
         self.export_action = command(files, "Export Print && Cut…", self.export_stickers)
 
@@ -3449,7 +3450,7 @@ class Design(QWidget):
         command(images, "Image Effects", lambda: self.dock.open("effects"))
 
     def show_document(self):
-        self.dock.open("page")
+        self.open_page_setup()
 
     def toggle_panels(self):
         show = self.tool_scroll.isHidden()
@@ -4169,15 +4170,31 @@ class Design(QWidget):
         else:
             self.sync_page()
 
-    def change_orientation(self):
+    # Page Setup remembers the orientation it opened with (model.page_orientation); anything else that changes the
+    # project meanwhile (an edit, an undo) makes the next change start from the page as it is, never turning twice.
+    _page_turn_project, _page_origin, _page_turned = None, True, False
+
+    def open_page_setup(self):
+        self._page_turn_project = None
+        self.dock.open("page")
+
+    def change_orientation(self, *_args):
         if self.loading:
             return
-        width, height = sorted((self.project.width, self.project.height), reverse=not self.orientation.currentData())
-        if self.rotate_objects.isChecked() and (width, height) != (self.project.width, self.project.height):
-            self.rotate_page(width > height)
-            self.sync_page()  # a refused turn leaves the page as it was: show that, not the choice
+        if self.project is not self._page_turn_project:
+            self._page_origin, self._page_turned = self.project.width <= self.project.height, False
+        try:
+            project, turned = model.page_orientation(self.project, self.orientation.currentData(),
+                                                     self.rotate_objects.isChecked(), self._page_origin,
+                                                     self._page_turned)
+        except ValueError as error:
+            self.message(str(error))
         else:
-            self.change_project(width=width, height=height)
+            if project != self.project:
+                self.history.commit(project)
+            self._page_turned, self._page_turn_project = turned, self.project
+            self.refresh(self.selection())
+        self.sync_page()  # a refused turn leaves the page as it was: show that, not the choice
 
     def change_dimensions(self):
         if not self.loading and self.media.currentData() == "Custom":

@@ -61,6 +61,29 @@ class TestScaleSelection(unittest.TestCase):
 
 
 class TestEditorModel(unittest.TestCase):
+    def test_page_orientation_turns_objects_from_the_orientation_page_setup_opened_with_in_either_order(self):
+        portrait = editor_model.Project(215.9, 279.4, (editor_model.Shape("Rectangle", 10, 20, 30, 40),))
+        landscape, turned = replace(portrait, width=279.4, height=215.9), editor_model.rotate_page(portrait, True)
+        orient = editor_model.page_orientation
+        # Change first, then tick: the tick turns them; unticking turns them back and keeps the page.
+        project, flag = orient(portrait, False, False, True, False)
+        self.assertEqual((project, flag), (landscape, False))
+        project, flag = orient(project, False, True, True, flag)
+        self.assertEqual((project, flag), (turned, True))
+        self.assertEqual(orient(project, False, False, True, flag), (landscape, False))
+        # Tick first, then change: turned into landscape, back again into portrait.
+        self.assertEqual(orient(portrait, True, True, True, False), (portrait, False))
+        project, flag = orient(portrait, False, True, True, False)
+        self.assertEqual((project, flag), (turned, True))
+        self.assertEqual(orient(project, True, True, True, flag), (portrait, False))
+        # Opened in landscape: portrait is the turn, counter-clockwise.
+        self.assertEqual(orient(landscape, True, True, False, False), (editor_model.rotate_page(landscape, False), True))
+        square = replace(portrait, width=200, height=200)
+        self.assertEqual(orient(square, False, True, True, False), (square, False))
+        far = replace(portrait, shapes=(editor_model.Shape("Rectangle", 900, -990, 30, 40),))
+        with self.assertRaises(ValueError):
+            orient(replace(far, width=279.4, height=215.9), False, True, True, False)
+
     def test_page_rotation_repositions_geometry_and_swaps_dimensions(self):
         shape = editor_model.Shape("Rectangle", 30, 40, 20, 10, holder=2, line_style="dashed")
         project = editor_model.Project(200, 100, (shape,))

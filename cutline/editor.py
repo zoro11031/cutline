@@ -386,7 +386,7 @@ class DesignWorkspace:
         self.properties_empty.append(Gtk.Label(label='Select an object to see its properties.', xalign=0,
                                                wrap=True, css_classes=['dim-label']))
         page_setup = Gtk.Button(label='Page Setup…', halign=Gtk.Align.START)
-        page_setup.connect('clicked', lambda *_: self.open_panel('page'))
+        page_setup.connect('clicked', lambda *_: self.open_page_setup())
         self.properties_empty.append(page_setup)
         self.inspector.append(self.properties_empty)
         for key, label, build, window in self._panels:
@@ -854,13 +854,14 @@ class DesignWorkspace:
         self.orientation = Gtk.DropDown.new_from_strings(('Portrait', 'Landscape'))
         inspector.append(self.orientation)
         self.rotate_objects = Gtk.CheckButton(label='Rotate objects with page')
-        self.rotate_objects.set_tooltip_text('Turn the design with the page when the orientation changes: '
-                                             'clockwise into landscape, back again into portrait.')
+        self.rotate_objects.set_tooltip_text('Turn the design with the page when its orientation differs from the '
+                                             'one Page Setup opened with: clockwise into landscape, back into portrait.')
         inspector.append(self.rotate_objects)
         self.page_width = self.spin(inspector, 'Width (mm)', 1, 1000, self.project.width)
         self.page_height = self.spin(inspector, 'Height (mm)', 1, 1000, self.project.height)
         self.page.connect('notify::selected', self.change_page)
         self.orientation.connect('notify::selected', self.change_orientation)
+        self.rotate_objects.connect('toggled', self.change_orientation)
         for spin in (self.page_width, self.page_height):
             spin.connect('value-changed', self.change_custom_page)
         self.heading(inspector, 'Cutting Mat')
@@ -1214,7 +1215,7 @@ class DesignWorkspace:
         command(self.recent_menu, 'Clear Recent', 'clear-recent', self.clear_recent)
         command(files, 'Save Selection…', 'save-selection', self.save_selection)
         command(files, 'Library…', 'library', self.open_library, '<Control>l')
-        command(files, 'Page Setup…', 'page-options', lambda: self.open_panel('page'))
+        command(files, 'Page Setup…', 'page-options', self.open_page_setup)
         command(files, 'Export Print & Cut…', 'export-stickers', self.export_stickers)
         edit = Gio.Menu()
         command(edit, 'Undo', 'undo', lambda: self.change_history(self.history.undo))
@@ -1348,7 +1349,7 @@ class DesignWorkspace:
         return Gtk.PopoverMenuBar.new_from_model(menus)
 
     def show_page_options(self, field):
-        self.open_panel('page')
+        self.open_page_setup()
         self.page_advanced.set_expanded(True)
 
         def reveal():
@@ -2717,16 +2718,32 @@ class DesignWorkspace:
         else:
             self.set_media_size(*geometry.SHEETS[name].size(self.orientation.get_selected() == 0))
 
+    # Page Setup remembers the orientation it opened with (editor_model.page_orientation); anything else that changes
+    # the project meanwhile (an edit, an undo) makes the next change start from the page as it is, never turning twice.
+    _page_turn_project, _page_origin, _page_turned = None, True, False
+
+    def open_page_setup(self):
+        self._page_turn_project = None
+        self.open_panel('page')
+
     def change_orientation(self, *_args):
         if self.loading:
             return
-        short, long = sorted((self.project.width, self.project.height))
-        size = (short, long) if self.orientation.get_selected() == 0 else (long, short)
-        if self.rotate_objects.get_active() and size != (self.project.width, self.project.height):
-            self.rotate_page(size[0] > size[1])
-            self.refresh_page()  # a refused turn leaves the page as it was: show that, not the choice
+        if self.project is not self._page_turn_project:
+            self._page_origin, self._page_turned = self.project.width <= self.project.height, False
+        try:
+            project, turned = editor_model.page_orientation(self.project, self.orientation.get_selected() == 0,
+                                                            self.rotate_objects.get_active(), self._page_origin,
+                                                            self._page_turned)
+        except ValueError as error:
+            self.status.set_text(str(error))
         else:
-            self.set_media_size(*size)
+            if project != self.project:
+                self.history.commit(project)
+                self.refresh_objects(self.selected_indices())
+                self.fit(None)
+            self._page_turned, self._page_turn_project = turned, self.project
+        self.refresh_page()  # a refused turn leaves the page as it was: show that, not the choice
 
     def change_custom_page(self, *_args):
         if not self.loading and self.page_sizes[self.page.get_selected()] == 'Custom':

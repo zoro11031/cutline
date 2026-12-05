@@ -89,7 +89,7 @@ either frontend is partial.
 
 | Silhouette Studio | Cutline | |
 |---|---|---|
-| Page Setup: size, mat, registration marks | Page Setup in both panel pickers; blank designs open it in Qt; a Rotate objects with page tick box turns the design with an orientation change | ✅ |
+| Page Setup: size, mat, registration marks | Page Setup in both panel pickers; blank designs open it in Qt; a Rotate objects with page tick box turns the design when the orientation differs from the one Page Setup opened with, ticked before or after the change (unticking turns it back) | ✅ |
 | Transform: move, rotate, scale, shear, mirror | Both edit numeric selection bounds, flips, and 9-point transform origin, and have Move By, Rotate By, Scale, Shear, and a draggable Center of Rotation (O) | ✅ |
 | Align and distribute | Align panel | ✅ |
 | Arrange (front and back) | Object → Arrange | ✅ |

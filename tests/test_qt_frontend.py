@@ -2719,6 +2719,21 @@ class TestQtDesignEditor(unittest.TestCase):
         design.orientation.setCurrentIndex(design.orientation.findData(True))
         self.assertEqual(design.project, project)
 
+    def test_ticking_after_the_orientation_change_turns_objects_and_page_setup_remembers_until_reopened(self):
+        project = editor_model.Project(215.9, 279.4, (editor_model.Shape("Rectangle", 10, 20, 30, 40),))
+        landscape = replace(project, width=279.4, height=215.9)
+        design = self.editor(project)
+        design.open_page_setup()
+        design.orientation.setCurrentIndex(design.orientation.findData(False))
+        self.assertEqual(design.project, landscape)
+        design.rotate_objects.setChecked(True)
+        self.assertEqual(design.project, editor_model.rotate_page(project, True))
+        design.rotate_objects.setChecked(False)
+        self.assertEqual(design.project, landscape)
+        design.open_page_setup()  # opened again: the page as it is now is the one to turn from
+        design.rotate_objects.setChecked(True)
+        self.assertEqual(design.project, landscape)
+
     def test_a_refused_turn_keeps_showing_the_page_orientation(self):
         project = editor_model.Project(215.9, 279.4, (editor_model.Shape("Rectangle", 900, -990, 30, 40),))
         design = self.editor(project)

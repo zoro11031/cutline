@@ -270,6 +270,23 @@ def rotate_page(project, clockwise):
     return replace(project, width=project.height, height=project.width, shapes=tuple(shapes))
 
 
+def page_orientation(project, portrait, rotate, origin_portrait, turned):
+    """Page Setup's Orientation and its 'Rotate objects with page' box, in either order. The page takes `portrait`'s
+    orientation, and its objects are turned a quarter turn from how they lay on the page Page Setup opened with
+    (`origin_portrait`) exactly when the box is ticked and the orientation differs from that one: ticking after
+    the change turns them, unticking turns them back. `turned` is whether they are turned now; returns the project
+    and that flag after. A square page has no orientation. Raises rotate_page's ValueError for a refused turn."""
+    short, long = sorted((project.width, project.height))
+    if short == long:
+        return project, turned
+    size = lambda p: {"width": short, "height": long} if p else {"width": long, "height": short}
+    want = rotate and portrait != origin_portrait
+    if want != turned:
+        laid = origin_portrait != turned   # the orientation the objects are laid out for now
+        project = rotate_page(replace(project, **size(laid)), clockwise=laid)   # into landscape is clockwise
+    return replace(project, **size(portrait)), want
+
+
 def transform_selection(shapes, indices, operation):
     if operation in ("left", "right"):
         return rotate_selection(shapes, indices, -90 if operation == "left" else 90)

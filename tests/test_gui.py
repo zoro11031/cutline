@@ -1084,6 +1084,25 @@ class TestDesignWorkspace(unittest.TestCase):
         design.orientation.set_selected(0)
         self.assertEqual(design.project, project)
 
+    def test_ticking_after_the_orientation_change_turns_objects_and_page_setup_remembers_until_reopened(self):
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        project = editor_model.Project(215.9, 279.4, (editor_model.Shape('Rectangle', 10, 20, 30, 40),))
+        landscape = replace(project, width=279.4, height=215.9)
+        design.history = editor_model.History(project)
+        design.refresh_objects(())
+        design.open_page_setup()
+        design.orientation.set_selected(1)
+        self.assertEqual(design.project, landscape)
+        design.rotate_objects.set_active(True)
+        self.assertEqual(design.project, editor_model.rotate_page(project, True))
+        design.rotate_objects.set_active(False)
+        self.assertEqual(design.project, landscape)
+        design.open_page_setup()  # opened again: the page as it is now is the one to turn from
+        design.rotate_objects.set_active(True)
+        self.assertEqual(design.project, landscape)
+
     def test_a_refused_turn_keeps_showing_the_page_orientation(self):
         win = self.make_window()
         win.on_edit_template()
