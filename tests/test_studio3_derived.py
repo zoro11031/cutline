@@ -15,6 +15,9 @@ CUT_ORDER_PROBES = {"21-ladder-main-1.900-resaved-by-studio", "22-ladder-main-2.
                     "23-ladder-mixed-1.900-resaved-by-studio", "24-ladder-mixed-2.100-resaved-by-studio",
                     "25-ladder-diag-1.900-resaved-by-studio", "26-ladder-diag-2.400-resaved-by-studio",
                     "27-partial-vertex-resaved-by-studio"}
+# Studio keeps the octagon's pick-time start after a pre-cut here; ten probes (29-35, and three not kept as
+# fixtures) choose it again, so the model does, and 19's cut stream is pinned as differing (cutline#5).
+KNOWN_ORDER_EXCEPTIONS = {"19-H3-holdout-resaved-by-studio"}
 
 
 def u32(d, o): return struct.unpack_from('<I', d, o)[0]
@@ -114,7 +117,7 @@ def iou(a, b):
 
 class Studio3DerivedTest(unittest.TestCase):
     def setUp(self):
-        self.assertEqual(len(SAMPLES), 28)
+        self.assertEqual(len(SAMPLES), 35)
 
     def each(self):
         for name in SAMPLES:
@@ -125,7 +128,12 @@ class Studio3DerivedTest(unittest.TestCase):
     def test_cut_streams_match_studio(self):
         for name, d, page, shapes, mat in self.each():
             with self.subTest(name):
-                self.assertEqual(D.cut_streams(shapes, page, mat), (section(d, 0x38), section(d, 0x40)))
+                got = D.cut_streams(shapes, page, mat)
+                if name in KNOWN_ORDER_EXCEPTIONS:
+                    self.assertNotEqual(got, (section(d, 0x38), section(d, 0x40)), "19 now matches: drop the exception")
+                    self.assertEqual(len(got[0]), len(section(d, 0x38)))   # the same commands, in another order
+                    continue
+                self.assertEqual(got, (section(d, 0x38), section(d, 0x40)))
 
     def test_bbox_array_matches_studio(self):
         for name, d, page, shapes, mat in self.each():

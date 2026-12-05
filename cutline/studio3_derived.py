@@ -71,12 +71,12 @@ def _area(vs):
 
 
 # Two weights on page-y (the feed axis), measured separately (cutline#5):
-# - PICK_WEIGHT chooses WHICH subpath is cut next. Ladder probes re-saved by Studio put its crossover between 1.9
-#   and 2.05 on four geometries (2.0 vs 2.05 on one, 1.9 vs 2.0 on two); 1.79 mis-orders 3 of 6 such re-saves.
+# - PICK_WEIGHT chooses WHICH subpath is cut next, and a picked subpath's start once something has been pre-cut
+#   (below). Ladder probes re-saved by Studio put its crossover between 2.0 and 2.05 on the main geometry; probe 35
+#   (19's cluster turned 180 deg, entered as in 19) needs >= 2.03, so 2.04. Fixtures allow 2.03..2.08.
 # - START_WEIGHT chooses WHERE a closed subpath starts: sample 15's 120-gon starts where only 1.711..1.826 put it.
-# With 2.0 / 1.79 all 20 samples and the 6 ladder re-saves in tests/fixtures/studio3/studio5 are byte-exact.
 # Which weight chooses an OPEN path's starting end is unmeasured: no sample decides it (START is used).
-PICK_WEIGHT = 2.0
+PICK_WEIGHT = 2.04
 START_WEIGHT = 1.79
 
 
@@ -88,15 +88,15 @@ def _cost(p, v, w):
     return math.hypot(dx, w * dy)
 
 
-def _start(sub, p):
-    """(cost, (closed, verts, start)). Closed: the cheapest vertex; on an exact tie the one with
+def _start(sub, p, w=START_WEIGHT):
+    """(cost, (closed, verts, start)). Closed: the cheapest vertex by weight w; on an exact tie the one with
     the larger x, then the larger y (13 and 16 tie; index order and last index both fail 16).
     Open: the cheaper end, reversed when that is the last vertex (11, 13, 15)."""
     closed, vs = sub
     if closed:
-        k = min(range(len(vs)), key=lambda k: (_cost(p, vs[k], START_WEIGHT), -cu(vs[k][0]), -cu(vs[k][1])))
+        k = min(range(len(vs)), key=lambda k: (_cost(p, vs[k], w), -cu(vs[k][0]), -cu(vs[k][1])))
         return _cost(p, vs[k], PICK_WEIGHT), (True, vs, k)
-    if _cost(p, vs[-1], START_WEIGHT) < _cost(p, vs[0], START_WEIGHT):
+    if _cost(p, vs[-1], w) < _cost(p, vs[0], w):
         return _cost(p, vs[-1], PICK_WEIGHT), (False, _rev(vs), 0)
     return _cost(p, vs[0], PICK_WEIGHT), (False, vs, 0)
 
@@ -146,11 +146,14 @@ def cut_order(shapes):
     """[(closed, verts, start)] in Studio's cut order. Shapes do not matter, only subpaths.
     A closed subpath waits until every subpath wholly inside it (of any shape) is cut (15, 16). From
     the pen at (0, 0) Studio repeatedly picks the cheapest-to-reach subpath that is not waiting
-    (document order on a tie) and fixes its start; then, before cutting it, it cuts nearest-first any
-    subpath that lies inside its bounding box without being wholly inside it (19; probes 27 and 28 rule
-    out a vertex-inside or centroid-inside rule: such a subpath outside the box is cut in the normal order), and
-    finally cuts it from the start fixed when it was picked. The pen rests where the last cut ended.
-    Exact on all 28 samples (20 documents Studio saved, and 8 probes it re-saved)."""
+    (document order on a tie); then, before cutting it, it cuts nearest-first any subpath that lies
+    inside its bounding box without being wholly inside it (probes 27 and 28 rule out a vertex-inside or
+    centroid-inside rule), and if it cut any, it chooses the picked one's start again from the pen with
+    the pick weight (probes 29-35). The pen rests where the last cut ended.
+    Exact on 34 of 35 samples (20 documents Studio saved, 15 probes it re-saved). The exception is 19,
+    where Studio keeps the start the octagon had when picked: ten probes, including its own cluster
+    entered the same way (35), choose again, and the cause was not found (cutline#5).
+    """
     # 18: a zero-length subpath (both points equal) is not cut at all. shortcut: judged on the
     # rounded cutter units; whether a zero-length subpath on the page is also dropped, or only one
     # off the page as in 18, is unsampled.
@@ -175,14 +178,15 @@ def cut_order(shapes):
     while len(done) < len(subs):
         ready = [i for i in range(len(subs)) if i not in done and waits[i] <= done]
         _, item, i = min((_start(subs[i], p) + (i,) for i in ready), key=lambda t: (t[0], t[2]))
-        # 19: the chosen subpath keeps the start it was chosen with, but anything only partly
-        # inside it (inside its box, not wholly inside it) is cut first, nearest first.
+        # anything only partly inside it (inside its box, not wholly inside it) is cut first, nearest
+        # first; then its start is chosen again from where the pen is (probes 29-35; 19 is the exception).
         while True:
             pend = [j for j in loose[i] if j not in done and waits[j] <= done]
             if not pend:
                 break
             _, it2, j = min((_start(subs[j], p) + (j,) for j in pend), key=lambda t: (t[0], t[2]))
             p = cut(it2, j)
+            item = _start(subs[i], p, PICK_WEIGHT)[1]
         p = cut(item, i)
     return out
 

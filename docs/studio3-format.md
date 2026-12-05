@@ -108,27 +108,36 @@ Each shape record gets its own id and a serial above every serial in the templat
 ## Cut order
 
 Studio regenerates the cut streams whenever it saves or sends; Cutline writes them so
-that a file is consistent before Studio has touched it. Rules, fitted to Studio's
-output and exact on all 26 fixtures:
+that a file is consistent before Studio has touched it. Rules, measured against Studio's
+output and exact on 34 of 35 fixtures (the exception is below):
 
 - Subpaths are ordered individually, not by shape. A closed subpath waits until every
   subpath lying wholly inside it (boundary included) has been cut.
 - From the pen, starting at (0, 0), the next subpath is the cheapest that is not
   waiting, ties going to document order. The cost is √(dx² + (w·dy)²) in millimetres
-  (y is the feed axis) with two weights, measured separately: w = 2.0 picks which
-  subpath is next (ladder probes re-saved by Studio cross over between 1.9 and 2.05 on
-  four geometries; three are fixtures 21-26), and w = 1.79 picks where a closed subpath starts (sample 15's
-  120-gon allows only 1.711–1.826). One weight cannot do both. Which one picks an open
-  path's starting end is unmeasured (1.79 is used).
+  (y is the feed axis) with two weights, measured separately: w = 2.04 picks which
+  subpath is next (ladder probes re-saved by Studio cross over between 2.0 and 2.05 on
+  the main geometry; fixture 35 needs at least 2.03), and w = 1.79 picks where a closed
+  subpath starts (sample 15's 120-gon allows only 1.711–1.826). One weight cannot do
+  both. Which one picks an open path's starting end is unmeasured (1.79 is used).
 - A closed subpath starts at its cheapest vertex (exact ties: larger x, then larger y);
   an open one at its cheaper end, reversed if that is its last vertex.
 - Before a picked subpath is cut, subpaths inside its bounding box but not wholly inside
-  it are cut first, nearest first; the picked one keeps the start chosen when it was
-  picked. This rests on one fixture.
+  it are cut first, nearest first. The bounding box decides: a subpath with vertices or
+  its centroid inside but its box outside is cut in the normal order (fixtures 27, 28).
+  After such a pre-cut, the picked subpath's start is chosen again from the pen, with
+  the pick weight (fixtures 29-35: a curved one, a compound, the pen ending inside it,
+  a 12% saving, and sample 19's own cluster entered the same way).
 - Curved segments are absolute `BZ`; straight runs are relative `E`, at most 21
   pairs each; zero-length subpaths are skipped.
 
-The weight and the partly-inside rule are fits, not decoded constants.
+**Exception: sample 19.** There Studio keeps the start the octagon had when it was
+picked, though ten probes choose again. Rebuilding all of 19's shapes reproduces it, and
+its cluster alone does not, so the cause lies in the other shapes or the route to them;
+it was not found (cutline#5). The test pins 19's cut stream as differing. Studio
+regenerates the streams before cutting, so this only affects a file's cached order.
+
+The weights are fits to measured crossovers, not decoded constants.
 
 ## Limits
 
