@@ -130,8 +130,12 @@ class Studio3DerivedTest(unittest.TestCase):
             with self.subTest(name):
                 got = D.cut_streams(shapes, page, mat)
                 if name in KNOWN_ORDER_EXCEPTIONS:
-                    self.assertNotEqual(got, (section(d, 0x38), section(d, 0x40)), "19 now matches: drop the exception")
-                    self.assertEqual(len(got[0]), len(section(d, 0x38)))   # the same commands, in another order
+                    want = (section(d, 0x38), section(d, 0x40))
+                    self.assertNotEqual(got, want, "19 now matches: drop the exception")
+                    for g, w in zip(got, want):   # only the octagon's cut, near the end, may differ (~107 bytes)
+                        same = next((i for i, (a, b) in enumerate(zip(g, w)) if a != b), len(w))
+                        self.assertEqual(len(g), len(w))
+                        self.assertGreaterEqual(same, len(w) - 240, "19 differs before its octagon")
                     continue
                 self.assertEqual(got, (section(d, 0x38), section(d, 0x40)))
 

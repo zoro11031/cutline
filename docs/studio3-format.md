@@ -116,8 +116,8 @@ output and exact on 34 of 35 fixtures (the exception is below):
 - From the pen, starting at (0, 0), the next subpath is the cheapest that is not
   waiting, ties going to document order. The cost is √(dx² + (w·dy)²) in millimetres
   (y is the feed axis) with two weights, measured separately: w = 2.04 picks which
-  subpath is next (ladder probes re-saved by Studio cross over between 2.0 and 2.05 on
-  the main geometry; fixture 35 needs at least 2.03), and w = 1.79 picks where a closed
+  subpath is next (the fixtures allow 2.03–2.09, fixture 35 setting the floor; ladder
+  re-saves that are not fixtures put the main geometry's crossover between 2.0 and 2.05), and w = 1.79 picks where a closed
   subpath starts (sample 15's 120-gon allows only 1.711–1.826). One weight cannot do
   both. Which one picks an open path's starting end is unmeasured (1.79 is used).
 - A closed subpath starts at its cheapest vertex (exact ties: larger x, then larger y);
@@ -126,16 +126,19 @@ output and exact on 34 of 35 fixtures (the exception is below):
   it are cut first, nearest first. The bounding box decides: a subpath with vertices or
   its centroid inside but its box outside is cut in the normal order (fixtures 27, 28).
   After such a pre-cut, the picked subpath's start is chosen again from the pen, with
-  the pick weight (fixtures 29-35: a curved one, a compound, the pen ending inside it,
-  a 12% saving, and sample 19's own cluster entered the same way).
+  the pick weight (fixtures 29-35: the box probe, an open pre-cut, a curved subpath, a
+  compound, the pen ending inside it, a small saving, and sample 19's own cluster entered
+  the same way).
 - Curved segments are absolute `BZ`; straight runs are relative `E`, at most 21
   pairs each; zero-length subpaths are skipped.
 
 **Exception: sample 19.** There Studio keeps the start the octagon had when it was
-picked, though ten probes choose again. Rebuilding all of 19's shapes reproduces it, and
-its cluster alone does not, so the cause lies in the other shapes or the route to them;
-it was not found (cutline#5). The test pins 19's cut stream as differing. Studio
-regenerates the streams before cutting, so this only affects a file's cached order.
+picked, though ten probes choose again (seven are fixtures 29-35; the rest, and a rebuild
+of all of 19's shapes that reproduces the kept start, are Studio re-saves recorded on
+cutline#5, not in this tree). Its cluster alone does not reproduce it, so the cause lies in
+the other shapes or the route to them; it was not found. The test pins 19's cut stream as
+differing only at the octagon. Studio regenerates the streams whenever it saves or sends
+(above), so this affects only a file's cached order.
 
 The weights are fits to measured crossovers, not decoded constants.
 

@@ -73,7 +73,8 @@ def _area(vs):
 # Two weights on page-y (the feed axis), measured separately (cutline#5):
 # - PICK_WEIGHT chooses WHICH subpath is cut next, and a picked subpath's start once something has been pre-cut
 #   (below). Ladder probes re-saved by Studio put its crossover between 2.0 and 2.05 on the main geometry; probe 35
-#   (19's cluster turned 180 deg, entered as in 19) needs >= 2.03, so 2.04. Fixtures allow 2.03..2.08.
+#   (19's cluster turned 180 deg, entered as in 19) needs >= 2.03; the fixtures allow 2.03..2.09, and the
+#   ladder re-saves that are not fixtures put the crossover below 2.05, so 2.04.
 # - START_WEIGHT chooses WHERE a closed subpath starts: sample 15's 120-gon starts where only 1.711..1.826 put it.
 # Which weight chooses an OPEN path's starting end is unmeasured: no sample decides it (START is used).
 PICK_WEIGHT = 2.04
