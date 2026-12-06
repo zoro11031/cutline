@@ -1434,10 +1434,11 @@ class TestDesignWorkspace(unittest.TestCase):
             image = Path(folder) / 'sticker.png'
             make_image(image)
             with mock.patch.object(design, 'file_dialog', side_effect=lambda _title, opened, **_: opened(image)) as dialog:
-                design.menu_actions.activate_action(action.removeprefix('design.'), None)
+                # By its full name from the menu bar, as a click resolves it: through the group the editor inserts.
+                self.assertTrue(design.menu_bar.activate_action(action, None))
         dialog.assert_called_once()
         shape, = design.project.shapes
-        self.assertIsNotNone(shape.sticker)
+        self.assertEqual((shape.kind, shape.sticker.name), ('Sticker', 'sticker.png'))
 
     def test_sticker_workspace_traces_exports_and_loads_paired_geometry(self):
         from cutline import editor_model

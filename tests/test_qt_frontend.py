@@ -671,13 +671,14 @@ class TestQtFrontend(unittest.TestCase):
         design.replace_document(editor_model.Project(215.9, 279.4))
         menus = {action.text(): action.menu() for action in design.menu_bar.actions()}
         place, = [action for action in menus["&Image"].actions() if action.text() == "Place Image…"]
+        self.assertTrue(place.isVisible() and place.isEnabled())
         image = self.config_path / "sticker.png"
         make_image(image)
         with mock.patch.object(QFileDialog, "getOpenFileName", return_value=(str(image), "")) as picker:
             place.trigger()
         picker.assert_called_once()
         shape, = design.project.shapes
-        self.assertIsNotNone(shape.sticker)
+        self.assertEqual((shape.kind, shape.sticker.name), ("Sticker", "sticker.png"))
 
     def test_sticker_workspace_traces_exports_and_loads_paired_geometry(self):
         window = self.window
