@@ -31,7 +31,7 @@ def cairo_pdf(path):
 DROP_SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="80mm" viewBox="0 0 100 80"><rect x="10" y="10" width="30" height="20" fill="none" stroke="red"/></svg>'
 
 try:
-    from PySide6.QtCore import QPoint, QPointF, Qt
+    from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
     from PySide6.QtGui import QColor, QImage, QPalette, QWheelEvent
     from PySide6.QtTest import QTest
     from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QDialog, QDialogButtonBox, QFileDialog,
@@ -39,6 +39,14 @@ try:
     from cutline import qt_gui
 except ImportError:
     qt_gui = None
+
+
+def delete_windows_after(test):
+    """deleteLater only queues the delete; with no event loop running nothing
+    carries it out, so every test's window stayed alive and each later test
+    ran slower until a full run never finished. Registered first, this runs
+    after the test's own deleteLater cleanups."""
+    test.addCleanup(QApplication.sendPostedEvents, None, QEvent.Type.DeferredDelete)
 
 
 @unittest.skipIf(qt_gui is None, "Install PySide6 to run Qt frontend tests")
@@ -49,6 +57,7 @@ class TestQtFrontend(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def setUp(self):
+        delete_windows_after(self)
         folder = TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.config_path = Path(folder.name)
@@ -2602,6 +2611,9 @@ class TestQtDesignEditor(unittest.TestCase):
     def setUpClass(cls):
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
         cls.app = QApplication.instance() or QApplication([])
+
+    def setUp(self):
+        delete_windows_after(self)
 
     def editor(self, project=None):
         from cutline import qt_design
