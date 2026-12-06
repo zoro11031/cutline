@@ -251,16 +251,14 @@ def build_from_args(args, matched=None, bundle_row=None) -> job_mod.Job:
             say(f"  only stroke {colour}", style="dim")
         for w in imported.warnings:
             warn(w)
-        if pathlib.Path(source).suffix.lower() == ".2mf":
+        if pathlib.Path(source).suffix.lower() == ".2mf" and not getattr(args, "preset", None):
             from . import twomf
             try:
-                material = twomf.install(twomf.read(source), getattr(args, "cutter", None) or presets.DEFAULT_CUTTER,
-                                         pathlib.Path(source).stem)
+                args.preset = twomf.install(twomf.read(source), getattr(args, "cutter", None) or presets.DEFAULT_CUTTER,
+                                            pathlib.Path(source).stem)
             except (twomf.TwoMFError, OSError) as exc:
                 fail(str(exc))
-            if not getattr(args, "preset", None):
-                args.preset = material
-            say(f"  material from the package: {material}", style="dim")
+            say(f"  material from the package: {args.preset}", style="dim")
     options = dict(
         imported=imported,
         send_mode=send_mode,

@@ -509,6 +509,17 @@ class TestDesignWorkspace(unittest.TestCase):
             self.assertEqual(saved.studio3, studio3.read_bytes())
             self.assertEqual(saved.selected, material.name)
             self.assertEqual(saved.materials[0].settings['force'], 14)
+            # A name typed without .2mf gets it added, not swapped for its last dot,
+            # and an existing file under the added name is not replaced unasked.
+            typed = lambda parent, title, name, chosen: chosen(str(Path(folder, 'box 1.5mm')))
+            with mock.patch.object(gui, 'save_file', typed):
+                win.on_save_package()
+                self.assertTrue(Path(folder, 'box 1.5mm.2mf').is_file())
+                before = Path(folder, 'box 1.5mm.2mf').stat().st_mtime_ns
+                with mock.patch.object(win, 'toast') as toast:
+                    win.on_save_package()
+                self.assertIn('already exists', toast.call_args.args[0])
+                self.assertEqual(Path(folder, 'box 1.5mm.2mf').stat().st_mtime_ns, before)
             win.on_clear_artwork()
             with mock.patch.object(win, 'toast') as toast:
                 win.on_save_package()

@@ -1384,6 +1384,13 @@ class TestQtFrontend(unittest.TestCase):
             saved = twomf.read(package)
             self.assertEqual(saved.studio3, source.read_bytes())
             self.assertEqual(saved.materials[0].settings["force"], 14)
+            typed = Path(folder, "box 1.5mm")
+            with mock.patch.object(QFileDialog, "getSaveFileName", return_value=(str(typed), "")):
+                window.save_package()
+                self.assertTrue(Path(folder, "box 1.5mm.2mf").is_file())
+                with mock.patch.object(window, "message") as message:
+                    window.save_package()
+                self.assertIn("already exists", message.call_args.args[0])
             window.reset_artwork()
             with mock.patch.object(window, "message") as message:
                 window.save_package()

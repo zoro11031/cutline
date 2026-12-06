@@ -1480,12 +1480,17 @@ class Window(QMainWindow):
                                   "Cutline design and material (*.2mf)")
         if path is None:
             return
+        if path.suffix.lower() != ".2mf":
+            path = path.with_name(path.name + ".2mf")
+            if path.exists():
+                self.message(f"{path.name} already exists. Choose it in the dialog to replace it.")
+                return
         try:
-            twomf.write(path.with_suffix(".2mf"), design, [preset], preset.name)
+            twomf.write(path, design, [preset], preset.name)
         except (OSError, ValueError) as error:
             self.message(str(error))
         else:
-            self.message(f"Saved {path.with_suffix('.2mf').name} with {preset.name}.")
+            self.message(f"Saved {path.name} with {preset.name}.")
 
     def reset_artwork(self):
         if self.settings_locked():

@@ -55,6 +55,22 @@ class TestTwoMF(unittest.TestCase):
         self.assertEqual(presets.get("Glossy vinyl").settings["force"], 9)
         self.assertEqual(presets.get(name).settings["force"], 20)
 
+    def test_reopening_a_conflicting_package_reuses_its_earlier_copy(self):
+        presets.save(VINYL)
+        harder = dataclasses.replace(VINYL, settings={**VINYL.settings, "force": 20})
+        names = {twomf.install(twomf.read(self.write(harder)), source="deck") for _ in range(3)}
+        self.assertEqual(names, {"Glossy vinyl (deck)"})
+        self.assertEqual(len(list((self.folder / "presets").glob("*.json"))), 2)
+
+    def test_a_personal_copy_of_a_factory_name_is_reused(self):
+        personal = presets.Preset("Cardstock", "Settings you saved.", "derived",
+                                  dict(force=27, speed=3, passes=2, depth=4))
+        presets.save(personal)
+        self.assertIn("Cardstock · Personal", presets.all_presets())
+        name = twomf.install(twomf.read(self.write(personal, selected="Cardstock")), source="deck")
+        self.assertEqual(name, "Cardstock · Personal")
+        self.assertEqual(len(list((self.folder / "presets").glob("*.json"))), 1)
+
     def test_install_drops_factory_links(self):
         linked = dataclasses.replace(VINYL, factory_id="leaf-1", factory_group="group-1", factory_holder=1)
         name = twomf.install(twomf.read(self.write(linked)), source="deck")
@@ -92,7 +108,19 @@ class TestTwoMF(unittest.TestCase):
             "no design": lambda members: members.pop(twomf.DESIGN),
             "bad settings": lambda members: members.update({"materials/01.json": json.dumps(
                 {"name": "Glossy vinyl", "settings": {"force": 9, "warp": 1}}).encode()}),
+            "repeated material": manifest(materials=["materials/01.json"] * 2),
+            "too many materials": manifest(materials=[f"m{n}.json" for n in range(twomf.MAX_MATERIALS + 1)]),
+            "nested manifest": lambda members: members.update({twomf.MANIFEST: b"[" * 100000 + b"]" * 100000}),
         }
+        for field, value in (("note", ["x"]), ("description", 3), ("force", "9"), ("force", True),
+                             ("depth", 1.5), ("blade_diameter_mm", float("nan")), ("lift_head", 1),
+                             ("path_order", 2)):
+            where = "top" if field in ("note", "description") else "settings"
+            def change(members, field=field, value=value, where=where):
+                raw = dataclasses.asdict(VINYL)
+                (raw if where == "top" else raw["settings"])[field] = value
+                members["materials/01.json"] = json.dumps(raw).encode()
+            cases[f"{field}={value!r}"] = change
         for label, change in cases.items():
             with self.subTest(label):
                 path = damaged(change)
@@ -102,6 +130,43 @@ class TestTwoMF(unittest.TestCase):
                     twomf.read(path)
                 with self.assertRaises(importer.ImportError_):
                     importer.load(path)
+
+    def test_damaged_zip_members_are_refused_not_raised(self):
+        def patched(offset, value):
+            self.write()
+            data = bytearray(self.package.read_bytes())
+            central = data.index(b"PK\x01\x02")  # the manifest's entry, written first
+            data[central + offset:central + offset + 2] = value.to_bytes(2, "little")
+            self.package.write_bytes(data)
+            return self.package
+
+        def corrupt():
+            self.write()
+            data = bytearray(self.package.read_bytes())
+            start = 30 + len(twomf.MANIFEST)
+            data[start:start + 8] = b"\xff" * 8
+            self.package.write_bytes(data)
+            return self.package
+
+        for label, make in (("encrypted", lambda: patched(8, 1)), ("compression 99", lambda: patched(10, 99)),
+                            ("corrupt deflate", corrupt)):
+            with self.subTest(label):
+                with self.assertRaises(twomf.TwoMFError):
+                    twomf.read(make())
+
+    def test_cli_cut_uses_the_package_material_unless_a_preset_is_given(self):
+        presets.save(VINYL)
+        package = str(self.write())
+        cut = ["cut", "--from", package, "--dry-run", "--no-registration", "-y"]
+        with mock.patch.object(twomf, "install", wraps=twomf.install) as install, \
+                mock.patch.object(cli, "_cut", wraps=cli._cut) as run:
+            cli.main(cut)
+            install.assert_called_once()
+            self.assertEqual(run.call_args.args[0].preset, "Glossy vinyl")
+            install.reset_mock()
+            cli.main([*cut, "--preset", "Cardstock"])
+            install.assert_not_called()
+            self.assertEqual(run.call_args.args[0].preset, "Cardstock")
 
     def test_cli_pack_writes_a_package_with_the_named_materials(self):
         presets.save(VINYL)

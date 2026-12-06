@@ -2654,7 +2654,12 @@ class Window(Adw.ApplicationWindow):
         preset = replace(preset, settings=asdict(settings))
 
         def chosen(path):
-            path = pathlib.Path(path).with_suffix(".2mf")
+            path = pathlib.Path(path)
+            if path.suffix.lower() != ".2mf":
+                path = path.with_name(path.name + ".2mf")
+                if path.exists():
+                    self.toast(f"{path.name} already exists. Choose it in the dialog to replace it.")
+                    return
             try:
                 twomf.write(path, design, [preset], preset.name)
             except (OSError, ValueError) as error:
