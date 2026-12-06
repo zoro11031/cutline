@@ -2635,6 +2635,18 @@ class TestQtDesignEditor(unittest.TestCase):
         self.addCleanup(design.deleteLater)
         return design
 
+    def test_a_closed_design_leaves_no_widgets_behind(self):
+        # Each Design once left a hidden Place Image button and the toolbox's "Select" label alive, unparented.
+        from cutline import qt_design
+        before = set(QApplication.topLevelWidgets())
+        with TemporaryDirectory() as folder, mock.patch.object(qt_gui.config, "CONFIG_DIR", Path(folder)):
+            design = qt_design.Design(editor_model.Project(279.4, 215.9, ()),
+                                      qt_gui.graphtec.device_by_name("Silhouette Cameo 4"), lambda *_: None, lambda *_: None)
+            design.deleteLater()
+            QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        left = [f"{type(w).__name__} {getattr(w, 'text', str)()!r}" for w in QApplication.topLevelWidgets() if w not in before]
+        self.assertEqual(left, [])
+
     def drag(self, canvas, start, end, modifiers=None):
         if modifiers is None:
             modifiers = Qt.KeyboardModifier.NoModifier
@@ -3191,7 +3203,7 @@ class TestQtDesignEditor(unittest.TestCase):
         self.assertEqual(rounded.accessibleName(), "Rounded rectangle")
         self.assertIn("(U)", rounded.toolTip())
         self.assertTrue(rounded.isChecked())
-        self.assertEqual(palette.active_label.text(), "Rounded rectangle")
+        self.assertEqual(palette.currentData(), "Rounded rectangle")
         self.assertTrue(design.radius_option.isVisibleTo(design))
         QTest.keyClick(design.canvas, Qt.Key.Key_V)
         self.assertEqual(palette.currentData(), "Select")

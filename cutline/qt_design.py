@@ -2024,10 +2024,6 @@ class Design(QWidget):
         self.import_button.clicked.connect(lambda _checked=False: self.import_art())
         row.addWidget(self.import_button)
 
-        self.place_image_button = DesignIconButton(COMMAND_ICONS["image"], size=UI_TOKENS["primary_tool"],
-                                                   icon_size=UI_TOKENS["primary_icon"])
-        self.place_image_button.clicked.connect(lambda _checked: self.place_sticker())
-
         row.addWidget(design_divider(vertical=True))
 
         # Global Edit actions: Undo / Redo / Duplicate / Delete
