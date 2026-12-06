@@ -42,11 +42,16 @@ except ImportError:
 
 
 def delete_windows_after(test):
-    """deleteLater only queues the delete; with no event loop running nothing
-    carries it out, so every test's window stayed alive and each later test
-    ran slower until a full run never finished. Registered first, this runs
-    after the test's own deleteLater cleanups."""
-    test.addCleanup(QApplication.sendPostedEvents, None, QEvent.Type.DeferredDelete)
+    """Delete every top-level widget when the test ends. deleteLater only queues
+    a delete, and with no event loop running nothing carried it out, so windows
+    piled up and each later test ran slower until a full run never finished.
+    Sweeping all top-levels also takes windows a test forgot and widgets the
+    code leaves unparented. Registered after the config patch, so it runs first."""
+    def sweep():
+        for widget in QApplication.topLevelWidgets():
+            widget.deleteLater()
+        QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    test.addCleanup(sweep)
 
 
 @unittest.skipIf(qt_gui is None, "Install PySide6 to run Qt frontend tests")
@@ -57,7 +62,6 @@ class TestQtFrontend(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def setUp(self):
-        delete_windows_after(self)
         folder = TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.config_path = Path(folder.name)
@@ -78,6 +82,7 @@ class TestQtFrontend(unittest.TestCase):
         radio = mock.patch.object(cutters, "wireless_choices", return_value={})
         radio.start()
         self.addCleanup(radio.stop)
+        delete_windows_after(self)
         self.window = qt_gui.Window()
         with mock.patch.object(self.window, "check_device"):
             self.window.refresh_usb()
@@ -2623,6 +2628,7 @@ class TestQtDesignEditor(unittest.TestCase):
         patcher = mock.patch.object(qt_gui.config, "CONFIG_DIR", Path(folder.name))
         patcher.start()
         self.addCleanup(patcher.stop)
+        delete_windows_after(self)
         project = project or editor_model.Project(279.4, 215.9, ())
         device = qt_gui.graphtec.device_by_name("Silhouette Cameo 4")
         design = qt_design.Design(project, device, lambda *_: None, lambda *_: None)
