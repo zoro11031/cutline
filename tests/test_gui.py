@@ -3776,7 +3776,7 @@ class TestOpenDialogs(unittest.TestCase):
         dialog.return_value.open.assert_called_once()
         filters = dialog.return_value.set_filters.call_args.args[0]
         self.assertEqual(filters.get_n_items(), 1)
-        self.assertEqual(filters.get_item(0).get_name(), 'Cut templates (SVG, DXF, Studio3)')
+        self.assertEqual(filters.get_item(0).get_name(), 'Cut templates (SVG, DXF, Studio3, 2MF)')
 
     def test_pdf_button_opens_a_filtered_file_dialog(self):
         window = mock.Mock(_job_locked=False, _sending=False)
