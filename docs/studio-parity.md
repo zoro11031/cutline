@@ -2,7 +2,7 @@
 
 How Cutline compares with Silhouette Studio 5.0.556.1 and the Silhouette Studio
 5.0 User's Manual (`SS-UM-101`, 1st edition, 2024-12-01), feature by feature,
-as of 2026-11-30. Rows the manual does not describe, such as text warp,
+as of 2026-12-06. Rows the manual does not describe, such as text warp,
 firmware updates, and cutting without a mat, come from Studio itself.
 
 | Mark | Meaning |
@@ -18,7 +18,7 @@ verified commands (such as path ordering, weed paths, test cuts, action
 filtering, and end position) count as working; options whose protocol
 commands are not yet confirmed on hardware stay partial.
 
-**Parity: 74.7%** (61 ✅, 23 🟡, 13 ❌ across 97 features; 3 ➖ not counted; ✅ counts 1, 🟡 counts ½).
+**Parity: 74.5%** (61 ✅, 24 🟡, 13 ❌ across 98 features; 3 ➖ not counted; ✅ counts 1, 🟡 counts ½).
 
 ## Design walkthrough
 
@@ -120,7 +120,7 @@ either frontend is partial.
 | Silhouette Studio | Cutline | |
 |---|---|---|
 | Open `.studio3` | Paths, compound paths, curves and page size; not registration, colours, images or effects | 🟡 |
-| Save `.studio3` | Complete documents: any shapes, curves, compound paths, page size, 12×12 or 12×24 mat; line colour, width and fill per shape; cut on/off per line colour (Send's "Cut by Line Color" table); Studio 5.0.414 opens and re-saves them and keeps the cut settings. No layers or material settings yet | 🟡 |
+| Save `.studio3` | Complete documents: any shapes, curves, compound paths, page size, 12×12 or 12×24 mat; line colour, width and fill per shape; cut on/off per line colour (Send's "Cut by Line Color" table); Studio 5.0.414 opens and re-saves them and keeps the cut settings. No layers or material settings yet (a `.2mf` carries the material alongside) | 🟡 |
 | Import SVG (Designer edition) | SVG import with Inkscape layers and marks in Send. Both Design frontends let you pick an Inkscape page to open or import. | ✅ |
 | Import DXF | DXF import | ✅ |
 | Export DXF | DXF export with true arcs (Studio opens it 2.84% too large) | ✅ |
@@ -150,6 +150,7 @@ either frontend is partial.
 |---|---|---|
 | Material list | Studio's own table, bundled, or imported from an installation | ✅ |
 | Custom materials | Save, update and delete presets | ✅ |
+| Material settings kept with the document | A `.2mf` carries a Studio3 design with its material and cut settings: File → Save Design and Material as .2mf… in both frontends, or `cutline pack`; opening it adds the material without changing saved ones and selects it, and `cutline cut --from` uses it. One material per file, not per line colour or layer; no physical cut from one yet | 🟡 |
 | Force, speed, passes, blade depth | All, used on real cuts | ✅ |
 | Cut style per object: Cut, Cut Edge, Perforate Edge, No Cut | Cut, Score, None (removing all cut paths blocks Send handoff); no automatic Cut Edge outer-contour suppression or Perforate Edge | 🟡 |
 | Send by line colour, fill colour, or layer (order, auto-weld, pauses) | Send by line or fill colour; layers from SVG and CLI; per-group order and holder; no per-group auto-weld or scheduled tool-change pauses | 🟡 |
