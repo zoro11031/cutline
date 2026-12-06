@@ -662,6 +662,23 @@ class TestQtFrontend(unittest.TestCase):
         labels = [action.text() for action in menus["&Help"].actions()]
         self.assertEqual(labels[:2], ["Setup Guide", "Troubleshoot a Cut…"])
 
+    def test_image_menu_places_an_image(self):
+        """PASSES ON BASE: pins existing behaviour. Image ▸ Place Image… is the only button-style way to place an
+        image since the unused ribbon button went (#21), and no test reached it through the menu."""
+        window = self.window
+        window.open_design()
+        design = window.design
+        design.replace_document(editor_model.Project(215.9, 279.4))
+        menus = {action.text(): action.menu() for action in design.menu_bar.actions()}
+        place, = [action for action in menus["&Image"].actions() if action.text() == "Place Image…"]
+        image = self.config_path / "sticker.png"
+        make_image(image)
+        with mock.patch.object(QFileDialog, "getOpenFileName", return_value=(str(image), "")) as picker:
+            place.trigger()
+        picker.assert_called_once()
+        shape, = design.project.shapes
+        self.assertIsNotNone(shape.sticker)
+
     def test_sticker_workspace_traces_exports_and_loads_paired_geometry(self):
         window = self.window
         window.open_design()

@@ -1408,6 +1408,37 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertEqual((design.project.width, design.project.height), (200, 150))
         self.assertEqual([shape.kind for shape in design.project.shapes], ['Ellipse'])
 
+    def test_image_menu_places_an_image(self):
+        """PASSES ON BASE: pins existing behaviour. Image ▸ Place Image… is the only button-style way to place an
+        image since the unused button went (#22), and no test reached it through the menu."""
+        from cutline import editor_model
+
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        design.history = editor_model.History(editor_model.Project(215.9, 279.4))
+        design.refresh_objects()
+
+        def entries(menu):
+            for i in range(menu.get_n_items()):
+                label = menu.get_item_attribute_value(i, 'label', None)
+                yield (label.get_string() if label else None), menu, i
+
+        # The entry a person clicks, found in the menu bar's own model, then the action it names.
+        image_menu = next(m.get_item_link(i, 'submenu') for label, m, i in entries(design.menu_bar.get_menu_model())
+                          if label == '_Image')
+        action = next(m.get_item_attribute_value(i, 'action', None).get_string() for label, m, i in entries(image_menu)
+                      if label == 'Place Image…')
+        self.assertTrue(action.startswith('design.'))
+        with tempfile.TemporaryDirectory() as folder:
+            image = Path(folder) / 'sticker.png'
+            make_image(image)
+            with mock.patch.object(design, 'file_dialog', side_effect=lambda _title, opened, **_: opened(image)) as dialog:
+                design.menu_actions.activate_action(action.removeprefix('design.'), None)
+        dialog.assert_called_once()
+        shape, = design.project.shapes
+        self.assertIsNotNone(shape.sticker)
+
     def test_sticker_workspace_traces_exports_and_loads_paired_geometry(self):
         from cutline import editor_model
 
