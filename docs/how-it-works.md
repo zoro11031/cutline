@@ -174,6 +174,21 @@ encoder supports open and closed compound outlines and relative Bézier handles.
 one Studio-saved template; Studio 5.0.414 opened and re-saved them unchanged
 (2026-12-03). See [Writing `.studio3` documents](studio3-format.md).
 
+**`.2mf`** is Cutline's own package, named after the 3MF projects that
+carry a slicer's print settings. It is a ZIP holding `design.studio3`, each
+material as the preset JSON Cutline saves (`materials/NN.json`), and
+`manifest.json` (`format: cutline-2mf`, `version: 1`, the member list and
+the material to select). Send's Open… imports the design, adds the materials
+to the local presets and selects the named one. A material that matches one
+already here by name and settings is reused; otherwise it is saved as a
+personal preset, renamed "Name (file)" if the name is taken, so opening a
+package never changes a saved material. Factory links are dropped for the
+same reason. File → Save Design and Material as .2mf… writes the open
+Studio3 design with the material as it is set in Send, edits included;
+`cutline pack DESIGN.studio3 OUT.2mf --material NAME` writes one from the
+command line, and `cutline cut --from FILE.2mf` uses its material unless
+`--preset` is given. Group send settings and the cutter are not carried yet.
+
 **PixScan photos** are straightened using the mat's bar pattern, whose
 geometry was read out of Studio (2026-11-20). The fit is refused if it is
 worse than 0.5 mm RMS. On synthetic photos items land within 0.5 mm, but no

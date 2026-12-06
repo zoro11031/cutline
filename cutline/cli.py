@@ -160,7 +160,7 @@ def common_layout_args(p, bundles=False):
 
 def common_cut_args(p):
     p.add_argument("--cutter", help="cutter model (Bluetooth detects it for live jobs; otherwise defaults to Cameo 4)")
-    p.add_argument("--preset", default=config.DEFAULT_PRESET)
+    p.add_argument("--preset", help=f"material (default: a .2mf's own material, else {config.DEFAULT_PRESET})")
     p.add_argument("--force", type=int, default=None)
     p.add_argument("--speed", type=int, default=None)
     p.add_argument("--passes", type=int, default=None)
@@ -251,6 +251,16 @@ def build_from_args(args, matched=None, bundle_row=None) -> job_mod.Job:
             say(f"  only stroke {colour}", style="dim")
         for w in imported.warnings:
             warn(w)
+        if pathlib.Path(source).suffix.lower() == ".2mf":
+            from . import twomf
+            try:
+                material = twomf.install(twomf.read(source), getattr(args, "cutter", None) or presets.DEFAULT_CUTTER,
+                                         pathlib.Path(source).stem)
+            except (twomf.TwoMFError, OSError) as exc:
+                fail(str(exc))
+            if not getattr(args, "preset", None):
+                args.preset = material
+            say(f"  material from the package: {material}", style="dim")
     options = dict(
         imported=imported,
         send_mode=send_mode,
@@ -263,7 +273,7 @@ def build_from_args(args, matched=None, bundle_row=None) -> job_mod.Job:
         sheet=args.sheet or config.DEFAULT_SHEET, card=args.card,
         portrait=config.DEFAULT_PORTRAIT if args.portrait is None else args.portrait,
         engine=args.engine,
-        preset_name=getattr(args, "preset", config.DEFAULT_PRESET),
+        preset_name=getattr(args, "preset", None) or config.DEFAULT_PRESET,
         cutter=getattr(args, "cutter", None) or "Silhouette Cameo 4",
         mode=args.mode, radius_mm=args.radius,
         mark_inset_mm=args.mark_inset, mark_insets_mm=args.mark_insets, mark_length_mm=args.mark_length,
@@ -654,7 +664,7 @@ def cmd_testcut(args):
 
 def _testcut(args, link, options):
     device = graphtec.device_by_name(args.cutter or "Silhouette Cameo 4")
-    base = dataclasses.replace(presets.get(args.preset, device.name).cut_settings(), **advanced_settings(args))
+    base = dataclasses.replace(presets.get(args.preset or config.DEFAULT_PRESET, device.name).cut_settings(), **advanced_settings(args))
     sheet = geometry.sheet(args.sheet)
     w, h = sheet.size(portrait=not args.landscape)
     try:
@@ -820,7 +830,7 @@ def _calibration_sheet_size(args):
 
 
 def _calibration_options(args):
-    options = dict(cutter=args.cutter or "Silhouette Cameo 4", preset_name=args.preset,
+    options = dict(cutter=args.cutter or "Silhouette Cameo 4", preset_name=args.preset or config.DEFAULT_PRESET,
                    force=getattr(args, "force", None), speed=getattr(args, "speed", None),
                    passes=getattr(args, "passes", None), blade_options=advanced_settings(args),
                    mat=args.mat, end_position=args.end_position, end_feed_mm=args.feed_mm)
@@ -1192,6 +1202,21 @@ def _plan(j):
     return j.steps
 
 
+def cmd_pack(args):
+    from . import twomf
+    if not args.output.lower().endswith(".2mf"):
+        fail("Name the output file .2mf.")
+    try:
+        chosen = [presets.get(name, args.cutter or presets.DEFAULT_CUTTER) for name in args.material]
+        twomf.write(args.output, pathlib.Path(args.design).read_bytes(), chosen, chosen[0].name)
+    except KeyError as exc:
+        fail(exc.args[0])
+    except (OSError, twomf.TwoMFError) as exc:
+        fail(str(exc))
+    say(f"Wrote {args.output} with {', '.join(preset.name for preset in chosen)}.")
+    return 0
+
+
 def cmd_library(args):
     from . import library, editor_model
     action = getattr(args, "lib_action", None) or "list"
@@ -1410,6 +1435,14 @@ def main(argv=None):
     link_args(mp)
     mp = machine.add_parser("reset", help="set the cutter's calibration back to zero")
     link_args(mp)
+
+    pk = sub.add_parser("pack", help="save a Studio3 design and its materials as one .2mf file")
+    pk.add_argument("design", help="the .studio3 design")
+    pk.add_argument("output", help="the .2mf file to write")
+    pk.add_argument("--material", action="append", required=True,
+                    help="a material to include; repeat for more. The first is selected when the file is opened")
+    pk.add_argument("--cutter", help="cutter whose materials to look in (default: Cameo 4)")
+    pk.set_defaults(func=cmd_pack)
 
     ma = sub.add_parser("materials",
                         help="Silhouette's own material settings, read from "

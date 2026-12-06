@@ -487,6 +487,33 @@ class TestDesignWorkspace(unittest.TestCase):
             self.assertEqual(win._text(win.r_preset), presets.STARTING_NAME)
             self.assertFalse(win.delete_preset_btn.get_sensitive())
 
+    def test_a_2mf_opens_with_its_material_and_saves_the_settings_as_set(self):
+        from cutline import twomf
+        win = self.make_window()
+        studio3 = Path(__file__).parent / 'fixtures' / 'studio3' / 'letter-catan-v2.studio3'
+        material = presets.Preset('GTK 2mf vinyl', 'Settings you saved.', 'measured',
+                                  dict(force=11, speed=4, passes=1, depth=2, blade_diameter_mm=0.9, lift_head=True))
+        with tempfile.TemporaryDirectory() as folder, \
+             mock.patch.object(presets, 'user_dir', return_value=Path(folder, 'presets')), \
+             mock.patch.object(gui, 'save_file', lambda parent, title, name, chosen: chosen(str(Path(folder, name)))):
+            package = Path(folder, 'deck.2mf')
+            twomf.write(package, studio3.read_bytes(), [material], material.name)
+            win.open_any_path(package)
+            self.assertEqual(win.import_row.get_title(), 'Cut file: deck.2mf')
+            self.assertEqual(win._text(win.r_preset), material.name)
+            self.assertEqual(win.job.settings.force, 11)
+            win.r_force.set_value(14)
+            Path(folder, 'deck.2mf').unlink()
+            win.on_save_package()
+            saved = twomf.read(package)
+            self.assertEqual(saved.studio3, studio3.read_bytes())
+            self.assertEqual(saved.selected, material.name)
+            self.assertEqual(saved.materials[0].settings['force'], 14)
+            win.on_clear_artwork()
+            with mock.patch.object(win, 'toast') as toast:
+                win.on_save_package()
+            self.assertIn('Open a Studio3', toast.call_args.args[0])
+
     def test_a_running_job_locks_the_material_and_its_library(self):
         win = self.make_window()
         with tempfile.TemporaryDirectory() as folder, \

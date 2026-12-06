@@ -1364,6 +1364,31 @@ class TestQtFrontend(unittest.TestCase):
         window.open_design()
         self.assertEqual(len(window.design.project.shapes), 9)
 
+    def test_a_2mf_opens_with_its_material_and_saves_the_settings_as_set(self):
+        from cutline import twomf
+        source = Path(__file__).parent / "fixtures" / "studio3" / "letter-catan-v2.studio3"
+        material = presets.Preset("Qt 2mf vinyl", "Settings you saved.", "measured",
+                                  dict(force=11, speed=4, passes=1, depth=2, blade_diameter_mm=0.9, lift_head=True))
+        window = self.window
+        with TemporaryDirectory() as folder, \
+             mock.patch.object(presets, "user_dir", return_value=Path(folder, "presets")):
+            package = Path(folder, "deck.2mf")
+            twomf.write(package, source.read_bytes(), [material], material.name)
+            window.load_artwork(package)
+            self.assertEqual(window.choice("preset"), material.name)
+            self.assertEqual(window.job.settings.force, 11)
+            window.blade["force"].setValue(14)
+            package.unlink()
+            with mock.patch.object(QFileDialog, "getSaveFileName", return_value=(str(package), "")):
+                window.save_package()
+            saved = twomf.read(package)
+            self.assertEqual(saved.studio3, source.read_bytes())
+            self.assertEqual(saved.materials[0].settings["force"], 14)
+            window.reset_artwork()
+            with mock.patch.object(window, "message") as message:
+                window.save_package()
+            self.assertIn("Open a Studio3", message.call_args.args[0])
+
     def test_design_draw_save_and_review_with_the_same_project_format(self):
         window = self.window
         window.show()

@@ -11,7 +11,7 @@ from pathlib import Path
 CARD, TEMPLATE, CUT_FILE, PRINT_AND_CUT, DESIGN = "card", "template", "file", "bundle", "design"
 
 DESIGN_SUFFIXES = (".scc-template",)
-CUT_SUFFIXES = (".svg", ".dxf", ".studio3", ".ai", ".eps")
+CUT_SUFFIXES = (".svg", ".dxf", ".studio3", ".2mf", ".ai", ".eps")
 PRINT_SUFFIXES = (".pdf", ".zip")
 OPEN_PATTERNS = tuple(f"*{suffix}" for suffix in (*DESIGN_SUFFIXES, *CUT_SUFFIXES, *PRINT_SUFFIXES))
 

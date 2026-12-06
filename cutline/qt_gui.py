@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
-from dataclasses import replace
+from dataclasses import asdict, replace
 import io
 from pathlib import Path
 import sys
@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFileDialog, 
 
 from . import (actions, bluetooth, bundle, config, confirmation, corner_test, editor_model, geometry, graphtec, importer, job,
                layout_presets, materials, presets, regmarks, sheet, sources, starting_guide, template, testcut, toolpath,
-               transport)
+               transport, twomf)
 from . import calibration as machine_calibration
 from .desktop_help import (BLADE_VALUE_TEXT, CONTROL_HELP, CUT_PROBLEMS, CUT_SETTINGS, DIAL_IN, MACHINE_CALIBRATION, QUIT_BUSY,
                            OPEN_SHEET, REGISTRATION_PROBLEM, SETUP_STEPS)
@@ -31,7 +31,7 @@ from .qt_controls import (AdaptiveActions, Form, Page, SectionColumn, SettingsWh
                           workspace_style, workspace_tools)
 
 APP_ID = "io.github.zoro11031.Cutline"
-ARTWORK_FILTER = "Cut templates (*.svg *.SVG *.dxf *.DXF *.studio3 *.STUDIO3)"
+ARTWORK_FILTER = "Cut templates (*.svg *.SVG *.dxf *.DXF *.studio3 *.STUDIO3 *.2mf *.2MF)"
 from . import cutters
 
 DEVICES = {device.name: device.name.removeprefix("Silhouette ") for device in graphtec.DEVICES}
@@ -308,6 +308,7 @@ class Window(QMainWindow):
         self.open_artwork_action = self.open_print_action = command(files, "Open…", self.open_any, "Ctrl+O")
         self.close_print_action = command(files, "Close Print File", self.close_printed_sheet)
         self.paired_cut_action = command(files, "Save Paired Cut File…", self.save_bundle_file)
+        command(files, "Save Design and Material as .2mf…", self.save_package)
         files.addSeparator()
         # The same two choices as Send's "What to cut", by the same names.
         command(files, "Edit in Design", self.edit_in_design)
@@ -1452,6 +1453,39 @@ class Window(QMainWindow):
         with self.editing():
             self.select("layout_preset", "")
         self.use_artwork(drawing, path.name + (f" · Page {page}" if page else ""), kind=sources.CUT_FILE)
+        suffix = path.suffix.lower()
+        try:
+            package = twomf.read(path) if suffix == ".2mf" else None
+            # Kept with the artwork it came from: Save offers it only while that artwork is open.
+            self.package_design = (drawing, package.studio3 if package else path.read_bytes() if suffix == ".studio3" else None)
+            if package:
+                name = twomf.install(package, self.choice("cutter"), path.stem)
+        except (OSError, ValueError) as error:
+            self.message(f"Opened the design, but not its materials: {error}")
+            return
+        if package:
+            self.refresh_preset_choices(name)
+            self.load_materials()
+            self.load_preset()
+
+    def save_package(self):
+        """Write the open Studio3 design and the material as set now to a .2mf."""
+        artwork, design = getattr(self, "package_design", (None, None))
+        if design is None or artwork is not self.artwork:
+            self.message("Open a Studio3 or .2mf cut file first. A .2mf saves a Studio3 design with its material.")
+            return
+        preset, settings = self.current_holder_profile()
+        preset = replace(preset, settings=asdict(settings))
+        path = self.choose_output("Save Design and Material", Path(self.source_name).stem + ".2mf",
+                                  "Cutline design and material (*.2mf)")
+        if path is None:
+            return
+        try:
+            twomf.write(path.with_suffix(".2mf"), design, [preset], preset.name)
+        except (OSError, ValueError) as error:
+            self.message(str(error))
+        else:
+            self.message(f"Saved {path.with_suffix('.2mf').name} with {preset.name}.")
 
     def reset_artwork(self):
         if self.settings_locked():

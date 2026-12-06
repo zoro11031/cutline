@@ -23,7 +23,7 @@ placeholder icon from the compositor.
 
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import asdict, replace
 from functools import lru_cache
 import math
 import io
@@ -41,7 +41,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango  # noqa: E402
 
 from . import (actions, bluetooth, bundle, config, confirmation, corner_test, geometry, graphtec, job as job_mod, layout_presets, presets, regmarks, sources,
-               sheet as sheet_mod, starting_guide, template, testcut, toolpath, tooling, transport)  # noqa: E402
+               sheet as sheet_mod, starting_guide, template, testcut, toolpath, tooling, transport, twomf)  # noqa: E402
 from . import calibration as machine_calibration  # noqa: E402
 from .design_tools import zoom_percent  # noqa: E402
 from .desktop_help import (BLADE_VALUE_TEXT, CONTROL_HELP, CUT_PROBLEMS, CUT_SETTINGS,  # noqa: E402
@@ -901,6 +901,7 @@ class Window(Adw.ApplicationWindow):
             files, "Open…", "open-any", self.on_open_any, "<Control>o")
         self.close_print_action = command(files, "Close Print File", "close-print", self.close_printed_sheet)
         self.paired_cut_action = command(files, "Save Paired Cut File…", "paired-cut", self.on_save_bundle_file)
+        command(files, "Save Design and Material as .2mf…", "save-2mf", self.on_save_package)
         # The same two choices as Send's "What to cut", by the same names.
         command(files, "Edit in Design", "design", lambda: self.edit_in_design())
         self.reset_layout_action = command(files, "Use Card Layout", "reset-layout", self.on_clear_artwork)
@@ -2539,11 +2540,12 @@ class Window(Adw.ApplicationWindow):
             return
         dialog = Gtk.FileDialog(title="Open Cut Template")
         filt = Gtk.FileFilter()
-        filt.set_name("Cut templates (SVG, DXF, Studio3)")
+        filt.set_name("Cut templates (SVG, DXF, Studio3, 2MF)")
         filt.add_pattern("*.svg")
         filt.add_pattern("*.dxf")
         filt.add_pattern("*.studio3")
         filt.add_pattern("*.STUDIO3")
+        filt.add_suffix("2mf")
         filters = Gio.ListStore.new(Gtk.FileFilter)
         filters.append(filt)
         dialog.set_filters(filters)
@@ -2626,6 +2628,41 @@ class Window(Adw.ApplicationWindow):
         self.template_shapes = ()
         name = f"{path.name} · Page {page}" if page is not None else path.name
         self.set_artwork(artwork, name)
+        self.package_name = path.stem
+        suffix = path.suffix.lower()
+        try:
+            package = twomf.read(path) if suffix == ".2mf" else None
+            # Kept with the artwork it came from: Save offers it only while that artwork is open.
+            self.package_design = (artwork, package.studio3 if package else path.read_bytes() if suffix == ".studio3" else None)
+            if package:
+                material = twomf.install(package, self._text(self.r_cutter), path.stem)
+        except (OSError, ValueError) as exc:
+            self.toast(f"Opened the design, but not its materials: {exc}")
+            return
+        if package:
+            self.refresh_preset_choices(material)
+            self._load_materials()
+            self.on_preset()
+
+    def on_save_package(self, *_args):
+        """Write the open Studio3 design and the material as set now to a .2mf."""
+        artwork, design = getattr(self, "package_design", (None, None))
+        if design is None or artwork is not self.imported:
+            self.toast("Open a Studio3 or .2mf cut file first. A .2mf saves a Studio3 design with its material.")
+            return
+        preset, settings = self.current_holder_profile()
+        preset = replace(preset, settings=asdict(settings))
+
+        def chosen(path):
+            path = pathlib.Path(path).with_suffix(".2mf")
+            try:
+                twomf.write(path, design, [preset], preset.name)
+            except (OSError, ValueError) as error:
+                self.toast(str(error))
+            else:
+                self.toast(f"Saved {path.name} with {preset.name}.")
+
+        save_file(self, "Save Design and Material", self.package_name + ".2mf", chosen)
 
     def on_edit_template(self, *_args, blank=False, replace_design=False):
         exported = self.exported_design

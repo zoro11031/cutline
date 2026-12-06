@@ -1101,13 +1101,14 @@ def _read_text(path) -> str:
         return fh.read()
 
 
-def load_studio3(path, tolerance: float = CHORD_TOLERANCE_MM) -> Imported:
-    """Import the stored vectors, including closed paths and cubic curves."""
+def load_studio3(path, tolerance: float = CHORD_TOLERANCE_MM, data: bytes | None = None) -> Imported:
+    """Import the stored vectors, including closed paths and cubic curves.
+    `data` is the document when it comes from inside another file (a .2mf)."""
     from pathlib import Path
     from . import studio3, studio3_paths
 
     try:
-        page, outlines = studio3_paths.load_vectors(Path(path).read_bytes())
+        page, outlines = studio3_paths.load_vectors(Path(path).read_bytes() if data is None else data)
     except studio3.Studio3Error as exc:
         raise ImportError_(str(exc)) from exc
 
@@ -1158,7 +1159,14 @@ def load(path, tolerance: float = CHORD_TOLERANCE_MM, *,
         return load_dxf(path, tolerance)
     if name.endswith(".studio3"):
         return load_studio3(path, tolerance)
-    raise ImportError_(f"Unsupported cut file {path}. Expected SVG, DXF, Studio3, PDF, Ai, or EPS.")
+    if name.endswith(".2mf"):
+        from . import twomf
+        try:
+            package = twomf.read(path)
+        except twomf.TwoMFError as exc:
+            raise ImportError_(str(exc)) from exc
+        return load_studio3(path, tolerance, package.studio3)
+    raise ImportError_(f"Unsupported cut file {path}. Expected SVG, DXF, Studio3, 2MF, PDF, Ai, or EPS.")
 
 
 def load_ai(path, tolerance: float = CHORD_TOLERANCE_MM, *, page: int | None = None) -> Imported:
