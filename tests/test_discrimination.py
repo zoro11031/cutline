@@ -355,8 +355,15 @@ def _lock_bundle_always(window):
 class TestGuardsDiscriminate(unittest.TestCase):
 
     def test_each_hardwired_guard_is_noticed(self):
+        clean = {}
         for module, attr, stub, description, classes in CASES:
             with self.subTest(guard=description):
+                # Unhardwired first: a test that fails or errors on its own would count as a catch below.
+                if tuple(classes) not in clean:
+                    clean[tuple(classes)] = _run(classes)
+                base = clean[tuple(classes)]
+                self.assertFalse(base.failures or base.errors,
+                                 f"{description}: its tests fail without the stub, so a failure under it proves nothing")
                 real = getattr(module, attr)
                 setattr(module, attr, stub)
                 try:
