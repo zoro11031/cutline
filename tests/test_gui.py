@@ -7,6 +7,7 @@ import unittest
 import types
 from unittest import mock
 from cutline import config, corner_test, cutters, editor_model, graphtec, importer, job, presets, starting_guide
+from cutline.design_tools import GTK_TOOL_NAMES
 from tests.test_vector_editing import compound_project
 from tests.test_sticker_print import make_image
 
@@ -1829,7 +1830,7 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertTrue(design.canvas_key(None, Gdk.KEY_u, 0, no_modifiers))
         self.assertIn('(U)', rounded.get_tooltip_text())
         self.assertTrue(rounded.get_active())
-        self.assertEqual(palette.active_label.get_label(), 'Rounded rectangle')
+        self.assertEqual(GTK_TOOL_NAMES[palette.get_selected()], 'Rounded rectangle')
         design.add_button.emit('clicked')
         self.assertEqual(design.project.shapes[-1].kind, 'Rounded rectangle')
 
@@ -1837,7 +1838,7 @@ class TestDesignWorkspace(unittest.TestCase):
         select.emit('clicked')
         self.assertTrue(select.get_active())
         self.assertFalse(rounded.get_active())
-        self.assertEqual(palette.active_label.get_label(), 'Select')
+        self.assertEqual(GTK_TOOL_NAMES[palette.get_selected()], 'Select')
         start = design.project.shapes[-1].x
         self.assertTrue(design.canvas_key(None, Gdk.KEY_Right, 0, no_modifiers))
         self.assertEqual(design.project.shapes[-1].x, start + 1)

@@ -115,7 +115,6 @@ class GtkToolStrip(Gtk.Box):
         self._last_choice = {}
         self._selected = 0
         self._changed = changed
-        self.active_label = Gtk.Label(label=TOOL_NAMES[0], xalign=0, css_classes=["heading"])
         for title, tools in TOOL_GROUPS:
             if title in ("Shape tools", "Cut tools", "View tools"):
                 self.append(Gtk.Separator(margin_top=2, margin_bottom=2))
@@ -194,7 +193,6 @@ class GtkToolStrip(Gtk.Box):
                 self._last_choice[primary] = index
             self._selected = index
             primary.set_active(True)
-            self.active_label.set_label(tool.label)
             self._changed()
 
 
@@ -352,9 +350,6 @@ class DesignWorkspace:
                 self.project.shapes + (design_tools.basic_shape(name, self.project.width, self.project.height),),
                 (len(self.project.shapes),))))
             shape_list.append(item)
-        self.place_image_button = design_icon_button(COMMAND_ICONS['image'], size=38, icon_size=22)
-        self.place_image_button.set_halign(Gtk.Align.START)
-        self.place_image_button.connect('clicked', lambda *_: self.place_sticker())
         self.clipboard = ()
         self.options_bar = self.tool_options_bar()
         self.commands.append(self.options_bar)
