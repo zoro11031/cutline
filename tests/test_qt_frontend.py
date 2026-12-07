@@ -2703,17 +2703,18 @@ class TestQtDesignEditor(unittest.TestCase):
 
         under = editor_model.Shape("Rectangle", 20, 20, 60, 80)
         over = editor_model.Shape("Rectangle", 20, 20, 60, 80, layer="Top")
+        design = self.editor()  # one editor: a second one's cleanup deletes the first
         picked = {}
         for hidden in (False, True):
-            design = self.editor(editor_model.Project(279.4, 215.9, (under, over),
-                                                      layers=(editor_model.Layer("Top", visible=not hidden),)))
+            design.history = editor_model.History(editor_model.Project(
+                279.4, 215.9, (under, over), layers=(editor_model.Layer("Top", visible=not hidden),)))
             picked[hidden] = design.canvas.shape_at(QPointF(50, 60))
             self.assertFalse(design.refuse_locked((1,)), "a hidden layer is not a locked one")
         self.assertEqual(picked, {False: 1, True: 0}, "the top object is picked only while its layer shows")
-        locked = self.editor(editor_model.Project(279.4, 215.9, (under, over),
-                                                  layers=(editor_model.Layer("Top", locked=True),)))
-        self.assertTrue(locked.refuse_locked((1,)), "a locked layer refuses edits to its objects")
-        self.assertFalse(locked.project.shapes[1].locked)
+        design.history = editor_model.History(editor_model.Project(
+            279.4, 215.9, (under, over), layers=(editor_model.Layer("Top", locked=True),)))
+        self.assertTrue(design.refuse_locked((1,)), "a locked layer refuses edits to its objects")
+        self.assertFalse(design.project.shapes[1].locked)
 
     def test_a_closed_design_leaves_no_widgets_behind(self):
         # Each Design once left a hidden Place Image button and the toolbox's "Select" label alive, unparented.
