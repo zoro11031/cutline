@@ -308,7 +308,7 @@ class DesignCanvas(Gtk.DrawingArea):
         indices = editor.selected_indices()
         mode = editor.active_tool
         for i, shape in enumerate(project.shapes):
-            if shape.visible:
+            if editor_model.shown(project, shape):
                 if shape.shadow:
                     self.draw_shadow(cr, shape)
                 self.draw_shape(cr, shape, i in indices, scale)
@@ -359,7 +359,7 @@ class DesignCanvas(Gtk.DrawingArea):
                 drag = editor.drag
                 chosen = drag.node[2] if drag and drag.node else editor.active_node(shape)
                 self.draw_nodes(cr, outline, chosen, scale)
-            elif shape.visible and shape.kind in editor_model.POINT_EDIT_KINDS:
+            elif editor_model.shown(project, shape) and shape.kind in editor_model.POINT_EDIT_KINDS:
                 for path in shape.paths():
                     self.draw_vertices(cr, path.points, scale)
         if editor.rotation_centre:

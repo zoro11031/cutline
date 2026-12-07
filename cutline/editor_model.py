@@ -233,9 +233,10 @@ def move(shapes, indices, dx, dy):
                  for i, shape in enumerate(shapes))
 
 
-def snap_move(shapes, indices, dx, dy, width, height, tolerance, guides=()):
+def snap_move(shapes, indices, dx, dy, width, height, tolerance, guides=(), hidden=frozenset()):
     selection = bounds(shapes[i] for i in indices)
-    others = [bounds((shape,)) for i, shape in enumerate(shapes) if shape.visible and i not in indices]
+    others = [bounds((shape,)) for i, shape in enumerate(shapes)
+              if shape.visible and shape.layer.strip() not in hidden and i not in indices]
     targets = ([0, width / 2, width], [0, height / 2, height])
     for orient, pos in guides:
         if orient == "v":
@@ -403,9 +404,10 @@ def edit_selection_bounds(shapes, selection, field, value):
     return scale_selection(shapes, selection, (area.x, area.y), value / current)
 
 
-def matching_color(shapes, indices, field):
+def matching_color(shapes, indices, field, hidden=frozenset()):
     colors = {getattr(shapes[index], field) for index in indices}
-    return tuple(i for i, shape in enumerate(shapes) if shape.visible and getattr(shape, field) in colors)
+    return tuple(i for i, shape in enumerate(shapes)
+                 if shape.visible and shape.layer.strip() not in hidden and getattr(shape, field) in colors)
 
 
 def convert_path(shape, simplify=False):
@@ -837,11 +839,8 @@ def add_layer(project):
 
 
 def update_layer(project, layer_name, /, **changes):
-    """Change one layer's settings. Showing, hiding, locking or unlocking a
-    layer does the same to its objects, so the canvas, selection and Send all
-    follow it.
-    shortcut: showing a layer also shows objects hidden one by one inside it;
-    keep per-object flags apart if that is reported as a problem."""
+    """Change one layer's settings. As in Illustrator, a layer's eye and lock
+    sit over its objects' own (see shown and locked) and never change them."""
     layers = list(layer_list(project))
     position = next((i for i, layer in enumerate(layers) if layer.name == layer_name), None)
     if position is None:
@@ -852,16 +851,9 @@ def update_layer(project, layer_name, /, **changes):
         new = replace(new, name=new.name.strip())
     layers[position] = new
     project = _with_layers(project, layers)
-    flags = {}
-    if new.visible != old.visible:
-        flags["visible"] = new.visible
-    if new.locked != old.locked:
-        flags["locked"] = new.locked
     if new.name != old.name:
-        flags["layer"] = new.name
-    if flags:
-        project = replace(project, shapes=tuple(replace(shape, **flags) if shape.layer.strip() == old.name else shape
-                                                for shape in project.shapes))
+        project = replace(project, shapes=tuple(replace(shape, layer=new.name) if shape.layer.strip() == old.name
+                                                else shape for shape in project.shapes))
     return project
 
 
@@ -884,15 +876,29 @@ def move_layer(project, name, step):
 
 
 def move_to_layer(project, indices, name):
-    """Put these objects on a layer; they take on its hidden and locked state."""
+    """Put these objects on a layer, keeping their own eye and lock."""
     layer = next((layer for layer in layer_list(project) if layer.name == name), None)
     if layer is None:
         raise ValueError(f"There is no layer {name!r}.")
     chosen = set(indices)
     project = replace(project, layers=layer_list(project))
     return replace(project, shapes=tuple(
-        replace(shape, layer=name, visible=shape.visible and layer.visible, locked=shape.locked or layer.locked)
-        if i in chosen else shape for i, shape in enumerate(project.shapes)))
+        replace(shape, layer=name) if i in chosen else shape for i, shape in enumerate(project.shapes)))
+
+
+def hidden_layers(project):
+    return frozenset(layer.name for layer in project.layers if not layer.visible)
+
+
+def shown(project, shape) -> bool:
+    """Drawn, hit and selectable on the canvas: the object's own eye and its
+    layer's both open. A hidden layer leaves its objects' eyes as they were."""
+    return shape.visible and shape.layer.strip() not in hidden_layers(project)
+
+
+def locked(project, shape) -> bool:
+    """Not editable: the object is locked, or its layer is."""
+    return shape.locked or shape.layer.strip() in {layer.name for layer in project.layers if layer.locked}
 
 
 def layer_summary(layer):
@@ -1498,8 +1504,9 @@ def read_project(path, width, height):
 LOCKED_MESSAGE = "Unlock the selected object before editing it."
 
 
-def has_locked(shapes, indices) -> bool:
-    return any(shapes[i].locked for i in indices)
+def has_locked(shapes, indices, layers=()) -> bool:
+    held = {layer.name for layer in layers if layer.locked}
+    return any(shapes[i].locked or shapes[i].layer.strip() in held for i in indices)
 
 
 def clean_object_name(value: str) -> str:

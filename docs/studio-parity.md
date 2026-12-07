@@ -107,7 +107,7 @@ either frontend is partial.
 | Pattern and gradient fills | Cut and Fill in both: a linear gradient from the fill colour to an end colour at an angle, or a pattern tiled from an image at a chosen width; shown on the canvas and printed on the Print & Cut sheet | ✅ |
 | Shadow: offset, colour, transparency (Designer edition) | Cut and Fill in both: X and Y offset, colour, and opacity; shown under filled shapes and images and printed on the Print & Cut sheet; never cut | ✅ |
 | Grid and snap | Both have square and isometric grids with divisions and color, rulers, crosshairs, guides dragged from the rulers (and back to remove), grid snapping, and smart snapping | ✅ |
-| Layers | Objects supports custom names, locking, visibility, collapsible groups, drag reordering, and context menus. The GTK Design has a Layers list (flat, no sublayers): new, rename, show/hide, lock, reorder, remove, and Move Selection Here; new objects join the chosen layer. The Qt Design has no Layers list yet. | 🟡 |
+| Layers | Objects supports custom names, locking, visibility, collapsible groups, drag reordering, and context menus. The GTK Design has a Layers list (flat, no sublayers): new, rename, show/hide and lock that sit over each object's own eye and lock without changing them (as in Illustrator), reorder, remove, and Move Selection Here; new objects join the chosen layer. The Qt Design has no Layers list yet. | 🟡 |
 | Image effects (brightness, colour) | The Image section of Properties in both: brightness, contrast, saturation, and hue on a placed image, kept as settings (the original is untouched), shown on the canvas and printed; tracing reads the original | ✅ |
 | Sketch fills and edges | — | ❌ |
 | Rhinestones (single, multi-pattern, custom library, counts) | — | ❌ |

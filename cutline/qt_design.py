@@ -824,7 +824,7 @@ class Canvas(SheetView):
         point_edit = editor.tool.currentData() == "Point Edit"
         accent = accent_color(self.palette()).name()
         for index, shape in enumerate(project.shapes):
-            if not shape.visible:
+            if not model.shown(project, shape):
                 continue
             if shape.shadow:
                 self.draw_shadow(scene, shape)
@@ -858,7 +858,7 @@ class Canvas(SheetView):
             draw_contours(scene, shape.paths(), line, fill)
         if point_edit and len(selection) == 1:
             shape = project.shapes[selection[0]]
-            if shape.kind in model.POINT_EDIT_KINDS and not path_edit.editable(shape) and shape.visible:
+            if shape.kind in model.POINT_EDIT_KINDS and not path_edit.editable(shape) and model.shown(project, shape):
                 dot = min(2.5, self.px(4))
                 for path in shape.paths():
                     for x, y in path.points:
@@ -961,7 +961,7 @@ class Canvas(SheetView):
         tolerance = self.px(5)
         for index in range(len(shapes) - 1, -1, -1):
             shape = shapes[index]
-            if shape.visible and model.hit(shape, (position.x(), position.y()), tolerance):
+            if model.shown(self.design.project, shape) and model.hit(shape, (position.x(), position.y()), tolerance):
                 return index
         return None
 
@@ -1121,7 +1121,7 @@ class Canvas(SheetView):
             self.edit = "move"
         self.active = self.design.selection()
         if self.edit in ("rotate", "scale", "stretch", "radius", "move") and model.has_locked(
-                self.design.project.shapes, self.active):
+                self.design.project.shapes, self.active, self.design.project.layers):
             self.edit = self.rotation = self.scale_anchor = None
             self.design.message(model.LOCKED_MESSAGE, level="warning")
             return
@@ -1136,7 +1136,7 @@ class Canvas(SheetView):
         found = self.edited_nodes()
         if found:
             index, nodes = found
-            if editor.project.shapes[index].locked:
+            if model.locked(editor.project, editor.project.shapes[index]):
                 editor.message(model.LOCKED_MESSAGE, level="warning")
                 self.start = None
                 return
@@ -1164,7 +1164,7 @@ class Canvas(SheetView):
         selected = editor.selection()
         if len(selected) == 1 and not found:
             shape = editor.project.shapes[selected[0]]
-            if shape.kind in model.POINT_EDIT_KINDS and shape.visible:
+            if shape.kind in model.POINT_EDIT_KINDS and model.shown(editor.project, shape):
                 distance, vertex = model.nearest_vertex(shape, position)
                 if distance <= self.px(7):
                     self.active = (selected[0], vertex)
@@ -1277,7 +1277,8 @@ class Canvas(SheetView):
             dx, dy = x - anchor.x, y - anchor.y
             if self.design.smart_snap.isChecked():
                 project = self.design.project
-                dx, dy = model.snap_move(base, self.active, dx, dy, project.width, project.height, self.px(6))
+                dx, dy = model.snap_move(base, self.active, dx, dy, project.width, project.height, self.px(6),
+                                         hidden=model.hidden_layers(project))
             self.draft = model.move(base, self.active, dx, dy)
         elif self.edit == "marquee":
             self.marquee = QRectF(self.start, point).normalized()
@@ -1422,7 +1423,7 @@ class Canvas(SheetView):
         if self.marquee is not None:
             selected = set(self.active)
             for index, shape in enumerate(editor.project.shapes):
-                if shape.visible and self.marquee.contains(rect(model.bounds((shape,)))):
+                if model.shown(editor.project, shape) and self.marquee.contains(rect(model.bounds((shape,)))):
                     selected.update(model.group_members(editor.project.shapes, index))
             editor.select(selected)
         if self.edit == "knife" and self.knife:
@@ -3336,7 +3337,7 @@ class Design(QWidget):
         edit.addActions((self.undo_action, self.redo_action))
         edit.addSeparator()
         command(edit, "Select All", lambda: self.select(
-            i for i, shape in enumerate(self.project.shapes) if shape.visible), "Ctrl+A", canvas=True)
+            i for i, shape in enumerate(self.project.shapes) if model.shown(self.project, shape)), "Ctrl+A", canvas=True)
         command(edit, "Deselect", lambda: self.select(()), "Ctrl+Shift+A", canvas=True)
         same = edit.addMenu("Select Same")
         command(same, "Line Color", lambda: self.select_color("stroke"))
@@ -3486,7 +3487,7 @@ class Design(QWidget):
         self.commit_shapes(shapes, selection)
 
     def select_color(self, field):
-        self.select(model.matching_color(self.project.shapes, self.selection(), field))
+        self.select(model.matching_color(self.project.shapes, self.selection(), field, model.hidden_layers(self.project)))
 
     def convert_selection(self, simplify=False):
         selected = self.selection()
@@ -3693,7 +3694,7 @@ class Design(QWidget):
 
     def refuse_locked(self, indices=None):
         indices = self.selection() if indices is None else tuple(indices)
-        if model.has_locked(self.project.shapes, indices):
+        if model.has_locked(self.project.shapes, indices, self.project.layers):
             self.message(model.LOCKED_MESSAGE, level="warning")
             return True
         return False
@@ -4446,8 +4447,8 @@ class Design(QWidget):
         out, made = [], []
         try:
             for index, shape in enumerate(shapes):
-                pieces = (model.slice_shape(shape, start, end) if index in targets and shape.visible
-                          and not shape.locked and shape.closed and not shape.sticker and shape.kind != "Line"
+                pieces = (model.slice_shape(shape, start, end) if index in targets and model.shown(self.project, shape)
+                          and not model.locked(self.project, shape) and shape.closed and not shape.sticker and shape.kind != "Line"
                           else (shape,))
                 if len(pieces) > 1:
                     made.extend(range(len(out), len(out) + len(pieces)))
@@ -4509,7 +4510,7 @@ class Design(QWidget):
         if not has:
             menu.addSeparator()
             menu.addAction("Select All", lambda: self.select(
-                i for i, shape in enumerate(self.project.shapes) if shape.visible))
+                i for i, shape in enumerate(self.project.shapes) if model.shown(self.project, shape)))
             menu.addAction(self.show_grid)
 
     def type_at(self, point):
@@ -4518,7 +4519,7 @@ class Design(QWidget):
         tolerance = 5 / max(0.02, self.canvas.transform().m11())
         for index in range(len(shapes) - 1, -1, -1):
             shape = shapes[index]
-            if shape.visible and shape.text and model.hit(shape, (point.x(), point.y()), tolerance):
+            if model.shown(self.project, shape) and shape.text and model.hit(shape, (point.x(), point.y()), tolerance):
                 self.select((index,))
                 self.begin_text(index=index)
                 return

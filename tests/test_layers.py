@@ -105,14 +105,25 @@ class TestLayerEditing(unittest.TestCase):
         self.assertEqual(name, 'Layer 2')
         self.assertEqual([layer.name for layer in project.layers], ['Kiss', 'Die', 'Layer 1', 'Layer 2'])
 
-    def test_hiding_or_locking_a_layer_does_the_same_to_its_objects(self):
-        project = editor_model.update_layer(design(), 'Kiss', visible=False, locked=True)
+    def test_a_layers_eye_and_lock_sit_over_its_objects_and_never_change_them(self):
+        base = design()
+        project = editor_model.update_layer(base, 'Kiss', visible=False, locked=True)
+        self.assertEqual(project.shapes, base.shapes, "the objects' own eye and lock stay as they were")
         kiss, die, loose = project.shapes
-        self.assertEqual((kiss.visible, kiss.locked), (False, True))
-        self.assertEqual((die.visible, die.locked, loose.visible), (True, False, True))
+        self.assertEqual([editor_model.shown(project, s) for s in (kiss, die, loose)], [False, True, True])
+        self.assertEqual([editor_model.locked(project, s) for s in (kiss, die, loose)], [True, False, False])
+        self.assertTrue(editor_model.has_locked(project.shapes, (0,), project.layers))
         self.assertEqual(list(actions.group_paths(project.artwork().paths, 'layer')), ['Die', 'Cut'])
-        shown = editor_model.update_layer(project, 'Kiss', visible=True, locked=False)
-        self.assertEqual((shown.shapes[0].visible, shown.shapes[0].locked), (True, False))
+
+    def test_an_object_hidden_on_its_own_stays_hidden_when_its_layer_is_shown_again(self):
+        own = replace(design(), shapes=(replace(design().shapes[0], visible=False), *design().shapes[1:]))
+        hidden = editor_model.update_layer(own, 'Kiss', visible=False)
+        shown = editor_model.update_layer(hidden, 'Kiss', visible=True)
+        self.assertFalse(shown.shapes[0].visible)
+        self.assertFalse(editor_model.shown(shown, shown.shapes[0]))
+        with_visible = replace(design(Layer('Kiss', visible=False)), shapes=design().shapes)
+        self.assertTrue(editor_model.shown(editor_model.update_layer(with_visible, 'Kiss', visible=True),
+                                           with_visible.shapes[0]), 'an object left visible shows with its layer')
 
     def test_renaming_a_layer_renames_it_on_its_objects_and_refuses_a_taken_name(self):
         project = editor_model.update_layer(design(Layer('Kiss', material='Cardstock')), 'Kiss', name='Kiss cut')
@@ -134,10 +145,25 @@ class TestLayerEditing(unittest.TestCase):
         self.assertEqual([layer.name for layer in project.layers], ['Die', 'Kiss'])
         self.assertEqual(list(editor_model.send_defaults(project, project.artwork()))[:2], ['Die', 'Kiss'])
 
-    def test_objects_moved_to_a_hidden_layer_are_hidden_too(self):
+    def test_objects_moved_to_a_hidden_layer_disappear_but_keep_their_own_eye(self):
         project = editor_model.update_layer(design(Layer('Kiss')), 'Kiss', visible=False)
         moved = editor_model.move_to_layer(project, (2,), 'Kiss')
-        self.assertEqual((moved.shapes[2].layer, moved.shapes[2].visible), ('Kiss', False))
+        self.assertEqual((moved.shapes[2].layer, moved.shapes[2].visible), ('Kiss', True))
+        self.assertFalse(editor_model.shown(moved, moved.shapes[2]))
+
+    def test_a_hidden_layer_does_not_print_snap_or_match_colours(self):
+        from cutline import sticker_print
+
+        filled = replace(design().shapes[0], fill='#ff0000')
+        project = replace(design(Layer('Kiss', visible=False)), shapes=(filled, *design().shapes[1:]))
+        printed, _, _ = sticker_print.export_readiness(project)
+        self.assertNotIn(filled, printed)
+        self.assertEqual(editor_model.matching_color(project.shapes, (0,), 'stroke', editor_model.hidden_layers(project)),
+                         (1, 2))
+        def snap(hidden):
+            return editor_model.snap_move(project.shapes, (2,), 1, 0, 279.4, 215.9, 1.5, hidden=hidden)
+        self.assertEqual(snap(frozenset()), (0, 0), 'control: the visible Kiss rectangle snaps it back')
+        self.assertEqual(snap(editor_model.hidden_layers(project)), (1, 0), 'no snapping to a hidden layer')
 
 
 if __name__ == '__main__':

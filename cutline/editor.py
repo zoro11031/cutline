@@ -1398,7 +1398,7 @@ class DesignWorkspace:
         for label, field in (('Line Color', 'stroke'), ('Fill Color', 'fill')):
             command(same, label, f'select-{field}', lambda channel=field: self.select_color(channel))
         command(edit, 'Select All', 'select-all', lambda: self.set_selection(
-            i for i, shape in enumerate(self.project.shapes) if shape.visible))
+            i for i, shape in enumerate(self.project.shapes) if editor_model.shown(self.project, shape)))
         command(edit, 'Cut', 'cut', lambda: self.copy(cut=True), '<Control>x', canvas=True)
         command(edit, 'Copy', 'copy', self.copy, '<Control>c', canvas=True)
         command(edit, 'Paste', 'paste', self.paste, '<Control>v', canvas=True)
@@ -1565,7 +1565,7 @@ class DesignWorkspace:
 
     def refuse_locked(self, indices=None):
         indices = self.selected_indices() if indices is None else tuple(indices)
-        if editor_model.has_locked(self.project.shapes, indices):
+        if editor_model.has_locked(self.project.shapes, indices, self.project.layers):
             self.show_message(editor_model.LOCKED_MESSAGE, level='warning')
             return True
         return False
@@ -1595,7 +1595,8 @@ class DesignWorkspace:
             self.status.set_text(str(error))
 
     def select_color(self, field):
-        self.set_selection(editor_model.matching_color(self.project.shapes, self.selected_indices(), field))
+        self.set_selection(editor_model.matching_color(self.project.shapes, self.selected_indices(), field,
+                                                             editor_model.hidden_layers(self.project)))
 
     def convert_selection(self, simplify=False):
         selected = self.selected_indices()
@@ -2493,8 +2494,11 @@ class DesignWorkspace:
             tool = f' · Tool {obj.holder}' if obj.holder else ''
             display = editor_model.object_display_name(shapes, i, unit=self.unit)
             name = f'{display}{tool}'
+            # The layer's eye and lock sit over the object's own, which stay as set.
+            layer_note = ((' · Layer hidden' if obj.visible and not editor_model.shown(self.project, obj) else '') +
+                          (' · Layer locked' if not obj.locked and editor_model.locked(self.project, obj) else ''))
             box = Gtk.Box(spacing=5, margin_top=2, margin_bottom=2, margin_start=20 if indent else 6, margin_end=6,
-                          tooltip_text=f'{name}\n{tooltip}' + (' · Locked' if obj.locked else ''))
+                          tooltip_text=f'{name}\n{tooltip}' + (' · Locked' if obj.locked else '') + layer_note)
             visible = Gtk.ToggleButton(icon_name='view-reveal-symbolic' if obj.visible else 'view-conceal-symbolic',
                                        active=obj.visible, css_classes=['flat', 'scc-object-visibility'])
             visible.update_property([Gtk.AccessibleProperty.LABEL], [f'Visibility of {name}'])
@@ -2513,7 +2517,9 @@ class DesignWorkspace:
             box.append(lock_btn)
             box.append(tool_image(OBJECT_ICONS.get(obj.kind, COMMAND_ICONS['path']), 16))
             name_label = Gtk.EditableLabel(text=name, hexpand=True)
-            name_label.update_property([Gtk.AccessibleProperty.LABEL], [name])
+            name_label.update_property([Gtk.AccessibleProperty.LABEL], [name + layer_note])
+            if layer_note:
+                name_label.add_css_class('dim-label')
             name_label.connect('notify::editing', lambda lbl, _p, index=i:
                                (not lbl.get_editing()) and self.commit_inline_name(index, lbl.get_text()))
             box.append(name_label)
@@ -3036,7 +3042,7 @@ class DesignWorkspace:
         try:
             for index, shape in enumerate(shapes):
                 pieces = (editor_model.slice_shape(shape, start, end)
-                          if index in targets and shape.visible and not shape.locked and shape.closed
+                          if index in targets and editor_model.shown(self.project, shape) and not editor_model.locked(self.project, shape) and shape.closed
                           and not shape.sticker and shape.kind != 'Line' else (shape,))
                 if len(pieces) > 1:
                     made.extend(range(len(out), len(out) + len(pieces)))
@@ -3195,7 +3201,7 @@ class DesignWorkspace:
             return
         if mode == 'Eyedropper':
             source = next((index for index in reversed(range(len(self.project.shapes)))
-                           if self.project.shapes[index].visible
+                           if editor_model.shown(self.project, self.project.shapes[index])
                            and editor_model.hit(self.project.shapes[index], (x, y), 5 / scale)), None)
             self.transfer_properties(source)
             return
@@ -3218,7 +3224,7 @@ class DesignWorkspace:
         if mode == 'Type':
             for index in reversed(range(len(self.project.shapes))):
                 shape = self.project.shapes[index]
-                if shape.visible and shape.text and editor_model.hit(shape, (x, y), 5 / scale):
+                if editor_model.shown(self.project, shape) and shape.text and editor_model.hit(shape, (x, y), 5 / scale):
                     self.set_selection((index,))
                     self.text_dialog()
                     return
@@ -3276,7 +3282,7 @@ class DesignWorkspace:
             return
         for index in reversed(range(len(self.project.shapes))):
             shape = self.project.shapes[index]
-            if shape.visible and editor_model.hit(shape, (x, y), 5 / scale):
+            if editor_model.shown(self.project, shape) and editor_model.hit(shape, (x, y), 5 / scale):
                 members = set(editor_model.group_members(self.project.shapes, index))
                 if extend:
                     chosen = set(indices)
@@ -3284,7 +3290,7 @@ class DesignWorkspace:
                 elif not members <= set(indices):
                     self.set_selection(tuple(sorted(members)))
                 selected = self.selected_indices()
-                if editor_model.has_locked(self.project.shapes, selected):
+                if editor_model.has_locked(self.project.shapes, selected, self.project.layers):
                     self.show_message(editor_model.LOCKED_MESSAGE, level='warning')
                     return
                 if mode == 'Rotate':
@@ -3305,7 +3311,7 @@ class DesignWorkspace:
         if len(indices) == 1:
             index = indices[0]
             shape = self.project.shapes[index]
-            if shape.locked:
+            if editor_model.locked(self.project, shape):
                 self.show_message(editor_model.LOCKED_MESSAGE, level='warning')
                 return
             if path_edit.editable(shape):
@@ -3329,7 +3335,7 @@ class DesignWorkspace:
                     self.drag = Drag('node', x, y, scale, indices, node=(added, 'point', point, None))
                     self.canvas.queue_draw()
                     return
-            elif shape.visible and shape.kind in editor_model.POINT_EDIT_KINDS:
+            elif editor_model.shown(self.project, shape) and shape.kind in editor_model.POINT_EDIT_KINDS:
                 distance, vertex = editor_model.nearest_vertex(shape, position)
                 if distance <= 7 / scale:
                     self.drag = Drag('point', x, y, scale, indices, vertex=vertex)
@@ -3338,7 +3344,7 @@ class DesignWorkspace:
         for index in reversed(range(len(self.project.shapes))):
             shape = self.project.shapes[index]
             editable = path_edit.editable(shape) or shape.kind in editor_model.POINT_EDIT_KINDS
-            if shape.visible and editable and editor_model.hit(shape, position, 5 / scale):
+            if editor_model.shown(self.project, shape) and editable and editor_model.hit(shape, position, 5 / scale):
                 self.set_selection((index,))
                 break
         self.refresh_tool_hint()
@@ -3393,7 +3399,7 @@ class DesignWorkspace:
         if mode != 'Select' or not self.show_guides.get_active():
             return False
         index = design_tools.guide_at(self.project.guides, (x, y), 4 / scale)
-        if index is None or any(shape.visible and editor_model.hit(shape, (x, y), 5 / scale)
+        if index is None or any(editor_model.shown(self.project, shape) and editor_model.hit(shape, (x, y), 5 / scale)
                                 for shape in self.project.shapes):
             return False
         self.drag = Drag('guide', x, y, scale, points=[index, self.project.guides[index][0], raw_x, raw_y])
@@ -3506,7 +3512,8 @@ class DesignWorkspace:
                 ax, ay = self.grid_point(ax, ay)
                 mx, my = ax - anchor.x, ay - anchor.y
                 if self.smart_snap.get_active():
-                    mx, my = editor_model.snap_move(base.shapes, drag.indices, mx, my, base.width, base.height, 6 / drag.scale)
+                    mx, my = editor_model.snap_move(base.shapes, drag.indices, mx, my, base.width, base.height, 6 / drag.scale,
+                                                          hidden=editor_model.hidden_layers(base))
                 shapes = editor_model.move(base.shapes, drag.indices, mx, my)
                 self.draft = replace(base, shapes=shapes)
         else:
@@ -3575,7 +3582,7 @@ class DesignWorkspace:
             region = self.marquee
             selected = set(self.drag.indices)
             for i, shape in enumerate(self.project.shapes):
-                if shape.visible:
+                if editor_model.shown(self.project, shape):
                     box = editor_model.bounds((shape,))
                     if region.x <= box.x <= box.x2 <= region.x2 and region.y <= box.y <= box.y2 <= region.y2:
                         selected.update(editor_model.group_members(self.project.shapes, i))
@@ -3741,7 +3748,7 @@ class DesignWorkspace:
             else:
                 self.paste(in_front=bool(state & Gdk.ModifierType.SHIFT_MASK))
         elif ctrl and key == Gdk.KEY_a:
-            self.set_selection(i for i, shape in enumerate(self.project.shapes) if shape.visible)
+            self.set_selection(i for i, shape in enumerate(self.project.shapes) if editor_model.shown(self.project, shape))
         elif ctrl and key in (Gdk.KEY_g, Gdk.KEY_G):
             self.group_selected(release=bool(state & Gdk.ModifierType.SHIFT_MASK))
         elif ctrl and key == Gdk.KEY_d:

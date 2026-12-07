@@ -217,13 +217,15 @@ def check_print_area(name, placed, marks):
 def export_readiness(project):
     """Return what will print (placed images and filled shapes), the first
     image to trace, and any prerequisite."""
-    printed = tuple(shape for shape in project.shapes if prints(shape))
+    hidden = editor_model.hidden_layers(project)
+    shapes = tuple(shape for shape in project.shapes if shape.layer.strip() not in hidden)
+    printed = tuple(shape for shape in shapes if prints(shape))
     if not printed:
         return printed, None, "Place an image or fill a shape before exporting Print & Cut."
     for index, shape in enumerate(project.shapes):
-        if shape.visible and shape.sticker and shape.action == "Cut" and not shape.contours:
+        if shape in shapes and shape.visible and shape.sticker and shape.action == "Cut" and not shape.contours:
             return printed, index, f"Trace {shape.sticker.name} or set its action to None to print it without cutting."
-    if not any(shape.visible and shape.action == "Cut" and shape.paths() for shape in project.shapes):
+    if not any(shape.visible and shape.action == "Cut" and shape.paths() for shape in shapes):
         return printed, None, "Set a traced image or a shape to Cut before exporting Print & Cut."
     return printed, None, ""
 

@@ -1487,13 +1487,45 @@ class TestDesignWorkspace(unittest.TestCase):
         design.add_shape(None)
         self.assertEqual(design.project.shapes[-1].layer, 'Layer 1', 'a new object goes on the chosen layer')
         visibility = design.layer_rows.get_row_at_index(0).get_child().get_first_child()
+        design.set_object_visibility(0, False)
+        visibility = design.layer_rows.get_row_at_index(0).get_child().get_first_child()
         visibility.set_active(False)
-        self.assertFalse(any(shape.visible for shape in design.project.shapes))
+        self.assertEqual([shape.visible for shape in design.project.shapes], [False, True],
+                         "hiding the layer leaves each object's own eye as it was")
         self.assertEqual(design.project.artwork().paths, (), 'a hidden layer sends nothing')
+        self.assertIn('Layer hidden', design.objects.get_row_at_index(1).get_child().get_tooltip_text())
+        visibility = design.layer_rows.get_row_at_index(0).get_child().get_first_child()
+        visibility.set_active(True)
+        self.assertEqual([shape.visible for shape in design.project.shapes], [False, True],
+                         'showing the layer again keeps the object hidden on its own hidden')
+        lock = design.layer_rows.get_row_at_index(0).get_child().get_first_child().get_next_sibling()
+        lock.set_active(True)
+        self.assertFalse(design.project.shapes[1].locked)
+        self.assertTrue(design.refuse_locked((1,)), 'a locked layer refuses edits to its objects')
         design.layer_name.set_text('Kiss')
         design.layer_name.emit('activate')
         self.assertEqual({shape.layer for shape in design.project.shapes}, {'Kiss'})
         self.assertEqual(design.current_layer, 'Kiss')
+
+    def test_a_click_passes_through_objects_on_a_hidden_layer(self):
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        under = editor_model.Shape('Rectangle', 20, 20, 60, 80)
+        over = editor_model.Shape('Rectangle', 20, 20, 60, 80, layer='Top')
+        from gi.repository import Gdk
+        gesture = mock.Mock()
+        gesture.get_current_event_state.return_value = Gdk.ModifierType(0)
+        picked = {}
+        for hidden in (False, True):
+            design.history = editor_model.History(editor_model.Project(
+                215.9, 279.4, (under, over), layers=(editor_model.Layer('Top', visible=not hidden),)))
+            design.refresh_objects(())
+            with mock.patch.object(design.canvas, 'viewport', return_value=(0, 0, 1)):
+                design.drag_begin(gesture, 50, 60)  # inside both, clear of the rulers' guide band
+            picked[hidden] = design.selected_indices()
+            design.cancel_drag()
+        self.assertEqual(picked, {False: (1,), True: (0,)}, 'the top object is picked only while its layer shows')
 
     def test_a_layer_material_not_saved_here_is_shown_not_replaced(self):
         from cutline import editor_model
