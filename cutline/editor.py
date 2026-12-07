@@ -9,7 +9,7 @@ import threading
 import cairo
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango
 
-from . import config, design_text, design_tools, editor_model, geometry, graphtec, importer, path_edit, pixscan, regmarks, sticker_assets, sticker_print, sticker_trace, template, transforms
+from . import config, design_text, design_tools, editor_model, geometry, graphtec, importer, path_edit, pixscan, presets, regmarks, sticker_assets, sticker_print, sticker_trace, template, transforms
 from .design_tools import (ALIGNMENT_ROWS, CLICK_PATH_TOOLS, COMMAND_ICONS, OBJECT_ICONS, ROTATE_MODES, SCALE_MODES,
                            GTK_TOOL_GROUPS as TOOL_GROUPS, GTK_TOOL_KEYS as TOOL_KEYS, GTK_TOOL_NAMES as TOOL_NAMES,
                            GTK_TOOLS as TOOLS, TRANSFORM_FIELDS, TRANSFORM_ICONS, TRANSFORM_MODES,
@@ -799,6 +799,8 @@ class DesignWorkspace:
         menu.set_child(more_objects)
         options.set_popover(menu)
         header.append(options)
+        panel.append(self.layers_panel())
+        panel.append(Gtk.Separator())
         panel.append(header)
         self.objects = Gtk.ListBox(selection_mode=Gtk.SelectionMode.MULTIPLE, css_classes=['scc-objects-list'])
         self.objects.update_property([Gtk.AccessibleProperty.LABEL], ['Object list'])
@@ -822,6 +824,181 @@ class DesignWorkspace:
         scroller.set_min_content_height(72)
         panel.append(scroller)
         return panel
+
+    # Override fields as the layer panel shows them, in LAYER_OVERRIDES' order.
+    LAYER_OVERRIDE_LABELS = {'force': 'Force', 'speed': 'Speed', 'depth': 'Blade depth', 'passes': 'Passes'}
+    LAYER_HOLDERS = (None, 1, 2)
+
+    def layers_panel(self):
+        """Illustrator-style layers. Each sends with its own material, tool
+        holder and overrides; the list order is the cut order, and new objects
+        go on the selected layer."""
+        self.current_layer = None
+        panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        header = Gtk.Box(spacing=4)
+        header.append(Gtk.Label(label='Layers', xalign=0, hexpand=True, css_classes=['heading']))
+        new = self.new_layer_button = self.button(header, 'New Layer',
+                                                   lambda *_: self.change_layers(lambda p: self.new_layer(p)))
+        new.add_css_class('flat')
+        panel.append(header)
+        self.layer_rows = Gtk.ListBox(selection_mode=Gtk.SelectionMode.SINGLE, css_classes=['scc-objects-list'])
+        self.layer_rows.update_property([Gtk.AccessibleProperty.LABEL], ['Layer list'])
+        self.layer_rows.set_placeholder(Gtk.Label(label='No layers. Objects send by their action.',
+                                                  margin_top=6, margin_bottom=6, wrap=True, css_classes=['dim-label']))
+        self.layer_rows.connect('row-selected', self.select_layer)
+        panel.append(self.layer_rows)
+        details = self.layer_details = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, visible=False)
+        self.layer_name = Gtk.Entry(tooltip_text='Press Enter to rename the layer')
+        self.layer_name.update_property([Gtk.AccessibleProperty.LABEL], ['Layer name'])
+        self.layer_name.connect('activate', lambda entry: self.edit_layer(name=entry.get_text()))
+        details.append(self.layer_name)
+        self.layer_materials = ('', *sorted(presets.all_presets()))
+        # shortcut: lists the default cutter's materials; Send flags one its cutter lacks.
+        self.layer_material_names = Gtk.StringList.new(["Send's current settings", *self.layer_materials[1:]])
+        self.layer_material = Gtk.DropDown(model=self.layer_material_names)
+        self.layer_material.set_tooltip_text('The material this layer cuts with')
+        self.layer_material.update_property([Gtk.AccessibleProperty.LABEL], ['Layer material'])
+        self.layer_material.connect('notify::selected', lambda drop, _p: self.edit_layer(
+            material=self.layer_materials[drop.get_selected()]))
+        details.append(self.layer_material)
+        self.layer_holder = Gtk.DropDown.new_from_strings(("The material's tool holder", 'Tool holder 1', 'Tool holder 2'))
+        self.layer_holder.update_property([Gtk.AccessibleProperty.LABEL], ['Layer tool holder'])
+        self.layer_holder.connect('notify::selected', lambda drop, _p: self.edit_layer(
+            holder=self.LAYER_HOLDERS[drop.get_selected()]))
+        details.append(self.layer_holder)
+        self.layer_cut = Gtk.CheckButton(label='Cut this layer')
+        self.layer_cut.connect('toggled', lambda check: self.edit_layer(cut=check.get_active()))
+        details.append(self.layer_cut)
+        self.layer_overrides = {}
+        for field, label in self.LAYER_OVERRIDE_LABELS.items():
+            low, high = editor_model.LAYER_OVERRIDES[field]
+            row = Gtk.Box(spacing=6)
+            use = Gtk.CheckButton(label=label, hexpand=True,
+                                  tooltip_text=f"Set {label.lower()} for this layer instead of the material's")
+            value = Gtk.SpinButton.new_with_range(low, high, 1)
+            value.set_numeric(True)
+            value.update_property([Gtk.AccessibleProperty.LABEL], [f'Layer {label.lower()}'])
+            use.connect('toggled', lambda *_: self.edit_layer(overrides=self.layer_override_values()))
+            value.connect('value-changed', lambda *_: self.edit_layer(overrides=self.layer_override_values()))
+            row.append(use)
+            row.append(value)
+            details.append(row)
+            self.layer_overrides[field] = (use, value)
+        actions_row = Gtk.Box(spacing=4)
+        here = self.move_to_layer_button = self.button(actions_row, 'Move Selection Here',
+                                                       lambda *_: self.move_selection_to_layer())
+        here.set_tooltip_text('Put the selected objects on this layer')
+        for label, tip, step in (('Up', 'Cut this layer earlier', -1), ('Down', 'Cut this layer later', 1)):
+            self.button(actions_row, label, lambda *_, s=step: self.change_layers(
+                lambda p: editor_model.move_layer(p, self.current_layer, s))).set_tooltip_text(tip)
+        remove = self.button(actions_row, 'Remove', lambda *_: self.change_layers(
+            lambda p: editor_model.remove_layer(p, self.current_layer)))
+        remove.set_tooltip_text('Remove the layer; its objects stay, on no layer')
+        details.append(actions_row)
+        panel.append(details)
+        return panel
+
+    def new_layer(self, project):
+        project, self.current_layer = editor_model.add_layer(project)
+        return project
+
+    def change_layers(self, change):
+        """Apply a layer edit as one undoable step, or say why it was refused."""
+        try:
+            project = change(self.project)
+        except ValueError as error:
+            self.show_message(str(error), level='warning')
+            self.refresh_layers()
+            return
+        self.history.commit(project)
+        self.refresh_objects(self.selected_indices())
+
+    def edit_layer(self, **changes):
+        if self.loading or self.current_layer is None:
+            return
+        if 'name' in changes:
+            changes['name'] = changes['name'].strip()
+            if changes['name'] == self.current_layer:
+                return
+        old = self.current_layer
+
+        def change(project):
+            project = editor_model.update_layer(project, old, **changes)
+            self.current_layer = changes.get('name', old)
+            return project
+        self.change_layers(change)
+
+    def layer_override_values(self):
+        return tuple((field, int(value.get_value())) for field, (use, value) in self.layer_overrides.items()
+                     if use.get_active())
+
+    def move_selection_to_layer(self):
+        indices = self.selected_indices()
+        if self.current_layer is None or not indices:
+            self.show_message('Select objects and a layer first.', level='warning')
+            return
+        if self.refuse_locked(indices):
+            return
+        self.change_layers(lambda p: editor_model.move_to_layer(p, indices, self.current_layer))
+
+    def select_layer(self, _list, row):
+        if self.loading:
+            return
+        self.current_layer = getattr(row, '_layer_name', None)
+        self.refresh_layers()
+
+    def refresh_layers(self):
+        previous, self.loading = self.loading, True
+        try:
+            layers = editor_model.layer_list(self.project)
+            if self.current_layer not in {layer.name for layer in layers}:
+                self.current_layer = None
+            while (row := self.layer_rows.get_row_at_index(0)) is not None:
+                self.layer_rows.remove(row)
+            for layer in layers:
+                box = Gtk.Box(spacing=4, margin_top=2, margin_bottom=2, margin_start=4, margin_end=6)
+                visible = Gtk.ToggleButton(icon_name='view-reveal-symbolic' if layer.visible else 'view-conceal-symbolic',
+                                           active=layer.visible, css_classes=['flat', 'scc-object-visibility'],
+                                           tooltip_text='Hide layer' if layer.visible else 'Show layer')
+                visible.update_property([Gtk.AccessibleProperty.LABEL], [f'Visibility of layer {layer.name}'])
+                visible.connect('toggled', lambda button, name=layer.name: self.change_layers(
+                    lambda p: editor_model.update_layer(p, name, visible=button.get_active())))
+                box.append(visible)
+                lock = design_icon_button(COMMAND_ICONS['lock' if layer.locked else 'unlock'], toggle=True,
+                                          size=24, icon_size=14)
+                lock.set_active(layer.locked)
+                lock.add_css_class('scc-object-lock')
+                lock.set_tooltip_text('Unlock layer' if layer.locked else 'Lock layer')
+                lock.update_property([Gtk.AccessibleProperty.LABEL], [f'Lock layer {layer.name}'])
+                lock.connect('toggled', lambda button, name=layer.name: self.change_layers(
+                    lambda p: editor_model.update_layer(p, name, locked=button.get_active())))
+                box.append(lock)
+                box.append(Gtk.Label(label=layer.name, xalign=0, hexpand=True, ellipsize=Pango.EllipsizeMode.END))
+                box.append(Gtk.Label(label=editor_model.layer_summary(layer), xalign=1,
+                                     ellipsize=Pango.EllipsizeMode.END, css_classes=['dim-label']))
+                row = Gtk.ListBoxRow(child=box)
+                row._layer_name = layer.name
+                self.layer_rows.append(row)
+                if layer.name == self.current_layer:
+                    self.layer_rows.select_row(row)
+            current = next((layer for layer in layers if layer.name == self.current_layer), None)
+            self.layer_details.set_visible(current is not None)
+            if current is not None:
+                self.layer_name.set_text(current.name)
+                if current.material not in self.layer_materials:  # from a file: show it, never a stand-in
+                    self.layer_materials += (current.material,)
+                    self.layer_material_names.append(f'{current.material} (not saved here)')
+                self.layer_material.set_selected(self.layer_materials.index(current.material))
+                self.layer_holder.set_selected(self.LAYER_HOLDERS.index(current.holder))
+                self.layer_cut.set_active(current.cut)
+                chosen = dict(current.overrides)
+                for field, (use, value) in self.layer_overrides.items():
+                    use.set_active(field in chosen)
+                    value.set_sensitive(field in chosen)
+                    if field in chosen:
+                        value.set_value(chosen[field])
+        finally:
+            self.loading = previous
 
     @staticmethod
     def spin(parent, label, low, high, value, step=0.1, digits=2):
@@ -2264,6 +2441,8 @@ class DesignWorkspace:
     def refresh_objects(self, selection=()):
         self.loading = True
         self.refresh_page()
+        self.refresh_layers()
+        self.loading = True
         shapes = self.project.shapes
         active_groups = {shape.group for shape in shapes if shape.group is not None}
         self.collapsed_groups &= active_groups
@@ -2622,7 +2801,13 @@ class DesignWorkspace:
 
     def commit(self, shapes, selection):
         shapes = tuple(shapes)
-        self.history.commit(replace(self.history.current, shapes=shapes))
+        project = replace(self.history.current, shapes=shapes)
+        existing = {id(shape) for shape in self.history.current.shapes}
+        fresh = [i for i, shape in enumerate(shapes) if id(shape) not in existing and not shape.layer]
+        if (getattr(self, 'current_layer', None) and len(shapes) > len(self.history.current.shapes) and fresh and
+                self.current_layer in {layer.name for layer in editor_model.layer_list(project)}):
+            project = editor_model.move_to_layer(project, fresh, self.current_layer)  # new objects join it
+        self.history.commit(project)
         self.refresh_objects(selection)
 
     def change_history(self, callback):

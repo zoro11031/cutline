@@ -811,6 +811,102 @@ def artwork(shapes, width, height, action="Cut", layers=()):
                              page_size_mm=(width, height), use_document_page=True)
 
 
+def layer_list(project):
+    """Every layer the design has, in order: the saved ones, then any name an
+    object carries (from an SVG, say) that has no settings yet."""
+    listed = [layer.name for layer in project.layers]
+    named = [shape.layer.strip() for shape in project.shapes if shape.layer.strip()]
+    extra = [Layer(name) for name in dict.fromkeys(named) if name not in listed]
+    return (*project.layers, *extra)
+
+
+def _with_layers(project, layers):
+    for layer in layers:
+        if problem := layer_problem(layer):
+            raise ValueError(problem)
+    if len({layer.name for layer in layers}) != len(layers):
+        raise ValueError("Another layer already has that name.")
+    return replace(project, layers=tuple(layers))
+
+
+def add_layer(project):
+    """A new layer at the end of the list; returns (project, its name)."""
+    names = {layer.name for layer in layer_list(project)}
+    name = next(f"Layer {number}" for number in range(1, len(names) + 2) if f"Layer {number}" not in names)
+    return _with_layers(project, (*layer_list(project), Layer(name))), name
+
+
+def update_layer(project, layer_name, /, **changes):
+    """Change one layer's settings. Showing, hiding, locking or unlocking a
+    layer does the same to its objects, so the canvas, selection and Send all
+    follow it.
+    shortcut: showing a layer also shows objects hidden one by one inside it;
+    keep per-object flags apart if that is reported as a problem."""
+    layers = list(layer_list(project))
+    position = next((i for i, layer in enumerate(layers) if layer.name == layer_name), None)
+    if position is None:
+        raise ValueError(f"There is no layer {layer_name!r}.")
+    old = layers[position]
+    new = replace(old, **changes)
+    if new.name != old.name and new.name.strip() != new.name:
+        new = replace(new, name=new.name.strip())
+    layers[position] = new
+    project = _with_layers(project, layers)
+    flags = {}
+    if new.visible != old.visible:
+        flags["visible"] = new.visible
+    if new.locked != old.locked:
+        flags["locked"] = new.locked
+    if new.name != old.name:
+        flags["layer"] = new.name
+    if flags:
+        project = replace(project, shapes=tuple(replace(shape, **flags) if shape.layer.strip() == old.name else shape
+                                                for shape in project.shapes))
+    return project
+
+
+def remove_layer(project, name):
+    """Drop a layer and its settings; its objects stay, on no layer."""
+    if name not in {layer.name for layer in layer_list(project)}:
+        raise ValueError(f"There is no layer {name!r}.")
+    return replace(project, layers=tuple(layer for layer in layer_list(project) if layer.name != name),
+                   shapes=tuple(replace(shape, layer="") if shape.layer.strip() == name else shape
+                                for shape in project.shapes))
+
+
+def move_layer(project, name, step):
+    """Move a layer up (-1) or down (+1) the list, which is its cut order."""
+    layers = list(layer_list(project))
+    position = next(i for i, layer in enumerate(layers) if layer.name == name)
+    target = max(0, min(len(layers) - 1, position + step))
+    layers.insert(target, layers.pop(position))
+    return replace(project, layers=tuple(layers))
+
+
+def move_to_layer(project, indices, name):
+    """Put these objects on a layer; they take on its hidden and locked state."""
+    layer = next((layer for layer in layer_list(project) if layer.name == name), None)
+    if layer is None:
+        raise ValueError(f"There is no layer {name!r}.")
+    chosen = set(indices)
+    project = replace(project, layers=layer_list(project))
+    return replace(project, shapes=tuple(
+        replace(shape, layer=name, visible=shape.visible and layer.visible, locked=shape.locked or layer.locked)
+        if i in chosen else shape for i, shape in enumerate(project.shapes)))
+
+
+def layer_summary(layer):
+    """One line for the layer list: what the layer cuts with."""
+    if not layer.cut:
+        return "no cut"
+    parts = [layer.material or "current settings"]
+    if layer.holder:
+        parts.append(f"holder {layer.holder}")
+    if layer.overrides:
+        parts.append(actions.describe_overrides(layer.overrides))
+    return " · ".join(parts)
+
+
 def live_shapes(shapes, layers=()):
     """The objects Send sees: none from a hidden layer or one set not to cut."""
     off = {layer.name for layer in layers if not (layer.visible and layer.cut)}

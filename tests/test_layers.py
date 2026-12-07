@@ -93,5 +93,52 @@ class TestLayerSend(unittest.TestCase):
         self.assertEqual(actions.describe_overrides(overrides['Die']), 'force 7, passes 3')
 
 
+class TestLayerEditing(unittest.TestCase):
+    def test_layers_from_a_file_are_listed_after_the_saved_ones(self):
+        project = design(Layer('Die', material='Cardstock'))
+        self.assertEqual([layer.name for layer in editor_model.layer_list(project)], ['Die', 'Kiss'])
+
+    def test_a_new_layer_takes_the_next_free_name(self):
+        project, name = editor_model.add_layer(design())
+        self.assertEqual(name, 'Layer 1')
+        project, name = editor_model.add_layer(project)
+        self.assertEqual(name, 'Layer 2')
+        self.assertEqual([layer.name for layer in project.layers], ['Kiss', 'Die', 'Layer 1', 'Layer 2'])
+
+    def test_hiding_or_locking_a_layer_does_the_same_to_its_objects(self):
+        project = editor_model.update_layer(design(), 'Kiss', visible=False, locked=True)
+        kiss, die, loose = project.shapes
+        self.assertEqual((kiss.visible, kiss.locked), (False, True))
+        self.assertEqual((die.visible, die.locked, loose.visible), (True, False, True))
+        self.assertEqual(list(actions.group_paths(project.artwork().paths, 'layer')), ['Die', 'Cut'])
+        shown = editor_model.update_layer(project, 'Kiss', visible=True, locked=False)
+        self.assertEqual((shown.shapes[0].visible, shown.shapes[0].locked), (True, False))
+
+    def test_renaming_a_layer_renames_it_on_its_objects_and_refuses_a_taken_name(self):
+        project = editor_model.update_layer(design(Layer('Kiss', material='Cardstock')), 'Kiss', name='Kiss cut')
+        self.assertEqual(project.shapes[0].layer, 'Kiss cut')
+        self.assertEqual(project.layers[0], Layer('Kiss cut', material='Cardstock'))
+        with self.assertRaisesRegex(ValueError, 'already has that name'):
+            editor_model.update_layer(project, 'Kiss cut', name='Die')
+        with self.assertRaisesRegex(ValueError, 'from 1 to 33'):
+            editor_model.update_layer(project, 'Die', overrides=(('force', 99),))
+
+    def test_removing_a_layer_keeps_its_objects(self):
+        project = editor_model.remove_layer(design(Layer('Kiss')), 'Kiss')
+        self.assertEqual(len(project.shapes), 3)
+        self.assertEqual(project.shapes[0].layer, '')
+        self.assertEqual([layer.name for layer in project.layers], ['Die'])
+
+    def test_layer_order_is_cut_order(self):
+        project = editor_model.move_layer(design(Layer('Kiss'), Layer('Die')), 'Die', -1)
+        self.assertEqual([layer.name for layer in project.layers], ['Die', 'Kiss'])
+        self.assertEqual(list(editor_model.send_defaults(project, project.artwork()))[:2], ['Die', 'Kiss'])
+
+    def test_objects_moved_to_a_hidden_layer_are_hidden_too(self):
+        project = editor_model.update_layer(design(Layer('Kiss')), 'Kiss', visible=False)
+        moved = editor_model.move_to_layer(project, (2,), 'Kiss')
+        self.assertEqual((moved.shapes[2].layer, moved.shapes[2].visible), ('Kiss', False))
+
+
 if __name__ == '__main__':
     unittest.main()

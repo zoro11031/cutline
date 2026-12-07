@@ -1459,6 +1459,57 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertIn('layer sets force 7', rows['Die'].get_subtitle())
         self.assertIn("material 'Lost material' is not saved here", rows['Kiss'].get_subtitle())
 
+    def test_layers_panel_sets_material_overrides_and_hides_a_layers_objects(self):
+        from cutline import editor_model
+
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        design.history = editor_model.History(editor_model.Project(
+            215.9, 279.4, (editor_model.Shape('Rectangle', 20, 20, 30, 30),)))
+        design.refresh_objects()
+        self.assertFalse(design.layer_details.get_visible(), 'no layer chosen: nothing to edit')
+        design.new_layer_button.emit('clicked')
+        self.assertEqual(design.current_layer, 'Layer 1')
+        self.assertTrue(design.layer_details.get_visible())
+        design.layer_material.set_selected(design.layer_materials.index('Cardstock'))
+        use, value = design.layer_overrides['force']
+        use.set_active(True)
+        value.set_value(7)
+        design.set_selection((0,))
+        design.move_to_layer_button.emit('clicked')
+        layer, = design.project.layers
+        self.assertEqual((layer.material, layer.overrides), ('Cardstock', (('force', 7),)))
+        self.assertEqual(design.project.shapes[0].layer, 'Layer 1')
+        summary = design.layer_rows.get_row_at_index(0).get_child().get_last_child().get_label()
+        self.assertEqual(summary, 'Cardstock · force 7')
+
+        design.add_shape(None)
+        self.assertEqual(design.project.shapes[-1].layer, 'Layer 1', 'a new object goes on the chosen layer')
+        visibility = design.layer_rows.get_row_at_index(0).get_child().get_first_child()
+        visibility.set_active(False)
+        self.assertFalse(any(shape.visible for shape in design.project.shapes))
+        self.assertEqual(design.project.artwork().paths, (), 'a hidden layer sends nothing')
+        design.layer_name.set_text('Kiss')
+        design.layer_name.emit('activate')
+        self.assertEqual({shape.layer for shape in design.project.shapes}, {'Kiss'})
+        self.assertEqual(design.current_layer, 'Kiss')
+
+    def test_a_layer_material_not_saved_here_is_shown_not_replaced(self):
+        from cutline import editor_model
+
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        design.history = editor_model.History(editor_model.Project(
+            215.9, 279.4, (editor_model.Shape('Rectangle', 20, 20, 30, 30, layer='Die'),),
+            layers=(editor_model.Layer('Die', material='Lost material'),)))
+        design.refresh_objects()
+        design.layer_rows.select_row(design.layer_rows.get_row_at_index(0))
+        shown = design.layer_material_names.get_string(design.layer_material.get_selected())
+        self.assertEqual(shown, 'Lost material (not saved here)')
+        self.assertEqual(design.project.layers[0].material, 'Lost material', 'showing it must not change it')
+
     def test_opening_multilayer_css_svg_in_design_carries_layers_and_name_to_send(self):
         sticker_svg = """<svg xmlns="http://www.w3.org/2000/svg"
             xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
