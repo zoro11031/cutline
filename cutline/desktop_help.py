@@ -49,16 +49,17 @@ SETUP_STEPS = (
 # The coated, core and foil stock advice is reported by other users, not measured
 # here: see docs/how-it-works.md, "Materials and presets".
 # Each entry is (advice, action); the action opens the controls the advice refers to.
-OPEN_SHEET = "Open Sheet"
+OPEN_SHEET = "Open Printed Sheet"
 DIAL_IN = "Dial In a Material"
 CUT_SETTINGS = "Cut Settings"
+CALIBRATE = "Calibrate Cutter…"
 TRACK_OFF = "If Track Enhancing is on in Cut Settings, try once with it off."
 CUT_PROBLEMS = {
     "Registration marks won’t scan": (
         "1. Print at Actual size (100%) and align paper edges to the preview.\n"
         "2. If nearby dark artwork confuses the sensor, mask it with a light sticky note.\n"
         "3. Reduce glare with diffuse light, or close the cutter lid.\n"
-        "4. In Sheet, choose Check PDF Marks. Then choose Test Registration in Cut Job.\n"
+        "4. In Printed Sheet, choose Check PDF Marks. Then choose Test Registration in Cut Job.\n"
         + TRACK_OFF, OPEN_SHEET),
     "Registration fails on foil or glossy stock": (
         "1. Reduce glare: close the lid or use indirect light.\n"
@@ -97,10 +98,10 @@ CUT_PROBLEMS = {
         "4. If carriage skipped, power-cycle after motion stops to rehome.\n"
         + TRACK_OFF, OPEN_SHEET),
     "Cut is in the wrong place": (
-        "1. Verify cut file and PDF match (compare Overlay preview in Sheet).\n"
+        "1. Verify cut file and PDF match (compare Overlay preview in Printed Sheet).\n"
         "2. Check paper edge and feed arrow, then run Test Registration.\n"
         "3. If every cut is off by the same amount, use Cutter → Calibrate Cutter….\n"
-        + TRACK_OFF, OPEN_SHEET),
+        + TRACK_OFF, CALIBRATE),
     "Front and back are offset": (
         "1. Check printer duplex settings: Card Maker layouts use long-edge flip.\n"
         "2. To measure and align back offset, follow Silhouette Card Maker’s alignment guide: "
@@ -112,7 +113,7 @@ CUT_PROBLEMS = {
         "2. Measure mark spacing with a ruler in both directions.\n"
         "3. Fix printer scaling at 100% before adjusting cutter calibration.\n"
         "4. If the cuts are still the wrong size, use Distance in Cutter → Calibrate Cutter….",
-        OPEN_SHEET),
+        CALIBRATE),
     "Laminate lifts or the sheet curls": (
         "1. Test pouches on offcuts with different heat and speed settings.\n"
         "2. If layers lift, increase heat slightly or run through laminator twice.\n"

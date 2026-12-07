@@ -104,7 +104,7 @@ def show_checks(j):
         say("Cover for the scan, then uncover before cutting:", style="bold yellow")
         for h in j.mask_hints:
             say(f"  - {h['text']}")
-        say("Use Cutline's Test scan to check the printed marks without cutting.", style="dim")
+        say("Use Cutline's Test Registration to check the printed marks without cutting.", style="dim")
 
 
 def common_layout_args(p, bundles=False):

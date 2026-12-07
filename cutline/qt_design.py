@@ -1801,9 +1801,9 @@ class Design(QWidget):
         # sticker sheet has a step of its own, its Print & Cut export.
         self.review_button = button("Export Print && Cut…", self.export_stickers, primary=True)
         footer.addWidget(self.review_button)
-        # A design with nothing to print goes straight to the cutter.
-        self.cut_button = button("Cut…", lambda: self.send_workspace.click(), primary=True)
-        self.cut_button.setToolTip("Send this design to the cutter. (Ctrl+F2)")
+        # A design with nothing to print goes straight to Send for review.
+        self.cut_button = button("Review in Send", lambda: self.send_workspace.click(), primary=True)
+        self.cut_button.setToolTip("Open this design in Send to choose material and cut settings. (Ctrl+F2)")
         footer.addWidget(self.cut_button)
         body.addWidget(footer_bar)
 
@@ -2029,7 +2029,7 @@ class Design(QWidget):
 
         row.addWidget(design_divider(vertical=True))
 
-        # Global Edit actions: Undo / Redo / Duplicate / Delete
+        # Global Edit actions: Undo / Redo | Duplicate / Delete
         self.undo_button = DesignIconButton(COMMAND_ICONS["undo"], action=self.undo_action, size=btn_sz, icon_size=ico_sz)
         self.redo_button = DesignIconButton(COMMAND_ICONS["redo"], action=self.redo_action, size=btn_sz, icon_size=ico_sz)
         self.duplicate_ribbon_button = DesignIconButton(COMMAND_ICONS["duplicate"], size=btn_sz, icon_size=ico_sz)
@@ -2038,8 +2038,11 @@ class Design(QWidget):
         self.delete_ribbon_button = DesignIconButton(COMMAND_ICONS["delete"], size=btn_sz, icon_size=ico_sz)
         self.delete_ribbon_button.setToolTip("Delete (Delete)")
         self.delete_ribbon_button.clicked.connect(lambda _checked: self.delete())
-        for widget in (self.undo_button, self.redo_button, self.duplicate_ribbon_button, self.delete_ribbon_button):
-            row.addWidget(widget)
+        row.addWidget(self.undo_button)
+        row.addWidget(self.redo_button)
+        row.addWidget(design_divider(vertical=True))
+        row.addWidget(self.duplicate_ribbon_button)
+        row.addWidget(self.delete_ribbon_button)
 
         self.selection_divider = design_divider(vertical=True)
         row.addWidget(self.selection_divider)
@@ -2621,7 +2624,7 @@ class Design(QWidget):
         self.fill_form = fill
         self.fill_color = self.color_field(fill, "Fill color", "fill")
         self.fill_kind = fill.choice("Fill type", FILL_KINDS, changed=self.change_fill_kind)
-        self.fill_kind.setToolTip("Studio's fills: a colour, a gradient from the fill colour, or a tiled pattern. "
+        self.fill_kind.setToolTip("Solid color, gradient from the fill color, or a tiled pattern. "
                                   "Fills print on the Print & Cut sheet.")
         self.gradient_end = ColorSwatch("Gradient end color")
         self.gradient_end.set_color("#ffffff")
@@ -2635,8 +2638,8 @@ class Design(QWidget):
         shadow = panel.form()
         self.shadow_form = shadow
         self.shadow_check = shadow.check("Shadow", changed=self.change_shadow)
-        self.shadow_check.setToolTip("Studio's Shadow: an offset copy in one colour, printed under filled "
-                                     "shapes and images. It is never cut.")
+        self.shadow_check.setToolTip("Offset shadow copy in one color, printed under filled "
+                                     "shapes and images. Never cut.")
         self.shadow_x = shadow.number("X offset (mm)", 1.5, -50, 50, 0.5, 2, self.change_shadow)
         self.shadow_y = shadow.number("Y offset (mm)", 1.5, -50, 50, 0.5, 2, self.change_shadow)
         self.shadow_color = ColorSwatch("Shadow color")

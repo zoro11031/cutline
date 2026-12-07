@@ -526,11 +526,11 @@ class RegistrationDecision:
         if not registration_on or not has_pdf:
             return True, ""
         if state == cls.CHECKING:
-            return False, "Registration check pending. Open Sheet to review."
+            return False, "Registration check pending. Open Printed Sheet to review."
         if state == cls.FAILED:
-            return False, "Registration check failed. Open Sheet to see the missing marks."
+            return False, "Registration check failed. Open Printed Sheet to see the missing marks."
         if state == cls.ERROR:
-            return False, "Could not measure registration marks on the print file. Open Sheet to review."
+            return False, "Could not measure registration marks on the print file. Open Printed Sheet to review."
         if state == cls.PASSED:
             return True, ""
-        return False, "Check the matching PDF in Sheet."
+        return False, "Check the matching PDF in Printed Sheet."

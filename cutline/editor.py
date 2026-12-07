@@ -470,9 +470,9 @@ class DesignWorkspace:
         footer.append(zoom)
         self.trace_next = self.button(footer, 'Trace and Bleed…', self.trace_next_sticker)
         self.review = self.button(footer, 'Export Print & Cut…', lambda *_: self.export_stickers())
-        # A design with nothing to print goes straight to the cutter.
-        self.cut_button = self.button(footer, 'Cut…', lambda *_: self.send_workspace.emit('clicked'))
-        self.cut_button.set_tooltip_text('Send this design to the cutter. (Ctrl+F2)')
+        # A design with nothing to print goes straight to Send for review.
+        self.cut_button = self.button(footer, 'Review in Send', lambda *_: self.send_workspace.emit('clicked'))
+        self.cut_button.set_tooltip_text('Open this design in Send to choose material and cut settings. (Ctrl+F2)')
         for widget in (self.trace_next, self.review, self.cut_button):
             widget.add_css_class('suggested-action')
         self.view.add_bottom_bar(footer)
@@ -863,8 +863,7 @@ class DesignWorkspace:
         self.mat.connect('notify::selected', self.change_mat)
         inspector.append(self.mat)
         self.reveal_mat = self.spin(inspector, 'Reveal cutting mat (%)', 0, 100, 0, step=5, digits=0)
-        self.reveal_mat.set_tooltip_text("Studio's Reveal Cutting Mat: let the mat show through the paper to "
-                                         "see where the media sits on it.")
+        self.reveal_mat.set_tooltip_text("Fade the page so the cutting mat grid shows through underneath.")
         self.reveal_mat.connect('value-changed', lambda *_: self.canvas.queue_draw())
         self.heading(inspector, 'Registration Marks')
         self.register = Gtk.CheckButton(label='Add registration marks')
@@ -1965,8 +1964,8 @@ class DesignWorkspace:
         inspector.append(self.action)
         # One tick box; its settings appear only while it is on.
         self.shadow_check = Gtk.CheckButton(label='Shadow', margin_top=6)
-        self.shadow_check.set_tooltip_text("Studio's Shadow: an offset copy in one colour, printed under filled "
-                                           "shapes and images. It is never cut.")
+        self.shadow_check.set_tooltip_text("Offset shadow copy in one color, printed under filled "
+                                           "shapes and images. Never cut.")
         self.shadow_check.connect('toggled', lambda *_: self.change_shadow())
         inspector.append(self.shadow_check)
         self.shadow_x = self.spin(inspector, 'X offset (mm)', -50, 50, 1.5, step=0.5)

@@ -2619,7 +2619,7 @@ class TestDesignWorkspace(unittest.TestCase):
         win.update_send_actions()
         self.assertTrue(win.bundle_banner.get_revealed())
         self.assertIn("locked to the printed sheet", win.bundle_banner.get_title())
-        self.assertEqual(win.bundle_banner.get_button_label(), "Open Sheet")
+        self.assertEqual(win.bundle_banner.get_button_label(), "Open Printed Sheet")
         win.pdf_bundle = None
         win.update_send_actions()
         self.assertFalse(win.bundle_banner.get_revealed())
@@ -2808,7 +2808,7 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertFalse(win.corner_button.get_sensitive())
         self.assertFalse(win.scan_button.get_sensitive())
         self.assertEqual(win.send_status.get_label(),
-                         "⚠ Registration check failed. Open Sheet to see the missing marks.")
+                         "⚠ Registration check failed. Open Printed Sheet to see the missing marks.")
         self.assertTrue(win.send_status.has_css_class("warning"))
 
         toasts = []
@@ -2816,8 +2816,8 @@ class TestDesignWorkspace(unittest.TestCase):
             win.on_cut()
             win._cut_response(None, "cut", win.job)
         self.assertEqual(toasts, [
-            "Registration check failed. Open Sheet to see the missing marks.",
-            "Registration check failed. Open Sheet to see the missing marks.",
+            "Registration check failed. Open Printed Sheet to see the missing marks.",
+            "Registration check failed. Open Printed Sheet to see the missing marks.",
         ])
 
         # Error check
@@ -2828,7 +2828,7 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertFalse(win.corner_button.get_sensitive())
         self.assertFalse(win.scan_button.get_sensitive())
         self.assertEqual(win.send_status.get_label(),
-                         "⚠ Could not measure registration marks on the print file. Open Sheet to review.")
+                         "⚠ Could not measure registration marks on the print file. Open Printed Sheet to review.")
 
         # Passed check
         win.pdf_check_state = sheet.RegistrationDecision.PASSED
@@ -3571,6 +3571,35 @@ class TestDesignWorkspace(unittest.TestCase):
                     later._wireless_done({})
                     later._wireless_done(listing)
                 refresh.assert_not_called()
+
+    def test_phase3_ux_send_by_surfacing_and_unexported_sticker_handoff(self):
+        from io import StringIO
+        from cutline import importer
+
+        win = self.make_window()
+        win.present()
+        two_color = importer.load_svg(StringIO(
+            '<svg xmlns="http://www.w3.org/2000/svg" width="279.4mm" height="215.9mm" '
+            'viewBox="0 0 279.4 215.9">'
+            '<rect x="50" y="50" width="30" height="30" stroke="#ff0000" fill="none"/>'
+            '<rect x="100" y="50" width="30" height="30" stroke="#0000ff" fill="none"/></svg>'))
+        win.set_artwork(two_color, "tokens.svg")
+        self.assertTrue(win.send_modes.get_visible())
+        win.r_send_mode.set_selected(1)  # Line
+        self.assertEqual(len(win._send_rows), 2)
+        self.assertTrue(all(row[2].get_active() for row in win._send_rows))
+        self.assertEqual(win.job.blocked, [])
+
+        win.on_edit_template(blank=True)
+        design = win.design
+        with tempfile.TemporaryDirectory() as folder:
+            image = Path(folder) / "token.png"
+            make_image(image)
+            with mock.patch.object(design, "file_dialog", side_effect=lambda _t, opened, **_: opened(image)):
+                design.place_sticker()
+            win.send_from_design()
+            self.assertEqual(win.workspaces.get_visible_child_name(), "design")
+            self.assertIn("Export Print & Cut", design.status.get_text())
 
 
 @unittest.skipUnless(gui is not None, 'GTK and PyGObject are required')

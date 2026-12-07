@@ -9,7 +9,7 @@ class TestCutProblems(unittest.TestCase):
         for symptom, (advice, action) in desktop_help.CUT_PROBLEMS.items():
             self.assertTrue(symptom and advice.strip(), symptom)
             self.assertIn(action, (desktop_help.OPEN_SHEET, desktop_help.DIAL_IN,
-                                   desktop_help.CUT_SETTINGS, None), symptom)
+                                   desktop_help.CUT_SETTINGS, desktop_help.CALIBRATE, None), symptom)
 
     def test_front_and_back_offset_links_to_the_card_maker_guide(self):
         advice, _action = desktop_help.CUT_PROBLEMS["Front and back are offset"]
