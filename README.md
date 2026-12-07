@@ -36,6 +36,16 @@ own projects. It's a hobby project, and I'm sharing it so others can use it too.
 
 ![Lighter first passes in Cut Settings](screenshots/lighter-first-passes.png)
 
+### Layers
+
+- Put objects on layers in Design, and give each layer its own material, tool
+  holder, and cut order.
+- Change force, speed, blade depth, or passes for one layer without changing
+  its material.
+- Hide or lock a layer without changing the objects in it.
+
+![Layers in Design, each with the material it cuts with](screenshots/design-layers.png)
+
 ### Machine calibration
 
 - If cuts land in the same wrong place on every sheet, or come out slightly

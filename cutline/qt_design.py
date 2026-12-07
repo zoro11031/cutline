@@ -3310,12 +3310,15 @@ class Design(QWidget):
         self.layer_rows = QListWidget()
         self.layer_rows.setAccessibleName("Layer list")
         self.layer_rows.setMaximumHeight(110)
+        self.layer_rows.setSizeAdjustPolicy(QAbstractItemView.SizeAdjustPolicy.AdjustToContents)
         self.layer_rows.currentItemChanged.connect(self.select_layer)
         self.layer_rows.itemChanged.connect(self.toggle_layer_visibility)
         layout.addWidget(self.layer_rows)
-        details = self.layer_details = QWidget()
+        # Illustrator's Layer Options: the chosen layer's settings in a window of their own,
+        # so the Objects pane never squeezes them (a double-click on a layer opens it too).
+        details = self.layer_details = QDialog(self)
+        details.setWindowTitle("Layer Options")
         form = QFormLayout(details)
-        form.setContentsMargins(4, 0, 0, 0)
         self.layer_name = QLineEdit()
         self.layer_name.setAccessibleName("Layer name")
         self.layer_name.editingFinished.connect(lambda: self.edit_layer(name=self.layer_name.text()))
@@ -3357,9 +3360,6 @@ class Design(QWidget):
             form.addRow(use, value)
             self.layer_overrides[field] = (use, value)
         actions_row = QHBoxLayout()
-        self.move_to_layer_button = button("Move Selection Here", self.move_selection_to_layer)
-        self.move_to_layer_button.setToolTip("Put the selected objects on this layer")
-        actions_row.addWidget(self.move_to_layer_button)
         for label, tip, step in (("Up", "Cut this layer earlier", -1), ("Down", "Cut this layer later", 1)):
             shift = button(label, lambda s=step: self.change_layers(lambda p: model.move_layer(p, self.current_layer, s)))
             shift.setToolTip(tip)
@@ -3368,9 +3368,27 @@ class Design(QWidget):
         remove.setToolTip("Remove the layer; its objects stay, on no layer")
         actions_row.addWidget(remove)
         form.addRow(actions_row)
+        close = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        close.rejected.connect(details.hide)
+        form.addRow(close)
         details.setVisible(False)
-        layout.addWidget(details)
+        layer_buttons = QHBoxLayout()
+        self.layer_options_button = button("Layer Options…", self.open_layer_options)
+        self.layer_options_button.setToolTip("Material, tool holder, cut and overrides for the chosen layer")
+        self.move_to_layer_button = button("Move Selection Here", self.move_selection_to_layer)
+        self.move_to_layer_button.setToolTip("Put the selected objects on the chosen layer")
+        layer_buttons.addWidget(self.layer_options_button)
+        layer_buttons.addWidget(self.move_to_layer_button)
+        layout.addLayout(layer_buttons)
+        self.layer_rows.itemDoubleClicked.connect(lambda _item: self.open_layer_options())
         return box
+
+    def open_layer_options(self):
+        if self.current_layer is None:
+            self.message("Choose a layer first.", level="warning")
+            return
+        self.layer_details.show()
+        self.layer_details.raise_()
 
     def new_layer(self, project):
         project, self.current_layer = model.add_layer(project)
@@ -3445,8 +3463,16 @@ class Design(QWidget):
                 if layer.name == self.current_layer:
                     self.layer_rows.setCurrentItem(item)
             current = next((layer for layer in layers if layer.name == self.current_layer), None)
-            self.layer_details.setVisible(current is not None)
-            if current is not None:
+            rows = self.layer_rows.count()
+            # As tall as its rows, up to five, so an empty list takes one line's room.
+            line = self.layer_rows.sizeHintForRow(0) if rows else self.fontMetrics().height() + 6
+            self.layer_rows.setFixedHeight(min(5, max(1, rows)) * line + 2 * self.layer_rows.frameWidth())
+            for widget in (self.layer_options_button, self.move_to_layer_button):
+                widget.setEnabled(current is not None)
+            if current is None:
+                self.layer_details.hide()
+            else:
+                self.layer_details.setWindowTitle(f"Layer Options — {current.name}")
                 self.layer_name.setText(current.name)
                 if self.layer_material.findData(current.material) < 0:  # from a file: show it, never a stand-in
                     self.layer_material.addItem(f"{current.material} (not saved here)", current.material)

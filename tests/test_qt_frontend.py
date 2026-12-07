@@ -2746,9 +2746,17 @@ class TestQtDesignEditor(unittest.TestCase):
     def test_layers_list_sets_material_overrides_and_keeps_object_eyes(self):
         design = self.editor(editor_model.Project(279.4, 215.9, (editor_model.Shape("Rectangle", 20, 20, 30, 30),)))
         self.assertTrue(design.layer_details.isHidden(), "no layer chosen: nothing to edit")
+        self.assertFalse(design.layer_options_button.isEnabled())
         design.new_layer_button.click()
         self.assertEqual(design.current_layer, "Layer 1")
+        self.assertTrue(design.layer_details.isHidden(), "Layer Options opens when asked, as Illustrator's does")
+        design.layer_options_button.click()
         self.assertFalse(design.layer_details.isHidden())
+        self.assertEqual(design.layer_details.windowTitle(), "Layer Options — Layer 1")
+        self.assertIs(design.layer_name.window(), design.layer_details,
+                      "the settings live in their own window, never squeezed into the Objects pane")
+        self.assertLessEqual(design.layer_rows.height(), 3 * design.layer_rows.sizeHintForRow(0),
+                             "one layer: the list is one row tall, not a fixed block")
         design.layer_material.setCurrentIndex(design.layer_material.findData("Cardstock"))
         use, value = design.layer_overrides["force"]
         use.setChecked(True)
