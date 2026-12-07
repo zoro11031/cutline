@@ -719,6 +719,7 @@ def workspace_header(parent, design, send, *, active, document=None):
     menu = QMenuBar(header)
     menu.setObjectName("workspaceMenu")
     menu.setNativeMenuBar(False)
+    menu.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
     top.addWidget(menu)
     if document is None:
         top.addStretch(1)

@@ -142,7 +142,7 @@ either frontend is partial.
 | Scan the marks on the cutter | Studio's captured sequence; found the marks from Linux | ✅ |
 | Print from Studio | Export a printable SVG or a matched Print & Cut ZIP; no direct printing | 🟡 |
 | Print bleed and print border | Both have Trace and Bleed, print margin and border; Qt shows trace prerequisites before export | ✅ |
-| Calibration and Distance Adjustment | Studio's commands, read on connect and after every write; calibration PDF/SVG, squares, distance lines/map, live `%` readout, and residual or Studio-ruler direct mode; not yet used for a physical cut | 🟡 |
+| Calibration and Distance Adjustment | Studio's commands, read on connect and after every write; calibration PDF/SVG, squares, distance lines/map, live `%` readout, and incremental or exact-total mode; X offset direction confirmed on paper, Y offset and distance lines not yet tested on paper | 🟡 |
 
 ## Send
 

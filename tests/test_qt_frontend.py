@@ -654,6 +654,32 @@ class TestQtFrontend(unittest.TestCase):
         self.assertIs(window.workspaces.currentWidget(), window.design)
         self.assertTrue(window.design.project.shapes, "Send's cut paths, as a design")
 
+    def test_opening_multilayer_css_svg_in_design_carries_layers_and_name_to_send(self):
+        sticker_svg = """<svg xmlns="http://www.w3.org/2000/svg"
+            xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
+            width="210mm" height="297mm" viewBox="0 0 210 297">
+          <defs><style>.kiss{fill:none;stroke:#0000ff;}.die{fill:none;stroke:#ff0000;}</style></defs>
+          <g inkscape:groupmode="layer" inkscape:label="Kiss Cut">
+            <path class="kiss" d="M72.7,50a12.7,12.7 0 11-25.4,0 12.7,12.7 0 1125.4,0z"/>
+          </g>
+          <g inkscape:groupmode="layer" inkscape:label="Die Cut">
+            <rect class="die" x="38" y="32" width="45" height="36" rx="4"/>
+          </g>
+        </svg>"""
+        window = self.window
+        window.open_design(blank=True)
+        design = window.design
+        with TemporaryDirectory() as folder:
+            path = Path(folder, "stickers.svg")
+            path.write_text(sticker_svg)
+            design.open_path(path)
+        self.assertEqual([s.layer for s in design.project.shapes], ["Kiss Cut", "Die Cut"])
+        self.assertEqual([s.stroke for s in design.project.shapes], ["#0000ff", "#ff0000"])
+        design.send_workspace.click()
+        self.assertTrue(window.source_label.text().startswith("Design: stickers.svg"))
+        self.assertEqual(list(window.group_rows), ["Kiss Cut", "Die Cut"])
+        self.assertEqual(window.job.blocked, [])
+
     def test_design_keeps_the_help_menu(self):
         window = self.window
         window.open_design()

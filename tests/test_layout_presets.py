@@ -54,6 +54,53 @@ class TestCardSheetPreset(unittest.TestCase):
         self.assertEqual(options['preset_name'], config.DEFAULT_PRESET)
 
 
+class TestStandardPortraitPreset(unittest.TestCase):
+    def build(self, sheet):
+        options = dict(layout_presets.PortraitLayout.options(), sheet=sheet)
+        return job.build(**options, offset_mm=(0, 0))
+
+    def test_nine_up_matches_card_makers_borderless_template(self):
+        for sheet, arm in (('Letter', 7.45), ('A4', 10.5)):
+            with self.subTest(sheet=sheet):
+                built = self.build(sheet)
+                published = layout_presets.available()[f'scm-{sheet.lower()}-standard-borderless']
+                self.assertEqual((built.grid.cols, built.grid.rows), (3, 3))
+                self.assertEqual((built.grid.sheet_w_mm, built.grid.sheet_h_mm), published.size)
+                self.assertEqual((built.marks.inset_mm, built.marks.length_mm), (3.5, arm))
+                self.assertEqual(built.marks.length_mm, published.arm_mm)
+                self.assertEqual(built.grid.card.radius_mm, 3.0)
+                self.assertFalse(built.blocked, built.blocked)
+                self.assertFalse(built.liveness_failures)
+
+                def boxes(paths):
+                    found = (tuple(f(p[i] for p in path.points) for i in (0, 1) for f in (min, max))
+                             for path in paths)
+                    return sorted(found, key=lambda box: (round(box[2]), round(box[0])))
+                for ours, theirs in zip(boxes(built.paths), boxes(published.paths), strict=True):
+                    for a, b in zip(ours, theirs):
+                        self.assertAlmostEqual(a, b, delta=0.1)
+
+    def test_printed_arm_is_pinned_only_for_the_borderless_inset(self):
+        options = dict(layout_presets.PortraitLayout.options(), mark_inset_mm=10.0)
+        self.assertNotEqual(job.build(**options, offset_mm=(0, 0)).marks.length_mm, 7.45)
+
+    def test_matching_tells_the_two_card_layouts_apart(self):
+        extra = dict(imported=None, skip=(), registration=True, auto_search=True)
+        landscape = {**layout_presets.DefaultLayout.options(), **extra}
+        portrait = {**layout_presets.PortraitLayout.options(), **extra}
+        self.assertEqual(layout_presets.matching_card_layout(landscape), layout_presets.DEFAULT_KEY)
+        self.assertEqual(layout_presets.matching_card_layout(portrait), layout_presets.PORTRAIT_KEY)
+        self.assertTrue(layout_presets.uses_default(landscape))
+        self.assertFalse(layout_presets.uses_default(portrait))
+        self.assertIsNone(layout_presets.matching_card_layout({**portrait, 'mark_inset_mm': 10.0}))
+        self.assertIsNone(layout_presets.matching_card_layout({**portrait, 'skip': (1,)}))
+
+    def test_desktop_lists_it_beside_the_landscape_default(self):
+        names = [preset.name for preset in layout_presets.desktop_presets().values()]
+        self.assertIn('Letter · Standard (8 cards)', names)
+        self.assertIn('Letter · Standard portrait (9 cards)', names)
+
+
 class TestPublishedTemplates(unittest.TestCase):
     def test_common_letter_and_a4_templates_build_with_their_published_registration(self):
         expected = {'letter': (8, 8, 8, 8, 9, 4, 9), 'a4': (8, 8, 9, 9, 10, 4, 9)}

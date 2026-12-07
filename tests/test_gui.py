@@ -1440,6 +1440,33 @@ class TestDesignWorkspace(unittest.TestCase):
         shape, = design.project.shapes
         self.assertEqual((shape.kind, shape.sticker.name), ('Sticker', 'sticker.png'))
 
+    def test_opening_multilayer_css_svg_in_design_carries_layers_and_name_to_send(self):
+        sticker_svg = """<svg xmlns="http://www.w3.org/2000/svg"
+            xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
+            width="210mm" height="297mm" viewBox="0 0 210 297">
+          <defs><style>.kiss{fill:none;stroke:#0000ff;}.die{fill:none;stroke:#ff0000;}</style></defs>
+          <g inkscape:groupmode="layer" inkscape:label="Kiss Cut">
+            <path class="kiss" d="M72.7,50a12.7,12.7 0 11-25.4,0 12.7,12.7 0 1125.4,0z"/>
+          </g>
+          <g inkscape:groupmode="layer" inkscape:label="Die Cut">
+            <rect class="die" x="38" y="32" width="45" height="36" rx="4"/>
+          </g>
+        </svg>"""
+        win = self.make_window()
+        win.present()
+        win.on_edit_template(blank=True)
+        design = win.design
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, 'stickers.svg')
+            path.write_text(sticker_svg)
+            design.open_path(path)
+        self.assertEqual([s.layer for s in design.project.shapes], ['Kiss Cut', 'Die Cut'])
+        self.assertEqual([s.stroke for s in design.project.shapes], ['#0000ff', '#ff0000'])
+        win.send_from_design()
+        self.assertEqual(win.import_row.get_title(), 'Design: stickers.svg')
+        self.assertEqual([row[0] for row in win._send_rows], ['Kiss Cut', 'Die Cut'])
+        self.assertEqual(win.job.blocked, [])
+
     def test_sticker_workspace_traces_exports_and_loads_paired_geometry(self):
         from cutline import editor_model
 
@@ -3809,7 +3836,12 @@ class TestOpenDialogs(unittest.TestCase):
         dialog.return_value.open.assert_called_once()
         filters = dialog.return_value.set_filters.call_args.args[0]
         self.assertEqual(filters.get_n_items(), 1)
-        self.assertEqual(filters.get_item(0).get_name(), 'Cut templates (SVG, DXF, Studio3, 2MF)')
+        filt = filters.get_item(0)
+        self.assertEqual(filt.get_name(), 'Cut templates (SVG, DXF, Studio3, 2MF)')
+        for name, accepted in (('tokens.svg', True), ('TOKENS.SVG', True), ('pack.2MF', True), ('notes.txt', False)):
+            entry = gui.Gio.FileInfo()
+            entry.set_display_name(name)
+            self.assertEqual(filt.match(entry), accepted)
 
     def test_pdf_button_opens_a_filtered_file_dialog(self):
         window = mock.Mock(_job_locked=False, _sending=False)

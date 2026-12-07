@@ -1349,7 +1349,9 @@ class Window(Adw.ApplicationWindow):
             description='Choose the layout you printed.')
         self.r_layout_preset = _combo(
             'Layout preset', ['Custom'] + [p.name for p in layout_presets.desktop_presets().values()])
-        self.default_layout_index = tuple(layout_presets.desktop_presets()).index(layout_presets.DEFAULT_KEY) + 1
+        keys = tuple(layout_presets.desktop_presets())
+        self.card_layout_index = {key: keys.index(key) + 1 for key in layout_presets.CARD_LAYOUTS}
+        self.default_layout_index = self.card_layout_index[layout_presets.DEFAULT_KEY]
         self.r_layout_preset.set_selected(self.default_layout_index)
         self.r_layout_preset.connect('notify::selected', self.on_layout_preset)
         group.add(self.r_layout_preset)
@@ -1757,8 +1759,8 @@ class Window(Adw.ApplicationWindow):
             title="Cutline Offset",
             description=MACHINE_CALIBRATION["software_offset_hint"])
         dx, dy = config.cut_offset()
-        self.r_cal_x = _spin("X (mm)", -5, 5, dx, 0.05, 2, subtitle="Right is +.")
-        self.r_cal_y = _spin("Y (mm)", -5, 5, dy, 0.05, 2, subtitle="Down is +.")
+        self.r_cal_x = _spin("X (mm)", -5, 5, dx, 0.05, 2, subtitle="+ moves cuts right, − moves left.")
+        self.r_cal_y = _spin("Y (mm)", -5, 5, dy, 0.05, 2, subtitle="+ moves cuts down, − moves up.")
         gcal.add(self.r_cal_x)
         gcal.add(self.r_cal_y)
         save_cal = Adw.ActionRow(title="Save the offset")
@@ -2405,12 +2407,11 @@ class Window(Adw.ApplicationWindow):
         self._building = True
         try:
             opts = self.options()
-            if self.r_layout_preset.get_selected() in (0, self.default_layout_index):
+            if self.r_layout_preset.get_selected() in (0, *self.card_layout_index.values()):
+                matched = self.pdf_bundle is None and layout_presets.matching_card_layout(opts)
                 self._suppress = True
                 try:
-                    self.r_layout_preset.set_selected(self.default_layout_index
-                                                      if self.pdf_bundle is None and layout_presets.uses_default(opts)
-                                                      else 0)
+                    self.r_layout_preset.set_selected(self.card_layout_index.get(matched, 0))
                 finally:
                     self._suppress = False
             j = job_mod.build(**opts)
@@ -2542,7 +2543,9 @@ class Window(Adw.ApplicationWindow):
         filt = Gtk.FileFilter()
         filt.set_name("Cut templates (SVG, DXF, Studio3, 2MF)")
         filt.add_pattern("*.svg")
+        filt.add_pattern("*.SVG")
         filt.add_pattern("*.dxf")
+        filt.add_pattern("*.DXF")
         filt.add_pattern("*.studio3")
         filt.add_pattern("*.STUDIO3")
         filt.add_suffix("2mf")
@@ -2843,7 +2846,8 @@ class Window(Adw.ApplicationWindow):
         finally:
             self._suppress = False
         design_path = getattr(self.design, 'project_path', None)
-        self.set_artwork(artwork, design_path.name if design_path else 'Untitled', group_defaults, kind=sources.DESIGN)
+        design_name = design_path.name if design_path else (getattr(self.design, 'source_name', None) or 'Untitled')
+        self.set_artwork(artwork, design_name, group_defaults, kind=sources.DESIGN)
         self.reviewed_design = project
         self.leave_design()
         self.stack.set_visible_child_name("cut")
@@ -3742,16 +3746,17 @@ class Window(Adw.ApplicationWindow):
             "Save Sheet…", self.save_calibration_sheet)
         _, squares = action(offset_group, "2  Cut the squares", "Put the printed sheet on the mat.",
                             "Cut Squares…", self.cut_calibration_squares)
-        rulers = Adw.ActionRow(title="3  Read the rulers", subtitle=MACHINE_CALIBRATION["squares_hint"])
+        rulers = Adw.ActionRow(title="3  Enter how far to move the cut onto the cross",
+                               subtitle=MACHINE_CALIBRATION["squares_hint"])
         rulers.set_subtitle_lines(0)
         offset_group.add(rulers)
-        self.r_machine_x = _spin("X (mm)", -2, 2, 0, 0.05, 2)
-        self.r_machine_y = _spin("Y (mm)", -2, 2, 0, 0.05, 2)
+        self.r_machine_x = _spin("X (mm)", -2, 2, 0, 0.05, 2, subtitle="+ moves cuts right, − moves left.")
+        self.r_machine_y = _spin("Y (mm)", -2, 2, 0, 0.05, 2, subtitle="+ moves cuts down, − moves up.")
         offset_group.add(self.r_machine_x)
         offset_group.add(self.r_machine_y)
         self.r_machine_absolute = Adw.SwitchRow(
-            title="Type totals, not corrections",
-            subtitle="Off: your readings are added to what the cutter has.")
+            title="Set exact total instead of adding",
+            subtitle="Off: added to what the cutter already has.")
         self.r_machine_absolute.connect("notify::active", self.on_machine_mode_changed)
         offset_group.add(self.r_machine_absolute)
         offset = Gtk.Button(label="Save Offset", halign=Gtk.Align.END, margin_top=8,

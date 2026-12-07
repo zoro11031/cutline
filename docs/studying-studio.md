@@ -119,6 +119,14 @@ The test pages (`calibration.studio3`, `_c`, `_d` for Letter, `_e`) carry
 eight crosshair targets (four on Letter), each with a square in its upper-left
 quadrant, plus Distance Adjustment ticks: A and B 200 mm apart across the
 sheet, and 1 and 2 200 mm apart along it (180 mm on `_e`, 100 mm on `_d`).
+
+**Physical check of `TB72` X sign** (Cameo 4, firmware 1.20, 2026-12-04):
+storing `X -0.50 mm` (`TB72,0,-10`) shifted cut borders further to the left on
+paper. So positive `TB72` X shifts cuts right and negative shifts cuts left —
+the value is the desired cut shift, not the error before correction. Y (the
+first `TB72` argument) and Distance Adjustment (`FB`) have not been tested on
+paper yet.
+
 **Not captured yet:** the Calibrate cut and the Cut Test Lines job. Both need a
 blade in Tool 1 and a printed page on the mat.
 

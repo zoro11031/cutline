@@ -391,16 +391,18 @@ class Window(QMainWindow):
         self.machine_squares = button("Cut Squares…", self.cut_calibration_squares)
         step(1, "Print the calibration sheet at 100 %.", self.machine_sheet)
         step(2, "Put it on the mat and cut the squares.", self.machine_squares)
-        step(3, "Read where each square's corner meets the rulers.")
+        step(3, "Enter how far to move the cut onto the cross.")
         readings = QWidget()
         form = Form(readings)
         form.setContentsMargins(22, 0, 0, 0)
         self.machine_x = form.number("X (mm)", 0, -2, 2, 0.05, 2)
         self.machine_y = form.number("Y (mm)", 0, -2, 2, 0.05, 2)
+        self.machine_x.setToolTip("+ moves cuts right, − moves left.")
+        self.machine_y.setToolTip("+ moves cuts down, − moves up.")
         form.note(MACHINE_CALIBRATION["squares_hint"])
-        self.machine_absolute = form.check("Type totals, not corrections", False, self.on_machine_mode_changed)
-        self.machine_absolute.setToolTip("Off: your readings are added to what the cutter has. "
-                                         "On: they replace it, like Studio's rulers.")
+        self.machine_absolute = form.check("Set exact total instead of adding", False, self.on_machine_mode_changed)
+        self.machine_absolute.setToolTip("Off: added to what the cutter already has. "
+                                         "On: replaces it directly, like Studio's rulers.")
         self.machine_offset = form.push("Save Offset",
                                         lambda *_: self.store_machine_calibration("offset"))
         outer.addWidget(readings)
@@ -784,8 +786,8 @@ class Window(QMainWindow):
         dx, dy = config.cut_offset()
         self.cal_x = calibration.number("X (mm)", dx, -5, 5, 0.05, 2, self.rebuild)
         self.cal_y = calibration.number("Y (mm)", dy, -5, 5, 0.05, 2, self.rebuild)
-        self.cal_x.setToolTip("Right is +.")
-        self.cal_y.setToolTip("Down is +.")
+        self.cal_x.setToolTip("+ moves cuts right, − moves left.")
+        self.cal_y.setToolTip("+ moves cuts down, − moves up.")
         calibration.push("Save Offset", self.save_calibration)
         tests = advanced.group("Test-Cut Matrix")
         self.test_shape = tests.choice("Shape", testcut.TEST_SHAPES)
@@ -1909,10 +1911,10 @@ class Window(QMainWindow):
         else:
             try:
                 options = self.job_options()
-                if self.choice("layout_preset") in ("", layout_presets.DEFAULT_KEY):
+                if self.choice("layout_preset") in ("", *layout_presets.CARD_LAYOUTS):
                     with self.editing():
-                        self.select("layout_preset", layout_presets.DEFAULT_KEY
-                                    if self.bundle is None and layout_presets.uses_default(options) else "")
+                        self.select("layout_preset", (self.bundle is None and
+                                                      layout_presets.matching_card_layout(options)) or "")
                 self.job = job.build(**options)
             except (ValueError, KeyError) as error:
                 title = "Layout needs attention"
@@ -3448,7 +3450,8 @@ class Window(QMainWindow):
                     self.controls[key].setValue(value)
         groups = editor_model.holder_defaults(artwork)
         grouped = groups or action == editor_model.ALL_ACTIONS
-        name = self.design.path.name if self.design is not None and self.design.path else "Untitled"
+        name = (self.design.path.name if self.design is not None and self.design.path
+                else (getattr(self.design, "source", None) or "Untitled"))
         self.use_artwork(artwork, name, "layer" if grouped else "simple", groups, kind=sources.DESIGN)
         self.leave_design()
         self.tabs.setCurrentIndex(self.tab("Send"))

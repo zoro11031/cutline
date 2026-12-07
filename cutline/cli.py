@@ -741,7 +741,7 @@ Machine calibration, as Silhouette Studio does it (stored in the cutter):
 
   1. cutline calibrate sheet --out cal.pdf    print it at 100 %
   2. cutline calibrate cut                    scans the marks, cuts 8 squares
-  3. cutline calibrate offset --x DX --y DY   what you measured
+  3. cutline calibrate offset --x DX --y DY   how far to move cuts (+ right/down, - left/up)
   4. cutline calibrate distance-cut           on a sheet aligned to the mat
   5. cutline calibrate distance --across MM --along MM
   6. Repeat 2-3 and 4-5: the readings should now be near zero."""
@@ -766,8 +766,8 @@ How to measure it, once per machine:
   1. cutline template --preset "Pen, no blade" ... and print the sheet.
   2. Put a pen in the holder and cut it. The pen draws where the blade
      would have come down.
-  3. Measure how far the drawn outline sits from the printed card edge.
-     Right and down are positive.
+  3. Measure how far to move the drawn outline onto the printed card edge.
+     + moves cuts right (X) and down (Y); - moves them left and up.
   4. cutline calibrate --x <dx> --y <dy>
 
 This corrects the fixed error between where the sensor says the marks are
@@ -908,8 +908,8 @@ def _calibrate_cut(args):
     dx, dy = config.cut_offset()
     if dx or dy:
         warn(f"Cutline's own offset ({dx:+g}, {dy:+g} mm) is left out of this cut.")
-    say("\nMeasure each square's right edge against the vertical line (right is +) "
-        "and its bottom edge against the horizontal line (down is +). Then run\n"
+    say("\nMeasure how far to move each square's right edge to the vertical line (+ right, - left) "
+        "and its bottom edge to the horizontal line (+ down, - up). Then run\n"
         "  cutline calibrate offset --x <mean X> --y <mean Y>", style="dim")
     return _send_calibration_job(args, plan, "Load the printed calibration sheet face-up. Cut it now?")
 
@@ -1378,8 +1378,8 @@ def main(argv=None):
 
     cal = sub.add_parser("calibrate",
                          help="the standing blade-vs-sensor offset")
-    cal.add_argument("--x", type=float, help="mm, positive is right")
-    cal.add_argument("--y", type=float, help="mm, positive is down")
+    cal.add_argument("--x", type=float, help="mm to move cuts right (negative moves left)")
+    cal.add_argument("--y", type=float, help="mm to move cuts down (negative moves up)")
     cal.add_argument("--clear", action="store_true")
     cal.set_defaults(func=cmd_calibrate, cal_action=None)
     machine = cal.add_subparsers(dest="cal_action", metavar="STEP",
@@ -1418,9 +1418,9 @@ def main(argv=None):
     mp.add_argument("--dump", metavar="PATH")
     mp.add_argument("--dry-run", action="store_true")
     mp.add_argument("-y", "--yes", action="store_true")
-    mp = machine.add_parser("offset", help="store the measured offset of the calibration cut")
-    mp.add_argument("--x", type=float, help="mm the cut sits right of the line (left is negative)")
-    mp.add_argument("--y", type=float, help="mm the cut sits below the line (above is negative)")
+    mp = machine.add_parser("offset", help="store a cut position shift in the cutter")
+    mp.add_argument("--x", type=float, help="mm to move cuts right (negative moves left)")
+    mp.add_argument("--y", type=float, help="mm to move cuts down (negative moves up)")
     mp.add_argument("--absolute", action="store_true",
                    help="set the value outright, as Studio's ruler does, instead of adding to it")
     link_args(mp)

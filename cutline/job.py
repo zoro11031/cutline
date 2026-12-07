@@ -311,6 +311,11 @@ def build(sheet: str = config.DEFAULT_SHEET,
         layout_preset = layout_presets.BUILTIN.get(f"mtg-cameo-{sheet.lower()}")
         if layout_preset is not None:
             length = layout_preset.arm_mm
+    # So do stock borderless portrait ones: Card Maker prints the arm its
+    # borderless template carries, not the quarter-millimetre search result.
+    elif (length is None and engine == "scm" and grid.portrait and card == "standard"
+            and inset == regmarks.BORDERLESS_INSET_MM and pattern == regmarks.THREE):
+        length = layout_presets.borderless_arm_mm(sheet)
 
     # 2. the marks
     if use_document_page and imported is not None:
