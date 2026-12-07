@@ -1,10 +1,15 @@
-"""Cutline's .2mf package: a Studio3 design with the materials it cuts with.
+"""Cutline's .2mf package: a design with the materials it cuts with.
 
 Like a 3MF project carries a slicer's print settings, a .2mf is a ZIP that
 holds the design as `design.studio3`, each material as the preset JSON that
 `presets.save` writes, under `materials/`, and `manifest.json` naming the
 material Send should select. Opening one imports the design, adds its
 materials to the local presets and selects the named one.
+
+A design made in Cutline's Design travels as its project, `design.cutline.json`,
+with its layers and every material they name. Beside a Studio3 design the
+package stays version 1, which older releases open, ignoring the project; a
+project alone makes it version 2, which they refuse by version.
 """
 
 from __future__ import annotations
@@ -23,7 +28,9 @@ from .graphtec import CutSettings
 
 FORMAT = "cutline-2mf"
 VERSION = 1
+PROJECT_VERSION = 2   # a package whose design is a Cutline project and no Studio3 document
 DESIGN = "design.studio3"
+PROJECT = "design.cutline.json"
 MANIFEST = "manifest.json"
 # A .2mf is opened from anywhere, so the whole package is read within this size
 # and material count.
@@ -39,25 +46,37 @@ class TwoMFError(ValueError):
 
 @dataclasses.dataclass(frozen=True)
 class Package:
-    studio3: bytes
+    studio3: bytes | None
     materials: tuple[presets.Preset, ...]
     selected: str
+    project: object = None   # an editor_model.Project, with its layers, or None
 
 
-def write(path, studio3: bytes, materials, selected: str) -> None:
-    """Write a .2mf holding this Studio3 document and these presets."""
-    from . import studio3_paths
+def write(path, studio3: bytes | None, materials, selected: str, project=None) -> None:
+    """Write a .2mf holding this Studio3 document and/or Cutline project, and these presets."""
+    from . import editor_model, studio3_paths
     from .studio3 import Studio3Error
-    try:
-        studio3_paths.load_vectors(studio3)
-    except Studio3Error as exc:
-        raise TwoMFError(f"The design is not a readable Studio3 document: {exc}") from exc
+    if studio3 is None and project is None:
+        raise TwoMFError("A .2mf needs a design.")
+    if studio3 is not None:
+        try:
+            studio3_paths.load_vectors(studio3)
+        except Studio3Error as exc:
+            raise TwoMFError(f"The design is not a readable Studio3 document: {exc}") from exc
     materials = list({preset.name: preset for preset in materials}.values())
     if selected not in {preset.name for preset in materials}:
         raise TwoMFError(f"The selected material {selected!r} is not in the package.")
+    missing = sorted({layer.material for layer in getattr(project, "layers", ()) if layer.material}
+                     - {preset.name for preset in materials})
+    if missing:
+        raise TwoMFError(f"The package lacks the material {missing[0]!r} a layer cuts with.")
     names = [f"materials/{number:02d}.json" for number in range(1, len(materials) + 1)]
-    manifest = {"format": FORMAT, "version": VERSION, "design": DESIGN,
+    manifest = {"format": FORMAT, "version": VERSION if studio3 is not None else PROJECT_VERSION,
                 "materials": names, "selected": selected}
+    if studio3 is not None:
+        manifest["design"] = DESIGN
+    if project is not None:
+        manifest["project"] = PROJECT
     path = Path(path)
     # Written beside the target and moved over it, so a failed save keeps the old file.
     with tempfile.NamedTemporaryFile(dir=path.parent, suffix=".tmp", delete=False) as stream:
@@ -65,7 +84,10 @@ def write(path, studio3: bytes, materials, selected: str) -> None:
     try:
         with zipfile.ZipFile(temp, "w", zipfile.ZIP_DEFLATED) as archive:
             archive.writestr(MANIFEST, json.dumps(manifest, indent=2) + "\n")
-            archive.writestr(DESIGN, studio3)
+            if studio3 is not None:
+                archive.writestr(DESIGN, studio3)
+            if project is not None:
+                archive.writestr(PROJECT, json.dumps(editor_model.project_document(project)) + "\n")
             for name, preset in zip(names, materials):
                 archive.writestr(name, json.dumps(dataclasses.asdict(preset), indent=2) + "\n")
         os.replace(temp, path)
@@ -120,18 +142,23 @@ def read(path) -> Package:
                 raise TwoMFError(f"{MANIFEST} is not valid JSON: {exc}") from exc
             if not isinstance(manifest, dict) or manifest.get("format") != FORMAT:
                 raise TwoMFError("This is not a Cutline .2mf package.")
-            if manifest.get("version") != VERSION:
-                raise TwoMFError(f"This .2mf is version {manifest.get('version')}; "
-                                 f"this Cutline reads version {VERSION}. Update Cutline.")
+            version = manifest.get("version")
+            if version not in (VERSION, PROJECT_VERSION):
+                raise TwoMFError(f"This .2mf is version {version}; "
+                                 f"this Cutline reads versions {VERSION} and {PROJECT_VERSION}. Update Cutline.")
             names = manifest.get("materials")
-            design_name = manifest.get("design", DESIGN)
+            design_name = manifest.get("design", DESIGN if version == VERSION else None)
+            project_name = manifest.get("project")
             if (not isinstance(names, list) or not 0 < len(names) <= MAX_MATERIALS
                     or not all(isinstance(n, str) for n in names) or len(set(names)) != len(names)
-                    or not isinstance(design_name, str)):
+                    or not all(isinstance(n, (str, type(None))) for n in (design_name, project_name))
+                    or (design_name is None and project_name is None)):
                 raise TwoMFError("The package's list of materials is not usable.")
-            if sum(sizes.get(name, 0) for name in (MANIFEST, design_name, *names)) > MAX_BYTES:
+            parts = [name for name in (MANIFEST, design_name, project_name, *names) if name]
+            if sum(sizes.get(name, 0) for name in parts) > MAX_BYTES:
                 raise TwoMFError("The package is too large.")
-            design = member(design_name)
+            design = member(design_name) if design_name else None
+            project = _project(member(project_name)) if project_name else None
             materials = []
             for name in names:
                 try:
@@ -147,18 +174,59 @@ def read(path) -> Package:
     selected = manifest.get("selected")
     if selected not in {preset.name for preset in materials}:
         raise TwoMFError("The package does not say which of its materials to use.")
-    return Package(design, tuple(materials), selected)
+    missing = sorted({layer.material for layer in getattr(project, "layers", ()) if layer.material}
+                     - {preset.name for preset in materials})
+    if missing:
+        raise TwoMFError(f"The package lacks the material {missing[0]!r} a layer cuts with.")
+    return Package(design, tuple(materials), selected, project)
+
+
+def layer_materials(project, cutter=presets.DEFAULT_CUTTER):
+    """The saved materials a project's layers cut with, to pack beside it."""
+    out = []
+    for layer in getattr(project, "layers", ()):
+        if layer.material:
+            try:
+                out.append(presets.get(layer.material, cutter))
+            except KeyError:
+                raise TwoMFError(f"Layer {layer.name!r} cuts with {layer.material!r}, "
+                                 "which is not saved here. Choose a saved material for it.") from None
+    return out
+
+
+def _project(data):
+    from . import editor_model
+    try:
+        return editor_model.project_from_document(json.loads(data))
+    except ValueError as exc:   # JSON errors are ValueErrors too
+        raise TwoMFError(f"{PROJECT} is not a usable Cutline design: {exc}") from exc
 
 
 def install(package: Package, cutter=presets.DEFAULT_CUTTER, source="package") -> str:
-    """Add the package's materials to the local presets; return the name to select.
+    """Add the package's materials; return the name to select (see install_all)."""
+    return install_all(package, cutter, source)[package.selected]
+
+
+def project_for(package: Package, names):
+    """The package's project with each layer's material under the name it was
+    installed as (install_all), or None."""
+    if package.project is None:
+        return None
+    return dataclasses.replace(package.project, layers=tuple(
+        dataclasses.replace(layer, material=names.get(layer.material, layer.material))
+        for layer in package.project.layers))
+
+
+def install_all(package: Package, cutter=presets.DEFAULT_CUTTER, source="package") -> dict[str, str]:
+    """Add the package's materials to the local presets; return each one's
+    name here, by its name in the package.
 
     A material already here with the same cut settings, under its name, its
     "Name · Personal" listing or an earlier "Name (…)" rename, is reused.
     Another one is saved as a personal preset, renamed when its name is taken,
     so opening a package never changes a material already saved.
     """
-    selected = package.selected
+    installed = {}
     for preset in package.materials:
         catalog = presets.all_presets(cutter)
         base = preset.name.casefold()
@@ -172,6 +240,5 @@ def install(package: Package, cutter=presets.DEFAULT_CUTTER, source="package") -
                 number += 1
                 name = f"{preset.name} ({source}{'' if number == 2 else f' {number - 1}'})"
             presets.save(dataclasses.replace(preset, name=name))
-        if preset.name == package.selected:
-            selected = name
-    return selected
+        installed[preset.name] = name
+    return installed

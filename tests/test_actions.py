@@ -122,6 +122,31 @@ class TestArtworkGroups(unittest.TestCase):
                 self.assertEqual(result, 0)
 
 
+class TestGroupOverrides(unittest.TestCase):
+    def test_a_group_takes_values_over_its_preset_after_an_at_sign(self):
+        self.assertEqual(actions.parse_assignment("Die=2:Plain paper test@force=7, passes=2"),
+                         actions.Assignment("Die", "Plain paper test", 2, (("force", 7), ("passes", 2))))
+        self.assertEqual(actions.parse_assignment("Die=@depth=0"),
+                         actions.Assignment("Die", actions.CURRENT_SETTINGS, None, (("depth", 0),)))
+        self.assertEqual(actions.parse_assignment("red=Plain paper test"), actions.Assignment("red", "Plain paper test"))
+        for value, message in (("Die=Cardstock@blade=3", "Set force, speed, depth, passes"),
+                               ("Die=Cardstock@force=40", "from 1 to 33"),
+                               ("Die=Cardstock@passes=two", "whole number"),
+                               ("Die=Cardstock@force=5,force=6", "set twice")):
+            with self.subTest(value), self.assertRaisesRegex(ValueError, message):
+                actions.parse_assignment(value)
+
+    def test_cli_cut_applies_a_groups_values_over_its_preset(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, "art.svg")
+            path.write_text(ART)
+            with mock.patch.object(job, "build", wraps=job.build) as build, mock.patch.object(cli, "say"):
+                self.assertEqual(cli.main(["cut", "--from", str(path), "--send-by", "line",
+                                           "--group", "red=Plain paper test@force=7,passes=3", "--dry-run"]), 0)
+        groups = build.call_args.kwargs["assignments"]
+        self.assertEqual(groups, (actions.Assignment("red", "Plain paper test", None, (("force", 7), ("passes", 3))),))
+
+
 class TestGroupedSend(unittest.TestCase):
     def grouped(self, **kwargs):
         options = dict(imported=importer.load_svg(StringIO(ART)), send_mode="line",

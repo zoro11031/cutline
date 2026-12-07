@@ -1441,6 +1441,33 @@ class TestQtFrontend(unittest.TestCase):
         window.open_design()
         self.assertEqual(len(window.design.project.shapes), 9)
 
+    def test_a_layered_2mf_sends_by_its_layers_and_a_design_saves_as_one(self):
+        from cutline import twomf
+        material = presets.Preset("Qt layer vinyl", "Settings you saved.", "measured",
+                                  dict(force=11, speed=4, passes=1, depth=2, blade_diameter_mm=0.9, lift_head=True))
+        project = editor_model.Project(279.4, 215.9, (
+            editor_model.Shape("Rectangle", 20, 20, 30, 30, layer="Kiss"),
+            editor_model.Shape("Ellipse", 80, 20, 30, 30, layer="Die")), layers=(
+            editor_model.Layer("Die", material=material.name, overrides=(("force", 7),)), editor_model.Layer("Kiss")))
+        window = self.window
+        with TemporaryDirectory() as folder, \
+             mock.patch.object(presets, "user_dir", return_value=Path(folder, "presets")):
+            package = Path(folder, "layers.2mf")
+            twomf.write(package, None, [material], material.name, project)
+            window.load_artwork(package)
+            self.assertEqual(window.group_assignments(), (
+                actions.Assignment("Die", material.name, None, (("force", 7),)),
+                actions.Assignment("Kiss", actions.CURRENT_SETTINGS, None)))
+
+            window.open_design()
+            window.review_design(project, "Cut")
+            saved_as = Path(folder, "design.2mf")
+            with mock.patch.object(QFileDialog, "getSaveFileName", return_value=(str(saved_as), "")):
+                window.save_package()
+            saved = twomf.read(saved_as)
+            self.assertEqual((saved.studio3, saved.project), (None, project))
+            self.assertIn(material.name, [m.name for m in saved.materials])
+
     def test_a_2mf_opens_with_its_material_and_saves_the_settings_as_set(self):
         from cutline import twomf
         source = Path(__file__).parent / "fixtures" / "studio3" / "letter-catan-v2.studio3"

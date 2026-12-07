@@ -2645,9 +2645,12 @@ class Window(Adw.ApplicationWindow):
         try:
             package = twomf.read(path) if suffix == ".2mf" else None
             # Kept with the artwork it came from: Save offers it only while that artwork is open.
-            self.package_design = (artwork, package.studio3 if package else path.read_bytes() if suffix == ".studio3" else None)
+            self.package_design = (artwork, package.studio3 if package else path.read_bytes() if suffix == ".studio3" else None,
+                                   package.project if package else None)
             if package:
-                material = twomf.install(package, self._text(self.r_cutter), path.stem)
+                names = twomf.install_all(package, self._text(self.r_cutter), path.stem)
+                material = names[package.selected]
+                project = twomf.project_for(package, names)
         except (OSError, ValueError) as exc:
             self.toast(f"Opened the design, but not its materials: {exc}")
             return
@@ -2655,15 +2658,31 @@ class Window(Adw.ApplicationWindow):
             self.refresh_preset_choices(material)
             self._load_materials()
             self.on_preset()
+            if project is not None and project.layers:
+                from .editor_model import send_defaults, send_overrides
+                self.package_design = (artwork, self.package_design[1], project)
+                self._send_defaults = send_defaults(project, artwork)
+                self._send_overrides = send_overrides(project, artwork)
+                self.r_send_mode.set_selected(list(actions.SEND_MODES).index("layer"))
+                self._refresh_send_groups()
 
     def on_save_package(self, *_args):
-        """Write the open Studio3 design and the material as set now to a .2mf."""
-        artwork, design = getattr(self, "package_design", (None, None))
-        if design is None or artwork is not self.imported:
-            self.toast("Open a Studio3 or .2mf cut file first. A .2mf saves a Studio3 design with its material.")
+        """Write the open design and the material as set now to a .2mf: a Studio3
+        file as opened, or a design sent from Design with its layers and theirs."""
+        artwork, design, project = getattr(self, "package_design", (None, None, None))
+        if getattr(self, "reviewed_design", None) is not None:   # Send holds a design from Design
+            design, project = None, self.reviewed_design
+        elif (design is None and project is None) or artwork is not self.imported:
+            self.toast("Open a Studio3 or .2mf cut file, or send a design from Design, first. "
+                       "A .2mf saves the design with its materials.")
             return
         preset, settings = self.current_holder_profile()
         preset = replace(preset, settings=asdict(settings))
+        try:
+            materials = [preset, *twomf.layer_materials(project, self._text(self.r_cutter))]
+        except ValueError as error:
+            self.toast(str(error))
+            return
 
         def chosen(path):
             path = pathlib.Path(path)
@@ -2673,13 +2692,13 @@ class Window(Adw.ApplicationWindow):
                     self.toast(f"{path.name} already exists. Choose it in the dialog to replace it.")
                     return
             try:
-                twomf.write(path, design, [preset], preset.name)
+                twomf.write(path, design, materials, preset.name, project)
             except (OSError, ValueError) as error:
                 self.toast(str(error))
             else:
-                self.toast(f"Saved {path.name} with {preset.name}.")
+                self.toast(f"Saved {path.name} with {', '.join(dict.fromkeys(m.name for m in materials))}.")
 
-        save_file(self, "Save Design and Material", self.package_name + ".2mf", chosen)
+        save_file(self, "Save Design and Material", getattr(self, "package_name", "design") + ".2mf", chosen)
 
     def on_edit_template(self, *_args, blank=False, replace_design=False):
         exported = self.exported_design

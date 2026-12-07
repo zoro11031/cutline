@@ -251,14 +251,32 @@ def build_from_args(args, matched=None, bundle_row=None) -> job_mod.Job:
             say(f"  only stroke {colour}", style="dim")
         for w in imported.warnings:
             warn(w)
-        if pathlib.Path(source).suffix.lower() == ".2mf" and not getattr(args, "preset", None):
-            from . import twomf
+        if pathlib.Path(source).suffix.lower() == ".2mf":
+            from . import editor_model, twomf
             try:
-                args.preset = twomf.install(twomf.read(source), getattr(args, "cutter", None) or presets.DEFAULT_CUTTER,
-                                            pathlib.Path(source).stem)
+                package = twomf.read(source)
+                layered = package.project is not None and bool(package.project.layers)
+                # A --preset given for a package without layers leaves the local materials as they are.
+                names = (twomf.install_all(package, getattr(args, "cutter", None) or presets.DEFAULT_CUTTER,
+                                           pathlib.Path(source).stem)
+                         if layered or not getattr(args, "preset", None) else {})
             except (twomf.TwoMFError, OSError) as exc:
                 fail(str(exc))
-            say(f"  material from the package: {args.preset}", style="dim")
+            if not getattr(args, "preset", None):
+                args.preset = names[package.selected]
+                say(f"  material from the package: {args.preset}", style="dim")
+            project = twomf.project_for(package, names)
+            if project is not None and project.layers and send_mode == "simple" and not assignments:
+                # The package's layers send as Design set them, unless --send-by or --group says otherwise.
+                defaults = editor_model.send_defaults(project, imported)
+                overrides = editor_model.send_overrides(project, imported)
+                send_mode = "layer"
+                assignments = tuple(actions.Assignment(key, preset, holder, overrides.get(key, ()))
+                                    for key, (on, preset, holder, _) in sorted(defaults.items(), key=lambda kv: kv[1][3])
+                                    if on)
+                for item in assignments:
+                    extra = f" · {actions.describe_overrides(item.overrides)}" if item.overrides else ""
+                    say(f"  layer {item.key}: {item.preset}{extra}", style="dim")
     options = dict(
         imported=imported,
         send_mode=send_mode,
@@ -1204,14 +1222,22 @@ def cmd_pack(args):
     from . import twomf
     if not args.output.lower().endswith(".2mf"):
         fail("Name the output file .2mf.")
+    cutter = args.cutter or presets.DEFAULT_CUTTER
     try:
-        chosen = [presets.get(name, args.cutter or presets.DEFAULT_CUTTER) for name in args.material]
-        twomf.write(args.output, pathlib.Path(args.design).read_bytes(), chosen, chosen[0].name)
+        if args.design.lower().endswith(".studio3"):
+            studio3, project = pathlib.Path(args.design).read_bytes(), None
+        else:   # a Cutline design: its layers and the materials they cut with travel too
+            from . import editor_model
+            studio3, project = None, editor_model.load_project(pathlib.Path(args.design))
+        chosen = [presets.get(name, cutter) for name in args.material] + twomf.layer_materials(project, cutter)
+        if not chosen:
+            fail("Name a material with --material, or give the design's layers materials.")
+        twomf.write(args.output, studio3, chosen, chosen[0].name, project)
     except KeyError as exc:
         fail(exc.args[0])
-    except (OSError, twomf.TwoMFError) as exc:
+    except (OSError, ValueError) as exc:
         fail(str(exc))
-    say(f"Wrote {args.output} with {', '.join(preset.name for preset in chosen)}.")
+    say(f"Wrote {args.output} with {', '.join(dict.fromkeys(preset.name for preset in chosen))}.")
     return 0
 
 
@@ -1434,11 +1460,12 @@ def main(argv=None):
     mp = machine.add_parser("reset", help="set the cutter's calibration back to zero")
     link_args(mp)
 
-    pk = sub.add_parser("pack", help="save a Studio3 design and its materials as one .2mf file")
-    pk.add_argument("design", help="the .studio3 design")
+    pk = sub.add_parser("pack", help="save a design and its materials as one .2mf file")
+    pk.add_argument("design", help="the .studio3 design, or a Cutline design whose layers carry their materials")
     pk.add_argument("output", help="the .2mf file to write")
-    pk.add_argument("--material", action="append", required=True,
-                    help="a material to include; repeat for more. The first is selected when the file is opened")
+    pk.add_argument("--material", action="append", default=[],
+                    help="a material to include; repeat for more. The first is selected when the file is opened. "
+                         "A Cutline design's layer materials are added")
     pk.add_argument("--cutter", help="cutter whose materials to look in (default: Cameo 4)")
     pk.set_defaults(func=cmd_pack)
 
@@ -1465,7 +1492,8 @@ def main(argv=None):
     c.add_argument("--send-by", choices=actions.SEND_MODES, default="simple",
                    help="send everything together or group by line color, fill color, or layer")
     c.add_argument("--group", action="append", default=[], metavar="GROUP=PRESET",
-                   help="enable a group in send order. Use GROUP=2:PRESET for holder 2")
+                   help="enable a group in send order. Use GROUP=2:PRESET for holder 2, and end with "
+                        "@force=7,speed=3,depth=4,passes=2 to set any of those over the preset")
     connection_args(c)
     c.add_argument("--dry-run", action="store_true",
                    help="build and check the job, send nothing")

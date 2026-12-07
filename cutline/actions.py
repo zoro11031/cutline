@@ -125,16 +125,39 @@ def group_paths(paths, mode: str) -> dict[str, tuple[CutPath, ...]]:
 
 
 def parse_assignment(value: str) -> Assignment:
+    """--group 'GROUP=PRESET', 'GROUP=2:PRESET' for holder 2, and either with
+    '@force=7,passes=2' after it for values set over the preset, as a design
+    layer's overrides are."""
     key, separator, profile = value.partition("=")
     if not separator or not key.strip():
-        raise ValueError("Use --group 'GROUP=PRESET' or 'GROUP=2:PRESET'.")
+        raise ValueError("Use --group 'GROUP=PRESET' or 'GROUP=2:PRESET', optionally ending '@force=7,passes=2'.")
+    profile, at, extra = profile.rpartition("@") if "@" in profile else (profile, "", "")
+    overrides = parse_overrides(extra) if at else ()
     profile = profile.strip()
     holder, colon, remaining = profile.partition(":")
     if colon and holder.strip().isdigit():
         if int(holder) not in (1, 2):
             raise ValueError("A group can use tool holder 1 or 2.")
-        return Assignment(key.strip(), remaining.strip() or CURRENT_SETTINGS, int(holder))
-    return Assignment(key.strip(), profile or CURRENT_SETTINGS)
+        return Assignment(key.strip(), remaining.strip() or CURRENT_SETTINGS, int(holder), overrides)
+    return Assignment(key.strip(), profile or CURRENT_SETTINGS, None, overrides)
+
+
+def parse_overrides(text: str) -> tuple[tuple[str, int], ...]:
+    """'force=7,passes=2' as (field, value) pairs, each checked as a layer's are."""
+    from .editor_model import LAYER_OVERRIDES
+    pairs = []
+    for part in text.split(","):
+        field, equals, number = part.strip().partition("=")
+        field = field.strip()
+        if field not in LAYER_OVERRIDES or not equals:
+            raise ValueError(f"Set {', '.join(LAYER_OVERRIDES)} after @, as in @force=7,passes=2.")
+        low, high = LAYER_OVERRIDES[field]
+        if not number.strip().isdigit() or not low <= int(number) <= high:
+            raise ValueError(f"{field} must be a whole number from {low} to {high}.")
+        if field in dict(pairs):
+            raise ValueError(f"{field} is set twice.")
+        pairs.append((field, int(number)))
+    return tuple(pairs)
 
 
 def resolve(paths, mode, assignments, preset, current, device, holder_profiles=None,

@@ -1351,7 +1351,11 @@ def _valid_handles(handles, count):
 
 
 def load_project(path, legacy_registration=None):
-    document = json.loads(path.read_text(encoding="utf-8"))
+    return project_from_document(json.loads(path.read_text(encoding="utf-8")), legacy_registration)
+
+
+def project_from_document(document, legacy_registration=None):
+    """A project from its saved JSON, every field checked (a .2mf carries one)."""
     if not isinstance(document, dict) or document.get("version") not in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12):
         raise ValueError("Unsupported template project version.")
     page = document.get("page_mm")

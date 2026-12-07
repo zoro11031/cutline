@@ -488,6 +488,34 @@ class TestDesignWorkspace(unittest.TestCase):
             self.assertEqual(win._text(win.r_preset), presets.STARTING_NAME)
             self.assertFalse(win.delete_preset_btn.get_sensitive())
 
+    def test_a_layered_2mf_sends_by_its_layers_and_a_design_saves_as_one(self):
+        from cutline import actions, editor_model, twomf
+        win = self.make_window()
+        material = presets.Preset('GTK layer vinyl', 'Settings you saved.', 'measured',
+                                  dict(force=11, speed=4, passes=1, depth=2, blade_diameter_mm=0.9, lift_head=True))
+        project = editor_model.Project(279.4, 215.9, (
+            editor_model.Shape('Rectangle', 20, 20, 30, 30, layer='Kiss'),
+            editor_model.Shape('Ellipse', 80, 20, 30, 30, layer='Die')), layers=(
+            editor_model.Layer('Die', material=material.name, overrides=(('force', 7),)), editor_model.Layer('Kiss')))
+        with tempfile.TemporaryDirectory() as folder, \
+             mock.patch.object(presets, 'user_dir', return_value=Path(folder, 'presets')):
+            package = Path(folder, 'layers.2mf')
+            twomf.write(package, None, [material], material.name, project)
+            win.open_any_path(package)
+            self.assertEqual(win._active_send_mode(), 'layer')
+            self.assertEqual(win._group_assignments(), (
+                actions.Assignment('Die', material.name, None, (('force', 7),)),
+                actions.Assignment('Kiss', actions.CURRENT_SETTINGS, None)))
+
+            win.on_edit_template()
+            win.review_design(project, 'Cut')
+            saved_as = Path(folder, 'design.2mf')
+            with mock.patch.object(gui, 'save_file', lambda parent, title, name, chosen: chosen(str(saved_as))):
+                win.on_save_package()
+            saved = twomf.read(saved_as)
+            self.assertEqual((saved.studio3, saved.project), (None, project))
+            self.assertIn(material.name, [m.name for m in saved.materials])
+
     def test_a_2mf_opens_with_its_material_and_saves_the_settings_as_set(self):
         from cutline import twomf
         win = self.make_window()

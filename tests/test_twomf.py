@@ -8,7 +8,7 @@ import zipfile
 from pathlib import Path
 from unittest import mock
 
-from cutline import cli, importer, presets, sources, twomf
+from cutline import actions, cli, editor_model, importer, job, presets, sources, twomf
 
 STUDIO3 = Path(__file__).parent / "fixtures" / "studio3" / "letter-catan-v2.studio3"
 VINYL = presets.Preset("Glossy vinyl", "Settings you saved.", "measured",
@@ -101,7 +101,8 @@ class TestTwoMF(unittest.TestCase):
         cases = {
             "not a zip": lambda members: None,
             "other format": manifest(format="something-else"),
-            "newer version": manifest(version=2),
+            "newer version": manifest(version=3),
+            "project version, no project": manifest(version=2, design=None),
             "no materials": manifest(materials=[]),
             "missing material": manifest(materials=["materials/99.json"]),
             "unknown selection": manifest(selected="Cardstock"),
@@ -158,7 +159,7 @@ class TestTwoMF(unittest.TestCase):
         presets.save(VINYL)
         package = str(self.write())
         cut = ["cut", "--from", package, "--dry-run", "--no-registration", "-y"]
-        with mock.patch.object(twomf, "install", wraps=twomf.install) as install, \
+        with mock.patch.object(twomf, "install_all", wraps=twomf.install_all) as install, \
                 mock.patch.object(cli, "_cut", wraps=cli._cut) as run:
             cli.main(cut)
             install.assert_called_once()
@@ -184,3 +185,78 @@ class TestTwoMF(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+LAYERED = editor_model.Project(279.4, 215.9, (
+    editor_model.Shape("Rectangle", 20, 20, 30, 30, layer="Kiss"),
+    editor_model.Shape("Ellipse", 80, 20, 30, 30, layer="Die")),
+    layers=(editor_model.Layer("Die", material="Glossy vinyl", overrides=(("force", 7),)), editor_model.Layer("Kiss")))
+
+
+class TestLayeredPackage(unittest.TestCase):
+    def setUp(self):
+        self.folder = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.folder))
+        patcher = mock.patch.object(presets, "user_dir", return_value=self.folder / "presets")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.package = self.folder / "layers.2mf"
+
+    def manifest(self):
+        with zipfile.ZipFile(self.package) as archive:
+            return json.loads(archive.read(twomf.MANIFEST)), set(archive.namelist())
+
+    def test_a_design_travels_as_its_project_with_its_layers(self):
+        twomf.write(self.package, None, [VINYL], VINYL.name, LAYERED)
+        manifest, names = self.manifest()
+        self.assertEqual(manifest["version"], 2, "no Studio3 document: older releases must refuse it by version")
+        self.assertNotIn(twomf.DESIGN, names)
+        package = twomf.read(self.package)
+        self.assertEqual((package.studio3, package.project), (None, LAYERED))
+
+    def test_beside_a_studio3_design_the_package_stays_readable_by_older_releases(self):
+        twomf.write(self.package, STUDIO3.read_bytes(), [VINYL], VINYL.name, LAYERED)
+        manifest, names = self.manifest()
+        self.assertEqual((manifest["version"], manifest["design"]), (1, twomf.DESIGN))
+        self.assertEqual(twomf.read(self.package).project, LAYERED)
+
+    def test_a_layer_material_missing_from_the_package_is_refused(self):
+        lost = dataclasses.replace(LAYERED, layers=(dataclasses.replace(LAYERED.layers[0], material="Lost"),))
+        with self.assertRaisesRegex(twomf.TwoMFError, "lacks the material 'Lost'"):
+            twomf.write(self.package, None, [VINYL], VINYL.name, lost)
+        twomf.write(self.package, None, [VINYL], VINYL.name, LAYERED)
+        with zipfile.ZipFile(self.package) as archive:
+            members = {name: archive.read(name) for name in archive.namelist()}
+        members[twomf.PROJECT] = json.dumps(editor_model.project_document(lost)).encode()
+        with zipfile.ZipFile(self.package, "w") as archive:
+            for name, data in members.items():
+                archive.writestr(name, data)
+        with self.assertRaisesRegex(twomf.TwoMFError, "lacks the material 'Lost'"):
+            twomf.read(self.package)
+
+    def test_layers_follow_a_material_renamed_as_it_is_installed(self):
+        presets.save(dataclasses.replace(VINYL, settings={**VINYL.settings, "force": 20}))
+        twomf.write(self.package, None, [VINYL], VINYL.name, LAYERED)
+        package = twomf.read(self.package)
+        names = twomf.install_all(package, source="deck")
+        self.assertEqual(names, {"Glossy vinyl": "Glossy vinyl (deck)"})
+        project = twomf.project_for(package, names)
+        self.assertEqual(project.layers[0].material, "Glossy vinyl (deck)")
+        self.assertEqual(presets.get("Glossy vinyl").settings["force"], 20, "the material already saved is kept")
+        drawing = importer.load(self.package)
+        self.assertEqual(list(actions.group_paths(drawing.paths, "layer")), ["Kiss", "Die"])
+
+    def test_cli_packs_a_cutline_design_and_cuts_it_by_its_layers(self):
+        presets.save(VINYL)
+        design = self.folder / "layers.scc-template"
+        editor_model.save_project(design, LAYERED)
+        with mock.patch.object(cli, "say"):
+            self.assertEqual(cli.main(["pack", str(design), str(self.package)]), 0)
+        package = twomf.read(self.package)
+        self.assertEqual(([m.name for m in package.materials], package.project), (["Glossy vinyl"], LAYERED))
+        with mock.patch.object(job, "build", wraps=job.build) as build, mock.patch.object(cli, "say"):
+            self.assertEqual(cli.main(["cut", "--from", str(self.package), "--dry-run"]), 0)
+        self.assertEqual(build.call_args.kwargs["send_mode"], "layer")
+        self.assertEqual(build.call_args.kwargs["assignments"], (
+            actions.Assignment("Die", "Glossy vinyl", None, (("force", 7),)),
+            actions.Assignment("Kiss", actions.CURRENT_SETTINGS, None)))

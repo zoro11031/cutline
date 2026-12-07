@@ -1460,9 +1460,12 @@ class Window(QMainWindow):
         try:
             package = twomf.read(path) if suffix == ".2mf" else None
             # Kept with the artwork it came from: Save offers it only while that artwork is open.
-            self.package_design = (drawing, package.studio3 if package else path.read_bytes() if suffix == ".studio3" else None)
+            self.package_design = (drawing, package.studio3 if package else path.read_bytes() if suffix == ".studio3" else None,
+                                   package.project if package else None)
             if package:
-                name = twomf.install(package, self.choice("cutter"), path.stem)
+                names = twomf.install_all(package, self.choice("cutter"), path.stem)
+                name = names[package.selected]
+                project = twomf.project_for(package, names)
         except (OSError, ValueError) as error:
             self.message(f"Opened the design, but not its materials: {error}")
             return
@@ -1470,15 +1473,28 @@ class Window(QMainWindow):
             self.refresh_preset_choices(name)
             self.load_materials()
             self.load_preset()
+            if project is not None and project.layers:
+                self.use_artwork(drawing, path.name, "layer", editor_model.send_defaults(project, drawing),
+                                 kind=sources.CUT_FILE, group_overrides=editor_model.send_overrides(project, drawing))
+                self.package_design = (drawing, self.package_design[1], project)
 
     def save_package(self):
-        """Write the open Studio3 design and the material as set now to a .2mf."""
-        artwork, design = getattr(self, "package_design", (None, None))
-        if design is None or artwork is not self.artwork:
-            self.message("Open a Studio3 or .2mf cut file first. A .2mf saves a Studio3 design with its material.")
+        """Write the open design and the material as set now to a .2mf: a Studio3
+        file as opened, or a design sent from Design with its layers and theirs."""
+        artwork, design, project = getattr(self, "package_design", (None, None, None))
+        if getattr(self, "reviewed_design", None) is not None:   # Send holds a design from Design
+            design, project = None, self.reviewed_design
+        elif (design is None and project is None) or artwork is not self.artwork:
+            self.message("Open a Studio3 or .2mf cut file, or send a design from Design, first. "
+                         "A .2mf saves the design with its materials.")
             return
         preset, settings = self.current_holder_profile()
         preset = replace(preset, settings=asdict(settings))
+        try:
+            materials = [preset, *twomf.layer_materials(project, self.choice("cutter"))]
+        except ValueError as error:
+            self.message(str(error))
+            return
         path = self.choose_output("Save Design and Material", Path(self.source_name).stem + ".2mf",
                                   "Cutline design and material (*.2mf)")
         if path is None:
@@ -1489,11 +1505,11 @@ class Window(QMainWindow):
                 self.message(f"{path.name} already exists. Choose it in the dialog to replace it.")
                 return
         try:
-            twomf.write(path, design, [preset], preset.name)
+            twomf.write(path, design, materials, preset.name, project)
         except (OSError, ValueError) as error:
             self.message(str(error))
         else:
-            self.message(f"Saved {path.name} with {preset.name}.")
+            self.message(f"Saved {path.name} with {', '.join(dict.fromkeys(m.name for m in materials))}.")
 
     def reset_artwork(self):
         if self.settings_locked():

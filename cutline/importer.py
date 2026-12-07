@@ -1463,6 +1463,15 @@ def load(path, tolerance: float = CHORD_TOLERANCE_MM, *,
             package = twomf.read(path)
         except twomf.TwoMFError as exc:
             raise ImportError_(str(exc)) from exc
+        if package.project is not None:
+            # The Cutline project keeps the layers a Studio3 document cannot.
+            from . import editor_model
+            project = package.project
+            action = editor_model.send_action(editor_model.live_shapes(project.shapes, project.layers))
+            if action is None:
+                from pathlib import Path
+                raise ImportError_(f"{Path(path).name} has no objects to cut.")
+            return project.artwork(action)
         return load_studio3(path, tolerance, package.studio3)
     raise ImportError_(f"Unsupported cut file {path}. Expected SVG, DXF, Studio3, 2MF, PDF, Ai, or EPS.")
 

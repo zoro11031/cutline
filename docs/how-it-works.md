@@ -202,7 +202,20 @@ same reason. File → Save Design and Material as .2mf… writes the open
 Studio3 design with the material as it is set in Send, edits included;
 `cutline pack DESIGN.studio3 OUT.2mf --material NAME` writes one from the
 command line, and `cutline cut --from FILE.2mf` uses its material unless
-`--preset` is given. Group send settings and the cutter are not carried yet.
+`--preset` is given.
+
+A design made in Cutline's Design travels as its project,
+`design.cutline.json`, so its layers keep their material, tool holder, cut
+order and overrides; every material a layer names is packed with it, and a
+package that lacks one is refused. Save Design and Material writes one when
+Send holds a design sent from Design, and `cutline pack DESIGN OUT.2mf`
+takes a Cutline design file. With a Studio3 document beside it the manifest
+stays `version: 1` and older releases open the Studio3 design, ignoring the
+project; a project alone is `version: 2`, which they refuse by version
+(2026-12-07). Opening a layered package sends by layer, each layer with its
+material under the name it was installed as; `cutline cut --from` does the
+same unless `--send-by` or `--group` is given. Line- and fill-colour group
+settings and the cutter are not carried yet.
 
 **PixScan photos** are straightened using the mat's bar pattern, whose
 geometry was read out of Studio (2026-11-20). The fit is refused if it is
