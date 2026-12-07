@@ -641,3 +641,126 @@ class TestPdfImport(unittest.TestCase):
         with mock.patch.dict("sys.modules", {"gi": None}):
             with self.assertRaisesRegex(ValueError, "Install Poppler"):
                 importer.load(pathlib.Path("art.pdf"))
+
+
+class TestRealWorldSvgSyntax(unittest.TestCase):
+    """Real-world SVG exports from Inkscape, Illustrator, Figma, Affinity, and SVGO."""
+
+    def test_compact_arc_flags_and_implicit_repeated_arcs(self):
+        # 1-inch (25.4 mm) circular token as exported by SVGO/Figma/Illustrator.
+        explicit = load_text(svg(
+            '<path d="M50,37.3a12.7,12.7 0 11-25.4,0a12.7,12.7 0 1125.4,0z"/>'))
+        repeated = load_text(svg(
+            '<path d="M50,37.3a12.7,12.7 0 11-25.4,0 12.7,12.7 0 1125.4,0z"/>'))
+        for drawing in (explicit, repeated):
+            self.assertEqual(len(drawing.paths), 1)
+            path = drawing.paths[0]
+            self.assertTrue(path.closed)
+            x0, y0, x1, y1 = drawing.bounds
+            self.assertAlmostEqual(x1 - x0, 25.4, delta=0.05)
+            self.assertAlmostEqual(y1 - y0, 25.4, delta=0.05)
+            self.assertGreater(math.dist(path.points[0], path.points[-1]), 1e-6)
+
+    def test_compact_arc_flags_immediately_before_decimal_or_sign(self):
+        drawing = load_text(svg('<path d="M10,10 A10,10 0 01.5,20"/>'))
+        pts = drawing.paths[0].points
+        self.assertAlmostEqual(pts[0][0], 10.0, places=4)
+        self.assertAlmostEqual(pts[-1][0], 0.5, places=4)
+        self.assertAlmostEqual(pts[-1][1], 20.0, places=4)
+
+    def test_invalid_arc_flag_and_junk_token_are_refused(self):
+        for bad in ('M0,0 A10,10 0 2 1 20,0', 'M0,0 @ 10,10', 'M0,0 L10,0 Z 20,20'):
+            with self.subTest(d=bad), self.assertRaises(ImportError_):
+                load_text(svg(f'<path d="{bad}"/>'))
+
+    def test_command_after_closepath_starts_from_subpath_origin(self):
+        drawing = load_text(svg('<path d="M10,10 L20,10 L20,20 Z L30,30"/>'))
+        self.assertEqual(len(drawing.paths), 2)
+        self.assertTrue(drawing.paths[0].closed)
+        self.assertFalse(drawing.paths[1].closed)
+        self.assertEqual(drawing.paths[1].points, ((10.0, 10.0), (30.0, 30.0)))
+
+    def test_duplicate_closing_vertex_and_zero_length_shapes_are_cleaned(self):
+        drawing = load_text(svg(
+            '<path d="M10,10 L20,10 L20,20 L10,10 Z"/>'
+            '<polygon points="30,10 40,10 40,20 30,10"/>'
+            '<rect x="0" y="0" width="0" height="20"/>'
+            '<rect x="0" y="0" width="-5" height="20"/>'
+            '<line x1="5" y1="5" x2="5" y2="5"/>'
+            '<path d="M5,5 L5,5 Z"/>'))
+        self.assertEqual(len(drawing.paths), 2)
+        self.assertEqual(len(drawing.paths[0].points), 3)
+        self.assertEqual(len(drawing.paths[1].points), 3)
+
+    def test_shape_attribute_units_and_percentages(self):
+        drawing = load_text(
+            '<svg xmlns="http://www.w3.org/2000/svg" width="100MM" height="50MM" viewBox="0 0 100 50">'
+            '<rect x="10px" y="10px" width="50%" height="50%" rx=""/>'
+            '<circle cx="50%" cy="50%" r="10px"/>'
+            '</svg>')
+        self.assertEqual(len(drawing.paths), 2)
+        rx0, ry0, rx1, ry1 = (
+            min(x for x, _ in drawing.paths[0].points),
+            min(y for _, y in drawing.paths[0].points),
+            max(x for x, _ in drawing.paths[0].points),
+            max(y for _, y in drawing.paths[0].points),
+        )
+        self.assertAlmostEqual((rx0, ry0, rx1, ry1)[0], 10.0, places=3)
+        self.assertAlmostEqual(rx1 - rx0, 50.0, places=3)
+        self.assertAlmostEqual(ry1 - ry0, 25.0, places=3)
+        with self.assertRaises(ImportError_):
+            load_text(svg('<rect x="10em" y="0" width="10" height="10"/>'))
+
+    def test_single_declared_dimension_with_viewbox_scales_proportionally(self):
+        drawing = load_text(
+            '<svg xmlns="http://www.w3.org/2000/svg" width="210mm" viewBox="0 0 210 297">'
+            '<rect x="20" y="30" width="50" height="40"/></svg>')
+        self.assertEqual(drawing.page_size_mm, (210.0, 297.0))
+        self.assertEqual(drawing.bounds, (20.0, 30.0, 70.0, 70.0))
+
+    def test_extended_colours_and_stroke_none_normalisation(self):
+        self.assertEqual(importer.normalise_colour("orange"), "#ffa500")
+        self.assertEqual(importer.normalise_colour("rebeccapurple"), "#663399")
+        self.assertEqual(importer.normalise_colour("rgb(100%, 0%, 0%)"), "#ff0000")
+        self.assertEqual(importer.normalise_colour("rgba(0, 128, 255, 0.5)"), "#0080ff")
+        self.assertEqual(importer.normalise_colour("rgba(255, 0, 0, 0)"), "transparent")
+        self.assertEqual(importer.normalise_colour("#ff0000ff"), "#ff0000")
+        self.assertEqual(importer.normalise_colour("#ff000000"), "transparent")
+        drawing = load_text(svg(
+            '<rect x="10" y="10" width="10" height="10" fill="orange"/>'
+            '<rect x="30" y="10" width="10" height="10" fill="purple" stroke="none"/>'
+            '<rect x="50" y="10" width="10" height="10" stroke="rgb(100%, 0%, 0%)" fill="none"/>'))
+        self.assertEqual(drawing.colours(), {"(none)": 2, "#ff0000": 1})
+        self.assertEqual(len(drawing.only("none").paths), 2)
+        self.assertEqual(len(drawing.only("(none)").paths), 2)
+        self.assertEqual(len(drawing.only("red").paths), 1)
+
+    def test_internal_css_style_rules_cascade_and_hide_elements(self):
+        art = load_text(svg(
+            '<defs><style type="text/css"><![CDATA['
+            '.cls-1 { fill: none; stroke: #ed1c24; stroke-miterlimit: 10; }'
+            '.cls-2 { fill: #00aeef; stroke: blue; }'
+            '.hidden { display: none; }'
+            '#special { stroke: #00ff00 !important; }'
+            ']]></style></defs>'
+            '<circle class="cls-1" cx="30" cy="30" r="10"/>'
+            '<rect class="cls-2" x="50" y="20" width="20" height="20" stroke="black"/>'
+            '<rect id="special" class="cls-1" x="20" y="60" width="15" height="15" style="stroke: #000000"/>'
+            '<rect class="hidden" x="70" y="70" width="10" height="10"/>'))
+        self.assertEqual(art.warnings, [])
+        self.assertEqual(len(art.paths), 3)
+        self.assertEqual(art.paths[0].stroke, "#ed1c24")
+        self.assertEqual(art.paths[0].fill, "none")
+        self.assertEqual(art.paths[1].stroke, "#0000ff")
+        self.assertEqual(art.paths[1].fill, "#00aeef")
+        self.assertEqual(art.paths[2].stroke, "#00ff00")
+
+    def test_unsupported_css_still_warns(self):
+        for css in (
+                '@media print { .a { display: none; } }',
+                '.parent .child { stroke: red; }',
+                '.moved { transform: translate(10px, 0); }'):
+            with self.subTest(css=css):
+                art = load_text(svg(
+                    f'<style>{css}</style><rect class="a moved" x="10" y="10" width="20" height="20"/>'))
+                self.assertTrue(any("uses CSS" in w for w in art.warnings), art.warnings)

@@ -2533,7 +2533,9 @@ class Window(Adw.ApplicationWindow):
         filt = Gtk.FileFilter()
         filt.set_name("Cut templates (SVG, DXF, Studio3)")
         filt.add_pattern("*.svg")
+        filt.add_pattern("*.SVG")
         filt.add_pattern("*.dxf")
+        filt.add_pattern("*.DXF")
         filt.add_pattern("*.studio3")
         filt.add_pattern("*.STUDIO3")
         filters = Gio.ListStore.new(Gtk.FileFilter)
@@ -2789,7 +2791,8 @@ class Window(Adw.ApplicationWindow):
         finally:
             self._suppress = False
         design_path = getattr(self.design, 'project_path', None)
-        self.set_artwork(artwork, design_path.name if design_path else 'Untitled', group_defaults, kind=sources.DESIGN)
+        design_name = design_path.name if design_path else (getattr(self.design, 'source_name', None) or 'Untitled')
+        self.set_artwork(artwork, design_name, group_defaults, kind=sources.DESIGN)
         self.reviewed_design = project
         self.leave_design()
         self.stack.set_visible_child_name("cut")

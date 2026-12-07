@@ -681,3 +681,39 @@ class TestLockedObjectGuard(unittest.TestCase):
         out, changed = editor_model.erase(shapes, (0,), ((5, 25), (55, 25)), 3.0)
         self.assertFalse(changed)
         self.assertEqual(out, shapes)
+
+
+class TestSvgImportGuards(unittest.TestCase):
+    """Firing cases for SVG syntax, unit, and uninterpreted-CSS guards."""
+
+    def test_bad_arc_flag_and_unsupported_length_units_are_refused(self):
+        from io import StringIO
+        from cutline import importer
+
+        for body in (
+                '<path d="M0,0 A10,10 0 2 1 20,0"/>',
+                '<rect x="10em" y="0" width="20" height="20"/>',
+                '<rect x="0" y="0" width="50%" height="50%"/>'):
+            svg = f'<svg xmlns="http://www.w3.org/2000/svg">{body}</svg>'
+            with self.subTest(body=body), self.assertRaises(importer.ImportError_):
+                importer.load_svg(StringIO(svg))
+
+    def test_uninterpreted_css_warns_and_is_refused_by_design_import(self):
+        from io import StringIO
+        from cutline import editor_model, importer
+
+        clean = importer.load_svg(StringIO(
+            '<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="100mm" viewBox="0 0 100 100">'
+            '<style>.cut { fill: none; stroke: red; }</style>'
+            '<rect class="cut" x="10" y="10" width="20" height="20"/></svg>'))
+        self.assertEqual(clean.warnings, [])
+        shapes, _ = editor_model.editable_import(clean)
+        self.assertEqual(len(shapes), 1)
+
+        unsupported = importer.load_svg(StringIO(
+            '<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="100mm" viewBox="0 0 100 100">'
+            '<style>.moved { transform: translate(10px, 0); }</style>'
+            '<rect class="moved" x="10" y="10" width="20" height="20"/></svg>'))
+        self.assertTrue(any("uses CSS" in w for w in unsupported.warnings))
+        with self.assertRaisesRegex(ValueError, "uses CSS"):
+            editor_model.editable_import(unsupported)

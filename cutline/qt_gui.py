@@ -3396,7 +3396,8 @@ class Window(QMainWindow):
                     self.controls[f"mark_{field}"].setValue(getattr(marks, field))
         groups = editor_model.holder_defaults(artwork)
         grouped = groups or action == editor_model.ALL_ACTIONS
-        name = self.design.path.name if self.design is not None and self.design.path else "Untitled"
+        name = (self.design.path.name if self.design is not None and self.design.path
+                else (getattr(self.design, "source", None) or "Untitled"))
         self.use_artwork(artwork, name, "layer" if grouped else "simple", groups, kind=sources.DESIGN)
         self.leave_design()
         self.tabs.setCurrentIndex(self.tab("Send"))

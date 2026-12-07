@@ -20,9 +20,10 @@ which is the expensive kind of wrong. So the scale actually used is always
 reported, and `cutline import` prints it.
 
 What is deliberately not supported: text (convert to paths first), clipping
-paths, masks, patterns and CSS stylesheets. Each would be silently
-mis-cut rather than refused if half-implemented, so they are detected and
-reported instead.
+paths, masks, patterns, and complex CSS rules (@-rules, combinators, or
+CSS transforms). Simple internal <style> rules for paint and visibility
+(such as Illustrator's .cls-N classes) are applied; anything that would
+be silently mis-cut is detected and reported instead.
 """
 
 from __future__ import annotations
@@ -115,7 +116,9 @@ class Imported:
         carries both cut lines and printed guides usable: cut the red,
         leave the black alone.
         """
-        want = '' if colour == '(none)' else normalise_colour(colour)
+        want = normalise_colour(colour)
+        if want in ("(none)", "none", "transparent"):
+            want = ""
         kept = tuple(p for p in self.paths if p.stroke == want)
         if not kept:
             raise ImportError_(
@@ -147,14 +150,14 @@ def length_mm(value: str | None, default: float | None = None) -> float | None:
     if value is None:
         return default
     value = value.strip()
-    m = re.fullmatch(r"([-+0-9.eE]+)\s*([a-z%]*)", value)
+    m = re.fullmatch(r"([-+0-9.eE]+)\s*([a-z%]*)", value, re.I)
     if not m:
         return default
     try:
         number = float(m.group(1))
     except ValueError:
         return default
-    unit = m.group(2)
+    unit = m.group(2).lower()
     if unit == "%":
         return default
     if unit not in _UNITS_MM:
@@ -199,9 +202,9 @@ def parse_transform(text: str | None):
                             (1, 0, 0, 1, -cx, -cy))
         elif name == "matrix" and len(nums) >= 6:
             m = tuple(nums[:6])
-        elif name == "skewX":
+        elif name == "skewX" and nums:
             m = (1, 0, math.tan(math.radians(nums[0])), 1, 0, 0)
-        elif name == "skewY":
+        elif name == "skewY" and nums:
             m = (1, math.tan(math.radians(nums[0])), 0, 1, 0, 0)
         else:
             continue
@@ -307,15 +310,16 @@ def _arc(p0, rx, ry, rotation, large, sweep, p1, tolerance):
 # SVG path data
 # --------------------------------------------------------------------------
 
-_CMD = re.compile(r"([MmZzLlHhVvCcSsQqTtAa])|([-+]?(?:\d*\.\d+|\d+\.?)"
-                  r"(?:[eE][-+]?\d+)?)")
+_PATH_SEP = re.compile(r"[\s,]*")
+_PATH_CMD = re.compile(r"[MmZzLlHhVvCcSsQqTtAa]")
+_PATH_NUM = re.compile(r"[-+]?(?:\d*\.\d+|\d+\.?)(?:[eE][-+]?\d+)?")
 
 
 def parse_path_d(d: str, tolerance: float = CHORD_TOLERANCE_MM):
     """SVG path data to a list of (points, closed) subpaths in user units."""
-    tokens = []
-    for cmd, num in _CMD.findall(d or ""):
-        tokens.append(cmd if cmd else float(num))
+    text = d or ""
+    length = len(text)
+    pos = 0
 
     subpaths = []
     pts: list[tuple[float, float]] = []
@@ -325,40 +329,65 @@ def parse_path_d(d: str, tolerance: float = CHORD_TOLERANCE_MM):
     prev_cubic = None
     prev_quad = None
     op = None
-    i = 0
 
     def flush():
         nonlocal pts, closed
-        if len(pts) > 1:
+        if closed and len(pts) > 1 and math.dist(pts[0], pts[-1]) < 1e-9:
+            pts.pop()
+        if len(pts) > 1 and any(math.dist(a, b) > 1e-9 for a, b in zip(pts, pts[1:])):
             subpaths.append((pts, closed))
         pts = []
         closed = False
 
+    def skip_sep():
+        nonlocal pos
+        pos = _PATH_SEP.match(text, pos).end()
+
     def take(n):
-        nonlocal i
-        vals = tokens[i:i + n]
-        i += n
-        if len(vals) < n or any(isinstance(v, str) for v in vals):
-            raise ImportError_(f"malformed path data near token {i}")
+        nonlocal pos
+        vals = []
+        for _ in range(n):
+            skip_sep()
+            m = _PATH_NUM.match(text, pos)
+            if not m:
+                raise ImportError_(f"malformed path data near offset {pos}")
+            pos = m.end()
+            vals.append(float(m.group(0)))
         return vals
 
-    while i < len(tokens):
-        tok = tokens[i]
-        if isinstance(tok, str):
-            op = tok
-            i += 1
+    def take_flag():
+        nonlocal pos
+        skip_sep()
+        if pos >= length or text[pos] not in "01":
+            raise ImportError_(f"malformed arc flag in path data near offset {pos}")
+        flag = text[pos] == "1"
+        pos += 1
+        return flag
+
+    while True:
+        skip_sep()
+        if pos >= length:
+            break
+        if _PATH_CMD.match(text, pos):
+            op = text[pos]
+            pos += 1
             if op in "Zz":
                 if pts:
                     closed = True
                     flush()
                 cur = start
+                prev_cubic = prev_quad = None
                 continue
         elif op is None:
             raise ImportError_("path data does not start with a command")
         elif op in "Mm":
             op = "L" if op == "M" else "l"
+        elif op in "Zz":
+            raise ImportError_(f"malformed path data near offset {pos}")
         rel = op.islower()
         up = op.upper()
+        if up != "M" and not pts:
+            pts = [cur]
 
         if up == "M":
             x, y = take(2)
@@ -423,11 +452,13 @@ def parse_path_d(d: str, tolerance: float = CHORD_TOLERANCE_MM):
             prev_cubic = None
             cur = (x, y)
         elif up == "A":
-            rx, ry, rot, large, sweep, x, y = take(7)
+            rx, ry, rot = take(3)
+            large = take_flag()
+            sweep = take_flag()
+            x, y = take(2)
             if rel:
                 x, y = cur[0] + x, cur[1] + y
-            pts += _arc(cur, rx, ry, rot, bool(large), bool(sweep), (x, y),
-                        tolerance)
+            pts += _arc(cur, rx, ry, rot, large, sweep, (x, y), tolerance)
             cur = (x, y)
             prev_cubic = prev_quad = None
         else:
@@ -446,10 +477,73 @@ def _tag(el) -> str:
     return el.tag.split("}")[-1] if "}" in el.tag else el.tag
 
 
-_NAMED = {"black": "#000000", "red": "#ff0000", "green": "#008000",
-          "blue": "#0000ff", "white": "#ffffff", "none": "none",
-          "yellow": "#ffff00", "lime": "#00ff00", "cyan": "#00ffff",
-          "aqua": "#00ffff", "magenta": "#ff00ff", "fuchsia": "#ff00ff"}
+# SVG 1.1 / CSS Color Module Level 3 named colours plus paint keywords.
+_NAMED = {
+    "aliceblue": "#f0f8ff", "antiquewhite": "#faebd7", "aqua": "#00ffff",
+    "aquamarine": "#7fffd4", "azure": "#f0ffff", "beige": "#f5f5dc",
+    "bisque": "#ffe4c4", "black": "#000000", "blanchedalmond": "#ffebcd",
+    "blue": "#0000ff", "blueviolet": "#8a2be2", "brown": "#a52a2a",
+    "burlywood": "#deb887", "cadetblue": "#5f9ea0", "chartreuse": "#7fff00",
+    "chocolate": "#d2691e", "coral": "#ff7f50", "cornflowerblue": "#6495ed",
+    "cornsilk": "#fff8dc", "crimson": "#dc143c", "cyan": "#00ffff",
+    "darkblue": "#00008b", "darkcyan": "#008b8b", "darkgoldenrod": "#b8860b",
+    "darkgray": "#a9a9a9", "darkgreen": "#006400", "darkgrey": "#a9a9a9",
+    "darkkhaki": "#bdb76b", "darkmagenta": "#8b008b", "darkolivegreen": "#556b2f",
+    "darkorange": "#ff8c00", "darkorchid": "#9932cc", "darkred": "#8b0000",
+    "darksalmon": "#e9967a", "darkseagreen": "#8fbc8f", "darkslateblue": "#483d8b",
+    "darkslategray": "#2f4f4f", "darkslategrey": "#2f4f4f", "darkturquoise": "#00ced1",
+    "darkviolet": "#9400d3", "deeppink": "#ff1493", "deepskyblue": "#00bfff",
+    "dimgray": "#696969", "dimgrey": "#696969", "dodgerblue": "#1e90ff",
+    "firebrick": "#b22222", "floralwhite": "#fffaf0", "forestgreen": "#228b22",
+    "fuchsia": "#ff00ff", "gainsboro": "#dcdcdc", "ghostwhite": "#f8f8ff",
+    "gold": "#ffd700", "goldenrod": "#daa520", "gray": "#808080",
+    "green": "#008000", "greenyellow": "#adff2f", "grey": "#808080",
+    "honeydew": "#f0fff0", "hotpink": "#ff69b4", "indianred": "#cd5c5c",
+    "indigo": "#4b0082", "ivory": "#fffff0", "khaki": "#f0e68c",
+    "lavender": "#e6e6fa", "lavenderblush": "#fff0f5", "lawngreen": "#7cfc00",
+    "lemonchiffon": "#fffacd", "lightblue": "#add8e6", "lightcoral": "#f08080",
+    "lightcyan": "#e0ffff", "lightgoldenrodyellow": "#fafad2", "lightgray": "#d3d3d3",
+    "lightgreen": "#90ee90", "lightgrey": "#d3d3d3", "lightpink": "#ffb6c1",
+    "lightsalmon": "#ffa07a", "lightseagreen": "#20b2aa", "lightskyblue": "#87cefa",
+    "lightslategray": "#778899", "lightslategrey": "#778899", "lightsteelblue": "#b0c4de",
+    "lightyellow": "#ffffe0", "lime": "#00ff00", "limegreen": "#32cd32",
+    "linen": "#faf0e6", "magenta": "#ff00ff", "maroon": "#800000",
+    "mediumaquamarine": "#66cdaa", "mediumblue": "#0000cd", "mediumorchid": "#ba55d3",
+    "mediumpurple": "#9370db", "mediumseagreen": "#3cb371", "mediumslateblue": "#7b68ee",
+    "mediumspringgreen": "#00fa9a", "mediumturquoise": "#48d1cc", "mediumvioletred": "#c71585",
+    "midnightblue": "#191970", "mintcream": "#f5fffa", "mistyrose": "#ffe4e1",
+    "moccasin": "#ffe4b5", "navajowhite": "#ffdead", "navy": "#000080",
+    "none": "none", "oldlace": "#fdf5e6", "olive": "#808000",
+    "olivedrab": "#6b8e23", "orange": "#ffa500", "orangered": "#ff4500",
+    "orchid": "#da70d6", "palegoldenrod": "#eee8aa", "palegreen": "#98fb98",
+    "paleturquoise": "#afeeee", "palevioletred": "#db7093", "papayawhip": "#ffefd5",
+    "peachpuff": "#ffdab9", "peru": "#cd853f", "pink": "#ffc0cb",
+    "plum": "#dda0dd", "powderblue": "#b0e0e6", "purple": "#800080",
+    "rebeccapurple": "#663399", "red": "#ff0000", "rosybrown": "#bc8f8f",
+    "royalblue": "#4169e1", "saddlebrown": "#8b4513", "salmon": "#fa8072",
+    "sandybrown": "#f4a460", "seagreen": "#2e8b57", "seashell": "#fff5ee",
+    "sienna": "#a0522d", "silver": "#c0c0c0", "skyblue": "#87ceeb",
+    "slateblue": "#6a5acd", "slategray": "#708090", "slategrey": "#708090",
+    "snow": "#fffafa", "springgreen": "#00ff7f", "steelblue": "#4682b4",
+    "tan": "#d2b48c", "teal": "#008080", "thistle": "#d8bfd8",
+    "tomato": "#ff6347", "transparent": "transparent", "turquoise": "#40e0d0",
+    "violet": "#ee82ee", "wheat": "#f5deb3", "white": "#ffffff",
+    "whitesmoke": "#f5f5f5", "yellow": "#ffff00", "yellowgreen": "#9acd32",
+}
+
+_RGB_CHAN = r"([-+]?(?:\d*\.\d+|\d+\.?)(?:%)?)"
+_RGB_RE = re.compile(
+    rf"rgba?\(\s*{_RGB_CHAN}\s*[,\s]\s*{_RGB_CHAN}\s*[,\s]\s*{_RGB_CHAN}"
+    rf"(?:\s*[,/]\s*{_RGB_CHAN})?\s*\)"
+)
+
+
+def _rgb_byte(token: str) -> int:
+    if token.endswith("%"):
+        val = round(float(token[:-1]) * 2.55)
+    else:
+        val = round(float(token))
+    return max(0, min(255, val))
 
 
 def normalise_colour(value: str | None) -> str:
@@ -466,28 +560,64 @@ def normalise_colour(value: str | None) -> str:
     v = _NAMED.get(v, v)
     if v.startswith("#"):
         h = v[1:]
-        if len(h) == 3:
-            h = "".join(c * 2 for c in h)
-        if len(h) == 6:
-            return "#" + h
-    m = re.fullmatch(r"rgb\(\s*(\d+)\D+(\d+)\D+(\d+)\s*\)", v)
+        if re.fullmatch(r"[0-9a-f]+", h):
+            if len(h) == 3:
+                return "#" + "".join(c * 2 for c in h)
+            if len(h) == 4:
+                return "transparent" if h[3] == "0" else "#" + "".join(c * 2 for c in h[:3])
+            if len(h) == 6:
+                return "#" + h
+            if len(h) == 8:
+                return "transparent" if h[6:] == "00" else "#" + h[:6]
+    m = _RGB_RE.fullmatch(v)
     if m:
-        return "#%02x%02x%02x" % tuple(int(g) for g in m.groups())
+        r, g, b, alpha = m.groups()
+        if alpha is not None:
+            a = float(alpha[:-1]) / 100.0 if alpha.endswith("%") else float(alpha)
+            if a <= 0:
+                return "transparent"
+        return "#%02x%02x%02x" % (_rgb_byte(r), _rgb_byte(g), _rgb_byte(b))
     return v
 
 
-def _shape_subpaths(el, tolerance):
+def _user_length(value: str | None, default: float = 0.0, *, ref: float | None = None) -> float:
+    """An SVG shape length attribute to user units."""
+    if value is None or not value.strip():
+        return default
+    raw = value.strip()
+    m = re.fullmatch(r"(" + _NUM.pattern + r")\s*([a-z%]*)", raw, re.I)
+    if not m:
+        raise ImportError_(f"Unsupported SVG length {raw!r}.")
+    number = float(m.group(1))
+    unit = m.group(2).lower()
+    if unit == "%":
+        if ref is None:
+            raise ImportError_(f"SVG percentage length {raw!r} requires a viewBox or page size.")
+        return number / 100.0 * ref
+    if unit not in _UNITS_MM:
+        raise ImportError_(f"Unsupported SVG length unit {raw!r}.")
+    return number * (_UNITS_MM[unit] / _UNITS_MM["px"])
+
+
+def _shape_subpaths(el, tolerance, viewport: tuple[float | None, float | None] = (None, None)):
     """A shape element to subpaths in user units."""
     name = _tag(el)
-    g = lambda k, d=0.0: float(el.get(k, d))      # noqa: E731
+    vw, vh = viewport
+    vdiag = math.hypot(vw, vh) / math.sqrt(2.0) if vw and vh else None
+    gx = lambda k, d=0.0: _user_length(el.get(k), d, ref=vw)      # noqa: E731
+    gy = lambda k, d=0.0: _user_length(el.get(k), d, ref=vh)      # noqa: E731
     if name == "path":
         return parse_path_d(el.get("d", ""), tolerance)
     if name == "rect":
-        x, y, w, h = g("x"), g("y"), g("width"), g("height")
-        rx = el.get("rx")
-        ry = el.get("ry")
-        raw_rx = float(rx if rx is not None else (ry or 0))
-        raw_ry = float(ry if ry is not None else raw_rx)
+        x, y, w, h = gx("x"), gy("y"), gx("width"), gy("height")
+        if w <= 0 or h <= 0:
+            return []
+        rx_attr = el.get("rx")
+        ry_attr = el.get("ry")
+        has_rx = rx_attr is not None and bool(rx_attr.strip())
+        has_ry = ry_attr is not None and bool(ry_attr.strip())
+        raw_rx = _user_length(rx_attr, 0.0, ref=vw) if has_rx else (_user_length(ry_attr, 0.0, ref=vh) if has_ry else 0.0)
+        raw_ry = _user_length(ry_attr, 0.0, ref=vh) if has_ry else raw_rx
         rx, ry = max(0.0, min(raw_rx, w / 2)), max(0.0, min(raw_ry, h / 2))
         if rx <= 0 or ry <= 0:
             return [([(x, y), (x + w, y), (x + w, y + h), (x, y + h)], True)]
@@ -497,19 +627,25 @@ def _shape_subpaths(el, tolerance):
              f"V{y + ry} A{rx},{ry} 0 0 1 {x + rx},{y} Z")
         return parse_path_d(d, tolerance)
     if name == "line":
-        return [([(g("x1"), g("y1")), (g("x2"), g("y2"))], False)]
+        p0, p1 = (gx("x1"), gy("y1")), (gx("x2"), gy("y2"))
+        if math.dist(p0, p1) <= 1e-9:
+            return []
+        return [([p0, p1], False)]
     if name in ("polyline", "polygon"):
         nums = [float(n) for n in _NUM.findall(el.get("points", ""))]
         pts = list(zip(nums[0::2], nums[1::2]))
-        if len(pts) < 2:
+        closed = name == "polygon"
+        if closed and len(pts) > 1 and math.dist(pts[0], pts[-1]) < 1e-9:
+            pts.pop()
+        if len(pts) < 2 or not any(math.dist(a, b) > 1e-9 for a, b in zip(pts, pts[1:])):
             return []
-        return [(pts, name == "polygon")]
+        return [(pts, closed)]
     if name in ("circle", "ellipse"):
-        cx, cy = g("cx"), g("cy")
+        cx, cy = gx("cx"), gy("cy")
         if name == "circle":
-            rx = ry = g("r")
+            rx = ry = _user_length(el.get("r"), 0.0, ref=vdiag)
         else:
-            rx, ry = g("rx"), g("ry")
+            rx, ry = gx("rx"), gy("ry")
         if rx <= 0 or ry <= 0:
             return []
         d = (f"M{cx - rx},{cy} A{rx},{ry} 0 1 0 {cx + rx},{cy} "
@@ -595,6 +731,113 @@ def _clone_translation(element):
     return (1, 0, 0, 1, *values)
 
 
+_CSS_SUPPORTED_PROPS = frozenset({"stroke", "fill", "color", "display", "visibility", "opacity"})
+_CSS_UNSUPPORTED_PROPS = frozenset({
+    "transform", "transform-origin", "clip-path", "mask",
+    "d", "x", "y", "width", "height", "cx", "cy", "r", "rx", "ry",
+})
+_SIMPLE_SELECTOR = re.compile(r"^(\*|[a-zA-Z_][\w-]*)?((?:[#.][a-zA-Z_][\w-]*)*)$")
+_SELECTOR_PART = re.compile(r"([#.])([a-zA-Z_][\w-]*)")
+
+
+def _parse_declarations(text: str):
+    """Parse CSS declarations into (supported_decls, has_unsupported_prop)."""
+    decls = []
+    unsupported = False
+    for field in (text or "").split(";"):
+        if ":" not in field:
+            continue
+        raw_key, raw_val = field.split(":", 1)
+        prop = raw_key.strip().lower()
+        val = raw_val.strip()
+        if not prop or not val:
+            continue
+        important = bool(re.search(r"!\s*important$", val, re.I))
+        val = re.sub(r"\s*!\s*important$", "", val, flags=re.I).strip()
+        if prop in _CSS_UNSUPPORTED_PROPS:
+            unsupported = True
+        elif prop in _CSS_SUPPORTED_PROPS:
+            decls.append((prop, val, important))
+    return decls, unsupported
+
+
+def _parse_css_rules(root):
+    """Parse internal <style> blocks for simple compound selectors.
+
+    Returns (rules, unsupported_css). Any @-rule, combinator/pseudo/attribute
+    selector, or geometry-changing CSS property flags unsupported_css so the
+    caller warns (and Design refuses partial import).
+    """
+    rules = []
+    unsupported = False
+    order = 0
+    for element in root.iter():
+        if _tag(element) != "style":
+            continue
+        raw = re.sub(r"/\*.*?\*/", "", "".join(element.itertext()), flags=re.S).strip()
+        if not raw:
+            continue
+        pos = 0
+        length = len(raw)
+        while pos < length:
+            while pos < length and raw[pos].isspace():
+                pos += 1
+            if pos >= length:
+                break
+            if raw[pos] == "@":
+                unsupported = True
+                # Skip to the end of the @-rule (either ';' or matching '}').
+                depth = 0
+                while pos < length:
+                    ch = raw[pos]
+                    pos += 1
+                    if ch == "{":
+                        depth += 1
+                    elif ch == "}":
+                        depth -= 1
+                        if depth <= 0:
+                            break
+                    elif ch == ";" and depth == 0:
+                        break
+                continue
+            brace = raw.find("{", pos)
+            if brace == -1:
+                unsupported = True
+                break
+            end = raw.find("}", brace + 1)
+            if end == -1:
+                unsupported = True
+                break
+            selectors = raw[pos:brace].strip()
+            body = raw[brace + 1:end]
+            pos = end + 1
+            if "{" in body:
+                unsupported = True
+                continue
+            decls, bad_prop = _parse_declarations(body)
+            if bad_prop:
+                unsupported = True
+            for sel in selectors.split(","):
+                sel = sel.strip()
+                if not sel:
+                    continue
+                m = _SIMPLE_SELECTOR.fullmatch(sel)
+                if not m or not (m.group(1) or m.group(2)):
+                    unsupported = True
+                    continue
+                tag = None if not m.group(1) or m.group(1) == "*" else m.group(1).lower()
+                ids = []
+                classes = []
+                for kind, ident in _SELECTOR_PART.findall(m.group(2)):
+                    (ids if kind == "#" else classes).append(ident)
+                if decls:
+                    specificity = (len(ids), len(classes), 1 if tag else 0)
+                    rules.append((specificity, order, tag, frozenset(ids), frozenset(classes), decls))
+                    order += 1
+    rules.sort(key=lambda r: (r[0], r[1]))
+    return rules, unsupported
+
+
 def load_svg(path, tolerance: float = CHORD_TOLERANCE_MM, *,
              page: int | None = None) -> Imported:
     """Read an SVG into cut paths in millimetres."""
@@ -620,10 +863,23 @@ def load_svg(path, tolerance: float = CHORD_TOLERANCE_MM, *,
     page_size = (w_mm, h_mm) if w_mm and h_mm else None
 
     # Decide what one user unit is worth, and be able to say why.
-    if vb_nums and len(vb_nums) == 4 and vb_nums[2] and vb_nums[3]:
+    has_vb = bool(vb_nums and len(vb_nums) == 4 and vb_nums[2] > 0 and vb_nums[3] > 0)
+    if has_vb:
         vx, vy, vw, vh = vb_nums
         if w_mm and h_mm:
             sx, sy = w_mm / vw, h_mm / vh
+            note = (f"viewBox {vw:g}x{vh:g} mapped to {w_mm:g}x{h_mm:g} mm "
+                    f"({sx:.4f} mm per unit)")
+        elif w_mm:
+            sx = sy = w_mm / vw
+            h_mm = vh * sy
+            page_size = (w_mm, h_mm)
+            note = (f"viewBox {vw:g}x{vh:g} mapped to {w_mm:g}x{h_mm:g} mm "
+                    f"({sx:.4f} mm per unit)")
+        elif h_mm:
+            sx = sy = h_mm / vh
+            w_mm = vw * sx
+            page_size = (w_mm, h_mm)
             note = (f"viewBox {vw:g}x{vh:g} mapped to {w_mm:g}x{h_mm:g} mm "
                     f"({sx:.4f} mm per unit)")
         else:
@@ -632,6 +888,7 @@ def load_svg(path, tolerance: float = CHORD_TOLERANCE_MM, *,
             note = (f"no width/height: viewBox units taken as CSS px at "
                     f"{CSS_DPI:g} dpi")
         pre = (1, 0, 0, 1, -vx, -vy)
+        viewport = (vw, vh)
     else:
         sx = sy = _UNITS_MM["px"]
         # Physical viewport dimensions do not redefine user units.
@@ -640,9 +897,11 @@ def load_svg(path, tolerance: float = CHORD_TOLERANCE_MM, *,
         h_mm = h_mm or 0.0
         note = f"no viewBox: units taken as CSS px at {CSS_DPI:g} dpi"
         pre = IDENTITY
+        viewport = (w_mm / _UNITS_MM["px"] if w_mm else None,
+                    h_mm / _UNITS_MM["px"] if h_mm else None)
 
     tx = ty = 0.0
-    if vb_nums and len(vb_nums) == 4 and vb_nums[2] and vb_nums[3]:
+    if has_vb:
         # SVG 2 section 8.2: default xMidYMid meet, not a stretched viewBox.
         # https://www.w3.org/TR/SVG/coords.html#ComputingAViewportsTransform
         aspect = (root.get("preserveAspectRatio") or "xMidYMid meet").split()
@@ -683,6 +942,7 @@ def load_svg(path, tolerance: float = CHORD_TOLERANCE_MM, *,
     paths: list[CutPath] = []
     warnings: list[str] = []
     seen_unsupported: set[str] = set()
+    css_rules, unsupported_css = _parse_css_rules(root)
     elements_by_id = {}
     duplicate_ids = set()
     for element in root.iter():
@@ -697,6 +957,44 @@ def load_svg(path, tolerance: float = CHORD_TOLERANCE_MM, *,
     has_inkscape_marks = False
     ignored_layers = []
     captions = _layer_captions(root)
+
+    def resolved_style(el, name):
+        nonlocal unsupported_css
+        props = {}
+        for prop in _CSS_SUPPORTED_PROPS:
+            raw = el.get(prop)
+            if raw is not None:
+                props[prop] = raw.strip()
+        css_important = {}
+        if css_rules:
+            el_tag = name.lower()
+            el_id = el.get("id")
+            el_ids = frozenset((el_id,)) if el_id else frozenset()
+            el_classes = frozenset((el.get("class") or "").split())
+            for _spec, _ord, r_tag, r_ids, r_classes, decls in css_rules:
+                if (r_tag is not None and r_tag != el_tag):
+                    continue
+                if r_ids and not r_ids <= el_ids:
+                    continue
+                if r_classes and not r_classes <= el_classes:
+                    continue
+                for prop, val, imp in decls:
+                    if imp:
+                        css_important[prop] = val
+                    else:
+                        props[prop] = val
+        inline_decls, bad_inline = _parse_declarations(el.get("style"))
+        if bad_inline:
+            unsupported_css = True
+        inline_important = {}
+        for prop, val, imp in inline_decls:
+            if imp:
+                inline_important[prop] = val
+            else:
+                props[prop] = val
+        props.update(css_important)
+        props.update(inline_important)
+        return props
 
     def walk(el, mat, stroke, fill="#000000", layer=(), visibility="visible",
              in_marks=False, instance=(), color="#000000"):
@@ -716,28 +1014,26 @@ def load_svg(path, tolerance: float = CHORD_TOLERANCE_MM, *,
 
         # The reference sender skips display:none and zero-opacity subtrees,
         # then handles inherited visibility when collecting geometry.
-        style = {key.strip(): re.sub(r"\s*!\s*important$", "", val.strip(), flags=re.I)
-                 for key, val in (field.split(":", 1)
-                                  for field in (el.get("style") or "").split(";") if ":" in field)}
-        if style.get("display", el.get("display")) == "none":
+        style = resolved_style(el, name)
+        if (style.get("display") or "").lower() == "none":
             return
-        opacity = style.get("opacity", el.get("opacity", "1")).removesuffix("%")
+        opacity = (style.get("opacity", "1") or "1").removesuffix("%")
         if _NUM.fullmatch(opacity) and float(opacity) <= 0:
             return
-        own_visibility = style.get("visibility", el.get("visibility"))
+        own_visibility = (style.get("visibility") or "").lower()
         if own_visibility in ("visible", "hidden", "collapse"):
             visibility = own_visibility
 
         if name == "svg" and el is not root:
             raise ImportError_("nested SVG viewports are unsupported; flatten the drawing before cutting")
         mat = _matmul(mat, parse_transform(el.get("transform")))
-        own_stroke = style.get("stroke", el.get("stroke"))
-        if own_stroke and own_stroke != "inherit":
+        own_stroke = style.get("stroke")
+        if own_stroke and own_stroke.lower() != "inherit":
             stroke = normalise_colour(own_stroke)
-        own_fill = style.get("fill", el.get("fill"))
-        if own_fill and own_fill != "inherit":
+        own_fill = style.get("fill")
+        if own_fill and own_fill.lower() != "inherit":
             fill = normalise_colour(own_fill)
-        own_color = normalise_colour(style.get("color", el.get("color")))
+        own_color = normalise_colour(style.get("color"))
         if own_color and own_color not in ("inherit", "currentcolor"):
             color = own_color
         if not instance and el in captions:
@@ -750,7 +1046,7 @@ def load_svg(path, tolerance: float = CHORD_TOLERANCE_MM, *,
             elif selected_bounds is not None:
                 marker = ""
             if marker in INKSCAPE_MARK_IDS and visibility == "visible":
-                parts = _shape_subpaths(el, tolerance)
+                parts = _shape_subpaths(el, tolerance, viewport)
                 if len(parts) == 1 and marker not in mark_paths:
                     points, closed = parts[0]
                     mark_paths[marker] = tuple(apply(mat, x, y) for x, y in points), closed
@@ -786,7 +1082,7 @@ def load_svg(path, tolerance: float = CHORD_TOLERANCE_MM, *,
         a, b, c, d = mat[:4]
         norm2 = a*a + b*b + c*c + d*d
         stretch = math.sqrt((norm2 + math.sqrt(max(0.0, norm2*norm2 - 4*(a*d-b*c)**2))) / 2)
-        subpaths = (_shape_subpaths(el, tolerance / max(stretch, 1e-9))
+        subpaths = (_shape_subpaths(el, tolerance / max(stretch, 1e-9), viewport)
                     if visibility == "visible" else ())
         for sub, closed in subpaths:
             pts = tuple(apply(mat, x, y) for x, y in sub)
@@ -808,6 +1104,8 @@ def load_svg(path, tolerance: float = CHORD_TOLERANCE_MM, *,
                 # The colour rides in the label so the whole pipeline can
                 # carry it without a second channel.
                 line_color = color if stroke == "currentcolor" else stroke
+                if line_color in ("none", "transparent"):
+                    line_color = ""
                 fill_color = color if fill == "currentcolor" else fill
                 tag = f"{name}|{line_color}" if line_color else name
                 paths.append(CutPath(pts, closed=closed, label=tag, fill=fill_color, layer=layer))
@@ -836,7 +1134,7 @@ def load_svg(path, tolerance: float = CHORD_TOLERANCE_MM, *,
             f"ignored unsupported element(s): "
             f"{', '.join(sorted(seen_unsupported))}. Convert text to paths "
             f"and flatten clips before cutting.")
-    if root.find(f".//{{{SVG_NS}}}style") is not None or root.get("class"):
+    if unsupported_css:
         warnings.append(
             "the file uses CSS, which is not interpreted here; geometry is "
             "read from attributes only")
