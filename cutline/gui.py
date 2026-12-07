@@ -4229,7 +4229,7 @@ class Window(Adw.ApplicationWindow):
             self._search_pending = True   # run it once the window is free
             self._update_scan_ui()
             return False
-        if self._sending or self._wireless_scanning:
+        if self._sending or self._wireless_scanning or self._checking_status:
             return False
         if self._connection_mode() != "auto":
             if not search and self._connection() == self.verified_wireless:
@@ -4239,11 +4239,13 @@ class Window(Adw.ApplicationWindow):
         self._update_scan_ui()
 
         def work():
+            choices = {}
             try:
                 choices = cutters.wireless_choices(search=search)
-            except transport.TransportError:
+            except (transport.TransportError, OSError, RuntimeError):
                 choices = {}
-            GLib.idle_add(self._wireless_done, choices)
+            finally:
+                GLib.idle_add(self._wireless_done, choices)
 
         threading.Thread(target=work, daemon=True).start()
         return False
@@ -4791,12 +4793,12 @@ class Window(Adw.ApplicationWindow):
                         state = t.status()
                         if state == "unloaded":
                             raise transport.TransportError(
-                                "the cutter says no media is loaded")
-                        if mode in bluetooth.BLUETOOTH_MODES and state != "ready":
-                            raise transport.TransportError(f"Bluetooth cutter is not ready ({state})")
+                                "The cutter says no media is loaded.")
                         if state == "moving":
                             raise transport.TransportError(
-                                "the cutter is busy")
+                                "The cutter is busy.")
+                        if state != "ready":
+                            raise transport.TransportError(f"The cutter is not ready ({state}).")
                     started = time.monotonic()
                     if control is not None:
                         sent = t.run(steps, wait_done=True, control=control)

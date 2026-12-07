@@ -170,8 +170,7 @@ def _check_geometry(stream, groups, device, origin, limit):
         draws = toolpath.schedule(paths, settings, origin)
         wanted.extend([(graphtec.su(x - ox), graphtec.su(y - oy)) for x, y in points]
                       for _, points in draws)
-        if device.detects_tools:
-            states.extend([verify._requested_motion_settings(settings, device)] * len(draws))
+        states.extend([verify._requested_motion_settings(settings, device)] * len(draws))
     decoded = verify.decode(stream)
     got = [[(graphtec.su(x), graphtec.su(y)) for x, y in path] for path in decoded.paths]
     if not wanted or got != wanted:
@@ -270,6 +269,13 @@ def build(device: graphtec.Device, base: CutSettings, forces=None,
             f"{len(settings)} combinations is more than a sheet can usefully "
             f"carry (limit {MAX_CELLS}). Vary one axis at a time.")
 
+    mk = None
+    if registration:
+        from . import regmarks
+        mk = regmarks.marks(sheet_w_mm, sheet_h_mm)
+        if spot_rect is None:
+            margin_mm = max(margin_mm, mk.inset_mm + mk.length_mm + 2.0)
+
     pitch = size_mm + gap_mm
     usable_w = sheet_w_mm - 2 * margin_mm
     usable_h = sheet_h_mm - 2 * margin_mm
@@ -305,11 +311,20 @@ def build(device: graphtec.Device, base: CutSettings, forces=None,
             rect=spot_rect if spot_rect is not None else Rect(margin_mm + col * pitch, y, size_mm, size_mm),
             settings=s))
 
-    origin = (margin_mm, margin_mm) if registration else (0.0, 0.0)
-    width, height = ((usable_w, usable_h) if registration else (sheet_w_mm, sheet_h_mm))
+    if mk is not None:
+        mark_zones = (*mk.corner_zones(), *mk.bboxes())
+        if any(cell.rect.overlaps(zone) for cell in cells for zone in mark_zones):
+            raise ValueError("A test cut sample overlaps the registration marks. Increase margin or move the sample.")
+        origin = mk.origin_mm
+        width, height = mk.reg_width_mm, mk.reg_length_mm
+        mark_shape = (mk.length_mm, mk.thickness_mm)
+    else:
+        origin = (0.0, 0.0)
+        width, height = (sheet_w_mm, sheet_h_mm)
+        mark_shape = None
     job = graphtec.CutJob(
         device, base, origin_mm=origin, reg_width_mm=width, reg_length_mm=height,
-        registration=registration, offset_mm=offset_mm,
+        registration=registration, offset_mm=offset_mm, mark_shape_mm=mark_shape,
         sheet_size_mm=(sheet_w_mm, sheet_h_mm), mat=mat, end_position=end_position,
         end_feed_mm=end_feed_mm)
     groups = [(c.settings, _cell_paths(c.rect, shape)) for c in cells]

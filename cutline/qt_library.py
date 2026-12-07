@@ -5,6 +5,7 @@ Recycle Bin and a backup archive."""
 from __future__ import annotations
 
 from pathlib import Path
+import zipfile
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFileDialog, QHBoxLayout, QInputDialog, QLabel,
@@ -148,14 +149,22 @@ class LibraryDialog(QDialog):
     def delete(self):
         entry = self.selected()
         if entry is not None:
-            library.recycle_entry(entry.file_path, self.directory)
+            try:
+                library.recycle_entry(entry.file_path, self.directory)
+            except (OSError, ValueError) as error:
+                self.design.message(str(error), level="warning")
+                return
             self.design.message(f"Moved {entry.name} to the Recycle Bin.")
             self.refresh()
 
     def restore(self):
         entry = self.selected()
         if entry is not None:
-            library.restore_entry(entry.file_path, self.directory)
+            try:
+                library.restore_entry(entry.file_path, self.directory)
+            except (OSError, ValueError) as error:
+                self.design.message(str(error), level="warning")
+                return
             self.refresh()
 
     def empty_bin(self):
@@ -196,7 +205,11 @@ class LibraryDialog(QDialog):
                                                "Zip archives (*.zip)")
         if value:
             config.remember_save_folder(value)
-            library.export_library(Path(value), self.directory)
+            try:
+                library.export_library(Path(value), self.directory)
+            except (OSError, ValueError) as error:
+                self.design.message(str(error), level="warning")
+                return
             self.design.message(f"Saved the library to {Path(value).name}.")
 
     def import_archive(self):
@@ -205,7 +218,7 @@ class LibraryDialog(QDialog):
             return
         try:
             count = library.import_library(Path(value), self.directory)
-        except (OSError, ValueError) as error:
+        except (OSError, ValueError, zipfile.BadZipFile) as error:
             self.design.message(str(error), level="warning")
             return
         self.design.message(f"Added {count} design{'s' if count != 1 else ''} to the library.")

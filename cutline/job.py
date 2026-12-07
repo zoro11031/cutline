@@ -1,8 +1,7 @@
 """One place that turns a set of choices into a checked, ready-to-cut job.
 
-Both front ends go through here, so the terminal and the window cannot drift
-apart on what a given set of options means - which is the mistake
-`print-proxies` describes making with its old PyQt window.
+Both front ends go through here, so the terminal and desktop windows cannot
+drift apart on what a given set of options means.
 
 The ordering is deliberate:
 
@@ -328,9 +327,8 @@ def build(sheet: str = config.DEFAULT_SHEET,
     if imported is not None:
         if not use_document_page:
             grid = _grid_from_paths(imported, grid)
-            if engine == "scm":
-                mk = regmarks.for_grid(grid, inset_mm=inset, length_mm=length,
-                                       thickness_mm=thickness, pattern=pattern)
+            mk = regmarks.for_grid(grid, inset_mm=inset, length_mm=length,
+                                   thickness_mm=thickness, pattern=pattern)
         inkscape_marks = imported.inkscape_marks if registration else None
         if inkscape_marks:
             mk = regmarks.marks(grid.sheet_w_mm, grid.sheet_h_mm,
@@ -355,13 +353,33 @@ def build(sheet: str = config.DEFAULT_SHEET,
         paths = tuple(p for i, p in enumerate(imported.paths)
                       if i not in set(skip))
     else:
+        if mode == template.CROSS and skip:
+            off.append("mode='cross' cannot skip individual slots; switch to rounded or square cuts.")
         paths = template.cut_paths(grid, mode, radius_mm, skip=skip)
         if weed_border_mm or weed_lines != "none":
             raise ValueError("Open a cut template or send a Design to add a Weed Border.")
-    weed = toolpath.weed_paths(paths, weed_border_mm, weed_lines)
+    if not paths:
+        off.append("No cut paths remain after skipping slots.")
+    weed = toolpath.weed_paths(paths, weed_border_mm, weed_lines) if paths else ()
+    if weed:
+        weed_boxes = []
+        for p in weed:
+            xs = [x for x, _ in p.points]
+            ys = [y for _, y in p.points]
+            weed_boxes.append(geometry.Rect(min(xs), min(ys), max(xs) - min(xs), max(ys) - min(ys)))
+        weed_grid = dataclasses.replace(grid, cards=tuple(weed_boxes))
+        if registration:
+            collisions += regmarks.collisions(weed_grid, mk, bleed_mm=0.0)
+        off += regmarks.off_sheet(weed_grid, mk)
     paths += weed
     if groups and weed:
-        groups = (*groups[:-1], dataclasses.replace(groups[-1], paths=groups[-1].paths + weed))
+        blade_indices = [i for i, group in enumerate(groups) if group.settings.blade_diameter_mm > 0]
+        if not blade_indices:
+            raise ValueError("Weed Border requires at least one cutting blade group.")
+        target = blade_indices[-1]
+        groups = (*groups[:target],
+                  dataclasses.replace(groups[target], paths=groups[target].paths + weed),
+                  *groups[target + 1:])
     cut_cards = tuple(c for i, c in enumerate(grid.cards) if i not in set(skip))
     near = [h for h in regmarks.mask_hints(grid, mk)
             if h["index"] not in set(skip)]
@@ -376,14 +394,15 @@ def build(sheet: str = config.DEFAULT_SHEET,
     # Staged passes become two setting blocks over the same paths, so they
     # reach the blade, and the verifier, by the grouped Send route.
     if requested.light_passes or any(group.settings.light_passes for group in groups):
-        base = groups or (actions.CutGroup("Sheet", preset, requested, paths, tuple(requested.warnings(device))),)
-        groups = actions.stage_passes(base)
+        base = groups or (actions.CutGroup("Sheet", preset, requested.clamped(device), paths,
+                                           tuple(requested.warnings(device))),)
+        groups = actions.stage_passes(base, device=device)
 
     # 4. the settings and the stream
     if groups:
         warnings = [f"{group.key}: {msg}" for group in groups for msg in group.warnings]
         track = requested.track_enhancing or any(group.settings.track_enhancing for group in groups)
-        cut = dataclasses.replace(groups[0].settings, track_enhancing=track)
+        cut = dataclasses.replace(groups[0].settings.clamped(device), track_enhancing=track)
         groups = (dataclasses.replace(groups[0], settings=cut), *groups[1:])
     else:
         warnings = requested.warnings(device)
@@ -413,7 +432,7 @@ def build(sheet: str = config.DEFAULT_SHEET,
         check_options["action_groups"] = groups
     if imported is not None:
         check_options["expected_paths"] = paths
-    elif cut.custom_toolpath or groups:
+    elif cut.custom_toolpath or groups or mode == template.CROSS:
         check_options["source_paths"] = paths
     ok, rows = verify.expectations_met(stream, grid, mk, cut, device, verify_mode,
                                        **check_options)

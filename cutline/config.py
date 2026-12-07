@@ -6,9 +6,13 @@ import json
 import math
 import os
 import pathlib
+import tempfile
+import threading
 
 from .geometry import CenteredGridSettings
 from .presets import STARTING_NAME
+
+_SETTINGS_LOCK = threading.RLock()
 
 
 def _moved_forward(new: pathlib.Path, old: pathlib.Path) -> pathlib.Path:
@@ -91,25 +95,38 @@ def settings_path() -> pathlib.Path:
 
 
 def load_settings() -> dict:
-    path = settings_path()
-    if not path.is_file():
-        return {}
-    try:
-        data = json.loads(path.read_text())
-    except (OSError, ValueError):
-        return {}
-    if not isinstance(data, dict):
-        return {}
-    if data.get("engine") == "proxypress":  # the centred grid's earlier name
-        data["engine"] = "centered"
-    return data
+    with _SETTINGS_LOCK:
+        path = settings_path()
+        if not path.is_file():
+            return {}
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        if not isinstance(data, dict):
+            return {}
+        if data.get("engine") == "proxypress":  # the centred grid's earlier name
+            data["engine"] = "centered"
+        return data
 
 
 def save_settings(data: dict) -> pathlib.Path:
-    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-    path = settings_path()
-    path.write_text(json.dumps(data, indent=2) + "\n")
-    return path
+    with _SETTINGS_LOCK:
+        CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+        path = settings_path()
+        payload = json.dumps(data, indent=2) + "\n"
+        tmp = None
+        try:
+            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8",
+                                             dir=CONFIG_DIR, suffix=".tmp",
+                                             delete=False) as stream:
+                tmp = pathlib.Path(stream.name)
+                stream.write(payload)
+            tmp.replace(path)
+        finally:
+            if tmp is not None:
+                tmp.unlink(missing_ok=True)
+        return path
 
 
 # The standing blade-vs-sensor correction, in mm, measured once per machine
@@ -136,9 +153,10 @@ def save_cut_offset(dx: float, dy: float) -> pathlib.Path:
         raise ValueError(f"cut_offset must be numbers, got ({dx!r}, {dy!r})") from None
     if not (math.isfinite(x) and math.isfinite(y)):
         raise ValueError(f"cut_offset must be finite numbers, got ({dx!r}, {dy!r})")
-    data = load_settings()
-    data["cut_offset_mm"] = [round(x, 3), round(y, 3)]
-    return save_settings(data)
+    with _SETTINGS_LOCK:
+        data = load_settings()
+        data["cut_offset_mm"] = [round(x, 3), round(y, 3)]
+        return save_settings(data)
 
 
 def template_dir() -> pathlib.Path:
@@ -157,17 +175,18 @@ def tested_presets() -> set[str]:
 def set_presets_tested(names, tested: bool = True) -> pathlib.Path:
     """Persist one or more preset names as user-tested (or clear them) in settings.json."""
     cleaned = [name.strip() for name in names if isinstance(name, str) and name.strip()]
-    current = tested_presets()
-    if tested:
-        current.update(cleaned)
-    else:
-        current.difference_update(cleaned)
-    data = load_settings()
-    if current:
-        data["tested_presets"] = sorted(current)
-    else:
-        data.pop("tested_presets", None)
-    return save_settings(data)
+    with _SETTINGS_LOCK:
+        current = tested_presets()
+        if tested:
+            current.update(cleaned)
+        else:
+            current.difference_update(cleaned)
+        data = load_settings()
+        if current:
+            data["tested_presets"] = sorted(current)
+        else:
+            data.pop("tested_presets", None)
+        return save_settings(data)
 
 
 def set_preset_tested(name: str, tested: bool = True) -> pathlib.Path:
@@ -207,13 +226,14 @@ def remember_wireless_cutter(mode: str, identifier: str) -> pathlib.Path | None:
     identifier = (identifier or "").strip()
     if not mode or not identifier:
         return None
-    current = known_wireless_cutters()
-    if any(m == mode and i.casefold() == identifier.casefold() for m, i in current):
-        return None
-    current.add((mode, identifier))
-    data = load_settings()
-    data["known_wireless_cutters"] = [[m, i] for m, i in sorted(current)]
-    return save_settings(data)
+    with _SETTINGS_LOCK:
+        current = known_wireless_cutters()
+        if any(m == mode and i.casefold() == identifier.casefold() for m, i in current):
+            return None
+        current.add((mode, identifier))
+        data = load_settings()
+        data["known_wireless_cutters"] = [[m, i] for m, i in sorted(current)]
+        return save_settings(data)
 
 
 DESIGN_UI_DEFAULTS = {
@@ -262,24 +282,25 @@ def load_design_ui() -> dict:
 
 def save_design_ui(updates: dict) -> pathlib.Path:
     """Persist Design workspace layout and view preferences into settings.json."""
-    data = load_settings()
-    current = load_design_ui()
-    for key, value in updates.items():
-        if key not in DESIGN_UI_DEFAULTS:
-            continue
-        if key == "sidebar_width" and isinstance(value, (int, float)) and not isinstance(value, bool):
-            current[key] = max(220, min(560, int(round(value))))
-        elif key == "properties_ratio" and isinstance(value, (int, float)) and not isinstance(value, bool):
-            if math.isfinite(float(value)):
-                current[key] = max(0.15, min(0.85, round(float(value), 3)))
-        elif key == "active_panel" and isinstance(value, str) and value:
-            current[key] = value
-        elif key == "units" and value in ("mm", "in"):
-            current[key] = value
-        elif isinstance(DESIGN_UI_DEFAULTS[key], bool) and isinstance(value, bool):
-            current[key] = value
-    data["design_ui"] = current
-    return save_settings(data)
+    with _SETTINGS_LOCK:
+        data = load_settings()
+        current = load_design_ui()
+        for key, value in updates.items():
+            if key not in DESIGN_UI_DEFAULTS:
+                continue
+            if key == "sidebar_width" and isinstance(value, (int, float)) and not isinstance(value, bool):
+                current[key] = max(220, min(560, int(round(value))))
+            elif key == "properties_ratio" and isinstance(value, (int, float)) and not isinstance(value, bool):
+                if math.isfinite(float(value)):
+                    current[key] = max(0.15, min(0.85, round(float(value), 3)))
+            elif key == "active_panel" and isinstance(value, str) and value:
+                current[key] = value
+            elif key == "units" and value in ("mm", "in"):
+                current[key] = value
+            elif isinstance(DESIGN_UI_DEFAULTS[key], bool) and isinstance(value, bool):
+                current[key] = value
+        data["design_ui"] = current
+        return save_settings(data)
 
 
 RECENT_LIMIT = 10
@@ -302,17 +323,19 @@ def recent_designs() -> list[pathlib.Path]:
 def remember_design(path) -> pathlib.Path:
     """Put a design at the top of Open Recent."""
     path = pathlib.Path(path).resolve()
-    data = load_settings()
-    raw = data.get("recent_designs")
-    previous = [item for item in raw if isinstance(item, str)] if isinstance(raw, list) else []
-    data["recent_designs"] = [str(path), *(item for item in previous if item != str(path))][:RECENT_LIMIT]
-    return save_settings(data)
+    with _SETTINGS_LOCK:
+        data = load_settings()
+        raw = data.get("recent_designs")
+        previous = [item for item in raw if isinstance(item, str)] if isinstance(raw, list) else []
+        data["recent_designs"] = [str(path), *(item for item in previous if item != str(path))][:RECENT_LIMIT]
+        return save_settings(data)
 
 
 def clear_recent_designs() -> pathlib.Path:
-    data = load_settings()
-    data["recent_designs"] = []
-    return save_settings(data)
+    with _SETTINGS_LOCK:
+        data = load_settings()
+        data["recent_designs"] = []
+        return save_settings(data)
 
 
 def downloads_dir() -> pathlib.Path:
@@ -321,7 +344,7 @@ def downloads_dir() -> pathlib.Path:
     home = pathlib.Path.home()
     user_dirs = pathlib.Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config") / "user-dirs.dirs"
     try:
-        for line in user_dirs.read_text().splitlines():
+        for line in user_dirs.read_text(encoding="utf-8", errors="replace").splitlines():
             key, _, value = line.partition("=")
             if key.strip() == "XDG_DOWNLOAD_DIR":
                 folder = pathlib.Path(value.strip().strip('"').replace("$HOME", str(home)))
@@ -343,14 +366,15 @@ def save_folder() -> pathlib.Path:
 
 def remember_save_folder(path) -> pathlib.Path | None:
     folder = str(pathlib.Path(path).resolve().parent)
-    data = load_settings()
-    if data.get("last_save_folder") == folder:
-        return None
-    data["last_save_folder"] = folder
-    try:
-        return save_settings(data)
-    except OSError:
-        return None
+    with _SETTINGS_LOCK:
+        data = load_settings()
+        if data.get("last_save_folder") == folder:
+            return None
+        data["last_save_folder"] = folder
+        try:
+            return save_settings(data)
+        except OSError:
+            return None
 
 
 def design_folder() -> pathlib.Path:

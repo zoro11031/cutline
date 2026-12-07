@@ -1156,10 +1156,10 @@ def _cut(args, link, options):
             if state == "unloaded":
                 fail("The cutter says no media is loaded. Load the mat and "
                      "the sheet first.")
-            elif state != "ready" and args.transport in bluetooth.BLUETOOTH_MODES:
-                fail(f"The Bluetooth cutter is not ready ({state}).")
             elif state == "moving":
                 fail("The cutter is busy.")
+            elif state != "ready":
+                fail(f"The cutter is not ready ({state}).")
         if j.registration and not j.auto_search:
             say("\nPosition the cutter head over the first mark before starting the scan.")
         prompt = "Register and cut now?" if j.registration else "Cut now?"

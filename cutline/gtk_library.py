@@ -5,6 +5,7 @@ category, and tag, with a Recycle Bin and a backup archive."""
 from __future__ import annotations
 
 from pathlib import Path
+import zipfile
 
 from gi.repository import Adw, Gtk
 
@@ -155,14 +156,22 @@ class LibraryDialog:
     def delete(self):
         entry = self.selected()
         if entry is not None:
-            library.recycle_entry(entry.file_path, self.directory)
+            try:
+                library.recycle_entry(entry.file_path, self.directory)
+            except (OSError, ValueError) as error:
+                self.design.show_message(str(error), level='warning')
+                return
             self.design.show_message(f'Moved {entry.name} to the Recycle Bin.')
             self.refresh()
 
     def restore(self):
         entry = self.selected()
         if entry is not None:
-            library.restore_entry(entry.file_path, self.directory)
+            try:
+                library.restore_entry(entry.file_path, self.directory)
+            except (OSError, ValueError) as error:
+                self.design.show_message(str(error), level='warning')
+                return
             self.refresh()
 
     def empty_bin(self):
@@ -220,14 +229,22 @@ class LibraryDialog:
 
     def export(self):
         def write(path):
-            library.export_library(path, self.directory)
+            try:
+                library.export_library(path, self.directory)
+            except (OSError, ValueError) as error:
+                self.design.show_message(str(error), level='warning')
+                return
             self.design.show_message(f'Saved the library to {path.name}.')
 
         self.design.file_dialog('Back Up Library', write, save_name='cutline-library.zip')
 
     def import_archive(self):
         def read(path):
-            count = library.import_library(path, self.directory)
+            try:
+                count = library.import_library(path, self.directory)
+            except (OSError, ValueError, zipfile.BadZipFile) as error:
+                self.design.show_message(str(error), level='warning')
+                return
             self.design.show_message(f"Added {count} design{'s' if count != 1 else ''} to the library.")
             self.refresh()
 

@@ -1637,7 +1637,11 @@ class DesignWorkspace:
             return
 
         def chosen(path):
-            target = sticker_print.destination(path)
+            try:
+                target = sticker_print.destination(path)
+            except ValueError as error:
+                self.show_message(str(error), level='warning')
+                return
             project, cutter = self.project, self.cutter.name
             self.exporting_stickers = True
             self.refresh_status()
@@ -1654,13 +1658,17 @@ class DesignWorkspace:
                 return GLib.SOURCE_REMOVE
 
             def write():
+                message, result = 'Export failed.', None
                 try:
                     result = sticker_print.export(target, project, cutter=cutter)
                 except (OSError, ValueError) as error:
                     message, result = str(error), None
+                except Exception as error:
+                    message, result = f'Export failed: {error}', None
                 else:
                     message = f'Saved {result.name}. Open it in Send → Printed Sheet.'
-                GLib.idle_add(done, message, result)
+                finally:
+                    GLib.idle_add(done, message, result)
 
             threading.Thread(target=write, daemon=True).start()
 

@@ -35,6 +35,7 @@ from . import graphtec
 # command-aligned and wait for the cutter before sending more motion.
 PATH_BATCH_BYTES = 1024
 PATH_READY_TIMEOUT = 120
+MAX_REPLY_BYTES = 65536
 
 
 class TransportError(RuntimeError):
@@ -200,10 +201,20 @@ class Transport:
             raise TransportError("Cannot batch an incomplete or oversized cut command.")
 
         sent = 0
+        etx_m = graphtec.CMD_ETX + b"M"
         while sent < len(data):
             if control is not None:
                 self._cut_checkpoint(control)
-            end = data.rfind(graphtec.CMD_ETX, sent, sent + PATH_BATCH_BYTES) + 1
+            limit = min(len(data), sent + PATH_BATCH_BYTES)
+            if limit == len(data):
+                end = limit
+            else:
+                # Prefer splitting at a pen-up move boundary so pauses and batches stay between contours.
+                move_break = data.rfind(etx_m, sent, limit)
+                if move_break != -1:
+                    end = move_break + 1
+                else:
+                    end = data.rfind(graphtec.CMD_ETX, sent, limit) + 1
             written = self.write(data[sent:end])
             if written != end - sent:
                 raise TransportError("Incomplete path write. The rest of the job was stopped.")
@@ -223,7 +234,7 @@ class Transport:
             if time.monotonic() >= deadline:
                 raise TransportError("The cutter stayed busy after a movement command. "
                                      "The rest of the job was stopped.")
-            time.sleep(0.05)
+            time.sleep(0.25)
 
     def query_text(self, command, timeout_ms=5000):
         """Read one ETX-framed reply to a known Graphtec query."""
@@ -389,8 +400,10 @@ class PyUsbTransport(Transport):
                 return reply
             remaining = deadline - time.monotonic()
             if remaining <= 0:
+                partial = bytes(self._reply_buffer)
+                self._reply_buffer.clear()
                 raise TransportError(f"The cutter did not answer within {timeout_ms} ms "
-                                     f"(got {bytes(self._reply_buffer)!r})")
+                                     f"(got {partial!r})")
             try:
                 chunk = self._in.read(size, timeout=max(1, min(1000, int(remaining * 1000))))
             except self._usb.USBTimeoutError:
@@ -398,6 +411,9 @@ class PyUsbTransport(Transport):
             except self._usb.USBError as exc:
                 raise TransportError(f"USB read failed: {exc}") from exc
             self._reply_buffer.extend(chunk)
+            if len(self._reply_buffer) > MAX_REPLY_BYTES:
+                self._reply_buffer.clear()
+                raise TransportError("The cutter sent an oversized reply without ETX.")
 
     def close(self) -> None:
         try:
@@ -482,10 +498,15 @@ class UsbLpTransport(Transport):
                 raise TransportError(f"Read from {self.path} failed: {exc}") from exc
             if chunk:
                 self._reply_buffer.extend(chunk)
+                if len(self._reply_buffer) > MAX_REPLY_BYTES:
+                    self._reply_buffer.clear()
+                    raise TransportError(f"Oversized reply on {self.path} without ETX.")
             else:
                 time.sleep(0.02)
+        partial = bytes(self._reply_buffer)
+        self._reply_buffer.clear()
         raise TransportError(
-            f"No answer on {self.path} within {timeout_ms} ms (got {bytes(self._reply_buffer)!r}). "
+            f"No answer on {self.path} within {timeout_ms} ms (got {partial!r}). "
             f"usblp buffers replies unhelpfully; for a registered cut use "
             f"pyusb.")
 
@@ -517,7 +538,7 @@ class FileTransport(Transport):
     def close(self) -> None:
         self._fh.close()
 
-    def run(self, steps, log=lambda m: None) -> int:
+    def run(self, steps, log=lambda m: None, *, wait_done: bool = False, control=None) -> int:
         """Write everything and report, rather than check, each expectation."""
         sent = 0
         for step in steps:

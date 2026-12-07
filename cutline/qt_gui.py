@@ -2900,7 +2900,7 @@ class Window(QMainWindow):
             with self.open_link(connection, device) as cutter:
                 if cutter.can_read:
                     state = cutter.status()
-                    if state in ("moving", "unloaded") or (state != "ready" and (test or connection[0] != "auto")):
+                    if state != "ready":
                         raise transport.TransportError(f"The cutter is not ready ({state}).")
                 if control is not None:
                     return cutter.run(steps, wait_done=True, control=control)

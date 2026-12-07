@@ -46,6 +46,10 @@ INKSCAPE_GROUPMODE = f"{{{INKSCAPE_NS}}}groupmode"
 # IDs and geometry from inkscape-silhouette/render_silhouette_regmarks.py.
 INKSCAPE_MARK_IDS = ("regmark-tl", "regmark-tr", "regmark-bl", "regmark-br")
 
+MAX_SVG_BYTES = 50 * 1024 * 1024
+MAX_SVG_NODES = 100_000
+_UNSAFE_XML_DTD = re.compile(r"<!ENTITY\b|<!DOCTYPE\b[^>]*\[", re.IGNORECASE)
+
 
 @dataclasses.dataclass(frozen=True)
 class InkscapeMarks:
@@ -838,14 +842,30 @@ def _parse_css_rules(root):
     return rules, unsupported
 
 
+def _read_svg_bytes(path) -> bytes:
+    if hasattr(path, "read"):
+        raw = path.read(MAX_SVG_BYTES + 1)
+        if isinstance(raw, str):
+            raw = raw.encode("utf-8")
+    else:
+        with open(path, "rb") as stream:
+            raw = stream.read(MAX_SVG_BYTES + 1)
+    if len(raw) > MAX_SVG_BYTES:
+        raise ImportError_(f"SVG file exceeds the {MAX_SVG_BYTES // (1024 * 1024)} MiB size limit.")
+    probe = raw.decode("utf-16", "ignore") if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else raw.decode("latin-1")
+    if _UNSAFE_XML_DTD.search(probe):
+        raise ImportError_("SVG files with XML entity declarations are not supported.")
+    return raw
+
+
 def load_svg(path, tolerance: float = CHORD_TOLERANCE_MM, *,
              page: int | None = None) -> Imported:
     """Read an SVG into cut paths in millimetres."""
+    raw = _read_svg_bytes(path)
     try:
-        tree = ET.parse(path if hasattr(path, 'read') else str(path))
+        root = ET.fromstring(raw)
     except ET.ParseError as exc:
         raise ImportError_(f"not a readable SVG: {exc}") from None
-    root = tree.getroot()
     if _tag(root) != "svg":
         raise ImportError_("the root element is not <svg>")
 
@@ -996,9 +1016,14 @@ def load_svg(path, tolerance: float = CHORD_TOLERANCE_MM, *,
         props.update(inline_important)
         return props
 
+    visited = 0
+
     def walk(el, mat, stroke, fill="#000000", layer=(), visibility="visible",
              in_marks=False, instance=(), color="#000000"):
-        nonlocal has_inkscape_marks
+        nonlocal has_inkscape_marks, visited
+        visited += 1
+        if visited > MAX_SVG_NODES:
+            raise ImportError_("SVG exceeds the maximum element expansion limit.")
         name = _tag(el)
         if name in {"defs", "metadata", "namedview", "symbol", "style"}:
             return
@@ -1480,11 +1505,14 @@ def load_eps(path, tolerance: float = CHORD_TOLERANCE_MM) -> Imported:
 
     with tempfile.TemporaryDirectory() as folder:
         pdf = Path(folder) / "page.pdf"
+        source = str(Path(path).resolve())
         try:
             done = subprocess.run(["gs", "-q", "-dSAFER", "-dBATCH", "-dNOPAUSE", "-dEPSCrop", "-sDEVICE=pdfwrite",
-                                   f"-sOutputFile={pdf}", str(path)], capture_output=True, text=True, timeout=120)
+                                   f"-sOutputFile={pdf}", "--", source], capture_output=True, text=True, timeout=120)
         except FileNotFoundError:
             raise ImportError_("Install Ghostscript (gs) to import EPS files.") from None
+        except subprocess.TimeoutExpired:
+            raise ImportError_(f"Ghostscript timed out while reading {Path(path).name} as EPS.") from None
         if done.returncode or not pdf.is_file():
             raise ImportError_(f"Could not read {Path(path).name} as EPS: {done.stderr.strip()[:200]}")
         drawing = load_pdf(pdf, tolerance, page=1)

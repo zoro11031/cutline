@@ -203,7 +203,7 @@ def bundled_dir() -> pathlib.Path:
 def _read_presets(folder: pathlib.Path):
     for path in sorted(folder.glob("*.json")):
         try:
-            raw = json.loads(path.read_text())
+            raw = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
         if not isinstance(raw, dict) or not isinstance(raw.get("settings", {}), dict):
@@ -415,7 +415,7 @@ def save(preset: Preset) -> pathlib.Path:
     data = json.dumps(dataclasses.asdict(preset), indent=2) + "\n"
     temp = None
     try:
-        with tempfile.NamedTemporaryFile(mode="w", dir=folder, suffix=".tmp",
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=folder, suffix=".tmp",
                                          delete=False) as stream:
             temp = pathlib.Path(stream.name)
             stream.write(data)

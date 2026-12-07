@@ -6,7 +6,7 @@ import threading
 
 from . import graphtec
 from .bluetooth import Candidate, confirm_firmware, select_candidate
-from .transport import Transport, TransportError
+from .transport import MAX_REPLY_BYTES, Transport, TransportError
 
 SERVICE = "e2088282-4fde-42f9-bb22-6ec3c7ed8f91"
 WRITE = "6d92661d-f429-4d67-929b-28e7a9780912"
@@ -64,7 +64,8 @@ class BleTransport(Transport):
         try:
             selected = self._run(self._connect(identifier, name, device), 30, "connection")
             self.identifier = selected.identifier
-            self.device = confirm_firmware(self.firmware_version(), device, selected.model)
+            self.device = confirm_firmware(
+                self.firmware_version(), device, selected.model, allow_unknown=allow_unknown)
         except BaseException:
             self.close()
             raise
@@ -101,7 +102,9 @@ class BleTransport(Transport):
         selected = select_candidate(await _scan(), identifier=identifier, name=name, expected=expected)
         self._ready = asyncio.Event()
         self._client = _bleak().BleakClient(
-            selected.peripheral, disconnected_callback=lambda _: self._ready.set())
+            selected.peripheral,
+            disconnected_callback=lambda _: self._runner.call_soon_threadsafe(self._ready.set)
+            if self._runner is not None and not self._runner.is_closed() else None)
         await self._client.connect()
         service = self._client.services.get_service(SERVICE)
         if service is None or any(service.get_characteristic(uuid) is None
@@ -127,7 +130,11 @@ class BleTransport(Transport):
         return super().run(steps, *args, **kwargs)
 
     def _on_reply(self, _characteristic, data):
-        self._buffer.extend(data)
+        if len(self._buffer) + len(data) > MAX_REPLY_BYTES:
+            self._buffer.clear()
+            self._overflowed = True
+        else:
+            self._buffer.extend(data)
         self._ready.set()
 
     async def _write(self, data):
@@ -146,10 +153,14 @@ class BleTransport(Transport):
         return len(data)
 
     def write(self, data):
-        return self._run(self._write(data), 60, "write")
+        return self._run(self._write(data), max(60, len(data) // 10), "write")
 
     async def _read(self):
+        self._overflowed = False
         while self._client.is_connected:
+            if self._overflowed:
+                self._overflowed = False
+                raise TransportError("Bluetooth LE cutter sent an oversized reply without ETX.")
             end = self._buffer.find(graphtec.CMD_ETX) + 1
             if end:
                 result = bytes(self._buffer[:end])
@@ -160,7 +171,11 @@ class BleTransport(Transport):
         raise TransportError("Bluetooth LE cutter disconnected.")
 
     def read(self, size=64, timeout_ms=10000):
-        return self._run(self._read(), timeout_ms / 1000, "reply")
+        try:
+            return self._run(self._read(), timeout_ms / 1000, "reply")
+        except TransportError:
+            self._buffer.clear()
+            raise
 
     async def _shutdown(self):
         try:

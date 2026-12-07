@@ -456,12 +456,16 @@ class CutSettings:
             raise ValueError(f"{device.name} has no tool holder {self.holder}")
         out.force = max(1, min(self.force, device.max_pressure))
         out.speed = max(1, min(self.speed, device.max_speed))
-        if not device.autoblade or self.holder != 1:
+        if not device.autoblade or self.holder != 1 or self.blade_diameter_mm <= 0:
             out.depth = None
         elif out.depth is not None:
             out.depth = max(0, min(out.depth, 10))
         out.passes = max(1, min(self.passes, MAX_PASSES))
         out.light_passes = max(0, min(self.light_passes, MAX_LIGHT_PASSES))
+        if out.light_force is not None:
+            out.light_force = max(1, min(out.light_force, device.max_pressure))
+        if out.light_speed is not None:
+            out.light_speed = max(1, min(out.light_speed, device.max_speed))
         if (self.path_order not in toolpath.PATH_ORDERS
                 or self.pass_order not in toolpath.PASS_ORDERS):
             raise ValueError("Unknown path or pass order.")
@@ -488,6 +492,14 @@ class CutSettings:
         elif self.depth is not None and self.holder != 1:
             out.append("AutoBlade depth only applies to tool holder 1; it "
                        "will not be sent")
+        elif self.depth is not None and self.blade_diameter_mm <= 0:
+            out.append("AutoBlade depth only applies to a blade; it will not be sent")
+        if self.light_passes and self.light_force is not None and self.light_force > device.max_pressure:
+            out.append(f"light force {self.light_force} is above the {device.name} "
+                       f"maximum of {device.max_pressure}; it will be clamped")
+        if self.light_passes and self.light_speed is not None and self.light_speed > device.max_speed:
+            out.append(f"light speed {self.light_speed} is above the {device.name} "
+                       f"maximum of {device.max_speed}; it will be clamped")
         if self.sharpen_corners and (not device.cameo3_on or not self.blade_diameter_mm):
             out.append("Line Segment Overcut requires a blade on a cutter that accepts corner extensions.")
         return out
@@ -664,8 +676,9 @@ class CutJob:
             steps.append(Step("write", frame(commands), note="set up the cutting mat"))
         return steps
 
-    def _registered_setup(self, settings):
-        track_enhancing = settings is not None and settings.track_enhancing
+    def _registered_setup(self, settings, *, emit_blade_setup: bool = True):
+        clamped = settings.clamped(self.device) if settings is not None else None
+        track_enhancing = clamped is not None and clamped.track_enhancing
         roller_step = Step("write", frame("FY0"), note="track enhancing", wait_ready=True)
         if self.uses_captured_letter_scan:
             # Graphtec.py setup() runs FY0 before registration. Set mat and
@@ -675,9 +688,9 @@ class CutJob:
             scan = auto_regmark_search_mm(self.reg_length_mm, self.reg_width_mm, 5.9, 5.9)
             steps = []
             if track_enhancing:
-                tool = Tool(settings.holder)
+                tool = Tool(clamped.holder)
                 steps.extend(self._initial_steps())
-                steps.append(Step("write", frame((tool.select(), tool.pressure(settings.force))),
+                steps.append(Step("write", frame((tool.select(), tool.pressure(clamped.force))),
                                   note="set roller pressure"))
                 steps.append(roller_step)
             steps.extend((
@@ -687,12 +700,12 @@ class CutJob:
                 Step("write", frame((upper_left_mm(0, 0), lower_right_mm(
                     self.reg_width_mm, self.reg_length_mm))), note="registered cut window"),
             ))
-            if settings is not None:
-                steps.append(Step("write", frame(self._setup_commands(settings)), note="blade settings"))
+            if clamped is not None and emit_blade_setup:
+                steps.append(Step("write", frame(self._setup_commands(clamped)), note="blade settings"))
             return steps
         steps = self._initial_steps()
-        if settings is not None:
-            steps.append(Step("write", frame(self._setup_commands(settings)), note="blade settings"))
+        if clamped is not None and emit_blade_setup:
+            steps.append(Step("write", frame(self._setup_commands(clamped)), note="blade settings"))
         if track_enhancing:
             # Graphtec.py setup(): condition the media with the rollers before registration.
             steps.append(roller_step)
@@ -732,7 +745,10 @@ class CutJob:
         that reached the blade by a different route would not be testing the
         thing you are about to cut with.
         """
-        steps = self._registered_setup(groups[0][0] if groups else None)
+        steps = self._registered_setup(
+            groups[0][0] if groups else None,
+            emit_blade_setup=not self.uses_captured_letter_scan,
+        )
         steps.extend(self._legacy_cut_window())
         all_paths = []
         for settings, paths in groups:

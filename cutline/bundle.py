@@ -6,7 +6,6 @@ import io
 import json
 import math
 import pathlib
-from shutil import copyfileobj
 import tempfile
 import zipfile
 
@@ -17,9 +16,33 @@ STICKER_FORMAT = 'scc-sticker-print'
 # the file format, so it stays as written.
 CARD_FORMAT = 'proxypress-cameo'
 
+MAX_MANIFEST_BYTES = 1_048_576
+MAX_SVG_BYTES = 50 * 1024 * 1024
+MAX_CUT_FILE_BYTES = 50 * 1024 * 1024
+MAX_PDF_BYTES = 250 * 1024 * 1024
+_CHUNK_BYTES = 65536
+
 
 class BundleError(ValueError):
     pass
+
+
+def _copy_limited(src, dst, max_bytes: int, label: str) -> None:
+    total = 0
+    while True:
+        chunk = src.read(_CHUNK_BYTES)
+        if not chunk:
+            return
+        total += len(chunk)
+        if total > max_bytes:
+            raise BundleError(f'{label} exceeds the {max_bytes // (1024 * 1024)} MiB size limit.')
+        dst.write(chunk)
+
+
+def _read_limited(src, max_bytes: int, label: str) -> bytes:
+    buf = io.BytesIO()
+    _copy_limited(src, buf, max_bytes, label)
+    return buf.getvalue()
 
 
 @dataclasses.dataclass(frozen=True)
@@ -47,7 +70,14 @@ class Bundle:
             raise BundleError('This Print & Cut file has a legacy cut file. Export a current Print & Cut file with a cut SVG for direct cutting.')
         try:
             with zipfile.ZipFile(self.path) as archive:
-                imported = importer.load_svg(io.BytesIO(archive.read(row['svg'])))
+                info = archive.getinfo(row['svg'])
+                if info.file_size > MAX_SVG_BYTES:
+                    raise BundleError(f'Sheet {row["sheet"]} SVG exceeds the {MAX_SVG_BYTES // (1024 * 1024)} MiB size limit.')
+                with archive.open(info) as stream:
+                    raw = _read_limited(stream, MAX_SVG_BYTES, f'Sheet {row["sheet"]} SVG')
+                imported = importer.load_svg(io.BytesIO(raw))
+        except BundleError:
+            raise
         except (OSError, ValueError, KeyError, zipfile.BadZipFile, importer.ImportError_) as exc:
             raise BundleError(f'Could not read sheet {row["sheet"]} SVG: {exc}') from exc
         if (len(imported.paths) != row['cards'] or not imported.page_size_mm
@@ -101,12 +131,19 @@ class Bundle:
         if target.resolve() == self.path.resolve():
             raise BundleError("Choose a destination separate from the source file.")
         temporary = None
+        limit = MAX_PDF_BYTES if name.lower().endswith('.pdf') else MAX_CUT_FILE_BYTES
         try:
-            with zipfile.ZipFile(self.path) as archive, archive.open(name) as source, \
-                 tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as destination:
-                temporary = pathlib.Path(destination.name)
-                copyfileobj(source, destination)
+            with zipfile.ZipFile(self.path) as archive:
+                info = archive.getinfo(name)
+                if info.file_size > limit:
+                    raise BundleError(f'{name} exceeds the {limit // (1024 * 1024)} MiB size limit.')
+                with archive.open(info) as source, \
+                     tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as destination:
+                    temporary = pathlib.Path(destination.name)
+                    _copy_limited(source, destination, limit, name)
             temporary.replace(target)
+        except BundleError:
+            raise
         except (OSError, KeyError, zipfile.BadZipFile) as exc:
             raise BundleError(f'Could not save {name}: {exc}') from exc
         finally:
@@ -127,21 +164,26 @@ class Bundle:
         last = self.rows[-1]
         expected_pages = last['backPage'] or last['frontPage']
         try:
-            with zipfile.ZipFile(self.path) as archive, \
-                 archive.open(self.pdf) as src, tempfile.TemporaryDirectory() as tmp:
-                pdf = pathlib.Path(tmp) / 'sheet.pdf'
-                with pdf.open('wb') as dst:
-                    copyfileobj(src, dst)
-                image = sheet.render(pdf, row['frontPage'], dpi, colour=True)
-                turn = (270 if self.layout['portrait'] else 90) if self.turned else 0
-                if turn:
-                    image = image.rotate(turn, expand=True)
-                size = (marks.sheet_w_mm, marks.sheet_h_mm)
-                if any(abs(px - mm*dpi/25.4) > 1.5 for px, mm in zip(image.size, size)):
-                    raise BundleError('The PDF front page size does not match the cutter sheet.')
-                report = sheet.measure(pdf, marks, page=row['frontPage'], dpi=dpi,
-                                       image=image, swap_page_axes=self.turned,
-                                       expected_pages=expected_pages)
+            with zipfile.ZipFile(self.path) as archive:
+                info = archive.getinfo(self.pdf)
+                if info.file_size > MAX_PDF_BYTES:
+                    raise BundleError(f'{self.pdf} exceeds the {MAX_PDF_BYTES // (1024 * 1024)} MiB size limit.')
+                with archive.open(info) as src, tempfile.TemporaryDirectory() as tmp:
+                    pdf = pathlib.Path(tmp) / 'sheet.pdf'
+                    with pdf.open('wb') as dst:
+                        _copy_limited(src, dst, MAX_PDF_BYTES, self.pdf)
+                    image = sheet.render(pdf, row['frontPage'], dpi, colour=True)
+                    turn = (270 if self.layout['portrait'] else 90) if self.turned else 0
+                    if turn:
+                        image = image.rotate(turn, expand=True)
+                    size = (marks.sheet_w_mm, marks.sheet_h_mm)
+                    if any(abs(px - mm*dpi/25.4) > 1.5 for px, mm in zip(image.size, size)):
+                        raise BundleError('The PDF front page size does not match the cutter sheet.')
+                    report = sheet.measure(pdf, marks, page=row['frontPage'], dpi=dpi,
+                                           image=image, swap_page_axes=self.turned,
+                                           expected_pages=expected_pages)
+        except BundleError:
+            raise
         except (OSError, ValueError, KeyError, zipfile.BadZipFile, sheet.SheetError) as exc:
             raise BundleError(f'Could not measure {self.pdf}: {exc}') from exc
         return dataclasses.replace(report, pdf=self.pdf), image
@@ -161,7 +203,10 @@ def load(path):
             if 'registration.json' not in entries:
                 raise BundleError('This file is missing registration data. Open a Print & Cut file.')
             with archive.open('registration.json') as manifest:
-                data = json.loads(manifest.read(1_048_577))
+                raw_manifest = manifest.read(MAX_MANIFEST_BYTES + 1)
+                if len(raw_manifest) > MAX_MANIFEST_BYTES:
+                    raise BundleError('The Print & Cut registration manifest is too large.')
+                data = json.loads(raw_manifest)
         legacy = 'format' not in data and 'version' not in data
         format_id = data.get('format')
         sticker = (format_id, data.get('version')) == (STICKER_FORMAT, 1)

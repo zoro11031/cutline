@@ -9,7 +9,7 @@ import time
 
 from . import graphtec
 from .bluetooth import Candidate, confirm_firmware, select_candidate
-from .transport import NotFound, Transport, TransportError
+from .transport import MAX_REPLY_BYTES, NotFound, Transport, TransportError
 
 DEFAULT_CHANNEL = 1
 # Silhouette Studio 5.0.556.1, captured on 2026-11-21: the Cameo 4 took
@@ -338,6 +338,8 @@ class ClassicTransport(Transport):
         return True
 
     def write(self, data):
+        if self._socket is None:
+            raise TransportError("Bluetooth Classic transport is closed.")
         try:
             self._socket.settimeout(30)
             self._socket.sendall(data)
@@ -347,6 +349,8 @@ class ClassicTransport(Transport):
         return len(data)
 
     def read(self, size=64, timeout_ms=10000):
+        if self._socket is None:
+            raise TransportError("Bluetooth Classic transport is closed.")
         deadline = time.monotonic() + timeout_ms / 1000
         while True:
             end = self._buffer.find(graphtec.CMD_ETX) + 1
@@ -356,11 +360,13 @@ class ClassicTransport(Transport):
                 return reply
             remaining = deadline - time.monotonic()
             if remaining <= 0:
+                self._buffer.clear()
                 raise ReplyTimeout("Bluetooth Classic reply timed out.")
             try:
                 self._socket.settimeout(remaining)
                 chunk = self._socket.recv(size)
             except TimeoutError as exc:
+                self._buffer.clear()
                 raise ReplyTimeout("Bluetooth Classic reply timed out.") from exc
             except OSError as exc:
                 kind = LinkDropped if exc.errno in _DROPPED else TransportError
@@ -368,6 +374,9 @@ class ClassicTransport(Transport):
             if not chunk:
                 raise LinkDropped("Bluetooth Classic cutter disconnected.")
             self._buffer.extend(chunk)
+            if len(self._buffer) > MAX_REPLY_BYTES:
+                self._buffer.clear()
+                raise TransportError("Bluetooth Classic cutter sent an oversized reply without ETX.")
 
     def close(self):
         if self._socket is not None:

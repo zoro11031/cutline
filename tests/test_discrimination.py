@@ -19,7 +19,7 @@ import io
 import unittest
 from unittest import mock
 
-from cutline import (actions, calibration, config, corner_test, design_tools, pixscan, cutters, editor_model, graphtec, job, regmarks, rfcomm, sheet,
+from cutline import (actions, calibration, config, corner_test, design_tools, importer, materials, pixscan, cutters, editor_model, graphtec, job, regmarks, rfcomm, sheet,
                          starting_guide, sticker_print, testcut, tooling, transport, verify)
 
 
@@ -298,6 +298,18 @@ CASES += (
      ["tests.test_guards.TestLockedObjectGuard"]),
     (editor_model, "has_locked", lambda *_: True, "locked object guard always blocks edits",
      ["tests.test_guards.TestLockedObjectGuard"]),
+    (importer, "_UNSAFE_XML_DTD", type("_Never", (), {"search": staticmethod(lambda _s: None)})(),
+     "SVG XML DTD guard never rejects",
+     ["tests.test_guards.TestPhase2SecurityAndStabilityGuards.test_svg_entity_declarations_and_exponential_use_clones_are_refused"]),
+    (importer, "_UNSAFE_XML_DTD", type("_Always", (), {"search": staticmethod(lambda _s: True)})(),
+     "SVG XML DTD guard rejects every SVG",
+     ["tests.test_guards.TestPhase2SecurityAndStabilityGuards.test_svg_entity_declarations_and_exponential_use_clones_are_refused"]),
+    (materials.Material, "autoblade_depth", property(lambda self: None if self.depth_mm is None else max(0, min(10, round(self.depth_mm * 10)))),
+     "pen material emits AutoBlade depth",
+     ["tests.test_guards.TestPhase1SafetyGuards.test_sketch_pen_emits_no_autoblade_tap_and_pen_depth_is_cleared"]),
+    (materials.Material, "autoblade_depth", property(lambda self: None),
+     "blade material never emits AutoBlade depth",
+     ["tests.test_templates.TestMaterials"]),
 )
 
 try:

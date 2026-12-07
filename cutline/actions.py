@@ -66,7 +66,7 @@ def stage_note(count: int, total: int, force: int, speed: int,
             f"{span(count + 1, total, False)} at force {force}, speed {speed}.")
 
 
-def stage_passes(groups) -> tuple[CutGroup, ...]:
+def stage_passes(groups, *, device=None) -> tuple[CutGroup, ...]:
     """Split each group whose settings ask for light first passes into a
     light group and a full group over the same paths, light first.
 
@@ -76,10 +76,10 @@ def stage_passes(groups) -> tuple[CutGroup, ...]:
     copied onto a second colour."""
     staged = []
     for group in groups:
-        s = group.settings
+        s = group.settings.clamped(device) if device is not None else group.settings
         count = s.light_passes
         if not count:
-            staged.append(group)
+            staged.append(dataclasses.replace(group, settings=s))
             continue
         problem = light_pass_problem(group.key, s)
         if problem:
@@ -89,6 +89,10 @@ def stage_passes(groups) -> tuple[CutGroup, ...]:
                                     speed=s.speed if s.light_speed is None else s.light_speed)
         full = dataclasses.replace(s, passes=s.passes - count, light_passes=0)
         warnings = group.warnings
+        if device is not None:
+            warnings += tuple(w for w in light.warnings(device) if w not in warnings)
+            light = light.clamped(device)
+            full = full.clamped(device)
         if light.force > full.force or light.speed > full.speed:
             warnings += ("the light passes are not lighter than the full passes",)
         staged.append(CutGroup(f"{group.key} · light passes", group.preset, light, group.paths, warnings))
