@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QApplication,
                                QListWidgetItem, QMenu, QMessageBox, QPlainTextEdit, QSizePolicy, QSpinBox, QSplitter,
                                QStackedWidget, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QToolButton, QVBoxLayout, QWidget, QWidgetAction)
 
-from . import (config, design_text, design_tools, editor_model as model, geometry, graphtec, importer, path_edit, pixscan, regmarks,
+from . import (config, design_text, design_tools, editor_model as model, geometry, graphtec, importer, path_edit, pixscan, presets, regmarks,
                transforms,
                sticker_assets,
                sticker_print, sticker_trace, template)
@@ -3252,6 +3252,7 @@ class Design(QWidget):
         options.setMenu(menu)
         options.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         header.addWidget(options)
+        layout.addWidget(self.layers_box())
         layout.addLayout(header)
         self.objects = ObjectsList()
         self.objects.reordered.connect(self.reorder_objects)
@@ -3286,6 +3287,181 @@ class Design(QWidget):
 
         pane.setMinimumHeight(120)
         return pane
+
+    LAYER_OVERRIDE_LABELS = {"force": "Force", "speed": "Speed", "depth": "Blade depth", "passes": "Passes"}
+
+    def layers_box(self):
+        """Illustrator-style layers, as the GTK Design has them. Each sends with
+        its own material, tool holder and overrides; the list order is the cut
+        order; new objects go on the selected layer. A layer's eye and lock sit
+        over its objects' own without changing them."""
+        self.current_layer = None
+        box = QWidget()
+        layout = QVBoxLayout(box)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(4)
+        header = QHBoxLayout()
+        header.setContentsMargins(4, 0, 0, 0)
+        header.addWidget(styled_label("Layers", role="panelTitle"))
+        header.addStretch(1)
+        self.new_layer_button = button("New Layer", lambda: self.change_layers(self.new_layer))
+        header.addWidget(self.new_layer_button)
+        layout.addLayout(header)
+        self.layer_rows = QListWidget()
+        self.layer_rows.setAccessibleName("Layer list")
+        self.layer_rows.setMaximumHeight(110)
+        self.layer_rows.currentItemChanged.connect(self.select_layer)
+        self.layer_rows.itemChanged.connect(self.toggle_layer_visibility)
+        layout.addWidget(self.layer_rows)
+        details = self.layer_details = QWidget()
+        form = QFormLayout(details)
+        form.setContentsMargins(4, 0, 0, 0)
+        self.layer_name = QLineEdit()
+        self.layer_name.setAccessibleName("Layer name")
+        self.layer_name.editingFinished.connect(lambda: self.edit_layer(name=self.layer_name.text()))
+        form.addRow("Name", self.layer_name)
+        self.layer_material = QComboBox()
+        self.layer_material.setAccessibleName("Layer material")
+        self.layer_material.addItem("Send's current settings", "")
+        # shortcut: lists the default cutter's materials; Send flags one its cutter lacks.
+        for name in sorted(presets.all_presets()):
+            self.layer_material.addItem(name, name)
+        self.layer_material.currentIndexChanged.connect(
+            lambda _i: self.edit_layer(material=self.layer_material.currentData()))
+        form.addRow("Material", self.layer_material)
+        self.layer_holder = QComboBox()
+        self.layer_holder.setAccessibleName("Layer tool holder")
+        for label, slot in (("The material's", None), ("1", 1), ("2", 2)):
+            self.layer_holder.addItem(label, slot)
+        self.layer_holder.currentIndexChanged.connect(
+            lambda _i: self.edit_layer(holder=self.layer_holder.currentData()))
+        form.addRow("Tool holder", self.layer_holder)
+        self.layer_cut = QCheckBox("Cut this layer")
+        self.layer_cut.toggled.connect(lambda on: self.edit_layer(cut=on))
+        self.layer_lock = QCheckBox("Lock this layer")
+        self.layer_lock.toggled.connect(lambda on: self.edit_layer(locked=on))
+        flags = QHBoxLayout()
+        flags.addWidget(self.layer_cut)
+        flags.addWidget(self.layer_lock)
+        form.addRow(flags)
+        self.layer_overrides = {}
+        for field, label in self.LAYER_OVERRIDE_LABELS.items():
+            low, high = model.LAYER_OVERRIDES[field]
+            use = QCheckBox(label)
+            use.setToolTip(f"Set {label.lower()} for this layer instead of the material's")
+            value = QSpinBox()
+            value.setRange(low, high)
+            value.setAccessibleName(f"Layer {label.lower()}")
+            use.toggled.connect(lambda _on: self.edit_layer(overrides=self.layer_override_values()))
+            value.valueChanged.connect(lambda _v: self.edit_layer(overrides=self.layer_override_values()))
+            form.addRow(use, value)
+            self.layer_overrides[field] = (use, value)
+        actions_row = QHBoxLayout()
+        self.move_to_layer_button = button("Move Selection Here", self.move_selection_to_layer)
+        self.move_to_layer_button.setToolTip("Put the selected objects on this layer")
+        actions_row.addWidget(self.move_to_layer_button)
+        for label, tip, step in (("Up", "Cut this layer earlier", -1), ("Down", "Cut this layer later", 1)):
+            shift = button(label, lambda s=step: self.change_layers(lambda p: model.move_layer(p, self.current_layer, s)))
+            shift.setToolTip(tip)
+            actions_row.addWidget(shift)
+        remove = button("Remove", lambda: self.change_layers(lambda p: model.remove_layer(p, self.current_layer)))
+        remove.setToolTip("Remove the layer; its objects stay, on no layer")
+        actions_row.addWidget(remove)
+        form.addRow(actions_row)
+        details.setVisible(False)
+        layout.addWidget(details)
+        return box
+
+    def new_layer(self, project):
+        project, self.current_layer = model.add_layer(project)
+        return project
+
+    def change_layers(self, change):
+        """Apply a layer edit as one undoable step, or say why it was refused."""
+        try:
+            project = change(self.project)
+        except ValueError as error:
+            self.message(str(error), level="warning")
+            self.refresh_layers()
+            return
+        self.history.commit(project)
+        self.refresh(self.selection())
+
+    def edit_layer(self, **changes):
+        if self.current_layer is None or self.loading:  # signals fire while the list is still being built
+            return
+        if "name" in changes:
+            changes["name"] = changes["name"].strip()
+            if changes["name"] == self.current_layer:
+                return
+        old = self.current_layer
+
+        def change(project):
+            project = model.update_layer(project, old, **changes)
+            self.current_layer = changes.get("name", old)
+            return project
+        self.change_layers(change)
+
+    def layer_override_values(self):
+        return tuple((field, value.value()) for field, (use, value) in self.layer_overrides.items() if use.isChecked())
+
+    def move_selection_to_layer(self):
+        indices = self.selection()
+        if self.current_layer is None or not indices:
+            self.message("Select objects and a layer first.", level="warning")
+            return
+        if self.refuse_locked(indices):
+            return
+        self.change_layers(lambda p: model.move_to_layer(p, indices, self.current_layer))
+
+    def select_layer(self, item, _previous=None):
+        if self.loading:
+            return
+        self.current_layer = item.data(Qt.ItemDataRole.UserRole) if item is not None else None
+        self.refresh_layers()
+
+    def toggle_layer_visibility(self, item):
+        if self.loading:
+            return
+        name = item.data(Qt.ItemDataRole.UserRole)
+        shown = item.checkState() == Qt.CheckState.Checked
+        self.change_layers(lambda p: model.update_layer(p, name, visible=shown))
+
+    def refresh_layers(self):
+        prev, self.loading = self.loading, True
+        try:
+            layers = model.layer_list(self.project)
+            if self.current_layer not in {layer.name for layer in layers}:
+                self.current_layer = None
+            self.layer_rows.clear()
+            for layer in layers:
+                label = f"{layer.name} · {model.layer_summary(layer)}" + (" · locked" if layer.locked else "")
+                item = QListWidgetItem(label)
+                item.setData(Qt.ItemDataRole.UserRole, layer.name)
+                item.setToolTip("Untick to hide the layer; its objects keep their own eye")
+                item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+                item.setCheckState(Qt.CheckState.Checked if layer.visible else Qt.CheckState.Unchecked)
+                self.layer_rows.addItem(item)
+                if layer.name == self.current_layer:
+                    self.layer_rows.setCurrentItem(item)
+            current = next((layer for layer in layers if layer.name == self.current_layer), None)
+            self.layer_details.setVisible(current is not None)
+            if current is not None:
+                self.layer_name.setText(current.name)
+                if self.layer_material.findData(current.material) < 0:  # from a file: show it, never a stand-in
+                    self.layer_material.addItem(f"{current.material} (not saved here)", current.material)
+                self.layer_material.setCurrentIndex(self.layer_material.findData(current.material))
+                self.layer_holder.setCurrentIndex(self.layer_holder.findData(current.holder))
+                self.layer_cut.setChecked(current.cut)
+                self.layer_lock.setChecked(current.locked)
+                chosen = dict(current.overrides)
+                for field, (use, value) in self.layer_overrides.items():
+                    use.setChecked(field in chosen)
+                    value.setEnabled(field in chosen)
+                    if field in chosen:
+                        value.setValue(chosen[field])
+        finally:
+            self.loading = prev
 
     @staticmethod
     def transform_row(widgets):
@@ -3887,6 +4063,7 @@ class Design(QWidget):
         self.commit_shapes(updated, self.selection())
 
     def refresh(self, selection):
+        self.refresh_layers()
         prev, self.loading = self.loading, True
         self.objects.clear()
         shapes = self.project.shapes
@@ -3915,8 +4092,11 @@ class Design(QWidget):
             shape = shapes[index]
             display = model.object_display_name(shapes, index, unit=self.unit)
             details = f" · Tool {shape.holder}" if shape.holder else ""
+            # The layer's eye and lock sit over the object's own, which stay as set.
+            layer_note = ((" · Layer hidden" if shape.visible and not model.shown(self.project, shape) else "") +
+                          (" · Layer locked" if not shape.locked and model.locked(self.project, shape) else ""))
             tip = display + (f" · Group {shape.group}" if shape.group else "") + details + (
-                " · Locked" if shape.locked else "")
+                " · Locked" if shape.locked else "") + layer_note
             item = QListWidgetItem(f"{display}{details}")
             item.setToolTip(tip)
             item.setData(Qt.ItemDataRole.UserRole, ("shape", index))
@@ -4281,7 +4461,13 @@ class Design(QWidget):
 
     def commit_shapes(self, shapes, selection):
         shapes = tuple(shapes)
-        self.history.commit(replace(self.history.current, shapes=shapes))
+        project = replace(self.history.current, shapes=shapes)
+        existing = {id(shape) for shape in self.history.current.shapes}
+        fresh = [i for i, shape in enumerate(shapes) if id(shape) not in existing and not shape.layer]
+        if (getattr(self, "current_layer", None) and len(shapes) > len(self.history.current.shapes) and fresh and
+                self.current_layer in {layer.name for layer in model.layer_list(project)}):
+            project = model.move_to_layer(project, fresh, self.current_layer)  # new objects join it
+        self.history.commit(project)
         self.refresh(selection)
 
     def styled(self, shape):

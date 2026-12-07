@@ -2716,6 +2716,49 @@ class TestQtDesignEditor(unittest.TestCase):
         self.assertTrue(design.refuse_locked((1,)), "a locked layer refuses edits to its objects")
         self.assertFalse(design.project.shapes[1].locked)
 
+    def test_layers_list_sets_material_overrides_and_keeps_object_eyes(self):
+        design = self.editor(editor_model.Project(279.4, 215.9, (editor_model.Shape("Rectangle", 20, 20, 30, 30),)))
+        self.assertTrue(design.layer_details.isHidden(), "no layer chosen: nothing to edit")
+        design.new_layer_button.click()
+        self.assertEqual(design.current_layer, "Layer 1")
+        self.assertFalse(design.layer_details.isHidden())
+        design.layer_material.setCurrentIndex(design.layer_material.findData("Cardstock"))
+        use, value = design.layer_overrides["force"]
+        use.setChecked(True)
+        value.setValue(7)
+        design.select((0,))
+        design.move_to_layer_button.click()
+        layer, = design.project.layers
+        self.assertEqual((layer.material, layer.overrides), ("Cardstock", (("force", 7),)))
+        self.assertEqual(design.project.shapes[0].layer, "Layer 1")
+        self.assertEqual(design.layer_rows.item(0).text(), "Layer 1 · Cardstock · force 7")
+
+        design.add_default_shape()
+        self.assertEqual(design.project.shapes[-1].layer, "Layer 1", "a new object goes on the chosen layer")
+        design.commit_shapes((replace(design.project.shapes[0], visible=False), *design.project.shapes[1:]), ())
+        design.layer_rows.item(0).setCheckState(qt_gui.Qt.CheckState.Unchecked)
+        self.assertEqual([shape.visible for shape in design.project.shapes], [False, True],
+                         "hiding the layer leaves each object's own eye as it was")
+        self.assertEqual(design.project.artwork().paths, (), "a hidden layer sends nothing")
+        self.assertIn("Layer hidden", design.objects.item(1).toolTip())
+        design.layer_rows.item(0).setCheckState(qt_gui.Qt.CheckState.Checked)
+        self.assertEqual([shape.visible for shape in design.project.shapes], [False, True],
+                         "showing the layer again keeps the object hidden on its own hidden")
+        design.layer_lock.setChecked(True)
+        self.assertFalse(design.project.shapes[1].locked)
+        self.assertTrue(design.refuse_locked((1,)), "a locked layer refuses edits to its objects")
+        design.layer_name.setText("Kiss")
+        design.layer_name.editingFinished.emit()
+        self.assertEqual({shape.layer for shape in design.project.shapes}, {"Kiss"})
+
+    def test_a_layer_material_not_saved_here_is_shown_not_replaced(self):
+        design = self.editor(editor_model.Project(
+            279.4, 215.9, (editor_model.Shape("Rectangle", 20, 20, 30, 30, layer="Die"),),
+            layers=(editor_model.Layer("Die", material="Lost material"),)))
+        design.layer_rows.setCurrentRow(0)
+        self.assertEqual(design.layer_material.currentText(), "Lost material (not saved here)")
+        self.assertEqual(design.project.layers[0].material, "Lost material", "showing it must not change it")
+
     def test_a_closed_design_leaves_no_widgets_behind(self):
         # Each Design once left a hidden Place Image button and the toolbox's "Select" label alive, unparented.
         from cutline import qt_design
