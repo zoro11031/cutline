@@ -756,6 +756,8 @@ class TestRealWorldSvgSyntax(unittest.TestCase):
         self.assertEqual(art.paths[2].stroke, "#00ff00")
 
     def test_unsupported_css_still_warns(self):
+        """PASSES ON BASE: pins existing behaviour. Before this merge every <style> rule warned; now that simple
+        rules are applied, this keeps the rules the importer still cannot interpret warning as before."""
         for css in (
                 '@media print { .a { display: none; } }',
                 '.parent .child { stroke: red; }',
