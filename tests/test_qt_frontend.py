@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest import mock
 
-from cutline import cli, corner_test, cutters, editor_model, job, materials, path_edit, presets, sticker_trace, transport
+from cutline import actions, cli, corner_test, cutters, editor_model, job, materials, path_edit, presets, sticker_trace, transport
 from tests.test_vector_editing import compound_project
 from tests.test_sticker_print import make_image
 
@@ -928,6 +928,25 @@ class TestQtFrontend(unittest.TestCase):
         window.review_design(design.project, editor_model.ALL_ACTIONS)
         window.refresh_send()
         self.assertFalse(window.group_box.isHidden(), "grouped artwork shows its groups")
+
+    def test_a_design_layers_settings_fill_sends_groups_and_reach_the_cut(self):
+        from dataclasses import replace
+
+        window = self.window
+        window.open_design()
+        design = window.design
+        shapes = (editor_model.Shape("Rectangle", 20, 20, 30, 30, layer="Kiss"),
+                  editor_model.Shape("Ellipse", 80, 20, 30, 30, layer="Die"))
+        layers = (editor_model.Layer("Die", material="Cardstock", holder=2, overrides=(("force", 7),)),
+                  editor_model.Layer("Kiss", material="Lost material"))
+        window.review_design(replace(design.project, shapes=shapes, layers=layers), "Cut")
+        window.refresh_send()
+        self.assertEqual(window.group_assignments(), (
+            actions.Assignment("Die", "Cardstock", 2, (("force", 7),)),),
+            "a layer whose material is not saved here is not sent with other settings")
+        titles = [window.group_layout.itemAt(i).widget().title() for i in range(window.group_layout.count())]
+        self.assertIn("Die · 1 paths · layer sets force 7", titles)
+        self.assertIn("Kiss · 1 paths · material 'Lost material' is not saved here; choose one", titles)
 
     def send_shortcut(self, keys):
         from PySide6.QtGui import QKeySequence

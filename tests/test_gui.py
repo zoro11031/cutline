@@ -1440,6 +1440,25 @@ class TestDesignWorkspace(unittest.TestCase):
         shape, = design.project.shapes
         self.assertEqual((shape.kind, shape.sticker.name), ('Sticker', 'sticker.png'))
 
+    def test_a_design_layers_settings_fill_sends_rows_and_reach_the_cut(self):
+        from cutline import actions, editor_model
+
+        win = self.make_window()
+        win.on_edit_template()
+        shapes = (editor_model.Shape('Rectangle', 20, 20, 30, 30, layer='Kiss'),
+                  editor_model.Shape('Ellipse', 80, 20, 30, 30, layer='Die'))
+        layers = (editor_model.Layer('Die', material='Cardstock', holder=2, overrides=(('force', 7),)),
+                  editor_model.Layer('Kiss', material='Lost material'))
+        win.review_design(editor_model.Project(279.4, 215.9, shapes, layers=layers), 'Cut')
+        win._refresh_send_groups()
+        self.assertEqual(win._active_send_mode(), 'layer')
+        self.assertEqual(win._group_assignments(), (
+            actions.Assignment('Die', 'Cardstock', 2, (('force', 7),)),),
+            'a layer whose material is not saved here is not sent with other settings')
+        rows = {key: row for key, row, *_ in win._send_rows}
+        self.assertIn('layer sets force 7', rows['Die'].get_subtitle())
+        self.assertIn("material 'Lost material' is not saved here", rows['Kiss'].get_subtitle())
+
     def test_opening_multilayer_css_svg_in_design_carries_layers_and_name_to_send(self):
         sticker_svg = """<svg xmlns="http://www.w3.org/2000/svg"
             xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
@@ -3909,7 +3928,8 @@ class TestOpenDialogs(unittest.TestCase):
             position.get_value.return_value = order
             return key, None, enabled, preset, slot, position
 
-        window = types.SimpleNamespace(_text=lambda value: value, _send_rows=[
+        window = types.SimpleNamespace(_text=lambda value: value, _send_overrides={},
+                                       _active_send_mode=lambda: "layer", _send_rows=[
             row("Cut", True, "Plain paper test", 1, 3),
             row("Guide", False, "Plain paper test", 0, 2),
             row("Score", True, "Pen, no blade", 2, 1),

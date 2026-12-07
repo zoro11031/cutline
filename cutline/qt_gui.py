@@ -135,6 +135,7 @@ class Window(QMainWindow):
         self.guide = starting_guide.Guide(config.CONFIG_DIR / "material-test.json")
         self.group_rows = {}
         self.group_choices = {}
+        self.group_overrides = {}
         self.pages = {}
         self.controls = {}
         self.blade = {}
@@ -1504,8 +1505,10 @@ class Window(QMainWindow):
             self.select("layout_preset", "")
         self.use_artwork(None, "", kind=sources.CARD)
 
-    def use_artwork(self, drawing, label, send_mode="simple", group_defaults=None, *, kind=None):
+    def use_artwork(self, drawing, label, send_mode="simple", group_defaults=None, *, kind=None,
+                    group_overrides=None):
         self.artwork = drawing
+        self.group_overrides = group_overrides or {}
         self.source_kind = kind or (sources.CARD if drawing is None else sources.CUT_FILE)
         self.source_name = label
         self.clear_scan_result()
@@ -1544,24 +1547,30 @@ class Window(QMainWindow):
             groups = actions.group_paths(self.artwork.paths, mode)
             saved = self.group_choices.get(mode, {})
             for number, (key, paths) in enumerate(groups.items(), 1):
-                box = QGroupBox(f"{key} · {len(paths)} paths")
-                self.group_layout.addWidget(box)
-                form = Form(box)
                 enabled, profile, holder, order = saved.get(
                     key, (False, actions.CURRENT_SETTINGS, None, number))
-                holder_profiles = actions.HOLDER_SETTINGS.values()
+                profiles = (actions.CURRENT_SETTINGS, *actions.HOLDER_SETTINGS.values(),
+                            *sorted(presets.all_presets(self.choice("cutter"))))
+                extra = self.group_overrides.get(key) if mode == "layer" else None
+                title = f"{key} · {len(paths)} paths" + (
+                    f" · layer sets {actions.describe_overrides(extra)}" if extra else "")
+                if profile not in profiles:  # never cut a missing material with other settings unseen
+                    enabled = False
+                    title += f" · material {profile!r} is not saved here; choose one"
+                box = QGroupBox(title)
+                self.group_layout.addWidget(box)
+                form = Form(box)
                 self.group_rows[key] = (
                     form.check("Send this group", enabled, self.rebuild),
-                    form.choice("Preset", (actions.CURRENT_SETTINGS, *holder_profiles,
-                                           *sorted(presets.all_presets(self.choice("cutter")))),
-                                profile, self.rebuild),
+                    form.choice("Preset", profiles, profile, self.rebuild),
                     form.choice("Tool holder", {None: "Use preset", 1: "1", 2: "2"}, holder, self.rebuild),
                     form.number("Send order", order, 1, len(groups), changed=self.rebuild))
         self.rebuild()
 
     def group_assignments(self):
         rows = sorted(self.group_rows.items(), key=lambda item: item[1][-1].value())
-        return tuple(actions.Assignment(key, profile.currentData(), holder.currentData())
+        overrides = self.group_overrides if self.rendered_group_mode == "layer" else {}
+        return tuple(actions.Assignment(key, profile.currentData(), holder.currentData(), overrides.get(key, ()))
                      for key, (enabled, profile, holder, _) in rows if enabled.isChecked())
 
     def blade_values(self):
@@ -3448,11 +3457,12 @@ class Window(QMainWindow):
                 self.controls["separate_insets"].setChecked(marks.insets_mm is not None)
                 for key, value in zip(INSET_KEYS, marks.insets_mm or ()):
                     self.controls[key].setValue(value)
-        groups = editor_model.holder_defaults(artwork)
+        groups = editor_model.send_defaults(project, artwork)
         grouped = groups or action == editor_model.ALL_ACTIONS
         name = (self.design.path.name if self.design is not None and self.design.path
                 else (getattr(self.design, "source", None) or "Untitled"))
-        self.use_artwork(artwork, name, "layer" if grouped else "simple", groups, kind=sources.DESIGN)
+        self.use_artwork(artwork, name, "layer" if grouped else "simple", groups, kind=sources.DESIGN,
+                         group_overrides=editor_model.send_overrides(project, artwork))
         self.leave_design()
         self.tabs.setCurrentIndex(self.tab("Send"))
 

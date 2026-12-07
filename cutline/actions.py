@@ -18,6 +18,8 @@ class Assignment:
     key: str
     preset: str = CURRENT_SETTINGS
     holder: int | None = None
+    # (field, value) pairs a design's layer sets over the preset, e.g. (("force", 25),)
+    overrides: tuple[tuple[str, int], ...] = ()
 
 
 @dataclasses.dataclass(frozen=True)
@@ -33,6 +35,11 @@ class CutGroup:
         depth = f", AutoBlade {s.depth}" if s.depth is not None else ""
         return (f"{self.preset.name}, holder {s.holder}, force {s.force}, "
                 f"speed {s.speed}, {s.passes} pass(es){depth}")
+
+
+def describe_overrides(overrides) -> str:
+    """A layer's overrides as Send shows them: "force 25, passes 2"."""
+    return ", ".join(f"{field} {value}" for field, value in overrides)
 
 
 def light_pass_problem(key: str, settings: CutSettings) -> str | None:
@@ -162,6 +169,8 @@ def resolve(paths, mode, assignments, preset, current, device, holder_profiles=N
             settings = current if item.preset == CURRENT_SETTINGS else group_preset.cut_settings()
             if item.holder is not None:
                 settings = dataclasses.replace(settings, holder=item.holder)
+        if item.overrides:
+            settings = dataclasses.replace(settings, **dict(item.overrides))
         if manual_depth and settings.holder == 1:
             settings = dataclasses.replace(settings, depth=None)
         # A change of settings can adjust an installed AutoBlade between cuts,

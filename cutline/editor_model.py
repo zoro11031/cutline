@@ -739,6 +739,52 @@ def pattern_image(encoded):
     return sticker_assets._image(encoded)
 
 
+# What a layer may change over its material, with the range each accepts:
+# the values Send's blade panel shows. Unknown fields are refused on load.
+LAYER_OVERRIDES = {"force": (1, 33), "speed": (1, 30), "depth": (0, 10), "passes": (1, graphtec.MAX_PASSES)}
+
+
+@dataclass(frozen=True)
+class Layer:
+    """A layer of objects with what it cuts with, as Studio's Send by Layer.
+
+    Objects name their layer in `Shape.layer`. `material` is a saved
+    material preset ("" for Send's current blade settings), `overrides` are
+    (field, value) pairs from LAYER_OVERRIDES applied over it, and the
+    layer's place in `Project.layers` is its cut order. A hidden layer or one
+    whose `cut` is off sends nothing."""
+    name: str
+    visible: bool = True
+    locked: bool = False
+    cut: bool = True
+    material: str = ""
+    holder: int | None = None
+    overrides: tuple[tuple[str, int], ...] = ()
+
+
+def layer_problem(layer) -> str | None:
+    """Why a layer is not one a project can hold, or None."""
+    if not (isinstance(layer.name, str) and layer.name == layer.name.strip() and
+            0 < len(layer.name) <= 100 and "\0" not in layer.name):
+        return "A layer needs a name of 1 to 100 characters."
+    if not all(type(value) is bool for value in (layer.visible, layer.locked, layer.cut)):
+        return f"Layer {layer.name!r} has an invalid setting."
+    if not (isinstance(layer.material, str) and len(layer.material) <= 100 and "\0" not in layer.material):
+        return f"Layer {layer.name!r} has an invalid material name."
+    if not (layer.holder is None or (type(layer.holder) is int and layer.holder in (1, 2))):
+        return f"Layer {layer.name!r} can use tool holder 1 or 2."
+    fields = [field for field, _ in layer.overrides]
+    if len(set(fields)) != len(fields):
+        return f"Layer {layer.name!r} overrides a setting twice."
+    for field, value in layer.overrides:
+        low, high = LAYER_OVERRIDES.get(field, (None, None))
+        if low is None:
+            return f"Layer {layer.name!r} cannot override {field!r}."
+        if type(value) is not int or not low <= value <= high:
+            return f"Layer {layer.name!r}: {field} must be a whole number from {low} to {high}."
+    return None
+
+
 def stroke_color(value):
     if value == "":
         return value
@@ -748,9 +794,9 @@ def stroke_color(value):
     return canonical.lower()
 
 
-def artwork(shapes, width, height, action="Cut"):
+def artwork(shapes, width, height, action="Cut", layers=()):
     paths = []
-    for shape in shapes:
+    for shape in live_shapes(shapes, layers):
         if not shape.visible or shape.action == "None":
             continue
         if action not in (shape.action, ALL_ACTIONS):
@@ -763,6 +809,12 @@ def artwork(shapes, width, height, action="Cut"):
     return importer.Imported(tuple(paths), width, height,
                              "Template editor", "editor coordinates in millimetres",
                              page_size_mm=(width, height), use_document_page=True)
+
+
+def live_shapes(shapes, layers=()):
+    """The objects Send sees: none from a hidden layer or one set not to cut."""
+    off = {layer.name for layer in layers if not (layer.visible and layer.cut)}
+    return tuple(shape for shape in shapes if shape.layer.strip() not in off) if off else tuple(shapes)
 
 
 def holder_defaults(drawing):
@@ -791,6 +843,43 @@ class Registration:
                               self.thickness_mm, self.pattern, insets_mm=self.insets_mm)
 
 
+def send_defaults(project, drawing):
+    """Send's layer rows for a design: each layer the project lists sends with its
+    material and holder, in the project's layer order; the rest as holder_defaults.
+    A shape's own tool holder still picks that holder's settings."""
+    defaults = holder_defaults(drawing)
+    if not project.layers:
+        return defaults
+    rank = {layer.name: number for number, layer in enumerate(project.layers)}
+    by_name = {layer.name: layer for layer in project.layers}
+    labels = set(actions.HOLDER_SETTINGS.values())
+    keys = sorted(actions.group_paths(drawing.paths, "layer"), key=lambda key: rank.get(_layer_of(key, labels), len(rank)))
+    rows = {}
+    for position, key in enumerate(keys, 1):
+        name = _layer_of(key, labels)
+        layer = by_name.get(name)
+        if name != key:  # a shape-level holder: that holder's settings, as before
+            rows[key] = (True, key.rsplit(" / ", 1)[-1], None, position)
+        elif layer is None:
+            rows[key] = (True, actions.CURRENT_SETTINGS, None, position)
+        else:
+            rows[key] = (True, layer.material or actions.CURRENT_SETTINGS, layer.holder, position)
+    return rows
+
+
+def send_overrides(project, drawing):
+    """The overrides each of Send's layer groups carries from its project layer."""
+    by_name = {layer.name: layer.overrides for layer in project.layers if layer.overrides}
+    labels = set(actions.HOLDER_SETTINGS.values())
+    return {key: by_name[name] for key in actions.group_paths(drawing.paths, "layer")
+            if (name := _layer_of(key, labels)) in by_name}
+
+
+def _layer_of(key, labels):
+    head, separator, tail = key.rpartition(" / ")
+    return head if separator and tail in labels else key
+
+
 @dataclass(frozen=True)
 class Project:
     width: float
@@ -799,9 +888,10 @@ class Project:
     registration: Registration | None = None
     mat: str = "auto"
     guides: tuple[tuple[str, float], ...] = ()
+    layers: tuple[Layer, ...] = ()
 
     def artwork(self, action="Cut"):
-        return artwork(self.shapes, self.width, self.height, action)
+        return artwork(self.shapes, self.width, self.height, action, self.layers)
 
 
 def send_action(shapes):
@@ -823,9 +913,10 @@ def send_handoff(project, origin, applied):
     as the second item)."""
     if project == applied or (applied is None and project == origin):
         return "keep", None
-    if any(shape.visible and shape.sticker for shape in project.shapes):
+    shapes = live_shapes(project.shapes, project.layers)
+    if any(shape.visible and shape.sticker for shape in shapes):
         return "stickers", None
-    action = send_action(project.shapes)
+    action = send_action(shapes)
     if action is None:
         if applied is not None:
             return "invalid", "No cut paths in this design. Add a cut path or undo the last edit."
@@ -883,6 +974,8 @@ def project_version(project):
         version = 10
     if project.registration and project.registration.insets_mm:
         version = 11
+    if project.layers:
+        version = 12
     return version
 
 
@@ -918,6 +1011,9 @@ def project_document(project):
                 "mat": project.mat, "objects": objects}
     if project.guides:
         document["guides"] = [list(g) for g in project.guides]
+    if project.layers:
+        document["layers"] = [dict(asdict(layer), overrides=[list(pair) for pair in layer.overrides])
+                              for layer in project.layers]
     return document
 
 
@@ -1154,7 +1250,7 @@ def _valid_handles(handles, count):
 
 def load_project(path, legacy_registration=None):
     document = json.loads(path.read_text(encoding="utf-8"))
-    if not isinstance(document, dict) or document.get("version") not in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11):
+    if not isinstance(document, dict) or document.get("version") not in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12):
         raise ValueError("Unsupported template project version.")
     page = document.get("page_mm")
     if not isinstance(page, list) or len(page) != 2 or not all(_number(v, 1) for v in page):
@@ -1189,6 +1285,7 @@ def load_project(path, legacy_registration=None):
             for guide in guides_data):
         raise ValueError("Invalid template guides.")
     guides = tuple((axis, float(position)) for axis, position in guides_data)
+    layers = _document_layers(document)
     shapes = document.get("shapes" if legacy else "objects")
     if not isinstance(shapes, list):
         raise ValueError("Missing template shapes.")
@@ -1267,7 +1364,32 @@ def load_project(path, legacy_registration=None):
         if not valid:
             raise ValueError("Invalid template shape.")
         result.append(shape)
-    return Project(*page, tuple(result), registration, mat, guides=guides)
+    return Project(*page, tuple(result), registration, mat, guides=guides, layers=layers)
+
+
+def _document_layers(document):
+    data = document.get("layers", [])
+    if data and document["version"] < 12:
+        raise ValueError("Layer settings need template project version 12.")
+    if not isinstance(data, list):
+        raise ValueError("Invalid template layers.")
+    layers = []
+    for item in data:
+        try:
+            if not isinstance(item, dict) or "name" not in item or not item.keys() <= Layer.__dataclass_fields__.keys():
+                raise TypeError("incomplete layer")
+            overrides = item.get("overrides", [])
+            if not isinstance(overrides, list) or not all(isinstance(pair, list) and len(pair) == 2 for pair in overrides):
+                raise TypeError("overrides")
+            layer = Layer(**dict(item, overrides=tuple(tuple(pair) for pair in overrides)))
+        except TypeError as error:
+            raise ValueError("Invalid template layers.") from error
+        if problem := layer_problem(layer):
+            raise ValueError(problem)
+        layers.append(layer)
+    if len({layer.name for layer in layers}) != len(layers):
+        raise ValueError("Two template layers share a name.")
+    return tuple(layers)
 
 
 def read_project(path, width, height):

@@ -715,6 +715,7 @@ class Window(Adw.ApplicationWindow):
         self._send_profiles = ()
         self._send_choices = {}
         self._send_defaults = {}
+        self._send_overrides = {}
         self._send_rows = []
         self.template_shapes = ()
         self.design = None
@@ -2039,7 +2040,9 @@ class Window(Adw.ApplicationWindow):
 
     def _group_assignments(self):
         ordered = sorted(self._send_rows, key=lambda entry: entry[-1].get_value())
-        return tuple(actions.Assignment(key, self._text(profile), holder.get_selected() or None)
+        overrides = self._send_overrides if self._active_send_mode() == "layer" else {}
+        return tuple(actions.Assignment(key, self._text(profile), holder.get_selected() or None,
+                                        overrides.get(key, ()))
                      for key, _row, enabled, profile, holder, _order in ordered if enabled.get_active())
 
     def _refresh_send_groups(self):
@@ -2073,7 +2076,13 @@ class Window(Adw.ApplicationWindow):
         for index, (key, paths) in enumerate(found.items(), 1):
             active, preset_name, slot, position = choices.get(key, (False, names[0], 0, index))
             p_unit = "path" if len(paths) == 1 else "paths"
-            row = Adw.ExpanderRow(title=key, subtitle=f"{len(paths)} {p_unit}")
+            subtitle = f"{len(paths)} {p_unit}"
+            if preset_name not in names:  # never cut a missing material with other settings unseen
+                active = False
+                subtitle += f" · material {preset_name!r} is not saved here; choose one"
+            if mode == "layer" and (extra := self._send_overrides.get(key)):
+                subtitle += f" · layer sets {actions.describe_overrides(extra)}"
+            row = Adw.ExpanderRow(title=key, subtitle=subtitle)
             enabled = _switch("Send this group", active)
             preset = _combo("Preset", names, names.index(preset_name) if preset_name in names else 0)
             holder = _combo("Tool Holder", ["Use preset", "1", "2"], slot or 0)
@@ -2817,13 +2826,13 @@ class Window(Adw.ApplicationWindow):
         return True
 
     def review_design(self, project, action):
-        from .editor_model import ALL_ACTIONS, holder_defaults
+        from .editor_model import ALL_ACTIONS, send_defaults, send_overrides
         artwork = project.artwork(action)
         if not artwork.paths or any(path.length_mm() <= 0 for path in artwork.paths):
             self.design.show_message('Draw or resize the paths before reviewing.', level='warning')
             return
         self.tuning = False
-        group_defaults = holder_defaults(artwork)
+        group_defaults = send_defaults(project, artwork)
         self.template_shapes = project.shapes
         self._suppress = True
         try:
@@ -2847,16 +2856,18 @@ class Window(Adw.ApplicationWindow):
             self._suppress = False
         design_path = getattr(self.design, 'project_path', None)
         design_name = design_path.name if design_path else (getattr(self.design, 'source_name', None) or 'Untitled')
-        self.set_artwork(artwork, design_name, group_defaults, kind=sources.DESIGN)
+        self.set_artwork(artwork, design_name, group_defaults, kind=sources.DESIGN,
+                         group_overrides=send_overrides(project, artwork))
         self.reviewed_design = project
         self.leave_design()
         self.stack.set_visible_child_name("cut")
 
-    def set_artwork(self, artwork, name, group_defaults=None, *, kind=None):
+    def set_artwork(self, artwork, name, group_defaults=None, *, kind=None, group_overrides=None):
         self.forget_sent_design()
         self.imported = artwork
         self.source_kind = kind or (sources.CARD if artwork is None else sources.CUT_FILE)
         self._send_defaults = group_defaults or {}
+        self._send_overrides = group_overrides or {}
         self.import_row.set_title(sources.headline(self.source_kind, name))
         lines = [artwork.describe(), *artwork.warnings] if artwork else ['Cut template for Silhouette Studio']
         self.import_row.set_subtitle("\n".join(lines))
