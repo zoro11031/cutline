@@ -90,6 +90,11 @@ TOOLS = tuple(tool for _title, group in TOOL_GROUPS for tool in group)
 TOOL_NAMES = tuple(tool.name for tool in TOOLS)
 
 COMMAND_ICONS = {
+    "layer": Tool("Layer", "", "A layer of objects, with what it cuts with.",
+                  (((12, 4), (21, 9), (12, 14), (3, 9), (12, 4)), ((3, 13), (12, 18), (21, 13)))),
+    "new_layer": Tool("New Layer", "", "Add a layer above the others; new objects go on it.",
+                      (((11, 4), (19, 8), (11, 12), (3, 8), (11, 4)), ((3, 12), (11, 16), (13, 15)),
+                       ((18, 13), (18, 21)), ((14, 17), (22, 17)))),
     "new": Tool("New Design", "Ctrl+N", "Start a blank design.",
                 (((6, 3), (14, 3), (18, 7), (18, 21), (6, 21), (6, 3)),
                  ((14, 3), (14, 7), (18, 7)), ((9, 13), (15, 13)), ((12, 10), (12, 16)))),

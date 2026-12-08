@@ -891,9 +891,9 @@ class DesignWorkspace:
         for label, tip, step in (('Up', 'Cut this layer earlier', -1), ('Down', 'Cut this layer later', 1)):
             self.button(actions_row, label, lambda *_, s=step: self.change_layers(
                 lambda p: editor_model.move_layer(p, self.current_layer, s))).set_tooltip_text(tip)
-        remove = self.button(actions_row, 'Remove', lambda *_: self.change_layers(
+        remove = self.button(actions_row, 'Delete Layer', lambda *_: self.change_layers(
             lambda p: editor_model.remove_layer(p, self.current_layer)))
-        remove.set_tooltip_text('Remove the layer; its objects stay, on no layer')
+        remove.set_tooltip_text('Delete the layer and its objects, as Illustrator does; Undo brings them back')
         details.append(actions_row)
         panel.append(details)
         return panel
@@ -2810,8 +2810,9 @@ class DesignWorkspace:
         project = replace(self.history.current, shapes=shapes)
         existing = {id(shape) for shape in self.history.current.shapes}
         fresh = [i for i, shape in enumerate(shapes) if id(shape) not in existing and not shape.layer]
-        if (getattr(self, 'current_layer', None) and len(shapes) > len(self.history.current.shapes) and fresh and
-                self.current_layer in {layer.name for layer in editor_model.layer_list(project)}):
+        # Only once layers are written out: until then a new object naming none is on Layer 1 already.
+        if (project.layers and getattr(self, 'current_layer', None) and len(shapes) > len(self.history.current.shapes)
+                and fresh and self.current_layer in {layer.name for layer in project.layers}):
             project = editor_model.move_to_layer(project, fresh, self.current_layer)  # new objects join it
         self.history.commit(project)
         self.refresh_objects(selection)

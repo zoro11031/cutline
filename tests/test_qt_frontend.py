@@ -576,11 +576,12 @@ class TestQtFrontend(unittest.TestCase):
         self.assertFalse(window.blade["force"].slider.isHidden())
 
     def test_generated_cards_open_in_design_as_named_cards(self):
+        # Row 0 of the panel is the layer the objects sit in, as in Illustrator's Layers panel.
         window = self.window
         window.open_design()
         design = window.design
         self.assertEqual(design.project.shapes[0].name, "Card 1")
-        self.assertTrue(design.objects.item(0).text().startswith("Card 1"))
+        self.assertTrue(design.objects.item(1).text().startswith("Card 1"))
 
     def test_send_is_one_column_with_send_to_cutter_from_any_section(self):
         window = self.window
@@ -2699,6 +2700,15 @@ class TestQtFrontend(unittest.TestCase):
 
 
 @unittest.skipIf(qt_gui is None, "Install PySide6 to run Qt frontend tests")
+def model_layer_of(project, shape):
+    return editor_model.layer_of(project, shape)
+
+
+def qt_design_meta_role():
+    from cutline import qt_design
+    return qt_design.OBJECT_META_ROLE
+
+
 class TestQtDesignEditor(unittest.TestCase):
     """Drive the Qt design editor itself, offscreen."""
 
@@ -2728,71 +2738,112 @@ class TestQtDesignEditor(unittest.TestCase):
     def test_a_click_passes_through_objects_on_a_hidden_layer(self):
         from PySide6.QtCore import QPointF
 
-        under = editor_model.Shape("Rectangle", 20, 20, 60, 80)
+        under = editor_model.Shape("Rectangle", 20, 20, 60, 80, layer="Bottom")
         over = editor_model.Shape("Rectangle", 20, 20, 60, 80, layer="Top")
         design = self.editor()  # one editor: a second one's cleanup deletes the first
         picked = {}
         for hidden in (False, True):
             design.history = editor_model.History(editor_model.Project(
-                279.4, 215.9, (under, over), layers=(editor_model.Layer("Top", visible=not hidden),)))
+                279.4, 215.9, (under, over), layers=(editor_model.Layer("Top", visible=not hidden), editor_model.Layer("Bottom"))))
             picked[hidden] = design.canvas.shape_at(QPointF(50, 60))
             self.assertFalse(design.refuse_locked((1,)), "a hidden layer is not a locked one")
         self.assertEqual(picked, {False: 1, True: 0}, "the top object is picked only while its layer shows")
         design.history = editor_model.History(editor_model.Project(
-            279.4, 215.9, (under, over), layers=(editor_model.Layer("Top", locked=True),)))
+            279.4, 215.9, (under, over), layers=(editor_model.Layer("Top", locked=True), editor_model.Layer("Bottom"))))
         self.assertTrue(design.refuse_locked((1,)), "a locked layer refuses edits to its objects")
         self.assertFalse(design.project.shapes[1].locked)
 
-    def test_layers_list_sets_material_overrides_and_keeps_object_eyes(self):
-        design = self.editor(editor_model.Project(279.4, 215.9, (editor_model.Shape("Rectangle", 20, 20, 30, 30),)))
-        self.assertTrue(design.layer_details.isHidden(), "no layer chosen: nothing to edit")
-        self.assertFalse(design.layer_options_button.isEnabled())
+    def test_layers_panel_nests_objects_and_drags_them_between_layers(self):
+        from PySide6.QtCore import Qt
+        design = self.editor(editor_model.Project(279.4, 215.9, (editor_model.Shape("Rectangle", 20, 20, 30, 30),
+                                                                 editor_model.Shape("Ellipse", 80, 20, 30, 30))))
+
+        def rows():
+            return [design.objects.item(r).data(Qt.ItemDataRole.UserRole) for r in range(design.objects.count())]
+
+        def row_of(kind, key):
+            return next(design.objects.item(r) for r, entry in enumerate(rows()) if entry[:2] == (kind, key))
+
+        self.assertEqual([entry[:2] for entry in rows()], [("layer", "Layer 1"), ("shape", 0), ("shape", 1)],
+                         "every object sits in a layer, and Layer 1 is there from the start")
+        self.assertEqual({model_layer_of(design.project, shape) for shape in design.project.shapes}, {"Layer 1"})
         design.new_layer_button.click()
-        self.assertEqual(design.current_layer, "Layer 1")
-        self.assertTrue(design.layer_details.isHidden(), "Layer Options opens when asked, as Illustrator's does")
-        design.layer_options_button.click()
+        self.assertEqual({shape.layer for shape in design.project.shapes}, {"Layer 1"},
+                         "a new layer writes the objects' layer out, so they stay on Layer 1")
+        self.assertEqual(design.current_layer, "Layer 2", "a new layer goes on top and becomes the current one")
+        self.assertEqual([entry[1] for entry in rows() if entry[0] == "layer"], ["Layer 2", "Layer 1"])
+
+        design.select((1,))
+        design.objects.layer_dropped.emit(row_of("layer", "Layer 2"))   # dropped on Layer 2's row
+        ellipse = next(i for i, shape in enumerate(design.project.shapes) if shape.kind == "Ellipse")
+        self.assertEqual(design.project.shapes[ellipse].layer, "Layer 2")
+        self.assertEqual([entry[:2] for entry in rows()][:2], [("layer", "Layer 2"), ("shape", ellipse)])
+
+        design.select((ellipse,))
+        design.objects.reordered.emit(design.objects.count())   # dragged below the last object of Layer 1
+        self.assertEqual({shape.layer for shape in design.project.shapes}, {"Layer 1"})
+
+        layer_one = row_of("layer", "Layer 1")
+        design.objects.clearSelection()
+        layer_one.setSelected(True)
+        design.objects.reordered.emit(0)   # Layer 1 dragged above Layer 2
+        self.assertEqual([layer.name for layer in design.project.layers], ["Layer 1", "Layer 2"])
+
+        design.activate_object_item(row_of("layer", "Layer 2"))   # a double-click
         self.assertFalse(design.layer_details.isHidden())
-        self.assertEqual(design.layer_details.windowTitle(), "Layer Options — Layer 1")
-        self.assertIs(design.layer_name.window(), design.layer_details,
-                      "the settings live in their own window, never squeezed into the Objects pane")
-        self.assertLessEqual(design.layer_rows.height(), 3 * design.layer_rows.sizeHintForRow(0),
-                             "one layer: the list is one row tall, not a fixed block")
+        self.assertEqual(design.layer_details.windowTitle(), "Layer Options — Layer 2")
+        design.layer_details.hide()
+
+    def test_layer_options_eye_and_delete_work_on_the_layer_not_its_objects(self):
+        from PySide6.QtCore import Qt
+        design = self.editor(editor_model.Project(279.4, 215.9, (editor_model.Shape("Rectangle", 20, 20, 30, 30),
+                                                                 editor_model.Shape("Ellipse", 80, 20, 30, 30))))
+        design.open_layer_options("Layer 1")
         design.layer_material.setCurrentIndex(design.layer_material.findData("Cardstock"))
         use, value = design.layer_overrides["force"]
         use.setChecked(True)
         value.setValue(7)
-        design.select((0,))
-        design.move_to_layer_button.click()
         layer, = design.project.layers
         self.assertEqual((layer.material, layer.overrides), ("Cardstock", (("force", 7),)))
-        self.assertEqual(design.project.shapes[0].layer, "Layer 1")
-        self.assertEqual(design.layer_rows.item(0).text(), "Layer 1 · Cardstock · force 7")
+        self.assertEqual(design.objects.item(0).data(qt_design_meta_role()).get("tag"), "Cardstock · force 7")
 
         design.add_default_shape()
-        self.assertEqual(design.project.shapes[-1].layer, "Layer 1", "a new object goes on the chosen layer")
+        self.assertEqual(design.project.shapes[-1].layer, "Layer 1", "a new object goes on the current layer")
         design.commit_shapes((replace(design.project.shapes[0], visible=False), *design.project.shapes[1:]), ())
-        design.layer_rows.item(0).setCheckState(qt_gui.Qt.CheckState.Unchecked)
-        self.assertEqual([shape.visible for shape in design.project.shapes], [False, True],
+        design.toggle_item_visibility(design.objects.item(0))   # the layer's eye
+        self.assertFalse(design.project.layers[0].visible)
+        self.assertEqual([shape.visible for shape in design.project.shapes], [False, True, True],
                          "hiding the layer leaves each object's own eye as it was")
         self.assertEqual(design.project.artwork().paths, (), "a hidden layer sends nothing")
-        self.assertIn("Layer hidden", design.objects.item(1).toolTip())
-        design.layer_rows.item(0).setCheckState(qt_gui.Qt.CheckState.Checked)
-        self.assertEqual([shape.visible for shape in design.project.shapes], [False, True],
-                         "showing the layer again keeps the object hidden on its own hidden")
-        design.layer_lock.setChecked(True)
-        self.assertFalse(design.project.shapes[1].locked)
+        design.toggle_item_visibility(design.objects.item(0))
+        self.assertEqual([shape.visible for shape in design.project.shapes], [False, True, True])
+        design.toggle_item_lock(design.objects.item(0))
         self.assertTrue(design.refuse_locked((1,)), "a locked layer refuses edits to its objects")
+        self.assertFalse(design.project.shapes[1].locked)
+        design.toggle_item_lock(design.objects.item(0))
+
         design.layer_name.setText("Kiss")
         design.layer_name.editingFinished.emit()
         self.assertEqual({shape.layer for shape in design.project.shapes}, {"Kiss"})
+        with mock.patch.object(design, "message") as message:
+            design.delete_layer()
+        self.assertIn("at least one layer", message.call_args.args[0])
+        design.change_layers(design.new_layer)
+        design.set_current_layer("Kiss")
+        design.delete_layer()
+        self.assertEqual(design.project.shapes, (), "deleting a layer deletes its objects, as Illustrator does")
+        design.history.undo()
+        design.refresh(())
+        self.assertEqual(len(design.project.shapes), 3, "Undo brings them back")
 
     def test_a_layer_material_not_saved_here_is_shown_not_replaced(self):
         design = self.editor(editor_model.Project(
             279.4, 215.9, (editor_model.Shape("Rectangle", 20, 20, 30, 30, layer="Die"),),
             layers=(editor_model.Layer("Die", material="Lost material"),)))
-        design.layer_rows.setCurrentRow(0)
+        design.open_layer_options("Die")
         self.assertEqual(design.layer_material.currentText(), "Lost material (not saved here)")
         self.assertEqual(design.project.layers[0].material, "Lost material", "showing it must not change it")
+        design.layer_details.hide()
 
     def test_a_closed_design_leaves_no_widgets_behind(self):
         # Each Design once left a hidden Place Image button and the toolbox's "Select" label alive, unparented.
@@ -3181,6 +3232,7 @@ class TestQtDesignEditor(unittest.TestCase):
         self.assertEqual([shape.kind for shape in design.project.shapes], ["Ellipse"])
 
     def test_workspace_context_geometry_visibility_and_order_keep_project_history(self):
+        # Row 0 of the panel is the layer the objects sit in, as in Illustrator's Layers panel.
         shapes = (editor_model.Shape("Rectangle", 20, 20, 25, 15),
                   editor_model.Shape("Ellipse", 70, 35, 20, 10))
         design = self.editor(editor_model.Project(216, 279, shapes))
@@ -3191,10 +3243,10 @@ class TestQtDesignEditor(unittest.TestCase):
         design.context_fields["x"].setValue(28)
         self.assertEqual(design.project.shapes[0].x, 28)
         self.assertEqual(design.fields["x"].value(), 28)
-        design.objects.item(0).setCheckState(Qt.CheckState.Unchecked)
+        design.objects.item(1).setCheckState(Qt.CheckState.Unchecked)
         self.assertFalse(design.project.shapes[0].visible)
         self.assertEqual(len(design.project.artwork().paths), 1)
-        design.reorder_objects(2)
+        design.reorder_objects(3)
         self.assertEqual([shape.kind for shape in design.project.shapes], ["Ellipse", "Rectangle"])
         design.undo()
         self.assertEqual([shape.kind for shape in design.project.shapes], ["Rectangle", "Ellipse"])
@@ -4112,6 +4164,7 @@ class TestQtDesignEditor(unittest.TestCase):
         self.assertIn("Trace", message.call_args.args[0])
 
     def test_objects_rename_lock_and_group_hierarchy_survive_undo_and_reopen(self):
+        # Row 0 of the panel is the layer the objects sit in, as in Illustrator's Layers panel.
         shapes = (
             editor_model.Shape("Rectangle", 20, 20, 40, 30, group=1),
             editor_model.Shape("Ellipse", 80, 20, 30, 30, group=1),
@@ -4121,22 +4174,22 @@ class TestQtDesignEditor(unittest.TestCase):
         design.show()
         self.app.processEvents()
         # Group header + 2 indented children + 1 ungrouped shape = 4 visual rows.
-        self.assertEqual(design.objects.count(), 4)
-        self.assertIn("Group 1 (2 objects)", design.objects.item(0).text())
+        self.assertEqual(design.objects.count(), 5)
+        self.assertIn("Group 1 (2 objects)", design.objects.item(1).text())
 
         # Collapsing the group hides its children while preserving selection.
         design.select((0, 1))
         design.toggle_group_collapsed(1)
-        self.assertEqual(design.objects.count(), 2)
+        self.assertEqual(design.objects.count(), 3)
         self.assertEqual(design.selection(), (0, 1))
         design.toggle_group_collapsed(1)
-        self.assertEqual(design.objects.count(), 4)
+        self.assertEqual(design.objects.count(), 5)
 
         # Rename and Undo/Redo.
         design.select((2,))
         design.rename_object("Outer Border")
         self.assertEqual(design.project.shapes[2].name, "Outer Border")
-        self.assertIn("Outer Border", design.objects.item(3).text())
+        self.assertIn("Outer Border", design.objects.item(4).text())
         design.undo()
         self.assertEqual(design.project.shapes[2].name, "")
         design.redo()
@@ -4172,12 +4225,13 @@ class TestQtDesignEditor(unittest.TestCase):
         self.assertEqual(design.project.shapes[2].x, before_x)
 
         # Group visibility toggle hides all members in one undo step.
-        design.objects.item(0).setCheckState(Qt.CheckState.Unchecked)
+        design.objects.item(1).setCheckState(Qt.CheckState.Unchecked)
         self.assertEqual([s.visible for s in design.project.shapes[:2]], [False, False])
         design.undo()
         self.assertEqual([s.visible for s in design.project.shapes[:2]], [True, True])
 
     def test_second_pass_panel_rail_persistence_origin_grid_fit_and_distinguishable_names(self):
+        # Row 0 of the panel is the layer the objects sit in, as in Illustrator's Layers panel.
         from cutline import config, graphtec, qt_design
         shapes = tuple(editor_model.Shape("Path", 10 + i * 20, 20, 63, 88,
                                           points=((0, 0), (1, 0), (1, 1), (0, 1))) for i in range(8))
@@ -4187,23 +4241,23 @@ class TestQtDesignEditor(unittest.TestCase):
         self.app.processEvents()
 
         # Eight identical shapes are individually identifiable in Objects.
-        labels = [design.objects.item(i).text() for i in range(8)]
+        labels = [design.objects.item(i).text() for i in range(1, 9)]
         self.assertEqual(len(set(labels)), 8)
         self.assertTrue(labels[0].startswith("Path 1 · 63 × 88"))
         self.assertTrue(labels[7].startswith("Path 8 · 63 × 88"))
 
         # Direct Eye and Lock icon clicks on a row toggle visibility and lock.
-        design.toggle_item_visibility(design.objects.item(0))
+        design.toggle_item_visibility(design.objects.item(1))
         self.assertFalse(design.project.shapes[0].visible)
-        design.toggle_item_visibility(design.objects.item(0))
+        design.toggle_item_visibility(design.objects.item(1))
         self.assertTrue(design.project.shapes[0].visible)
-        design.toggle_item_lock(design.objects.item(1))
+        design.toggle_item_lock(design.objects.item(2))
         self.assertTrue(design.project.shapes[1].locked)
-        design.toggle_item_lock(design.objects.item(1))
+        design.toggle_item_lock(design.objects.item(2))
         self.assertFalse(design.project.shapes[1].locked)
 
         # Inline rename commits custom name cleanly.
-        design.commit_inline_rename(design.objects.item(0), "Hero Card")
+        design.commit_inline_rename(design.objects.item(1), "Hero Card")
         self.assertEqual(design.project.shapes[0].name, "Hero Card")
 
         # Interactive 3x3 OriginGrid updates rotation centre.
@@ -4239,6 +4293,7 @@ class TestQtDesignEditor(unittest.TestCase):
         self.assertFalse(reopened.sidebar.isVisible())
 
     def test_third_pass_toolbar_compactness_splitter_behavior_page_focus_and_precision(self):
+        # Row 0 of the panel is the layer the objects sit in, as in Illustrator's Layers panel.
         from PySide6.QtCore import Qt
         from PySide6.QtGui import QKeyEvent
         from cutline import config, qt_design
@@ -4287,7 +4342,8 @@ class TestQtDesignEditor(unittest.TestCase):
         self.assertTrue(design.show_mat.isChecked())
 
         # Objects metadata preserves distinct cut action alongside visibility and lock.
-        meta_none = design.objects.item(1).data(qt_design.OBJECT_META_ROLE)
+        meta_none = design.objects.item(2).data(qt_design.OBJECT_META_ROLE)
         self.assertEqual(meta_none["action"], "None")
         self.assertTrue(meta_none["visible"])
         self.assertFalse(meta_none["locked"])
+

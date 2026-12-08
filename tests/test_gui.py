@@ -1498,7 +1498,9 @@ class TestDesignWorkspace(unittest.TestCase):
         design.refresh_objects()
         self.assertFalse(design.layer_details.get_visible(), 'no layer chosen: nothing to edit')
         design.new_layer_button.emit('clicked')
-        self.assertEqual(design.current_layer, 'Layer 1')
+        # Layer 1 is always there, as in Illustrator; a new layer goes on top of it.
+        self.assertEqual(design.current_layer, 'Layer 2')
+        self.assertEqual([layer.name for layer in design.project.layers], ['Layer 2', 'Layer 1'])
         self.assertTrue(design.layer_details.get_visible())
         design.layer_material.set_selected(design.layer_materials.index('Cardstock'))
         use, value = design.layer_overrides['force']
@@ -1506,14 +1508,14 @@ class TestDesignWorkspace(unittest.TestCase):
         value.set_value(7)
         design.set_selection((0,))
         design.move_to_layer_button.emit('clicked')
-        layer, = design.project.layers
+        layer = design.project.layers[0]
         self.assertEqual((layer.material, layer.overrides), ('Cardstock', (('force', 7),)))
-        self.assertEqual(design.project.shapes[0].layer, 'Layer 1')
+        self.assertEqual(design.project.shapes[0].layer, 'Layer 2')
         summary = design.layer_rows.get_row_at_index(0).get_child().get_last_child().get_label()
         self.assertEqual(summary, 'Cardstock · force 7')
 
         design.add_shape(None)
-        self.assertEqual(design.project.shapes[-1].layer, 'Layer 1', 'a new object goes on the chosen layer')
+        self.assertEqual(design.project.shapes[-1].layer, 'Layer 2', 'a new object goes on the chosen layer')
         visibility = design.layer_rows.get_row_at_index(0).get_child().get_first_child()
         design.set_object_visibility(0, False)
         visibility = design.layer_rows.get_row_at_index(0).get_child().get_first_child()
@@ -1539,7 +1541,7 @@ class TestDesignWorkspace(unittest.TestCase):
         win = self.make_window()
         win.on_edit_template()
         design = win.design
-        under = editor_model.Shape('Rectangle', 20, 20, 60, 80)
+        under = editor_model.Shape('Rectangle', 20, 20, 60, 80, layer='Bottom')
         over = editor_model.Shape('Rectangle', 20, 20, 60, 80, layer='Top')
         from gi.repository import Gdk
         gesture = mock.Mock()
@@ -1547,7 +1549,7 @@ class TestDesignWorkspace(unittest.TestCase):
         picked = {}
         for hidden in (False, True):
             design.history = editor_model.History(editor_model.Project(
-                215.9, 279.4, (under, over), layers=(editor_model.Layer('Top', visible=not hidden),)))
+                215.9, 279.4, (under, over), layers=(editor_model.Layer('Top', visible=not hidden), editor_model.Layer('Bottom'))))
             design.refresh_objects(())
             with mock.patch.object(design.canvas, 'viewport', return_value=(0, 0, 1)):
                 design.drag_begin(gesture, 50, 60)  # inside both, clear of the rulers' guide band

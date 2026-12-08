@@ -70,7 +70,8 @@ class TestLayerSend(unittest.TestCase):
         for layer in (Layer('Kiss', visible=False), Layer('Kiss', cut=False)):
             with self.subTest(layer):
                 project = design(layer)
-                self.assertEqual(list(actions.group_paths(project.artwork().paths, 'layer')), ['Die', 'Cut'])
+                # The rectangle naming no layer sits on the first one, Kiss, so it goes with it.
+                self.assertEqual(list(actions.group_paths(project.artwork().paths, 'layer')), ['Die'])
         only_kiss = replace(design(Layer('Kiss', cut=False)), shapes=design().shapes[:1])
         self.assertEqual(editor_model.send_handoff(only_kiss, None, None), ('empty', None))
 
@@ -103,17 +104,20 @@ class TestLayerEditing(unittest.TestCase):
         self.assertEqual(name, 'Layer 1')
         project, name = editor_model.add_layer(project)
         self.assertEqual(name, 'Layer 2')
-        self.assertEqual([layer.name for layer in project.layers], ['Kiss', 'Die', 'Layer 1', 'Layer 2'])
+        self.assertEqual([layer.name for layer in project.layers], ['Layer 2', 'Layer 1', 'Kiss', 'Die'],
+                         'a new layer goes on top, as in Illustrator')
 
     def test_a_layers_eye_and_lock_sit_over_its_objects_and_never_change_them(self):
         base = design()
         project = editor_model.update_layer(base, 'Kiss', visible=False, locked=True)
-        self.assertEqual(project.shapes, base.shapes, "the objects' own eye and lock stay as they were")
+        self.assertEqual([(s.visible, s.locked) for s in project.shapes], [(s.visible, s.locked) for s in base.shapes],
+                         "the objects' own eye and lock stay as they were")
         kiss, die, loose = project.shapes
-        self.assertEqual([editor_model.shown(project, s) for s in (kiss, die, loose)], [False, True, True])
-        self.assertEqual([editor_model.locked(project, s) for s in (kiss, die, loose)], [True, False, False])
+        self.assertEqual(loose.layer, 'Kiss', 'an object on no layer is pinned to the first one when layers change')
+        self.assertEqual([editor_model.shown(project, s) for s in (kiss, die, loose)], [False, True, False])
+        self.assertEqual([editor_model.locked(project, s) for s in (kiss, die, loose)], [True, False, True])
         self.assertTrue(editor_model.has_locked(project.shapes, (0,), project.layers))
-        self.assertEqual(list(actions.group_paths(project.artwork().paths, 'layer')), ['Die', 'Cut'])
+        self.assertEqual(list(actions.group_paths(project.artwork().paths, 'layer')), ['Die'])
 
     def test_an_object_hidden_on_its_own_stays_hidden_when_its_layer_is_shown_again(self):
         own = replace(design(), shapes=(replace(design().shapes[0], visible=False), *design().shapes[1:]))
@@ -134,14 +138,18 @@ class TestLayerEditing(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'from 1 to 33'):
             editor_model.update_layer(project, 'Die', overrides=(('force', 99),))
 
-    def test_removing_a_layer_keeps_its_objects(self):
-        project = editor_model.remove_layer(design(Layer('Kiss')), 'Kiss')
-        self.assertEqual(len(project.shapes), 3)
-        self.assertEqual(project.shapes[0].layer, '')
+    def test_deleting_a_layer_deletes_its_objects_and_the_last_one_stays(self):
+        project = editor_model.with_layers(design(Layer('Kiss')))
+        self.assertEqual([shape.layer for shape in project.shapes], ['Kiss', 'Die', 'Kiss'],
+                         'an object on no layer joins the first')
+        project = editor_model.remove_layer(project, 'Kiss')
+        self.assertEqual([shape.layer for shape in project.shapes], ['Die'], "the Kiss layer's objects went with it")
         self.assertEqual([layer.name for layer in project.layers], ['Die'])
+        with self.assertRaisesRegex(ValueError, 'at least one layer'):
+            editor_model.remove_layer(project, 'Die')
 
     def test_layer_order_is_cut_order(self):
-        project = editor_model.move_layer(design(Layer('Kiss'), Layer('Die')), 'Die', -1)
+        project = editor_model.move_layer(design(Layer('Kiss', material='Cardstock'), Layer('Die')), 'Die', -1)
         self.assertEqual([layer.name for layer in project.layers], ['Die', 'Kiss'])
         self.assertEqual(list(editor_model.send_defaults(project, project.artwork()))[:2], ['Die', 'Kiss'])
 
