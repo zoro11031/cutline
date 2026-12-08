@@ -33,7 +33,10 @@ from .qt_controls import (AdaptiveActions, Form, Page, SectionColumn, SettingsWh
 APP_ID = "io.github.zoro11031.Cutline"
 ARTWORK_FILTER = "Cut templates (*.svg *.SVG *.dxf *.DXF *.studio3 *.STUDIO3)"
 from . import cutters
+from . import send_sections
 
+# Send's sections by window name, and the key their collapsed state is saved under.
+SECTION_KEYS = {"Layout": send_sections.LAYOUT, "Sheet": send_sections.SHEET, "Send": send_sections.CUT}
 DEVICES = {device.name: device.name.removeprefix("Silhouette ") for device in graphtec.DEVICES}
 
 # Qt widgets use the same field names and units as the job builder.
@@ -257,6 +260,7 @@ class Window(QMainWindow):
                 self.select("preset", last)
             self.load_preset()
             self.load_materials()
+        self.restore_collapsed_sections()
         self.build_workspace_menus()
         for field, description in CONTROL_HELP.items():
             widget = self.blade.get(field) or self.controls.get(field)
@@ -287,7 +291,32 @@ class Window(QMainWindow):
         return self.pages[name]
 
     def install_page(self, name, page, *, title=None):
-        self.pages[name] = self.tabs.addTab(page.finish_section(), title or name)
+        self.pages[name] = self.tabs.addTab(page.finish_section(), title or name, SECTION_KEYS[name])
+
+    def restore_collapsed_sections(self):
+        collapsed = send_sections.collapsed_from_settings(self.settings)
+        for name, index in self.pages.items():
+            self.tabs.set_expanded(index, SECTION_KEYS[name] not in collapsed)
+        self.tabs.collapsedChanged.connect(lambda *_: self.save_settings(
+            send_sections.SETTING, send_sections.to_setting(self.tabs.collapsed_keys())))
+
+    def refresh_section_summaries(self):
+        """The line each collapsed section shows."""
+        grid = getattr(self.job, "grid", None) if self.job is not None else None
+        layout = send_sections.layout_summary(
+            self.source_kind, self.source_name,
+            sheet_name=getattr(grid, "sheet_name", ""), portrait=getattr(grid, "portrait", None),
+            cards=getattr(grid, "count", 0) if grid is not None else 0)
+        print_file = getattr(self.pdf, "name", None) or (str(self.pdf) if self.pdf else None)
+        printed = send_sections.sheet_summary(
+            print_file, state=self.pdf_check_state, registration=self.controls["registration"].isChecked(),
+            needs_cut_file=bool(self.bundle) and self.artwork is None and not self.bundle_row_error,
+            file_error=bool(self.bundle) and bool(self.bundle_row_error))
+        cutter = self.controls["cutter"].currentText() if self.detected.currentData() else ""
+        cut = send_sections.cut_summary(cutter, material=self.controls["preset"].currentText(),
+                                        passes=self.blade["passes"].value())
+        for name, (text, attention) in (("Layout", layout), ("Sheet", printed), ("Send", cut)):
+            self.tabs.set_summary(self.tab(name), text, attention)
 
     def build_workspace_menus(self):
         # Shortcuts are scoped to the Send page, so Design's own keys (Ctrl+O
@@ -2118,6 +2147,7 @@ class Window(QMainWindow):
         self.back_to_send.setVisible(self.tuning)
         self.guide_send.setVisible(self.tuning)
         self.review_button.setVisible(not self.tuning and target != "Send")
+        self.refresh_section_summaries()
         control = self.cut_control
         at_send = not self.tuning and target == "Send" and control is None
         self.send_button.setVisible(at_send)

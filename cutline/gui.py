@@ -45,6 +45,7 @@ from . import (actions, bluetooth, bundle, config, confirmation, corner_test, de
 
 _log = debug_log.get_logger("gtk")
 from . import calibration as machine_calibration  # noqa: E402
+from . import send_sections  # noqa: E402
 from .design_tools import zoom_percent  # noqa: E402
 from .desktop_help import (BLADE_VALUE_TEXT, CALIBRATE, CONTROL_HELP, CUT_PROBLEMS, CUT_SETTINGS,  # noqa: E402
                            DIAL_IN, MACHINE_CALIBRATION, OPEN_SHEET, QUIT_BUSY, REGISTRATION_PROBLEM, SETUP_STEPS)
@@ -246,7 +247,13 @@ class ControlPage(Gtk.ScrolledWindow):
 class SectionStack(Gtk.ScrolledWindow):
     """Send's settings as one scrolling column of titled sections, in task
     order, instead of a switcher of pages. It keeps the Gtk.Stack calls the
-    window uses: showing a "page" scrolls its section to the top."""
+    window uses: showing a "page" opens its section and scrolls it to the top.
+
+    Each title collapses its section. A collapsed section shows one line
+    saying what it is set to (see send_sections). Sections open and close
+    independently; nothing collapses on its own."""
+
+    __gsignals__ = {"collapsed-changed": (GObject.SignalFlags.RUN_LAST, None, (str, bool))}
 
     visible_child_name = GObject.Property(type=str, default="", nick="visible-child-name")
 
@@ -262,22 +269,50 @@ class SectionStack(Gtk.ScrolledWindow):
         page.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.NEVER)
         page.set_propagate_natural_height(True)
         page.set_vexpand(False)
-        heading = Gtk.Label(label=title, xalign=0, css_classes=['title-3'],
-                            margin_start=16, margin_top=16)
-        section = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        section.append(heading)
-        section.append(page)
-        section.heading = heading
-        self.column.append(section)
+        heading = Gtk.Label(label=title, xalign=0, css_classes=['title-3'])
+        section = Gtk.Expander(expanded=True, label_widget=heading, child=page)
+        section.update_property([Gtk.AccessibleProperty.LABEL], [title])
+        # Under the title, lined up with it, while the section is collapsed.
+        summary = Gtk.Label(xalign=0, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR,
+                            css_classes=['dim-label'], visible=False, margin_start=16)
+        holder = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2,
+                         margin_start=12, margin_end=12, margin_top=12)
+        holder.append(section)
+        holder.append(summary)
+        section.heading, section.summary, section.holder = heading, summary, holder
+        section.connect("notify::expanded", self._toggled, name)
+        self.column.append(holder)
         self.sections[name] = section
         if not self.visible_child_name:
             self.visible_child_name = name
+
+    def _toggled(self, section, _param, name):
+        section.summary.set_visible(not section.get_expanded() and bool(section.summary.get_label()))
+        self.emit("collapsed-changed", name, not section.get_expanded())
+
+    def is_expanded(self, name):
+        return self.sections[name].get_expanded()
+
+    def set_expanded(self, name, shown):
+        self.sections[name].set_expanded(shown)
+
+    def collapsed_names(self):
+        return {name for name, section in self.sections.items() if not section.get_expanded()}
+
+    def set_summary(self, name, text, attention=False):
+        summary = self.sections[name].summary
+        summary.set_label(text)
+        for css, wanted in (("warning", attention), ("dim-label", not attention)):
+            (summary.add_css_class if wanted else summary.remove_css_class)(css)
+        summary.set_visible(not self.is_expanded(name) and bool(text))
 
     def get_visible_child_name(self):
         return self.visible_child_name
 
     def get_child_by_name(self, name):
-        return self.sections.get(name)
+        """The whole section: its title, its summary and its page."""
+        section = self.sections.get(name)
+        return section.holder if section is not None else None
 
     def get_visible_child(self):
         """The column itself: one scrolling pane holds every section."""
@@ -286,6 +321,7 @@ class SectionStack(Gtk.ScrolledWindow):
     def set_visible_child_name(self, name):
         if name not in self.sections:
             return
+        self.sections[name].set_expanded(True)
         self.visible_child_name = name
         GLib.idle_add(self.scroll_to, self.sections[name])
 
@@ -853,6 +889,7 @@ class Window(Adw.ApplicationWindow):
         self._page_layout()
         self._page_sheet()
         self._page_cut()
+        self.restore_collapsed_sections()
         self._load_materials()
         self.on_preset()
         self.add_control_help()
@@ -942,6 +979,39 @@ class Window(Adw.ApplicationWindow):
                             ("_Cutter", cutter), ("_Help", help_menu)):
             menus.append_submenu(label, menu)
         return Gtk.PopoverMenuBar.new_from_model(menus)
+
+    def restore_collapsed_sections(self):
+        collapsed = send_sections.collapsed_from_settings(config.load_settings())
+        for name in send_sections.SECTIONS:
+            self.stack.set_expanded(name, name not in collapsed)
+        self.stack.connect("collapsed-changed", lambda *_: self.save_collapsed_sections())
+
+    def save_collapsed_sections(self):
+        settings = config.load_settings()
+        settings[send_sections.SETTING] = send_sections.to_setting(self.stack.collapsed_names())
+        try:
+            config.save_settings(settings)
+        except OSError as error:
+            self.toast(f"Could not save preference. {error}")
+
+    def refresh_section_summaries(self):
+        """The line each collapsed section shows."""
+        grid = getattr(self.job, "grid", None) if self.job is not None else None
+        layout = send_sections.layout_summary(
+            self.source_kind, getattr(self, "source_name", ""),
+            sheet_name=getattr(grid, "sheet_name", ""), portrait=getattr(grid, "portrait", None),
+            cards=getattr(grid, "count", 0) if grid is not None else 0)
+        print_file = pathlib.Path(self.pdf_path).name if self.pdf_path else None
+        printed = send_sections.sheet_summary(
+            print_file, state=self.pdf_check_state, registration=self.r_register.get_active(),
+            needs_cut_file=bool(self.pdf_bundle) and self.imported is None and not self.bundle_row_error,
+            file_error=bool(self.pdf_bundle) and bool(self.bundle_row_error))
+        cutter = self._text(self.r_cutter) if self.r_bluetooth.get_selected() > 0 else ""
+        cut = send_sections.cut_summary(cutter, material=self._text(self.r_preset),
+                                        passes=int(self.r_passes.get_value()))
+        for name, (text, attention) in ((send_sections.LAYOUT, layout), (send_sections.SHEET, printed),
+                                        (send_sections.CUT, cut)):
+            self.stack.set_summary(name, text, attention)
 
     def open_cut_settings(self):
         """Show the editable cut settings. An open material test stays open:
@@ -1041,6 +1111,7 @@ class Window(Adw.ApplicationWindow):
         page = self.stack.get_visible_child_name()
         destination, label = self.send_review_destination()
         self.review_send.set_label(label)
+        self.refresh_section_summaries()
         # A material test uses its own blank sheet: the layout and printed
         # sheet sections don't apply while it runs.
         for name in ("layout", "sheet"):
@@ -1387,7 +1458,7 @@ class Window(Adw.ApplicationWindow):
 
         # What Send will cut, said once, with the ways to change it beside it.
         gsrc = Adw.PreferencesGroup(title="What to cut")
-        self.source_kind = sources.CARD
+        self.source_kind, self.source_name = sources.CARD, ""
         self.import_row = Adw.ActionRow(
             title=sources.headline(sources.CARD),
             subtitle="Using the sheet and card settings below")
@@ -1971,7 +2042,7 @@ class Window(Adw.ApplicationWindow):
         self.imported = None
         self.forget_sent_design()
         self.template_shapes = ()
-        self.source_kind = sources.CARD
+        self.source_kind, self.source_name = sources.CARD, ""
         self.import_row.set_title(sources.headline(sources.CARD))
         self.import_row.set_subtitle('Using the sheet and card settings below')
         self.r_colour.set_model(Gtk.StringList.new(['All colors']))
@@ -2849,6 +2920,7 @@ class Window(Adw.ApplicationWindow):
         self.forget_sent_design()
         self.imported = artwork
         self.source_kind = kind or (sources.CARD if artwork is None else sources.CUT_FILE)
+        self.source_name = name if artwork is not None else ""
         self._send_defaults = group_defaults or {}
         self.import_row.set_title(sources.headline(self.source_kind, name))
         lines = [artwork.describe(), *artwork.warnings] if artwork else ['Cut template for Silhouette Studio']
@@ -2889,7 +2961,7 @@ class Window(Adw.ApplicationWindow):
         self.r_colour.set_model(Gtk.StringList.new(["All colors"]))
         self.r_colour.set_selected(0)
         self._suppress = was
-        self.source_kind = sources.CARD
+        self.source_kind, self.source_name = sources.CARD, ""
         self.import_row.set_title(sources.headline(sources.CARD))
         self.import_row.set_subtitle(
             "Using the sheet and card settings below")

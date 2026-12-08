@@ -596,6 +596,42 @@ class TestQtFrontend(unittest.TestCase):
         window.close_material_guide()
         self.assertTrue(window.tabs.section(window.tab("Layout")).isVisibleTo(window.tabs))
 
+    def test_send_sections_collapse_with_a_summary_and_reopen_when_shown(self):
+        window = self.window
+        window.show()
+        self.app.processEvents()
+        tabs = window.tabs
+        layout, sheet_index, cut = (window.tab(name) for name in ("Layout", "Sheet", "Send"))
+        for index in (layout, sheet_index, cut):
+            self.assertTrue(tabs.is_expanded(index))
+            self.assertFalse(tabs.section(index).summary.isVisibleTo(tabs), "no summary while open")
+        tabs.section(layout).heading.click()
+        tabs.section(sheet_index).heading.click()
+        self.assertFalse(tabs.section(layout).page.isVisibleTo(tabs))
+        self.assertTrue(tabs.section(layout).summary.isVisibleTo(tabs))
+        self.assertEqual(tabs.section(layout).summary.text(), "Letter · Landscape · 8 cards")
+        self.assertEqual(tabs.section(sheet_index).summary.text(), "No print file")
+        self.assertTrue(tabs.is_expanded(cut), "sections open and close on their own")
+        saved = qt_gui.config.load_settings()["send_collapsed"]
+        self.assertEqual(saved, ["layout", "sheet"])
+        # A failed check shows in the collapsed header, which stays collapsed.
+        window.pdf = Path("cards.pdf")
+        window.pdf_check_state = qt_gui.sheet.RegistrationDecision.FAILED
+        window.refresh_send()
+        self.assertEqual(tabs.section(sheet_index).summary.text(), "cards.pdf · Marks not found")
+        self.assertEqual(tabs.section(sheet_index).summary.property("role"), "warning")
+        self.assertFalse(tabs.is_expanded(sheet_index))
+        # Going to a section opens it and leaves the others alone.
+        window.follow_review()
+        self.assertTrue(tabs.is_expanded(sheet_index))
+        self.assertFalse(tabs.is_expanded(layout))
+        window.pdf, window.pdf_check_state = None, qt_gui.sheet.RegistrationDecision.NONE
+        # The collapsed state comes back in a new window.
+        again = qt_gui.Window()
+        self.addCleanup(again.deleteLater)
+        self.assertFalse(again.tabs.is_expanded(again.tab("Layout")))
+        self.assertTrue(again.tabs.is_expanded(again.tab("Sheet")))
+
     def test_cutter_model_shows_only_when_it_adds_something(self):
         window = self.window
         window.refresh_usb()

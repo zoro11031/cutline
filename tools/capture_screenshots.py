@@ -72,10 +72,16 @@ def capture_all():
         design.canvas.fit()
         _save(app, win, "design-workspace.png")
 
-        # 2. Send, with the default card sheet ready to check and cut.
+        # 2. Send, with the default card sheet ready to check and cut, and
+        # Layout and Printed Sheet collapsed to their one-line summaries.
         win = _window()
-        win.tabs.setCurrentIndex(win.tab("Send"))
+        for name in ("Layout", "Sheet"):
+            win.tabs.set_expanded(win.tab(name), False)
+        QApplication.processEvents()
+        win.tabs.verticalScrollBar().setValue(0)
         _save(app, win, "send-workspace.png")
+        for name in ("Layout", "Sheet"):
+            win.tabs.set_expanded(win.tab(name), True)
 
         # 3. Sheet: a printed sheet's marks measured against the template.
         win = _window()
