@@ -311,7 +311,7 @@ CASES += (
      ["tests.test_guards.TestPhase1SafetyGuards.test_sketch_pen_emits_no_autoblade_tap_and_pen_depth_is_cleared"]),
     (materials.Material, "autoblade_depth", property(lambda self: None),
      "blade material never emits AutoBlade depth",
-     ["tests.test_templates.TestMaterials"]),
+     ["tests.test_templates.TestPresets.test_the_vendor_presets_match_the_vendor_file"]),
     (ble, "_is_not_supported_error", lambda _exc: False,
      "BLE not-supported fallback never triggers",
      ["tests.test_ble.TestBle"]),
