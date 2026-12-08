@@ -96,12 +96,22 @@ bytes are checked, but no cutter has done them yet:
 - **PixScan** has not seen a real photograph, and which mat each key
   describes is unknown.
 - **Bluetooth LE** has not carried a reply from a Cameo 4 on Linux.
-- **Cameo 3 hardware verification** is open (reported 2026-12-07: detected on
-  Linux and Windows, failing with "operation not supported" when sending
-  commands). Transport fixes for `PyUsbTransport` (`NotImplementedError`
-  handling and avoiding redundant `set_configuration()`), Windows native
-  `usbprint.sys` fallback, and BLE characteristic-property handling are in
-  place and unit-tested offline; live Cameo 3 testing is still needed.
+- **Cameo 3 and other Cameo/Portrait models** (offline stream-verified,
+  2026-12-08; physical hardware verification open): reported 2026-12-07 that a
+  Cameo 3 was detected on Linux and Windows but failed with "operation not
+  supported" when sending commands, while working with `inkscape-silhouette`.
+  Cross-checking `inkscape-silhouette` (including its Cameo 3 USB capture and
+  Windows USBPRINT notes) and Silhouette Studio 5.0.556.1 binaries led to:
+  multi-backend PyUSB (`libusb1` → Windows `libusb0` for Zadig `libusb-win32`),
+  a persistent background overlapped reader in `WinUsbPrintTransport`,
+  non-redundant `set_configuration()` and `NotImplementedError` handling in
+  `PyUsbTransport`, BLE characteristic-property handling, automatic mat
+  selection across all Cameo 3+ and Portrait 3/4 models (`TG1`/`TG2`/`TG3`/
+  `TG8`/`TG9`/`TG11`), Cameo 3 pen-mode `FC` parity, and updated `length_mm`
+  specs for Portrait 3, Portrait 4, and Cameo Pro MK-II. Every model in
+  `graphtec.DEVICES` builds and passes `verify.expectations_met` and
+  `verify.liveness_failures` offline; live hardware testing on Cameo 3 and
+  models other than Cameo 4 is still needed.
 - **Cards near a mark**: the 5 mm masking threshold and the stricter
   collision rule are judgement calls a cutter has not tested.
 

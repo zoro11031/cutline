@@ -319,7 +319,7 @@ def wireless_refusal(connection, verified):
 
 def auto_model(endpoint, label):
     from . import bluetooth
-    if endpoint and endpoint[0] in bluetooth.BLUETOOTH_MODES:
+    if wireless_endpoint(endpoint):
         return bluetooth.advertised_model(label.split(" · ", 1)[0])
     target = usb_target(endpoint) if endpoint else None
     return target[0] if target else None
@@ -327,12 +327,10 @@ def auto_model(endpoint, label):
 
 def detected_choice(choices, preferred):
     """Keep an explicit choice or prefer an unambiguous USB connection."""
-    from . import bluetooth
-
     if preferred is not None:
         return preferred if preferred in choices else None
     usb = {endpoint: label for endpoint, label in choices.items()
-           if endpoint[0] not in bluetooth.BLUETOOTH_MODES}
+           if not wireless_endpoint(endpoint)}
     candidates = usb
     if len(candidates) == 1:
         endpoint, label = next(iter(candidates.items()))

@@ -247,9 +247,8 @@ def _usb_snapshot() -> list[str]:
         lines.append(f"CUTLINE_LIBUSB: {pathlib.Path(libusb_env).name} (exists={exists})")
     try:
         import usb.core  # noqa: F401
-        backend = transport._bundled_usb_backend()
-        backend_name = type(backend).__name__ if backend is not None else "default"
-        lines.append(f"pyusb: available (backend={backend_name})")
+        backends = [name for name, _ in transport._usb_backends()]
+        lines.append("pyusb: available (backends=" + ", ".join(backends) + ")")
     except ImportError as exc:
         lines.append(f"pyusb: unavailable ({exc})")
     except Exception as exc:  # noqa: BLE001
@@ -267,7 +266,8 @@ def _usb_snapshot() -> list[str]:
                 label = f"Unknown {model[0]:04x}:{model[1]:04x}"
             else:
                 label = f"{model.name} ({model.usb_id})"
-            lines.append(f"USB device: {label} · {how} · endpoint={endpoint}")
+            shown = _sanitize_usbprint_path(endpoint) if isinstance(endpoint, str) else endpoint
+            lines.append(f"USB device: {label} · {how} · endpoint={shown}")
     else:
         lines.append("USB devices: none detected")
 

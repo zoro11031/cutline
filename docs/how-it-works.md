@@ -230,13 +230,21 @@ The help and material-test advice draw on this. None of it is a preset.
 
 All of this was observed on one Cameo 4, firmware 1.05 and then 1.20.
 
-**USB** goes through PyUSB, falling back to the kernel's `usblp` driver on
-Linux or Windows' built-in USB Printing Support (`usbprint.sys`, the same
-driver Silhouette Studio uses) on Windows when PyUSB cannot claim the
-interface. `PyUsbTransport` reuses an already active USB configuration before
-attempting `set_configuration()`, and wraps `LIBUSB_ERROR_NOT_SUPPORTED`
-(`NotImplementedError`) as a `TransportError` so automatic fallback works
-cleanly.
+**USB** goes through PyUSB, trying bundled/default `libusb1` and (on Windows)
+`libusb0` (`libusb-win32`, the Zadig driver recommended by
+`inkscape-silhouette`), before falling back to the kernel's `usblp` driver on
+Linux or Windows' built-in USB Printing Support (`usbprint.sys`) on Windows.
+`PyUsbTransport` reuses an already active USB configuration before attempting
+`set_configuration()`, and wraps `LIBUSB_ERROR_NOT_SUPPORTED`
+(`NotImplementedError`) as a `TransportError` so multi-backend and automatic
+fallback work cleanly. `WinUsbPrintTransport` opens the `usbprint.sys` device
+exclusively with `FILE_FLAG_OVERLAPPED` and keeps a single overlapped
+`ReadFile` pending on a background thread so short read timeouts never cancel
+an in-flight USB IN transfer (following the Windows USBPRINT observations in
+`inkscape-silhouette` and Silhouette Studio's overlapped read/write design).
+Status codes outside `0`/`1`/`2` (such as `3` and `4`, seen after pause/cancel
+on Cameo 3 and Cameo 4) are preserved verbatim and stop movement rather than
+being treated as ready.
 
 **Bluetooth Classic** is how Studio talks to a Cameo 4: RFCOMM on channel 1,
 not Bluetooth LE (established 2026-11-21 from Studio's binaries and a live

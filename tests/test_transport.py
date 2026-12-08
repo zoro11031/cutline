@@ -329,6 +329,19 @@ class TestPyUsbInitAndCameo3(unittest.TestCase):
         dev.set_configuration.assert_called_once()
         self.assertEqual(fake_util.claim_interface.call_count, 2)
 
+    def test_falls_back_to_first_configuration_when_get_active_is_not_implemented(self):
+        dev, cfg, _out, _in = self._fake_cameo3_device(
+            active_cfg_side_effect=NotImplementedError("GET_CONFIGURATION unsupported"),
+        )
+        dev.__getitem__ = mock.Mock(return_value=cfg)
+        fake_usb, fake_core, fake_util = self._fake_usb_modules(dev)
+        with mock.patch.dict("sys.modules", {"usb": fake_usb, "usb.core": fake_core, "usb.util": fake_util}), \
+             mock.patch.object(transport, "_bundled_usb_backend", return_value=None):
+            cutter = transport.PyUsbTransport(graphtec.device_by_name("Silhouette Cameo 3"))
+        self.assertEqual(cutter.device.product_id, 0x112F)
+        dev.set_configuration.assert_called_once()
+        fake_util.claim_interface.assert_called_once_with(dev, 0)
+
     def test_auto_falls_back_to_usblp_when_pyusb_reports_not_supported(self):
         dev, _cfg, _out, _in = self._fake_cameo3_device(
             active_cfg_side_effect=NotImplementedError("Operation not supported"),
@@ -402,3 +415,167 @@ class TestWinUsbPrintTransport(unittest.TestCase):
              mock.patch.object(transport, "_bundled_usb_backend", return_value=None):
             found = transport._windows_usb_endpoints(include_unknown=False)
         self.assertEqual(found, [(cameo3, "USB Printing Support", p1)])
+
+    def test_windows_pyusb_falls_back_from_libusb1_to_libusb0(self):
+        cameo3 = graphtec.device_by_name("Silhouette Cameo 3")
+        b1 = object()
+        b0 = object()
+
+        out_ep = mock.Mock(bEndpointAddress=0x01, bmAttributes=0x02)
+        in_ep = mock.Mock(bEndpointAddress=0x82, bmAttributes=0x02)
+
+        class FakeIntf(list):
+            bInterfaceNumber = 0
+            bAlternateSetting = 0
+            bInterfaceClass = 7
+
+        intf = FakeIntf([out_ep, in_ep])
+
+        class FakeCfg(list):
+            bConfigurationValue = 1
+
+            def __getitem__(self, key):
+                return intf if key == (0, 0) else super().__getitem__(key)
+
+        cfg = FakeCfg([intf])
+
+        dev_b1 = mock.Mock(idVendor=0x0B4D, idProduct=0x112F, bus=1, address=4)
+        dev_b1.is_kernel_driver_active.return_value = False
+        dev_b1.get_active_configuration.side_effect = NotImplementedError("Operation not supported")
+        dev_b1.set_configuration.side_effect = NotImplementedError("Operation not supported")
+
+        dev_b0 = mock.Mock(idVendor=0x0B4D, idProduct=0x112F, bus=1, address=4)
+        dev_b0.is_kernel_driver_active.return_value = False
+        dev_b0.get_active_configuration.return_value = cfg
+
+        fake_core = types.SimpleNamespace(
+            USBError=OSError,
+            USBTimeoutError=TimeoutError,
+            NoBackendError=RuntimeError,
+            find=mock.Mock(side_effect=lambda find_all=True, backend=None: [dev_b1] if backend is b1 else [dev_b0]),
+        )
+        fake_util = types.SimpleNamespace(
+            ENDPOINT_TYPE_BULK=2,
+            ENDPOINT_OUT=0x00,
+            ENDPOINT_IN=0x80,
+            endpoint_direction=lambda addr: addr & 0x80,
+            endpoint_type=lambda attr: attr & 0x03,
+            claim_interface=mock.Mock(),
+            dispose_resources=mock.Mock(),
+        )
+        fake_usb = types.SimpleNamespace(core=fake_core, util=fake_util)
+
+        with mock.patch.dict("sys.modules", {"usb": fake_usb, "usb.core": fake_core, "usb.util": fake_util}), \
+             mock.patch.object(transport, "_usb_backends", return_value=[("bundled-libusb1", b1), ("libusb0", b0)]):
+            cutter = transport.PyUsbTransport(cameo3)
+
+        self.assertEqual(cutter.device, cameo3)
+        self.assertEqual(cutter._backend_name, "libusb0")
+        fake_util.dispose_resources.assert_called_once_with(dev_b1)
+        fake_util.claim_interface.assert_called_once_with(dev_b0, 0)
+
+    def test_windows_usb_endpoints_discovers_libusb0_and_deduplicates(self):
+        cameo3 = graphtec.device_by_name("Silhouette Cameo 3")
+        b1 = object()
+        b0 = object()
+        dev_b0 = mock.Mock(idVendor=0x0B4D, idProduct=0x112F, bus=2, address=5)
+        fake_core = types.SimpleNamespace(
+            NoBackendError=RuntimeError, USBError=OSError,
+            find=mock.Mock(side_effect=lambda find_all=True, backend=None: [] if backend is b1 else [dev_b0, dev_b0]),
+        )
+        fake_usb = types.SimpleNamespace(core=fake_core)
+        with mock.patch.object(transport, "_windows_usbprint_devices", return_value=[]), \
+             mock.patch.dict("sys.modules", {"usb": fake_usb, "usb.core": fake_core}), \
+             mock.patch.object(transport, "_usb_backends", return_value=[("bundled-libusb1", b1), ("libusb0", b0)]):
+            found = transport._windows_usb_endpoints(include_unknown=False)
+        self.assertEqual(found, [(cameo3, "bulk endpoints only", (2, 5))])
+
+    def test_usbprint_persistent_reader_does_not_cancel_on_short_timeout(self):
+        cameo3 = graphtec.device_by_name("Silhouette Cameo 3")
+        path = r"\\?\usb#vid_0b4d&pid_112f#serial#{28d78fad-5a12-11d1-ae5b-0000f803a8c2}"
+
+        class BlockingHandle:
+            def __init__(self):
+                self._cond = threading.Condition()
+                self._chunks: list[bytes] = []
+                self._cancelled = False
+                self.read_calls = 0
+                self.cancel_calls = 0
+                self.closed = False
+
+            def push(self, chunk: bytes):
+                with self._cond:
+                    self._chunks.append(chunk)
+                    self._cond.notify_all()
+
+            def read_blocking(self, size: int = 64) -> bytes:
+                with self._cond:
+                    self.read_calls += 1
+                    while not self._chunks and not self._cancelled:
+                        self._cond.wait(timeout=1.0)
+                    if self._cancelled:
+                        return b""
+                    return self._chunks.pop(0)
+
+            def write(self, data: bytes, timeout_ms: int = 30000) -> int:
+                return len(data)
+
+            def cancel_io(self):
+                with self._cond:
+                    self.cancel_calls += 1
+                    self._cancelled = True
+                    self._cond.notify_all()
+
+            def close(self):
+                self.closed = True
+
+        handle = BlockingHandle()
+        with mock.patch.object(transport, "_windows_usbprint_devices", return_value=[(cameo3, path)]):
+            with transport.WinUsbPrintTransport(device=cameo3, _open_handle=lambda _p: handle) as cutter:
+                # Short timeout must NOT cancel the pending ReadFile.
+                with self.assertRaisesRegex(transport.TransportError, "did not answer"):
+                    cutter.read(timeout_ms=30)
+                self.assertEqual(handle.cancel_calls, 0)
+                self.assertEqual(handle.read_calls, 1)
+
+                # Early fragmented + coalesced replies arriving before read() are preserved.
+                handle.push(b"  ")
+                handle.push(b"  0\x030\x03")
+                self.assertEqual(cutter.read(timeout_ms=1000), graphtec.RESP_REGMARK_OK)
+                self.assertEqual(cutter.read(timeout_ms=1000), b"0\x03")
+
+        self.assertEqual(handle.cancel_calls, 1)
+        self.assertTrue(handle.closed)
+
+    def test_usbprint_propagates_background_reader_oserror(self):
+        cameo3 = graphtec.device_by_name("Silhouette Cameo 3")
+        path = r"\\?\usb#vid_0b4d&pid_112f#serial#{28d78fad-5a12-11d1-ae5b-0000f803a8c2}"
+
+        class FailingHandle:
+            def read_blocking(self, size: int = 64) -> bytes:
+                raise OSError("device disconnected")
+
+            def write(self, data: bytes, timeout_ms: int = 30000) -> int:
+                return len(data)
+
+            def cancel_io(self):
+                pass
+
+            def close(self):
+                pass
+
+        with mock.patch.object(transport, "_windows_usbprint_devices", return_value=[(cameo3, path)]):
+            with transport.WinUsbPrintTransport(device=cameo3, _open_handle=lambda _p: FailingHandle()) as cutter:
+                with self.assertRaisesRegex(transport.TransportError, "Windows USB read failed: device disconnected"):
+                    cutter.read(timeout_ms=1000)
+
+    def test_pause_and_cancel_status_codes_are_preserved_and_stop_motion(self):
+        for raw, expected in ((b"3\x03", "unknown: b'3'"), (b"4\x03", "unknown: b'4'")):
+            with self.subTest(raw=raw):
+                cutter = transport.Transport()
+                cutter.can_read = True
+                cutter.write = mock.Mock(side_effect=len)
+                cutter.read = mock.Mock(return_value=raw)
+                self.assertEqual(cutter.status(), expected)
+                with self.assertRaisesRegex(transport.TransportError, "unknown:"):
+                    cutter._wait_until_ready()

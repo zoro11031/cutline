@@ -128,9 +128,9 @@ class Device:
         return f"{self.vendor_id:04x}:{self.product_id:04x}"
 
 
-def _d(name, pid, width, *, vendor=VENDOR_GRAPHTEC, quad=False,
+def _d(name, pid, width, *, length_mm=3000.0, vendor=VENDOR_GRAPHTEC, quad=False,
        max_pressure=33, max_speed=10, two_tools=False, cameo3_on=False):
-    return Device(name, vendor, pid, width, 3000.0, quad, max_pressure,
+    return Device(name, vendor, pid, width, length_mm, quad, max_pressure,
                   max_speed, two_tools, cameo3_on)
 
 
@@ -139,8 +139,8 @@ def _d(name, pid, width, *, vendor=VENDOR_GRAPHTEC, quad=False,
 DEVICES: tuple[Device, ...] = (
     _d("Silhouette Portrait", 0x1123, 206.0),
     _d("Silhouette Portrait 2", 0x1132, 203.0),
-    _d("Silhouette Portrait 3", 0x113A, 203.0, max_speed=30, cameo3_on=True),
-    _d("Silhouette Portrait 4", 0x113F, 216.0, max_speed=30, cameo3_on=True),
+    _d("Silhouette Portrait 3", 0x113A, 203.0, length_mm=18290.0, max_speed=30, cameo3_on=True),
+    _d("Silhouette Portrait 4", 0x113F, 216.0, length_mm=18290.0, max_speed=30, cameo3_on=True),
     _d("Silhouette Cameo", 0x1121, 304.0),
     _d("Silhouette Cameo 2", 0x112B, 304.0),
     _d("Silhouette Cameo 3", 0x112F, 304.8, two_tools=True, cameo3_on=True),
@@ -154,7 +154,7 @@ DEVICES: tuple[Device, ...] = (
        cameo3_on=True),
     _d("Silhouette Cameo 5 Plus", 0x1141, 372.0, max_speed=30, two_tools=True,
        cameo3_on=True),
-    _d("Silhouette Cameo Pro MK-II", 0x1146, 609.0, quad=True, max_speed=30,
+    _d("Silhouette Cameo Pro MK-II", 0x1146, 609.0, length_mm=18290.0, quad=True, max_speed=30,
        two_tools=True, cameo3_on=True),
     _d("Silhouette Cameo 5 Alpha", 0x0001, 330.2, vendor=VENDOR_CAMEO5ALPHA,
        quad=True, max_pressure=40, max_speed=30, two_tools=True,
@@ -328,13 +328,29 @@ def return_to_start_commands(device: Device) -> tuple[str, ...]:
     return ("L0", upper_left_mm(0, 0), move_mm(0, 0), "J0", "FN0", "TB50,0")
 
 
-def registration_mat_commands(device: Device, width_mm: float, height_mm: float) -> tuple[str, ...]:
-    """Standard Cameo mat setup, from Graphtec.py set_cutting_mat."""
-    short, long = 304.8, 609.6
-    if not device.cameo3_on or device.width_mm < short or width_mm > short or height_mm > long:
+def _auto_mat_candidates(device: Device) -> tuple[str, ...]:
+    if not device.cameo3_on:
         return ()
-    mat, height = ("TG1", short) if height_mm <= short else ("TG2", long)
-    return (mat, "FN0", "TB50,0", upper_left_mm(0, 0), lower_right_mm(short, height))
+    if device.product_id == 0x113A:
+        return ("portrait-8x12",)
+    if device.product_id == 0x113F:
+        return ("portrait-8.5x12",)
+    if device.width_mm >= 600.0:
+        return ("cameo-12x12", "cameo-12x24", "cameo-plus-15x15", "cameo-pro-24x24")
+    if device.width_mm >= 372.0:
+        return ("cameo-12x12", "cameo-12x24", "cameo-plus-15x15")
+    if device.width_mm >= 304.8:
+        return ("cameo-12x12", "cameo-12x24")
+    return ()
+
+
+def registration_mat_commands(device: Device, width_mm: float, height_mm: float) -> tuple[str, ...]:
+    """Automatic cutting mat setup, from Graphtec.py CAMEO_MATS and set_cutting_mat."""
+    for key in _auto_mat_candidates(device):
+        mat, mat_width, mat_height = MATS[key]
+        if width_mm <= mat_width and height_mm <= mat_height:
+            return (mat, "FN0", "TB50,0", upper_left_mm(0, 0), lower_right_mm(mat_width, mat_height))
+    return ()
 
 
 def captured_letter_scan(device, length, width, origin, mark_shape):
@@ -588,11 +604,12 @@ class CutJob:
             # inkscape-silhouette Graphtec.py, setup().
             cmds.append(tool.pressure(s.force) if dev.cameo3_on else f"FX{s.force}")
             if dev.cameo3_on:
-                # Cameo 3 setup, upstream Graphtec.py 1240–1262.
+                # Cameo 3 setup, upstream Graphtec.py 1231–1262.
                 cmds.append(tool.lift(s.lift_head or s.sharpen_corners))
                 cmds.extend(corners)
                 cmds.append(tool.cutter_offset(0, 0.05))
-                cmds.append(tool.cutter_offset(s.blade_diameter_mm, 0.05))
+                if s.blade_diameter_mm > 0:
+                    cmds.append(tool.cutter_offset(s.blade_diameter_mm, 0.05))
             else:
                 cmds.append(blade_diameter(s.blade_diameter_mm))
                 cmds.append("FE0,0")
