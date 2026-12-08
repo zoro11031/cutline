@@ -270,6 +270,8 @@ class ObjectsList(QListWidget):
             event.accept()
 
     def dropEvent(self, event):
+        # Both drops below report IgnoreAction: the panel rebuilds itself from the project on
+        # their signals, and a MoveAction makes startDrag remove the selected rows (the moved objects) too.
         if event.source() is not self:
             event.ignore()
             return
@@ -289,8 +291,6 @@ class ObjectsList(QListWidget):
             destination = self.count()
         else:
             destination = self.row(item) + (where.y() >= self.visualItemRect(item).center().y())
-        # The panel rebuilds itself from the project on these signals. A MoveAction
-        # here would make startDrag remove the selected rows too, so the moved objects vanished.
         event.setDropAction(Qt.DropAction.IgnoreAction)
         event.accept()
         self.reordered.emit(destination)
