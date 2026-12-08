@@ -88,6 +88,37 @@ class TestQtFrontend(unittest.TestCase):
             self.window.refresh_usb()
         self.addCleanup(self.window.deleteLater)
 
+    def test_selecting_objects_never_moves_the_ribbon_or_the_panels_below_it(self):
+        """A multiple selection brings Group and Align into the ribbon. Under the app's style sheet, the
+        Selection menu button made it taller, and in a narrower window the ribbon took a second row
+        while the options could still fold into menus; either pushed every panel down."""
+        window = self.window
+        window.show()
+        window.open_design()
+        design = window.design
+        design.replace_document(editor_model.Project(279.4, 215.9, tuple(
+            editor_model.Shape("Rectangle", 20 + 40 * i, 20, 30, 30) for i in range(3))))
+        design.refresh(())
+
+        def layout(rows):   # as a click and Ctrl-clicks in the Layers panel select them
+            design.objects.clearSelection()
+            for row in rows:
+                design.objects.item(row).setSelected(True)
+            QTest.qWait(50)
+            return design.commands.height(), design.dock.mapTo(window, QPoint()).y()
+        layout((1, 2))
+        # The narrowest window where a selection's options still fit beside the document commands:
+        # they shrink and fold Group and Align into a menu instead of taking a second row.
+        tight = design.tools_bar.sizeHint().width() + design.options_bar.minimumSizeHint().width() + 8
+        self.assertLess(tight, design.tools_bar.sizeHint().width() + design.options_bar.sizeHint().width(),
+                        "at this width the options get less than they ask for")
+        for width in (1093, 900, tight):   # 1093: 1366 × 768 at Windows' 125%
+            window.resize(width, 614)
+            self.assertEqual(window.width(), width)
+            with self.subTest(width=width):
+                found = {rows: layout(rows) for rows in ((), (1,), (1, 2), (1, 2, 3))}
+                self.assertEqual(len(set(found.values())), 1, f"(ribbon height, Properties top) by selection: {found}")
+
     def test_a_busy_cutter_never_traps_the_window(self):
         from PySide6.QtGui import QCloseEvent
         window = self.window

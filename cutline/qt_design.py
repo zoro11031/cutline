@@ -310,9 +310,14 @@ class CommandStrip(QFrame):
         policy.setHeightForWidth(True)
         self.setSizePolicy(policy)
 
+    def side_by_side(self, width):
+        # The options fold commands into menus before they need a row of their own (AdaptiveCommands),
+        # so a selection only stacks the strip, pushing every panel down, when even that cannot fit.
+        return self.document.sizeHint().width() + self.options.minimumSizeHint().width() <= width
+
     def heightForWidth(self, width):
         first, second = self.document.sizeHint(), self.options.sizeHint()
-        if first.width() + second.width() <= width:
+        if self.side_by_side(width):
             return max(first.height(), second.height())
         return first.height() + second.height()
 
@@ -325,7 +330,7 @@ class CommandStrip(QFrame):
     def arrange(self):
         width = self.width()
         first, second = self.document.sizeHint(), self.options.sizeHint()
-        if first.width() + second.width() <= width:
+        if self.side_by_side(width):
             self.document.setGeometry(0, 0, first.width(), self.height())
             self.options.setGeometry(first.width(), 0, width - first.width(), self.height())
         else:
