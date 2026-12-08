@@ -311,7 +311,19 @@ QTabBar[role="document"]::tab {
     background: @chrome;
 }
 QLabel[role="panelTitle"] { font-size: @panel_title_pt; font-weight: 650; padding: 2px 0; }
-QLabel[role="sendSection"] { font-size: @panel_title_pt; font-weight: 650; }
+QToolButton[role="sendSection"] {
+    font-size: @panel_title_pt;
+    font-weight: 650;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    padding: 3px 4px;
+    background: transparent;
+    text-align: left;
+}
+QToolButton[role="sendSection"]:hover, QToolButton[role="sendSection"]:focus {
+    border-color: @hairline;
+    background: @hover_surface;
+}
 QLabel[role="dockSection"] { font-size: @section_pt; font-weight: 600; padding-top: 3px; padding-bottom: 1px; color: @muted_text; }
 QWidget[role="dockBody"] QAbstractSpinBox, QWidget[role="dockBody"] QComboBox,
 QWidget[role="dockBody"] QLineEdit, QWidget[role="dockBody"] QPushButton,
@@ -780,9 +792,14 @@ def scroll(content):
 class SectionColumn(QScrollArea):
     """Send's settings as one scrolling column of titled sections, in task
     order, instead of tabs. It keeps the few QTabWidget methods the window
-    uses: choosing a "tab" scrolls its section to the top."""
+    uses: choosing a "tab" opens its section and scrolls it to the top.
+
+    Each title collapses its section. A collapsed section shows one line
+    saying what it is set to (see send_sections). Sections open and close
+    independently; nothing collapses on its own."""
 
     currentChanged = Signal(int)
+    collapsedChanged = Signal(int, bool)
 
     def __init__(self):
         super().__init__()
@@ -797,7 +814,7 @@ class SectionColumn(QScrollArea):
         self.column.setSpacing(0)
         self.column.addStretch(1)
         self.setWidget(content)
-        self.sections, self.titles = [], []
+        self.sections, self.titles, self.keys = [], [], []
         self._current = 0
         self.verticalScrollBar().valueChanged.connect(self._sync_current_from_scroll)
 
@@ -816,21 +833,58 @@ class SectionColumn(QScrollArea):
             self._current = active
             self.currentChanged.emit(active)
 
-    def addTab(self, page, title):
-        heading = QLabel(title)
+    def addTab(self, page, title, key=None):
+        heading = QToolButton(text=title, checkable=True, checked=True, arrowType=Qt.ArrowType.DownArrow,
+                              toolButtonStyle=Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         heading.setProperty("role", "sendSection")
-        heading.setContentsMargins(9, 12, 9, 0)
+        heading.setAccessibleName(title)
+        heading.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        summary = Note("")
+        summary.setProperty("role", "body")
+        summary.setContentsMargins(26, 0, 9, 4)
+        summary.hide()
         holder = QWidget()
         layout = QVBoxLayout(holder)
-        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setContentsMargins(5, 8, 5, 0)
         layout.setSpacing(0)
         layout.addWidget(heading)
+        layout.addWidget(summary)
         layout.addWidget(page)
-        holder.heading = heading
+        holder.heading, holder.summary, holder.page = heading, summary, page
+        index = len(self.sections)
+        heading.toggled.connect(lambda shown, index=index: self._toggled(index, shown))
         self.column.insertWidget(self.column.count() - 1, holder)
         self.sections.append(holder)
         self.titles.append(title)
-        return len(self.sections) - 1
+        self.keys.append(key or title)
+        return index
+
+    def _toggled(self, index, shown):
+        section = self.sections[index]
+        section.heading.setArrowType(Qt.ArrowType.DownArrow if shown else Qt.ArrowType.RightArrow)
+        section.page.setVisible(shown)
+        section.summary.setVisible(not shown and bool(section.summary.text()))
+        self.collapsedChanged.emit(index, not shown)
+
+    def is_expanded(self, index):
+        return self.sections[index].heading.isChecked()
+
+    def set_expanded(self, index, shown):
+        self.sections[index].heading.setChecked(shown)
+
+    def collapsed_keys(self):
+        return {key for index, key in enumerate(self.keys) if not self.is_expanded(index)}
+
+    def set_summary(self, index, text, attention=False):
+        section = self.sections[index]
+        label = section.summary
+        role = "warning" if attention else "body"
+        if label.property("role") != role:
+            label.setProperty("role", role)
+            label.style().unpolish(label)
+            label.style().polish(label)
+        label.setText(text)
+        label.setVisible(not self.is_expanded(index) and bool(text))
 
     def count(self):
         return len(self.sections)
@@ -854,6 +908,7 @@ class SectionColumn(QScrollArea):
     def setCurrentIndex(self, index):
         if not 0 <= index < len(self.sections):
             return
+        self.set_expanded(index, True)
         self._current = index
         target = self.sections[index]
         QTimer.singleShot(0, self, lambda: self.verticalScrollBar().setValue(

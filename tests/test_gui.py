@@ -570,6 +570,37 @@ class TestDesignWorkspace(unittest.TestCase):
         win.on_edit_template()
         self.assertEqual([shape.name for shape in win.design.project.shapes][:2], ['Card 1', 'Card 2'])
 
+    def test_send_sections_collapse_with_a_summary_and_reopen_when_shown(self):
+        from cutline import config, sheet as sheet_mod
+        win = self.make_window()
+        stack = win.stack
+        for name in ('layout', 'sheet', 'cut'):
+            self.assertTrue(stack.is_expanded(name))
+            self.assertFalse(stack.sections[name].summary.get_visible(), 'no summary while open')
+        stack.set_expanded('layout', False)
+        stack.set_expanded('sheet', False)
+        win.update_send_actions()
+        self.assertTrue(stack.sections['layout'].summary.get_visible())
+        self.assertRegex(stack.sections['layout'].summary.get_label(), r'^Letter · (Landscape|Portrait) · \d+ cards$')
+        self.assertEqual(stack.sections['sheet'].summary.get_label(), 'No print file')
+        self.assertTrue(stack.is_expanded('cut'), 'sections open and close on their own')
+        self.assertEqual(config.load_settings()['send_collapsed'], ['layout', 'sheet'])
+        win.pdf_path = Path('cards.pdf')
+        win.pdf_check_state = sheet_mod.RegistrationDecision.FAILED
+        win.update_send_actions()
+        summary = stack.sections['sheet'].summary
+        self.assertEqual(summary.get_label(), 'cards.pdf · Marks not found')
+        self.assertTrue(summary.has_css_class('warning'))
+        self.assertFalse(stack.is_expanded('sheet'))
+        # Going to a section opens it and leaves the others alone.
+        stack.set_visible_child_name('sheet')
+        self.assertTrue(stack.is_expanded('sheet'))
+        self.assertFalse(stack.is_expanded('layout'))
+        win.pdf_path, win.pdf_check_state = None, sheet_mod.RegistrationDecision.NONE
+        again = self.make_window()
+        self.assertFalse(again.stack.is_expanded('layout'))
+        self.assertTrue(again.stack.is_expanded('sheet'))
+
     def test_send_is_one_column_with_send_to_cutter_from_any_section(self):
         win = self.make_window()
         self.assertIsInstance(win.stack, gui.SectionStack)
