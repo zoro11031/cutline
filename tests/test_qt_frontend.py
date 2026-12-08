@@ -2699,7 +2699,6 @@ class TestQtFrontend(unittest.TestCase):
             check.assert_not_called()
 
 
-@unittest.skipIf(qt_gui is None, "Install PySide6 to run Qt frontend tests")
 def model_layer_of(project, shape):
     return editor_model.layer_of(project, shape)
 
@@ -2709,6 +2708,7 @@ def qt_design_meta_role():
     return qt_design.OBJECT_META_ROLE
 
 
+@unittest.skipIf(qt_gui is None, "Install PySide6 to run Qt frontend tests")
 class TestQtDesignEditor(unittest.TestCase):
     """Drive the Qt design editor itself, offscreen."""
 
