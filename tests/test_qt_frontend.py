@@ -73,6 +73,52 @@ class TestQtFrontend(unittest.TestCase):
             self.window.refresh_usb()
         self.addCleanup(self.window.deleteLater)
 
+    def test_linux_usb_permission_error_offers_inline_setup_and_flatpak_dialog(self):
+        from cutline import linux_usb
+
+        window = self.window
+        self.assertFalse(window.usb_access_needed)
+        self.assertFalse(window.usb_access_button.isVisibleTo(window))
+
+        def run_sync(fn, cb):
+            try:
+                value = fn()
+            except Exception as exc:
+                cb(None, exc)
+            else:
+                cb(value, None)
+
+        with mock.patch.object(linux_usb, "is_linux", return_value=True), \
+                mock.patch.object(linux_usb, "can_install_via_pkexec", return_value=True), \
+                mock.patch.object(window.tasks, "run", side_effect=run_sync), \
+                mock.patch.object(window, "open_link",
+                                  side_effect=transport.UsbPermissionError("Linux denied USB access")):
+            window.check_device()
+
+        self.assertTrue(window.usb_access_needed)
+        self.assertEqual(window.connection_status.text(), linux_usb.BLOCKED_STATUS_TEXT)
+        self.assertEqual(window.usb_access_button.text(), "Grant USB Access…")
+
+        with mock.patch.object(linux_usb, "is_linux", return_value=True), \
+                mock.patch.object(linux_usb, "can_install_via_pkexec", return_value=True), \
+                mock.patch.object(window.tasks, "run", side_effect=run_sync), \
+                mock.patch.object(linux_usb, "install_udev_rules",
+                                  return_value=linux_usb.InstallResult("installed", "USB access granted.")) as install_fn, \
+                mock.patch.object(window, "check_device") as recheck:
+            window.setup_usb_access()
+
+        install_fn.assert_called_once_with(method="pkexec")
+        self.assertFalse(window.usb_access_needed)
+        recheck.assert_called_once()
+
+        with mock.patch.object(linux_usb, "is_linux", return_value=True), \
+                mock.patch.object(linux_usb, "can_install_via_pkexec", return_value=False):
+            dialog = window.build_usb_setup_dialog()
+            self.assertIn("70-cutline.rules", dialog.command_box.toPlainText())
+            dialog.copy_button.click()
+            self.assertEqual(dialog.copy_button.text(), "Copied")
+            dialog.close()
+
     def test_a_busy_cutter_never_traps_the_window(self):
         from PySide6.QtGui import QCloseEvent
         window = self.window

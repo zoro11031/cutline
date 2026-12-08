@@ -54,12 +54,11 @@ On Windows, run the first update-enabled Setup over your existing installation.
 For later updates, choose **Help → Check for Updates…** in Cutline. Download
 the update, then choose **Quit and Run Setup** when you are ready to install.
 
-If Cutline can't access your cutter over USB on Linux, run this once and
-reconnect the cutter:
-
-```sh
-sh install-cutline.sh --udev
-```
+If Cutline can't access your cutter over USB on Linux, click **Grant USB
+Access…** (or **Help → USB Access…**) inside Cutline. The AppImage installs
+the Linux USB permission rule directly; the Flatpak shows a one-line command
+to copy into a terminal. You can also run `cutline setup-usb` from the command
+line.
 
 Open Cutline, create or open a design, then switch to **Send** and pick your
 material. For Print & Cut, print at **Actual size (100%)** and choose

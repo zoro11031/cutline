@@ -40,7 +40,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango  # noqa: E402
 
-from . import (actions, bluetooth, bundle, config, confirmation, corner_test, debug_log, geometry, graphtec, job as job_mod, layout_presets, presets, regmarks, sources,
+from . import (actions, bluetooth, bundle, config, confirmation, corner_test, debug_log, geometry, graphtec, job as job_mod, layout_presets, linux_usb, presets, regmarks, sources,
                sheet as sheet_mod, starting_guide, template, testcut, toolpath, tooling, transport)  # noqa: E402
 
 _log = debug_log.get_logger("gtk")
@@ -974,6 +974,8 @@ class Window(Adw.ApplicationWindow):
         command(help_menu, "Setup Guide", "setup-guide", self.show_setup_guide)
         command(help_menu, "Troubleshoot a Cut…", "troubleshoot-cut", self.troubleshoot_cut)
         command(help_menu, "Save Debug Log…", "save-debug-log", self.save_debug_log)
+        if linux_usb.is_linux():
+            command(help_menu, "USB Access…", "usb-access", self.setup_usb_access)
         menus = Gio.Menu()
         for label, menu in (("_File", files), ("_View", view),
                             ("_Cutter", cutter), ("_Help", help_menu)):
@@ -1276,6 +1278,87 @@ class Window(Adw.ApplicationWindow):
             return write_to(path)
         save_file(self, "Save Debug Log", "cutline-debug-log.txt", write_to)
         return None
+
+    def _set_usb_access_needed(self, needed):
+        self._usb_access_needed = bool(needed) and linux_usb.is_linux()
+        self.usb_access_button.set_label(linux_usb.action_label())
+        self.usb_access_button.set_visible(self._usb_access_needed)
+        self.usb_access_button.set_sensitive(
+            not self._setting_up_usb and not self._sending and not self._checking_status
+        )
+
+    def build_usb_setup_dialog(self, detail=None):
+        body = linux_usb.MANUAL_DIALOG_BODY
+        if detail:
+            body = f"{body}\n\n{detail}"
+        command_text = linux_usb.manual_setup_command()
+        dialog = Adw.AlertDialog(heading=linux_usb.MANUAL_DIALOG_TITLE, body=body)
+        view = Gtk.TextView(editable=False, cursor_visible=False, monospace=True,
+                            wrap_mode=Gtk.WrapMode.NONE,
+                            top_margin=8, bottom_margin=8, left_margin=10, right_margin=10)
+        view.get_buffer().set_text(command_text)
+        scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.AUTOMATIC,
+                                      vscrollbar_policy=Gtk.PolicyType.AUTOMATIC,
+                                      min_content_width=460, min_content_height=110)
+        scroller.set_child(view)
+        scroller.add_css_class("card")
+        dialog.set_extra_child(scroller)
+        dialog.add_response("close", "Close")
+        dialog.add_response("copy", "Copy Command")
+        dialog.set_response_appearance("copy", Adw.ResponseAppearance.SUGGESTED)
+        dialog.set_default_response("copy")
+        dialog.set_close_response("close")
+        dialog.connect("response::copy", lambda *_: (
+            self.get_clipboard().set(command_text),
+            self.toast("Command copied."),
+        ))
+        dialog.command_text = command_text
+        return dialog
+
+    def show_usb_setup_dialog(self, detail=None):
+        self.build_usb_setup_dialog(detail=detail).present(self)
+
+    def setup_usb_access(self, *_args):
+        if not linux_usb.is_linux() or self._setting_up_usb:
+            return
+        if not linux_usb.can_install_via_pkexec():
+            self.show_usb_setup_dialog()
+            return
+        self._setting_up_usb = True
+        self.usb_access_button.set_sensitive(False)
+        self.connection_status.set_subtitle("Granting USB access…")
+
+        def done(result):
+            self._setting_up_usb = False
+            if result.status == "installed":
+                self._set_usb_access_needed(False)
+                self.connection_status.set_subtitle(result.message)
+                self.toast(result.message)
+                connection = self._connection()
+                if connection[0] == "auto" and connection[1] and not cutters.wireless_endpoint(connection):
+                    self.on_refresh_status()
+            elif result.status == "cancelled":
+                self.connection_status.set_subtitle(
+                    linux_usb.BLOCKED_STATUS_TEXT if self._usb_access_needed else result.message
+                )
+                self._set_usb_access_needed(self._usb_access_needed)
+            else:
+                self.connection_status.set_subtitle(
+                    linux_usb.BLOCKED_STATUS_TEXT if self._usb_access_needed else result.message
+                )
+                self._set_usb_access_needed(self._usb_access_needed)
+                self.toast(result.message)
+                self.show_usb_setup_dialog(detail=result.message)
+            return False
+
+        def work():
+            try:
+                result = linux_usb.install_udev_rules(method="pkexec")
+            except Exception as exc:                  # noqa: BLE001
+                result = linux_usb.InstallResult("error", str(exc))
+            GLib.idle_add(done, result)
+
+        threading.Thread(target=work, daemon=True).start()
 
     def show_setup_guide(self, *_args):
         dialog = Adw.AlertDialog(heading="Set Up Your First Cut", body=SETUP_STEPS)
@@ -1745,6 +1828,12 @@ class Window(Adw.ApplicationWindow):
                                               css_classes=["suggested-action"], visible=False)
         self.scan_cutters_button.connect("clicked", self.on_scan_cutters)
         self.connection_status.add_suffix(self.scan_cutters_button)
+        self._usb_access_needed = False
+        self._setting_up_usb = False
+        self.usb_access_button = Gtk.Button(label=linux_usb.action_label(), valign=Gtk.Align.CENTER,
+                                            css_classes=["suggested-action"], visible=False)
+        self.usb_access_button.connect("clicked", self.setup_usb_access)
+        self.connection_status.add_suffix(self.usb_access_button)
         g2.add(self.connection_status)
         self.r_connection.connect("notify::selected", self.on_connection_changed)
         self.on_connection_changed()
@@ -4452,6 +4541,7 @@ class Window(Adw.ApplicationWindow):
         if self._machine_cal_connection is not None and self._machine_cal_connection != self._connection():
             self.reset_machine_calibration_status()
         changed = self.update_holder_labels()
+        self._set_usb_access_needed(False)
         self.connection_status.set_subtitle("Not checked")
         self.scan_result.set_visible(False)
         self._update_scan_ui()
@@ -4683,7 +4773,7 @@ class Window(Adw.ApplicationWindow):
         self.update_send_actions()
         self.connection_status.set_subtitle(pending)
 
-        def done(text, device, codes, cal=None):
+        def done(text, device, codes, cal=None, usb_blocked=False):
             self._checking_status = False
             self.update_send_actions()
             if original != self._connection():
@@ -4723,6 +4813,7 @@ class Window(Adw.ApplicationWindow):
                         self.r_bluetooth.set_selected(list(self._usb_devices).index(endpoint) + 1)
                     self.on_connection_target_changed()
             self.connection_status.set_subtitle(text)
+            self._set_usb_access_needed(usb_blocked)
             if device is not None and self.selected_cutter() == cutters.AUTO:
                 self.r_cutter.set_selected(graphtec.DEVICES.index(device))
             if codes is not None:
@@ -4739,6 +4830,7 @@ class Window(Adw.ApplicationWindow):
             device = None
             codes = None
             cal = None
+            usb_blocked = False
             try:
                 with cutters.open_link(connection) as cutter:
                     device = cutter.device
@@ -4752,6 +4844,10 @@ class Window(Adw.ApplicationWindow):
                             cal = machine_calibration.read(cutter)
                         except (transport.TransportError, ValueError):
                             cal = None
+            except transport.UsbPermissionError:
+                device = None
+                usb_blocked = True
+                text = linux_usb.BLOCKED_STATUS_TEXT
             except transport.NotFound:
                 device = None
                 text = cutters.NOT_DETECTED_TEXT
@@ -4759,7 +4855,7 @@ class Window(Adw.ApplicationWindow):
                 _log.exception("Status check failed: %s", exc)
                 device = None
                 text = f"Could not read cutter status. {exc}"
-            GLib.idle_add(done, text, device, codes, cal)
+            GLib.idle_add(done, text, device, codes, cal, usb_blocked)
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -4929,7 +5025,12 @@ class Window(Adw.ApplicationWindow):
                         sent = t.run(steps, wait_done=True) if corner and t.can_read else t.run(steps)
                 message = ("Corner test sent." if corner else "Registration scan passed. No cut paths were sent."
                            if scan_only else "Cut sent.")
+                GLib.idle_add(self._set_usb_access_needed, False)
                 GLib.idle_add(self.toast, message)
+            except transport.UsbPermissionError as exc:
+                GLib.idle_add(self.connection_status.set_subtitle, linux_usb.BLOCKED_STATUS_TEXT)
+                GLib.idle_add(self._set_usb_access_needed, True)
+                GLib.idle_add(self.toast, str(exc))
             except transport.RegistrationFailed as exc:
                 GLib.idle_add(self.show_registration_failure, str(exc), j, matched, row, report,
                               mode, time.monotonic() - started)

@@ -3,8 +3,13 @@
 import argparse
 import pathlib
 import shutil
+import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from cutline import linux_usb
 
 
 def install(dest, prefix="/usr"):
@@ -35,6 +40,9 @@ def install(dest, prefix="/usr"):
         target = dest / relative / 'share/licenses/cutline/LICENSE'
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(ROOT / 'LICENSE', target)
+    rules = dest / relative / 'lib/udev/rules.d' / linux_usb.RULES_FILENAME
+    rules.parent.mkdir(parents=True, exist_ok=True)
+    rules.write_text(linux_usb.udev_rules_text(), encoding='utf-8')
 
 
 if __name__ == '__main__':
