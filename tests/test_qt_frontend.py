@@ -91,7 +91,7 @@ class TestQtFrontend(unittest.TestCase):
     def test_selecting_objects_never_moves_the_ribbon_or_the_panels_below_it(self):
         """A multiple selection brings Group and Align into the ribbon. Under the app's style sheet, the
         Selection menu button made it taller, and in a narrower window the ribbon took a second row
-        while the options could still fold into menus; either pushed every panel down."""
+        while the options could still shrink to fit; either pushed every panel down."""
         window = self.window
         window.show()
         window.open_design()
@@ -105,10 +105,11 @@ class TestQtFrontend(unittest.TestCase):
             for row in rows:
                 design.objects.item(row).setSelected(True)
             QTest.qWait(50)
+            self.assertEqual(len(design.selection()), len(rows), "the panel's selection reached the design")
             return design.commands.height(), design.dock.mapTo(window, QPoint()).y()
         layout((1, 2))
         # The narrowest window where a selection's options still fit beside the document commands:
-        # they shrink and fold Group and Align into a menu instead of taking a second row.
+        # their fields shrink instead of the ribbon taking a second row.
         tight = design.tools_bar.sizeHint().width() + design.options_bar.minimumSizeHint().width() + 8
         self.assertLess(tight, design.tools_bar.sizeHint().width() + design.options_bar.sizeHint().width(),
                         "at this width the options get less than they ask for")
@@ -118,6 +119,7 @@ class TestQtFrontend(unittest.TestCase):
             with self.subTest(width=width):
                 found = {rows: layout(rows) for rows in ((), (1,), (1, 2), (1, 2, 3))}
                 self.assertEqual(len(set(found.values())), 1, f"(ribbon height, Properties top) by selection: {found}")
+                self.assertLess(found[()][0], 2 * design.tools_bar.sizeHint().height(), "the ribbon is one row")
 
     def test_a_busy_cutter_never_traps_the_window(self):
         from PySide6.QtGui import QCloseEvent

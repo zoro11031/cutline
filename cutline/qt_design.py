@@ -311,8 +311,8 @@ class CommandStrip(QFrame):
         self.setSizePolicy(policy)
 
     def side_by_side(self, width):
-        # The options fold commands into menus before they need a row of their own (AdaptiveCommands),
-        # so a selection only stacks the strip, pushing every panel down, when even that cannot fit.
+        # The options' fields shrink toward their minimum before they need a row of their own, so a
+        # selection only stacks the strip, pushing every panel down, when even that cannot fit.
         return self.document.sizeHint().width() + self.options.minimumSizeHint().width() <= width
 
     def heightForWidth(self, width):
