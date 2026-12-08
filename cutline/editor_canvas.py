@@ -307,11 +307,12 @@ class DesignCanvas(Gtk.DrawingArea):
 
         indices = editor.selected_indices()
         mode = editor.active_tool
+        colors = editor_model.object_colors(project) if indices else ()
         for i, shape in enumerate(project.shapes):
             if editor_model.shown(project, shape):
                 if shape.shadow:
                     self.draw_shadow(cr, shape)
-                self.draw_shape(cr, shape, i in indices and editor_model.selection_color(project, (i,)), scale)
+                self.draw_shape(cr, shape, i in indices and colors[i], scale)
         traced = editor.traced_image() if hasattr(editor, 'trace_preview') else None
         if traced is not None and editor.trace_preview.get_active() and 'trace' in editor.shown_panels():
             try:
@@ -330,7 +331,7 @@ class DesignCanvas(Gtk.DrawingArea):
                 cr.restore()
         point_edit = mode == 'Point Edit' and len(indices) == 1
         # As in Illustrator, a selection on one layer is marked in that layer's color.
-        mark = _rgb(editor_model.selection_color(project, indices) or '#4c64ad') if indices else None
+        mark = _rgb(editor_model.selection_color(project, indices, colors) or '#4c64ad') if indices else None
         if indices and not editor.drawing and not point_edit:
             box = editor_model.bounds(project.shapes[i] for i in indices)
             cr.rectangle(box.x, box.y, box.w, box.h)

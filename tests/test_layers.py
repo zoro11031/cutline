@@ -160,6 +160,10 @@ class TestLayerEditing(unittest.TestCase):
                          'a color is no cut setting: Send keeps its rows and their order')
         self.assertIn('layers', editor_model.project_document(Project(279.4, 215.9, (), layers=(Layer('Layer 1', color='#ff4f4f'),))),
                       'a lone Layer 1 given a color is saved with it')
+        lone = Project(279.4, 215.9, (Shape('Rectangle', 20, 20, 30, 30),))
+        back = editor_model.update_layer(editor_model.update_layer(lone, 'Layer 1', name='Kiss'), 'Kiss', name='Layer 1')
+        self.assertNotIn('layers', editor_model.project_document(back),
+                         'Layer 1 renamed and back is untouched again: it keeps its own default color')
 
     def test_deleting_a_layer_deletes_its_objects_and_the_last_one_stays(self):
         project = editor_model.with_layers(design(Layer('Kiss')))

@@ -851,6 +851,7 @@ class Canvas(SheetView):
                 scene.addRect(border, pen("#be404a"))
         selection = [] if self.edit == "draw" else list(editor.selection())
         point_edit = editor.tool.currentData() == "Point Edit"
+        colors = model.object_colors(project) if selection else ()
         for index, shape in enumerate(project.shapes):
             if not model.shown(project, shape):
                 continue
@@ -864,7 +865,7 @@ class Canvas(SheetView):
                 item.setTransform(QTransform((rx - x) / pixmap.width(), (ry - y) / pixmap.width(),
                                              (bx - x) / pixmap.height(), (by - y) / pixmap.height(), x, y))
                 if index in selection:
-                    draw_path(scene, shape.frame(), pen(model.selection_color(project, (index,)), dashed=True))
+                    draw_path(scene, shape.frame(), pen(colors[index], dashed=True))
                     if self.trace_preview_wanted(selection):
                         try:
                             overlay = _trace_preview(shape.sticker, self.trace_area, editor.trace_threshold.value(),
@@ -878,7 +879,7 @@ class Canvas(SheetView):
                                                          (bx - x) / overlay.height(), (by - y) / overlay.height(),
                                                          x, y))
             selected = index in selection and not (point_edit and path_edit.editable(shape))
-            color = (model.selection_color(project, (index,)) if selected
+            color = (colors[index] if selected
                      else shape.stroke or {1: "#b2323a", 2: "#244b9a"}.get(shape.holder, "#313945"))
             fill = fill_brush(shape) if shape.closed and (shape.fill or shape.pattern) else Qt.BrushStyle.NoBrush
             line = pen(color, shape.line_width_mm, dashed=shape.action == "Score" or shape.line_style == "dashed")

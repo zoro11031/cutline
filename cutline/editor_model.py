@@ -783,14 +783,20 @@ def layer_color(layer) -> str:
     return LAYER_COLORS[slot % len(LAYER_COLORS)][1]
 
 
-def selection_color(project, indices):
-    """The color of the one layer the objects are on, which marks them when
-    selected as in Illustrator; None when they are on more than one."""
+def object_colors(project):
+    """Each object's layer color, in object order: one pass for a whole redraw."""
     layers = layer_list(project)
-    homes = {layer_of(project, project.shapes[i], layers) for i in indices}
-    if len(homes) != 1:
-        return None
-    return layer_color(next(layer for layer in layers if layer.name in homes))
+    colors = {layer.name: layer_color(layer) for layer in layers}
+    return tuple(colors[layer_of(project, shape, layers)] for shape in project.shapes)
+
+
+def selection_color(project, indices, colors=None):
+    """The color that marks selected objects, as in Illustrator: their layer's,
+    or None when they are on layers of different colors. `colors` is
+    object_colors(project), for a caller that already has it."""
+    colors = colors or object_colors(project)
+    found = {colors[i] for i in indices}
+    return found.pop() if len(found) == 1 else None
 
 
 def layer_problem(layer) -> str | None:
@@ -867,7 +873,7 @@ def with_layers(project):
 def _stored(project):
     """What a project file holds: a design whose only layer is an untouched
     Layer 1 is written as before layers, so older releases still open it."""
-    if project.layers == (Layer(DEFAULT_LAYER),):
+    if project.layers in ((Layer(DEFAULT_LAYER),), (Layer(DEFAULT_LAYER, color=LAYER_COLORS[0][1]),)):
         return replace(project, layers=(), shapes=tuple(
             replace(shape, layer="") if shape.layer == DEFAULT_LAYER else shape for shape in project.shapes))
     return project
