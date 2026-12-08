@@ -281,7 +281,7 @@ class ObjectsList(QListWidget):
         # Objects dropped on the middle of a layer's row join that layer, as in Illustrator.
         if (meta.get("is_layer") and not dragging_layers
                 and rect.top() + rect.height() / 4 <= where.y() <= rect.bottom() - rect.height() / 4):
-            event.setDropAction(Qt.DropAction.MoveAction)
+            event.setDropAction(Qt.DropAction.IgnoreAction)
             event.accept()
             self.layer_dropped.emit(item)
             return
@@ -289,7 +289,9 @@ class ObjectsList(QListWidget):
             destination = self.count()
         else:
             destination = self.row(item) + (where.y() >= self.visualItemRect(item).center().y())
-        event.setDropAction(Qt.DropAction.MoveAction)
+        # The panel rebuilds itself from the project on these signals. A MoveAction
+        # here would make startDrag remove the selected rows too, so the moved objects vanished.
+        event.setDropAction(Qt.DropAction.IgnoreAction)
         event.accept()
         self.reordered.emit(destination)
 
@@ -3252,10 +3254,9 @@ class Design(QWidget):
         # one panel holds the layers with their objects nested in them.
         header.addWidget(styled_label("Layers", role="panelTitle"))
         header.addStretch(1)
-        self.new_layer_button = DesignIconButton(COMMAND_ICONS["new_layer"], size=28, icon_size=16)
-        self.new_layer_button.setToolTip("New Layer: added on top; new objects go on it")
-        self.new_layer_button.setAccessibleName("New Layer")
-        self.new_layer_button.clicked.connect(lambda _checked=False: self.change_layers(self.new_layer))
+        # Labelled, so the button that makes layers stands out among the icon-only ones.
+        self.new_layer_button = ribbon_button(COMMAND_ICONS["new_layer"], lambda: self.change_layers(self.new_layer),
+                                              tip="New Layer: added on top; new objects go on it")
         header.addWidget(self.new_layer_button)
 
         self.add_shape_button = DesignIconButton(COMMAND_ICONS["plus"], size=28, icon_size=16)

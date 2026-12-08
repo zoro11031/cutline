@@ -2794,6 +2794,40 @@ class TestQtDesignEditor(unittest.TestCase):
         self.assertEqual(design.layer_details.windowTitle(), "Layer Options — Layer 2")
         design.layer_details.hide()
 
+    def test_a_drop_the_panel_handles_does_not_report_a_move(self):
+        """The Layers panel rebuilds itself from the project on a drop. In InternalMove mode,
+        QAbstractItemView.startDrag then removes the selected rows itself when the drop reports
+        MoveAction (qabstractitemview.cpp, clearOrRemove), and the rebuilt panel has the dropped
+        objects selected: they vanished until their layer was closed and opened again. A real drag
+        can't run offscreen (its QDrag.exec returns at once), so this checks what startDrag reads."""
+        from PySide6.QtCore import QPointF
+        design = self.editor(editor_model.Project(279.4, 215.9, (editor_model.Shape("Rectangle", 20, 20, 30, 30),
+                                                                 editor_model.Shape("Ellipse", 80, 20, 30, 30))))
+        design.new_layer_button.click()   # Layer 2 on top; both objects stay on Layer 1
+        objects = design.objects
+
+        def entries():
+            return [objects.item(r).data(Qt.ItemDataRole.UserRole)[:2] for r in range(objects.count())]
+
+        def ellipse():
+            return next(i for i, shape in enumerate(design.project.shapes) if shape.kind == "Ellipse")
+
+        def drop_ellipse_at(point):
+            design.select((ellipse(),))
+            event = mock.Mock()
+            event.source.return_value = objects
+            event.position.return_value = QPointF(point)
+            objects.dropEvent(event)
+            event.accept.assert_called()
+            self.assertNotEqual(event.setDropAction.call_args.args[0], Qt.DropAction.MoveAction,
+                                "a MoveAction makes startDrag delete the dropped rows from the rebuilt panel")
+
+        drop_ellipse_at(objects.visualItemRect(objects.item(entries().index(("layer", "Layer 2")))).center())
+        self.assertEqual(design.project.shapes[ellipse()].layer, "Layer 2", "dropped on Layer 2's row")
+        last = objects.visualItemRect(objects.item(objects.count() - 1))
+        drop_ellipse_at(QPoint(last.center().x(), last.bottom() - 1))   # between rows: below Layer 1's last object
+        self.assertEqual(design.project.shapes[ellipse()].layer, "Layer 1", "dropped between rows of Layer 1")
+
     def test_layer_options_eye_and_delete_work_on_the_layer_not_its_objects(self):
         from PySide6.QtCore import Qt
         design = self.editor(editor_model.Project(279.4, 215.9, (editor_model.Shape("Rectangle", 20, 20, 30, 30),

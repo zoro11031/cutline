@@ -770,10 +770,10 @@ class DesignWorkspace:
         header = Gtk.Box(spacing=4)
         # As in Illustrator, one panel holds the layers with their objects nested in them.
         header.append(Gtk.Label(label='Layers', xalign=0, hexpand=True, css_classes=['heading']))
-        self.new_layer_button = design_icon_button(COMMAND_ICONS['new_layer'], size=28, icon_size=16)
-        self.new_layer_button.set_tooltip_text('New Layer: added on top; new objects go on it')
-        self.new_layer_button.update_property([Gtk.AccessibleProperty.LABEL], ['New Layer'])
-        self.new_layer_button.connect('clicked', lambda *_: self.change_layers(self.new_layer))
+        # Labelled, so the button that makes layers stands out among the icon-only ones.
+        self.new_layer_button = ribbon_button(COMMAND_ICONS['new_layer'], 'New Layer',
+                                              lambda *_: self.change_layers(self.new_layer),
+                                              tip='New Layer: added on top; new objects go on it')
         header.append(self.new_layer_button)
         self.add_button = design_icon_button(COMMAND_ICONS['plus'], size=28, icon_size=16)
         self.add_button.set_tooltip_text(editor_model.ADD_SHAPE_TIP)
