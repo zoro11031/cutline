@@ -204,7 +204,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp packaging/install-cutline.sh dist/
           (cd dist && sha256sum * > SHA256SUMS)
           # Release notes are the tag's message.
           git tag -l --format='%(contents:body)' "$GITHUB_REF_NAME" > notes.txt

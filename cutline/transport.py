@@ -25,6 +25,7 @@ USB status and firmware queries have been exercised on a Cameo 4.
 from __future__ import annotations
 
 import ctypes
+import errno
 import os
 import re
 import struct
@@ -57,6 +58,10 @@ class RegistrationFailed(TransportError):
 
 class NotFound(TransportError):
     pass
+
+
+class UsbPermissionError(TransportError):
+    """Linux denied access to a detected USB cutter (missing udev rule)."""
 
 
 class CutCancelled(TransportError):
@@ -380,13 +385,39 @@ def _usb_backends() -> list[tuple[str, object | None]]:
     return backends
 
 
+def _is_usb_permission_error(exc: BaseException) -> bool:
+    """Return True when a USB error on Linux indicates missing device permissions."""
+    if not sys.platform.startswith("linux"):
+        return False
+    if isinstance(exc, PermissionError):
+        return True
+    if getattr(exc, "errno", None) == errno.EACCES:
+        return True
+    # libusb LIBUSB_ERROR_ACCESS == -3
+    if getattr(exc, "backend_error_code", None) == -3:
+        return True
+    return "access denied" in str(exc).lower()
+
+
 def _claim_error_message(device: graphtec.Device, exc: BaseException) -> str:
+    if _is_usb_permission_error(exc):
+        return (
+            f"Linux denied USB access to the {device.name}. "
+            "Use Help → USB Access… or run 'cutline setup-usb'."
+        )
     detail = (
         "Windows USB requires either USB Printing Support or a libusb-compatible driver for the cutter."
         if sys.platform == "win32" else
-        "Check the udev rule in the README or whether usblp owns the interface."
+        "Check USB access (Help → USB Access… or 'cutline setup-usb') or whether usblp owns the interface."
     )
     return f"Could not claim the {device.name}: {exc}. {detail}"
+
+
+def _claim_error(device: graphtec.Device, exc: BaseException) -> TransportError:
+    message = _claim_error_message(device, exc)
+    if _is_usb_permission_error(exc):
+        return UsbPermissionError(message)
+    return TransportError(message)
 
 
 def _extract_bulk_endpoints(intf, util):
@@ -461,6 +492,9 @@ class PyUsbTransport(Transport):
         if len(failures) == 1:
             raise failures[0]
         if failures:
+            perm = next((exc for exc in failures if isinstance(exc, UsbPermissionError)), None)
+            if perm is not None:
+                raise perm
             raise TransportError("; ".join(str(exc) for exc in failures)) from failures[-1]
         raise NotFound(
             "No Silhouette cutter found on USB. Known ids: "
@@ -516,7 +550,7 @@ class PyUsbTransport(Transport):
                 _log.warning("pyusb[%s] set_configuration failed (%s): %s",
                              backend_name, type(exc).__name__, exc)
                 self.close()
-                raise TransportError(_claim_error_message(self.device, exc)) from exc
+                raise _claim_error(self.device, exc) from exc
 
         try:
             intf, self._out, self._in = _find_bulk_interface(cfg, self._util)
@@ -534,6 +568,8 @@ class PyUsbTransport(Transport):
             _log.warning("pyusb[%s] interface lookup failed (%s): %s",
                          backend_name, type(exc).__name__, exc)
             self.close()
+            if _is_usb_permission_error(exc):
+                raise _claim_error(self.device, exc) from exc
             raise TransportError(f"Could not open the cutter's USB interface: {exc}") from exc
         except TransportError:
             self.close()
@@ -549,7 +585,7 @@ class PyUsbTransport(Transport):
                 "pyusb[%s] claim_interface(%d) failed (%s): %s",
                 backend_name, self._interface_number, type(exc).__name__, exc,
             )
-            if cfg_was_active and not isinstance(exc, NotImplementedError):
+            if cfg_was_active and not isinstance(exc, NotImplementedError) and not _is_usb_permission_error(exc):
                 try:
                     self._dev.set_configuration()
                     cfg = _active_or_first_configuration(self._dev, usb_core)
@@ -562,12 +598,12 @@ class PyUsbTransport(Transport):
                         backend_name, type(retry_exc).__name__, retry_exc,
                     )
                     self.close()
-                    raise TransportError(_claim_error_message(self.device, retry_exc)) from retry_exc
+                    raise _claim_error(self.device, retry_exc) from retry_exc
             else:
                 _log.warning("pyusb[%s] claim_interface failed (%s): %s",
                              backend_name, type(exc).__name__, exc)
                 self.close()
-                raise TransportError(_claim_error_message(self.device, exc)) from exc
+                raise _claim_error(self.device, exc) from exc
 
         _log.info("pyusb[%s] opened %s on interface %d",
                   backend_name, self.device.name, self._interface_number)
@@ -659,12 +695,15 @@ class UsbLpTransport(Transport):
                       if node.startswith("/dev/usb/lp")
                       and (path is None or path == node)
                       and (device is None or device == known)]
+        denied_device = None
         for known, cand in candidates:
             if os.path.exists(cand):
                 try:
                     self._fd = os.open(cand, os.O_RDWR | os.O_NONBLOCK)
                 except OSError as exc:
                     _log.debug("usblp open %s failed: %s", cand, exc)
+                    if _is_usb_permission_error(exc):
+                        denied_device = (known, exc)
                     continue
                 if usb_endpoint is not None and not any(
                         entry == (known, cand, usb_endpoint) for entry in usb_endpoints()):
@@ -675,6 +714,8 @@ class UsbLpTransport(Transport):
                 self._reply_buffer = bytearray()
                 _log.info("usblp opened %s on %s", known.name, cand)
                 return
+        if denied_device is not None:
+            raise _claim_error(*denied_device) from denied_device[1]
         raise NotFound(
             "No writable /dev/usb/lp* device. Either the cutter is not "
             "attached or the usblp driver did not bind to it.")
@@ -1324,6 +1365,7 @@ def open_transport(prefer: str = "auto", dump_to=None,
         return ClassicTransport(bluetooth_id, device, name=bluetooth_name,
                                 channel=bluetooth_channel, allow_unknown=allow_unknown_firmware)
     errors = []
+    permission_error: UsbPermissionError | None = None
     auto_order = ("pyusb", "usbprint") if sys.platform == "win32" else ("pyusb", "usblp")
     order = {"auto": auto_order,
              "pyusb": ("pyusb",), "usblp": ("usblp",), "usbprint": ("usbprint",)}.get(prefer)
@@ -1344,6 +1386,10 @@ def open_transport(prefer: str = "auto", dump_to=None,
             return UsbLpTransport(device=device)
         except TransportError as exc:
             _log.info("Transport %s unavailable: %s", kind, exc)
+            if isinstance(exc, UsbPermissionError) and permission_error is None:
+                permission_error = exc
             errors.append(f"{kind}: {exc}")
+    if permission_error is not None:
+        raise permission_error
     raise NotFound("No usable transport to the cutter.\n  "
                    + "\n  ".join(errors))

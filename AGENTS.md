@@ -72,18 +72,18 @@ Silhouette Card Maker is credited for its layouts and guides.
 ## Releases
 
 Build release packages in CI. Publish the AppImage, Flatpak, and Windows
-installer, plus `install-cutline.sh` for Linux USB permissions and
-`SHA256SUMS`. Keep the RPM and Arch recipes in the repo. Pin downloaded
-runtimes and dependencies by version and SHA-256.
+installer, plus `SHA256SUMS`. Keep the RPM and Arch recipes in the repo. Pin
+downloaded runtimes and dependencies by version and SHA-256.
 
 The AppImage bundles PySide6 and GTK. Auto mode prefers GTK on GNOME and Qt
 elsewhere. Use `gui --frontend qt` or `gui --frontend gtk` to override it.
-The Windows installer uses embedded Python and PySide6. In user docs, show
-`sh install-cutline.sh --udev` if Cutline needs Linux USB access, then tell
-users to reconnect the cutter.
+The Windows installer uses embedded Python and PySide6. On Linux, USB
+permission rules are generated from `cutline/linux_usb.py`: shipped inside
+RPM/Arch packages, installed in-app via `pkexec` (AppImage/native) or shown as
+a copyable terminal command (Flatpak), and available via `cutline setup-usb`.
 
-1. Bump the version in `cutline/__init__.py`, `packaging/cutline.spec`,
-   `packaging/aur/PKGBUILD`, and `packaging/install-cutline.sh`.
+1. Bump the version in `cutline/__init__.py`, `packaging/cutline.spec`, and
+   `packaging/aur/PKGBUILD`.
 2. Push `release/vX.Y.Z` and wait for every release-branch check to pass.
 3. Squash release work, fast-forward `main`, and push an annotated
    `vX.Y.Z` tag. Put a short, user-facing changelog in the tag body.

@@ -22,8 +22,8 @@ import os
 import pathlib
 import sys
 
-from . import (actions, bluetooth, config, debug_log, geometry, graphtec, job as job_mod, layout_presets, presets, regmarks,
-               template, testcut, toolpath, transport, verify)
+from . import (actions, bluetooth, config, debug_log, geometry, graphtec, job as job_mod, layout_presets,
+               linux_usb, presets, regmarks, template, testcut, toolpath, transport, verify)
 
 try:
     from rich.console import Console
@@ -1244,6 +1244,29 @@ def cmd_debug_log(args):
     return 0
 
 
+def cmd_setup_usb(args):
+    if args.print_rules:
+        sys.stdout.write(linux_usb.udev_rules_text())
+        return 0
+    if args.print_command:
+        print(linux_usb.manual_setup_command())
+        return 0
+    method = "pkexec" if args.gui else "sudo"
+    if linux_usb.in_flatpak():
+        say(linux_usb.MANUAL_DIALOG_BODY, style="yellow")
+        print()
+        print(linux_usb.manual_setup_command())
+        return 1
+    result = linux_usb.install_udev_rules(method=method)
+    if result.status == "installed":
+        say(result.message, style="bold green")
+        return 0
+    if result.status == "cancelled":
+        say(result.message, style="yellow")
+        return 1
+    fail(result.message)
+
+
 def cmd_gui(args):
     return launch_gui(args.frontend, args.argv)
 
@@ -1475,6 +1498,12 @@ def main(argv=None):
     dl.add_argument("--out", metavar="PATH", help="write the report to this file")
     dl.add_argument("--stdout", action="store_true", help="print the report to standard output")
     dl.set_defaults(func=cmd_debug_log)
+
+    usb_setup = sub.add_parser("setup-usb", help="install Linux USB permission (udev) rules for Silhouette cutters")
+    usb_setup.add_argument("--print-rules", action="store_true", help="print the udev rules and exit")
+    usb_setup.add_argument("--print-command", action="store_true", help="print the manual setup command and exit")
+    usb_setup.add_argument("--gui", action="store_true", help="prompt for administrator permission via pkexec")
+    usb_setup.set_defaults(func=cmd_setup_usb)
 
     lib = sub.add_parser("library", help="offline design library")
     lib_subs = lib.add_subparsers(dest="lib_action")

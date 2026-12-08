@@ -9,7 +9,7 @@ import threading
 import cairo
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango
 
-from . import config, design_text, design_tools, editor_model, geometry, graphtec, importer, path_edit, pixscan, regmarks, sticker_assets, sticker_print, sticker_trace, template, transforms
+from . import config, design_text, design_tools, editor_model, geometry, graphtec, importer, linux_usb, path_edit, pixscan, regmarks, sticker_assets, sticker_print, sticker_trace, template, transforms
 from .design_tools import (ALIGNMENT_ROWS, CLICK_PATH_TOOLS, COMMAND_ICONS, OBJECT_ICONS, ROTATE_MODES, SCALE_MODES,
                            GTK_TOOL_GROUPS as TOOL_GROUPS, GTK_TOOL_KEYS as TOOL_KEYS, GTK_TOOL_NAMES as TOOL_NAMES,
                            GTK_TOOLS as TOOLS, TRANSFORM_FIELDS, TRANSFORM_ICONS, TRANSFORM_MODES,
@@ -1318,9 +1318,14 @@ class DesignWorkspace:
         command(images, 'Trace and Bleed…', 'trace-sticker', self.trace_sticker)
         command(images, 'Image Effects', 'image-effects', lambda: self.open_panel('effects'))
         help_menu = Gio.Menu()
-        for label, name, method in (('Setup Guide', 'setup-guide', 'show_setup_guide'),
-                                    ('Troubleshoot a Cut…', 'troubleshoot-cut', 'troubleshoot_cut'),
-                                    ('Save Debug Log…', 'save-debug-log', 'save_debug_log')):
+        help_items = [
+            ('Setup Guide', 'setup-guide', 'show_setup_guide'),
+            ('Troubleshoot a Cut…', 'troubleshoot-cut', 'troubleshoot_cut'),
+            ('Save Debug Log…', 'save-debug-log', 'save_debug_log'),
+        ]
+        if linux_usb.is_linux():
+            help_items.append(('USB Access…', 'usb-access', 'setup_usb_access'))
+        for label, name, method in help_items:
             if callable(getattr(self.parent, method, None)):
                 command(help_menu, label, name, lambda method=method: getattr(self.parent, method)())
         self.refresh_recent_menu()

@@ -5,7 +5,7 @@ from pathlib import Path
 import unittest
 import types
 from unittest import mock
-from cutline import config, corner_test, cutters, editor_model, graphtec, importer, job, presets, starting_guide
+from cutline import config, corner_test, cutters, editor_model, graphtec, importer, job, linux_usb, presets, starting_guide
 from tests.test_vector_editing import compound_project
 from tests.test_sticker_print import make_image
 
@@ -82,6 +82,52 @@ class TestDesignWorkspace(unittest.TestCase):
         with mock.patch.object(win, "on_refresh_status"):
             win.refresh_usb()
         return win
+
+    def test_linux_usb_permission_error_offers_inline_setup_and_flatpak_dialog(self):
+        from cutline import linux_usb
+
+        win = self.make_window()
+        self.assertFalse(win._usb_access_needed)
+        self.assertFalse(win.usb_access_button.get_visible())
+
+        class Immediate:
+            def __init__(self, target=None, daemon=False, **_kwargs):
+                self._target = target
+
+            def start(self):
+                self._target()
+
+        with mock.patch.object(linux_usb, "is_linux", return_value=True), \
+                mock.patch.object(linux_usb, "can_install_via_pkexec", return_value=True), \
+                mock.patch.object(gui.threading, "Thread", Immediate), \
+                mock.patch.object(gui.GLib, "idle_add", side_effect=lambda fn, *a: fn(*a)), \
+                mock.patch.object(gui.cutters, "open_link",
+                                  side_effect=gui.transport.UsbPermissionError("Linux denied USB access")):
+            win.on_refresh_status()
+
+        self.assertTrue(win._usb_access_needed)
+        self.assertTrue(win.usb_access_button.get_visible())
+        self.assertEqual(win.connection_status.get_subtitle(), linux_usb.BLOCKED_STATUS_TEXT)
+        self.assertEqual(win.usb_access_button.get_label(), "Grant USB Access…")
+
+        with mock.patch.object(linux_usb, "is_linux", return_value=True), \
+                mock.patch.object(linux_usb, "can_install_via_pkexec", return_value=True), \
+                mock.patch.object(gui.threading, "Thread", Immediate), \
+                mock.patch.object(gui.GLib, "idle_add", side_effect=lambda fn, *a: fn(*a)), \
+                mock.patch.object(linux_usb, "install_udev_rules",
+                                  return_value=linux_usb.InstallResult("installed", "USB access granted.")) as install_fn, \
+                mock.patch.object(win, "on_refresh_status") as recheck:
+            win.setup_usb_access()
+
+        install_fn.assert_called_once_with(method="pkexec")
+        self.assertFalse(win._usb_access_needed)
+        self.assertFalse(win.usb_access_button.get_visible())
+        recheck.assert_called_once()
+
+        with mock.patch.object(linux_usb, "is_linux", return_value=True), \
+                mock.patch.object(linux_usb, "can_install_via_pkexec", return_value=False):
+            dialog = win.build_usb_setup_dialog()
+            self.assertIn("70-cutline.rules", dialog.command_text)
 
     def test_multiple_usb_cutters_require_an_endpoint_choice(self):
         win = self.make_window()
@@ -854,7 +900,10 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertEqual(titles[-1], '_Help')
         help_menu = model.get_item_link(model.get_n_items() - 1, 'submenu')
         labels = [help_menu.get_item_attribute_value(i, 'label').get_string() for i in range(help_menu.get_n_items())]
-        self.assertEqual(labels, ['Setup Guide', 'Troubleshoot a Cut…', 'Save Debug Log…'])
+        expected = ['Setup Guide', 'Troubleshoot a Cut…', 'Save Debug Log…']
+        if linux_usb.is_linux():
+            expected.append('USB Access…')
+        self.assertEqual(labels, expected)
         with mock.patch.object(win, 'show_setup_guide') as guide:
             win.design.menu_actions.activate_action('setup-guide', None)
         guide.assert_called_once()

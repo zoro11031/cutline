@@ -207,12 +207,14 @@ class TestAllCutterModels(unittest.TestCase):
         self.assertEqual(c5a_decoded.scan_command, "TB124")
 
     def test_udev_rules_include_every_known_usb_id(self):
-        script = (ROOT / "packaging/install-cutline.sh").read_text(encoding="utf-8")
+        from cutline import linux_usb
+
+        rules = linux_usb.udev_rules_text()
         for device in graphtec.DEVICES:
-            self.assertIn(f"{device.vendor_id:04x}", script)
-            self.assertIn(f"{device.product_id:04x}", script)
+            self.assertIn(f"{device.vendor_id:04x}", rules)
+            self.assertIn(f"{device.product_id:04x}", rules)
         # Silhouette SD 2 (0b4d:111d) matches inkscape-silhouette udev rules.
-        self.assertIn("111d", script)
+        self.assertIn("111d", rules)
 
     def test_untested_models_degrade_cleanly_on_status_tools_diagnostics_and_discovery(self):
         # Tool detection failure during Check Status must not break status reporting,

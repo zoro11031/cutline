@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFileDialog, 
                                QWidget)
 
 from . import (actions, bluetooth, bundle, config, confirmation, corner_test, debug_log, editor_model, geometry, graphtec, importer, job,
-               layout_presets, materials, presets, regmarks, sheet, sources, starting_guide, template, testcut, toolpath,
+               layout_presets, linux_usb, materials, presets, regmarks, sheet, sources, starting_guide, template, testcut, toolpath,
                transport)
 from . import calibration as machine_calibration
 from .desktop_help import (BLADE_VALUE_TEXT, CALIBRATE, CONTROL_HELP, CUT_PROBLEMS, CUT_SETTINGS, DIAL_IN, MACHINE_CALIBRATION, QUIT_BUSY,
@@ -363,6 +363,8 @@ class Window(QMainWindow):
         command(help_menu, "Setup Guide", self.show_setup_guide)
         command(help_menu, "Troubleshoot a Cut…", self.troubleshoot_cut)
         command(help_menu, "Save Debug Log…", self.save_debug_log)
+        if linux_usb.is_linux():
+            command(help_menu, "USB Access…", self.setup_usb_access)
         if self.can_update_windows:
             command(help_menu, "Check for Updates…", self.check_for_updates)
 
@@ -678,6 +680,11 @@ class Window(QMainWindow):
         self.scan_cutters = button(cutters.SCAN_LABEL, self.on_scan_cutters, primary=True)
         cutter.addRow(self.scan_cutters)
         cutter.setRowVisible(self.scan_cutters, False)
+        self.usb_access_needed = False
+        self.setting_up_usb = False
+        self.usb_access_button = button(linux_usb.action_label(), self.setup_usb_access, role="primary")
+        cutter.addRow(self.usb_access_button)
+        cutter.setRowVisible(self.usb_access_button, False)
         self.discover = button("Refresh Cutters", self.find_cutters)
         self.refresh_cutter = button("Check Status", lambda: self.check_device())
         self.calibrate_button = button("Calibrate…", self.open_machine_calibration)
@@ -875,6 +882,90 @@ class Window(QMainWindow):
             return None
         self.message(f"Debug log saved to {saved}.")
         return saved
+
+    def _set_usb_access_needed(self, needed):
+        self.usb_access_needed = bool(needed) and linux_usb.is_linux()
+        self.usb_access_button.setText(linux_usb.action_label())
+        self.cutter_form.setRowVisible(self.usb_access_button, self.usb_access_needed)
+        self.usb_access_button.setEnabled(not self.setting_up_usb and not self.busy)
+
+    def build_usb_setup_dialog(self, detail=None):
+        from PySide6.QtGui import QFontDatabase
+        from PySide6.QtWidgets import QDialog
+
+        dialog = QDialog(self)
+        dialog.setWindowTitle(linux_usb.MANUAL_DIALOG_TITLE)
+        dialog.setMinimumWidth(520)
+        layout = QVBoxLayout(dialog)
+        layout.setContentsMargins(18, 16, 18, 14)
+        layout.setSpacing(10)
+        body = styled_label(linux_usb.MANUAL_DIALOG_BODY, "body")
+        body.setWordWrap(True)
+        layout.addWidget(body)
+        if detail:
+            note = styled_label(detail, "note")
+            note.setWordWrap(True)
+            layout.addWidget(note)
+        command_text = linux_usb.manual_setup_command()
+        command_box = QPlainTextEdit(command_text, dialog)
+        command_box.setReadOnly(True)
+        command_box.setFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))
+        command_box.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+        command_box.setFixedHeight(110)
+        layout.addWidget(command_box)
+        def copy_command():
+            clipboard = QApplication.clipboard()
+            if clipboard is not None:
+                clipboard.setText(command_text)
+            copy_button.setText("Copied")
+
+        copy_button = button("Copy Command", copy_command, role="primary")
+        close_button = button("Close", dialog.accept, role="secondary")
+        buttons = QHBoxLayout()
+        buttons.setSpacing(8)
+        buttons.addStretch(1)
+        buttons.addWidget(close_button)
+        buttons.addWidget(copy_button)
+        layout.addLayout(buttons)
+        dialog.command_box = command_box
+        dialog.copy_button = copy_button
+        return dialog
+
+    def show_usb_setup_dialog(self, detail=None):
+        dialog = self.build_usb_setup_dialog(detail=detail)
+        dialog.exec()
+
+    def setup_usb_access(self):
+        if not linux_usb.is_linux() or self.setting_up_usb:
+            return
+        if not linux_usb.can_install_via_pkexec():
+            self.show_usb_setup_dialog()
+            return
+        self.setting_up_usb = True
+        self.usb_access_button.setEnabled(False)
+        self.set_cutter_status("Granting USB access…")
+
+        def done(result, error):
+            self.setting_up_usb = False
+            if error is not None:
+                result = linux_usb.InstallResult("error", str(error))
+            if result.status == "installed":
+                self._set_usb_access_needed(False)
+                self.set_cutter_status(result.message)
+                self.message(result.message)
+                connection = self.connection()
+                if connection[0] == "auto" and connection[1] and not cutters.wireless_endpoint(connection):
+                    self.check_device()
+            elif result.status == "cancelled":
+                self.set_cutter_status(linux_usb.BLOCKED_STATUS_TEXT if self.usb_access_needed else result.message)
+                self._set_usb_access_needed(self.usb_access_needed)
+            else:
+                self.set_cutter_status(linux_usb.BLOCKED_STATUS_TEXT if self.usb_access_needed else result.message)
+                self._set_usb_access_needed(self.usb_access_needed)
+                self.message(result.message)
+                self.show_usb_setup_dialog(detail=result.message)
+
+        self.tasks.run(lambda: linux_usb.install_udev_rules(method="pkexec"), done)
 
     def show_setup_guide(self):
         dialog = QMessageBox(self)
@@ -2658,6 +2749,7 @@ class Window(QMainWindow):
             self.reset_machine_calibration_status()
         changed = self.update_holder_labels()
         self.tool_picker.setEnabled(not self.busy and self.active_job is None and bool(self.connection()[1]))
+        self._set_usb_access_needed(False)
         self.set_cutter_status("Cutter status not checked.")
         self.clear_scan_result()
         if changed:
@@ -2825,6 +2917,8 @@ class Window(QMainWindow):
 
     @staticmethod
     def _status_failure(error):
+        if isinstance(error, transport.UsbPermissionError):
+            return linux_usb.BLOCKED_STATUS_TEXT
         if isinstance(error, transport.NotFound):
             return cutters.NOT_DETECTED_TEXT
         return f"Could not read cutter status. {error}"
@@ -2890,6 +2984,7 @@ class Window(QMainWindow):
                             self.identifier.setText(endpoint[1])
                         self.change_target()
                 self.set_cutter_status(self._status_failure(error) if error else value[1])
+                self._set_usb_access_needed(isinstance(error, transport.UsbPermissionError))
                 if not error and self.cutter_model.currentData() == cutters.AUTO:
                     self.select("cutter", value[0].name)
                 if not error and value[2] is not None:
@@ -3040,6 +3135,11 @@ class Window(QMainWindow):
 
         def done(sent, error):
             self.release_job()
+            if isinstance(error, transport.UsbPermissionError):
+                self._set_usb_access_needed(True)
+                self.set_cutter_status(linux_usb.BLOCKED_STATUS_TEXT)
+            elif error is None:
+                self._set_usb_access_needed(False)
             if isinstance(error, transport.RegistrationFailed) and on_registration_failure:
                 on_registration_failure(error)
             elif error is None and on_success:
@@ -3447,6 +3547,8 @@ class Window(QMainWindow):
                 help_menu.addAction("Setup Guide", self.show_setup_guide)
                 help_menu.addAction("Troubleshoot a Cut…", self.troubleshoot_cut)
                 help_menu.addAction("Save Debug Log…", self.save_debug_log)
+                if linux_usb.is_linux():
+                    help_menu.addAction("USB Access…", self.setup_usb_access)
                 if self.can_update_windows:
                     help_menu.addAction("Check for Updates…", self.check_for_updates)
                 self.workspaces.addWidget(self.design)
