@@ -570,6 +570,8 @@ class TestWinUsbPrintTransport(unittest.TestCase):
                     cutter.read(timeout_ms=1000)
 
     def test_pause_and_cancel_status_codes_are_preserved_and_stop_motion(self):
+        """PASSES ON BASE: the behaviour is preserved, not new: the pre-merge code already reported
+        3 and 4 as unknown and stopped. It guards upstream's rewrite of status decoding (8671346)."""
         for raw, expected in ((b"3\x03", "unknown: b'3'"), (b"4\x03", "unknown: b'4'")):
             with self.subTest(raw=raw):
                 cutter = transport.Transport()

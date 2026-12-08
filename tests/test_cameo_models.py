@@ -28,6 +28,8 @@ def _square_import(width_mm: float, height_mm: float) -> importer.Imported:
 
 class TestAllCutterModels(unittest.TestCase):
     def test_every_known_model_builds_and_passes_verifier_and_liveness(self):
+        """PASSES ON BASE: a sweep over every model in graphtec.DEVICES; each already built and
+        verified before this merge. It guards upstream's reworked model and mat tables (4033ab0)."""
         for device in graphtec.DEVICES:
             narrow = device.width_mm < 210.0
             portrait = device.width_mm < 279.0

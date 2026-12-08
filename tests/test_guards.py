@@ -1073,6 +1073,8 @@ class TestPhase2SecurityAndStabilityGuards(unittest.TestCase):
                 sheet.render("sample.pdf")
 
     def test_sheet_ink_blobs_has_no_pillow_deprecation_warning(self):
+        """PASSES ON BASE: the old Image.getdata() call warns only in Pillow releases newer than the
+        one CI installs. It guards upstream's replacement (3c3d40d) against those."""
         import warnings
         from PIL import Image
         from cutline import geometry, sheet
@@ -1124,6 +1126,8 @@ class TestPhase2SecurityAndStabilityGuards(unittest.TestCase):
             self.assertEqual(len(library.list_entries(lib_dir)), 2)
 
     def test_config_atomic_utf8_and_concurrent_saves(self):
+        """PASSES ON BASE: the pre-merge config writes in place with no temp file, so ten concurrent
+        saves leave nothing this can catch. It guards upstream's locked, atomic save (3c3d40d)."""
         import pathlib
         import tempfile
         import threading
