@@ -382,6 +382,17 @@ class TestOpenTransportFires(unittest.TestCase):
         self.assertIn("pyusb", said)
         self.assertIn("usblp", said)
 
+    def test_windows_no_cutter_reports_pyusb_and_usbprint_routes(self):
+        with mock.patch.object(transport.sys, "platform", "win32"), \
+             mock.patch.object(transport, "PyUsbTransport",
+                               side_effect=transport.TransportError("Operation not supported")), \
+             mock.patch.object(transport, "_windows_usbprint_devices", return_value=[]), \
+             self.assertRaises(transport.NotFound) as ctx:
+            transport.open_transport("auto")
+        said = str(ctx.exception)
+        self.assertIn("pyusb", said)
+        self.assertIn("usbprint", said)
+
 
 class TestJobRefusalFires(unittest.TestCase):
     """job.blocked has to be non-empty for each thing it guards against."""

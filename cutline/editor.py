@@ -1319,7 +1319,8 @@ class DesignWorkspace:
         command(images, 'Image Effects', 'image-effects', lambda: self.open_panel('effects'))
         help_menu = Gio.Menu()
         for label, name, method in (('Setup Guide', 'setup-guide', 'show_setup_guide'),
-                                    ('Troubleshoot a Cut…', 'troubleshoot-cut', 'troubleshoot_cut')):
+                                    ('Troubleshoot a Cut…', 'troubleshoot-cut', 'troubleshoot_cut'),
+                                    ('Save Debug Log…', 'save-debug-log', 'save_debug_log')):
             if callable(getattr(self.parent, method, None)):
                 command(help_menu, label, name, lambda method=method: getattr(self.parent, method)())
         self.refresh_recent_menu()

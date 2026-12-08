@@ -96,6 +96,12 @@ bytes are checked, but no cutter has done them yet:
 - **PixScan** has not seen a real photograph, and which mat each key
   describes is unknown.
 - **Bluetooth LE** has not carried a reply from a Cameo 4 on Linux.
+- **Cameo 3 hardware verification** is open (reported 2026-12-07: detected on
+  Linux and Windows, failing with "operation not supported" when sending
+  commands). Transport fixes for `PyUsbTransport` (`NotImplementedError`
+  handling and avoiding redundant `set_configuration()`), Windows native
+  `usbprint.sys` fallback, and BLE characteristic-property handling are in
+  place and unit-tested offline; live Cameo 3 testing is still needed.
 - **Cards near a mark**: the 5 mm masking threshold and the stricter
   collision rule are judgement calls a cutter has not tested.
 

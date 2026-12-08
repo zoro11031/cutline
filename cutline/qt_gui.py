@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFileDialog, 
                                QSizePolicy, QSplitter, QStackedWidget, QStyle, QTabWidget, QToolButton, QVBoxLayout,
                                QWidget)
 
-from . import (actions, bluetooth, bundle, config, confirmation, corner_test, editor_model, geometry, graphtec, importer, job,
+from . import (actions, bluetooth, bundle, config, confirmation, corner_test, debug_log, editor_model, geometry, graphtec, importer, job,
                layout_presets, materials, presets, regmarks, sheet, sources, starting_guide, template, testcut, toolpath,
                transport)
 from . import calibration as machine_calibration
@@ -333,6 +333,7 @@ class Window(QMainWindow):
         help_menu = self.menu_bar.addMenu("&Help")
         command(help_menu, "Setup Guide", self.show_setup_guide)
         command(help_menu, "Troubleshoot a Cut…", self.troubleshoot_cut)
+        command(help_menu, "Save Debug Log…", self.save_debug_log)
         if self.can_update_windows:
             command(help_menu, "Check for Updates…", self.check_for_updates)
 
@@ -823,6 +824,28 @@ class Window(QMainWindow):
         self.wireless_timer.timeout.connect(self.refresh_wireless)
         self.wireless_timer.start(30000)
         QTimer.singleShot(0, self, self.refresh_wireless)
+
+    def save_debug_log(self, path=None):
+        if not path:
+            default = str(config.save_folder() / "cutline-debug-log.txt")
+            path, _ = QFileDialog.getSaveFileName(self, "Save Debug Log", default, "Text files (*.txt);;All files (*)")
+            if not path:
+                return None
+            config.remember_save_folder(path)
+        connection = self.connection()
+        extra = {
+            "Frontend": "qt",
+            "Selected model": str(self.cutter_model.currentData() or ""),
+            "Connection mode": str(connection[0]),
+            "Cutter status": self.connection_status.text(),
+        }
+        try:
+            saved = debug_log.save_report(path, extra=extra)
+        except OSError as exc:
+            self.message(f"Could not save debug log. {exc}")
+            return None
+        self.message(f"Debug log saved to {saved}.")
+        return saved
 
     def show_setup_guide(self):
         dialog = QMessageBox(self)
@@ -3393,6 +3416,7 @@ class Window(QMainWindow):
                 help_menu = self.design.menu_bar.addMenu("&Help")
                 help_menu.addAction("Setup Guide", self.show_setup_guide)
                 help_menu.addAction("Troubleshoot a Cut…", self.troubleshoot_cut)
+                help_menu.addAction("Save Debug Log…", self.save_debug_log)
                 if self.can_update_windows:
                     help_menu.addAction("Check for Updates…", self.check_for_updates)
                 self.workspaces.addWidget(self.design)
@@ -3535,6 +3559,7 @@ class Window(QMainWindow):
 
 
 def main(argv=None):
+    debug_log.configure()
     _set_windows_app_id()
     QApplication.setHighDpiScaleFactorRoundingPolicy(Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
     app = QApplication([sys.argv[0], *(argv or [])])

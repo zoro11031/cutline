@@ -671,7 +671,11 @@ class TestQtFrontend(unittest.TestCase):
         menus = {action.text(): action.menu() for action in window.design.menu_bar.actions()}
         self.assertIn("&Help", menus)
         labels = [action.text() for action in menus["&Help"].actions()]
-        self.assertEqual(labels[:2], ["Setup Guide", "Troubleshoot a Cut…"])
+        self.assertEqual(labels[:3], ["Setup Guide", "Troubleshoot a Cut…", "Save Debug Log…"])
+        out = self.config_path / "qt-debug.txt"
+        saved = window.save_debug_log(out)
+        self.assertEqual(saved, out)
+        self.assertIn("Frontend: qt", out.read_text(encoding="utf-8"))
 
     def test_sticker_workspace_traces_exports_and_loads_paired_geometry(self):
         window = self.window

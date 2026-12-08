@@ -7,9 +7,11 @@ import subprocess
 import sys
 import time
 
-from . import graphtec
+from . import debug_log, graphtec
 from .bluetooth import Candidate, confirm_firmware, select_candidate
 from .transport import MAX_REPLY_BYTES, NotFound, Transport, TransportError
+
+_log = debug_log.get_logger("rfcomm")
 
 DEFAULT_CHANNEL = 1
 # Silhouette Studio 5.0.556.1, captured on 2026-11-21: the Cameo 4 took
@@ -242,12 +244,17 @@ class ClassicTransport(Transport):
         self._socket = None
         self._buffer = bytearray()
         try:
+            _log.info("RFCOMM opening %s on channel %d", self.identifier, channel)
             if bonded(self.identifier) is False:
+                _log.info("RFCOMM %s is not bonded; pairing first", self.identifier)
                 pair(self.identifier)
             version = self._open_session(channel)
+            _log.info("RFCOMM %s firmware: %r", self.identifier, version)
             self.device = confirm_firmware(version, device, known.model if known else None,
                                            allow_unknown=allow_unknown)
         except OSError as exc:
+            _log.warning("RFCOMM connect to %s ch %d failed (errno=%s): %s",
+                         self.identifier, channel, exc.errno, exc)
             self.close()
             if exc.errno == errno.EHOSTDOWN:
                 # Nothing answered: the cutter may be off, out of range, or have
@@ -307,8 +314,13 @@ class ClassicTransport(Transport):
             started = time.monotonic()
             try:
                 self._socket.connect((self.identifier, channel))
+                _log.debug("RFCOMM connect attempt %d succeeded in %.2fs",
+                           attempt, time.monotonic() - started)
                 return
             except OSError as exc:
+                elapsed = time.monotonic() - started
+                _log.debug("RFCOMM connect attempt %d failed after %.2fs (errno=%s): %s",
+                           attempt, elapsed, exc.errno, exc)
                 self.close()
                 timed_out = isinstance(exc, TimeoutError) or exc.errno == errno.ETIMEDOUT
                 # Nothing answered the page: retrying for the ~30 s a closing

@@ -4,7 +4,9 @@ import atexit
 import sys
 import threading
 
-from . import graphtec, transport
+from . import debug_log, graphtec, transport
+
+_log = debug_log.get_logger("cutters")
 
 AUTO = "Auto Detect"
 FAMILIES = ("Cameo", "Portrait", "Curio", "Legacy")
@@ -49,7 +51,10 @@ def usb_choices():
             name = " / ".join(names) or f"Unknown cutter {model[0]:04x}:{model[1]:04x}"
         else:
             name = model.name
-        choices[endpoint] = f"{name} · USB {endpoint[0]}:{endpoint[1]}"
+        if isinstance(endpoint, tuple) and len(endpoint) == 2:
+            choices[endpoint] = f"{name} · USB {endpoint[0]}:{endpoint[1]}"
+        else:
+            choices[endpoint] = f"{name} · USB"
     return choices
 
 
@@ -75,6 +80,7 @@ def usb_refusal(connection, expected, model=AUTO):
 
 def open_link(connection, device=None):
     mode, identifier, *channel = connection
+    _log.debug("open_link(mode=%r, device=%s)", mode, device.name if device else None)
     if mode == "auto":
         target = usb_target(identifier) if identifier is not None else None
         if target is None:
@@ -302,7 +308,7 @@ def discover_desktop(mode):
 def wireless_endpoint(endpoint):
     from . import bluetooth
 
-    return bool(endpoint) and endpoint[0] in bluetooth.BLUETOOTH_MODES
+    return isinstance(endpoint, tuple) and bool(endpoint) and endpoint[0] in bluetooth.BLUETOOTH_MODES
 
 
 def wireless_refusal(connection, verified):

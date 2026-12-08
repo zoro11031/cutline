@@ -19,7 +19,7 @@ import io
 import unittest
 from unittest import mock
 
-from cutline import (actions, calibration, config, corner_test, design_tools, importer, materials, pixscan, cutters, editor_model, graphtec, job, regmarks, rfcomm, sheet,
+from cutline import (actions, ble, calibration, config, corner_test, design_tools, importer, materials, pixscan, cutters, editor_model, graphtec, job, regmarks, rfcomm, sheet,
                          starting_guide, sticker_print, testcut, tooling, transport, verify)
 
 
@@ -310,6 +310,18 @@ CASES += (
     (materials.Material, "autoblade_depth", property(lambda self: None),
      "blade material never emits AutoBlade depth",
      ["tests.test_templates.TestMaterials"]),
+    (ble, "_is_not_supported_error", lambda _exc: False,
+     "BLE not-supported fallback never triggers",
+     ["tests.test_ble.TestBle"]),
+    (ble, "_is_not_supported_error", lambda _exc: True,
+     "BLE treats every error as not-supported",
+     ["tests.test_ble.TestBle"]),
+    (transport, "_parse_usbprint_vid_pid", lambda _path: None,
+     "Windows usbprint parser never matches any cutter",
+     ["tests.test_transport.TestWinUsbPrintTransport"]),
+    (transport, "_parse_usbprint_vid_pid", lambda _path: (0x0B4D, 0x112F),
+     "Windows usbprint parser matches every path as Cameo 3",
+     ["tests.test_transport.TestWinUsbPrintTransport"]),
 )
 
 try:

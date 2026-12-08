@@ -134,3 +134,90 @@ class TestBle(unittest.TestCase):
             with self.assertRaisesRegex(transport.TransportError, "Expected Silhouette Cameo 4"):
                 ble.BleTransport("00:00:00:00:00:00")
             self.assertEqual(close.call_count, 1)
+
+    def _mock_gatt_service(self, props_by_uuid):
+        chars = {uuid: mock.Mock(properties=list(props)) for uuid, props in props_by_uuid.items()}
+        service = mock.Mock()
+        service.get_characteristic.side_effect = lambda u: chars.get(u)
+        services = mock.Mock()
+        services.get_service.side_effect = lambda u: service if u == ble.SERVICE else None
+        self.cutter._client.services = services
+
+    def test_initialize_skips_non_writable_control_and_read_characteristics(self):
+        self._mock_gatt_service({
+            ble.CONTROL: ("notify",),
+            ble.READ: ("notify",),
+            ble.WRITE: ("write",),
+        })
+        self.cutter._write_with_response = True
+        with mock.patch.object(ble.asyncio, "sleep", new_callable=mock.AsyncMock):
+            self.cutter._run(self.cutter._initialize(), 5, "initialization")
+        self.assertEqual(
+            self.cutter._client.write_gatt_char.await_args_list,
+            [mock.call(ble.WRITE, graphtec.CMD_ESC + graphtec.ESC_EOT, response=True)],
+        )
+
+    def test_initialize_tolerates_not_supported_and_falls_back_to_write_without_response(self):
+        self._mock_gatt_service({
+            ble.CONTROL: ("write", "notify"),
+            ble.READ: ("write", "notify"),
+            ble.WRITE: ("write", "write-without-response"),
+        })
+        self.cutter._write_with_response = True
+        write = self.cutter._client.write_gatt_char
+        write.side_effect = [
+            OSError("org.bluez.Error.NotSupported: Operation is not supported"),
+            OSError("org.bluez.Error.NotSupported: Operation is not supported"),
+            OSError("org.bluez.Error.NotSupported: Operation is not supported"),
+            None,
+        ]
+        with mock.patch.object(ble.asyncio, "sleep", new_callable=mock.AsyncMock):
+            self.cutter._run(self.cutter._initialize(), 5, "initialization")
+        self.assertFalse(self.cutter._write_with_response)
+        self.assertEqual(write.await_args_list[-1],
+                         mock.call(ble.WRITE, graphtec.CMD_ESC + graphtec.ESC_EOT, response=False))
+
+    def test_write_falls_back_to_without_response_on_not_supported(self):
+        self.cutter._write_with_response = True
+        write = self.cutter._client.write_gatt_char
+        write.side_effect = [
+            OSError("Operation not supported"),
+            None,
+            None,
+        ]
+        self.assertEqual(self.cutter.write(b"a" * 25), 25)
+        self.assertFalse(self.cutter._write_with_response)
+        self.assertEqual(
+            write.await_args_list,
+            [
+                mock.call(ble.WRITE, b"a" * 20, response=True),
+                mock.call(ble.WRITE, b"a" * 20, response=False),
+                mock.call(ble.WRITE, b"a" * 5, response=False),
+            ],
+        )
+
+    def test_connect_continues_when_control_notify_is_not_supported(self):
+        cameo3 = graphtec.device_by_name("Silhouette Cameo 3")
+        record = bluetooth.Candidate("11:22:33:44:55:66", "CAMEO 3", True, object())
+        fake_client = mock.Mock()
+        fake_client.connect = mock.AsyncMock()
+        fake_client.start_notify = mock.AsyncMock(
+            side_effect=[OSError("org.bluez.Error.NotSupported"), None]
+        )
+        chars = {
+            ble.CONTROL: mock.Mock(properties=["notify"]),
+            ble.READ: mock.Mock(properties=["notify"]),
+            ble.WRITE: mock.Mock(properties=["write-without-response"]),
+        }
+        service = mock.Mock()
+        service.get_characteristic.side_effect = lambda u: chars.get(u)
+        fake_client.services = mock.Mock()
+        fake_client.services.get_service.return_value = service
+        fake_bleak = mock.Mock(BleakClient=mock.Mock(return_value=fake_client))
+
+        with mock.patch.object(ble, "_scan", new_callable=mock.AsyncMock, return_value=[record]), \
+             mock.patch.object(ble, "_bleak", return_value=fake_bleak):
+            selected = self.cutter._run(self.cutter._connect(record.identifier, None, cameo3), 5, "connect")
+        self.assertEqual(selected, record)
+        self.assertFalse(self.cutter._write_with_response)
+        self.assertEqual(fake_client.start_notify.await_count, 2)

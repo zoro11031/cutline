@@ -22,7 +22,7 @@ import os
 import pathlib
 import sys
 
-from . import (actions, bluetooth, config, geometry, graphtec, job as job_mod, layout_presets, presets, regmarks,
+from . import (actions, bluetooth, config, debug_log, geometry, graphtec, job as job_mod, layout_presets, presets, regmarks,
                template, testcut, toolpath, transport, verify)
 
 try:
@@ -601,7 +601,7 @@ def cmd_check_sheet(args):
 # --------------------------------------------------------------------------
 
 def connection_args(parser):
-    parser.add_argument("--transport", choices=("auto", "pyusb", "usblp", *bluetooth.BLUETOOTH_MODES),
+    parser.add_argument("--transport", choices=("auto", "pyusb", "usblp", "usbprint", *bluetooth.BLUETOOTH_MODES),
                         default="auto")
     target = parser.add_mutually_exclusive_group()
     target.add_argument("--bluetooth-id", "--bluetooth-address", metavar="ID",
@@ -1066,6 +1066,9 @@ def cmd_status(args):
     lp = [p for p in (f"/dev/usb/lp{i}" for i in range(4))
           if pathlib.Path(p).exists()]
     say(f"  usblp      {', '.join(lp) if lp else 'no /dev/usb/lp* nodes'}")
+    if sys.platform == "win32":
+        win_printers = transport._windows_usbprint_devices()
+        say(f"  usbprint   {len(win_printers)} device(s)" if win_printers else "  usbprint   no matching devices")
     say("  file       always available (--dry-run)")
 
     if found:
@@ -1077,6 +1080,9 @@ def cmd_status(args):
                     show_device_diagnostics(t)
         except transport.TransportError as exc:
             say(f"  could not open the cutter: {exc}", style="yellow")
+
+    if debug_log.enabled() and debug_log.log_path() is not None:
+        say(f"\nDebug log: {debug_log.log_path()}", style="dim")
 
     return 0
 
@@ -1229,6 +1235,15 @@ def cmd_library(args):
 # gui
 # --------------------------------------------------------------------------
 
+def cmd_debug_log(args):
+    if args.stdout:
+        print(debug_log.format_report(extra={"Frontend": "cli"}))
+        return 0
+    saved = debug_log.save_report(args.out, extra={"Frontend": "cli"})
+    say(f"Debug log saved to {saved}", style="bold green")
+    return 0
+
+
 def cmd_gui(args):
     return launch_gui(args.frontend, args.argv)
 
@@ -1265,6 +1280,10 @@ def main(argv=None):
     p = argparse.ArgumentParser(
         prog="cutline",
         description="Design, print and cut with Silhouette cutters.")
+    p.add_argument("--debug", action="store_true",
+                   help="write verbose troubleshooting logs to disk and stderr")
+    p.add_argument("--log-file", metavar="PATH",
+                   help="write debug logs to this file")
     sub = p.add_subparsers(dest="command")
 
     t = sub.add_parser("template", help="write the SVG / DXF / proof")
@@ -1452,6 +1471,11 @@ def main(argv=None):
     g.add_argument("argv", nargs="*")
     g.set_defaults(func=cmd_gui)
 
+    dl = sub.add_parser("debug-log", help="save a troubleshooting report with USB, Bluetooth, and recent logs")
+    dl.add_argument("--out", metavar="PATH", help="write the report to this file")
+    dl.add_argument("--stdout", action="store_true", help="print the report to standard output")
+    dl.set_defaults(func=cmd_debug_log)
+
     lib = sub.add_parser("library", help="offline design library")
     lib_subs = lib.add_subparsers(dest="lib_action")
     lib_list = lib_subs.add_parser("list", help="list saved designs")
@@ -1474,6 +1498,7 @@ def main(argv=None):
     lib.set_defaults(func=cmd_library)
 
     args = p.parse_args(argv)
+    debug_log.configure(debug=args.debug, log_file=args.log_file, to_stderr=args.debug)
     if not getattr(args, "func", None):
         # The launcher can also be called from an SSH session or a TTY.
         import os

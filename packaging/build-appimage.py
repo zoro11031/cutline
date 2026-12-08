@@ -65,6 +65,8 @@ def main():
     parser.add_argument('--pyusb-wheel', type=pathlib.Path,
                         help='official PyUSB 1.3.1 wheel (SHA-256 is pinned below)')
     parser.add_argument('--output', type=pathlib.Path, default=ROOT / 'out/packages')
+    parser.add_argument('--debug', action='store_true',
+                        help='build a debug AppImage that writes verbose troubleshooting logs automatically')
     args = parser.parse_args()
     if platform.machine() != 'x86_64':
         parser.error('this builder currently supports x86_64 only')
@@ -234,6 +236,8 @@ def main():
             for directory in map(pathlib.Path, sys.path):
                 for metadata in directory.glob(f'{dependency}-*.dist-info'):
                     tree(metadata, site / metadata.name)
+        version = {}
+        exec((ROOT / 'cutline/__init__.py').read_text(), version)
         manifest = {
             'python': sys.version, 'platform': platform.platform(),
             'runtime_sha256': hashlib.sha256(runtime.read_bytes()).hexdigest(),
@@ -241,8 +245,14 @@ def main():
             'bleak_bundled': bool(ble_modules),
             'pyusb_bundled': (site / 'usb').exists(),
             'pyusb_wheel_sha256': digest if args.pyusb_wheel else None,
+            'debug_build': bool(args.debug),
         }
         (app / 'usr/share/doc/cutline/bundle.json').write_text(json.dumps(manifest, indent=2) + '\n')
+        if args.debug:
+            (app / 'usr/share/doc/cutline/debug-build.json').write_text(json.dumps({
+                'debug': True,
+                'version': version['__version__'],
+            }, indent=2) + '\n')
         copy(ROOT / 'packaging/AppRun', app / 'AppRun')
         (app / 'AppRun').chmod(0o755)
         desktop = app / 'io.github.zoro11031.Cutline.desktop'
@@ -254,9 +264,8 @@ def main():
         payload = work / 'payload.squashfs'
         run('mksquashfs', str(app), str(payload), '-noappend', '-comp', 'zstd',
             '-no-progress', '-all-root', '-processors', '4')
-        version = {}
-        exec((ROOT / 'cutline/__init__.py').read_text(), version)
-        image = out / ('Cutline-' + version['__version__'] + '-x86_64.AppImage')
+        suffix = '-debug' if args.debug else ''
+        image = out / ('Cutline-' + version['__version__'] + suffix + '-x86_64.AppImage')
         with image.open('wb') as stream:
             stream.write(runtime.read_bytes())
             with payload.open('rb') as data:

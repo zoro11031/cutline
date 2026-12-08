@@ -642,6 +642,11 @@ class SettingsWheel(QObject):
         return True
 
 
+from . import debug_log
+
+_log = debug_log.get_logger("qt")
+
+
 class Tasks(QObject):
     result = Signal(object, object, object)
 
@@ -654,6 +659,7 @@ class Tasks(QObject):
             try:
                 value = work()
             except Exception as error:
+                _log.exception("Background task failed: %s", error)
                 self.result.emit(callback, None, error)
             else:
                 self.result.emit(callback, value, None)

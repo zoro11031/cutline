@@ -4,14 +4,50 @@ import asyncio
 import concurrent.futures
 import threading
 
-from . import graphtec
+from . import debug_log, graphtec
 from .bluetooth import Candidate, confirm_firmware, select_candidate
 from .transport import MAX_REPLY_BYTES, Transport, TransportError
+
+_log = debug_log.get_logger("ble")
 
 SERVICE = "e2088282-4fde-42f9-bb22-6ec3c7ed8f91"
 WRITE = "6d92661d-f429-4d67-929b-28e7a9780912"
 READ = "8dcf199a-30e7-4bd4-beb6-beb57dca866c"
 CONTROL = "61490654-b5b4-458c-a867-9e15bc1471e0"
+
+
+def _error_details(exc: BaseException) -> str:
+    parts = (
+        str(exc),
+        getattr(exc, "dbus_error", ""),
+        getattr(exc, "dbus_error_details", ""),
+    )
+    return " ".join(str(part) for part in parts if part).lower()
+
+
+def _is_not_supported_error(exc: BaseException) -> bool:
+    details = _error_details(exc)
+    return any(token in details for token in (
+        "not supported", "notsupported", "write not permitted",
+        "write_not_permitted", "not permitted", "att error: 0x03",
+    ))
+
+
+def _characteristic_properties(client, uuid: str) -> set[str] | None:
+    services = getattr(client, "services", None)
+    get_service = getattr(services, "get_service", None)
+    if get_service is None:
+        return None
+    service = get_service(SERVICE)
+    if service is None:
+        return None
+    char = service.get_characteristic(uuid)
+    props = getattr(char, "properties", None)
+    if props is None:
+        return None
+    if isinstance(props, (set, frozenset, list, tuple)):
+        return {str(prop).strip().lower() for prop in props}
+    return None
 
 
 def _bleak():
@@ -100,7 +136,9 @@ class BleTransport(Transport):
 
     async def _connect(self, identifier, name, expected):
         selected = select_candidate(await _scan(), identifier=identifier, name=name, expected=expected)
+        _log.info("BLE connecting to %s (%s)", selected.name or "unnamed", selected.identifier)
         self._ready = asyncio.Event()
+        self._write_with_response = True
         self._client = _bleak().BleakClient(
             selected.peripheral,
             disconnected_callback=lambda _: self._runner.call_soon_threadsafe(self._ready.set)
@@ -110,15 +148,53 @@ class BleTransport(Transport):
         if service is None or any(service.get_characteristic(uuid) is None
                                   for uuid in (CONTROL, READ, WRITE)):
             raise TransportError("The device lacks the Silhouette Bluetooth GATT service.")
+        for label, uuid in (("CONTROL", CONTROL), ("READ", READ), ("WRITE", WRITE)):
+            _log.debug("BLE characteristic %s (%s) properties=%s",
+                       label, uuid, sorted(_characteristic_properties(self._client, uuid) or ()))
+        write_props = _characteristic_properties(self._client, WRITE)
+        if write_props is not None and "write" not in write_props and "write-without-response" in write_props:
+            self._write_with_response = False
+            _log.info("BLE WRITE characteristic only advertises write-without-response; using response=False")
         # Inkscape's GATT transport keeps control notifications out of replies.
-        await self._client.start_notify(CONTROL, lambda *_: None)
+        control_props = _characteristic_properties(self._client, CONTROL)
+        if control_props is None or bool({"notify", "indicate"} & control_props):
+            try:
+                await self._client.start_notify(CONTROL, lambda *_: None)
+            except Exception as exc:
+                if not _is_not_supported_error(exc):
+                    raise
+                _log.info("BLE start_notify(CONTROL) not supported; continuing without it: %s", exc)
+        else:
+            _log.debug("BLE CONTROL characteristic is not notifiable; skipping start_notify")
         await self._client.start_notify(READ, self._on_reply)
         return selected
 
     async def _initialize(self):
-        for uuid in (CONTROL, READ, WRITE):
-            await self._client.write_gatt_char(
-                uuid, graphtec.CMD_ESC + graphtec.ESC_EOT, response=True)
+        init = graphtec.CMD_ESC + graphtec.ESC_EOT
+        for label, uuid in (("CONTROL", CONTROL), ("READ", READ)):
+            props = _characteristic_properties(self._client, uuid)
+            if props is not None and not ({"write", "write-without-response"} & props):
+                _log.debug("BLE skipping init write to non-writable %s characteristic (props=%s)",
+                           label, sorted(props))
+                continue
+            response = props is None or "write" in props
+            try:
+                _log.debug("BLE init write to %s (response=%s)", label, response)
+                await self._client.write_gatt_char(uuid, init, response=response)
+            except Exception as exc:
+                if not _is_not_supported_error(exc):
+                    raise
+                _log.info("BLE init write to %s not supported; continuing: %s", label, exc)
+        response = getattr(self, "_write_with_response", True)
+        try:
+            _log.debug("BLE init write to WRITE (response=%s)", response)
+            await self._client.write_gatt_char(WRITE, init, response=response)
+        except Exception as exc:
+            if not (response and _is_not_supported_error(exc)):
+                raise
+            _log.info("BLE init write to WRITE with response=True not supported; retrying with response=False: %s", exc)
+            self._write_with_response = False
+            await self._client.write_gatt_char(WRITE, init, response=False)
         await asyncio.sleep(1)
         self._buffer.clear()
 
@@ -141,13 +217,20 @@ class BleTransport(Transport):
         for offset in range(0, len(data), 20):
             chunk = data[offset:offset + 20]
             for attempt in range(4):
+                response = getattr(self, "_write_with_response", True)
                 try:
-                    await self._client.write_gatt_char(WRITE, chunk, response=True)
+                    await self._client.write_gatt_char(WRITE, chunk, response=response)
                     break
                 except Exception as exc:
-                    details = f"{exc} {getattr(exc, 'dbus_error_details', '')}".lower()
+                    if response and _is_not_supported_error(exc):
+                        _log.info("BLE write with response=True not supported; switching to response=False: %s", exc)
+                        self._write_with_response = False
+                        await self._client.write_gatt_char(WRITE, chunk, response=False)
+                        break
+                    details = _error_details(exc)
                     if attempt == 3 or ("att error: 0x0e" not in details
                                         and "unlikely error" not in details):
+                        _log.warning("BLE write failed at offset %d/%d: %s", offset, len(data), exc)
                         raise
                     await asyncio.sleep(0.1 * 2 ** attempt)
         return len(data)

@@ -230,8 +230,13 @@ The help and material-test advice draw on this. None of it is a preset.
 
 All of this was observed on one Cameo 4, firmware 1.05 and then 1.20.
 
-**USB** goes through PyUSB, or through the kernel's `usblp` driver when PyUSB
-is missing.
+**USB** goes through PyUSB, falling back to the kernel's `usblp` driver on
+Linux or Windows' built-in USB Printing Support (`usbprint.sys`, the same
+driver Silhouette Studio uses) on Windows when PyUSB cannot claim the
+interface. `PyUsbTransport` reuses an already active USB configuration before
+attempting `set_configuration()`, and wraps `LIBUSB_ERROR_NOT_SUPPORTED`
+(`NotImplementedError`) as a `TransportError` so automatic fallback works
+cleanly.
 
 **Bluetooth Classic** is how Studio talks to a Cameo 4: RFCOMM on channel 1,
 not Bluetooth LE (established 2026-11-21 from Studio's binaries and a live
@@ -260,4 +265,13 @@ Windows and macOS, pair it in the system settings first.
 **Bluetooth LE** uses the vendor GATT service that inkscape-silhouette uses.
 On a Cameo 4 under Linux it has never carried a reply: BlueZ finds the service
 but does not expose it. Studio doesn't use LE for this cutter, so it was not
-pursued further.
+pursued further. For cutters that expose the GATT service, Cutline inspects
+characteristic properties before writing initialization bytes or selecting
+write-with-response vs write-without-response, so notify-only control/read
+characteristics do not fail with `NotSupported`.
+
+**Troubleshooting logs and debug builds.** Transport, discovery, and send
+events are captured in an in-memory ring buffer so **Help → Save Debug Log…**
+(or `cutline debug-log`) can save a snapshot without restarting. Passing
+`--debug`, setting `CUTLINE_DEBUG=1`, or running a `--debug` package build
+streams verbose logs to `cutline-debug.log` in Cutline's config folder.

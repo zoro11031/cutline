@@ -40,8 +40,10 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango  # noqa: E402
 
-from . import (actions, bluetooth, bundle, config, confirmation, corner_test, geometry, graphtec, job as job_mod, layout_presets, presets, regmarks, sources,
+from . import (actions, bluetooth, bundle, config, confirmation, corner_test, debug_log, geometry, graphtec, job as job_mod, layout_presets, presets, regmarks, sources,
                sheet as sheet_mod, starting_guide, template, testcut, toolpath, tooling, transport)  # noqa: E402
+
+_log = debug_log.get_logger("gtk")
 from . import calibration as machine_calibration  # noqa: E402
 from .design_tools import zoom_percent  # noqa: E402
 from .desktop_help import (BLADE_VALUE_TEXT, CALIBRATE, CONTROL_HELP, CUT_PROBLEMS, CUT_SETTINGS,  # noqa: E402
@@ -934,6 +936,7 @@ class Window(Adw.ApplicationWindow):
         help_menu = Gio.Menu()
         command(help_menu, "Setup Guide", "setup-guide", self.show_setup_guide)
         command(help_menu, "Troubleshoot a Cut…", "troubleshoot-cut", self.troubleshoot_cut)
+        command(help_menu, "Save Debug Log…", "save-debug-log", self.save_debug_log)
         menus = Gio.Menu()
         for label, menu in (("_File", files), ("_View", view),
                             ("_Cutter", cutter), ("_Help", help_menu)):
@@ -1180,6 +1183,28 @@ class Window(Adw.ApplicationWindow):
                     getattr(self.send_status, "add_css_class" if warned else "remove_css_class")("warning")
         self.update_guide()
         self.update_tuning_preview()
+
+    def save_debug_log(self, path=None):
+        def write_to(target):
+            connection = self._connection()
+            extra = {
+                "Frontend": "gtk",
+                "Selected model": str(self.selected_cutter() or ""),
+                "Connection mode": str(connection[0]),
+                "Cutter status": self.connection_status.get_subtitle() or "",
+            }
+            try:
+                saved = debug_log.save_report(target, extra=extra)
+            except OSError as exc:
+                self.toast(f"Could not save debug log. {exc}")
+                return None
+            self.toast(f"Debug log saved to {saved}.")
+            return saved
+
+        if path is not None:
+            return write_to(path)
+        save_file(self, "Save Debug Log", "cutline-debug-log.txt", write_to)
+        return None
 
     def show_setup_guide(self, *_args):
         dialog = Adw.AlertDialog(heading="Set Up Your First Cut", body=SETUP_STEPS)
@@ -4192,6 +4217,7 @@ class Window(Adw.ApplicationWindow):
                     sent = tr.run(ts.steps)
                 GLib.idle_add(self.toast, f"Test cut sent: {sent:,} bytes")
             except Exception as exc:              # noqa: BLE001
+                _log.exception("Send failed: %s", exc)
                 GLib.idle_add(self.toast, f"Send failed: {exc}")
             finally:
                 GLib.idle_add(self._send_done)
@@ -4658,6 +4684,7 @@ class Window(Adw.ApplicationWindow):
                 device = None
                 text = cutters.NOT_DETECTED_TEXT
             except Exception as exc:
+                _log.exception("Status check failed: %s", exc)
                 device = None
                 text = f"Could not read cutter status. {exc}"
             GLib.idle_add(done, text, device, codes, cal)
@@ -4837,6 +4864,7 @@ class Window(Adw.ApplicationWindow):
             except transport.CutCancelled as exc:
                 GLib.idle_add(self.toast, str(exc))
             except Exception as exc:              # noqa: BLE001
+                _log.exception("Send failed: %s", exc)
                 GLib.idle_add(self.toast, f"Send failed: {exc}")
             GLib.idle_add(self._send_done)
 
@@ -4902,6 +4930,7 @@ class Application(Adw.Application):
 
 
 def main(argv=None):
+    debug_log.configure()
     app = Application()
     return app.run(argv or [])
 

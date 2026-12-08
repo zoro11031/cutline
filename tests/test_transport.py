@@ -211,3 +211,194 @@ class TestUsbLpReplies(unittest.TestCase):
             self.assertEqual(cutter.read(), graphtec.RESP_REGMARK_OK)
             self.assertEqual(cutter.read(), b"0\x03")
         self.assertEqual(read.call_count, 2)
+
+
+class TestPyUsbInitAndCameo3(unittest.TestCase):
+    class UsbError(OSError):
+        pass
+
+    class UsbTimeout(UsbError):
+        pass
+
+    class NoBackendError(ValueError):
+        pass
+
+    def _fake_usb_modules(self, device_obj, *, claim_side_effect=None):
+        fake_core = types.SimpleNamespace(
+            USBError=self.UsbError,
+            USBTimeoutError=self.UsbTimeout,
+            NoBackendError=self.NoBackendError,
+            find=mock.Mock(return_value=[device_obj]),
+        )
+        fake_util = types.SimpleNamespace(
+            ENDPOINT_TYPE_BULK=2,
+            ENDPOINT_OUT=0x00,
+            ENDPOINT_IN=0x80,
+            endpoint_direction=lambda addr: addr & 0x80,
+            endpoint_type=lambda attr: attr & 0x03,
+            claim_interface=mock.Mock(side_effect=claim_side_effect),
+            dispose_resources=mock.Mock(),
+        )
+        fake_usb = types.SimpleNamespace(core=fake_core, util=fake_util)
+        return fake_usb, fake_core, fake_util
+
+    def _fake_cameo3_device(self, *, active_cfg_side_effect=None, set_cfg_side_effect=None):
+        out_ep = mock.Mock(bEndpointAddress=0x01, bmAttributes=0x02)
+        in_ep = mock.Mock(bEndpointAddress=0x82, bmAttributes=0x02)
+
+        class FakeIntf(list):
+            bInterfaceNumber = 0
+            bAlternateSetting = 0
+            bInterfaceClass = 7
+
+        intf = FakeIntf([out_ep, in_ep])
+
+        class FakeCfg(list):
+            bConfigurationValue = 1
+
+            def __getitem__(self, key):
+                if key == (0, 0):
+                    return intf
+                return super().__getitem__(key)
+
+        cfg = FakeCfg([intf])
+        dev = mock.Mock(idVendor=0x0B4D, idProduct=0x112F, bus=1, address=7)
+        dev.is_kernel_driver_active.return_value = False
+        if active_cfg_side_effect is not None:
+            dev.get_active_configuration.side_effect = active_cfg_side_effect
+        else:
+            dev.get_active_configuration.return_value = cfg
+        if set_cfg_side_effect is not None:
+            dev.set_configuration.side_effect = set_cfg_side_effect
+        return dev, cfg, out_ep, in_ep
+
+    def test_cameo3_reuses_active_configuration_without_redundant_set_configuration(self):
+        dev, _cfg, _out, _in = self._fake_cameo3_device()
+        fake_usb, fake_core, fake_util = self._fake_usb_modules(dev)
+        with mock.patch.dict("sys.modules", {"usb": fake_usb, "usb.core": fake_core, "usb.util": fake_util}), \
+             mock.patch.object(transport, "_bundled_usb_backend", return_value=None):
+            cutter = transport.PyUsbTransport(graphtec.device_by_name("Silhouette Cameo 3"))
+        self.assertEqual(cutter.device.product_id, 0x112F)
+        dev.set_configuration.assert_not_called()
+        fake_util.claim_interface.assert_called_once_with(dev, 0)
+
+    def test_not_implemented_error_from_libusb_becomes_transport_error_and_disposes(self):
+        dev, _cfg, _out, _in = self._fake_cameo3_device(
+            active_cfg_side_effect=NotImplementedError("Operation not supported or unimplemented on this platform"),
+            set_cfg_side_effect=NotImplementedError("Operation not supported or unimplemented on this platform"),
+        )
+        fake_usb, fake_core, fake_util = self._fake_usb_modules(dev)
+        with mock.patch.dict("sys.modules", {"usb": fake_usb, "usb.core": fake_core, "usb.util": fake_util}), \
+             mock.patch.object(transport, "_bundled_usb_backend", return_value=None):
+            with self.assertRaisesRegex(transport.TransportError, "Operation not supported"):
+                transport.PyUsbTransport(graphtec.device_by_name("Silhouette Cameo 3"))
+        fake_util.dispose_resources.assert_called_once_with(dev)
+
+    def test_not_implemented_on_claim_write_and_read_becomes_transport_error(self):
+        dev, _cfg, out_ep, in_ep = self._fake_cameo3_device()
+        fake_usb, fake_core, fake_util = self._fake_usb_modules(
+            dev, claim_side_effect=NotImplementedError("Operation not supported or unimplemented on this platform"),
+        )
+        with mock.patch.dict("sys.modules", {"usb": fake_usb, "usb.core": fake_core, "usb.util": fake_util}), \
+             mock.patch.object(transport, "_bundled_usb_backend", return_value=None):
+            with self.assertRaisesRegex(transport.TransportError, "Operation not supported"):
+                transport.PyUsbTransport(graphtec.device_by_name("Silhouette Cameo 3"))
+        fake_util.dispose_resources.assert_called_once_with(dev)
+
+        cutter = transport.PyUsbTransport.__new__(transport.PyUsbTransport)
+        cutter._usb = fake_core
+        cutter._out = out_ep
+        cutter._in = in_ep
+        cutter._reply_buffer = bytearray()
+        out_ep.write.side_effect = NotImplementedError("Operation not supported or unimplemented on this platform")
+        with self.assertRaisesRegex(transport.TransportError, "USB write failed"):
+            cutter.write(b"FG\x03")
+        in_ep.read.side_effect = NotImplementedError("Operation not supported or unimplemented on this platform")
+        with self.assertRaisesRegex(transport.TransportError, "USB read failed"):
+            cutter.read()
+
+    def test_claim_usberror_retries_after_set_configuration(self):
+        dev, _cfg, _out, _in = self._fake_cameo3_device()
+        fake_usb, fake_core, fake_util = self._fake_usb_modules(
+            dev, claim_side_effect=[self.UsbError("not configured"), None],
+        )
+        with mock.patch.dict("sys.modules", {"usb": fake_usb, "usb.core": fake_core, "usb.util": fake_util}), \
+             mock.patch.object(transport, "_bundled_usb_backend", return_value=None):
+            cutter = transport.PyUsbTransport(graphtec.device_by_name("Silhouette Cameo 3"))
+        self.assertEqual(cutter.device.product_id, 0x112F)
+        dev.set_configuration.assert_called_once()
+        self.assertEqual(fake_util.claim_interface.call_count, 2)
+
+    def test_auto_falls_back_to_usblp_when_pyusb_reports_not_supported(self):
+        dev, _cfg, _out, _in = self._fake_cameo3_device(
+            active_cfg_side_effect=NotImplementedError("Operation not supported"),
+            set_cfg_side_effect=NotImplementedError("Operation not supported"),
+        )
+        fake_usb, fake_core, fake_util = self._fake_usb_modules(dev)
+        fake_lp = mock.Mock(name="usblp_link")
+        with mock.patch.object(transport.sys, "platform", "linux"), \
+             mock.patch.dict("sys.modules", {"usb": fake_usb, "usb.core": fake_core, "usb.util": fake_util}), \
+             mock.patch.object(transport, "_bundled_usb_backend", return_value=None), \
+             mock.patch.object(transport, "UsbLpTransport", return_value=fake_lp) as lp_cls:
+            opened = transport.open_transport("auto", device=graphtec.device_by_name("Silhouette Cameo 3"))
+        self.assertIs(opened, fake_lp)
+        lp_cls.assert_called_once()
+
+
+class TestWinUsbPrintTransport(unittest.TestCase):
+    def test_parse_usbprint_vid_pid_matches_cameo3(self):
+        path = r"\\?\usb#vid_0b4d&pid_112f#12345678#{28d78fad-5a12-11d1-ae5b-0000f803a8c2}"
+        self.assertEqual(transport._parse_usbprint_vid_pid(path), (0x0B4D, 0x112F))
+        self.assertIsNone(transport._parse_usbprint_vid_pid(r"\\?\usb#other_device"))
+
+    def test_usbprint_handles_cameo3_registration_and_cut_stream(self):
+        cameo3 = graphtec.device_by_name("Silhouette Cameo 3")
+        path = r"\\?\usb#vid_0b4d&pid_112f#serial#{28d78fad-5a12-11d1-ae5b-0000f803a8c2}"
+        written = bytearray()
+
+        fake_io = mock.Mock()
+        fake_io.write.side_effect = lambda chunk, timeout_ms=30000: written.extend(chunk) or len(chunk)
+        fake_io.read.side_effect = [TimeoutError(), b"  ", b"  0\x03", b"0\x03"]
+
+        plan = job.build(cutter="Silhouette Cameo 3", preset_name="Plain paper test")
+        self.assertFalse(plan.blocked)
+        with mock.patch.object(transport, "_windows_usbprint_devices", return_value=[(cameo3, path)]):
+            with transport.WinUsbPrintTransport(device=cameo3, _open_handle=lambda _p: fake_io) as cutter:
+                sent = cutter.run(plan.registration_steps())
+                self.assertEqual(cutter.status(), "ready")
+        self.assertEqual(sent, sum(len(s.data) for s in plan.registration_steps() if s.kind == "write"))
+        self.assertIn(b"TB123,", bytes(written))
+        fake_io.close.assert_called_once()
+
+    def test_windows_auto_falls_back_from_pyusb_to_usbprint(self):
+        cameo3 = graphtec.device_by_name("Silhouette Cameo 3")
+        fake_win = mock.Mock(name="win_usbprint")
+        with mock.patch.object(transport.sys, "platform", "win32"), \
+             mock.patch.object(transport, "PyUsbTransport",
+                               side_effect=transport.TransportError("Operation not supported")), \
+             mock.patch.object(transport, "WinUsbPrintTransport", return_value=fake_win) as win_cls:
+            opened = transport.open_transport("auto", device=cameo3, usb_endpoint=(1, 7))
+        self.assertIs(opened, fake_win)
+        win_cls.assert_called_once_with(device=cameo3, usb_endpoint=(1, 7))
+
+    def test_usbprint_refuses_ambiguous_duplicate_models_without_explicit_path(self):
+        cameo3 = graphtec.device_by_name("Silhouette Cameo 3")
+        p1 = r"\\?\usb#vid_0b4d&pid_112f#one#{28d78fad-5a12-11d1-ae5b-0000f803a8c2}"
+        p2 = r"\\?\usb#vid_0b4d&pid_112f#two#{28d78fad-5a12-11d1-ae5b-0000f803a8c2}"
+        with mock.patch.object(transport, "_windows_usbprint_devices", return_value=[(cameo3, p1), (cameo3, p2)]):
+            with self.assertRaisesRegex(transport.TransportError, "More than one matching cutter"):
+                transport.WinUsbPrintTransport(device=cameo3)
+
+    def test_windows_usb_endpoints_falls_back_to_usbprint_when_pyusb_finds_nothing(self):
+        cameo3 = graphtec.device_by_name("Silhouette Cameo 3")
+        p1 = r"\\?\usb#vid_0b4d&pid_112f#one#{28d78fad-5a12-11d1-ae5b-0000f803a8c2}"
+        fake_core = types.SimpleNamespace(
+            NoBackendError=RuntimeError, USBError=OSError,
+            find=mock.Mock(return_value=[]),
+        )
+        fake_usb = types.SimpleNamespace(core=fake_core)
+        with mock.patch.object(transport, "_windows_usbprint_devices", return_value=[(cameo3, p1)]), \
+             mock.patch.dict("sys.modules", {"usb": fake_usb, "usb.core": fake_core}), \
+             mock.patch.object(transport, "_bundled_usb_backend", return_value=None):
+            found = transport._windows_usb_endpoints(include_unknown=False)
+        self.assertEqual(found, [(cameo3, "USB Printing Support", p1)])

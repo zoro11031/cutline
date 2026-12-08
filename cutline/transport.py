@@ -24,12 +24,17 @@ USB status and firmware queries have been exercised on a Cameo 4.
 
 from __future__ import annotations
 
+import ctypes
 import os
+import re
+import struct
 import sys
 import threading
 import time
 
-from . import graphtec
+from . import debug_log, graphtec
+
+_log = debug_log.get_logger("transport")
 
 # inkscape-silhouette Graphtec.py safe_write(): keep long path batches
 # command-aligned and wait for the cutter before sending more motion.
@@ -148,6 +153,11 @@ class Transport:
         if (wait_done or control is not None) and not self.can_read:
             raise TransportError("Waiting for completion requires a readable cutter connection.")
         steps = tuple(steps)
+        _log.info(
+            "Starting job on %s via %s (%d step(s), wait_done=%s, controllable=%s)",
+            self.device.name if self.device else "unknown cutter",
+            self.name, len(steps), wait_done, control is not None,
+        )
         # Query before motion, once for the whole job (including test matrices).
         # A depth command is always a complete ETX-delimited TF command.
         if self.device and self.device.detects_tools and any(
@@ -155,20 +165,31 @@ class Transport:
                 for cmd in step.data.split(graphtec.CMD_ETX)):
             check_autoblade(self.tool_codes())
         sent = 0
-        for step in steps:
+        for index, step in enumerate(steps, 1):
             if control is not None and step.kind == "write":
                 self._cut_checkpoint(control)
             if step.kind == "write":
                 if step.note:
                     log(step.note)
+                _log.debug(
+                    "Step %d/%d write (%s): %s",
+                    index, len(steps), step.note or "unnamed",
+                    debug_log.preview_bytes(step.data),
+                )
                 sent += self._write_paths(step.data, control) if step.pace else self.write(step.data)
                 paced_wait = step.pace and (control is not None or len(step.data) > PATH_BATCH_BYTES)
                 if step.wait_ready and not paced_wait:
                     self._wait_until_ready()
             elif step.kind == "expect":
+                _log.debug(
+                    "Step %d/%d expect (%s, timeout=%dms): want %r",
+                    index, len(steps), step.note or "reply", step.timeout_ms, step.expect,
+                )
                 got = self.read(timeout_ms=step.timeout_ms)
+                _log.debug("Step %d/%d received: %r", index, len(steps), got)
                 if got != step.expect:
                     if step.expect == graphtec.RESP_REGMARK_OK and got == graphtec.RESP_REGMARK_FAIL:
+                        _log.warning("Registration scan failed with reply %r", got)
                         raise RegistrationFailed()
                     raise TransportError(
                         f"{step.note or 'expected reply'}: wanted "
@@ -184,6 +205,8 @@ class Transport:
             except TransportError as exc:
                 raise TransportError("The commands were sent, but cutter completion could not "
                                      f"be confirmed. {exc}") from exc
+        _log.info("Job completed on %s via %s (%d bytes sent)",
+                  self.device.name if self.device else "unknown cutter", self.name, sent)
         return sent
 
     def _cut_checkpoint(self, control):
@@ -238,8 +261,10 @@ class Transport:
 
     def query_text(self, command, timeout_ms=5000):
         """Read one ETX-framed reply to a known Graphtec query."""
+        _log.debug("%s query %r (timeout=%dms)", self.name, command, timeout_ms)
         self.write(graphtec.frame(command))
         reply = self.read(timeout_ms=timeout_ms)
+        _log.debug("%s query %r reply: %r", self.name, command, reply)
         if not reply.endswith(graphtec.CMD_ETX):
             raise TransportError(f"Unexpected reply to {command!r}. {reply!r}")
         return reply[:-1].decode("ascii", errors="replace").strip()
@@ -263,8 +288,10 @@ class Transport:
         """Query the installed holders (inkscape-silhouette Graphtec.py 927–941)."""
         if self.device is None or not self.device.detects_tools:
             return ()
+        _log.debug("%s querying tool codes (ESC NAK)", self.name)
         self.write(graphtec.CMD_ESC + graphtec.ESC_NAK)
         reply = self.read(timeout_ms=1000)
+        _log.debug("%s tool code reply: %r", self.name, reply)
         fields = [part.strip() for part in reply[:-1].split(b",")]
         if (not reply.endswith(graphtec.CMD_ETX) or len(fields) > 2
                 or (self.device.two_tools and len(fields) != 2)
@@ -290,11 +317,15 @@ class Transport:
         """'ready', 'moving', 'unloaded', or whatever came back."""
         if not self.can_read:
             return "unknown"
+        _log.debug("%s status query (ESC ENQ)", self.name)
         self.write(graphtec.CMD_ESC + graphtec.ESC_ENQ)
         resp = self.read(timeout_ms=5000)
         if not resp.endswith(graphtec.CMD_ETX):
+            _log.debug("%s status unparsed reply: %r", self.name, resp)
             return f"unparsed: {resp!r}"
-        return graphtec.RESP_DECODING.get(resp[:-1], f"unknown: {resp[:-1]!r}")
+        decoded = graphtec.RESP_DECODING.get(resp[:-1], f"unknown: {resp[:-1]!r}")
+        _log.debug("%s status reply: %r -> %s", self.name, resp, decoded)
+        return decoded
 
 
 # --------------------------------------------------------------------------
@@ -307,6 +338,40 @@ def _bundled_usb_backend():
         return None
     from usb.backend.libusb1 import get_backend
     return get_backend(find_library=lambda _name: library)
+
+
+def _claim_error_message(device: graphtec.Device, exc: BaseException) -> str:
+    detail = (
+        "Windows USB requires either USB Printing Support or a libusb-compatible driver for the cutter."
+        if sys.platform == "win32" else
+        "Check the udev rule in the README or whether usblp owns the interface."
+    )
+    return f"Could not claim the {device.name}: {exc}. {detail}"
+
+
+def _extract_bulk_endpoints(intf, util):
+    endpoints = {
+        util.endpoint_direction(ep.bEndpointAddress): ep
+        for ep in intf
+        if util.endpoint_type(ep.bmAttributes) == util.ENDPOINT_TYPE_BULK
+    }
+    return endpoints.get(util.ENDPOINT_OUT), endpoints.get(util.ENDPOINT_IN)
+
+
+def _find_bulk_interface(cfg, util):
+    try:
+        intf = cfg[(0, 0)]
+    except (KeyError, IndexError):
+        intf = None
+    if intf is not None:
+        out_ep, in_ep = _extract_bulk_endpoints(intf, util)
+        if out_ep is not None and in_ep is not None:
+            return intf, out_ep, in_ep
+    for cand in cfg:
+        out_ep, in_ep = _extract_bulk_endpoints(cand, util)
+        if out_ep is not None and in_ep is not None:
+            return cand, out_ep, in_ep
+    raise TransportError("The cutter needs both USB bulk endpoints.")
 
 
 class PyUsbTransport(Transport):
@@ -325,7 +390,12 @@ class PyUsbTransport(Transport):
         self._util = usb.util
 
         found = None
-        for dev in usb.core.find(find_all=True, backend=_bundled_usb_backend()):
+        try:
+            devices = list(usb.core.find(find_all=True, backend=_bundled_usb_backend()))
+        except (usb.core.NoBackendError, usb.core.USBError, NotImplementedError, OSError) as exc:
+            _log.warning("pyusb enumeration failed (%s): %s", type(exc).__name__, exc)
+            raise TransportError(f"Could not enumerate USB devices: {exc}") from exc
+        for dev in devices:
             known = graphtec.device_for(dev.idVendor, dev.idProduct)
             if usb_endpoint is not None and (dev.bus, dev.address) != usb_endpoint:
                 continue
@@ -339,41 +409,95 @@ class PyUsbTransport(Transport):
         self._dev, self.device = found
         self._reply_buffer = bytearray()
         self._detached_driver = False
+        self._interface_number = 0
+        _log.info(
+            "pyusb matched %s (%s) at bus=%s addr=%s",
+            self.device.name, self.device.usb_id,
+            getattr(self._dev, "bus", "?"), getattr(self._dev, "address", "?"),
+        )
+
+        self._detach_kernel_driver(0)
+
+        cfg = None
+        try:
+            cfg = self._dev.get_active_configuration()
+            _log.debug("pyusb active configuration: %s", getattr(cfg, "bConfigurationValue", cfg))
+        except (usb.core.USBError, NotImplementedError) as exc:
+            _log.debug("pyusb get_active_configuration before set_configuration failed (%s): %s",
+                       type(exc).__name__, exc)
+        cfg_was_active = cfg is not None
+        if cfg is None:
+            try:
+                self._dev.set_configuration()
+                cfg = self._dev.get_active_configuration()
+                _log.debug("pyusb set_configuration succeeded; active=%s",
+                           getattr(cfg, "bConfigurationValue", cfg))
+            except (usb.core.USBError, NotImplementedError) as exc:
+                _log.warning("pyusb set_configuration failed (%s): %s", type(exc).__name__, exc)
+                self.close()
+                raise TransportError(_claim_error_message(self.device, exc)) from exc
 
         try:
-            if self._dev.is_kernel_driver_active(0):
-                self._dev.detach_kernel_driver(0)
-                self._detached_driver = True
-        except (NotImplementedError, usb.core.USBError):
-            # usblp may not be loaded, or we may not be allowed to detach; the
-            # claim below will fail with a clearer message either way.
-            pass
-        try:
-            self._dev.set_configuration()
-        except usb.core.USBError as exc:
-            self.close()
-            raise TransportError(
-                f"Could not claim the {self.device.name}: {exc}. "
-                + ("Windows USB requires a libusb-compatible driver for the cutter."
-                   if sys.platform == "win32" else
-                   "Check the udev rule in the README or whether usblp owns the interface.")) from exc
-
-        try:
-            intf = self._dev.get_active_configuration()[(0, 0)]
-            endpoints = {
-                self._util.endpoint_direction(ep.bEndpointAddress): ep
-                for ep in intf if self._util.endpoint_type(ep.bmAttributes) == self._util.ENDPOINT_TYPE_BULK
-            }
-            self._out = endpoints.get(self._util.ENDPOINT_OUT)
-            self._in = endpoints.get(self._util.ENDPOINT_IN)
-            if self._out is None or self._in is None:
-                raise TransportError("The cutter needs both USB bulk endpoints.")
-        except (usb.core.USBError, KeyError, IndexError) as exc:
+            intf, self._out, self._in = _find_bulk_interface(cfg, self._util)
+            self._interface_number = getattr(intf, "bInterfaceNumber", 0)
+            _log.debug(
+                "pyusb selected interface=%s alt=%s class=%s out=0x%02x in=0x%02x",
+                self._interface_number,
+                getattr(intf, "bAlternateSetting", 0),
+                getattr(intf, "bInterfaceClass", "?"),
+                getattr(self._out, "bEndpointAddress", 0),
+                getattr(self._in, "bEndpointAddress", 0),
+            )
+        except (usb.core.USBError, NotImplementedError, KeyError, IndexError) as exc:
+            _log.warning("pyusb interface lookup failed (%s): %s", type(exc).__name__, exc)
             self.close()
             raise TransportError(f"Could not open the cutter's USB interface: {exc}") from exc
         except TransportError:
             self.close()
             raise
+
+        if self._interface_number != 0:
+            self._detach_kernel_driver(self._interface_number)
+
+        try:
+            self._util.claim_interface(self._dev, self._interface_number)
+        except (usb.core.USBError, NotImplementedError) as exc:
+            _log.debug(
+                "pyusb claim_interface(%d) failed (%s): %s",
+                self._interface_number, type(exc).__name__, exc,
+            )
+            if cfg_was_active and not isinstance(exc, NotImplementedError):
+                try:
+                    self._dev.set_configuration()
+                    cfg = self._dev.get_active_configuration()
+                    intf, self._out, self._in = _find_bulk_interface(cfg, self._util)
+                    self._interface_number = getattr(intf, "bInterfaceNumber", 0)
+                    self._util.claim_interface(self._dev, self._interface_number)
+                except (usb.core.USBError, NotImplementedError, KeyError, IndexError, TransportError) as retry_exc:
+                    _log.warning(
+                        "pyusb claim after set_configuration failed (%s): %s",
+                        type(retry_exc).__name__, retry_exc,
+                    )
+                    self.close()
+                    raise TransportError(_claim_error_message(self.device, retry_exc)) from retry_exc
+            else:
+                _log.warning("pyusb claim_interface failed (%s): %s", type(exc).__name__, exc)
+                self.close()
+                raise TransportError(_claim_error_message(self.device, exc)) from exc
+
+        _log.info("pyusb opened %s on interface %d", self.device.name, self._interface_number)
+
+    def _detach_kernel_driver(self, interface_number: int) -> None:
+        try:
+            if self._dev.is_kernel_driver_active(interface_number):
+                self._dev.detach_kernel_driver(interface_number)
+                self._detached_driver = True
+                _log.debug("pyusb detached kernel driver from interface %d", interface_number)
+        except (NotImplementedError, self._usb.USBError) as exc:
+            # usblp may not be loaded, or we may not be allowed to detach; the
+            # claim below will fail with a clearer message either way.
+            _log.debug("pyusb detach_kernel_driver(%d) skipped (%s): %s",
+                       interface_number, type(exc).__name__, exc)
 
     def write(self, data: bytes) -> int:
         total = 0
@@ -381,9 +505,11 @@ class PyUsbTransport(Transport):
             chunk = data[total:total + 4096]
             try:
                 written = self._out.write(chunk, timeout=30000)
-            except self._usb.USBError as exc:
+            except (self._usb.USBError, NotImplementedError) as exc:
                 # A timeout can occur after bytes have reached the cutter.
                 # Do not replay a transfer whose accepted length is unknown.
+                _log.warning("pyusb write failed after %d/%d bytes (%s): %s",
+                             total, len(data), type(exc).__name__, exc)
                 raise TransportError(f"USB write failed after {total} confirmed bytes: {exc}") from exc
             if not 0 < written <= len(chunk):
                 raise TransportError(f"USB write made no valid progress after {total} bytes.")
@@ -402,13 +528,15 @@ class PyUsbTransport(Transport):
             if remaining <= 0:
                 partial = bytes(self._reply_buffer)
                 self._reply_buffer.clear()
+                _log.warning("pyusb read timed out after %d ms (partial=%r)", timeout_ms, partial)
                 raise TransportError(f"The cutter did not answer within {timeout_ms} ms "
                                      f"(got {partial!r})")
             try:
                 chunk = self._in.read(size, timeout=max(1, min(1000, int(remaining * 1000))))
             except self._usb.USBTimeoutError:
                 continue
-            except self._usb.USBError as exc:
+            except (self._usb.USBError, NotImplementedError) as exc:
+                _log.warning("pyusb read failed (%s): %s", type(exc).__name__, exc)
                 raise TransportError(f"USB read failed: {exc}") from exc
             self._reply_buffer.extend(chunk)
             if len(self._reply_buffer) > MAX_REPLY_BYTES:
@@ -419,7 +547,7 @@ class PyUsbTransport(Transport):
         try:
             self._util.dispose_resources(self._dev)
             if self._detached_driver:
-                self._dev.attach_kernel_driver(0)
+                self._dev.attach_kernel_driver(getattr(self, "_interface_number", 0))
         except (NotImplementedError, self._usb.USBError):
             pass
         finally:
@@ -446,7 +574,8 @@ class UsbLpTransport(Transport):
             if os.path.exists(cand):
                 try:
                     self._fd = os.open(cand, os.O_RDWR | os.O_NONBLOCK)
-                except OSError:
+                except OSError as exc:
+                    _log.debug("usblp open %s failed: %s", cand, exc)
                     continue
                 if usb_endpoint is not None and not any(
                         entry == (known, cand, usb_endpoint) for entry in usb_endpoints()):
@@ -455,6 +584,7 @@ class UsbLpTransport(Transport):
                 self.path = cand
                 self.device = known
                 self._reply_buffer = bytearray()
+                _log.info("usblp opened %s on %s", known.name, cand)
                 return
         raise NotFound(
             "No writable /dev/usb/lp* device. Either the cutter is not "
@@ -518,6 +648,354 @@ class UsbLpTransport(Transport):
 
 
 # --------------------------------------------------------------------------
+# Windows usbprint.sys (USB Printing Support)
+# --------------------------------------------------------------------------
+
+_USBPRINT_VID_PID = re.compile(r"vid_([0-9a-f]{4})&pid_([0-9a-f]{4})", re.I)
+
+
+def _parse_usbprint_vid_pid(path: str) -> tuple[int, int] | None:
+    match = _USBPRINT_VID_PID.search(path)
+    if not match:
+        return None
+    return int(match.group(1), 16), int(match.group(2), 16)
+
+
+def _windows_usbprint_paths() -> list[str]:
+    """Enumerate active Windows USBPRINT device interface paths via SetupAPI."""
+    if sys.platform != "win32":
+        return []
+    try:
+        setupapi = ctypes.WinDLL("setupapi", use_last_error=True)
+    except OSError as exc:
+        _log.debug("setupapi.dll unavailable: %s", exc)
+        return []
+
+    class _Guid(ctypes.Structure):
+        _fields_ = [
+            ("Data1", ctypes.c_uint32),
+            ("Data2", ctypes.c_uint16),
+            ("Data3", ctypes.c_uint16),
+            ("Data4", ctypes.c_ubyte * 8),
+        ]
+
+    class _SpDeviceInterfaceData(ctypes.Structure):
+        _fields_ = [
+            ("cbSize", ctypes.c_uint32),
+            ("InterfaceClassGuid", _Guid),
+            ("Flags", ctypes.c_uint32),
+            ("Reserved", ctypes.c_size_t),
+        ]
+
+    # GUID_DEVINTERFACE_USBPRINT = {28d78fad-5a12-11d1-ae5b-0000f803a8c2}
+    guid = _Guid(
+        0x28D78FAD, 0x5A12, 0x11D1,
+        (ctypes.c_ubyte * 8)(0xAE, 0x5B, 0x00, 0x00, 0xF8, 0x03, 0xA8, 0xC2),
+    )
+    digcf_present_interface = 0x00000002 | 0x00000010
+    invalid_handle = ctypes.c_void_p(-1).value
+    error_no_more_items = 259
+    error_insufficient_buffer = 122
+
+    setupapi.SetupDiGetClassDevsW.argtypes = [
+        ctypes.POINTER(_Guid), ctypes.c_wchar_p, ctypes.c_void_p, ctypes.c_uint32,
+    ]
+    setupapi.SetupDiGetClassDevsW.restype = ctypes.c_void_p
+    setupapi.SetupDiEnumDeviceInterfaces.argtypes = [
+        ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(_Guid),
+        ctypes.c_uint32, ctypes.POINTER(_SpDeviceInterfaceData),
+    ]
+    setupapi.SetupDiEnumDeviceInterfaces.restype = ctypes.c_int
+    setupapi.SetupDiGetDeviceInterfaceDetailW.argtypes = [
+        ctypes.c_void_p, ctypes.POINTER(_SpDeviceInterfaceData),
+        ctypes.c_void_p, ctypes.c_uint32,
+        ctypes.POINTER(ctypes.c_uint32), ctypes.c_void_p,
+    ]
+    setupapi.SetupDiGetDeviceInterfaceDetailW.restype = ctypes.c_int
+    setupapi.SetupDiDestroyDeviceInfoList.argtypes = [ctypes.c_void_p]
+    setupapi.SetupDiDestroyDeviceInfoList.restype = ctypes.c_int
+
+    hdevinfo = setupapi.SetupDiGetClassDevsW(
+        ctypes.byref(guid), None, None, digcf_present_interface,
+    )
+    if not hdevinfo or hdevinfo == invalid_handle:
+        _log.debug("SetupDiGetClassDevsW failed (err=%d)", ctypes.get_last_error())
+        return []
+
+    paths: list[str] = []
+    detail_cb_size = 8 if ctypes.sizeof(ctypes.c_void_p) == 8 else 6
+    try:
+        index = 0
+        while True:
+            iface_data = _SpDeviceInterfaceData()
+            iface_data.cbSize = ctypes.sizeof(_SpDeviceInterfaceData)
+            ok = setupapi.SetupDiEnumDeviceInterfaces(
+                hdevinfo, None, ctypes.byref(guid), index, ctypes.byref(iface_data),
+            )
+            if not ok:
+                err = ctypes.get_last_error()
+                if err != error_no_more_items:
+                    _log.debug("SetupDiEnumDeviceInterfaces stopped at %d (err=%d)", index, err)
+                break
+            index += 1
+            required = ctypes.c_uint32(0)
+            setupapi.SetupDiGetDeviceInterfaceDetailW(
+                hdevinfo, ctypes.byref(iface_data), None, 0, ctypes.byref(required), None,
+            )
+            err = ctypes.get_last_error()
+            if err != error_insufficient_buffer or required.value <= 4:
+                continue
+            buf = ctypes.create_string_buffer(required.value)
+            struct.pack_into("<I", buf, 0, detail_cb_size)
+            if setupapi.SetupDiGetDeviceInterfaceDetailW(
+                hdevinfo, ctypes.byref(iface_data), buf, required.value, None, None,
+            ):
+                raw_path = buf.raw[4:required.value].decode("utf-16-le", errors="ignore")
+                path = raw_path.split("\x00", 1)[0]
+                if path:
+                    paths.append(path)
+    finally:
+        setupapi.SetupDiDestroyDeviceInfoList(hdevinfo)
+    return paths
+
+
+def _windows_usbprint_devices(include_unknown: bool = False) -> list[tuple[graphtec.Device | tuple[int, int], str]]:
+    out: list[tuple[graphtec.Device | tuple[int, int], str]] = []
+    for path in _windows_usbprint_paths():
+        ids = _parse_usbprint_vid_pid(path)
+        if ids is None:
+            continue
+        vid, pid = ids
+        model = graphtec.device_for(vid, pid)
+        if model is None and include_unknown and vid in (graphtec.VENDOR_GRAPHTEC, graphtec.VENDOR_CAMEO5ALPHA):
+            model = (vid, pid)
+        if model is not None:
+            out.append((model, path))
+    return out
+
+
+class _Win32OverlappedHandle:
+    """Thin overlapped ReadFile/WriteFile wrapper around a Windows usbprint handle."""
+
+    def __init__(self, path: str):
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+
+        class _Overlapped(ctypes.Structure):
+            _fields_ = [
+                ("Internal", ctypes.c_size_t),
+                ("InternalHigh", ctypes.c_size_t),
+                ("Offset", ctypes.c_uint32),
+                ("OffsetHigh", ctypes.c_uint32),
+                ("hEvent", ctypes.c_void_p),
+            ]
+
+        self._kernel32 = kernel32
+        self._overlapped_cls = _Overlapped
+        self._invalid_handle = ctypes.c_void_p(-1).value
+        self._error_io_pending = 997
+        self._wait_object_0 = 0
+        self._wait_timeout = 258
+
+        kernel32.CreateFileW.argtypes = [
+            ctypes.c_wchar_p, ctypes.c_uint32, ctypes.c_uint32,
+            ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p,
+        ]
+        kernel32.CreateFileW.restype = ctypes.c_void_p
+        kernel32.WriteFile.argtypes = [
+            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32,
+            ctypes.POINTER(ctypes.c_uint32), ctypes.POINTER(_Overlapped),
+        ]
+        kernel32.WriteFile.restype = ctypes.c_int
+        kernel32.ReadFile.argtypes = [
+            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32,
+            ctypes.POINTER(ctypes.c_uint32), ctypes.POINTER(_Overlapped),
+        ]
+        kernel32.ReadFile.restype = ctypes.c_int
+        kernel32.CreateEventW.argtypes = [
+            ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_wchar_p,
+        ]
+        kernel32.CreateEventW.restype = ctypes.c_void_p
+        kernel32.WaitForSingleObject.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+        kernel32.WaitForSingleObject.restype = ctypes.c_uint32
+        kernel32.GetOverlappedResult.argtypes = [
+            ctypes.c_void_p, ctypes.POINTER(_Overlapped),
+            ctypes.POINTER(ctypes.c_uint32), ctypes.c_int,
+        ]
+        kernel32.GetOverlappedResult.restype = ctypes.c_int
+        kernel32.CancelIoEx.argtypes = [ctypes.c_void_p, ctypes.POINTER(_Overlapped)]
+        kernel32.CancelIoEx.restype = ctypes.c_int
+        kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+        kernel32.CloseHandle.restype = ctypes.c_int
+
+        generic_rw = 0x80000000 | 0x40000000
+        share_rw = 0x00000001 | 0x00000002
+        open_existing = 3
+        file_flag_overlapped = 0x40000000
+        handle = kernel32.CreateFileW(
+            path, generic_rw, share_rw, None, open_existing, file_flag_overlapped, None,
+        )
+        if not handle or handle == self._invalid_handle:
+            err = ctypes.get_last_error()
+            raise OSError(err, ctypes.FormatError(err))
+        self._handle = handle
+
+    def _run_io(self, io_fn, buf, length: int, timeout_ms: int) -> int:
+        if not self._handle:
+            raise OSError("Windows usbprint handle is closed.")
+        event = self._kernel32.CreateEventW(None, 1, 0, None)
+        if not event:
+            err = ctypes.get_last_error()
+            raise OSError(err, ctypes.FormatError(err))
+        ov = self._overlapped_cls()
+        ov.hEvent = event
+        transferred = ctypes.c_uint32(0)
+        try:
+            ok = io_fn(self._handle, buf, length, ctypes.byref(transferred), ctypes.byref(ov))
+            if ok:
+                return int(transferred.value)
+            err = ctypes.get_last_error()
+            if err != self._error_io_pending:
+                raise OSError(err, ctypes.FormatError(err))
+            wait = self._kernel32.WaitForSingleObject(event, max(1, int(timeout_ms)))
+            if wait == self._wait_object_0:
+                if not self._kernel32.GetOverlappedResult(
+                    self._handle, ctypes.byref(ov), ctypes.byref(transferred), 1,
+                ):
+                    err = ctypes.get_last_error()
+                    raise OSError(err, ctypes.FormatError(err))
+                return int(transferred.value)
+            # Cancel pending I/O and wait for completion before freeing buf/ov.
+            self._kernel32.CancelIoEx(self._handle, ctypes.byref(ov))
+            done = self._kernel32.GetOverlappedResult(
+                self._handle, ctypes.byref(ov), ctypes.byref(transferred), 1,
+            )
+            if done and transferred.value > 0:
+                return int(transferred.value)
+            if wait == self._wait_timeout:
+                raise TimeoutError("Windows usbprint I/O timed out.")
+            err = ctypes.get_last_error()
+            raise OSError(err, ctypes.FormatError(err))
+        finally:
+            self._kernel32.CloseHandle(event)
+
+    def write(self, data: bytes, timeout_ms: int = 30000) -> int:
+        buf = ctypes.create_string_buffer(data, len(data))
+        return self._run_io(self._kernel32.WriteFile, buf, len(data), timeout_ms)
+
+    def read(self, size: int = 64, timeout_ms: int = 1000) -> bytes:
+        buf = ctypes.create_string_buffer(size)
+        count = self._run_io(self._kernel32.ReadFile, buf, size, timeout_ms)
+        return buf.raw[:count]
+
+    def close(self) -> None:
+        if self._handle:
+            try:
+                self._kernel32.CancelIoEx(self._handle, None)
+            except OSError:
+                pass
+            try:
+                self._kernel32.CloseHandle(self._handle)
+            except OSError:
+                pass
+            self._handle = None
+
+
+class WinUsbPrintTransport(Transport):
+    """Windows USB Printing Support (`usbprint.sys`) transport.
+
+    Used automatically on Windows when the cutter uses the default Windows
+    printer driver (the same driver Silhouette Studio uses) instead of WinUSB.
+    """
+
+    name = "usbprint"
+    can_read = True
+
+    def __init__(self, path: str | None = None, device: graphtec.Device | None = None, *,
+                 usb_endpoint=None, _open_handle=_Win32OverlappedHandle):
+        candidates = [
+            (known, cand_path)
+            for known, cand_path in _windows_usbprint_devices()
+            if (path is None or path == cand_path)
+            and (device is None or device == known)
+            and (not isinstance(usb_endpoint, str) or usb_endpoint == cand_path)
+        ]
+        if not candidates:
+            raise NotFound(
+                "No Silhouette cutter found on Windows USB Printing Support (usbprint.sys)."
+            )
+        if len(candidates) > 1 and path is None and not isinstance(usb_endpoint, str):
+            raise TransportError(
+                "More than one matching cutter is using Windows USB Printing Support. "
+                "Disconnect the other cutter or use a WinUSB driver to select by USB port."
+            )
+        known, cand_path = candidates[0]
+        try:
+            self._io = _open_handle(cand_path)
+        except OSError as exc:
+            _log.warning("usbprint open failed for %s: %s", known.name, exc)
+            raise TransportError(
+                f"Could not open the {known.name} via Windows USB Printing Support: {exc}. "
+                "Close Silhouette Studio or any other app using the cutter and try again."
+            ) from exc
+        self.path = cand_path
+        self.device = known
+        self._reply_buffer = bytearray()
+        _log.info("usbprint opened %s (%s)", known.name, known.usb_id)
+
+    def write(self, data: bytes) -> int:
+        total = 0
+        while total < len(data):
+            chunk = data[total:total + 4096]
+            try:
+                written = self._io.write(chunk, timeout_ms=30000)
+            except (TimeoutError, OSError) as exc:
+                _log.warning("usbprint write failed after %d/%d bytes: %s", total, len(data), exc)
+                raise TransportError(
+                    f"Windows USB write failed after {total} confirmed bytes: {exc}"
+                ) from exc
+            if not 0 < written <= len(chunk):
+                raise TransportError(f"Windows USB write made no valid progress after {total} bytes.")
+            total += written
+        return total
+
+    def read(self, size: int = 64, timeout_ms: int = 10000) -> bytes:
+        deadline = time.monotonic() + timeout_ms / 1000.0
+        while True:
+            end = self._reply_buffer.find(graphtec.CMD_ETX) + 1
+            if end:
+                reply = bytes(self._reply_buffer[:end])
+                del self._reply_buffer[:end]
+                return reply
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                partial = bytes(self._reply_buffer)
+                self._reply_buffer.clear()
+                _log.warning("usbprint read timed out after %d ms (partial=%r)", timeout_ms, partial)
+                raise TransportError(
+                    f"The cutter did not answer within {timeout_ms} ms (got {partial!r})"
+                )
+            try:
+                chunk = self._io.read(size, timeout_ms=max(1, min(1000, int(remaining * 1000))))
+            except TimeoutError:
+                continue
+            except OSError as exc:
+                _log.warning("usbprint read failed: %s", exc)
+                raise TransportError(f"Windows USB read failed: {exc}") from exc
+            if chunk:
+                self._reply_buffer.extend(chunk)
+                if len(self._reply_buffer) > MAX_REPLY_BYTES:
+                    self._reply_buffer.clear()
+                    raise TransportError("The cutter sent an oversized reply without ETX.")
+
+    def close(self) -> None:
+        if getattr(self, "_io", None) is not None:
+            try:
+                self._io.close()
+            except OSError:
+                pass
+
+
+# --------------------------------------------------------------------------
 # file
 # --------------------------------------------------------------------------
 
@@ -557,23 +1035,31 @@ class FileTransport(Transport):
 # --------------------------------------------------------------------------
 
 def _windows_usb_endpoints(include_unknown):
+    out = []
+    usbprint_devices = _windows_usbprint_devices(include_unknown)
+    usbprint_models = {model for model, _ in usbprint_devices}
     try:
         import usb.core
     except ImportError:
-        return []
-    try:
-        out = []
-        for dev in usb.core.find(find_all=True, backend=_bundled_usb_backend()):
-            vid, pid = dev.idVendor, dev.idProduct
-            model = graphtec.device_for(vid, pid)
-            if model is None and include_unknown and vid in (graphtec.VENDOR_GRAPHTEC,
-                                                             graphtec.VENDOR_CAMEO5ALPHA):
-                model = (vid, pid)
-            if model is not None:
-                out.append((model, "bulk endpoints only", (dev.bus, dev.address)))
-        return out
-    except (OSError, usb.core.NoBackendError, usb.core.USBError):
-        return []
+        usb = None
+    else:
+        try:
+            for dev in usb.core.find(find_all=True, backend=_bundled_usb_backend()):
+                vid, pid = dev.idVendor, dev.idProduct
+                model = graphtec.device_for(vid, pid)
+                if model is None and include_unknown and vid in (graphtec.VENDOR_GRAPHTEC,
+                                                                 graphtec.VENDOR_CAMEO5ALPHA):
+                    model = (vid, pid)
+                if model is not None:
+                    how = "USB Printing Support" if model in usbprint_models else "bulk endpoints only"
+                    out.append((model, how, (dev.bus, dev.address)))
+        except (OSError, usb.core.NoBackendError, usb.core.USBError, NotImplementedError) as exc:
+            _log.debug("Windows pyusb discovery failed (%s): %s", type(exc).__name__, exc)
+
+    if not out and usbprint_devices:
+        for model, path in usbprint_devices:
+            out.append((model, "USB Printing Support", path))
+    return out
 
 
 def usb_endpoints(*, include_unknown=False):
@@ -634,6 +1120,10 @@ def open_transport(prefer: str = "auto", dump_to=None,
     Automatic selection tries USB. Bluetooth Classic and LE are explicit
     choices so the job is sent to the intended cutter.
     """
+    _log.info(
+        "open_transport(prefer=%r, device=%s, endpoint=%r, bt_id=%s)",
+        prefer, device.name if device else None, usb_endpoint, bool(bluetooth_id),
+    )
     if prefer == "file" or dump_to is not None:
         if dump_to is None:
             raise TransportError("the file transport needs a path to write to")
@@ -647,18 +1137,26 @@ def open_transport(prefer: str = "auto", dump_to=None,
         return ClassicTransport(bluetooth_id, device, name=bluetooth_name,
                                 channel=bluetooth_channel, allow_unknown=allow_unknown_firmware)
     errors = []
-    order = {"auto": ("pyusb", "usblp"),
-             "pyusb": ("pyusb",), "usblp": ("usblp",)}.get(prefer)
+    auto_order = ("pyusb", "usbprint") if sys.platform == "win32" else ("pyusb", "usblp")
+    order = {"auto": auto_order,
+             "pyusb": ("pyusb",), "usblp": ("usblp",), "usbprint": ("usbprint",)}.get(prefer)
     if order is None:
         raise TransportError(f"unknown transport {prefer!r}")
     for kind in order:
         try:
+            _log.debug("Trying transport %s", kind)
             if kind == "pyusb":
+                if isinstance(usb_endpoint, str):
+                    raise NotFound("Selected endpoint uses Windows USB Printing Support.")
                 return PyUsbTransport(device, usb_endpoint=usb_endpoint) if usb_endpoint else PyUsbTransport(device)
+            if kind == "usbprint":
+                return (WinUsbPrintTransport(device=device, usb_endpoint=usb_endpoint)
+                        if usb_endpoint else WinUsbPrintTransport(device=device))
             if usb_endpoint:
                 return UsbLpTransport(device=device, usb_endpoint=usb_endpoint)
             return UsbLpTransport(device=device)
         except TransportError as exc:
+            _log.info("Transport %s unavailable: %s", kind, exc)
             errors.append(f"{kind}: {exc}")
     raise NotFound("No usable transport to the cutter.\n  "
                    + "\n  ".join(errors))

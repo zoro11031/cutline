@@ -823,10 +823,15 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertEqual(titles[-1], '_Help')
         help_menu = model.get_item_link(model.get_n_items() - 1, 'submenu')
         labels = [help_menu.get_item_attribute_value(i, 'label').get_string() for i in range(help_menu.get_n_items())]
-        self.assertEqual(labels, ['Setup Guide', 'Troubleshoot a Cut…'])
+        self.assertEqual(labels, ['Setup Guide', 'Troubleshoot a Cut…', 'Save Debug Log…'])
         with mock.patch.object(win, 'show_setup_guide') as guide:
             win.design.menu_actions.activate_action('setup-guide', None)
         guide.assert_called_once()
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / 'gtk-debug.txt'
+            saved = win.save_debug_log(out)
+            self.assertEqual(saved, out)
+            self.assertIn('Frontend: gtk', out.read_text(encoding='utf-8'))
 
     def test_advanced_transform_matches_studio_and_qt(self):
         from cutline import transforms

@@ -11,6 +11,9 @@ os.environ["PATH"] = str(binary_dir) + os.pathsep + os.environ.get("PATH", "")
 os.environ["CUTLINE_LIBUSB"] = str(binary_dir / "libusb-1.0.dll")
 os.environ.setdefault("CUTLINE_CONFIG", str(
     Path(os.environ.get("LOCALAPPDATA", Path.home())) / "Cutline"))
+if (root / "debug-build.json").is_file():
+    os.environ.setdefault("CUTLINE_DEBUG", "1")
+    os.environ.setdefault("CUTLINE_DEBUG_BUILD", "1")
 
 from cutline.cli import main  # noqa: E402
 
