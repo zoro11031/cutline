@@ -2828,6 +2828,27 @@ class TestQtDesignEditor(unittest.TestCase):
         drop_ellipse_at(QPoint(last.center().x(), last.bottom() - 1))   # between rows: below Layer 1's last object
         self.assertEqual(design.project.shapes[ellipse()].layer, "Layer 1", "dropped between rows of Layer 1")
 
+    def test_layers_are_color_coded_and_their_objects_indent_under_them(self):
+        from PySide6.QtCore import QRect
+        from cutline.qt_design import OBJECT_META_ROLE, ObjectRowDelegate
+        design = self.editor(editor_model.Project(279.4, 215.9, (editor_model.Shape("Rectangle", 20, 20, 30, 30),)))
+        layer_row, shape_row = design.objects.item(0), design.objects.item(1)
+        self.assertEqual([row.data(OBJECT_META_ROLE)["color"] for row in (layer_row, shape_row)], ["#4f80ff"] * 2,
+                         "Layer 1 is light blue, as in Illustrator, and so is the stripe on its objects' rows")
+        rect = QRect(0, 0, 300, 28)
+        layer_parts, shape_parts = (ObjectRowDelegate.hit_rects(rect, row.data(OBJECT_META_ROLE))
+                                    for row in (layer_row, shape_row))
+        self.assertEqual(layer_parts[1:3], shape_parts[1:3], "eye and lock keep their columns")
+        self.assertGreater(shape_parts[3].left(), layer_parts[3].left(), "an object indents under its layer")
+
+        design.activate_object_item(layer_row)   # Layer Options
+        design.layer_color.setCurrentIndex(design.layer_color.findData("#ff6600"))
+        self.assertEqual(design.project.layers[0].color, "#ff6600")
+        self.assertEqual(design.objects.item(1).data(OBJECT_META_ROLE)["color"], "#ff6600")
+        design.select((0,))
+        self.assertEqual(editor_model.selection_color(design.project, design.selection()), "#ff6600")
+        design.layer_details.hide()
+
     def test_layer_options_eye_and_delete_work_on_the_layer_not_its_objects(self):
         from PySide6.QtCore import Qt
         design = self.editor(editor_model.Project(279.4, 215.9, (editor_model.Shape("Rectangle", 20, 20, 30, 30),

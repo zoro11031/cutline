@@ -21,7 +21,7 @@ def design(*layers, holder=None):
 class TestLayerFile(unittest.TestCase):
     def test_layers_round_trip_as_version_12(self):
         project = design(Layer('Die', material='Plain paper test', holder=2, overrides=(('force', 25), ('passes', 2))),
-                         Layer('Kiss', visible=False, locked=True, cut=False))
+                         Layer('Kiss', visible=False, locked=True, cut=False, color='#ff6600'))
         self.assertEqual(editor_model.project_document(project)['version'], 12)
         with tempfile.TemporaryDirectory() as folder:
             target = pathlib.Path(folder) / 'layers.scc-template'
@@ -40,6 +40,7 @@ class TestLayerFile(unittest.TestCase):
             'whole number': dict(document, layers=[dict(good, overrides=[['passes', 1.5]])]),
             'twice': dict(document, layers=[dict(good, overrides=[['force', 5], ['force', 6]])]),
             'holder 1 or 2': dict(document, layers=[dict(good, holder=3)]),
+            'invalid color': dict(document, layers=[dict(good, color='red')]),
             'share a name': dict(document, layers=[good, good]),
             'needs a name': dict(document, layers=[dict(good, name=' ')]),
             'Invalid template layers': dict(document, layers=[dict(good, colour='red')]),
@@ -132,11 +133,33 @@ class TestLayerEditing(unittest.TestCase):
     def test_renaming_a_layer_renames_it_on_its_objects_and_refuses_a_taken_name(self):
         project = editor_model.update_layer(design(Layer('Kiss', material='Cardstock')), 'Kiss', name='Kiss cut')
         self.assertEqual(project.shapes[0].layer, 'Kiss cut')
-        self.assertEqual(project.layers[0], Layer('Kiss cut', material='Cardstock'))
+        self.assertEqual(project.layers[0], Layer('Kiss cut', material='Cardstock',
+                                                  color=editor_model.layer_color(Layer('Kiss'))),
+                         'a renamed layer keeps the color it had')
         with self.assertRaisesRegex(ValueError, 'already has that name'):
             editor_model.update_layer(project, 'Kiss cut', name='Die')
         with self.assertRaisesRegex(ValueError, 'from 1 to 33'):
             editor_model.update_layer(project, 'Die', overrides=(('force', 99),))
+
+    def test_layers_take_illustrators_colors_and_keep_them_when_moved(self):
+        self.assertEqual([editor_model.layer_color(Layer(f'Layer {n}')) for n in (1, 2, 3, 11)],
+                         ['#4f80ff', '#ff4f4f', '#4fff4f', '#4f80ff'], 'Light Blue, Red, Green, then round again')
+        self.assertEqual(editor_model.layer_color(Layer('Kiss', color='#123456')), '#123456')
+        project = design(Layer('Kiss'), Layer('Die'))
+        kiss = editor_model.layer_color(Layer('Kiss'))
+        moved = editor_model.place_layer(project, 'Kiss', 1)
+        self.assertEqual([layer.name for layer in moved.layers], ['Die', 'Kiss'])
+        self.assertEqual(editor_model.layer_color(moved.layers[1]), kiss)
+        self.assertEqual(editor_model.selection_color(project, (0,)), kiss, 'the Kiss rectangle is marked in its color')
+        self.assertIsNone(editor_model.selection_color(project, (0, 1)), 'a selection on two layers has no one color')
+        shapes = (Shape('Rectangle', 20, 20, 30, 30, layer='Kiss'), Shape('Ellipse', 80, 20, 30, 30, layer='Die'))
+        colored = Project(279.4, 215.9, shapes, layers=(Layer('Die', color='#123456'), Layer('Kiss')))
+        plain = Project(279.4, 215.9, shapes, layers=(Layer('Die'), Layer('Kiss')))
+        self.assertEqual(editor_model.send_defaults(colored, colored.artwork()),
+                         editor_model.send_defaults(plain, plain.artwork()),
+                         'a color is no cut setting: Send keeps its rows and their order')
+        self.assertIn('layers', editor_model.project_document(Project(279.4, 215.9, (), layers=(Layer('Layer 1', color='#ff4f4f'),))),
+                      'a lone Layer 1 given a color is saved with it')
 
     def test_deleting_a_layer_deletes_its_objects_and_the_last_one_stays(self):
         project = editor_model.with_layers(design(Layer('Kiss')))

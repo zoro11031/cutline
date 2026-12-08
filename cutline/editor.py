@@ -75,6 +75,22 @@ def tool_image(tool, size=20):
     return icon
 
 
+def color_stripe(color):
+    """A layer's color down the left of its row and its objects' rows, as in Illustrator."""
+    stripe = Gtk.DrawingArea(content_width=4)
+    rgb = tuple(int(color[i:i + 2], 16) / 255 for i in (1, 3, 5))
+    stripe.set_draw_func(lambda _area, cr, _w, _h: (cr.set_source_rgb(*rgb), cr.paint()))
+    return stripe
+
+
+def disclosure_slot(indent, expander=None):
+    """A row's expander, past its indent; empty on an object's row, so the names line up."""
+    slot = Gtk.Box(width_request=26, margin_start=16 * indent)
+    if expander is not None:
+        slot.append(expander)
+    return slot
+
+
 def ribbon_button(tool, label_text, callback, *, tip=''):
     """Icon+label button for the GTK Design command ribbon."""
     button = Gtk.Button()
@@ -851,6 +867,21 @@ class DesignWorkspace:
         self.layer_name.update_property([Gtk.AccessibleProperty.LABEL], ['Layer name'])
         self.layer_name.connect('activate', lambda entry: self.edit_layer(name=entry.get_text()))
         details.append(self.layer_name)
+        self.layer_colors = tuple(value for _label, value in editor_model.LAYER_COLORS)
+        self.layer_color_names = Gtk.StringList.new([label for label, _value in editor_model.LAYER_COLORS])
+        self.layer_color = Gtk.DropDown(model=self.layer_color_names, hexpand=True,
+                                        tooltip_text="The layer's color: down the left of its rows, and on its selected objects")
+        self.layer_color.update_property([Gtk.AccessibleProperty.LABEL], ['Layer color'])
+        self.layer_color.connect('notify::selected', lambda drop, _p: self.edit_layer(
+            color=self.layer_colors[drop.get_selected()]))
+        self.layer_color_swatch = Gtk.DrawingArea(content_width=16, content_height=16, valign=Gtk.Align.CENTER)
+        self.layer_color_swatch.set_draw_func(lambda _area, cr, _w, _h: (
+            cr.set_source_rgb(*(int(self.layer_colors[self.layer_color.get_selected()][i:i + 2], 16) / 255
+                                for i in (1, 3, 5))), cr.paint()))
+        color_row = Gtk.Box(spacing=6)
+        color_row.append(self.layer_color_swatch)
+        color_row.append(self.layer_color)
+        details.append(color_row)
         self.layer_materials = ('', *sorted(presets.all_presets()))
         # shortcut: lists the default cutter's materials; Send flags one its cutter lacks.
         self.layer_material_names = Gtk.StringList.new(["Send's current settings", *self.layer_materials[1:]])
@@ -1006,6 +1037,12 @@ class DesignWorkspace:
         try:
             self.layer_details.set_title(f'Layer Options — {current.name}')
             self.layer_name.set_text(current.name)
+            color = editor_model.layer_color(current)
+            if color not in self.layer_colors:   # from a file: show it as it is
+                self.layer_colors += (color,)
+                self.layer_color_names.append(f'Custom ({color})')
+            self.layer_color.set_selected(self.layer_colors.index(color))
+            self.layer_color_swatch.queue_draw()
             if current.material not in self.layer_materials:  # from a file: show it, never a stand-in
                 self.layer_materials += (current.material,)
                 self.layer_material_names.append(f'{current.material} (not saved here)')
@@ -2383,7 +2420,7 @@ class DesignWorkspace:
             while row is not None:
                 entry = getattr(row, '_object_entry', None)
                 if entry and entry[0] == 'shape' and entry[1] == index:
-                    row.get_child().get_first_child().grab_focus()
+                    row.get_child().get_first_child().get_next_sibling().grab_focus()   # past the color stripe
                     break
                 row = row.get_next_sibling()
 
@@ -2487,7 +2524,9 @@ class DesignWorkspace:
             self.objects.remove(row)
         for entry in editor_model.layer_rows(project, self.collapsed_layers, self.collapsed_groups):
             if entry[0] == 'layer':
-                self.objects.append(self.layer_row(next(layer for layer in layers if layer.name == entry[1]), entry))
+                layer = next(layer for layer in layers if layer.name == entry[1])
+                color = editor_model.layer_color(layer)
+                self.objects.append(self.layer_row(layer, entry))
                 continue
             if entry[0] == 'group':
                 _, gid, members, depth = entry
@@ -2496,15 +2535,15 @@ class DesignWorkspace:
                 any_visible = any(shapes[m].visible for m in members)
                 count = '1 object' if len(members) == 1 else f'{len(members)} objects'
                 label = f'Group {gid} ({count})'
-                box = Gtk.Box(spacing=4, margin_top=2, margin_bottom=2, margin_start=4 + 16 * depth, margin_end=6,
+                box = Gtk.Box(spacing=4, margin_top=2, margin_bottom=2, margin_start=4, margin_end=6,
                               tooltip_text=label + (' · Locked' if all_locked else ''))
+                box.append(color_stripe(color))
                 expander = Gtk.Button(icon_name='pan-end-symbolic' if collapsed else 'pan-down-symbolic',
                                       css_classes=['flat', 'scc-object-visibility'],
                                       tooltip_text='Expand group' if collapsed else 'Collapse group')
                 expander.update_property([Gtk.AccessibleProperty.LABEL],
                                          [f"{'Expand' if collapsed else 'Collapse'} Group {gid}"])
                 expander.connect('clicked', lambda _b, group_id=gid: self.toggle_group_collapsed(group_id))
-                box.append(expander)
                 visible = Gtk.ToggleButton(icon_name='view-reveal-symbolic' if any_visible else 'view-conceal-symbolic',
                                            active=any_visible, css_classes=['flat', 'scc-object-visibility'])
                 visible.update_property([Gtk.AccessibleProperty.LABEL], [f'Visibility of Group {gid}'])
@@ -2521,6 +2560,7 @@ class DesignWorkspace:
                 lock_btn.connect('toggled', lambda button, group_members=members:
                                  self.set_object_locked(group_members, button.get_active()))
                 box.append(lock_btn)
+                box.append(disclosure_slot(depth, expander))
                 box.append(tool_image(COMMAND_ICONS['group'], 16))
                 box.append(Gtk.Label(label=label, xalign=0, hexpand=True, ellipsize=Pango.EllipsizeMode.END))
                 list_row = Gtk.ListBoxRow(child=box)
@@ -2536,8 +2576,9 @@ class DesignWorkspace:
             # The layer's eye and lock sit over the object's own, which stay as set.
             layer_note = ((' · Layer hidden' if obj.visible and not editor_model.shown(self.project, obj) else '') +
                           (' · Layer locked' if not obj.locked and editor_model.locked(self.project, obj) else ''))
-            box = Gtk.Box(spacing=5, margin_top=2, margin_bottom=2, margin_start=6 + 16 * indent, margin_end=6,
+            box = Gtk.Box(spacing=4, margin_top=2, margin_bottom=2, margin_start=4, margin_end=6,
                           tooltip_text=f'{name}\n{tooltip}' + (' · Locked' if obj.locked else '') + layer_note)
+            box.append(color_stripe(color))
             visible = Gtk.ToggleButton(icon_name='view-reveal-symbolic' if obj.visible else 'view-conceal-symbolic',
                                        active=obj.visible, css_classes=['flat', 'scc-object-visibility'])
             visible.update_property([Gtk.AccessibleProperty.LABEL], [f'Visibility of {name}'])
@@ -2554,6 +2595,7 @@ class DesignWorkspace:
             lock_btn.update_property([Gtk.AccessibleProperty.LABEL], [f'Lock {name}'])
             lock_btn.connect('toggled', lambda button, index=i: self.set_object_locked(index, button.get_active()))
             box.append(lock_btn)
+            box.append(disclosure_slot(indent))
             box.append(tool_image(OBJECT_ICONS.get(obj.kind, COMMAND_ICONS['path']), 16))
             name_label = Gtk.EditableLabel(text=name, hexpand=True)
             name_label.update_property([Gtk.AccessibleProperty.LABEL], [name + layer_note])
@@ -2592,7 +2634,7 @@ class DesignWorkspace:
         expander.update_property([Gtk.AccessibleProperty.LABEL], [f"{'Expand' if collapsed else 'Collapse'} layer {name}"])
         expander.connect('clicked', lambda *_: (self.collapsed_layers.symmetric_difference_update({name}),
                                                 self.refresh_objects(self.selected_indices())))
-        box.append(expander)
+        box.append(color_stripe(editor_model.layer_color(layer)))
         visible = Gtk.ToggleButton(icon_name='view-reveal-symbolic' if layer.visible else 'view-conceal-symbolic',
                                    active=layer.visible, css_classes=['flat', 'scc-object-visibility'],
                                    tooltip_text='Hide layer' if layer.visible else 'Show layer')
@@ -2610,6 +2652,7 @@ class DesignWorkspace:
         lock.connect('toggled', lambda button: self.change_layers(
             lambda p: editor_model.update_layer(p, name, locked=button.get_active())))
         box.append(lock)
+        box.append(disclosure_slot(0, expander))
         box.append(tool_image(COMMAND_ICONS['layer'], 16))
         box.append(Gtk.Label(label=name, xalign=0, hexpand=True, ellipsize=Pango.EllipsizeMode.END,
                              css_classes=['heading']))

@@ -5,6 +5,7 @@ import json
 import math
 import re
 import tempfile
+import zlib
 
 from . import actions, geometry, graphtec, importer, regmarks, template, toolpath, vector_regions
 from .sticker_assets import Sticker
@@ -762,6 +763,34 @@ class Layer:
     material: str = ""
     holder: int | None = None
     overrides: tuple[tuple[str, int], ...] = ()
+    color: str = ""   # "#rrggbb", or "" for the one layer_color gives it
+
+
+# Illustrator's layer colors, in the order it gives them to new layers.
+LAYER_COLORS = (("Light Blue", "#4f80ff"), ("Red", "#ff4f4f"), ("Green", "#4fff4f"), ("Blue", "#4f4fff"),
+                ("Yellow", "#ffff4f"), ("Magenta", "#ff4fff"), ("Cyan", "#4fffff"), ("Gray", "#808080"),
+                ("Black", "#000000"), ("Orange", "#ff6600"))
+
+
+def layer_color(layer) -> str:
+    """The color a layer marks its rows and selected objects with: its own, else,
+    as in Illustrator, Layer 1 light blue, Layer 2 red and so on. A layer with
+    another name gets one by its name, so moving it never changes its color."""
+    if layer.color:
+        return layer.color
+    numbered = re.fullmatch(r"Layer (\d{1,6})", layer.name)
+    slot = int(numbered[1]) - 1 if numbered else zlib.crc32(layer.name.encode())
+    return LAYER_COLORS[slot % len(LAYER_COLORS)][1]
+
+
+def selection_color(project, indices):
+    """The color of the one layer the objects are on, which marks them when
+    selected as in Illustrator; None when they are on more than one."""
+    layers = layer_list(project)
+    homes = {layer_of(project, project.shapes[i], layers) for i in indices}
+    if len(homes) != 1:
+        return None
+    return layer_color(next(layer for layer in layers if layer.name in homes))
 
 
 def layer_problem(layer) -> str | None:
@@ -775,6 +804,8 @@ def layer_problem(layer) -> str | None:
         return f"Layer {layer.name!r} has an invalid material name."
     if not (layer.holder is None or (type(layer.holder) is int and layer.holder in (1, 2))):
         return f"Layer {layer.name!r} can use tool holder 1 or 2."
+    if not (isinstance(layer.color, str) and (layer.color == "" or re.fullmatch(r"#[0-9a-f]{6}", layer.color))):
+        return f"Layer {layer.name!r} has an invalid color."
     fields = [field for field, _ in layer.overrides]
     if len(set(fields)) != len(fields):
         return f"Layer {layer.name!r} overrides a setting twice."
@@ -934,6 +965,8 @@ def update_layer(project, layer_name, /, **changes):
     new = replace(old, **changes)
     if new.name != old.name and new.name.strip() != new.name:
         new = replace(new, name=new.name.strip())
+    if new.name != old.name and not new.color:   # a new name keeps the color the layer had
+        new = replace(new, color=layer_color(old))
     layers[position] = new
     project = _with_layers(project, layers)
     if new.name != old.name:
@@ -1039,7 +1072,7 @@ class Registration:
 
 
 def _configured(layer):
-    return layer != Layer(layer.name, visible=layer.visible, locked=layer.locked)
+    return layer != Layer(layer.name, visible=layer.visible, locked=layer.locked, color=layer.color)
 
 
 def send_defaults(project, drawing):

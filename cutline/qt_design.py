@@ -10,7 +10,7 @@ from math import dist
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QSignalBlocker, QPointF, QRect, QRectF, QSize, Qt, Signal, QTimer
-from PySide6.QtGui import (QAction, QBrush, QColor, QImage, QKeySequence, QLinearGradient, QPainter, QPainterPath, QPen,
+from PySide6.QtGui import (QAction, QBrush, QColor, QIcon, QImage, QKeySequence, QLinearGradient, QPainter, QPainterPath, QPen,
                            QPixmap, QPolygonF, QTransform)
 from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QApplication, QCheckBox, QColorDialog, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
                                QFileDialog, QFormLayout, QFrame, QGridLayout, QHBoxLayout, QInputDialog, QLabel, QLayout, QLineEdit, QListWidget,
@@ -54,6 +54,7 @@ class ObjectRowDelegate(QStyledItemDelegate):
     ICON_WIDTH = 22
     INDENT_WIDTH = 16
     DISCLOSURE_WIDTH = 16
+    STRIPE_WIDTH = 4   # the layer's color, down the left of its row and its objects' rows
 
     def sizeHint(self, option, index):
         hint = super().sizeHint(option, index)
@@ -62,18 +63,16 @@ class ObjectRowDelegate(QStyledItemDelegate):
 
     @classmethod
     def hit_rects(cls, row_rect: QRect, meta: dict):
-        x = row_rect.left() + 6
-        x += cls.INDENT_WIDTH * int(meta.get("indent") or 0)
+        x = row_rect.left() + 6 + cls.STRIPE_WIDTH
         cy = row_rect.top()
         h = row_rect.height()
-        disclosure = QRect()
-        if meta.get("is_group"):
-            disclosure = QRect(x, cy, cls.DISCLOSURE_WIDTH, h)
-            x += cls.DISCLOSURE_WIDTH
+        # As in Illustrator, eye and lock keep their columns and the rest indents under its layer.
         eye = QRect(x, cy, cls.EYE_WIDTH, h)
         x += cls.EYE_WIDTH + 2
         lock = QRect(x, cy, cls.LOCK_WIDTH, h)
-        x += cls.LOCK_WIDTH + 4
+        x += cls.LOCK_WIDTH + 4 + cls.INDENT_WIDTH * int(meta.get("indent") or 0)
+        disclosure = QRect(x, cy, cls.DISCLOSURE_WIDTH, h) if meta.get("is_group") else QRect()
+        x += cls.DISCLOSURE_WIDTH
         icon = QRect(x, cy, cls.ICON_WIDTH, h)
         x += cls.ICON_WIDTH + 4
         text = QRect(x, cy, max(20, row_rect.right() - x - 6), h)
@@ -104,6 +103,9 @@ class ObjectRowDelegate(QStyledItemDelegate):
         opt.features &= ~QStyleOptionViewItem.ViewItemFeature.HasDisplay
         style = opt.widget.style() if opt.widget else QApplication.style()
         style.drawControl(QStyle.ControlElement.CE_ItemViewItem, opt, painter, opt.widget)
+        if meta.get("color"):
+            painter.fillRect(QRect(opt.rect.left() + 2, opt.rect.top() + 1, self.STRIPE_WIDTH,
+                                   opt.rect.height() - 2), QColor(meta["color"]))
 
         disclosure, eye, lock, icon_rect, text_rect = self.hit_rects(opt.rect, meta)
         palette = opt.palette
@@ -530,7 +532,8 @@ class Canvas(SheetView):
         if handle is None:
             return
         scale = self.transform().m11()
-        outline = accent_color(self.palette()).name()
+        outline = (model.selection_color(self.design.project, self.design.selection())
+                   or accent_color(self.palette()).name())
         painter.save()
         painter.setPen(pen(outline, 1.3 / scale, dashed=True))
         painter.setBrush(Qt.BrushStyle.NoBrush)
@@ -848,7 +851,6 @@ class Canvas(SheetView):
                 scene.addRect(border, pen("#be404a"))
         selection = [] if self.edit == "draw" else list(editor.selection())
         point_edit = editor.tool.currentData() == "Point Edit"
-        accent = accent_color(self.palette()).name()
         for index, shape in enumerate(project.shapes):
             if not model.shown(project, shape):
                 continue
@@ -862,7 +864,7 @@ class Canvas(SheetView):
                 item.setTransform(QTransform((rx - x) / pixmap.width(), (ry - y) / pixmap.width(),
                                              (bx - x) / pixmap.height(), (by - y) / pixmap.height(), x, y))
                 if index in selection:
-                    draw_path(scene, shape.frame(), pen(accent, dashed=True))
+                    draw_path(scene, shape.frame(), pen(model.selection_color(project, (index,)), dashed=True))
                     if self.trace_preview_wanted(selection):
                         try:
                             overlay = _trace_preview(shape.sticker, self.trace_area, editor.trace_threshold.value(),
@@ -876,7 +878,8 @@ class Canvas(SheetView):
                                                          (bx - x) / overlay.height(), (by - y) / overlay.height(),
                                                          x, y))
             selected = index in selection and not (point_edit and path_edit.editable(shape))
-            color = accent if selected else shape.stroke or {1: "#b2323a", 2: "#244b9a"}.get(shape.holder, "#313945")
+            color = (model.selection_color(project, (index,)) if selected
+                     else shape.stroke or {1: "#b2323a", 2: "#244b9a"}.get(shape.holder, "#313945"))
             fill = fill_brush(shape) if shape.closed and (shape.fill or shape.pattern) else Qt.BrushStyle.NoBrush
             line = pen(color, shape.line_width_mm, dashed=shape.action == "Score" or shape.line_style == "dashed")
             if shape.line_style == "dotted":
@@ -3341,6 +3344,12 @@ class Design(QWidget):
         self.layer_name.setAccessibleName("Layer name")
         self.layer_name.editingFinished.connect(lambda: self.edit_layer(name=self.layer_name.text()))
         form.addRow("Name", self.layer_name)
+        self.layer_color = QComboBox()
+        self.layer_color.setAccessibleName("Layer color")
+        for label, value in model.LAYER_COLORS:
+            self.layer_color.addItem(self.swatch_icon(value), label, value)
+        self.layer_color.currentIndexChanged.connect(lambda _i: self.edit_layer(color=self.layer_color.currentData()))
+        form.addRow("Color", self.layer_color)
         self.layer_material = QComboBox()
         self.layer_material.setAccessibleName("Layer material")
         self.layer_material.addItem("Send's current settings", "")
@@ -3459,6 +3468,12 @@ class Design(QWidget):
         if name not in {layer.name for layer in model.layer_list(self.project)}:
             self.message(f"Deleted {name} and its {count} object{'s' if count != 1 else ''}. Undo brings them back.")
 
+    @staticmethod
+    def swatch_icon(color):
+        pixmap = QPixmap(14, 14)
+        pixmap.fill(QColor(color))
+        return QIcon(pixmap)
+
     def load_layer_options(self):
         """Fill Layer Options from the current layer."""
         current = next((layer for layer in model.layer_list(self.project) if layer.name == self.current_layer), None)
@@ -3469,6 +3484,10 @@ class Design(QWidget):
         try:
             self.layer_details.setWindowTitle(f"Layer Options — {current.name}")
             self.layer_name.setText(current.name)
+            color = model.layer_color(current)
+            if self.layer_color.findData(color) < 0:   # from a file: show it as it is
+                self.layer_color.addItem(self.swatch_icon(color), f"Custom ({color})", color)
+            self.layer_color.setCurrentIndex(self.layer_color.findData(color))
             if self.layer_material.findData(current.material) < 0:  # from a file: show it, never a stand-in
                 self.layer_material.addItem(f"{current.material} (not saved here)", current.material)
             self.layer_material.setCurrentIndex(self.layer_material.findData(current.material))
@@ -4165,6 +4184,7 @@ class Design(QWidget):
                 _, name, members = row
                 layer = next(layer for layer in model.layer_list(project) if layer.name == name)
                 collapsed = name in self.collapsed_layers
+                color = model.layer_color(layer)
                 item = QListWidgetItem(name)
                 item.setToolTip(f"{name} · {model.layer_summary(layer)} — double-click for Layer Options; "
                                 "drag objects onto it to move them here")
@@ -4172,7 +4192,7 @@ class Design(QWidget):
                 item.setData(OBJECT_META_ROLE, {
                     "is_group": True, "is_layer": True, "collapsed": collapsed, "indent": 0,
                     "visible": layer.visible, "locked": layer.locked, "kind": "Layer",
-                    "tag": model.layer_summary(layer), "layer": name,
+                    "tag": model.layer_summary(layer), "layer": name, "color": color,
                 })
                 item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable & ~Qt.ItemFlag.ItemIsUserCheckable)
                 self.objects.addItem(item)
@@ -4189,7 +4209,7 @@ class Design(QWidget):
                 item.setData(Qt.ItemDataRole.UserRole, ("group", gid, members))
                 item.setData(OBJECT_META_ROLE, {
                     "is_group": True, "collapsed": collapsed, "indent": depth,
-                    "visible": any_visible, "locked": all_locked, "kind": "Group",
+                    "visible": any_visible, "locked": all_locked, "kind": "Group", "color": color,
                 })
                 item.setFlags((item.flags() | Qt.ItemFlag.ItemIsUserCheckable) & ~Qt.ItemFlag.ItemIsEditable)
                 item.setCheckState(Qt.CheckState.Checked if any_visible else Qt.CheckState.Unchecked)
@@ -4210,7 +4230,7 @@ class Design(QWidget):
             item.setData(OBJECT_META_ROLE, {
                 "is_group": False, "collapsed": False, "indent": indent,
                 "visible": shape.visible, "locked": shape.locked, "kind": shape.kind,
-                "action": shape.action,
+                "action": shape.action, "color": color,
             })
             item.setData(OBJECT_RENAME_ROLE, shape.name or display)
             item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsEditable)

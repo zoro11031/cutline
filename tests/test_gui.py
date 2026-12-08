@@ -1578,6 +1578,35 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertEqual(len(design.project.shapes), 2, 'Undo brings them back')
         design.layer_details.set_visible(False)
 
+    def test_layers_are_color_coded_and_their_objects_indent_under_them(self):
+        from cutline import editor_model
+
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        design.history = editor_model.History(editor_model.Project(
+            215.9, 279.4, (editor_model.Shape('Rectangle', 20, 20, 30, 30),)))
+        design.refresh_objects()
+
+        def parts(index):   # color stripe, eye, lock, disclosure slot, icon, ...
+            child, found = design.objects.get_row_at_index(index).get_child().get_first_child(), []
+            while child is not None:
+                found.append(child)
+                child = child.get_next_sibling()
+            return found
+        layer, shape = parts(0), parts(1)
+        self.assertEqual([type(part).__name__ for part in layer[:4]], [type(part).__name__ for part in shape[:4]],
+                         'stripe, eye, lock and disclosure slot keep their columns')
+        self.assertEqual((layer[3].get_margin_start(), shape[3].get_margin_start()), (0, 16),
+                         'an object indents under its layer')
+
+        design.open_layer_options('Layer 1')
+        self.assertEqual(design.layer_colors[design.layer_color.get_selected()], '#4f80ff', 'Layer 1 is light blue')
+        design.layer_color.set_selected(design.layer_colors.index('#ff6600'))
+        self.assertEqual(design.project.layers[0].color, '#ff6600')
+        self.assertEqual(editor_model.selection_color(design.project, (0,)), '#ff6600')
+        design.layer_details.set_visible(False)
+
     def test_a_click_passes_through_objects_on_a_hidden_layer(self):
         win = self.make_window()
         win.on_edit_template()
@@ -2139,7 +2168,7 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertEqual(design.project.shapes[0].x, 28)
         self.assertEqual(design.fields['x'].get_value(), 28)
         # Row 0 of the panel is Layer 1, the layer the objects sit in, as in Illustrator.
-        design.objects.get_row_at_index(1).get_child().get_first_child().set_active(False)
+        design.objects.get_row_at_index(1).get_child().get_first_child().get_next_sibling().set_active(False)   # past the color stripe
         self.assertFalse(design.project.shapes[0].visible)
         self.assertEqual(len(design.project.artwork().paths), 1)
         row = design.objects.get_row_at_index(2).get_child()
