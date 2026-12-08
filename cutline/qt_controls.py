@@ -642,6 +642,11 @@ class SettingsWheel(QObject):
         return True
 
 
+from . import debug_log
+
+_log = debug_log.get_logger("qt")
+
+
 class Tasks(QObject):
     result = Signal(object, object, object)
 
@@ -654,6 +659,7 @@ class Tasks(QObject):
             try:
                 value = work()
             except Exception as error:
+                _log.exception("Background task failed: %s", error)
                 self.result.emit(callback, None, error)
             else:
                 self.result.emit(callback, value, None)
@@ -793,6 +799,22 @@ class SectionColumn(QScrollArea):
         self.setWidget(content)
         self.sections, self.titles = [], []
         self._current = 0
+        self.verticalScrollBar().valueChanged.connect(self._sync_current_from_scroll)
+
+    def _sync_current_from_scroll(self, value):
+        if not self.sections:
+            return
+        content = QScrollArea.widget(self)
+        if content is None:
+            return
+        active = 0
+        for index, section in enumerate(self.sections):
+            top = section.mapTo(content, QPoint()).y()
+            if top <= value + 24:
+                active = index
+        if active != self._current:
+            self._current = active
+            self.currentChanged.emit(active)
 
     def addTab(self, page, title):
         heading = QLabel(title)
@@ -898,13 +920,29 @@ class Note(QLabel):
         super().setText(text)
         self.resize_contents()
 
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.resize_contents()
+
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self.resize_contents()
 
     def resize_contents(self):
-        if self.width() > 0:
-            self.setMinimumHeight(max(0, self.heightForWidth(self.width())))
+        if self.width() <= 0:
+            return
+        needed = max(0, self.heightForWidth(self.width()))
+        if needed != self.minimumHeight():
+            self.setMinimumHeight(needed)
+            widget = self
+            while widget is not None:
+                layout = widget.layout()
+                if layout is not None:
+                    layout.invalidate()
+                widget.updateGeometry()
+                if isinstance(widget, QScrollArea):
+                    break
+                widget = widget.parentWidget()
 
 
 class AdaptiveActions(QWidget):

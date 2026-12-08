@@ -19,9 +19,10 @@ for tarball in poppler-26.11.0.tar.xz poppler-data-0.4.12.tar.gz geos-3.13.1.tar
         cp "$sources/$tarball" .
     fi
 done
-[ -f poppler-26.11.0.tar.xz ] || curl --http1.1 -fsSLO https://poppler.freedesktop.org/poppler-26.11.0.tar.xz
-[ -f poppler-data-0.4.12.tar.gz ] || curl --http1.1 -fsSLO https://poppler.freedesktop.org/poppler-data-0.4.12.tar.gz
-[ -f geos-3.13.1.tar.bz2 ] || curl --http1.1 -fsSLO https://download.osgeo.org/geos/geos-3.13.1.tar.bz2
+[ -f poppler-26.11.0.tar.xz ] || curl --http1.1 --retry 3 --retry-delay 5 -fsSLO https://poppler.freedesktop.org/poppler-26.11.0.tar.xz
+[ -f poppler-data-0.4.12.tar.gz ] || curl --http1.1 --retry 3 --retry-delay 5 -fsSLO https://poppler.freedesktop.org/poppler-data-0.4.12.tar.gz
+[ -f geos-3.13.1.tar.bz2 ] || curl --http1.1 --retry 3 --retry-delay 5 -fsSLO https://download.osgeo.org/geos/geos-3.13.1.tar.bz2 \
+    || curl --http1.1 --retry 3 --retry-delay 5 -fsSLO https://github.com/libgeos/geos/releases/download/3.13.1/geos-3.13.1.tar.bz2
 sha256sum -c <<'HASHES'
 41c32680160addf5a8dd7a830e4869c01e9f6bee1abb91e44fabd1ba9d7828fb  poppler-26.11.0.tar.xz
 c835b640a40ce357e1b83666aabd95edffa24ddddd49b8daff63adb851cdab74  poppler-data-0.4.12.tar.gz

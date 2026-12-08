@@ -17,11 +17,11 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFileDialog, 
                                QSizePolicy, QSplitter, QStackedWidget, QStyle, QTabWidget, QToolButton, QVBoxLayout,
                                QWidget)
 
-from . import (actions, bluetooth, bundle, config, confirmation, corner_test, editor_model, geometry, graphtec, importer, job,
+from . import (actions, bluetooth, bundle, config, confirmation, corner_test, debug_log, editor_model, geometry, graphtec, importer, job,
                layout_presets, materials, presets, regmarks, sheet, sources, starting_guide, template, testcut, toolpath,
                transport, twomf)
 from . import calibration as machine_calibration
-from .desktop_help import (BLADE_VALUE_TEXT, CONTROL_HELP, CUT_PROBLEMS, CUT_SETTINGS, DIAL_IN, MACHINE_CALIBRATION, QUIT_BUSY,
+from .desktop_help import (BLADE_VALUE_TEXT, CALIBRATE, CONTROL_HELP, CUT_PROBLEMS, CUT_SETTINGS, DIAL_IN, MACHINE_CALIBRATION, QUIT_BUSY,
                            OPEN_SHEET, REGISTRATION_PROBLEM, SETUP_STEPS)
 from .holder_settings import HolderSettings, for_holder
 from . import tooling
@@ -336,6 +336,7 @@ class Window(QMainWindow):
         help_menu = self.menu_bar.addMenu("&Help")
         command(help_menu, "Setup Guide", self.show_setup_guide)
         command(help_menu, "Troubleshoot a Cut…", self.troubleshoot_cut)
+        command(help_menu, "Save Debug Log…", self.save_debug_log)
         if self.can_update_windows:
             command(help_menu, "Check for Updates…", self.check_for_updates)
 
@@ -403,7 +404,7 @@ class Window(QMainWindow):
         form.note(MACHINE_CALIBRATION["squares_hint"])
         self.machine_absolute = form.check("Set exact total instead of adding", False, self.on_machine_mode_changed)
         self.machine_absolute.setToolTip("Off: added to what the cutter already has. "
-                                         "On: replaces it directly, like Studio's rulers.")
+                                         "On: replaces the stored value directly.")
         self.machine_offset = form.push("Save Offset",
                                         lambda *_: self.store_machine_calibration("offset"))
         outer.addWidget(readings)
@@ -423,7 +424,7 @@ class Window(QMainWindow):
             form.setContentsMargins(22, 0, 0, 0)
             return form
 
-        # Cuts the wrong size: Studio's distance adjustment, rarely needed.
+        # Cuts the wrong size: distance adjustment, rarely needed.
         distance = disclosure("Wrong size? Adjust distance")
         self.machine_lines = button("Cut Lines…", self.cut_distance_lines)
         self.machine_map = button("Save Map…", self.save_distance_map)
@@ -437,6 +438,10 @@ class Window(QMainWindow):
         self.machine_distance_preview = distance.note()
         self.machine_distance = distance.push("Save Distance",
                                               lambda *_: self.store_machine_calibration("distance"))
+        self.machine_feedback = styled_label("", "caption")
+        self.machine_feedback.setWordWrap(True)
+        self.machine_feedback.hide()
+        outer.addWidget(self.machine_feedback)
         outer.addStretch(1)
         close = button("Close", dialog.close)
         # No default button: Enter in a reading commits the number, nothing else.
@@ -487,6 +492,8 @@ class Window(QMainWindow):
         item("Calibrate Cutter…", self.open_machine_calibration)
 
     def open_machine_calibration(self):
+        self.machine_feedback.clear()
+        self.machine_feedback.hide()
         self.refresh_send()
         # Reading moves nothing, so the stored values show without a click.
         if self._machine_cal is None and not self.machine_calibration_reason():
@@ -494,6 +501,11 @@ class Window(QMainWindow):
         self.calibration_dialog.show()
         self.calibration_dialog.raise_()
         self.calibration_dialog.activateWindow()
+
+    def calibration_message(self, text):
+        self.machine_feedback.setText(text)
+        self.machine_feedback.setVisible(bool(text))
+        self.message(text)
 
     def open_send_advanced(self):
         self.tabs.setCurrentIndex(self.tab("Send"))
@@ -583,6 +595,17 @@ class Window(QMainWindow):
         self.scan_box = scan.parentWidget()
         self.scan_result = scan.note()
         self.scan_result.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.scan_diagnostics_toggle = QToolButton(
+            text="Diagnostic details", checkable=True, arrowType=Qt.ArrowType.RightArrow,
+            toolButtonStyle=Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.scan_diagnostics_toggle.setProperty("role", "disclosure")
+        scan.addRow(self.scan_diagnostics_toggle)
+        self.scan_diagnostics = scan.note()
+        self.scan_diagnostics.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.scan_diagnostics.hide()
+        self.scan_diagnostics_toggle.toggled.connect(self.scan_diagnostics.setVisible)
+        self.scan_diagnostics_toggle.toggled.connect(lambda shown: self.scan_diagnostics_toggle.setArrowType(
+            Qt.ArrowType.DownArrow if shown else Qt.ArrowType.RightArrow))
         self.copy_scan = scan.push("Copy Scan Details", self.copy_scan_details)
         scan.push("Troubleshoot Registration…", lambda: self.troubleshoot_cut(REGISTRATION_PROBLEM))
         self.clear_scan_result()
@@ -637,6 +660,13 @@ class Window(QMainWindow):
         self.calibrate_button = button("Calibrate…", self.open_machine_calibration)
         self.calibrate_button.setToolTip("Fix cuts that land off the print.")
         cutter.actions(self.discover, self.refresh_cutter, self.calibrate_button)
+
+        mode = normal.group("Send by")
+        self.group_mode_box = mode.parentWidget()
+        self.choose(mode, "send_mode", "Mode", {**actions.SEND_MODES, "simple": "Standard"},
+                    changed=self.change_group_mode)
+        self.controls["send_mode"].setToolTip(
+            "Standard uses your current settings. Line, Fill and Layer assign settings to groups of paths.")
 
         groups = normal.group("Cut groups")
         self.group_box = groups.parentWidget()
@@ -708,12 +738,6 @@ class Window(QMainWindow):
         self.identifier.textChanged.connect(lambda: self.change_target())
         self.channel = connection.number("Channel", 1, 1, 30, changed=self.change_target)
         self.channel.setToolTip("Bluetooth Classic usually uses channel 1.")
-        mode = advanced.group("Send by")
-        self.group_mode_box = mode.parentWidget()
-        self.choose(mode, "send_mode", "Mode", {**actions.SEND_MODES, "simple": "Standard"},
-                    changed=self.change_group_mode)
-        self.controls["send_mode"].setToolTip(
-            "Standard uses your current settings. Line, Fill and Layer assign settings to groups of paths.")
 
         media = advanced.group("Media handling")
         self.choose(media, "mat", "Cutting mat", graphtec.MAT_OPTIONS)
@@ -807,6 +831,28 @@ class Window(QMainWindow):
         self.wireless_timer.start(30000)
         QTimer.singleShot(0, self, self.refresh_wireless)
 
+    def save_debug_log(self, path=None):
+        if not path:
+            default = str(config.save_folder() / "cutline-debug-log.txt")
+            path, _ = QFileDialog.getSaveFileName(self, "Save Debug Log", default, "Text files (*.txt);;All files (*)")
+            if not path:
+                return None
+            config.remember_save_folder(path)
+        connection = self.connection()
+        extra = {
+            "Frontend": "qt",
+            "Selected model": str(self.cutter_model.currentData() or ""),
+            "Connection mode": str(connection[0]),
+            "Cutter status": self.connection_status.text(),
+        }
+        try:
+            saved = debug_log.save_report(path, extra=extra)
+        except OSError as exc:
+            self.message(f"Could not save debug log. {exc}")
+            return None
+        self.message(f"Debug log saved to {saved}.")
+        return saved
+
     def show_setup_guide(self):
         dialog = QMessageBox(self)
         dialog.setWindowTitle("Set Up Your First Cut")
@@ -820,21 +866,49 @@ class Window(QMainWindow):
             self.open_material_guide()
 
     def troubleshoot_cut(self, symptom=None):
-        if not isinstance(symptom, str) or symptom not in CUT_PROBLEMS:
-            symptom, accepted = QInputDialog.getItem(self, "Troubleshoot a Cut", "What happened?",
-                                                      list(CUT_PROBLEMS), editable=False)
-            if not accepted:
-                return
-        text, action = CUT_PROBLEMS[symptom]
-        dialog = QMessageBox(self)
+        from PySide6.QtWidgets import QDialog
+
+        problems = list(CUT_PROBLEMS)
+        initial = symptom if isinstance(symptom, str) and symptom in CUT_PROBLEMS else problems[0]
+        dialog = QDialog(self)
         dialog.setWindowTitle("Troubleshoot a Cut")
-        dialog.setText(symptom)
-        dialog.setInformativeText(text)
-        follow = dialog.addButton(action, QMessageBox.ButtonRole.ActionRole) if action else None
-        dialog.addButton(QMessageBox.StandardButton.Close)
-        dialog.exec()
-        if follow is not None and dialog.clickedButton() is follow:
-            self.follow_troubleshooting(action)
+        dialog.setMinimumWidth(460)
+        layout = QVBoxLayout(dialog)
+        layout.setContentsMargins(18, 16, 18, 14)
+        layout.setSpacing(10)
+        layout.addWidget(styled_label("What happened?", "body"))
+        picker = QComboBox(dialog)
+        picker.addItems(problems)
+        picker.setCurrentText(initial)
+        layout.addWidget(picker)
+        advice = styled_label("", "body")
+        advice.setWordWrap(True)
+        layout.addWidget(advice, 1)
+        footer = QHBoxLayout()
+        follow = button("", lambda: None, primary=True)
+        close = button("Close", dialog.reject)
+        footer.addWidget(follow)
+        footer.addStretch(1)
+        footer.addWidget(close)
+        layout.addLayout(footer)
+        chosen_action = [None]
+
+        def update_view():
+            text, action = CUT_PROBLEMS[picker.currentText()]
+            advice.setText(text)
+            chosen_action[0] = action
+            follow.setVisible(bool(action))
+            if action:
+                follow.setText(action)
+
+        def accept_action():
+            dialog.accept()
+
+        picker.currentIndexChanged.connect(update_view)
+        follow.clicked.connect(accept_action)
+        update_view()
+        if dialog.exec() == QDialog.DialogCode.Accepted and chosen_action[0]:
+            self.follow_troubleshooting(chosen_action[0])
 
     def follow_troubleshooting(self, action):
         if action == OPEN_SHEET:
@@ -843,6 +917,8 @@ class Window(QMainWindow):
             self.open_material_guide()
         elif action == CUT_SETTINGS:
             self.open_cut_settings()
+        elif action == CALIBRATE:
+            self.open_machine_calibration()
 
     def open_material_guide(self):
         index = self.tab("Send")
@@ -1022,7 +1098,8 @@ class Window(QMainWindow):
         prompt = (f"Remove your saved changes to ‘{name}’ and restore the original settings?"
                   if restore else f"Delete the saved preset ‘{name}’?")
 
-        if not self.confirm(title, prompt):
+        if not self.confirm(title, prompt,
+                            confirm_label="Revert" if restore else "Delete Preset", destructive=True):
             return
         if not presets.delete_preset(name, cutter):
             self.message(f"Could not remove ‘{name}’.")
@@ -1107,7 +1184,8 @@ class Window(QMainWindow):
             self.message("The cutter is running this job. Wait for it to finish before changing settings.")
             return
         if not self.confirm("Restore Default Materials?",
-                            "Edits to built-in presets will be backed up. Custom presets stay available."):
+                            "Edits to built-in presets will be backed up. Custom presets stay available.",
+                            confirm_label="Restore Defaults", destructive=True):
             return
         active = self.choice("preset")
         is_override = presets.removal_action(active, self.choice("cutter")) == "restore"
@@ -1136,13 +1214,13 @@ class Window(QMainWindow):
         try:
             config.save_cut_offset(0.0, 0.0)
         except OSError as error:
-            self.message(str(error))
+            self.calibration_message(str(error))
             return
         with self.editing():
             self.cal_x.setValue(0.0)
             self.cal_y.setValue(0.0)
         self.rebuild()
-        self.message("Cutline offset cleared.")
+        self.calibration_message("Cutline offset cleared.")
 
     # ---- machine calibration, stored in the cutter ------------------------
     def calibration_sheet_name(self):
@@ -1197,10 +1275,10 @@ class Window(QMainWindow):
         try:
             plan = self.build_calibration_squares()
         except (ValueError, KeyError) as error:
-            self.message(str(error))
+            self.calibration_message(str(error))
             return
         if plan.blocked:
-            self.message(plan.blocked[0])
+            self.calibration_message(plan.blocked[0])
             return
         path = self.choose_output("Save Calibration Sheet", "calibration-sheet.pdf", "PDF (*.pdf);;SVG (*.svg)")
         if path is None:
@@ -1208,15 +1286,15 @@ class Window(QMainWindow):
         try:
             machine_calibration.write_calibration_sheet(path, plan)
         except OSError as error:
-            self.message(str(error))
+            self.calibration_message(str(error))
             return
-        self.message(MACHINE_CALIBRATION["sheet_saved"].format(sheet=self.calibration_sheet_name()))
+        self.calibration_message(MACHINE_CALIBRATION["sheet_saved"].format(sheet=self.calibration_sheet_name()))
 
     def save_distance_map(self):
         try:
             lines = machine_calibration.distance_lines(*self.calibration_sheet_size())
         except ValueError as error:
-            self.message(str(error))
+            self.calibration_message(str(error))
             return
         path = self.choose_output("Save Distance Map", "distance-map.svg", "SVG (*.svg)")
         if path is None:
@@ -1224,9 +1302,9 @@ class Window(QMainWindow):
         try:
             machine_calibration.write_distance_map(path, lines)
         except OSError as error:
-            self.message(str(error))
+            self.calibration_message(str(error))
             return
-        self.message(MACHINE_CALIBRATION["map_saved"].format(sheet=self.calibration_sheet_name()))
+        self.calibration_message(MACHINE_CALIBRATION["map_saved"].format(sheet=self.calibration_sheet_name()))
 
     def cut_calibration_squares(self):
         self.send_calibration_cut(self.build_calibration_squares, "squares", "Calibration cut sent.")
@@ -1238,26 +1316,26 @@ class Window(QMainWindow):
         connection = self.connection()
         reason = self.machine_calibration_reason(connection)
         if reason:
-            self.message(reason)
+            self.calibration_message(reason)
             return
         try:
             plan = build()
         except (ValueError, KeyError) as error:
-            self.message(str(error))
+            self.calibration_message(str(error))
             return
         if plan.blocked:
-            self.message(plan.blocked[0])
+            self.calibration_message(plan.blocked[0])
             return
         refusal = cutters.usb_refusal(connection, plan.device, self.cutter_model.currentData())
         if refusal:
-            self.message(refusal)
+            self.calibration_message(refusal)
             return
         prompt = f"{MACHINE_CALIBRATION[f'{kind}_prompt']}\n\n{machine_calibration.cut_summary(plan)}"
         if self.confirm(MACHINE_CALIBRATION[f"{kind}_title"], prompt, confirm_label="Cut", destructive=True):
             if not self.busy and self.connection() == connection:
                 self.send_steps(plan.device, connection, plan.steps, success, test=True)
             else:
-                self.message("The cutter connection changed. Try again.")
+                self.calibration_message("The cutter connection changed. Try again.")
 
     def machine_readings(self):
         return dict(x=self.machine_x.value(), y=self.machine_y.value(),
@@ -1297,7 +1375,7 @@ class Window(QMainWindow):
     def store_machine_calibration(self, kind):
         reason = self.machine_calibration_reason()
         if reason:
-            self.message(reason)
+            self.calibration_message(reason)
             return
         destructive = kind == "reset"
         absolute = self.machine_absolute.isChecked()
@@ -1308,15 +1386,16 @@ class Window(QMainWindow):
             readings.update(x=None, y=None)
         known = self._machine_cal if self._machine_cal_connection == self.connection() else None
         if machine_calibration.nothing_measured(kind, absolute=absolute, current=known, **readings):
-            self.message(MACHINE_CALIBRATION["nothing_measured"])
+            self.calibration_message(MACHINE_CALIBRATION["nothing_measured"])
             return
         try:
             prompt = machine_calibration.store_preview(kind, readings, current=known, absolute=absolute)
         except ValueError as error:
-            self.message(str(error))
+            self.calibration_message(str(error))
             return
+        label = "Reset" if destructive else ("Save Distance" if kind == "distance" else "Save Offset")
         if not self.confirm(MACHINE_CALIBRATION[f"{kind}_title"], prompt,
-                            confirm_label="Reset" if destructive else "Store", destructive=destructive):
+                            confirm_label=label, destructive=destructive):
             return
         self.run_machine_calibration(kind, readings, absolute=absolute)
 
@@ -1324,7 +1403,7 @@ class Window(QMainWindow):
         connection = self.connection()
         reason = self.machine_calibration_reason(connection)
         if reason:
-            self.message(reason)
+            self.calibration_message(reason)
             return
         previous_status = self.machine_status.text()
         self.checking_status = True
@@ -1352,7 +1431,7 @@ class Window(QMainWindow):
                 if self.connection() == connection:
                     self.machine_status.setText(previous_status)
                 self.refresh_send()
-                self.message(str(error))
+                self.calibration_message(str(error))
                 return
             if self.connection() == connection:
                 self._machine_cal = stored
@@ -1368,7 +1447,7 @@ class Window(QMainWindow):
                 self.machine_along.setValue(200)
             self.refresh_send()
             key = "read" if kind is None else "reset_done" if kind == "reset" else "stored"
-            self.message(MACHINE_CALIBRATION[key])
+            self.calibration_message(MACHINE_CALIBRATION[key])
 
         self.tasks.run(work, done)
 
@@ -1564,7 +1643,7 @@ class Window(QMainWindow):
             saved = self.group_choices.get(mode, {})
             for number, (key, paths) in enumerate(groups.items(), 1):
                 enabled, profile, holder, order = saved.get(
-                    key, (False, actions.CURRENT_SETTINGS, None, number))
+                    key, (True, actions.CURRENT_SETTINGS, None, number))
                 profiles = (actions.CURRENT_SETTINGS, *actions.HOLDER_SETTINGS.values(),
                             *sorted(presets.all_presets(self.choice("cutter"))))
                 extra = self.group_overrides.get(key) if mode == "layer" else None
@@ -1725,7 +1804,7 @@ class Window(QMainWindow):
         self.marks_form.setRowVisible(self.controls["mark_inset_mm"], not separate)
         for key in INSET_KEYS:
             self.marks_form.setRowVisible(self.controls[key], separate)
-        self.group_mode_box.setVisible(self.artwork is not None)
+        self.group_mode_box.setVisible(self.shows_send_modes())
         self.group_box.setVisible(self.shows_cut_groups())
         can_reset = self.artwork is not None or self.bundle is not None
         self.use_generated.setEnabled(can_reset)
@@ -2020,16 +2099,16 @@ class Window(QMainWindow):
         if self.pending_design():
             return "The design has edits Send has not used. Open Design, then switch to Send."
         if self.bundle and self.artwork is None:
-            return ("Choose another sheet or reopen the Print & Cut file in Sheet." if self.bundle_row_error
-                    else "Save the legacy cut file from Sheet.")
+            return ("Choose another sheet or reopen the Print & Cut file in Printed Sheet." if self.bundle_row_error
+                    else "Save the legacy cut file from Printed Sheet.")
         if self.bundle and not self.bundle_checked:
             if self.pdf_check_state == sheet.RegistrationDecision.FAILED:
-                return "Registration check failed. Open Sheet to see the missing marks."
+                return "Registration check failed. Open Printed Sheet to see the missing marks."
             if self.pdf_check_state == sheet.RegistrationDecision.ERROR:
-                return "Could not measure registration marks on the print file. Open Sheet to review."
+                return "Could not measure registration marks on the print file. Open Printed Sheet to review."
             if self.pdf_check_state == sheet.RegistrationDecision.CHECKING:
-                return "Registration check pending. Open Sheet to review."
-            return "Check the matching PDF in Sheet."
+                return "Registration check pending. Open Printed Sheet to review."
+            return "Check the matching PDF in Printed Sheet."
         if plan and plan.registration_steps() and self.pdf is not None:
             allowed, refusal = sheet.RegistrationDecision.evaluate(
                 self.pdf_check_state, has_pdf=True, registration_on=True)
@@ -2052,6 +2131,18 @@ class Window(QMainWindow):
             return "Set at least one pass to send cut paths."
         return ""
 
+    def shows_send_modes(self):
+        if self.tuning or self.artwork is None:
+            return False
+        if self.choice("send_mode") != "simple":
+            return True
+        paths = getattr(self.artwork, "paths", None)
+        if not isinstance(paths, (tuple, list)):
+            return False
+        return (len(actions.group_paths(paths, "line")) > 1
+                or len(actions.group_paths(paths, "layer")) > 1
+                or len(actions.group_paths(paths, "fill")) > 1)
+
     def shows_cut_groups(self):
         """Cut groups exist only for a grouped send; with nothing to list the
         box would be an empty frame."""
@@ -2062,7 +2153,7 @@ class Window(QMainWindow):
             return
         target = self.review_tab()
         index = self.tabs.currentIndex()
-        self.cutter_box.setVisible(not self.tuning)
+        self.cutter_box.setVisible(not self.tuning or not bool(self.connection()[1]))
         # Cutter model matters only when no cutter is chosen (prepare for a
         # model) or when one was forced; on Auto with a cutter chosen it
         # repeats what Selected cutter already says.
@@ -2072,6 +2163,7 @@ class Window(QMainWindow):
         # sheet sections don't apply while it runs.
         for name in ("Layout", "Sheet"):
             self.tabs.section(self.tab(name)).setVisible(not self.tuning)
+        self.group_mode_box.setVisible(self.shows_send_modes())
         self.group_box.setVisible(self.shows_cut_groups())
         self.registration_box.setVisible(not self.tuning)
         self.send_advanced.disclosure.setVisible(not self.tuning)
@@ -2183,32 +2275,29 @@ class Window(QMainWindow):
                     f"{display_job.device.name} · {len(display_job.paths)} paths · "
                     + ("Registration on" if display_job.registration else "Registration off")))
 
-    def confirm(self, title, prompt, *, confirm_label=None, destructive=False, details=None,
+    def confirm(self, title, prompt, *, confirm_label="Continue", destructive=False, details=None,
                 checkbox_label=None, on_checked=None):
-        if confirm_label:
-            box = QMessageBox(self)
-            box.setWindowTitle(title)
-            box.setText(prompt)
-            if details:
-                box.setDetailedText(details)
-            checkbox = None
-            if checkbox_label:
-                checkbox = QCheckBox(checkbox_label, box)
-                box.setCheckBox(checkbox)
-            btn = box.addButton(
-                confirm_label,
-                QMessageBox.ButtonRole.DestructiveRole if destructive else QMessageBox.ButtonRole.AcceptRole,
-            )
-            cancel = box.addButton(QMessageBox.StandardButton.Cancel)
-            box.setDefaultButton(cancel)
-            box.setIcon(QMessageBox.Icon.Warning if destructive else QMessageBox.Icon.Information)
-            box.exec()
-            accepted = box.clickedButton() == btn
-            if accepted and checkbox is not None and checkbox.isChecked() and on_checked is not None:
-                on_checked()
-            return accepted
-        return QMessageBox.question(self, title, prompt, QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                                    QMessageBox.StandardButton.No) == QMessageBox.StandardButton.Yes
+        box = QMessageBox(self)
+        box.setWindowTitle(title)
+        box.setText(prompt)
+        if details:
+            box.setDetailedText(details)
+        checkbox = None
+        if checkbox_label:
+            checkbox = QCheckBox(checkbox_label, box)
+            box.setCheckBox(checkbox)
+        btn = box.addButton(
+            confirm_label or "Continue",
+            QMessageBox.ButtonRole.DestructiveRole if destructive else QMessageBox.ButtonRole.AcceptRole,
+        )
+        cancel = box.addButton(QMessageBox.StandardButton.Cancel)
+        box.setDefaultButton(cancel)
+        box.setIcon(QMessageBox.Icon.Warning if destructive else QMessageBox.Icon.Information)
+        box.exec()
+        accepted = box.clickedButton() == btn
+        if accepted and checkbox is not None and checkbox.isChecked() and on_checked is not None:
+            on_checked()
+        return accepted
 
     def select_open(self, title, filters, *, options=QFileDialog.Option(0)):
         value, _ = QFileDialog.getOpenFileName(self, title, "", filters, options=options)
@@ -2913,16 +3002,18 @@ class Window(QMainWindow):
         def failed(error):
             notes = plan.registration_notes(report, matched.near_marks(row) if matched else None)
             if report is None:
-                notes.insert(0, "Open the print PDF in Sheet to check each mark.")
+                notes.insert(0, "Open the print PDF in Printed Sheet to check each mark.")
             if matched:
                 notes.append(matched.mat_placement())
             notes.append("Check the print scale, keep all marks visible, and look for glare.")
             route = bluetooth.BLUETOOTH_MODES.get(connection[0], "USB")
-            detail = "\n".join((f"{plan.device.name} · {route}",
-                                f"Scan failed after {monotonic() - started:.1f} s.",
-                                f"PDF front page {row['frontPage']}" if row else "",
-                                "Commands sent before the reply", *plan.registration_writes()))
-            self.show_scan_result("\n\n".join((str(error), *notes, detail)), reveal=True)
+            detail = "\n".join(line for line in (
+                f"{plan.device.name} · {route}",
+                f"Scan failed after {monotonic() - started:.1f} s.",
+                f"PDF front page {row['frontPage']}" if row else "",
+                "Commands sent before the reply", *plan.registration_writes(),
+            ) if line)
+            self.show_scan_result("\n\n".join((str(error), *notes)), diagnostics=detail, reveal=True)
 
         success = ("Corner test sent." if corner else "Registration scan passed." if scan_only else "Cut sent.")
         self.send_steps(checked.device, connection, steps, success,
@@ -2941,10 +3032,18 @@ class Window(QMainWindow):
 
     def clear_scan_result(self):
         self.scan_result.clear()
+        self.scan_diagnostics.clear()
+        self.scan_diagnostics_toggle.setChecked(False)
+        self.scan_diagnostics_toggle.hide()
+        self.scan_diagnostics.hide()
         self.scan_box.hide()
 
-    def show_scan_result(self, message, *, reveal=False):
+    def show_scan_result(self, message, *, diagnostics="", reveal=False):
         self.scan_result.setText(message)
+        self.scan_diagnostics.setText(diagnostics)
+        self.scan_diagnostics_toggle.setChecked(False)
+        self.scan_diagnostics_toggle.setVisible(bool(diagnostics))
+        self.scan_diagnostics.hide()
         self.scan_box.show()
         if reveal:
             index = self.tab("Sheet")
@@ -2952,7 +3051,8 @@ class Window(QMainWindow):
             self.tabs.widget(index).ensureWidgetVisible(self.scan_box, 0, 12)
 
     def copy_scan_details(self):
-        QApplication.clipboard().setText(self.scan_result.text())
+        text = "\n\n".join(part for part in (self.scan_result.text(), self.scan_diagnostics.text()) if part)
+        QApplication.clipboard().setText(text)
         self.message("Scan details copied.")
 
     def send_steps(self, device, connection, steps, success, *, on_registration_failure=None,
@@ -2975,7 +3075,7 @@ class Window(QMainWindow):
             with self.open_link(connection, device) as cutter:
                 if cutter.can_read:
                     state = cutter.status()
-                    if state in ("moving", "unloaded") or (state != "ready" and (test or connection[0] != "auto")):
+                    if state != "ready":
                         raise transport.TransportError(f"The cutter is not ready ({state}).")
                 if control is not None:
                     return cutter.run(steps, wait_done=True, control=control)
@@ -3227,7 +3327,9 @@ class Window(QMainWindow):
         self.message(f"Spot {self.guide.spot} confirmed at {self.guide.completed} {count}.")
 
     def reset_guide(self):
-        if not self.settings_locked() and self.confirm("Start a New Test Sheet?", "Load a fresh test sheet to start at the first spot."):
+        if not self.settings_locked() and self.confirm(
+                "Start a New Test Sheet?", "Load a fresh test sheet to start at the first spot.",
+                confirm_label="Start New Sheet", destructive=True):
             self.guide.reset()
             self.guide.placement = self.guide.make_placement(self.job, self.job_options())
             self.persist_guide()
@@ -3271,7 +3373,9 @@ class Window(QMainWindow):
         except (ValueError, KeyError) as error:
             self.message(str(error))
             return
-        if self.guide.is_repeat(trial) or self.confirm(self.guide.confirm_title(trial), self.guide.prompt(trial)):
+        if self.guide.is_repeat(trial) or self.confirm(
+                self.guide.confirm_title(trial), self.guide.prompt(trial),
+                confirm_label="Cut Pass", destructive=True):
             self.start_guide_pass(trial)
 
     def start_guide_pass(self, trial):
@@ -3337,7 +3441,7 @@ class Window(QMainWindow):
             return
         prompt = "Load a blank offcut. Registration is off.\n\n" + "\n".join(
             f"{label} · {description}" for label, description in samples.map_rows())
-        if self.confirm("Cut Test Samples?", prompt):
+        if self.confirm("Cut Test Samples?", prompt, confirm_label="Cut Test Samples", destructive=True):
             if not self.busy and self.connection() == connection and self.job is current:
                 self.send_steps(device, connection, samples.steps, "Test cut sent.", test=True)
             else:
@@ -3355,8 +3459,8 @@ class Window(QMainWindow):
             dialog = QMessageBox(self)
             dialog.setWindowTitle("Matched Cut Paths Locked")
             dialog.setText("Matched cut paths are locked to the printed sheet.")
-            dialog.setInformativeText("To edit cut paths or clear the match, open Sheet.")
-            open_sheet = dialog.addButton("Open Sheet", QMessageBox.ButtonRole.ActionRole)
+            dialog.setInformativeText("To edit cut paths or clear the match, open Printed Sheet.")
+            open_sheet = dialog.addButton("Open Printed Sheet", QMessageBox.ButtonRole.ActionRole)
             dialog.addButton("Cancel", QMessageBox.ButtonRole.RejectRole)
             dialog.exec()
             if dialog.clickedButton() == open_sheet:
@@ -3387,6 +3491,7 @@ class Window(QMainWindow):
                 help_menu = self.design.menu_bar.addMenu("&Help")
                 help_menu.addAction("Setup Guide", self.show_setup_guide)
                 help_menu.addAction("Troubleshoot a Cut…", self.troubleshoot_cut)
+                help_menu.addAction("Save Debug Log…", self.save_debug_log)
                 if self.can_update_windows:
                     help_menu.addAction("Check for Updates…", self.check_for_updates)
                 self.workspaces.addWidget(self.design)
@@ -3412,13 +3517,22 @@ class Window(QMainWindow):
         if verdict == "stickers":
             exported = self.exported_design
             if exported is None or self.bundle is None or self.pdf != exported[0]:
-                self.message("Sticker sheets are cut from their Print & Cut file. Choose File → Export "
-                             "Print & Cut; it opens in Printed Sheet.")
-            elif self.design.project != exported[1]:
-                self.message("The design changed after its Print & Cut export. Export it again, and print "
-                             "the new file, before cutting.")
-            else:
-                self.message(f"Cutting {exported[0].name}, the Print & Cut file exported from this design.")
+                msg = ("Sticker sheets need a Print & Cut export first. "
+                       "Click Export Print & Cut… below, and print the exported PDF at 100%.")
+                self.design.message(msg, level="warning")
+                self.message(msg)
+                if self.design.review_button.isEnabled():
+                    self.design.review_button.setFocus()
+                return
+            if self.design.project != exported[1]:
+                msg = ("The design changed after its Print & Cut export. "
+                       "Click Export Print & Cut… below, and print the new file, before cutting.")
+                self.design.message(msg, level="warning")
+                self.message(msg)
+                if self.design.review_button.isEnabled():
+                    self.design.review_button.setFocus()
+                return
+            self.message(f"Cutting {exported[0].name}, the Print & Cut file exported from this design.")
         if verdict != "keep":
             self.forget_sent_design()
         self.leave_design()
@@ -3525,6 +3639,7 @@ class Window(QMainWindow):
 
 
 def main(argv=None):
+    debug_log.configure()
     _set_windows_app_id()
     QApplication.setHighDpiScaleFactorRoundingPolicy(Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
     app = QApplication([sys.argv[0], *(argv or [])])

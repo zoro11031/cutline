@@ -397,6 +397,17 @@ class TestOpenTransportFires(unittest.TestCase):
         self.assertIn("pyusb", said)
         self.assertIn("usblp", said)
 
+    def test_windows_no_cutter_reports_pyusb_and_usbprint_routes(self):
+        with mock.patch.object(transport.sys, "platform", "win32"), \
+             mock.patch.object(transport, "PyUsbTransport",
+                               side_effect=transport.TransportError("Operation not supported")), \
+             mock.patch.object(transport, "_windows_usbprint_devices", return_value=[]), \
+             self.assertRaises(transport.NotFound) as ctx:
+            transport.open_transport("auto")
+        said = str(ctx.exception)
+        self.assertIn("pyusb", said)
+        self.assertIn("usbprint", said)
+
 
 class TestJobRefusalFires(unittest.TestCase):
     """job.blocked has to be non-empty for each thing it guards against."""
@@ -732,3 +743,431 @@ class TestSvgImportGuards(unittest.TestCase):
         self.assertTrue(any("uses CSS" in w for w in unsupported.warnings))
         with self.assertRaisesRegex(ValueError, "uses CSS"):
             editor_model.editable_import(unsupported)
+
+
+class TestPhase1SafetyGuards(unittest.TestCase):
+    """Firing cases for Phase 1 hardware safety, verifier, and transport guards."""
+
+    def test_sketch_pen_emits_no_autoblade_tap_and_pen_depth_is_cleared(self):
+        from cutline import graphtec, materials, verify
+
+        table = materials.by_name()
+        pen = table["Silhouette Sketch Pen"]
+        self.assertIsNone(pen.autoblade_depth)
+        self.assertEqual(pen.offset_su, 0)
+
+        for cutter in ("Silhouette Cameo 4", "Silhouette Cameo 3"):
+            j = job_mod.build(cutter=cutter, preset_name="Silhouette Sketch Pen")
+            self.assertEqual(j.blocked, [], f"{cutter}: {j.blocked}")
+            self.assertNotIn(b"TF", j.stream)
+            self.assertIsNone(verify.decode(j.stream).depth)
+
+        dev = graphtec.device_by_name("Silhouette Cameo 4")
+        req = graphtec.CutSettings(force=15, speed=10, depth=5, blade_diameter_mm=0.0)
+        self.assertIsNone(req.clamped(dev).depth)
+        self.assertTrue(any("depth" in w.lower() for w in req.warnings(dev)), req.warnings(dev))
+
+    def test_unregistered_generated_layout_blocks_off_sheet_offset(self):
+        j = job_mod.build(preset_name="Plain paper test", registration=False,
+                          offset_mm=(-100.0, -100.0))
+        self.assertTrue(j.blocked)
+        self.assertTrue(any(r.label == "cuts inside the sheet" and not r.ok for r in j.rows))
+
+    def test_weed_border_collision_and_grouped_pen_handling(self):
+        from io import StringIO
+        from cutline import actions, importer
+
+        # Box whose weed border expands into the top-left 10 mm registration mark corner zone.
+        near_mark = importer.load_svg(StringIO(
+            '<svg xmlns="http://www.w3.org/2000/svg" width="279.4mm" height="215.9mm" '
+            'viewBox="0 0 279.4 215.9">'
+            '<rect x="19" y="19" width="30" height="30" stroke="#ff0000" fill="none"/></svg>'))
+        j_hit = job_mod.build(preset_name="Plain paper test", imported=near_mark,
+                              weed_border_mm=5.0)
+        self.assertTrue(j_hit.blocked)
+        self.assertTrue(any("mark" in b.lower() for b in j_hit.blocked), j_hit.blocked)
+
+        # Grouped send: pen + blade attaches weed border to blade group; pen-only refuses.
+        two_colour = importer.load_svg(StringIO(
+            '<svg xmlns="http://www.w3.org/2000/svg" width="279.4mm" height="215.9mm" '
+            'viewBox="0 0 279.4 215.9">'
+            '<rect x="50" y="50" width="30" height="30" stroke="#0000ff" fill="none"/>'
+            '<rect x="100" y="50" width="30" height="30" stroke="#ff0000" fill="none"/></svg>'))
+        j_ok = job_mod.build(
+            preset_name="Plain paper test", imported=two_colour, weed_border_mm=3.0,
+            send_mode="line",
+            assignments=(
+                actions.Assignment("#ff0000", "Plain paper test", holder=1),
+                actions.Assignment("#0000ff", "Silhouette Sketch Pen", holder=2),
+            ))
+        self.assertEqual(j_ok.blocked, [], j_ok.blocked)
+        self.assertEqual(len(j_ok.action_groups[0].paths), 2)
+        self.assertEqual(len(j_ok.action_groups[1].paths), 1)
+
+        with self.assertRaisesRegex(ValueError, "cutting blade"):
+            job_mod.build(
+                preset_name="Plain paper test", imported=two_colour, weed_border_mm=3.0,
+                send_mode="line",
+                assignments=(
+                    actions.Assignment("#0000ff", "Silhouette Sketch Pen", holder=2),
+                ))
+
+    def test_staged_light_passes_clamp_and_warn(self):
+        from cutline import verify
+
+        j = job_mod.build(preset_name="Plain paper test", passes=3,
+                          blade_options={"light_passes": 1, "light_force": 50, "light_speed": 50})
+        self.assertEqual(j.blocked, [], j.blocked)
+        self.assertNotIn(b"FX50", j.stream)
+        self.assertTrue(all(f <= j.device.max_pressure for f in verify.decode(j.stream).forces))
+        self.assertTrue(any("clamped" in w.lower() for w in j.warnings), j.warnings)
+
+    def test_verifier_catches_unexpected_tf_holder_mismatch_and_park_feed(self):
+        from cutline import verify
+
+        # Unexpected TF on manual-depth job.
+        manual = job_mod.build(preset_name="Plain paper test", manual_depth=True)
+        self.assertEqual(manual.blocked, [])
+        injected_tf = manual.stream.replace(b"\x03FX", b"\x03TF5,1\x03FX", 1)
+        ok, rows = verify.expectations_met(
+            injected_tf, manual.grid, manual.marks, manual.settings,
+            manual.device, manual.mode, cards=manual.grid.cards, offset_mm=manual.offset_mm)
+        self.assertFalse(ok)
+        self.assertTrue(any(r.label == "autoblade depth" and not r.ok for r in rows))
+
+        # Holder mismatch via J1 -> J2.
+        base = job_mod.build(preset_name="Plain paper test")
+        bad_holder = verify._corrupt_holder(base.stream)
+        self.assertIsNotNone(bad_holder)
+        ok, rows = verify.expectations_met(
+            bad_holder, base.grid, base.marks, base.settings,
+            base.device, base.mode, cards=base.grid.cards, offset_mm=base.offset_mm)
+        self.assertFalse(ok)
+        self.assertTrue(any(r.label == "tool holder" and not r.ok for r in rows))
+
+        # Default "below" (end_feed_mm=0.0) park trailer corruption.
+        below = job_mod.build(preset_name="Plain paper test", end_position="below")
+        bad_feed = verify._corrupt_feed_position(below.stream)
+        self.assertIsNotNone(bad_feed)
+        ok, rows = verify.expectations_met(
+            bad_feed, below.grid, below.marks, below.settings,
+            below.device, below.mode, cards=below.grid.cards, offset_mm=below.offset_mm,
+            end_feed_mm=0.0)
+        self.assertFalse(ok)
+        self.assertTrue(any(r.label == "feed position" and not r.ok for r in rows))
+
+        # Legacy cutter (Cameo 3) checks active cutter settings.
+        c3 = job_mod.build(cutter="Silhouette Cameo 3", preset_name="Plain paper test")
+        self.assertEqual(c3.blocked, [])
+        self.assertTrue(any(r.label == "active cutter settings" and r.ok for r in c3.rows))
+
+    def test_cross_mode_verifies_shared_edges_and_refuses_skip_or_empty(self):
+        from cutline import geometry
+
+        shared = geometry.CenteredGridSettings(
+            card_w_mm=63.0, card_h_mm=88.0, bleed_mm=0.0, gap_mm=0.0,
+            margin_mm=10.0, cols=4, rows=2, rotation="upright", corner_radius_mm=0.0)
+        j_ok = job_mod.build(preset_name="Plain paper test", engine="centered",
+                             grid_settings=shared, mode="cross")
+        self.assertEqual(j_ok.blocked, [], j_ok.blocked)
+        self.assertEqual(j_ok.liveness_failures, [])
+
+        j_skip_cross = job_mod.build(preset_name="Plain paper test", mode="cross", skip=(1,))
+        self.assertTrue(j_skip_cross.blocked)
+        self.assertTrue(any("skip" in b.lower() for b in j_skip_cross.blocked))
+
+        j_all_skipped = job_mod.build(preset_name="Plain paper test", skip=tuple(range(8)))
+        self.assertTrue(j_all_skipped.blocked)
+        self.assertTrue(any("no cut paths" in b.lower() for b in j_all_skipped.blocked))
+
+    def test_corner_test_clears_light_passes_picks_blade_and_refuses_pen_only(self):
+        from io import StringIO
+        from cutline import actions, corner_test, importer
+
+        blade_opts = {"light_passes": 1, "light_force": 10, "light_speed": 8}
+        staged = job_mod.build(preset_name="Plain paper test", passes=3,
+                               blade_options=blade_opts)
+        sample = corner_test.build(staged)
+        self.assertEqual(sample.job.blocked, [])
+        self.assertEqual(sample.job.settings.light_passes, 0)
+        self.assertEqual(sample.job.settings.force, 15)
+
+        drawing = importer.load_svg(StringIO(
+            '<svg xmlns="http://www.w3.org/2000/svg" width="279.4mm" height="215.9mm" '
+            'viewBox="0 0 279.4 215.9">'
+            '<rect x="50" y="50" width="30" height="30" stroke="#0000ff" fill="none"/></svg>'))
+        pen_job = job_mod.build(
+            preset_name="Plain paper test", imported=drawing,
+            send_mode="line",
+            assignments=(actions.Assignment("#0000ff", "Silhouette Sketch Pen", holder=2),))
+        with self.assertRaisesRegex(ValueError, "cutting blade"):
+            corner_test.build(pen_job, drawing)
+
+    def test_calibration_uses_plain_paper_and_validates_inputs(self):
+        from cutline import calibration
+
+        opts = calibration.job_options({
+            "cutter": "Silhouette Cameo 4", "preset_name": "Coverstock", "passes": 4,
+            "force": 33, "speed": 25, "depth": 9,
+            "blade_options": {"light_passes": 2},
+            "mat": "cameo-12", "end_position": "below", "manual_depth": True,
+        })
+        self.assertEqual(opts["preset_name"], "Plain paper test")
+        self.assertEqual(opts["passes"], 1)
+        self.assertEqual(opts["mat"], "cameo-12")
+        self.assertTrue(opts["manual_depth"])
+        self.assertNotIn("force", opts)
+        self.assertNotIn("blade_options", opts)
+
+        with self.assertRaises(ValueError):
+            calibration.measured_distance(-10000, 200.0)
+        with self.assertRaises(ValueError):
+            calibration.distance_lines(20.0, 100.0)
+
+    def test_testcut_checks_legacy_cutter_settings_and_regmark_clearance(self):
+        from cutline import graphtec, regmarks, testcut
+
+        c3 = graphtec.device_by_name("Silhouette Cameo 3")
+        c3_sheet = testcut.build(
+            c3, graphtec.CutSettings(force=12, speed=5, depth=2),
+            forces=[12], speeds=[5], registration=False)
+        # Corrupt force on Cameo 3 and confirm _check_geometry rejects it.
+        bad_stream = c3_sheet.stream.replace(b"FX12", b"FX30")
+        groups = [(cell.settings, testcut._cell_paths(cell.rect, c3_sheet.shape))
+                  for cell in c3_sheet.cells]
+        with self.assertRaisesRegex(ValueError, "settings"):
+            testcut._check_geometry(
+                bad_stream, groups, c3_sheet.device, (0.0, 0.0), (215.9, 279.4))
+
+        c4 = graphtec.device_by_name("Silhouette Cameo 4")
+        reg_sheet = testcut.build(
+            c4, graphtec.CutSettings(force=15, speed=10, depth=2),
+            forces=[15, 20], speeds=[10], registration=True)
+        mk = regmarks.marks(215.9, 279.4)
+        mark_zones = (*mk.corner_zones(), *mk.bboxes())
+        for cell in reg_sheet.cells:
+            self.assertFalse(any(cell.rect.overlaps(zone) for zone in mark_zones))
+
+    def test_transport_batch_boundaries_reply_cap_and_closed_socket(self):
+        import unittest.mock as mock
+        from cutline import ble, rfcomm, transport
+
+        # Batch splitting prefers pen-up M boundaries over mid-path D cuts.
+        p1 = b"M0,0\x03D100,0\x03D100,100\x03"
+        p2 = b"M200,200\x03D300,200\x03D300,300\x03"
+        written = []
+
+        class FakeTransport(transport.Transport):
+            can_read = True
+            def write(self, data):
+                written.append(data)
+                return len(data)
+            def read(self, timeout_ms=2000):
+                return b"0\x03"
+
+        ft = FakeTransport()
+        with mock.patch.object(transport, "PATH_BATCH_BYTES", len(p2) + 5):
+            ft._write_paths(p1 + p2)
+        self.assertEqual([chunk for chunk in written if chunk != b"\x1b\x05"], [p1, p2])
+
+        # Closed RFCOMM socket raises TransportError cleanly.
+        classic = object.__new__(rfcomm.ClassicTransport)
+        classic._socket = None
+        classic._buffer = bytearray()
+        with self.assertRaises(transport.TransportError):
+            classic.write(b"FN0\x03")
+        with self.assertRaises(transport.TransportError):
+            classic.read()
+
+        # BleTransport.__init__ forwards allow_unknown to confirm_firmware without scanning.
+        selected = mock.MagicMock(identifier="AA:BB:CC:DD:EE:FF", model="Silhouette Cameo 4")
+        def _fake_run(coro, *_args):
+            coro.close()
+            return selected
+        with mock.patch.object(ble.BleTransport, "_run", side_effect=_fake_run), \
+             mock.patch.object(ble.BleTransport, "firmware_version", return_value="CAMEO4 V1.12"), \
+             mock.patch.object(ble, "confirm_firmware", return_value=mock.MagicMock()) as cf:
+            bt = ble.BleTransport(identifier="AA:BB:CC:DD:EE:FF", allow_unknown=True)
+            bt.close()
+        cf.assert_called_once_with("CAMEO4 V1.12", None, "Silhouette Cameo 4", allow_unknown=True)
+
+    def test_pixscan_studio3_and_sticker_print_math_guards(self):
+        from cutline import editor_model, pixscan, sticker_print, studio3
+
+        with self.assertRaises(pixscan.PixScanError):
+            pixscan.apply(((1, 0, 0), (0, 1, 0), (1, 0, 0)), (0.0, 0.0))
+
+        with self.assertRaises(studio3.Studio3Error):
+            studio3.page_size(b"not a studio3 file")
+
+        giant = editor_model.Shape("Rectangle", 0, 0, 10000, 10000, fill="#ff0000")
+        with self.assertRaisesRegex(ValueError, "too large"):
+            sticker_print.stamp_fill(giant)
+
+
+class TestPhase2SecurityAndStabilityGuards(unittest.TestCase):
+    """Firing cases for Phase 2 XML/subprocess/ZIP security and stability fixes."""
+
+    def test_svg_entity_declarations_and_exponential_use_clones_are_refused(self):
+        from io import BytesIO, StringIO
+        from cutline import importer
+
+        # Internal entity / DTD subset refused.
+        bomb = (
+            '<!DOCTYPE svg [<!ENTITY a "xxxxxxxxxx">]>'
+            '<svg xmlns="http://www.w3.org/2000/svg" width="50mm" height="50mm">'
+            '<rect x="1" y="1" width="10" height="10"/></svg>'
+        )
+        with self.assertRaisesRegex(importer.ImportError_, "entity"):
+            importer.load_svg(StringIO(bomb))
+
+        # Standard SVG 1.1 DOCTYPE without internal entity subset still loads.
+        std_svg = (
+            '<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" '
+            '"http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">'
+            '<svg xmlns="http://www.w3.org/2000/svg" width="50mm" height="50mm" viewBox="0 0 50 50">'
+            '<rect x="5" y="5" width="20" height="20" stroke="#000" fill="none"/></svg>'
+        )
+        loaded = importer.load_svg(BytesIO(std_svg.encode("utf-8")))
+        self.assertEqual(len(loaded.paths), 1)
+
+        # Cycle-free exponential <use> DAG refused by MAX_SVG_NODES.
+        defs = ['<g id="g0"><rect x="1" y="1" width="2" height="2"/></g>']
+        for i in range(1, 19):
+            defs.append(f'<g id="g{i}"><use href="#g{i-1}"/><use href="#g{i-1}"/></g>')
+        dag_svg = (
+            '<svg xmlns="http://www.w3.org/2000/svg" width="50mm" height="50mm" viewBox="0 0 50 50">'
+            f'<defs>{"".join(defs)}</defs><use href="#g18"/></svg>'
+        )
+        with self.assertRaisesRegex(importer.ImportError_, "expansion limit"):
+            importer.load_svg(StringIO(dag_svg))
+
+    def test_eps_and_sheet_subprocesses_use_option_terminator_and_handle_timeouts(self):
+        import subprocess
+        import unittest.mock as mock
+        from cutline import importer, sheet
+
+        with mock.patch("subprocess.run", side_effect=subprocess.TimeoutExpired("gs", 120)) as run:
+            with self.assertRaisesRegex(importer.ImportError_, "timed out"):
+                importer.load_eps("-evil.eps")
+        self.assertIn("--", run.call_args.args[0])
+
+        with mock.patch("subprocess.run", side_effect=subprocess.TimeoutExpired("pdfinfo", 60)) as run:
+            with self.assertRaisesRegex(sheet.SheetError, "timed out"):
+                sheet.page_size_mm("-evil.pdf")
+        self.assertIn("--", run.call_args.args[0])
+
+        # Page rot: 90 swaps width and height to match pdftoppm output.
+        fake = subprocess.CompletedProcess(
+            ["pdfinfo"], 0,
+            stdout="Pages: 1\nPage size: 612 x 792 pts (letter)\nPage rot: 90\n",
+            stderr="")
+        with mock.patch("subprocess.run", return_value=fake):
+            w, h, pages = sheet.page_size_mm("rotated.pdf")
+        self.assertEqual(pages, 1)
+        self.assertAlmostEqual(w, 279.4, delta=0.1)
+        self.assertAlmostEqual(h, 215.9, delta=0.1)
+
+        with mock.patch("subprocess.run", side_effect=FileNotFoundError):
+            with self.assertRaisesRegex(sheet.SheetError, "pdftoppm"):
+                sheet.render("sample.pdf")
+
+    def test_sheet_ink_blobs_has_no_pillow_deprecation_warning(self):
+        import warnings
+        from PIL import Image
+        from cutline import geometry, sheet
+
+        im = Image.new("L", (200, 200), 255)
+        for y in range(20, 40):
+            for x in range(20, 40):
+                im.putpixel((x, y), 0)
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always", DeprecationWarning)
+            blobs = sheet.ink_blobs(im, geometry.Rect(0, 0, 20, 20), dpi=200)
+        self.assertEqual(len(blobs), 1)
+        self.assertEqual([w for w in caught if issubclass(w.category, DeprecationWarning)], [])
+
+    def test_bundle_and_library_zip_limits_and_zip_slip(self):
+        import io
+        import pathlib
+        import tempfile
+        import zipfile
+        from cutline import bundle, editor_model, library
+
+        with self.assertRaises(bundle.BundleError):
+            bundle._copy_limited(io.BytesIO(b"x" * 200), io.BytesIO(), 100, "test.pdf")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            # Corrupt zip raises ValueError (handled cleanly by GUIs).
+            bad = root / "bad.zip"
+            bad.write_bytes(b"not a zip")
+            with self.assertRaisesRegex(ValueError, "valid library zip"):
+                library.import_library(bad, root / "lib")
+
+            # Windows backslash zip-slip is ignored.
+            slip = root / "slip.zip"
+            doc = editor_model.project_document(
+                editor_model.Project(100, 100, (editor_model.Shape("Rectangle", 10, 10, 20, 20),)))
+            import json
+            with zipfile.ZipFile(slip, "w") as zf:
+                zf.writestr("..\\escaped.json", json.dumps(doc))
+                zf.writestr("sub/nested.json", json.dumps(doc))
+            lib_dir = root / "lib2"
+            self.assertEqual(library.import_library(slip, lib_dir), 0)
+            self.assertFalse((root / "escaped.json").exists())
+
+            # Same-second saves do not collide or overwrite each other.
+            p1 = library.save_to_library("Token", (editor_model.Shape("Rectangle", 10, 10, 20, 20),), directory=lib_dir)
+            p2 = library.save_to_library("Token", (editor_model.Shape("Rectangle", 15, 15, 20, 20),), directory=lib_dir)
+            self.assertNotEqual(p1, p2)
+            self.assertEqual(len(library.list_entries(lib_dir)), 2)
+
+    def test_config_atomic_utf8_and_concurrent_saves(self):
+        import pathlib
+        import tempfile
+        import threading
+        import unittest.mock as mock
+        from cutline import config
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = pathlib.Path(tmp)
+            errors = []
+
+            def writer(i):
+                try:
+                    config.save_cut_offset(float(i), -float(i))
+                except Exception as exc:
+                    errors.append(exc)
+
+            with mock.patch.object(config, "CONFIG_DIR", cfg):
+                threads = [threading.Thread(target=writer, args=(i,)) for i in range(10)]
+                for t in threads:
+                    t.start()
+                for t in threads:
+                    t.join()
+                self.assertEqual(errors, [])
+                self.assertEqual(list(cfg.glob("*.tmp")), [])
+                loaded = config.load_settings()
+                self.assertIn("cut_offset_mm", loaded)
+
+    def test_qt_update_checked_ignores_cancelled_dialog(self):
+        try:
+            from PySide6.QtWidgets import QApplication, QMainWindow
+            from cutline import qt_update, windows_update
+        except ImportError:
+            self.skipTest("PySide6 not installed")
+
+        app = QApplication.instance() or QApplication([])
+        parent = QMainWindow()
+        parent.tasks = type("_Tasks", (), {"run": staticmethod(lambda *a: None)})()
+        dlg = qt_update.UpdateDialog(parent)
+        dlg.status.setText("Checking…")
+        dlg.cancelled.set()
+        release = windows_update.Update("9.9.9", "Cutline-9.9.9-Setup.exe", 1024, "0" * 64)
+        dlg.checked(release, None)
+        self.assertIsNone(dlg.update_release)
+        self.assertEqual(dlg.status.text(), "Checking…")
+        dlg.close()
+        parent.close()
+        app.processEvents()

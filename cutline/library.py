@@ -15,6 +15,9 @@ import zipfile
 
 from . import config, editor_model
 
+MAX_IMPORT_ENTRIES = 1_000
+MAX_ENTRY_BYTES = 25 * 1024 * 1024
+
 
 @dataclass(frozen=True)
 class LibraryEntry:
@@ -74,6 +77,10 @@ def save_to_library(
     timestamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d_%H%M%S")
     filename = f"{slug}_{timestamp}.json"
     target = folder / filename
+    counter = 1
+    while target.exists():
+        target = folder / f"{slug}_{timestamp}_{counter}.json"
+        counter += 1
 
     now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
     data = {
@@ -87,10 +94,15 @@ def save_to_library(
     }
 
     content = json.dumps(data, indent=2, allow_nan=False) + "\n"
-    with tempfile.NamedTemporaryFile(dir=folder, delete=False, mode="w", encoding="utf-8") as f:
-        tmp_path = Path(f.name)
-        f.write(content)
-    tmp_path.replace(target)
+    tmp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=folder, delete=False, mode="w", encoding="utf-8") as f:
+            tmp_path = Path(f.name)
+            f.write(content)
+        tmp_path.replace(target)
+    finally:
+        if tmp_path is not None:
+            tmp_path.unlink(missing_ok=True)
     return target
 
 
@@ -140,26 +152,24 @@ def list_entries(
     return sorted(results, key=lambda e: (e.modified, e.name), reverse=True)
 
 
-def load_entry(
+def _resolve_entry_path(
     identifier_or_path: str | Path,
     directory: Path | None = None,
-) -> editor_model.Project:
-    """Load a design from the library as an editable Project."""
+) -> Path:
     folder = library_dir(directory)
+    folder_resolved = folder.resolve()
     if isinstance(identifier_or_path, Path) and identifier_or_path.is_file():
         path = identifier_or_path.resolve()
     else:
-        # Search by exact filename, slug or id
         str_id = str(identifier_or_path)
         candidate = folder / str_id
         if not candidate.is_file():
             candidate = folder / f"{str_id}.json"
         if not candidate.is_file():
-            matches = list(folder.glob(f"{str_id}_*.json"))
+            matches = sorted(folder.glob(f"{str_id}_*.json"))
             if matches:
                 candidate = matches[0]
         if not candidate.is_file():
-            # Check by name in all entries
             for entry in list_entries(directory):
                 if entry.id == str_id or entry.name == str_id:
                     candidate = entry.file_path
@@ -169,13 +179,19 @@ def load_entry(
     if not path.is_file():
         raise FileNotFoundError(f"Library design not found: {identifier_or_path}")
 
-    # Guard against directory traversal outside the library
     try:
-        path.relative_to(folder.resolve())
+        path.relative_to(folder_resolved)
     except ValueError:
-        raise ValueError("Invalid library path outside designated library directory.")
+        raise ValueError("Invalid library path outside designated library directory.") from None
+    return path
 
-    return editor_model.load_project(path)
+
+def load_entry(
+    identifier_or_path: str | Path,
+    directory: Path | None = None,
+) -> editor_model.Project:
+    """Load a design from the library as an editable Project."""
+    return editor_model.load_project(_resolve_entry_path(identifier_or_path, directory))
 
 
 def delete_entry(
@@ -183,35 +199,10 @@ def delete_entry(
     directory: Path | None = None,
 ) -> bool:
     """Delete a design entry from the offline library."""
-    folder = library_dir(directory)
-    if isinstance(identifier_or_path, Path) and identifier_or_path.is_file():
-        path = identifier_or_path.resolve()
-    else:
-        try:
-            entry = load_entry(identifier_or_path, directory)
-            # Find the path corresponding to it
-            str_id = str(identifier_or_path)
-            candidate = folder / str_id
-            if not candidate.is_file():
-                candidate = folder / f"{str_id}.json"
-            if not candidate.is_file():
-                matches = list(folder.glob(f"{str_id}_*.json"))
-                if matches:
-                    candidate = matches[0]
-            if not candidate.is_file():
-                for e in list_entries(directory):
-                    if e.id == str_id or e.name == str_id:
-                        candidate = e.file_path
-                        break
-            path = candidate.resolve()
-        except (FileNotFoundError, ValueError):
-            return False
-
     try:
-        path.relative_to(folder.resolve())
-    except ValueError:
-        raise ValueError("Cannot delete path outside library directory.")
-
+        path = _resolve_entry_path(identifier_or_path, directory)
+    except FileNotFoundError:
+        return False
     if path.is_file():
         path.unlink()
         return True
@@ -225,9 +216,18 @@ def export_library(
     """Export all library designs into a zip archive."""
     folder = library_dir(directory)
     archive_path = Path(archive_path).resolve()
-    with zipfile.ZipFile(archive_path, "w", zipfile.ZIP_DEFLATED) as zf:
-        for path in folder.glob("*.json"):
-            zf.write(path, arcname=path.name)
+    archive_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=archive_path.parent, suffix=".tmp", delete=False) as tmp:
+            tmp_path = Path(tmp.name)
+        with zipfile.ZipFile(tmp_path, "w", zipfile.ZIP_DEFLATED) as zf:
+            for path in sorted(folder.glob("*.json")):
+                zf.write(path, arcname=path.name)
+        tmp_path.replace(archive_path)
+    finally:
+        if tmp_path is not None:
+            tmp_path.unlink(missing_ok=True)
     return archive_path
 
 
@@ -242,32 +242,49 @@ def import_library(
         raise FileNotFoundError(f"Archive file not found: {archive_path}")
 
     imported_count = 0
-    with zipfile.ZipFile(archive_path, "r") as zf:
-        for name in zf.namelist():
-            if name.endswith("/") or not name.endswith(".json"):
-                continue
-            # Defend against zip slip
-            safe_name = Path(name).name
-            if not safe_name or safe_name != name:
-                continue
-            content = zf.read(name)
-            try:
-                doc = json.loads(content)
-                if not isinstance(doc, dict) or "objects" not in doc:
+    try:
+        with zipfile.ZipFile(archive_path, "r") as zf:
+            infos = zf.infolist()
+            if len(infos) > MAX_IMPORT_ENTRIES:
+                raise ValueError(f"Library archive contains too many entries (limit {MAX_IMPORT_ENTRIES}).")
+            for info in infos:
+                name = info.filename
+                if name.endswith("/") or not name.endswith(".json"):
                     continue
-                # Verify that load_project would accept it
-                with tempfile.NamedTemporaryFile(dir=folder, delete=False, mode="wb") as tmp:
-                    tmp_p = Path(tmp.name)
-                    tmp.write(content)
+                # Defend against POSIX and Windows zip slip.
+                if "/" in name or "\\" in name or ".." in name:
+                    continue
+                safe_name = Path(name).name
+                if not safe_name or safe_name != name:
+                    continue
+                if info.file_size > MAX_ENTRY_BYTES:
+                    raise ValueError(f"Library entry {safe_name} exceeds the {MAX_ENTRY_BYTES // (1024 * 1024)} MiB size limit.")
+                with zf.open(info) as stream:
+                    content = stream.read(MAX_ENTRY_BYTES + 1)
+                if len(content) > MAX_ENTRY_BYTES:
+                    raise ValueError(f"Library entry {safe_name} exceeds the {MAX_ENTRY_BYTES // (1024 * 1024)} MiB size limit.")
                 try:
+                    doc = json.loads(content)
+                    if not isinstance(doc, dict) or "objects" not in doc:
+                        continue
+                except (json.JSONDecodeError, ValueError):
+                    continue
+                tmp_p = None
+                try:
+                    with tempfile.NamedTemporaryFile(dir=folder, delete=False, mode="wb") as tmp:
+                        tmp_p = Path(tmp.name)
+                        tmp.write(content)
                     editor_model.load_project(tmp_p)
                     target = folder / safe_name
                     tmp_p.replace(target)
                     imported_count += 1
-                except Exception:
-                    tmp_p.unlink(missing_ok=True)
-            except (json.JSONDecodeError, ValueError):
-                continue
+                except (OSError, ValueError):
+                    continue
+                finally:
+                    if tmp_p is not None:
+                        tmp_p.unlink(missing_ok=True)
+    except zipfile.BadZipFile as exc:
+        raise ValueError("Not a valid library zip archive.") from exc
 
     return imported_count
 
@@ -313,7 +330,11 @@ def restore_entry(path: Path, directory: Path | None = None) -> Path:
     folder = library_dir(directory)
     target = folder / path.name
     if target.exists():
-        target = target.with_name(f"{path.stem}_restored{path.suffix}")
+        target = folder / f"{path.stem}_restored{path.suffix}"
+        counter = 1
+        while target.exists():
+            target = folder / f"{path.stem}_restored_{counter}{path.suffix}"
+            counter += 1
     return Path(shutil.move(str(path), target))
 
 

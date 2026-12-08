@@ -21,13 +21,13 @@ class TestConfirmation(unittest.TestCase):
 
     def test_verification_statement_plural(self):
         statement = confirmation.verification_statement(self.plan)
-        self.assertIn(f"{len(self.plan.paths)} paths decoded and measured inside the sheet.", statement)
+        self.assertIn(f"{len(self.plan.paths)} paths checked and inside the sheet.", statement)
 
     def test_verification_statement_singular(self):
         single_path_job = mock.MagicMock()
         single_path_job.paths = [object()]
         statement = confirmation.verification_statement(single_path_job)
-        self.assertEqual("1 path decoded and measured inside the sheet.", statement)
+        self.assertEqual("1 path checked and inside the sheet.", statement)
 
     def test_send_confirmation_normal_cut(self):
         conf = confirmation.build_send_confirmation(
@@ -40,15 +40,15 @@ class TestConfirmation(unittest.TestCase):
         self.assertEqual(conf.confirm_label, "Cut")
         self.assertTrue(conf.destructive)
         self.assertIn("Connection: Silhouette Cameo 4 · USB printer /dev/usb/lp0", conf.body)
-        self.assertIn("paths decoded and measured inside the sheet.", conf.body)
+        self.assertIn("paths checked and inside the sheet.", conf.body)
         self.assertIn("This moves the blade.", conf.summary)
-        self.assertIn("paths decoded and measured inside the sheet.", conf.details)
+        self.assertIn("paths checked and inside the sheet.", conf.details)
         self.assertIn("Connection: Silhouette Cameo 4 · USB printer /dev/usb/lp0", conf.details)
 
         # Ordering check: lead comes before warnings, warnings before settings, settings before connection
         body = conf.body
         lead_pos = body.index("This moves the blade.")
-        ver_pos = body.index("decoded and measured")
+        ver_pos = body.index("checked and inside")
         settings_pos = body.index(self.plan.grid.describe())
         conn_pos = body.index("Connection:")
         self.assertLess(lead_pos, ver_pos)

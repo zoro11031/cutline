@@ -1,8 +1,7 @@
 """Decode a built cut stream and check it against what was asked for.
 
-This is the same bargain Canon Suite makes with the printer: the job is
-assembled, then taken apart again and compared with the profile, and if any
-of it disagrees nothing is sent.  Card is expensive and a cut is destructive
+The job is assembled, then taken apart again and compared with the requested
+layout and settings, and if any of it disagrees nothing is sent.  Card is expensive and a cut is destructive
 in a way a print is not - a print on the wrong settings is a wasted sheet, a
 cut on the wrong coordinates is a wasted sheet *and* a blade dragged across
 the platen.
@@ -43,6 +42,7 @@ class Decoded:
     # liveness probe caught exactly that.
     forces: list[int] = dataclasses.field(default_factory=list)
     speeds: list[int] = dataclasses.field(default_factory=list)
+    holders: list[int] = dataclasses.field(default_factory=list)
     depth: int | None = None
     holder: int | None = None
     blade_diameter_mm: float | None = None
@@ -96,12 +96,17 @@ def decode(stream: bytes) -> Decoded:
             d.forces.append(d.force)
             if len(parts) > 1:
                 d.holder = int(parts[1])
+                d.holders.append(d.holder)
         elif cmd.startswith("!"):
             parts = cmd[1:].split(",")
             d.speed = int(parts[0])
             d.speeds.append(d.speed)
             if len(parts) > 1:
                 d.holder = int(parts[1])
+                d.holders.append(d.holder)
+        elif cmd in ("J1", "J2"):
+            d.holder = int(cmd[1:])
+            d.holders.append(d.holder)
         elif cmd.startswith("TF"):
             d.depth = int(cmd[2:].split(",")[0])
         elif cmd.startswith("TJ"):
@@ -170,6 +175,8 @@ def _corrupt_last_setting(stream: bytes, prefix: bytes) -> bytes | None:
     for i in range(len(cmds) - 1, -1, -1):
         if cmds[i].startswith(prefix):
             value, separator, rest = cmds[i][len(prefix):].partition(b",")
+            if prefix == b"FE" and rest == b"0":
+                continue  # legacy holder-0 boilerplate, not Cameo 3+ head lift
             cmds[i] = prefix + str(int(value) ^ 1).encode() + separator + rest
             return _rejoin(head, cmds)
     return None
@@ -223,7 +230,9 @@ def _corrupt_speed(stream: bytes) -> bytes | None:
 
 def _path_slice(cmds: list[bytes]) -> tuple[int, int] | None:
     """The index range of the first path's M/D commands."""
-    start = next((i for i, c in enumerate(cmds) if c.startswith(b"M")), None)
+    start = next((i for i, c in enumerate(cmds)
+                  if c.startswith(b"M") and i + 1 < len(cmds) and cmds[i + 1].startswith(b"D")),
+                 None)
     if start is None:
         return None
     end = start + 1
@@ -384,26 +393,66 @@ def _corrupt_last_position(stream: bytes) -> bytes | None:
     return _corrupt_position(stream, last=True)
 
 
+def _corrupt_holder(stream: bytes) -> bytes | None:
+    head, cmds = _split(stream)
+    for i in range(len(cmds) - 1, -1, -1):
+        if cmds[i] in (b"J1", b"J2"):
+            cmds[i] = b"J2" if cmds[i] == b"J1" else b"J1"
+            return _rejoin(head, cmds)
+    return None
+
+
+def _corrupt_closed_loop(stream: bytes) -> bytes | None:
+    head, cmds = _split(stream)
+    span = _path_slice(cmds)
+    if span is None or span[1] - span[0] <= 2:
+        return None
+    del cmds[span[1] - 1]
+    return _rejoin(head, cmds)
+
+
+def _corrupt_mark_type(stream: bytes) -> bytes | None:
+    head, cmds = _split(stream)
+    for i, cmd in enumerate(cmds):
+        if cmd == b"TB52,2":
+            cmds[i] = b"TB52,1"
+            return _rejoin(head, cmds)
+    return None
+
+
+def _inject_scan_command(stream: bytes) -> bytes | None:
+    head, cmds = _split(stream)
+    if any(cmd.startswith((b"TB123,", b"TB124,", b"TB23,")) for cmd in cmds):
+        return None
+    cmds.insert(0, b"TB123,1000,1000,100,100")
+    return _rejoin(head, cmds)
+
+
 PROBES = (
     ("card position error", _corrupt_last_position),
     ("blade force", _corrupt_force),
     ("speed", _corrupt_speed),
+    ("tool holder", _corrupt_holder),
+    ("autoblade depth", lambda stream: _corrupt_last_setting(stream, b"TF")),
     ("active cutter settings", lambda stream: _corrupt_last_setting(stream, b"TJ")),
     ("active cutter settings", lambda stream: _corrupt_last_setting(stream, b"FC")),
     ("active cutter settings", lambda stream: _corrupt_last_setting(stream, b"FE")),
     ("active cutter settings", lambda stream: _corrupt_last_setting(stream, b"TF")),
     ("card position error", _corrupt_position),
     ("card size error", _corrupt_size),
+    ("closed loops", _corrupt_closed_loop),
     ("cuts inside the marks", _corrupt_outside),
     ("cut paths", _drop_a_path),
     ("track enhancing", _corrupt_track_enhancing),
     ("registration preamble", _drop_preamble),
+    ("mark type", _corrupt_mark_type),
     ("registration mark dimensions", _corrupt_mark_arm),
     ("registration mat setup", _drop_mat_setup),
     ("scan command", _corrupt_scan_command),
     ("scan window length", lambda stream: _corrupt_scan_argument(stream, 0)),
     ("scan window width", lambda stream: _corrupt_scan_argument(stream, 1)),
     ("scan search start", lambda stream: _corrupt_scan_argument(stream, 2)),
+    ("feed position", _corrupt_feed_position),
 )
 
 
@@ -424,9 +473,9 @@ IMPORTED_PROBES = (
     ("group blade settings", _corrupt_group_force),
     ("scheduled path geometry", _corrupt_imported_vertex),
     ("cutting mat setup", _drop_mat_setup),
+    ("no scan commands sent", _inject_scan_command),
     ("return to start", _corrupt_return_to_start),
     ("line segment overcut", _corrupt_segment_overcut),
-    ("feed position", _corrupt_feed_position),
     ("cuts inside the sheet", _corrupt_outside),
 )
 
@@ -546,6 +595,8 @@ class Row:
 def _observed_motion_settings(commands):
     """Read which holder and settings were active at each drawing move."""
     per_holder = {}
+    pending_forces: dict[int, set[int]] = {}
+    pending_corners: dict[int, list[tuple[int, int]]] = {}
     selected = 1
     acceleration = None
     motion = []
@@ -560,11 +611,32 @@ def _observed_motion_settings(commands):
             value_count = 2 if prefix in ("FC", "FF") and len(values) == 3 else 1
             holder = values[-1] if len(values) > value_count else 1
             value = values[:value_count] if prefix == "FF" else values[0]
-            per_holder.setdefault(holder, {})[fields[prefix]] = value
+            slot = per_holder.setdefault(holder, {})
+            if prefix == "FX":
+                seen = pending_forces.setdefault(holder, set())
+                seen.add(value)
+                slot["force"] = value if len(seen) == 1 else None
+            elif prefix == "FF":
+                seen_ff = pending_corners.setdefault(holder, [])
+                seen_ff.append(value)
+                if len(seen_ff) == 1:
+                    slot["corners"] = value
+                elif len(seen_ff) == 2 and seen_ff[0][1] == 0 and seen_ff[0][0] == seen_ff[1][0]:
+                    slot["corners"] = seen_ff[1]
+                else:
+                    slot["corners"] = None
+            else:
+                slot[fields[prefix]] = value
         elif command in ("J1", "J2"):
             selected = int(command[1:])
+            pending_forces.pop(selected, None)
+            pending_corners.pop(selected, None)
         elif command.startswith("TJ"):
             acceleration = int(command[2:])
+        elif command == "FY0" or command.startswith(("TB123,", "TB124,", "TB23,")):
+            # Pre-scan setup or roller conditioning precedes the cut setup.
+            pending_forces.clear()
+            pending_corners.clear()
         elif command.startswith("M"):
             path = None
         elif command.startswith("D"):
@@ -573,6 +645,8 @@ def _observed_motion_settings(commands):
             if path is None:
                 path = len(motion)
                 motion.append(state)
+                pending_forces.clear()
+                pending_corners.clear()
             elif motion[path] != state:
                 motion[path] = None
     return motion
@@ -618,10 +692,15 @@ def expectations_met(stream: bytes, grid: Grid, mk, settings, device,
             bool(d.forces) and set(d.forces) == {s.force})
         row("speed", s.speed, ", ".join(str(v) for v in d.speeds) or "missing",
             bool(d.speeds) and set(d.speeds) == {s.speed})
-        holder = 1 if d.holder is None and not device.cameo3_on else d.holder
-        row("tool holder", s.holder, holder, holder == s.holder)
-        if device.autoblade and s.depth is not None and s.holder == 1:
-            row("autoblade depth", s.depth, d.depth, d.depth == s.depth)
+        holders = set(d.holders) or ({1} if not device.cameo3_on else set())
+        got_holder = ", ".join(str(h) for h in sorted(holders)) or "missing"
+        row("tool holder", s.holder, got_holder, holders == {s.holder})
+        if device.autoblade and s.holder == 1:
+            if s.depth is not None:
+                row("autoblade depth", s.depth, d.depth, d.depth == s.depth)
+            else:
+                row("autoblade depth", "manual", d.depth if d.depth is not None else "manual",
+                    d.depth is None)
 
         if s.sharpen_corners:
             tool = graphtec.Tool(s.holder)
@@ -629,7 +708,7 @@ def expectations_met(stream: bytes, grid: Grid, mk, settings, device,
                 round(s.corner_start_mm * 10), round(s.corner_end_mm * 10)))
             found = tuple(command for command in d.commands if command.startswith(("FE", "FF")))
             row("line segment overcut", " ".join(wanted), " ".join(found), found == wanted)
-        if device.max_speed > 10 and d.paths:
+        if d.paths:
             expected = _requested_motion_settings(s, device)
             observed = _observed_motion_settings(d.commands)
             matches = len(observed) == len(d.paths) and all(state == expected for state in observed)
@@ -748,11 +827,12 @@ def expectations_met(stream: bytes, grid: Grid, mk, settings, device,
         label = "imported path geometry" if expected_paths is not None else "scheduled path geometry"
         row(label, "all vertices in scheduled order",
             "matches" if wanted == got else "path coordinates differ", wanted == got)
-        if not registration:
-            inside = all(-0.05 <= x <= grid.sheet_w_mm + 0.05
-                         and -0.05 <= y <= grid.sheet_h_mm + 0.05
-                         for path in d.paths for x, y in path)
-            row("cuts inside the sheet", "inside", "inside" if inside else "outside", inside)
+
+    if not registration and d.paths:
+        inside = all(-0.05 <= x <= grid.sheet_w_mm + 0.05
+                     and -0.05 <= y <= grid.sheet_h_mm + 0.05
+                     for path in d.paths for x, y in path)
+        row("cuts inside the sheet", "inside", "inside" if inside else "outside", inside)
 
     if expected_paths is None and mode == "cross":
         if scheduled is None:
@@ -800,7 +880,7 @@ def expectations_met(stream: bytes, grid: Grid, mk, settings, device,
         got_trailer = tuple(d.commands[-len(trailer):])
         row("return to start", " ".join(trailer), " ".join(got_trailer),
             got_trailer == trailer)
-    elif end_feed_mm:
+    else:
         last_y = max((graphtec.su(y) for path in d.paths for _, y in path), default=0)
         trailer = (f"M{max(0, last_y) + graphtec.su(end_feed_mm)},0", "SO0")
         got_trailer = tuple(d.commands[-2:])

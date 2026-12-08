@@ -22,15 +22,19 @@ _MODEL_IDS = {
     "PORTRAIT 2": (graphtec.VENDOR_GRAPHTEC, 0x1132),
 }
 _MODELS = {name.replace(" ", ""): graphtec.device_for(*ids) for name, ids in _MODEL_IDS.items()}
-_FIRMWARE = re.compile(r"(.+?)\s+V\d+(?:\.\d+)*", re.I)
+_FIRMWARE = re.compile(r"(.+?)\s+V\d+(?:\.\d+)*[A-Z]?", re.I)
 _ADV_SUFFIX = re.compile(r"-[A-Z0-9]+$")
-_MODEL_ALIASES = {"CAMEOPROMKII": "CAMEOPROMARK2", "CAMEOPROMARKII": "CAMEOPROMARK2"}
+_MODEL_ALIASES = {
+    "CAMEOPROMKII": "CAMEOPROMARK2",
+    "CAMEOPROMK2": "CAMEOPROMARK2",
+    "CAMEOPROMARKII": "CAMEOPROMARK2",
+}
 BLUETOOTH_MODES = {"ble": "Bluetooth LE", "bluetooth": "Bluetooth Classic"}
 
 
 def advertised_model(name: str) -> graphtec.Device | None:
     name = "".join((name or "").upper().split()).removeprefix("SILHOUETTE")
-    name = name.replace("Α", "ALPHA").replace("_", "")
+    name = name.replace("Α", "ALPHA").replace("_", "-")
     for variant in (name, _ADV_SUFFIX.sub("", name)):
         model = variant.replace("-", "")
         if found := _MODELS.get(_MODEL_ALIASES.get(model, model)):
@@ -40,7 +44,7 @@ def advertised_model(name: str) -> graphtec.Device | None:
 
 
 def confirm_firmware(version, expected=None, advertised=None, *, allow_unknown=False):
-    match = _FIRMWARE.fullmatch(version)
+    match = _FIRMWARE.fullmatch((version or "").strip())
     confirmed = advertised_model(match[1]) if match else None
     if confirmed is None:
         if allow_unknown and expected is not None:

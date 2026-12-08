@@ -564,7 +564,7 @@ class TestQtFrontend(unittest.TestCase):
         window.rebuild()
         lines = window.summary.text().split("\n")
         self.assertTrue(lines[0].startswith("Letter landscape"), lines)
-        self.assertIn("decoded and measured", lines[-1])
+        self.assertIn("checked and inside", lines[-1])
         if window.job.mask_hints:
             self.assertIn("Cover card", lines[1])
 
@@ -687,7 +687,11 @@ class TestQtFrontend(unittest.TestCase):
         menus = {action.text(): action.menu() for action in window.design.menu_bar.actions()}
         self.assertIn("&Help", menus)
         labels = [action.text() for action in menus["&Help"].actions()]
-        self.assertEqual(labels[:2], ["Setup Guide", "Troubleshoot a Cut…"])
+        self.assertEqual(labels[:3], ["Setup Guide", "Troubleshoot a Cut…", "Save Debug Log…"])
+        out = self.config_path / "qt-debug.txt"
+        saved = window.save_debug_log(out)
+        self.assertEqual(saved, out)
+        self.assertIn("Frontend: qt", out.read_text(encoding="utf-8"))
 
     def test_image_menu_places_an_image(self):
         """PASSES ON BASE: pins existing behaviour. Image ▸ Place Image… is the only button-style way to place an
@@ -754,11 +758,13 @@ class TestQtFrontend(unittest.TestCase):
         self.assertTrue(window.bundle_checked)
         self.assertEqual(len(window.job.paths), 3)
         self.assertFalse(window.job.blocked)
-        # Editing the design after the export: Send says to export again.
+        # Editing the design after the export: stay in Design and point to Export Print & Cut.
         window.open_design()
         design.commit_shapes(design.project.shapes + (editor_model.Shape("Rectangle", 5, 5, 5, 5),),
                              (len(design.project.shapes),))
         design.send_workspace.click()
+        self.assertIs(window.workspaces.currentWidget(), design)
+        self.assertIn("changed after its Print & Cut export", design.status.text())
         self.assertIn("changed after its Print & Cut export", window.statusBar().currentMessage())
 
     def test_wheel_moves_the_pane_without_changing_the_focused_setting(self):
@@ -991,16 +997,15 @@ class TestQtFrontend(unittest.TestCase):
         window.tabs.setCurrentIndex(window.tab("Sheet"))
         window.follow_troubleshooting(qt_gui.CUT_SETTINGS)
         self.assertEqual(window.tabs.currentIndex(), window.tab("Send"))
-        with mock.patch.object(qt_gui.QInputDialog, "getItem", return_value=("", False)) as ask, \
-                mock.patch.object(qt_gui.QMessageBox, "exec") as shown:
-            window.troubleshoot_cut(False)
-        ask.assert_called_once()
-        shown.assert_not_called()
-        with mock.patch.object(qt_gui.QMessageBox, "exec"), \
-                mock.patch.object(qt_gui.QMessageBox, "clickedButton", return_value=None), \
+        with mock.patch.object(QDialog, "exec", return_value=QDialog.DialogCode.Rejected) as shown, \
                 mock.patch.object(window, "follow_troubleshooting") as follow:
+            window.troubleshoot_cut(False)
             window.troubleshoot_cut(qt_gui.REGISTRATION_PROBLEM)
+        self.assertEqual(shown.call_count, 2)
         follow.assert_not_called()
+        with mock.patch.object(window, "open_machine_calibration") as cal:
+            window.follow_troubleshooting(qt_gui.CALIBRATE)
+        cal.assert_called_once_with()
 
     def test_file_menu_changes_pages_only_after_opening_the_print_file(self):
         window = self.window
@@ -1075,8 +1080,9 @@ class TestQtFrontend(unittest.TestCase):
             self.assertEqual(window.job.settings.force, 18)
             self.assertTrue(window.delete_preset_btn.isEnabled())
             self.assertIn("Custom Qt Test", window.delete_preset_btn.text())
-            with mock.patch.object(qt_gui.QMessageBox, "question", return_value=qt_gui.QMessageBox.StandardButton.Yes):
+            with mock.patch.object(window, "confirm", return_value=True) as confirm:
                 window.delete_selected_preset()
+            self.assertEqual(confirm.call_args.kwargs.get("confirm_label"), "Delete Preset")
             self.assertFalse(custom.exists())
             self.assertEqual(window.choice("preset"), presets.STARTING_NAME)
             self.assertFalse(window.delete_preset_btn.isEnabled())
@@ -1906,7 +1912,7 @@ class TestQtFrontend(unittest.TestCase):
         with mock.patch("cutline.qt_gui.QMessageBox") as msg_cls:
             box = msg_cls.return_value
             action_btn = mock.MagicMock()
-            box.addButton.side_effect = lambda text, role: action_btn if text == "Open Sheet" else mock.MagicMock()
+            box.addButton.side_effect = lambda text, role: action_btn if text == "Open Printed Sheet" else mock.MagicMock()
             box.clickedButton.return_value = action_btn
             window.open_design()
             box.setWindowTitle.assert_called_with("Matched Cut Paths Locked")
@@ -2041,9 +2047,12 @@ class TestQtFrontend(unittest.TestCase):
             window.start_send(window.job, window.connection(), scan_only=True)
         self.assertEqual(window.tabs.currentIndex(), window.tab("Sheet"))
         self.assertFalse(window.scan_box.isHidden())
-        self.assertIn("Commands sent before the reply", window.scan_result.text())
+        self.assertNotIn("Commands sent before the reply", window.scan_result.text())
+        self.assertIn("Commands sent before the reply", window.scan_diagnostics.text())
+        self.assertTrue(window.scan_diagnostics.isHidden())
         window.copy_scan.click()
-        self.assertEqual(self.app.clipboard().text(), window.scan_result.text())
+        self.assertIn(window.scan_result.text(), self.app.clipboard().text())
+        self.assertIn("Commands sent before the reply", self.app.clipboard().text())
 
     def test_qt_preview_produces_a_nonempty_render(self):
         window = self.window
@@ -2083,7 +2092,7 @@ class TestQtFrontend(unittest.TestCase):
         self.assertFalse(window.corner_button.isEnabled())
         self.assertFalse(window.scan_button.isEnabled())
         self.assertEqual(window.send_refusal(window.job, window.connection()),
-                         "Registration check failed. Open Sheet to see the missing marks.")
+                         "Registration check failed. Open Printed Sheet to see the missing marks.")
 
         # Error check
         window.pdf_check_state = sheet.RegistrationDecision.ERROR
@@ -2093,7 +2102,7 @@ class TestQtFrontend(unittest.TestCase):
         self.assertFalse(window.corner_button.isEnabled())
         self.assertFalse(window.scan_button.isEnabled())
         self.assertEqual(window.send_refusal(window.job, window.connection()),
-                         "Could not measure registration marks on the print file. Open Sheet to review.")
+                         "Could not measure registration marks on the print file. Open Printed Sheet to review.")
 
         # Passed check
         window.pdf_check_state = sheet.RegistrationDecision.PASSED
@@ -2159,7 +2168,7 @@ class TestQtFrontend(unittest.TestCase):
             window.measure_sheet()
         self.assertEqual(window.pdf_check_state, qt_gui.sheet.RegistrationDecision.FAILED)
         self.assertEqual(window.send_refusal(window.job, window.connection()),
-                         "Registration check failed. Open Sheet to see the missing marks.")
+                         "Registration check failed. Open Printed Sheet to see the missing marks.")
         self.assertFalse(window.send_button.isEnabled())
         self.assertFalse(window.scan_button.isEnabled())
         self.assertFalse(window.corner_button.isEnabled())
@@ -2265,8 +2274,7 @@ class TestQtFrontend(unittest.TestCase):
             self.assertFalse(any(b.isEnabled() for b in window.material_buttons()))
             with mock.patch.object(window, "message") as message, \
                  mock.patch.object(window, "load_preset") as load, \
-                 mock.patch.object(qt_gui.QMessageBox, "question",
-                                   return_value=qt_gui.QMessageBox.StandardButton.Yes):
+                 mock.patch.object(window, "confirm", return_value=True):
                 window.delete_selected_preset()
                 window.save_preset()
                 window.restore_materials()
@@ -2697,6 +2705,59 @@ class TestQtFrontend(unittest.TestCase):
                 later._wireless_done({}, None)
                 later._wireless_done(listing, None)
             check.assert_not_called()
+
+    def test_phase3_ux_note_sizing_calibration_feedback_groups_and_sticker_handoff(self):
+        from io import StringIO
+        from cutline import importer
+
+        window = self.window
+        window.resize(1280, 800)
+        window.show()
+        self.app.processEvents()
+
+        # 1. PDF registration check Note expands its QGroupBox without vertical clipping.
+        window.sheet_result_box.setVisible(True)
+        long_readout = (
+            "PDF marks match the template\n"
+            "top-left square: expected (10.00, 10.00) found (10.03, 10.03) off by +0.03, +0.03 mm\n"
+            "top-right L: expected (269.40, 10.00) found (269.41, 10.02) off by +0.01, +0.02 mm\n"
+            "bottom-left L: expected (10.00, 205.90) found (10.02, 205.88) off by +0.02, -0.02 mm"
+        )
+        window.sheet_result.setText(long_readout)
+        self.app.processEvents()
+        self.assertGreaterEqual(window.sheet_result_box.height(), window.sheet_result.height() + 20)
+
+        # 2. Calibration dialog shows inline feedback inside the dialog itself.
+        window.open_machine_calibration()
+        window.store_machine_calibration("offset")
+        self.assertFalse(window.machine_feedback.isHidden())
+        self.assertTrue(bool(window.machine_feedback.text()))
+        window.calibration_dialog.close()
+
+        # 3. Multi-color SVG surfaces Send by outside Advanced and enables discovered groups by default.
+        two_color = importer.load_svg(StringIO(
+            '<svg xmlns="http://www.w3.org/2000/svg" width="279.4mm" height="215.9mm" '
+            'viewBox="0 0 279.4 215.9">'
+            '<rect x="50" y="50" width="30" height="30" stroke="#ff0000" fill="none"/>'
+            '<rect x="100" y="50" width="30" height="30" stroke="#0000ff" fill="none"/></svg>'))
+        window.use_artwork(two_color, "tokens.svg")
+        self.assertFalse(window.group_mode_box.isHidden())
+        self.assertFalse(window.send_advanced.disclosure.isChecked())
+        window.select("send_mode", "line")
+        self.assertEqual(len(window.group_rows), 2)
+        self.assertTrue(all(row[0].isChecked() for row in window.group_rows.values()))
+        self.assertEqual(window.job.blocked, [])
+
+        # 4. Unexported sticker sheet stays in Design instead of stranding the user in Send.
+        window.open_design(blank=True)
+        design = window.design
+        image = self.config_path / "token.png"
+        make_image(image)
+        with mock.patch.object(QFileDialog, "getOpenFileName", return_value=(str(image), "")):
+            design.place_sticker()
+        design.send_workspace.click()
+        self.assertIs(window.workspaces.currentWidget(), design)
+        self.assertIn("Export Print & Cut", design.status.text())
 
 
 def model_layer_of(project, shape):

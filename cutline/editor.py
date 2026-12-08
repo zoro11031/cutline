@@ -482,9 +482,9 @@ class DesignWorkspace:
         footer.append(zoom)
         self.trace_next = self.button(footer, 'Trace and Bleed…', self.trace_next_sticker)
         self.review = self.button(footer, 'Export Print & Cut…', lambda *_: self.export_stickers())
-        # A design with nothing to print goes straight to the cutter.
-        self.cut_button = self.button(footer, 'Cut…', lambda *_: self.send_workspace.emit('clicked'))
-        self.cut_button.set_tooltip_text('Send this design to the cutter. (Ctrl+F2)')
+        # A design with nothing to print goes straight to Send for review.
+        self.cut_button = self.button(footer, 'Review in Send', lambda *_: self.send_workspace.emit('clicked'))
+        self.cut_button.set_tooltip_text('Open this design in Send to choose material and cut settings. (Ctrl+F2)')
         for widget in (self.trace_next, self.review, self.cut_button):
             widget.add_css_class('suggested-action')
         self.view.add_bottom_bar(footer)
@@ -1100,8 +1100,7 @@ class DesignWorkspace:
         self.mat.connect('notify::selected', self.change_mat)
         inspector.append(self.mat)
         self.reveal_mat = self.spin(inspector, 'Reveal cutting mat (%)', 0, 100, 0, step=5, digits=0)
-        self.reveal_mat.set_tooltip_text("Studio's Reveal Cutting Mat: let the mat show through the paper to "
-                                         "see where the media sits on it.")
+        self.reveal_mat.set_tooltip_text("Fade the page so the cutting mat grid shows through underneath.")
         self.reveal_mat.connect('value-changed', lambda *_: self.canvas.queue_draw())
         self.heading(inspector, 'Registration Marks')
         self.register = Gtk.CheckButton(label='Add registration marks')
@@ -1563,7 +1562,8 @@ class DesignWorkspace:
         command(images, 'Image Effects', 'image-effects', lambda: self.open_panel('effects'))
         help_menu = Gio.Menu()
         for label, name, method in (('Setup Guide', 'setup-guide', 'show_setup_guide'),
-                                    ('Troubleshoot a Cut…', 'troubleshoot-cut', 'troubleshoot_cut')):
+                                    ('Troubleshoot a Cut…', 'troubleshoot-cut', 'troubleshoot_cut'),
+                                    ('Save Debug Log…', 'save-debug-log', 'save_debug_log')):
             if callable(getattr(self.parent, method, None)):
                 command(help_menu, label, name, lambda method=method: getattr(self.parent, method)())
         self.refresh_recent_menu()
@@ -1881,7 +1881,11 @@ class DesignWorkspace:
             return
 
         def chosen(path):
-            target = sticker_print.destination(path)
+            try:
+                target = sticker_print.destination(path)
+            except ValueError as error:
+                self.show_message(str(error), level='warning')
+                return
             project, cutter = self.project, self.cutter.name
             self.exporting_stickers = True
             self.refresh_status()
@@ -1898,13 +1902,17 @@ class DesignWorkspace:
                 return GLib.SOURCE_REMOVE
 
             def write():
+                message, result = 'Export failed.', None
                 try:
                     result = sticker_print.export(target, project, cutter=cutter)
                 except (OSError, ValueError) as error:
                     message, result = str(error), None
+                except Exception as error:
+                    message, result = f'Export failed: {error}', None
                 else:
                     message = f'Saved {result.name}. Open it in Send → Printed Sheet.'
-                GLib.idle_add(done, message, result)
+                finally:
+                    GLib.idle_add(done, message, result)
 
             threading.Thread(target=write, daemon=True).start()
 
@@ -2201,8 +2209,8 @@ class DesignWorkspace:
         inspector.append(self.action)
         # One tick box; its settings appear only while it is on.
         self.shadow_check = Gtk.CheckButton(label='Shadow', margin_top=6)
-        self.shadow_check.set_tooltip_text("Studio's Shadow: an offset copy in one colour, printed under filled "
-                                           "shapes and images. It is never cut.")
+        self.shadow_check.set_tooltip_text("Offset shadow copy in one color, printed under filled "
+                                           "shapes and images. Never cut.")
         self.shadow_check.connect('toggled', lambda *_: self.change_shadow())
         inspector.append(self.shadow_check)
         self.shadow_x = self.spin(inspector, 'X offset (mm)', -50, 50, 1.5, step=0.5)

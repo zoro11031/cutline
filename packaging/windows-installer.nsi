@@ -153,6 +153,9 @@ SectionEnd
 Section "Start Menu shortcut" SecStartMenu
   SetOutPath "$INSTDIR\app"
   CreateShortCut "$SMPROGRAMS\${APP_NAME}.lnk" "$INSTDIR\app\pythonw.exe" '"$INSTDIR\app\launcher.py"' "$INSTDIR\app\cutline.ico" 0 SW_SHOWNORMAL "" "${APP_DESCRIPTION}"
+!ifdef DEBUG_BUILD
+  CreateShortCut "$SMPROGRAMS\${APP_NAME} (Debug Console).lnk" "$INSTDIR\app\python.exe" '"$INSTDIR\app\launcher.py" --debug' "$INSTDIR\app\cutline.ico" 0 SW_SHOWNORMAL "" "${APP_DESCRIPTION} (debug log console)"
+!endif
 SectionEnd
 
 Section /o "Desktop shortcut" SecDesktop
@@ -319,6 +322,7 @@ Section "Uninstall"
   !insertmacro CHECK_APP_NOT_RUNNING uninstall
 
   Delete "$SMPROGRAMS\${APP_NAME}.lnk"
+  Delete "$SMPROGRAMS\${APP_NAME} (Debug Console).lnk"
   Delete "$DESKTOP\${APP_NAME}.lnk"
   RMDir /r "$INSTDIR\app"
   Delete "$INSTDIR\Uninstall.exe"

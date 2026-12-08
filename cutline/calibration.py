@@ -180,7 +180,10 @@ def distance_in_range(measured_mm: float, expected_mm: float = SEPARATION_MM) ->
 
 def measured_distance(units: int, expected_mm: float = SEPARATION_MM) -> float:
     """What a stored stretch corresponds to on Studio's distance ruler."""
-    return expected_mm / (1 + units * STRETCH_STEP)
+    scale = 1 + units * STRETCH_STEP
+    if scale <= 0:
+        raise ValueError(f"Invalid stored distance adjustment ({units}).")
+    return expected_mm / scale
 
 
 def target_for(current: MachineCalibration, kind: str, *, x=None, y=None, across=None, along=None,
@@ -321,10 +324,17 @@ def store_preview(kind: str, readings: dict, current: MachineCalibration | None 
 
 
 def job_options(options: dict) -> dict:
-    """The parts of a desktop job's options a calibration sheet is cut with."""
-    keys = ("cutter", "preset_name", "force", "speed", "passes", "depth", "blade_options",
-            "mat", "end_position", "end_feed_mm", "manual_depth")
-    return {key: options[key] for key in keys if key in options}
+    """Safe plain-paper options for desktop calibration cuts.
+
+    Calibration sheets are cut on plain printer paper, so desktop calibration
+    cuts default to a single-pass plain-paper preset rather than inheriting
+    multi-pass heavy cardstock settings from Cut Settings.
+    """
+    keys = ("cutter", "mat", "end_position", "end_feed_mm", "manual_depth")
+    out = {key: options[key] for key in keys if key in options}
+    out["preset_name"] = "Plain paper test"
+    out["passes"] = 1
+    return out
 
 
 # ---- guards ---------------------------------------------------------------
@@ -386,6 +396,10 @@ def write(cutter, target: MachineCalibration, sleep=time.sleep, *,
     errors += value_errors(target)
     if errors:
         raise ValueError(errors[0])
+    if hasattr(cutter, "status"):
+        state = cutter.status()
+        if state == "moving":
+            raise ValueError("The cutter is busy. Wait for it to finish before saving calibration.")
     if current is None:
         current = read(cutter)
     offset, stretch = target.commands()
@@ -466,9 +480,11 @@ def distance_lines(width: float, height: float, separation: float = SEPARATION_M
     _finite(width, height, separation)
     if separation <= 0:
         raise ValueError("Use a positive distance between the test lines.")
-    if separation + 2 * EDGE_MM > width or separation + TICK_MM + 2 * EDGE_MM > height:
+    min_w = max(separation + 2 * EDGE_MM, 5 * EDGE_MM + TICK_MM)
+    min_h = separation + TICK_MM + 2 * EDGE_MM
+    if width < min_w or height < min_h:
         raise ValueError(f"A {separation:g} mm test needs a sheet at least "
-                         f"{separation + 2 * EDGE_MM:g} × {separation + TICK_MM + 2 * EDGE_MM:g} mm.")
+                         f"{min_w:g} × {min_h:g} mm.")
     left = (width - separation) / 2
     across_y = 2 * EDGE_MM
     top = across_y + TICK_MM + 2 * EDGE_MM

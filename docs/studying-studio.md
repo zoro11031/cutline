@@ -127,6 +127,21 @@ the value is the desired cut shift, not the error before correction. Y (the
 first `TB72` argument) and Distance Adjustment (`FB`) have not been tested on
 paper yet.
 
+**Windows USB I/O** (read from Studio 5.0.556.1 binaries and `GITKUSBP.DLL`,
+2026-12-08; static inspection, nothing run on Windows hardware). Studio
+enumerates USB devices via SetupAPI (`GUID_DEVINTERFACE_USB_DEVICE`,
+`{a5dcbf10-6530-11d2-901f-00c04fb951ed}`), keeps separate asynchronous read and
+write handles (`usbwin_read` / `usbwin_write`) using `FILE_FLAG_OVERLAPPED` and
+`GetOverlappedResult`, and pairs that with `winusb_interface` for WinUSB
+devices. `GITKUSBP.DLL` likewise uses SetupAPI enumeration with
+`GUID_DEVINTERFACE_USB_DEVICE` (and legacy Graphtec GUID
+`{4801e3b2-66a1-4785-8d5c-dedc47d54049}`). Combined with
+`inkscape-silhouette`'s Windows USBPRINT observations (`GUID_DEVINTERFACE_USBPRINT`,
+exclusive `CreateFileW`, persistent background overlapped `ReadFile` that is
+not cancelled on short read timeouts) and Zadig `libusb-win32` (`libusb0`)
+support, Cutline supports WinUSB (`libusb1`), `libusb-win32` (`libusb0`), and
+native `usbprint.sys` on Windows without replacing the user's driver.
+
 **Not captured yet:** the Calibrate cut and the Cut Test Lines job. Both need a
 blade in Tool 1 and a printed page on the mat.
 

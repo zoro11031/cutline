@@ -78,10 +78,23 @@ def build(source, artwork=None, design_shapes=(), bleed_mm=0):
     size = (source.grid.sheet_w_mm, source.grid.sheet_h_mm)
     imported = importer.Imported((path,), *size, "Corner test", "mm", page_size_mm=size,
                                  inkscape_marks=artwork.inkscape_marks if artwork else None)
-    settings = replace(source.settings, passes=1, sharpen_corners=False, overcut_mm=0, track_enhancing=False)
+    base_settings = source.settings
+    base_preset = source.preset.name
+    if source.action_groups:
+        blade_groups = [group for group in source.action_groups if group.settings.blade_diameter_mm > 0]
+        if not blade_groups:
+            raise ValueError("Corner test requires a cutting blade, not a pen-only job.")
+        # Prefer full passes over a lighter first-pass stage when staged passes are active.
+        chosen = blade_groups[-1]
+        base_settings = chosen.settings
+        base_preset = chosen.preset.name
+    elif base_settings.blade_diameter_mm <= 0:
+        raise ValueError("Corner test requires a cutting blade, not a pen-only job.")
+    settings = replace(base_settings, passes=1, light_passes=0, sharpen_corners=False,
+                       overcut_mm=0, track_enhancing=False)
     marks = source.marks
     checked = job.build(imported=imported, use_document_page=True, cutter=source.device.name,
-                        preset_name=source.preset.name, blade_options=asdict(settings), pattern=marks.pattern,
+                        preset_name=base_preset, blade_options=asdict(settings), pattern=marks.pattern,
                         mark_inset_mm=marks.inset_mm, mark_insets_mm=marks.insets_mm, mark_length_mm=marks.length_mm,
                         mark_thickness_mm=marks.thickness_mm, registration=source.registration,
                         auto_search=source.auto_search, offset_mm=source.offset_mm, mat=source.mat,

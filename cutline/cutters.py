@@ -4,7 +4,9 @@ import atexit
 import sys
 import threading
 
-from . import graphtec, transport
+from . import debug_log, graphtec, transport
+
+_log = debug_log.get_logger("cutters")
 
 AUTO = "Auto Detect"
 FAMILIES = ("Cameo", "Portrait", "Curio", "Legacy")
@@ -49,7 +51,10 @@ def usb_choices():
             name = " / ".join(names) or f"Unknown cutter {model[0]:04x}:{model[1]:04x}"
         else:
             name = model.name
-        choices[endpoint] = f"{name} · USB {endpoint[0]}:{endpoint[1]}"
+        if isinstance(endpoint, tuple) and len(endpoint) == 2:
+            choices[endpoint] = f"{name} · USB {endpoint[0]}:{endpoint[1]}"
+        else:
+            choices[endpoint] = f"{name} · USB"
     return choices
 
 
@@ -75,6 +80,7 @@ def usb_refusal(connection, expected, model=AUTO):
 
 def open_link(connection, device=None):
     mode, identifier, *channel = connection
+    _log.debug("open_link(mode=%r, device=%s)", mode, device.name if device else None)
     if mode == "auto":
         target = usb_target(identifier) if identifier is not None else None
         if target is None:
@@ -108,12 +114,11 @@ _idle_timer = None
 
 
 def _answers(link):
-    """Whether the link still answers a status query (ESC ENQ). The front
-    ends raise TransportError for refusals such as "no media is loaded" on a
-    link that is perfectly healthy; only a link that no longer answers goes."""
+    """Whether the link still answers a status query (ESC ENQ) with a known state.
+    Only a healthy cutter status ("ready", "moving", or "unloaded") keeps the
+    held link; an unknown/desynced reply or transport error drops it."""
     try:
-        link.status()
-        return True
+        return link.status() in ("ready", "moving", "unloaded")
     except (transport.TransportError, OSError):
         return False
 
@@ -170,15 +175,29 @@ class _HeldLink:
                     _idle_timer = None
                 if _held is not None and _held[0] != self.key:
                     _drop_held()
-                if _held is not None and not _answers(_held[1]):
-                    _drop_held()
-                if _held is None:
-                    mode, identifier, channel = self.key
-                    _held = (self.key, transport.open_transport(
-                        mode, device=self.device, bluetooth_id=identifier, bluetooth_channel=channel))
-                self.link = _held[1]
+                candidate = _held[1] if _held is not None else None
+            # Check or open outside _held_lock so close_held() at exit is never blocked by slow BT I/O.
+            if candidate is not None and not _answers(candidate):
+                with _held_lock:
+                    if _held is not None and _held[1] is candidate:
+                        _drop_held()
+                candidate = None
+            if candidate is None:
+                mode, identifier, channel = self.key
+                opened = transport.open_transport(
+                    mode, device=self.device, bluetooth_id=identifier, bluetooth_channel=channel)
+                with _held_lock:
+                    _held = (self.key, opened)
+                candidate = opened
+            self.link = candidate
+            with _nearby_lock:
                 _nearby.pop(self.key[1], None)   # opening it paired it
             if self.device is not None and self.link.device != self.device:
+                with _held_lock:
+                    if _held is not None and _held[1] is self.link:
+                        _idle_timer = threading.Timer(IDLE_CLOSE_S, _close_if_idle, (self.link,))
+                        _idle_timer.daemon = True
+                        _idle_timer.start()
                 raise transport.TransportError(f"Connected cutter is {self.link.device.name}.")
             return self.link
         except BaseException:
@@ -188,8 +207,9 @@ class _HeldLink:
     def __exit__(self, kind, error, trace):
         global _idle_timer
         try:
+            drop = isinstance(error, (transport.TransportError, OSError)) and not _answers(self.link)
             with _held_lock:
-                if isinstance(error, (transport.TransportError, OSError)) and not _answers(self.link):
+                if drop:
                     if _held is not None and _held[1] is self.link:
                         _drop_held()
                 elif _held is not None and _held[1] is self.link:
@@ -203,20 +223,23 @@ class _HeldLink:
 
 # Classic cutters the last search heard that BlueZ keeps no key for, by
 # address. Listed until paired: BlueZ itself forgets them ~30 s after a search.
+_nearby_lock = threading.RLock()
 _nearby = {}
 # Cutter names heard over LE and searched for over Classic once already.
 _searched_le = set()
 
 
 def forget_nearby():
-    _nearby.clear()
-    _searched_le.clear()
+    with _nearby_lock:
+        _nearby.clear()
+        _searched_le.clear()
 
 
 def unpaired(endpoint):
     """Whether choosing this endpoint pairs a cutter first (it was found by a
     search and not yet paired), so the windows can say so."""
-    return bool(endpoint) and endpoint[0] == "bluetooth" and endpoint[1] in _nearby
+    with _nearby_lock:
+        return bool(endpoint) and endpoint[0] == "bluetooth" and endpoint[1] in _nearby
 
 
 def wireless_choices(search=False):
@@ -241,27 +264,30 @@ def wireless_choices(search=False):
     connected = {record.identifier: record for record in rfcomm.paired_candidates(connected=True)
                  if record.catalog_name}
     known_names = {name_key(record.name) for record in paired.values()}
-    nearby_names = {name_key(record.name) for record in _nearby.values()}
     le_cutters = {name_key(name) for _, name in records
                   if bluetooth.advertised_model(name or "") is not None}
-    _searched_le.intersection_update(le_cutters)
-    if not search and (new := le_cutters - known_names - nearby_names - _searched_le):
-        _searched_le.update(new)
-        search = True
-        inquiry.start()
+    with _nearby_lock:
+        nearby_names = {name_key(record.name) for record in _nearby.values()}
+        _searched_le.intersection_update(le_cutters)
+        if not search and (new := le_cutters - known_names - nearby_names - _searched_le):
+            _searched_le.update(new)
+            search = True
+            inquiry.start()
     if search:
         inquiry.join()
-        _nearby.clear()
-        _nearby.update((record.identifier, record) for record in heard)
-    else:
-        for address, record in tuple(_nearby.items()):
-            if name_key(record.name) not in le_names:
-                _nearby.pop(address)
-    classic = {**_nearby, **connected}
-    for address, record in paired.items():
-        if name_key(record.name) in le_names:
-            classic[address] = record
-        _nearby.pop(address, None)
+    with _nearby_lock:
+        if search:
+            _nearby.clear()
+            _nearby.update((record.identifier, record) for record in heard)
+        else:
+            for address, record in tuple(_nearby.items()):
+                if name_key(record.name) not in le_names:
+                    _nearby.pop(address, None)
+        classic = {**_nearby, **connected}
+        for address, record in paired.items():
+            if name_key(record.name) in le_names:
+                classic[address] = record
+            _nearby.pop(address, None)
     classic_names = {name_key(record.name) for record in classic.values()}
     choices = {("bluetooth", address): f"{record.name} · Bluetooth Classic · {address}"
                for address, record in classic.items()}
@@ -282,7 +308,7 @@ def discover_desktop(mode):
 def wireless_endpoint(endpoint):
     from . import bluetooth
 
-    return bool(endpoint) and endpoint[0] in bluetooth.BLUETOOTH_MODES
+    return isinstance(endpoint, tuple) and bool(endpoint) and endpoint[0] in bluetooth.BLUETOOTH_MODES
 
 
 def wireless_refusal(connection, verified):
@@ -293,7 +319,7 @@ def wireless_refusal(connection, verified):
 
 def auto_model(endpoint, label):
     from . import bluetooth
-    if endpoint and endpoint[0] in bluetooth.BLUETOOTH_MODES:
+    if wireless_endpoint(endpoint):
         return bluetooth.advertised_model(label.split(" · ", 1)[0])
     target = usb_target(endpoint) if endpoint else None
     return target[0] if target else None
@@ -301,12 +327,10 @@ def auto_model(endpoint, label):
 
 def detected_choice(choices, preferred):
     """Keep an explicit choice or prefer an unambiguous USB connection."""
-    from . import bluetooth
-
     if preferred is not None:
         return preferred if preferred in choices else None
     usb = {endpoint: label for endpoint, label in choices.items()
-           if endpoint[0] not in bluetooth.BLUETOOTH_MODES}
+           if not wireless_endpoint(endpoint)}
     candidates = usb
     if len(candidates) == 1:
         endpoint, label = next(iter(candidates.items()))

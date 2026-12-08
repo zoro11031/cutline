@@ -24,6 +24,9 @@ class TestIdentity(unittest.TestCase):
 
     def test_expected_firmware_allows_compatible_and_rejects_a_known_different_model(self):
         self.assertEqual(bluetooth.confirm_firmware("CAMEO 4 V1.20", self.cameo4), self.cameo4)
+        cameo3 = graphtec.device_by_name("Silhouette Cameo 3")
+        self.assertEqual(bluetooth.confirm_firmware("CAMEO 3 V1.60    ", cameo3), cameo3)
+        self.assertEqual(bluetooth.confirm_firmware("CAMEO 3 V1.60A", cameo3), cameo3)
         with self.assertRaisesRegex(transport.TransportError, "Expected Silhouette Cameo 4"):
             bluetooth.confirm_firmware("CAMEO 4 PLUS V1.20", self.cameo4, allow_unknown=True)
 

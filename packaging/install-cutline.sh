@@ -46,7 +46,7 @@ LAUNCHER
         ;;
     --udev)
         sudo install -Dm644 /dev/stdin /etc/udev/rules.d/70-cutline.rules <<'RULES'
-SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="0b4d", ATTR{idProduct}=="110a|111a|111c|1121|1123|112b|112f|1132|1137|1138|1139|113a|113f|1140|1141|1146", TAG+="uaccess"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="0b4d", ATTR{idProduct}=="110a|111a|111c|111d|1121|1123|112b|112f|1132|1137|1138|1139|113a|113f|1140|1141|1146", TAG+="uaccess"
 SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="3844", ATTR{idProduct}=="0001|0002", TAG+="uaccess"
 RULES
         sudo udevadm control --reload-rules

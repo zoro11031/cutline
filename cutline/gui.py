@@ -40,11 +40,13 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango  # noqa: E402
 
-from . import (actions, bluetooth, bundle, config, confirmation, corner_test, geometry, graphtec, job as job_mod, layout_presets, presets, regmarks, sources,
+from . import (actions, bluetooth, bundle, config, confirmation, corner_test, debug_log, geometry, graphtec, job as job_mod, layout_presets, presets, regmarks, sources,
                sheet as sheet_mod, starting_guide, template, testcut, toolpath, tooling, transport, twomf)  # noqa: E402
+
+_log = debug_log.get_logger("gtk")
 from . import calibration as machine_calibration  # noqa: E402
 from .design_tools import zoom_percent  # noqa: E402
-from .desktop_help import (BLADE_VALUE_TEXT, CONTROL_HELP, CUT_PROBLEMS, CUT_SETTINGS,  # noqa: E402
+from .desktop_help import (BLADE_VALUE_TEXT, CALIBRATE, CONTROL_HELP, CUT_PROBLEMS, CUT_SETTINGS,  # noqa: E402
                            DIAL_IN, MACHINE_CALIBRATION, OPEN_SHEET, QUIT_BUSY, REGISTRATION_PROBLEM, SETUP_STEPS)
 from .editor_canvas import DesignCanvas, draw_feed_arrow  # noqa: E402
 from .gtk_controls import (choose_inkscape_page, disclosure, menu_item, protect_settings_wheel, save_file, workspace_header,  # noqa: E402
@@ -753,7 +755,7 @@ class Window(Adw.ApplicationWindow):
         outer.add_top_bar(self.banner)
         self.bundle_banner = Adw.Banner(
             title="The cut paths are locked to the printed sheet.",
-            button_label="Open Sheet", revealed=False)
+            button_label="Open Printed Sheet", revealed=False)
         self.bundle_banner.connect("button-clicked",
                                    lambda *_: self.stack.set_visible_child_name("sheet"))
         outer.add_top_bar(self.bundle_banner)
@@ -936,6 +938,7 @@ class Window(Adw.ApplicationWindow):
         help_menu = Gio.Menu()
         command(help_menu, "Setup Guide", "setup-guide", self.show_setup_guide)
         command(help_menu, "Troubleshoot a Cut…", "troubleshoot-cut", self.troubleshoot_cut)
+        command(help_menu, "Save Debug Log…", "save-debug-log", self.save_debug_log)
         menus = Gio.Menu()
         for label, menu in (("_File", files), ("_View", view),
                             ("_Cutter", cutter), ("_Help", help_menu)):
@@ -1108,7 +1111,8 @@ class Window(Adw.ApplicationWindow):
             self.send_rows[field].set_visible(not self.tuning)
         self.r_stage.set_visible(not self.tuning)
         if self.tuning:
-            self.send_cutter_group.set_visible(False)
+            self.send_cutter_group.set_visible(not bool(self._connection()[1]))
+            self.send_modes.set_visible(False)
             self.send_groups.set_visible(False)
             self.registration_group.set_visible(False)
             self.cut_settings.set_visible(True)
@@ -1118,6 +1122,7 @@ class Window(Adw.ApplicationWindow):
             self.guide_view.set_visible(True)
         else:
             self.send_cutter_group.set_visible(True)
+            self.send_modes.set_visible(self._shows_send_modes())
             self.send_groups.set_visible(self._active_send_mode() != "simple")
             self.registration_group.set_visible(True)
             self.cut_settings.set_visible(True)
@@ -1181,6 +1186,28 @@ class Window(Adw.ApplicationWindow):
         self.update_guide()
         self.update_tuning_preview()
 
+    def save_debug_log(self, path=None):
+        def write_to(target):
+            connection = self._connection()
+            extra = {
+                "Frontend": "gtk",
+                "Selected model": str(self.selected_cutter() or ""),
+                "Connection mode": str(connection[0]),
+                "Cutter status": self.connection_status.get_subtitle() or "",
+            }
+            try:
+                saved = debug_log.save_report(target, extra=extra)
+            except OSError as exc:
+                self.toast(f"Could not save debug log. {exc}")
+                return None
+            self.toast(f"Debug log saved to {saved}.")
+            return saved
+
+        if path is not None:
+            return write_to(path)
+        save_file(self, "Save Debug Log", "cutline-debug-log.txt", write_to)
+        return None
+
     def show_setup_guide(self, *_args):
         dialog = Adw.AlertDialog(heading="Set Up Your First Cut", body=SETUP_STEPS)
         dialog.add_response("close", "Close")
@@ -1230,6 +1257,8 @@ class Window(Adw.ApplicationWindow):
             self.open_material_guide()
         elif action == CUT_SETTINGS:
             self.open_cut_settings()
+        elif action == CALIBRATE:
+            self.open_machine_calibration()
 
     def open_material_guide(self, *_args):
         if self.guide.placement is None:
@@ -1386,7 +1415,7 @@ class Window(Adw.ApplicationWindow):
         actions.append(self.use_generated)
         gsrc.add(self.import_row)
         gsrc.add(Adw.PreferencesRow(child=actions, activatable=False, selectable=False))
-        self.r_colour = _combo("Line color", ["all colours"], subtitle="Cut only lines of this color.")
+        self.r_colour = _combo("Line color", ["All colors"], subtitle="Cut only lines of this color.")
         self.r_colour.connect("notify::selected", self.on_changed)
         page.add(gsrc)
 
@@ -1411,8 +1440,8 @@ class Window(Adw.ApplicationWindow):
         g2.add(self.r_engine)
         g2.add(self.r_colour)
         self.r_mode = _combo(
-            "Cut mode", ["rounded", "square", "cross"],
-            subtitle="cross cuts straight across for a corner punch")
+            "Cut mode", ["Rounded", "Square", "Cross-cuts"],
+            subtitle="Cross-cuts cut straight across for a corner punch")
         self.r_radius = _spin("Corner radius (mm)", 0, 10, 3.2, 0.1, 1)
         g2.add(self.r_mode)
         g2.add(self.r_radius)
@@ -1422,7 +1451,7 @@ class Window(Adw.ApplicationWindow):
             title="Registration marks",
             description="Match the marks on your print.")
         self.r_pattern = _combo(
-            "Pattern", list(regmarks.PATTERNS),
+            "Pattern", ["Type 1 (3 marks)", "4 marks"],
             subtitle="Four marks are for Cameo 5 Alpha.")
         self.r_inset = _spin("Inset (mm)", 2, 40, 10.0, 0.5, 1)
         self.r_separate = _switch("Separate insets", False)
@@ -1658,6 +1687,7 @@ class Window(Adw.ApplicationWindow):
         self.on_connection_changed()
         self.r_bluetooth_id.connect("changed", self.on_connection_target_changed)
         self.r_bluetooth_channel.connect("notify::value", self.on_connection_target_changed)
+        normal.append(self.send_modes)
         normal.append(self.send_groups)
         self.cut_settings = self.cut_settings_group()
         normal.append(self.cut_settings)
@@ -1668,7 +1698,6 @@ class Window(Adw.ApplicationWindow):
         bluetooth_options.add(self.r_bluetooth_id)
         bluetooth_options.add(self.r_bluetooth_channel)
         advanced.append(bluetooth_options)
-        advanced.append(self.send_modes)
 
         media = Adw.PreferencesGroup(title="Media handling")
         self.r_mat = _combo("Cutting mat", list(graphtec.MAT_OPTIONS.values()))
@@ -1953,7 +1982,7 @@ class Window(Adw.ApplicationWindow):
         self.source_kind = sources.CARD
         self.import_row.set_title(sources.headline(sources.CARD))
         self.import_row.set_subtitle('Using the sheet and card settings below')
-        self.r_colour.set_model(Gtk.StringList.new(['all colours']))
+        self.r_colour.set_model(Gtk.StringList.new(['All colors']))
         self.r_colour.set_selected(0)
         self.r_engine.set_selected(0 if options['engine'] == 'scm' else 1)
         self.r_sheet.set_selected(sorted(geometry.SHEETS).index(options['sheet']))
@@ -1996,14 +2025,14 @@ class Window(Adw.ApplicationWindow):
             engine=engine,
             preset_name=self._text(self.r_preset),
             cutter=self._text(self.r_cutter),
-            mode=self._text(self.r_mode),
+            mode=template.MODES[self.r_mode.get_selected()],
             radius_mm=self.r_radius.get_value(),
             mark_inset_mm=self.r_inset.get_value(),
             mark_insets_mm=(tuple(r.get_value() for r in self.r_side_insets)
                             if self.r_separate.get_active() else None),
             mark_length_mm=(None if length <= 0 else length),
             mark_thickness_mm=self.r_thickness.get_value(),
-            pattern=self._text(self.r_pattern),
+            pattern=regmarks.PATTERNS[self.r_pattern.get_selected()],
             force=int(self.r_force.get_value()),
             speed=int(self.r_speed.get_value()),
             passes=int(self.r_passes.get_value()),
@@ -2045,10 +2074,23 @@ class Window(Adw.ApplicationWindow):
                                         overrides.get(key, ()))
                      for key, _row, enabled, profile, holder, _order in ordered if enabled.get_active())
 
+    def _shows_send_modes(self):
+        source = self.imported
+        if self.tuning or source is None:
+            return False
+        if self._active_send_mode() != "simple":
+            return True
+        paths = getattr(source, "paths", None)
+        if not isinstance(paths, (tuple, list)):
+            return False
+        return (len(actions.group_paths(paths, "line")) > 1
+                or len(actions.group_paths(paths, "layer")) > 1
+                or len(actions.group_paths(paths, "fill")) > 1)
+
     def _refresh_send_groups(self):
         source = self.imported
         mode = self._active_send_mode()
-        self.send_modes.set_visible(source is not None)
+        self.send_modes.set_visible(self._shows_send_modes())
         self.r_colour.set_sensitive(source is not None and mode == "simple" and self.pdf_bundle is None)
         self.send_groups.set_visible(mode != "simple")
         cutter = self._text(self.r_cutter)
@@ -2074,7 +2116,7 @@ class Window(Adw.ApplicationWindow):
         choices = self._send_choices.get(mode, self._send_defaults if mode == "layer" else {})
         names = [actions.CURRENT_SETTINGS, *profiles]
         for index, (key, paths) in enumerate(found.items(), 1):
-            active, preset_name, slot, position = choices.get(key, (False, names[0], 0, index))
+            active, preset_name, slot, position = choices.get(key, (True, names[0], 0, index))
             p_unit = "path" if len(paths) == 1 else "paths"
             subtitle = f"{len(paths)} {p_unit}"
             if preset_name not in names:  # never cut a missing material with other settings unseen
@@ -2082,7 +2124,7 @@ class Window(Adw.ApplicationWindow):
                 subtitle += f" · material {preset_name!r} is not saved here; choose one"
             if mode == "layer" and (extra := self._send_overrides.get(key)):
                 subtitle += f" · layer sets {actions.describe_overrides(extra)}"
-            row = Adw.ExpanderRow(title=key, subtitle=subtitle)
+            row = Adw.ExpanderRow(title=key, subtitle=subtitle, expanded=len(found) <= 4)
             enabled = _switch("Send this group", active)
             preset = _combo("Preset", names, names.index(preset_name) if preset_name in names else 0)
             holder = _combo("Tool Holder", ["Use preset", "1", "2"], slot or 0)
@@ -2100,7 +2142,7 @@ class Window(Adw.ApplicationWindow):
         if self.imported is None:
             return None
         choice = self._text(self.r_colour)
-        if choice == "all colours":
+        if choice in ("All colors", "all colours"):
             return self.imported
         return self.imported.only(choice)
 
@@ -2446,7 +2488,7 @@ class Window(Adw.ApplicationWindow):
             self.summary_title.set_label('Could not check the layout')
             self.summary_layout.set_label(str(exc))
             self.summary_material.set_label('')
-            self.summary_note.set_label('Advanced details contains the diagnostic report.')
+            self.summary_note.set_label('Open Job details to see the full report.')
             self.banner.set_title(f"Could not build the job: {exc}")
             self.banner.set_revealed(True)
             self.update_send_actions()
@@ -2490,7 +2532,7 @@ class Window(Adw.ApplicationWindow):
             lines.append("COVER FOR THE SCAN:")
             for h in j.mask_hints:
                 lines.append(f"  {h['text']}")
-            lines.append("Uncover it before cutting. Use Test scan to check the printed marks first.")
+            lines.append("Uncover it before cutting. Use Test Registration to check the printed marks first.")
         self.checks.set_text("\n".join(lines))
 
         blocked = j.blocked
@@ -2711,9 +2753,9 @@ class Window(Adw.ApplicationWindow):
         if self.pdf_bundle:
             dialog = Adw.AlertDialog(
                 heading="Matched Cut Paths Locked",
-                body="Matched cut paths are locked to the printed sheet. To edit cut paths or clear the match, open Sheet.")
+                body="Matched cut paths are locked to the printed sheet. To edit cut paths or clear the match, open Printed Sheet.")
             dialog.add_response("cancel", "Cancel")
-            dialog.add_response("sheet", "Open Sheet")
+            dialog.add_response("sheet", "Open Printed Sheet")
             dialog.set_response_appearance("sheet", Adw.ResponseAppearance.SUGGESTED)
             dialog.set_default_response("sheet")
             dialog.set_close_response("cancel")
@@ -2778,11 +2820,17 @@ class Window(Adw.ApplicationWindow):
         if verdict == "stickers":
             exported = self.exported_design
             if exported is None or self.pdf_bundle is None or self.pdf_path != exported[0]:
-                self.toast("Sticker sheets are cut from their Print & Cut file. Choose File → Export "
-                           "Print & Cut; it opens in Printed Sheet.")
-            elif self.design.project != exported[1]:
-                self.toast("The design changed after its Print & Cut export. Export it again, and print "
-                           "the new file, before cutting.")
+                msg = ("Sticker sheets need a Print & Cut export first. "
+                       "Click Export Print & Cut… below, and print the exported PDF at 100%.")
+                self.design.show_message(msg, level='warning')
+                self.toast(msg)
+                return
+            if self.design.project != exported[1]:
+                msg = ("The design changed after its Print & Cut export. "
+                       "Click Export Print & Cut… below, and print the new file, before cutting.")
+                self.design.show_message(msg, level='warning')
+                self.toast(msg)
+                return
         if verdict != "keep":
             self.forget_sent_design()
         self.leave_design()
@@ -2894,7 +2942,7 @@ class Window(Adw.ApplicationWindow):
         if not layout_presets.is_published(artwork):
             self.r_layout_preset.set_selected(0)
         self._update_document_sheet(artwork)
-        self.r_colour.set_model(Gtk.StringList.new(["all colours", *(artwork.colours() if artwork else ())]))
+        self.r_colour.set_model(Gtk.StringList.new(["All colors", *(artwork.colours() if artwork else ())]))
         self.r_colour.set_selected(0)
         self._suppress = was
         self.on_changed()
@@ -2923,7 +2971,7 @@ class Window(Adw.ApplicationWindow):
         was, self._suppress = self._suppress, True
         self.r_layout_preset.set_selected(0)
         self._update_document_sheet(None)
-        self.r_colour.set_model(Gtk.StringList.new(["all colours"]))
+        self.r_colour.set_model(Gtk.StringList.new(["All colors"]))
         self.r_colour.set_selected(0)
         self._suppress = was
         self.source_kind = sources.CARD
@@ -3320,7 +3368,7 @@ class Window(Adw.ApplicationWindow):
         mask_hint_text = j.cover_note()
         self.summary_note.set_label(
             j.blocked[0] if j.blocked else
-            'Open Sheet to see which marks failed the PDF check.' if failed_pdf else
+            'Open Printed Sheet to see which marks failed the PDF check.' if failed_pdf else
             j.warnings[0] if j.warnings else
             mask_hint_text if mask_hint_text else
             'Test these material settings on an offcut.'
@@ -4063,9 +4111,10 @@ class Window(Adw.ApplicationWindow):
         except ValueError as error:
             self.toast(str(error))
             return
+        label = "Reset" if kind == "reset" else ("Save Distance" if kind == "distance" else "Save Offset")
         self._machine_confirm(
             kind, lambda: self.run_machine_calibration(kind, readings, absolute=absolute),
-            "Reset" if kind == "reset" else "Store", body=body, destructive=kind == "reset")
+            label, body=body, destructive=kind == "reset")
 
     def run_machine_calibration(self, kind, readings=None, *, absolute=False):
         if not self.machine_ready():
@@ -4259,6 +4308,7 @@ class Window(Adw.ApplicationWindow):
                     sent = tr.run(ts.steps)
                 GLib.idle_add(self.toast, f"Test cut sent: {sent:,} bytes")
             except Exception as exc:              # noqa: BLE001
+                _log.exception("Send failed: %s", exc)
                 GLib.idle_add(self.toast, f"Send failed: {exc}")
             finally:
                 GLib.idle_add(self._send_done)
@@ -4320,7 +4370,7 @@ class Window(Adw.ApplicationWindow):
             self._search_pending = True   # run it once the window is free
             self._update_scan_ui()
             return False
-        if self._sending or self._wireless_scanning:
+        if self._sending or self._wireless_scanning or self._checking_status:
             return False
         if self._connection_mode() != "auto":
             if not search and self._connection() == self.verified_wireless:
@@ -4330,11 +4380,13 @@ class Window(Adw.ApplicationWindow):
         self._update_scan_ui()
 
         def work():
+            choices = {}
             try:
                 choices = cutters.wireless_choices(search=search)
-            except transport.TransportError:
+            except (transport.TransportError, OSError, RuntimeError):
                 choices = {}
-            GLib.idle_add(self._wireless_done, choices)
+            finally:
+                GLib.idle_add(self._wireless_done, choices)
 
         threading.Thread(target=work, daemon=True).start()
         return False
@@ -4723,6 +4775,7 @@ class Window(Adw.ApplicationWindow):
                 device = None
                 text = cutters.NOT_DETECTED_TEXT
             except Exception as exc:
+                _log.exception("Status check failed: %s", exc)
                 device = None
                 text = f"Could not read cutter status. {exc}"
             GLib.idle_add(done, text, device, codes, cal)
@@ -4742,7 +4795,7 @@ class Window(Adw.ApplicationWindow):
         pdf_state = getattr(self, "pdf_check_state", sheet_mod.RegistrationDecision.NONE)
         if pdf_bundle and not getattr(self, "bundle_checked", False):
             if pdf_state == sheet_mod.RegistrationDecision.FAILED:
-                self.toast('Registration check failed. Open Sheet to see the missing marks.')
+                self.toast('Registration check failed. Open Printed Sheet to see the missing marks.')
             else:
                 self.toast('Check the matched PDF before cutting this sheet.')
             return
@@ -4830,7 +4883,7 @@ class Window(Adw.ApplicationWindow):
         pdf_state = getattr(self, "pdf_check_state", sheet_mod.RegistrationDecision.NONE)
         if pdf_bundle and not getattr(self, "bundle_checked", False):
             if pdf_state == sheet_mod.RegistrationDecision.FAILED:
-                self.toast('Registration check failed. Open Sheet to see the missing marks.')
+                self.toast('Registration check failed. Open Printed Sheet to see the missing marks.')
             else:
                 self.toast('Check the matched PDF before cutting this sheet.')
             return
@@ -4882,19 +4935,19 @@ class Window(Adw.ApplicationWindow):
                         state = t.status()
                         if state == "unloaded":
                             raise transport.TransportError(
-                                "the cutter says no media is loaded")
-                        if mode in bluetooth.BLUETOOTH_MODES and state != "ready":
-                            raise transport.TransportError(f"Bluetooth cutter is not ready ({state})")
+                                "The cutter says no media is loaded.")
                         if state == "moving":
                             raise transport.TransportError(
-                                "the cutter is busy")
+                                "The cutter is busy.")
+                        if state != "ready":
+                            raise transport.TransportError(f"The cutter is not ready ({state}).")
                     started = time.monotonic()
                     if control is not None:
                         sent = t.run(steps, wait_done=True, control=control)
                     else:
                         sent = t.run(steps, wait_done=True) if corner and t.can_read else t.run(steps)
                 message = ("Corner test sent." if corner else "Registration scan passed. No cut paths were sent."
-                           if scan_only else f"Cut sent: {sent:,} bytes")
+                           if scan_only else "Cut sent.")
                 GLib.idle_add(self.toast, message)
             except transport.RegistrationFailed as exc:
                 GLib.idle_add(self.show_registration_failure, str(exc), j, matched, row, report,
@@ -4902,6 +4955,7 @@ class Window(Adw.ApplicationWindow):
             except transport.CutCancelled as exc:
                 GLib.idle_add(self.toast, str(exc))
             except Exception as exc:              # noqa: BLE001
+                _log.exception("Send failed: %s", exc)
                 GLib.idle_add(self.toast, f"Send failed: {exc}")
             GLib.idle_add(self._send_done)
 
@@ -4911,7 +4965,7 @@ class Window(Adw.ApplicationWindow):
         heading = f'Sheet {row["sheet"]} registration failed' if row else 'Registration failed'
         notes = j.registration_notes(report, matched.near_marks(row) if matched else None)
         if report is None:
-            notes.insert(0, "In Sheet, open the print PDF to check each mark by name.")
+            notes.insert(0, "In Printed Sheet, open the print PDF to check each mark by name.")
         if matched:
             notes.append(matched.mat_placement())
         notes.append("Check the printed front at 100% scale. Keep all marks uncovered "
@@ -4967,6 +5021,7 @@ class Application(Adw.Application):
 
 
 def main(argv=None):
+    debug_log.configure()
     app = Application()
     return app.run(argv or [])
 

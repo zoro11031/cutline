@@ -1,0 +1,76 @@
+name: Debug Build
+
+# Builds troubleshooting packages (AppImage and Windows installer) with
+# automatic verbose logging enabled, uploaded as workflow artifacts.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # Pinned AppImage type2 runtime (AppImage/type2-runtime release 20251108).
+  APPIMAGE_RUNTIME_URL: https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64
+  APPIMAGE_RUNTIME_SHA256: 2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d
+
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    container: archlinux:latest
+    steps:
+      - name: Install test dependencies
+        run: |
+          pacman -Syu --noconfirm --needed git python pyside6 python-gobject python-cairo \
+            python-pillow python-pyusb gtk4 libadwaita geos poppler librsvg ttf-dejavu \
+            xorg-server-xvfb
+      - uses: actions/checkout@v7
+      - name: Run the offline tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: xvfb-run -a ./run-tests.sh
+
+  linux-debug:
+    needs: tests
+    runs-on: ubuntu-24.04
+    container: archlinux:latest
+    steps:
+      - name: Install build tools
+        run: |
+          sed -i '/^NoExtract/d' /etc/pacman.conf
+          pacman -Syu --noconfirm
+          pacman -Qqn | pacman -S --noconfirm -
+          pacman -S --noconfirm --needed licenses git curl \
+            python pyside6 qt6-svg python-gobject python-cairo python-pillow python-pyusb \
+            gtk4 libadwaita pango cairo geos libusb poppler librsvg \
+            squashfs-tools desktop-file-utils glib2 ttf-dejavu
+      - uses: actions/checkout@v7
+      - name: Build Debug AppImage
+        run: |
+          curl -fsSL -o runtime-x86_64 "$APPIMAGE_RUNTIME_URL"
+          echo "$APPIMAGE_RUNTIME_SHA256  runtime-x86_64" | sha256sum -c
+          python3 packaging/build-appimage.py --runtime runtime-x86_64 --debug
+      - name: Smoke check Debug AppImage
+        run: |
+          image=$(ls out/packages/Cutline-*-debug-x86_64.AppImage)
+          "$image" --appimage-extract-and-run cut --dry-run
+          "$image" --appimage-extract-and-run debug-log --out out/packages/linux-debug-check.txt
+          grep -q "Build mode:  debug" out/packages/linux-debug-check.txt
+          rm -f out/packages/linux-debug-check.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: cutline-debug-linux
+          path: out/packages/Cutline-*-debug-x86_64.AppImage
+
+  windows-debug:
+    needs: tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install NSIS
+        run: sudo apt-get update && sudo apt-get install -y nsis zstd libglib2.0-bin librsvg2-bin python3-pil
+      - name: Build Debug Windows installer
+        run: python3 packaging/build-windows.py --debug
+      - uses: actions/upload-artifact@v7
+        with:
+          name: cutline-debug-windows
+          path: out/packages/Cutline-*-debug-Windows-x86_64-Setup.exe

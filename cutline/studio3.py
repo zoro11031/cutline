@@ -46,6 +46,7 @@ is not, and the two claims are kept apart.
 from __future__ import annotations
 
 import dataclasses
+import math
 import struct
 
 MAGIC = b"silhouette05;"
@@ -250,7 +251,13 @@ def check(data: bytes) -> None:
 
 def page_size(data: bytes) -> "tuple[float, float]":
     """The page as (width, height) in millimetres."""
-    return _f32(data, PAGE_W_OFF), _f32(data, PAGE_H_OFF)
+    check(data)
+    if len(data) < PAGE_H_OFF + 4:
+        raise Studio3Error("truncated .studio3 header: page size is missing")
+    w, h = _f32(data, PAGE_W_OFF), _f32(data, PAGE_H_OFF)
+    if not (math.isfinite(w) and math.isfinite(h) and w > 0 and h > 0):
+        raise Studio3Error("invalid .studio3 page dimensions")
+    return w, h
 
 
 #: Two outlines within this distance are the same card stored twice.

@@ -101,6 +101,8 @@ def stamp(shape):
     ax, ay = rx - x, ry - y
     cx, cy = bx - x, by - y
     det = ax * cy - ay * cx
+    if abs(det) < 1e-12:
+        raise ValueError(f"{shape.sticker.name} has a degenerate size. Resize it before printing.")
     u, v = left / _SCALE - x, top / _SCALE - y
     row_x = (image.width * cy / det, -image.width * cx / det)
     row_y = (-image.height * ay / det, image.height * ax / det)
@@ -172,6 +174,8 @@ def stamp_fill(shape):
     left, top = math.floor(min(xs) * _SCALE) - 1, math.floor(min(ys) * _SCALE) - 1
     right, bottom = math.ceil(max(xs) * _SCALE) + 1, math.ceil(max(ys) * _SCALE) + 1
     size = (right - left, bottom - top)
+    if math.prod(size) > 30_000_000:
+        raise ValueError(f"{shape.name or shape.kind} is too large to print. Resize it on the page.")
     mask = Image.new("1", size, 0)
     for ring in rings:
         single = Image.new("1", size, 0)

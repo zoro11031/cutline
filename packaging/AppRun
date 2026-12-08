@@ -17,6 +17,10 @@ export GIO_EXTRA_MODULES="$APPDIR/usr/lib/gio/modules"
 # Software rendering avoids depending on a matching bundled GPU driver.
 export GSK_RENDERER="${GSK_RENDERER:-cairo}"
 export PATH="$APPDIR/usr/bin:$PATH"
+if [ -f "$APPDIR/usr/share/doc/cutline/debug-build.json" ]; then
+    export CUTLINE_DEBUG="${CUTLINE_DEBUG:-1}"
+    export CUTLINE_DEBUG_BUILD=1
+fi
 # Use the bundled loader as well as its matching libc. Do not export
 # LD_LIBRARY_PATH: host tools must use their own libraries.
 exec "$APPDIR/usr/lib/ld-linux-x86-64.so.2" \

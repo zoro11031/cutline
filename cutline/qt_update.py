@@ -73,6 +73,8 @@ class UpdateDialog(QDialog):
         self.run("Checking for updates…", lambda: windows_update.check(__version__), self.checked)
 
     def checked(self, release, error):
+        if self.cancelled.is_set():
+            return
         self.update_release = release
         self.action = self.check
         self.primary.setText("Check Again")

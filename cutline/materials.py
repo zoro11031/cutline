@@ -10,9 +10,9 @@ this project that is neither recovered by packet capture nor extrapolated. A
 preset built from it is the one kind that can honestly be labelled
 `origin: "silhouette"`.
 
-The file is **not vendored into this repository** — it is Silhouette's, it
-ships with their software, and copying it here would be redistributing it.
-`load()` reads a file chosen by the user or a local copy in the app configuration directory.
+A complete snapshot from a named Studio release is bundled at
+`cutline/assets/condition.csv`; user-imported copies in the app configuration
+directory take priority when present.
 
 What the columns mean, and how they map onto what the machine is sent:
 
@@ -99,8 +99,11 @@ class Material:
 
     @property
     def autoblade_depth(self) -> int | None:
-        """The AutoBlade `TF` index, 0-10, from the millimetre extension."""
-        if self.depth_mm is None:
+        """The AutoBlade `TF` index, 0-10, from the millimetre extension.
+
+        Pens (zero blade offset or pen tool type) never use AutoBlade depth.
+        """
+        if self.depth_mm is None or self.offset_su == 0 or self.tool.lower().startswith("pen"):
             return None
         return max(0, min(10, round(self.depth_mm * 10)))
 
@@ -252,14 +255,18 @@ def load(path=None) -> list[Material]:
             continue
         if source_id:
             seen_ids.add(source_id)
+        tool = _cell(row, idx, "(tool.type)")
+        raw_offset = number(row, "(tool.offset)")
+        if raw_offset is None:
+            raw_offset = 0 if tool.lower().startswith("pen") else 18
         out.append(Material(
             name=name,
             cutter_class=_cell(row, idx, "cutter_class_id"),
             force=force, speed=speed,
             passes=number(row, "(nth_pass)") or 1,
             depth_mm=number(row, "(blade_depth)", float),
-            offset_su=number(row, "(tool.offset)") or 0,
-            tool=_cell(row, idx, "(tool.type)"),
+            offset_su=raw_offset,
+            tool=tool,
             source_id=source_id,
             group_id=_cell(row, idx, "parent_uuid"),
             holder=number(row, "(tool_holder)"),

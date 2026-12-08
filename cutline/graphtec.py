@@ -128,9 +128,9 @@ class Device:
         return f"{self.vendor_id:04x}:{self.product_id:04x}"
 
 
-def _d(name, pid, width, *, vendor=VENDOR_GRAPHTEC, quad=False,
+def _d(name, pid, width, *, length_mm=3000.0, vendor=VENDOR_GRAPHTEC, quad=False,
        max_pressure=33, max_speed=10, two_tools=False, cameo3_on=False):
-    return Device(name, vendor, pid, width, 3000.0, quad, max_pressure,
+    return Device(name, vendor, pid, width, length_mm, quad, max_pressure,
                   max_speed, two_tools, cameo3_on)
 
 
@@ -139,8 +139,8 @@ def _d(name, pid, width, *, vendor=VENDOR_GRAPHTEC, quad=False,
 DEVICES: tuple[Device, ...] = (
     _d("Silhouette Portrait", 0x1123, 206.0),
     _d("Silhouette Portrait 2", 0x1132, 203.0),
-    _d("Silhouette Portrait 3", 0x113A, 203.0, max_speed=30, cameo3_on=True),
-    _d("Silhouette Portrait 4", 0x113F, 216.0, max_speed=30, cameo3_on=True),
+    _d("Silhouette Portrait 3", 0x113A, 203.0, length_mm=18290.0, max_speed=30, cameo3_on=True),
+    _d("Silhouette Portrait 4", 0x113F, 216.0, length_mm=18290.0, max_speed=30, cameo3_on=True),
     _d("Silhouette Cameo", 0x1121, 304.0),
     _d("Silhouette Cameo 2", 0x112B, 304.0),
     _d("Silhouette Cameo 3", 0x112F, 304.8, two_tools=True, cameo3_on=True),
@@ -154,7 +154,7 @@ DEVICES: tuple[Device, ...] = (
        cameo3_on=True),
     _d("Silhouette Cameo 5 Plus", 0x1141, 372.0, max_speed=30, two_tools=True,
        cameo3_on=True),
-    _d("Silhouette Cameo Pro MK-II", 0x1146, 609.0, quad=True, max_speed=30,
+    _d("Silhouette Cameo Pro MK-II", 0x1146, 609.0, length_mm=18290.0, quad=True, max_speed=30,
        two_tools=True, cameo3_on=True),
     _d("Silhouette Cameo 5 Alpha", 0x0001, 330.2, vendor=VENDOR_CAMEO5ALPHA,
        quad=True, max_pressure=40, max_speed=30, two_tools=True,
@@ -328,13 +328,29 @@ def return_to_start_commands(device: Device) -> tuple[str, ...]:
     return ("L0", upper_left_mm(0, 0), move_mm(0, 0), "J0", "FN0", "TB50,0")
 
 
-def registration_mat_commands(device: Device, width_mm: float, height_mm: float) -> tuple[str, ...]:
-    """Standard Cameo mat setup, from Graphtec.py set_cutting_mat."""
-    short, long = 304.8, 609.6
-    if not device.cameo3_on or device.width_mm < short or width_mm > short or height_mm > long:
+def _auto_mat_candidates(device: Device) -> tuple[str, ...]:
+    if not device.cameo3_on:
         return ()
-    mat, height = ("TG1", short) if height_mm <= short else ("TG2", long)
-    return (mat, "FN0", "TB50,0", upper_left_mm(0, 0), lower_right_mm(short, height))
+    if device.product_id == 0x113A:
+        return ("portrait-8x12",)
+    if device.product_id == 0x113F:
+        return ("portrait-8.5x12",)
+    if device.width_mm >= 600.0:
+        return ("cameo-12x12", "cameo-12x24", "cameo-plus-15x15", "cameo-pro-24x24")
+    if device.width_mm >= 372.0:
+        return ("cameo-12x12", "cameo-12x24", "cameo-plus-15x15")
+    if device.width_mm >= 304.8:
+        return ("cameo-12x12", "cameo-12x24")
+    return ()
+
+
+def registration_mat_commands(device: Device, width_mm: float, height_mm: float) -> tuple[str, ...]:
+    """Automatic cutting mat setup, from Graphtec.py CAMEO_MATS and set_cutting_mat."""
+    for key in _auto_mat_candidates(device):
+        mat, mat_width, mat_height = MATS[key]
+        if width_mm <= mat_width and height_mm <= mat_height:
+            return (mat, "FN0", "TB50,0", upper_left_mm(0, 0), lower_right_mm(mat_width, mat_height))
+    return ()
 
 
 def captured_letter_scan(device, length, width, origin, mark_shape):
@@ -456,12 +472,16 @@ class CutSettings:
             raise ValueError(f"{device.name} has no tool holder {self.holder}")
         out.force = max(1, min(self.force, device.max_pressure))
         out.speed = max(1, min(self.speed, device.max_speed))
-        if not device.autoblade or self.holder != 1:
+        if not device.autoblade or self.holder != 1 or self.blade_diameter_mm <= 0:
             out.depth = None
         elif out.depth is not None:
             out.depth = max(0, min(out.depth, 10))
         out.passes = max(1, min(self.passes, MAX_PASSES))
         out.light_passes = max(0, min(self.light_passes, MAX_LIGHT_PASSES))
+        if out.light_force is not None:
+            out.light_force = max(1, min(out.light_force, device.max_pressure))
+        if out.light_speed is not None:
+            out.light_speed = max(1, min(out.light_speed, device.max_speed))
         if (self.path_order not in toolpath.PATH_ORDERS
                 or self.pass_order not in toolpath.PASS_ORDERS):
             raise ValueError("Unknown path or pass order.")
@@ -488,6 +508,14 @@ class CutSettings:
         elif self.depth is not None and self.holder != 1:
             out.append("AutoBlade depth only applies to tool holder 1; it "
                        "will not be sent")
+        elif self.depth is not None and self.blade_diameter_mm <= 0:
+            out.append("AutoBlade depth only applies to a blade; it will not be sent")
+        if self.light_passes and self.light_force is not None and self.light_force > device.max_pressure:
+            out.append(f"light force {self.light_force} is above the {device.name} "
+                       f"maximum of {device.max_pressure}; it will be clamped")
+        if self.light_passes and self.light_speed is not None and self.light_speed > device.max_speed:
+            out.append(f"light speed {self.light_speed} is above the {device.name} "
+                       f"maximum of {device.max_speed}; it will be clamped")
         if self.sharpen_corners and (not device.cameo3_on or not self.blade_diameter_mm):
             out.append("Line Segment Overcut requires a blade on a cutter that accepts corner extensions.")
         return out
@@ -576,11 +604,12 @@ class CutJob:
             # inkscape-silhouette Graphtec.py, setup().
             cmds.append(tool.pressure(s.force) if dev.cameo3_on else f"FX{s.force}")
             if dev.cameo3_on:
-                # Cameo 3 setup, upstream Graphtec.py 1240–1262.
+                # Cameo 3 setup, upstream Graphtec.py 1231–1262.
                 cmds.append(tool.lift(s.lift_head or s.sharpen_corners))
                 cmds.extend(corners)
                 cmds.append(tool.cutter_offset(0, 0.05))
-                cmds.append(tool.cutter_offset(s.blade_diameter_mm, 0.05))
+                if s.blade_diameter_mm > 0:
+                    cmds.append(tool.cutter_offset(s.blade_diameter_mm, 0.05))
             else:
                 cmds.append(blade_diameter(s.blade_diameter_mm))
                 cmds.append("FE0,0")
@@ -664,8 +693,9 @@ class CutJob:
             steps.append(Step("write", frame(commands), note="set up the cutting mat"))
         return steps
 
-    def _registered_setup(self, settings):
-        track_enhancing = settings is not None and settings.track_enhancing
+    def _registered_setup(self, settings, *, emit_blade_setup: bool = True):
+        clamped = settings.clamped(self.device) if settings is not None else None
+        track_enhancing = clamped is not None and clamped.track_enhancing
         roller_step = Step("write", frame("FY0"), note="track enhancing", wait_ready=True)
         if self.uses_captured_letter_scan:
             # Graphtec.py setup() runs FY0 before registration. Set mat and
@@ -675,9 +705,9 @@ class CutJob:
             scan = auto_regmark_search_mm(self.reg_length_mm, self.reg_width_mm, 5.9, 5.9)
             steps = []
             if track_enhancing:
-                tool = Tool(settings.holder)
+                tool = Tool(clamped.holder)
                 steps.extend(self._initial_steps())
-                steps.append(Step("write", frame((tool.select(), tool.pressure(settings.force))),
+                steps.append(Step("write", frame((tool.select(), tool.pressure(clamped.force))),
                                   note="set roller pressure"))
                 steps.append(roller_step)
             steps.extend((
@@ -687,12 +717,12 @@ class CutJob:
                 Step("write", frame((upper_left_mm(0, 0), lower_right_mm(
                     self.reg_width_mm, self.reg_length_mm))), note="registered cut window"),
             ))
-            if settings is not None:
-                steps.append(Step("write", frame(self._setup_commands(settings)), note="blade settings"))
+            if clamped is not None and emit_blade_setup:
+                steps.append(Step("write", frame(self._setup_commands(clamped)), note="blade settings"))
             return steps
         steps = self._initial_steps()
-        if settings is not None:
-            steps.append(Step("write", frame(self._setup_commands(settings)), note="blade settings"))
+        if clamped is not None and emit_blade_setup:
+            steps.append(Step("write", frame(self._setup_commands(clamped)), note="blade settings"))
         if track_enhancing:
             # Graphtec.py setup(): condition the media with the rollers before registration.
             steps.append(roller_step)
@@ -732,7 +762,10 @@ class CutJob:
         that reached the blade by a different route would not be testing the
         thing you are about to cut with.
         """
-        steps = self._registered_setup(groups[0][0] if groups else None)
+        steps = self._registered_setup(
+            groups[0][0] if groups else None,
+            emit_blade_setup=not self.uses_captured_letter_scan,
+        )
         steps.extend(self._legacy_cut_window())
         all_paths = []
         for settings, paths in groups:

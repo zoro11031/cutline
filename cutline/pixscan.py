@@ -221,6 +221,8 @@ def _inverse(m):
 def apply(h, point):
     x, y = point
     w = h[2][0] * x + h[2][1] * y + h[2][2]
+    if abs(w) < 1e-12:
+        raise PixScanError("The marker positions do not fix the photo's perspective.")
     return ((h[0][0] * x + h[0][1] * y + h[0][2]) / w, (h[1][0] * x + h[1][1] * y + h[1][2]) / w)
 
 
@@ -238,6 +240,8 @@ def homography(source, target):
     a, b, c, d, e, f, g, h = _solve(normal, rhs)
     fitted = _mul(_mul(_inverse(nt), ((a, b, c), (d, e, f), (g, h, 1))), ns)
     scale = fitted[2][2]
+    if abs(scale) < 1e-12:
+        raise PixScanError("The marker positions do not fix the photo's perspective.")
     return tuple(tuple(value / scale for value in row) for row in fitted)
 
 
@@ -545,6 +549,8 @@ def scan(image, *, pixels_per_mm: float = 8.0) -> Scan:
     # Output pixel → mat mm → detection pixel → photo pixel.
     to_photo = _mul(((1 / factor, 0, 0), (0, 1 / factor, 0), (0, 0, 1)),
                     _mul(h, ((1 / pixels_per_mm, 0, 0), (0, 1 / pixels_per_mm, 0), (0, 0, 1))))
+    if abs(to_photo[2][2]) < 1e-12:
+        raise PixScanError("The marker positions do not fix the photo's perspective.")
     coefficients = [value / to_photo[2][2] for row in to_photo for value in row][:8]
     straight = photo.transform(size, Image.Transform.PERSPECTIVE, coefficients,
                                Image.Resampling.BICUBIC, fillcolor=(255, 255, 255))

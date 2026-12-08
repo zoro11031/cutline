@@ -385,11 +385,6 @@ def _box(x1, y1, x2, y2):
     return ((x1, y1), (x2, y1), (x2, y2), (x1, y2), (x1, y1))
 
 
-def _circle(cx, cy, r, steps=16):
-    return tuple((round(cx + r * math.cos(2 * math.pi * i / steps), 2),
-                  round(cy + r * math.sin(2 * math.pi * i / steps), 2)) for i in range(steps + 1))
-
-
 def segment_measurement(start, end):
     dx, dy = end[0] - start[0], end[1] - start[1]
     return math.hypot(dx, dy), math.degrees(math.atan2(-dy, dx))

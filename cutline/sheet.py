@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import dataclasses
 import pathlib
+import re
 import subprocess
 import tempfile
 
@@ -219,20 +220,53 @@ class SheetReport:
 # rendering
 # --------------------------------------------------------------------------
 
-def page_size_mm(pdf) -> tuple[float, float, int]:
+_PAGE_SIZE_RE = re.compile(r"^Page(?:\s+\d+)?\s+size:\s+([0-9.]+)\s+x\s+([0-9.]+)")
+_PAGE_ROT_RE = re.compile(r"^Page(?:\s+\d+)?\s+rot:\s+(-?\d+)")
+_PAGES_RE = re.compile(r"^Pages:\s+(\d+)")
+
+
+def page_size_mm(pdf, page: int | None = None) -> tuple[float, float, int]:
     """Page size in mm and the page count, via pdfinfo."""
-    out = subprocess.run(["pdfinfo", str(pdf)], capture_output=True,
-                         text=True, check=False)
+    cmd = ["pdfinfo"]
+    if page is not None:
+        cmd.extend(["-f", str(page), "-l", str(page)])
+    cmd.extend(["--", str(pdf)])
+    try:
+        out = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=60)
+    except FileNotFoundError:
+        raise SheetError("Install Poppler (pdfinfo) to measure a printed sheet.") from None
+    except subprocess.TimeoutExpired:
+        raise SheetError(f"pdfinfo timed out while reading {pdf}") from None
     if out.returncode != 0:
         raise SheetError(f"not a readable PDF: {pdf}")
     w = h = 0.0
+    rot = 0
     pages = 0
     for line in out.stdout.splitlines():
-        if line.startswith("Page size:"):
-            parts = line.split()
-            w, h = float(parts[2]), float(parts[4])
-        elif line.startswith("Pages:"):
-            pages = int(line.split()[1])
+        m = _PAGE_SIZE_RE.match(line)
+        if m:
+            try:
+                w, h = float(m.group(1)), float(m.group(2))
+            except ValueError:
+                raise SheetError(f"not a readable PDF: {pdf}") from None
+            continue
+        m = _PAGE_ROT_RE.match(line)
+        if m:
+            try:
+                rot = int(m.group(1))
+            except ValueError:
+                rot = 0
+            continue
+        m = _PAGES_RE.match(line)
+        if m:
+            try:
+                pages = int(m.group(1))
+            except ValueError:
+                raise SheetError(f"not a readable PDF: {pdf}") from None
+    if w <= 0 or h <= 0 or pages <= 0:
+        raise SheetError(f"not a readable PDF: {pdf}")
+    if rot % 180 == 90:
+        w, h = h, w
     # pdfinfo reports points.
     return w * 25.4 / 72.0, h * 25.4 / 72.0, pages
 
@@ -246,10 +280,15 @@ def render(pdf, page: int = 1, dpi: int = DEFAULT_DPI, colour: bool = False):
             from exc
     with tempfile.TemporaryDirectory(prefix="cutline-sheet.") as tmp:
         stem = pathlib.Path(tmp) / "page"
-        out = subprocess.run(
-            ["pdftoppm", "-r", str(dpi), "-f", str(page), "-l", str(page)]
-            + ([] if colour else ['-gray']) + ["-png", str(pdf), str(stem)],
-            capture_output=True, check=False)
+        try:
+            out = subprocess.run(
+                ["pdftoppm", "-r", str(dpi), "-f", str(page), "-l", str(page)]
+                + ([] if colour else ['-gray']) + ["-png", "--", str(pdf), str(stem)],
+                capture_output=True, check=False, timeout=120)
+        except FileNotFoundError:
+            raise SheetError("Install Poppler (pdftoppm) to measure a printed sheet.") from None
+        except subprocess.TimeoutExpired:
+            raise SheetError(f"pdftoppm timed out while rendering page {page}") from None
         if out.returncode != 0:
             raise SheetError(
                 f"pdftoppm could not render page {page}: "
@@ -290,8 +329,10 @@ def ink_blobs(image, window: Rect, dpi: int,
     if right <= left or bottom <= top:
         return []
     crop = image.crop((left, top, right, bottom))
+    if crop.mode != "L":
+        crop = crop.convert("L")
     w, h = crop.size
-    ink = [v < threshold for v in crop.getdata()]
+    ink = [v < threshold for v in crop.tobytes()]
     if not any(ink):
         return []
 
@@ -404,10 +445,12 @@ def measure(pdf, mk: Marks, page: int = 1, dpi: int = DEFAULT_DPI,
     if expected_pages is not None and pages != expected_pages:
         raise SheetError(f"The PDF contains {pages} page(s), but the bundle maps "
                          f"{expected_pages}. Download the matching print and cut files again.")
-    if swap_page_axes:
-        page_w, page_h = page_h, page_w
     if page < 1 or page > pages:
         raise SheetError(f"page {page} is outside the PDF's 1..{pages}")
+    if page > 1:
+        page_w, page_h, _ = page_size_mm(pdf, page=page)
+    if swap_page_axes:
+        page_w, page_h = page_h, page_w
     image = render(pdf, page, dpi) if image is None else image.convert('L')
 
     found: list[FoundMark] = []
@@ -483,11 +526,11 @@ class RegistrationDecision:
         if not registration_on or not has_pdf:
             return True, ""
         if state == cls.CHECKING:
-            return False, "Registration check pending. Open Sheet to review."
+            return False, "Registration check pending. Open Printed Sheet to review."
         if state == cls.FAILED:
-            return False, "Registration check failed. Open Sheet to see the missing marks."
+            return False, "Registration check failed. Open Printed Sheet to see the missing marks."
         if state == cls.ERROR:
-            return False, "Could not measure registration marks on the print file. Open Sheet to review."
+            return False, "Could not measure registration marks on the print file. Open Printed Sheet to review."
         if state == cls.PASSED:
             return True, ""
-        return False, "Check the matching PDF in Sheet."
+        return False, "Check the matching PDF in Printed Sheet."

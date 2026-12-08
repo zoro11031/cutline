@@ -65,7 +65,7 @@ def endpoint_text(mode: str, endpoint) -> str:
 def verification_statement(job: Job) -> str:
     count = len(job.paths)
     unit = "path" if count == 1 else "paths"
-    return f"{count} {unit} decoded and measured inside the sheet."
+    return f"{count} {unit} checked and inside the sheet."
 
 
 def build_send_confirmation(

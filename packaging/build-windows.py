@@ -153,7 +153,7 @@ def runtime_member(name):
             and path.suffix.lower() not in {".exe", ".lib", ".pyi"})
 
 
-def build(cache, output, payload_only=False):
+def build(cache, output, payload_only=False, debug=False):
     wheel_dir = cache / "windows-wheels"
     lock = json.loads((ROOT / "packaging/windows-dependencies.json").read_text())
     with TemporaryDirectory(prefix="cutline-requirements-", dir=cache) as folder:
@@ -203,17 +203,30 @@ def build(cache, output, payload_only=False):
         }, indent=2) + "\n")
         version = re.search(r'^__version__ = "(.*?)"', (ROOT / "cutline/__init__.py").read_text(),
                             re.M).group(1)
+        if debug:
+            (app / "debug-build.json").write_text(json.dumps({
+                "debug": True,
+                "version": version,
+            }, indent=2) + "\n")
+            (app / "Cutline-Debug.bat").write_bytes(
+                b'@echo off\r\n"%~dp0python.exe" "%~dp0launcher.py" --debug %*\r\n'
+            )
         if payload_only:
-            shutil.make_archive(str(output / "cutline-windows-payload"), "zip", app)
+            archive_name = "cutline-windows-debug-payload" if debug else "cutline-windows-payload"
+            shutil.make_archive(str(output / archive_name), "zip", app)
             return
-        filename = f"Cutline-{version}-Windows-x86_64-Setup.exe"
+        suffix = "-debug" if debug else ""
+        filename = f"Cutline-{version}{suffix}-Windows-x86_64-Setup.exe"
         # Publish the completed installer only after makensis succeeds.
         with TemporaryDirectory(prefix="windows-setup-", dir=output) as folder:
             installer = Path(folder) / filename
-            subprocess.run(["makensis", "-V3", f"-DAPP_VERSION={version}",
-                            f"-DPAYLOAD={app}", f"-DICON={icon_file}",
-                            f"-DLICENSE_FILE={license_file}", f"-DINSTALLER={installer}",
-                            ROOT / "packaging/windows-installer.nsi"], check=True)
+            nsis_args = ["makensis", "-V3", f"-DAPP_VERSION={version}",
+                         f"-DPAYLOAD={app}", f"-DICON={icon_file}",
+                         f"-DLICENSE_FILE={license_file}", f"-DINSTALLER={installer}"]
+            if debug:
+                nsis_args.append("-DDEBUG_BUILD=1")
+            nsis_args.append(ROOT / "packaging/windows-installer.nsi")
+            subprocess.run(nsis_args, check=True)
             installer.replace(output / filename)
         print(f"Windows installer: {output / filename}")
 
@@ -223,9 +236,10 @@ if __name__ == "__main__":
     parser.add_argument("--cache", type=Path, default=ROOT / "out/windows-cache")
     parser.add_argument("--output", type=Path, default=ROOT / "out/packages")
     parser.add_argument("--payload-only", action="store_true", help="Prepare the shared runtime for Inno Setup.")
+    parser.add_argument("--debug", action="store_true", help="Build a debug installer with automatic verbose logging.")
     args = parser.parse_args()
     if not args.payload_only and not shutil.which("makensis"):
         parser.error("Install NSIS (makensis) to build the Windows installer.")
     for directory in (args.cache, args.output):
         directory.mkdir(parents=True, exist_ok=True)
-    build(args.cache.resolve(), args.output.resolve(), args.payload_only)
+    build(args.cache.resolve(), args.output.resolve(), args.payload_only, debug=args.debug)
