@@ -709,6 +709,27 @@ class TestLockedObjectGuard(unittest.TestCase):
         self.assertEqual(out, shapes)
 
 
+class TestLayerDropGuard(unittest.TestCase):
+    """Objects dragged in the Layers panel never land on a hidden or locked layer."""
+
+    def test_drop_onto_hidden_or_locked_layer_fires_and_open_layer_passes(self):
+        from cutline import editor_model
+        from dataclasses import replace
+        shapes = (editor_model.Shape("Rectangle", 10, 10, 40, 30, layer="Open"),
+                  editor_model.Shape("Ellipse", 70, 10, 30, 30, layer="Shut"))
+        project = editor_model.Project(279.4, 215.9, shapes, layers=(
+            editor_model.Layer("Open"), editor_model.Layer("Shut", locked=True), editor_model.Layer("Off", visible=False)))
+        for target in ("Shut", "Off"):
+            with self.subTest(target=target), self.assertRaisesRegex(ValueError, "locked|hidden"):
+                editor_model.drop_objects(project, (0,), target)
+        moved, _ = editor_model.drop_objects(project, (1,), "Open")
+        self.assertEqual(moved.shapes[0].layer, "Open")
+        self.assertEqual(moved.shapes[1].layer, "Open")
+        unlocked = replace(project, layers=(editor_model.Layer("Open"), editor_model.Layer("Shut"),
+                                            editor_model.Layer("Off", visible=False)))
+        self.assertEqual(editor_model.drop_objects(unlocked, (0,), "Shut")[0].shapes[1].layer, "Shut")
+
+
 class TestSvgImportGuards(unittest.TestCase):
     """Firing cases for SVG syntax, unit, and uninterpreted-CSS guards."""
 

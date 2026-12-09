@@ -75,6 +75,22 @@ def tool_image(tool, size=20):
     return icon
 
 
+def color_stripe(color):
+    """A layer's color down the left of its row and its objects' rows, as in Illustrator."""
+    stripe = Gtk.DrawingArea(content_width=4)
+    rgb = tuple(int(color[i:i + 2], 16) / 255 for i in (1, 3, 5))
+    stripe.set_draw_func(lambda _area, cr, _w, _h: (cr.set_source_rgb(*rgb), cr.paint()))
+    return stripe
+
+
+def disclosure_slot(indent, expander=None):
+    """A row's expander, past its indent; empty on an object's row, so the names line up."""
+    slot = Gtk.Box(width_request=26, margin_start=16 * indent)
+    if expander is not None:
+        slot.append(expander)
+    return slot
+
+
 def ribbon_button(tool, label_text, callback, *, tip=''):
     """Icon+label button for the GTK Design command ribbon."""
     button = Gtk.Button()
@@ -768,7 +784,13 @@ class DesignWorkspace:
         panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6,
                         margin_start=8, margin_end=8, margin_top=6, margin_bottom=8)
         header = Gtk.Box(spacing=4)
-        header.append(Gtk.Label(label='Objects', xalign=0, hexpand=True, css_classes=['heading']))
+        # As in Illustrator, one panel holds the layers with their objects nested in them.
+        header.append(Gtk.Label(label='Layers', xalign=0, hexpand=True, css_classes=['heading']))
+        # Labelled, so the button that makes layers stands out among the icon-only ones.
+        self.new_layer_button = ribbon_button(COMMAND_ICONS['new_layer'], 'New Layer',
+                                              lambda *_: self.change_layers(self.new_layer),
+                                              tip='New Layer: added on top; new objects go on it')
+        header.append(self.new_layer_button)
         self.add_button = design_icon_button(COMMAND_ICONS['plus'], size=28, icon_size=16)
         self.add_button.set_tooltip_text(editor_model.ADD_SHAPE_TIP)
         self.add_button.update_property([Gtk.AccessibleProperty.LABEL], ['Add Shape'])
@@ -788,7 +810,10 @@ class DesignWorkspace:
                 ('group_button', 'Group', lambda: self.group_selected()),
                 ('ungroup_button', 'Ungroup', lambda: self.group_selected(release=True)),
                 ('forward', 'Bring Forward', lambda: self.reorder(1)),
-                ('backward', 'Send Backward', lambda: self.reorder(-1))):
+                ('backward', 'Send Backward', lambda: self.reorder(-1)),
+                ('layer_options_button', 'Layer Options…', lambda: self.open_layer_options()),
+                ('move_to_layer_button', 'Move Selection to Current Layer', lambda: self.move_selection_to_layer()),
+                ('delete_layer_button', 'Delete Layer', lambda: self.delete_layer())):
             def activate(_button, command=callback):
                 menu.popdown()
                 command()
@@ -799,11 +824,11 @@ class DesignWorkspace:
         menu.set_child(more_objects)
         options.set_popover(menu)
         header.append(options)
-        panel.append(self.layers_panel())
-        panel.append(Gtk.Separator())
         panel.append(header)
+        self.layer_options_window()
+        self.collapsed_layers = set()
         self.objects = Gtk.ListBox(selection_mode=Gtk.SelectionMode.MULTIPLE, css_classes=['scc-objects-list'])
-        self.objects.update_property([Gtk.AccessibleProperty.LABEL], ['Object list'])
+        self.objects.update_property([Gtk.AccessibleProperty.LABEL], ['Layers and objects'])
         placeholder = Gtk.Label(label='No objects yet. Draw with a tool, click +, or Import.',
                                 margin_top=14, margin_bottom=14, margin_start=8, margin_end=8,
                                 wrap=True, justify=Gtk.Justification.CENTER, css_classes=['dim-label'])
@@ -825,34 +850,38 @@ class DesignWorkspace:
         panel.append(scroller)
         return panel
 
-    # Override fields as the layer panel shows them, in LAYER_OVERRIDES' order.
+    # Override fields as Layer Options shows them, in LAYER_OVERRIDES' order.
     LAYER_OVERRIDE_LABELS = {'force': 'Force', 'speed': 'Speed', 'depth': 'Blade depth', 'passes': 'Passes'}
     LAYER_HOLDERS = (None, 1, 2)
 
-    def layers_panel(self):
-        """Illustrator-style layers. Each sends with its own material, tool
-        holder and overrides; the list order is the cut order, and new objects
-        go on the selected layer."""
+    def layer_options_window(self):
+        """Illustrator's Layer Options for the current layer, in a window of its
+        own: its name, the material it cuts with, tool holder, cut on/off, lock
+        and overrides. A double-click on a layer opens it, as does the menu."""
         self.current_layer = None
-        panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-        header = Gtk.Box(spacing=4)
-        header.append(Gtk.Label(label='Layers', xalign=0, hexpand=True, css_classes=['heading']))
-        new = self.new_layer_button = self.button(header, 'New Layer',
-                                                   lambda *_: self.change_layers(lambda p: self.new_layer(p)))
-        new.add_css_class('flat')
-        panel.append(header)
-        self.layer_rows = Gtk.ListBox(selection_mode=Gtk.SelectionMode.SINGLE, css_classes=['scc-objects-list'])
-        self.layer_rows.set_tooltip_text(DESIGN_HELP['layers'])
-        self.layer_rows.update_property([Gtk.AccessibleProperty.LABEL], ['Layer list'])
-        self.layer_rows.set_placeholder(Gtk.Label(label='No layers. Objects send by their action.',
-                                                  margin_top=6, margin_bottom=6, wrap=True, css_classes=['dim-label']))
-        self.layer_rows.connect('row-selected', self.select_layer)
-        panel.append(self.layer_rows)
-        details = self.layer_details = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, visible=False)
+        self.layer_marks = {}
+        window = self.layer_details = Gtk.Window(title='Layer Options', hide_on_close=True, resizable=False)
+        details = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6,
+                          margin_start=12, margin_end=12, margin_top=12, margin_bottom=12)
         self.layer_name = Gtk.Entry(tooltip_text='Press Enter to rename the layer')
         self.layer_name.update_property([Gtk.AccessibleProperty.LABEL], ['Layer name'])
         self.layer_name.connect('activate', lambda entry: self.edit_layer(name=entry.get_text()))
         details.append(self.layer_name)
+        self.layer_colors = tuple(value for _label, value in editor_model.LAYER_COLORS)
+        self.layer_color_names = Gtk.StringList.new([label for label, _value in editor_model.LAYER_COLORS])
+        self.layer_color = Gtk.DropDown(model=self.layer_color_names, hexpand=True,
+                                        tooltip_text="Color of the layer's rows and its selected objects")
+        self.layer_color.update_property([Gtk.AccessibleProperty.LABEL], ['Layer color'])
+        self.layer_color.connect('notify::selected', lambda drop, _p: self.edit_layer(
+            color=self.layer_colors[drop.get_selected()]))
+        self.layer_color_swatch = Gtk.DrawingArea(content_width=16, content_height=16, valign=Gtk.Align.CENTER)
+        self.layer_color_swatch.set_draw_func(lambda _area, cr, _w, _h: (
+            cr.set_source_rgb(*(int(self.layer_colors[self.layer_color.get_selected()][i:i + 2], 16) / 255
+                                for i in (1, 3, 5))), cr.paint()))
+        color_row = Gtk.Box(spacing=6)
+        color_row.append(self.layer_color_swatch)
+        color_row.append(self.layer_color)
+        details.append(color_row)
         self.layer_materials = ('', *sorted(presets.all_presets(self.cutter.name)))
         # The materials saved for this Design's cutter; Send flags one another cutter lacks.
         self.layer_material_names = Gtk.StringList.new(["Send's current settings", *self.layer_materials[1:]])
@@ -885,19 +914,18 @@ class DesignWorkspace:
             row.append(value)
             details.append(row)
             self.layer_overrides[field] = (use, value)
+        self.layer_lock = Gtk.CheckButton(label='Lock this layer')
+        self.layer_lock.connect('toggled', lambda check: self.edit_layer(locked=check.get_active()))
+        details.append(self.layer_lock)
         actions_row = Gtk.Box(spacing=4)
-        here = self.move_to_layer_button = self.button(actions_row, 'Move Selection Here',
-                                                       lambda *_: self.move_selection_to_layer())
-        here.set_tooltip_text(DESIGN_HELP['move_selection_here'])
         for label, tip, step in (('Up', 'Cut this layer earlier', -1), ('Down', 'Cut this layer later', 1)):
             self.button(actions_row, label, lambda *_, s=step: self.change_layers(
                 lambda p: editor_model.move_layer(p, self.current_layer, s))).set_tooltip_text(tip)
-        remove = self.button(actions_row, 'Remove', lambda *_: self.change_layers(
-            lambda p: editor_model.remove_layer(p, self.current_layer)))
-        remove.set_tooltip_text('Remove the layer; its objects stay, on no layer')
+        remove = self.button(actions_row, 'Delete Layer', lambda *_: self.delete_layer())
+        remove.set_tooltip_text('Delete the layer and its objects. Undo restores them.')
         details.append(actions_row)
-        panel.append(details)
-        return panel
+        self.button(details, 'Close', lambda *_: window.set_visible(False))
+        window.set_child(details)
 
     def new_layer(self, project):
         project, self.current_layer = editor_model.add_layer(project)
@@ -909,15 +937,14 @@ class DesignWorkspace:
             project = change(self.project)
         except ValueError as error:
             self.show_message(str(error), level='warning')
-            self.refresh_layers()
+            self.load_layer_options()
             return
+        old = self.project
         self.history.commit(project)
-        # Hiding or locking a layer lets go of its objects.
-        self.refresh_objects(tuple(i for i in self.selected_indices()
-                                   if editor_model.selectable(project, project.shapes[i])))
+        self.refresh_objects(editor_model.kept_selection(old, project, self.selected_indices()))
 
     def edit_layer(self, **changes):
-        if self.loading or self.current_layer is None:
+        if self.current_layer is None or self.loading:
             return
         if 'name' in changes:
             changes['name'] = changes['name'].strip()
@@ -947,62 +974,92 @@ class DesignWorkspace:
             return
         self.change_layers(lambda p: editor_model.move_to_layer(p, indices, self.current_layer))
 
-    def select_layer(self, _list, row):
-        if self.loading:
+    def open_layer_options(self, name=None):
+        if name is not None:
+            self.set_current_layer(name)
+        if self.current_layer is None:
+            self.show_message('Choose a layer first.', level='warning')
             return
-        self.current_layer = getattr(row, '_layer_name', None)
-        self.refresh_layers()
+        self.load_layer_options()
+        root = self.objects.get_root()
+        if isinstance(root, Gtk.Window):
+            self.layer_details.set_transient_for(root)
+        self.layer_details.present()
 
-    def refresh_layers(self):
+    def set_current_layer(self, name):
+        """The layer new objects go on, marked in the panel as Illustrator marks it."""
+        if name == self.current_layer:
+            return
+        self.current_layer = name
+        for layer, mark in self.layer_marks.items():
+            mark.set_opacity(1 if layer == name else 0)
+        self.load_layer_options()
+
+    def delete_layer(self):
+        name = self.current_layer
+        count = sum(editor_model.layer_of(self.project, shape) == name for shape in self.project.shapes)
+        self.change_layers(lambda p: editor_model.remove_layer(p, name))
+        if name not in {layer.name for layer in editor_model.layer_list(self.project)}:
+            self.show_message(f"Deleted {name} and its {count} object{'s' if count != 1 else ''}. "
+                              'Undo restores them.')
+
+    def drop_on_layer(self, name, value):
+        """Something dragged onto a layer's row: objects join that layer, and a
+        dragged layer takes its place in the list (its cut order)."""
+        if isinstance(value, str):
+            names = [layer.name for layer in editor_model.layer_list(self.project)]
+            if value not in names or value == name:
+                return False
+            position = names.index(name)
+            self.change_layers(lambda p: editor_model.place_layer(p, value, position))
+            return True
+        indices = self.selected_indices()
+        if value not in indices:
+            indices = (value,)
+        if not 0 <= value < len(self.project.shapes) or self.refuse_locked(indices):
+            return False
+        self.drop_into_layer(indices, name, None)
+        return True
+
+    def drop_into_layer(self, indices, layer, spot):
+        try:
+            project, selected = editor_model.drop_objects(self.project, indices, layer, spot)
+        except ValueError as error:
+            self.show_message(str(error), level='warning')
+            return
+        self.history.commit(project)
+        self.set_current_layer(layer)
+        self.refresh_objects(selected)
+
+    def load_layer_options(self):
+        """Fill Layer Options from the current layer."""
+        current = next((layer for layer in editor_model.layer_list(self.project) if layer.name == self.current_layer), None)
+        if current is None:
+            self.layer_details.set_visible(False)
+            return
         previous, self.loading = self.loading, True
         try:
-            layers = editor_model.layer_list(self.project)
-            if self.current_layer not in {layer.name for layer in layers}:
-                self.current_layer = None
-            while (row := self.layer_rows.get_row_at_index(0)) is not None:
-                self.layer_rows.remove(row)
-            for layer in layers:
-                box = Gtk.Box(spacing=4, margin_top=2, margin_bottom=2, margin_start=4, margin_end=6)
-                visible = Gtk.ToggleButton(icon_name='view-reveal-symbolic' if layer.visible else 'view-conceal-symbolic',
-                                           active=layer.visible, css_classes=['flat', 'scc-object-visibility'],
-                                           tooltip_text='Hide layer' if layer.visible else 'Show layer')
-                visible.update_property([Gtk.AccessibleProperty.LABEL], [f'Visibility of layer {layer.name}'])
-                visible.connect('toggled', lambda button, name=layer.name: self.change_layers(
-                    lambda p: editor_model.update_layer(p, name, visible=button.get_active())))
-                box.append(visible)
-                lock = design_icon_button(COMMAND_ICONS['lock' if layer.locked else 'unlock'], toggle=True,
-                                          size=24, icon_size=14)
-                lock.set_active(layer.locked)
-                lock.add_css_class('scc-object-lock')
-                lock.set_tooltip_text('Unlock layer' if layer.locked else 'Lock layer')
-                lock.update_property([Gtk.AccessibleProperty.LABEL], [f'Lock layer {layer.name}'])
-                lock.connect('toggled', lambda button, name=layer.name: self.change_layers(
-                    lambda p: editor_model.update_layer(p, name, locked=button.get_active())))
-                box.append(lock)
-                box.append(Gtk.Label(label=layer.name, xalign=0, hexpand=True, ellipsize=Pango.EllipsizeMode.END))
-                box.append(Gtk.Label(label=editor_model.layer_summary(layer), xalign=1,
-                                     ellipsize=Pango.EllipsizeMode.END, css_classes=['dim-label']))
-                row = Gtk.ListBoxRow(child=box)
-                row._layer_name = layer.name
-                self.layer_rows.append(row)
-                if layer.name == self.current_layer:
-                    self.layer_rows.select_row(row)
-            current = next((layer for layer in layers if layer.name == self.current_layer), None)
-            self.layer_details.set_visible(current is not None)
-            if current is not None:
-                self.layer_name.set_text(current.name)
-                if current.material not in self.layer_materials:  # from a file: show it, never a stand-in
-                    self.layer_materials += (current.material,)
-                    self.layer_material_names.append(f'{current.material} (not saved here)')
-                self.layer_material.set_selected(self.layer_materials.index(current.material))
-                self.layer_holder.set_selected(self.LAYER_HOLDERS.index(current.holder))
-                self.layer_cut.set_active(current.cut)
-                chosen = dict(current.overrides)
-                for field, (use, value) in self.layer_overrides.items():
-                    use.set_active(field in chosen)
-                    value.set_sensitive(field in chosen)
-                    if field in chosen:
-                        value.set_value(chosen[field])
+            self.layer_details.set_title(f'Layer Options — {current.name}')
+            self.layer_name.set_text(current.name)
+            color = editor_model.layer_color(current)
+            if color not in self.layer_colors:   # from a file: show it as it is
+                self.layer_colors += (color,)
+                self.layer_color_names.append(f'Custom ({color})')
+            self.layer_color.set_selected(self.layer_colors.index(color))
+            self.layer_color_swatch.queue_draw()
+            if current.material not in self.layer_materials:  # from a file: show it, never a stand-in
+                self.layer_materials += (current.material,)
+                self.layer_material_names.append(f'{current.material} (not saved here)')
+            self.layer_material.set_selected(self.layer_materials.index(current.material))
+            self.layer_holder.set_selected(self.LAYER_HOLDERS.index(current.holder))
+            self.layer_cut.set_active(current.cut)
+            self.layer_lock.set_active(current.locked)
+            chosen = dict(current.overrides)
+            for field, (use, value) in self.layer_overrides.items():
+                use.set_active(field in chosen)
+                value.set_sensitive(field in chosen)
+                if field in chosen:
+                    value.set_value(chosen[field])
         finally:
             self.loading = previous
 
@@ -2181,8 +2238,8 @@ class DesignWorkspace:
         self.action.connect('notify::selected', self.change_action)
         inspector.append(self.action)
         self.heading(inspector, 'Layer')
-        self.object_layers = ('',)
-        self.object_layer_names = Gtk.StringList.new(['No layer'])
+        self.object_layers = ()
+        self.object_layer_names = Gtk.StringList.new([])
         self.object_layer = Gtk.DropDown(model=self.object_layer_names)
         self.object_layer.set_tooltip_text(DESIGN_HELP['object_layer'])
         self.object_layer.update_property([Gtk.AccessibleProperty.LABEL], ['Layer'])
@@ -2329,6 +2386,8 @@ class DesignWorkspace:
             entry = getattr(row, '_object_entry', None)
             if not entry:
                 chosen.add(row.get_index())
+            elif entry[0] == 'layer':   # a layer row targets the layer; it selects no objects
+                continue
             elif entry[0] == 'group':
                 chosen.update(entry[2])
             else:
@@ -2355,7 +2414,9 @@ class DesignWorkspace:
         row = self.objects.get_row_at_y(int(y))
         if row is not None and not row.is_selected():
             entry = getattr(row, '_object_entry', None)
-            if entry:
+            if entry and entry[0] == 'layer':
+                self.set_current_layer(entry[1])
+            elif entry:
                 self.set_selection(entry[2] if entry[0] == 'group' else (entry[1],))
             else:
                 self.set_selection((row.get_index(),))
@@ -2382,8 +2443,13 @@ class DesignWorkspace:
         selected = self.selected_indices()
         if source_index not in selected:
             selected = (source_index,)
-        shapes, selection = editor_model.reorder_objects(self.project.shapes, selected, target)
-        self.commit(shapes, selection)
+        if self.refuse_locked(selected):
+            return False
+        # Dropped among another layer's objects, they join that layer there, as in Illustrator.
+        anchor = entry[2][0] if entry and entry[0] == 'group' else entry[1] if entry and entry[0] == 'shape' else None
+        layer = (editor_model.layer_of(self.project, self.project.shapes[anchor]) if anchor is not None
+                 else self.current_layer)
+        self.drop_into_layer(selected, layer, target)
         return True
 
     def set_object_visibility(self, targets, visible, toggle=None):
@@ -2400,7 +2466,7 @@ class DesignWorkspace:
             while row is not None:
                 entry = getattr(row, '_object_entry', None)
                 if entry and entry[0] == 'shape' and entry[1] == index:
-                    row.get_child().get_first_child().grab_focus()
+                    row.get_child().get_first_child().get_next_sibling().grab_focus()   # past the color stripe
                     break
                 row = row.get_next_sibling()
 
@@ -2490,16 +2556,26 @@ class DesignWorkspace:
     def refresh_objects(self, selection=()):
         self.loading = True
         self.refresh_page()
-        self.refresh_layers()
         self.loading = True
-        shapes = self.project.shapes
+        project = self.project
+        shapes = project.shapes
         active_groups = {shape.group for shape in shapes if shape.group is not None}
         self.collapsed_groups &= active_groups
+        layers = editor_model.layer_list(project)
+        self.collapsed_layers &= {layer.name for layer in layers}
+        if self.current_layer not in {layer.name for layer in layers}:   # new objects always have a layer
+            self.current_layer = layers[0].name
+        self.layer_marks = {}
         while (row := self.objects.get_row_at_index(0)) is not None:
             self.objects.remove(row)
-        for entry in editor_model.object_rows(shapes, self.collapsed_groups):
+        for entry in editor_model.layer_rows(project, self.collapsed_layers, self.collapsed_groups):
+            if entry[0] == 'layer':
+                layer = next(layer for layer in layers if layer.name == entry[1])
+                color = editor_model.layer_color(layer)
+                self.objects.append(self.layer_row(layer, entry))
+                continue
             if entry[0] == 'group':
-                _, gid, members = entry
+                _, gid, members, depth = entry
                 collapsed = gid in self.collapsed_groups
                 all_locked = all(shapes[m].locked for m in members)
                 any_visible = any(shapes[m].visible for m in members)
@@ -2507,13 +2583,13 @@ class DesignWorkspace:
                 label = f'Group {gid} ({count})'
                 box = Gtk.Box(spacing=4, margin_top=2, margin_bottom=2, margin_start=4, margin_end=6,
                               tooltip_text=label + (' · Locked' if all_locked else ''))
+                box.append(color_stripe(color))
                 expander = Gtk.Button(icon_name='pan-end-symbolic' if collapsed else 'pan-down-symbolic',
                                       css_classes=['flat', 'scc-object-visibility'],
                                       tooltip_text='Expand group' if collapsed else 'Collapse group')
                 expander.update_property([Gtk.AccessibleProperty.LABEL],
                                          [f"{'Expand' if collapsed else 'Collapse'} Group {gid}"])
                 expander.connect('clicked', lambda _b, group_id=gid: self.toggle_group_collapsed(group_id))
-                box.append(expander)
                 visible = Gtk.ToggleButton(icon_name='view-reveal-symbolic' if any_visible else 'view-conceal-symbolic',
                                            active=any_visible, css_classes=['flat', 'scc-object-visibility'])
                 visible.update_property([Gtk.AccessibleProperty.LABEL], [f'Visibility of Group {gid}'])
@@ -2530,6 +2606,7 @@ class DesignWorkspace:
                 lock_btn.connect('toggled', lambda button, group_members=members:
                                  self.set_object_locked(group_members, button.get_active()))
                 box.append(lock_btn)
+                box.append(disclosure_slot(depth, expander))
                 box.append(tool_image(COMMAND_ICONS['group'], 16))
                 box.append(Gtk.Label(label=label, xalign=0, hexpand=True, ellipsize=Pango.EllipsizeMode.END))
                 list_row = Gtk.ListBoxRow(child=box)
@@ -2545,8 +2622,9 @@ class DesignWorkspace:
             # The layer's eye and lock sit over the object's own, which stay as set.
             layer_note = ((' · Layer hidden' if obj.visible and not editor_model.shown(self.project, obj) else '') +
                           (' · Layer locked' if not obj.locked and editor_model.locked(self.project, obj) else ''))
-            box = Gtk.Box(spacing=5, margin_top=2, margin_bottom=2, margin_start=20 if indent else 6, margin_end=6,
+            box = Gtk.Box(spacing=4, margin_top=2, margin_bottom=2, margin_start=4, margin_end=6,
                           tooltip_text=f'{name}\n{tooltip}' + (' · Locked' if obj.locked else '') + layer_note)
+            box.append(color_stripe(color))
             visible = Gtk.ToggleButton(icon_name='view-reveal-symbolic' if obj.visible else 'view-conceal-symbolic',
                                        active=obj.visible, css_classes=['flat', 'scc-object-visibility'])
             visible.update_property([Gtk.AccessibleProperty.LABEL], [f'Visibility of {name}'])
@@ -2563,6 +2641,7 @@ class DesignWorkspace:
             lock_btn.update_property([Gtk.AccessibleProperty.LABEL], [f'Lock {name}'])
             lock_btn.connect('toggled', lambda button, index=i: self.set_object_locked(index, button.get_active()))
             box.append(lock_btn)
+            box.append(disclosure_slot(indent))
             box.append(tool_image(OBJECT_ICONS.get(obj.kind, COMMAND_ICONS['path']), 16))
             name_label = Gtk.EditableLabel(text=name, hexpand=True)
             name_label.update_property([Gtk.AccessibleProperty.LABEL], [name + layer_note])
@@ -2584,6 +2663,66 @@ class DesignWorkspace:
             self.objects.append(list_row)
         self.loading = False
         self.set_selection(selection)
+        self.load_layer_options()
+
+    def layer_row(self, layer, entry):
+        """A layer's row in the panel: disclosure, eye, lock, name, what it cuts
+        with and the current-layer mark. Objects dropped on it join it; a layer
+        dropped on it takes its place; a double-click opens Layer Options."""
+        name = layer.name
+        collapsed = name in self.collapsed_layers
+        box = Gtk.Box(spacing=4, margin_top=2, margin_bottom=2, margin_start=4, margin_end=6,
+                      tooltip_text=f'{name} · {editor_model.layer_summary(layer)}\n'
+                                   'Double-click to open Layer Options. Drag objects here to move them to this layer.')
+        expander = Gtk.Button(icon_name='pan-end-symbolic' if collapsed else 'pan-down-symbolic',
+                              css_classes=['flat', 'scc-object-visibility'],
+                              tooltip_text='Expand layer' if collapsed else 'Collapse layer')
+        expander.update_property([Gtk.AccessibleProperty.LABEL], [f"{'Expand' if collapsed else 'Collapse'} layer {name}"])
+        expander.connect('clicked', lambda *_: (self.collapsed_layers.symmetric_difference_update({name}),
+                                                self.refresh_objects(self.selected_indices())))
+        box.append(color_stripe(editor_model.layer_color(layer)))
+        visible = Gtk.ToggleButton(icon_name='view-reveal-symbolic' if layer.visible else 'view-conceal-symbolic',
+                                   active=layer.visible, css_classes=['flat', 'scc-object-visibility'],
+                                   tooltip_text='Hide layer' if layer.visible else 'Show layer')
+        visible.update_property([Gtk.AccessibleProperty.LABEL], [f'Visibility of layer {name}'])
+        visible.connect('toggled', lambda button: self.change_layers(
+            lambda p: editor_model.update_layer(p, name, visible=button.get_active())))
+        box.append(visible)
+        lock = design_icon_button(COMMAND_ICONS['lock' if layer.locked else 'unlock'], toggle=True, size=24, icon_size=14)
+        lock.set_active(layer.locked)
+        lock.add_css_class('scc-object-lock')
+        if layer.locked:
+            lock.add_css_class('locked')
+        lock.set_tooltip_text('Unlock layer' if layer.locked else 'Lock layer')
+        lock.update_property([Gtk.AccessibleProperty.LABEL], [f'Lock layer {name}'])
+        lock.connect('toggled', lambda button: self.change_layers(
+            lambda p: editor_model.update_layer(p, name, locked=button.get_active())))
+        box.append(lock)
+        box.append(disclosure_slot(0, expander))
+        box.append(tool_image(COMMAND_ICONS['layer'], 16))
+        box.append(Gtk.Label(label=name, xalign=0, hexpand=True, ellipsize=Pango.EllipsizeMode.END,
+                             css_classes=['heading']))
+        box.append(Gtk.Label(label=editor_model.layer_summary(layer), xalign=1, ellipsize=Pango.EllipsizeMode.END,
+                             css_classes=['dim-label', 'caption']))
+        # Illustrator marks the current layer, the one new objects go on, at the row's right.
+        mark = Gtk.Label(label='◂', css_classes=['accent'], opacity=1 if name == self.current_layer else 0,
+                         tooltip_text='The current layer: new objects go here')
+        self.layer_marks[name] = mark
+        box.append(mark)
+        source = Gtk.DragSource(actions=Gdk.DragAction.MOVE)
+        source.connect('prepare', lambda *_: Gdk.ContentProvider.new_for_value(name))
+        box.add_controller(source)
+        target = Gtk.DropTarget.new(GObject.TYPE_NONE, Gdk.DragAction.MOVE)
+        target.set_gtypes([GObject.TYPE_INT, GObject.TYPE_STRING])
+        target.connect('drop', lambda action, value, *_: bool(action.get_current_drop().get_drag())
+                       and self.drop_on_layer(name, value))
+        box.add_controller(target)
+        double = Gtk.GestureClick()
+        double.connect('pressed', lambda _g, presses, *_: presses == 2 and self.open_layer_options(name))
+        box.add_controller(double)
+        row = Gtk.ListBoxRow(child=box)
+        row._object_entry = entry
+        return row
 
     def refresh_page(self):
         previous, self.loading = self.loading, True
@@ -2688,6 +2827,14 @@ class DesignWorkspace:
         if self.loading:
             return
         indices = self.selected_indices()
+        layer_rows = [row._object_entry[1] for row in self.objects.get_selected_rows()
+                      if getattr(row, '_object_entry', ('',))[0] == 'layer']
+        if layer_rows:
+            self.set_current_layer(layer_rows[0])
+        elif indices and indices != getattr(self, '_layer_selection', ()):
+            # A newly selected object makes its layer the current one, as in Illustrator.
+            self.set_current_layer(editor_model.layer_of(self.project, self.project.shapes[indices[0]]))
+        self._layer_selection = indices
         shapes = self.project.shapes
         obj = shapes[indices[0]] if len(indices) == 1 else None
         can_trace = bool(obj and obj.sticker)
@@ -2780,10 +2927,10 @@ class DesignWorkspace:
         object_actions = {shapes[index].action for index in indices}
         self.action.set_selected(ACTIONS.index(object_actions.pop()) if len(object_actions) == 1
                                  else Gtk.INVALID_LIST_POSITION)
-        self.object_layers = ('', *(layer.name for layer in editor_model.layer_list(self.project)))
-        self.object_layer_names.splice(0, self.object_layer_names.get_n_items(),
-                                       ['No layer', *self.object_layers[1:]])
-        on = {shapes[index].layer.strip() for index in indices}
+        layers = editor_model.layer_list(self.project)
+        self.object_layers = tuple(layer.name for layer in layers)
+        self.object_layer_names.splice(0, self.object_layer_names.get_n_items(), list(self.object_layers))
+        on = {editor_model.layer_of(self.project, shapes[index], layers) for index in indices}
         self.object_layer.set_selected(self.object_layers.index(next(iter(on)))
                                        if len(on) == 1 and next(iter(on)) in self.object_layers
                                        else Gtk.INVALID_LIST_POSITION)
@@ -2867,8 +3014,9 @@ class DesignWorkspace:
         existing = {id(shape) for shape in self.history.current.shapes}
         fresh = [i for i, shape in enumerate(shapes) if id(shape) not in existing and not shape.layer]
         refusal = None
-        if (getattr(self, 'current_layer', None) and len(shapes) > len(self.history.current.shapes) and fresh and
-                self.current_layer in {layer.name for layer in editor_model.layer_list(project)}):
+        # Only once layers are written out: until then a new object naming none is on Layer 1 already.
+        if (project.layers and getattr(self, 'current_layer', None) and len(shapes) > len(self.history.current.shapes)
+                and fresh and self.current_layer in {layer.name for layer in project.layers}):
             # New objects join the chosen layer, unless it is hidden or locked: then they would vanish or be stuck.
             refusal = editor_model.layer_refusal(project, self.current_layer)
             if refusal is None:
@@ -2937,12 +3085,12 @@ class DesignWorkspace:
             self.change_properties(action=ACTIONS[picker.get_selected()])
 
     def change_object_layer(self, picker, *_args):
-        """Properties → Layer: put the selection on a layer, or on none."""
+        """Properties → Layer: put the selection on a layer."""
         position = picker.get_selected()
         if self.loading or position >= len(self.object_layers):
             return
         name = self.object_layers[position]
-        if name and (refusal := editor_model.layer_refusal(self.project, name)):
+        if (refusal := editor_model.layer_refusal(self.project, name)):
             self.select_shape()   # back to the layer it is on
             self.show_message(refusal, level='warning')
             return

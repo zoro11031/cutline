@@ -96,11 +96,11 @@ QToolButton[role="designRibbon"], QToolButton[role="designRibbonMenu"], QToolBut
     background: @input_bg;
     border: 1px solid @hairline;
     border-radius: 4px;
-    padding: 4px 8px;
-    min-height: 28px;
+    padding: 2px 8px;
+    min-height: 24px;   /* as tall as the ribbon's icon buttons, so a selection never makes the ribbon taller */
 }
 QToolButton[role="designRibbonMenu"], QToolButton[role="compactMenu"] {
-    padding: 4px 20px 4px 8px;
+    padding: 2px 20px 2px 8px;
 }
 QToolButton[role="designRibbonMenu"]::menu-indicator, QToolButton[role="compactMenu"]::menu-indicator {
     subcontrol-origin: padding;

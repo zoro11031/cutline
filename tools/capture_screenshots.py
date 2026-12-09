@@ -131,12 +131,13 @@ def capture_all():
         outlines = tuple(editor_model.Shape("Rounded rectangle", c.x, c.y, c.w, c.h, radius=3, layer="Die cut")
                          for c in win.job.grid.cards)
         kiss = tuple(editor_model.Shape("Rounded rectangle", c.x + 6, c.y + 6, c.w - 12, c.h * 0.5, radius=2,
-                                        layer="Kiss cut") for c in win.job.grid.cards)
+                                        layer="Kiss cut") for c in win.job.grid.cards[:3])
         layers = (editor_model.Layer("Kiss cut", material="Clear Sticker Paper", overrides=(("force", 7),)),
                   editor_model.Layer("Die cut", material="Cardstock", holder=2),
                   editor_model.Layer("Print only", cut=False))
         design.replace_document(dataclasses.replace(design.project, shapes=kiss + outlines, layers=layers))
         design.current_layer = "Kiss cut"
+        design.collapsed_layers = {"Die cut"}   # so the panel shows every layer and one opened
         design.refresh(())
         design.open_layer_options()
         app.processEvents()

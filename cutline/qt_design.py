@@ -10,7 +10,8 @@ from math import dist
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QSignalBlocker, QPointF, QRect, QRectF, QSize, Qt, Signal, QTimer
-from PySide6.QtGui import QAction, QBrush, QColor, QImage, QKeySequence, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap, QTransform
+from PySide6.QtGui import (QAction, QBrush, QColor, QIcon, QImage, QKeySequence, QLinearGradient, QPainter, QPainterPath, QPen,
+                           QPixmap, QPolygonF, QTransform)
 from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QApplication, QCheckBox, QColorDialog, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
                                QFileDialog, QFormLayout, QFrame, QGridLayout, QHBoxLayout, QInputDialog, QLabel, QLayout, QLineEdit, QListWidget,
                                QListWidgetItem, QMenu, QMessageBox, QPlainTextEdit, QSizePolicy, QSpinBox, QSplitter,
@@ -53,6 +54,7 @@ class ObjectRowDelegate(QStyledItemDelegate):
     ICON_WIDTH = 22
     INDENT_WIDTH = 16
     DISCLOSURE_WIDTH = 16
+    STRIPE_WIDTH = 4   # the layer's color, down the left of its row and its objects' rows
 
     def sizeHint(self, option, index):
         hint = super().sizeHint(option, index)
@@ -61,19 +63,16 @@ class ObjectRowDelegate(QStyledItemDelegate):
 
     @classmethod
     def hit_rects(cls, row_rect: QRect, meta: dict):
-        x = row_rect.left() + 6
-        if meta.get("indent"):
-            x += cls.INDENT_WIDTH
+        x = row_rect.left() + 6 + cls.STRIPE_WIDTH
         cy = row_rect.top()
         h = row_rect.height()
-        disclosure = QRect()
-        if meta.get("is_group"):
-            disclosure = QRect(x, cy, cls.DISCLOSURE_WIDTH, h)
-            x += cls.DISCLOSURE_WIDTH
+        # As in Illustrator, eye and lock keep their columns and the rest indents under its layer.
         eye = QRect(x, cy, cls.EYE_WIDTH, h)
         x += cls.EYE_WIDTH + 2
         lock = QRect(x, cy, cls.LOCK_WIDTH, h)
-        x += cls.LOCK_WIDTH + 4
+        x += cls.LOCK_WIDTH + 4 + cls.INDENT_WIDTH * int(meta.get("indent") or 0)
+        disclosure = QRect(x, cy, cls.DISCLOSURE_WIDTH, h) if meta.get("is_group") else QRect()
+        x += cls.DISCLOSURE_WIDTH
         icon = QRect(x, cy, cls.ICON_WIDTH, h)
         x += cls.ICON_WIDTH + 4
         text = QRect(x, cy, max(20, row_rect.right() - x - 6), h)
@@ -104,6 +103,9 @@ class ObjectRowDelegate(QStyledItemDelegate):
         opt.features &= ~QStyleOptionViewItem.ViewItemFeature.HasDisplay
         style = opt.widget.style() if opt.widget else QApplication.style()
         style.drawControl(QStyle.ControlElement.CE_ItemViewItem, opt, painter, opt.widget)
+        if meta.get("color"):
+            painter.fillRect(QRect(opt.rect.left() + 2, opt.rect.top() + 1, self.STRIPE_WIDTH,
+                                   opt.rect.height() - 2), QColor(meta["color"]))
 
         disclosure, eye, lock, icon_rect, text_rect = self.hit_rects(opt.rect, meta)
         palette = opt.palette
@@ -131,12 +133,24 @@ class ObjectRowDelegate(QStyledItemDelegate):
         self._draw_tool_glyph(painter, lock, lock_tool, lock_color, size=15)
 
         kind = meta.get("kind", "Path")
-        type_tool = COMMAND_ICONS["group"] if meta.get("is_group") else OBJECT_ICONS.get(kind, COMMAND_ICONS["path"])
+        type_tool = (COMMAND_ICONS["layer"] if meta.get("is_layer") else COMMAND_ICONS["group"] if meta.get("is_group")
+                     else OBJECT_ICONS.get(kind, COMMAND_ICONS["path"]))
         self._draw_tool_glyph(painter, icon_rect, type_tool, base_ink if visible else dim_ink, size=15)
 
         # Keep Visibility, Locking, and Cut-action states semantically distinct
         tag = "No cut" if action == "None" else ("Score" if action == "Score" else "")
-        if tag and not meta.get("is_group"):
+        if meta.get("is_layer"):
+            tag = meta.get("tag", "")
+            # Illustrator marks the current layer, the one new objects go on, at the row's right.
+            if getattr(opt.widget, "current_layer", None) == meta.get("layer"):
+                mark = QRect(opt.rect.right() - 14, opt.rect.top(), 10, opt.rect.height())
+                cy = mark.center().y()
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(accent)
+                painter.drawPolygon(QPolygonF([QPointF(mark.right(), cy - 5), QPointF(mark.left(), cy),
+                                               QPointF(mark.right(), cy + 5)]))
+                text_rect = QRect(text_rect.left(), text_rect.top(), text_rect.width() - 16, text_rect.height())
+        if tag and (meta.get("is_layer") or not meta.get("is_group")):
             tag_font = opt.font
             tag_font.setPointSizeF(max(7.5, tag_font.pointSizeF() * 0.85))
             painter.setFont(tag_font)
@@ -186,6 +200,7 @@ class ObjectRowDelegate(QStyledItemDelegate):
 
 class ObjectsList(QListWidget):
     reordered = Signal(int)
+    layer_dropped = Signal(object)
     eye_clicked = Signal(object)
     lock_clicked = Signal(object)
     disclosure_clicked = Signal(object)
@@ -200,6 +215,7 @@ class ObjectsList(QListWidget):
         self._delegate = ObjectRowDelegate(self)
         self.setItemDelegate(self._delegate)
         self._delegate.commitData.connect(self._on_inline_commit)
+        self.current_layer = None   # the Design's current layer, marked on its row
 
     def _on_inline_commit(self, editor):
         item = self.currentItem()
@@ -256,16 +272,28 @@ class ObjectsList(QListWidget):
             event.accept()
 
     def dropEvent(self, event):
+        # Both drops below report IgnoreAction: the panel rebuilds itself from the project on
+        # their signals, and a MoveAction makes startDrag remove the selected rows (the moved objects) too.
         if event.source() is not self:
             event.ignore()
             return
         where = event.position().toPoint()
         item = self.itemAt(where)
+        meta = item.data(OBJECT_META_ROLE) or {} if item is not None else {}
+        dragging_layers = any((it.data(OBJECT_META_ROLE) or {}).get("is_layer") for it in self.selectedItems())
+        rect = self.visualItemRect(item) if item is not None else None
+        # Objects dropped on the middle of a layer's row join that layer, as in Illustrator.
+        if (meta.get("is_layer") and not dragging_layers
+                and rect.top() + rect.height() / 4 <= where.y() <= rect.bottom() - rect.height() / 4):
+            event.setDropAction(Qt.DropAction.IgnoreAction)
+            event.accept()
+            self.layer_dropped.emit(item)
+            return
         if item is None:
             destination = self.count()
         else:
             destination = self.row(item) + (where.y() >= self.visualItemRect(item).center().y())
-        event.setDropAction(Qt.DropAction.MoveAction)
+        event.setDropAction(Qt.DropAction.IgnoreAction)
         event.accept()
         self.reordered.emit(destination)
 
@@ -282,9 +310,14 @@ class CommandStrip(QFrame):
         policy.setHeightForWidth(True)
         self.setSizePolicy(policy)
 
+    def side_by_side(self, width):
+        # The options' fields shrink toward their minimum before they need a row of their own, so a
+        # selection only stacks the strip, pushing every panel down, when even that cannot fit.
+        return self.document.sizeHint().width() + self.options.minimumSizeHint().width() <= width
+
     def heightForWidth(self, width):
         first, second = self.document.sizeHint(), self.options.sizeHint()
-        if first.width() + second.width() <= width:
+        if self.side_by_side(width):
             return max(first.height(), second.height())
         return first.height() + second.height()
 
@@ -297,7 +330,7 @@ class CommandStrip(QFrame):
     def arrange(self):
         width = self.width()
         first, second = self.document.sizeHint(), self.options.sizeHint()
-        if first.width() + second.width() <= width:
+        if self.side_by_side(width):
             self.document.setGeometry(0, 0, first.width(), self.height())
             self.options.setGeometry(first.width(), 0, width - first.width(), self.height())
         else:
@@ -504,7 +537,8 @@ class Canvas(SheetView):
         if handle is None:
             return
         scale = self.transform().m11()
-        outline = accent_color(self.palette()).name()
+        outline = (model.selection_color(self.design.project, self.design.selection())
+                   or accent_color(self.palette()).name())
         painter.save()
         painter.setPen(pen(outline, 1.3 / scale, dashed=True))
         painter.setBrush(Qt.BrushStyle.NoBrush)
@@ -822,7 +856,7 @@ class Canvas(SheetView):
                 scene.addRect(border, pen("#be404a"))
         selection = [] if self.edit == "draw" else list(editor.selection())
         point_edit = editor.tool.currentData() == "Point Edit"
-        accent = accent_color(self.palette()).name()
+        colors = model.object_colors(project) if selection else ()
         for index, shape in enumerate(project.shapes):
             if not model.shown(project, shape):
                 continue
@@ -836,7 +870,7 @@ class Canvas(SheetView):
                 item.setTransform(QTransform((rx - x) / pixmap.width(), (ry - y) / pixmap.width(),
                                              (bx - x) / pixmap.height(), (by - y) / pixmap.height(), x, y))
                 if index in selection:
-                    draw_path(scene, shape.frame(), pen(accent, dashed=True))
+                    draw_path(scene, shape.frame(), pen(colors[index], dashed=True))
                     if self.trace_preview_wanted(selection):
                         try:
                             overlay = _trace_preview(shape.sticker, self.trace_area, editor.trace_threshold.value(),
@@ -850,7 +884,8 @@ class Canvas(SheetView):
                                                          (bx - x) / overlay.height(), (by - y) / overlay.height(),
                                                          x, y))
             selected = index in selection and not (point_edit and path_edit.editable(shape))
-            color = accent if selected else shape.stroke or {1: "#b2323a", 2: "#244b9a"}.get(shape.holder, "#313945")
+            color = (colors[index] if selected
+                     else shape.stroke or {1: "#b2323a", 2: "#244b9a"}.get(shape.holder, "#313945"))
             fill = fill_brush(shape) if shape.closed and (shape.fill or shape.pattern) else Qt.BrushStyle.NoBrush
             line = pen(color, shape.line_width_mm, dashed=shape.action == "Score" or shape.line_style == "dashed")
             if shape.line_style == "dotted":
@@ -1654,6 +1689,7 @@ class Design(QWidget):
         self._user_split = self._ui_state["sidebar_split_user"]
         self._saved_split_ratio = self._ui_state["properties_ratio"]
         self.collapsed_groups = set()
+        self.collapsed_layers = set()
         self.on_review = review
         self.last_marks = project.registration or model.Registration.from_marks(
             regmarks.marks(project.width, project.height))
@@ -2619,7 +2655,7 @@ class Design(QWidget):
         cutting = panel.form()
         self.action = cutting.choice("Action", ACTION_LABELS, changed=self.change_action)
         self.action.setToolTip("Cut through, score, or leave the object out of the cut.")
-        self.object_layer = cutting.choice("Layer", {"": "No layer"}, changed=self.change_object_layer)
+        self.object_layer = cutting.choice("Layer", {}, changed=self.change_object_layer)
         self.object_layer.setToolTip(DESIGN_HELP["object_layer"])
         line = panel.form("Line")
         self.line_color = self.color_field(line, "Line color", "stroke")
@@ -3221,7 +3257,7 @@ class Design(QWidget):
     def objects_pane(self):
         pane = QFrame()
         pane.setObjectName("designObjectsPane")
-        pane.setAccessibleName("Objects")
+        pane.setAccessibleName("Layers")
         pane.setMinimumHeight(120)
         layout = QVBoxLayout(pane)
         layout.setContentsMargins(8, 8, 8, 8)
@@ -3229,9 +3265,14 @@ class Design(QWidget):
         header = QHBoxLayout()
         header.setContentsMargins(4, 0, 0, 0)
         header.setSpacing(4)
-        # A heading, not a toggle: the split handle sets how tall the list is.
-        header.addWidget(styled_label("Objects", role="panelTitle"))
+        # A heading, not a toggle: the split handle sets how tall the list is. As in Illustrator,
+        # one panel holds the layers with their objects nested in them.
+        header.addWidget(styled_label("Layers", role="panelTitle"))
         header.addStretch(1)
+        # Labelled, so the button that makes layers stands out among the icon-only ones.
+        self.new_layer_button = ribbon_button(COMMAND_ICONS["new_layer"], lambda: self.change_layers(self.new_layer),
+                                              tip="New Layer: added on top; new objects go on it")
+        header.addWidget(self.new_layer_button)
 
         self.add_shape_button = DesignIconButton(COMMAND_ICONS["plus"], size=28, icon_size=16)
         self.add_shape_button.setToolTip(model.ADD_SHAPE_TIP)
@@ -3255,16 +3296,21 @@ class Design(QWidget):
         self.forward_action = self.command("Bring Forward", lambda: self.reorder(1))
         self.backward_action = self.command("Send Backward", lambda: self.reorder(-1))
         menu.addActions([self.forward_action, self.backward_action])
+        menu.addSeparator()
+        self.layer_options_action = menu.addAction("Layer Options…", lambda: self.open_layer_options())
+        self.move_to_layer_action = menu.addAction("Move Selection to Current Layer", self.move_selection_to_layer)
+        self.delete_layer_action = menu.addAction("Delete Layer", self.delete_layer)
         options.setMenu(menu)
         options.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         header.addWidget(options)
-        layout.addWidget(self.layers_box())
         layout.addLayout(header)
         self.objects = ObjectsList()
+        self.layer_options_dialog()
         self.objects.reordered.connect(self.reorder_objects)
+        self.objects.layer_dropped.connect(self.drop_on_layer)
         self.objects.eye_clicked.connect(self.toggle_item_visibility)
         self.objects.lock_clicked.connect(self.toggle_item_lock)
-        self.objects.disclosure_clicked.connect(self.activate_object_item)
+        self.objects.disclosure_clicked.connect(self.disclose_item)
         self.objects.inline_renamed.connect(self.commit_inline_rename)
         self.objects.setIconSize(QSize(16, 16))
         self.objects.setAccessibleName("Object list")
@@ -3296,31 +3342,11 @@ class Design(QWidget):
 
     LAYER_OVERRIDE_LABELS = {"force": "Force", "speed": "Speed", "depth": "Blade depth", "passes": "Passes"}
 
-    def layers_box(self):
-        """Illustrator-style layers, as the GTK Design has them. Each sends with
-        its own material, tool holder and overrides; the list order is the cut
-        order; new objects go on the selected layer. A layer's eye and lock sit
-        over its objects' own without changing them."""
+    def layer_options_dialog(self):
+        """Illustrator's Layer Options for the current layer: its name, the
+        material it cuts with, tool holder, cut on/off, lock and overrides.
+        A double-click on a layer opens it, as does the panel's menu."""
         self.current_layer = None
-        box = QWidget()
-        layout = QVBoxLayout(box)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(4)
-        header = QHBoxLayout()
-        header.setContentsMargins(4, 0, 0, 0)
-        header.addWidget(styled_label("Layers", role="panelTitle"))
-        header.addStretch(1)
-        self.new_layer_button = button("New Layer", lambda: self.change_layers(self.new_layer))
-        header.addWidget(self.new_layer_button)
-        layout.addLayout(header)
-        self.layer_rows = QListWidget()
-        self.layer_rows.setAccessibleName("Layer list")
-        self.layer_rows.setToolTip(DESIGN_HELP["layers"])
-        self.layer_rows.setMaximumHeight(110)
-        self.layer_rows.setSizeAdjustPolicy(QAbstractItemView.SizeAdjustPolicy.AdjustToContents)
-        self.layer_rows.currentItemChanged.connect(self.select_layer)
-        self.layer_rows.itemChanged.connect(self.toggle_layer_visibility)
-        layout.addWidget(self.layer_rows)
         # Illustrator's Layer Options: the chosen layer's settings in a window of their own,
         # so the Objects pane never squeezes them (a double-click on a layer opens it too).
         details = self.layer_details = QDialog(self)
@@ -3330,6 +3356,12 @@ class Design(QWidget):
         self.layer_name.setAccessibleName("Layer name")
         self.layer_name.editingFinished.connect(lambda: self.edit_layer(name=self.layer_name.text()))
         form.addRow("Name", self.layer_name)
+        self.layer_color = QComboBox()
+        self.layer_color.setAccessibleName("Layer color")
+        for label, value in model.LAYER_COLORS:
+            self.layer_color.addItem(self.swatch_icon(value), label, value)
+        self.layer_color.currentIndexChanged.connect(lambda _i: self.edit_layer(color=self.layer_color.currentData()))
+        form.addRow("Color", self.layer_color)
         self.layer_material = QComboBox()
         self.layer_material.setAccessibleName("Layer material")
         self.layer_material.addItem("Send's current settings", "")
@@ -3371,31 +3403,14 @@ class Design(QWidget):
             shift = button(label, lambda s=step: self.change_layers(lambda p: model.move_layer(p, self.current_layer, s)))
             shift.setToolTip(tip)
             actions_row.addWidget(shift)
-        remove = button("Remove", lambda: self.change_layers(lambda p: model.remove_layer(p, self.current_layer)))
-        remove.setToolTip("Remove the layer; its objects stay, on no layer")
+        remove = button("Delete Layer", self.delete_layer)
+        remove.setToolTip("Delete the layer and its objects. Undo restores them.")
         actions_row.addWidget(remove)
         form.addRow(actions_row)
         close = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         close.rejected.connect(details.hide)
         form.addRow(close)
         details.setVisible(False)
-        layer_buttons = QHBoxLayout()
-        self.layer_options_button = button("Layer Options…", self.open_layer_options)
-        self.layer_options_button.setToolTip(DESIGN_HELP["layer_options"])
-        self.move_to_layer_button = button("Move Selection Here", self.move_selection_to_layer)
-        self.move_to_layer_button.setToolTip(DESIGN_HELP["move_selection_here"])
-        layer_buttons.addWidget(self.layer_options_button)
-        layer_buttons.addWidget(self.move_to_layer_button)
-        layout.addLayout(layer_buttons)
-        self.layer_rows.itemDoubleClicked.connect(lambda _item: self.open_layer_options())
-        return box
-
-    def open_layer_options(self):
-        if self.current_layer is None:
-            self.message("Choose a layer first.", level="warning")
-            return
-        self.layer_details.show()
-        self.layer_details.raise_()
 
     def new_layer(self, project):
         project, self.current_layer = model.add_layer(project)
@@ -3407,11 +3422,11 @@ class Design(QWidget):
             project = change(self.project)
         except ValueError as error:
             self.message(str(error), level="warning")
-            self.refresh_layers()
+            self.load_layer_options()
             return
+        old = self.project
         self.history.commit(project)
-        # Hiding or locking a layer lets go of its objects.
-        self.refresh(tuple(i for i in self.selection() if model.selectable(project, project.shapes[i])))
+        self.refresh(model.kept_selection(old, project, self.selection()))
 
     def edit_layer(self, **changes):
         if self.current_layer is None or self.loading:  # signals fire while the list is still being built
@@ -3443,64 +3458,64 @@ class Design(QWidget):
             return
         self.change_layers(lambda p: model.move_to_layer(p, indices, self.current_layer))
 
-    def select_layer(self, item, _previous=None):
-        if self.loading:
+    def open_layer_options(self, name=None):
+        if name is not None:
+            self.set_current_layer(name)
+        if self.current_layer is None:
+            self.message("Choose a layer first.", level="warning")
             return
-        self.current_layer = item.data(Qt.ItemDataRole.UserRole) if item is not None else None
-        self.refresh_layers()
+        self.load_layer_options()
+        self.layer_details.show()
+        self.layer_details.raise_()
 
-    def toggle_layer_visibility(self, item):
-        if self.loading:
+    def set_current_layer(self, name):
+        """The layer new objects go on, marked in the panel as Illustrator marks it."""
+        if name == self.current_layer:
             return
-        name = item.data(Qt.ItemDataRole.UserRole)
-        shown = item.checkState() == Qt.CheckState.Checked
-        self.change_layers(lambda p: model.update_layer(p, name, visible=shown))
+        self.current_layer = name
+        self.objects.current_layer = name
+        self.objects.viewport().update()
+        self.load_layer_options()
 
-    def refresh_layers(self):
+    def delete_layer(self):
+        name = self.current_layer
+        count = sum(model.layer_of(self.project, shape) == name for shape in self.project.shapes)
+        self.change_layers(lambda p: model.remove_layer(p, name))
+        if name not in {layer.name for layer in model.layer_list(self.project)}:
+            self.message(f"Deleted {name} and its {count} object{'s' if count != 1 else ''}. Undo restores them.")
+
+    @staticmethod
+    def swatch_icon(color):
+        pixmap = QPixmap(14, 14)
+        pixmap.fill(QColor(color))
+        return QIcon(pixmap)
+
+    def load_layer_options(self):
+        """Fill Layer Options from the current layer."""
+        current = next((layer for layer in model.layer_list(self.project) if layer.name == self.current_layer), None)
+        if current is None:
+            self.layer_details.hide()
+            return
         prev, self.loading = self.loading, True
         try:
-            layers = model.layer_list(self.project)
-            if self.current_layer not in {layer.name for layer in layers}:
-                self.current_layer = None
-            self.layer_rows.clear()
-            for layer in layers:
-                label = f"{layer.name} · {model.layer_summary(layer)}" + (" · locked" if layer.locked else "")
-                item = QListWidgetItem(label)
-                item.setData(Qt.ItemDataRole.UserRole, layer.name)
-                item.setToolTip("Untick to hide the layer; its objects keep their own eye")
-                item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
-                item.setCheckState(Qt.CheckState.Checked if layer.visible else Qt.CheckState.Unchecked)
-                self.layer_rows.addItem(item)
-                if layer.name == self.current_layer:
-                    self.layer_rows.setCurrentItem(item)
-            current = next((layer for layer in layers if layer.name == self.current_layer), None)
-            rows = self.layer_rows.count()
-            # As tall as its rows, up to five, so an empty list takes one line's room.
-            line = self.layer_rows.sizeHintForRow(0) if rows else self.fontMetrics().height() + 6
-            height = min(5, max(1, rows)) * line + 2 * self.layer_rows.frameWidth()
-            if height != self.layer_rows.height():
-                self.layer_rows.setFixedHeight(height)
-                # The pane below grew: give it the room once its layout has taken the new height.
-                QTimer.singleShot(0, self, self._apply_default_sidebar_split)
-            for widget in (self.layer_options_button, self.move_to_layer_button):
-                widget.setEnabled(current is not None)
-            if current is None:
-                self.layer_details.hide()
-            else:
-                self.layer_details.setWindowTitle(f"Layer Options — {current.name}")
-                self.layer_name.setText(current.name)
-                if self.layer_material.findData(current.material) < 0:  # from a file: show it, never a stand-in
-                    self.layer_material.addItem(f"{current.material} (not saved here)", current.material)
-                self.layer_material.setCurrentIndex(self.layer_material.findData(current.material))
-                self.layer_holder.setCurrentIndex(self.layer_holder.findData(current.holder))
-                self.layer_cut.setChecked(current.cut)
-                self.layer_lock.setChecked(current.locked)
-                chosen = dict(current.overrides)
-                for field, (use, value) in self.layer_overrides.items():
-                    use.setChecked(field in chosen)
-                    value.setEnabled(field in chosen)
-                    if field in chosen:
-                        value.setValue(chosen[field])
+            self.layer_details.setWindowTitle(f"Layer Options — {current.name}")
+            self.layer_name.setText(current.name)
+            color = model.layer_color(current)
+            if self.layer_color.findData(color) < 0:   # from a file: show it as it is
+                self.layer_color.addItem(self.swatch_icon(color), f"Custom ({color})", color)
+            self.layer_color.setCurrentIndex(self.layer_color.findData(color))
+            if self.layer_material.findData(current.material) < 0:  # from a file: show it, never a stand-in
+                self.layer_material.addItem(f"{current.material} (not saved here)", current.material)
+            self.layer_material.setCurrentIndex(self.layer_material.findData(current.material))
+            self.layer_holder.setCurrentIndex(self.layer_holder.findData(current.holder))
+            self.layer_cut.setChecked(current.cut)
+            self.layer_lock.setChecked(current.locked)
+            chosen = dict(current.overrides)
+            for field, (use, value) in self.layer_overrides.items():
+                use.setChecked(field in chosen)
+                value.setEnabled(field in chosen)
+                if field in chosen:
+                    value.setValue(chosen[field])
         finally:
             self.loading = prev
 
@@ -3944,7 +3959,7 @@ class Design(QWidget):
         chosen = set()
         for item in self.objects.selectedItems():
             entry = item.data(Qt.ItemDataRole.UserRole)
-            if not entry:
+            if not entry or entry[0] == "layer":   # a layer row targets the layer; it selects no objects
                 continue
             if entry[0] == "group":
                 chosen.update(entry[2])
@@ -3964,30 +3979,75 @@ class Design(QWidget):
             if entry[0] == "shape":
                 if entry[1] in chosen:
                     item.setSelected(True)
-            elif entry[1] in self.collapsed_groups and set(entry[2]) <= chosen:
+            elif entry[0] == "group" and entry[1] in self.collapsed_groups and set(entry[2]) <= chosen:
                 item.setSelected(True)
         self.objects.blockSignals(old)
         self.refresh_selection()
 
-    def _shape_destination(self, visual_destination):
-        if visual_destination >= self.objects.count():
-            return len(self.project.shapes)
-        item = self.objects.item(visual_destination)
-        entry = item.data(Qt.ItemDataRole.UserRole) if item else None
-        if not entry:
-            return len(self.project.shapes)
-        return entry[2][0] if entry[0] == "group" else entry[1]
+    def _entries(self):
+        return [self.objects.item(row).data(Qt.ItemDataRole.UserRole) for row in range(self.objects.count())]
 
     def reorder_objects(self, destination):
-        shapes, selected = model.reorder_objects(self.project.shapes, self.selection(),
-                                                 self._shape_destination(destination))
-        self.commit_shapes(shapes, selected)
+        """A drop between rows. Dragged layers take that place in the list (their
+        cut order); dragged objects join the layer the gap is in, at that place
+        among its objects, as in Illustrator."""
+        entries = self._entries()
+        dragged = [item.data(Qt.ItemDataRole.UserRole) for item in self.objects.selectedItems()]
+        layers = [entry[1] for entry in dragged if entry and entry[0] == "layer"]
+        if layers:
+            position = sum(1 for entry in entries[:destination] if entry and entry[0] == "layer")
+            name = layers[0]
+            if [layer.name for layer in model.layer_list(self.project)].index(name) < position:
+                position -= 1
+            self.change_layers(lambda p: model.place_layer(p, name, position))
+            return
+        indices = self.selection()
+        if not indices:
+            return
+        above = next((entry for entry in reversed(entries[:destination]) if entry), None)
+        project = self.project
+        if above is None:
+            target = model.layer_list(project)[0].name
+        elif above[0] == "layer":
+            target = above[1]
+        else:
+            target = model.layer_of(project, project.shapes[above[2][0] if above[0] == "group" else above[1]])
+        members = [i for i, shape in enumerate(project.shapes) if model.layer_of(project, shape) == target]
+        below = entries[destination] if destination < len(entries) else None
+        if below and below[0] in ("shape", "group"):
+            spot = below[2][0] if below[0] == "group" else below[1]
+            spot = spot if model.layer_of(project, project.shapes[spot]) == target else (max(members) + 1 if members else None)
+        else:
+            spot = max(members) + 1 if members else None
+        if self.refuse_locked(indices):
+            return
+        self.drop_into_layer(indices, target, spot)
+
+    def drop_on_layer(self, item):
+        """Objects dropped on a layer's row join that layer, as in Illustrator."""
+        entry = item.data(Qt.ItemDataRole.UserRole)
+        indices = self.selection()
+        if not entry or entry[0] != "layer" or not indices or self.refuse_locked(indices):
+            return
+        self.drop_into_layer(indices, entry[1], None)
+
+    def drop_into_layer(self, indices, layer, spot):
+        try:
+            project, selected = model.drop_objects(self.project, indices, layer, spot)
+        except ValueError as error:
+            self.message(str(error), level="warning")
+            return
+        self.history.commit(project)
+        self.set_current_layer(layer)
+        self.refresh(selected)
 
     def open_objects_menu(self, point, menu):
         item = self.objects.itemAt(point)
         if item and not item.isSelected():
             entry = item.data(Qt.ItemDataRole.UserRole)
-            if entry:
+            if entry and entry[0] == "layer":
+                self.set_current_layer(entry[1])
+            elif entry:
                 self.select(entry[2] if entry[0] == "group" else (entry[1],))
         menu.popup(self.objects.viewport().mapToGlobal(point))
 
@@ -3995,7 +4055,9 @@ class Design(QWidget):
         entry = item.data(Qt.ItemDataRole.UserRole)
         if not entry:
             return
-        if entry[0] == "group":
+        if entry[0] == "layer":   # Illustrator: a double-click on a layer opens Layer Options
+            self.open_layer_options(entry[1])
+        elif entry[0] == "group":
             self.toggle_group_collapsed(entry[1])
         else:
             self.objects.setCurrentItem(item)
@@ -4004,6 +4066,11 @@ class Design(QWidget):
     def toggle_item_visibility(self, item):
         entry = item.data(Qt.ItemDataRole.UserRole)
         if not entry:
+            return
+        if entry[0] == "layer":   # the layer's own eye; its objects' eyes stay as set
+            name = entry[1]
+            shown = next(layer.visible for layer in model.layer_list(self.project) if layer.name == name)
+            self.change_layers(lambda p: model.update_layer(p, name, visible=not shown))
             return
         targets = set(entry[2]) if entry[0] == "group" else {entry[1]}
         shapes = self.project.shapes
@@ -4014,6 +4081,11 @@ class Design(QWidget):
     def toggle_item_lock(self, item):
         entry = item.data(Qt.ItemDataRole.UserRole)
         if not entry:
+            return
+        if entry[0] == "layer":
+            name = entry[1]
+            held = next(layer.locked for layer in model.layer_list(self.project) if layer.name == name)
+            self.change_layers(lambda p: model.update_layer(p, name, locked=not held))
             return
         targets = set(entry[2]) if entry[0] == "group" else {entry[1]}
         shapes = self.project.shapes
@@ -4054,6 +4126,14 @@ class Design(QWidget):
             return
         shapes = self.project.shapes
         self.commit_shapes(shapes[:index] + (replace(shape, name=cleaned),) + shapes[index + 1:], (index,))
+
+    def disclose_item(self, item):
+        entry = item.data(Qt.ItemDataRole.UserRole)
+        if entry and entry[0] == "layer":
+            self.collapsed_layers ^= {entry[1]}
+            self.refresh(self.selection())
+        else:
+            self.activate_object_item(item)
 
     def toggle_group_collapsed(self, group_id):
         selection = self.selection()
@@ -4117,7 +4197,7 @@ class Design(QWidget):
         if self.loading:
             return
         entry = item.data(Qt.ItemDataRole.UserRole)
-        if not entry:
+        if not entry or entry[0] == "layer":
             return
         targets = set(entry[2]) if entry[0] == "group" else {entry[1]}
         shapes = self.project.shapes
@@ -4128,15 +4208,37 @@ class Design(QWidget):
         self.commit_shapes(updated, self.selection())
 
     def refresh(self, selection):
-        self.refresh_layers()
         prev, self.loading = self.loading, True
         self.objects.clear()
-        shapes = self.project.shapes
+        project = self.project
+        shapes = project.shapes
         active_groups = {shape.group for shape in shapes if shape.group is not None}
         self.collapsed_groups &= active_groups
-        for row in model.object_rows(shapes, self.collapsed_groups):
+        names = [layer.name for layer in model.layer_list(project)]
+        self.collapsed_layers &= set(names)
+        if self.current_layer not in names:   # new objects always have a layer to go on
+            self.current_layer = names[0] if names else None
+        self.objects.current_layer = self.current_layer
+        for row in model.layer_rows(project, self.collapsed_layers, self.collapsed_groups):
+            if row[0] == "layer":
+                _, name, members = row
+                layer = next(layer for layer in model.layer_list(project) if layer.name == name)
+                collapsed = name in self.collapsed_layers
+                color = model.layer_color(layer)
+                item = QListWidgetItem(name)
+                item.setToolTip(f"{name} · {model.layer_summary(layer)}\nDouble-click to open Layer Options. "
+                                "Drag objects here to move them to this layer.")
+                item.setData(Qt.ItemDataRole.UserRole, ("layer", name, members))
+                item.setData(OBJECT_META_ROLE, {
+                    "is_group": True, "is_layer": True, "collapsed": collapsed, "indent": 0,
+                    "visible": layer.visible, "locked": layer.locked, "kind": "Layer",
+                    "tag": model.layer_summary(layer), "layer": name, "color": color,
+                })
+                item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable & ~Qt.ItemFlag.ItemIsUserCheckable)
+                self.objects.addItem(item)
+                continue
             if row[0] == "group":
-                _, gid, members = row
+                _, gid, members, depth = row
                 collapsed = gid in self.collapsed_groups
                 all_locked = all(shapes[m].locked for m in members)
                 any_visible = any(shapes[m].visible for m in members)
@@ -4146,8 +4248,8 @@ class Design(QWidget):
                 item.setToolTip(f"{label} — click chevron or double-click to {'expand' if collapsed else 'collapse'}")
                 item.setData(Qt.ItemDataRole.UserRole, ("group", gid, members))
                 item.setData(OBJECT_META_ROLE, {
-                    "is_group": True, "collapsed": collapsed, "indent": 0,
-                    "visible": any_visible, "locked": all_locked, "kind": "Group",
+                    "is_group": True, "collapsed": collapsed, "indent": depth,
+                    "visible": any_visible, "locked": all_locked, "kind": "Group", "color": color,
                 })
                 item.setFlags((item.flags() | Qt.ItemFlag.ItemIsUserCheckable) & ~Qt.ItemFlag.ItemIsEditable)
                 item.setCheckState(Qt.CheckState.Checked if any_visible else Qt.CheckState.Unchecked)
@@ -4169,7 +4271,7 @@ class Design(QWidget):
             item.setData(OBJECT_META_ROLE, {
                 "is_group": False, "collapsed": False, "indent": indent,
                 "visible": shape.visible, "locked": shape.locked, "kind": shape.kind,
-                "action": shape.action,
+                "action": shape.action, "color": color,
             })
             item.setData(OBJECT_RENAME_ROLE, shape.name or display)
             item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsEditable)
@@ -4179,6 +4281,7 @@ class Design(QWidget):
         self.sync_page()
         self.loading = prev
         self.select(selection)
+        self.load_layer_options()
 
     def sync_page(self):
         prev, self.loading = self.loading, True
@@ -4217,6 +4320,15 @@ class Design(QWidget):
     def refresh_selection(self):
         if self.loading:
             return
+        current = self.objects.currentItem()
+        entry = current.data(Qt.ItemDataRole.UserRole) if current is not None and current.isSelected() else None
+        chosen = self.selection()
+        if entry and entry[0] == "layer":
+            self.set_current_layer(entry[1])
+        elif chosen and chosen != getattr(self, "_layer_selection", ()):
+            # A newly selected object makes its layer the current one, as in Illustrator.
+            self.set_current_layer(model.layer_of(self.project, self.project.shapes[chosen[0]]))
+        self._layer_selection = chosen
         self.loading = True
         indices = self.selection()
         if indices != self.canvas.node_selection:
@@ -4299,9 +4411,9 @@ class Design(QWidget):
             field.set_color(next(iter(colors)) if len(colors) == 1 else "", mixed=len(colors) > 1)
         roles = {shapes[i].action for i in indices}
         self.action.setCurrentIndex(self.action.findData(roles.pop()) if len(roles) == 1 else -1)
-        on = {shapes[i].layer.strip() for i in indices}
-        set_choices(self.object_layer, {"": "No layer", **{layer.name: layer.name
-                                                           for layer in model.layer_list(self.project)}})
+        layers = model.layer_list(self.project)
+        on = {model.layer_of(self.project, shapes[i], layers) for i in indices}
+        set_choices(self.object_layer, {layer.name: layer.name for layer in layers})
         self.object_layer.setCurrentIndex(self.object_layer.findData(next(iter(on))) if len(on) == 1 else -1)
         self.object_layer.setEnabled(bool(indices))
         styles = {shapes[i].line_style for i in indices}
@@ -4531,11 +4643,11 @@ class Design(QWidget):
             self.change_selected(action=self.action.currentData())
 
     def change_object_layer(self):
-        """Properties → Layer: put the selection on a layer, or on none."""
+        """Properties → Layer: put the selection on a layer."""
         name = self.object_layer.currentData()
-        if self.loading or name is None:
+        if self.loading or not name:
             return
-        if name and (refusal := model.layer_refusal(self.project, name)):
+        if (refusal := model.layer_refusal(self.project, name)):
             self.refresh_selection()   # back to the layer it is on
             self.message(refusal, level="warning")
             return
@@ -4547,8 +4659,9 @@ class Design(QWidget):
         existing = {id(shape) for shape in self.history.current.shapes}
         fresh = [i for i, shape in enumerate(shapes) if id(shape) not in existing and not shape.layer]
         refusal = None
-        if (getattr(self, "current_layer", None) and len(shapes) > len(self.history.current.shapes) and fresh and
-                self.current_layer in {layer.name for layer in model.layer_list(project)}):
+        # Only once layers are written out: until then a new object naming none is on Layer 1 already.
+        if (project.layers and getattr(self, "current_layer", None) and len(shapes) > len(self.history.current.shapes)
+                and fresh and self.current_layer in {layer.name for layer in project.layers}):
             # New objects join the chosen layer, unless it is hidden or locked: then they would vanish or be stuck.
             refusal = model.layer_refusal(project, self.current_layer)
             if refusal is None:
