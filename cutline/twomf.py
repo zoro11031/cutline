@@ -379,3 +379,29 @@ def from_send(project, studio3, mode, rows, edited, cutter):
                 from None
     materials += layer_materials(project, cutter)
     return studio3, materials, project, send
+
+
+@dataclasses.dataclass(frozen=True)
+class OpenedCutFile:
+    """A cut file as Send opens it. The package fields are None unless it is a .2mf."""
+    artwork: object
+    design: bytes | None
+    package: object = None
+    names: dict | None = None
+    material: str | None = None
+    project: object = None
+
+
+def open_cut_file(path, cutter, page=None) -> OpenedCutFile:
+    """Read a cut file for Send. A .2mf installs its materials for *cutter*;
+    a .studio3 keeps its bytes so it can be saved into a .2mf later."""
+    from . import importer
+    path = Path(path)
+    suffix = path.suffix.lower()
+    package = read(path) if suffix == ".2mf" else None
+    if package is None:
+        design = path.read_bytes() if suffix == ".studio3" else None
+        return OpenedCutFile(importer.load(path, page=page), design)
+    names = install_all(package, cutter, path.stem)
+    return OpenedCutFile(importer.package_artwork(path, package), package.studio3, package, names,
+                         names[package.selected], project_for(package, names))

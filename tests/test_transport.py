@@ -591,3 +591,19 @@ class TestWinUsbPrintTransport(unittest.TestCase):
                 self.assertEqual(cutter.status(), expected)
                 with self.assertRaisesRegex(transport.TransportError, "unknown:"):
                     cutter._wait_until_ready()
+
+
+class TestCutControlButtons(unittest.TestCase):
+    def test_labels_and_enabled_states_follow_the_cut(self):
+        control = transport.CutControl(lambda: None)
+        expected = {
+            "running": ("Pause Cut", True, "Cancel Cut", True),
+            "pausing": ("Pausing…", True, "Cancel Cut", True),
+            "paused": ("Resume Cut", True, "Cancel Cut", True),
+            "cancelling": ("Pause Cut", False, "Stopping…", False),
+            "finishing": ("Pause Cut", False, "Cancel Cut", False),
+        }
+        for state, buttons in expected.items():
+            with self.subTest(state=state):
+                control._state = state
+                self.assertEqual(control.buttons, buttons)

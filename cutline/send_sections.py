@@ -16,6 +16,26 @@ SECTIONS = (LAYOUT, SHEET, CUT)
 SETTING = "send_collapsed"
 
 
+# Why Send refuses, worded the same in both windows.
+DESIGN_PENDING = "The design has edits Send has not used. Open Design, then switch to Send."
+BUSY = "The cutter connection is busy."
+NO_PASSES = "Set at least one pass to send cut paths."
+
+
+def bundle_refusal(*, row_error, has_artwork, check_state):
+    """Why a matched Print & Cut sheet cannot be sent before Printed Sheet
+    has checked it."""
+    if not has_artwork:
+        return ("Choose another sheet or reopen the Print & Cut file in Printed Sheet." if row_error
+                else "Save the legacy cut file from Printed Sheet.")
+    return {
+        RegistrationDecision.FAILED: "Registration check failed. Open Printed Sheet to see the missing marks.",
+        RegistrationDecision.ERROR: "Could not measure registration marks on the print file. "
+                                    "Open Printed Sheet to review.",
+        RegistrationDecision.CHECKING: "Registration check pending. Open Printed Sheet to review.",
+    }.get(check_state, "Check the matching PDF in Printed Sheet.")
+
+
 def collapsed_from_settings(settings):
     """The saved collapsed sections, ignoring anything that is not one."""
     saved = settings.get(SETTING) if isinstance(settings, dict) else None

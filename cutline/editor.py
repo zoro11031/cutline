@@ -2523,10 +2523,7 @@ class DesignWorkspace:
         indices = self.selected_indices()
         if not indices:
             return
-        shapes = self.project.shapes
-        lock = not all(shapes[i].locked for i in indices)
-        updated = tuple(replace(shape, locked=lock) if i in indices else shape for i, shape in enumerate(shapes))
-        self.commit(updated, indices)
+        self.commit(editor_model.toggle_locked(self.project.shapes, indices), indices)
 
     def set_object_locked(self, target, locked):
         if self.loading:
@@ -3008,18 +3005,8 @@ class DesignWorkspace:
         self.refresh_status()
 
     def commit(self, shapes, selection):
-        shapes = tuple(shapes)
-        project = replace(self.history.current, shapes=shapes)
-        existing = {id(shape) for shape in self.history.current.shapes}
-        fresh = [i for i, shape in enumerate(shapes) if id(shape) not in existing and not shape.layer]
-        refusal = None
-        # Only once layers are written out: until then a new object naming none is on Layer 1 already.
-        if (project.layers and getattr(self, 'current_layer', None) and len(shapes) > len(self.history.current.shapes)
-                and fresh and self.current_layer in {layer.name for layer in project.layers}):
-            # New objects join the chosen layer, unless it is hidden or locked: then they would vanish or be stuck.
-            refusal = editor_model.layer_refusal(project, self.current_layer)
-            if refusal is None:
-                project = editor_model.move_to_layer(project, fresh, self.current_layer)
+        project, refusal = editor_model.with_shapes(self.history.current, shapes,
+                                                    getattr(self, 'current_layer', None))
         self.history.commit(project)
         self.refresh_objects(selection)
         if refusal:
@@ -3692,9 +3679,7 @@ class DesignWorkspace:
             snap = bool(state & Gdk.ModifierType.SHIFT_MASK)
             centre = self.rotation_centre or drag.rotation.center
             if self.rotation_centre is not None:
-                turn = math.degrees(math.atan2(y - centre[1], x - centre[0])
-                                    - math.atan2(drag.y - centre[1], drag.x - centre[0]))
-                angle = 15 * round(turn / 15) if snap else round(turn, 3)
+                angle = design_tools.turn_angle(centre, (drag.x, drag.y), (x, y), snap=snap)
             else:
                 angle = drag.rotation.angle((drag.x, drag.y), (x, y), snap=snap)
             if angle is not None:

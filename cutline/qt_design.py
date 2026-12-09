@@ -1267,9 +1267,8 @@ class Canvas(SheetView):
         if self.edit == "rotate" and self.rotation:
             centre = self.rotation_centre or self.rotation.center
             if self.rotation_centre:
-                turn = math.degrees(math.atan2(point.y() - centre[1], point.x() - centre[0])
-                                    - math.atan2(self.start.y() - centre[1], self.start.x() - centre[0]))
-                angle = 15 * round(turn / 15) if snap else round(turn, 3)
+                angle = design_tools.turn_angle(centre, (self.start.x(), self.start.y()), (point.x(), point.y()),
+                                                snap=snap)
             else:
                 angle = self.rotation.angle((self.start.x(), self.start.y()), (point.x(), point.y()), snap=snap)
             if angle is not None:
@@ -4157,10 +4156,7 @@ class Design(QWidget):
         selection = self.selection()
         if not selection:
             return
-        shapes = self.project.shapes
-        lock = not all(shapes[i].locked for i in selection)
-        updated = tuple(replace(shape, locked=lock) if i in selection else shape for i, shape in enumerate(shapes))
-        self.commit_shapes(updated, selection)
+        self.commit_shapes(model.toggle_locked(self.project.shapes, selection), selection)
 
     def toggle_selected_visibility(self):
         selection = self.selection()
@@ -4631,18 +4627,7 @@ class Design(QWidget):
         self.change_selected(layer=name)
 
     def commit_shapes(self, shapes, selection):
-        shapes = tuple(shapes)
-        project = replace(self.history.current, shapes=shapes)
-        existing = {id(shape) for shape in self.history.current.shapes}
-        fresh = [i for i, shape in enumerate(shapes) if id(shape) not in existing and not shape.layer]
-        refusal = None
-        # Only once layers are written out: until then a new object naming none is on Layer 1 already.
-        if (project.layers and getattr(self, "current_layer", None) and len(shapes) > len(self.history.current.shapes)
-                and fresh and self.current_layer in {layer.name for layer in project.layers}):
-            # New objects join the chosen layer, unless it is hidden or locked: then they would vanish or be stuck.
-            refusal = model.layer_refusal(project, self.current_layer)
-            if refusal is None:
-                project = model.move_to_layer(project, fresh, self.current_layer)
+        project, refusal = model.with_shapes(self.history.current, shapes, getattr(self, "current_layer", None))
         self.history.commit(project)
         self.refresh(selection)
         if refusal:
