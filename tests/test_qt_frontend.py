@@ -2107,6 +2107,19 @@ class TestQtFrontend(unittest.TestCase):
             lifted += 90 < red < 135 and 50 < green < 95 and blue > 200   # #7048e8
         return cut, head, lifted
 
+    def lifted_marker_rows(self):
+        """Lifted-marker pixels in the marker's top three rows and its bottom three: (apex, base)."""
+        self.app.processEvents()
+        image = self.window.preview.grab().toImage().convertToFormat(QImage.Format.Format_RGB32)
+        data, stride = bytes(image.constBits()), image.bytesPerLine()
+        rows = {}
+        for offset in range(0, len(data), 4):
+            blue, green, red = data[offset:offset + 3]
+            if 90 < red < 135 and 50 < green < 95 and blue > 200:       # #7048e8
+                rows[offset // stride] = rows.get(offset // stride, 0) + 1
+        top, bottom = min(rows), max(rows)
+        return sum(rows.get(top + n, 0) for n in range(3)), sum(rows.get(bottom - n, 0) for n in range(3))
+
     def blocked_legend_pixels(self):
         """How many pixels of the preview carry the colour a blocked job is drawn in (#ae3332)."""
         self.app.processEvents()
@@ -2191,6 +2204,9 @@ class TestQtFrontend(unittest.TestCase):
         _cut, down, lifted = self.tool_path_pixels()
         self.assertEqual(down, 0, "no cutting marker while the tool travels")
         self.assertGreater(lifted, 10, "the lifted marker is on the sheet")
+        # A triangle pointing up: a point at the top and a wide base. A crosshair is as narrow at both.
+        apex, base = self.lifted_marker_rows()
+        self.assertGreater(base, 3 * apex)
 
         window.toolpath_toggle.setChecked(False)
         self.assertFalse(bar.isVisible())

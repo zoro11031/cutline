@@ -42,12 +42,12 @@ CONTROL_HELP = {
 TOOL_PATH_HELP = {
     "view": "Show the cut as the cutter is told to make it: each cut in order, and the travel between cuts. "
             "Play it, or drag to any point.",
-    "play": "Play the cut from the scrubber's position. At the end, Play starts over.",
+    "play": "Play the cut from the scrubber's position. At the end, Play starts over. "
+            "The tool marker is a crosshair while the blade is down and a triangle while the tool is lifted.",
     "position": "Drag to any point in the cut.",
     "speed": "How fast the cut plays back. It is a viewing speed: the same for every move, and not the cutter's.",
     "color": "What the colors of the cuts show: their order, which pass each is, or the tool and settings.",
-    "travel": "Show the moves the tool makes lifted, between cuts. "
-              "The tool marker turns into a violet triangle while it is lifted.",
+    "travel": "Show the moves the tool makes lifted, between cuts.",
 }
 
 SETUP_STEPS = (
