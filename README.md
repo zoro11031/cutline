@@ -36,6 +36,17 @@ own projects. It's a hobby project, and I'm sharing it so others can use it too.
 
 ![Lighter first passes in Cut Settings](screenshots/lighter-first-passes.png)
 
+### Tool path preview
+
+- Choose **Tool Path** above the sheet to see the cut as the cutter will make
+  it, like the preview in a 3D-printing slicer: every cut in order, and the
+  travel between cuts.
+- Press **Play** to watch a simulated cut at 0.25× to 16×, or drag the
+  scrubber to any point in it.
+- Color the cuts by order, by pass, or by tool and settings.
+
+![The Tool Path view part-way through an eight-card sheet](screenshots/tool-path.png)
+
 ### Layers
 
 - The Layers panel works like Adobe's: every object sits in a layer (a new

@@ -2095,6 +2095,134 @@ class TestQtFrontend(unittest.TestCase):
         self.assertGreaterEqual(image.width(), 900)
         self.assertGreater(len(set(bytes(image.constBits()))), 15)
 
+    def tool_path_pixels(self):
+        """How many pixels of the preview carry the cut colour, and the tool marker's."""
+        self.app.processEvents()
+        image = self.window.preview.grab().toImage().convertToFormat(QImage.Format.Format_RGB32)
+        data = bytes(image.constBits())          # the image must outlive the read
+        cut = head = 0
+        for blue, green, red in zip(data[0::4], data[1::4], data[2::4]):
+            cut += red < 60 and 90 < green < 140 and blue > 150           # #0072b2, pass 1
+            head += red > 190 and green < 100 and 70 < blue < 150         # #d6336c
+        return cut, head
+
+    def test_tool_path_view_plays_the_checked_stream_at_the_chosen_speed(self):
+        from cutline import toolpath_preview
+        window = self.window
+        window.show()
+        preview, bar = window.preview, window.toolpath_bar
+        self.assertFalse(bar.isVisible())
+        self.assertIsNone(preview.toolpath, "nothing is decoded until the view is asked for")
+        window.toolpath_toggle.setChecked(True)
+        path, playback = preview.toolpath, preview.playback
+        self.assertTrue(bar.isVisible())
+        self.assertEqual(path.cuts, len(window.job.paths))
+        self.assertEqual(path, toolpath_preview.from_job(window.job))
+        item = preview.toolpath_item
+        self.assertIn(item, preview.scene().items())
+        # The whole cut, stopped: every stroke is drawn and the scrubber is at the end.
+        self.assertEqual(len(item.drawn()), len(item.strokes))
+        self.assertEqual((bar.position.value(), bar.play_button.text()), (bar.STEPS, "Play"))
+        self.assertEqual(bar.status.text(), path.describe(path.total_mm))
+        bar.color.setCurrentIndex(bar.color.findData("pass"))
+        item = preview.toolpath_item
+        whole_cut, whole_head = self.tool_path_pixels()
+        self.assertGreater(whole_cut, 500)
+        self.assertEqual(whole_head, 0, "the cut is done: no tool marker")
+
+        bar.play_button.click()
+        self.assertEqual((playback.position_mm, playback.playing), (0.0, True))
+        self.assertTrue(bar.timer.isActive())
+        self.assertEqual((bar.play_button.text(), bar.position.value()), ("Pause", 0))
+        self.assertEqual(item.drawn(), [])
+        bar.timer.stop()                 # the test is the clock from here
+        bar.step(2.0)
+        self.assertEqual(playback.position_mm, 2 * toolpath_preview.PLAYBACK_MM_PER_S)
+        bar.speed.setCurrentIndex(bar.speed.findData(4.0))
+        bar.step(1.0)
+        self.assertEqual(playback.position_mm, 6 * toolpath_preview.PLAYBACK_MM_PER_S)
+        self.assertEqual(bar.status.text(), path.describe(600.0))
+        self.assertEqual(bar.position.value(), round(600 / path.total_mm * bar.STEPS))
+        part_cut, part_head = self.tool_path_pixels()
+        self.assertGreater(part_cut, 100)
+        self.assertLess(part_cut, whole_cut * 0.6, "the cuts not reached yet are not in the cut colour")
+        self.assertGreater(part_head, 10, "the tool marker is on the sheet")
+        # The picture is of the place playback has reached: the last stroke stops where the tool is.
+        index, points = item.drawn()[-1]
+        self.assertLess(math.dist(points[-1], path.locate(600.0)[1]), 1e-9)
+        self.assertLess(len(points), len(item.strokes[index].points))
+
+        bar.play_button.click()
+        self.assertEqual((playback.playing, bar.play_button.text(), bar.timer.isActive()), (False, "Play", False))
+        bar.step(5.0)
+        self.assertEqual(playback.position_mm, 600.0, "paused")
+        bar.position.setValue(bar.STEPS // 2)
+        self.assertAlmostEqual(playback.position_mm, path.total_mm / 2)
+        self.assertEqual(bar.status.text(), path.describe(path.total_mm / 2))
+        bar.play_button.click()
+        bar.timer.stop()
+        bar.step(1e6)
+        self.assertEqual((playback.position_mm, playback.playing), (path.total_mm, False))
+        self.assertEqual((bar.play_button.text(), bar.position.value()), ("Play", bar.STEPS))
+        self.assertFalse(bar.timer.isActive())
+
+        window.toolpath_toggle.setChecked(False)
+        self.assertFalse(bar.isVisible())
+        self.assertIsNone(preview.toolpath_item)
+        self.assertEqual(self.tool_path_pixels(), (0, 0))
+
+    def test_tool_path_colours_travel_and_legend_follow_the_bar(self):
+        window = self.window
+        window.show()
+        window.blade["passes"].setValue(2)
+        window.toolpath_toggle.setChecked(True)
+        preview, bar = window.preview, window.toolpath_bar
+        self.assertEqual(preview.toolpath.max_passes, 2)
+        self.assertEqual([label for _color, label, _dashed in preview.toolpath_legend()],
+                         ["First cut", "Last cut (16)", "Travel, tool up"])
+        self.assertTrue(any(not preview.toolpath_item.strokes[index].cut for index, _points in preview.toolpath_item.drawn()))
+        bar.color.setCurrentIndex(bar.color.findData("pass"))
+        bar.travel.setChecked(False)
+        self.assertEqual((preview.toolpath_color, preview.toolpath_travel), ("pass", False))
+        self.assertEqual([label for _color, label, _dashed in preview.toolpath_legend()], ["Pass 1", "Pass 2"])
+        item = preview.toolpath_item
+        self.assertEqual(len(item.drawn()), 16)
+        self.assertTrue(all(item.strokes[index].cut for index, _points in item.drawn()))
+        self.assertEqual(len({item.strokes[index].color for index, _points in item.drawn()}), 2)
+
+    def test_tool_path_follows_the_job_and_yields_to_the_material_test(self):
+        window = self.window
+        window.show()
+        window.toolpath_toggle.setChecked(True)
+        preview, bar = window.preview, window.toolpath_bar
+        first = preview.toolpath
+        bar.position.setValue(250)
+        place = preview.playback.position_mm
+        # A rebuild that sends the same bytes keeps the place.
+        window.rebuild()
+        self.assertIs(preview.toolpath, first)
+        self.assertEqual(preview.playback.position_mm, place)
+        self.assertIsNotNone(preview.toolpath_item)
+        # A changed job is read again and shown whole.
+        bar.play_button.click()
+        window.blade["passes"].setValue(3)
+        self.assertEqual(preview.toolpath.cuts, 3 * first.cuts)
+        self.assertEqual((preview.playback.position_mm, preview.playback.playing), (preview.toolpath.total_mm, False))
+        self.assertEqual(bar.status.text(), preview.toolpath.describe(preview.toolpath.total_mm))
+        self.assertFalse(bar.timer.isActive())
+        # The material test sheet takes the preview, and gives it back.
+        bar.play_button.click()
+        window.open_material_guide()
+        self.assertTrue(window.toolpath_toggle.isHidden())
+        self.assertTrue(bar.isHidden())
+        self.assertFalse(preview.playback.playing)
+        self.assertIsNone(preview.toolpath_item)
+        self.assertEqual(preview.toolpath_legend(), ())
+        window.close_material_guide()
+        self.assertFalse(window.toolpath_toggle.isHidden())
+        self.assertFalse(bar.isHidden())
+        self.assertIsNotNone(preview.toolpath_item)
+
     def test_standalone_pdf_registration_check_gates_hardware_actions_in_qt(self):
         from cutline import sheet
         window = self.window

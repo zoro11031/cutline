@@ -38,6 +38,17 @@ CONTROL_HELP = {
     "end_feed_mm": "How far to feed past the last cut.",
 }
 
+# The Tool Path view of the sheet preview: the same words in both frontends.
+TOOL_PATH_HELP = {
+    "view": "Show the cut as the cutter is told to make it: each cut in order, and the travel between cuts. "
+            "Play it, or drag to any point.",
+    "play": "Play the cut from the scrubber's position. At the end, Play starts over.",
+    "position": "Drag to any point in the cut.",
+    "speed": "How fast the cut plays back. It is a viewing speed: the same for every move, and not the cutter's.",
+    "color": "What the colors of the cuts show: their order, which pass each is, or the tool and settings.",
+    "travel": "Show the moves the tool makes lifted, between cuts.",
+}
+
 SETUP_STEPS = (
     "1. Open or draw: In Send, What to cut shows what will be cut; Open… takes a design, a cut file, or a printed sheet, and Edit in Design opens it for drawing. Drop SVG, DXF, Studio3, or image files on the Design canvas to add them. Use Curve for smooth paths through clicked points.\n\n"
     "2. Choose material: In Send → Cut Job, connect your cutter and select a material.\n\n"

@@ -41,13 +41,14 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango  # noqa: E402
 
 from . import (actions, bluetooth, bundle, config, confirmation, corner_test, debug_log, geometry, graphtec, job as job_mod, layout_presets, presets, regmarks, sources,
-               sheet as sheet_mod, starting_guide, template, testcut, toolpath, tooling, transport, twomf)  # noqa: E402
+               sheet as sheet_mod, starting_guide, template, testcut, toolpath, toolpath_preview, tooling, transport, twomf)  # noqa: E402
 
 _log = debug_log.get_logger("gtk")
 from . import calibration as machine_calibration  # noqa: E402
 from .design_tools import zoom_percent  # noqa: E402
 from .desktop_help import (BLADE_VALUE_TEXT, CALIBRATE, CONTROL_HELP, CUT_PROBLEMS, CUT_SETTINGS,  # noqa: E402
-                           DIAL_IN, MACHINE_CALIBRATION, OPEN_SHEET, QUIT_BUSY, REGISTRATION_PROBLEM, SETUP_STEPS)
+                           DIAL_IN, MACHINE_CALIBRATION, OPEN_SHEET, QUIT_BUSY, REGISTRATION_PROBLEM, SETUP_STEPS,
+                           TOOL_PATH_HELP)
 from .editor_canvas import DesignCanvas, draw_feed_arrow  # noqa: E402
 from .gtk_controls import (choose_inkscape_page, disclosure, menu_item, protect_settings_wheel, save_file, workspace_header,  # noqa: E402
                            workspace_tools, zoom_controls)
@@ -304,12 +305,21 @@ class Preview(Gtk.DrawingArea):
     """Draws the sheet, the marks, their exclusion zones and the cut paths."""
 
     __gsignals__ = {"pdf-changed": (GObject.SignalFlags.RUN_LAST, None, ()),
-                    "zoom-changed": (GObject.SignalFlags.RUN_LAST, None, (int,))}
+                    "zoom-changed": (GObject.SignalFlags.RUN_LAST, None, (int,)),
+                    "toolpath-changed": (GObject.SignalFlags.RUN_LAST, None, ())}
 
     def __init__(self):
         super().__init__()
         self.mode = "Overlay"
         self.job = None
+        # The Tool Path view: the checked stream as moves, and how far playback has got.
+        self.toolpath_view = False
+        self.toolpath = None
+        self.toolpath_key = None
+        self.toolpath_color = "order"
+        self.toolpath_travel = True
+        self.toolpath_strokes = ()
+        self.playback = toolpath_preview.Playback()
         self.trial = None
         self.test_placement = None
         self.test_spots = ()
@@ -356,9 +366,114 @@ class Preview(Gtk.DrawingArea):
     def set_job(self, job):
         before = self.page_size()
         self.job = job
+        self.load_toolpath()
         if self.page_size() != before:
             self.fit()
         self.queue_draw()
+
+    def load_toolpath(self):
+        """Read the job's stream when the Tool Path view is on. A rebuild that
+        sends the same bytes keeps playback where it was."""
+        job = self.job if self.toolpath_view else None
+        key = (job.stream, job.marks.origin_mm, job.registration) if job else None
+        if key != self.toolpath_key:
+            self.toolpath_key = key
+            self.toolpath = toolpath_preview.from_job(job) if job else None
+            self.toolpath_strokes = self.toolpath.strokes(self.toolpath_color) if self.toolpath else ()
+            self.playback.load(self.toolpath.total_mm if self.toolpath else 0.0)
+            self.emit("toolpath-changed")
+
+    def set_toolpath_view(self, on):
+        self.toolpath_view = bool(on)
+        self.load_toolpath()
+        self.queue_draw()
+
+    def set_toolpath_style(self, color_by, travel):
+        self.toolpath_color, self.toolpath_travel = color_by, bool(travel)
+        self.toolpath_strokes = self.toolpath.strokes(color_by) if self.toolpath else ()
+        self.queue_draw()
+
+    def toolpath_shown(self):
+        """Whether this draw is of the tool path: the view is on, and the test sheet does not have the preview."""
+        return self.toolpath_view and self.toolpath is not None and not self.test_placement
+
+    def toolpath_legend(self):
+        return self.toolpath.legend(self.toolpath_color, self.toolpath_travel) if self.toolpath_shown() else ()
+
+    def toolpath_frame(self):
+        """What this frame shows: (stroke index, its points so far) for each stroke begun."""
+        return toolpath_preview.frame(self.toolpath_strokes, self.playback.position_mm, self.toolpath_travel)
+
+    def draw_toolpath(self, cr, pixel):
+        """The simulated cut up to the playback position, and the tool at it."""
+        def trace(points):
+            cr.move_to(*points[0])
+            for point in points[1:]:
+                cr.line_to(*point)
+
+        position = self.playback.position_mm
+        cr.set_line_join(cairo.LINE_JOIN_ROUND)
+        cr.set_dash([])
+        cr.set_source_rgb(*toolpath_preview.rgb(toolpath_preview.PENDING_COLOR))
+        cr.set_line_width(pixel)
+        for stroke in self.toolpath_strokes:
+            if stroke.cut:
+                trace(stroke.points)
+        cr.stroke()
+        for index, points in self.toolpath_frame():
+            stroke = self.toolpath_strokes[index]
+            cr.set_source_rgb(*toolpath_preview.rgb(stroke.color))
+            cr.set_line_width((2.2 if stroke.cut else 1) * pixel)
+            cr.set_dash([] if stroke.cut else [4 * pixel, 3 * pixel])
+            trace(points)
+            cr.stroke()
+            if stroke.starts_cut:
+                # Where the blade comes down: the seam of a closed cut.
+                cr.arc(*stroke.points[0], 3 * pixel, 0, 2 * math.pi)
+                cr.fill()
+        cr.set_dash([])
+        if position < self.toolpath.total_mm:
+            _index, (x, y) = self.toolpath.locate(position)
+            cr.arc(x, y, 6 * pixel, 0, 2 * math.pi)
+            cr.set_source_rgba(1, 1, 1, 0.75)
+            cr.fill_preserve()
+            cr.set_source_rgb(*toolpath_preview.rgb(toolpath_preview.HEAD_COLOR))
+            cr.set_line_width(2 * pixel)
+            cr.move_to(x - 10 * pixel, y)
+            cr.line_to(x + 10 * pixel, y)
+            cr.move_to(x, y - 10 * pixel)
+            cr.line_to(x, y + 10 * pixel)
+            cr.stroke()
+
+    def draw_toolpath_legend(self, cr, height):
+        rows = self.toolpath_legend()
+        if not rows:
+            return
+        dark = Adw.StyleManager.get_default().get_dark()
+        cr.select_font_face("Sans")
+        cr.set_font_size(12)
+        line = 18
+        width = 44 + max(cr.text_extents(label).x_advance for _color, label, _dashed in rows)
+        # Bottom left: the tool starts from the top-left mark, which a legend there would hide.
+        top = height - 20 - line * len(rows)
+        cr.rectangle(10, top, width, 10 + line * len(rows))
+        cr.set_source_rgba(*((0.14, 0.15, 0.17) if dark else (0.97, 0.97, 0.98)), 0.88)
+        cr.fill_preserve()
+        cr.set_source_rgb(0.5, 0.5, 0.52)
+        cr.set_line_width(1)
+        cr.stroke()
+        for number, (color, label, dashed) in enumerate(rows):
+            middle = top + 5 + line * number + line / 2
+            cr.set_source_rgb(*toolpath_preview.rgb(color))
+            cr.set_line_width(1.5 if dashed else 3)
+            cr.set_dash([4, 3] if dashed else [])
+            cr.move_to(18, middle)
+            cr.line_to(40, middle)
+            cr.stroke()
+            cr.set_dash([])
+            cr.set_source_rgb(*((0.9, 0.91, 0.93) if dark else (0.13, 0.15, 0.18)))
+            cr.move_to(46, middle + 4)
+            cr.show_text(label)
 
     def set_trial(self, trial, spots=(), placement=None, active_rect=None, *, grid=None):
         placement = trial.placement if trial else placement
@@ -521,6 +636,13 @@ class Preview(Gtk.DrawingArea):
         draw_feed_arrow(cr, width, color, min(1, 1.2 / scale))
 
     def _draw(self, _area, cr, width, height):
+        cr.save()
+        self.draw_sheet(cr, width, height)
+        cr.restore()
+        # In window pixels, over the sheet at any zoom.
+        self.draw_toolpath_legend(cr, height)
+
+    def draw_sheet(self, cr, width, height):
         dark = Adw.StyleManager.get_default().get_dark()
         bg = (0.14, 0.15, 0.17) if dark else (0.89, 0.90, 0.92)
         cr.set_source_rgb(*bg)
@@ -531,7 +653,8 @@ class Preview(Gtk.DrawingArea):
 
         pdf = self.pdf_surface if self.mode != "Cut paths" or self.job is None else None
         pdf_size = self.pdf_size_mm if pdf is not None else None
-        j = self.job if self.mode != "Print PDF" or pdf is None else None
+        # The Tool Path view is of the job, so it shows the job over a printed sheet too.
+        j = self.job if self.toolpath_view or self.mode != "Print PDF" or pdf is None else None
         if j is None and pdf_size is None:
             cr.set_source_rgb(0.5, 0.5, 0.52)
             cr.select_font_face("Sans")
@@ -614,12 +737,17 @@ class Preview(Gtk.DrawingArea):
                 cr.rectangle(rect.x, rect.y, rect.w, rect.h)
                 cr.fill()
 
+        if self.toolpath_shown():
+            # The moves come from the stream, which already carries the calibration offset.
+            cr.save()
+            self.draw_toolpath(cr, hair)
+            cr.restore()
         # The physical placement includes the same correction as the stream.
         cr.save()
         cr.translate(*j.offset_mm)
         bad = bool(j.blocked)
         cr.set_line_width(max(hair, 0.25))
-        for p in j.paths:
+        for p in () if self.toolpath_shown() else j.paths:
             weed = toolpath.is_weed_path(p)
             cr.set_source_rgb(*(bad_color if bad else (0.1, 0.45, 0.75) if weed else good_color))
             cr.set_dash([2.0, 1.0] if weed or (self.colorblind and bad) else [])
@@ -680,6 +808,106 @@ class Preview(Gtk.DrawingArea):
         cr.move_to(ox, oy - 3)
         cr.line_to(ox, oy + 3)
         cr.stroke()
+
+
+class ToolPathBar(Gtk.Box):
+    """Play, scrub and colour the Tool Path view of a Preview."""
+
+    STEPS = 1000
+
+    def __init__(self, preview):
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        self.preview = preview
+        self.timer = None
+        self.last_tick = 0.0
+        row = Gtk.Box(spacing=8)
+        self.append(row)
+        self.play_button = Gtk.Button(label="Play", width_request=64)
+        self.play_button.set_tooltip_text(TOOL_PATH_HELP["play"])
+        self.play_button.connect("clicked", lambda _button: self.toggle_play())
+        row.append(self.play_button)
+        self.position = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, self.STEPS, 1)
+        self.position.set_draw_value(False)
+        self.position.set_hexpand(True)
+        self.position.set_increments(1, self.STEPS // 20)
+        self.position.set_tooltip_text(TOOL_PATH_HELP["position"])
+        self.position.update_property([Gtk.AccessibleProperty.LABEL], ["Tool path position"])
+        self.position_changed_id = self.position.connect("value-changed", lambda scale: self.seek(scale.get_value()))
+        row.append(self.position)
+        self.speeds = tuple(toolpath_preview.PLAYBACK_SPEEDS)
+        self.speed = Gtk.DropDown.new_from_strings(list(toolpath_preview.PLAYBACK_SPEEDS.values()))
+        self.speed.set_selected(self.speeds.index(1.0))
+        self.speed.set_tooltip_text(TOOL_PATH_HELP["speed"])
+        self.speed.update_property([Gtk.AccessibleProperty.LABEL], ["Playback speed"])
+        self.speed.connect("notify::selected", lambda *_: self.change_speed())
+        row.append(self.speed)
+        self.colors = tuple(toolpath_preview.COLOR_MODES)
+        self.color = Gtk.DropDown.new_from_strings(list(toolpath_preview.COLOR_MODES.values()))
+        self.color.set_selected(self.colors.index(preview.toolpath_color))
+        self.color.set_tooltip_text(TOOL_PATH_HELP["color"])
+        self.color.update_property([Gtk.AccessibleProperty.LABEL], ["Color tool path by"])
+        self.color.connect("notify::selected", lambda *_: self.change_style())
+        row.append(self.color)
+        self.travel = Gtk.CheckButton(label="Travel", active=preview.toolpath_travel)
+        self.travel.set_tooltip_text(TOOL_PATH_HELP["travel"])
+        self.travel.connect("toggled", lambda _button: self.change_style())
+        row.append(self.travel)
+        self.status = Gtk.Label(xalign=0, wrap=True)
+        self.status.add_css_class("dim-label")
+        self.append(self.status)
+        preview.connect("toolpath-changed", lambda _preview: self.sync())
+        # A closed window stops playing, so its timer ends with it.
+        self.connect("unrealize", lambda _bar: self.pause())
+        self.sync()
+
+    def toggle_play(self):
+        self.preview.playback.toggle()
+        self.last_tick = time.monotonic()
+        self.preview.queue_draw()
+        self.sync()
+
+    def pause(self):
+        self.preview.playback.pause()
+        self.sync()
+
+    def tick(self):
+        now = time.monotonic()
+        seconds, self.last_tick = now - self.last_tick, now
+        self.step(seconds)
+        if self.preview.playback.playing:
+            return GLib.SOURCE_CONTINUE
+        self.timer = None
+        return GLib.SOURCE_REMOVE
+
+    def step(self, seconds):
+        """Play for this much wall time. The timer calls it; so can a test."""
+        if self.preview.playback.advance(seconds):
+            self.preview.queue_draw()
+        self.sync()
+
+    def seek(self, value):
+        self.preview.playback.seek(value / self.STEPS)
+        self.preview.queue_draw()
+        self.sync()
+
+    def change_speed(self):
+        self.preview.playback.speed = self.speeds[self.speed.get_selected()]
+
+    def change_style(self):
+        self.preview.set_toolpath_style(self.colors[self.color.get_selected()], self.travel.get_active())
+
+    def sync(self):
+        """Put the controls where playback is."""
+        playback, path = self.preview.playback, self.preview.toolpath
+        ready = bool(path and path.moves)
+        for widget in (self.play_button, self.position):
+            widget.set_sensitive(ready)
+        self.play_button.set_label("Pause" if playback.playing else "Play")
+        with self.position.handler_block(self.position_changed_id):
+            self.position.set_value(round(playback.fraction * self.STEPS))
+        self.status.set_label(path.describe(playback.position_mm) if path else "No job to preview.")
+        if playback.playing and self.timer is None:
+            self.timer = GLib.timeout_add(33, self.tick)
 
 
 # --------------------------------------------------------------------------
@@ -788,6 +1016,11 @@ class Window(Adw.ApplicationWindow):
             PREVIEW_MODES[picker.get_selected()]))
         self.preview.connect("pdf-changed", lambda preview: self.preview_mode.set_visible(
             not self.tuning and preview.pdf_surface is not None))
+        # As a slicer's preview: the cut as the cutter is told to make it, to play and scrub.
+        self.toolpath_toggle = Gtk.ToggleButton(label="Tool Path")
+        self.toolpath_toggle.set_tooltip_text(TOOL_PATH_HELP["view"])
+        self.toolpath_toggle.connect("toggled", self.on_toolpath_view_changed)
+        preview_bar.append(self.toolpath_toggle)
         preview_bar.append(self.preview_mode)
         zoom, self.preview_zoom = zoom_controls(self.preview.zoom_by, self.preview.fit)
         self.preview.connect("zoom-changed", lambda _preview, value: self.preview_zoom.set_label(f"{value}%"))
@@ -797,6 +1030,9 @@ class Window(Adw.ApplicationWindow):
         frame = Gtk.Frame()
         frame.set_child(self.preview)
         right.append(frame)
+        self.toolpath_bar = ToolPathBar(self.preview)
+        self.toolpath_bar.set_visible(False)
+        right.append(self.toolpath_bar)
 
         self.colorblind_toggle = Gtk.CheckButton(label='Colorblind mode')
         self.colorblind_toggle.set_tooltip_text('Use blue and orange. Failed checks also get a label or dashed outline.')
@@ -1366,6 +1602,11 @@ class Window(Adw.ApplicationWindow):
                                grid=self.guide.fresh_spots() if self.tuning else {})
         self.preview_title.set_label("Material test sheet" if self.preview.test_placement else "Sheet preview")
         self.preview_mode.set_visible(not self.tuning and self.preview.pdf_surface is not None)
+        # The material test sheet has the preview while a material is dialled in.
+        if self.tuning:
+            self.toolpath_bar.pause()
+        self.toolpath_toggle.set_visible(not self.tuning)
+        self.toolpath_bar.set_visible(not self.tuning and self.toolpath_toggle.get_active())
         self.summary_card.set_visible(not self.tuning)
         self.preview_options.set_visible(not self.tuning)
         self.advanced_panel.set_visible(not self.tuning and self.advanced_toggle.get_active())
@@ -1954,6 +2195,13 @@ class Window(Adw.ApplicationWindow):
             row.set_tooltip_text(CONTROL_HELP[field])
         for field, slider in self.send_sliders.items():
             slider.set_tooltip_text(CONTROL_HELP[field])
+
+    def on_toolpath_view_changed(self, toggle):
+        on = toggle.get_active()
+        if not on:
+            self.toolpath_bar.pause()
+        self.preview.set_toolpath_view(on)
+        self.toolpath_bar.set_visible(on and not self.tuning)
 
     def on_colorblind_changed(self, toggle):
         self.preview.set_colorblind(toggle.get_active())

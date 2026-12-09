@@ -2,13 +2,15 @@
 
 from math import floor
 
-from PySide6.QtCore import QPointF, QRectF, Qt, Signal
+from PySide6.QtCore import QElapsedTimer, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QBrush, QColor, QImage, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
-from PySide6.QtWidgets import QFrame, QGraphicsScene, QGraphicsView, QHBoxLayout, QWidget
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QFrame, QGraphicsItem, QGraphicsScene, QGraphicsView, QHBoxLayout,
+                               QSlider, QVBoxLayout, QWidget)
 
-from . import toolpath
+from . import toolpath, toolpath_preview
+from .desktop_help import TOOL_PATH_HELP
 from .design_tools import zoom_percent
-from .qt_controls import button, styled_label
+from .qt_controls import button, set_choices, styled_label
 
 PREVIEW_MODES = ("Cut paths", "Print PDF", "Overlay")
 
@@ -192,10 +194,88 @@ class ZoomControls(QWidget):
         canvas.zoom_changed.connect(lambda percent: self.level.setText(f"{percent}%"))
 
 
+def _polyline(points):
+    path = QPainterPath(QPointF(*points[0]))
+    for point in points[1:]:
+        path.lineTo(*point)
+    return path
+
+
+def _screen_pen(color, width, dashed=False):
+    """A pen whose width is in screen pixels at any zoom."""
+    stroke = QPen(QColor(color), width)
+    stroke.setCosmetic(True)
+    stroke.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+    if dashed:
+        stroke.setStyle(Qt.PenStyle.DashLine)
+    return stroke
+
+
+class ToolPathItem(QGraphicsItem):
+    """The simulated cut: what the tool has done by the playback position, and where it is.
+
+    Playback repaints this one item. Finished strokes are painter paths built
+    once, so a frame costs the stroke under way and no more.
+    """
+
+    def __init__(self, path, color_by, travel, playback):
+        super().__init__()
+        self.path, self.travel, self.playback = path, travel, playback
+        self.strokes = path.strokes(color_by)
+        self.outlines = [_polyline(stroke.points) for stroke in self.strokes]
+        self.pending = QPainterPath()
+        for stroke, outline in zip(self.strokes, self.outlines):
+            if stroke.cut:
+                self.pending.addPath(outline)
+        left, top, right, bottom = path.bounds()
+        self.bounds = QRectF(left, top, right - left, bottom - top).adjusted(-8, -8, 8, 8)
+
+    def boundingRect(self):
+        return self.bounds
+
+    def drawn(self):
+        """What a frame shows: (stroke index, its points so far) for each stroke begun, in order."""
+        return toolpath_preview.frame(self.strokes, self.playback.position_mm, self.travel)
+
+    def paint(self, painter, _option, _widget=None):
+        position = self.playback.position_mm
+        pixel = 1 / (painter.worldTransform().m11() or 1)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.setPen(_screen_pen(toolpath_preview.PENDING_COLOR, 1))
+        painter.drawPath(self.pending)
+        for index, points in self.drawn():
+            stroke = self.strokes[index]
+            painter.setPen(_screen_pen(stroke.color, 2.2 if stroke.cut else 1, dashed=not stroke.cut))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawPath(self.outlines[index] if points is stroke.points else _polyline(points))
+            if stroke.starts_cut:
+                # Where the blade comes down: the seam of a closed cut.
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(QColor(stroke.color))
+                painter.drawEllipse(QPointF(*stroke.points[0]), 3 * pixel, 3 * pixel)
+        if position < self.path.total_mm:
+            _index, (x, y) = self.path.locate(position)
+            painter.setPen(_screen_pen(toolpath_preview.HEAD_COLOR, 2))
+            painter.setBrush(QColor(255, 255, 255, 190))
+            painter.drawEllipse(QPointF(x, y), 6 * pixel, 6 * pixel)
+            painter.drawLine(QPointF(x - 10 * pixel, y), QPointF(x + 10 * pixel, y))
+            painter.drawLine(QPointF(x, y - 10 * pixel), QPointF(x, y + 10 * pixel))
+
+
 class Preview(SheetView):
+    toolpath_changed = Signal()
+
     def __init__(self):
         super().__init__()
         self.job = self.report = self.pdf_size = None
+        # The Tool Path view: the checked stream as moves, and how far playback has got.
+        self.toolpath_view = False
+        self.toolpath = None
+        self.toolpath_key = None
+        self.toolpath_color = "order"
+        self.toolpath_travel = True
+        self.toolpath_item = None
+        self.playback = toolpath_preview.Playback()
         self.trial = None
         self.test_placement = None
         self.test_spots = ()
@@ -216,7 +296,66 @@ class Preview(SheetView):
 
     def show_job(self, job):
         self.job = job
+        self.load_toolpath()
         self.render_sheet()
+
+    def load_toolpath(self):
+        """Read the job's stream when the Tool Path view is on. A rebuild that
+        sends the same bytes keeps playback where it was."""
+        job = self.job if self.toolpath_view else None
+        key = (job.stream, job.marks.origin_mm, job.registration) if job else None
+        if key != self.toolpath_key:
+            self.toolpath_key = key
+            self.toolpath = toolpath_preview.from_job(job) if job else None
+            self.playback.load(self.toolpath.total_mm if self.toolpath else 0.0)
+            self.toolpath_changed.emit()
+
+    def set_toolpath_view(self, on):
+        self.toolpath_view = bool(on)
+        # The legend is drawn in window pixels, which a scrolled partial repaint would smear.
+        self.setViewportUpdateMode(self.ViewportUpdateMode.FullViewportUpdate if on
+                                   else self.ViewportUpdateMode.MinimalViewportUpdate)
+        self.load_toolpath()
+        self.render_sheet()
+
+    def set_toolpath_style(self, color_by, travel):
+        self.toolpath_color, self.toolpath_travel = color_by, bool(travel)
+        self.render_sheet()
+
+    def refresh_toolpath(self):
+        """Playback moved: repaint the tool path, and nothing else."""
+        if self.toolpath_item is not None:
+            self.toolpath_item.update()
+
+    def toolpath_legend(self):
+        if self.toolpath_item is None:
+            return ()
+        return self.toolpath.legend(self.toolpath_color, self.toolpath_travel)
+
+    def drawForeground(self, painter, _exposed):
+        rows = self.toolpath_legend()
+        if not rows:
+            return
+        painter.save()
+        painter.resetTransform()
+        metrics = painter.fontMetrics()
+        line = metrics.height() + 4
+        width = 44 + max(metrics.horizontalAdvance(label) for _color, label, _dashed in rows)
+        # Bottom left: the tool starts from the top-left mark, which a legend there would hide.
+        height = 10 + line * len(rows)
+        box = QRectF(10, self.viewport().height() - 10 - height, width, height)
+        surface = self.palette().window().color()
+        surface.setAlpha(225)
+        painter.setPen(QPen(self.palette().mid().color(), 1))
+        painter.setBrush(surface)
+        painter.drawRoundedRect(box, 5, 5)
+        for number, (color, label, dashed) in enumerate(rows):
+            middle = box.top() + 5 + line * number + line / 2
+            painter.setPen(_screen_pen(color, 1.5 if dashed else 3, dashed))
+            painter.drawLine(QPointF(box.left() + 8, middle), QPointF(box.left() + 30, middle))
+            painter.setPen(self.palette().windowText().color())
+            painter.drawText(QPointF(box.left() + 36, middle + metrics.ascent() / 2 - 1), label)
+        painter.restore()
 
     def show_pdf(self, png=None, size=None, report=None):
         self.pdf = QImage.fromData(png) if png else QImage()
@@ -235,10 +374,12 @@ class Preview(SheetView):
     def render_sheet(self):
         scene = self.scene()
         scene.clear()
+        self.toolpath_item = None
         if self.test_placement:
             self.draw_trial(scene)
             return
-        job = self.job if self.mode != "Print PDF" or self.pdf.isNull() else None
+        # The Tool Path view is of the job, so it shows the job over a printed sheet too.
+        job = self.job if self.toolpath_view or self.mode != "Print PDF" or self.pdf.isNull() else None
         image = not self.pdf.isNull() and (self.mode != "Cut paths" or job is None)
         if not job and not image:
             self.set_page_bounds(QRectF(0, 0, 250, 160))
@@ -342,7 +483,11 @@ class Preview(SheetView):
         if job.registration:
             draw_marks(scene, job.marks, ink=not image)
             crosshair(scene, *job.marks.origin_mm, "#ad561b", 2.2)
-        for contour in job.paths:
+        if self.toolpath_view and self.toolpath is not None:
+            # The moves come from the stream, which already carries the calibration offset.
+            self.toolpath_item = ToolPathItem(self.toolpath, self.toolpath_color, self.toolpath_travel, self.playback)
+            scene.addItem(self.toolpath_item)
+        for contour in () if self.toolpath_item else job.paths:
             weed = toolpath.is_weed_path(contour)
             item = draw_path(scene, contour, pen(bad if job.blocked else "#3477b8" if weed else good,
                                                  dashed=weed or (self.colorblind and bool(job.blocked))))
@@ -361,3 +506,102 @@ class Preview(SheetView):
                         tag.setPos(found.ink_box.x, found.ink_box.y - 4)
                 if found.measured is not None:
                     crosshair(scene, *found.measured, color, 1.5)
+
+
+class ToolPathBar(QWidget):
+    """Play, scrub and colour the Tool Path view of a Preview."""
+
+    STEPS = 1000
+
+    def __init__(self, preview):
+        super().__init__()
+        self.preview = preview
+        rows = QVBoxLayout(self)
+        rows.setContentsMargins(12, 0, 12, 0)
+        rows.setSpacing(4)
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        rows.addLayout(row)
+        self.play_button = button("Play", self.toggle_play)
+        self.play_button.setMinimumWidth(64)
+        self.play_button.setToolTip(TOOL_PATH_HELP["play"])
+        row.addWidget(self.play_button)
+        self.position = QSlider(Qt.Orientation.Horizontal)
+        self.position.setRange(0, self.STEPS)
+        self.position.setPageStep(self.STEPS // 20)
+        self.position.setAccessibleName("Tool path position")
+        self.position.setToolTip(TOOL_PATH_HELP["position"])
+        self.position.valueChanged.connect(self.seek)
+        row.addWidget(self.position, 1)
+        self.speed = QComboBox()
+        set_choices(self.speed, toolpath_preview.PLAYBACK_SPEEDS, 1.0)
+        self.speed.setAccessibleName("Playback speed")
+        self.speed.setToolTip(TOOL_PATH_HELP["speed"])
+        self.speed.currentIndexChanged.connect(self.change_speed)
+        row.addWidget(self.speed)
+        self.color = QComboBox()
+        set_choices(self.color, toolpath_preview.COLOR_MODES, preview.toolpath_color)
+        self.color.setAccessibleName("Color tool path by")
+        self.color.setToolTip(TOOL_PATH_HELP["color"])
+        self.color.currentIndexChanged.connect(self.change_style)
+        row.addWidget(self.color)
+        self.travel = QCheckBox("Travel")
+        self.travel.setChecked(preview.toolpath_travel)
+        self.travel.setToolTip(TOOL_PATH_HELP["travel"])
+        self.travel.toggled.connect(self.change_style)
+        row.addWidget(self.travel)
+        self.status = styled_label(role="body")
+        self.status.setAccessibleName("Tool path progress")
+        rows.addWidget(self.status)
+        self.timer = QTimer(self)
+        self.timer.setInterval(33)
+        self.timer.timeout.connect(self.tick)
+        self.clock = QElapsedTimer()
+        preview.toolpath_changed.connect(self.sync)
+        self.sync()
+
+    def toggle_play(self):
+        self.preview.playback.toggle()
+        self.clock.start()
+        self.preview.refresh_toolpath()
+        self.sync()
+
+    def pause(self):
+        self.preview.playback.pause()
+        self.sync()
+
+    def tick(self):
+        self.step(self.clock.restart() / 1000)
+
+    def step(self, seconds):
+        """Play for this much wall time. The timer calls it; so can a test."""
+        if self.preview.playback.advance(seconds):
+            self.preview.refresh_toolpath()
+        self.sync()
+
+    def seek(self, value):
+        self.preview.playback.seek(value / self.STEPS)
+        self.preview.refresh_toolpath()
+        self.sync()
+
+    def change_speed(self):
+        self.preview.playback.speed = self.speed.currentData()
+
+    def change_style(self):
+        self.preview.set_toolpath_style(self.color.currentData(), self.travel.isChecked())
+
+    def sync(self):
+        """Put the controls where playback is."""
+        playback, path = self.preview.playback, self.preview.toolpath
+        ready = bool(path and path.moves)
+        for widget in (self.play_button, self.position):
+            widget.setEnabled(ready)
+        self.play_button.setText("Pause" if playback.playing else "Play")
+        blocked = self.position.blockSignals(True)
+        self.position.setValue(round(playback.fraction * self.STEPS))
+        self.position.blockSignals(blocked)
+        self.status.setText(path.describe(playback.position_mm) if path else "No job to preview.")
+        if playback.playing and not self.timer.isActive():
+            self.timer.start()
+        elif not playback.playing:
+            self.timer.stop()

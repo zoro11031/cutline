@@ -2739,6 +2739,133 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertIsNone(win.sheet_report)
         self.assertIsNone(win._sheet_token)
 
+    def tool_path_pixels(self, preview):
+        """How many pixels of the preview carry the cut colour, and the tool marker's."""
+        import cairo
+        out = cairo.ImageSurface(cairo.FORMAT_RGB24, 640, 440)
+        preview._draw(preview, cairo.Context(out), 640, 440)
+        data = bytes(out.get_data())
+        cut = head = 0
+        for blue, green, red in zip(data[0::4], data[1::4], data[2::4]):
+            cut += red < 60 and 90 < green < 140 and blue > 150           # #0072b2, pass 1
+            head += red > 190 and green < 100 and 70 < blue < 150         # #d6336c
+        return cut, head
+
+    def test_tool_path_view_plays_the_checked_stream_at_the_chosen_speed(self):
+        import math
+        from cutline import toolpath_preview
+        win = self.make_window()
+        preview, bar = win.preview, win.toolpath_bar
+        self.assertFalse(bar.get_visible())
+        self.assertIsNone(preview.toolpath, "nothing is decoded until the view is asked for")
+        self.assertEqual(self.tool_path_pixels(preview), (0, 0))
+        win.toolpath_toggle.set_active(True)
+        path, playback = preview.toolpath, preview.playback
+        self.assertTrue(bar.get_visible())
+        self.assertEqual(path.cuts, len(win.job.paths))
+        self.assertEqual(path, toolpath_preview.from_job(win.job))
+        # The whole cut, stopped: every stroke is drawn and the scrubber is at the end.
+        self.assertEqual(len(preview.toolpath_frame()), len(preview.toolpath_strokes))
+        self.assertEqual((bar.position.get_value(), bar.play_button.get_label()), (bar.STEPS, "Play"))
+        self.assertEqual(bar.status.get_label(), path.describe(path.total_mm))
+        bar.color.set_selected(bar.colors.index("pass"))
+        whole_cut, whole_head = self.tool_path_pixels(preview)
+        self.assertGreater(whole_cut, 500)
+        self.assertEqual(whole_head, 0, "the cut is done: no tool marker")
+
+        bar.play_button.emit("clicked")
+        self.assertEqual((playback.position_mm, playback.playing), (0.0, True))
+        self.assertIsNotNone(bar.timer)
+        self.addCleanup(lambda: bar.timer and gui.GLib.source_remove(bar.timer))
+        self.assertEqual((bar.play_button.get_label(), bar.position.get_value()), ("Pause", 0))
+        self.assertEqual(preview.toolpath_frame(), [])
+        bar.step(2.0)                    # the test is the clock: the main loop is not running
+        self.assertEqual(playback.position_mm, 2 * toolpath_preview.PLAYBACK_MM_PER_S)
+        bar.speed.set_selected(bar.speeds.index(4.0))
+        bar.step(1.0)
+        self.assertEqual(playback.position_mm, 6 * toolpath_preview.PLAYBACK_MM_PER_S)
+        self.assertEqual(bar.status.get_label(), path.describe(600.0))
+        self.assertEqual(bar.position.get_value(), round(600 / path.total_mm * bar.STEPS))
+        part_cut, part_head = self.tool_path_pixels(preview)
+        self.assertGreater(part_cut, 100)
+        self.assertLess(part_cut, whole_cut * 0.6, "the cuts not reached yet are not in the cut colour")
+        self.assertGreater(part_head, 10, "the tool marker is on the sheet")
+        # The picture is of the place playback has reached: the last stroke stops where the tool is.
+        index, points = preview.toolpath_frame()[-1]
+        self.assertLess(math.dist(points[-1], path.locate(600.0)[1]), 1e-9)
+        self.assertLess(len(points), len(preview.toolpath_strokes[index].points))
+
+        bar.play_button.emit("clicked")
+        self.assertEqual((playback.playing, bar.play_button.get_label()), (False, "Play"))
+        bar.step(5.0)
+        self.assertEqual(playback.position_mm, 600.0, "paused")
+        # The timer's own callback stops it once playback has.
+        self.assertEqual(bar.tick(), gui.GLib.SOURCE_REMOVE)
+        self.assertIsNone(bar.timer)
+        bar.position.set_value(bar.STEPS // 2)
+        self.assertAlmostEqual(playback.position_mm, path.total_mm / 2)
+        self.assertEqual(bar.status.get_label(), path.describe(path.total_mm / 2))
+        bar.play_button.emit("clicked")
+        self.assertEqual(bar.tick(), gui.GLib.SOURCE_CONTINUE)
+        bar.step(1e6)
+        self.assertEqual((playback.position_mm, playback.playing), (path.total_mm, False))
+        self.assertEqual((bar.play_button.get_label(), bar.position.get_value()), ("Play", bar.STEPS))
+
+        win.toolpath_toggle.set_active(False)
+        self.assertFalse(bar.get_visible())
+        self.assertIsNone(preview.toolpath)
+        self.assertEqual(self.tool_path_pixels(preview), (0, 0))
+
+    def test_tool_path_colours_travel_and_legend_follow_the_bar(self):
+        win = self.make_window()
+        win.r_passes.set_value(2)
+        win.toolpath_toggle.set_active(True)
+        preview, bar = win.preview, win.toolpath_bar
+        self.assertEqual(preview.toolpath.max_passes, 2)
+        self.assertEqual([label for _color, label, _dashed in preview.toolpath_legend()],
+                         ["First cut", "Last cut (16)", "Travel, tool up"])
+        self.assertTrue(any(not preview.toolpath_strokes[index].cut for index, _points in preview.toolpath_frame()))
+        bar.color.set_selected(bar.colors.index("pass"))
+        bar.travel.set_active(False)
+        self.assertEqual((preview.toolpath_color, preview.toolpath_travel), ("pass", False))
+        self.assertEqual([label for _color, label, _dashed in preview.toolpath_legend()], ["Pass 1", "Pass 2"])
+        drawn = preview.toolpath_frame()
+        self.assertEqual(len(drawn), 16)
+        self.assertTrue(all(preview.toolpath_strokes[index].cut for index, _points in drawn))
+        self.assertEqual(len({preview.toolpath_strokes[index].color for index, _points in drawn}), 2)
+
+    def test_tool_path_follows_the_job_and_yields_to_the_material_test(self):
+        win = self.make_window()
+        win.toolpath_toggle.set_active(True)
+        preview, bar = win.preview, win.toolpath_bar
+        first = preview.toolpath
+        bar.position.set_value(250)
+        place = preview.playback.position_mm
+        # A rebuild that sends the same bytes keeps the place.
+        win.rebuild()
+        self.assertIs(preview.toolpath, first)
+        self.assertEqual(preview.playback.position_mm, place)
+        # A changed job is read again and shown whole.
+        bar.play_button.emit("clicked")
+        self.addCleanup(lambda: bar.timer and gui.GLib.source_remove(bar.timer))
+        win.r_passes.set_value(3)
+        self.assertEqual(preview.toolpath.cuts, 3 * first.cuts)
+        self.assertEqual((preview.playback.position_mm, preview.playback.playing), (preview.toolpath.total_mm, False))
+        self.assertEqual(bar.status.get_label(), preview.toolpath.describe(preview.toolpath.total_mm))
+        # The material test sheet takes the preview, and gives it back.
+        bar.play_button.emit("clicked")
+        win.open_material_guide()
+        self.assertTrue(win.tuning)
+        self.assertFalse(win.toolpath_toggle.get_visible())
+        self.assertFalse(bar.get_visible())
+        self.assertFalse(preview.playback.playing)
+        self.assertEqual(preview.toolpath_legend(), ())
+        self.assertEqual(self.tool_path_pixels(preview)[1], 0)
+        win.close_material_guide()
+        self.assertTrue(win.toolpath_toggle.get_visible())
+        self.assertTrue(bar.get_visible())
+        self.assertNotEqual(preview.toolpath_legend(), ())
+
     def test_preview_separates_cut_paths_from_print_and_restores_default_without_a_pdf(self):
         import cairo
         import io
