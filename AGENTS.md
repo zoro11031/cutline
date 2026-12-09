@@ -54,7 +54,7 @@ Silhouette Card Maker is credited for its layouts and guides.
 
 ## Checks and commits
 
-- Run `./run-tests.sh`, `cutline cut --dry-run`, and `cutline status` before
+- Run `tools/run-tests.sh`, `cutline cut --dry-run`, and `cutline status` before
   committing code changes. The suite and assertion audit must run offline
   without a cutter or guest. Toolkit tests must skip cleanly if Qt or GTK
   is missing.

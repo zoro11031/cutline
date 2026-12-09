@@ -13,12 +13,13 @@
 # id, which GTK takes from the GApplication id. A .desktop file named
 # anything else is never consulted, however good the artwork is.
 #
-#   ./install.sh            install
-#   ./install.sh --uninstall   remove
+#   packaging/install.sh               install
+#   packaging/install.sh --uninstall   remove
 set -e
 
 APP_ID=io.github.zoro11031.Cutline
-HERE=$(cd "$(dirname "$0")" && pwd)
+# The checkout this script sits in, one folder up from packaging/.
+HERE=$(cd "$(dirname "$0")/.." && pwd)
 
 BIN="${HOME}/.local/bin"
 APPS="${HOME}/.local/share/applications"

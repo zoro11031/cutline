@@ -20,7 +20,7 @@ The Qt and GTK windows are two front ends over one engine. Anything that
 decides what is sent (job building, verification, connections, tool labels)
 lives in shared modules, so behaviour that differs between the windows is a
 bug. `cutline cut --dry-run` builds and verifies a real job without opening a
-connection, and `./run-tests.sh` runs entirely offline.
+connection, and `tools/run-tests.sh` runs entirely offline.
 
 | Area | Modules |
 |---|---|
