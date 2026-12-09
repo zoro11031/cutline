@@ -307,11 +307,12 @@ class DesignCanvas(Gtk.DrawingArea):
 
         indices = editor.selected_indices()
         mode = editor.active_tool
+        colors = editor_model.object_colors(project) if indices else ()
         for i, shape in enumerate(project.shapes):
             if editor_model.shown(project, shape):
                 if shape.shadow:
                     self.draw_shadow(cr, shape)
-                self.draw_shape(cr, shape, i in indices, scale)
+                self.draw_shape(cr, shape, i in indices and colors[i], scale)
         traced = editor.traced_image() if hasattr(editor, 'trace_preview') else None
         if traced is not None and editor.trace_preview.get_active() and 'trace' in editor.shown_panels():
             try:
@@ -329,10 +330,12 @@ class DesignCanvas(Gtk.DrawingArea):
                 cr.paint()
                 cr.restore()
         point_edit = mode == 'Point Edit' and len(indices) == 1
+        # As in Illustrator, a selection on one layer is marked in that layer's color.
+        mark = _rgb(editor_model.selection_color(project, indices, colors) or '#4c64ad') if indices else None
         if indices and not editor.drawing and not point_edit:
             box = editor_model.bounds(project.shapes[i] for i in indices)
             cr.rectangle(box.x, box.y, box.w, box.h)
-            cr.set_source_rgba(0.30, 0.39, 0.68, 0.9)
+            cr.set_source_rgba(*mark, 0.9)
             cr.set_line_width(1.2 / scale)
             cr.stroke()
         if mode in ('Select', *TRANSFORM_MODES) and not editor.drawing:
@@ -340,10 +343,10 @@ class DesignCanvas(Gtk.DrawingArea):
             handle = rotation_handle(project.shapes, indices, scale)
             if handle:
                 if mode in HANDLE_SCALE_MODES:
-                    self.draw_scale_handles(cr, handle, scale)
+                    self.draw_scale_handles(cr, handle, scale, mark)
                 if mode in HANDLE_ROTATE_MODES:
                     self.draw_rotation_handle(cr, drag.rotation if drag and drag.rotation else handle,
-                                              drag.angle if drag else 0, scale)
+                                              drag.angle if drag else 0, scale, mark)
             if mode in HANDLE_SCALE_MODES and (corner := radius_handle(project.shapes, indices)):
                 # Studio's red control point: drag it to set the corner radius.
                 cr.arc(corner[0], corner[1], 3.2 / scale, 0, 2 * math.pi)
@@ -441,22 +444,21 @@ class DesignCanvas(Gtk.DrawingArea):
             self.draw_rulers(cr, width, height, x, y, scale, dark, getattr(editor, 'unit', 'mm'))
 
     @staticmethod
-    def draw_scale_handles(cr, handle, scale):
+    def draw_scale_handles(cr, handle, scale, color=(0.30, 0.39, 0.68)):
         half = 3.5 / scale
         cr.set_line_width(1.3 / scale)
         for x, y in (*handle.corners(), *handle.sides()):
             cr.rectangle(x - half, y - half, 2 * half, 2 * half)
             cr.set_source_rgb(1, 1, 1)
             cr.fill_preserve()
-            cr.set_source_rgb(0.30, 0.39, 0.68)
+            cr.set_source_rgb(*color)
             cr.stroke()
 
     @staticmethod
-    def draw_rotation_handle(cr, handle, angle, scale):
+    def draw_rotation_handle(cr, handle, angle, scale, color=(0.30, 0.39, 0.68)):
         edge, (x, y) = handle.positions(angle)
         cx, cy = handle.center
         tick = 4 / scale
-        color = (0.30, 0.39, 0.68)
         cr.save()
         cr.set_source_rgb(*color)
         cr.set_line_width(1.5 / scale)
@@ -689,6 +691,7 @@ class DesignCanvas(Gtk.DrawingArea):
 
     @staticmethod
     def draw_shape(cr, shape, selected, scale):
+        """`selected` is the color a selected shape is outlined in (its layer's), or falsy."""
         if shape.sticker:
             image = _sticker_surface(shape.sticker.png_bytes())
             (x, y), (rx, ry), _, (bx, by) = shape.frame().points
@@ -713,7 +716,7 @@ class DesignCanvas(Gtk.DrawingArea):
             cr.set_source(fill_source(shape))
             cr.fill_preserve()
             cr.restore()
-        color = _rgb(shape.stroke or {1: '#b2323a', 2: '#244b9a'}.get(shape.holder, '#384552'))
+        color = _rgb(selected or shape.stroke or {1: '#b2323a', 2: '#244b9a'}.get(shape.holder, '#384552'))
         cr.set_source_rgb(*color)
         line_width = shape.line_width_mm or (2 if selected else 1.25) / scale
         cr.set_line_width(line_width)

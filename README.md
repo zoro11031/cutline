@@ -39,11 +39,14 @@ own projects. It's a hobby project, and I'm sharing it so others can use it too.
 
 ### Layers
 
-- Put objects on layers in Design, and give each layer its own material, tool
-  holder, and cut order.
-- Change force, speed, blade depth, or passes for one layer without changing
-  its material.
-- Hide or lock a layer without changing the objects in it.
+- The Layers panel lists each layer with its objects under it. A new design
+  starts with Layer 1. Drag objects onto another layer to move them, or drag
+  a layer to change the cut order.
+- Double-click a layer for Layer Options: its name, color, material, tool
+  holder, and force, speed, blade depth, or passes without changing the
+  material.
+- Hide or lock a layer without changing the objects in it. A hidden or locked
+  layer does not accept new or moved objects.
 
 ![Layers in Design, each with the material it cuts with](screenshots/design-layers.png)
 

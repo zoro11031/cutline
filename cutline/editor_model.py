@@ -5,6 +5,7 @@ import json
 import math
 import re
 import tempfile
+import zlib
 
 from . import actions, geometry, graphtec, importer, regmarks, template, toolpath, vector_regions
 from .sticker_assets import Sticker
@@ -776,6 +777,40 @@ class Layer:
     material: str = ""
     holder: int | None = None
     overrides: tuple[tuple[str, int], ...] = ()
+    color: str = ""   # "#rrggbb", or "" for the one layer_color gives it
+
+
+# Illustrator's layer colors, in the order it gives them to new layers.
+LAYER_COLORS = (("Light Blue", "#4f80ff"), ("Red", "#ff4f4f"), ("Green", "#4fff4f"), ("Blue", "#4f4fff"),
+                ("Yellow", "#ffff4f"), ("Magenta", "#ff4fff"), ("Cyan", "#4fffff"), ("Gray", "#808080"),
+                ("Black", "#000000"), ("Orange", "#ff6600"))
+
+
+def layer_color(layer) -> str:
+    """The color a layer marks its rows and selected objects with: its own, else,
+    as in Illustrator, Layer 1 light blue, Layer 2 red and so on. A layer with
+    another name gets one by its name, so moving it never changes its color."""
+    if layer.color:
+        return layer.color
+    numbered = re.fullmatch(r"Layer (\d{1,6})", layer.name)
+    slot = int(numbered[1]) - 1 if numbered else zlib.crc32(layer.name.encode())
+    return LAYER_COLORS[slot % len(LAYER_COLORS)][1]
+
+
+def object_colors(project):
+    """Each object's layer color, in object order: one pass for a whole redraw."""
+    layers = layer_list(project)
+    colors = {layer.name: layer_color(layer) for layer in layers}
+    return tuple(colors[layer_of(project, shape, layers)] for shape in project.shapes)
+
+
+def selection_color(project, indices, colors=None):
+    """The color that marks selected objects, as in Illustrator: their layer's,
+    or None when they are on layers of different colors. `colors` is
+    object_colors(project), for a caller that already has it."""
+    colors = colors or object_colors(project)
+    found = {colors[i] for i in indices}
+    return found.pop() if len(found) == 1 else None
 
 
 def layer_problem(layer) -> str | None:
@@ -789,6 +824,8 @@ def layer_problem(layer) -> str | None:
         return f"Layer {layer.name!r} has an invalid material name."
     if not (layer.holder is None or (type(layer.holder) is int and layer.holder in (1, 2))):
         return f"Layer {layer.name!r} can use tool holder 1 or 2."
+    if not (isinstance(layer.color, str) and (layer.color == "" or re.fullmatch(r"#[0-9a-f]{6}", layer.color))):
+        return f"Layer {layer.name!r} has an invalid color."
     fields = [field for field, _ in layer.overrides]
     if not all(isinstance(field, str) for field in fields):
         return f"Layer {layer.name!r} has an invalid override name."
@@ -814,8 +851,10 @@ def stroke_color(value):
 
 def artwork(shapes, width, height, action="Cut", layers=()):
     paths = []
-    # Unlayered objects are grouped by their action ("Cut", "Score"). When a layer has that name too, they are
-    # keyed apart, so the layer's material never reaches objects that are not on it.
+    # With layers listed, an object naming none is on the first (layer_of), so it sends with that layer, as the
+    # Layers panel shows it. Without, objects naming no layer are grouped by their action ("Cut", "Score"); when
+    # an object's layer has that name too, they are keyed apart so they never take that layer's place.
+    first = layers[0].name if layers else ""
     named = {shape.layer.strip() for shape in shapes if shape.layer.strip()} | {layer.name for layer in layers}
     unlayered = {}
     for action_name in ACTIONS:
@@ -825,14 +864,18 @@ def artwork(shapes, width, height, action="Cut", layers=()):
             key = f"{action_name} (no layer)" if suffix == 1 else f"{action_name} (no layer {suffix})"
             suffix += 1
         unlayered[action_name] = key
+    cutting = {shape.layer.strip() or first for shape in shapes if shape.visible and shape.action == "Cut"}
     for shape in live_shapes(shapes, layers):
         if not shape.visible or shape.action == "None":
             continue
         if action not in (shape.action, ALL_ACTIONS):
             continue
-        base_layer = shape.layer.strip() or unlayered[shape.action]
-        layer_tuple = ((base_layer, actions.HOLDER_SETTINGS[shape.holder])
-                       if shape.holder else (base_layer,))
+        home = shape.layer.strip() or first
+        base_layer = home or unlayered[shape.action]
+        # A layer's Score lines send as their own group, never with Cut lines on the same layer.
+        scored = (SCORE_GROUP,) if shape.action == "Score" and home in cutting - {""} else ()
+        layer_tuple = ((base_layer, *scored, actions.HOLDER_SETTINGS[shape.holder])
+                       if shape.holder else (base_layer, *scored))
         for path in shape.paths():
             paths.append(replace(path, layer=layer_tuple))
     return importer.Imported(tuple(paths), width, height,
@@ -840,13 +883,99 @@ def artwork(shapes, width, height, action="Cut", layers=()):
                              page_size_mm=(width, height), use_document_page=True)
 
 
+DEFAULT_LAYER = "Layer 1"
+SCORE_GROUP = "Score"   # the Send group a layer's Score lines make: "Layer 1 / Score"
+
+
+def with_layers(project):
+    """The project with its layers written out: every layer listed, every
+    object naming its own. Until a layer is changed, an object on none sits on
+    the first layer (layer_of), so a design nobody layers stays as it was;
+    every layer edit pins them first."""
+    layers = layer_list(project)
+    first = layers[0].name
+    shapes = tuple(shape if shape.layer.strip() else replace(shape, layer=first) for shape in project.shapes)
+    if layers == project.layers and shapes == project.shapes:
+        return project
+    return replace(project, layers=layers, shapes=shapes)
+
+
+def _stored(project):
+    """What a project file holds: a design whose only layer is an untouched
+    Layer 1 is written as before layers, so older releases still open it."""
+    if project.layers in ((Layer(DEFAULT_LAYER),), (Layer(DEFAULT_LAYER, color=LAYER_COLORS[0][1]),)):
+        return replace(project, layers=(), shapes=tuple(
+            replace(shape, layer="") if shape.layer == DEFAULT_LAYER else shape for shape in project.shapes))
+    return project
+
+
+def layer_rows(project, collapsed_layers=(), collapsed_groups=()):
+    """Display rows for the Layers panel, layers first in cut order, each with
+    its objects nested under it: ("layer", name, members), then ("group",
+    gid, members, depth) and ("shape", index, depth) as object_rows gives."""
+    rows = []
+    layers = layer_list(project)
+    homes = [layer_of(project, shape, layers) for shape in project.shapes]
+    for layer in layers:
+        members = tuple(i for i, home in enumerate(homes) if home == layer.name)
+        rows.append(("layer", layer.name, members))
+        if layer.name in collapsed_layers:
+            continue
+        seen = set()
+        for index in members:
+            group = project.shapes[index].group
+            if group is None:
+                rows.append(("shape", index, 1))
+                continue
+            if group in seen:
+                continue
+            seen.add(group)
+            grouped = tuple(i for i in members if project.shapes[i].group == group)
+            rows.append(("group", group, grouped, 1))
+            if group not in collapsed_groups:
+                rows.extend(("shape", i, 2) for i in grouped)
+    return tuple(rows)
+
+
+def drop_objects(project, indices, layer_name, destination=None):
+    """Objects dragged onto a layer, or between its objects: they join it, and
+    with a destination they also move in the stacking order to before that
+    index (as reorder_objects). Returns (project, new indices). Objects
+    joining a hidden or locked layer are refused with ValueError; reordering
+    within the layer they are on is not."""
+    layers = layer_list(project)
+    if any(layer_of(project, project.shapes[i], layers) != layer_name for i in indices) and \
+            (refusal := layer_refusal(project, layer_name)):
+        raise ValueError(refusal)
+    shapes, selected = project.shapes, tuple(sorted(set(indices)))
+    if destination is not None:
+        shapes, selected = reorder_objects(shapes, selected, destination)
+    moved = move_to_layer(replace(project, shapes=shapes), selected, layer_name)
+    return moved, selected
+
+
+def place_layer(project, name, position):
+    """Drag a layer to a place in the list (its cut order)."""
+    project = with_layers(project)
+    layers = [layer for layer in project.layers if layer.name != name]
+    moving = next(layer for layer in project.layers if layer.name == name)
+    layers.insert(max(0, min(len(layers), position)), moving)
+    return replace(project, layers=tuple(layers))
+
+
 def layer_list(project):
-    """Every layer the design has, in order: the saved ones, then any name an
-    object carries (from an SVG, say) that has no settings yet."""
+    """Every layer the design has, in order, as Illustrator always has one: the
+    saved ones, then any name an object carries (from an SVG, say) that has no
+    settings yet, else Layer 1."""
     listed = [layer.name for layer in project.layers]
     named = [shape.layer.strip() for shape in project.shapes if shape.layer.strip()]
     extra = [Layer(name) for name in dict.fromkeys(named) if name not in listed]
-    return (*project.layers, *extra)
+    return (*project.layers, *extra) or (Layer(DEFAULT_LAYER),)
+
+
+def layer_of(project, shape, layers=None):
+    """The layer an object is on: its own, or the first layer when it names none."""
+    return shape.layer.strip() or (layers or layer_list(project))[0].name
 
 
 def _with_layers(project, layers):
@@ -859,16 +988,18 @@ def _with_layers(project, layers):
 
 
 def add_layer(project):
-    """A new layer at the end of the list; returns (project, its name)."""
-    names = {layer.name for layer in layer_list(project)}
+    """A new layer at the top of the list, so first in cut order; returns (project, its name)."""
+    project = with_layers(project)
+    names = {layer.name for layer in project.layers}
     name = next(f"Layer {number}" for number in range(1, len(names) + 2) if f"Layer {number}" not in names)
-    return _with_layers(project, (*layer_list(project), Layer(name))), name
+    return _with_layers(project, (Layer(name), *project.layers)), name
 
 
 def update_layer(project, layer_name, /, **changes):
     """Change one layer's settings. As in Illustrator, a layer's eye and lock
     sit over its objects' own (see shown and locked) and never change them."""
-    layers = list(layer_list(project))
+    project = with_layers(project)
+    layers = list(project.layers)
     position = next((i for i, layer in enumerate(layers) if layer.name == layer_name), None)
     if position is None:
         raise ValueError(f"There is no layer {layer_name!r}.")
@@ -876,6 +1007,8 @@ def update_layer(project, layer_name, /, **changes):
     new = replace(old, **changes)
     if new.name != old.name and new.name.strip() != new.name:
         new = replace(new, name=new.name.strip())
+    if new.name != old.name and not new.color:   # a new name keeps the color the layer had
+        new = replace(new, color=layer_color(old))
     layers[position] = new
     project = _with_layers(project, layers)
     if new.name != old.name:
@@ -885,17 +1018,37 @@ def update_layer(project, layer_name, /, **changes):
 
 
 def remove_layer(project, name):
-    """Drop a layer and its settings; its objects stay, on no layer."""
-    if name not in {layer.name for layer in layer_list(project)}:
+    """Delete a layer and the objects on it, as Illustrator does (Undo brings
+    them back). A design keeps at least one layer."""
+    project = with_layers(project)
+    layers = project.layers
+    if name not in {layer.name for layer in layers}:
         raise ValueError(f"There is no layer {name!r}.")
-    return replace(project, layers=tuple(layer for layer in layer_list(project) if layer.name != name),
-                   shapes=tuple(replace(shape, layer="") if shape.layer.strip() == name else shape
-                                for shape in project.shapes))
+    if len(layers) == 1:
+        raise ValueError("A design keeps at least one layer.")
+    return replace(project, layers=tuple(layer for layer in layers if layer.name != name),
+                   shapes=tuple(shape for shape in project.shapes if shape.layer.strip() != name))
+
+
+def kept_selection(old, new, indices):
+    """The selection after a layer edit took old to new: the same objects where
+    they survive (Delete Layer removes some), keeping only those still
+    selectable, since hiding or locking a layer lets go of its objects."""
+    if len(new.shapes) != len(old.shapes):
+        names = {layer.name for layer in layer_list(new)}
+        layers = layer_list(old)
+        survivors = [i for i, shape in enumerate(old.shapes) if layer_of(old, shape, layers) in names]
+        if len(survivors) != len(new.shapes):
+            return ()
+        place = {old_index: new_index for new_index, old_index in enumerate(survivors)}
+        indices = [place[i] for i in indices if i in place]
+    return tuple(i for i in indices if i < len(new.shapes) and selectable(new, new.shapes[i]))
 
 
 def move_layer(project, name, step):
     """Move a layer up (-1) or down (+1) the list, which is its cut order."""
-    layers = list(layer_list(project))
+    project = with_layers(project)
+    layers = list(project.layers)
     position = next(i for i, layer in enumerate(layers) if layer.name == name)
     target = max(0, min(len(layers) - 1, position + step))
     layers.insert(target, layers.pop(position))
@@ -904,11 +1057,10 @@ def move_layer(project, name, step):
 
 def move_to_layer(project, indices, name):
     """Put these objects on a layer, keeping their own eye and lock."""
-    layer = next((layer for layer in layer_list(project) if layer.name == name), None)
-    if layer is None:
+    project = with_layers(project)
+    if name not in {layer.name for layer in project.layers}:
         raise ValueError(f"There is no layer {name!r}.")
     chosen = set(indices)
-    project = replace(project, layers=layer_list(project))
     return replace(project, shapes=tuple(
         replace(shape, layer=name) if i in chosen else shape for i, shape in enumerate(project.shapes)))
 
@@ -927,22 +1079,26 @@ def hidden_layers(project):
     return frozenset(layer.name for layer in project.layers if not layer.visible)
 
 
+def _home(shape, layers):
+    return shape.layer.strip() or (layers[0].name if layers else "")
+
+
 def shown(project, shape) -> bool:
     """Drawn, hit and selectable on the canvas: the object's own eye and its
     layer's both open. A hidden layer leaves its objects' eyes as they were."""
-    return shape.visible and shape.layer.strip() not in hidden_layers(project)
+    return shape.visible and _home(shape, project.layers) not in hidden_layers(project)
 
 
 def selectable(project, shape) -> bool:
     """Taken by Select All and kept selected across layer edits: shown, and not on a locked layer. An object's
     own lock still lets it be selected, as before layers."""
-    return shown(project, shape) and shape.layer.strip() not in {layer.name for layer in project.layers
-                                                                  if layer.locked}
+    return shown(project, shape) and _home(shape, project.layers) not in {layer.name for layer in project.layers
+                                                                          if layer.locked}
 
 
 def locked(project, shape) -> bool:
     """Not editable: the object is locked, or its layer is."""
-    return shape.locked or shape.layer.strip() in {layer.name for layer in project.layers if layer.locked}
+    return shape.locked or _home(shape, project.layers) in {layer.name for layer in project.layers if layer.locked}
 
 
 def layer_summary(layer):
@@ -960,7 +1116,7 @@ def layer_summary(layer):
 def live_shapes(shapes, layers=()):
     """The objects Send sees: none from a hidden layer or one set not to cut."""
     off = {layer.name for layer in layers if not (layer.visible and layer.cut)}
-    return tuple(shape for shape in shapes if shape.layer.strip() not in off) if off else tuple(shapes)
+    return tuple(shape for shape in shapes if _home(shape, layers) not in off) if off else tuple(shapes)
 
 
 def holder_defaults(drawing):
@@ -989,12 +1145,17 @@ class Registration:
                               self.thickness_mm, self.pattern, insets_mm=self.insets_mm)
 
 
+def _configured(layer):
+    return layer != Layer(layer.name, visible=layer.visible, locked=layer.locked, color=layer.color)
+
+
 def send_defaults(project, drawing):
     """Send's layer rows for a design: each layer the project lists sends with its
     material and holder, in the project's layer order; the rest as holder_defaults.
-    A shape's own tool holder still picks that holder's settings."""
+    A shape's own tool holder still picks that holder's settings. Layers with no
+    settings of their own send as a design without layers does."""
     defaults = holder_defaults(drawing)
-    if not project.layers:
+    if not any(_configured(layer) for layer in project.layers):
         return defaults
     rank = {layer.name: number for number, layer in enumerate(project.layers)}
     by_name = {layer.name: layer for layer in project.layers}
@@ -1004,8 +1165,10 @@ def send_defaults(project, drawing):
     for position, key in enumerate(keys, 1):
         name = _layer_of(key, labels)
         layer = by_name.get(name)
-        if name != key:  # a shape-level holder: that holder's settings, as before
+        if name != key and key.rsplit(" / ", 1)[-1] in labels:  # a shape-level holder: that holder's settings
             rows[key] = (True, key.rsplit(" / ", 1)[-1], None, position)
+        elif name != key:  # the layer's Score lines: Send's current settings, as before layers
+            rows[key] = (True, actions.CURRENT_SETTINGS, None, position)
         elif layer is None:
             rows[key] = (True, actions.CURRENT_SETTINGS, None, position)
         else:
@@ -1018,12 +1181,15 @@ def send_overrides(project, drawing):
     by_name = {layer.name: layer.overrides for layer in project.layers if layer.overrides}
     labels = set(actions.HOLDER_SETTINGS.values())
     return {key: by_name[name] for key in actions.group_paths(drawing.paths, "layer")
-            if (name := _layer_of(key, labels)) in by_name}
+            if (name := _layer_of(key, labels)) in by_name and not key.endswith(f" / {SCORE_GROUP}")}
 
 
 def _layer_of(key, labels):
     head, separator, tail = key.rpartition(" / ")
-    return head if separator and tail in labels else key
+    if separator and tail in labels:
+        key, separator, tail = head, *head.rpartition(" / ")[1:]
+        head = key.rpartition(" / ")[0]
+    return head if separator and tail == SCORE_GROUP else key
 
 
 @dataclass(frozen=True)
@@ -1101,6 +1267,7 @@ class History:
 
 def project_version(project):
     """The lowest format version that can hold every feature the project uses."""
+    project = _stored(project)
     version = 2
     if any(shape.kind in MULTI_CONTOUR_KINDS for shape in project.shapes):
         version = 3
@@ -1137,6 +1304,7 @@ def _registration_document(registration):
 
 
 def project_document(project):
+    project = _stored(project)
     objects = []
     for shape in project.shapes:
         fields = asdict(shape)
@@ -1158,8 +1326,11 @@ def project_document(project):
     if project.guides:
         document["guides"] = [list(g) for g in project.guides]
     if project.layers:
-        document["layers"] = [dict(asdict(layer), overrides=[list(pair) for pair in layer.overrides])
-                              for layer in project.layers]
+        # A layer's color is written only when set, so a design without one stays readable where layers
+        # had no colors.
+        document["layers"] = [{key: value for key, value in dict(
+            asdict(layer), overrides=[list(pair) for pair in layer.overrides]).items()
+            if key != "color" or value} for layer in project.layers]
     return document
 
 
@@ -1557,7 +1728,7 @@ LOCKED_MESSAGE = "Unlock the selected object before editing it."
 
 def has_locked(shapes, indices, layers=()) -> bool:
     held = {layer.name for layer in layers if layer.locked}
-    return any(shapes[i].locked or shapes[i].layer.strip() in held for i in indices)
+    return any(shapes[i].locked or _home(shapes[i], layers) in held for i in indices)
 
 
 def clean_object_name(value: str) -> str:

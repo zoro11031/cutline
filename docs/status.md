@@ -101,6 +101,10 @@ bytes are checked, but no cutter has done them yet:
   cut, and only that Studio version was used. Export Studio3 File from Design
   (2026-12-08) goes through the same writer, but no exported design has been
   opened in Studio yet.
+- **Layers that cut with their own settings** (2026-12-09): Send groups, cut
+  order, materials and overrides per layer are checked in decoded jobs,
+  including Score lines sent as their own group and objects naming no layer
+  cutting with the first layer. No layered design has been cut.
 - **PixScan** has not seen a real photograph, and which mat each key
   describes is unknown.
 - **Bluetooth LE** has not carried a reply from a Cameo 4 on Linux.

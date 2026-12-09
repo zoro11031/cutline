@@ -1717,22 +1717,68 @@ class TestDesignWorkspace(unittest.TestCase):
         win = self.make_window()
         win.on_edit_template()
         design = win.design
-        layers = (editor_model.Layer('Kiss'), editor_model.Layer('Die', locked=True))
+        layers = (editor_model.Layer('Kiss'), editor_model.Layer('Open'), editor_model.Layer('Die', locked=True))
         design.history = editor_model.History(editor_model.Project(279.4, 215.9, (
             editor_model.Shape('Rectangle', 20, 20, 30, 30, layer='Kiss'),
             editor_model.Shape('Rectangle', 80, 20, 30, 30)), layers=layers))
         design.refresh_objects()
+        design.set_selection((1,))
+        self.assertEqual(design.object_layers[design.object_layer.get_selected()], 'Kiss',
+                         'an object naming no layer is on the first')
+        self.assertNotIn('', design.object_layers, "every object is on a layer: there is no 'No layer'")
         design.set_selection((0,))
         self.assertEqual(design.object_layers[design.object_layer.get_selected()], 'Kiss')
-        design.object_layer.set_selected(design.object_layers.index(''))
-        self.assertEqual(design.project.shapes[0].layer, '', 'No layer takes it off')
+        design.object_layer.set_selected(design.object_layers.index('Open'))
+        self.assertEqual(design.project.shapes[0].layer, 'Open')
         design.set_selection((0,))
         with mock.patch.object(design, 'show_message') as message:
             design.object_layer.set_selected(design.object_layers.index('Die'))
-        self.assertEqual(design.project.shapes[0].layer, '', 'nothing goes onto a locked layer')
+        self.assertEqual(design.project.shapes[0].layer, 'Open', 'nothing goes onto a locked layer')
         self.assertIn('Die is locked', message.call_args.args[0])
 
-    def test_layers_panel_sets_material_overrides_and_hides_a_layers_objects(self):
+    def test_layers_panel_nests_objects_and_drags_them_between_layers(self):
+        from cutline import editor_model
+
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        design.history = editor_model.History(editor_model.Project(
+            215.9, 279.4, (editor_model.Shape('Rectangle', 20, 20, 30, 30), editor_model.Shape('Ellipse', 80, 20, 30, 30))))
+        design.refresh_objects()
+
+        def list_rows():
+            found, index = [], 0
+            while (row := design.objects.get_row_at_index(index)) is not None:
+                found.append(row)
+                index += 1
+            return found
+
+        def rows():
+            return [row._object_entry[:2] for row in list_rows()]
+
+        self.assertEqual(rows(), [('layer', 'Layer 1'), ('shape', 0), ('shape', 1)],
+                         'every object sits in a layer, and Layer 1 is there from the start')
+        design.new_layer_button.emit('clicked')
+        self.assertEqual(design.current_layer, 'Layer 2', 'a new layer goes on top and becomes the current one')
+        self.assertEqual([key for kind, key in rows() if kind == 'layer'], ['Layer 2', 'Layer 1'])
+        design.set_selection((1,))
+        self.assertTrue(design.drop_on_layer('Layer 2', 1))   # the ellipse dropped on Layer 2's row
+        ellipse = next(i for i, shape in enumerate(design.project.shapes) if shape.kind == 'Ellipse')
+        self.assertEqual(design.project.shapes[ellipse].layer, 'Layer 2')
+        self.assertEqual(rows()[:2], [('layer', 'Layer 2'), ('shape', ellipse)])
+        rectangle_row = next(row for row in list_rows() if row._object_entry[0] == 'shape'
+                             and design.project.shapes[row._object_entry[1]].kind == 'Rectangle')
+        self.assertTrue(design.drop_objects(rectangle_row.get_child(), ellipse, 1))   # dragged among Layer 1's objects
+        self.assertEqual({shape.layer for shape in design.project.shapes}, {'Layer 1'})
+        self.assertTrue(design.drop_on_layer('Layer 2', 'Layer 1'))   # Layer 1 dragged onto Layer 2's place
+        self.assertEqual([layer.name for layer in design.project.layers], ['Layer 1', 'Layer 2'])
+        self.assertFalse(design.layer_details.get_visible())
+        design.open_layer_options('Layer 2')   # what a double-click on the row does
+        self.assertTrue(design.layer_details.get_visible())
+        self.assertEqual(design.layer_details.get_title(), 'Layer Options — Layer 2')
+        design.layer_details.set_visible(False)
+
+    def test_layer_options_eye_and_delete_work_on_the_layer_not_its_objects(self):
         from cutline import editor_model
 
         win = self.make_window()
@@ -1741,50 +1787,96 @@ class TestDesignWorkspace(unittest.TestCase):
         design.history = editor_model.History(editor_model.Project(
             215.9, 279.4, (editor_model.Shape('Rectangle', 20, 20, 30, 30),)))
         design.refresh_objects()
-        self.assertFalse(design.layer_details.get_visible(), 'no layer chosen: nothing to edit')
-        design.new_layer_button.emit('clicked')
-        self.assertEqual(design.current_layer, 'Layer 1')
-        self.assertTrue(design.layer_details.get_visible())
+        design.open_layer_options('Layer 1')
         design.layer_material.set_selected(design.layer_materials.index('Cardstock'))
         use, value = design.layer_overrides['force']
         use.set_active(True)
         value.set_value(7)
-        design.set_selection((0,))
-        design.move_to_layer_button.emit('clicked')
         layer, = design.project.layers
         self.assertEqual((layer.material, layer.overrides), ('Cardstock', (('force', 7),)))
-        self.assertEqual(design.project.shapes[0].layer, 'Layer 1')
-        summary = design.layer_rows.get_row_at_index(0).get_child().get_last_child().get_label()
+        layer_row = design.objects.get_row_at_index(0).get_child()
+        summary = layer_row.get_last_child().get_prev_sibling().get_label()
         self.assertEqual(summary, 'Cardstock · force 7')
 
         design.add_shape(None)
-        self.assertEqual(design.project.shapes[-1].layer, 'Layer 1', 'a new object goes on the chosen layer')
-        visibility = design.layer_rows.get_row_at_index(0).get_child().get_first_child()
+        self.assertEqual(design.project.shapes[-1].layer, 'Layer 1', 'a new object goes on the current layer')
         design.set_object_visibility(0, False)
-        visibility = design.layer_rows.get_row_at_index(0).get_child().get_first_child()
-        visibility.set_active(False)
+        eye = design.objects.get_row_at_index(0).get_child().get_first_child().get_next_sibling()
+        eye.set_active(False)
         self.assertEqual([shape.visible for shape in design.project.shapes], [False, True],
                          "hiding the layer leaves each object's own eye as it was")
         self.assertEqual(design.project.artwork().paths, (), 'a hidden layer sends nothing')
-        self.assertIn('Layer hidden', design.objects.get_row_at_index(1).get_child().get_tooltip_text())
-        visibility = design.layer_rows.get_row_at_index(0).get_child().get_first_child()
-        visibility.set_active(True)
-        self.assertEqual([shape.visible for shape in design.project.shapes], [False, True],
-                         'showing the layer again keeps the object hidden on its own hidden')
-        lock = design.layer_rows.get_row_at_index(0).get_child().get_first_child().get_next_sibling()
-        lock.set_active(True)
+        self.assertIn('Layer hidden', design.objects.get_row_at_index(2).get_child().get_tooltip_text())
+        eye = design.objects.get_row_at_index(0).get_child().get_first_child().get_next_sibling()
+        eye.set_active(True)
+        self.assertEqual([shape.visible for shape in design.project.shapes], [False, True])
+        design.layer_lock.set_active(True)
         self.assertFalse(design.project.shapes[1].locked)
         self.assertTrue(design.refuse_locked((1,)), 'a locked layer refuses edits to its objects')
+        design.layer_lock.set_active(False)
         design.layer_name.set_text('Kiss')
         design.layer_name.emit('activate')
         self.assertEqual({shape.layer for shape in design.project.shapes}, {'Kiss'})
-        self.assertEqual(design.current_layer, 'Kiss')
+        design.delete_layer()
+        self.assertEqual(len(design.project.shapes), 2, 'the last layer stays')
+        design.change_layers(design.new_layer)
+        design.set_current_layer('Kiss')
+        design.delete_layer()
+        self.assertEqual(design.project.shapes, (), 'deleting a layer deletes its objects, as Illustrator does')
+        design.change_history(design.history.undo)
+        self.assertEqual(len(design.project.shapes), 2, 'Undo brings them back')
+        design.layer_details.set_visible(False)
+
+    def test_deleting_a_layer_keeps_the_objects_selected_on_another(self):
+        from cutline import editor_model
+
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        design.history = editor_model.History(editor_model.Project(279.4, 215.9, tuple(
+            editor_model.Shape('Rectangle', 20 + 30 * i, 20, 20, 20, layer=name)
+            for i, name in enumerate(('A', 'A', 'B', 'B'))), layers=(editor_model.Layer('A'), editor_model.Layer('B'))))
+        design.refresh_objects()
+        design.set_selection((2, 3))
+        design.set_current_layer('A')
+        design.delete_layer()
+        self.assertEqual([shape.layer for shape in design.project.shapes], ['B', 'B'])
+        self.assertEqual(tuple(design.selected_indices()), (0, 1))
+
+    def test_layers_are_color_coded_and_their_objects_indent_under_them(self):
+        from cutline import editor_model
+
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        design.history = editor_model.History(editor_model.Project(
+            215.9, 279.4, (editor_model.Shape('Rectangle', 20, 20, 30, 30),)))
+        design.refresh_objects()
+
+        def parts(index):   # color stripe, eye, lock, disclosure slot, icon, ...
+            child, found = design.objects.get_row_at_index(index).get_child().get_first_child(), []
+            while child is not None:
+                found.append(child)
+                child = child.get_next_sibling()
+            return found
+        layer, shape = parts(0), parts(1)
+        self.assertEqual([type(part).__name__ for part in layer[:4]], [type(part).__name__ for part in shape[:4]],
+                         'stripe, eye, lock and disclosure slot keep their columns')
+        self.assertEqual((layer[3].get_margin_start(), shape[3].get_margin_start()), (0, 16),
+                         'an object indents under its layer')
+
+        design.open_layer_options('Layer 1')
+        self.assertEqual(design.layer_colors[design.layer_color.get_selected()], '#4f80ff', 'Layer 1 is light blue')
+        design.layer_color.set_selected(design.layer_colors.index('#ff6600'))
+        self.assertEqual(design.project.layers[0].color, '#ff6600')
+        self.assertEqual(editor_model.selection_color(design.project, (0,)), '#ff6600')
+        design.layer_details.set_visible(False)
 
     def test_a_click_passes_through_objects_on_a_hidden_layer(self):
         win = self.make_window()
         win.on_edit_template()
         design = win.design
-        under = editor_model.Shape('Rectangle', 20, 20, 60, 80)
+        under = editor_model.Shape('Rectangle', 20, 20, 60, 80, layer='Bottom')
         over = editor_model.Shape('Rectangle', 20, 20, 60, 80, layer='Top')
         from gi.repository import Gdk
         gesture = mock.Mock()
@@ -1792,7 +1884,7 @@ class TestDesignWorkspace(unittest.TestCase):
         picked = {}
         for hidden in (False, True):
             design.history = editor_model.History(editor_model.Project(
-                215.9, 279.4, (under, over), layers=(editor_model.Layer('Top', visible=not hidden),)))
+                215.9, 279.4, (under, over), layers=(editor_model.Layer('Top', visible=not hidden), editor_model.Layer('Bottom'))))
             design.refresh_objects(())
             with mock.patch.object(design.canvas, 'viewport', return_value=(0, 0, 1)):
                 design.drag_begin(gesture, 50, 60)  # inside both, clear of the rulers' guide band
@@ -1810,10 +1902,11 @@ class TestDesignWorkspace(unittest.TestCase):
             215.9, 279.4, (editor_model.Shape('Rectangle', 20, 20, 30, 30, layer='Die'),),
             layers=(editor_model.Layer('Die', material='Lost material'),)))
         design.refresh_objects()
-        design.layer_rows.select_row(design.layer_rows.get_row_at_index(0))
+        design.open_layer_options('Die')
         shown = design.layer_material_names.get_string(design.layer_material.get_selected())
         self.assertEqual(shown, 'Lost material (not saved here)')
         self.assertEqual(design.project.layers[0].material, 'Lost material', 'showing it must not change it')
+        design.layer_details.set_visible(False)
 
     def test_opening_multilayer_css_svg_in_design_carries_layers_and_name_to_send(self):
         sticker_svg = """<svg xmlns="http://www.w3.org/2000/svg"
@@ -2339,10 +2432,11 @@ class TestDesignWorkspace(unittest.TestCase):
         entry.emit('activate')
         self.assertEqual(design.project.shapes[0].x, 28)
         self.assertEqual(design.fields['x'].get_value(), 28)
-        design.objects.get_row_at_index(0).get_child().get_first_child().set_active(False)
+        # Row 0 of the panel is Layer 1, the layer the objects sit in, as in Illustrator.
+        design.objects.get_row_at_index(1).get_child().get_first_child().get_next_sibling().set_active(False)   # past the color stripe
         self.assertFalse(design.project.shapes[0].visible)
         self.assertEqual(len(design.project.artwork().paths), 1)
-        row = design.objects.get_row_at_index(1).get_child()
+        row = design.objects.get_row_at_index(2).get_child()
         self.assertTrue(design.drop_objects(row, 0, 10))
         self.assertEqual([shape.kind for shape in design.project.shapes], ['Ellipse', 'Rectangle'])
         design.change_history(design.history.undo)
@@ -3730,7 +3824,7 @@ class TestDesignWorkspace(unittest.TestCase):
             editor_model.Shape('Rectangle', 140, 20, 30, 30),
         )
         design.commit(shapes, (0, 1))
-        # Group header + 2 child rows + 1 ungrouped row = 4 rows.
+        # Layer 1 + group header + 2 child rows + 1 ungrouped row = 5 rows, as in Illustrator's Layers panel.
         def list_rows():
             found = []
             idx = 0
@@ -3740,12 +3834,12 @@ class TestDesignWorkspace(unittest.TestCase):
             return found
 
         rows = list_rows()
-        self.assertEqual(len(rows), 4)
-        self.assertEqual(rows[0]._object_entry[0], 'group')
+        self.assertEqual(len(rows), 5)
+        self.assertEqual(rows[1]._object_entry[0], 'group')
 
         # Collapse and expand preserve selection.
         design.toggle_group_collapsed(1)
-        self.assertEqual(len(list_rows()), 2)
+        self.assertEqual(len(list_rows()), 3)
         self.assertEqual(design.selected_indices(), (0, 1))
         design.toggle_group_collapsed(1)
 
@@ -3935,7 +4029,7 @@ class TestDesignWorkspace(unittest.TestCase):
             # Eight identical shapes have distinguishable names in Objects.
             row_labels = []
             for idx in range(8):
-                row = design.objects.get_row_at_index(idx)
+                row = design.objects.get_row_at_index(idx + 1)  # row 0 is Layer 1
                 lbl = row.get_child().get_last_child()
                 row_labels.append(lbl.get_text())
             self.assertEqual(len(set(row_labels)), 8)
@@ -4411,3 +4505,4 @@ class TestSheetRequestGuard(unittest.TestCase):
         gui.Window._sheet_failed(window, 'bad PDF', token)
         window.preview.set_pdf.assert_called_once_with()
         self.assertIsNone(window.sheet_report)
+

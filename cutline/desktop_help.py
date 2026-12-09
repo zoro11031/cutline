@@ -41,9 +41,6 @@ CONTROL_HELP = {
 # Design controls, shared by both Designs (CONTROL_HELP is Send's).
 DESIGN_HELP = {
     "object_layer": "The layer the selected objects are on. Its material and settings decide how they cut.",
-    "layers": "Each layer can cut with its own material and settings. Send cuts them in this order.",
-    "layer_options": "Material, tool holder, cut and settings for the chosen layer.",
-    "move_selection_here": "Put the selected objects on the chosen layer.",
     "rotate_objects": "Turn the design with the page when its orientation differs from the one Page Setup opened "
                       "with: clockwise into landscape, back into portrait.",
 }
