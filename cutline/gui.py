@@ -319,6 +319,7 @@ class Preview(Gtk.DrawingArea):
         self.toolpath_color = "order"
         self.toolpath_travel = True
         self.toolpath_strokes = ()
+        self.toolpath_rows = ()
         self.playback = toolpath_preview.Playback()
         self.trial = None
         self.test_placement = None
@@ -379,9 +380,15 @@ class Preview(Gtk.DrawingArea):
         if key != self.toolpath_key:
             self.toolpath_key = key
             self.toolpath = toolpath_preview.from_job(job) if job else None
-            self.toolpath_strokes = self.toolpath.strokes(self.toolpath_color) if self.toolpath else ()
+            self.style_toolpath()
             self.playback.load(self.toolpath.total_mm if self.toolpath else 0.0)
             self.emit("toolpath-changed")
+
+    def style_toolpath(self):
+        """Strokes and legend for the colour mode, built once and not on every frame."""
+        path = self.toolpath
+        self.toolpath_strokes = path.strokes(self.toolpath_color) if path else ()
+        self.toolpath_rows = path.legend(self.toolpath_color, self.toolpath_travel) if path else ()
 
     def set_toolpath_view(self, on):
         self.toolpath_view = bool(on)
@@ -390,7 +397,7 @@ class Preview(Gtk.DrawingArea):
 
     def set_toolpath_style(self, color_by, travel):
         self.toolpath_color, self.toolpath_travel = color_by, bool(travel)
-        self.toolpath_strokes = self.toolpath.strokes(color_by) if self.toolpath else ()
+        self.style_toolpath()
         self.queue_draw()
 
     def toolpath_shown(self):
@@ -398,7 +405,13 @@ class Preview(Gtk.DrawingArea):
         return self.toolpath_view and self.toolpath is not None and not self.test_placement
 
     def toolpath_legend(self):
-        return self.toolpath.legend(self.toolpath_color, self.toolpath_travel) if self.toolpath_shown() else ()
+        """What the colours mean, and that a blocked job is blocked: (colour, label, dashed) rows."""
+        if not self.toolpath_shown():
+            return ()
+        # The cut colours say nothing of the checks, so the legend does.
+        blocked = ((("#d95900" if self.colorblind else "#d93326", toolpath_preview.BLOCKED_LABEL, self.colorblind),)
+                   if self.job.blocked else ())
+        return blocked + self.toolpath_rows
 
     def toolpath_frame(self):
         """What this frame shows: (stroke index, its points so far) for each stroke begun."""
@@ -886,6 +899,8 @@ class ToolPathBar(Gtk.Box):
         self.sync()
 
     def seek(self, value):
+        # Moving the scrubber takes over from playback, which would pull it back.
+        self.preview.playback.pause()
         self.preview.playback.seek(value / self.STEPS)
         self.preview.queue_draw()
         self.sync()

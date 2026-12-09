@@ -2751,6 +2751,15 @@ class TestDesignWorkspace(unittest.TestCase):
             head += red > 190 and green < 100 and 70 < blue < 150         # #d6336c
         return cut, head
 
+    def blocked_legend_pixels(self, preview):
+        """How many pixels of the preview carry the colour a blocked job is drawn in (#d93326)."""
+        import cairo
+        out = cairo.ImageSurface(cairo.FORMAT_RGB24, 640, 440)
+        preview._draw(preview, cairo.Context(out), 640, 440)
+        data = bytes(out.get_data())
+        return sum(red > 200 and green < 70 and blue < 60
+                   for blue, green, red in zip(data[0::4], data[1::4], data[2::4]))
+
     def test_tool_path_view_plays_the_checked_stream_at_the_chosen_speed(self):
         import math
         from cutline import toolpath_preview
@@ -2776,6 +2785,7 @@ class TestDesignWorkspace(unittest.TestCase):
         bar.play_button.emit("clicked")
         self.assertEqual((playback.position_mm, playback.playing), (0.0, True))
         self.assertIsNotNone(bar.timer)
+        first_timer = bar.timer
         self.addCleanup(lambda: bar.timer and gui.GLib.source_remove(bar.timer))
         self.assertEqual((bar.play_button.get_label(), bar.position.get_value()), ("Pause", 0))
         self.assertEqual(preview.toolpath_frame(), [])
@@ -2802,6 +2812,7 @@ class TestDesignWorkspace(unittest.TestCase):
         # The timer's own callback stops it once playback has.
         self.assertEqual(bar.tick(), gui.GLib.SOURCE_REMOVE)
         self.assertIsNone(bar.timer)
+        gui.GLib.source_remove(first_timer)     # called by hand here: the main loop never ran it to remove it
         bar.position.set_value(bar.STEPS // 2)
         self.assertAlmostEqual(playback.position_mm, path.total_mm / 2)
         self.assertEqual(bar.status.get_label(), path.describe(path.total_mm / 2))
@@ -2810,6 +2821,15 @@ class TestDesignWorkspace(unittest.TestCase):
         bar.step(1e6)
         self.assertEqual((playback.position_mm, playback.playing), (path.total_mm, False))
         self.assertEqual((bar.play_button.get_label(), bar.position.get_value()), ("Play", bar.STEPS))
+        # Moving the scrubber while the cut plays takes over: playback would pull it back.
+        bar.play_button.emit("clicked")
+        bar.step(1.0)
+        self.assertTrue(playback.playing)
+        bar.position.set_value(100)
+        self.assertEqual((playback.playing, bar.play_button.get_label()), (False, "Play"))
+        self.assertAlmostEqual(playback.position_mm, path.total_mm / 10)
+        bar.step(5.0)
+        self.assertAlmostEqual(playback.position_mm, path.total_mm / 10)
 
         win.toolpath_toggle.set_active(False)
         self.assertFalse(bar.get_visible())
@@ -2833,6 +2853,14 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertEqual(len(drawn), 16)
         self.assertTrue(all(preview.toolpath_strokes[index].cut for index, _points in drawn))
         self.assertEqual(len({preview.toolpath_strokes[index].color for index, _points in drawn}), 2)
+        # The cut colours say nothing of the checks, so a blocked job says so in the legend.
+        from cutline import toolpath_preview
+        self.assertFalse(win.job.blocked)
+        self.assertEqual(self.blocked_legend_pixels(preview), 0)
+        preview.set_job(replace(win.job, collisions=["card 1 overlaps the top-left mark"]))
+        self.assertEqual([label for _color, label, _dashed in preview.toolpath_legend()],
+                         [toolpath_preview.BLOCKED_LABEL, "Pass 1", "Pass 2"])
+        self.assertGreater(self.blocked_legend_pixels(preview), 30, "the legend's row is drawn")
 
     def test_tool_path_follows_the_job_and_yields_to_the_material_test(self):
         win = self.make_window()

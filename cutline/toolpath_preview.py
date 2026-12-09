@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import bisect
 import dataclasses
+import functools
 import math
 
 from . import graphtec, verify
@@ -26,6 +27,7 @@ PLAYBACK_SPEEDS = {0.25: "0.25×", 0.5: "0.5×", 1.0: "1×", 2.0: "2×", 4.0: "4
 TRAVEL_COLOR = "#75808c"
 PENDING_COLOR = "#bcc4cc"
 HEAD_COLOR = "#d6336c"
+BLOCKED_LABEL = "Blocked: this job will not be sent"
 # The cut-order ramp: matplotlib's viridis up to its green, without the yellow end that is lost on white paper.
 _ORDER_RAMP = ((68, 1, 84), (59, 82, 139), (33, 145, 140), (53, 183, 121))
 # Okabe and Ito's palette for colour-blind readers, without yellow.
@@ -117,11 +119,12 @@ class ToolPath:
     cuts: int = 0
     start: tuple[float, float] = (0.0, 0.0)
 
-    @property
+    # Worked out once: playback asks for these on every frame.
+    @functools.cached_property
     def cut_mm(self):
         return sum(move.length_mm for move in self.moves if move.cut)
 
-    @property
+    @functools.cached_property
     def travel_mm(self):
         return sum(move.length_mm for move in self.moves if not move.cut)
 
@@ -129,9 +132,13 @@ class ToolPath:
     def total_mm(self):
         return self.moves[-1].ends_mm if self.moves else 0.0
 
-    @property
+    @functools.cached_property
     def max_passes(self):
         return max((move.passes for move in self.moves if move.cut), default=0)
+
+    @functools.cached_property
+    def begins(self):
+        return [move.begins_mm for move in self.moves]
 
     def bounds(self):
         """(left, top, right, bottom) of everything the tool visits."""
@@ -144,8 +151,7 @@ class ToolPath:
         if not self.moves:
             return None, self.start
         distance_mm = min(max(distance_mm, 0.0), self.total_mm)
-        index = min(bisect.bisect_right([move.begins_mm for move in self.moves], distance_mm) - 1,
-                    len(self.moves) - 1)
+        index = min(bisect.bisect_right(self.begins, distance_mm) - 1, len(self.moves) - 1)
         move = self.moves[index]
         if distance_mm >= move.ends_mm:
             return index, move.end
@@ -280,9 +286,10 @@ def decode(stream: bytes, origin_mm=(0.0, 0.0)) -> ToolPath:
                 cuts += 1
                 tool = tools.get(selected, {})
                 state = Block(selected, tool.get("FX"), tool.get("!"), tool.get("TF"))
-                if not blocks or blocks[-1] != state:
+                # One block for each tool state, however often the stream comes back to it.
+                if state not in blocks:
                     blocks.append(state)
-                block = len(blocks) - 1
+                block = blocks.index(state)
             add((x, y), True)
         elif command == "H":
             cutting = False
@@ -330,7 +337,7 @@ class Playback:
             self.play()
 
     def seek(self, fraction):
-        """Move to a fraction of the job. Playing carries on from there."""
+        """Move to a fraction of the job."""
         self.position_mm = min(1.0, max(0.0, fraction)) * self.total_mm
 
     def advance(self, seconds):

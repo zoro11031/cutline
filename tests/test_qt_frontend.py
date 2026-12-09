@@ -2106,6 +2106,14 @@ class TestQtFrontend(unittest.TestCase):
             head += red > 190 and green < 100 and 70 < blue < 150         # #d6336c
         return cut, head
 
+    def blocked_legend_pixels(self):
+        """How many pixels of the preview carry the colour a blocked job is drawn in (#ae3332)."""
+        self.app.processEvents()
+        image = self.window.preview.grab().toImage().convertToFormat(QImage.Format.Format_RGB32)
+        data = bytes(image.constBits())
+        return sum(150 < red < 190 and green < 70 and blue < 70
+                   for blue, green, red in zip(data[0::4], data[1::4], data[2::4]))
+
     def test_tool_path_view_plays_the_checked_stream_at_the_chosen_speed(self):
         from cutline import toolpath_preview
         window = self.window
@@ -2165,6 +2173,15 @@ class TestQtFrontend(unittest.TestCase):
         self.assertEqual((playback.position_mm, playback.playing), (path.total_mm, False))
         self.assertEqual((bar.play_button.text(), bar.position.value()), ("Play", bar.STEPS))
         self.assertFalse(bar.timer.isActive())
+        # Moving the scrubber while the cut plays takes over: playback would pull it back.
+        bar.play_button.click()
+        bar.step(1.0)
+        self.assertTrue(playback.playing)
+        bar.position.setValue(100)
+        self.assertEqual((playback.playing, bar.play_button.text(), bar.timer.isActive()), (False, "Play", False))
+        self.assertAlmostEqual(playback.position_mm, path.total_mm / 10)
+        bar.step(5.0)
+        self.assertAlmostEqual(playback.position_mm, path.total_mm / 10)
 
         window.toolpath_toggle.setChecked(False)
         self.assertFalse(bar.isVisible())
@@ -2189,6 +2206,14 @@ class TestQtFrontend(unittest.TestCase):
         self.assertEqual(len(item.drawn()), 16)
         self.assertTrue(all(item.strokes[index].cut for index, _points in item.drawn()))
         self.assertEqual(len({item.strokes[index].color for index, _points in item.drawn()}), 2)
+        # The cut colours say nothing of the checks, so a blocked job says so in the legend.
+        from cutline import toolpath_preview
+        self.assertFalse(window.job.blocked)
+        self.assertEqual(self.blocked_legend_pixels(), 0)
+        preview.show_job(replace(window.job, collisions=["card 1 overlaps the top-left mark"]))
+        self.assertEqual([label for _color, label, _dashed in preview.toolpath_legend()],
+                         [toolpath_preview.BLOCKED_LABEL, "Pass 1", "Pass 2"])
+        self.assertGreater(self.blocked_legend_pixels(), 30, "the legend's row is drawn")
 
     def test_tool_path_follows_the_job_and_yields_to_the_material_test(self):
         window = self.window

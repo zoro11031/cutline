@@ -214,14 +214,15 @@ def _screen_pen(color, width, dashed=False):
 class ToolPathItem(QGraphicsItem):
     """The simulated cut: what the tool has done by the playback position, and where it is.
 
-    Playback repaints this one item. Finished strokes are painter paths built
-    once, so a frame costs the stroke under way and no more.
+    Playback repaints this one item. Strokes, their painter paths and the
+    legend are built once; a frame draws the strokes begun so far.
     """
 
     def __init__(self, path, color_by, travel, playback):
         super().__init__()
         self.path, self.travel, self.playback = path, travel, playback
         self.strokes = path.strokes(color_by)
+        self.legend = path.legend(color_by, travel)
         self.outlines = [_polyline(stroke.points) for stroke in self.strokes]
         self.pending = QPainterPath()
         for stroke, outline in zip(self.strokes, self.outlines):
@@ -328,9 +329,13 @@ class Preview(SheetView):
             self.toolpath_item.update()
 
     def toolpath_legend(self):
+        """What the colours mean, and that a blocked job is blocked: (colour, label, dashed) rows."""
         if self.toolpath_item is None:
             return ()
-        return self.toolpath.legend(self.toolpath_color, self.toolpath_travel)
+        # The cut colours say nothing of the checks, so the legend does.
+        blocked = ((("#b55713" if self.colorblind else "#ae3332", toolpath_preview.BLOCKED_LABEL, self.colorblind),)
+                   if self.job.blocked else ())
+        return blocked + self.toolpath_item.legend
 
     def drawForeground(self, painter, _exposed):
         rows = self.toolpath_legend()
@@ -580,6 +585,8 @@ class ToolPathBar(QWidget):
         self.sync()
 
     def seek(self, value):
+        # Moving the scrubber takes over from playback, which would pull it back.
+        self.preview.playback.pause()
         self.preview.playback.seek(value / self.STEPS)
         self.preview.refresh_toolpath()
         self.sync()

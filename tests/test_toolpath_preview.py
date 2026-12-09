@@ -110,6 +110,22 @@ class TestDecodedMoves(unittest.TestCase):
         self.assertIn("force 30, speed 8", legend[1][1])
         self.assertNotEqual(legend[0][0], legend[1][0])
 
+    def test_settings_the_stream_comes_back_to_are_one_block(self):
+        # Two Send groups on one material with a lighter first pass: light, full, light, full.
+        square = ("M0,200", "D0,600", "D400,600", "D400,200", "D0,200")
+        light, full = ("FX5,1", "!2,1"), ("FX25,1", "!25,1")
+        path = preview.decode(graphtec.frame(("J1", *light, *square, *full, *square, *light, *square, *full, *square)))
+        self.assertEqual(path.cuts, 4)
+        self.assertEqual([(block.force, block.speed) for block in path.blocks], [(5, 2), (25, 25)])
+        firsts = [next(move for move in path.moves if move.cut and move.path == cut) for cut in range(4)]
+        self.assertEqual([move.block for move in firsts], [0, 1, 0, 1])
+        self.assertEqual([label for _color, label, _dashed in path.legend("settings", travel=False)],
+                         ["Holder 1, force 5, speed 2", "Holder 1, force 25, speed 25"])
+        colors = [path.color(move, "settings") for move in firsts]
+        self.assertEqual(colors[0], colors[2])
+        self.assertEqual(colors[1], colors[3])
+        self.assertNotEqual(colors[0], colors[1])
+
     def test_a_stream_without_cuts_has_nothing_to_play(self):
         path = preview.decode(graphtec.frame(("FX20,1", "!5,1")))
         self.assertEqual(path.moves, ())
