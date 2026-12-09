@@ -118,4 +118,4 @@ def depth_correction(codes, depth, holder=1):
         return None, ""
     return MANUAL_DEPTH, (
         f"Holder {holder} reports {graphtec.tool_name(code)}, which has no automatic "
-        f"depth. Blade Depth is set to manual; set the blade's depth by hand.")
+        f"depth. Blade depth is set to manual; set the blade's depth by hand.")

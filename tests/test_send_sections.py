@@ -5,6 +5,14 @@ from cutline.sheet import RegistrationDecision
 
 
 class TestSendSectionSummaries(unittest.TestCase):
+    def test_footer_names_the_cutter_first(self):
+        from types import SimpleNamespace
+        device = SimpleNamespace(name="Silhouette Cameo 4")
+        ready = SimpleNamespace(device=device, paths=[object()] * 8, registration=True)
+        self.assertEqual(send_sections.footer_summary(ready), "Silhouette Cameo 4 · 8 paths · Registration on")
+        single = SimpleNamespace(device=device, paths=[object()], registration=False)
+        self.assertEqual(send_sections.footer_summary(single), "Silhouette Cameo 4 · 1 path · Registration off")
+
     def test_card_layout_names_sheet_orientation_and_cards(self):
         self.assertEqual(send_sections.layout_summary(sources.CARD, sheet_name="Letter", portrait=False, cards=8),
                          ("Letter · Landscape · 8 cards", False))

@@ -22,6 +22,12 @@ BUSY = "The cutter connection is busy."
 NO_PASSES = "Set at least one pass to send cut paths."
 
 
+def footer_summary(job):
+    """The footer line under Send while the job is ready: cutter first."""
+    registration = "Registration on" if job.registration else "Registration off"
+    return f"{job.device.name} · {_plural(len(job.paths), 'path')} · {registration}"
+
+
 def bundle_refusal(*, row_error, has_artwork, check_state):
     """Why a matched Print & Cut sheet cannot be sent before Printed Sheet
     has checked it."""

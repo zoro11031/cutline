@@ -88,6 +88,36 @@ class TestQtFrontend(unittest.TestCase):
             self.window.refresh_usb()
         self.addCleanup(self.window.deleteLater)
 
+    def test_everyday_cards_start_their_fields_at_one_x(self):
+        window = self.window
+        window.resize(1280, 800)
+        window.show()
+        QApplication.processEvents()
+        root = window.tabs.widget()
+        cutter = window.detected.mapTo(root, QPoint()).x()
+        material = window.controls["preset"].mapTo(root, QPoint()).x()
+        self.assertEqual(cutter, material)
+
+    def test_card_action_sits_on_the_title_line_and_frees_its_row_when_hidden(self):
+        window = self.window
+        window.resize(1280, 800)
+        window.show()
+        QApplication.processEvents()
+        box = window.settings_box
+        holder = window.blade["holder"]
+        self.assertEqual(window.material_guide.y(), 0)
+        with_action = holder.mapTo(box, QPoint()).y()
+        self.assertGreater(with_action, window.material_guide.geometry().bottom())
+        window.material_guide.hide()
+        QApplication.processEvents()
+        self.assertLess(holder.mapTo(box, QPoint()).y(), with_action)
+
+    def test_send_opens_with_focus_on_the_sheet_not_the_design_tab(self):
+        window = self.window
+        window.show()
+        QApplication.processEvents()
+        self.assertFalse(window.design_button.hasFocus())
+
     def test_linux_usb_permission_error_offers_inline_setup_and_flatpak_dialog(self):
         from cutline import linux_usb
 
