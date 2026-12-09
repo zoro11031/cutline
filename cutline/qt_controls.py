@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (QAbstractScrollArea, QAbstractSpinBox, QApplicati
                                QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QFrame, QGridLayout, QGroupBox, QHBoxLayout, QLayout,
                                QLabel, QLineEdit, QMenu, QMenuBar, QPushButton, QScrollArea, QSizePolicy, QSlider, QSpinBox, QStackedWidget, QStyle,
                                QStyleOptionToolButton, QStylePainter, QTabBar, QToolButton, QVBoxLayout, QWidget,
-                               QWidgetAction)
+                               QWidgetAction, QProxyStyle)
 
 from . import appearance
 from .design_tools import WORKSPACE_TOOL_GROUPS as TOOL_GROUPS, WORKSPACE_TOOL_NAMES as TOOL_NAMES, \
@@ -500,7 +500,7 @@ def _mix(first, second, ratio):
 
 # What apply_theme set: the Dark theme's accent (None in Light and System) and
 # the style and palette the desktop gave, for System to return to.
-_THEME = {"accent": None, "system": None}
+_THEME = {"accent": None, "system": None, "style": None}
 
 
 def accent_color(palette):
@@ -546,13 +546,14 @@ def _dimmest_legible(text, background, minimum=4.6):
     return _mix(background, text, high)
 
 
-def _control_edge(surface, text):
+def _control_edge(surface, text, *around, minimum=3):
     """An outline between the surface and its text, just far enough toward
-    the text to reach the 3:1 that a control's boundary needs. A theme's
-    own `mid` colour falls well short of that in many dark palettes."""
+    the text to reach the 3:1 that a control's boundary needs, against the
+    surface and against anything `around` it (the panel a field sits on). A
+    theme's own `mid` colour falls well short of that in many dark palettes."""
     for amount in (0.45, 0.55, 0.65, 0.8, 1.0):
         edge = QColor.fromRgbF(*(a + (b - a) * amount for a, b in zip(surface.getRgbF()[:3], text.getRgbF()[:3])))
-        if _contrast(edge, surface) >= 3:
+        if all(_contrast(edge, behind) >= minimum for behind in (surface, *around)):
             return edge
     return text
 
@@ -582,6 +583,36 @@ def dark_palette():
     return palette
 
 
+class IndicatorStyle(QProxyStyle):
+    """The app's style with check box and radio button edges that show on any panel.
+
+    Fusion outlines an indicator a step darker than the window behind it, which
+    on the Dark theme's charcoal is next to invisible: a ticked box showed its
+    tick and no box (the stylesheet draws only the unticked one, as styling the
+    ticked one would drop Fusion's tick). So Fusion is handed a window colour
+    whose darker step is an edge that reaches 3:1 against the real panel. Other
+    styles draw their own indicators and are left alone."""
+
+    def __init__(self, key):
+        super().__init__(key)
+        self.key = key
+
+    def drawPrimitive(self, element, option, painter, widget=None):
+        if self.key.casefold() == "fusion" and element in (QStyle.PrimitiveElement.PE_IndicatorCheckBox,
+                                                            QStyle.PrimitiveElement.PE_IndicatorRadioButton):
+            option = type(option)(option)
+            palette = QPalette(option.palette)
+            # A radio button's ring is antialiased, so its pixels fall short of
+            # the colour drawn: aim it higher.
+            minimum = 4.5 if element == QStyle.PrimitiveElement.PE_IndicatorRadioButton else 3
+            edge = _control_edge(palette.color(QPalette.ColorRole.Window), palette.color(QPalette.ColorRole.WindowText),
+                                 minimum=minimum)
+            # Fusion's outline is the window's value / 1.4, then x 1.1: undo that.
+            palette.setColor(QPalette.ColorRole.Window, edge.lighter(127))
+            option.palette = palette
+        super().drawPrimitive(element, option, painter, widget)
+
+
 def apply_theme(app, name):
     """Dark, Light or System for the whole app. Dark and Light use the Fusion
     style, which draws a palette faithfully on every platform; System puts back
@@ -594,8 +625,10 @@ def apply_theme(app, name):
             name, Qt.ColorScheme.Unknown))
     _THEME["accent"] = appearance.DARK["accent"] if name == "Dark" else None
     style, palette = ("Fusion", None) if name in ("Dark", "Light") else _THEME["system"]
-    if app.style().name().casefold() != style.casefold():   # a new style resets the palette, so it goes first
-        app.setStyle(style)
+    current = app.style()
+    if not (isinstance(current, IndicatorStyle) and current.key.casefold() == style.casefold()):
+        _THEME["style"] = IndicatorStyle(style)   # a new style resets the palette, so it goes first
+        app.setStyle(_THEME["style"])
     if name == "Dark":
         palette = dark_palette()
     elif name == "Light":
@@ -663,7 +696,7 @@ def workspace_style(palette, base_pt=None):
             .replace("@destructive_edge", destructive_edge.name())
             .replace("@destructive", destructive.name())
             .replace("@card", _card_surface(base, palette.color(active, role.Text)).name())
-            .replace("@check_edge", _control_edge(input_bg, palette.color(active, role.Text)).name())
+            .replace("@check_edge", _control_edge(input_bg, palette.color(active, role.Text), window).name())
             .replace("@disabled_button", button.name())
             .replace("@disabled_text", disabled.name()))
 

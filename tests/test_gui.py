@@ -530,6 +530,57 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertEqual(mat_pixel(), '#f3f5f8')
         self.assertNotIn('378ef0', gui._THEME_PROVIDER[gui.Gdk.Display.get_default()].to_string())
 
+    def test_dark_check_buttons_show_their_box_ticked_or_not(self):
+        """A ticked box is filled with the accent and an unticked one has an edge,
+        both at 3:1 or more against the Dark panel, and the tick reads on the fill."""
+        from cutline import appearance
+        if not gui.Gtk.init_check() or gui.Gdk.Display.get_default() is None:
+            self.skipTest('a display is required to create GTK widgets')
+        gui.Adw.init()
+        self.addCleanup(gui.apply_theme, 'System')
+        gui.apply_theme('Dark')
+        window = gui.Gtk.Window(default_width=200, default_height=170)
+        self.addCleanup(window.destroy)
+        column = gui.Gtk.Box(orientation=gui.Gtk.Orientation.VERTICAL, spacing=6, margin_start=12, margin_top=12)
+        ticked = gui.Gtk.CheckButton(label='Ticked', active=True)
+        unticked = gui.Gtk.CheckButton(label='Unticked')
+        radio_on = gui.Gtk.CheckButton(label='On', active=True)
+        radio_off = gui.Gtk.CheckButton(label='Off', group=radio_on)
+        buttons = (('ticked', ticked), ('unticked', unticked), ('radio on', radio_on), ('radio off', radio_off))
+        for _name, button in buttons:
+            column.append(button)
+        window.set_child(column)
+        window.present()
+        context = gui.GLib.MainContext.default()
+        for _ in range(200):
+            context.iteration(False)
+        snapshot = gui.Gtk.Snapshot()
+        gui.Gtk.WidgetPaintable.new(window).snapshot(snapshot, 200, 170)
+        texture = window.get_renderer().render_texture(snapshot.to_node(), None)
+        import io
+        from PIL import Image
+        image = Image.open(io.BytesIO(texture.save_to_png_bytes().get_data())).convert('RGB')
+        width, height = image.size
+
+        def colour(x, y):
+            return '#%02x%02x%02x' % image.getpixel((x, y))
+
+        panel = colour(min(width, window.get_width()) - 12, 6)   # top right, clear of every control
+        self.assertEqual(panel, appearance.DARK['panel'])
+        for name, button in buttons:
+            indicator = button.get_first_child()   # the check or radio node, before the label
+            placed, box = indicator.compute_bounds(window)
+            self.assertTrue(placed)
+            spots = [colour(x, y) for x in range(int(box.get_x()), int(box.get_x() + box.get_width()))
+                     for y in range(int(box.get_y()), int(box.get_y() + box.get_height()))]
+            with self.subTest(button=name):
+                self.assertGreaterEqual(max(appearance.contrast(spot, panel) for spot in spots), 3.0)
+        placed, box = ticked.get_first_child().compute_bounds(window)
+        fill = colour(int(box.get_x() + 3), int(box.get_y() + 3))
+        spots = [colour(x, y) for x in range(int(box.get_x()), int(box.get_x() + box.get_width()))
+                 for y in range(int(box.get_y()), int(box.get_y() + box.get_height()))]
+        self.assertGreaterEqual(max(appearance.contrast(spot, fill) for spot in spots), 4.5, 'the tick reads')
+
     def test_add_shape_works_with_the_default_select_tool(self):
         from cutline import editor_model
 

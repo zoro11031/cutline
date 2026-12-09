@@ -3153,6 +3153,73 @@ def qt_design_meta_role():
 
 
 @unittest.skipIf(qt_gui is None, "Install PySide6 to run Qt frontend tests")
+class TestQtIndicators(unittest.TestCase):
+    """Ticked and unticked check boxes and radio buttons show a box or ring in every theme.
+
+    In the first Dark theme a ticked box showed its tick and no box: Fusion
+    outlined it a step darker than the charcoal panel. The edge must reach the
+    3:1 a control's boundary needs against the panel it sits on."""
+
+    @classmethod
+    def setUpClass(cls):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        cls.app = QApplication.instance() or QApplication([])
+
+    def indicator_contrast(self, widget, element):
+        """The strongest contrast with the panel along the indicator's outermost two
+        pixels (its edge), and inside them (its tick or dot)."""
+        from PySide6.QtWidgets import QStyle, QStyleOptionButton
+        from cutline import appearance
+        option = QStyleOptionButton()
+        widget.initStyleOption(option)
+        box = widget.style().subElementRect(element, option, widget)
+        image = widget.grab().toImage()
+        panel = image.pixelColor(widget.width() - 2, widget.height() - 2).name()
+        depth = {(x, y): min(x - box.left(), box.right() - x, y - box.top(), box.bottom() - y)
+                 for x in range(box.left(), box.right() + 1) for y in range(box.top(), box.bottom() + 1)}
+        ring = [point for point, inside in depth.items() if inside < 2]
+        middle = [point for point, inside in depth.items() if inside >= 3]
+        self.assertGreater(len(ring), 20, "the indicator was found")
+
+        def strongest(points):
+            return max(appearance.contrast(image.pixelColor(x, y).name(), panel) for x, y in points)
+
+        return strongest(ring), strongest(middle)
+
+    def test_ticked_and_unticked_indicators_have_a_visible_edge_in_dark_and_light(self):
+        from PySide6.QtWidgets import QCheckBox, QRadioButton, QStyle, QVBoxLayout, QWidget
+        from cutline import qt_controls
+        self.addCleanup(qt_controls.apply_theme, self.app, "System")
+        for theme in ("Dark", "Light"):
+            qt_controls.apply_theme(self.app, theme)
+            panel = QWidget()
+            self.addCleanup(panel.deleteLater)
+            panel.setObjectName("workspace")   # as the app's workspaces are styled
+            panel.setStyleSheet(qt_controls.workspace_style(self.app.palette()))
+            column = QVBoxLayout(panel)
+            buttons = []
+            for kind, element in ((QCheckBox, QStyle.SubElement.SE_CheckBoxIndicator),
+                                  (QRadioButton, QStyle.SubElement.SE_RadioButtonIndicator)):
+                for ticked in (True, False):
+                    button = kind("Option")
+                    button.setAutoExclusive(False)
+                    button.setChecked(ticked)
+                    column.addWidget(button)
+                    buttons.append((kind.__name__, ticked, button, element))
+            panel.show()
+            self.app.processEvents()
+            for name, ticked, button, element in buttons:
+                with self.subTest(theme=theme, kind=name, ticked=ticked):
+                    edge, middle = self.indicator_contrast(button, element)
+                    self.assertGreaterEqual(edge, 3.0, "the box or ring shows")
+                    if ticked:
+                        self.assertGreaterEqual(middle, 3.0, "the tick or dot shows")
+                    else:
+                        self.assertLess(middle, 3.0, "an unticked box is empty")
+            panel.hide()
+
+
+@unittest.skipIf(qt_gui is None, "Install PySide6 to run Qt frontend tests")
 class TestQtDesignEditor(unittest.TestCase):
     """Drive the Qt design editor itself, offscreen."""
 

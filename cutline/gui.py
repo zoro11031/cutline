@@ -180,7 +180,13 @@ def _dark_theme_css():
         body = ":root {\n" + "".join(f"    --{name}: {value};\n" for name, value in colors.items()) + "}\n"
     else:
         body = "".join(f"@define-color {name.replace('-', '_')} {value};\n" for name, value in colors.items())
-    return (body + f"@define-color cutline_accent {d['accent']};\n"
+    # Adwaita rings an unticked box in 15% of the text colour, about 1.5:1 on
+    # the charcoal panel: give it an edge that reaches 3:1. Popover menus draw
+    # their own checks and keep them.
+    edges = ("checkbutton > check:not(:checked):not(:indeterminate), "
+             "checkbutton > radio:not(:checked):not(:indeterminate) "
+             f"{{ box-shadow: inset 0 0 0 2px {d['control_edge']}; }}\n")
+    return (body + edges + f"@define-color cutline_accent {d['accent']};\n"
             f"@define-color cutline_accent_fg {d['accent_text']};\n")
 
 

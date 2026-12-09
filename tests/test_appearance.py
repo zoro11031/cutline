@@ -20,6 +20,12 @@ class TestContrast(unittest.TestCase):
                 ratio = appearance.contrast(appearance.DARK[text], appearance.DARK[background])
                 self.assertGreaterEqual(ratio, 4.5, f"{text} on {background} is only {ratio:.2f}:1")
 
+    def test_every_control_edge_the_dark_theme_introduces_reads_at_3_to_1(self):
+        for edge, background in appearance.DARK_BOUNDARY_PAIRS:
+            with self.subTest(edge=edge, background=background):
+                ratio = appearance.contrast(appearance.DARK[edge], appearance.DARK[background])
+                self.assertGreaterEqual(ratio, 3.0, f"{edge} on {background} is only {ratio:.2f}:1")
+
     def test_the_pairs_cover_every_text_colour(self):
         texts = {name for name in appearance.DARK if "text" in name or name == "accent_link"}
         self.assertEqual(texts, {text for text, _background in appearance.DARK_TEXT_PAIRS})

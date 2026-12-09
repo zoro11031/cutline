@@ -22,7 +22,13 @@ DARK = {
     # Text on the accent: white reaches only about 3.3:1 on this blue, black about 6.3:1.
     "accent_text": "#000000",
     "accent_link": "#6aaef5",  # accent-coloured text on the panels
+    "control_edge": "#8c8c8c", # the edge of an unticked check box or radio button
 }
+
+# Control boundaries the Dark theme draws, which need WCAG's 3:1 against what
+# they sit on: a box on a panel, a field or a popup.
+DARK_BOUNDARY_PAIRS = (("control_edge", "panel"), ("control_edge", "ground"), ("control_edge", "raised"),
+                       ("accent", "panel"), ("accent", "ground"))
 
 # Around the page: the pasteboard and the cutting mat, for a dark or a light window.
 CANVAS = {
