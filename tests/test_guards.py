@@ -719,7 +719,7 @@ class TestStencilCraftImportGuards(unittest.TestCase):
         from cutline import importer, stencilcraft
 
         starter = pathlib.Path(__file__).parent / "fixtures/stencilcraft/starter.stencilcraft"
-        self.assertEqual(len(importer.load(starter).paths), 3)
+        self.assertEqual(len(importer.load(starter).paths), 2)   # the engrave line is not cut
         doc = json.loads(starter.read_text())
         doc["stencilcraft"]["version"] = 3
         with tempfile.TemporaryDirectory() as folder:

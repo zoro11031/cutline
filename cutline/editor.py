@@ -4019,6 +4019,8 @@ class DesignWorkspace:
 
         if native_project:
             replace_project(load_project(path, legacy_registration=self.project.registration))
+        elif path.suffix.lower() == '.stencilcraft':
+            replace_project(*editor_model.open_design(path))
         else:
             self.load_vector(path, vector)
 
@@ -4132,13 +4134,13 @@ class DesignWorkspace:
                          save_name=name)
 
     def write_design(self, path, continuation):
-        if path.suffix.lower() != '.scc-template':
+        if path.suffix.lower() not in ('.scc-template', '.stencilcraft'):
             path = path.with_name(path.name + '.scc-template')
             if path.exists():
                 self.show_message(f'Choose the full name {path.name} to confirm replacement.', level='warning')
                 return
         try:
-            save_project(path, self.project)
+            notes = editor_model.save_design(path, self.project)
         except (OSError, ValueError) as error:
             self.show_message(f'Could not save {path.name}. {error}', level='warning')
             return
@@ -4146,7 +4148,7 @@ class DesignWorkspace:
         self.saved = self.project
         self.remember_design(path)
         self.refresh_status()
-        self.show_message(f'Saved {path.name}')
+        self.show_message(' '.join([f'Saved {path.name}', *(notes or ())]))
         if continuation:
             continuation()
 

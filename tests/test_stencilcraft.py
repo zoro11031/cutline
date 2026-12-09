@@ -60,23 +60,28 @@ class TestFixtureGeometry(unittest.TestCase):
         self.assertEqual(drawing.page_size_mm, (100.0, 150.0))
         self.assertEqual((drawing.width_mm, drawing.height_mm), (100.0, 150.0))
         self.assertTrue(drawing.use_document_page)
-        # Three shapes, one contour each.
-        self.assertEqual(len(drawing.paths), 3)
+        # Shapes 1 and 2 are in operation 1 ("kind": "cut"); shape 3 only in operation 2, an engrave
+        # pass, which Send leaves out.
+        self.assertEqual(len(drawing.paths), 2)
         square = drawing.paths[0]
         # Shape 1: MoveTo (10,10), LineTo (60,10), (60,60), (10,60), ClosePath.
         self.assertEqual(square.points, ((10.0, 10.0), (60.0, 10.0), (60.0, 60.0), (10.0, 60.0)))
         self.assertTrue(square.closed)
         # Shape 2: the 15 x 40 mm rectangle from (70,20) to (85,60).
         self.assertEqual(drawing.paths[1].points, ((70.0, 20.0), (85.0, 20.0), (85.0, 60.0), (70.0, 60.0)))
-        # Shape 3: an open line from (10,90) to (90,90), no ClosePath.
-        self.assertEqual(drawing.paths[2].points, ((10.0, 90.0), (90.0, 90.0)))
-        self.assertFalse(drawing.paths[2].closed)
+        # Shape 3, the engrave pass, is not cut; Design keeps it as an open line from (10,90)
+        # to (90,90) (no ClosePath), not cut.
+        project, _notes = editor_model.open_design(fixture("starter"))
+        line = project.shapes[2]
+        self.assertEqual(line.paths()[0].points, ((10.0, 90.0), (90.0, 90.0)))
+        self.assertFalse(line.closed)
+        self.assertEqual(line.action, "None")
 
     def test_poster_board_and_diagonal(self):
         drawing = importer.load(fixture("poster"))
         # "board": {"height_mm": 400.0, "width_mm": 500.0}; shape 2 runs (10,390) to (490,10).
         self.assertEqual(drawing.page_size_mm, (500.0, 400.0))
-        self.assertEqual(len(drawing.paths), 3)
+        self.assertEqual(len(drawing.paths), 2)      # shape 3 is an engrave pass
         self.assertEqual(drawing.paths[1].points, ((10.0, 390.0), (490.0, 10.0)))
         self.assertFalse(drawing.paths[1].closed)
 
@@ -119,12 +124,13 @@ class TestFixtureGeometry(unittest.TestCase):
                     {"LineTo": {"x": x + side, "y": y + side}}, {"LineTo": {"x": x, "y": y + side}}, "ClosePath"]
         doc = document("starter")
         doc["shapes"] = [{"id": 1, "path": square(40, 40, 50) + square(50, 50, 30)}]
-        doc["layers"], doc["operations"] = [{"name": "cut", "visible": True, "members": [1]}], []
+        doc["layers"] = [{"name": "cut", "visible": True, "members": [1]}]
+        doc["operations"] = [{"id": 1, "name": "cut", "kind": "cut", "members": [1]}]
         with tempfile.TemporaryDirectory() as folder:
             source = pathlib.Path(folder, "frame.stencilcraft")
             source.write_text(json.dumps(doc))
             drawing = importer.load(source)
-        self.assertEqual([p.label for p in drawing.paths], ["shape 1", "shape 1"])
+        self.assertEqual([p.label for p in drawing.paths], ["cut 1", "cut 1"])
         built = job.build(imported=drawing, use_document_page=True, registration=False, offset_mm=(0, 0),
                           preset_name="Plain paper test", blade_options={"interior_first": True})
         self.assertEqual(built.blocked, [])
@@ -134,22 +140,24 @@ class TestFixtureGeometry(unittest.TestCase):
         self.assertAlmostEqual(boxes[0].w, 30.0, delta=0.05)
         self.assertAlmostEqual(boxes[1].w, 50.0, delta=0.05)
 
-    def test_stencil_frame_reports_the_kerf_it_does_not_apply(self):
+    def test_stencil_frame_applies_the_kerf_its_document_says_applies(self):
         drawing = importer.load(fixture("stencil-frame"))
-        # Outer square 0..100, inner square 30..70: two separate shapes on layer "cut".
+        # "kerf": {"apply_to_exports": true, "width_mm": 0.2}: every cut contour moves 0.1 mm, outward
+        # because each is a separate solid shape (StencilCraft's rule), corners mitred.
+        # Outer square 0..100 and inner square 30..70, both in the cut operation.
         self.assertEqual([p.points for p in drawing.paths],
-                         [((0.0, 0.0), (100.0, 0.0), (100.0, 100.0), (0.0, 100.0)),
-                          ((30.0, 30.0), (70.0, 30.0), (70.0, 70.0), (30.0, 70.0))])
-        # "kerf": {"apply_to_exports": true, "width_mm": 0.2}
-        self.assertTrue(any("kerf of 0.2 mm is not applied" in w for w in drawing.warnings), drawing.warnings)
+                         [((-0.1, -0.1), (100.1, -0.1), (100.1, 100.1), (-0.1, 100.1)),
+                          ((29.9, 29.9), (70.1, 29.9), (70.1, 70.1), (29.9, 70.1))])
+        self.assertTrue(any("Kerf compensation applied" in w and "0.2 mm" in w for w in drawing.warnings),
+                        drawing.warnings)
 
 
 class TestLayersAndOperations(unittest.TestCase):
     def test_send_by_layer_groups_the_starter_layers(self):
         drawing = importer.load(fixture("starter"))
         groups = actions.group_paths(drawing.paths, "layer")
-        # Layer "cut" lists shapes 1 and 2, layer "engrave" shape 3.
-        self.assertEqual({key: len(paths) for key, paths in groups.items()}, {"cut": 2, "engrave": 1})
+        # Layer "cut" lists shapes 1 and 2, layer "engrave" shape 3, which is an engrave pass and not cut.
+        self.assertEqual({key: len(paths) for key, paths in groups.items()}, {"cut": 2})
 
     def test_rosette_layers_and_contour_counts(self):
         drawing = importer.load(fixture("editor-rosette"))
@@ -163,12 +171,15 @@ class TestLayersAndOperations(unittest.TestCase):
         self.assertEqual({p.stroke for p in groups["Jade vinyl"]}, {"#458b83"})
         self.assertEqual({p.fill for p in groups["Gold vinyl"]}, {"#c59a39"})
 
-    def test_an_engrave_operation_is_imported_and_said_so(self):
+    def test_an_engrave_operation_is_not_cut_and_said_so(self):
         drawing = importer.load(fixture("starter"))
         # Shape 3 belongs to operation 2, "kind": "engrave".
-        self.assertEqual(drawing.paths[2].label, "engrave 3")
-        self.assertTrue(any("other than cut" in w and "engrave (1)" in w for w in drawing.warnings),
+        self.assertNotIn("engrave 3", [p.label for p in drawing.paths])
+        self.assertTrue(any("left out" in w and "1 (engrave pass)" in w for w in drawing.warnings),
                         drawing.warnings)
+        project, notes = editor_model.open_design(fixture("starter"))
+        self.assertEqual([s.action for s in project.shapes], ["Cut", "Cut", "None"])
+        self.assertIn("1 engrave shape", notes)
 
 
 class TestWhatIsLeftOut(Scratch):
@@ -184,30 +195,41 @@ class TestWhatIsLeftOut(Scratch):
         self.assertTrue(any("left out" in w and "1 (hidden)" in w and "1 (hidden layer)" in w
                             for w in drawing.warnings), drawing.warnings)
 
+    def test_a_shape_in_no_operation_is_not_cut(self):
+        doc = self.starter()
+        doc["operations"][0]["members"] = [1]      # shape 2 is now in no operation
+        drawing = self.load(doc)
+        self.assertEqual([p.label for p in drawing.paths], ["cut 1"])
+        self.assertTrue(any("1 (in no operation)" in w for w in drawing.warnings), drawing.warnings)
+        target = self.write(doc, "design.stencilcraft")
+        project, _notes = editor_model.open_design(target)
+        self.assertEqual([s.action for s in project.shapes], ["Cut", "None", "None"])
+
     def test_locked_shapes_and_layers_are_imported(self):
         doc = self.starter()
         doc["shapes"][0]["locked"] = True
-        doc["layers"][1]["locked"] = True
-        self.assertEqual(len(self.load(doc).paths), 3)
+        doc["layers"][0]["locked"] = True
+        self.assertEqual(len(self.load(doc).paths), 2)
 
     def test_a_shape_on_a_hidden_and_a_visible_layer_comes_in_on_the_visible_one(self):
         doc = self.starter()
+        doc["operations"][1]["kind"] = "cut"      # shape 3 cut too
         doc["layers"][0]["visible"] = False
         doc["layers"][1]["members"] = [3, 1]
         drawing = self.load(doc)
         self.assertEqual([(p.label, p.layer) for p in drawing.paths],
-                         [("cut 1", ("engrave",)), ("engrave 3", ("engrave",))])
+                         [("cut 1", ("engrave",)), ("cut 3", ("engrave",))])
 
     def test_guide_and_hidden_operations_are_not_sent(self):
         doc = self.starter()
         doc["operations"][1]["kind"] = "guide"     # shape 3
         doc["operations"][0]["visible"] = False    # shapes 1 and 2
-        with self.assertRaisesRegex(ImportError_, "no visible shapes"):
+        with self.assertRaisesRegex(ImportError_, "nothing StencilCraft would send"):
             self.load(doc)
         doc["operations"][0]["visible"] = True
         drawing = self.load(doc)
         self.assertEqual([p.label for p in drawing.paths], ["cut 1", "cut 2"])
-        self.assertTrue(any("1 (guide or hidden operation)" in w for w in drawing.warnings), drawing.warnings)
+        self.assertTrue(any("1 (only in Guide or hidden operations)" in w for w in drawing.warnings), drawing.warnings)
 
     def test_send_ignore_and_hidden_contours_follow_stencilcraft(self):
         doc = document("editor-rosette")
@@ -226,8 +248,8 @@ class TestWhatIsLeftOut(Scratch):
         doc["pages"] = [{"x_mm": 100.0, "y_mm": 0.0, "width_mm": 100.0, "height_mm": 150.0}]
         doc["shapes"][1]["path"] = [{"MoveTo": {"x": 120.0, "y": 20.0}}, {"LineTo": {"x": 150.0, "y": 20.0}}]
         drawing = self.load(doc)
-        self.assertEqual([p.label for p in drawing.paths], ["cut 1", "engrave 3"])
-        self.assertTrue(any("1 (extra page)" in w for w in drawing.warnings), drawing.warnings)
+        self.assertEqual([p.label for p in drawing.paths], ["cut 1"])
+        self.assertTrue(any("1 (on an extra page)" in w for w in drawing.warnings), drawing.warnings)
 
     def test_what_changes_a_cut_but_is_not_imported_is_reported(self):
         doc = self.starter()
@@ -235,14 +257,33 @@ class TestWhatIsLeftOut(Scratch):
         doc["images"] = [{"id": 9}]
         doc["operations"][0]["settings"] = {"passes": 3, "tabs": [{"offset_mm": 1.0, "width_mm": 2.0}]}
         doc["shapes"][0]["text"] = {"text": "A"}
-        doc["shapes"][0]["production"] = {"send": "tool2", "stroke_width_mm": 0.5}
+        doc["shapes"][0]["production"] = {"send": "tool2-outline", "material": "Vinyl"}
         text = " ".join(self.load(doc).warnings)
-        for words in ("cut mirrored", "registration marks", "1 placed image", "cut (passes, tabs)",
-                      "Tool assignments", "1 text object", "line widths"):
+        for words in ("Mirrored left to right", "registration marks", "1 placed image", "cut (passes, tabs)",
+                      "only their outer outline", "1 text object", "material names"):
             self.assertIn(words, text)
 
+    def test_a_mirrored_board_is_cut_mirrored(self):
+        doc = self.starter()
+        doc["board-setup"] = {"mirror": True}
+        drawing = self.load(doc)
+        # Board 100 mm wide: x becomes 100 - x, so the square from x 10..60 runs 40..90.
+        self.assertEqual(drawing.paths[0].points, ((90.0, 10.0), (40.0, 10.0), (40.0, 60.0), (90.0, 60.0)))
+
+    def test_tool_assignments_choose_the_holder_and_score_passes_their_group(self):
+        doc = self.starter()
+        doc["shapes"][1]["production"] = {"send": "tool2"}
+        doc["operations"][1]["kind"] = "score"
+        doc["layers"][0]["members"] = [1, 2, 3]
+        doc["layers"][1]["members"] = []
+        drawing = self.load(doc)
+        self.assertEqual([p.layer for p in drawing.paths],
+                         [("cut",), ("cut", "Tool Holder 2 settings"), ("cut", "Score")])
+
     def test_the_plain_starter_reports_only_the_engrave_pass(self):
-        self.assertEqual(len(importer.load(fixture("starter")).warnings), 1)
+        warnings = importer.load(fixture("starter")).warnings
+        self.assertEqual(len(warnings), 2, warnings)
+        self.assertTrue(all("engrave" in w for w in warnings), warnings)
 
 
 class TestRefusals(Scratch):
@@ -355,8 +396,11 @@ class TestWiring(Scratch):
 
     def test_design_import_keeps_layers(self):
         shapes, details = editor_model.import_shapes(fixture("starter"))
-        self.assertEqual([s.layer for s in shapes], ["cut", "cut", "engrave"])
+        self.assertEqual([s.layer for s in shapes], ["cut", "cut"])
         self.assertIn("StencilCraft board 100x150 mm", details)
+        project, _notes = editor_model.open_design(fixture("starter"))
+        self.assertEqual([layer.name for layer in project.layers], ["cut", "engrave"])
+        self.assertEqual([s.layer for s in project.shapes], ["cut", "cut", "engrave"])
 
     def test_cli_dry_run_cuts_the_design_at_its_size(self):
         target = self.folder / "starter.bin"
@@ -367,13 +411,13 @@ class TestWiring(Scratch):
                              "--dry-run", "--dump", str(target)])
         self.assertEqual(code, 0)
         boxes = verify.decode(target.read_bytes()).path_bboxes()
-        self.assertEqual(len(boxes), 3)
+        self.assertEqual(len(boxes), 2)
         left, top = min(b.x for b in boxes), min(b.y for b in boxes)
         right, bottom = max(b.x + b.w for b in boxes), max(b.y + b.h for b in boxes)
-        # The starter's shapes span x 10..90 (square from 10, line to 90) and y 10..90
-        # (square from 10, line at 90): 80 x 80 mm.
-        self.assertAlmostEqual(right - left, 80.0, delta=0.05)
-        self.assertAlmostEqual(bottom - top, 80.0, delta=0.05)
+        # The starter's cut shapes span x 10..85 (square from 10, rectangle to 85) and y 10..60
+        # (both start at y 10 or 20 and end at 60): 75 x 50 mm. The engrave line is not cut.
+        self.assertAlmostEqual(right - left, 75.0, delta=0.05)
+        self.assertAlmostEqual(bottom - top, 50.0, delta=0.05)
 
     def test_cli_import_reports_the_file(self):
         with mock.patch("sys.stdout"), mock.patch("sys.stderr"):

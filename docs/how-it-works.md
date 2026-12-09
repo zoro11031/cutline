@@ -231,7 +231,11 @@ Send holds a design sent from Design, and `cutline pack DESIGN OUT.2mf`
 takes a Cutline design file. With a Studio3 document beside it the manifest
 stays `version: 1` and older releases open the Studio3 design, ignoring the
 project; a project alone is `version: 2`, which they refuse by version
-(2026-12-07). Opening a layered package sends by layer, each layer with its
+(2026-12-07). A StencilCraft document travels byte for byte as
+`design.stencilcraft`, alone, as `version: 3`, which releases before it refuse
+by version (2026-12-09); its layers' materials, holders and overrides are the
+ones Cutline wrote into the document. See [StencilCraft
+documents](stencilcraft-format.md). Opening a layered package sends by layer, each layer with its
 material under the name it was installed as; `cutline cut --from` does the
 same unless `--send-by` or `--group` is given. Line- and fill-colour group
 settings and the cutter are not carried yet.

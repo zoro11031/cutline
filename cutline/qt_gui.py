@@ -1556,8 +1556,7 @@ class Window(QMainWindow):
         try:
             package = twomf.read(path) if suffix == ".2mf" else None
             # Kept with the artwork it came from: Save offers it only while that artwork is open.
-            self.package_design = (drawing, package.studio3 if package else path.read_bytes() if suffix == ".studio3" else None,
-                                   package.project if package else None)
+            self.package_design = (drawing, *twomf.design_parts(path, package))
             if package:
                 names = twomf.install_all(package, self.choice("cutter"), path.stem)
                 name = names[package.selected]

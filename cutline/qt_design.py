@@ -4983,9 +4983,8 @@ class Design(QWidget):
         self.finish_text()
         native = path.suffix.casefold() == ".scc-template"
         try:
-            if native:
-                project = model.load_project(path, legacy_registration=self.project.registration)
-                details = ""
+            if native or path.suffix.casefold() == ".stencilcraft":
+                project, details = model.open_design(path, legacy_registration=self.project.registration)
             else:
                 drawing = self.load_vector(path)
                 if drawing is None:
@@ -5124,22 +5123,23 @@ class Design(QWidget):
         if path is None or as_new:
             default = str(path) if path else str(
                 config.design_folder() / Path(self.source or "design").with_suffix(".scc-template").name)
-            value, _ = QFileDialog.getSaveFileName(self, "Save Design", default, "Design projects (*.scc-template)")
+            value, _ = QFileDialog.getSaveFileName(self, "Save Design", default, "Design projects (*.scc-template);;"
+                                                   "StencilCraft documents (*.stencilcraft)")
             if not value:
                 return False
             path = Path(value)
-            if path.suffix.casefold() != ".scc-template":
+            if path.suffix.casefold() not in (".scc-template", ".stencilcraft"):
                 path = path.with_name(path.name + ".scc-template")
                 if path.exists():
                     self.message(f"Choose the full name {path.name} to confirm replacement.", level="warning")
                     return False
         try:
-            model.save_project(path, self.project)
+            notes = model.save_design(path, self.project)
         except (OSError, ValueError) as error:
             self.message(str(error), level="warning")
             return False
         self.path, self.saved = path, self.project
         config.remember_design(path)
         self.refresh_status()
-        self.message(f"Saved {path.name}.")
+        self.message(" ".join([f"Saved {path.name}.", *(notes or ())]))
         return True

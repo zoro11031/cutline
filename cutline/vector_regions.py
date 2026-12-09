@@ -176,6 +176,71 @@ def modify(operation, shapes, *, distance=0, join="corner"):
         return _contours(context.write(result))
 
 
+def offset_contour(points, distance, join="miter", mitre_limit=4.0, quadrant_segments=8, *,
+                   bevel_past_limit=False):
+    """One closed contour, taken as a solid, moved by `distance` (positive grows):
+    every ring of the result, holes included. Joins are "miter", "round" or
+    "bevel". GEOS cuts a miter longer than `mitre_limit` times the distance off at
+    that length; with `bevel_past_limit` such a corner is bevelled instead, as
+    StencilCraft's offsetter does."""
+    style = {"round": 1, "miter": 2, "bevel": 3}[join]
+    with ExitStack() as stack:
+        context = _RegionContext(stack)
+        result = context.geom("GEOSBufferWithStyle", context.region([points]), distance,
+                              max(1, int(quadrant_segments)), 1, style, float(mitre_limit))
+        spikes = _long_mitres(points, distance, mitre_limit) if join == "miter" and bevel_past_limit else []
+        if spikes:
+            for quad in spikes:
+                result = context.geom("GEOSDifference", result, context.read("Polygon", [[*map(list, quad), list(quad[0])]]))
+        return _contours(context.write(result))
+
+
+def _long_mitres(points, distance, limit):
+    """For each corner the offset opens whose miter would be longer than `limit`
+    times the distance: the region past its bevel chord, as a quadrilateral that
+    reaches beyond the clipped miter GEOS draws there."""
+    ring = [tuple(p) for p in points]
+    n = len(ring)
+    area = sum(ring[i][0] * ring[(i + 1) % n][1] - ring[(i + 1) % n][0] * ring[i][1] for i in range(n))
+    side = (1 if area > 0 else -1) * (1 if distance > 0 else -1)
+    d = abs(distance)
+
+    def unit(vx, vy):
+        length = math.hypot(vx, vy)
+        return (vx / length, vy / length) if length > 1e-12 else None
+
+    quads = []
+    for i in range(n):
+        p, v, q = ring[i - 1], ring[i], ring[(i + 1) % n]
+        e1, e2 = unit(v[0] - p[0], v[1] - p[1]), unit(q[0] - v[0], q[1] - v[1])
+        if e1 is None or e2 is None:
+            continue
+        n1, n2 = (side * e1[1], -side * e1[0]), (side * e2[1], -side * e2[0])
+        if n2[0] * e1[0] + n2[1] * e1[1] <= 1e-12:      # this corner closes up: no join
+            continue
+        cosine = n1[0] * n2[0] + n1[1] * n2[1]
+        if cosine <= -1 + 1e-12 or math.sqrt(2 / (1 + cosine)) <= limit:
+            continue
+        bisector = unit(n1[0] + n2[0], n1[1] + n2[1])
+        a = (v[0] + n1[0] * d, v[1] + n1[1] * d)
+        b = (v[0] + n2[0] * d, v[1] + n2[1] * d)
+        reach = (limit + 1) * d
+        t1 = (reach - d * (n1[0] * bisector[0] + n1[1] * bisector[1])) / max(e1[0] * bisector[0] + e1[1] * bisector[1], 1e-9)
+        t2 = (reach - d * (n2[0] * bisector[0] + n2[1] * bisector[1])) / max(-(e2[0] * bisector[0] + e2[1] * bisector[1]), 1e-9)
+        # Never past the miter's own tip: then the cut is the whole triangle beyond the chord.
+        tip = d * (n2[0] * e1[0] + n2[1] * e1[1]) / (1 + cosine)
+        t1, t2 = min(t1, tip, 1e4), min(t2, tip, 1e4)
+        # Pushed a hair outward, so no edge of the cut runs along the offset outline itself.
+        eps = 1e-6
+        far1 = (a[0] + e1[0] * t1 + n1[0] * eps, a[1] + e1[1] * t1 + n1[1] * eps)
+        far2 = (b[0] - e2[0] * t2 + n2[0] * eps, b[1] - e2[1] * t2 + n2[1] * eps)
+        if math.dist(far1, far2) < 1e-9:
+            far1 = far2 = (far1[0] + bisector[0] * eps, far1[1] + bisector[1] * eps)
+        corner = [(a[0] + n1[0] * eps, a[1] + n1[1] * eps), far1, far2, (b[0] + n2[0] * eps, b[1] + n2[1] * eps)]
+        quads.append(tuple(dict.fromkeys(corner)))
+    return quads
+
+
 def slice_contours(paths, p1, p2):
     """Slice a closed shape (given as path contour rings) with a cut line (p1 to p2).
     Returns a tuple of contour tuples for each resulting piece, or empty tuple if not sliced."""

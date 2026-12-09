@@ -150,7 +150,7 @@ either frontend is partial.
 |---|---|---|
 | Material list | Studio's own table, bundled, or imported from an installation | ✅ |
 | Custom materials | Save, update and delete presets | ✅ |
-| Material settings kept with the document | A `.2mf` carries a Studio3 design with its material and cut settings: File → Save Design and Material as .2mf… in both frontends, or `cutline pack`; opening it adds the material without changing saved ones and selects it, and `cutline cut --from` uses it. A design from Design carries its layers, each with its material, holder, cut order and overrides, and opens sending by layer; line- and fill-colour groups still carry one material; no physical cut from one yet | 🟡 |
+| Material settings kept with the document | A `.2mf` carries a Studio3 or StencilCraft design with its material and cut settings: File → Save Design and Material as .2mf… in both frontends, or `cutline pack`; opening it adds the material without changing saved ones and selects it, and `cutline cut --from` uses it. A design from Design carries its layers, each with its material, holder, cut order and overrides, and opens sending by layer; line- and fill-colour groups still carry one material; no physical cut from one yet | 🟡 |
 | Force, speed, passes, blade depth | All, used on real cuts | ✅ |
 | Cut style per object: Cut, Cut Edge, Perforate Edge, No Cut | Cut, Score, None (removing all cut paths blocks Send handoff); no automatic Cut Edge outer-contour suppression or Perforate Edge | 🟡 |
 | Send by line colour, fill colour, or layer (order, auto-weld, pauses) | Send by line or fill colour; layers from SVG and CLI; per-group order and holder; a design's layers carry their material, holder, cut order and force/speed/depth/passes overrides into Send, and a hidden or no-cut layer sends nothing (saved in the project; set in either Design's Layers list); no per-group auto-weld or scheduled tool-change pauses | 🟡 |
@@ -199,6 +199,7 @@ Not counted above, since Studio has no equivalent:
   and keep what worked.
 - Help → Troubleshoot a Cut, linked to the controls each fix needs.
 - A command line for every action, including a dry run that needs no cutter.
-- StencilCraft documents (`.stencilcraft`) open in Send and Design, with
-  their board size and layers ([what is read](stencilcraft-format.md)).
+- StencilCraft documents (`.stencilcraft`) open in Send and Design and save
+  from Design and `cutline export`, with their board size, curves, layers and
+  kerf; a `.2mf` can carry one ([details](stencilcraft-format.md)).
 - Two windows, Qt and GTK, over one engine.
