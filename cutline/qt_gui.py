@@ -31,7 +31,7 @@ from .qt_controls import (AdaptiveActions, Form, Page, SectionColumn, SettingsWh
                           workspace_style, workspace_tools)
 
 APP_ID = "io.github.zoro11031.Cutline"
-ARTWORK_FILTER = "Cut templates (*.svg *.SVG *.dxf *.DXF *.studio3 *.STUDIO3 *.2mf *.2MF)"
+ARTWORK_FILTER = "Cut templates (*.svg *.SVG *.dxf *.DXF *.studio3 *.STUDIO3 *.2mf *.2MF *.stencilcraft *.STENCILCRAFT)"
 from . import cutters
 
 DEVICES = {device.name: device.name.removeprefix("Silhouette ") for device in graphtec.DEVICES}

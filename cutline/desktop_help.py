@@ -52,7 +52,7 @@ TOOL_PATH_HELP = {
 }
 
 SETUP_STEPS = (
-    "1. Open or draw: In Send, What to cut shows what will be cut; Open… takes a design, a cut file, or a printed sheet, and Edit in Design opens it for drawing. Drop SVG, DXF, Studio3, or image files on the Design canvas to add them. Use Curve for smooth paths through clicked points.\n\n"
+    "1. Open or draw: In Send, What to cut shows what will be cut; Open… takes a design, a cut file, or a printed sheet, and Edit in Design opens it for drawing. Drop SVG, DXF, Studio3, StencilCraft, or image files on the Design canvas to add them. Use Curve for smooth paths through clicked points.\n\n"
     "2. Choose material: In Send → Cut Job, connect your cutter and select a material.\n\n"
     "3. Test & cut: For printed sheets, choose Test Registration under Registration in Cut Job. Then choose Send to Cutter."
 )

@@ -52,8 +52,8 @@ Knife, Eraser, and Eyedropper tools.
 |---|---|---|
 | Home screen and Starter / Guide mode | Setup Guide and Dial In a Material exist; no Home screen, Starter mode, or step-by-step Send Guide mode | ❌ |
 | Multiple document tabs | One project per window | ❌ |
-| Merge file, Open Recent, and Save Selection | File → Import… merges SVG, DXF, `.studio3`, PDF, Ai, EPS, or an image onto the page; File → Open Recent lists the last 10 designs opened or saved; Save Selection writes the selected objects to a new design | ✅ |
-| Drag-and-drop files onto the canvas | Both Design canvases take dropped files: SVG, DXF, and Studio3 are imported, images are placed, and a design project dropped on its own opens | ✅ |
+| Merge file, Open Recent, and Save Selection | File → Import… merges SVG, DXF, `.studio3`, `.stencilcraft`, PDF, Ai, EPS, or an image onto the page; File → Open Recent lists the last 10 designs opened or saved; Save Selection writes the selected objects to a new design | ✅ |
+| Drag-and-drop files onto the canvas | Both Design canvases take dropped files: SVG, DXF, Studio3, and StencilCraft are imported, images are placed, and a design project dropped on its own opens | ✅ |
 | Reveal Cutting Mat transparency and Rotate View | Both have a Reveal cutting mat slider in Page Setup and separate paper and mat grid toggles; no Rotate View | 🟡 |
 | Preferences (units, defaults, theme, language) | Display units (mm / in) in both frontends and system light/dark themes; no Preferences dialog, default style overrides, or localization | 🟡 |
 
@@ -199,4 +199,6 @@ Not counted above, since Studio has no equivalent:
   and keep what worked.
 - Help → Troubleshoot a Cut, linked to the controls each fix needs.
 - A command line for every action, including a dry run that needs no cutter.
+- StencilCraft documents (`.stencilcraft`) open in Send and Design, with
+  their board size and layers ([what is read](stencilcraft-format.md)).
 - Two windows, Qt and GTK, over one engine.

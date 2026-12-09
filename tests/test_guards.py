@@ -709,6 +709,29 @@ class TestLockedObjectGuard(unittest.TestCase):
         self.assertEqual(out, shapes)
 
 
+class TestStencilCraftImportGuards(unittest.TestCase):
+    """Firing cases for the StencilCraft reader's refusals: a newer format and an oversized file."""
+
+    def test_a_newer_format_version_and_an_oversized_file_are_refused(self):
+        import json
+        import pathlib
+        import tempfile
+        from cutline import importer, stencilcraft
+
+        starter = pathlib.Path(__file__).parent / "fixtures/stencilcraft/starter.stencilcraft"
+        self.assertEqual(len(importer.load(starter).paths), 3)
+        doc = json.loads(starter.read_text())
+        doc["stencilcraft"]["version"] = 3
+        with tempfile.TemporaryDirectory() as folder:
+            newer = pathlib.Path(folder, "newer.stencilcraft")
+            newer.write_text(json.dumps(doc))
+            with self.assertRaisesRegex(importer.ImportError_, "format version 3, newer than the version 2"):
+                importer.load(newer)
+        with mock.patch.object(stencilcraft, "MAX_BYTES", starter.stat().st_size - 1), \
+                self.assertRaisesRegex(importer.ImportError_, "size limit"):
+            importer.load(starter)
+
+
 class TestSvgImportGuards(unittest.TestCase):
     """Firing cases for SVG syntax, unit, and uninterpreted-CSS guards."""
 

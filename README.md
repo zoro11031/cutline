@@ -13,6 +13,8 @@ own projects. It's a hobby project, and I'm sharing it so others can use it too.
   text.
 - Open a design you already have, including SVG, DXF, and Silhouette Studio
   files.
+- Open a StencilCraft design (`.stencilcraft`) and cut it: the board size,
+  outlines and layers come across ([what is read](docs/stencilcraft-format.md)).
 - Save a Studio3 design, or a Cutline design with its layers, with its materials and cut settings as one `.2mf`
   file. Opening it in Cutline adds the material and selects it.
 

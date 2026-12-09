@@ -2939,7 +2939,7 @@ class Window(Adw.ApplicationWindow):
             return
         dialog = Gtk.FileDialog(title="Open Cut Template")
         filt = Gtk.FileFilter()
-        filt.set_name("Cut templates (SVG, DXF, Studio3, 2MF)")
+        filt.set_name("Cut templates (SVG, DXF, Studio3, 2MF, StencilCraft)")
         filt.add_pattern("*.svg")
         filt.add_pattern("*.SVG")
         filt.add_pattern("*.dxf")
@@ -2947,6 +2947,7 @@ class Window(Adw.ApplicationWindow):
         filt.add_pattern("*.studio3")
         filt.add_pattern("*.STUDIO3")
         filt.add_suffix("2mf")
+        filt.add_suffix("stencilcraft")
         filters = Gio.ListStore.new(Gtk.FileFilter)
         filters.append(filt)
         dialog.set_filters(filters)

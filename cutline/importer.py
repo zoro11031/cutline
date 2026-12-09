@@ -1466,7 +1466,7 @@ def load_studio3(path, tolerance: float = CHORD_TOLERANCE_MM, data: bytes | None
 
 def load(path, tolerance: float = CHORD_TOLERANCE_MM, *,
          page: int | None = None) -> Imported:
-    """Read an SVG, DXF, Studio3, or PDF file, chosen by extension."""
+    """Read an SVG, DXF, Studio3, StencilCraft, or PDF file, chosen by extension."""
     name = str(path).lower()
     if name.endswith(".svg"):
         return load_svg(path, tolerance, page=page)
@@ -1482,6 +1482,9 @@ def load(path, tolerance: float = CHORD_TOLERANCE_MM, *,
         return load_dxf(path, tolerance)
     if name.endswith(".studio3"):
         return load_studio3(path, tolerance)
+    if name.endswith(".stencilcraft"):
+        from . import stencilcraft
+        return stencilcraft.load(path, tolerance)
     if name.endswith(".2mf"):
         from . import twomf
         try:
@@ -1498,7 +1501,7 @@ def load(path, tolerance: float = CHORD_TOLERANCE_MM, *,
                 raise ImportError_(f"{Path(path).name} has no objects to cut.")
             return project.artwork(action)
         return load_studio3(path, tolerance, package.studio3)
-    raise ImportError_(f"Unsupported cut file {path}. Expected SVG, DXF, Studio3, 2MF, PDF, Ai, or EPS.")
+    raise ImportError_(f"Unsupported cut file {path}. Expected SVG, DXF, Studio3, StencilCraft, 2MF, PDF, Ai, or EPS.")
 
 
 def load_ai(path, tolerance: float = CHORD_TOLERANCE_MM, *, page: int | None = None) -> Imported:
