@@ -55,7 +55,7 @@ Knife, Eraser, and Eyedropper tools.
 | Merge file, Open Recent, and Save Selection | File → Import… merges SVG, DXF, `.studio3`, PDF, Ai, EPS, or an image onto the page; File → Open Recent lists the last 10 designs opened or saved; Save Selection writes the selected objects to a new design | ✅ |
 | Drag-and-drop files onto the canvas | Both Design canvases take dropped files: SVG, DXF, and Studio3 are imported, images are placed, and a design project dropped on its own opens | ✅ |
 | Reveal Cutting Mat transparency and Rotate View | Both have a Reveal cutting mat slider in Page Setup and separate paper and mat grid toggles; no Rotate View | 🟡 |
-| Preferences (units, defaults, theme, language) | Display units (mm / in) in both frontends and system light/dark themes; no Preferences dialog, default style overrides, or localization | 🟡 |
+| Preferences (units, defaults, theme, language) | Edit → Preferences… (Ctrl+K) in both frontends sets the theme (Dark, the default, Light, or System), Design's display units (mm / in), and the colorblind preview palette, kept in step with View → Units and Preview Options; no default style overrides or localization | 🟡 |
 
 ## Design: drawing and editing
 
@@ -98,7 +98,7 @@ either frontend is partial.
 | Modify: weld, subtract, intersect, divide, crop | Both expose path operations, including Subtract All and Detach Lines | ✅ |
 | Compound paths | Make and release compound paths | ✅ |
 | Offset and internal offset | Both have Apply Offset and Internal Offset with Corner or Round joins; open lines in a mixed selection are skipped | ✅ |
-| Trace: threshold, high pass, outer edge, detach | Both have Image → Trace…: threshold, high pass, smoothing, a dragged trace area, the yellow preview, Trace, Trace Outer Edge, Trace and Detach, and Trace and Bleed | ✅ |
+| Trace: threshold, high pass, outer edge, detach | Both have Effect → Trace…: threshold, high pass, smoothing, a dragged trace area, the yellow preview, Trace, Trace Outer Edge, Trace and Detach, and Trace and Bleed | ✅ |
 | Nesting (Designer / Business) | Both nest to the cut area or a selected border with padding and None, 180° (Studio's Maintain Grain), 90°, or 45° rotations; groups and texts stay whole (Maintain Groups, Whole Words); no non-destructive Media Layout preview or Interlock Shapes | 🟡 |
 | Text Style: fonts, size, bold, italic, underline, spacing, justification | Both set font, size, bold, italic, alignment, character and line spacing, and box width (Qt in the Text section of Properties, GTK in the text dialog); no underline, mixed inline styles, or draggable wrap box | 🟡 |
 | Text on a path | Both have Text to Path (offset and start) and Release Path; Qt also adjusts offset and start live in Text Style | ✅ |

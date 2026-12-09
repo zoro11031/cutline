@@ -40,7 +40,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango  # noqa: E402
 
-from . import (actions, bluetooth, bundle, config, confirmation, corner_test, debug_log, geometry, graphtec, job as job_mod, layout_presets, presets, regmarks, sources,
+from . import (actions, appearance, bluetooth, bundle, config, confirmation, corner_test, debug_log, geometry, graphtec, job as job_mod, layout_presets, presets, regmarks, sources,
                sheet as sheet_mod, starting_guide, template, testcut, toolpath, toolpath_preview, tooling, transport, twomf)  # noqa: E402
 
 _log = debug_log.get_logger("gtk")
@@ -157,6 +157,51 @@ def _install_cut_settings_css(display):
     provider = Gtk.CssProvider()
     provider.load_from_data(_CUT_SETTINGS_CSS.encode())
     Gtk.StyleContext.add_provider_for_display(display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+
+_THEME_PROVIDER = {}
+
+
+def _dark_theme_css():
+    """The Craft apps' dark look as Adwaita colours. Adwaita 1.6 and later read
+    CSS variables; earlier releases read the named colours."""
+    d = appearance.DARK
+    colors = {
+        "window-bg-color": d["panel"], "window-fg-color": d["text"],
+        "view-bg-color": d["ground"], "view-fg-color": d["text"],
+        "headerbar-bg-color": d["header"], "headerbar-fg-color": d["text"],
+        "headerbar-backdrop-color": d["panel"],
+        "sidebar-bg-color": d["panel"], "sidebar-fg-color": d["text"],
+        "popover-bg-color": d["raised"], "popover-fg-color": d["text"],
+        "dialog-bg-color": d["panel"], "dialog-fg-color": d["text"],
+        "accent-bg-color": d["accent"], "accent-fg-color": d["accent_text"], "accent-color": d["accent_link"],
+    }
+    if (Adw.get_major_version(), Adw.get_minor_version()) >= (1, 6):
+        body = ":root {\n" + "".join(f"    --{name}: {value};\n" for name, value in colors.items()) + "}\n"
+    else:
+        body = "".join(f"@define-color {name.replace('-', '_')} {value};\n" for name, value in colors.items())
+    return (body + f"@define-color cutline_accent {d['accent']};\n"
+            f"@define-color cutline_accent_fg {d['accent_text']};\n")
+
+
+def apply_theme(name, display=None):
+    """Dark, Light or System for the whole app. Dark forces Adwaita's dark
+    scheme and recolours it after the Craft apps; Light forces Adwaita's light
+    scheme as it is; System follows the desktop's preference."""
+    schemes = {"Dark": Adw.ColorScheme.FORCE_DARK, "Light": Adw.ColorScheme.FORCE_LIGHT}
+    Adw.StyleManager.get_default().set_color_scheme(schemes.get(name, Adw.ColorScheme.DEFAULT))
+    display = display or Gdk.Display.get_default()
+    if display is None:
+        return
+    provider = _THEME_PROVIDER.get(display)
+    if provider is None:
+        provider = _THEME_PROVIDER[display] = Gtk.CssProvider()
+        Gtk.StyleContext.add_provider_for_display(display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1)
+    provider.load_from_data((_dark_theme_css() if name == "Dark" else "/* Adwaita's own colours */\n").encode())
+
+
+# Design's display units, by the labels its View › Units menu uses.
+UNIT_CHOICES = (("mm", "Millimetres (mm)"), ("in", "Inches (in)"))
 
 
 def cut_refusal(current, confirmed, sending):
@@ -738,8 +783,7 @@ class Preview(Gtk.DrawingArea):
 
     def draw_sheet(self, cr, width, height):
         dark = Adw.StyleManager.get_default().get_dark()
-        bg = (0.14, 0.15, 0.17) if dark else (0.89, 0.90, 0.92)
-        cr.set_source_rgb(*bg)
+        cr.set_source_rgb(*appearance.rgb(appearance.canvas_colors(dark)["pasteboard"]))
         cr.paint()
         if self.test_placement:
             self.draw_trial(cr, width, height)
@@ -1245,9 +1289,10 @@ class Window(Adw.ApplicationWindow):
         self.reset_layout_action = command(files, "Use Card Layout", "reset-layout", self.on_clear_artwork)
         command(files, "Export Cut Templates…", "export-templates", self.on_export)
 
+        edit = Gio.Menu()
+        command(edit, "Preferences…", "preferences", self.open_preferences, "<Control>k")
+
         view = Gio.Menu()
-        # The same keys switch workspace in Design: Ctrl+F1 Design, Ctrl+F2 Send.
-        command(view, "Design", "show-design", self.on_edit_template, "<Control>F1")
         pages = (("Layout", "layout"), ("Sheet", "sheet"), ("Cut Job", "cut"))
         for number, (label, name) in enumerate(pages, 1):
             command(view, label, name, lambda page=name: self.stack.set_visible_child_name(page), f"<Control>{number}")
@@ -1256,6 +1301,10 @@ class Window(Adw.ApplicationWindow):
         command(view, "Fit Preview", "fit-preview", self.preview.fit, "<Control>0")
         command(view, "Cut Settings", "cut-settings", self.open_cut_settings)
         command(view, "Advanced Send Settings", "advanced-settings", self.open_send_advanced)
+
+        window = Gio.Menu()
+        # Silhouette Studio's keys: Ctrl+Alt+D shows Design, Ctrl+F2 (or Ctrl+L) Send.
+        command(window, "Design", "show-design", self.on_edit_template, "<Control><Alt>d")
 
         # One Cutter menu, shared with Design, whose menu bar shows this same
         # model. No shortcuts: nothing that moves the cutter is one keystroke away.
@@ -1271,12 +1320,13 @@ class Window(Adw.ApplicationWindow):
         hardware("Corner Test Cut…", "cutter-corner-test", lambda: self.on_cut(corner=True))
         hardware("Calibrate Cutter…", "cutter-calibration", self.open_machine_calibration)
         help_menu = Gio.Menu()
-        command(help_menu, "Setup Guide", "setup-guide", self.show_setup_guide)
+        command(help_menu, "Setup Guide", "setup-guide", self.show_setup_guide, "F1")
         command(help_menu, "Troubleshoot a Cut…", "troubleshoot-cut", self.troubleshoot_cut)
         command(help_menu, "Save Debug Log…", "save-debug-log", self.save_debug_log)
+        # The Craft apps' order, with Cutter in their Machine menu's place.
         menus = Gio.Menu()
-        for label, menu in (("_File", files), ("_View", view),
-                            ("_Cutter", cutter), ("_Help", help_menu)):
+        for label, menu in (("_File", files), ("_Edit", edit), ("_Cutter", cutter), ("_View", view),
+                            ("_Window", window), ("_Help", help_menu)):
             menus.append_submenu(label, menu)
         return Gtk.PopoverMenuBar.new_from_model(menus)
 
@@ -2301,6 +2351,52 @@ class Window(Adw.ApplicationWindow):
             self.toolpath_bar.pause()
         self.preview.set_toolpath_view(on)
         self.toolpath_bar.set_visible(on and not self.tuning)
+
+    def design_unit(self):
+        return self.design.unit if self.design is not None else config.load_design_ui()["units"]
+
+    def set_design_unit(self, unit):
+        """The units Design shows: its View › Units menu and Preferences both land here."""
+        if self.design is not None:
+            self.design.set_unit(unit)
+        elif unit != config.load_design_ui()["units"]:
+            try:
+                config.save_design_ui({"units": unit})
+            except OSError as exc:
+                self.toast(f'Could not save the units: {exc}')
+
+    def set_theme(self, name):
+        apply_theme(name, self.get_display())
+        try:
+            config.save_theme(name)
+        except OSError as exc:
+            self.toast(f'Could not save the theme: {exc}')
+
+    def open_preferences(self):
+        """Edit › Preferences…: the theme, Design's units and the colorblind
+        palette. Each applies and saves as it changes, and each reads what the
+        menus and the Preview Options toggle last set."""
+        dialog = Adw.PreferencesDialog(title="Preferences")
+        page = Adw.PreferencesPage()
+        group = Adw.PreferencesGroup()
+        theme = Adw.ComboRow(title="Theme", model=Gtk.StringList.new(list(config.THEMES)))
+        theme.set_selected(config.THEMES.index(config.theme()))
+        units = Adw.ComboRow(title="Units", subtitle="What Design measures in",
+                             model=Gtk.StringList.new([label for _key, label in UNIT_CHOICES]))
+        units.set_selected([key for key, _label in UNIT_CHOICES].index(self.design_unit()))
+        colorblind = Adw.SwitchRow(title="Colorblind mode", subtitle=self.colorblind_toggle.get_tooltip_text())
+        colorblind.set_active(self.colorblind_toggle.get_active())
+        theme.connect("notify::selected", lambda row, _param: self.set_theme(config.THEMES[row.get_selected()]))
+        units.connect("notify::selected", lambda row, _param: self.set_design_unit(UNIT_CHOICES[row.get_selected()][0]))
+        colorblind.connect("notify::active", lambda row, _param: self.colorblind_toggle.set_active(row.get_active()))
+        for row in (theme, units, colorblind):
+            group.add(row)
+        page.add(group)
+        dialog.add(page)
+        self.preferences = dialog
+        self.preference_rows = {"theme": theme, "units": units, "colorblind": colorblind}
+        dialog.present(self)
+        return dialog
 
     def on_colorblind_changed(self, toggle):
         self.preview.set_colorblind(toggle.get_active())
@@ -5363,6 +5459,8 @@ class Application(Adw.Application):
         Gtk.Window.set_default_icon_name(APP_ID)
 
     def do_activate(self):
+        if self.props.active_window is None:
+            apply_theme(config.theme())
         win = self.props.active_window or Window(self)
         win.present()
 

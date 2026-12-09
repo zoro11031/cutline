@@ -303,6 +303,27 @@ def save_design_ui(updates: dict) -> pathlib.Path:
         return save_settings(data)
 
 
+# Appearance: Dark, Light, or follow the system. A new install starts Dark,
+# as the Craft apps do; a saved choice always wins.
+THEMES = ("Dark", "Light", "System")
+DEFAULT_THEME = "Dark"
+
+
+def theme() -> str:
+    """The saved theme, or Dark when none was ever chosen (or the file holds nonsense)."""
+    saved = load_settings().get("theme")
+    return saved if saved in THEMES else DEFAULT_THEME
+
+
+def save_theme(name: str) -> pathlib.Path:
+    if name not in THEMES:
+        raise ValueError(f"unknown theme {name!r}; known: {', '.join(THEMES)}")
+    with _SETTINGS_LOCK:
+        data = load_settings()
+        data["theme"] = name
+        return save_settings(data)
+
+
 RECENT_LIMIT = 10
 
 

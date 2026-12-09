@@ -7,7 +7,7 @@ from PySide6.QtGui import QBrush, QColor, QImage, QLinearGradient, QPainter, QPa
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFrame, QGraphicsItem, QGraphicsScene, QGraphicsView, QHBoxLayout,
                                QSlider, QVBoxLayout, QWidget)
 
-from . import toolpath, toolpath_preview
+from . import appearance, toolpath, toolpath_preview
 from .desktop_help import TOOL_PATH_HELP
 from .design_tools import zoom_percent
 from .qt_controls import button, set_choices, styled_label
@@ -154,9 +154,8 @@ class SheetView(QGraphicsView):
             super().wheelEvent(event)
 
     def drawBackground(self, painter, exposed):
-        base = self.palette().window().color()
-        dark = base.lightness() < 128
-        painter.fillRect(exposed, base.lighter(113) if dark else base.darker(105))
+        dark = self.palette().window().color().lightness() < 128
+        painter.fillRect(exposed, QColor(appearance.canvas_colors(dark)["pasteboard"]))
         if self.transform().m11() >= 0.8:
             grid = QColor(255, 255, 255, 23) if dark else QColor(22, 42, 67, 28)
             painter.setPen(QPen(grid, 0))

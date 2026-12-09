@@ -32,8 +32,9 @@ SHAPE_LIMIT = 1000
 _COLOR = re.compile(r"#[0-9a-fA-F]{6}")
 MULTI_CONTOUR_KINDS = ("Compound", "Text", "Sticker")
 POINT_EDIT_KINDS = ("Line", "Path", "Compound")
-PATH_OPERATIONS = ("Weld", "Subtract", "Subtract All", "Intersect", "Divide", "Crop",
-                   "Make Compound Path", "Release Compound Path")
+# Studio's Modify family; the compound-path pair sits in the Object menu itself.
+MODIFY_OPERATIONS = ("Weld", "Subtract", "Subtract All", "Intersect", "Divide", "Crop")
+PATH_OPERATIONS = (*MODIFY_OPERATIONS, "Make Compound Path", "Release Compound Path")
 
 
 @dataclass(frozen=True)

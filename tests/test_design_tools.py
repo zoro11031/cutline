@@ -4,7 +4,43 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from cutline import actions, editor_model as model, job
+from cutline import actions, design_tools, editor_model as model, job
+
+
+# The Craft apps' tool keys: StencilCraft's reference (Freehand N, Knife K,
+# Eraser E), else Illustrator's defaults (V Selection, A Direct Selection,
+# P Pen, T Type, M Rectangle, L Ellipse, \ Line, R Rotate, S Scale,
+# I Eyedropper, H Hand, Z Zoom). Tools with neither keep the key they had,
+# unless it is now taken (Measure had M).
+CRAFT_TOOL_KEYS = {
+    "Select": "V", "Point Edit": "A", "Polygon": "P", "Type": "T", "Rectangle": "M", "Ellipse": "L",
+    "Line": "\\", "Freehand": "N", "Eraser": "E", "Knife": "K", "Eyedropper": "I", "Hand": "H", "Zoom": "Z",
+    "Rounded rectangle": "U", "Regular Polygon": "G", "Curve": "C", "Arc": "", "Smooth Freehand": "",
+    "Measure": "",
+}
+GTK_ONLY_TOOL_KEYS = {"Transform": "", "Rotate": "R", "Scale": "S"}
+
+
+class TestToolKeys(unittest.TestCase):
+    def test_qt_tools_take_the_craft_keys(self):
+        self.assertEqual({tool.name: tool.shortcut for tool in design_tools.WORKSPACE_TOOLS}, CRAFT_TOOL_KEYS)
+
+    def test_gtk_tools_take_the_same_keys(self):
+        self.assertEqual({tool.name: tool.shortcut for tool in design_tools.GTK_TOOLS},
+                         {**CRAFT_TOOL_KEYS, **GTK_ONLY_TOOL_KEYS})
+
+    def test_no_key_picks_two_tools_and_every_key_picks_its_tool(self):
+        for tools, keys in ((design_tools.WORKSPACE_TOOLS, design_tools.WORKSPACE_KEYS),
+                            (design_tools.GTK_TOOLS, design_tools.GTK_TOOL_KEYS)):
+            named = [tool.shortcut for tool in tools if tool.shortcut]
+            self.assertEqual(len(named), len(set(named)))
+            self.assertEqual({chr(code): tools[index].name for code, index in keys.items()},
+                             {tool.shortcut: tool.name for tool in tools if tool.shortcut})
+
+    def test_the_transform_tool_says_where_its_handles_are_without_a_key(self):
+        transform = next(tool for tool in design_tools.GTK_TOOLS if tool.name == "Transform")
+        self.assertEqual(transform.tooltip.splitlines()[0], "Transform")
+        self.assertIn("Select (V)", transform.hint)
 
 
 class TestDesignTools(unittest.TestCase):

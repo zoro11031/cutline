@@ -357,7 +357,10 @@ class TestDesignWorkspace(unittest.TestCase):
             self.assertEqual(win.stack.get_visible_child_name(), page, trigger)
         self.assertIn('open-any', keys['<Control>o'])
         self.assertNotIn('<Shift><Control>o', keys, 'one Open… for every kind of file')
-        self.assertIn('show-design', keys['<Control>F1'])
+        # Silhouette Studio's Show Design key (Ctrl+F1 is its Design Page Settings, Page Setup in Design).
+        self.assertIn('show-design', keys['<Control><Alt>d'])
+        self.assertIn('preferences', keys['<Control>k'])
+        self.assertIn('setup-guide', keys['F1'])
         levels = []
         win.preview.connect('zoom-changed', lambda _preview, value: levels.append(value))
         for trigger in ('<Control>equal|<Control>plus', '<Control>minus', '<Control>0'):
@@ -365,8 +368,8 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertEqual(len(levels), 3)
         # Nothing that moves the cutter is one keystroke away: these are all of them.
         self.assertEqual(sorted(a.removeprefix('action(workspace.').removesuffix(')') for a in keys.values()),
-                         ['cut', 'fit-preview', 'layout', 'open-any',
-                          'sheet', 'show-design', 'zoom-in', 'zoom-out'])
+                         ['cut', 'fit-preview', 'layout', 'open-any', 'preferences',
+                          'setup-guide', 'sheet', 'show-design', 'zoom-in', 'zoom-out'])
 
     def test_one_cutter_menu_in_both_workspaces_and_no_settings_menu(self):
         win = self.make_window()
@@ -376,12 +379,13 @@ class TestDesignWorkspace(unittest.TestCase):
             return [model.get_item_attribute_value(i, 'label').get_string() for i in range(model.get_n_items())]
 
         send_bar = next(w for w in self.descendants(win) if isinstance(w, gui.Gtk.PopoverMenuBar))
-        self.assertEqual(titles(send_bar), ['_File', '_View', '_Cutter', '_Help'])
+        self.assertEqual(titles(send_bar), ['_File', '_Edit', '_Cutter', '_View', '_Window', '_Help'])
         win.on_edit_template()
         design_titles = titles(win.design.menu_bar)
-        self.assertEqual(design_titles[-2:], ['_Cutter', '_Help'])
+        self.assertEqual(design_titles, ['_File', '_Edit', '_Object', 'T_ype', '_Select', 'Effec_t', '_Cutter', '_View',
+                                         '_Window', '_Help'])
         model = win.design.menu_bar.get_menu_model()
-        self.assertIs(model.get_item_link(len(design_titles) - 2, 'submenu'), win.cutter_menu_model)
+        self.assertIs(model.get_item_link(design_titles.index('_Cutter'), 'submenu'), win.cutter_menu_model)
         labels = [win.cutter_menu_model.get_item_attribute_value(i, 'label').get_string()
                   for i in range(win.cutter_menu_model.get_n_items())]
         self.assertIn('Calibrate Cutter…', labels)
@@ -389,6 +393,142 @@ class TestDesignWorkspace(unittest.TestCase):
         win.workspaces.activate_action('workspace.cutter-dial-in', None)
         self.assertEqual(win.workspaces.get_visible_child_name(), 'tools')
         self.assertTrue(win.tuning)
+
+    @staticmethod
+    def menu_entries(model):
+        """(label, accel, action) for every command in a menu model, submenus and sections included."""
+        found = []
+
+        def walk(menu):
+            for i in range(menu.get_n_items()):
+                for kind in ('submenu', 'section'):
+                    link = menu.get_item_link(i, kind)
+                    if link is not None:
+                        walk(link)
+                label = menu.get_item_attribute_value(i, 'label', None)
+                if label is not None and menu.get_item_link(i, 'submenu') is None:
+                    accel = menu.get_item_attribute_value(i, 'accel', None)
+                    action = menu.get_item_attribute_value(i, 'action', None)
+                    found.append((label.get_string(), accel.get_string() if accel else None,
+                                  action.get_string() if action else None))
+
+        walk(model)
+        return found
+
+    def test_both_menu_bars_keep_the_craft_apps_order_and_no_menu_is_empty(self):
+        from tests import menu_inventory
+        win = self.make_window()
+        win.on_edit_template()
+        send_bar = next(w for w in self.descendants(win) if isinstance(w, gui.Gtk.PopoverMenuBar))
+        for bar in (send_bar, win.design.menu_bar):
+            model = bar.get_menu_model()
+            titles = [model.get_item_attribute_value(i, 'label').get_string() for i in range(model.get_n_items())]
+            self.assertTrue(menu_inventory.in_craft_order(titles), titles)
+            empty = [title for i, title in enumerate(titles) if not self.menu_entries(model.get_item_link(i, 'submenu'))]
+            self.assertEqual(empty, [])
+
+    def test_every_command_from_before_the_craft_menus_is_still_in_a_menu(self):
+        from tests import menu_inventory
+        win = self.make_window()
+        send_bar = next(w for w in self.descendants(win) if isinstance(w, gui.Gtk.PopoverMenuBar))
+        send = [label for label, _accel, _action in self.menu_entries(send_bar.get_menu_model())]
+        self.assertEqual(menu_inventory.missing(send, (*menu_inventory.SEND, menu_inventory.SEND_SHEET['gtk'])), [])
+        win.on_edit_template()
+        entries = self.menu_entries(win.design.menu_bar.get_menu_model())
+        self.assertEqual(menu_inventory.missing([label for label, _accel, _action in entries], menu_inventory.DESIGN), [])
+        # And each still runs: every entry names an action the menu bar can reach.
+        for label, _accel, action in entries:
+            with self.subTest(label=label):
+                group, _dot, name = action.partition('.')
+                owner = win.design.menu_actions if group == 'design' else win.workspace_actions
+                self.assertIsNotNone(owner.lookup_action(name))
+
+    def test_design_keys_follow_silhouette_then_illustrator_and_none_is_shared(self):
+        win = self.make_window()
+        win.on_edit_template()
+        entries = self.menu_entries(win.design.menu_bar.get_menu_model())
+        accels = {label: accel for label, accel, _action in entries}
+        # menu.md's keys: Silhouette Studio's where it has one, else Illustrator's.
+        expected = {
+            'Import…': '<Control><Shift>o', 'Library…': None, 'Page Setup…': '<Control>F1',
+            'Redo': '<Control><Shift>z', 'Paste in Front': '<Control>f', 'Preferences…': '<Control>k',
+            'Select All': '<Control>a', 'Deselect': '<Control><Shift>a', 'Weld': '<Control><Shift>w',
+            'Simplify': '<Control>j', 'Paper Grid': '<Control>apostrophe', 'Snap to Grid': '<Control><Shift>apostrophe',
+            'Guides': '<Control>semicolon', 'Print Border': '<Control><Shift>p', 'Cut Border': '<Control><Shift>l',
+            'Page Focus': None, 'Grid Settings…': '<Control>F4', 'Switch to Send': '<Control>F2', 'Setup Guide': 'F1',
+        }
+        for label, accel in expected.items():
+            with self.subTest(label=label):
+                self.assertEqual(accels[label], accel)
+        keys = self.shortcuts(win.design.shortcuts)
+        self.assertIn('<Control>l', next(trigger for trigger, action in keys.items() if action.endswith('design.send)')))
+        parsed = [gui.Gtk.accelerator_parse(accel) for _label, accel, _action in entries if accel]
+        self.assertTrue(all(ok and key for ok, key, _mods in parsed), 'every key parses')
+        keys = [(key, int(mods)) for _ok, key, mods in parsed]
+        self.assertEqual(len(keys), len(set(keys)), 'one key, one command')
+
+    def test_preferences_round_trip_with_the_menus(self):
+        self.addCleanup(gui.apply_theme, 'System')
+        win = self.make_window()
+        self.assertIn('preferences', self.shortcuts(win.send_shortcuts)['<Control>k'])
+        win.on_edit_template()
+        design = win.design
+        design.menu_actions.activate_action('preferences', None)
+        rows = win.preference_rows
+        units = [key for key, _label in gui.UNIT_CHOICES]
+        self.assertEqual(config.THEMES[rows['theme'].get_selected()], 'Dark', 'nothing saved: Dark')
+        self.assertEqual(units[rows['units'].get_selected()], design.unit)
+        was = win.colorblind_toggle.get_active()
+        self.assertEqual(rows['colorblind'].get_active(), was)
+        manager = gui.Adw.StyleManager.get_default()
+        rows['theme'].set_selected(config.THEMES.index('Light'))
+        self.assertEqual(config.theme(), 'Light')
+        self.assertEqual(manager.get_color_scheme(), gui.Adw.ColorScheme.FORCE_LIGHT)
+        rows['theme'].set_selected(config.THEMES.index('Dark'))
+        self.assertEqual(config.theme(), 'Dark')
+        self.assertEqual(manager.get_color_scheme(), gui.Adw.ColorScheme.FORCE_DARK)
+        self.assertIn('#378ef0', gui._THEME_PROVIDER[win.get_display()].to_string())
+        other = 'in' if design.unit == 'mm' else 'mm'
+        rows['units'].set_selected(units.index(other))
+        self.assertEqual(design.unit, other)
+        self.assertEqual(config.load_design_ui()['units'], other)
+        rows['colorblind'].set_active(not was)
+        self.assertEqual(win.colorblind_toggle.get_active(), not was)
+        self.assertEqual(config.load_settings()['colorblind_mode'], not was)
+        win.preferences.force_close()
+        # The menus change them back; the dialog reads what they set.
+        back = 'mm' if other == 'in' else 'in'
+        design.menu_actions.activate_action('units-' + back, None)
+        win.colorblind_toggle.set_active(was)
+        design.menu_actions.activate_action('preferences', None)
+        rows = win.preference_rows
+        self.assertEqual((config.THEMES[rows['theme'].get_selected()], units[rows['units'].get_selected()],
+                          rows['colorblind'].get_active()), ('Dark', back, was))
+        win.preferences.force_close()
+
+    def test_the_theme_recolours_the_mat(self):
+        import cairo
+        from cutline.editor_canvas import DesignCanvas
+        self.addCleanup(gui.apply_theme, 'System')
+        self.make_window()
+
+        def mat_pixel():
+            surface = cairo.ImageSurface(cairo.FORMAT_RGB24, 60, 60)
+            cr = cairo.Context(surface)
+            cr.translate(20, 20)
+            DesignCanvas.draw_mat(cr, 20, 20, 1, show_grid=False)
+            surface.flush()
+            data, stride = surface.get_data(), surface.get_stride()
+            blue, green, red = data[10 * stride + 10 * 4:10 * stride + 10 * 4 + 3]   # in the mat's rim
+            return f'#{red:02x}{green:02x}{blue:02x}'
+
+        gui.apply_theme('Dark')
+        self.assertTrue(gui.Adw.StyleManager.get_default().get_dark())
+        self.assertEqual(mat_pixel(), '#e0e0e0')
+        gui.apply_theme('Light')
+        self.assertFalse(gui.Adw.StyleManager.get_default().get_dark())
+        self.assertEqual(mat_pixel(), '#f3f5f8')
+        self.assertNotIn('378ef0', gui._THEME_PROVIDER[gui.Gdk.Display.get_default()].to_string())
 
     def test_add_shape_works_with_the_default_select_tool(self):
         from cutline import editor_model
@@ -1441,9 +1581,9 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertEqual((design.project.width, design.project.height), (200, 150))
         self.assertEqual([shape.kind for shape in design.project.shapes], ['Ellipse'])
 
-    def test_image_menu_places_an_image(self):
-        """PASSES ON BASE: pins existing behaviour. Image ▸ Place Image… is the only button-style way to place an
-        image since the unused button went (#22), and no test reached it through the menu."""
+    def test_file_menu_places_an_image(self):
+        """File ▸ Place Image… (Illustrator's Place; Image ▸ Place Image… before the Craft menus) is the only
+        button-style way to place an image since the unused button went (#22)."""
         from cutline import editor_model
 
         win = self.make_window()
@@ -1459,7 +1599,7 @@ class TestDesignWorkspace(unittest.TestCase):
 
         # The entry a person clicks, found in the menu bar's own model, then the action it names.
         image_menu = next(m.get_item_link(i, 'submenu') for label, m, i in entries(design.menu_bar.get_menu_model())
-                          if label == '_Image')
+                          if label == '_File')
         action = next(m.get_item_attribute_value(i, 'action', None).get_string() for label, m, i in entries(image_menu)
                       if label == 'Place Image…')
         self.assertTrue(action.startswith('design.'))
@@ -2304,7 +2444,11 @@ class TestDesignWorkspace(unittest.TestCase):
         shapes = (editor_model.Shape('Rectangle', 50, 60, 20, 20),
                   editor_model.Shape('Rectangle', 90, 80, 20, 20))
         design.commit(shapes, (0, 1))
+        # T is the Type tool's, as in Illustrator; Transform has no key of its own.
         self.assertTrue(design.canvas_key(None, Gdk.KEY_t, 0, Gdk.ModifierType(0)))
+        self.assertEqual(design.active_tool, 'Type')
+        from cutline.design_tools import GTK_TOOL_NAMES
+        design.tool.set_selected(GTK_TOOL_NAMES.index('Transform'))
         self.assertEqual(design.active_tool, 'Transform')
         self.assertTrue(design.alignment_buttons['Align Left'].get_sensitive())
         self.assertFalse(design.alignment_buttons['Space Horizontally'].get_sensitive())
@@ -2422,7 +2566,8 @@ class TestDesignWorkspace(unittest.TestCase):
         design.change_history(design.history.undo)
         self.assertEqual(design.project.shapes, source)
         design.replace_document(editor_model.Project(215.9, 279.4, source))
-        self.assertTrue(design.canvas_key(None, Gdk.KEY_V, 0, ctrl | Gdk.ModifierType.SHIFT_MASK))
+        # Paste in Front is Silhouette Studio's Ctrl+F.
+        self.assertTrue(design.canvas_key(None, Gdk.KEY_f, 0, ctrl))
         self.assertEqual([s.x for s in design.project.shapes[2:]], [20, 70])
         self.assertEqual({s.group for s in design.project.shapes[2:]}, {2})
         design.menu_actions.lookup_action('paste').activate(None)
@@ -2476,7 +2621,11 @@ class TestDesignWorkspace(unittest.TestCase):
         shape = editor_model.Shape('Rectangle', 20, 25, 30, 20)
         design.commit((shape,), (0,))
         depth = len(design.history.past)
+        # Measure has no key: Illustrator's has none and M is now the Rectangle's.
         self.assertTrue(design.canvas_key(None, Gdk.KEY_m, 0, Gdk.ModifierType(0)))
+        self.assertEqual(design.active_tool, 'Rectangle')
+        from cutline.design_tools import GTK_TOOL_NAMES
+        design.tool.set_selected(GTK_TOOL_NAMES.index('Measure'))
         self.assertTrue(design.measure_options.get_visible())
         self.assertFalse(design.scale_to_button.get_sensitive())
         with mock.patch.object(design.canvas, 'viewport', return_value=(0, 0, 2)):
@@ -3933,7 +4082,7 @@ class TestDesignWorkspace(unittest.TestCase):
 
             # Eraser removes material from a closed shape and undoes cleanly.
             design.set_selection((1,))
-            self.assertTrue(design.canvas_key(None, Gdk.KEY_x, 0, Gdk.ModifierType(0)))
+            self.assertTrue(design.canvas_key(None, Gdk.KEY_e, 0, Gdk.ModifierType(0)))
             self.assertEqual(design.active_tool, 'Eraser')
             self.assertTrue(design.eraser_options.get_visible())
             design.eraser_size.set_value(6)

@@ -11,7 +11,7 @@ from time import monotonic
 import zipfile
 
 from PySide6.QtCore import QEvent, QPoint, Qt, QTimer
-from PySide6.QtGui import QIcon, QKeySequence
+from PySide6.QtGui import QAction, QIcon, QKeySequence
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFileDialog, QGroupBox, QHBoxLayout, QInputDialog, QMenu,
                                QMainWindow, QMessageBox, QPlainTextEdit, QPushButton,
                                QSizePolicy, QSplitter, QStackedWidget, QStyle, QTabWidget, QToolButton, QVBoxLayout,
@@ -26,11 +26,13 @@ from .desktop_help import (BLADE_VALUE_TEXT, CALIBRATE, CONTROL_HELP, CUT_PROBLE
 from .holder_settings import HolderSettings, for_holder
 from . import tooling
 from .qt_canvas import PREVIEW_MODES, Preview, ToolPathBar, ZoomControls
-from .qt_controls import (AdaptiveActions, Form, Page, SectionColumn, SettingsWheel, Tasks, bar, button, design_divider,
-                          footer_bar_widget, set_choices, styled_label, workspace_header, workspace_layout,
+from .qt_controls import (AdaptiveActions, Form, Page, SectionColumn, SettingsWheel, Tasks, apply_theme, bar, button,
+                          design_divider, footer_bar_widget, set_choices, styled_label, workspace_header, workspace_layout,
                           workspace_style, workspace_tools)
 
 APP_ID = "io.github.zoro11031.Cutline"
+# Design's display units, by the labels its View › Units menu uses.
+UNIT_CHOICES = (("mm", "Millimetres (mm)"), ("in", "Inches (in)"))
 ARTWORK_FILTER = "Cut templates (*.svg *.SVG *.dxf *.DXF *.studio3 *.STUDIO3 *.2mf *.2MF)"
 from . import cutters
 
@@ -328,10 +330,19 @@ class Window(QMainWindow):
         files.addSeparator()
         command(files, "Export Cut Templates…", self.export_job)
 
+        # Preferences belong to the whole window: the same action sits in
+        # Design's Edit menu too.
+        self.preferences_action = QAction("Preferences…", self)
+        self.preferences_action.setShortcut(QKeySequence("Ctrl+K"))
+        self.preferences_action.triggered.connect(lambda _checked=False: self.open_preferences())
+        edit = self.menu_bar.addMenu("&Edit")
+        edit.addAction(self.preferences_action)
+
+        # The Craft apps' order, with Cutter in their Machine menu's place.
+        self.cutter_menu = self.menu_bar.addMenu("&Cutter")
+        self.fill_cutter_menu(self.cutter_menu)
+
         view = self.menu_bar.addMenu("&View")
-        # The same keys switch workspace in Design: Ctrl+F1 Design, Ctrl+F2 Send.
-        command(view, "Design", self.open_design, "Ctrl+F1")
-        view.addSeparator()
         for number, index in enumerate(self.pages.values(), 1):
             command(view, self.tabs.tabText(index), lambda page=index: self.tabs.setCurrentIndex(page),
                     f"Ctrl+{number}")
@@ -342,10 +353,12 @@ class Window(QMainWindow):
         command(view, "Zoom Out", lambda: self.preview.zoom_by(0.8), "Ctrl+-")
         command(view, "Fit Preview", self.preview.fit, "Ctrl+0")
 
-        self.cutter_menu = self.menu_bar.addMenu("&Cutter")
-        self.fill_cutter_menu(self.cutter_menu)
+        window = self.menu_bar.addMenu("&Window")
+        # Silhouette Studio's keys: Ctrl+Alt+D shows Design, Ctrl+F2 (or Ctrl+L) Send.
+        command(window, "Design", self.open_design, "Ctrl+Alt+D")
+
         help_menu = self.menu_bar.addMenu("&Help")
-        command(help_menu, "Setup Guide", self.show_setup_guide)
+        command(help_menu, "Setup Guide", self.show_setup_guide, "F1")
         command(help_menu, "Troubleshoot a Cut…", self.troubleshoot_cut)
         command(help_menu, "Save Debug Log…", self.save_debug_log)
         if self.can_update_windows:
@@ -984,6 +997,65 @@ class Window(QMainWindow):
             config.save_settings(settings)
         except OSError as error:
             self.message(f"Could not save preference. {error}")
+
+    def design_unit(self):
+        return self.design.unit if self.design is not None else config.load_design_ui()["units"]
+
+    def set_design_unit(self, unit):
+        """The units Design shows: its View › Units menu and Preferences both land here."""
+        if self.design is not None:
+            self.design.set_unit(unit)
+        elif unit != config.load_design_ui()["units"]:
+            try:
+                config.save_design_ui({"units": unit})
+            except OSError as error:
+                self.message(f"Could not save preference. {error}")
+
+    def set_theme(self, name):
+        apply_theme(QApplication.instance(), name)
+        # The palette events do not reliably reach this window when the style
+        # changes too, so redraw here rather than wait for one.
+        self.setPalette(QApplication.instance().palette())
+        self.restyle()
+        try:
+            config.save_theme(name)
+        except OSError as error:
+            self.message(f"Could not save preference. {error}")
+
+    def open_preferences(self):
+        """Edit › Preferences…: the theme, Design's units and the colorblind
+        palette. Each applies and saves as it changes, and each reads what the
+        menus and Preview Options last set."""
+        from PySide6.QtWidgets import QDialog, QDialogButtonBox, QFormLayout
+
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Preferences")
+        form = QFormLayout(dialog)
+        theme = QComboBox()
+        theme.addItems(config.THEMES)
+        theme.setCurrentText(config.theme())
+        theme.setAccessibleName("Theme")
+        units = QComboBox()
+        for key, label in UNIT_CHOICES:
+            units.addItem(label, key)
+        units.setCurrentIndex(units.findData(self.design_unit()))
+        units.setAccessibleName("Units")
+        colorblind = QCheckBox("Colorblind mode")
+        colorblind.setToolTip("Use blue and orange. Failed checks also get a label or dashed outline.")
+        colorblind.setChecked(self.colorblind.isChecked())
+        theme.currentTextChanged.connect(self.set_theme)
+        units.currentIndexChanged.connect(lambda _index: self.set_design_unit(units.currentData()))
+        colorblind.toggled.connect(self.colorblind.setChecked)
+        form.addRow("Theme", theme)
+        form.addRow("Units", units)
+        form.addRow("", colorblind)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        buttons.rejected.connect(dialog.reject)
+        form.addRow(buttons)
+        self.preferences = dialog
+        self.preference_fields = {"theme": theme, "units": units, "colorblind": colorblind}
+        dialog.open()
+        return dialog
 
     def change_palette(self, enabled):
         self.preview.colorblind = enabled
@@ -3508,10 +3580,18 @@ class Window(QMainWindow):
             project = editor_model.Project(plan.grid.sheet_w_mm, plan.grid.sheet_h_mm, shapes, registration, plan.mat)
             if self.design is None:
                 self.design = Design(project, plan.device, self.send_from_design, self.review_design)
-                self.fill_cutter_menu(self.design.menu_bar.addMenu("&Cutter"), before=self.leave_design)
+                # Cutter goes where the Craft apps put Machine: before View.
+                cutter_menu = QMenu("&Cutter", self.design.menu_bar)
+                self.design.menu_bar.insertMenu(self.design.view_menu.menuAction(), cutter_menu)
+                self.fill_cutter_menu(cutter_menu, before=self.leave_design)
+                self.design.edit_menu.addSeparator()
+                self.design.edit_menu.addAction(self.preferences_action)
                 self.design.on_exported = self.open_exported_bundle
                 help_menu = self.design.menu_bar.addMenu("&Help")
-                help_menu.addAction("Setup Guide", self.show_setup_guide)
+                guide = help_menu.addAction("Setup Guide", self.show_setup_guide)
+                guide.setShortcut(QKeySequence("F1"))
+                guide.setShortcutContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+                self.design.addAction(guide)
                 help_menu.addAction("Troubleshoot a Cut…", self.troubleshoot_cut)
                 help_menu.addAction("Save Debug Log…", self.save_debug_log)
                 if self.can_update_windows:
@@ -3621,12 +3701,16 @@ class Window(QMainWindow):
     def changeEvent(self, event):
         super().changeEvent(event)
         if event.type() in (QEvent.Type.PaletteChange, QEvent.Type.ApplicationFontChange) and hasattr(self, "preview"):
-            self.workspaces.setStyleSheet("")
-            self.workspaces.setPalette(self.palette())
-            self.workspaces.setStyleSheet(workspace_style(self.palette()))
-            self.preview.render_sheet()
-            if self.design is not None:
-                self.design.canvas.redraw()
+            self.restyle()
+
+    def restyle(self):
+        """Redraw the workspaces in the current palette: after a theme or font change."""
+        self.workspaces.setStyleSheet("")
+        self.workspaces.setPalette(self.palette())
+        self.workspaces.setStyleSheet(workspace_style(self.palette()))
+        self.preview.render_sheet()
+        if self.design is not None:
+            self.design.canvas.redraw()
 
     def closeEvent(self, event):
         if self.busy:
@@ -3670,6 +3754,7 @@ def main(argv=None):
     icon = _app_icon()
     if not icon.isNull():
         app.setWindowIcon(icon)
+    apply_theme(app, config.theme())
     window = Window()
     window.show()
     return app.exec()

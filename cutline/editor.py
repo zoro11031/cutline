@@ -267,14 +267,14 @@ class DesignWorkspace:
         self.save_button = self.icon_button(doc_tools, 'save', self.save)
         self.save_button.set_tooltip_text('Save (Ctrl+S)\nSave the design.')
         self.import_button = self.icon_button(doc_tools, 'import', lambda *_: self.import_vector(None))
-        self.import_button.set_tooltip_text('Import… (Ctrl+I)\nAdd artwork or an image to the page.')
+        self.import_button.set_tooltip_text('Import… (Ctrl+Shift+O)\nAdd artwork or an image to the page.')
         toolbar.append(doc_tools)
         toolbar.append(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL, margin_top=6, margin_bottom=6))
         edit_tools = Gtk.Box(spacing=4)
         self.undo_button = self.icon_button(edit_tools, 'undo', lambda *_: self.change_history(self.history.undo))
         self.undo_button.set_tooltip_text('Undo (Ctrl+Z)\nUndo the last change.')
         self.redo_button = self.icon_button(edit_tools, 'redo', lambda *_: self.change_history(self.history.redo))
-        self.redo_button.set_tooltip_text('Redo (Ctrl+Y)\nRedo the last change.')
+        self.redo_button.set_tooltip_text('Redo (Ctrl+Shift+Z)\nRedo the last change.')
         self.duplicate_ribbon_button = self.icon_button(edit_tools, 'duplicate', self.duplicate_shape)
         self.duplicate_ribbon_button.set_tooltip_text('Duplicate (Ctrl+D)\nDuplicate the selected objects.')
         self.delete_ribbon_button = self.icon_button(edit_tools, 'delete', self.delete_shape)
@@ -1428,13 +1428,15 @@ class DesignWorkspace:
                 shortcuts.add_shortcut(Gtk.Shortcut.new(
                     Gtk.ShortcutTrigger.parse_string(shortcut), Gtk.NamedAction.new(full_name)))
 
+        # The Craft apps' menu bar: File, Edit, Object, Type, Select, Effect,
+        # Cutter (their Machine), View, Window, Help. Keys follow Silhouette
+        # Studio where it has one, else Illustrator.
         files = Gio.Menu()
         for label, name, shortcut, callback in (
                 ('New', 'new', '<Control>n', self.new_project),
                 ('Open…', 'open', '<Control>o', self.open_project),
                 ('Save', 'save', '<Control>s', self.save),
-                ('Save As…', 'save-as', '<Control><Shift>s', self.save_as),
-                ('Import…', 'import-artwork', '<Control>i', self.import_vector)):
+                ('Save As…', 'save-as', '<Control><Shift>s', self.save_as)):
             command(files, label, name, lambda handler=callback: handler(None), shortcut)
         # Studio's Open Recent, rebuilt whenever the list changes.
         self.recent_menu = Gio.Menu()
@@ -1444,63 +1446,27 @@ class DesignWorkspace:
         self.menu_actions.add_action(open_recent)
         command(self.recent_menu, 'Clear Recent', 'clear-recent', self.clear_recent)
         command(files, 'Save Selection…', 'save-selection', self.save_selection)
-        command(files, 'Library…', 'library', self.open_library, '<Control>l')
-        command(files, 'Page Setup…', 'page-options', self.open_page_setup)
+        # Studio's Merge: artwork into the open design.
+        command(files, 'Import…', 'import-artwork', lambda: self.import_vector(None), '<Control><Shift>o')
+        command(files, 'Place Image…', 'place-sticker', self.place_sticker)
+        command(files, 'Import PixScan Photo…', 'import-pixscan', self.import_pixscan)
+        command(files, 'Library…', 'library', self.open_library)
+        command(files, 'Page Setup…', 'page-options', self.open_page_setup, '<Control>F1')
         command(files, 'Export Print & Cut…', 'export-stickers', self.export_stickers)
+
         edit = Gio.Menu()
-        command(edit, 'Undo', 'undo', lambda: self.change_history(self.history.undo))
-        command(edit, 'Redo', 'redo', lambda: self.change_history(self.history.redo))
-        command(edit, 'Deselect', 'deselect', lambda: self.set_selection(()), '<Control><Shift>a', canvas=True)
-        same = Gio.Menu()
-        edit.append_submenu('Select Same', same)
-        for label, field in (('Line Color', 'stroke'), ('Fill Color', 'fill')):
-            command(same, label, f'select-{field}', lambda channel=field: self.select_color(channel))
-        command(edit, 'Select All', 'select-all', lambda: self.set_selection(
-            i for i, shape in enumerate(self.project.shapes) if editor_model.shown(self.project, shape)))
+        command(edit, 'Undo', 'undo', lambda: self.change_history(self.history.undo), '<Control>z', canvas=True)
+        command(edit, 'Redo', 'redo', lambda: self.change_history(self.history.redo), '<Control><Shift>z|<Control>y',
+                canvas=True)
         command(edit, 'Cut', 'cut', lambda: self.copy(cut=True), '<Control>x', canvas=True)
         command(edit, 'Copy', 'copy', self.copy, '<Control>c', canvas=True)
         command(edit, 'Paste', 'paste', self.paste, '<Control>v', canvas=True)
-        command(edit, 'Paste in Front', 'paste-front', lambda: self.paste(in_front=True),
-                '<Control><Shift>v', canvas=True)
+        command(edit, 'Paste in Front', 'paste-front', lambda: self.paste(in_front=True), '<Control>f', canvas=True)
         command(edit, 'Duplicate', 'duplicate', lambda: self.duplicate_shape(None))
         command(edit, 'Delete', 'delete', lambda: self.delete_shape(None))
-
-        view = Gio.Menu()
-        command(view, 'Show or Hide Panels', 'panels-toggle', self.toggle_panels, 'F9')
-        zoom = Gio.Menu()
-        view.append_submenu('Zoom', zoom)
-        command(zoom, 'Zoom In', 'zoom-in', lambda: self.canvas.zoom_by(1.25), '<Control>equal|<Control>plus')
-        command(zoom, 'Zoom Out', 'zoom-out', lambda: self.canvas.zoom_by(0.8), '<Control>minus')
-        command(zoom, 'Fit to Page', 'fit-page', self.canvas.fit_page, '<Control>0')
-        command(zoom, 'Fit to Mat', 'fit-mat', self.canvas.fit_mat, '<Control><Alt>0')
-        command(zoom, 'Fit to Selection', 'fit-selection', self.canvas.fit_selection, '<Control><Shift>0')
-        command(zoom, 'Fit All', 'fit', lambda: self.fit(None))
-        command(view, 'Page Focus', 'page-focus', self.toggle_page_focus, '<Control><Shift>p')
-        rotate = Gio.Menu()
-        view.append_submenu('Rotate Page', rotate)
-        command(rotate, 'Left', 'rotate-page-left', lambda: self.rotate_page(False))
-        command(rotate, 'Right', 'rotate-page-right', lambda: self.rotate_page(True))
-        units = Gio.Menu()
-        view.append_submenu('Units', units)
-        command(units, 'Millimetres (mm)', 'units-mm', lambda: self.set_unit('mm'))
-        command(units, 'Inches (in)', 'units-in', lambda: self.set_unit('in'))
-        # Qt's View menu: a Show submenu, then the snapping toggles.
-        show = Gio.Menu()
-        view.append_submenu('Show', show)
-        for menu, label, name, field in (
-                (show, 'Rulers', 'rulers', self.show_rulers),
-                (show, 'Paper Grid', 'grid', self.show_grid),
-                (show, 'Guides', 'guides', self.show_guides),
-                (show, 'Cutting Mat', 'mat', self.show_mat),
-                (show, 'Mat Grid', 'mat-grid', self.show_mat_grid),
-                (show, 'Cut Border', 'cut-border', self.show_cut_border),
-                (show, 'Print Border', 'print-border', self.print_border),
-                (show, 'Crosshairs', 'crosshairs', self.crosshairs),
-                (view, 'Snap to Grid', 'snap', self.snap),
-                (view, 'Smart Snapping', 'smart-snap', self.smart_snap)):
-            command(menu, label, name, lambda toggle=field: toggle.set_active(not toggle.get_active()), field=field)
-        command(view, 'Grid Settings…', 'grid-options', lambda: self.show_page_options(self.show_grid))
-        command(view, 'Switch to Send', 'send', lambda: self.send_workspace.emit('clicked'), '<Control>F2')
+        # Preferences belong to the whole window, as Send's Edit menu has them too.
+        if callable(getattr(self.parent, 'open_preferences', None)):
+            command(edit, 'Preferences…', 'preferences', lambda: self.parent.open_preferences(), '<Control>k')
 
         objects = Gio.Menu()
         command(objects, 'Group', 'group', self.group_selected, '<Control>g', canvas=True)
@@ -1522,8 +1488,25 @@ class DesignWorkspace:
         objects.append_submenu('Align', align)
         for index, label in enumerate(ALIGNMENTS):
             command(align, label, f'align-{index}', lambda option=label: self.align_objects(option))
+        # Studio's Modify: the weld family; compound paths, Simplify and
+        # Convert to Path sit beside it in the Object menu.
+        modify = Gio.Menu()
+        objects.append_submenu('Modify', modify)
+        for operation in editor_model.PATH_OPERATIONS:
+            command(modify if operation in editor_model.MODIFY_OPERATIONS else objects, operation,
+                    operation.lower().replace(' ', '-'), lambda name=operation: self.modify_shapes(name),
+                    '<Control><Shift>w' if operation == 'Weld' else None)
+        command(objects, 'Simplify', 'simplify', lambda: self.convert_selection(True), '<Control>j')
+        command(objects, 'Convert to Path', 'convert', self.convert_selection)
         command(objects, 'Replicate…', 'object-replicate', lambda: self.open_panel('replicate'))
         command(objects, 'Nest…', 'object-nest', lambda: self.open_panel('nesting'))
+        basic = Gio.Menu()
+        for name in design_tools.BASIC_SHAPES:
+            command(basic, name, 'shape-' + name.lower().replace(' ', '-'), lambda name=name: self.commit(
+                self.project.shapes + (design_tools.basic_shape(name, self.project.width, self.project.height),),
+                (len(self.project.shapes),)))
+        command(objects, 'Add Shape', 'add-shape', lambda: self.add_shape(None))
+        objects.append_submenu('Basic Shapes', basic)
         command(objects, 'Rename…', 'rename-object', self.rename_object)
         command(objects, 'Lock / Unlock', 'toggle-lock', self.toggle_lock)
         holders = Gio.Menu()
@@ -1537,46 +1520,89 @@ class DesignWorkspace:
             action = Gio.SimpleAction.new(name, None)
             action.connect('activate', lambda *_args, option=label: self.point_action(option))
             self.menu_actions.add_action(action)
-        paths = Gio.Menu()
-        for operation in editor_model.PATH_OPERATIONS:
-            command(paths, operation, operation.lower().replace(' ', '-'),
-                    lambda name=operation: self.modify_shapes(name))
-        command(paths, 'Offset…', 'offset', self.offset_selection)
-        command(paths, 'Simplify', 'simplify', lambda: self.convert_selection(True), '<Control>j')
-        command(paths, 'Convert to Path', 'convert', self.convert_selection)
-        basic = Gio.Menu()
-        for name in design_tools.BASIC_SHAPES:
-            command(basic, name, 'shape-' + name.lower().replace(' ', '-'), lambda name=name: self.commit(
-                self.project.shapes + (design_tools.basic_shape(name, self.project.width, self.project.height),),
-                (len(self.project.shapes),)))
-        objects.append_submenu('Basic Shapes', basic)
-        command(objects, 'Add Shape', 'add-shape', lambda: self.add_shape(None))
-        command(objects, 'Add or Edit Text…', 'text', self.text_dialog)
-        command(paths, 'Text to Path…', 'text-to-path', self.text_to_path_dialog)
-        command(paths, 'Release Path', 'release-path', self.release_text_path)
-        images = Gio.Menu()
-        command(images, 'Place Image…', 'place-sticker', self.place_sticker)
-        command(images, 'Import PixScan Photo…', 'import-pixscan', self.import_pixscan)
-        command(images, 'Trace…', 'trace-window', lambda: self.open_panel('trace'))
-        command(images, 'Trace and Bleed…', 'trace-sticker', self.trace_sticker)
-        command(images, 'Image Effects', 'image-effects', lambda: self.open_panel('effects'))
+
+        type_menu = Gio.Menu()
+        command(type_menu, 'Add or Edit Text…', 'text', self.text_dialog)
+        command(type_menu, 'Text to Path…', 'text-to-path', self.text_to_path_dialog)
+        command(type_menu, 'Release Path', 'release-path', self.release_text_path)
+
+        select = Gio.Menu()
+        command(select, 'Select All', 'select-all', lambda: self.set_selection(
+            i for i, shape in enumerate(self.project.shapes) if editor_model.shown(self.project, shape)),
+            '<Control>a', canvas=True)
+        command(select, 'Deselect', 'deselect', lambda: self.set_selection(()), '<Control><Shift>a', canvas=True)
+        same = Gio.Menu()
+        select.append_submenu('Select Same', same)
+        for label, field in (('Line Color', 'stroke'), ('Fill Color', 'fill')):
+            command(same, label, f'select-{field}', lambda channel=field: self.select_color(channel))
+
+        effect = Gio.Menu()
+        command(effect, 'Offset…', 'offset', self.offset_selection)
+        command(effect, 'Trace…', 'trace-window', lambda: self.open_panel('trace'))
+        command(effect, 'Trace and Bleed…', 'trace-sticker', self.trace_sticker)
+        command(effect, 'Image Effects', 'image-effects', lambda: self.open_panel('effects'))
+
+        view = Gio.Menu()
+        zoom = Gio.Menu()
+        view.append_submenu('Zoom', zoom)
+        command(zoom, 'Zoom In', 'zoom-in', lambda: self.canvas.zoom_by(1.25), '<Control>equal|<Control>plus')
+        command(zoom, 'Zoom Out', 'zoom-out', lambda: self.canvas.zoom_by(0.8), '<Control>minus')
+        command(zoom, 'Fit to Page', 'fit-page', self.canvas.fit_page, '<Control>0')
+        command(zoom, 'Fit to Mat', 'fit-mat', self.canvas.fit_mat, '<Control><Alt>0')
+        command(zoom, 'Fit to Selection', 'fit-selection', self.canvas.fit_selection, '<Control><Shift>0')
+        command(zoom, 'Fit All', 'fit', lambda: self.fit(None))
+        rotate = Gio.Menu()
+        view.append_submenu('Rotate Page', rotate)
+        command(rotate, 'Left', 'rotate-page-left', lambda: self.rotate_page(False))
+        command(rotate, 'Right', 'rotate-page-right', lambda: self.rotate_page(True))
+        units = Gio.Menu()
+        view.append_submenu('Units', units)
+        command(units, 'Millimetres (mm)', 'units-mm', lambda: self.set_unit('mm'))
+        command(units, 'Inches (in)', 'units-in', lambda: self.set_unit('in'))
+        # Qt's View menu: a Show submenu, then Page Focus and the snapping toggles.
+        show = Gio.Menu()
+        view.append_submenu('Show', show)
+        for menu, label, name, field, shortcut in (
+                (show, 'Rulers', 'rulers', self.show_rulers, None),
+                (show, 'Paper Grid', 'grid', self.show_grid, "<Control>apostrophe"),
+                (show, 'Guides', 'guides', self.show_guides, '<Control>semicolon'),
+                (show, 'Cutting Mat', 'mat', self.show_mat, None),
+                (show, 'Mat Grid', 'mat-grid', self.show_mat_grid, None),
+                (show, 'Cut Border', 'cut-border', self.show_cut_border, '<Control><Shift>l'),
+                (show, 'Print Border', 'print-border', self.print_border, '<Control><Shift>p'),
+                (show, 'Crosshairs', 'crosshairs', self.crosshairs, None),
+                (view, 'Snap to Grid', 'snap', self.snap, '<Control><Shift>apostrophe'),
+                (view, 'Smart Snapping', 'smart-snap', self.smart_snap, None)):
+            command(menu, label, name, lambda toggle=field: toggle.set_active(not toggle.get_active()), shortcut,
+                    field=field)
+        command(view, 'Page Focus', 'page-focus', self.toggle_page_focus)
+        command(view, 'Grid Settings…', 'grid-options', lambda: self.show_page_options(self.show_grid), '<Control>F4')
+
+        window = Gio.Menu()
+        command(window, 'Show or Hide Panels', 'panels-toggle', self.toggle_panels, 'F9')
+        command(window, 'Switch to Send', 'send', lambda: self.send_workspace.emit('clicked'), '<Control>F2|<Control>l')
+
         help_menu = Gio.Menu()
-        for label, name, method in (('Setup Guide', 'setup-guide', 'show_setup_guide'),
-                                    ('Troubleshoot a Cut…', 'troubleshoot-cut', 'troubleshoot_cut'),
-                                    ('Save Debug Log…', 'save-debug-log', 'save_debug_log')):
+        for label, name, method, shortcut in (('Setup Guide', 'setup-guide', 'show_setup_guide', 'F1'),
+                                              ('Troubleshoot a Cut…', 'troubleshoot-cut', 'troubleshoot_cut', None),
+                                              ('Save Debug Log…', 'save-debug-log', 'save_debug_log', None)):
             if callable(getattr(self.parent, method, None)):
-                command(help_menu, label, name, lambda method=method: getattr(self.parent, method)())
+                command(help_menu, label, name, lambda method=method: getattr(self.parent, method)(), shortcut)
         self.refresh_recent_menu()
         menus = Gio.Menu()
-        for title, menu in (('_File', files), ('_Edit', edit), ('_View', view),
-                            ('_Object', objects), ('_Path', paths), ('_Image', images)):
+        for title, menu in (('_File', files), ('_Edit', edit), ('_Object', objects), ('T_ype', type_menu),
+                            ('_Select', select), ('Effec_t', effect)):
             menus.append_submenu(title, menu)
-        # Send's own Cutter menu: its actions live on the workspace stack, so
-        # they resolve here too and switch to Send before they run.
+        # Send's own Cutter menu, in the Craft apps' Machine place: its actions
+        # live on the workspace stack, so they resolve here too and switch to
+        # Send before they run.
         cutter = getattr(self.parent, 'cutter_menu_model', None)
         if isinstance(cutter, Gio.MenuModel):
             menus.append_submenu('_Cutter', cutter)
-        menus.append_submenu('_Help', help_menu)
+        for title, menu in (('_View', view), ('_Window', window)):
+            menus.append_submenu(title, menu)
+        if help_menu.get_n_items():
+            menus.append_submenu('_Help', help_menu)
         return Gtk.PopoverMenuBar.new_from_model(menus)
 
     def show_page_options(self, field):
@@ -3899,12 +3925,13 @@ class DesignWorkspace:
         elif not (state & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.ALT_MASK)) and (
                 tool_index := TOOL_KEYS.get(Gdk.keyval_to_upper(key))) is not None:
             self.tool.set_selected(tool_index)
-        elif ctrl and not state & Gdk.ModifierType.ALT_MASK and key in (
-                Gdk.KEY_x, Gdk.KEY_c, Gdk.KEY_v, Gdk.KEY_V):
+        elif ctrl and not state & (Gdk.ModifierType.ALT_MASK | Gdk.ModifierType.SHIFT_MASK) and key in (
+                Gdk.KEY_x, Gdk.KEY_c, Gdk.KEY_v, Gdk.KEY_f):
+            # Silhouette's keys: Ctrl+F pastes in front.
             if key in (Gdk.KEY_x, Gdk.KEY_c):
                 self.copy(cut=key == Gdk.KEY_x)
             else:
-                self.paste(in_front=bool(state & Gdk.ModifierType.SHIFT_MASK))
+                self.paste(in_front=key == Gdk.KEY_f)
         elif ctrl and key == Gdk.KEY_a:
             self.set_selection(i for i, shape in enumerate(self.project.shapes) if editor_model.shown(self.project, shape))
         elif ctrl and key in (Gdk.KEY_g, Gdk.KEY_G):
@@ -3913,7 +3940,7 @@ class DesignWorkspace:
             self.duplicate_shape(None)
         elif ctrl and key == Gdk.KEY_z:
             self.change_history(self.history.undo)
-        elif ctrl and key == Gdk.KEY_y:
+        elif ctrl and key in (Gdk.KEY_Z, Gdk.KEY_y):   # Ctrl+Shift+Z, and Ctrl+Y as a second key
             self.change_history(self.history.redo)
         elif key == Gdk.KEY_F2 and len(indices) == 1:
             self.rename_object()

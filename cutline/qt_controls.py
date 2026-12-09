@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (QAbstractScrollArea, QAbstractSpinBox, QApplicati
                                QStyleOptionToolButton, QStylePainter, QTabBar, QToolButton, QVBoxLayout, QWidget,
                                QWidgetAction)
 
+from . import appearance
 from .design_tools import WORKSPACE_TOOL_GROUPS as TOOL_GROUPS, WORKSPACE_TOOL_NAMES as TOOL_NAMES, \
     WORKSPACE_TOOLS as TOOLS
 
@@ -497,8 +498,16 @@ def _mix(first, second, ratio):
                              for a, b in zip(first.getRgbF()[:3], second.getRgbF()[:3])))
 
 
+# What apply_theme set: the Dark theme's accent (None in Light and System) and
+# the style and palette the desktop gave, for System to return to.
+_THEME = {"accent": None, "system": None}
+
+
 def accent_color(palette):
-    """Restrained deeper slate-blue / blue-violet accent adapted to light or dark themes."""
+    """The Dark theme's Craft blue; otherwise a restrained deeper slate-blue /
+    blue-violet adapted to a light or dark palette."""
+    if _THEME["accent"]:
+        return QColor(_THEME["accent"])
     window = palette.color(QPalette.ColorGroup.Active, QPalette.ColorRole.Window)
     return QColor("#3d5599") if window.lightnessF() > 0.5 else QColor("#4c64ad")
 
@@ -553,6 +562,45 @@ def _card_surface(base, text):
     fields inside it in light and dark themes alike."""
     step = 0.035 if base.lightnessF() > 0.5 else 0.07
     return QColor.fromRgbF(*(a + (b - a) * step for a, b in zip(base.getRgbF()[:3], text.getRgbF()[:3])))
+
+
+def dark_palette():
+    """The Craft apps' dark look: charcoal panels on a darker ground, the blue accent."""
+    d, role = appearance.DARK, QPalette.ColorRole
+    palette = QPalette()
+    for which, color in ((role.Window, d["panel"]), (role.WindowText, d["text"]), (role.Base, d["ground"]),
+                         (role.AlternateBase, d["header"]), (role.Text, d["text"]), (role.Button, d["raised"]),
+                         (role.ButtonText, d["text"]), (role.BrightText, "#ffffff"), (role.ToolTipBase, d["raised"]),
+                         (role.ToolTipText, d["text"]), (role.PlaceholderText, d["dim_text"]),
+                         (role.Highlight, d["accent"]), (role.HighlightedText, d["accent_text"]),
+                         (role.Link, d["accent_link"]), (role.LinkVisited, d["accent_link"]),
+                         (role.Light, "#4a4a4a"), (role.Midlight, "#3e3e3e"), (role.Mid, d["edge"]),
+                         (role.Dark, d["ground"]), (role.Shadow, "#141414")):
+        palette.setColor(which, QColor(color))
+    for which in (role.WindowText, role.Text, role.ButtonText):
+        palette.setColor(QPalette.ColorGroup.Disabled, which, QColor(d["dim_text"]))
+    return palette
+
+
+def apply_theme(app, name):
+    """Dark, Light or System for the whole app. Dark and Light use the Fusion
+    style, which draws a palette faithfully on every platform; System puts back
+    the style and palette the desktop gave."""
+    if _THEME["system"] is None:
+        _THEME["system"] = (app.style().name(), QPalette(app.palette()))
+    hints = app.styleHints()
+    if hasattr(hints, "setColorScheme"):   # Qt 6.8: title bars and native dialogs follow too
+        hints.setColorScheme({"Dark": Qt.ColorScheme.Dark, "Light": Qt.ColorScheme.Light}.get(
+            name, Qt.ColorScheme.Unknown))
+    _THEME["accent"] = appearance.DARK["accent"] if name == "Dark" else None
+    style, palette = ("Fusion", None) if name in ("Dark", "Light") else _THEME["system"]
+    if app.style().name().casefold() != style.casefold():   # a new style resets the palette, so it goes first
+        app.setStyle(style)
+    if name == "Dark":
+        palette = dark_palette()
+    elif name == "Light":
+        palette = app.style().standardPalette()
+    app.setPalette(palette)
 
 
 def workspace_style(palette, base_pt=None):

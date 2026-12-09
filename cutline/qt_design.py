@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QApplication,
                                QListWidgetItem, QMenu, QMessageBox, QPlainTextEdit, QSizePolicy, QSpinBox, QSplitter,
                                QStackedWidget, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QToolButton, QVBoxLayout, QWidget, QWidgetAction)
 
-from . import (config, design_text, design_tools, editor_model as model, geometry, graphtec, importer, path_edit, pixscan, presets, regmarks,
+from . import (appearance, config, design_text, design_tools, editor_model as model, geometry, graphtec, importer, path_edit, pixscan, presets, regmarks,
                transforms,
                sticker_assets,
                sticker_print, sticker_trace, template)
@@ -766,9 +766,9 @@ class Canvas(SheetView):
         painter.restore()
 
     def drawBackground(self, painter, exposed):
-        base = self.palette().window().color()
-        dark = base.lightnessF() <= 0.5
-        painter.fillRect(exposed, base.darker(132) if dark else base.darker(108))
+        # The pasteboard follows the theme; the page, design and cut lines do not.
+        dark = self.palette().window().color().lightnessF() <= 0.5
+        painter.fillRect(exposed, QColor(appearance.canvas_colors(dark)["pasteboard"]))
 
     def _fit_target(self, target: QRectF, *, mark_fitted=False):
         if target.isEmpty():
@@ -828,9 +828,10 @@ class Canvas(SheetView):
         refit = self.set_page_bounds(bounds)
         scene.clear()
         if mat_visible:
-            scene.addRect(mat.adjusted(-8, -13, 8, 8), pen("#59616a"), QBrush(QColor("#a2aab3")))
+            colors = appearance.canvas_colors(self.palette().window().color().lightnessF() <= 0.5)
+            scene.addRect(mat.adjusted(-8, -13, 8, 8), pen(colors["mat_edge"]), QBrush(QColor(colors["mat"])))
             if editor.show_mat_grid.isChecked():
-                self.grid(scene, mat, 25.4, "#929ba3")
+                self.grid(scene, mat, 25.4, colors["mat_grid"])
             draw_feed_arrow(scene, mat.width(), "#535e68")
         draw_paper(scene, page, shadow=not mat_visible,
                    reveal=editor.reveal_mat.value() if mat_visible and hasattr(editor, "reveal_mat") else 0)
@@ -1716,9 +1717,10 @@ class Design(QWidget):
         open_file = self.command("Open…", self.open_project, QKeySequence.StandardKey.Open)
         self.save_action = self.command("Save", self.save, QKeySequence.StandardKey.Save, tip="Save (Ctrl+S)")
         save_as = self.command("Save As…", lambda: self.save(as_new=True), QKeySequence.StandardKey.SaveAs)
-        import_art = self.command("Import…", self.import_art, "Ctrl+I", tip="Import… (Ctrl+I)")
+        import_art = self.command("Import…", self.import_art, "Ctrl+Shift+O", tip="Import… (Ctrl+Shift+O)")
         self.undo_action = self.command("Undo", self.undo, QKeySequence.StandardKey.Undo, tip="Undo (Ctrl+Z)")
-        self.redo_action = self.command("Redo", self.redo, QKeySequence.StandardKey.Redo, tip="Redo (Ctrl+Y)")
+        self.redo_action = self.command("Redo", self.redo, "Ctrl+Shift+Z", tip="Redo (Ctrl+Shift+Z)")
+        self.redo_action.setShortcuts([QKeySequence("Ctrl+Shift+Z"), QKeySequence("Ctrl+Y")])
 
         self.tool = ToolStrip(changed=self.change_tool)
         # Studio's basic shapes, where people look for shapes: under the shape tools.
@@ -2057,7 +2059,7 @@ class Design(QWidget):
         self.save_button = DesignIconButton(COMMAND_ICONS["save"], action=self.save_action, size=btn_sz, icon_size=ico_sz)
         row.addWidget(self.save_button)
         self.import_button = DesignIconButton(COMMAND_ICONS["import"], size=btn_sz, icon_size=ico_sz)
-        self.import_button.setToolTip("Import… (Ctrl+I)\nAdd artwork or an image to the page.")
+        self.import_button.setToolTip("Import… (Ctrl+Shift+O)\nAdd artwork or an image to the page.")
         self.import_button.clicked.connect(lambda _checked=False: self.import_art())
         row.addWidget(self.import_button)
 
@@ -3539,9 +3541,24 @@ class Design(QWidget):
                 if canvas:
                     action.setShortcutContext(Qt.ShortcutContext.WidgetShortcut)
                     self.canvas.addAction(action)
+                else:
+                    action.setShortcutContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+                    self.addAction(action)
             return action
 
         new, open_file, save, save_as, import_art = file_actions
+
+        def keyed(action, *keys):
+            """Give an action its keys, live while the focus is anywhere in Design."""
+            action.setShortcuts([QKeySequence(key) for key in keys])
+            action.setShortcutContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+            self.addAction(action)
+            return action
+
+        # The Craft apps' menu bar: File, Edit, Object, Type, Select, Effect,
+        # Cutter (their Machine; the main window adds it before View), View,
+        # Window, Help. Keys follow Silhouette Studio where it has one, else
+        # Illustrator.
         files = self.menu_bar.addMenu("&File")
         files.addActions((new, open_file))
         self.recent_menu = files.addMenu("Open Recent")
@@ -3552,32 +3569,95 @@ class Design(QWidget):
         self.save_selection_action = command(files, "Save Selection…", self.save_selection)
         files.addSeparator()
         files.addAction(import_art)
-        command(files, "Library…", self.open_library, "Ctrl+L")
+        command(files, "Place Image…", self.place_sticker)
+        command(files, "Import PixScan Photo…", self.import_pixscan)
+        command(files, "Library…", self.open_library)
         files.addSeparator()
-        command(files, "Page Setup…", self.open_page_setup)
+        command(files, "Page Setup…", self.open_page_setup, "Ctrl+F1")
         files.addSeparator()
         self.export_action = command(files, "Export Print && Cut…", self.export_stickers)
 
-        edit = self.menu_bar.addMenu("&Edit")
+        self.edit_menu = edit = self.menu_bar.addMenu("&Edit")
         edit.addActions((self.undo_action, self.redo_action))
-        edit.addSeparator()
-        command(edit, "Select All", lambda: self.select(
-            i for i, shape in enumerate(self.project.shapes) if model.shown(self.project, shape)), "Ctrl+A", canvas=True)
-        command(edit, "Deselect", lambda: self.select(()), "Ctrl+Shift+A", canvas=True)
-        same = edit.addMenu("Select Same")
-        command(same, "Line Color", lambda: self.select_color("stroke"))
-        command(same, "Fill Color", lambda: self.select_color("fill"))
         edit.addSeparator()
         self.cut_action = command(edit, "Cut", lambda: self.copy(cut=True), "Ctrl+X", canvas=True)
         self.copy_action = command(edit, "Copy", self.copy, "Ctrl+C", canvas=True)
         self.paste_action = command(edit, "Paste", self.paste, "Ctrl+V", canvas=True)
-        self.paste_front_action = command(edit, "Paste in Front", lambda: self.paste(in_front=True), "Ctrl+Shift+V",
+        self.paste_front_action = command(edit, "Paste in Front", lambda: self.paste(in_front=True), "Ctrl+F",
                                           canvas=True)
         edit.addSeparator()
         self.duplicate_action = command(edit, "Duplicate", self.duplicate, "Ctrl+D", canvas=True)
         self.delete_action = command(edit, "Delete", self.delete, "Delete", canvas=True)
 
-        view = self.menu_bar.addMenu("&View")
+        objects = self.menu_bar.addMenu("&Object")
+        command(objects, "Group", self.group, "Ctrl+G", canvas=True)
+        command(objects, "Ungroup", lambda: self.group(release=True), "Ctrl+Shift+G", canvas=True)
+        objects.addSeparator()
+        transform = objects.addMenu("Transform")
+        command(transform, "Rotate 90° Counterclockwise", lambda: self.transform_objects("left"))
+        command(transform, "Rotate 90° Clockwise", lambda: self.transform_objects("right"))
+        command(transform, "Flip Horizontally", lambda: self.transform_objects("horizontal"))
+        command(transform, "Flip Vertically", lambda: self.transform_objects("vertical"))
+        transform.addSeparator()
+        command(transform, "Transform…", lambda: self.dock.open("transform"))
+        arrange = objects.addMenu("Arrange")
+        command(arrange, "Bring to Front", lambda: self.arrange("front"), "Ctrl+Shift+]", canvas=True)
+        command(arrange, "Bring Forward", lambda: self.reorder(1), "Ctrl+]", canvas=True)
+        command(arrange, "Send Backward", lambda: self.reorder(-1), "Ctrl+[", canvas=True)
+        command(arrange, "Send to Back", lambda: self.arrange("back"), "Ctrl+Shift+[", canvas=True)
+        align = objects.addMenu("Align")
+        for choice in model.ALIGNMENTS:
+            command(align, choice, lambda option=choice: self.align_objects(option))
+        objects.addSeparator()
+        # Studio's Modify: the weld family; compound paths, Simplify and
+        # Convert to Path sit beside it.
+        modify = objects.addMenu("Modify")
+        for operation in model.PATH_OPERATIONS:
+            command(modify if operation in model.MODIFY_OPERATIONS else objects, operation,
+                    lambda name=operation: self.modify_shapes(name), "Ctrl+Shift+W" if operation == "Weld" else None)
+        command(objects, "Simplify", lambda: self.convert_selection(True), "Ctrl+J")
+        command(objects, "Convert to Path", self.convert_selection)
+        objects.addSeparator()
+        command(objects, "Replicate…", lambda: self.dock.open("replicate"))
+        command(objects, "Nest…", lambda: self.dock.open("nesting"))
+        objects.addSeparator()
+        command(objects, "Add Shape", self.add_default_shape)
+        basic = objects.addMenu("Basic Shapes")
+        for name in design_tools.BASIC_SHAPES:
+            command(basic, name, lambda name=name: self.add_shape(
+                design_tools.basic_shape(name, self.project.width, self.project.height)))
+        objects.addSeparator()
+        command(objects, "Rename…", self.begin_inline_rename)
+        command(objects, "Lock / Unlock", self.toggle_lock)
+        holders = objects.addMenu("Tool Holder")
+        command(holders, "Use Current Settings", lambda: self.change_selected(holder=None))
+        command(holders, "Tool Holder 1", lambda: self.change_selected(holder=1))
+        self.second_holder_action = command(holders, "Tool Holder 2", lambda: self.change_selected(holder=2))
+        self.second_holder_action.setEnabled(self.device.two_tools)
+
+        type_menu = self.menu_bar.addMenu("T&ype")
+        command(type_menu, "Add or Edit Text…", self.text_dialog)
+        type_menu.addSeparator()
+        command(type_menu, "Text to Path", self.text_to_path)
+        command(type_menu, "Release Path", self.release_text_path)
+
+        select = self.menu_bar.addMenu("&Select")
+        command(select, "Select All", lambda: self.select(
+            i for i, shape in enumerate(self.project.shapes) if model.shown(self.project, shape)), "Ctrl+A", canvas=True)
+        command(select, "Deselect", lambda: self.select(()), "Ctrl+Shift+A", canvas=True)
+        select.addSeparator()
+        same = select.addMenu("Select Same")
+        command(same, "Line Color", lambda: self.select_color("stroke"))
+        command(same, "Fill Color", lambda: self.select_color("fill"))
+
+        effect = self.menu_bar.addMenu("Effec&t")
+        command(effect, "Offset…", lambda: self.dock.open("offset"))
+        effect.addSeparator()
+        command(effect, "Trace…", lambda: self.dock.open("trace"))
+        self.trace_action = command(effect, "Trace and Bleed…", self.trace_sticker)
+        command(effect, "Image Effects", lambda: self.dock.open("effects"))
+
+        self.view_menu = view = self.menu_bar.addMenu("&View")
         zoom = view.addMenu("Zoom")
         for label, callback, keys in (("Zoom In", lambda: self.canvas.zoom_by(1.25), ("Ctrl+=", "Ctrl++")),
                                       ("Zoom Out", lambda: self.canvas.zoom_by(0.8), ("Ctrl+-",)),
@@ -3603,73 +3683,18 @@ class Design(QWidget):
         show = view.addMenu("Show")
         show.addActions((self.rulers, self.show_grid, self.show_guides, self.show_mat, self.show_mat_grid,
                          self.cut_border, self.print_border, self.crosshairs))
-        self.page_focus.setShortcut(QKeySequence("Ctrl+Shift+P"))
-        self.addAction(self.page_focus)
+        keyed(self.show_grid, "Ctrl+'")
+        keyed(self.show_guides, "Ctrl+;")
+        keyed(self.cut_border, "Ctrl+Shift+L")
+        keyed(self.print_border, "Ctrl+Shift+P")
         view.addAction(self.page_focus)
         view.addActions((self.snap, self.smart_snap))
-        command(view, "Grid Settings…", lambda: self.dock.open("grid"))
-        view.addSeparator()
-        view.addAction(self.command("Show or Hide Panels", self.toggle_panels, "F9"))
-        command(view, "Switch to Send", self.send_workspace.click, "Ctrl+F2")
+        keyed(self.snap, "Ctrl+Shift+'")
+        command(view, "Grid Settings…", lambda: self.dock.open("grid"), "Ctrl+F4")
 
-        objects = self.menu_bar.addMenu("&Object")
-        command(objects, "Group", self.group, "Ctrl+G", canvas=True)
-        command(objects, "Ungroup", lambda: self.group(release=True), "Ctrl+Shift+G", canvas=True)
-        objects.addSeparator()
-        transform = objects.addMenu("Transform")
-        command(transform, "Rotate 90° Counterclockwise", lambda: self.transform_objects("left"))
-        command(transform, "Rotate 90° Clockwise", lambda: self.transform_objects("right"))
-        command(transform, "Flip Horizontally", lambda: self.transform_objects("horizontal"))
-        command(transform, "Flip Vertically", lambda: self.transform_objects("vertical"))
-        transform.addSeparator()
-        command(transform, "Transform…", lambda: self.dock.open("transform"))
-        arrange = objects.addMenu("Arrange")
-        command(arrange, "Bring to Front", lambda: self.arrange("front"), "Ctrl+Shift+]", canvas=True)
-        command(arrange, "Bring Forward", lambda: self.reorder(1), "Ctrl+]", canvas=True)
-        command(arrange, "Send Backward", lambda: self.reorder(-1), "Ctrl+[", canvas=True)
-        command(arrange, "Send to Back", lambda: self.arrange("back"), "Ctrl+Shift+[", canvas=True)
-        align = objects.addMenu("Align")
-        for choice in model.ALIGNMENTS:
-            command(align, choice, lambda option=choice: self.align_objects(option))
-        objects.addSeparator()
-        command(objects, "Replicate…", lambda: self.dock.open("replicate"))
-        command(objects, "Nest…", lambda: self.dock.open("nesting"))
-        objects.addSeparator()
-        command(objects, "Add Shape", self.add_default_shape)
-        basic = objects.addMenu("Basic Shapes")
-        for name in design_tools.BASIC_SHAPES:
-            command(basic, name, lambda name=name: self.add_shape(
-                design_tools.basic_shape(name, self.project.width, self.project.height)))
-        command(objects, "Add or Edit Text…", self.text_dialog)
-        objects.addSeparator()
-        command(objects, "Rename…", self.begin_inline_rename)
-        command(objects, "Lock / Unlock", self.toggle_lock)
-        holders = objects.addMenu("Tool Holder")
-        command(holders, "Use Current Settings", lambda: self.change_selected(holder=None))
-        command(holders, "Tool Holder 1", lambda: self.change_selected(holder=1))
-        self.second_holder_action = command(holders, "Tool Holder 2", lambda: self.change_selected(holder=2))
-        self.second_holder_action.setEnabled(self.device.two_tools)
-
-        paths = self.menu_bar.addMenu("&Path")
-        for operation in model.PATH_OPERATIONS:
-            command(paths, operation, lambda name=operation: self.modify_shapes(name))
-            if operation in ("Crop",):
-                paths.addSeparator()
-        paths.addSeparator()
-        command(paths, "Offset…", lambda: self.dock.open("offset"))
-        command(paths, "Simplify", lambda: self.convert_selection(True), "Ctrl+J")
-        command(paths, "Convert to Path", self.convert_selection)
-        paths.addSeparator()
-        command(paths, "Text to Path", self.text_to_path)
-        command(paths, "Release Path", self.release_text_path)
-
-        images = self.menu_bar.addMenu("&Image")
-        command(images, "Place Image…", self.place_sticker)
-        command(images, "Import PixScan Photo…", self.import_pixscan)
-        images.addSeparator()
-        command(images, "Trace…", lambda: self.dock.open("trace"))
-        self.trace_action = command(images, "Trace and Bleed…", self.trace_sticker)
-        command(images, "Image Effects", lambda: self.dock.open("effects"))
+        self.window_menu = window = self.menu_bar.addMenu("&Window")
+        window.addAction(self.command("Show or Hide Panels", self.toggle_panels, "F9"))
+        window.addAction(keyed(self.command("Switch to Send", self.send_workspace.click), "Ctrl+F2", "Ctrl+L"))
 
     def show_document(self):
         self.open_page_setup()
@@ -3757,7 +3782,7 @@ class Design(QWidget):
             self.commit_shapes(shapes, selected)
 
     def text_dialog(self):
-        """Object → Add or Edit Text: the on-canvas text box, as the Type tool."""
+        """Type → Add or Edit Text: the on-canvas text box, as the Type tool."""
         selection = self.selection()
         shapes = self.project.shapes
         if len(selection) == 1 and shapes[selection[0]].text:

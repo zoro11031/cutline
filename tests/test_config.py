@@ -54,6 +54,21 @@ class TestConfig(unittest.TestCase):
             sheets.rmdir()
             self.assertEqual(config.save_folder(), home / 'Téléchargements', 'a deleted folder falls back')
 
+    def test_theme_starts_dark_and_a_saved_choice_wins(self):
+        self.assertEqual(config.theme(), 'Dark', 'a new install starts Dark, as the Craft apps do')
+        for name in ('Light', 'System', 'Dark'):
+            config.save_theme(name)
+            self.assertEqual(config.theme(), name)
+            self.assertEqual(json.loads(config.settings_path().read_text())['theme'], name)
+
+    def test_theme_ignores_nonsense_and_refuses_an_unknown_name(self):
+        config.save_settings({'theme': 'Neon', 'colorblind_mode': True})
+        self.assertEqual(config.theme(), 'Dark')
+        with self.assertRaises(ValueError):
+            config.save_theme('Neon')
+        config.save_theme('Light')
+        self.assertEqual(config.load_settings(), {'theme': 'Light', 'colorblind_mode': True}, 'other settings kept')
+
     def test_load_settings_missing_file(self):
         self.assertEqual(config.load_settings(), {})
 

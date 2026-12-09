@@ -9,7 +9,7 @@ import cairo
 
 from gi.repository import Adw, Gdk, Gtk
 
-from . import editor_model, path_edit, sticker_print, sticker_trace
+from . import appearance, editor_model, path_edit, sticker_print, sticker_trace
 from .design_tools import (HANDLE_ROTATE_MODES, HANDLE_SCALE_MODES, ROTATE_MODES, SCALE_MODES, TRANSFORM_MODES, TURN_RIGHT, grid_lines, radius_handle,
                            rotation_handle, zoom_percent)
 
@@ -222,7 +222,8 @@ class DesignCanvas(Gtk.DrawingArea):
 
     def draw(self, _area, cr, width, height):
         dark = Adw.StyleManager.get_default().get_dark()
-        cr.set_source_rgb(*(0.11, 0.12, 0.14) if dark else (0.84, 0.86, 0.88))
+        # The pasteboard follows the theme; the page, design and cut lines do not.
+        cr.set_source_rgb(*appearance.rgb(appearance.canvas_colors(dark)['pasteboard']))
         cr.paint()
         editor = self.editor
         project = editor.project
@@ -481,15 +482,16 @@ class DesignCanvas(Gtk.DrawingArea):
     @staticmethod
     def draw_mat(cr, width, height, scale, show_grid=True):
         pad = 15
-        cr.set_source_rgb(0.61, 0.65, 0.68)
+        colors = appearance.canvas_colors(Adw.StyleManager.get_default().get_dark())
+        cr.set_source_rgb(*appearance.rgb(colors['mat']))
         cr.rectangle(-pad, -pad, width + 2 * pad, height + 2 * pad)
         cr.fill()
-        cr.set_source_rgb(0.49, 0.53, 0.56)
+        cr.set_source_rgb(*appearance.rgb(colors['mat_edge']))
         cr.set_line_width(1 / scale)
         cr.rectangle(0, 0, width, height)
         cr.stroke()
         if show_grid:
-            cr.set_source_rgb(0.55, 0.59, 0.62)
+            cr.set_source_rgb(*appearance.rgb(colors['mat_grid']))
             _grid(cr, width, height, max(25.4, 4/scale))
         draw_feed_arrow(cr, width, (0.32, 0.37, 0.41))
 

@@ -726,15 +726,15 @@ class TestQtFrontend(unittest.TestCase):
         self.assertEqual(saved, out)
         self.assertIn("Frontend: qt", out.read_text(encoding="utf-8"))
 
-    def test_image_menu_places_an_image(self):
-        """PASSES ON BASE: pins existing behaviour. Image ▸ Place Image… is the only button-style way to place an
-        image since the unused ribbon button went (#21), and no test reached it through the menu."""
+    def test_file_menu_places_an_image(self):
+        """File ▸ Place Image… (Illustrator's Place; Image ▸ Place Image… before the Craft menus) is the only
+        button-style way to place an image since the unused ribbon button went (#21)."""
         window = self.window
         window.open_design()
         design = window.design
         design.replace_document(editor_model.Project(215.9, 279.4))
         menus = {action.text(): action.menu() for action in design.menu_bar.actions()}
-        place, = [action for action in menus["&Image"].actions() if action.text() == "Place Image…"]
+        place, = [action for action in menus["&File"].actions() if action.text() == "Place Image…"]
         self.assertTrue(place.isVisible() and place.isEnabled())
         image = self.config_path / "sticker.png"
         make_image(image)
@@ -1011,12 +1011,13 @@ class TestQtFrontend(unittest.TestCase):
         self.send_shortcut("Ctrl+-").trigger()
         self.send_shortcut("Ctrl+0").trigger()
         self.assertEqual(len(levels), 3)
-        self.send_shortcut("Ctrl+F1").trigger()
+        # Silhouette Studio's Show Design key (Ctrl+F1 is its Design Page Settings, Page Setup in Design).
+        self.send_shortcut("Ctrl+Alt+D").trigger()
         self.assertIs(window.workspaces.currentWidget(), window.design)
         # Nothing that moves the cutter is one keystroke away: these are all of them.
         self.assertEqual(sorted(action.text() for action in window.send_view.actions()),
                          ["Cut Job", "Design", "Fit Preview", "Layout",
-                          "Open…", "Printed Sheet", "Zoom In", "Zoom Out"])
+                          "Open…", "Printed Sheet", "Setup Guide", "Zoom In", "Zoom Out"])
 
     def test_troubleshooting_opens_the_controls_its_advice_names(self):
         window = self.window
@@ -1143,7 +1144,7 @@ class TestQtFrontend(unittest.TestCase):
         window = self.window
         workspace_actions = window.menu_bar.actions()
         menus = {action.text().replace("&", ""): action.menu() for action in workspace_actions}
-        self.assertEqual(tuple(menus), ("File", "View", "Cutter", "Help"))
+        self.assertEqual(tuple(menus), ("File", "Edit", "Cutter", "View", "Window", "Help"))
         advanced = next(action for action in menus["View"].actions() if action.text() == "Advanced Send Settings")
         advanced.trigger()
         self.assertEqual(window.tabs.currentIndex(), window.tab("Send"))
@@ -1155,7 +1156,8 @@ class TestQtFrontend(unittest.TestCase):
         design = window.design
         design_actions = design.menu_bar.actions()
         menus = {action.text().replace("&", ""): action.menu() for action in design_actions}
-        self.assertEqual(tuple(menus), ("File", "Edit", "View", "Object", "Path", "Image", "Cutter", "Help"))
+        self.assertEqual(tuple(menus), ("File", "Edit", "Object", "Type", "Select", "Effect", "Cutter", "View",
+                                        "Window", "Help"))
         cutter_items = [action.text() for action in menus["Cutter"].actions() if not action.isSeparator()]
         send_items = [action.text() for action in window.cutter_menu.actions() if not action.isSeparator()]
         self.assertEqual(cutter_items, send_items, "one Cutter menu in both workspaces")
@@ -1169,9 +1171,120 @@ class TestQtFrontend(unittest.TestCase):
         window.close_material_guide()
         window.open_design()
         self.assertIn(design.save_action, menus["File"].actions())
-        select_all = next(action for action in menus["Edit"].actions() if action.text() == "Select All")
+        select_all = next(action for action in menus["Select"].actions() if action.text() == "Select All")
         select_all.trigger()
         self.assertEqual(len(design.selection()), len(design.project.shapes))
+
+    @staticmethod
+    def menu_actions(bar):
+        """Every command in a menu bar, submenus included, by its label."""
+        found = []
+
+        def walk(menu):
+            for action in menu.actions():
+                if action.menu():
+                    walk(action.menu())
+                elif action.text():
+                    found.append(action)
+
+        for action in bar.actions():
+            walk(action.menu())
+        return found
+
+    def test_both_menu_bars_keep_the_craft_apps_order_and_no_menu_is_empty(self):
+        from tests import menu_inventory
+        window = self.window
+        window.open_design()
+        for bar in (window.menu_bar, window.design.menu_bar):
+            titles = [action.text() for action in bar.actions()]
+            self.assertTrue(menu_inventory.in_craft_order(titles), titles)
+            self.assertEqual([title for title in titles if not self.menu_actions_of(bar, title)], [])
+
+    def menu_actions_of(self, bar, title):
+        menu = next(action.menu() for action in bar.actions() if action.text() == title)
+        return [action for action in menu.actions() if not action.isSeparator()]
+
+    def test_every_command_from_before_the_craft_menus_is_still_in_a_menu(self):
+        from tests import menu_inventory
+        window = self.window
+        send = [action.text() for action in self.menu_actions(window.menu_bar)]
+        self.assertEqual(menu_inventory.missing(send, (*menu_inventory.SEND, menu_inventory.SEND_SHEET["qt"])), [])
+        window.open_design()
+        design = [action.text() for action in self.menu_actions(window.design.menu_bar)]
+        self.assertEqual(menu_inventory.missing(design, menu_inventory.DESIGN), [])
+
+    def test_design_keys_follow_silhouette_then_illustrator_and_none_is_shared(self):
+        window = self.window
+        window.open_design()
+        actions = self.menu_actions(window.design.menu_bar)
+        by_label = {action.text(): action for action in actions}
+        # menu.md's keys: Silhouette Studio's where it has one, else Illustrator's.
+        expected = {
+            "Import…": ["Ctrl+Shift+O"], "Library…": [], "Page Setup…": ["Ctrl+F1"],
+            "Redo": ["Ctrl+Shift+Z", "Ctrl+Y"], "Paste in Front": ["Ctrl+F"], "Preferences…": ["Ctrl+K"],
+            "Select All": ["Ctrl+A"], "Deselect": ["Ctrl+Shift+A"], "Weld": ["Ctrl+Shift+W"], "Simplify": ["Ctrl+J"],
+            "Paper Grid": ["Ctrl+'"], "Snap to Grid": ["Ctrl+Shift+'"], "Guides": ["Ctrl+;"],
+            "Print Border": ["Ctrl+Shift+P"], "Cut Border": ["Ctrl+Shift+L"], "Page Focus": [],
+            "Grid Settings…": ["Ctrl+F4"], "Switch to Send": ["Ctrl+F2", "Ctrl+L"], "Setup Guide": ["F1"],
+        }
+        for label, keys in expected.items():
+            with self.subTest(label=label):
+                self.assertEqual([key.toString() for key in by_label[label].shortcuts()], keys)
+        keys = [key.toString() for action in actions for key in action.shortcuts()]
+        self.assertEqual(sorted({key for key in keys if keys.count(key) > 1}), [], "one key, one command")
+
+    def test_preferences_round_trip_with_the_menus(self):
+        from cutline import qt_controls
+        app = QApplication.instance()
+        self.addCleanup(qt_controls.apply_theme, app, "System")
+        window = self.window
+        send_edit = self.menu_actions_of(window.menu_bar, "&Edit")
+        self.assertEqual(send_edit, [window.preferences_action])
+        window.open_design()
+        design = window.design
+        preferences = next(action for action in design.edit_menu.actions() if action.text() == "Preferences…")
+        self.assertIs(preferences, window.preferences_action, "one Preferences in both workspaces")
+        self.assertEqual(preferences.shortcut().toString(), "Ctrl+K")
+        preferences.trigger()
+        fields = window.preference_fields
+        self.assertEqual(fields["theme"].currentText(), "Dark", "nothing saved: Dark")
+        self.assertEqual(fields["units"].currentData(), design.unit)
+        was = window.colorblind.isChecked()
+        self.assertEqual(fields["colorblind"].isChecked(), was)
+
+        def mat_fill():
+            return {item.brush().color().name() for item in design.canvas.scene().items()
+                    if hasattr(item, "brush") and item.brush().color().name() in ("#e0e0e0", "#f3f5f8")}
+
+        fields["theme"].setCurrentText("Light")
+        self.assertEqual(qt_gui.config.theme(), "Light")
+        self.assertGreater(app.palette().window().color().lightnessF(), 0.5)
+        self.assertEqual(mat_fill(), {"#f3f5f8"})
+        fields["theme"].setCurrentText("Dark")
+        self.assertEqual(qt_gui.config.theme(), "Dark")
+        self.assertEqual(app.palette().window().color().name(), "#323232")
+        self.assertEqual(app.palette().base().color().name(), "#1e1e1e")
+        self.assertEqual(qt_controls.accent_color(app.palette()).name(), "#378ef0")
+        self.assertIn("#378ef0", window.workspaces.styleSheet())
+        self.assertEqual(mat_fill(), {"#e0e0e0"})
+        other = "in" if design.unit == "mm" else "mm"
+        fields["units"].setCurrentIndex(fields["units"].findData(other))
+        self.assertEqual(design.unit, other)
+        self.assertTrue(design.unit_actions[other].isChecked(), "View ▸ Units agrees")
+        self.assertEqual(qt_gui.config.load_design_ui()["units"], other)
+        fields["colorblind"].setChecked(not was)
+        self.assertEqual(window.colorblind.isChecked(), not was)
+        self.assertEqual(qt_gui.config.load_settings()["colorblind_mode"], not was)
+        window.preferences.reject()
+        # The menus change them back; the dialog reads what they set.
+        back = "mm" if other == "in" else "in"
+        design.unit_actions[back].trigger()
+        window.colorblind.setChecked(was)
+        preferences.trigger()
+        fields = window.preference_fields
+        self.assertEqual((fields["theme"].currentText(), fields["units"].currentData(), fields["colorblind"].isChecked()),
+                         ("Dark", back, was))
+        window.preferences.reject()
 
     def test_the_app_reopens_on_the_material_used_last(self):
         window = self.window
@@ -4346,7 +4459,11 @@ class TestQtDesignEditor(unittest.TestCase):
         design.show()
         self.app.processEvents()
         canvas = design.canvas
+        # Measure has no key: Illustrator's has none and M is now the Rectangle's.
         QTest.keyClick(canvas, Qt.Key.Key_M)
+        self.assertEqual(design.tool.currentData(), "Rectangle")
+        from cutline.design_tools import WORKSPACE_TOOL_NAMES
+        design.tool.setCurrentIndex(WORKSPACE_TOOL_NAMES.index("Measure"))
         self.assertEqual(design.tool.currentData(), "Measure")
         self.assertTrue(design.measure_options.isVisibleTo(design))
         self.drag(canvas, (20, 30), (60, 30))

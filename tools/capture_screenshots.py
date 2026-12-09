@@ -25,7 +25,7 @@ from PySide6.QtCore import QPoint  # noqa: E402
 from PySide6.QtGui import QPainter  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
-from cutline import cutters, editor_model, graphtec, qt_gui, template, transport  # noqa: E402
+from cutline import config, cutters, editor_model, graphtec, qt_controls, qt_gui, template, transport  # noqa: E402
 
 SCREENSHOTS_DIR = ROOT / "screenshots"
 SIZE = (1280, 800)
@@ -51,6 +51,8 @@ def _save(app, widget, name):
 def capture_all():
     SCREENSHOTS_DIR.mkdir(exist_ok=True)
     app = QApplication.instance() or QApplication([])
+    # As the app's own start-up does: the pictures show the theme a new install gets.
+    qt_controls.apply_theme(app, config.theme())
     device = graphtec.device_by_name("Silhouette Cameo 4")
     def simulated_status(window, *_args, **_kwargs):
         window.set_cutter_status("Cutter status not checked.")
