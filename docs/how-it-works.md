@@ -108,7 +108,7 @@ and a test compares Cutline's setup against it. Studio's own scan failed twice
 on that sheet before succeeding, with an identical command each time.
 
 **Tools.** Cutline reads which tool sits in each holder once per connection
-and on Check Status, never during a job. Blade Depth is an AutoBlade command,
+and on Check Status, never during a job. Blade depth is an AutoBlade command,
 so it is switched off when holder 1 reports another tool, and the transport
 refuses a job that still carries it. The Cameo 4's tool detection can flicker
 between readings; Studio's polling shows the same.

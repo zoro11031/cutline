@@ -279,7 +279,7 @@ def all_presets(cutter=DEFAULT_CUTTER) -> dict[str, Preset]:
 
 def describe(preset: Preset, settings: CutSettings) -> str:
     depth = "Manual / off" if settings.depth is None else str(settings.depth)
-    summary = (f"Blade Depth {depth} · Force {settings.force} · Speed {settings.speed}"
+    summary = (f"Blade depth {depth} · Force {settings.force} · Speed {settings.speed}"
                f" · Passes {settings.passes}")
     return "\n".join(filter(None, (preset.note or preset.description, summary)))
 

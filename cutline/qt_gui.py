@@ -12,8 +12,8 @@ import zipfile
 
 from PySide6.QtCore import QEvent, QPoint, Qt, QTimer
 from PySide6.QtGui import QIcon, QKeySequence
-from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFileDialog, QGroupBox, QHBoxLayout, QInputDialog, QMenu,
-                               QMainWindow, QMessageBox, QPlainTextEdit, QPushButton,
+from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFileDialog, QGroupBox, QHBoxLayout, QInputDialog, QLabel,
+                               QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QPushButton,
                                QSizePolicy, QSplitter, QStackedWidget, QStyle, QToolButton, QVBoxLayout,
                                QWidget)
 
@@ -26,9 +26,9 @@ from .desktop_help import (BLADE_VALUE_TEXT, CALIBRATE, CONTROL_HELP, CUT_PROBLE
 from .holder_settings import HolderSettings, for_holder
 from . import tooling
 from .qt_canvas import PREVIEW_MODES, Preview, ZoomControls
-from .qt_controls import (AdaptiveActions, Form, Page, SectionColumn, SettingsWheel, Tasks, bar, button, design_divider,
-                          footer_bar_widget, set_choices, styled_label, workspace_header, workspace_layout,
-                          workspace_style, workspace_tools)
+from .qt_controls import (AdaptiveActions, Form, Page, SectionColumn, SettingsWheel, Tasks, align_form_labels, bar,
+                          button, design_divider, footer_bar_widget, set_choices, styled_label, themed_icon,
+                          workspace_header, workspace_layout, workspace_style, workspace_tools)
 
 APP_ID = "io.github.zoro11031.Cutline"
 ARTWORK_FILTER = "Cut templates (*.svg *.SVG *.dxf *.DXF *.studio3 *.STUDIO3 *.2mf *.2MF)"
@@ -42,7 +42,7 @@ DEVICES = {device.name: device.name.removeprefix("Silhouette ") for device in gr
 # Qt widgets use the same field names and units as the job builder.
 BLADE_NUMBERS = (
     ("force", "Force", 1, 40, 1, 0), ("speed", "Speed", 1, 30, 1, 0),
-    ("passes", "Passes", 1, graphtec.MAX_PASSES, 1, 0), ("depth", "Blade Depth", -1, 10, 1, 0),
+    ("passes", "Passes", 1, graphtec.MAX_PASSES, 1, 0), ("depth", "Blade depth", -1, 10, 1, 0),
     ("holder", "Tool Holder", 1, 2, 1, 0), ("acceleration", "Acceleration", -1, 3, 1, 0),
     ("blade_diameter_mm", "Tool Offset (mm)", 0, 2.3, 0.05, 2),
     ("corner_start_mm", "Start Extension (mm)", 0, 0.9, 0.1, 1),
@@ -202,8 +202,14 @@ class Window(QMainWindow):
         self.summary_bar, summary_row = bar(preview_panel, (12, 8, 12, 8))
         summary_text = QVBoxLayout()
         summary_text.setSpacing(2)
+        # The state as an icon beside the title, as GTK shows it.
+        title_row = QHBoxLayout()
+        title_row.setSpacing(6)
+        self.summary_icon = QLabel()
         self.summary_title = styled_label()
-        summary_text.addWidget(self.summary_title)
+        title_row.addWidget(self.summary_icon)
+        title_row.addWidget(self.summary_title, 1)
+        summary_text.addLayout(title_row)
         self.summary = styled_label(role="body")
         self.summary.setWordWrap(True)
         summary_text.addWidget(self.summary)
@@ -238,8 +244,7 @@ class Window(QMainWindow):
         self.footer_status.setMinimumWidth(0)
         footer.addWidget(self.footer_status, 1)
         self.review_button = button("Review Cut Job", self.follow_review, primary=True)
-        self.send_button = button("Send to Cutter", self.confirm_send, primary=True,
-                                  icon=("media-playback-start", QStyle.StandardPixmap.SP_MediaPlay))
+        self.send_button = button("Send to Cutter", self.confirm_send, primary=True)
         self.send_button.setMinimumHeight(32)
         self.back_to_send = button("Exit Material Test", self.close_material_guide, role="secondary")
         self.guide_send = button("Cut One Pass…", self.confirm_guide_pass, primary=True)
@@ -271,6 +276,7 @@ class Window(QMainWindow):
             if hasattr(widget, "slider"):
                 widget.slider.setToolTip(description)
         self.skip.setToolTip("Comma-separated slot numbers, starting at 0 in the top-left. Skipped slots are left uncut.")
+        align_form_labels(self.tabs)
         self.rebuild()
 
     def showEvent(self, event):
@@ -280,6 +286,19 @@ class Window(QMainWindow):
             width = self.workspace_split.width()
             settings_width = min(480, max(360, round(width * 0.36)))
             self.workspace_split.setSizes([width - settings_width, settings_width])
+            # Start on the sheet, as Design starts on its canvas. Otherwise the
+            # first tab stop, the Design tab, opens with a focus outline.
+            self.preview.setFocus(Qt.FocusReason.OtherFocusReason)
+
+    def set_summary_title(self, title):
+        ok = title.startswith("Layout checked")
+        name, fallback = (("emblem-default", QStyle.StandardPixmap.SP_DialogApplyButton) if ok else
+                          ("dialog-warning", QStyle.StandardPixmap.SP_MessageBoxWarning))
+        icon = themed_icon(self, name, fallback)
+        size = self.summary_title.fontMetrics().height()
+        self.summary_icon.setPixmap(icon.pixmap(size, size))
+        self.summary_icon.setAccessibleName("Checked" if ok else "Needs attention")
+        self.summary_title.setText(title)
 
     @contextmanager
     def editing(self):
@@ -2257,7 +2276,7 @@ class Window(QMainWindow):
                 and (self.checked_marks != marks or orientation_changed)):
             self.invalidate_measurement(clear_image=orientation_changed)
             self.sheet_result.setText("Registration geometry changed. Measure the PDF again.")
-        self.summary_title.setText(title)
+        self.set_summary_title(title)
         self.summary.setText(summary)
         diagnostics = ([f"{key}: {value}" for key, value in self.job.summary()] +
                        [f"{'OK' if row.ok else 'FAIL'} · {row.label}: {row.got}" for row in self.job.rows] +
@@ -2439,7 +2458,7 @@ class Window(QMainWindow):
         can_check = not self.busy and bool(self.connection()[1])
         self.refresh_cutter.setEnabled(can_check)
         if self.bundle and self.report is not None and not self.bundle_checked:
-            self.summary_title.setText("PDF registration needs attention")
+            self.set_summary_title("PDF registration needs attention")
         self.update_guide()
         self.update_tuning_preview()
         if control is not None:
@@ -2457,8 +2476,7 @@ class Window(QMainWindow):
                 self.footer_status.style().unpolish(self.footer_status)
                 self.footer_status.style().polish(self.footer_status)
                 self.footer_status.setText((f"⚠ {reason}" if reason else "") or (
-                    f"{display_job.device.name} · {len(display_job.paths)} paths · "
-                    + ("Registration on" if display_job.registration else "Registration off")))
+                    send_sections.footer_summary(display_job)))
 
     def confirm(self, title, prompt, *, confirm_label="Continue", destructive=False, details=None,
                 checkbox_label=None, on_checked=None):
@@ -3782,6 +3800,7 @@ class Window(QMainWindow):
             self.workspaces.setStyleSheet("")
             self.workspaces.setPalette(self.palette())
             self.workspaces.setStyleSheet(workspace_style(self.palette()))
+            align_form_labels(self.tabs)
             self.preview.render_sheet()
             if self.design is not None:
                 self.design.canvas.redraw()

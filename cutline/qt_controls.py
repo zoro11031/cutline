@@ -757,6 +757,9 @@ def workspace_header(parent, design, send, *, active, document=None):
         item.setChecked(name == active)
         item.clicked.connect(lambda _checked=False, item=item, keep=name == active: item.setChecked(keep))
         item.setProperty("role", "workspaceTab")
+        # Keyboard focus only: a click would leave the focus outline on the
+        # tab just left, so the inactive tab looked different per workspace.
+        item.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         item.setProperty("active", name == active)
         if name == active:
             item.setAccessibleDescription("Current workspace")
@@ -916,6 +919,75 @@ class SectionColumn(QScrollArea):
         self.currentChanged.emit(index)
 
 
+def align_form_labels(root):
+    """Give every form label in one tier of ``root`` the same width, so the
+    fields of stacked cards start at one x. The everyday cards are one tier;
+    each Advanced Options section is its own, so its longer labels do not
+    push the everyday fields right."""
+    tiers = {}
+    for form in root.findChildren(QFormLayout):
+        tier = form.parentWidget()
+        while tier is not None and tier is not root and getattr(tier, "disclosure", None) is None:
+            tier = tier.parentWidget()
+        for row in range(form.rowCount()):
+            item = form.itemAt(row, QFormLayout.ItemRole.LabelRole)
+            label = item.widget() if item is not None else None
+            if isinstance(label, QLabel):
+                label.ensurePolished()  # the card stylesheet sets the label's font
+                label.setMinimumWidth(0)
+                tiers.setdefault(id(tier), []).append(label)
+    for labels in tiers.values():
+        width = max(label.sizeHint().width() for label in labels)
+        for label in labels:
+            label.setMinimumWidth(width)
+
+
+class ActionCard(QGroupBox):
+    """A card with one button on its title line, at the right, as GTK puts a
+    group's header suffix. The button sits over the frame line, so the first
+    row starts below it and no row of the card is spent on it."""
+
+    MARGIN = 12
+
+    def __init__(self, title, action):
+        super().__init__(title)
+        self.action = action
+        action.setParent(self)
+        action.installEventFilter(self)
+
+    def content_top(self):
+        # The layout starts below the stylesheet's 10 px title margin.
+        if self.action.isHidden():
+            return 15
+        return max(15, self.action.sizeHint().height() - 4)
+
+    def eventFilter(self, watched, event):
+        if watched is self.action and event.type() in (QEvent.Type.Show, QEvent.Type.Hide):
+            self._place()
+        return super().eventFilter(watched, event)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._place()
+
+    def _place(self):
+        hint = self.action.sizeHint()
+        self.action.setGeometry(self.width() - hint.width() - self.MARGIN, 0, hint.width(), hint.height())
+        # The button's size is known only once the stylesheet has polished it.
+        layout = self.layout()
+        if layout is not None:
+            margins = layout.contentsMargins()
+            if margins.top() != self.content_top():
+                margins.setTop(self.content_top())
+                layout.setContentsMargins(margins)
+
+    def minimumSizeHint(self):
+        hint = super().minimumSizeHint()
+        title = self.fontMetrics().horizontalAdvance(self.title()) + 36
+        hint.setWidth(max(hint.width(), title + self.action.sizeHint().width() + self.MARGIN))
+        return hint
+
+
 class Page(QWidget):
     def __init__(self):
         super().__init__()
@@ -925,13 +997,11 @@ class Page(QWidget):
         self.body.setSpacing(12)
 
     def group(self, title, *, action=None):
-        box = QGroupBox(title)
+        box = QGroupBox(title) if action is None else ActionCard(title, action)
         box.setProperty("role", "card")
         self.body.addWidget(box)
         form = Form(box)
-        form.setContentsMargins(12, 15, 12, 10)
-        if action is not None:
-            form.header_action(action)
+        form.setContentsMargins(12, 15 if action is None else box.content_top(), 12, 10)
         return form
 
     def section(self):
@@ -1061,15 +1131,6 @@ class Form(QFormLayout):
         self.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         self.setHorizontalSpacing(10)
         self.setVerticalSpacing(7)
-
-    def header_action(self, widget):
-        row = QWidget()
-        layout = QHBoxLayout(row)
-        layout.setContentsMargins(0, 0, 0, 4)
-        layout.addStretch(1)
-        layout.addWidget(widget)
-        self.addRow(row)
-        return widget
 
     def choice(self, label, choices, selected=None, changed=None):
         field = QComboBox()

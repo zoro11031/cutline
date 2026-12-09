@@ -10,7 +10,7 @@ from math import dist
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QSignalBlocker, QPointF, QRect, QRectF, QSize, Qt, Signal, QTimer
-from PySide6.QtGui import (QAction, QBrush, QColor, QIcon, QImage, QKeySequence, QLinearGradient, QPainter, QPainterPath, QPen,
+from PySide6.QtGui import (QAction, QBrush, QColor, QFont, QIcon, QImage, QKeySequence, QLinearGradient, QPainter, QPainterPath, QPen,
                            QPixmap, QPolygonF, QTransform)
 from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
                                QFileDialog, QFormLayout, QFrame, QGridLayout, QHBoxLayout, QInputDialog, QLabel, QLayout, QLineEdit, QListWidget,
@@ -29,7 +29,7 @@ from .design_tools import (ALIGNMENT_ROWS, CLICK_PATH_TOOLS, COMMAND_ICONS, DRAW
 from .qt_canvas import (SheetView, ZoomControls, draw_contours, draw_feed_arrow, draw_guides, draw_marks, draw_paper,
                         draw_path, pen, rect)
 from .qt_controls import (ColorSwatch, DesignIconButton, DockPanel, Inspector, OriginGrid, Tasks, ToggleSwitch,
-                          ToolStrip, UI_TOKENS, accent_color, bar, button, design_divider, design_icon,
+                          ToolStrip, UI_TOKENS, accent_color, align_form_labels, bar, button, design_divider, design_icon,
                           footer_bar_widget, icon_outline, rail_scroll, ribbon_button, set_choices, styled_label,
                           workspace_header, workspace_layout)
 
@@ -151,7 +151,8 @@ class ObjectRowDelegate(QStyledItemDelegate):
                                                QPointF(mark.right(), cy + 5)]))
                 text_rect = QRect(text_rect.left(), text_rect.top(), text_rect.width() - 16, text_rect.height())
         if tag and (meta.get("is_layer") or not meta.get("is_group")):
-            tag_font = opt.font
+            # A copy: setting the size on opt.font itself shrank the row's own label.
+            tag_font = QFont(opt.font)
             tag_font.setPointSizeF(max(7.5, tag_font.pointSizeF() * 0.85))
             painter.setFont(tag_font)
             tag_w = painter.fontMetrics().horizontalAdvance(tag) + 10
@@ -169,7 +170,7 @@ class ObjectRowDelegate(QStyledItemDelegate):
         label = index.data(Qt.ItemDataRole.DisplayRole) or ""
         text_color = base_ink if visible else dim_ink
         painter.setPen(text_color)
-        font = opt.font
+        font = QFont(opt.font)
         if meta.get("is_group"):
             font.setWeight(font.Weight.DemiBold)
         painter.setFont(font)
@@ -1809,7 +1810,7 @@ class Design(QWidget):
         self.unit_button.activated.connect(lambda _index: self.set_unit(self.unit_button.currentData()))
         for widget in (self.option_snap, self.option_grid, self.unit_button):
             footer.addWidget(widget)
-        self.fit_button = DesignIconButton(COMMAND_ICONS["fit"], size=28, icon_size=16)
+        self.fit_button = DesignIconButton(COMMAND_ICONS["fit"], size=28, icon_size=16, role="workspaceTool")
         self.fit_button.setToolTip("Fit view (click for menu: Fit to Page, Fit to Mat, Fit to Selection)")
         self.fit_menu = QMenu(self.fit_button)
         self.fit_menu.addAction("Fit to Page\tCtrl+0", self.canvas.fit_page)
@@ -2391,6 +2392,7 @@ class Design(QWidget):
                 ("nesting", "Nest", self.nesting_panel, True)):
             panel = dock.add(key, title, window=window)
             build(panel)
+            align_form_labels(panel)
             if window:
                 panel.layout_.addStretch(1)
         dock.empty_layout.addWidget(self.dock_button("Page Setup…", self.open_page_setup),

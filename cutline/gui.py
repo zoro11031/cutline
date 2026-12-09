@@ -59,6 +59,15 @@ PREVIEW_MODES = ("Cut paths", "Print PDF", "Overlay")
 _CUT_SETTINGS_CSS = """
 @define-color cutline_accent #4c64ad;
 @define-color cutline_accent_fg #ffffff;
+/* One accent in the window, the same as Qt's: primary buttons, checks and
+   sliders follow the workspace toggle. Variables for libadwaita 1.6 and
+   later, named colours for older runtimes. */
+:root {
+    --accent-bg-color: #4c64ad;
+    --accent-fg-color: #ffffff;
+}
+@define-color accent_bg_color @cutline_accent;
+@define-color accent_fg_color @cutline_accent_fg;
 .scc-tabs button { min-width: 0; padding: 6px 12px; }
 .scc-cut-settings row > box.header { min-height: 36px; padding: 4px 12px; }
 .scc-cut-settings spinbutton button { min-width: 18px; min-height: 28px; padding: 0 4px; }
@@ -865,6 +874,7 @@ class Window(Adw.ApplicationWindow):
         self.summary_title.add_css_class('heading')
         status.append(self.summary_icon)
         status.append(self.summary_title)
+        self.summary_title.set_hexpand(True)
         inner.append(status)
         self.summary_layout = Gtk.Label(xalign=0, wrap=True)
         self.summary_material = Gtk.Label(xalign=0, wrap=True)
@@ -877,7 +887,8 @@ class Window(Adw.ApplicationWindow):
         self.summary_card.append(inner)
         right.append(self.summary_card)
 
-        self.preview_options = Gtk.MenuButton(label="Preview Options", halign=Gtk.Align.START)
+        self.preview_options = Gtk.MenuButton(label="Preview Options", halign=Gtk.Align.END,
+                                              valign=Gtk.Align.CENTER)
         popup = Gtk.Popover()
         options = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8,
                           margin_top=8, margin_bottom=8, margin_start=10, margin_end=10)
@@ -886,7 +897,7 @@ class Window(Adw.ApplicationWindow):
         options.append(self.colorblind_toggle)
         popup.set_child(options)
         self.preview_options.set_popover(popup)
-        right.append(self.preview_options)
+        status.append(self.preview_options)
         self.checks = Gtk.Label(xalign=0, wrap=True, selectable=True)
         self.checks.add_css_class("monospace")
         self.checks.add_css_class("dim-label")
@@ -1258,7 +1269,7 @@ class Window(Adw.ApplicationWindow):
                 self.send_status.remove_css_class("warning")
             else:
                 status = (f"⚠ {reason}" if reason else "") or (
-                    f"{len(display_job.paths)} paths · {display_job.device.name} · {'Registration on' if display_job.registration else 'Registration off'}")
+                    send_sections.footer_summary(display_job))
                 self.send_status.set_label(status)
                 self.send_status.set_tooltip_text(status)
                 warned = bool(reason)
@@ -1533,7 +1544,7 @@ class Window(Adw.ApplicationWindow):
             header = Adw.ExpanderRow(title=f"Cut Settings {name}")
             self.guide_fields[name] = {}
             for field, title, low, high in (("force", "Force", 1, 40), ("speed", "Speed", 1, 30),
-                                            ("depth", "Blade Depth", -1, 10)):
+                                            ("depth", "Blade depth", -1, 10)):
                 row, precision, _ = self._slider_row(field, title, low, high, low if low > 0 else -1,
                                                      lambda *_a, name=name: self.change_guide_slot(name))
                 header.add_row(row)
@@ -1882,7 +1893,8 @@ class Window(Adw.ApplicationWindow):
         self.r_auto.connect("notify::active", self.on_changed)
 
         self.send_cutter_group = g2 = Adw.PreferencesGroup(title="Cutter")
-        cutter_actions = Gtk.Box(spacing=6)
+        # A row of its own below the list: in the header the buttons squeeze the title out.
+        cutter_actions = Gtk.Box(spacing=6, margin_top=12)
         self.refresh_cutters_button = scan = Gtk.Button(label="Refresh Cutters")
         scan.connect("clicked", self._scan_bluetooth)
         cutter_actions.append(scan)
@@ -1893,7 +1905,6 @@ class Window(Adw.ApplicationWindow):
                                            tooltip_text="Fix cuts that land off the print.")
         self.calibrate_button.connect("clicked", lambda *_: self.open_machine_calibration())
         cutter_actions.append(self.calibrate_button)
-        g2.set_header_suffix(cutter_actions)
         self.r_send_cutter = _combo("Cutter model", list(cutters.MODELS.values()))
         self.r_send_cutter.connect("notify::selected", self.on_send_cutter)
         g2.add(self.r_send_cutter)
@@ -1902,6 +1913,8 @@ class Window(Adw.ApplicationWindow):
         self.r_connection.set_tooltip_text(
             "Automatic looks for USB and Bluetooth cutters. Choose a Bluetooth method to connect manually.")
         self.r_bluetooth = _combo("Selected cutter", ["Select a cutter"])
+        # The value as the subtitle: "Silhouette Cameo 4 · USB 1:2" is cut off beside the title.
+        self.r_bluetooth.set_use_subtitle(True)
         self.r_bluetooth_id = Adw.EntryRow(title="Bluetooth identifier")
         self.r_bluetooth_channel = _spin("Channel", 1, 30, 1, 1, 0)
         self.r_bluetooth_channel.set_tooltip_text("Bluetooth Classic usually uses channel 1.")
@@ -1930,6 +1943,7 @@ class Window(Adw.ApplicationWindow):
         self.usb_access_button.connect("clicked", self.setup_usb_access)
         self.connection_status.add_suffix(self.usb_access_button)
         g2.add(self.connection_status)
+        g2.add(cutter_actions)
         self.r_connection.connect("notify::selected", self.on_connection_changed)
         self.on_connection_changed()
         self.r_bluetooth_id.connect("changed", self.on_connection_target_changed)
@@ -2112,18 +2126,19 @@ class Window(Adw.ApplicationWindow):
         self.material_note = Gtk.Label(xalign=0, wrap=True, css_classes=["dim-label", "caption"],
                                        margin_top=6, margin_bottom=6, margin_start=12, margin_end=12)
         group.add(Adw.PreferencesRow(child=self.material_note, activatable=False, selectable=False))
-        self.r_preset_tested = Gtk.CheckButton(
-            label="Tested on this stock",
-            margin_top=2, margin_bottom=6, margin_start=12, margin_end=12,
-        )
+        # An action row with the check as its prefix, so the title lines up with the rows around it.
+        self.r_preset_tested = Gtk.CheckButton(valign=Gtk.Align.CENTER)
         self.r_preset_tested.set_tooltip_text("Silence the hardware-test warning for this material preset.")
         self.preset_tested_id = self.r_preset_tested.connect("notify::active", self.on_toggle_preset_tested)
-        self.preset_tested_row = Adw.PreferencesRow(child=self.r_preset_tested, activatable=False, selectable=False)
+        self.preset_tested_row = Adw.ActionRow(title="Tested on this stock", activatable_widget=self.r_preset_tested)
+        self.preset_tested_row.add_prefix(self.r_preset_tested)
+        self.r_preset_tested.bind_property("sensitive", self.preset_tested_row, "sensitive",
+                                           GObject.BindingFlags.SYNC_CREATE)
         group.add(self.preset_tested_row)
         self.send_sliders, self.send_rows = getattr(self, "send_sliders", {}), getattr(self, "send_rows", {})
         for field, title, low, high, value in (
                 ("force", "Force", 1, 40, 30), ("speed", "Speed", 1, 30, 3),
-                ("passes", "Passes", 1, graphtec.MAX_PASSES, 3), ("depth", "Blade Depth", -1, 10, 7)):
+                ("passes", "Passes", 1, graphtec.MAX_PASSES, 3), ("depth", "Blade depth", -1, 10, 7)):
             row, precision, slider = self._slider_row(field, title, low, high, value, self.on_changed)
             group.add(row)
             setattr(self, f"r_{field}", precision)
@@ -3646,13 +3661,16 @@ class Window(Adw.ApplicationWindow):
             return
         failed_pdf = self.pdf_bundle and self.sheet_report is not None and not self.bundle_checked
         mask_hint_text = j.cover_note()
+        problem = (j.blocked[0] if j.blocked else
+                   'Open Printed Sheet to see which marks failed the PDF check.' if failed_pdf else
+                   j.warnings[0] if j.warnings else '')
         self.summary_note.set_label(
-            j.blocked[0] if j.blocked else
-            'Open Printed Sheet to see which marks failed the PDF check.' if failed_pdf else
-            j.warnings[0] if j.warnings else
-            mask_hint_text if mask_hint_text else
-            'Test these material settings on an offcut.'
-            if j.preset.origin == 'derived' and not config.is_preset_tested(j.preset) else '')
+            problem or mask_hint_text or
+            ('Test these material settings on an offcut.'
+             if j.preset.origin == 'derived' and not config.is_preset_tested(j.preset) else ''))
+        # A problem reads in the warning colour; a hint stays dim.
+        for css, wanted in (('warning', bool(problem)), ('dim-label', not problem)):
+            (self.summary_note.add_css_class if wanted else self.summary_note.remove_css_class)(css)
 
     def _on_select_material_preset(self, *_args):
         name, cutter = self._text(self.r_preset), self._text(self.r_cutter)
