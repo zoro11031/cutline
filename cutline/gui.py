@@ -319,6 +319,7 @@ class Preview(Gtk.DrawingArea):
         self.toolpath_color = "order"
         self.toolpath_hidden = set()      # keys of the legend rows switched off
         self.legend_hits = []             # (left, top, right, bottom, key) of the legend rows as last drawn, for clicks
+        self.pan_from_key = False
         self.toolpath_strokes = ()
         self.toolpath_rows = ()
         self.playback = toolpath_preview.Playback()
@@ -340,7 +341,7 @@ class Preview(Gtk.DrawingArea):
         self.set_hexpand(True)
         self.set_vexpand(True)
         pan = Gtk.GestureDrag(button=1)
-        pan.connect("drag-begin", lambda *_: setattr(self, "pan_start", self.pan))
+        pan.connect("drag-begin", self.begin_pan)
         pan.connect("drag-update", self.pan_preview)
         self.add_controller(pan)
         click = Gtk.GestureClick(button=1)
@@ -400,6 +401,8 @@ class Preview(Gtk.DrawingArea):
         if key != self.toolpath_key:
             self.toolpath_key = key
             self.toolpath = toolpath_preview.from_job(job) if job else None
+            # Another job's passes and tools are not this one's: its paths all start shown. Travel keeps its setting.
+            self.toolpath_hidden &= {"travel"}
             self.style_toolpath()
             self.playback.load(self.toolpath.total_mm if self.toolpath else 0.0)
             self.emit("toolpath-changed")
@@ -510,7 +513,8 @@ class Preview(Gtk.DrawingArea):
         line = 18
         width = 62 + max(cr.text_extents(label).x_advance for _color, label, _style, _key in rows)
         # Bottom left: the tool starts from the top-left mark, which a legend there would hide.
-        top = height - 20 - line * len(rows)
+        # A key taller than the view keeps its top rows, where the paths are.
+        top = max(10, height - 20 - line * len(rows))
         cr.rectangle(10, top, width, 10 + line * len(rows))
         cr.set_source_rgba(*((0.14, 0.15, 0.17) if dark else (0.97, 0.97, 0.98)), 0.88)
         cr.fill_preserve()
@@ -542,8 +546,9 @@ class Preview(Gtk.DrawingArea):
             else:
                 if style == toolpath_preview.RAMP:
                     ramp = cairo.LinearGradient(left, middle, right, middle)
-                    for stop, end in enumerate(toolpath_preview.ORDER_ENDS):
-                        ramp.add_color_stop_rgb(stop, *toolpath_preview.rgb(end))
+                    stops = toolpath_preview.ORDER_STOPS
+                    for position, stop in enumerate(stops):
+                        ramp.add_color_stop_rgb(position / (len(stops) - 1), *toolpath_preview.rgb(stop))
                     cr.set_source(ramp)
                 else:
                     cr.set_source_rgb(*toolpath_preview.rgb(color))
@@ -603,7 +608,14 @@ class Preview(Gtk.DrawingArea):
         self.zoom_by(1.25 if dy < 0 else 0.8)
         return True
 
+    def begin_pan(self, _gesture, x, y):
+        self.pan_start = self.pan
+        # A press on the key switches a row; dragging on from it does not move the sheet.
+        self.pan_from_key = self.legend_key_at(x, y) is not None
+
     def pan_preview(self, _gesture, dx, dy):
+        if self.pan_from_key:
+            return
         self.pan = self.pan_start[0] + dx, self.pan_start[1] + dy
         self.queue_draw()
 

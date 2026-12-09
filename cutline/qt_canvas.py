@@ -315,11 +315,21 @@ class Preview(SheetView):
         self.render_sheet()
         self.toolpath_changed.emit()
 
-    def mousePressEvent(self, event):
-        key = self.legend_key_at(event.position())
+    def press_on_key(self, event):
+        """A left press on a row of the key switches it. Any other press is the sheet's."""
+        key = self.legend_key_at(event.position()) if event.button() == Qt.MouseButton.LeftButton else None
         if key:
             self.toggle_toolpath_key(key)
             event.accept()
+        return bool(key)
+
+    def mouseDoubleClickEvent(self, event):
+        # The second press of a quick pair arrives here: it switches the row as the first did.
+        if not self.press_on_key(event):
+            super().mouseDoubleClickEvent(event)
+
+    def mousePressEvent(self, event):
+        if self.press_on_key(event):
             return
         if self.test_placement and self.on_spot_clicked:
             scene_pos = self.mapToScene(event.pos())
@@ -341,6 +351,8 @@ class Preview(SheetView):
         if key != self.toolpath_key:
             self.toolpath_key = key
             self.toolpath = toolpath_preview.from_job(job) if job else None
+            # Another job's passes and tools are not this one's: its paths all start shown. Travel keeps its setting.
+            self.toolpath_hidden &= {"travel"}
             self.playback.load(self.toolpath.total_mm if self.toolpath else 0.0)
             self.toolpath_changed.emit()
 
@@ -384,7 +396,8 @@ class Preview(SheetView):
         width = 62 + max(metrics.horizontalAdvance(label) for _color, label, _style, _key in rows)
         # Bottom left: the tool starts from the top-left mark, which a legend there would hide.
         height = 10 + line * len(rows)
-        box = QRectF(10, self.viewport().height() - 10 - height, width, height)
+        # A key taller than the view keeps its top rows, where the paths are.
+        box = QRectF(10, max(10, self.viewport().height() - 10 - height), width, height)
         surface = self.palette().window().color()
         surface.setAlpha(225)
         painter.setPen(QPen(self.palette().mid().color(), 1))
@@ -412,8 +425,9 @@ class Preview(SheetView):
                                  style == markers[0], 1.5)
             elif style == toolpath_preview.RAMP:
                 ramp = QLinearGradient(left, middle, right, middle)
-                for stop, end in enumerate(toolpath_preview.ORDER_ENDS):
-                    ramp.setColorAt(stop, QColor(end))
+                stops = toolpath_preview.ORDER_STOPS
+                for number, stop in enumerate(stops):
+                    ramp.setColorAt(number / (len(stops) - 1), QColor(stop))
                 painter.setPen(QPen(QBrush(ramp), 3))
                 painter.drawLine(QPointF(left, middle), QPointF(right, middle))
             else:

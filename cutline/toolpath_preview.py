@@ -36,7 +36,7 @@ RAMP = "ramp"
 BLOCKED_LABEL = "Blocked: this job will not be sent"
 # The cut-order ramp: matplotlib's viridis up to its green, without the yellow end that is lost on white paper.
 _ORDER_RAMP = ((68, 1, 84), (59, 82, 139), (33, 145, 140), (53, 183, 121))
-ORDER_ENDS = ("#440154", "#35b779")      # its first colour and its last
+ORDER_STOPS = tuple("#%02x%02x%02x" % stop for stop in _ORDER_RAMP)      # the ramp's colours, evenly spaced
 # Okabe and Ito's palette for colour-blind readers, without yellow.
 _PALETTE = ("#0072b2", "#d55e00", "#009e73", "#cc79a7", "#e69f00", "#56b4e9")
 
@@ -215,11 +215,10 @@ class ToolPath:
         if not self.cuts:
             return ()
         if color_by == "pass":
-            rows = [(_PALETTE[n], f"Pass {n + 1}", False, f"pass{n + 1}")
-                    for n in range(min(self.max_passes, len(_PALETTE)))]
-            if self.max_passes > len(_PALETTE):
-                rows.append((_PALETTE[0], f"Passes {len(_PALETTE) + 1} to {self.max_passes} repeat the colours",
-                             False, None))
+            # Passes past the palette share an earlier pass's colour and its row, so the row names them all.
+            shared = [range(n + 1, self.max_passes + 1, len(_PALETTE)) for n in range(min(self.max_passes, len(_PALETTE)))]
+            rows = [(_PALETTE[n], ("Pass " if len(passes) == 1 else "Passes ") + ", ".join(map(str, passes)),
+                     False, f"pass{n + 1}") for n, passes in enumerate(shared)]
         elif color_by == "settings":
             used = sorted({move.block for move in self.moves if move.cut})
             rows = [(_PALETTE[n % len(_PALETTE)], self.blocks[n].label, False, f"block{n}") for n in used]

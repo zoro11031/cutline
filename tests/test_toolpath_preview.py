@@ -221,7 +221,18 @@ class TestFrames(unittest.TestCase):
         self.assertEqual([(style, key) for _color, _label, style, key in self.path.legend("order")],
                          [(preview.RAMP, "cuts"), (True, "travel"), (preview.MARKER_DOWN, None), (preview.MARKER_UP, None)])
         self.assertEqual([row[0] for row in self.path.legend("order")[2:]], [preview.HEAD_COLOR, preview.LIFTED_HEAD_COLOR])
-        self.assertEqual(preview.ORDER_ENDS, (self.path.strokes("order")[1].color, self.path.strokes("order")[2].color))
+        self.assertEqual((preview.ORDER_STOPS[0], preview.ORDER_STOPS[-1]),
+                         (self.path.strokes("order")[1].color, self.path.strokes("order")[2].color))
+
+    def test_passes_past_the_palette_share_a_row_that_names_them(self):
+        square = ("D0,600", "D400,600", "D400,200", "D0,200")
+        path = preview.decode(graphtec.frame(("FX20,1", "M0,200", *square * 8)))
+        self.assertEqual(path.max_passes, 8)
+        rows = [(label, key) for _color, label, _style, key in path.legend("pass") if key and key.startswith("pass")]
+        self.assertEqual(rows, [("Passes 1, 7", "pass1"), ("Passes 2, 8", "pass2"), ("Pass 3", "pass3"),
+                                ("Pass 4", "pass4"), ("Pass 5", "pass5"), ("Pass 6", "pass6")])
+        seventh = next(move for move in path.moves if move.passes == 7)
+        self.assertEqual(path.key(seventh, "pass"), "pass1")
         self.assertEqual(preview.rgb("#ff8000"), (1.0, 128 / 255, 0.0))
 
     def test_the_status_line_says_where_playback_is(self):

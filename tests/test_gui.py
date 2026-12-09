@@ -2870,6 +2870,7 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertFalse(bar.get_visible())
         self.assertIsNone(preview.toolpath)
         self.assertEqual(self.tool_path_pixels(preview), (0, 0, 0))
+        self.assertEqual(preview.legend_hits, [], "no key drawn: nothing of it left to click")
 
     def test_tool_path_colours_travel_and_legend_follow_the_bar(self):
         win = self.make_window()
@@ -2910,12 +2911,26 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertEqual(len(preview.toolpath_frame()), len(preview.toolpath_strokes))
         click(None)           # a tool marker's row names a shape: nothing to switch
         self.assertEqual(preview.toolpath_hidden, set())
+        # A drag that starts on the key does not move the sheet; one that starts on the sheet does.
+        left, top, right, bottom = next(hit[:4] for hit in preview.legend_hits if hit[4] == "pass2")
+        preview.begin_pan(None, (left + right) / 2, (top + bottom) / 2)
+        preview.pan_preview(None, 30, 12)
+        self.assertEqual(preview.pan, (0, 0))
+        preview.begin_pan(None, 300, 40)
+        preview.pan_preview(None, 30, 12)
+        self.assertEqual(preview.pan, (30, 12))
+        preview.fit()
         # Another colour mode has other paths, all shown; travel keeps its setting.
         click("pass1")
         bar.travel.set_active(False)
         bar.color.set_selected(bar.colors.index("settings"))
         self.assertEqual(preview.toolpath_hidden, {"travel"})
         bar.color.set_selected(bar.colors.index("pass"))
+        # So does another job: its passes are not this one's.
+        click("pass2")
+        win.r_passes.set_value(3)
+        self.assertEqual(preview.toolpath_hidden, {"travel"})
+        win.r_passes.set_value(2)
         # The cut colours say nothing of the checks, so a blocked job says so in the legend.
         from cutline import toolpath_preview
         self.assertFalse(win.job.blocked)

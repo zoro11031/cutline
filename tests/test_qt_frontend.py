@@ -2221,6 +2221,7 @@ class TestQtFrontend(unittest.TestCase):
         self.assertFalse(bar.isVisible())
         self.assertIsNone(preview.toolpath_item)
         self.assertEqual(self.tool_path_pixels(), (0, 0, 0))
+        self.assertEqual(preview.legend_hits, [], "no key drawn: nothing of it left to click")
 
     def test_tool_path_colours_travel_and_legend_follow_the_bar(self):
         window = self.window
@@ -2250,8 +2251,10 @@ class TestQtFrontend(unittest.TestCase):
             preview.grab()
             box = next(box for box, row in preview.legend_hits if row == key)
             QTest.mouseClick(preview.viewport(), Qt.MouseButton.LeftButton, pos=box.center().toPoint())
+        outline = preview.toolpath_item.pending.elementCount()
         click("pass2")
         self.assertEqual(preview.toolpath_hidden, {"travel", "pass2"})
+        self.assertLess(preview.toolpath_item.pending.elementCount(), outline, "its grey outline goes with it")
         shown = preview.toolpath_item.drawn()
         self.assertEqual(len(shown), 8)
         self.assertEqual({preview.toolpath_item.strokes[index].key for index, _points in shown}, {"pass1"})
@@ -2263,12 +2266,29 @@ class TestQtFrontend(unittest.TestCase):
         self.assertEqual(len(preview.toolpath_item.drawn()), len(preview.toolpath_item.strokes))
         click(None)           # a tool marker's row names a shape: nothing to switch
         self.assertEqual(preview.toolpath_hidden, set())
+        # Only a left press switches a row, and each press of a quick pair does.
+        row = next(box for box, key in preview.legend_hits if key == "pass2").center().toPoint()
+        for other in (Qt.MouseButton.RightButton, Qt.MouseButton.MiddleButton):
+            QTest.mouseClick(preview.viewport(), other, pos=row)
+        self.assertEqual(preview.toolpath_hidden, set())
+        from PySide6.QtGui import QMouseEvent
+        second = QMouseEvent(QEvent.Type.MouseButtonDblClick, QPointF(row), QPointF(preview.viewport().mapToGlobal(row)),
+                             Qt.MouseButton.LeftButton, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
+        QApplication.sendEvent(preview.viewport(), second)
+        self.assertEqual(preview.toolpath_hidden, {"pass2"}, "the second press of a quick pair switches the row too")
+        click("pass2")
+        self.assertEqual(preview.toolpath_hidden, set())
         # Another colour mode has other paths, all shown; travel keeps its setting.
         click("pass1")
         bar.travel.setChecked(False)
         bar.color.setCurrentIndex(bar.color.findData("settings"))
         self.assertEqual(preview.toolpath_hidden, {"travel"})
         bar.color.setCurrentIndex(bar.color.findData("pass"))
+        # So does another job: its passes are not this one's.
+        click("pass2")
+        window.blade["passes"].setValue(3)
+        self.assertEqual(preview.toolpath_hidden, {"travel"})
+        window.blade["passes"].setValue(2)
         # The cut colours say nothing of the checks, so a blocked job says so in the legend.
         from cutline import toolpath_preview
         self.assertFalse(window.job.blocked)
