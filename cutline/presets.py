@@ -204,8 +204,28 @@ def bundled_dir() -> pathlib.Path:
     return pathlib.Path(__file__).resolve().parent.parent / "profiles"
 
 
+_READ: dict = {}
+
+
 def _read_presets(folder: pathlib.Path):
-    for path in sorted(folder.glob("*.json")):
+    """(path, Preset) for each preset file in *folder*. A folder is read again
+    only when a file in it is added, removed or changed."""
+    paths = sorted(folder.glob("*.json"))
+    try:
+        stamp = tuple((path.name, path.stat().st_mtime_ns, path.stat().st_size) for path in paths)
+    except OSError:
+        stamp = None
+    cached = _READ.get(folder)
+    if stamp is not None and cached is not None and cached[0] == stamp:
+        return cached[1]
+    presets = tuple(_parse_presets(paths))
+    if stamp is not None:
+        _READ[folder] = (stamp, presets)
+    return presets
+
+
+def _parse_presets(paths):
+    for path in paths:
         try:
             raw = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError) as exc:
@@ -236,12 +256,14 @@ def _catalog_entries(cutter, *, include_user=True):
     for folder, user in ((bundled_dir(), False), (user_dir(), True)):
         if user and not include_user:
             break
+        by_factory = {}
+        for label, (factory, _) in out.items():
+            by_factory.setdefault(factory.factory_id, label)
         for path, preset in _read_presets(folder):
             if preset.factory_id:
-                for label, (factory, _) in out.items():
-                    if factory.factory_id == preset.factory_id:
-                        out[label] = dataclasses.replace(preset, name=label), path if user else None
-                        break
+                label = by_factory.get(preset.factory_id)
+                if label is not None:
+                    out[label] = dataclasses.replace(preset, name=label), path if user else None
             else:
                 label = preset.name
                 if label in out and out[label][0].factory_id:

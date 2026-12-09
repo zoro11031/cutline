@@ -356,12 +356,13 @@ def build(sheet: str = config.DEFAULT_SHEET,
             off += imported_page_errors(imported, grid)
             off += inkscape_registration_errors(imported, device)
     skip = tuple(sorted({i for i in skip if 0 <= i < grid.count}))
+    skipped = frozenset(skip)
     if radius_mm is not None and imported is None:
         grid = dataclasses.replace(
             grid, card=dataclasses.replace(grid.card, radius_mm=radius_mm))
     if imported is not None:
         paths = tuple(p for i, p in enumerate(imported.paths)
-                      if i not in set(skip))
+                      if i not in skipped)
     else:
         if mode == template.CROSS and skip:
             off.append("mode='cross' cannot skip individual slots; switch to rounded or square cuts.")
@@ -385,9 +386,9 @@ def build(sheet: str = config.DEFAULT_SHEET,
         groups = (*groups[:target],
                   dataclasses.replace(groups[target], paths=groups[target].paths + weed),
                   *groups[target + 1:])
-    cut_cards = tuple(c for i, c in enumerate(grid.cards) if i not in set(skip))
+    cut_cards = tuple(c for i, c in enumerate(grid.cards) if i not in skipped)
     near = [h for h in regmarks.mask_hints(grid, mk)
-            if h["index"] not in set(skip)]
+            if h["index"] not in skipped]
     hints = [h for h in near if h["mark"] == "bottom-left"]
 
     off += cutting_mat_errors(device, mat, grid.sheet_w_mm, grid.sheet_h_mm)
