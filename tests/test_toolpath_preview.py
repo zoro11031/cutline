@@ -158,6 +158,15 @@ class TestFrames(unittest.TestCase):
         self.assertEqual(self.path.locate(1e9), (last, self.path.moves[-1].end))
         self.assertEqual(self.path.locate(-3), (0, (10.0, 10.0)))
 
+    def test_the_tool_is_up_on_a_travel_and_down_on_a_cut(self):
+        self.assertEqual(self.path.tool(5), ((15.0, 10.0), False))
+        self.assertEqual(self.path.tool(15), ((25.0, 10.0), True))
+        # The move that starts at a distance is the one under way there.
+        self.assertEqual(self.path.tool(10), ((20.0, 10.0), True))
+        self.assertEqual(self.path.tool(self.path.total_mm - 1)[1], False)
+        self.assertEqual(preview.ToolPath().tool(3), ((0.0, 0.0), False))
+        self.assertNotEqual(preview.HEAD_COLOR, preview.LIFTED_HEAD_COLOR)
+
     def test_a_frame_holds_what_the_tool_has_done_and_no_more(self):
         strokes = self.path.strokes("order")
         self.assertEqual([stroke.cut for stroke in strokes], [False, True, True, False])

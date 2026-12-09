@@ -26,7 +26,9 @@ PLAYBACK_SPEEDS = {0.25: "0.25×", 0.5: "0.5×", 1.0: "1×", 2.0: "2×", 4.0: "4
 
 TRAVEL_COLOR = "#75808c"
 PENDING_COLOR = "#bcc4cc"
+# The tool marker: a crosshair while the blade is down, a triangle pointing up while the tool is lifted.
 HEAD_COLOR = "#d6336c"
+LIFTED_HEAD_COLOR = "#7048e8"
 BLOCKED_LABEL = "Blocked: this job will not be sent"
 # The cut-order ramp: matplotlib's viridis up to its green, without the yellow end that is lost on white paper.
 _ORDER_RAMP = ((68, 1, 84), (59, 82, 139), (33, 145, 140), (53, 183, 121))
@@ -157,6 +159,11 @@ class ToolPath:
             return index, move.end
         fraction = (distance_mm - move.begins_mm) / move.length_mm
         return index, tuple(a + (b - a) * fraction for a, b in zip(move.start, move.end))
+
+    def tool(self, distance_mm):
+        """Where the tool is at distance_mm and whether the blade is down: ((x, y), cutting)."""
+        index, point = self.locate(distance_mm)
+        return point, index is not None and self.moves[index].cut
 
     def color(self, move, color_by):
         if not move.cut:

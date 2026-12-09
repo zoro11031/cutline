@@ -2740,16 +2740,17 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertIsNone(win._sheet_token)
 
     def tool_path_pixels(self, preview):
-        """How many pixels of the preview carry the cut colour, and the tool marker's."""
+        """How many pixels of the preview carry the cut colour, the tool marker's, and the lifted marker's."""
         import cairo
         out = cairo.ImageSurface(cairo.FORMAT_RGB24, 640, 440)
         preview._draw(preview, cairo.Context(out), 640, 440)
         data = bytes(out.get_data())
-        cut = head = 0
+        cut = head = lifted = 0
         for blue, green, red in zip(data[0::4], data[1::4], data[2::4]):
             cut += red < 60 and 90 < green < 140 and blue > 150           # #0072b2, pass 1
             head += red > 190 and green < 100 and 70 < blue < 150         # #d6336c
-        return cut, head
+            lifted += 90 < red < 135 and 50 < green < 95 and blue > 200   # #7048e8
+        return cut, head, lifted
 
     def blocked_legend_pixels(self, preview):
         """How many pixels of the preview carry the colour a blocked job is drawn in (#d93326)."""
@@ -2767,7 +2768,7 @@ class TestDesignWorkspace(unittest.TestCase):
         preview, bar = win.preview, win.toolpath_bar
         self.assertFalse(bar.get_visible())
         self.assertIsNone(preview.toolpath, "nothing is decoded until the view is asked for")
-        self.assertEqual(self.tool_path_pixels(preview), (0, 0))
+        self.assertEqual(self.tool_path_pixels(preview), (0, 0, 0))
         win.toolpath_toggle.set_active(True)
         path, playback = preview.toolpath, preview.playback
         self.assertTrue(bar.get_visible())
@@ -2778,9 +2779,9 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertEqual((bar.position.get_value(), bar.play_button.get_label()), (bar.STEPS, "Play"))
         self.assertEqual(bar.status.get_label(), path.describe(path.total_mm))
         bar.color.set_selected(bar.colors.index("pass"))
-        whole_cut, whole_head = self.tool_path_pixels(preview)
+        whole_cut, whole_head, whole_lifted = self.tool_path_pixels(preview)
         self.assertGreater(whole_cut, 500)
-        self.assertEqual(whole_head, 0, "the cut is done: no tool marker")
+        self.assertEqual((whole_head, whole_lifted), (0, 0), "the cut is done: no tool marker")
 
         bar.play_button.emit("clicked")
         self.assertEqual((playback.position_mm, playback.playing), (0.0, True))
@@ -2796,10 +2797,12 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertEqual(playback.position_mm, 6 * toolpath_preview.PLAYBACK_MM_PER_S)
         self.assertEqual(bar.status.get_label(), path.describe(600.0))
         self.assertEqual(bar.position.get_value(), round(600 / path.total_mm * bar.STEPS))
-        part_cut, part_head = self.tool_path_pixels(preview)
+        part_cut, part_head, part_lifted = self.tool_path_pixels(preview)
         self.assertGreater(part_cut, 100)
         self.assertLess(part_cut, whole_cut * 0.6, "the cuts not reached yet are not in the cut colour")
+        self.assertTrue(path.tool(600.0)[1])
         self.assertGreater(part_head, 10, "the tool marker is on the sheet")
+        self.assertEqual(part_lifted, 0, "the blade is down: the marker is the cutting one")
         # The picture is of the place playback has reached: the last stroke stops where the tool is.
         index, points = preview.toolpath_frame()[-1]
         self.assertLess(math.dist(points[-1], path.locate(600.0)[1]), 1e-9)
@@ -2830,11 +2833,17 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertAlmostEqual(playback.position_mm, path.total_mm / 10)
         bar.step(5.0)
         self.assertAlmostEqual(playback.position_mm, path.total_mm / 10)
+        # On the way to the first cut the tool is up: the marker changes colour and shape.
+        bar.position.set_value(1)
+        self.assertFalse(path.tool(playback.position_mm)[1])
+        _cut, down, lifted = self.tool_path_pixels(preview)
+        self.assertEqual(down, 0, "no cutting marker while the tool travels")
+        self.assertGreater(lifted, 10, "the lifted marker is on the sheet")
 
         win.toolpath_toggle.set_active(False)
         self.assertFalse(bar.get_visible())
         self.assertIsNone(preview.toolpath)
-        self.assertEqual(self.tool_path_pixels(preview), (0, 0))
+        self.assertEqual(self.tool_path_pixels(preview), (0, 0, 0))
 
     def test_tool_path_colours_travel_and_legend_follow_the_bar(self):
         win = self.make_window()

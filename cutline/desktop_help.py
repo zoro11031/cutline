@@ -46,7 +46,8 @@ TOOL_PATH_HELP = {
     "position": "Drag to any point in the cut.",
     "speed": "How fast the cut plays back. It is a viewing speed: the same for every move, and not the cutter's.",
     "color": "What the colors of the cuts show: their order, which pass each is, or the tool and settings.",
-    "travel": "Show the moves the tool makes lifted, between cuts.",
+    "travel": "Show the moves the tool makes lifted, between cuts. "
+              "The tool marker turns into a violet triangle while it is lifted.",
 }
 
 SETUP_STEPS = (

@@ -2096,15 +2096,16 @@ class TestQtFrontend(unittest.TestCase):
         self.assertGreater(len(set(bytes(image.constBits()))), 15)
 
     def tool_path_pixels(self):
-        """How many pixels of the preview carry the cut colour, and the tool marker's."""
+        """How many pixels of the preview carry the cut colour, the tool marker's, and the lifted marker's."""
         self.app.processEvents()
         image = self.window.preview.grab().toImage().convertToFormat(QImage.Format.Format_RGB32)
         data = bytes(image.constBits())          # the image must outlive the read
-        cut = head = 0
+        cut = head = lifted = 0
         for blue, green, red in zip(data[0::4], data[1::4], data[2::4]):
             cut += red < 60 and 90 < green < 140 and blue > 150           # #0072b2, pass 1
             head += red > 190 and green < 100 and 70 < blue < 150         # #d6336c
-        return cut, head
+            lifted += 90 < red < 135 and 50 < green < 95 and blue > 200   # #7048e8
+        return cut, head, lifted
 
     def blocked_legend_pixels(self):
         """How many pixels of the preview carry the colour a blocked job is drawn in (#ae3332)."""
@@ -2119,6 +2120,8 @@ class TestQtFrontend(unittest.TestCase):
         window = self.window
         window.show()
         preview, bar = window.preview, window.toolpath_bar
+        # Wall time stands still, so the bar's own timer moves nothing: the test is the clock, through step().
+        bar.clock = mock.Mock(**{"restart.return_value": 0})
         self.assertFalse(bar.isVisible())
         self.assertIsNone(preview.toolpath, "nothing is decoded until the view is asked for")
         window.toolpath_toggle.setChecked(True)
@@ -2134,16 +2137,15 @@ class TestQtFrontend(unittest.TestCase):
         self.assertEqual(bar.status.text(), path.describe(path.total_mm))
         bar.color.setCurrentIndex(bar.color.findData("pass"))
         item = preview.toolpath_item
-        whole_cut, whole_head = self.tool_path_pixels()
+        whole_cut, whole_head, whole_lifted = self.tool_path_pixels()
         self.assertGreater(whole_cut, 500)
-        self.assertEqual(whole_head, 0, "the cut is done: no tool marker")
+        self.assertEqual((whole_head, whole_lifted), (0, 0), "the cut is done: no tool marker")
 
         bar.play_button.click()
         self.assertEqual((playback.position_mm, playback.playing), (0.0, True))
         self.assertTrue(bar.timer.isActive())
         self.assertEqual((bar.play_button.text(), bar.position.value()), ("Pause", 0))
         self.assertEqual(item.drawn(), [])
-        bar.timer.stop()                 # the test is the clock from here
         bar.step(2.0)
         self.assertEqual(playback.position_mm, 2 * toolpath_preview.PLAYBACK_MM_PER_S)
         bar.speed.setCurrentIndex(bar.speed.findData(4.0))
@@ -2151,10 +2153,12 @@ class TestQtFrontend(unittest.TestCase):
         self.assertEqual(playback.position_mm, 6 * toolpath_preview.PLAYBACK_MM_PER_S)
         self.assertEqual(bar.status.text(), path.describe(600.0))
         self.assertEqual(bar.position.value(), round(600 / path.total_mm * bar.STEPS))
-        part_cut, part_head = self.tool_path_pixels()
+        part_cut, part_head, part_lifted = self.tool_path_pixels()
         self.assertGreater(part_cut, 100)
         self.assertLess(part_cut, whole_cut * 0.6, "the cuts not reached yet are not in the cut colour")
+        self.assertTrue(path.tool(600.0)[1])
         self.assertGreater(part_head, 10, "the tool marker is on the sheet")
+        self.assertEqual(part_lifted, 0, "the blade is down: the marker is the cutting one")
         # The picture is of the place playback has reached: the last stroke stops where the tool is.
         index, points = item.drawn()[-1]
         self.assertLess(math.dist(points[-1], path.locate(600.0)[1]), 1e-9)
@@ -2168,7 +2172,6 @@ class TestQtFrontend(unittest.TestCase):
         self.assertAlmostEqual(playback.position_mm, path.total_mm / 2)
         self.assertEqual(bar.status.text(), path.describe(path.total_mm / 2))
         bar.play_button.click()
-        bar.timer.stop()
         bar.step(1e6)
         self.assertEqual((playback.position_mm, playback.playing), (path.total_mm, False))
         self.assertEqual((bar.play_button.text(), bar.position.value()), ("Play", bar.STEPS))
@@ -2182,11 +2185,17 @@ class TestQtFrontend(unittest.TestCase):
         self.assertAlmostEqual(playback.position_mm, path.total_mm / 10)
         bar.step(5.0)
         self.assertAlmostEqual(playback.position_mm, path.total_mm / 10)
+        # On the way to the first cut the tool is up: the marker changes colour and shape.
+        bar.position.setValue(1)
+        self.assertFalse(path.tool(playback.position_mm)[1])
+        _cut, down, lifted = self.tool_path_pixels()
+        self.assertEqual(down, 0, "no cutting marker while the tool travels")
+        self.assertGreater(lifted, 10, "the lifted marker is on the sheet")
 
         window.toolpath_toggle.setChecked(False)
         self.assertFalse(bar.isVisible())
         self.assertIsNone(preview.toolpath_item)
-        self.assertEqual(self.tool_path_pixels(), (0, 0))
+        self.assertEqual(self.tool_path_pixels(), (0, 0, 0))
 
     def test_tool_path_colours_travel_and_legend_follow_the_bar(self):
         window = self.window

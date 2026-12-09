@@ -255,12 +255,20 @@ class ToolPathItem(QGraphicsItem):
                 painter.setBrush(QColor(stroke.color))
                 painter.drawEllipse(QPointF(*stroke.points[0]), 3 * pixel, 3 * pixel)
         if position < self.path.total_mm:
-            _index, (x, y) = self.path.locate(position)
-            painter.setPen(_screen_pen(toolpath_preview.HEAD_COLOR, 2))
+            (x, y), cutting = self.path.tool(position)
             painter.setBrush(QColor(255, 255, 255, 190))
-            painter.drawEllipse(QPointF(x, y), 6 * pixel, 6 * pixel)
-            painter.drawLine(QPointF(x - 10 * pixel, y), QPointF(x + 10 * pixel, y))
-            painter.drawLine(QPointF(x, y - 10 * pixel), QPointF(x, y + 10 * pixel))
+            if cutting:
+                painter.setPen(_screen_pen(toolpath_preview.HEAD_COLOR, 2))
+                painter.drawEllipse(QPointF(x, y), 6 * pixel, 6 * pixel)
+                painter.drawLine(QPointF(x - 10 * pixel, y), QPointF(x + 10 * pixel, y))
+                painter.drawLine(QPointF(x, y - 10 * pixel), QPointF(x, y + 10 * pixel))
+            else:
+                # Tool up: another colour and another shape, a triangle pointing up with the tool's place marked in it.
+                painter.setPen(_screen_pen(toolpath_preview.LIFTED_HEAD_COLOR, 2))
+                painter.drawPolygon(QPolygonF([QPointF(x, y - 11 * pixel), QPointF(x + 10 * pixel, y + 7 * pixel),
+                                               QPointF(x - 10 * pixel, y + 7 * pixel)]))
+                painter.setBrush(QColor(toolpath_preview.LIFTED_HEAD_COLOR))
+                painter.drawEllipse(QPointF(x, y), 1.5 * pixel, 1.5 * pixel)
 
 
 class Preview(SheetView):
