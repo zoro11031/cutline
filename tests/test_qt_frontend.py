@@ -2270,7 +2270,8 @@ class TestQtFrontend(unittest.TestCase):
         row = next(box for box, key in preview.legend_hits if key == "pass2").center().toPoint()
         for other in (Qt.MouseButton.RightButton, Qt.MouseButton.MiddleButton):
             QTest.mouseClick(preview.viewport(), other, pos=row)
-        self.assertEqual(preview.toolpath_hidden, set())
+            # Checked after each: two presses that both switched the row would leave it as it was.
+            self.assertEqual(preview.toolpath_hidden, set(), other)
         from PySide6.QtGui import QMouseEvent
         second = QMouseEvent(QEvent.Type.MouseButtonDblClick, QPointF(row), QPointF(preview.viewport().mapToGlobal(row)),
                              Qt.MouseButton.LeftButton, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
