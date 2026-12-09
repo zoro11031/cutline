@@ -1845,7 +1845,7 @@ class Window(Adw.ApplicationWindow):
         normal = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         page.add(normal)
         cutter_names = [d.name for d in graphtec.DEVICES]
-        self.r_cutter = _combo("Resolved cutter", cutter_names, cutter_names.index("Silhouette Cameo 4"))
+        self.r_cutter = _combo("Resolved cutter", cutter_names, cutter_names.index(presets.DEFAULT_CUTTER))
         self.r_cutter.connect("notify::selected", self.on_material_cutter_changed)
         self.r_cutter.connect("notify::selected", self.on_changed)
         self.send_modes = Adw.PreferencesGroup(title="Send by")
@@ -4340,11 +4340,7 @@ class Window(Adw.ApplicationWindow):
                         errors = machine_calibration.machine_errors(cutter.device, cutter.can_read)
                         if errors:
                             raise ValueError(errors[0])
-                        if cutter.can_read:
-                            state = cutter.status()
-                            if state != "ready":
-                                raise transport.TransportError(f"The cutter is not ready ({state}).")
-                        sent = cutter.run(plan.steps)
+                        sent = transport.run_when_ready(cutter, plan.steps)
                     GLib.idle_add(self.toast, f"{success}: {sent:,} bytes")
                 except Exception as exc:          # noqa: BLE001
                     GLib.idle_add(self.toast, f"Send failed: {exc}")
@@ -4569,11 +4565,7 @@ class Window(Adw.ApplicationWindow):
         def work():
             try:
                 with cutters.open_link(connection, ts.device) as tr:
-                    if tr.can_read:
-                        state = tr.status()
-                        if state != "ready":
-                            raise transport.TransportError(f"The cutter is not ready ({state}).")
-                    sent = tr.run(ts.steps)
+                    sent = transport.run_when_ready(tr, ts.steps)
                 GLib.idle_add(self.toast, f"Test cut sent: {sent:,} bytes")
             except Exception as exc:              # noqa: BLE001
                 _log.exception("Send failed: %s", exc)
@@ -5211,23 +5203,8 @@ class Window(Adw.ApplicationWindow):
             mode = connection[0]
             try:
                 with cutters.open_link(connection, j.device) as t:
-                    if t.can_read:
-                        state = t.status()
-                        if state == "unloaded":
-                            raise transport.TransportError(
-                                "The cutter says no media is loaded.")
-                        if state == "moving":
-                            raise transport.TransportError(
-                                "The cutter is busy.")
-                        if state != "ready":
-                            raise transport.TransportError(f"The cutter is not ready ({state}).")
                     started = time.monotonic()
-                    if control is not None:
-                        t.run(steps, wait_done=True, control=control)
-                    elif corner and t.can_read:
-                        t.run(steps, wait_done=True)
-                    else:
-                        t.run(steps)
+                    transport.run_when_ready(t, steps, control=control, wait_done=bool(corner))
                 message = ("Corner test sent." if corner else "Registration scan passed. No cut paths were sent."
                            if scan_only else "Cut sent.")
                 GLib.idle_add(self._set_usb_access_needed, False)

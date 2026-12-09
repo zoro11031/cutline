@@ -11,6 +11,8 @@ import math
 import struct
 import zlib
 
+from .geometry import cubic_point
+
 KEY = 0xA9            # XOR key of sections 0x38 / 0x40
 UNITS = 20            # cutter units per mm
 MARGIN = 30           # \30,30 lower-left; Z = page - 30 units
@@ -113,7 +115,7 @@ def _outline(closed, vs, steps=16):
     for a, b in zip(walk, walk[1:]):
         if _is_curve(a, b):
             c1, c2 = _ctrl(a, b)
-            pts += [_bez((a[0], a[1]), c1, c2, (b[0], b[1]), i / steps) for i in range(1, steps + 1)]
+            pts += [cubic_point((a[0], a[1]), c1, c2, (b[0], b[1]), i / steps) for i in range(1, steps + 1)]
         else:
             pts.append((b[0], b[1]))
     return pts
@@ -261,11 +263,6 @@ def cut_streams(shapes, page, mat='12x12'):
     return _enc(s38), _enc(s40)
 
 
-def _bez(p0, c1, c2, p3, t):
-    u = 1 - t
-    return tuple(u * u * u * p0[i] + 3 * u * u * t * c1[i] + 3 * u * t * t * c2[i] + t * t * t * p3[i] for i in (0, 1))
-
-
 def _extrema_ts(p0, c1, c2, p3, i):
     # roots of the derivative of one coordinate of a cubic Bezier
     a = -p0[i] + 3 * c1[i] - 3 * c2[i] + p3[i]
@@ -293,7 +290,7 @@ def bounds(shapes):
                     for i in (0, 1):
                         for t in _extrema_ts(p0, c1, c2, p3, i):
                             if 0 < t < 1:
-                                x, y = _bez(p0, c1, c2, p3, t)
+                                x, y = cubic_point(p0, c1, c2, p3, t)
                                 xs.append(x); ys.append(y)
     if not xs:
         return None
@@ -341,7 +338,7 @@ def _polylines(shapes, steps=48):
             for a, b in _segments(closed, vs):
                 if _is_curve(a, b):
                     c1, c2 = _ctrl(a, b)
-                    pts += [_bez((a[0], a[1]), c1, c2, (b[0], b[1]), i / steps) for i in range(1, steps + 1)]
+                    pts += [cubic_point((a[0], a[1]), c1, c2, (b[0], b[1]), i / steps) for i in range(1, steps + 1)]
                 else:
                     pts.append((b[0], b[1]))
             out.append(pts)

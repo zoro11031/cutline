@@ -44,8 +44,45 @@ PATH_READY_TIMEOUT = 120
 MAX_REPLY_BYTES = 65536
 
 
+def take_reply(buffer: bytearray) -> bytes:
+    """Remove and return the first ETX-terminated reply in *buffer*, or b""."""
+    end = buffer.find(graphtec.CMD_ETX) + 1
+    if not end:
+        return b""
+    reply = bytes(buffer[:end])
+    del buffer[:end]
+    return reply
+
+
 class TransportError(RuntimeError):
     pass
+
+
+def not_ready_reason(state: str) -> str | None:
+    """What to tell the user when the cutter's status is not "ready"."""
+    if state == "ready":
+        return None
+    if state == "unloaded":
+        return "The cutter says no media is loaded. Load the mat and the sheet first."
+    if state == "moving":
+        return "The cutter is busy."
+    return f"The cutter is not ready ({state})."
+
+
+def run_when_ready(link, steps, *, control=None, wait_done: bool = False) -> int:
+    """Run *steps* after a link that reports status says it is ready.
+
+    A write-only link is not checked and does not wait. With *control*, the
+    run waits so it can pause and cancel."""
+    if link.can_read:
+        reason = not_ready_reason(link.status())
+        if reason:
+            raise TransportError(reason)
+    if control is not None:
+        return link.run(steps, wait_done=True, control=control)
+    if wait_done and link.can_read:
+        return link.run(steps, wait_done=True)
+    return link.run(steps)
 
 
 class RegistrationFailed(TransportError):
@@ -640,10 +677,8 @@ class PyUsbTransport(Transport):
     def read(self, size: int = 64, timeout_ms: int = 10000) -> bytes:
         deadline = time.monotonic() + timeout_ms / 1000.0
         while True:
-            end = self._reply_buffer.find(graphtec.CMD_ETX) + 1
-            if end:
-                reply = bytes(self._reply_buffer[:end])
-                del self._reply_buffer[:end]
+            reply = take_reply(self._reply_buffer)
+            if reply:
                 return reply
             remaining = deadline - time.monotonic()
             if remaining <= 0:
@@ -747,10 +782,8 @@ class UsbLpTransport(Transport):
     def read(self, size: int = 64, timeout_ms: int = 10000) -> bytes:
         deadline = time.monotonic() + timeout_ms / 1000.0
         while True:
-            end = self._reply_buffer.find(graphtec.CMD_ETX) + 1
-            if end:
-                reply = bytes(self._reply_buffer[:end])
-                del self._reply_buffer[:end]
+            reply = take_reply(self._reply_buffer)
+            if reply:
                 return reply
             if time.monotonic() >= deadline:
                 break
@@ -1173,10 +1206,8 @@ class WinUsbPrintTransport(Transport):
                 if self._overflowed:
                     self._overflowed = False
                     raise TransportError("The cutter sent an oversized reply without ETX.")
-                end = self._reply_buffer.find(graphtec.CMD_ETX) + 1
-                if end:
-                    reply = bytes(self._reply_buffer[:end])
-                    del self._reply_buffer[:end]
+                reply = take_reply(self._reply_buffer)
+                if reply:
                     return reply
                 if self._read_error is not None:
                     raise TransportError(f"Windows USB read failed: {self._read_error}") from self._read_error

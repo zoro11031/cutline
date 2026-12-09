@@ -8,11 +8,10 @@ import json
 from pathlib import Path
 import re
 import shutil
-import tempfile
 from typing import Sequence
 import zipfile
 
-from . import config, editor_model
+from . import config, editor_model, files
 
 MAX_IMPORT_ENTRIES = 1_000
 MAX_ENTRY_BYTES = 25 * 1024 * 1024
@@ -92,17 +91,7 @@ def save_to_library(
         **editor_model.project_document(project),
     }
 
-    content = json.dumps(data, indent=2, allow_nan=False) + "\n"
-    tmp_path = None
-    try:
-        with tempfile.NamedTemporaryFile(dir=folder, delete=False, mode="w", encoding="utf-8") as f:
-            tmp_path = Path(f.name)
-            f.write(content)
-        tmp_path.replace(target)
-    finally:
-        if tmp_path is not None:
-            tmp_path.unlink(missing_ok=True)
-    return target
+    return files.write(target, json.dumps(data, indent=2, allow_nan=False) + "\n")
 
 
 def list_entries(
@@ -216,17 +205,9 @@ def export_library(
     folder = library_dir(directory)
     archive_path = Path(archive_path).resolve()
     archive_path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = None
-    try:
-        with tempfile.NamedTemporaryFile(dir=archive_path.parent, suffix=".tmp", delete=False) as tmp:
-            tmp_path = Path(tmp.name)
-        with zipfile.ZipFile(tmp_path, "w", zipfile.ZIP_DEFLATED) as zf:
-            for path in sorted(folder.glob("*.json")):
-                zf.write(path, arcname=path.name)
-        tmp_path.replace(archive_path)
-    finally:
-        if tmp_path is not None:
-            tmp_path.unlink(missing_ok=True)
+    with files.replacing(archive_path) as temporary, zipfile.ZipFile(temporary, "w", zipfile.ZIP_DEFLATED) as zf:
+        for path in sorted(folder.glob("*.json")):
+            zf.write(path, arcname=path.name)
     return archive_path
 
 
@@ -268,22 +249,16 @@ def import_library(
                         continue
                 except (json.JSONDecodeError, ValueError):
                     continue
-                tmp_p = None
+                target = _free_import_name(folder / safe_name, content)
+                if target is None:
+                    continue
                 try:
-                    with tempfile.NamedTemporaryFile(dir=folder, delete=False, mode="wb") as tmp:
-                        tmp_p = Path(tmp.name)
-                        tmp.write(content)
-                    editor_model.load_project(tmp_p)
-                    target = _free_import_name(folder / safe_name, content)
-                    if target is None:
-                        continue
-                    tmp_p.replace(target)
-                    imported_count += 1
+                    with files.replacing(target) as temporary:
+                        temporary.write_bytes(content)
+                        editor_model.load_project(temporary)
                 except (OSError, ValueError):
                     continue
-                finally:
-                    if tmp_p is not None:
-                        tmp_p.unlink(missing_ok=True)
+                imported_count += 1
     except zipfile.BadZipFile as exc:
         raise ValueError("Not a valid library zip archive.") from exc
 

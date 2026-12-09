@@ -21,10 +21,9 @@ import platform
 import re
 import socket
 import sys
-import tempfile
 import threading
 
-from . import __version__, config
+from . import __version__, config, files
 
 _LOCK = threading.RLock()
 _RING_CAPACITY = 1500
@@ -363,15 +362,4 @@ def save_report(path: str | os.PathLike | None = None, *,
     )
     target.parent.mkdir(parents=True, exist_ok=True)
     text = format_report(extra=extra)
-    tmp = None
-    try:
-        with tempfile.NamedTemporaryFile(
-            mode="w", encoding="utf-8", dir=target.parent, suffix=".tmp", delete=False,
-        ) as stream:
-            tmp = pathlib.Path(stream.name)
-            stream.write(text)
-        tmp.replace(target)
-    finally:
-        if tmp is not None:
-            tmp.unlink(missing_ok=True)
-    return target
+    return files.write(target, text, private=True)

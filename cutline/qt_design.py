@@ -1945,10 +1945,10 @@ class Design(QWidget):
             self._persist_ui(units=unit)
 
     def _to_unit(self, mm: float) -> float:
-        return mm / 25.4 if self.unit == "in" else mm
+        return mm / design_tools.mm_per_unit(self.unit)
 
     def _from_unit(self, value: float) -> float:
-        return value * 25.4 if self.unit == "in" else value
+        return value * design_tools.mm_per_unit(self.unit)
 
     def _update_context_field_widths(self):
         if not hasattr(self, "context_fields"):

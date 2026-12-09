@@ -5,6 +5,8 @@ from dataclasses import dataclass
 from functools import lru_cache
 from io import BytesIO
 
+from .geometry import MM_PER_INCH
+
 FORMATS = ("PNG", "JPEG", "WEBP", "BMP", "TIFF", "GIF")
 # Studio's Place image formats, less WMF, which Pillow reads only on Windows.
 SUFFIXES = (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff", ".gif")
@@ -133,7 +135,7 @@ def load(path):
             dpi = source.info.get("dpi", (300, 300))
             ppi = dpi[0] if isinstance(dpi, tuple) and dpi and 72 <= dpi[0] <= 2400 else 300
             image = ImageOps.exif_transpose(source).convert("RGBA")
-            size_mm = tuple(edge * 25.4 / ppi for edge in image.size)
+            size_mm = tuple(edge * MM_PER_INCH / ppi for edge in image.size)
             image.thumbnail((MAX_EDGE, MAX_EDGE), Image.Resampling.LANCZOS)
             data = BytesIO()
             image.save(data, "PNG")

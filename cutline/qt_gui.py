@@ -674,7 +674,7 @@ class Window(QMainWindow):
         normal = page.section()
         cutter = normal.group("Cutter")
         self.cutter_box = cutter.parentWidget()
-        self.choose(cutter, "cutter", "Resolved cutter", DEVICES, "Silhouette Cameo 4", self.change_cutter)
+        self.choose(cutter, "cutter", "Resolved cutter", DEVICES, presets.DEFAULT_CUTTER, self.change_cutter)
         cutter.setRowVisible(self.controls["cutter"], False)
         self.cutter_model = cutter.choice("Cutter model", cutters.MODELS, cutters.AUTO, self.change_model)
         self.wireless_choices = {}
@@ -3288,15 +3288,7 @@ class Window(QMainWindow):
 
         def work():
             with self.open_link(connection, device) as cutter:
-                if cutter.can_read:
-                    state = cutter.status()
-                    if state != "ready":
-                        raise transport.TransportError(f"The cutter is not ready ({state}).")
-                if control is not None:
-                    return cutter.run(steps, wait_done=True, control=control)
-                if wait_done and cutter.can_read:
-                    return cutter.run(steps, wait_done=True)
-                return cutter.run(steps)
+                return transport.run_when_ready(cutter, steps, control=control, wait_done=wait_done)
 
         def done(sent, error):
             self.release_job()

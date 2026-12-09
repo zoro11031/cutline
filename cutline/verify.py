@@ -66,13 +66,7 @@ class Decoded:
         return out
 
     def path_bboxes(self) -> list[Rect]:
-        out = []
-        for p in self.paths:
-            xs = [x for x, _ in p]
-            ys = [y for _, y in p]
-            out.append(Rect(min(xs), min(ys), max(xs) - min(xs),
-                            max(ys) - min(ys)))
-        return out
+        return [Rect.around(p) for p in self.paths]
 
 
 def decode(stream: bytes) -> Decoded:

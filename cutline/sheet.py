@@ -40,7 +40,7 @@ import re
 import subprocess
 import tempfile
 
-from .geometry import Rect
+from .geometry import MM_PER_INCH, Rect
 from .regmarks import Marks
 
 # Enough to resolve a 0.5 mm line (about 4 px) without making a Letter page
@@ -268,7 +268,7 @@ def page_size_mm(pdf, page: int | None = None) -> tuple[float, float, int]:
     if rot % 180 == 90:
         w, h = h, w
     # pdfinfo reports points.
-    return w * 25.4 / 72.0, h * 25.4 / 72.0, pages
+    return w * MM_PER_INCH / 72.0, h * MM_PER_INCH / 72.0, pages
 
 
 def render(pdf, page: int = 1, dpi: int = DEFAULT_DPI, colour: bool = False):
@@ -321,7 +321,7 @@ def ink_blobs(image, window: Rect, dpi: int,
     square at 200 dpi is about 25k pixels - so a plain breadth-first scan
     is cheap enough and avoids a dependency.
     """
-    px = dpi / 25.4
+    px = dpi / MM_PER_INCH
     left = max(0, int(window.x * px))
     top = max(0, int(window.y * px))
     right = min(image.width, int(round(window.x2 * px)))
@@ -395,7 +395,7 @@ def best_blob(blobs: list[Rect], size_mm: float,
 
 def mark_ink_matches(image, box: Rect, dpi: int, ell=None) -> bool:
     """Distinguish the filled square and oriented L from same-size artwork."""
-    pixels = dpi / 25.4
+    pixels = dpi / MM_PER_INCH
     crop = image.crop(tuple(round(mm * pixels) for mm in (box.x, box.y, box.x2, box.y2)))
     width, height = crop.size
 
@@ -424,7 +424,7 @@ def measure_preview(pdf, marks, page=1, dpi=DEFAULT_DPI, *, orient_scm=False):
     image = render(pdf, page=page, dpi=dpi, colour=True)
     turn = 0
     if orient_scm:
-        nominal = tuple(edge * dpi / 25.4 for edge in (marks.sheet_w_mm, marks.sheet_h_mm))
+        nominal = tuple(edge * dpi / MM_PER_INCH for edge in (marks.sheet_w_mm, marks.sheet_h_mm))
 
         def matches(size):
             return all(abs(actual - expected) <= 1.5 for actual, expected in zip(size, nominal))

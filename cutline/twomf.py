@@ -17,13 +17,11 @@ from __future__ import annotations
 import dataclasses
 import json
 import math
-import os
 from pathlib import Path
-import tempfile
 import zipfile
 import zlib
 
-from . import graphtec, presets, toolpath
+from . import files, graphtec, presets, toolpath
 from .graphtec import CutSettings
 
 FORMAT = "cutline-2mf"
@@ -103,9 +101,7 @@ def write(path, studio3: bytes | None, materials, selected: str, project=None, *
         manifest["send"] = {"mode": send[0], "groups": [list(row) for row in send[1]]}
     path = Path(path)
     # Written beside the target and moved over it, so a failed save keeps the old file.
-    with tempfile.NamedTemporaryFile(dir=path.parent, suffix=".tmp", delete=False) as stream:
-        temp = Path(stream.name)
-    try:
+    with files.replacing(path) as temp:
         with zipfile.ZipFile(temp, "w", zipfile.ZIP_DEFLATED) as archive:
             archive.writestr(MANIFEST, json.dumps(manifest, indent=2) + "\n")
             if studio3 is not None:
@@ -115,9 +111,6 @@ def write(path, studio3: bytes | None, materials, selected: str, project=None, *
             for name, preset in zip(names, materials):
                 archive.writestr(name, json.dumps(dataclasses.asdict(preset), indent=2) + "\n")
         read(temp)  # Apply the same format and size checks before replacing an existing file.
-        os.replace(temp, path)
-    finally:
-        temp.unlink(missing_ok=True)
 
 
 def _fits(value, allowed) -> bool:

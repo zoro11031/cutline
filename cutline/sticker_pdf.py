@@ -8,6 +8,8 @@ import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from .geometry import MM_PER_INCH
+
 
 @lru_cache(maxsize=1)
 def _cairo():
@@ -34,7 +36,7 @@ def _cairo():
 
 def write(path, marks, images):
     lib = _cairo()
-    points_per_mm = 72 / 25.4
+    points_per_mm = 72 / MM_PER_INCH
     with ExitStack() as stack, TemporaryDirectory() as folder:
         def check(status):
             if status:

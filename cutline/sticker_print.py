@@ -7,10 +7,10 @@ from pathlib import Path
 import tempfile
 import zipfile
 
-from . import bundle, editor_model, job, regmarks, sticker_assets, sticker_pdf, template, vector_regions
+from . import bundle, editor_model, geometry, job, regmarks, sticker_assets, sticker_pdf, template, vector_regions
 
 _DPI = 300
-_SCALE = _DPI / 25.4
+_SCALE = _DPI / geometry.MM_PER_INCH
 _BLEED_SAMPLES = sorted(((x, y) for y in range(-3, 4) for x in range(-3, 4)),
                         key=lambda offset: offset[0] ** 2 + offset[1] ** 2)
 

@@ -243,7 +243,7 @@ class DesignWorkspace:
         self.knife = None
         self.eraser_stroke = []
         self.collapsed_groups = set()
-        self.cutter = cutter or graphtec.device_by_name("Silhouette Cameo 4")
+        self.cutter = cutter or graphtec.device_by_name(presets.DEFAULT_CUTTER)
         self.last_registration = project.registration or Registration.from_marks(
             regmarks.marks(project.width, project.height))
 
@@ -569,10 +569,10 @@ class DesignWorkspace:
             self.fit(None)
 
     def _to_unit(self, mm):
-        return mm / 25.4 if self.unit == 'in' else mm
+        return mm / design_tools.mm_per_unit(self.unit)
 
     def _from_unit(self, value):
-        return value * 25.4 if self.unit == 'in' else value
+        return value * design_tools.mm_per_unit(self.unit)
 
     def tool_options_bar(self):
         frame = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, css_classes=['scc-design-options'])

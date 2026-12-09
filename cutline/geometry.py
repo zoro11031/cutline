@@ -176,6 +176,14 @@ def sheet(name: str) -> Sheet:
 # A laid-out grid
 # --------------------------------------------------------------------------
 
+def cubic_point(p0, c1, c2, p3, t: float) -> tuple[float, float]:
+    """The point at *t* on the cubic Bezier from p0 to p3 with controls c1, c2."""
+    u = 1 - t
+    a, b, c, d = u * u * u, 3 * u * u * t, 3 * u * t * t, t * t * t
+    return (a * p0[0] + b * c1[0] + c * c2[0] + d * p3[0],
+            a * p0[1] + b * c1[1] + c * c2[1] + d * p3[1])
+
+
 @dataclasses.dataclass(frozen=True)
 class Rect:
     """An axis-aligned rectangle in mm, top-left origin."""
@@ -199,6 +207,12 @@ class Rect:
     def overlaps(self, other: "Rect", tol: float = 1e-9) -> bool:
         return (self.x < other.x2 - tol and other.x < self.x2 - tol
                 and self.y < other.y2 - tol and other.y < self.y2 - tol)
+
+    @classmethod
+    def around(cls, points) -> "Rect":
+        """The smallest rectangle holding every (x, y) in *points*."""
+        xs, ys = zip(*points)
+        return cls(min(xs), min(ys), max(xs) - min(xs), max(ys) - min(ys))
 
 
 # How each layout engine is named to a person, rather than by its id.

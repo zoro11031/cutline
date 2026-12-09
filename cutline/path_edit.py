@@ -15,6 +15,7 @@ import math
 from dataclasses import replace
 
 from . import editor_model as model
+from .geometry import cubic_point
 
 KAPPA = 0.5522847498  # handle length for a quarter circle, as a fraction of the radius
 EDITABLE_KINDS = ("Path", "Line", "Rectangle", "Rounded rectangle", "Ellipse")
@@ -181,9 +182,7 @@ def move_handle(nodes, i, side, position):
 
 
 def _point_on(curve, t):
-    a, c1, c2, b = curve
-    u = 1 - t
-    return tuple(u ** 3 * a[k] + 3 * u * u * t * c1[k] + 3 * u * t * t * c2[k] + t ** 3 * b[k] for k in (0, 1))
+    return cubic_point(*curve, t)
 
 
 def nearest_segment(nodes, position):

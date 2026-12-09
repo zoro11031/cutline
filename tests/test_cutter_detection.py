@@ -47,7 +47,7 @@ class TestExactEndpoint(unittest.TestCase):
 
     def test_wireless_discovery_does_not_open_transport(self):
         with mock.patch.object(ble, "discover", return_value=[("A", "CAMEO 4-1234")]), \
-             mock.patch.object(rfcomm, "paired_candidates", return_value=[]), \
+             mock.patch.object(rfcomm, "paired_by_connection", return_value=([], [])), \
              mock.patch.object(transport, "open_transport") as opened:
             choices = cutters.wireless_choices()
             self.assertEqual(cutters.auto_model(("ble", "A"), choices[("ble", "A")]).product_id, 0x1137)
@@ -57,8 +57,7 @@ class TestExactEndpoint(unittest.TestCase):
     def test_paired_classic_requires_current_presence(self):
         classic = bluetooth.Candidate("AA:BB:CC:00:11:22", "CAMEO 4-1234")
         with mock.patch.object(ble, "discover", return_value=[]) as discover, \
-             mock.patch.object(rfcomm, "paired_candidates",
-                               side_effect=lambda connected=False: [] if connected else [classic]):
+             mock.patch.object(rfcomm, "paired_by_connection", return_value=([classic], [])):
             self.assertEqual(cutters.wireless_choices(), {})
             discover.return_value = [("A", classic.name)]
             self.assertIn(("bluetooth", classic.identifier), cutters.wireless_choices())
@@ -70,7 +69,7 @@ class TestExactEndpoint(unittest.TestCase):
         headset = bluetooth.Candidate("AA:BB:CC:99:88:77", "Headphones")
         le = [("C0:BB:CC:00:11:22", "CAMEO 4-1234"), ("C0:00:00:00:00:01", "CAMEO 4-777")]
         with mock.patch.object(ble, "discover", return_value=le), \
-             mock.patch.object(rfcomm, "paired_candidates", return_value=[classic, headset]):
+             mock.patch.object(rfcomm, "paired_by_connection", return_value=([classic, headset], [classic, headset])):
             choices = cutters.wireless_choices()
         self.assertEqual(set(choices), {("bluetooth", "AA:BB:CC:00:11:22"), ("ble", "C0:00:00:00:00:01")})
         self.assertEqual(next(iter(choices)), ("bluetooth", "AA:BB:CC:00:11:22"))
@@ -87,7 +86,7 @@ class TestExactEndpoint(unittest.TestCase):
         endpoint = ("bluetooth", nearby.identifier)
         self.addCleanup(cutters.forget_nearby)
         with mock.patch.object(ble, "discover", return_value=[]), \
-             mock.patch.object(rfcomm, "paired_candidates", return_value=[]) as paired, \
+             mock.patch.object(rfcomm, "paired_by_connection", return_value=([], [])) as paired, \
              mock.patch.object(rfcomm, "nearby_candidates", return_value=[nearby]) as inquiry:
             self.assertEqual(cutters.wireless_choices(), {})
             self.assertEqual(inquiry.call_count, 0)
@@ -99,7 +98,7 @@ class TestExactEndpoint(unittest.TestCase):
             self.assertIsNone(cutters.detected_choice(choices, None))
             self.assertNotIn(endpoint, cutters.wireless_choices())       # no fresh evidence
             self.assertEqual(inquiry.call_count, 1)
-            paired.return_value = [nearby]                                 # now paired
+            paired.return_value = ([nearby], [nearby])                               # now paired
             self.assertEqual(list(cutters.wireless_choices()), [endpoint])
             self.assertFalse(cutters.unpaired(endpoint))
 
@@ -107,7 +106,7 @@ class TestExactEndpoint(unittest.TestCase):
         nearby = bluetooth.Candidate("AA:BB:CC:00:11:22", "CAMEO 4-1234")
         self.addCleanup(cutters.forget_nearby)
         with mock.patch.object(ble, "discover", return_value=[("C0:BB:CC:00:11:22", "CAMEO 4-1234")]), \
-             mock.patch.object(rfcomm, "paired_candidates", return_value=[]), \
+             mock.patch.object(rfcomm, "paired_by_connection", return_value=([], [])), \
              mock.patch.object(rfcomm, "nearby_candidates", return_value=[nearby]):
             self.assertEqual(list(cutters.wireless_choices(search=True)), [("bluetooth", nearby.identifier)])
 
@@ -118,7 +117,7 @@ class TestExactEndpoint(unittest.TestCase):
         self.addCleanup(cutters.close_held)
         link = mock.MagicMock(device=graphtec.device_by_name("Silhouette Cameo 4"))
         with mock.patch.object(ble, "discover", return_value=[]), \
-             mock.patch.object(rfcomm, "paired_candidates", return_value=[]), \
+             mock.patch.object(rfcomm, "paired_by_connection", return_value=([], [])), \
              mock.patch.object(rfcomm, "nearby_candidates", return_value=[nearby]):
             cutters.wireless_choices(search=True)
         for opens, still_unpaired in ((transport.TransportError("Could not pair"), True), (link, False)):
@@ -138,7 +137,7 @@ class TestExactEndpoint(unittest.TestCase):
         le = [("C0:BB:CC:00:11:22", "CAMEO 4-1234"), ("C0:00:00:00:00:09", "Headphones")]
         self.inquiry.return_value = [classic]
         with mock.patch.object(ble, "discover", return_value=le), \
-             mock.patch.object(rfcomm, "paired_candidates", return_value=[]) as paired:
+             mock.patch.object(rfcomm, "paired_by_connection", return_value=([], [])) as paired:
             choices = cutters.wireless_choices()
             self.assertIn(("bluetooth", classic.identifier), choices)
             self.assertNotIn(("ble", le[0][0]), choices)    # its LE twin gives way
@@ -147,11 +146,11 @@ class TestExactEndpoint(unittest.TestCase):
             cutters.wireless_choices()                     # the same cutter: not again
             self.assertEqual(self.inquiry.call_count, 1)
             cutters.forget_nearby()
-            paired.return_value = [classic]                # its Classic side is paired
+            paired.return_value = ([classic], [classic])              # its Classic side is paired
             cutters.wireless_choices()
             self.assertEqual(self.inquiry.call_count, 1)
         with mock.patch.object(ble, "discover", return_value=[le[1]]), \
-             mock.patch.object(rfcomm, "paired_candidates", return_value=[]):
+             mock.patch.object(rfcomm, "paired_by_connection", return_value=([], [])):
             cutters.wireless_choices()                     # not a cutter
         self.assertEqual(self.inquiry.call_count, 1)
 
@@ -159,7 +158,7 @@ class TestExactEndpoint(unittest.TestCase):
         # A cutter that really is LE-only: the search finds nothing, and the
         # 30 s refresh must not run a 13 s inquiry every time it hears it.
         with mock.patch.object(ble, "discover", return_value=[("C0:BB:CC:00:11:22", "CAMEO 5 ALPHA-1")]), \
-             mock.patch.object(rfcomm, "paired_candidates", return_value=[]):
+             mock.patch.object(rfcomm, "paired_by_connection", return_value=([], [])):
             for _ in range(3):
                 self.assertIn(("ble", "C0:BB:CC:00:11:22"), cutters.wireless_choices())
         self.assertEqual(self.inquiry.call_count, 1)
