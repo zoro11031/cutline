@@ -668,12 +668,17 @@ class PyUsbTransport(Transport):
         dev = getattr(self, "_dev", None)
         if dev is None:
             return
+        errors = (NotImplementedError, self._usb.USBError)
         try:
-            self._util.dispose_resources(dev)
+            try:
+                self._util.dispose_resources(dev)
+            except errors as exc:
+                _log.warning("releasing the USB device failed: %s", exc)
             if self._detached_driver:
-                dev.attach_kernel_driver(getattr(self, "_interface_number", 0))
-        except (NotImplementedError, self._usb.USBError):
-            pass
+                try:
+                    dev.attach_kernel_driver(getattr(self, "_interface_number", 0))
+                except errors as exc:
+                    _log.warning("reattaching the printer driver failed: %s", exc)
         finally:
             self._detached_driver = False
             self._dev = None

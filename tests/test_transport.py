@@ -272,6 +272,18 @@ class TestPyUsbInitAndCameo3(unittest.TestCase):
             dev.set_configuration.side_effect = set_cfg_side_effect
         return dev, cfg, out_ep, in_ep
 
+    def test_close_reattaches_the_printer_driver_after_a_failed_release(self):
+        dev, _cfg, _out, _in = self._fake_cameo3_device()
+        fake_usb, fake_core, fake_util = self._fake_usb_modules(dev)
+        fake_util.dispose_resources.side_effect = self.UsbError("busy")
+        cutter = transport.PyUsbTransport.__new__(transport.PyUsbTransport)
+        cutter._usb, cutter._util, cutter._dev = fake_core, fake_util, dev
+        cutter._detached_driver, cutter._interface_number = True, 0
+        with self.assertLogs("cutline.transport", "WARNING"):
+            cutter.close()
+        dev.attach_kernel_driver.assert_called_once_with(0)
+        self.assertIsNone(cutter._dev)
+
     def test_cameo3_reuses_active_configuration_without_redundant_set_configuration(self):
         dev, _cfg, _out, _in = self._fake_cameo3_device()
         fake_usb, fake_core, fake_util = self._fake_usb_modules(dev)

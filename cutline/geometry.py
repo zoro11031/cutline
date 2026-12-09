@@ -146,10 +146,20 @@ def card_label(name: str) -> str:
 CARD_ALIASES = {"mtg": "standard", "euro_poker": "standard", "mini_euro": "euro_mini"}
 
 
+class UnknownName(KeyError, ValueError):
+    """A card, sheet, cutter or preset name that is not known.
+
+    It is a KeyError for lookups and a ValueError for callers that report bad
+    input, and it reads as its message without KeyError's quotes."""
+
+    def __str__(self) -> str:
+        return str(self.args[0]) if self.args else ""
+
+
 def card(name: str) -> Card:
     key = CARD_ALIASES.get(name.lower(), name.lower())
     if key not in CARDS:
-        raise KeyError(
+        raise UnknownName(
             f"unknown card size {name!r}; known: {', '.join(sorted(CARDS))}")
     return CARDS[key]
 
@@ -158,7 +168,7 @@ def sheet(name: str) -> Sheet:
     for key, value in SHEETS.items():
         if key.lower() == name.lower():
             return value
-    raise KeyError(
+    raise UnknownName(
         f"unknown sheet {name!r}; known: {', '.join(SHEETS)}")
 
 

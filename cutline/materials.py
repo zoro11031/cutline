@@ -50,7 +50,6 @@ from __future__ import annotations
 import csv
 import dataclasses
 import pathlib
-import os
 import tempfile
 
 from . import config
@@ -131,23 +130,12 @@ class Material:
 
 
 def find_condition_csv() -> pathlib.Path | None:
-    """Find the user's chosen CSV, repo copy, or a copy in the app configuration directory."""
-    snapshot = config.CONFIG_DIR / "studio-materials" / "condition.csv"
-    if snapshot.is_file():
-        return snapshot
-    repo_copy = pathlib.Path(__file__).parent / "assets" / "condition.csv"
-    if repo_copy.is_file():
-        return repo_copy
-    selected = config.load_settings().get("material_csv")
-    roots = [config.CONFIG_DIR, pathlib.Path("/Applications/Silhouette Studio.app/Contents")]
-    if os.environ.get("ProgramFiles"):
-        roots.append(pathlib.Path(os.environ["ProgramFiles"]) / "Silhouette America" / "Silhouette Studio")
-    wine = pathlib.Path(os.environ.get("WINEPREFIX", pathlib.Path.home() / ".wine"))
-    roots.append(wine / "drive_c/Program Files/Silhouette America/Silhouette Studio")
-    paths = [pathlib.Path(selected).expanduser()] if isinstance(selected, str) and selected else []
-    for root in roots:
-        paths.extend((root / "condition.csv", root / "Resources/Resources/SPEC_S/condition.csv"))
-    return next((path for path in paths if path.is_file()), None)
+    """The imported Studio snapshot if there is one, else the bundled copy."""
+    for path in (config.CONFIG_DIR / "studio-materials" / "condition.csv",
+                 pathlib.Path(__file__).parent / "assets" / "condition.csv"):
+        if path.is_file():
+            return path
+    return None
 
 
 def select_condition_csv(path):

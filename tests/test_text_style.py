@@ -129,6 +129,14 @@ class TestTextToPathCommands(unittest.TestCase):
         self.assertEqual(released[1].text.path, ())
         self.assertEqual((released[1].x, released[1].y), (shapes[1].x, shapes[1].y))
 
+    def test_release_keeps_the_layer_name_and_lock(self):
+        from dataclasses import replace
+        text = replace(self.text, layer="Layer 2", name="Title", locked=True, action="Cut")
+        shapes, _ = design_text.set_on_path((self.guide, text), (0, 1))
+        released, _ = design_text.release_path(shapes, (1,))
+        kept = released[1]
+        self.assertEqual((kept.layer, kept.name, kept.locked, kept.action), ("Layer 2", "Title", True, "Cut"))
+
     def test_both_commands_say_what_to_select(self):
         with self.assertRaisesRegex(ValueError, "one text and the one line"):
             design_text.set_on_path((self.guide, self.text), (1,))

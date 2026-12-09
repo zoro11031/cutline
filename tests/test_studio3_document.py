@@ -395,3 +395,18 @@ class CutTest(unittest.TestCase):
     def test_line_key_is_studios_hex(self):
         self.assertEqual(W._line_key(STYLES[0].line_rgba), "1A66B2")      # Studio shows RGB(26, 102, 178)
         self.assertEqual(W._line_key((1, 0, 0, 0.5)), "FF0000")
+
+
+class TestTemplateChecks(unittest.TestCase):
+    def test_a_changed_template_is_a_format_error(self):
+        import pathlib
+        import tempfile
+        from cutline import studio3_document as sd
+        from cutline.studio3 import Studio3Error
+        data = bytearray(pathlib.Path(sd.TEMPLATE).read_bytes())
+        data[sd.ROOT_OBJ] ^= 0xFF
+        with tempfile.TemporaryDirectory() as folder:
+            path = pathlib.Path(folder) / "changed.studio3"
+            path.write_bytes(bytes(data))
+            with self.assertRaisesRegex(Studio3Error, "root object"):
+                sd._Template(path)

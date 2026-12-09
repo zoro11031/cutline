@@ -257,7 +257,12 @@ class BleTransport(Transport):
         try:
             return self._run(self._read(), timeout_ms / 1000, "reply")
         except TransportError:
-            self._buffer.clear()
+            # Notifications extend the buffer on the event loop, so clear it there.
+            runner = self._runner
+            if runner is not None and not runner.is_closed():
+                runner.call_soon_threadsafe(self._buffer.clear)
+            else:
+                self._buffer.clear()
             raise
 
     async def _shutdown(self):

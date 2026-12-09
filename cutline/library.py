@@ -145,7 +145,7 @@ def list_entries(
                 height=float(page[1]),
                 file_path=path,
             ))
-        except (OSError, ValueError, TypeError):
+        except (OSError, ValueError, TypeError, LookupError):
             continue
 
     return sorted(results, key=lambda e: (e.modified, e.name), reverse=True)
@@ -274,7 +274,9 @@ def import_library(
                         tmp_p = Path(tmp.name)
                         tmp.write(content)
                     editor_model.load_project(tmp_p)
-                    target = folder / safe_name
+                    target = _free_import_name(folder / safe_name, content)
+                    if target is None:
+                        continue
                     tmp_p.replace(target)
                     imported_count += 1
                 except (OSError, ValueError):
@@ -286,6 +288,18 @@ def import_library(
         raise ValueError("Not a valid library zip archive.") from exc
 
     return imported_count
+
+
+def _free_import_name(target: Path, content: bytes) -> Path | None:
+    """Where an imported design goes without replacing a local one: its own
+    name, or the name with a counter. None when an identical copy is there."""
+    candidate, counter = target, 1
+    while candidate.exists():
+        if candidate.read_bytes() == content:
+            return None
+        candidate = target.with_name(f"{target.stem}_{counter}{target.suffix}")
+        counter += 1
+    return candidate
 
 
 RECYCLE_BIN = "Recycle Bin"
@@ -339,10 +353,19 @@ def restore_entry(path: Path, directory: Path | None = None) -> Path:
 
 def empty_recycle_bin(directory: Path | None = None) -> int:
     """Delete everything in the Recycle Bin for good."""
-    removed = 0
+    removed, failed = 0, []
     for path in _bin(directory).glob("*.json"):
-        path.unlink()
+        try:
+            path.unlink()
+        except FileNotFoundError:
+            continue
+        except OSError as error:
+            failed.append(f"{path.stem} ({error.strerror or error})")
+            continue
         removed += 1
+    if failed:
+        raise OSError(f"Could not delete {len(failed)} design{'s' if len(failed) != 1 else ''}: "
+                      + ", ".join(failed))
     return removed
 
 

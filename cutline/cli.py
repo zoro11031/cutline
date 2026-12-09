@@ -701,11 +701,11 @@ def cmd_testcut(args):
 
 
 def _testcut(args, link, options):
-    device = graphtec.device_by_name(args.cutter or "Silhouette Cameo 4")
-    base = dataclasses.replace(presets.get(args.preset or config.DEFAULT_PRESET, device.name).cut_settings(), **advanced_settings(args))
-    sheet = geometry.sheet(args.sheet)
-    w, h = sheet.size(portrait=not args.landscape)
     try:
+        device = graphtec.device_by_name(args.cutter or "Silhouette Cameo 4")
+        preset = presets.get(args.preset or config.DEFAULT_PRESET, device.name)
+        base = dataclasses.replace(preset.cut_settings(), **advanced_settings(args))
+        w, h = geometry.sheet(args.sheet).size(portrait=not args.landscape)
         ts = testcut.build(
             device, base, forces=args.force, speeds=args.speed,
             passes=args.passes, depths=args.depth, size_mm=args.size,

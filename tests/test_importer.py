@@ -259,6 +259,38 @@ class TestSvgRefusals(unittest.TestCase):
             importer.load("/tmp/nothing.eps")
 
 
+class TestSvgInputThatIsNotRead(unittest.TestCase):
+    """Input the importer cannot follow is reported or refused, never dropped."""
+
+    def test_a_transform_that_is_not_read_is_reported(self):
+        for transform in ("matrix(2,0,0,2)", "scale(2", "scal(2)", "translate(10mm,0)"):
+            with self.subTest(transform=transform):
+                art = load_text(svg(f'<rect transform="{transform}" x="10" y="10" width="20" height="20"/>'))
+                self.assertTrue(any("transform" in w and transform in w for w in art.warnings), art.warnings)
+
+    def test_a_transform_that_is_read_is_not_reported(self):
+        art = load_text(svg('<rect transform="translate(5, 5) scale(2) rotate(10 1 1)" '
+                            'x="10" y="10" width="20" height="20"/>'))
+        self.assertFalse(any("transform" in w for w in art.warnings), art.warnings)
+
+    def test_a_clip_path_attribute_is_reported(self):
+        art = load_text(svg('<clipPath id="c"><rect width="10" height="10"/></clipPath>'
+                            '<rect clip-path="url(#c)" width="90" height="90"/>'))
+        self.assertTrue(any("clip-path" in w for w in art.warnings), art.warnings)
+
+    def test_deep_nesting_is_refused(self):
+        depth = importer.MAX_SVG_DEPTH + 10
+        body = "<g>" * depth + '<rect width="10" height="10"/>' + "</g>" * depth
+        with self.assertRaisesRegex(ImportError_, "nested"):
+            load_text(svg(body))
+
+    def test_coordinates_that_are_not_finite_are_refused(self):
+        for body in ('<rect transform="matrix(1e400 0 0 1 0 0)" width="10" height="10"/>',
+                     '<rect x="1e999" width="10" height="10"/>'):
+            with self.subTest(body=body), self.assertRaisesRegex(ImportError_, "finite"):
+                load_text(svg(body))
+
+
 class TestDxf(unittest.TestCase):
 
     def _dxf(self, entities, extra_header=""):
@@ -297,6 +329,43 @@ class TestDxf(unittest.TestCase):
             "  0\nLINE\n 10\n0.0\n 20\n0.0\n 11\n1.0\n 21\n0.0\n"),
             suffix=".dxf")
         self.assertIn("millimetres assumed", im.scale_note)
+
+    def test_an_lwpolyline_bulge_curves_the_segment_after_its_vertex(self):
+        # Group 42 is written only for a vertex that has a bulge, here the
+        # second one, so only the segment from (10, 0) to (10, 10) curves.
+        im = load_text(self._dxf(
+            "  0\nLWPOLYLINE\n 90\n3\n 70\n0\n"
+            " 10\n0.0\n 20\n0.0\n"
+            " 10\n10.0\n 20\n0.0\n 42\n1.0\n"
+            " 10\n10.0\n 20\n10.0\n"), suffix=".dxf")
+        top = max(y for _, y in im.paths[0].points)
+        points = [(x, top - y) for x, y in im.paths[0].points]
+        self.assertEqual(points[:2], [(0.0, 0.0), (10.0, 0.0)])
+        self.assertAlmostEqual(max(x for x, _ in points), 15.0, places=2)
+
+    def test_a_bad_number_in_a_polyline_is_refused(self):
+        for entities in (
+                "  0\nLWPOLYLINE\n 70\n0\n 10\nabc\n 20\n0.0\n 10\n5.0\n 20\n0.0\n",
+                "  0\nPOLYLINE\n 70\n0\n  0\nVERTEX\n 10\nabc\n 20\n0.0\n"
+                "  0\nVERTEX\n 10\n5.0\n 20\n0.0\n  0\nSEQEND\n",
+                "  0\nLINE\n 10\n0.0\n 20\nabc\n 11\n10.0\n 21\n0.0\n"):
+            with self.subTest(entities=entities[:20]), self.assertRaisesRegex(ImportError_, "abc"):
+                load_text(self._dxf(entities), suffix=".dxf")
+
+    def test_insunits_metres_and_feet_are_converted(self):
+        for code, mm in ((6, 1000.0), (2, 304.8)):
+            with self.subTest(code=code):
+                im = load_text(self._dxf(
+                    "  0\nLINE\n 10\n0.0\n 20\n0.0\n 11\n0.1\n 21\n0.0\n",
+                    extra_header=f"  9\n$INSUNITS\n 70\n{code}\n"), suffix=".dxf")
+                xs = [x for x, _ in im.paths[0].points]
+                self.assertAlmostEqual(max(xs) - min(xs), mm / 10, places=3)
+
+    def test_an_unknown_insunits_code_is_named(self):
+        im = load_text(self._dxf(
+            "  0\nLINE\n 10\n0.0\n 20\n0.0\n 11\n1.0\n 21\n0.0\n",
+            extra_header="  9\n$INSUNITS\n 70\n99\n"), suffix=".dxf")
+        self.assertIn("unknown $INSUNITS 99", im.scale_note)
 
     def test_a_file_with_no_entities_section_is_refused(self):
         with self.assertRaises(ImportError_):
