@@ -372,7 +372,6 @@ def registration_preamble(device: Device, mark_shape_mm: tuple[float, float] | N
             REGMARK_PREAMBLE[-1])
 
 
-
 # --------------------------------------------------------------------------
 # Media (Graphtec.py ~80-120)
 # --------------------------------------------------------------------------
@@ -788,6 +787,3 @@ class CutJob:
         return b"".join(s.data for s in self.plan(paths)
                         if s.kind == "write")
 
-    def stream_matrix(self, groups) -> bytes:
-        return b"".join(s.data for s in self.plan_matrix(groups)
-                        if s.kind == "write")

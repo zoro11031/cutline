@@ -414,3 +414,26 @@ class contextlib_exit:
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestDesktopCalibrationState(unittest.TestCase):
+    """What both desktop windows show for machine calibration, decided in one place."""
+
+    def test_unavailable_reason_checks_busy_model_and_connection_in_order(self):
+        reason = calibration.unavailable_reason
+        usb = ("usb", "cutter")
+        cameo = "Silhouette Cameo 4"
+        self.assertIn("Wait", reason(cameo, cameo, usb, None, busy=True))
+        self.assertIn("can't store", reason("Silhouette Curio", cameo, usb, None, busy=False))
+        self.assertEqual(reason(cameo, cameo, ("usb", ""), None, busy=False), "Connect a cutter to calibrate.")
+        self.assertEqual(reason(cameo, cameo, usb, None, busy=False), "")
+
+    def test_status_text_shows_stored_values_with_an_optional_prefix(self):
+        from cutline.desktop_help import MACHINE_CALIBRATION
+        cameo = "Silhouette Cameo 4"
+        stored = MachineCalibration(offset_x=10, offset_y=-2)
+        self.assertTrue(calibration.status_text(cameo, cameo, stored, prefix="In the cutter: ")
+                        .startswith("In the cutter: X "))
+        self.assertTrue(calibration.status_text(cameo, cameo, stored).startswith("X "))
+        self.assertEqual(calibration.status_text(cameo, cameo), MACHINE_CALIBRATION["status"])
+        self.assertEqual(calibration.status_text("Silhouette Curio", cameo), MACHINE_CALIBRATION["unsupported"])

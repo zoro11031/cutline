@@ -9,9 +9,8 @@ import threading
 import cairo
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango
 
-from . import config, design_text, design_tools, editor_model, geometry, graphtec, importer, linux_usb, path_edit, pixscan, presets, regmarks, sticker_assets, sticker_print, sticker_trace, template, transforms, twomf
-from .design_tools import (ALIGNMENT_ROWS, CLICK_PATH_TOOLS, COMMAND_ICONS, OBJECT_ICONS, ROTATE_MODES, SCALE_MODES,
-                           GTK_TOOL_GROUPS as TOOL_GROUPS, GTK_TOOL_KEYS as TOOL_KEYS, GTK_TOOL_NAMES as TOOL_NAMES,
+from . import config, design_text, design_tools, editor_model, geometry, graphtec, importer, linux_usb, path_edit, pixscan, presets, regmarks, sticker_assets, sticker_print, sticker_trace, transforms, twomf
+from .design_tools import (ALIGNMENT_ROWS, CLICK_PATH_TOOLS, COMMAND_ICONS, OBJECT_ICONS, GTK_TOOL_GROUPS as TOOL_GROUPS, GTK_TOOL_KEYS as TOOL_KEYS, GTK_TOOL_NAMES as TOOL_NAMES,
                            GTK_TOOLS as TOOLS, TRANSFORM_FIELDS, TRANSFORM_ICONS, TRANSFORM_MODES,
                            HANDLE_ROTATE_MODES, HANDLE_SCALE_MODES, RotationHandle, constrain_angle, contextual_hint, radius_at, radius_handle,
                            rotation_handle, scale_from_corner, segment_measurement, stretch_factor)
@@ -436,7 +435,7 @@ class DesignWorkspace:
         properties.append(inspector_scroll)
         self._user_split = self._ui_state['sidebar_split_user']
         default_pos = round(600 * self._ui_state['properties_ratio']) if self._user_split else 340
-        self.property_position = self.object_position = default_pos
+        self.property_position = default_pos
         self.dock = dock = Gtk.Paned(orientation=Gtk.Orientation.VERTICAL, position=self.property_position,
                          width_request=self._saved_sidebar_width,
                          css_classes=['scc-design-sidebar'],
@@ -1232,7 +1231,7 @@ class DesignWorkspace:
         rot_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, hexpand=True)
         rot_col.append(Gtk.Label(label='Rotation', xalign=0, css_classes=['dim-label', 'caption']))
         rot_col.append(_make_spin('rotation', 'Rotation (degrees)', rotation=True))
-        self.panel_transform_actions = row = Gtk.Box(spacing=4, margin_top=2)
+        row = Gtk.Box(spacing=4, margin_top=2)
         rot_col.append(row)
         self.transform_buttons = {
             action: self.icon_button(row, icon, lambda _button, command=action: self.transform_objects(command))

@@ -69,19 +69,6 @@ def action_label() -> str:
     return "Grant USB Access…" if can_install_via_pkexec() else "Set Up USB Access…"
 
 
-def rules_installed() -> bool:
-    """Return True if a system or distro-packaged rule file covers every known cutter."""
-    expected_lines = [line for line in udev_rules_text().splitlines() if line.strip()]
-    for path in (SYSTEM_RULES_PATH, PACKAGE_RULES_PATH):
-        try:
-            text = path.read_text(encoding="utf-8")
-        except OSError:
-            continue
-        if all(line in text for line in expected_lines):
-            return True
-    return False
-
-
 def _trigger_commands(*, sudo: bool = False) -> list[str]:
     prefix = "sudo " if sudo else ""
     return [

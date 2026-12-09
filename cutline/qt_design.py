@@ -12,19 +12,19 @@ from pathlib import Path
 from PySide6.QtCore import QEvent, QSignalBlocker, QPointF, QRect, QRectF, QSize, Qt, Signal, QTimer
 from PySide6.QtGui import (QAction, QBrush, QColor, QIcon, QImage, QKeySequence, QLinearGradient, QPainter, QPainterPath, QPen,
                            QPixmap, QPolygonF, QTransform)
-from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QApplication, QCheckBox, QColorDialog, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
+from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
                                QFileDialog, QFormLayout, QFrame, QGridLayout, QHBoxLayout, QInputDialog, QLabel, QLayout, QLineEdit, QListWidget,
                                QListWidgetItem, QMenu, QMessageBox, QPlainTextEdit, QSizePolicy, QSpinBox, QSplitter,
-                               QStackedWidget, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QToolButton, QVBoxLayout, QWidget, QWidgetAction)
+                               QStackedWidget, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QToolButton, QVBoxLayout, QWidget)
 
 from . import (config, design_text, design_tools, editor_model as model, geometry, graphtec, importer, path_edit, pixscan, presets, regmarks,
                transforms,
                sticker_assets,
-               sticker_print, sticker_trace, template, twomf)
+               sticker_print, sticker_trace, twomf)
 from .desktop_help import CONTROL_HELP, DESIGN_HELP
 from .design_tools import (ALIGNMENT_ROWS, CLICK_PATH_TOOLS, COMMAND_ICONS, DRAWING_TOOLS, OBJECT_ICONS,
                            IMAGE_EFFECTS, TRANSFORM_FIELDS, TRANSFORM_ICONS, TURN_RIGHT, WORKSPACE_KEYS, WORKSPACE_TOOLS, contextual_hint,
-                           grid_lines, guide_at, place_guide, radius_at, radius_handle, rotation_handle,
+                           grid_lines, guide_at, place_guide, radius_at, radius_handle, rotation_handle, ruler_scale,
                            scale_from_corner, segment_measurement, stretch_factor)
 from .qt_canvas import (SheetView, ZoomControls, draw_contours, draw_feed_arrow, draw_guides, draw_marks, draw_paper,
                         draw_path, pen, rect)
@@ -630,17 +630,7 @@ class Canvas(SheetView):
 
         scale = self.transform().m11()
         unit = self.design.unit
-        unit_mm = 25.4 if unit == "in" else 1.0
-        px_per_unit = scale * unit_mm
-        if unit == "in":
-            steps = (0.125, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0)
-            labels = (0.5, 1.0, 2.0, 5.0, 10.0, 20.0)
-        else:
-            steps = (1, 2, 5, 10, 20, 50, 100, 200)
-            labels = (5, 10, 20, 50, 100, 200, 500)
-        step = next((s for s in steps if s * px_per_unit >= 7), steps[-1])
-        label_every = next((s for s in labels if s * px_per_unit >= 48 and abs((s / step) - round(s / step)) < 1e-6),
-                           labels[-1])
+        unit_mm, step, label_every = ruler_scale(unit, scale)
         left = self.mapToScene(band, 0).x() / unit_mm
         top = self.mapToScene(0, band).y() / unit_mm
         right = self.mapToScene(view.width(), view.height()).x() / unit_mm
@@ -2994,7 +2984,6 @@ class Design(QWidget):
         gap = panel.form()
         self.replicate_gap = gap.number("Spacing (mm)", 1, 0, 1000, 0.5, 2)
         self.replicate_gap.setToolTip("The space Studio's presets leave between copies.")
-        spacing = lambda: self.replicate_gap.value()  # noqa: E731
         # Studio's presets, from the list GTK uses too, in one picker rather
         # than a wall of buttons.
         presets = panel.form()
@@ -3297,9 +3286,9 @@ class Design(QWidget):
         self.backward_action = self.command("Send Backward", lambda: self.reorder(-1))
         menu.addActions([self.forward_action, self.backward_action])
         menu.addSeparator()
-        self.layer_options_action = menu.addAction("Layer Options…", lambda: self.open_layer_options())
-        self.move_to_layer_action = menu.addAction("Move Selection to Current Layer", self.move_selection_to_layer)
-        self.delete_layer_action = menu.addAction("Delete Layer", self.delete_layer)
+        menu.addAction("Layer Options…", lambda: self.open_layer_options())
+        menu.addAction("Move Selection to Current Layer", self.move_selection_to_layer)
+        menu.addAction("Delete Layer", self.delete_layer)
         options.setMenu(menu)
         options.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         header.addWidget(options)
@@ -3518,17 +3507,6 @@ class Design(QWidget):
                     value.setValue(chosen[field])
         finally:
             self.loading = prev
-
-    @staticmethod
-    def transform_row(widgets):
-        group = QWidget()
-        row = QHBoxLayout(group)
-        row.setContentsMargins(0, 0, 0, 0)
-        row.setSpacing(4)
-        for widget in widgets:
-            row.addWidget(widget)
-        row.addStretch()
-        return group
 
     def color_field(self, form, label, channel):
         swatch = ColorSwatch(label)
@@ -4462,7 +4440,6 @@ class Design(QWidget):
         self.paste_front_action.setEnabled(bool(_clipboard))
         self.measured()
         self.group_button.setEnabled(units > 1)
-        has_selection = bool(indices)
         any_grouped = any(shapes[i].group for i in indices)
         show_selection_bar = units > 1 or any_grouped or can_trace or is_text
         self.selection_divider.setVisible(True)
@@ -4721,20 +4698,6 @@ class Design(QWidget):
         shapes = self.project.shapes
         pasted = model.paste(shapes, _clipboard, offset=not in_front)
         self.commit_shapes(pasted, range(len(shapes), len(pasted)))
-
-    def add_point(self, position, tolerance):
-        selection = self.selection()
-        if len(selection) != 1:
-            self.message("Select one outline, then double-click its edge to add a point.")
-            return
-        index = selection[0]
-        try:
-            shape, _vertex = model.insert_vertex(self.project.shapes[index], position, tolerance)
-        except ValueError as error:
-            self.message(str(error))
-            return
-        shapes = self.project.shapes
-        self.commit_shapes(shapes[:index] + (shape,) + shapes[index + 1:], (index,))
 
     def measurement(self):
         if not self.canvas.measure:

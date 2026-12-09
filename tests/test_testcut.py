@@ -10,8 +10,7 @@ import dataclasses
 import unittest
 from unittest import mock
 
-from cutline import (geometry, graphtec, job as job_mod, presets,
-                         testcut, verify)
+from cutline import (graphtec, job as job_mod, testcut, verify)
 from cutline.graphtec import CutSettings
 
 

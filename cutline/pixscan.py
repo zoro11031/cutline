@@ -74,10 +74,6 @@ class Mat:
     lines: tuple[Line, ...]
 
     @property
-    def photo_lines(self) -> tuple[Line, ...]:
-        return tuple(line for line in self.lines if line.name.startswith("photo_"))
-
-    @property
     def photo_size(self) -> tuple[float, float]:
         top = next(line for line in self.lines if line.name == "photo_top")
         side = next(line for line in self.lines if line.name == "photo_right")
@@ -95,7 +91,7 @@ class Mat:
         bars: dict[tuple[str, float], list] = {}
         names: dict[tuple[str, float], list] = {}
         for line in self.lines:
-            (x1, y1), (x2, y2) = line.start, line.end
+            (x1, y1), (x2, _y2) = line.start, line.end
             key = ("x", x1) if x1 == x2 else ("y", y1)
             along = 1 if key[0] == "x" else 0
             for a, b in line.bars():

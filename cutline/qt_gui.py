@@ -14,7 +14,7 @@ from PySide6.QtCore import QEvent, QPoint, Qt, QTimer
 from PySide6.QtGui import QIcon, QKeySequence
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFileDialog, QGroupBox, QHBoxLayout, QInputDialog, QMenu,
                                QMainWindow, QMessageBox, QPlainTextEdit, QPushButton,
-                               QSizePolicy, QSplitter, QStackedWidget, QStyle, QTabWidget, QToolButton, QVBoxLayout,
+                               QSizePolicy, QSplitter, QStackedWidget, QStyle, QToolButton, QVBoxLayout,
                                QWidget)
 
 from . import (actions, bluetooth, bundle, config, confirmation, corner_test, debug_log, editor_model, geometry, graphtec, importer, job,
@@ -589,7 +589,7 @@ class Window(QMainWindow):
         self.choose(layout, "portrait", "Orientation", {"best": "Best fit", True: "Portrait", False: "Landscape"})
         self.choose(layout, "card", "Card size", {key: geometry.card_label(key) for key in sorted(geometry.CARDS)},
                     config.DEFAULT_CARD)
-        self.layout_advanced = advanced = page.advanced()
+        advanced = page.advanced()
         format_options = advanced.group("Cut layout")
         self.choose(format_options, "engine", "Layout engine", {"scm": "Silhouette Card Maker", "centered": "Centered grid"})
         self.choose(format_options, "mode", "Cut mode", dict(zip(template.MODES, ("Rounded", "Square", "Cross-cuts"))))
@@ -624,7 +624,7 @@ class Window(QMainWindow):
         self.sheet_page_label = form.labelForField(self.sheet_page_number)
         self.measure_button = form.push("Check PDF Marks", self.measure_sheet)
         self.sheet_form = form
-        self.sheet_result_form = result = page.group("PDF registration check")
+        result = page.group("PDF registration check")
         self.sheet_result_box = result.parentWidget()
         self.sheet_result = result.note("Not measured")
         scan = page.group("Last cutter scan")
@@ -671,7 +671,7 @@ class Window(QMainWindow):
 
     def send_page(self):
         page = Page()
-        self.send_normal = normal = page.section()
+        normal = page.section()
         cutter = normal.group("Cutter")
         self.cutter_box = cutter.parentWidget()
         self.choose(cutter, "cutter", "Resolved cutter", DEVICES, "Silhouette Cameo 4", self.change_cutter)
@@ -718,7 +718,6 @@ class Window(QMainWindow):
 
         self.material_guide = button("Dial In a Material…", self.open_material_guide, role="secondary")
         settings = normal.group("Cut Settings", action=self.material_guide)
-        self.cut_form = settings
         self.settings_box = settings.parentWidget()
         self.blade["holder"] = settings.holders(self.rebuild)
         self.tool_picker = settings.choice("Blade", (), changed=self.change_tool_selection)
@@ -1303,24 +1302,19 @@ class Window(QMainWindow):
         if not action:
             return
         restore = action == "restore"
-        title = "Revert to Default" if restore else "Delete Preset"
-        prompt = (f"Remove your saved changes to ‘{name}’ and restore the original settings?"
-                  if restore else f"Delete the saved preset ‘{name}’?")
-
-        if not self.confirm(title, prompt,
-                            confirm_label="Revert" if restore else "Delete Preset", destructive=True):
+        prompt = presets.removal_prompt(name, action)
+        if not self.confirm(prompt.title, prompt.body, confirm_label=prompt.confirm, destructive=True):
             return
         if not presets.delete_preset(name, cutter):
             self.message(f"Could not remove ‘{name}’.")
             return
         if not restore:
             config.set_preset_tested(name, False)
-        self.holder_state.drafts = {slot: (preset, settings) for slot, (preset, settings)
-                                    in self.holder_state.drafts.items() if preset.name != name}
+        self.holder_state.forget(name)
         self.refresh_preset_choices()
         self.load_materials()
         self.load_preset()
-        self.message(f"Restored ‘{name}’." if restore else f"Deleted ‘{name}’.")
+        self.message(prompt.done)
 
     def save_preset(self, name=None):
         if self.settings_locked():
@@ -1449,30 +1443,13 @@ class Window(QMainWindow):
 
     def machine_calibration_reason(self, connection=None):
         connection = self.connection() if connection is None else connection
-        if self.busy or self.settings_locked():
-            return "Wait for the current cutter action to finish."
-        if self.cutter_model.currentData() in cutters.LEGACY:
-            return f"{self.cutter_model.currentData()} can't store a calibration yet."
-        device = graphtec.device_by_name(self.choice("cutter"))
-        errors = machine_calibration.machine_errors(device, True)
-        if errors:
-            return errors[0]
-        if not connection[1]:
-            return "Connect a cutter to calibrate."
-        wireless = cutters.wireless_refusal(connection, self.verified_wireless)
-        if wireless:
-            return wireless
-        return ""
+        return machine_calibration.unavailable_reason(
+            self.cutter_model.currentData(), self.choice("cutter"), connection, self.verified_wireless,
+            busy=bool(self.busy or self.settings_locked()))
 
     def format_machine_status(self, stored=None):
-        if stored is not None:
-            (ox, oy) = stored.offset_mm
-            return f"In the cutter: X {ox:+.2f} mm, Y {oy:+.2f} mm. Distance: {stored.describe_rulers()}."
-        device = graphtec.device_by_name(self.choice("cutter"))
-        if (self.cutter_model.currentData() in cutters.LEGACY
-                or not machine_calibration.can_calibrate(device)):
-            return MACHINE_CALIBRATION["unsupported"]
-        return MACHINE_CALIBRATION["status"]
+        return machine_calibration.status_text(self.cutter_model.currentData(), self.choice("cutter"), stored,
+                                               prefix="In the cutter: ")
 
     def reset_machine_calibration_status(self):
         self._machine_cal = None
@@ -2238,7 +2215,6 @@ class Window(QMainWindow):
         self.update_enabled_fields()
         self.update_stages(rebuild=False)
         self.correct_detected_depth()
-        previous = self.job
         self.job = None
         problems = []
         title = "Layout checked"
@@ -2386,7 +2362,6 @@ class Window(QMainWindow):
         if self.loading or "Send" not in self.pages:
             return
         target = self.review_tab()
-        index = self.tabs.currentIndex()
         self.cutter_box.setVisible(not self.tuning or not bool(self.connection()[1]))
         # Cutter model matters only when no cutter is chosen (prepare for a
         # model) or when one was forced; on Auto with a cutter chosen it
@@ -2434,8 +2409,8 @@ class Window(QMainWindow):
         self.send_button.setVisible(at_send)
         self.scan_button.setVisible(not self.tuning and bool(self.job and self.job.registration_steps()))
         self.corner_button.setVisible(not self.tuning)
-        for button in (self.pause_cut, self.cancel_cut):
-            button.setVisible(control is not None)
+        for control_button in (self.pause_cut, self.cancel_cut):
+            control_button.setVisible(control is not None)
         if control is not None:
             state = control.state
             if state == "pausing":

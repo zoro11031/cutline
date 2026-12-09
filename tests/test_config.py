@@ -2,7 +2,6 @@
 
 import argparse
 import json
-import math
 import tempfile
 import unittest
 from pathlib import Path
@@ -190,25 +189,32 @@ class TestBladePresets(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "already exists"):
             presets.save_tested_settings(name.upper(), tested, "Silhouette Cameo 4")
 
-    def test_is_deletable_and_delete_preset(self):
+    def test_removal_action_and_delete_preset(self):
         name = presets.STARTING_NAME
-        self.assertFalse(presets.is_deletable(name))
+        self.assertFalse(presets.removal_action(name))
         self.assertFalse(presets.delete_preset(name))
 
         custom = presets.save_blade_settings(name, force=20, speed=10, passes=1, depth=2,
                                              new_name="Deletable Custom")
-        self.assertTrue(presets.is_deletable("Deletable Custom"))
+        self.assertTrue(presets.removal_action("Deletable Custom"))
         self.assertEqual(presets.removal_action("Deletable Custom"), "delete")
         self.assertTrue(presets.delete_preset("Deletable Custom"))
         self.assertFalse(custom.exists())
-        self.assertFalse(presets.is_deletable("Deletable Custom"))
+        self.assertFalse(presets.removal_action("Deletable Custom"))
 
         override = presets.save_blade_settings(name, force=29, speed=12, passes=2, depth=4)
-        self.assertTrue(presets.is_deletable(name))
+        self.assertTrue(presets.removal_action(name))
         self.assertEqual(presets.removal_action(name), "restore")
         self.assertTrue(presets.delete_preset(name))
         self.assertFalse(override.exists())
-        self.assertFalse(presets.is_deletable(name))
+        self.assertFalse(presets.removal_action(name))
+
+    def test_removal_prompt_names_the_action_for_both_windows(self):
+        delete = presets.removal_prompt("Card", "delete")
+        self.assertEqual((delete.title, delete.confirm, delete.done), ("Delete Preset", "Delete Preset", "Deleted ‘Card’."))
+        restore = presets.removal_prompt("Card", "restore")
+        self.assertEqual((restore.title, restore.confirm, restore.done), ("Revert to Default", "Revert", "Restored ‘Card’."))
+        self.assertIn("restore the original settings", restore.body)
 
     def test_factory_and_same_named_personal_preset_are_updated_and_removed_independently(self):
         factory = presets.Preset("Sample", "", "silhouette", {"force": 12}, factory_id="sample")

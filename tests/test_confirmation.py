@@ -2,7 +2,7 @@ from pathlib import Path
 import tempfile
 import unittest
 from unittest import mock
-from cutline import config, confirmation, geometry, graphtec, job, presets
+from cutline import config, confirmation, job, presets
 
 
 class TestConfirmation(unittest.TestCase):

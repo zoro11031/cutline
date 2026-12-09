@@ -377,9 +377,4 @@ def write_proof(path, sheet: TestSheet, sheet_w_mm: float,
                    f'font-family="sans-serif" font-size="2.2" '
                    f'fill="#444444">F{s.force} S{s.speed} x{s.passes}'
                    f'{f" D{s.depth}" if s.depth is not None else ""}</text>')
-    out.append('</svg>')
-    text = "\n".join(out) + "\n"
-    if path is not None:
-        with open(path, "w", encoding="utf-8") as fh:
-            fh.write(text)
-    return text
+    return template.finish_svg(out, path)

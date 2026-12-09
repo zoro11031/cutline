@@ -20,9 +20,6 @@ DETECTION_ERROR = 255
 MANUAL_DEPTH = -1
 
 
-SECOND_HOLDER_BLADES = {"rotary": "Rotary blade", "kraft-3mm": "Kraft blade (3 mm)"}
-
-
 def tool_choices(device):
     """Blade names shown in the picker for the selected cutter."""
     options = {"": "Detect automatically"}

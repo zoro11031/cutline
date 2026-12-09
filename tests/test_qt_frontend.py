@@ -34,8 +34,8 @@ try:
     from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
     from PySide6.QtGui import QColor, QImage, QPalette, QWheelEvent
     from PySide6.QtTest import QTest
-    from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QDialog, QDialogButtonBox, QFileDialog, QLabel,
-                                   QInputDialog, QMenu, QPlainTextEdit, QPushButton)
+    from PySide6.QtWidgets import (QApplication, QDialog, QDialogButtonBox, QFileDialog, QLabel,
+                                   QInputDialog, QMenu, QPushButton)
     from cutline import qt_gui
 except ImportError:
     qt_gui = None
@@ -1664,7 +1664,6 @@ class TestQtFrontend(unittest.TestCase):
             self.assertIn(material.name, presets.all_presets())
 
     def test_colour_groups_travel_in_a_2mf_and_come_back(self):
-        from cutline import twomf
         window = self.window
         project = editor_model.Project(279.4, 215.9, (
             editor_model.Shape("Rectangle", 20, 20, 30, 30, stroke="#ff0000"),
@@ -1920,7 +1919,7 @@ class TestQtFrontend(unittest.TestCase):
         window.guide_apply.click()
         self.assertEqual([window.blade[field].value() for field in ("force", "speed", "depth", "passes")],
                          [25, 25, 7, 1])
-        trial = window.guide.prepare(window.connection(), window.job_options(), window.job, "square")
+        window.guide.prepare(window.connection(), window.job_options(), window.job, "square")
         fake = mock.MagicMock()
         fake.__enter__.return_value = fake
         fake.can_read = True
@@ -2063,7 +2062,6 @@ class TestQtFrontend(unittest.TestCase):
         window = self.window
         window.show()
         self.app.processEvents()
-        original = window.job
         window.open_material_guide()
         self.app.processEvents()
         first = window.preview.trial.sheet.extent()
@@ -3120,7 +3118,6 @@ class TestQtDesignEditor(unittest.TestCase):
         design.layer_details.hide()
 
     def test_layer_options_eye_and_delete_work_on_the_layer_not_its_objects(self):
-        from PySide6.QtCore import Qt
         design = self.editor(editor_model.Project(279.4, 215.9, (editor_model.Shape("Rectangle", 20, 20, 30, 30),
                                                                  editor_model.Shape("Ellipse", 80, 20, 30, 30))))
         design.open_layer_options("Layer 1")
@@ -4689,8 +4686,6 @@ class TestQtDesignEditor(unittest.TestCase):
 
     def test_third_pass_toolbar_compactness_splitter_behavior_page_focus_and_precision(self):
         # Row 0 of the panel is the layer the objects sit in, as in Illustrator's Layers panel.
-        from PySide6.QtCore import Qt
-        from PySide6.QtGui import QKeyEvent
         from cutline import config, qt_design
 
         shapes = (

@@ -1,7 +1,7 @@
 """Resolve installed fonts with Pango and flatten their Cairo outlines."""
 
 from contextlib import ExitStack
-from ctypes import CDLL, POINTER, Structure, Union, byref, c_char_p, c_double, c_float, c_int, c_uint, c_void_p
+from ctypes import CDLL, POINTER, Structure, Union, byref, c_char_p, c_double, c_float, c_int, c_void_p
 from dataclasses import replace
 from functools import lru_cache
 import math

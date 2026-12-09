@@ -274,7 +274,6 @@ WORKSPACE_TOOLS = tuple(tool for _title, group in WORKSPACE_TOOL_GROUPS for tool
 WORKSPACE_TOOL_NAMES = tuple(tool.name for tool in WORKSPACE_TOOLS)
 WORKSPACE_KEYS = {ord(tool.shortcut): index for index, tool in enumerate(WORKSPACE_TOOLS) if tool.shortcut}
 DRAWING_TOOLS = (*KINDS, "Regular Polygon", "Polygon", "Curve", "Arc", "Freehand", "Smooth Freehand", "Type")
-DRAG_SHAPE_TOOLS = (*KINDS, "Regular Polygon", "Arc")
 
 OBJECT_ICONS = {tool.name: tool for tool in TOOLS if tool.name in (*KINDS, "Polygon")}
 OBJECT_ICONS.update(Path=COMMAND_ICONS["path"], Compound=COMMAND_ICONS["group"],
@@ -528,6 +527,24 @@ def grid_lines(width, height, spacing, divisions=1, style="square"):
         if y < height:
             lines.append(((0.0, y), (width, y), tick % divisions == 0))
     return lines
+
+
+def ruler_scale(unit, pixels_per_mm):
+    """Ruler ticks for a zoom: (mm per unit, tick step, label step), in units.
+    Ticks sit at least 7 px apart and labels at least 48 px, on a multiple of
+    the tick step."""
+    unit_mm = 25.4 if unit == "in" else 1.0
+    px_per_unit = pixels_per_mm * unit_mm
+    if unit == "in":
+        steps = (0.125, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0)
+        labels = (0.5, 1.0, 2.0, 5.0, 10.0, 20.0)
+    else:
+        steps = (1, 2, 5, 10, 20, 50, 100, 200)
+        labels = (5, 10, 20, 50, 100, 200, 500)
+    step = next((s for s in steps if s * px_per_unit >= 7), steps[-1])
+    label_every = next((s for s in labels if s * px_per_unit >= 48 and abs((s / step) - round(s / step)) < 1e-6),
+                       labels[-1])
+    return unit_mm, step, label_every
 
 
 def guide_at(guides, point, tolerance):

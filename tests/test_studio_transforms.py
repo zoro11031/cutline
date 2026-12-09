@@ -2,7 +2,6 @@
 
 import base64
 import io
-import math
 import unittest
 
 from cutline import editor_model as model, transforms

@@ -242,7 +242,7 @@ def write_svg(path, grid: Grid, paths, mode: str = ROUNDED,
     # rescaling the template.
     out.append(f'  <title>Cutline {grid.describe()}</title>')
     desc = [grid.describe(), f"mode {mode}", f"radius {radius:g} mm",
-            f"1 user unit = 1 mm"]
+            "1 user unit = 1 mm"]
     if mk is not None:
         desc.append(mk.describe())
     if note:
@@ -295,17 +295,21 @@ def write_svg(path, grid: Grid, paths, mode: str = ROUNDED,
             out.append(f'    <path d="'
                        f'{_svg_rounded_path(rect, radius if mode == ROUNDED else 0.0)}"/>')
     out.append('  </g>')
-    out.append('</svg>')
-    text = "\n".join(out) + "\n"
-    if path is not None:
-        with open(path, "w", encoding="utf-8") as fh:
-            fh.write(text)
-    return text
+    return finish_svg(out, path)
 
 
 # --------------------------------------------------------------------------
 # DXF
 # --------------------------------------------------------------------------
+
+def finish_svg(out: list[str], path=None) -> str:
+    """Close an SVG built as a list of lines, write it to *path* if given, and return the text."""
+    text = "\n".join([*out, "</svg>"]) + "\n"
+    if path is not None:
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(text)
+    return text
+
 
 def _dxf_pair(code: int, value) -> str:
     return f"{code:>3}\n{value}\n"

@@ -6,8 +6,8 @@ from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRectF, QSize, Qt, 
 from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPalette, QPen, QPixmap, QPolygonF, QWheelEvent
 from PySide6.QtWidgets import (QAbstractScrollArea, QAbstractSpinBox, QApplication, QBoxLayout, QButtonGroup, QCheckBox,
                                QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QFrame, QGridLayout, QGroupBox, QHBoxLayout, QLayout,
-                               QLabel, QLineEdit, QMenu, QMenuBar, QPushButton, QScrollArea, QSizePolicy, QSlider, QSpinBox, QStackedWidget, QStyle,
-                               QStyleOptionToolButton, QStylePainter, QTabBar, QToolButton, QVBoxLayout, QWidget,
+                               QLabel, QLineEdit, QMenu, QMenuBar, QPushButton, QScrollArea, QSizePolicy, QSlider, QSpinBox, QStyle,
+                               QStyleOptionToolButton, QStylePainter, QToolButton, QVBoxLayout, QWidget,
                                QWidgetAction)
 
 from .design_tools import WORKSPACE_TOOL_GROUPS as TOOL_GROUPS, WORKSPACE_TOOL_NAMES as TOOL_NAMES, \
@@ -1602,9 +1602,6 @@ class OriginGrid(QWidget):
         if emit:
             self.picked.emit(x, y)
 
-    def active_origin(self):
-        return self._active
-
     def paintEvent(self, _event):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -1739,9 +1736,6 @@ class Inspector(QFrame):
             section = self._sections[key]
             QTimer.singleShot(0, self, lambda: self.pages.ensureWidgetVisible(section, 0, 0))
         self.changed.emit()
-
-    def is_window(self, key):
-        return key in self._dialogs
 
     def window(self, key):
         return self._dialogs.get(key)

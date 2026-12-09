@@ -559,7 +559,7 @@ class TestDesignWorkspace(unittest.TestCase):
             self.assertEqual(win.design.project.layers, project.layers, "Design's Open takes a .2mf")
 
     def test_colour_groups_travel_in_a_2mf_and_come_back(self):
-        from cutline import actions, twomf
+        from cutline import actions
         win = self.make_window()
         project = editor_model.Project(279.4, 215.9, (
             editor_model.Shape('Rectangle', 20, 20, 30, 30, stroke='#ff0000'),
@@ -2246,7 +2246,6 @@ class TestDesignWorkspace(unittest.TestCase):
         win.preview.fit()
         self.assertEqual(win.preview_zoom.get_text(), f'{fitted}%')
 
-        original = win.job
         win.open_material_guide()
         first = win.preview.trial.sheet.extent()
         self.assertEqual(win.preview_title.get_text(), 'Material test sheet')

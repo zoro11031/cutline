@@ -383,8 +383,22 @@ def removal_action(name: str, cutter=DEFAULT_CUTTER) -> str:
     return "restore" if name in _catalog_entries(cutter, include_user=False) else "delete"
 
 
-def is_deletable(name: str, cutter=DEFAULT_CUTTER) -> bool:
-    return bool(removal_action(name, cutter))
+@dataclasses.dataclass(frozen=True)
+class RemovalPrompt:
+    """The confirmation for removing a preset, and what to say once it is done."""
+    title: str
+    body: str
+    confirm: str
+    done: str
+
+
+def removal_prompt(name: str, action: str) -> RemovalPrompt:
+    """Wording for removal_action's "restore" or "delete", shared by both windows."""
+    if action == "restore":
+        return RemovalPrompt("Revert to Default",
+                             f"Remove your saved changes to ‘{name}’ and restore the original settings?",
+                             "Revert", f"Restored ‘{name}’.")
+    return RemovalPrompt("Delete Preset", f"Delete the saved preset ‘{name}’?", "Delete Preset", f"Deleted ‘{name}’.")
 
 
 def delete_preset(name: str, cutter=DEFAULT_CUTTER) -> bool:
