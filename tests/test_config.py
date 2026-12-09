@@ -19,6 +19,20 @@ class TestConfig(unittest.TestCase):
         self.patch.start()
         self.addCleanup(self.patch.stop)
 
+    def test_a_damaged_settings_file_is_set_aside_before_a_save_replaces_it(self):
+        damaged = '{"cut_offset_mm": [1.5, -0.5], "tested_presets": ['
+        config.settings_path().write_text(damaged)
+        self.assertEqual(config.load_settings(), {})
+        config.remember_save_folder(self.config_dir)
+        kept = config.settings_path().with_name("settings.json.bad")
+        self.assertEqual(kept.read_text(), damaged)
+        self.assertIn("last_save_folder", json.loads(config.settings_path().read_text()))
+
+    def test_settings_that_are_not_an_object_are_set_aside(self):
+        config.settings_path().write_text("[1, 2]")
+        self.assertEqual(config.load_settings(), {})
+        self.assertTrue(config.settings_path().with_name("settings.json.bad").is_file())
+
     def test_recent_designs_are_newest_first_unique_and_still_on_disk(self):
         files = [self.config_dir / f'design{n}.scc-template' for n in range(12)]
         for path in files:

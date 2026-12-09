@@ -33,6 +33,7 @@ import dataclasses
 import math
 
 from . import toolpath
+from .geometry import UnknownName
 
 # --------------------------------------------------------------------------
 # Framing (Graphtec.py 172-195)
@@ -176,7 +177,7 @@ def device_by_name(name: str) -> Device:
     for d in DEVICES:
         if d.name.lower().replace("-", " ") == want:
             return d
-    raise KeyError(f"unknown cutter {name!r}; known: "
+    raise UnknownName(f"unknown cutter {name!r}; known: "
                    + ", ".join(d.name for d in DEVICES))
 
 
@@ -702,6 +703,11 @@ class CutJob:
             # two scan writes and its registered cut window.
             preamble = registration_preamble(self.device, self.mark_shape_mm)
             scan = auto_regmark_search_mm(self.reg_length_mm, self.reg_width_mm, 5.9, 5.9)
+            # Without Track Enhancing the stream starts at TG1 FN0, as in
+            # Studio's 2026-11-17 capture (FINDINGS, retired), with no ESC EOT
+            # before it. That capture listed the ETX-terminated commands, so
+            # it does not show whether Studio sent ESC EOT first. Registered
+            # cuts from this sequence worked on 2026-11-24 (docs/status.md).
             steps = []
             if track_enhancing:
                 tool = Tool(clamped.holder)

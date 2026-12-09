@@ -324,14 +324,12 @@ def set_on_path(shapes, selection, offset=0.0, start=0.0):
 
 def release_path(shapes, selection):
     """Studio's Release Path: the text goes back to an ordinary line of text
-    where it was, keeping its action, colours, group, and holder."""
+    where it was, keeping everything else about the object."""
     if len(selection) != 1 or not shapes[selection[0]].text or not shapes[selection[0]].text.path:
         raise ValueError("Select text that is set on a path.")
     index = selection[0]
     old = shapes[index]
-    updated = shape(replace(old.text, path=()), old.x, old.y, None)
-    updated = replace(updated, x=old.x, y=old.y, action=old.action, stroke=old.stroke, fill=old.fill,
-                      group=old.group, holder=old.holder)
+    updated = shape(replace(old.text, path=()), old.x, old.y, old)
     return shapes[:index] + (updated,) + shapes[index + 1:], (index,)
 
 

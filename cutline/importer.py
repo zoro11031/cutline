@@ -48,6 +48,7 @@ INKSCAPE_MARK_IDS = ("regmark-tl", "regmark-tr", "regmark-bl", "regmark-br")
 
 MAX_SVG_BYTES = 50 * 1024 * 1024
 MAX_SVG_NODES = 100_000
+MAX_SVG_DEPTH = 200  # nested elements; deeper files would exhaust Python's recursion limit
 _UNSAFE_XML_DTD = re.compile(r"<!ENTITY\b|<!DOCTYPE\b[^>]*\[", re.IGNORECASE)
 
 
@@ -186,7 +187,7 @@ def parse_transform(text: str | None):
     if not text:
         return IDENTITY
     out = IDENTITY
-    for name, args in re.findall(r"(\w+)\s*\(([^)]*)\)", text):
+    for name, args in _TRANSFORM_CALL.findall(text):
         nums = [float(n) for n in _NUM.findall(args)]
         if name == "translate":
             tx = nums[0] if nums else 0.0
@@ -214,6 +215,27 @@ def parse_transform(text: str | None):
             continue
         out = _matmul(out, m)
     return out
+
+
+_TRANSFORM_CALL = re.compile(r"(\w+)\s*\(([^)]*)\)")
+_TRANSFORM_ARGS = {"translate": (1, 2), "scale": (1, 2), "rotate": (1, 3),
+                   "matrix": (6, 6), "skewX": (1, 1), "skewY": (1, 1)}
+
+
+def transform_is_read(text: str | None) -> bool:
+    """True when parse_transform reads all of *text*: known functions with
+    plain numbers in the counts SVG allows, and nothing left over."""
+    if not text:
+        return True
+    if _TRANSFORM_CALL.sub("", text).strip(" \t\r\n,"):
+        return False
+    for name, args in _TRANSFORM_CALL.findall(text):
+        if name not in _TRANSFORM_ARGS or _NUM.sub("", args).strip(" \t\r\n,"):
+            return False
+        low, high = _TRANSFORM_ARGS[name]
+        if not low <= len(_NUM.findall(args)) <= high:
+            return False
+    return True
 
 
 def apply(mat, x, y):
@@ -1017,10 +1039,23 @@ def load_svg(path, tolerance: float = CHORD_TOLERANCE_MM, *,
         return props
 
     visited = 0
+    depth = 0
+    unread_transforms: set[str] = set()
+    clipped = False
 
-    def walk(el, mat, stroke, fill="#000000", layer=(), visibility="visible",
-             in_marks=False, instance=(), color="#000000"):
-        nonlocal has_inkscape_marks, visited
+    def walk(*args, **kwargs):
+        nonlocal depth
+        depth += 1
+        try:
+            if depth > MAX_SVG_DEPTH:
+                raise ImportError_(f"SVG elements are nested more than {MAX_SVG_DEPTH} deep.")
+            walk_element(*args, **kwargs)
+        finally:
+            depth -= 1
+
+    def walk_element(el, mat, stroke, fill="#000000", layer=(), visibility="visible",
+                     in_marks=False, instance=(), color="#000000"):
+        nonlocal has_inkscape_marks, visited, clipped
         visited += 1
         if visited > MAX_SVG_NODES:
             raise ImportError_("SVG exceeds the maximum element expansion limit.")
@@ -1051,7 +1086,12 @@ def load_svg(path, tolerance: float = CHORD_TOLERANCE_MM, *,
 
         if name == "svg" and el is not root:
             raise ImportError_("nested SVG viewports are unsupported; flatten the drawing before cutting")
-        mat = _matmul(mat, parse_transform(el.get("transform")))
+        transform = el.get("transform")
+        if not transform_is_read(transform):
+            unread_transforms.add(transform.strip())
+        mat = _matmul(mat, parse_transform(transform))
+        if (el.get("clip-path") or el.get("mask")) and visibility == "visible":
+            clipped = True
         own_stroke = style.get("stroke")
         if own_stroke and own_stroke.lower() != "inherit":
             stroke = normalise_colour(own_stroke)
@@ -1159,12 +1199,22 @@ def load_svg(path, tolerance: float = CHORD_TOLERANCE_MM, *,
             f"ignored unsupported element(s): "
             f"{', '.join(sorted(seen_unsupported))}. Convert text to paths "
             f"and flatten clips before cutting.")
+    if clipped:
+        warnings.append(
+            "ignored clip-path or mask attribute(s); the full shapes will cut. "
+            "Flatten clips before cutting.")
+    if unread_transforms:
+        warnings.append(
+            "transform(s) not read, so those shapes may be the wrong size or "
+            "in the wrong place: " + "; ".join(sorted(unread_transforms)))
     if unsupported_css:
         warnings.append(
-            "the file uses CSS, which is not interpreted here; geometry is "
-            "read from attributes only")
+            "the file uses CSS that is not interpreted here; geometry is read "
+            "from attributes and simple style rules only")
     if not paths:
         raise ImportError_("no cuttable geometry found in this SVG")
+    if not all(math.isfinite(v) for path in paths for point in path.points for v in point):
+        raise ImportError_("the SVG has coordinates that are not finite numbers")
 
     return Imported(tuple(paths), w_mm or 0.0, h_mm or 0.0, str(path), note,
                     warnings, page_size_mm=page_size, inkscape_marks=inkscape_marks,
@@ -1210,6 +1260,22 @@ def _bulge_arc(p0, p1, bulge, tolerance):
     return out
 
 
+# $INSUNITS length codes from the DXF header reference, in millimetres.
+_DXF_UNITS = {
+    1: ("inches", MM_PER_IN), 2: ("feet", 304.8), 4: ("millimetres", 1.0),
+    5: ("centimetres", 10.0), 6: ("metres", 1000.0), 8: ("microinches", MM_PER_IN / 1e6),
+    9: ("mils", MM_PER_IN / 1000), 10: ("yards", 914.4), 13: ("microns", 0.001),
+    14: ("decimetres", 100.0),
+}
+
+
+def _dxf_number(code, value) -> float:
+    try:
+        return float(value)
+    except ValueError:
+        raise ImportError_(f"group {code} holds {value!r}, which is not a number") from None
+
+
 def load_dxf(path, tolerance: float = CHORD_TOLERANCE_MM) -> Imported:
     """Read a DXF into cut paths.
 
@@ -1232,10 +1298,15 @@ def load_dxf(path, tolerance: float = CHORD_TOLERANCE_MM) -> Imported:
             except ValueError:
                 units = None
             break
-    scale, note = {1: (MM_PER_IN, "$INSUNITS says inches"),
-                   4: (1.0, "$INSUNITS says millimetres"),
-                   5: (10.0, "$INSUNITS says centimetres")}.get(
-        units, (1.0, "no $INSUNITS; millimetres assumed"))
+    if units is None:
+        scale, note = 1.0, "no $INSUNITS; millimetres assumed"
+    elif units in _DXF_UNITS:
+        name, scale = _DXF_UNITS[units]
+        note = f"$INSUNITS says {name}"
+    elif units == 0:
+        scale, note = 1.0, "$INSUNITS says unitless; millimetres assumed"
+    else:
+        scale, note = 1.0, f"unknown $INSUNITS {units}; millimetres assumed"
 
     # Walk the ENTITIES section.
     start = next(i for i, (c, v) in enumerate(pairs)
@@ -1244,6 +1315,7 @@ def load_dxf(path, tolerance: float = CHORD_TOLERANCE_MM) -> Imported:
     warnings: list[str] = []
     entity = None
     data: dict[int, list[str]] = {}
+    ordered: list[tuple[int, str]] = []
     verts: list[tuple[float, float, float]] = []
     poly_closed = False
     in_polyline = False
@@ -1253,13 +1325,16 @@ def load_dxf(path, tolerance: float = CHORD_TOLERANCE_MM) -> Imported:
         vals = data.get(code)
         if not vals or which >= len(vals):
             return default
+        return _dxf_number(code, vals[which])
+
+    def colour_num(code, default):
         try:
-            return float(vals[which])
-        except ValueError:
+            return num(code, default)
+        except ImportError_:
             return default
 
     def finish():
-        nonlocal entity, data, verts, poly_closed, in_polyline
+        nonlocal entity, data, ordered, verts, poly_closed, in_polyline
         first = len(paths)
         if entity == "LINE":
             paths.append(CutPath(
@@ -1288,11 +1363,19 @@ def load_dxf(path, tolerance: float = CHORD_TOLERANCE_MM) -> Imported:
                      cy + r * math.sin(a0 + (a1 - a0) * i / n))
                     for i in range(n + 1)), False, "ARC"))
         elif entity == "LWPOLYLINE":
-            xs = [float(v) for v in data.get(10, [])]
-            ys = [float(v) for v in data.get(20, [])]
-            bulges = [float(v) for v in data.get(42, [])]
+            # Group 42 follows only the vertices that have a bulge, so
+            # pair each one with the vertex before it.
+            pts, bulges = [], []
+            for code, value in ordered:
+                if code == 10:
+                    pts.append([_dxf_number(code, value), 0.0])
+                    bulges.append(0.0)
+                elif code == 20 and pts:
+                    pts[-1][1] = _dxf_number(code, value)
+                elif code == 42 and pts:
+                    bulges[-1] = _dxf_number(code, value)
+            pts = [tuple(p) for p in pts]
             closed = int(num(70)) & 1 == 1
-            pts = list(zip(xs, ys))
             if len(pts) > 1:
                 paths.append(CutPath(
                     tuple(_expand_bulges(pts, bulges, closed, tolerance)),
@@ -1309,8 +1392,8 @@ def load_dxf(path, tolerance: float = CHORD_TOLERANCE_MM) -> Imported:
             seen_other.add(entity)
         if len(paths) > first:
             layer = data.get(8, ["0"])[0]
-            true_colour = num(420, -1)
-            aci_value = num(62, 256)
+            true_colour = colour_num(420, -1)
+            aci_value = colour_num(62, 256)
             aci = int(aci_value) if math.isfinite(aci_value) else 256
             primary = {1: "#ff0000", 2: "#ffff00", 3: "#00ff00", 4: "#00ffff",
                        5: "#0000ff", 6: "#ff00ff"}
@@ -1319,7 +1402,7 @@ def load_dxf(path, tolerance: float = CHORD_TOLERANCE_MM) -> Imported:
             paths[first:] = [dataclasses.replace(
                 path, layer=(layer,), label=f"{path.label}|{colour}" if colour else path.label)
                 for path in paths[first:]]
-        entity, data, verts, poly_closed, in_polyline = None, {}, [], False, False
+        entity, data, ordered, verts, poly_closed, in_polyline = None, {}, [], [], False, False
 
     i = start
     while i < len(pairs):
@@ -1331,12 +1414,9 @@ def load_dxf(path, tolerance: float = CHORD_TOLERANCE_MM) -> Imported:
                 j = i + 1
                 while j < len(pairs) and pairs[j][0] != 0:
                     c, v = pairs[j]
-                    try:
-                        if c == 10: vx = float(v)
-                        elif c == 20: vy = float(v)
-                        elif c == 42: vb = float(v)
-                    except ValueError:
-                        pass
+                    if c == 10: vx = _dxf_number(c, v)
+                    elif c == 20: vy = _dxf_number(c, v)
+                    elif c == 42: vb = _dxf_number(c, v)
                     j += 1
                 verts.append((vx, vy, vb))
                 i = j
@@ -1350,11 +1430,12 @@ def load_dxf(path, tolerance: float = CHORD_TOLERANCE_MM) -> Imported:
             if value == "ENDSEC":
                 break
             entity = value
-            data = {}
+            data, ordered = {}, []
             if value == "POLYLINE":
                 in_polyline = True
         elif entity is not None:
             data.setdefault(code, []).append(value)
+            ordered.append((code, value))
             if code == 70 and entity == "POLYLINE":
                 try:
                     poly_closed = int(float(value)) & 1 == 1

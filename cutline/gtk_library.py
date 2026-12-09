@@ -183,9 +183,16 @@ class LibraryDialog:
         alert.set_response_appearance('discard', Adw.ResponseAppearance.DESTRUCTIVE)
         alert.set_default_response('cancel')
         alert.set_close_response('cancel')
-        alert.connect('response::discard', lambda *_: (library.empty_recycle_bin(self.directory), self.refresh()))
+        alert.connect('response::discard', lambda *_: self.empty_bin_now())
         self.empty_alert = alert
         alert.present(self.design.parent)
+
+    def empty_bin_now(self):
+        try:
+            library.empty_recycle_bin(self.directory)
+        except OSError as error:
+            self.design.show_message(str(error), level='warning')
+        self.refresh()
 
     def save_selection(self):
         try:

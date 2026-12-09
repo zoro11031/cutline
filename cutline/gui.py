@@ -4763,6 +4763,7 @@ class Window(Adw.ApplicationWindow):
                 return
             if error:
                 self.toast(error)
+                self._update_scan_ui()
                 return
             self._bluetooth_devices = devices
             self.r_bluetooth.set_model(Gtk.StringList.new(
@@ -4775,9 +4776,13 @@ class Window(Adw.ApplicationWindow):
 
         def work():
             try:
-                GLib.idle_add(update, cutters.discover_desktop(mode), None)
+                devices, error = cutters.discover_desktop(mode), None
             except transport.TransportError as exc:
-                GLib.idle_add(update, [], str(exc))
+                devices, error = [], str(exc)
+            except Exception as exc:  # the Scan button must come back whatever fails
+                _log.exception("Bluetooth scan failed")
+                devices, error = [], f"Bluetooth scan failed: {exc}"
+            GLib.idle_add(update, devices, error)
 
         button.set_sensitive(False)
         self._manual_scanning = True

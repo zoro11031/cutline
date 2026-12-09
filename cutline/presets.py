@@ -7,12 +7,16 @@ from datetime import date
 from functools import lru_cache
 import hashlib
 import json
+import logging
 import pathlib
 import re
 import tempfile
 
 from . import graphtec
+from .geometry import UnknownName
 from .graphtec import CutSettings
+
+_log = logging.getLogger("cutline.presets")
 
 
 @dataclasses.dataclass(frozen=True)
@@ -204,12 +208,12 @@ def _read_presets(folder: pathlib.Path):
     for path in sorted(folder.glob("*.json")):
         try:
             raw = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+        except (OSError, ValueError) as exc:
+            _log.warning("skipped preset %s: %s", path, exc)
             continue
-        if not isinstance(raw, dict) or not isinstance(raw.get("settings", {}), dict):
-            continue
-        name = raw.get("name") or path.stem
-        if not isinstance(name, str):
+        name = (raw.get("name") or path.stem) if isinstance(raw, dict) else None
+        if not isinstance(name, str) or not isinstance(raw.get("settings", {}), dict):
+            _log.warning("skipped preset %s: not a preset file", path)
             continue
         yield path, Preset(
             name=name,
@@ -306,7 +310,7 @@ def get(name: str, cutter=DEFAULT_CUTTER) -> Preset:
         for key, value in catalog.items():
             if key.lower() == want:
                 return value
-    raise KeyError(f"unknown preset {name!r}; known: "
+    raise UnknownName(f"unknown preset {name!r}; known: "
                    + ", ".join(sorted(presets)))
 
 

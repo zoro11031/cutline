@@ -1,5 +1,6 @@
 """Tests for the offline design library."""
 
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -97,6 +98,23 @@ class TestLibrary(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "in the library"):
             library.recycle_entry(Path("/etc/passwd"), self.folder)
 
+    def test_emptying_the_bin_deletes_what_it_can_and_names_the_rest(self):
+        from unittest import mock
+        for name in ("One", "Two"):
+            path = library.save_to_library(name, (model.Shape("Rectangle"),), directory=self.folder)
+            library.recycle_entry(path, self.folder)
+        real_unlink = Path.unlink
+
+        def unlink(path, *args, **kwargs):
+            if "one" in path.name:
+                raise PermissionError(13, "Permission denied")
+            return real_unlink(path, *args, **kwargs)
+
+        with mock.patch.object(Path, "unlink", unlink), self.assertRaisesRegex(OSError, "Could not delete 1 design: one"):
+            library.empty_recycle_bin(self.folder)
+        left = list((self.folder / library.RECYCLE_BIN).glob("*.json"))
+        self.assertEqual(len(left), 1)
+
     def test_delete_entry(self):
         s = model.Shape("Line", 10, 10, 50, 50)
         library.save_to_library("To Delete", (s,), directory=self.folder)
@@ -127,6 +145,25 @@ class TestLibrary(unittest.TestCase):
             self.assertEqual(len(imported_entries), 2)
             imported_names = {e.name for e in imported_entries}
             self.assertEqual(imported_names, {"Design One", "Design Two"})
+
+    def test_import_keeps_a_local_design_with_the_same_file_name(self):
+        path = library.save_to_library("Design One", (model.Shape("Rectangle", 10, 10, 30, 30),),
+                                       directory=self.folder)
+        zip_target = self.folder / "export.zip"
+        library.export_library(zip_target, self.folder)
+        local = json.loads(path.read_text())
+        local["name"] = "Edited Here"
+        path.write_text(json.dumps(local))
+        self.assertEqual(library.import_library(zip_target, self.folder), 1)
+        self.assertEqual({e.name for e in library.list_entries(self.folder)}, {"Design One", "Edited Here"})
+        self.assertEqual(library.import_library(zip_target, self.folder), 0, "an identical copy is not added twice")
+        self.assertEqual(len(library.list_entries(self.folder)), 2)
+
+    def test_a_malformed_entry_does_not_hide_the_others(self):
+        library.save_to_library("Kept", (model.Shape("Rectangle"),), directory=self.folder)
+        for page in ("[]", "{}", "[1]"):
+            (self.folder / f"bad{len(page)}.json").write_text(f'{{"objects": [], "page_mm": {page}}}')
+        self.assertEqual([e.name for e in library.list_entries(self.folder)], ["Kept"])
 
     def test_directory_traversal_guards(self):
         with self.assertRaises(ValueError):

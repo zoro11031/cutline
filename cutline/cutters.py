@@ -129,8 +129,8 @@ def _drop_held():
     if _held is not None:
         try:
             _held[1].close()
-        except Exception:
-            pass
+        except Exception as exc:
+            _log.warning("closing the held link failed: %s", exc)
         _held = None
 
 

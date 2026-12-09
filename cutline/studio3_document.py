@@ -187,6 +187,13 @@ def _transform(shape) -> bytes:
             + struct.pack("<6f", cx, cy, hx, 0, 0, -hy))
 
 
+def _require(condition, what: str) -> None:
+    """A layout fact the template writer depends on. Raised as Studio3Error
+    so it still runs under python -O and reaches callers as a format error."""
+    if not condition:
+        raise Studio3Error(f"unexpected Studio template layout: {what}")
+
+
 class _Template:
     def __init__(self, path=TEMPLATE):
         with open(path, "rb") as fh:
@@ -195,39 +202,39 @@ class _Template:
             raise Studio3Error("template is not a silhouette05 document")
         self.d = d
         self.doc_end = 0x400 + struct.unpack_from("<Q", d, 0x10)[0]
-        assert _block_end(d, ROOT) <= self.doc_end
-        assert _block_end(d, PAGE_BLOCK) <= _block_end(d, ROOT)
-        assert d[MEDIA_ID + 4:MEDIA_ID + 4 + _u32(d, MEDIA_ID)] == b"auto:auto"
-        assert struct.unpack_from("<i", d, LAYERS + 5)[0] == 2, "template must hold exactly one shape"
+        _require(_block_end(d, ROOT) <= self.doc_end, "root block runs past the document")
+        _require(_block_end(d, PAGE_BLOCK) <= _block_end(d, ROOT), "page block runs past the root block")
+        _require(d[MEDIA_ID + 4:MEDIA_ID + 4 + _u32(d, MEDIA_ID)] == b"auto:auto", "media id is not auto:auto")
+        _require(struct.unpack_from("<i", d, LAYERS + 5)[0] == 2, "template must hold exactly one shape")
         self.rec_end = _block_end(d, RECORD)
         self.props = RECORD + 6                    # 00 then the properties block
-        assert d[RECORD + 5] == 0
+        _require(d[RECORD + 5] == 0, "record header")
         self.props_end = _block_end(d, self.props)
         # the local geometry block is the properties block's last child
         self.geom = next(o for o in range(self.props + 6, self.props_end)
                          if d[o] == 1 and o + 1 + _u32(d, o + 1) == self.props_end)
         self.xform = self.props_end                # 60 bytes of floats + 5 trailing bytes
         p = self.props
-        assert struct.unpack_from("<4f", d, p + LINE_RGBA) == (0.0, 0.0, 0.0, 1.0)
-        assert struct.unpack_from("<f", d, p + LINE_WIDTH)[0] == 0.0
-        assert d[p + FILL - 7:p + FILL] == b"rounded" and d[p + FILL] == 0
+        _require(struct.unpack_from("<4f", d, p + LINE_RGBA) == (0.0, 0.0, 0.0, 1.0), "line colour")
+        _require(struct.unpack_from("<f", d, p + LINE_WIDTH)[0] == 0.0, "line width")
+        _require(d[p + FILL - 7:p + FILL] == b"rounded" and d[p + FILL] == 0, "fill style")
         for b in FILL_BLOCKS:
-            assert p + b < p + FILL < p + b + 1 + _u32(d, p + b + 1), "a fill block does not enclose FILL"
+            _require(p + b < p + FILL < p + b + 1 + _u32(d, p + b + 1), "a fill block does not enclose FILL")
         self.path = self.xform + 65
         self.path_end = _block_end(d, self.path)
         name_at = d.index(b"\x07\x00\x00\x00Polygon", self.path_end, self.rec_end)
         self.id_at = d.index(b"\x20\x00\x00\x00", name_at) + 4
-        assert all(c in b"0123456789abcdef" for c in d[self.id_at:self.id_at + 32])
-        assert d[self.xform + 60] == 2                       # the shape's cut mode (see CUT_MAP)
-        assert d[CUT_MAP] == 1 and _u32(d, CUT_MAP + 5) == 4 and _u32(d, CUT_MAP + 10) == 9
-        assert self.rec_end < CUT_MAP and _block_end(d, CUT_MAP) < ROOT_OBJ
-        assert d[_block_end(d, CUT_MAP) - 11:_block_end(d, CUT_MAP)] == b"\x01\x06\x00\x00\x00@cper:"
-        assert d[ROOT_OBJ] == 1 and _u32(d, ROOT_OBJ + 1) == 877
-        assert struct.unpack_from("<f", d, ROOT_OBJ + 0x2EA)[0] == 1.0
+        _require(all(c in b"0123456789abcdef" for c in d[self.id_at:self.id_at + 32]), "object id is not hex")
+        _require(d[self.xform + 60] == 2, "cut mode")  # the shape's cut mode (see CUT_MAP)
+        _require(d[CUT_MAP] == 1 and _u32(d, CUT_MAP + 5) == 4 and _u32(d, CUT_MAP + 10) == 9, "cut map header")
+        _require(self.rec_end < CUT_MAP and _block_end(d, CUT_MAP) < ROOT_OBJ, "cut map position")
+        _require(d[_block_end(d, CUT_MAP) - 11:_block_end(d, CUT_MAP)] == b"\x01\x06\x00\x00\x00@cper:", "cut map tail")
+        _require(d[ROOT_OBJ] == 1 and _u32(d, ROOT_OBJ + 1) == 877, "root object")
+        _require(struct.unpack_from("<f", d, ROOT_OBJ + 0x2EA)[0] == 1.0, "root object scale")
         for i in TEMPLATE_IDS:
-            assert i in d[:self.doc_end], i
+            _require(i in d[:self.doc_end], f"template id {i!r}")
         # serials: 01 + u64 right after each record's page path; must stay unique
-        assert d[self.path_end] == 1
+        _require(d[self.path_end] == 1, "serial marker")
         self.serial_at = self.path_end + 1 - RECORD           # inside a record
         self.next_serial = 1 + max(struct.unpack_from("<Q", d, o)[0]
                                    for o in (self.path_end + 1, 0xA0D, 0xF9C, ROOT_OBJ + 0x315))
@@ -252,7 +259,7 @@ class _Template:
         struct.pack_into("<I", rec, 1, len(rec) - 1)                          # record length
         struct.pack_into("<I", rec, 7, self.geom - (self.props + 1) + len(fill) - 1 + len(geom))  # properties length
         serial_at = len(head) + len(geom) + len(xf) + len(d[self.xform + 60:self.path]) + len(path) + 1
-        assert rec[serial_at - 1] == 1
+        _require(rec[serial_at - 1] == 1, "serial marker in the new record")
         struct.pack_into("<Q", rec, serial_at, serial)
         return bytes(rec)
 
@@ -413,7 +420,7 @@ def _set_page(out: bytearray, page, mat) -> bytearray:
     if not (0 < w <= mw and 0 < h <= mh):
         raise Studio3Error(f"page {w}x{h} mm does not fit the {mat} mat ({mw}x{mh} mm)")
     copies = _page_copies(out)
-    assert copies[0] + 0x6D == MEDIA_ID and copies[0] - 0x31 == PAGE_WH
+    _require(copies[0] + 0x6D == MEDIA_ID and copies[0] - 0x31 == PAGE_WH, "page copy offsets")
     for k, n in enumerate(copies):
         pw, ph = (w, h) if k < 2 else (mw, mh)
         struct.pack_into("<2f", out, n - 0x31, pw, ph)

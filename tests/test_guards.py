@@ -1301,3 +1301,53 @@ class TestPackageMaterialRanges(unittest.TestCase):
 
     def test_values_a_cutter_takes_open(self):
         self.assertEqual(self.package(force=40, speed=30, passes=50).materials[0].settings["force"], 40)
+
+
+class TestUnknownNamesInTheCli(unittest.TestCase):
+    """An unknown card, cutter or preset is a typing mistake, not a crash."""
+
+    def run_cli(self, *argv):
+        import contextlib
+        import io
+        import tempfile
+        from cutline import cli
+        printed = io.StringIO()
+        with tempfile.TemporaryDirectory() as out, contextlib.redirect_stderr(printed), \
+                mock.patch.object(cli, "_console", None):
+            argv = [a.replace("{out}", out) for a in argv]
+            with self.assertRaises(SystemExit) as ctx:
+                cli.main(list(argv))
+        return ctx.exception.code, printed.getvalue()
+
+    def test_unknown_names_end_in_a_message(self):
+        cases = (
+            (("template", "--card", "foo", "--out", "{out}"), "unknown card size 'foo'"),
+            (("cut", "--dry-run", "--preset", "nosuch"), "unknown preset 'nosuch'"),
+            (("testcut", "--dry-run", "--cutter", "nosuch"), "unknown cutter 'nosuch'"),
+            (("testcut", "--dry-run", "--preset", "nosuch"), "unknown preset 'nosuch'"),
+        )
+        for argv, message in cases:
+            with self.subTest(argv=argv):
+                code, printed = self.run_cli(*argv)
+                self.assertEqual(code, 1)
+                self.assertIn(f"x {message}", printed)
+
+    def test_the_lookup_error_reads_without_quotes(self):
+        with self.assertRaises(ValueError) as ctx:
+            graphtec.device_by_name("nosuch")
+        self.assertIsInstance(ctx.exception, KeyError)
+        self.assertTrue(str(ctx.exception).startswith("unknown cutter 'nosuch'"))
+
+
+class TestSkippedPresetIsLogged(unittest.TestCase):
+    def test_an_unreadable_preset_file_is_logged(self):
+        import pathlib
+        import tempfile
+        from cutline import presets
+        with tempfile.TemporaryDirectory() as folder:
+            folder = pathlib.Path(folder)
+            (folder / "broken.json").write_text("{not json")
+            (folder / "list.json").write_text("[1]")
+            with self.assertLogs("cutline.presets", "WARNING") as logged:
+                self.assertEqual(list(presets._read_presets(folder)), [])
+        self.assertEqual(len(logged.records), 2)

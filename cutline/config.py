@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import math
 import os
 import pathlib
@@ -101,13 +102,27 @@ def load_settings() -> dict:
             return {}
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+        except (OSError, ValueError) as exc:
+            _set_aside(path, exc)
             return {}
         if not isinstance(data, dict):
+            _set_aside(path, "not a JSON object")
             return {}
         if data.get("engine") == "proxypress":  # the centred grid's earlier name
             data["engine"] = "centered"
         return data
+
+
+def _set_aside(path: pathlib.Path, reason) -> None:
+    """Keep a settings file that cannot be read as settings.json.bad, so the
+    next save does not replace every setting with the one being saved."""
+    kept = path.with_name(path.name + ".bad")
+    try:
+        path.replace(kept)
+    except OSError as exc:
+        logging.getLogger("cutline.config").warning("could not set aside %s: %s", path, exc)
+        return
+    logging.getLogger("cutline.config").warning("%s could not be read (%s); kept as %s", path, reason, kept)
 
 
 def save_settings(data: dict) -> pathlib.Path:
