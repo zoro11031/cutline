@@ -46,7 +46,8 @@ TOOL_PATH_HELP = {
             "The tool marker is a crosshair while the blade is down and a triangle while the tool is lifted.",
     "position": "Drag to any point in the cut.",
     "speed": "How fast the cut plays back. It is a viewing speed: the same for every move, and not the cutter's.",
-    "color": "What the colors of the cuts show: their order, which pass each is, or the tool and settings.",
+    "color": "What the colors of the cuts show: their order, which pass each is, or the tool and settings. "
+             "Click a path's box in the key on the sheet to hide it or show it again.",
     "travel": "Show the moves the tool makes lifted, between cuts.",
 }
 

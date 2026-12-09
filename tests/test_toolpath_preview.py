@@ -119,7 +119,7 @@ class TestDecodedMoves(unittest.TestCase):
         self.assertEqual([(block.force, block.speed) for block in path.blocks], [(5, 2), (25, 25)])
         firsts = [next(move for move in path.moves if move.cut and move.path == cut) for cut in range(4)]
         self.assertEqual([move.block for move in firsts], [0, 1, 0, 1])
-        self.assertEqual([label for _color, label, _dashed in path.legend("settings", travel=False)],
+        self.assertEqual([label for _color, label, _style, key in path.legend("settings") if key and key.startswith("block")],
                          ["Holder 1, force 5, speed 2", "Holder 1, force 25, speed 25"])
         colors = [path.color(move, "settings") for move in firsts]
         self.assertEqual(colors[0], colors[2])
@@ -178,8 +178,22 @@ class TestFrames(unittest.TestCase):
         everything = preview.frame(strokes, self.path.total_mm)
         self.assertEqual([index for index, _points in everything], [0, 1, 2, 3])
         self.assertTrue(all(points is strokes[index].points for index, points in everything))
-        hidden = preview.frame(strokes, self.path.total_mm, travel=False)
+        hidden = preview.frame(strokes, self.path.total_mm, {"travel"})
         self.assertEqual([index for index, _points in hidden], [1, 2])
+
+    def test_a_legend_row_switched_off_hides_its_strokes_and_no_others(self):
+        for color_by in preview.COLOR_MODES:
+            strokes = self.path.strokes(color_by)
+            keys = [key for *_row, key in self.path.legend(color_by) if key]
+            # Every row that can be switched has strokes, and every stroke has a row.
+            self.assertEqual(set(keys), {stroke.key for stroke in strokes}, color_by)
+            self.assertEqual(len(keys), len(set(keys)), color_by)
+            for key in keys:
+                shown = [index for index, _points in preview.frame(strokes, self.path.total_mm, {key})]
+                self.assertEqual(shown, [index for index, stroke in enumerate(strokes) if stroke.key != key], key)
+                self.assertLess(len(shown), len(strokes), key)
+        self.assertEqual([stroke.key for stroke in self.path.strokes("pass")],
+                         ["travel", "pass1", "pass2", "pass3", "travel"])
 
     def test_colour_modes_split_the_cut_where_the_colour_changes(self):
         by_order = self.path.strokes("order")
@@ -196,13 +210,18 @@ class TestFrames(unittest.TestCase):
         self.assertNotEqual(by_settings[0].color, by_settings[1].color)
 
     def test_the_legend_names_what_each_colour_means(self):
-        self.assertEqual([label for _color, label, _dashed in self.path.legend("order")],
-                         ["First cut", "Last cut (2)", "Travel, tool up"])
-        self.assertEqual([label for _color, label, _dashed in self.path.legend("pass")],
-                         ["Pass 1", "Pass 2", "Pass 3", "Travel, tool up"])
-        self.assertEqual([label for _color, label, _dashed in self.path.legend("settings", travel=False)],
-                         ["Holder 1, force 20, speed 5", "Holder 1, force 30, speed 5"])
-        self.assertEqual([dashed for _color, _label, dashed in self.path.legend("order")], [False, False, True])
+        def labels(color_by):
+            return [label for _color, label, _style, _key in self.path.legend(color_by)]
+        markers = ["Tool, blade down", "Tool, lifted"]
+        self.assertEqual(labels("order"), ["Cuts, first to last (2)", "Travel, tool up", *markers])
+        self.assertEqual(labels("pass"), ["Pass 1", "Pass 2", "Pass 3", "Travel, tool up", *markers])
+        self.assertEqual(labels("settings"),
+                         ["Holder 1, force 20, speed 5", "Holder 1, force 30, speed 5", "Travel, tool up", *markers])
+        # The style says what to draw beside the label; only a path's row has a key to switch it by.
+        self.assertEqual([(style, key) for _color, _label, style, key in self.path.legend("order")],
+                         [(preview.RAMP, "cuts"), (True, "travel"), (preview.MARKER_DOWN, None), (preview.MARKER_UP, None)])
+        self.assertEqual([row[0] for row in self.path.legend("order")[2:]], [preview.HEAD_COLOR, preview.LIFTED_HEAD_COLOR])
+        self.assertEqual(preview.ORDER_ENDS, (self.path.strokes("order")[1].color, self.path.strokes("order")[2].color))
         self.assertEqual(preview.rgb("#ff8000"), (1.0, 128 / 255, 0.0))
 
     def test_the_status_line_says_where_playback_is(self):

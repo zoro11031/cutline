@@ -29,9 +29,14 @@ PENDING_COLOR = "#bcc4cc"
 # The tool marker: a crosshair while the blade is down, a triangle pointing up while the tool is lifted.
 HEAD_COLOR = "#d6336c"
 LIFTED_HEAD_COLOR = "#7048e8"
+# A legend row's third field is False for a line, True for a dashed line, or one of these for a tool marker.
+MARKER_DOWN, MARKER_UP = "down", "up"
+# ... or this, for the cut-order ramp from its first colour to its last.
+RAMP = "ramp"
 BLOCKED_LABEL = "Blocked: this job will not be sent"
 # The cut-order ramp: matplotlib's viridis up to its green, without the yellow end that is lost on white paper.
 _ORDER_RAMP = ((68, 1, 84), (59, 82, 139), (33, 145, 140), (53, 183, 121))
+ORDER_ENDS = ("#440154", "#35b779")      # its first colour and its last
 # Okabe and Ito's palette for colour-blind readers, without yellow.
 _PALETTE = ("#0072b2", "#d55e00", "#009e73", "#cc79a7", "#e69f00", "#56b4e9")
 
@@ -93,6 +98,7 @@ class Stroke:
     cut: bool
     color: str
     starts_cut: bool             # its first point is where a cut begins
+    key: str = "cuts"            # which row of the legend it belongs to, and is shown or hidden with
 
     @property
     def begins_mm(self):
@@ -174,39 +180,56 @@ class ToolPath:
             return _PALETTE[move.block % len(_PALETTE)]
         return _ramp(move.path / (self.cuts - 1) if self.cuts > 1 else 0.0)
 
+    def key(self, move, color_by):
+        """The legend row a move belongs to: what is shown or hidden together."""
+        if not move.cut:
+            return "travel"
+        if color_by == "pass":
+            # Passes past the palette share a colour with an earlier one, and its row.
+            return f"pass{(move.passes - 1) % len(_PALETTE) + 1}"
+        if color_by == "settings":
+            return f"block{move.block}"
+        return "cuts"
+
     def strokes(self, color_by="order"):
         """The moves as polylines, in the order the tool makes them."""
-        runs = []                # [points, marks, cut, colour, starts a cut]
+        runs = []                # [points, marks, cut, colour, starts a cut, key]
         previous = None
         for move in self.moves:
-            color = self.color(move, color_by)
+            color, key = self.color(move, color_by), self.key(move, color_by)
             starts_cut = move.cut and (previous is None or not previous.cut or previous.path != move.path)
-            if not runs or starts_cut or (runs[-1][2], runs[-1][3]) != (move.cut, color):
-                runs.append([[move.start], [move.begins_mm], move.cut, color, starts_cut])
+            if not runs or starts_cut or (runs[-1][3], runs[-1][5]) != (color, key):
+                runs.append([[move.start], [move.begins_mm], move.cut, color, starts_cut, key])
             runs[-1][0].append(move.end)
             runs[-1][1].append(move.ends_mm)
             previous = move
-        return tuple(Stroke(tuple(points), tuple(marks), cut, color, first)
-                     for points, marks, cut, color, first in runs)
+        return tuple(Stroke(tuple(points), tuple(marks), cut, color, first, key)
+                     for points, marks, cut, color, first, key in runs)
 
-    def legend(self, color_by="order", travel=True):
-        """What the colours mean: (colour, label, dashed) rows."""
+    def legend(self, color_by="order"):
+        """What the colours and the tool marker's two shapes mean: (colour, label, style, key) rows.
+
+        style is False for a line, True for a dashed one, RAMP, or a tool marker.
+        A row with a key can be switched off: its strokes carry the same key.
+        """
         if not self.cuts:
             return ()
         if color_by == "pass":
-            rows = [(_PALETTE[n % len(_PALETTE)], f"Pass {n + 1}", False)
+            rows = [(_PALETTE[n], f"Pass {n + 1}", False, f"pass{n + 1}")
                     for n in range(min(self.max_passes, len(_PALETTE)))]
             if self.max_passes > len(_PALETTE):
-                rows.append((_PALETTE[0], f"Passes {len(_PALETTE) + 1} to {self.max_passes} repeat the colours", False))
+                rows.append((_PALETTE[0], f"Passes {len(_PALETTE) + 1} to {self.max_passes} repeat the colours",
+                             False, None))
         elif color_by == "settings":
             used = sorted({move.block for move in self.moves if move.cut})
-            rows = [(_PALETTE[n % len(_PALETTE)], self.blocks[n].label, False) for n in used]
+            rows = [(_PALETTE[n % len(_PALETTE)], self.blocks[n].label, False, f"block{n}") for n in used]
         elif self.cuts == 1:
-            rows = [(_ramp(0), "The only cut", False)]
+            rows = [(_ramp(0), "The only cut", False, "cuts")]
         else:
-            rows = [(_ramp(0), "First cut", False), (_ramp(1), f"Last cut ({self.cuts})", False)]
-        if travel and self.travel_mm:
-            rows.append((TRAVEL_COLOR, "Travel, tool up", True))
+            rows = [(_ramp(0), f"Cuts, first to last ({self.cuts})", RAMP, "cuts")]
+        if self.travel_mm:
+            rows.append((TRAVEL_COLOR, "Travel, tool up", True, "travel"))
+        rows += [(HEAD_COLOR, "Tool, blade down", MARKER_DOWN, None), (LIFTED_HEAD_COLOR, "Tool, lifted", MARKER_UP, None)]
         return tuple(rows)
 
     def describe(self, distance_mm):
@@ -230,10 +253,11 @@ class ToolPath:
         return f"{text} · {distance_mm:,.0f} of {self.total_mm:,.0f} mm"
 
 
-def frame(strokes, position_mm, travel=True):
-    """What one frame shows: (stroke index, its points so far) for each stroke the tool has begun."""
+def frame(strokes, position_mm, hidden=()):
+    """What one frame shows: (stroke index, its points so far) for each stroke the tool has begun,
+    less the ones whose legend row is switched off."""
     return [(index, stroke.upto(position_mm)) for index, stroke in enumerate(strokes)
-            if stroke.begins_mm < position_mm and (stroke.cut or travel)]
+            if stroke.begins_mm < position_mm and stroke.key not in hidden]
 
 
 def decode(stream: bytes, origin_mm=(0.0, 0.0)) -> ToolPath:

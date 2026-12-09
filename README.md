@@ -43,7 +43,8 @@ own projects. It's a hobby project, and I'm sharing it so others can use it too.
   travel between cuts.
 - Press **Play** to watch a simulated cut at 0.25× to 16×, or drag the
   scrubber to any point in it.
-- Color the cuts by order, by pass, or by tool and settings.
+- Color the cuts by order, by pass, or by tool and settings, and click a
+  path's box in the key to hide it or show it again.
 
 ![The Tool Path view part-way through an eight-card sheet](screenshots/tool-path.png)
 

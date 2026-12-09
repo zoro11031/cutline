@@ -317,7 +317,8 @@ class Preview(Gtk.DrawingArea):
         self.toolpath = None
         self.toolpath_key = None
         self.toolpath_color = "order"
-        self.toolpath_travel = True
+        self.toolpath_hidden = set()      # keys of the legend rows switched off
+        self.legend_hits = []             # (left, top, right, bottom, key) of the legend rows as last drawn, for clicks
         self.toolpath_strokes = ()
         self.toolpath_rows = ()
         self.playback = toolpath_preview.Playback()
@@ -359,7 +360,26 @@ class Preview(Gtk.DrawingArea):
         dy = (h - sheet_h * scale) / 2 + self.pan[1]
         return (px - dx) / scale, (py - dy) / scale
 
+    @property
+    def toolpath_travel(self):
+        return "travel" not in self.toolpath_hidden
+
+    def legend_key_at(self, x, y):
+        """The key of the legend row at a point of the widget, if the row can be switched."""
+        return next((key for left, top, right, bottom, key in self.legend_hits
+                     if key and left <= x <= right and top <= y <= bottom), None)
+
+    def toggle_toolpath_key(self, key):
+        """Hide a legend row's strokes, or show them again."""
+        self.toolpath_hidden ^= {key}
+        self.queue_draw()
+        self.emit("toolpath-changed")
+
     def on_preview_clicked(self, gesture, n_press, x, y):
+        key = self.legend_key_at(x, y)
+        if key:
+            self.toggle_toolpath_key(key)
+            return
         if self.test_placement and hasattr(self, "on_spot_clicked") and self.on_spot_clicked:
             sx, sy = self.to_sheet_mm(x, y)
             self.on_spot_clicked(sx, sy)
@@ -388,7 +408,7 @@ class Preview(Gtk.DrawingArea):
         """Strokes and legend for the colour mode, built once and not on every frame."""
         path = self.toolpath
         self.toolpath_strokes = path.strokes(self.toolpath_color) if path else ()
-        self.toolpath_rows = path.legend(self.toolpath_color, self.toolpath_travel) if path else ()
+        self.toolpath_rows = path.legend(self.toolpath_color) if path else ()
 
     def set_toolpath_view(self, on):
         self.toolpath_view = bool(on)
@@ -396,7 +416,9 @@ class Preview(Gtk.DrawingArea):
         self.queue_draw()
 
     def set_toolpath_style(self, color_by, travel):
-        self.toolpath_color, self.toolpath_travel = color_by, bool(travel)
+        # Another colour mode has other paths: they all start shown. Travel keeps its setting.
+        kept = self.toolpath_hidden - {"travel"} if color_by == self.toolpath_color else set()
+        self.toolpath_color, self.toolpath_hidden = color_by, kept | (set() if travel else {"travel"})
         self.style_toolpath()
         self.queue_draw()
 
@@ -405,17 +427,17 @@ class Preview(Gtk.DrawingArea):
         return self.toolpath_view and self.toolpath is not None and not self.test_placement
 
     def toolpath_legend(self):
-        """What the colours mean, and that a blocked job is blocked: (colour, label, dashed) rows."""
+        """What the colours mean, and that a blocked job is blocked: (colour, label, style, key) rows."""
         if not self.toolpath_shown():
             return ()
         # The cut colours say nothing of the checks, so the legend does.
-        blocked = ((("#d95900" if self.colorblind else "#d93326", toolpath_preview.BLOCKED_LABEL, self.colorblind),)
+        blocked = ((("#d95900" if self.colorblind else "#d93326", toolpath_preview.BLOCKED_LABEL, self.colorblind, None),)
                    if self.job.blocked else ())
         return blocked + self.toolpath_rows
 
     def toolpath_frame(self):
         """What this frame shows: (stroke index, its points so far) for each stroke begun."""
-        return toolpath_preview.frame(self.toolpath_strokes, self.playback.position_mm, self.toolpath_travel)
+        return toolpath_preview.frame(self.toolpath_strokes, self.playback.position_mm, self.toolpath_hidden)
 
     def draw_toolpath(self, cr, pixel):
         """The simulated cut up to the playback position, and the tool at it."""
@@ -430,7 +452,7 @@ class Preview(Gtk.DrawingArea):
         cr.set_source_rgb(*toolpath_preview.rgb(toolpath_preview.PENDING_COLOR))
         cr.set_line_width(pixel)
         for stroke in self.toolpath_strokes:
-            if stroke.cut:
+            if stroke.cut and stroke.key not in self.toolpath_hidden:
                 trace(stroke.points)
         cr.stroke()
         for index, points in self.toolpath_frame():
@@ -447,39 +469,46 @@ class Preview(Gtk.DrawingArea):
         cr.set_dash([])
         if position < self.toolpath.total_mm:
             (x, y), cutting = self.toolpath.tool(position)
-            cr.set_line_width(2 * pixel)
-            if cutting:
-                cr.arc(x, y, 6 * pixel, 0, 2 * math.pi)
-                cr.set_source_rgba(1, 1, 1, 0.75)
-                cr.fill_preserve()
-                cr.set_source_rgb(*toolpath_preview.rgb(toolpath_preview.HEAD_COLOR))
-                cr.move_to(x - 10 * pixel, y)
-                cr.line_to(x + 10 * pixel, y)
-                cr.move_to(x, y - 10 * pixel)
-                cr.line_to(x, y + 10 * pixel)
-                cr.stroke()
-            else:
-                # Tool up: another colour and another shape, a triangle pointing up with the tool's place marked in it.
-                cr.move_to(x, y - 11 * pixel)
-                cr.line_to(x + 10 * pixel, y + 7 * pixel)
-                cr.line_to(x - 10 * pixel, y + 7 * pixel)
-                cr.close_path()
-                cr.set_source_rgba(1, 1, 1, 0.75)
-                cr.fill_preserve()
-                cr.set_source_rgb(*toolpath_preview.rgb(toolpath_preview.LIFTED_HEAD_COLOR))
-                cr.stroke()
-                cr.arc(x, y, 1.5 * pixel, 0, 2 * math.pi)
-                cr.fill()
+            self.draw_tool_marker(cr, x, y, pixel, cutting)
+
+    @staticmethod
+    def draw_tool_marker(cr, x, y, pixel, cutting):
+        """The tool at (x, y): a crosshair in a circle while the blade is down, a triangle pointing up while it is
+        lifted. Shape as well as colour, so it reads without colour vision. The sheet and the legend draw the same one."""
+        cr.set_dash([])
+        cr.set_line_width(2 * pixel)
+        if cutting:
+            cr.arc(x, y, 6 * pixel, 0, 2 * math.pi)
+            cr.set_source_rgba(1, 1, 1, 0.75)
+            cr.fill_preserve()
+            cr.set_source_rgb(*toolpath_preview.rgb(toolpath_preview.HEAD_COLOR))
+            cr.move_to(x - 10 * pixel, y)
+            cr.line_to(x + 10 * pixel, y)
+            cr.move_to(x, y - 10 * pixel)
+            cr.line_to(x, y + 10 * pixel)
+            cr.stroke()
+        else:
+            cr.move_to(x, y - 11 * pixel)
+            cr.line_to(x + 10 * pixel, y + 7 * pixel)
+            cr.line_to(x - 10 * pixel, y + 7 * pixel)
+            cr.close_path()
+            cr.set_source_rgba(1, 1, 1, 0.75)
+            cr.fill_preserve()
+            cr.set_source_rgb(*toolpath_preview.rgb(toolpath_preview.LIFTED_HEAD_COLOR))
+            cr.stroke()
+            cr.arc(x, y, 1.5 * pixel, 0, 2 * math.pi)
+            cr.fill()
 
     def draw_toolpath_legend(self, cr, height):
         rows = self.toolpath_legend()
+        self.legend_hits = []
         if not rows:
             return
         dark = Adw.StyleManager.get_default().get_dark()
         cr.select_font_face("Sans")
         cr.set_font_size(12)
         line = 18
-        width = 44 + max(cr.text_extents(label).x_advance for _color, label, _dashed in rows)
+        width = 62 + max(cr.text_extents(label).x_advance for _color, label, _style, _key in rows)
         # Bottom left: the tool starts from the top-left mark, which a legend there would hide.
         top = height - 20 - line * len(rows)
         cr.rectangle(10, top, width, 10 + line * len(rows))
@@ -488,17 +517,44 @@ class Preview(Gtk.DrawingArea):
         cr.set_source_rgb(0.5, 0.5, 0.52)
         cr.set_line_width(1)
         cr.stroke()
-        for number, (color, label, dashed) in enumerate(rows):
+        markers = (toolpath_preview.MARKER_DOWN, toolpath_preview.MARKER_UP)
+        text = (0.9, 0.91, 0.93) if dark else (0.13, 0.15, 0.18)
+        for number, (color, label, style, key) in enumerate(rows):
             middle = top + 5 + line * number + line / 2
-            cr.set_source_rgb(*toolpath_preview.rgb(color))
-            cr.set_line_width(1.5 if dashed else 3)
-            cr.set_dash([4, 3] if dashed else [])
-            cr.move_to(18, middle)
-            cr.line_to(40, middle)
-            cr.stroke()
-            cr.set_dash([])
-            cr.set_source_rgb(*((0.9, 0.91, 0.93) if dark else (0.13, 0.15, 0.18)))
-            cr.move_to(46, middle + 4)
+            self.legend_hits.append((10, middle - line / 2, 10 + width, middle + line / 2, key))
+            if key:
+                # A box to click: ticked while the row's strokes are shown.
+                cr.set_source_rgb(*text)
+                cr.set_line_width(1)
+                cr.rectangle(18.5, middle - 5.5, 11, 11)
+                cr.stroke()
+                if key not in self.toolpath_hidden:
+                    cr.set_line_width(1.8)
+                    cr.move_to(21, middle)
+                    cr.line_to(23.3, middle + 2.6)
+                    cr.line_to(27.5, middle - 3)
+                    cr.stroke()
+            left, right = 36, 58
+            if style in markers:
+                # The marker itself, smaller, where a line's swatch would be.
+                self.draw_tool_marker(cr, (left + right) / 2, middle + (0 if style == markers[0] else 1), 0.7,
+                                      style == markers[0])
+            else:
+                if style == toolpath_preview.RAMP:
+                    ramp = cairo.LinearGradient(left, middle, right, middle)
+                    for stop, end in enumerate(toolpath_preview.ORDER_ENDS):
+                        ramp.add_color_stop_rgb(stop, *toolpath_preview.rgb(end))
+                    cr.set_source(ramp)
+                else:
+                    cr.set_source_rgb(*toolpath_preview.rgb(color))
+                cr.set_line_width(1.5 if style is True else 3)
+                cr.set_dash([4, 3] if style is True else [])
+                cr.move_to(left, middle)
+                cr.line_to(right, middle)
+                cr.stroke()
+                cr.set_dash([])
+            cr.set_source_rgb(*text)
+            cr.move_to(64, middle + 4)
             cr.show_text(label)
 
     def set_trial(self, trial, spots=(), placement=None, active_rect=None, *, grid=None):
@@ -876,7 +932,7 @@ class ToolPathBar(Gtk.Box):
         row.append(self.color)
         self.travel = Gtk.CheckButton(label="Travel", active=preview.toolpath_travel)
         self.travel.set_tooltip_text(TOOL_PATH_HELP["travel"])
-        self.travel.connect("toggled", lambda _button: self.change_style())
+        self.travel_toggled_id = self.travel.connect("toggled", lambda _button: self.change_style())
         row.append(self.travel)
         self.status = Gtk.Label(xalign=0, wrap=True)
         self.status.add_css_class("dim-label")
@@ -931,6 +987,9 @@ class ToolPathBar(Gtk.Box):
         for widget in (self.play_button, self.position):
             widget.set_sensitive(ready)
         self.play_button.set_label("Pause" if playback.playing else "Play")
+        # The key on the sheet switches travel too.
+        with self.travel.handler_block(self.travel_toggled_id):
+            self.travel.set_active(self.preview.toolpath_travel)
         with self.position.handler_block(self.position_changed_id):
             self.position.set_value(round(playback.fraction * self.STEPS))
         self.status.set_label(path.describe(playback.position_mm) if path else "No job to preview.")

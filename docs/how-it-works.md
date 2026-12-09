@@ -164,7 +164,10 @@ moves: each cut in the order it is made, the tool-up travel from the origin,
 between cuts and to the end position, and the holder, force and speed each
 cut is made with. Play runs the cut at 0.25× to 16×, and the scrubber goes to
 any point in it. Cuts are coloured by order, by pass (how many times the
-blade has been along that exact stretch) or by tool and settings. The tool
+blade has been along that exact stretch) or by tool and settings. The key
+on the sheet names each path beside a box that hides it or shows it again:
+a pass, a tool and its settings, the cuts, or the travel. It shows the tool
+marker's two shapes too. The tool
 marker is a pink crosshair while the blade is down and a violet triangle
 pointing up while the tool travels lifted. It draws
 the stream, so a calibration offset moves the picture as it moves the blade.

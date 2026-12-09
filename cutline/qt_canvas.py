@@ -3,7 +3,7 @@
 from math import floor
 
 from PySide6.QtCore import QElapsedTimer, QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QBrush, QColor, QImage, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
+from PySide6.QtGui import QBrush, QColor, QImage, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFrame, QGraphicsItem, QGraphicsScene, QGraphicsView, QHBoxLayout,
                                QSlider, QVBoxLayout, QWidget)
 
@@ -211,6 +211,23 @@ def _screen_pen(color, width, dashed=False):
     return stroke
 
 
+def draw_tool_marker(painter, x, y, pixel, cutting, width=2):
+    """The tool at (x, y): a crosshair in a circle while the blade is down, a triangle pointing up while it is lifted.
+    Shape as well as colour, so it reads without colour vision. The sheet and the legend draw the same one."""
+    painter.setBrush(QColor(255, 255, 255, 190))
+    if cutting:
+        painter.setPen(_screen_pen(toolpath_preview.HEAD_COLOR, width))
+        painter.drawEllipse(QPointF(x, y), 6 * pixel, 6 * pixel)
+        painter.drawLine(QPointF(x - 10 * pixel, y), QPointF(x + 10 * pixel, y))
+        painter.drawLine(QPointF(x, y - 10 * pixel), QPointF(x, y + 10 * pixel))
+    else:
+        painter.setPen(_screen_pen(toolpath_preview.LIFTED_HEAD_COLOR, width))
+        painter.drawPolygon(QPolygonF([QPointF(x, y - 11 * pixel), QPointF(x + 10 * pixel, y + 7 * pixel),
+                                       QPointF(x - 10 * pixel, y + 7 * pixel)]))
+        painter.setBrush(QColor(toolpath_preview.LIFTED_HEAD_COLOR))
+        painter.drawEllipse(QPointF(x, y), 1.5 * pixel, 1.5 * pixel)
+
+
 class ToolPathItem(QGraphicsItem):
     """The simulated cut: what the tool has done by the playback position, and where it is.
 
@@ -218,15 +235,15 @@ class ToolPathItem(QGraphicsItem):
     legend are built once; a frame draws the strokes begun so far.
     """
 
-    def __init__(self, path, color_by, travel, playback):
+    def __init__(self, path, color_by, hidden, playback):
         super().__init__()
-        self.path, self.travel, self.playback = path, travel, playback
+        self.path, self.hidden, self.playback = path, frozenset(hidden), playback
         self.strokes = path.strokes(color_by)
-        self.legend = path.legend(color_by, travel)
+        self.legend = path.legend(color_by)
         self.outlines = [_polyline(stroke.points) for stroke in self.strokes]
         self.pending = QPainterPath()
         for stroke, outline in zip(self.strokes, self.outlines):
-            if stroke.cut:
+            if stroke.cut and stroke.key not in self.hidden:
                 self.pending.addPath(outline)
         left, top, right, bottom = path.bounds()
         self.bounds = QRectF(left, top, right - left, bottom - top).adjusted(-8, -8, 8, 8)
@@ -236,7 +253,7 @@ class ToolPathItem(QGraphicsItem):
 
     def drawn(self):
         """What a frame shows: (stroke index, its points so far) for each stroke begun, in order."""
-        return toolpath_preview.frame(self.strokes, self.playback.position_mm, self.travel)
+        return toolpath_preview.frame(self.strokes, self.playback.position_mm, self.hidden)
 
     def paint(self, painter, _option, _widget=None):
         position = self.playback.position_mm
@@ -256,19 +273,7 @@ class ToolPathItem(QGraphicsItem):
                 painter.drawEllipse(QPointF(*stroke.points[0]), 3 * pixel, 3 * pixel)
         if position < self.path.total_mm:
             (x, y), cutting = self.path.tool(position)
-            painter.setBrush(QColor(255, 255, 255, 190))
-            if cutting:
-                painter.setPen(_screen_pen(toolpath_preview.HEAD_COLOR, 2))
-                painter.drawEllipse(QPointF(x, y), 6 * pixel, 6 * pixel)
-                painter.drawLine(QPointF(x - 10 * pixel, y), QPointF(x + 10 * pixel, y))
-                painter.drawLine(QPointF(x, y - 10 * pixel), QPointF(x, y + 10 * pixel))
-            else:
-                # Tool up: another colour and another shape, a triangle pointing up with the tool's place marked in it.
-                painter.setPen(_screen_pen(toolpath_preview.LIFTED_HEAD_COLOR, 2))
-                painter.drawPolygon(QPolygonF([QPointF(x, y - 11 * pixel), QPointF(x + 10 * pixel, y + 7 * pixel),
-                                               QPointF(x - 10 * pixel, y + 7 * pixel)]))
-                painter.setBrush(QColor(toolpath_preview.LIFTED_HEAD_COLOR))
-                painter.drawEllipse(QPointF(x, y), 1.5 * pixel, 1.5 * pixel)
+            draw_tool_marker(painter, x, y, pixel, cutting)
 
 
 class Preview(SheetView):
@@ -282,7 +287,8 @@ class Preview(SheetView):
         self.toolpath = None
         self.toolpath_key = None
         self.toolpath_color = "order"
-        self.toolpath_travel = True
+        self.toolpath_hidden = set()      # keys of the legend rows switched off
+        self.legend_hits = []             # (rectangle, key) of the legend rows as last drawn, for clicks
         self.toolpath_item = None
         self.playback = toolpath_preview.Playback()
         self.trial = None
@@ -295,7 +301,26 @@ class Preview(SheetView):
         self.mode = "Overlay"
         self.colorblind = False
 
+    @property
+    def toolpath_travel(self):
+        return "travel" not in self.toolpath_hidden
+
+    def legend_key_at(self, point):
+        """The key of the legend row at a point of the view, if the row can be switched."""
+        return next((key for box, key in self.legend_hits if key and box.contains(point)), None)
+
+    def toggle_toolpath_key(self, key):
+        """Hide a legend row's strokes, or show them again."""
+        self.toolpath_hidden ^= {key}
+        self.render_sheet()
+        self.toolpath_changed.emit()
+
     def mousePressEvent(self, event):
+        key = self.legend_key_at(event.position())
+        if key:
+            self.toggle_toolpath_key(key)
+            event.accept()
+            return
         if self.test_placement and self.on_spot_clicked:
             scene_pos = self.mapToScene(event.pos())
             if self.on_spot_clicked(scene_pos.x(), scene_pos.y()):
@@ -328,7 +353,9 @@ class Preview(SheetView):
         self.render_sheet()
 
     def set_toolpath_style(self, color_by, travel):
-        self.toolpath_color, self.toolpath_travel = color_by, bool(travel)
+        # Another colour mode has other paths: they all start shown. Travel keeps its setting.
+        kept = self.toolpath_hidden - {"travel"} if color_by == self.toolpath_color else set()
+        self.toolpath_color, self.toolpath_hidden = color_by, kept | (set() if travel else {"travel"})
         self.render_sheet()
 
     def refresh_toolpath(self):
@@ -337,23 +364,24 @@ class Preview(SheetView):
             self.toolpath_item.update()
 
     def toolpath_legend(self):
-        """What the colours mean, and that a blocked job is blocked: (colour, label, dashed) rows."""
+        """What the colours mean, and that a blocked job is blocked: (colour, label, style, key) rows."""
         if self.toolpath_item is None:
             return ()
         # The cut colours say nothing of the checks, so the legend does.
-        blocked = ((("#b55713" if self.colorblind else "#ae3332", toolpath_preview.BLOCKED_LABEL, self.colorblind),)
+        blocked = ((("#b55713" if self.colorblind else "#ae3332", toolpath_preview.BLOCKED_LABEL, self.colorblind, None),)
                    if self.job.blocked else ())
         return blocked + self.toolpath_item.legend
 
     def drawForeground(self, painter, _exposed):
         rows = self.toolpath_legend()
+        self.legend_hits = []
         if not rows:
             return
         painter.save()
         painter.resetTransform()
         metrics = painter.fontMetrics()
         line = metrics.height() + 4
-        width = 44 + max(metrics.horizontalAdvance(label) for _color, label, _dashed in rows)
+        width = 62 + max(metrics.horizontalAdvance(label) for _color, label, _style, _key in rows)
         # Bottom left: the tool starts from the top-left mark, which a legend there would hide.
         height = 10 + line * len(rows)
         box = QRectF(10, self.viewport().height() - 10 - height, width, height)
@@ -362,12 +390,37 @@ class Preview(SheetView):
         painter.setPen(QPen(self.palette().mid().color(), 1))
         painter.setBrush(surface)
         painter.drawRoundedRect(box, 5, 5)
-        for number, (color, label, dashed) in enumerate(rows):
+        markers = (toolpath_preview.MARKER_DOWN, toolpath_preview.MARKER_UP)
+        text = self.palette().windowText().color()
+        for number, (color, label, style, key) in enumerate(rows):
             middle = box.top() + 5 + line * number + line / 2
-            painter.setPen(_screen_pen(color, 1.5 if dashed else 3, dashed))
-            painter.drawLine(QPointF(box.left() + 8, middle), QPointF(box.left() + 30, middle))
-            painter.setPen(self.palette().windowText().color())
-            painter.drawText(QPointF(box.left() + 36, middle + metrics.ascent() / 2 - 1), label)
+            self.legend_hits.append((QRectF(box.left(), middle - line / 2, box.width(), line), key))
+            if key:
+                # A box to click: ticked while the row's strokes are shown.
+                tick = QRectF(box.left() + 8, middle - 5.5, 11, 11)
+                painter.setPen(QPen(text, 1))
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.drawRect(tick)
+                if key not in self.toolpath_hidden:
+                    painter.setPen(QPen(text, 1.8))
+                    painter.drawPolyline(QPolygonF([QPointF(tick.left() + 2.5, middle), QPointF(tick.left() + 4.8, middle + 2.6),
+                                                    QPointF(tick.right() - 2, middle - 3)]))
+            left, right = box.left() + 26, box.left() + 48
+            if style in markers:
+                # The marker itself, smaller, where a line's swatch would be.
+                draw_tool_marker(painter, (left + right) / 2, middle + (0 if style == markers[0] else 1), 0.6,
+                                 style == markers[0], 1.5)
+            elif style == toolpath_preview.RAMP:
+                ramp = QLinearGradient(left, middle, right, middle)
+                for stop, end in enumerate(toolpath_preview.ORDER_ENDS):
+                    ramp.setColorAt(stop, QColor(end))
+                painter.setPen(QPen(QBrush(ramp), 3))
+                painter.drawLine(QPointF(left, middle), QPointF(right, middle))
+            else:
+                painter.setPen(_screen_pen(color, 1.5 if style else 3, style))
+                painter.drawLine(QPointF(left, middle), QPointF(right, middle))
+            painter.setPen(text)
+            painter.drawText(QPointF(box.left() + 54, middle + metrics.ascent() / 2 - 1), label)
         painter.restore()
 
     def show_pdf(self, png=None, size=None, report=None):
@@ -498,7 +551,7 @@ class Preview(SheetView):
             crosshair(scene, *job.marks.origin_mm, "#ad561b", 2.2)
         if self.toolpath_view and self.toolpath is not None:
             # The moves come from the stream, which already carries the calibration offset.
-            self.toolpath_item = ToolPathItem(self.toolpath, self.toolpath_color, self.toolpath_travel, self.playback)
+            self.toolpath_item = ToolPathItem(self.toolpath, self.toolpath_color, self.toolpath_hidden, self.playback)
             scene.addItem(self.toolpath_item)
         for contour in () if self.toolpath_item else job.paths:
             weed = toolpath.is_weed_path(contour)
@@ -612,6 +665,10 @@ class ToolPathBar(QWidget):
         for widget in (self.play_button, self.position):
             widget.setEnabled(ready)
         self.play_button.setText("Pause" if playback.playing else "Play")
+        # The key on the sheet switches travel too.
+        blocked = self.travel.blockSignals(True)
+        self.travel.setChecked(self.preview.toolpath_travel)
+        self.travel.blockSignals(blocked)
         blocked = self.position.blockSignals(True)
         self.position.setValue(round(playback.fraction * self.STEPS))
         self.position.blockSignals(blocked)

@@ -2108,7 +2108,7 @@ class TestQtFrontend(unittest.TestCase):
         return cut, head, lifted
 
     def lifted_marker_rows(self):
-        """Lifted-marker pixels in the marker's top three rows and its bottom three: (apex, base)."""
+        """Lifted-marker pixels in the marker's top three rows and its bottom three, and its height: (apex, base, rows)."""
         self.app.processEvents()
         image = self.window.preview.grab().toImage().convertToFormat(QImage.Format.Format_RGB32)
         data, stride = bytes(image.constBits()), image.bytesPerLine()
@@ -2117,8 +2117,13 @@ class TestQtFrontend(unittest.TestCase):
             blue, green, red = data[offset:offset + 3]
             if 90 < red < 135 and 50 < green < 95 and blue > 200:       # #7048e8
                 rows[offset // stride] = rows.get(offset // stride, 0) + 1
-        top, bottom = min(rows), max(rows)
-        return sum(rows.get(top + n, 0) for n in range(3)), sum(rows.get(bottom - n, 0) for n in range(3))
+        # The topmost run of rows: the marker on the sheet, or the key's own when the sheet has none.
+        # A small icon's thin strokes can miss the colour on a row or two, so a short gap does not end the run.
+        top = bottom = min(rows)
+        while any(bottom + gap in rows for gap in (1, 2, 3)):
+            bottom = next(bottom + gap for gap in (1, 2, 3) if bottom + gap in rows)
+        return (sum(rows.get(top + n, 0) for n in range(3)), sum(rows.get(bottom - n, 0) for n in range(3)),
+                bottom - top + 1)
 
     def blocked_legend_pixels(self):
         """How many pixels of the preview carry the colour a blocked job is drawn in (#ae3332)."""
@@ -2150,9 +2155,13 @@ class TestQtFrontend(unittest.TestCase):
         self.assertEqual(bar.status.text(), path.describe(path.total_mm))
         bar.color.setCurrentIndex(bar.color.findData("pass"))
         item = preview.toolpath_item
-        whole_cut, whole_head, whole_lifted = self.tool_path_pixels()
+        whole_cut, key_head, key_lifted = self.tool_path_pixels()
         self.assertGreater(whole_cut, 500)
-        self.assertEqual((whole_head, whole_lifted), (0, 0), "the cut is done: no tool marker")
+        # The cut is done, so the sheet has no tool marker: these are the two icons in the key,
+        # drawn as the markers are and not as a line's swatch (three rows high).
+        self.assertGreater(key_head, 10)
+        self.assertGreater(key_lifted, 10)
+        self.assertGreaterEqual(self.lifted_marker_rows()[2], 7)
 
         bar.play_button.click()
         self.assertEqual((playback.position_mm, playback.playing), (0.0, True))
@@ -2170,8 +2179,8 @@ class TestQtFrontend(unittest.TestCase):
         self.assertGreater(part_cut, 100)
         self.assertLess(part_cut, whole_cut * 0.6, "the cuts not reached yet are not in the cut colour")
         self.assertTrue(path.tool(600.0)[1])
-        self.assertGreater(part_head, 10, "the tool marker is on the sheet")
-        self.assertEqual(part_lifted, 0, "the blade is down: the marker is the cutting one")
+        self.assertGreater(part_head, key_head + 10, "the tool marker is on the sheet")
+        self.assertAlmostEqual(part_lifted, key_lifted, delta=4, msg="the blade is down: the marker is the cutting one")
         # The picture is of the place playback has reached: the last stroke stops where the tool is.
         index, points = item.drawn()[-1]
         self.assertLess(math.dist(points[-1], path.locate(600.0)[1]), 1e-9)
@@ -2202,10 +2211,10 @@ class TestQtFrontend(unittest.TestCase):
         bar.position.setValue(1)
         self.assertFalse(path.tool(playback.position_mm)[1])
         _cut, down, lifted = self.tool_path_pixels()
-        self.assertEqual(down, 0, "no cutting marker while the tool travels")
-        self.assertGreater(lifted, 10, "the lifted marker is on the sheet")
+        self.assertAlmostEqual(down, key_head, delta=4, msg="no cutting marker while the tool travels")
+        self.assertGreater(lifted, key_lifted + 10, "the lifted marker is on the sheet")
         # A triangle pointing up: a point at the top and a wide base. A crosshair is as narrow at both.
-        apex, base = self.lifted_marker_rows()
+        apex, base, _rows = self.lifted_marker_rows()
         self.assertGreater(base, 3 * apex)
 
         window.toolpath_toggle.setChecked(False)
@@ -2220,24 +2229,53 @@ class TestQtFrontend(unittest.TestCase):
         window.toolpath_toggle.setChecked(True)
         preview, bar = window.preview, window.toolpath_bar
         self.assertEqual(preview.toolpath.max_passes, 2)
-        self.assertEqual([label for _color, label, _dashed in preview.toolpath_legend()],
-                         ["First cut", "Last cut (16)", "Travel, tool up"])
+        markers = ["Tool, blade down", "Tool, lifted"]
+        self.assertEqual([label for _color, label, _style, _key in preview.toolpath_legend()],
+                         ["Cuts, first to last (16)", "Travel, tool up", *markers])
         self.assertTrue(any(not preview.toolpath_item.strokes[index].cut for index, _points in preview.toolpath_item.drawn()))
         bar.color.setCurrentIndex(bar.color.findData("pass"))
         bar.travel.setChecked(False)
         self.assertEqual((preview.toolpath_color, preview.toolpath_travel), ("pass", False))
-        self.assertEqual([label for _color, label, _dashed in preview.toolpath_legend()], ["Pass 1", "Pass 2"])
+        # Travel stays in the key, unticked, so it can be switched back on there.
+        self.assertEqual([label for _color, label, _style, _key in preview.toolpath_legend()],
+                         ["Pass 1", "Pass 2", "Travel, tool up", *markers])
+        self.assertEqual(preview.toolpath_hidden, {"travel"})
         item = preview.toolpath_item
         self.assertEqual(len(item.drawn()), 16)
         self.assertTrue(all(item.strokes[index].cut for index, _points in item.drawn()))
         self.assertEqual(len({item.strokes[index].color for index, _points in item.drawn()}), 2)
+
+        def click(key):       # a click on the row's box in the key, as drawn
+            self.app.processEvents()
+            preview.grab()
+            box = next(box for box, row in preview.legend_hits if row == key)
+            QTest.mouseClick(preview.viewport(), Qt.MouseButton.LeftButton, pos=box.center().toPoint())
+        click("pass2")
+        self.assertEqual(preview.toolpath_hidden, {"travel", "pass2"})
+        shown = preview.toolpath_item.drawn()
+        self.assertEqual(len(shown), 8)
+        self.assertEqual({preview.toolpath_item.strokes[index].key for index, _points in shown}, {"pass1"})
+        click("travel")
+        self.assertTrue(bar.travel.isChecked(), "the bar's Travel box follows the key")
+        self.assertEqual(preview.toolpath_hidden, {"pass2"})
+        click("pass2")
+        self.assertEqual(preview.toolpath_hidden, set())
+        self.assertEqual(len(preview.toolpath_item.drawn()), len(preview.toolpath_item.strokes))
+        click(None)           # a tool marker's row names a shape: nothing to switch
+        self.assertEqual(preview.toolpath_hidden, set())
+        # Another colour mode has other paths, all shown; travel keeps its setting.
+        click("pass1")
+        bar.travel.setChecked(False)
+        bar.color.setCurrentIndex(bar.color.findData("settings"))
+        self.assertEqual(preview.toolpath_hidden, {"travel"})
+        bar.color.setCurrentIndex(bar.color.findData("pass"))
         # The cut colours say nothing of the checks, so a blocked job says so in the legend.
         from cutline import toolpath_preview
         self.assertFalse(window.job.blocked)
         self.assertEqual(self.blocked_legend_pixels(), 0)
         preview.show_job(replace(window.job, collisions=["card 1 overlaps the top-left mark"]))
-        self.assertEqual([label for _color, label, _dashed in preview.toolpath_legend()],
-                         [toolpath_preview.BLOCKED_LABEL, "Pass 1", "Pass 2"])
+        self.assertEqual([label for _color, label, _style, _key in preview.toolpath_legend()],
+                         [toolpath_preview.BLOCKED_LABEL, "Pass 1", "Pass 2", "Travel, tool up", *markers])
         self.assertGreater(self.blocked_legend_pixels(), 30, "the legend's row is drawn")
 
     def test_tool_path_follows_the_job_and_yields_to_the_material_test(self):
