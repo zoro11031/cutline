@@ -66,8 +66,12 @@ Silhouette Card Maker is credited for its layouts and guides.
   independent render check in `test_sheet`.
 - When windows change, regenerate and inspect screenshots with
   `python3 tools/capture_screenshots.py`.
-- Work on a branch, squash work in progress, fast-forward `main`, and delete
-  the branch. Commit as Justin Caveda. Use one commit per piece of work.
+- Work on a branch. Commit as often as useful while working, then squash to
+  one commit per piece of work with a plain imperative subject (no `feat:`
+  prefixes). Finish by fast-forwarding `main` (`git merge --ff-only`) and
+  deleting the branch; never create a merge commit. Commit as Justin Caveda.
+- Design specs and implementation plans go in `notes/`, which is git-ignored.
+  Put worktrees beside the checkout as `../cutline-<branch>`.
 
 ## Releases
 
