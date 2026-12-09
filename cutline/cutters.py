@@ -35,6 +35,32 @@ for family in FAMILIES:
 SCAN_LABEL = "Scan for Cutters"
 SCANNING_TEXT = "Scanning for cutters…"
 NOT_DETECTED_TEXT = "Cutter did not respond. Turn it on, then scan for cutters again."
+
+
+def read_status(cutter, *, firmware=False):
+    """(device, status line, tool codes, stored calibration or None) from an
+    open link. The status line names the cutter and its state, and the
+    firmware version when *firmware* is true."""
+    from . import calibration
+    status, codes = cutter.status_and_tools()
+    text = f"{cutter.device.name} · {status}" + (f" · {cutter.firmware_version()}" if firmware else "")
+    cal = None
+    if cutter.can_read and cutter.device is not None and calibration.can_calibrate(cutter.device):
+        try:
+            cal = calibration.read(cutter)
+        except (transport.TransportError, ValueError):
+            cal = None
+    return cutter.device, text, codes, cal
+
+
+def status_failure_text(error):
+    """The status line when reading the cutter failed."""
+    from . import linux_usb
+    if isinstance(error, transport.UsbPermissionError):
+        return linux_usb.BLOCKED_STATUS_TEXT
+    if isinstance(error, transport.NotFound):
+        return NOT_DETECTED_TEXT
+    return f"Could not read cutter status. {error}"
 # On Linux a scan also finds and pairs Bluetooth cutters; elsewhere they are
 # paired in the system's settings first.
 NO_CUTTER_TEXT = ("No cutter found. Turn the cutter on and connect it by USB, or turn on its "

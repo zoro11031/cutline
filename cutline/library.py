@@ -51,6 +51,11 @@ def _slug(name: str) -> str:
     return slug[:40] or "design"
 
 
+def parse_tags(text: str) -> list[str]:
+    """Tags typed as a comma-separated list."""
+    return [tag.strip() for tag in text.split(",") if tag.strip()]
+
+
 def save_to_library(
     name: str,
     project_or_shapes: editor_model.Project | Sequence[editor_model.Shape],

@@ -195,7 +195,7 @@ class LibraryDialog(QDialog):
         category = chosen if chosen != ALL else "User Designs"
         try:
             library.save_to_library(name.strip(), project, category=category, directory=self.directory,
-                                    tags=[tag.strip() for tag in tags.split(",") if tag.strip()],
+                                    tags=library.parse_tags(tags),
                                     width=project.width, height=project.height)
         except (OSError, ValueError) as error:
             self.design.message(str(error), level="warning")

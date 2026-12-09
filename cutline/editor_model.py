@@ -1207,6 +1207,43 @@ def send_action(shapes):
     return present.pop() if present else None
 
 
+def with_shapes(current, shapes, current_layer):
+    """(project, refusal): *current* holding *shapes*, with objects new since
+    *current* placed on *current_layer*. Refusal says why they were not, or is None.
+
+    This happens only once the project writes out its layers; until then an
+    object naming no layer is on Layer 1 already. A hidden or locked layer
+    refuses new objects, which would vanish or be stuck there."""
+    shapes = tuple(shapes)
+    project = replace(current, shapes=shapes)
+    existing = {id(shape) for shape in current.shapes}
+    fresh = [i for i, shape in enumerate(shapes) if id(shape) not in existing and not shape.layer]
+    if not (project.layers and current_layer and len(shapes) > len(current.shapes) and fresh
+            and current_layer in {layer.name for layer in project.layers}):
+        return project, None
+    refusal = layer_refusal(project, current_layer)
+    return (project, refusal) if refusal else (move_to_layer(project, fresh, current_layer), None)
+
+
+def toggle_locked(shapes, indices):
+    """Lock the shapes at *indices*, or unlock them when all are locked."""
+    lock = not all(shapes[i].locked for i in indices)
+    return tuple(replace(shape, locked=lock) if i in indices else shape for i, shape in enumerate(shapes))
+
+
+def sticker_send_refusal(project, exported, has_bundle, pdf):
+    """Why a sticker design cannot go to Send yet, or "". *exported* is the
+    (PDF, project) of its last Print & Cut export; *pdf* is the PDF open in
+    Printed Sheet."""
+    if exported is None or not has_bundle or pdf != exported[0]:
+        return ("Sticker sheets need a Print & Cut export first. "
+                "Click Export Print & Cut… below, and print the exported PDF at 100%.")
+    if project != exported[1]:
+        return ("The design changed after its Print & Cut export. "
+                "Click Export Print & Cut… below, and print the new file, before cutting.")
+    return ""
+
+
 def send_handoff(project, origin, applied):
     """What switching to Send does with the design, as Silhouette Studio's
     SEND tab does: Send cuts the design. A design left as it was opened, or

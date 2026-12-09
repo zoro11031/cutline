@@ -358,6 +358,14 @@ class RotationHandle:
         return 15 * round(angle / 15) if snap else round(angle, 3)
 
 
+def turn_angle(centre, start, end, *, snap=False):
+    """Degrees turned about *centre* from *start* to *end*, rounded to
+    0.001 or snapped to 15."""
+    turn = math.degrees(math.atan2(end[1] - centre[1], end[0] - centre[0])
+                        - math.atan2(start[1] - centre[1], start[0] - centre[0]))
+    return 15 * round(turn / 15) if snap else round(turn, 3)
+
+
 def constrain_angle(start, end):
     """Snap a segment direction to the nearest 45° increment from `start`."""
     dx, dy = end[0] - start[0], end[1] - start[1]

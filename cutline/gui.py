@@ -161,7 +161,7 @@ def _install_cut_settings_css(display):
 def cut_refusal(current, confirmed, sending):
     """Recheck the job at confirmation, including changes while a dialog is open."""
     if sending:
-        return 'The cutter connection is busy.'
+        return send_sections.BUSY
     if confirmed is None or current is not confirmed:
         return 'The job changed. Check and confirm the current job again.'
     if confirmed.blocked:
@@ -176,6 +176,22 @@ def sheet_request_current(current, returned):
 def design_review_pending(window):
     reviewed = getattr(window, "reviewed_design", None)
     return reviewed is not None and window.design is not None and window.design.project != reviewed
+
+
+def sheet_refusal(window):
+    """Why Design or Printed Sheet must be reviewed before sending, or ""."""
+    if design_review_pending(window):
+        return send_sections.DESIGN_PENDING
+    pdf_state = getattr(window, "pdf_check_state", sheet_mod.RegistrationDecision.NONE)
+    if getattr(window, "pdf_bundle", None) and not getattr(window, "bundle_checked", False):
+        return send_sections.bundle_refusal(row_error=False, has_artwork=True, check_state=pdf_state)
+    job = getattr(window, "job", None)
+    if job and job.registration_steps() and getattr(window, "pdf_path", None) is not None:
+        allowed, pdf_reason = sheet_mod.RegistrationDecision.evaluate(
+            pdf_state, has_pdf=True, registration_on=True)
+        if not allowed:
+            return pdf_reason
+    return ""
 
 
 # --------------------------------------------------------------------------
@@ -1164,20 +1180,7 @@ class Window(Adw.ApplicationWindow):
         for button in (self.pause_cut, self.cancel_cut):
             button.set_visible(control is not None)
         if control is not None:
-            state = control.state
-            if state == "pausing":
-                pause_label = "Pausing…"
-                pause_sensitive = True
-            elif state == "paused":
-                pause_label = "Resume Cut"
-                pause_sensitive = True
-            else:
-                pause_label = "Pause Cut"
-                pause_sensitive = state == "running"
-
-            cancel_label = "Stopping…" if state == "cancelling" else "Cancel Cut"
-            cancel_sensitive = state in ("running", "pausing", "paused")
-
+            pause_label, pause_sensitive, cancel_label, cancel_sensitive = control.buttons
             self.pause_cut.set_label(pause_label)
             self.pause_cut.set_sensitive(pause_sensitive)
             self.cancel_cut.set_label(cancel_label)
@@ -1227,11 +1230,12 @@ class Window(Adw.ApplicationWindow):
             control.status_text if control is not None else
             "Sending to the cutter…" if self._sending else
             "Checking cutter status…" if self._checking_status else
-            "The design has edits Send has not used. Open Design, then switch to Send." if destination == "design" else
-            "Choose another sheet or reopen the Print & Cut file in Sheet." if self.bundle_row_error else
-            "Save the legacy cut file from Sheet." if self.pdf_bundle and self.imported is None else
+            send_sections.DESIGN_PENDING if destination == "design" else
+            send_sections.bundle_refusal(row_error=self.bundle_row_error, has_artwork=False, check_state=None)
+            if self.bundle_row_error or (self.pdf_bundle and self.imported is None) else
             pdf_refusal if pdf_refusal else
-            "Check the matching PDF in Sheet." if destination == "sheet" else
+            send_sections.bundle_refusal(row_error=False, has_artwork=True, check_state=self.pdf_check_state)
+            if destination == "sheet" else
             "Check this layout before sending." if job is None or job.blocked else
             "Select a Bluetooth cutter." if mode in bluetooth.BLUETOOTH_MODES and not identifier else
             "Check the cutter connection first." if not self.wireless_ready() else
@@ -1241,7 +1245,7 @@ class Window(Adw.ApplicationWindow):
             reason = cutters.usb_refusal(self._connection(), job.device, self.selected_cutter())
         self.scan_button.set_sensitive(not reason and bool(job.registration_steps()))
         if not reason and job.settings.passes <= 0:
-            reason = "Set at least one pass to send cut paths."
+            reason = send_sections.NO_PASSES
         self.cut_button.set_sensitive(not reason)
         self.corner_button.set_sensitive(not reason)
         if not self.tuning:
@@ -2926,20 +2930,16 @@ class Window(Adw.ApplicationWindow):
             return
         from . import importer
         try:
-            package = twomf.read(path) if path.suffix.lower() == ".2mf" else None
-            artwork = importer.package_artwork(path, package) if package else importer.load(path, page=page)
-            design_bytes = package.studio3 if package else path.read_bytes() if path.suffix.lower() == ".studio3" else None
-            project = None
-            if package:
-                names = twomf.install_all(package, self._text(self.r_cutter), path.stem)
-                material = names[package.selected]
-                project = twomf.project_for(package, names)
+            cutter = self._text(self.r_cutter) if path.suffix.lower() == ".2mf" else None
+            opened = twomf.open_cut_file(path, cutter, page)
         except importer.InkscapePageRequired as exc:
             choose_inkscape_page(self, path, exc.count, lambda page: self.load_artwork_file(path, page), exc.kind)
             return
         except Exception as exc:              # noqa: BLE001
             self.toast(f"Could not read {path.name}: {exc}")
             return
+        artwork, design_bytes, package, names, material, project = (
+            opened.artwork, opened.design, opened.package, opened.names, opened.material, opened.project)
         self.clear_bundle()
         self.template_shapes = ()
         name = f"{path.name} · Page {page}" if page is not None else path.name
@@ -3091,7 +3091,7 @@ class Window(Adw.ApplicationWindow):
 
     def send_from_design(self, *_args):
         """Hand off the current design or explain why it cannot be sent."""
-        from .editor_model import send_handoff
+        from .editor_model import send_handoff, sticker_send_refusal
 
         verdict, detail = send_handoff(self.design.project, self.design_origin, self.reviewed_design)
         if verdict == "invalid":
@@ -3102,15 +3102,8 @@ class Window(Adw.ApplicationWindow):
             return
         if verdict == "stickers":
             exported = self.exported_design
-            if exported is None or self.pdf_bundle is None or self.pdf_path != exported[0]:
-                msg = ("Sticker sheets need a Print & Cut export first. "
-                       "Click Export Print & Cut… below, and print the exported PDF at 100%.")
-                self.design.show_message(msg, level='warning')
-                self.toast(msg)
-                return
-            if self.design.project != exported[1]:
-                msg = ("The design changed after its Print & Cut export. "
-                       "Click Export Print & Cut… below, and print the new file, before cutting.")
+            msg = sticker_send_refusal(self.design.project, exported, self.pdf_bundle is not None, self.pdf_path)
+            if msg:
                 self.design.show_message(msg, level='warning')
                 self.toast(msg)
                 return
@@ -4552,7 +4545,7 @@ class Window(Adw.ApplicationWindow):
         if response != "cut":
             return
         if self._sending or self._checking_status or not self.wireless_ready():
-            self.toast("The cutter connection is busy.")
+            self.toast(send_sections.BUSY)
             return
         self.guide.moved()
         refusal = cutters.usb_refusal(connection, ts.device, self.selected_cutter())
@@ -5028,28 +5021,14 @@ class Window(Adw.ApplicationWindow):
             usb_blocked = False
             try:
                 with cutters.open_link(connection) as cutter:
-                    device = cutter.device
-                    status, codes = cutter.status_and_tools()
-                    text = f"{device.name} · {status}"
-                    if mode in bluetooth.BLUETOOTH_MODES:
-                        text += f" · {cutter.firmware_version()}"
-                    if (cutter.can_read and device is not None
-                            and machine_calibration.can_calibrate(device)):
-                        try:
-                            cal = machine_calibration.read(cutter)
-                        except (transport.TransportError, ValueError):
-                            cal = None
-            except transport.UsbPermissionError:
-                device = None
-                usb_blocked = True
-                text = linux_usb.BLOCKED_STATUS_TEXT
-            except transport.NotFound:
-                device = None
-                text = cutters.NOT_DETECTED_TEXT
+                    device, text, codes, cal = cutters.read_status(
+                        cutter, firmware=mode in bluetooth.BLUETOOTH_MODES)
             except Exception as exc:
-                _log.exception("Status check failed: %s", exc)
+                if not isinstance(exc, (transport.UsbPermissionError, transport.NotFound)):
+                    _log.exception("Status check failed: %s", exc)
                 device = None
-                text = f"Could not read cutter status. {exc}"
+                usb_blocked = isinstance(exc, transport.UsbPermissionError)
+                text = cutters.status_failure_text(exc)
             GLib.idle_add(done, text, device, codes, cal, usb_blocked)
 
         threading.Thread(target=work, daemon=True).start()
@@ -5059,24 +5038,9 @@ class Window(Adw.ApplicationWindow):
         return not cutters.wireless_refusal(connection, self.verified_wireless)
 
     def on_cut(self, *_a, scan_only=False, corner=False):
-        if design_review_pending(self):
-            self.toast('The design has edits Send has not used. Open Design, then switch to Send.')
+        if refusal := sheet_refusal(self):
+            self.toast(refusal)
             return
-        pdf_path = getattr(self, "pdf_path", None)
-        pdf_bundle = getattr(self, "pdf_bundle", None)
-        pdf_state = getattr(self, "pdf_check_state", sheet_mod.RegistrationDecision.NONE)
-        if pdf_bundle and not getattr(self, "bundle_checked", False):
-            if pdf_state == sheet_mod.RegistrationDecision.FAILED:
-                self.toast('Registration check failed. Open Printed Sheet to see the missing marks.')
-            else:
-                self.toast('Check the matched PDF before cutting this sheet.')
-            return
-        if self.job and self.job.registration_steps() and pdf_path is not None:
-            allowed, pdf_reason = sheet_mod.RegistrationDecision.evaluate(
-                pdf_state, has_pdf=True, registration_on=True)
-            if not allowed:
-                self.toast(pdf_reason)
-                return
         j = self.job
         refusal = cut_refusal(j, j, self._sending or self._checking_status) or (
             "" if self.wireless_ready() else "Check the cutter connection first.")
@@ -5084,7 +5048,7 @@ class Window(Adw.ApplicationWindow):
             self.toast(refusal)
             return
         if not scan_only and j.settings.passes <= 0:
-            self.toast("Set at least one pass to send cut paths.")
+            self.toast(send_sections.NO_PASSES)
             return
         connection = self._connection()
         if connection[0] in bluetooth.BLUETOOTH_MODES and not connection[1]:
@@ -5147,31 +5111,16 @@ class Window(Adw.ApplicationWindow):
             config.set_presets_tested(untested_presets, True)
             self._on_select_material_preset()
             self._update_summary_note(j)
-        if design_review_pending(self):
-            self.toast('The design has edits Send has not used. Open Design, then switch to Send.')
+        if refusal := sheet_refusal(self):
+            self.toast(refusal)
             return
-        pdf_path = getattr(self, "pdf_path", None)
-        pdf_bundle = getattr(self, "pdf_bundle", None)
-        pdf_state = getattr(self, "pdf_check_state", sheet_mod.RegistrationDecision.NONE)
-        if pdf_bundle and not getattr(self, "bundle_checked", False):
-            if pdf_state == sheet_mod.RegistrationDecision.FAILED:
-                self.toast('Registration check failed. Open Printed Sheet to see the missing marks.')
-            else:
-                self.toast('Check the matched PDF before cutting this sheet.')
-            return
-        if self.job and self.job.registration_steps() and pdf_path is not None:
-            allowed, pdf_reason = sheet_mod.RegistrationDecision.evaluate(
-                pdf_state, has_pdf=True, registration_on=True)
-            if not allowed:
-                self.toast(pdf_reason)
-                return
         refusal = cut_refusal(self.job, j, self._sending or self._checking_status) or (
             "" if self.wireless_ready() else "Check the cutter connection first.")
         if refusal:
             self.toast(refusal)
             return
         if not scan_only and j.settings.passes <= 0:
-            self.toast("Set at least one pass to send cut paths.")
+            self.toast(send_sections.NO_PASSES)
             return
         if connection != self._connection():
             self.toast("The cutter connection changed. Review and confirm the job again.")

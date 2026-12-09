@@ -1705,14 +1705,7 @@ class Window(QMainWindow):
         if not self.can_import_template():
             return
         try:
-            package = twomf.read(path) if path.suffix.lower() == ".2mf" else None
-            drawing = importer.package_artwork(path, package) if package else importer.load(path, page=page)
-            design_bytes = package.studio3 if package else path.read_bytes() if path.suffix.lower() == ".studio3" else None
-            project = None
-            if package:
-                names = twomf.install_all(package, self.choice("cutter"), path.stem)
-                name = names[package.selected]
-                project = twomf.project_for(package, names)
+            opened = twomf.open_cut_file(path, self.choice("cutter"), page)
         except importer.InkscapePageRequired as error:
             page, accepted = QInputDialog.getInt(self, f"Choose {'an Inkscape' if error.kind == 'Inkscape' else 'a PDF'} Page",
                                                  "Page", 1, 1, error.count)
@@ -1722,6 +1715,8 @@ class Window(QMainWindow):
         except (OSError, ValueError) as error:
             self.message(str(error))
             return
+        drawing, design_bytes, package, names, name, project = (
+            opened.artwork, opened.design, opened.package, opened.names, opened.material, opened.project)
         self.clear_bundle()
         self.project_shapes = None
         self.forget_sent_design()
@@ -2221,7 +2216,7 @@ class Window(QMainWindow):
         if self.bundle and self.artwork is None:
             title = "Cut paths unavailable" if self.bundle_row_error else "Legacy cut file"
             summary = (self.bundle_row_error or
-                       "Save the legacy cut file from Sheet. A cut SVG is required for direct cutting.")
+                       "Save the legacy cut file from Printed Sheet. A cut SVG is required for direct cutting.")
         else:
             try:
                 options = self.job_options()
@@ -2305,20 +2300,12 @@ class Window(QMainWindow):
 
     def send_refusal(self, plan, connection, *, scan_only=False):
         if self.busy:
-            return "The cutter connection is busy."
+            return send_sections.BUSY
         if self.pending_design():
-            return "The design has edits Send has not used. Open Design, then switch to Send."
-        if self.bundle and self.artwork is None:
-            return ("Choose another sheet or reopen the Print & Cut file in Printed Sheet." if self.bundle_row_error
-                    else "Save the legacy cut file from Printed Sheet.")
-        if self.bundle and not self.bundle_checked:
-            if self.pdf_check_state == sheet.RegistrationDecision.FAILED:
-                return "Registration check failed. Open Printed Sheet to see the missing marks."
-            if self.pdf_check_state == sheet.RegistrationDecision.ERROR:
-                return "Could not measure registration marks on the print file. Open Printed Sheet to review."
-            if self.pdf_check_state == sheet.RegistrationDecision.CHECKING:
-                return "Registration check pending. Open Printed Sheet to review."
-            return "Check the matching PDF in Printed Sheet."
+            return send_sections.DESIGN_PENDING
+        if self.bundle and (self.artwork is None or not self.bundle_checked):
+            return send_sections.bundle_refusal(row_error=self.bundle_row_error, has_artwork=self.artwork is not None,
+                                                check_state=self.pdf_check_state)
         if plan and plan.registration_steps() and self.pdf is not None:
             allowed, refusal = sheet.RegistrationDecision.evaluate(
                 self.pdf_check_state, has_pdf=True, registration_on=True)
@@ -2338,7 +2325,7 @@ class Window(QMainWindow):
         if scan_only and not plan.registration_steps():
             return "Turn on Scan for printed marks to test the scan."
         if not scan_only and plan.settings.passes <= 0:
-            return "Set at least one pass to send cut paths."
+            return send_sections.NO_PASSES
         return ""
 
     def shows_send_modes(self):
@@ -2412,20 +2399,7 @@ class Window(QMainWindow):
         for control_button in (self.pause_cut, self.cancel_cut):
             control_button.setVisible(control is not None)
         if control is not None:
-            state = control.state
-            if state == "pausing":
-                pause_text = "Pausing…"
-                pause_enabled = True
-            elif state == "paused":
-                pause_text = "Resume Cut"
-                pause_enabled = True
-            else:
-                pause_text = "Pause Cut"
-                pause_enabled = state == "running"
-
-            cancel_text = "Stopping…" if state == "cancelling" else "Cancel Cut"
-            cancel_enabled = state in ("running", "pausing", "paused")
-
+            pause_text, pause_enabled, cancel_text, cancel_enabled = control.buttons
             self.pause_cut.setText(pause_text)
             self.pause_cut.setEnabled(pause_enabled)
             self.cancel_cut.setText(cancel_text)
@@ -3080,14 +3054,6 @@ class Window(QMainWindow):
 
         self.tasks.run(lambda: cutters.discover_desktop(mode), done)
 
-    @staticmethod
-    def _status_failure(error):
-        if isinstance(error, transport.UsbPermissionError):
-            return linux_usb.BLOCKED_STATUS_TEXT
-        if isinstance(error, transport.NotFound):
-            return cutters.NOT_DETECTED_TEXT
-        return f"Could not read cutter status. {error}"
-
     def check_device(self, pending="Reading cutter status…", *, endpoint=None):
         original = self.connection()
         automatic = self.link.currentData() == "auto"
@@ -3104,16 +3070,7 @@ class Window(QMainWindow):
 
         def work():
             with self.open_link(connection) as cutter:
-                version = f" · {cutter.firmware_version()}" if connection[0] != "auto" else ""
-                status, codes = cutter.status_and_tools()
-                cal = None
-                if (cutter.can_read and cutter.device is not None
-                        and machine_calibration.can_calibrate(cutter.device)):
-                    try:
-                        cal = machine_calibration.read(cutter)
-                    except (transport.TransportError, ValueError):
-                        cal = None
-                return cutter.device, f"{cutter.device.name} · {status}{version}", codes, cal
+                return cutters.read_status(cutter, firmware=connection[0] in bluetooth.BLUETOOTH_MODES)
 
         def done(value, error):
             self.checking_status = False
@@ -3148,7 +3105,7 @@ class Window(QMainWindow):
                         if not automatic:
                             self.identifier.setText(endpoint[1])
                         self.change_target()
-                self.set_cutter_status(self._status_failure(error) if error else value[1])
+                self.set_cutter_status(cutters.status_failure_text(error) if error else value[1])
                 self._set_usb_access_needed(isinstance(error, transport.UsbPermissionError))
                 if not error and self.cutter_model.currentData() == cutters.AUTO:
                     self.select("cutter", value[0].name)
@@ -3745,17 +3702,8 @@ class Window(QMainWindow):
             return
         if verdict == "stickers":
             exported = self.exported_design
-            if exported is None or self.bundle is None or self.pdf != exported[0]:
-                msg = ("Sticker sheets need a Print & Cut export first. "
-                       "Click Export Print & Cut… below, and print the exported PDF at 100%.")
-                self.design.message(msg, level="warning")
-                self.message(msg)
-                if self.design.review_button.isEnabled():
-                    self.design.review_button.setFocus()
-                return
-            if self.design.project != exported[1]:
-                msg = ("The design changed after its Print & Cut export. "
-                       "Click Export Print & Cut… below, and print the new file, before cutting.")
+            msg = editor_model.sticker_send_refusal(self.design.project, exported, self.bundle is not None, self.pdf)
+            if msg:
                 self.design.message(msg, level="warning")
                 self.message(msg)
                 if self.design.review_button.isEnabled():

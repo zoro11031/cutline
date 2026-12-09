@@ -222,7 +222,7 @@ class LibraryDialog:
             chosen = self.category_names[self.category.get_selected()]
             try:
                 library.save_to_library(title, project, category=chosen if chosen != ALL else 'User Designs',
-                                        tags=[tag.strip() for tag in tags.get_text().split(',') if tag.strip()],
+                                        tags=library.parse_tags(tags.get_text()),
                                         directory=self.directory, width=project.width, height=project.height)
             except (OSError, ValueError) as error:
                 self.design.show_message(str(error), level='warning')

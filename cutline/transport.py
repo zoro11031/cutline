@@ -142,6 +142,16 @@ class CutControl:
                 "cancelling": "Stopping after the current cutter operation…",
                 "finishing": "Waiting for the cutter to finish…"}[self.state]
 
+    @property
+    def buttons(self):
+        """(pause label, pause enabled, cancel label, cancel enabled) for the
+        Pause Cut and Cancel Cut buttons."""
+        state = self.state
+        pause = {"pausing": "Pausing…", "paused": "Resume Cut"}.get(state, "Pause Cut")
+        cancel = "Stopping…" if state == "cancelling" else "Cancel Cut"
+        return (pause, state in ("running", "pausing", "paused"),
+                cancel, state in ("running", "pausing", "paused"))
+
     def _set_state(self, state):
         self._state = state
         self._condition.notify_all()
