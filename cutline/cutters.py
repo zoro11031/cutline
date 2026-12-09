@@ -257,12 +257,11 @@ def wireless_choices(search=False):
         records = ble.discover()
     except transport.TransportError:
         records = ()
-    paired = {record.identifier: record for record in rfcomm.paired_candidates()
-              if record.catalog_name}
+    paired_records, connected_records = rfcomm.paired_by_connection()
+    paired = {record.identifier: record for record in paired_records if record.catalog_name}
     name_key = lambda name: (name or "").strip().casefold()
     le_names = {name_key(name) for _, name in records}
-    connected = {record.identifier: record for record in rfcomm.paired_candidates(connected=True)
-                 if record.catalog_name}
+    connected = {record.identifier: record for record in connected_records if record.catalog_name}
     known_names = {name_key(record.name) for record in paired.values()}
     le_cutters = {name_key(name) for _, name in records
                   if bluetooth.advertised_model(name or "") is not None}

@@ -32,11 +32,6 @@ class CornerTest:
         return "\n".join(lines)
 
 
-def _bounds(path):
-    xs, ys = zip(*path.points)
-    return Rect(min(xs), min(ys), max(xs) - min(xs), max(ys) - min(ys))
-
-
 def _within(inner, outer):
     return outer.x <= inner.x <= inner.x2 <= outer.x2 and outer.y <= inner.y <= inner.y2 <= outer.y2
 
@@ -67,7 +62,7 @@ def build(source, artwork=None, design_shapes=(), bleed_mm=0):
         raise ValueError("Review the current layout before running a corner test.")
     paths = list(artwork.paths) if artwork else []
     paths.extend(shape.path() for shape in design_shapes)
-    card_boxes = (*source.grid.cards, *(_bounds(path) for path in paths if path.points))
+    card_boxes = (*source.grid.cards, *(Rect.around(path.points) for path in paths if path.points))
     occupied = [box.grown(CLEARANCE_MM + bleed_mm) for box in card_boxes]
     if source.registration:
         occupied.extend(box.grown(CLEARANCE_MM) for box in source.marks.corner_zones())

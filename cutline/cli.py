@@ -300,7 +300,7 @@ def build_from_args(args, matched=None, bundle_row=None) -> job_mod.Job:
         portrait=config.DEFAULT_PORTRAIT if args.portrait is None else args.portrait,
         engine=args.engine,
         preset_name=getattr(args, "preset", None) or config.DEFAULT_PRESET,
-        cutter=getattr(args, "cutter", None) or "Silhouette Cameo 4",
+        cutter=getattr(args, "cutter", None) or presets.DEFAULT_CUTTER,
         mode=args.mode, radius_mm=args.radius,
         mark_inset_mm=args.mark_inset, mark_insets_mm=args.mark_insets, mark_length_mm=args.mark_length,
         mark_thickness_mm=args.mark_thickness, pattern=args.pattern or regmarks.THREE,
@@ -583,11 +583,10 @@ def cmd_import(args):
     if args.verbose:
         say()
         for i, p in enumerate(im.paths):
-            xs = [x for x, _ in p.points]
-            ys = [y for _, y in p.points]
+            box = geometry.Rect.around(p.points)
             say(f"  {i:3}  {p.label:11} {len(p.points):4} pts  "
-                f"{max(xs) - min(xs):7.2f} x {max(ys) - min(ys):7.2f} mm  "
-                f"at ({min(xs):7.2f}, {min(ys):7.2f})"
+                f"{box.w:7.2f} x {box.h:7.2f} mm  "
+                f"at ({box.x:7.2f}, {box.y:7.2f})"
                 f"{'  closed' if p.closed else ''}")
     say("\nCut it with:  cutline cut --from "
         f"{pathlib.Path(args.file).name} --dry-run", style="dim")
@@ -702,7 +701,7 @@ def cmd_testcut(args):
 
 def _testcut(args, link, options):
     try:
-        device = graphtec.device_by_name(args.cutter or "Silhouette Cameo 4")
+        device = graphtec.device_by_name(args.cutter or presets.DEFAULT_CUTTER)
         preset = presets.get(args.preset or config.DEFAULT_PRESET, device.name)
         base = dataclasses.replace(preset.cut_settings(), **advanced_settings(args))
         w, h = geometry.sheet(args.sheet).size(portrait=not args.landscape)
@@ -759,8 +758,9 @@ def _testcut(args, link, options):
         if cutter.can_read:
             state = cutter.status()
             say(f"\nCutter reports: {state}")
-            if state != "ready":
-                fail(f"The cutter is not ready ({state}).")
+            reason = transport.not_ready_reason(state)
+            if reason:
+                fail(reason)
         if not args.yes and not ask_yes("\nCut the test sheet now?", "n"):
             say("Cancelled.")
             return 0
@@ -868,7 +868,7 @@ def _calibration_sheet_size(args):
 
 
 def _calibration_options(args):
-    options = dict(cutter=args.cutter or "Silhouette Cameo 4", preset_name=args.preset or config.DEFAULT_PRESET,
+    options = dict(cutter=args.cutter or presets.DEFAULT_CUTTER, preset_name=args.preset or config.DEFAULT_PRESET,
                    force=getattr(args, "force", None), speed=getattr(args, "speed", None),
                    passes=getattr(args, "passes", None), blade_options=advanced_settings(args),
                    mat=args.mat, end_position=args.end_position, end_feed_mm=args.feed_mm)
@@ -924,9 +924,9 @@ def _send_calibration_job(args, plan, prompt):
             if errors:
                 fail(errors[0])
             if cutter.can_read:
-                state = cutter.status()
-                if state != "ready":
-                    fail(f"The cutter is not ready ({state}).")
+                reason = transport.not_ready_reason(cutter.status())
+                if reason:
+                    fail(reason)
             if not args.yes and not ask_yes(f"\n{prompt}", "n"):
                 say("Cancelled.")
                 return 0
@@ -1211,13 +1211,9 @@ def _cut(args, link, options):
             except transport.TransportError as exc:
                 fail(str(exc))
             say(f"\nCutter reports: {state}")
-            if state == "unloaded":
-                fail("The cutter says no media is loaded. Load the mat and "
-                     "the sheet first.")
-            elif state == "moving":
-                fail("The cutter is busy.")
-            elif state != "ready":
-                fail(f"The cutter is not ready ({state}).")
+            reason = transport.not_ready_reason(state)
+            if reason:
+                fail(reason)
         if j.registration and not j.auto_search:
             say("\nPosition the cutter head over the first mark before starting the scan.")
         prompt = "Register and cut now?" if j.registration else "Cut now?"

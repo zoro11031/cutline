@@ -38,7 +38,7 @@ import re
 import time
 from xml.sax.saxutils import escape as xml_escape
 
-from . import cutters, graphtec, importer, regmarks, template
+from . import cutters, geometry, graphtec, importer, regmarks, template
 from .desktop_help import MACHINE_CALIBRATION
 
 OFFSET_WRITE = "TB72"      # captured: TB72,<y>,<x>
@@ -548,7 +548,7 @@ def build_distance_job(width: float, height: float, separation: float = SEPARATI
 
 
 def _n(v: float) -> str:
-    return f"{v:.3f}".rstrip("0").rstrip(".") or "0"
+    return template.svg_number(v, 3)
 
 
 # The sheet's ink, shared by the PDF and the SVG so the two cannot differ.
@@ -648,7 +648,7 @@ def calibration_sheet_pdf(plan) -> bytes:
     """One page at the sheet's exact size, using only PDF's built-in Helvetica."""
     width, height = plan.grid.sheet_w_mm, plan.grid.sheet_h_mm
     rects, texts = sheet_items(plan)
-    pt = 72 / 25.4
+    pt = 72 / geometry.MM_PER_INCH
     rgb = lambda c: " ".join(_n(v / 255) for v in c)
     # PDF measures up from the bottom-left; the sheet measures down from the top.
     ops = [f"{_n(pt)} 0 0 {_n(-pt)} 0 {_n(height * pt)} cm"]

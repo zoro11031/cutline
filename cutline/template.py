@@ -199,9 +199,12 @@ def total_length_mm(paths) -> float:
 # SVG
 # --------------------------------------------------------------------------
 
-def _n(v: float) -> str:
+def svg_number(v: float, places: int = 4) -> str:
     """Format a coordinate: enough precision for 0.05 mm steps, no float dust."""
-    return f"{v:.4f}".rstrip("0").rstrip(".") or "0"
+    return f"{v:.{places}f}".rstrip("0").rstrip(".") or "0"
+
+
+_n = svg_number
 
 
 def _svg_rounded_path(rect: Rect, radius: float) -> str:

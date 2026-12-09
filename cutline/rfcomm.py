@@ -9,7 +9,7 @@ import time
 
 from . import debug_log, graphtec
 from .bluetooth import Candidate, confirm_firmware, select_candidate
-from .transport import MAX_REPLY_BYTES, NotFound, Transport, TransportError
+from .transport import MAX_REPLY_BYTES, NotFound, Transport, TransportError, take_reply
 
 _log = debug_log.get_logger("rfcomm")
 
@@ -109,23 +109,40 @@ def bonded(address):
     return _bonded(details) if details.strip() else None
 
 
+def _devices(output):
+    """(address, name) for each "Device <address> <name>" line bluetoothctl prints."""
+    for line in output.splitlines():
+        tag, _, rest = line.strip().partition(" ")
+        address, _, name = rest.partition(" ")
+        if tag == "Device" and _ADDRESS.fullmatch(address) and name:
+            yield address, name.strip()
+
+
+def _paired_classic():
+    """(Candidate, Classic link connected) for each paired Classic device (Linux)."""
+    # BlueZ has used both paired-device commands across releases.
+    # Device details distinguish Classic profiles from LE-only records.
+    for args in (("devices", "Paired"), ("paired-devices",)):
+        for address, name in _devices(_run(["bluetoothctl", *args])):
+            details = _info(address)
+            if "00001101-0000-1000-8000-00805f9b34fb" in details or "bredr.paired: yes" in details:
+                yield Candidate(address.upper(), name), "bredr.connected: yes" in details
+
+
+def paired_by_connection():
+    """(paired, connected): paired Classic cutters, and those with a link
+    open now, read in one pass of bluetoothctl."""
+    if sys.platform.startswith("linux"):
+        records = list(_paired_classic())
+        return [r for r, _ in records], [r for r, connected in records if connected]
+    return list(paired_candidates()), []
+
+
 def paired_candidates(*, connected=False):
     if sys.platform.startswith("linux"):
-        # BlueZ has used both paired-device commands across releases.
-        # Device details distinguish Classic profiles from LE-only records.
-        for args in (("devices", "Paired"), ("paired-devices",)):
-            for line in _run(["bluetoothctl", *args]).splitlines():
-                tag, _, rest = line.strip().partition(" ")
-                address, _, name = rest.partition(" ")
-                if tag == "Device" and _ADDRESS.fullmatch(address) and name:
-                    # Older bluetoothctl prints "BR/EDR.Connected", 5.88 prints
-                    # "BREDR.Connected"; read both as one.
-                    details = _run(["bluetoothctl", "info", address]).lower().replace("br/edr.", "bredr.")
-                    if connected and "bredr.connected: yes" not in details:
-                        continue
-                    if ("00001101-0000-1000-8000-00805f9b34fb" in details
-                            or ("bredr.paired: yes" in details)):
-                        yield Candidate(address.upper(), name.strip())
+        for record, is_connected in _paired_classic():
+            if is_connected or not connected:
+                yield record
     elif sys.platform == "win32" and not connected:
         command = ("Get-PnpDevice -Class Bluetooth -ErrorAction SilentlyContinue | "
                    "ForEach-Object { $_.FriendlyName + '|' + $_.InstanceId }")
@@ -148,12 +165,8 @@ def nearby_candidates(*, fresh=False):
     heard.update(address.upper() for address in re.findall(
         r"\[CHG\] Device (" + _ADDRESS.pattern + r") RSSI: *(?!nil)\S+", output, re.I))
     found = []
-    for line in _run(["bluetoothctl", "devices"]).splitlines():
-        tag, _, rest = line.strip().partition(" ")
-        address, _, name = rest.partition(" ")
-        if tag != "Device" or not _ADDRESS.fullmatch(address) or not name:
-            continue
-        record = Candidate(address.upper(), name.strip())
+    for address, name in _devices(_run(["bluetoothctl", "devices"])):
+        record = Candidate(address.upper(), name)
         if fresh and record.identifier not in heard:
             continue
         if record.catalog_name is None:
@@ -365,10 +378,8 @@ class ClassicTransport(Transport):
             raise TransportError("Bluetooth Classic transport is closed.")
         deadline = time.monotonic() + timeout_ms / 1000
         while True:
-            end = self._buffer.find(graphtec.CMD_ETX) + 1
-            if end:
-                reply = bytes(self._buffer[:end])
-                del self._buffer[:end]
+            reply = take_reply(self._buffer)
+            if reply:
                 return reply
             remaining = deadline - time.monotonic()
             if remaining <= 0:

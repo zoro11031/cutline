@@ -20,7 +20,7 @@ from pathlib import Path
 
 from . import studio3_derived as derived
 from .studio3 import MAGIC, Studio3Error
-from .studio3_paths import Outline, Vertex
+from .studio3_paths import Outline, Vertex, encode_path
 
 TEMPLATE = Path(__file__).parent / "assets" / "studio3" / "one-polygon.studio3"
 
@@ -156,17 +156,6 @@ def _local_geometry(shape) -> bytes:
     return b"\x01" + struct.pack("<I", 4 + len(body)) + body
 
 
-def _page_path(shape) -> bytes:
-    """Page-space copy (mm, y down): the block cutline's studio3_paths reads."""
-    subs = []
-    for sp in shape:
-        verts = b"".join(_f(v.point[0]) + _f(v.point[1]) + _handle(v.incoming, False) + _handle(v.outgoing, False)
-                         for v in sp.vertices)
-        subs.append(struct.pack("<IBi", 9 + len(verts), 1 if sp.closed else 0, len(sp.vertices) - 1) + verts)
-    body = struct.pack("<i", len(subs) - 1) + b"".join(subs)
-    return b"\x01" + struct.pack("<I", len(body) + 4) + body
-
-
 def _plain(shapes):
     """Shapes in derived.py's plain form."""
     return [[(sp.closed, [(v.point[0], v.point[1], v.incoming, v.outgoing) for v in sp.vertices]) for sp in s]
@@ -241,7 +230,7 @@ class _Template:
 
     def record(self, shape, serial: int, style: Style = Style(), by_line=False) -> bytes:
         d = self.d
-        geom, xf, path = _local_geometry(shape), _transform(shape), _page_path(shape)
+        geom, xf, path = _local_geometry(shape), _transform(shape), encode_path(shape)
         head = bytearray(d[RECORD:self.geom])
         line, width, fill = _style_bytes(style)
         p = self.props - RECORD

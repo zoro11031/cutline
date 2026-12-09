@@ -12,7 +12,7 @@ import pathlib
 import re
 import tempfile
 
-from . import graphtec
+from . import files, graphtec
 from .geometry import UnknownName
 from .graphtec import CutSettings
 
@@ -430,15 +430,4 @@ def save(preset: Preset) -> pathlib.Path:
         if path.exists():
             suffix = hashlib.sha256(identity.encode()).hexdigest()[:12]
             path = folder / f"{slug}-{suffix}.json"
-    data = json.dumps(dataclasses.asdict(preset), indent=2) + "\n"
-    temp = None
-    try:
-        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=folder, suffix=".tmp",
-                                         delete=False) as stream:
-            temp = pathlib.Path(stream.name)
-            stream.write(data)
-        temp.replace(path)
-    finally:
-        if temp is not None:
-            temp.unlink(missing_ok=True)
-    return path
+    return files.write(path, json.dumps(dataclasses.asdict(preset), indent=2) + "\n")

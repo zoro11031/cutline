@@ -34,7 +34,7 @@ import math
 import re
 import xml.etree.ElementTree as ET
 
-from .geometry import Rect
+from .geometry import MM_PER_INCH, Rect, cubic_point
 from .template import CHORD_TOLERANCE_MM, CutPath
 
 SVG_NS = "http://www.w3.org/2000/svg"
@@ -63,16 +63,15 @@ class InkscapeMarks:
 # CSS px per inch, which is what an SVG user unit means when nothing else
 # says otherwise.
 CSS_DPI = 96.0
-MM_PER_IN = 25.4
 
 _UNITS_MM = {
     "mm": 1.0,
     "cm": 10.0,
-    "in": MM_PER_IN,
-    "pt": MM_PER_IN / 72.0,
-    "pc": MM_PER_IN / 6.0,
-    "px": MM_PER_IN / CSS_DPI,
-    "": MM_PER_IN / CSS_DPI,
+    "in": MM_PER_INCH,
+    "pt": MM_PER_INCH / 72.0,
+    "pc": MM_PER_INCH / 6.0,
+    "px": MM_PER_INCH / CSS_DPI,
+    "": MM_PER_INCH / CSS_DPI,
 }
 
 _NUM = re.compile(r"[-+]?(?:\d*\.\d+|\d+\.?)(?:[eE][-+]?\d+)?")
@@ -258,16 +257,7 @@ def _steps_for(points, tolerance):
 
 def _cubic(p0, p1, p2, p3, tolerance):
     n = _steps_for([p0, p1, p2, p3], tolerance)
-    out = []
-    for i in range(1, n + 1):
-        t = i / n
-        u = 1 - t
-        out.append((
-            u * u * u * p0[0] + 3 * u * u * t * p1[0]
-            + 3 * u * t * t * p2[0] + t * t * t * p3[0],
-            u * u * u * p0[1] + 3 * u * u * t * p1[1]
-            + 3 * u * t * t * p2[1] + t * t * t * p3[1]))
-    return out
+    return [cubic_point(p0, p1, p2, p3, i / n) for i in range(1, n + 1)]
 
 
 def _quadratic(p0, p1, p2, tolerance):
@@ -338,7 +328,6 @@ def _arc(p0, rx, ry, rotation, large, sweep, p1, tolerance):
 
 _PATH_SEP = re.compile(r"[\s,]*")
 _PATH_CMD = re.compile(r"[MmZzLlHhVvCcSsQqTtAa]")
-_PATH_NUM = re.compile(r"[-+]?(?:\d*\.\d+|\d+\.?)(?:[eE][-+]?\d+)?")
 
 
 def parse_path_d(d: str, tolerance: float = CHORD_TOLERANCE_MM):
@@ -374,7 +363,7 @@ def parse_path_d(d: str, tolerance: float = CHORD_TOLERANCE_MM):
         vals = []
         for _ in range(n):
             skip_sep()
-            m = _PATH_NUM.match(text, pos)
+            m = _NUM.match(text, pos)
             if not m:
                 raise ImportError_(f"malformed path data near offset {pos}")
             pos = m.end()
@@ -1262,9 +1251,9 @@ def _bulge_arc(p0, p1, bulge, tolerance):
 
 # $INSUNITS length codes from the DXF header reference, in millimetres.
 _DXF_UNITS = {
-    1: ("inches", MM_PER_IN), 2: ("feet", 304.8), 4: ("millimetres", 1.0),
-    5: ("centimetres", 10.0), 6: ("metres", 1000.0), 8: ("microinches", MM_PER_IN / 1e6),
-    9: ("mils", MM_PER_IN / 1000), 10: ("yards", 914.4), 13: ("microns", 0.001),
+    1: ("inches", MM_PER_INCH), 2: ("feet", 304.8), 4: ("millimetres", 1.0),
+    5: ("centimetres", 10.0), 6: ("metres", 1000.0), 8: ("microinches", MM_PER_INCH / 1e6),
+    9: ("mils", MM_PER_INCH / 1000), 10: ("yards", 914.4), 13: ("microns", 0.001),
     14: ("decimetres", 100.0),
 }
 

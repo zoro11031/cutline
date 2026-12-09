@@ -208,7 +208,7 @@ def build(sheet: str = config.DEFAULT_SHEET,
           portrait: bool | None = None,
           engine: str = "scm",
           preset_name: str = config.DEFAULT_PRESET,
-          cutter: str = "Silhouette Cameo 4",
+          cutter: str = presets.DEFAULT_CUTTER,
           mode: str = template.ROUNDED,
           radius_mm: float | None = None,
           mark_inset_mm: float | None = None,
@@ -306,7 +306,7 @@ def build(sheet: str = config.DEFAULT_SHEET,
 
     # Stock landscape jobs and bare cut files share the printed paper preset.
     if (length is None and not grid.portrait and card == "standard"
-            and inset == 10 and mark_insets_mm is None and grid_settings is None and pattern == regmarks.THREE):
+            and inset == config.DEFAULT_MARK_INSET_MM and mark_insets_mm is None and grid_settings is None and pattern == regmarks.THREE):
         layout_preset = layout_presets.BUILTIN.get(f"mtg-cameo-{sheet.lower()}")
         if layout_preset is not None:
             length = layout_preset.arm_mm
@@ -372,12 +372,7 @@ def build(sheet: str = config.DEFAULT_SHEET,
         off.append("No cut paths remain after skipping slots.")
     weed = toolpath.weed_paths(paths, weed_border_mm, weed_lines) if paths else ()
     if weed:
-        weed_boxes = []
-        for p in weed:
-            xs = [x for x, _ in p.points]
-            ys = [y for _, y in p.points]
-            weed_boxes.append(geometry.Rect(min(xs), min(ys), max(xs) - min(xs), max(ys) - min(ys)))
-        weed_grid = dataclasses.replace(grid, cards=tuple(weed_boxes))
+        weed_grid = dataclasses.replace(grid, cards=tuple(geometry.Rect.around(p.points) for p in weed))
         if registration:
             collisions += regmarks.collisions(weed_grid, mk, bleed_mm=0.0)
         off += regmarks.off_sheet(weed_grid, mk)
@@ -520,12 +515,7 @@ def _grid_from_paths(imported, like: geometry.Grid) -> geometry.Grid:
     but it is the shape the rest of the pipeline checks against, so an
     imported file gets the same verification as a generated one.
     """
-    boxes = []
-    for p in imported.paths:
-        xs = [x for x, _ in p.points]
-        ys = [y for _, y in p.points]
-        boxes.append(geometry.Rect(min(xs), min(ys),
-                                   max(xs) - min(xs), max(ys) - min(ys)))
+    boxes = [geometry.Rect.around(p.points) for p in imported.paths]
     face = geometry.Card("imported", boxes[0].w if boxes else 0.0,
                          boxes[0].h if boxes else 0.0, 0.0)
     return dataclasses.replace(

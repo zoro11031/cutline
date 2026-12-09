@@ -50,9 +50,8 @@ from __future__ import annotations
 import csv
 import dataclasses
 import pathlib
-import tempfile
 
-from . import config
+from . import config, files
 from .graphtec import CutSettings, su_to_mm
 
 # A material heavier than anything else made of paper in the table; the
@@ -147,18 +146,12 @@ def select_condition_csv(path):
     data = path.read_bytes()
     destination = config.CONFIG_DIR / "studio-materials" / "condition.csv"
     destination.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(dir=destination.parent, delete=False) as pending:
-        temporary = pathlib.Path(pending.name)
-        pending.write(data)
-    try:
+    with files.replacing(destination) as temporary:
+        temporary.write_bytes(data)
         rows = load(temporary)
         if not rows:
             raise ValueError(f"{path} contains no usable material settings.")
-        if not destination.is_file() or destination.read_bytes() != data:
-            temporary.replace(destination)
-        return rows
-    finally:
-        temporary.unlink(missing_ok=True)
+    return rows
 
 
 def _cell(row, idx, key):

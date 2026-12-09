@@ -4,10 +4,9 @@ from dataclasses import asdict, dataclass, replace
 import json
 import math
 import re
-import tempfile
 import zlib
 
-from . import actions, geometry, graphtec, importer, regmarks, template, toolpath, vector_regions
+from . import actions, files, geometry, graphtec, importer, regmarks, template, toolpath, vector_regions
 from .sticker_assets import Sticker
 
 
@@ -171,11 +170,7 @@ class Shape:
                 out.append(b)
                 continue
             steps = max(8, min(64, round((math.dist(a, c1) + math.dist(c1, c2) + math.dist(c2, b)) / 0.4)))
-            for step in range(1, steps + 1):
-                t = step / steps
-                u = 1 - t
-                out.append(tuple(u ** 3 * a[k] + 3 * u * u * t * c1[k] + 3 * u * t * t * c2[k] + t ** 3 * b[k]
-                                 for k in (0, 1)))
+            out.extend(geometry.cubic_point(a, c1, c2, b, step / steps) for step in range(1, steps + 1))
         if self.closed and len(out) > 1 and out[-1] == out[0]:
             out.pop()
         return tuple(out)
@@ -185,14 +180,19 @@ class Shape:
         x, y, w, h = self.x, self.y, self.width, self.height
         return self._cut_path(((x, y), (x + w, y), (x + w, y + h), (x, y + h)), True)
 
+    def orienter(self):
+        """A function that turns and flips a page point about the shape's
+        centre, the inverse of local_point."""
+        cx, cy = self.x + self.width / 2, self.y + self.height / 2
+        r = math.radians(self.rotation)
+        c, s = math.cos(r), math.sin(r)
+        fx, fy = (-1 if self.flip_x else 1), (-1 if self.flip_y else 1)
+        return lambda x, y: (cx + c * fx * (x - cx) - s * fy * (y - cy), cy + s * fx * (x - cx) + c * fy * (y - cy))
+
     def _cut_path(self, points, closed):
         if self.rotation or self.flip_x or self.flip_y:
-            cx, cy = self.x + self.width/2, self.y + self.height/2
-            r = math.radians(self.rotation)
-            c, s = math.cos(r), math.sin(r)
-            fx, fy = (-1 if self.flip_x else 1), (-1 if self.flip_y else 1)
-            points = tuple((cx+c*fx*(x-cx)-s*fy*(y-cy), cy+s*fx*(x-cx)+c*fy*(y-cy))
-                           for x, y in points)
+            orient = self.orienter()
+            points = tuple(orient(x, y) for x, y in points)
         return template.CutPath(points, closed=closed,
                                 label=f"{self.kind}|{self.stroke}" if self.stroke else self.kind,
                                 fill=self.fill)
@@ -433,15 +433,9 @@ def convert_path(shape, simplify=False):
 def _simplify_path(path):
     points = path.points
     if len(points) > (3 if path.closed else 2):
-        if path.closed:
-            split = max(range(1, len(points)), key=lambda i: math.dist(points[0], points[i]))
-            first = _simplify_line(points[:split + 1], 0.1)
-            last = _simplify_line((*points[split:], points[0]), 0.1)
-            reduced = (*first[:-1], *last[:-1])
-            if len(reduced) >= 3:
-                points = reduced
-        else:
-            points = _simplify_line(points, 0.1)
+        reduced = simplified_points(points, 0.1, closed=path.closed)
+        if len(reduced) >= (3 if path.closed else 2):
+            points = reduced
     return replace(path, points=points)
 
 
@@ -1357,16 +1351,7 @@ def selection_project(project, indices):
 
 def save_project(path, project):
     document = project_document(project)
-    content = json.dumps(document, indent=2, allow_nan=False) + "\n"
-    temporary = None
-    try:
-        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False, encoding="utf-8", mode="w") as f:
-            temporary = type(path)(f.name)
-            f.write(content)
-        temporary.replace(path)
-    finally:
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)
+    files.write(path, json.dumps(document, indent=2, allow_nan=False) + "\n")
 
 
 def write_project(path, shapes, width, height):
@@ -1746,7 +1731,7 @@ _KIND_LABELS = {
 
 
 def _dimension_text(shape: Shape, *, unit: str = "mm", spaced: bool = False) -> str:
-    scale = 1 / 25.4 if unit == "in" else 1.0
+    scale = 1 / geometry.MM_PER_INCH if unit == "in" else 1.0
     digits = 2 if unit == "in" else 1
     w = abs(shape.width) * scale
     h = abs(shape.height) * scale
@@ -1800,7 +1785,7 @@ def document_summary(project: Project, cut_count: int, selected_count: int, *, u
     """Compact footer summary of page size, active cut paths, and selection."""
     paths = "1 path" if cut_count == 1 else f"{cut_count} paths"
     if unit == "in":
-        w, h = round(project.width / 25.4, 2), round(project.height / 25.4, 2)
+        w, h = round(project.width / geometry.MM_PER_INCH, 2), round(project.height / geometry.MM_PER_INCH, 2)
         size = f"{w:g} × {h:g} in"
     else:
         size = f"{project.width:g} × {project.height:g} mm"

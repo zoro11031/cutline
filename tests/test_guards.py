@@ -1351,3 +1351,23 @@ class TestSkippedPresetIsLogged(unittest.TestCase):
             with self.assertLogs("cutline.presets", "WARNING") as logged:
                 self.assertEqual(list(presets._read_presets(folder)), [])
         self.assertEqual(len(logged.records), 2)
+
+
+class TestRunWhenReady(unittest.TestCase):
+    def link(self, state, can_read=True):
+        return mock.Mock(can_read=can_read, **{"status.return_value": state, "run.return_value": 7})
+
+    def test_a_cutter_that_is_not_ready_is_refused_before_anything_is_sent(self):
+        for state, words in (("unloaded", "no media is loaded"), ("moving", "busy"), ("paused", r"not ready \(paused\)")):
+            with self.subTest(state=state):
+                link = self.link(state)
+                with self.assertRaisesRegex(transport.TransportError, words):
+                    transport.run_when_ready(link, ())
+                link.run.assert_not_called()
+
+    def test_a_ready_or_write_only_cutter_runs(self):
+        self.assertEqual(transport.run_when_ready(self.link("ready"), (), wait_done=True), 7)
+        write_only = self.link("unknown", can_read=False)
+        transport.run_when_ready(write_only, (), wait_done=True)
+        write_only.status.assert_not_called()
+        write_only.run.assert_called_once_with(())

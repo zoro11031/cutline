@@ -5,7 +5,7 @@ import math
 from pathlib import Path
 
 from .editor_model import ADD_SHAPE_TIP, ALIGNMENTS, KINDS, bounds, rotate_point
-from .geometry import Rect
+from .geometry import MM_PER_INCH, Rect
 
 
 @dataclass(frozen=True)
@@ -466,7 +466,7 @@ def sort_drop(paths):
 
 def zoom_percent(pixels_per_mm, dpi=96):
     """Zoom as print tools show it: 100% is actual size on a screen of this dpi."""
-    return max(1, round(pixels_per_mm * 25.4 / max(1, dpi) * 100))
+    return max(1, round(pixels_per_mm * MM_PER_INCH / max(1, dpi) * 100))
 
 
 GRID_STYLES = {"square": "Square", "isometric": "Isometric"}
@@ -529,11 +529,16 @@ def grid_lines(width, height, spacing, divisions=1, style="square"):
     return lines
 
 
+def mm_per_unit(unit: str) -> float:
+    """Millimetres in one display unit: 25.4 for inches, otherwise 1."""
+    return MM_PER_INCH if unit == "in" else 1.0
+
+
 def ruler_scale(unit, pixels_per_mm):
     """Ruler ticks for a zoom: (mm per unit, tick step, label step), in units.
     Ticks sit at least 7 px apart and labels at least 48 px, on a multiple of
     the tick step."""
-    unit_mm = 25.4 if unit == "in" else 1.0
+    unit_mm = mm_per_unit(unit)
     px_per_unit = pixels_per_mm * unit_mm
     if unit == "in":
         steps = (0.125, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0)

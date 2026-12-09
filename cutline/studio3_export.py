@@ -10,11 +10,9 @@ keeps cut per line colour), objects above or left of the page, and mats other th
 from __future__ import annotations
 
 import math
-import os
 from pathlib import Path
-import tempfile
 
-from . import editor_model, studio3_document
+from . import editor_model, files, studio3_document
 from .studio3 import Studio3Error
 from .studio3_paths import Outline, Vertex
 
@@ -32,27 +30,13 @@ def save(path, data):
         path = path.with_name(path.name + ".studio3")
         if path.exists():
             raise ExportError(f"{path.name} already exists. Choose it in the dialog to replace it.")
-    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as stream:
-        temporary = Path(stream.name)
-    try:
-        temporary.write_bytes(data)
-        os.replace(temporary, path)
-    finally:
-        temporary.unlink(missing_ok=True)
-    return path
+    return files.write(path, data)
 
 
 def _placer(shape):
-    """Map a point in the object's own 0..1 frame to the page, rotation and flips included (Shape._cut_path)."""
-    cx, cy = shape.x + shape.width / 2, shape.y + shape.height / 2
-    r = math.radians(shape.rotation)
-    c, s = math.cos(r), math.sin(r)
-    fx, fy = (-1 if shape.flip_x else 1), (-1 if shape.flip_y else 1)
-
-    def place(point):
-        x, y = shape.x + point[0] * shape.width, shape.y + point[1] * shape.height
-        return (cx + c * fx * (x - cx) - s * fy * (y - cy), cy + s * fx * (x - cx) + c * fy * (y - cy))
-    return place
+    """Map a point in the object's own 0..1 frame to the page, rotation and flips included."""
+    orient = shape.orienter()
+    return lambda point: orient(shape.x + point[0] * shape.width, shape.y + point[1] * shape.height)
 
 
 def _offset(tip, anchor):

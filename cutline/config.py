@@ -7,8 +7,9 @@ import logging
 import math
 import os
 import pathlib
-import tempfile
 import threading
+
+from . import files, regmarks
 
 from .geometry import CenteredGridSettings
 from .presets import STARTING_NAME
@@ -67,8 +68,8 @@ DEFAULT_CARD = "standard"
 DEFAULT_PORTRAIT = False
 CARDS_PER_SHEET = 8
 DEFAULT_PRESET = STARTING_NAME
-DEFAULT_MARK_INSET_MM = 10.0
-DEFAULT_MARK_THICKNESS_MM = 1.0
+DEFAULT_MARK_INSET_MM = regmarks.DEFAULT_INSET_MM
+DEFAULT_MARK_THICKNESS_MM = regmarks.DEFAULT_THICKNESS_MM
 
 # The eight-up centred grid. These settings put eight on the paper and place
 # every card within 0.07 mm of where Silhouette Card Maker would, which is
@@ -129,19 +130,7 @@ def save_settings(data: dict) -> pathlib.Path:
     with _SETTINGS_LOCK:
         CONFIG_DIR.mkdir(parents=True, exist_ok=True)
         path = settings_path()
-        payload = json.dumps(data, indent=2) + "\n"
-        tmp = None
-        try:
-            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8",
-                                             dir=CONFIG_DIR, suffix=".tmp",
-                                             delete=False) as stream:
-                tmp = pathlib.Path(stream.name)
-                stream.write(payload)
-            tmp.replace(path)
-        finally:
-            if tmp is not None:
-                tmp.unlink(missing_ok=True)
-        return path
+        return files.write(path, json.dumps(data, indent=2) + "\n", private=True)
 
 
 # The standing blade-vs-sensor correction, in mm, measured once per machine

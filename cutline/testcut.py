@@ -345,7 +345,7 @@ def write_proof(path, sheet: TestSheet, sheet_w_mm: float,
     would try to cut. It exists so the sheet coming off the mat can be read.
     """
     def n(v):
-        return f"{v:.3f}".rstrip("0").rstrip(".") or "0"
+        return template.svg_number(v, 3)
 
     out = ['<?xml version="1.0" encoding="UTF-8"?>',
            f'<svg xmlns="http://www.w3.org/2000/svg" version="1.1" '
