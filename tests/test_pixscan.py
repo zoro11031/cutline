@@ -89,7 +89,7 @@ class TestRecoveredGeometry(unittest.TestCase):
 
 
 def _edge_of(line):
-    (x1, y1), (x2, y2) = line.start, line.end
+    (x1, y1), (x2, _y2) = line.start, line.end
     return pixscan.Edge("x", x1, (), ()) if x1 == x2 else pixscan.Edge("y", y1, (), ())
 
 

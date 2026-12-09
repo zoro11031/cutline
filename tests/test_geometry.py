@@ -7,7 +7,6 @@ uses.  If that test fails, the templates this project generates will not line
 up with anything, and no other test here is worth reading.
 """
 
-import math
 import unittest
 
 from cutline import geometry

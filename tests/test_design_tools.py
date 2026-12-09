@@ -4,7 +4,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from cutline import actions, editor_model as model, job
+from cutline import actions, design_tools, editor_model as model, job
 
 
 class TestDesignTools(unittest.TestCase):
@@ -227,3 +227,12 @@ class TestBasicShapes(unittest.TestCase):
         from cutline.design_tools import basic_shape
         self.assertEqual(len(basic_shape("Star", 200, 100).points), 10)
         self.assertGreater(len(basic_shape("Heart", 200, 100).points), 60)
+
+
+class RulerScaleTests(unittest.TestCase):
+    def test_ticks_and_labels_widen_as_the_view_zooms_out(self):
+        self.assertEqual(design_tools.ruler_scale("mm", 10), (1.0, 1, 5))
+        self.assertEqual(design_tools.ruler_scale("mm", 1), (1.0, 10, 50))
+        unit_mm, step, label = design_tools.ruler_scale("in", 4)
+        self.assertEqual((unit_mm, step, label), (25.4, 0.125, 0.5))
+        self.assertEqual(design_tools.ruler_scale("mm", 0.001)[1:], (200, 500), "the widest steps cap the search")

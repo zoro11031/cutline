@@ -25,7 +25,6 @@ from __future__ import annotations
 
 from dataclasses import asdict, replace
 from functools import lru_cache
-import math
 import io
 import pathlib
 import threading
@@ -225,7 +224,6 @@ def _special_value(row, value, text):
 
 
 from . import cutters
-
 
 
 class ControlPage(Gtk.ScrolledWindow):
@@ -1674,7 +1672,7 @@ class Window(Adw.ApplicationWindow):
         g.add(self.r_orient)
         page.add(g)
 
-        advanced, self.layout_advanced = disclosure(page.controls)
+        advanced, _expander = disclosure(page.controls)
         g2 = Adw.PreferencesGroup(title="Cut layout")
         g2.add(self.r_engine)
         g2.add(self.r_colour)
@@ -1844,7 +1842,7 @@ class Window(Adw.ApplicationWindow):
 
     def _page_cut(self):
         self.send_page = page = ControlPage()
-        self.send_normal = normal = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        normal = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         page.add(normal)
         cutter_names = [d.name for d in graphtec.DEVICES]
         self.r_cutter = _combo("Resolved cutter", cutter_names, cutter_names.index("Silhouette Cameo 4"))
@@ -1967,7 +1965,7 @@ class Window(Adw.ApplicationWindow):
 
         self.guide_view = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, visible=False)
         page.add(self.guide_view)
-        self.guide_group = guide = Adw.PreferencesGroup(title="Dial In a Material", description=starting_guide.GUIDE_TEXT)
+        guide = Adw.PreferencesGroup(title="Dial In a Material", description=starting_guide.GUIDE_TEXT)
         self.guide_shape = _combo("Test shape", list(testcut.TEST_SHAPES.values()))
         self.guide_size = _combo("Sample size", list(starting_guide.SAMPLE_SIZES.values()))
         for field in (self.guide_shape, self.guide_size):
@@ -2004,7 +2002,7 @@ class Window(Adw.ApplicationWindow):
         self.guide_use, self.guide_apply = self.guide_buttons(
             guide, ("Use Tested Settings…", self.on_guide_use), ("Use Starting Settings", self.on_guide_start))
         self.guide_view.append(guide)
-        extras, self.guide_advanced = disclosure(self.guide_view, "Test Options")
+        extras, _expander = disclosure(self.guide_view, "Test Options")
         tips = Adw.PreferencesGroup(title="Test sheet")
         self.guide_registration = Adw.SwitchRow(title="Use Registration Marks", active=self.guide.registered)
         self.guide_registration.connect("notify::active", self.change_guide_registration)
@@ -2437,7 +2435,6 @@ class Window(Adw.ApplicationWindow):
         self.r_auto.set_sensitive(self.r_register.get_active())
         self._update_weed_controls()
         self._refresh_send_groups()
-        previous = self.job
         self.job = None
         self.cut_button.set_sensitive(False)
         self.rebuild()
@@ -3704,12 +3701,10 @@ class Window(Adw.ApplicationWindow):
         if not action:
             return
         restore = action == "restore"
-        title = "Revert to Default" if restore else "Delete Preset"
-        prompt = (f"Remove your saved changes to ‘{name}’ and restore the original settings?"
-                  if restore else f"Delete the saved preset ‘{name}’?")
-        dialog = Adw.AlertDialog(heading=title, body=prompt)
+        prompt = presets.removal_prompt(name, action)
+        dialog = Adw.AlertDialog(heading=prompt.title, body=prompt.body)
         dialog.add_response("cancel", "Cancel")
-        dialog.add_response("delete", "Revert" if restore else "Delete")
+        dialog.add_response("delete", prompt.confirm)
         dialog.set_response_appearance("delete", Adw.ResponseAppearance.DESTRUCTIVE)
         dialog.set_close_response("cancel")
         dialog.set_default_response("cancel")
@@ -3722,12 +3717,11 @@ class Window(Adw.ApplicationWindow):
                 return
             if not restore:
                 config.set_preset_tested(name, False)
-            self.holder_state.drafts = {slot: (preset, settings) for slot, (preset, settings)
-                                        in self.holder_state.drafts.items() if preset.name != name}
+            self.holder_state.forget(name)
             self.refresh_preset_choices()
             self._load_materials()
             self.on_preset()
-            self.toast(f"Restored ‘{name}’." if restore else f"Deleted ‘{name}’.")
+            self.toast(prompt.done)
 
         dialog.connect("response", delete_confirmed)
         dialog.present(self)
@@ -4184,33 +4178,16 @@ class Window(Adw.ApplicationWindow):
 
     def machine_calibration_reason(self, connection=None):
         connection = self._connection() if connection is None else connection
-        if self._sending or self._checking_status or self._job_locked:
-            return "Wait for the current cutter action to finish."
-        if self.selected_cutter() in cutters.LEGACY:
-            return f"{self.selected_cutter()} can't store a calibration yet."
-        device = graphtec.device_by_name(self._text(self.r_cutter))
-        errors = machine_calibration.machine_errors(device, True)
-        if errors:
-            return errors[0]
-        if not connection[1]:
-            return "Connect a cutter to calibrate."
-        wireless = cutters.wireless_refusal(connection, self.verified_wireless)
-        if wireless:
-            return wireless
-        return ""
+        return machine_calibration.unavailable_reason(
+            self.selected_cutter(), self._text(self.r_cutter), connection, self.verified_wireless,
+            busy=bool(self._sending or self._checking_status or self._job_locked))
 
     def machine_ready(self):
         return not self.machine_calibration_reason()
 
     def format_machine_status(self, stored=None):
-        if stored is not None:
-            (ox, oy) = stored.offset_mm
-            return f"X {ox:+.2f} mm, Y {oy:+.2f} mm. Distance: {stored.describe_rulers()}."
-        device = graphtec.device_by_name(self._text(self.r_cutter))
-        if (self.selected_cutter() in cutters.LEGACY
-                or not machine_calibration.can_calibrate(device)):
-            return MACHINE_CALIBRATION["unsupported"]
-        return MACHINE_CALIBRATION["status"]
+        # The row's title already says "In the cutter".
+        return machine_calibration.status_text(self.selected_cutter(), self._text(self.r_cutter), stored)
 
     def reset_machine_calibration_status(self):
         self._machine_cal = None
@@ -5241,9 +5218,11 @@ class Window(Adw.ApplicationWindow):
                             raise transport.TransportError(f"The cutter is not ready ({state}).")
                     started = time.monotonic()
                     if control is not None:
-                        sent = t.run(steps, wait_done=True, control=control)
+                        t.run(steps, wait_done=True, control=control)
+                    elif corner and t.can_read:
+                        t.run(steps, wait_done=True)
                     else:
-                        sent = t.run(steps, wait_done=True) if corner and t.can_read else t.run(steps)
+                        t.run(steps)
                 message = ("Corner test sent." if corner else "Registration scan passed. No cut paths were sent."
                            if scan_only else "Cut sent.")
                 GLib.idle_add(self._set_usb_access_needed, False)

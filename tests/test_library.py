@@ -58,7 +58,7 @@ class TestLibrary(unittest.TestCase):
     def test_load_and_roundtrip(self):
         rect = model.Shape("Rectangle", 30, 30, 50, 40, layer="Outline")
         project = model.Project(210.0, 297.0, (rect,), guides=(("v", 105.0),))
-        path = library.save_to_library("A4 Frame", project, directory=self.folder)
+        library.save_to_library("A4 Frame", project, directory=self.folder)
 
         loaded = library.load_entry("A4 Frame", self.folder)
         self.assertEqual(loaded.width, 210.0)

@@ -10,7 +10,7 @@ a real built stream and measuring the cards back out of it.
 
 import unittest
 
-from cutline import geometry, graphtec, job as job_mod, regmarks, template
+from cutline import geometry, graphtec, job as job_mod, template
 from cutline.graphtec import CutSettings
 
 

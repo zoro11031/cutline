@@ -555,22 +555,6 @@ class TestTemplateTracing(unittest.TestCase):
         opened = editor_model.smooth_points(points, closed=False)
         self.assertEqual((opened[0], opened[-1]), (points[0], points[-1]))
 
-    def test_a_point_is_added_on_the_nearest_edge_and_nowhere_else(self):
-        shape, (contour, vertex) = editor_model.insert_vertex(self.square, (4, 0.4), 1)
-        self.assertEqual((contour, vertex), (0, 1))
-        self.assertEqual(shape.paths()[0].points[1], (4, 0))
-        self.assertEqual(len(shape.paths()[0].points), 5)
-        # The closing edge counts too.
-        shape, (_contour, vertex) = editor_model.insert_vertex(self.square, (0.2, 6), 1)
-        self.assertEqual(vertex, 4)
-        self.assertEqual(shape.paths()[0].points[4], (0, 6))
-
-    def test_a_point_is_refused_away_from_the_outline_or_on_a_plain_shape(self):
-        with self.assertRaisesRegex(ValueError, "outline"):
-            editor_model.insert_vertex(self.square, (5, 5), 1)
-        with self.assertRaisesRegex(ValueError, "Convert"):
-            editor_model.insert_vertex(editor_model.Shape("Rectangle", 0, 0, 10, 10), (5, 0), 1)
-
     def test_paste_keeps_place_and_renumbers_groups(self):
         existing = (editor_model.Shape("Rectangle", group=1),)
         copied = (editor_model.Shape("Ellipse", 7, 8, group=1), editor_model.Shape("Line", 9, 9, group=1),

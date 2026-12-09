@@ -500,9 +500,9 @@ def cmd_print_settings(args):
         f"landscape\n")
     say("  Layout")
     say(f"    Page size            {sheet_name}")
-    say(f"    Orientation          Landscape")
-    say(f"    Card size            MTG (63 x 88 mm)")
-    say(f"    Card rotation        Upright")
+    say("    Orientation          Landscape")
+    say("    Card size            MTG (63 x 88 mm)")
+    say("    Card rotation        Upright")
     say(f"    Bleed                {s.bleed_mm:g} mm")
     say(f"    Gap                  {s.gap_mm:g} mm")
     say(f"    Margin               {s.margin_mm:g} mm")
@@ -511,7 +511,7 @@ def cmd_print_settings(args):
     say(f"    Corner radius        {s.corner_radius_mm:g} mm")
     say("\n  Registration marks")
     m = config.CARD_SHEET_MARKS
-    say(f"      Registration marks   on")
+    say("      Registration marks   on")
     say(f"      Mark pattern         {m['regPattern']} marks")
     say(f"      Mark inset           {m['regInset']} mm")
     say(f"      Mark arm length      {m['regLen']} "
@@ -521,7 +521,7 @@ def cmd_print_settings(args):
         "measure a printed ruler and test alignment with a pen to check "
         "physical output.", style="dim")
 
-    say(f"\nThen cut with:", style="bold")
+    say("\nThen cut with:", style="bold")
     say(f"  cutline template --layout-preset {layout_slug}")
     say(f"  cutline check-sheet yoursheet.pdf --layout-preset {layout_slug}")
     say(f"  cutline cut --layout-preset {layout_slug}")

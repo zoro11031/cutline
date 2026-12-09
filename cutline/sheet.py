@@ -485,7 +485,7 @@ def measure(pdf, mk: Marks, page: int = 1, dpi: int = DEFAULT_DPI,
         x0 = min(cx, cx + ell.dx * ell.length)
         y0 = min(cy, cy + ell.dy * ell.length)
         window = Rect(x0, y0, ell.length, ell.length).grown(search_mm)
-        ell_shape = lambda box: mark_ink_matches(image, box, dpi, ell)
+        ell_shape = lambda box, ell=ell: mark_ink_matches(image, box, dpi, ell)
         box = best_blob(ink_blobs(image, window, dpi), ell.length,
                         SHAPE_TOLERANCE_MM, ell_shape)
         measured = None

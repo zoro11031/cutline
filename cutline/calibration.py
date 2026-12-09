@@ -38,7 +38,8 @@ import re
 import time
 from xml.sax.saxutils import escape as xml_escape
 
-from . import graphtec, importer, regmarks, template
+from . import cutters, graphtec, importer, regmarks, template
+from .desktop_help import MACHINE_CALIBRATION
 
 OFFSET_WRITE = "TB72"      # captured: TB72,<y>,<x>
 OFFSET_READ = "TB71"       # captured reply: "    0,   10"
@@ -339,6 +340,33 @@ def job_options(options: dict) -> dict:
 
 # ---- guards ---------------------------------------------------------------
 
+def unavailable_reason(cutter_model: str, device_name: str, connection, verified_wireless, *, busy: bool) -> str:
+    """Why the desktop windows cannot read or store a calibration now, or ""."""
+    if busy:
+        return "Wait for the current cutter action to finish."
+    if cutter_model in cutters.LEGACY:
+        return f"{cutter_model} can't store a calibration yet."
+    errors = machine_errors(graphtec.device_by_name(device_name), True)
+    if errors:
+        return errors[0]
+    if not connection[1]:
+        return "Connect a cutter to calibrate."
+    return cutters.wireless_refusal(connection, verified_wireless)
+
+
+def status_text(cutter_model: str, device_name: str, stored: MachineCalibration | None = None,
+                prefix: str = "") -> str:
+    """The calibration status line: what the cutter holds, once read, else
+    whether this cutter can be calibrated. `prefix` names where the values
+    are, for a window that has no row title saying so."""
+    if stored is not None:
+        (ox, oy) = stored.offset_mm
+        return f"{prefix}X {ox:+.2f} mm, Y {oy:+.2f} mm. Distance: {stored.describe_rulers()}."
+    if cutter_model in cutters.LEGACY or not can_calibrate(graphtec.device_by_name(device_name)):
+        return MACHINE_CALIBRATION["unsupported"]
+    return MACHINE_CALIBRATION["status"]
+
+
 def value_errors(target: MachineCalibration) -> list[str]:
     """Values the cutter must not be sent."""
     errors = []
@@ -613,8 +641,7 @@ def calibration_sheet_svg(plan) -> str:
     for x, y, size, text, colour in texts:
         out.append(f'  <text x="{_n(x)}" y="{_n(y)}" font-family="Helvetica, Arial, sans-serif" '
                    f'font-size="{_n(size)}" fill="{hexcolour(colour)}">{xml_escape(text)}</text>')
-    out.append('</svg>')
-    return "\n".join(out) + "\n"
+    return template.finish_svg(out)
 
 
 def calibration_sheet_pdf(plan) -> bytes:
@@ -690,9 +717,4 @@ def write_distance_map(path, lines: DistanceLines) -> str:
     out.append(f'  <text x="{_n(lines.left)}" y="{_n(lines.across_y + TICK_MM + 7)}" font-family="sans-serif" '
                f'font-size="3" fill="#444444">Measure A to B (across) and 1 to 2 (along). Cut '
                f'{_n(lines.separation)} mm apart.</text>')
-    out.append('</svg>')
-    text = "\n".join(out) + "\n"
-    if path is not None:
-        with open(path, "w", encoding="utf-8") as fh:
-            fh.write(text)
-    return text
+    return template.finish_svg(out, path)

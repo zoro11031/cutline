@@ -10,7 +10,7 @@ import cairo
 from gi.repository import Adw, Gdk, Gtk
 
 from . import editor_model, path_edit, sticker_print, sticker_trace
-from .design_tools import (HANDLE_ROTATE_MODES, HANDLE_SCALE_MODES, ROTATE_MODES, SCALE_MODES, TRANSFORM_MODES, TURN_RIGHT, grid_lines, radius_handle,
+from .design_tools import (HANDLE_ROTATE_MODES, HANDLE_SCALE_MODES, TRANSFORM_MODES, TURN_RIGHT, grid_lines, radius_handle, ruler_scale,
                            rotation_handle, zoom_percent)
 
 
@@ -522,17 +522,8 @@ class DesignCanvas(Gtk.DrawingArea):
             cr.rectangle(0, py0, band, py1 - py0)
             cr.fill()
 
-        unit_mm = 25.4 if unit == 'in' else 1.0
+        unit_mm, step, label_every = ruler_scale(unit, scale)
         px_per_unit = scale * unit_mm
-        if unit == 'in':
-            steps = (0.125, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0)
-            labels = (0.5, 1.0, 2.0, 5.0, 10.0, 20.0)
-        else:
-            steps = (1, 2, 5, 10, 20, 50, 100, 200)
-            labels = (5, 10, 20, 50, 100, 200, 500)
-        step = next((s for s in steps if s * px_per_unit >= 7), steps[-1])
-        label_every = next((s for s in labels if s * px_per_unit >= 48 and abs((s / step) - round(s / step)) < 1e-6),
-                           labels[-1])
         ratio = max(1, round(label_every / step))
         cr.set_font_size(10.0)
         cr.set_line_width(1.0)

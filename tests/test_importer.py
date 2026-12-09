@@ -567,7 +567,6 @@ class TestPdfImport(unittest.TestCase):
     def make_pdf(self, folder, pages=1):
         # Drawn with Cairo at exact millimetres: rsvg-convert's PDFs carry a
         # 0.998 scale in the page itself, which would hide an importer error.
-        import shutil
         try:
             import cairo
         except ImportError:

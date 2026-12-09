@@ -24,7 +24,6 @@ ADD_SHAPE_TIP = "Add the shape tool's shape, or a rectangle, at the centre of th
 ACTIONS = ("Cut", "Score", "None")
 LINE_STYLES = {"solid": "Solid", "dashed": "Dashed", "dotted": "Dotted"}
 ALL_ACTIONS = "All actions"
-REVIEW_ACTIONS = (*ACTIONS[:2], ALL_ACTIONS)
 ALIGNMENTS = ("Align Left", "Center Horizontally", "Align Right",
               "Align Top", "Center Vertically", "Align Bottom",
               "Space Horizontally", "Space Vertically")
@@ -1451,33 +1450,6 @@ def move_vertex(shape, index, position):
     path = paths[contour]
     paths[contour] = replace(path, points=path.points[:vertex] + (position,) + path.points[vertex+1:])
     return styled_contours(paths, shape)
-
-
-def insert_vertex(shape, position, tolerance):
-    """Add a point to the outline edge nearest *position*, as Studio's edit
-    points do when a template outline needs more detail."""
-    if shape.kind not in POINT_EDIT_KINDS:
-        raise ValueError("Convert the object to a path before adding points.")
-    best = None
-    paths = list(shape.paths())
-    for contour, path in enumerate(paths):
-        points = path.points
-        count = len(points) if path.closed else len(points) - 1
-        for i in range(count):
-            a, b = points[i], points[(i + 1) % len(points)]
-            dx, dy = b[0] - a[0], b[1] - a[1]
-            length = dx * dx + dy * dy
-            t = 0 if not length else max(0, min(1, ((position[0] - a[0]) * dx + (position[1] - a[1]) * dy) / length))
-            near = (a[0] + t * dx, a[1] + t * dy)
-            distance = math.dist(near, position)
-            if 0 < t < 1 and (best is None or distance < best[0]):
-                best = (distance, contour, i + 1, near)
-    if best is None or best[0] > tolerance:
-        raise ValueError("Double-click on the outline to add a point.")
-    _distance, contour, vertex, near = best
-    path = paths[contour]
-    paths[contour] = replace(path, points=path.points[:vertex] + (near,) + path.points[vertex:])
-    return styled_contours(paths, shape), (contour, vertex)
 
 
 def smooth_points(points, *, closed=True, steps=10):
