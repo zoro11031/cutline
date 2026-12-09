@@ -112,6 +112,20 @@ class TestQtFrontend(unittest.TestCase):
         QApplication.processEvents()
         self.assertLess(holder.mapTo(box, QPoint()).y(), with_action)
 
+    def test_design_title_is_centred_on_the_window(self):
+        window = self.window
+        window.resize(1600, 800)
+        window.show()
+        window.open_design()
+        QApplication.processEvents()
+        design = window.design
+        title = design.document_title
+        header = title.centre_on
+        self.assertIsNotNone(header)
+        text = title.text_rect()
+        centre = title.mapTo(header, text.center()).x()
+        self.assertLessEqual(abs(centre - header.width() // 2), 2)
+
     def test_send_opens_with_focus_on_the_sheet_not_the_design_tab(self):
         window = self.window
         window.show()

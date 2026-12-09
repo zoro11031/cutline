@@ -9,7 +9,7 @@ import math
 from math import dist
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QSignalBlocker, QPointF, QRect, QRectF, QSize, Qt, Signal, QTimer
+from PySide6.QtCore import QEvent, QSignalBlocker, QPoint, QPointF, QRect, QRectF, QSize, Qt, Signal, QTimer
 from PySide6.QtGui import (QAction, QBrush, QColor, QFont, QIcon, QImage, QKeySequence, QLinearGradient, QPainter, QPainterPath, QPen,
                            QPixmap, QPolygonF, QTransform)
 from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
@@ -350,11 +350,29 @@ class CommandStrip(QFrame):
 
 
 class ElidedLabel(QLabel):
+    """A label that elides in the middle. With ``centre_on`` set, the text is
+    centred on that widget (the header) rather than on the label, and moves
+    only as far as the label's own space allows."""
+
+    centre_on = None
+
+    def shown_text(self):
+        return self.fontMetrics().elidedText(self.text(), Qt.TextElideMode.ElideMiddle, self.width())
+
+    def text_rect(self):
+        """Where centred text is drawn, in the label's coordinates."""
+        width = self.fontMetrics().horizontalAdvance(self.shown_text())
+        centre = self.mapFrom(self.centre_on, QPoint(self.centre_on.width() // 2, 0)).x()
+        left = max(0, min(self.width() - width, centre - width // 2))
+        return QRect(left, 0, width, self.height())
+
     def paintEvent(self, event):
         painter = QPainter(self)
         painter.setPen(self.palette().windowText().color())
-        text = self.fontMetrics().elidedText(self.text(), Qt.TextElideMode.ElideMiddle, self.width())
-        painter.drawText(self.rect(), self.alignment(), text)
+        if self.centre_on is None:
+            painter.drawText(self.rect(), self.alignment(), self.shown_text())
+        else:
+            painter.drawText(self.text_rect(), Qt.AlignmentFlag.AlignCenter, self.shown_text())
 
 
 class AdaptiveCommands(QWidget):
@@ -1701,6 +1719,8 @@ class Design(QWidget):
         title_row.addWidget(self.save_state)
         header, self.menu_bar, self.design_workspace, self.send_workspace = workspace_header(
             self, lambda: self.canvas.setFocus(), open_send, active="Design", document=document)
+        # On the window's centre, not the centre of the gap between the menus and the switch.
+        self.document_title.centre_on = header
         body.addWidget(header)
         new = self.command("New", self.new_project, QKeySequence.StandardKey.New)
         open_file = self.command("Open…", self.open_project, QKeySequence.StandardKey.Open)
