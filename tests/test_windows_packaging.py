@@ -112,8 +112,14 @@ class TestWindowsPackaging(unittest.TestCase):
             'Delete "$SMPROGRAMS\\${APP_NAME}.lnk"',
             'Delete "$DESKTOP\\${APP_NAME}.lnk"',
             'RMDir "$INSTDIR"',
+            # Qt 6 needs Windows' own ICU, there from Windows 10 1903 (build 18362): refuse older Windows.
+            '!include "WinVer.nsh"',
+            "${IfNot} ${AtLeastWin10}",
+            "${OrIfNot} ${AtLeastBuild} 18362",
+            '"Cutline needs Windows 10 version 1903 or later." /SD IDOK',
         ):
             self.assertIn(expected, nsi)
+        self.assertIn("MinVersion=10.0.18362", (ROOT / "packaging/windows-installer.iss").read_text())
 
         # Every MessageBox must carry /SD so silent /S installs cannot hang.
         for line in nsi.splitlines():

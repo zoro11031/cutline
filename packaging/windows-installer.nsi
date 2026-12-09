@@ -8,6 +8,7 @@ AllowSkipFiles off
 !include "LogicLib.nsh"
 !include "FileFunc.nsh"
 !include "Sections.nsh"
+!include "WinVer.nsh"
 
 !define APP_NAME "Cutline"
 !define APP_PUBLISHER "Cutline contributors"
@@ -283,6 +284,13 @@ FunctionEnd
 Function .onInit
   ${IfNot} ${RunningX64}
     MessageBox MB_ICONSTOP "Cutline requires 64-bit Windows." /SD IDOK
+    SetErrorLevel 1
+    Quit
+  ${EndIf}
+  ; Qt 6 links Windows' own ICU (icuuc.dll), which Windows has shipped since Windows 10 1903 (build 18362).
+  ${IfNot} ${AtLeastWin10}
+  ${OrIfNot} ${AtLeastBuild} 18362
+    MessageBox MB_ICONSTOP "Cutline needs Windows 10 version 1903 or later." /SD IDOK
     SetErrorLevel 1
     Quit
   ${EndIf}

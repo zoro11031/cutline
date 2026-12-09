@@ -22,6 +22,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from PySide6.QtCore import QPoint  # noqa: E402
+from PySide6.QtGui import QPainter  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from cutline import cutters, editor_model, graphtec, qt_gui, template, transport  # noqa: E402
@@ -121,6 +122,33 @@ def capture_all():
         win.stage_toggle.setChecked(True)
         win.blade["light_force"].setValue(15)
         _save(app, win.staged_form.parentWidget(), "lighter-first-passes.png")
+
+        # 6. Design's Layers list: the cards' outlines and an inner kiss cut, each layer with its material.
+        win = _window()
+        with mock.patch.object(win, "message", side_effect=RuntimeError):
+            win.open_design()
+        design = win.design
+        outlines = tuple(editor_model.Shape("Rounded rectangle", c.x, c.y, c.w, c.h, radius=3, layer="Die cut")
+                         for c in win.job.grid.cards)
+        kiss = tuple(editor_model.Shape("Rounded rectangle", c.x + 6, c.y + 6, c.w - 12, c.h * 0.5, radius=2,
+                                        layer="Kiss cut") for c in win.job.grid.cards)
+        layers = (editor_model.Layer("Kiss cut", material="Clear Sticker Paper", overrides=(("force", 7),)),
+                  editor_model.Layer("Die cut", material="Cardstock", holder=2),
+                  editor_model.Layer("Print only", cut=False))
+        design.replace_document(dataclasses.replace(design.project, shapes=kiss + outlines, layers=layers))
+        design.current_layer = "Kiss cut"
+        design.refresh(())
+        design.open_layer_options()
+        app.processEvents()
+        design.canvas.fit()
+        app.processEvents()
+        # Layer Options is a window of its own: drawn over the canvas, beside the Layers list it belongs to.
+        shot, options = win.grab(), design.layer_details.grab()
+        painter = QPainter(shot)
+        painter.drawPixmap(shot.width() - options.width() - 320, 110, options)
+        painter.end()
+        shot.save(str(SCREENSHOTS_DIR / "design-layers.png"))
+        print("Captured screenshots/design-layers.png")
 
 
 if __name__ == "__main__":

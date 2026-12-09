@@ -221,13 +221,18 @@ def check_print_area(name, placed, marks):
 def export_readiness(project):
     """Return what will print (placed images and filled shapes), the first
     image to trace, and any prerequisite."""
-    printed = tuple(shape for shape in project.shapes if prints(shape))
+    hidden = editor_model.hidden_layers(project)
+    shapes = tuple(shape for shape in project.shapes if shape.layer.strip() not in hidden)
+    printed = tuple(shape for shape in shapes if prints(shape))
     if not printed:
         return printed, None, "Place an image or fill a shape before exporting Print & Cut."
+    # A layer set not to cut still prints; the cut checks look only at what will cut.
+    cutting = editor_model.live_shapes(shapes, project.layers)
+    cutting_ids = {id(shape) for shape in cutting}
     for index, shape in enumerate(project.shapes):
-        if shape.visible and shape.sticker and shape.action == "Cut" and not shape.contours:
+        if id(shape) in cutting_ids and shape.visible and shape.sticker and shape.action == "Cut" and not shape.contours:
             return printed, index, f"Trace {shape.sticker.name} or set its action to None to print it without cutting."
-    if not any(shape.visible and shape.action == "Cut" and shape.paths() for shape in project.shapes):
+    if not any(shape.visible and shape.action == "Cut" and shape.paths() for shape in cutting):
         return printed, None, "Set a traced image or a shape to Cut before exporting Print & Cut."
     return printed, None, ""
 
@@ -240,6 +245,7 @@ def export(path, project, *, cutter):
     drawing = project.artwork()
     plan = job.build(cutter=cutter, imported=drawing, use_document_page=True, registration=True, mat=project.mat,
                      pattern=registration.pattern, mark_inset_mm=registration.inset_mm,
+                     mark_insets_mm=registration.insets_mm,
                      mark_length_mm=registration.length_mm, mark_thickness_mm=registration.thickness_mm,
                      offset_mm=(0, 0))
     if plan.blocked:
@@ -247,10 +253,14 @@ def export(path, project, *, cutter):
     marks = plan.marks
     orientation = "portrait" if project.width <= project.height else "landscape"
     size = dict(width=project.width, height=project.height, orientation=orientation)
-    manifest = {"format": bundle.STICKER_FORMAT, "version": 1, "units": "mm", "origin": "top left",
+    # Version 2 carries separate insets: a release that reads only `inset` must refuse it, not mis-cut.
+    manifest = {"format": bundle.STICKER_FORMAT, "version": 2 if marks.insets_mm else 1,
+                "units": "mm", "origin": "top left",
                 "pdf": "print.pdf", "pdfPage": size, "mat": size, "cuttingMat": project.mat,
                 "registration": dict(inset=marks.inset_mm, armLength=marks.length_mm,
-                                     thickness=marks.thickness_mm, pattern=3 if marks.square else 4),
+                                     thickness=marks.thickness_mm, pattern=3 if marks.square else 4,
+                                     **({"insets": dict(zip(regmarks.INSET_SIDES, marks.insets_mm))}
+                                        if marks.insets_mm else {})),
                 "sheets": [dict(sheet=1, frontPage=1, backPage=None, cards=len(drawing.paths), svg="sheet-1.svg")]}
 
     def print_images():

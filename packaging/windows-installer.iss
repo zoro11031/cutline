@@ -17,6 +17,8 @@ DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
+; Qt 6 needs the ICU that Windows ships from Windows 10 1903 (build 18362).
+MinVersion=10.0.18362
 WizardStyle=modern dynamic
 DisableWelcomePage=yes
 Compression=lzma2/max

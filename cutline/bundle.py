@@ -89,7 +89,7 @@ class Bundle:
     def marks(self):
         opts = self.layout
         return regmarks.marks(*self.mat_size, opts['mark_inset_mm'], opts['mark_length_mm'],
-                              opts['mark_thickness_mm'], opts['pattern'])
+                              opts['mark_thickness_mm'], opts['pattern'], insets_mm=opts['mark_insets_mm'])
 
     def mat_placement(self):
         orientation = 'portrait' if self.layout['portrait'] else 'landscape'
@@ -209,7 +209,7 @@ def load(path):
                 data = json.loads(raw_manifest)
         legacy = 'format' not in data and 'version' not in data
         format_id = data.get('format')
-        sticker = (format_id, data.get('version')) == (STICKER_FORMAT, 1)
+        sticker = format_id == STICKER_FORMAT and data.get('version') in (1, 2)  # 2: separate insets
         if (data['units'], data['origin']) != ('mm', 'top left') or (
                 not legacy and not sticker and (format_id, data.get('version')) != (CARD_FORMAT, 1)):
             raise BundleError('This Print & Cut export version is unsupported.')
@@ -241,6 +241,12 @@ def load(path):
         if (not (0 < inset < min(width, height)/2) or
                 regmarks.clamp(inset, arm, weight) != (inset, arm, weight)):
             raise BundleError('The registration settings are outside the cutter range.')
+        insets = None
+        if 'insets' in reg:
+            insets = tuple(float(reg['insets'][side]) for side in regmarks.INSET_SIDES)
+            if (not sticker or data['version'] != 2 or max(insets) != inset or
+                    not all(0 < side < min(width, height)/2 for side in insets)):
+                raise BundleError('The registration settings are outside the cutter range.')
         seen = set()
         page_number = 1
         for row in rows:
@@ -267,7 +273,7 @@ def load(path):
     except (AttributeError, OSError, TypeError, ValueError) as exc:
         raise BundleError(f'Could not read the Print & Cut file: {exc}') from exc
     layout = dict(sheet=paper, portrait=portrait, use_document_page=not legacy, mark_inset_mm=inset,
-                  mark_length_mm=arm, mark_thickness_mm=weight, pattern=pattern)
+                  mark_insets_mm=insets, mark_length_mm=arm, mark_thickness_mm=weight, pattern=pattern)
     if sticker:
         layout['mat'] = cutting_mat
     return Bundle(path, signature, pdf, tuple(rows), layout, turned, (width, height))

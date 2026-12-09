@@ -61,6 +61,117 @@ class TestScaleSelection(unittest.TestCase):
 
 
 class TestEditorModel(unittest.TestCase):
+    def test_page_orientation_turns_objects_from_the_orientation_page_setup_opened_with_in_either_order(self):
+        portrait = editor_model.Project(215.9, 279.4, (editor_model.Shape("Rectangle", 10, 20, 30, 40),))
+        landscape, turned = replace(portrait, width=279.4, height=215.9), editor_model.rotate_page(portrait, True)
+        orient = editor_model.page_orientation
+        # Change first, then tick: the tick turns them; unticking turns them back and keeps the page.
+        project, flag = orient(portrait, False, False, True, False)
+        self.assertEqual((project, flag), (landscape, False))
+        project, flag = orient(project, False, True, True, flag)
+        self.assertEqual((project, flag), (turned, True))
+        self.assertEqual(orient(project, False, False, True, flag), (landscape, False))
+        # Tick first, then change: turned into landscape, back again into portrait.
+        self.assertEqual(orient(portrait, True, True, True, False), (portrait, False))
+        project, flag = orient(portrait, False, True, True, False)
+        self.assertEqual((project, flag), (turned, True))
+        self.assertEqual(orient(project, True, True, True, flag), (portrait, False))
+        # Opened in landscape: portrait is the turn, counter-clockwise.
+        self.assertEqual(orient(landscape, True, True, False, False), (editor_model.rotate_page(landscape, False), True))
+        square = replace(portrait, width=200, height=200)
+        self.assertEqual(orient(square, False, True, True, False), (square, False))
+        far = replace(portrait, shapes=(editor_model.Shape("Rectangle", 900, -990, 30, 40),))
+        with self.assertRaises(ValueError):
+            orient(replace(far, width=279.4, height=215.9), False, True, True, False)
+
+    def test_page_turn_remembers_the_opening_orientation_through_edits_undo_and_redo(self):
+        portrait = editor_model.Project(215.9, 279.4, (editor_model.Shape("Rectangle", 10, 20, 30, 40),))
+        history = editor_model.History(portrait)
+        turn = editor_model.PageTurn(history.current, history)
+
+        def choose(as_portrait, ticked):
+            history.commit(turn.apply(history.current, as_portrait, ticked))
+            turn.record(history.current)
+
+        choose(False, False)
+        landscape = history.current
+        choose(False, True)
+        turned = history.current
+        self.assertEqual(turned, editor_model.rotate_page(portrait, True))
+        # Undo the tick, the box still ticked, then Portrait: the objects are as they were, not turned back past it.
+        history.undo()
+        self.assertIs(history.current, landscape)
+        choose(True, True)
+        self.assertEqual(history.current, portrait)
+        # Turned again, then an edit: unticking still turns them back.
+        choose(False, True)
+        turned_again = history.current
+        moved = turned_again.shapes[0]
+        history.commit(replace(history.current, shapes=(replace(moved, x=moved.x + 1),)))
+        choose(False, False)
+        self.assertEqual((history.current.width, history.current.shapes[0].rotation), (279.4, 0))
+        # Undo the untick and the edit: the turned project brings its turn back, so Portrait turns back.
+        history.undo()
+        history.undo()
+        self.assertIs(history.current, turned_again)
+        choose(True, True)
+        self.assertEqual(history.current, portrait)
+
+    def test_page_turn_after_undo_takes_the_turn_of_the_project_it_was_edited_from(self):
+        portrait = editor_model.Project(215.9, 279.4, (editor_model.Shape("Rectangle", 10, 20, 30, 40),))
+
+        def session(before_open=None):
+            history = editor_model.History(portrait)
+            if before_open:
+                before_open(history)
+            turn = editor_model.PageTurn(history.current, history)
+
+            def choose(as_portrait, ticked):
+                history.commit(turn.apply(history.current, as_portrait, ticked))
+                turn.record(history.current)
+            return history, choose
+
+        def nudge(history):
+            moved = history.current.shapes[0]
+            history.commit(replace(history.current, shapes=(replace(moved, x=moved.x + 1),)))
+
+        def state(history):
+            return history.current.width > history.current.height, history.current.shapes[0].rotation
+
+        # A: turned, undone back to the opening page, an edit, then Landscape with the box still ticked: turned.
+        history, choose = session()
+        choose(False, False)
+        choose(False, True)
+        history.undo()
+        history.undo()
+        nudge(history)
+        choose(False, True)
+        self.assertEqual(state(history), (True, 90))
+        # B: an edit made before the turn, then the turn undone and done again: turned once.
+        history, choose = session()
+        nudge(history)
+        choose(False, True)
+        history.undo()
+        choose(False, True)
+        self.assertEqual(state(history), (True, 90))
+        # C: an edit from before Page Setup opened, then the turn undone past nothing it knows: turned once.
+        history, choose = session(before_open=nudge)
+        choose(False, True)
+        history.undo()
+        history.undo()
+        choose(False, True)
+        self.assertEqual(state(history), (True, 90))
+        # E: untick undone (turned again), an edit, then Portrait unticked turns back; Landscape ticked turns once.
+        history, choose = session()
+        choose(False, True)
+        choose(False, False)
+        history.undo()
+        nudge(history)
+        choose(True, False)
+        self.assertEqual(state(history), (False, 0))
+        choose(False, True)
+        self.assertEqual(state(history), (True, 90))
+
     def test_page_rotation_repositions_geometry_and_swaps_dimensions(self):
         shape = editor_model.Shape("Rectangle", 30, 40, 20, 10, holder=2, line_style="dashed")
         project = editor_model.Project(200, 100, (shape,))
@@ -328,6 +439,25 @@ class TestEditorModel(unittest.TestCase):
                 editor_model.save_project(target, project)
                 self.assertEqual(json.loads(target.read_text())['version'], expected)
                 self.assertEqual(editor_model.load_project(target), project)
+
+    def test_separate_insets_round_trip_and_older_files_still_open(self):
+        setup = editor_model.Registration(10, 20, 1, regmarks.THREE, (6, 8, 12, 14))
+        project = editor_model.Project(215.9, 279.4, (), setup)
+        document = editor_model.project_document(project)
+        self.assertEqual((document['version'], document['registration']['insets_mm']), (11, [6, 8, 12, 14]))
+        self.assertNotIn('insets_mm', editor_model.project_document(replace(project, registration=replace(
+            setup, insets_mm=None)))['registration'], "a file without separate insets stays readable by older releases")
+        self.assertEqual(setup.on_page(215.9, 279.4).origin_mm, (6, 8))
+        with tempfile.TemporaryDirectory() as folder:
+            target = pathlib.Path(folder) / 'insets.scc-template'
+            target.write_text(json.dumps(document))
+            self.assertEqual(editor_model.load_project(target), project)
+            for version, insets in ((10, [6, 8, 12, 14]), (11, [6, 8, 12]), (11, [6, 8, 12, 99])):
+                with self.subTest(version=version, insets=insets):
+                    target.write_text(json.dumps(dict(document, version=version, registration=dict(
+                        document['registration'], insets_mm=insets))))
+                    with self.assertRaisesRegex(ValueError, 'registration'):
+                        editor_model.load_project(target)
 
     def test_layers_and_guides_are_refused_by_versions_that_never_carried_them(self):
         with tempfile.TemporaryDirectory() as folder:

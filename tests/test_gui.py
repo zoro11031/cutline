@@ -1,4 +1,5 @@
 """GUI handlers and a display-backed Design button smoke test."""
+from dataclasses import replace
 import os
 import tempfile
 from pathlib import Path
@@ -6,6 +7,7 @@ import unittest
 import types
 from unittest import mock
 from cutline import config, corner_test, cutters, editor_model, graphtec, importer, job, linux_usb, presets, starting_guide
+from cutline.design_tools import GTK_TOOL_NAMES
 from tests.test_vector_editing import compound_project
 from tests.test_sticker_print import make_image
 
@@ -532,6 +534,134 @@ class TestDesignWorkspace(unittest.TestCase):
             self.assertEqual(win._text(win.r_preset), presets.STARTING_NAME)
             self.assertFalse(win.delete_preset_btn.get_sensitive())
 
+    def test_a_layered_2mf_opens_in_design_and_edit_in_design_keeps_its_layers(self):
+        from cutline import twomf
+        win = self.make_window()
+        material = presets.Preset('GTK design vinyl', 'Settings you saved.', 'derived',
+                                  dict(force=11, speed=4, passes=1, depth=2, blade_diameter_mm=0.9))
+        project = editor_model.Project(279.4, 215.9, (
+            editor_model.Shape('Rectangle', 20, 20, 30, 30, layer='Kiss', stroke='#ff0000'),
+            editor_model.Shape('Ellipse', 80, 20, 30, 30, layer='Die', stroke='#0000ff')), layers=(
+            editor_model.Layer('Die', material=material.name), editor_model.Layer('Kiss')))
+        self.assertFalse(win.package_action.get_enabled(), 'the card layout has no design to pack')
+        with tempfile.TemporaryDirectory() as folder, \
+             mock.patch.object(presets, 'user_dir', return_value=Path(folder, 'presets')):
+            package = Path(folder, 'layers.2mf')
+            twomf.write(package, None, [material], material.name, project, cutter='Silhouette Cameo 5')
+            with mock.patch.object(win, 'toast') as toast:
+                win.open_any_path(package)
+            self.assertTrue(win.package_action.get_enabled())
+            self.assertTrue(any('saved for the Cameo 5' in call.args[0] for call in toast.call_args_list))
+            win.edit_in_design()
+            self.assertEqual(win.design.project.layers, project.layers, 'Edit in Design opens the packaged design')
+            win.design.confirm_discard = lambda then: then()
+            win.design.open_path(package)
+            self.assertEqual(win.design.project.layers, project.layers, "Design's Open takes a .2mf")
+
+    def test_colour_groups_travel_in_a_2mf_and_come_back(self):
+        from cutline import actions, twomf
+        win = self.make_window()
+        project = editor_model.Project(279.4, 215.9, (
+            editor_model.Shape('Rectangle', 20, 20, 30, 30, stroke='#ff0000'),
+            editor_model.Shape('Rectangle', 80, 20, 30, 30, stroke='#0000ff')))
+        with tempfile.TemporaryDirectory() as folder, \
+             mock.patch.object(presets, 'user_dir', return_value=Path(folder, 'presets')):
+            win.on_edit_template()
+            win.review_design(project, 'Cut')
+            win.r_send_mode.set_selected(list(actions.SEND_MODES).index('line'))
+            win._refresh_send_groups()
+            rows = {key: preset for key, _row, _on, preset, *_ in win._send_rows}
+            red = next(key for key in rows if 'ff0000' in key)
+            names = [rows[red].get_model().get_string(i) for i in range(rows[red].get_model().get_n_items())]
+            rows[red].set_selected(names.index('Cardstock'))
+            saved = Path(folder, 'colours.2mf')
+            with mock.patch.object(gui, 'save_file', lambda parent, title, name, chosen: chosen(str(saved))):
+                win.on_save_package()
+            win.forget_sent_design()
+            win.open_any_path(saved)
+            self.assertEqual(win._active_send_mode(), 'line')
+            rows = {key: preset for key, _row, _on, preset, *_ in win._send_rows}
+            self.assertEqual(win._text(rows[red]), 'Cardstock')
+
+    def test_a_layered_2mf_sends_by_its_layers_and_a_design_saves_as_one(self):
+        from cutline import actions, editor_model, twomf
+        win = self.make_window()
+        material = presets.Preset('GTK layer vinyl', 'Settings you saved.', 'measured',
+                                  dict(force=11, speed=4, passes=1, depth=2, blade_diameter_mm=0.9, lift_head=True))
+        project = editor_model.Project(279.4, 215.9, (
+            editor_model.Shape('Rectangle', 20, 20, 30, 30, layer='Kiss'),
+            editor_model.Shape('Ellipse', 80, 20, 30, 30, layer='Die')), layers=(
+            editor_model.Layer('Die', material=material.name, overrides=(('force', 7),)), editor_model.Layer('Kiss')))
+        with tempfile.TemporaryDirectory() as folder, \
+             mock.patch.object(presets, 'user_dir', return_value=Path(folder, 'presets')):
+            package = Path(folder, 'layers.2mf')
+            twomf.write(package, None, [material], material.name, project)
+            win.open_any_path(package)
+            self.assertEqual(win._active_send_mode(), 'layer')
+            self.assertEqual(win._group_assignments(), (
+                actions.Assignment('Die', material.name, None, (('force', 7),)),
+                actions.Assignment('Kiss', actions.CURRENT_SETTINGS, None)))
+            # Collapsed, Cut Job counts the layers: each cuts with its own material.
+            with mock.patch.object(gui.send_sections, 'cut_summary', return_value=('', False)) as summary:
+                win.refresh_section_summaries()
+            self.assertEqual(summary.call_args.kwargs['groups'], 2)
+            saved_rows = ("layer", (("Die", material.name, None, True, 1),
+                                    ("Kiss", actions.CURRENT_SETTINGS, None, False, 2)))
+            twomf.write(package, None, [material], material.name, project, send=saved_rows)
+            win.open_any_path(package)
+            self.assertEqual(win._group_assignments(), (
+                actions.Assignment("Die", material.name, None, (("force", 7),)),))
+
+
+            win.on_edit_template()
+            win.review_design(project, 'Cut')
+            saved_as = Path(folder, 'design.2mf')
+            with mock.patch.object(gui, 'save_file', lambda parent, title, name, chosen: chosen(str(saved_as))):
+                win.on_save_package()
+            saved = twomf.read(saved_as)
+            self.assertEqual(saved.project, project)
+            self.assertTrue(saved.studio3.startswith(b'silhouette05;'), 'a Studio3 beside it for older releases')
+            self.assertEqual(saved.cutter, win._text(win.r_cutter))
+            self.assertIn(material.name, [m.name for m in saved.materials])
+
+    def test_a_2mf_opens_with_its_material_and_saves_the_settings_as_set(self):
+        from cutline import twomf
+        win = self.make_window()
+        studio3 = Path(__file__).parent / 'fixtures' / 'studio3' / 'letter-catan-v2.studio3'
+        material = presets.Preset('GTK 2mf vinyl', 'Settings you saved.', 'measured',
+                                  dict(force=11, speed=4, passes=1, depth=2, blade_diameter_mm=0.9, lift_head=True))
+        with tempfile.TemporaryDirectory() as folder, \
+             mock.patch.object(presets, 'user_dir', return_value=Path(folder, 'presets')), \
+             mock.patch.object(gui, 'save_file', lambda parent, title, name, chosen: chosen(str(Path(folder, name)))):
+            package = Path(folder, 'deck.2mf')
+            twomf.write(package, studio3.read_bytes(), [material], material.name)
+            win.open_any_path(package)
+            self.assertEqual(win.import_row.get_title(), 'Cut file: deck.2mf')
+            self.assertEqual(win._text(win.r_preset), material.name)
+            self.assertEqual(win.job.settings.force, 11)
+            win.r_force.set_value(14)
+            Path(folder, 'deck.2mf').unlink()
+            win.on_save_package()
+            saved = twomf.read(package)
+            self.assertEqual(saved.studio3, studio3.read_bytes())
+            self.assertEqual(saved.selected, material.name)
+            self.assertEqual(saved.materials[0].settings['force'], 14)
+            # A name typed without .2mf gets it added, not swapped for its last dot,
+            # and an existing file under the added name is not replaced unasked.
+            typed = lambda parent, title, name, chosen: chosen(str(Path(folder, 'box 1.5mm')))
+            with mock.patch.object(gui, 'save_file', typed):
+                win.on_save_package()
+                self.assertTrue(Path(folder, 'box 1.5mm.2mf').is_file())
+                before = Path(folder, 'box 1.5mm.2mf').stat().st_mtime_ns
+                with mock.patch.object(win, 'toast') as toast:
+                    win.on_save_package()
+                self.assertIn('already exists', toast.call_args.args[0])
+                self.assertEqual(Path(folder, 'box 1.5mm.2mf').stat().st_mtime_ns, before)
+            win.on_clear_artwork()
+            with mock.patch.object(win, 'toast') as toast:
+                win.on_save_package()
+            self.assertIn('Open a Studio3', toast.call_args.args[0])
+
     def test_a_running_job_locks_the_material_and_its_library(self):
         win = self.make_window()
         with tempfile.TemporaryDirectory() as folder, \
@@ -615,6 +745,24 @@ class TestDesignWorkspace(unittest.TestCase):
         win = self.make_window()
         win.on_edit_template()
         self.assertEqual([shape.name for shape in win.design.project.shapes][:2], ['Card 1', 'Card 2'])
+
+    def test_setup_guide_shows_each_step_and_follows_send(self):
+        win = self.make_window()
+        with mock.patch.object(gui.Adw.Dialog, 'present'):
+            win.show_setup_guide()
+        guide = win.setup_guide
+        self.assertEqual(guide.rows['cutter'][0].get_subtitle(), 'Cameo 4 · USB 1:2')
+        row, mark, act = guide.rows['material']
+        self.assertIn('not tested on this stock', row.get_subtitle())
+        self.assertTrue(act.has_css_class('suggested-action'), 'the next step is the highlighted button')
+        self.assertFalse(guide.send_button.has_css_class('suggested-action'))
+        with mock.patch.object(win, 'open_material_guide') as dial_in:
+            guide.rows['material'][2].emit('clicked')
+        dial_in.assert_called_once()
+        win.r_register.set_active(False)
+        win.update_send_actions()
+        self.assertEqual(guide.rows['sheet'][0].get_subtitle(), 'Registration marks are off')
+        self.assertFalse(guide.rows['sheet'][2].get_visible())
 
     def test_send_sections_collapse_with_a_summary_and_reopen_when_shown(self):
         from cutline import config, sheet as sheet_mod
@@ -1105,6 +1253,27 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertGreater(len(design.project.shapes), before)
         self.assertIsNone(design.trace_area)
 
+    def test_export_studio3_writes_the_design_and_refuses_score_by_name(self):
+        from cutline import importer
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        design.history = editor_model.History(editor_model.Project(279.4, 215.9, (
+            editor_model.Shape('Ellipse', 20, 20, 40, 30),)))
+        actions = design.menu_actions
+        with tempfile.TemporaryDirectory() as folder:
+            target = Path(folder, 'design.studio3')
+            with mock.patch.object(design, 'file_dialog', side_effect=lambda _title, write, **_: write(target)):
+                actions.activate_action('export-studio3', None)
+            self.assertEqual(len(importer.load(target).paths), 1)
+        design.history = editor_model.History(editor_model.Project(279.4, 215.9, (
+            editor_model.Shape('Ellipse', 20, 20, 40, 30, action='Score'),)))
+        with mock.patch.object(design, 'file_dialog') as dialog, \
+                mock.patch.object(design, 'show_message') as message:
+            actions.activate_action('export-studio3', None)
+        dialog.assert_not_called()
+        self.assertIn('Score', message.call_args.args[0])
+
     def test_open_recent_and_save_selection(self):
         win = self.make_window()
         win.on_edit_template()
@@ -1151,6 +1320,88 @@ class TestDesignWorkspace(unittest.TestCase):
         surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, 400, 300)
         canvas.draw(canvas, Recorder(surface), 400, 300)
         self.assertIn(0.4, [round(a, 6) for a in alphas])
+
+    def test_orientation_turns_objects_with_the_page_only_when_ticked(self):
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        project = editor_model.Project(215.9, 279.4, (editor_model.Shape('Rectangle', 10, 20, 30, 40),))
+        design.history = editor_model.History(project)
+        design.refresh_objects(())
+        design.orientation.set_selected(1)
+        self.assertEqual(design.project, replace(project, width=279.4, height=215.9))
+        design.orientation.set_selected(0)
+        design.rotate_objects.set_active(True)
+        design.orientation.set_selected(1)
+        self.assertEqual(design.project, editor_model.rotate_page(project, True))
+        design.orientation.set_selected(0)
+        self.assertEqual(design.project, project)
+
+    def test_ticking_after_the_orientation_change_turns_objects_and_page_setup_remembers_until_reopened(self):
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        project = editor_model.Project(215.9, 279.4, (editor_model.Shape('Rectangle', 10, 20, 30, 40),))
+        landscape = replace(project, width=279.4, height=215.9)
+        design.history = editor_model.History(project)
+        design.refresh_objects(())
+        design.open_page_setup()
+        design.orientation.set_selected(1)
+        self.assertEqual(design.project, landscape)
+        design.rotate_objects.set_active(True)
+        self.assertEqual(design.project, editor_model.rotate_page(project, True))
+        design.rotate_objects.set_active(False)
+        self.assertEqual(design.project, landscape)
+        design.open_page_setup()  # raised again while open: it still remembers the portrait it opened with
+        design.rotate_objects.set_active(True)
+        self.assertEqual(design.project, editor_model.rotate_page(project, True))
+        design.rotate_objects.set_active(False)
+        design.panel_windows['page'].close()  # closed
+        self.assertNotIn('page', design.shown_panels())
+        design.open_page_setup()  # opened again: the page as it is now is the one to turn from
+        design.rotate_objects.set_active(True)
+        self.assertEqual(design.project, landscape)
+
+    def test_a_refused_tick_leaves_the_box_unticked(self):
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        project = editor_model.Project(215.9, 279.4, (editor_model.Shape('Rectangle', 900, -990, 30, 40),))
+        design.history = editor_model.History(project)
+        design.refresh_objects(())
+        design.open_page_setup()
+        design.orientation.set_selected(1)
+        design.rotate_objects.set_active(True)
+        self.assertEqual(design.project, replace(project, width=279.4, height=215.9))
+        self.assertFalse(design.rotate_objects.get_active())
+
+    def test_a_refused_untick_leaves_the_box_ticked(self):
+        project = editor_model.Project(215.9, 279.4, (editor_model.Shape('Rectangle', 10, 20, 30, 40),))
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        design.history = editor_model.History(project)
+        design.refresh_objects(())
+        design.open_page_setup()
+        design.orientation.set_selected(1)
+        design.rotate_objects.set_active(True)
+        moved = design.project.shapes[0]
+        design.history.commit(replace(design.project, shapes=(replace(moved, y=1000),)))
+        design.rotate_objects.set_active(False)
+        self.assertEqual(design.project.shapes[0].rotation, 90)
+        self.assertTrue(design.rotate_objects.get_active())
+
+    def test_a_refused_turn_keeps_showing_the_page_orientation(self):
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        project = editor_model.Project(215.9, 279.4, (editor_model.Shape('Rectangle', 900, -990, 30, 40),))
+        design.history = editor_model.History(project)
+        design.refresh_objects(())
+        design.rotate_objects.set_active(True)
+        design.orientation.set_selected(1)
+        self.assertEqual(design.project, project)
+        self.assertEqual(design.orientation.get_selected(), 0)
 
     def test_library_saves_searches_inserts_and_recycles(self):
         from cutline import library
@@ -1370,6 +1621,199 @@ class TestDesignWorkspace(unittest.TestCase):
             design.open_dropped([project])
         self.assertEqual((design.project.width, design.project.height), (200, 150))
         self.assertEqual([shape.kind for shape in design.project.shapes], ['Ellipse'])
+
+    def test_image_menu_places_an_image(self):
+        """PASSES ON BASE: pins existing behaviour. Image ▸ Place Image… is the only button-style way to place an
+        image since the unused button went (#22), and no test reached it through the menu."""
+        from cutline import editor_model
+
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        design.history = editor_model.History(editor_model.Project(215.9, 279.4))
+        design.refresh_objects()
+
+        def entries(menu):
+            for i in range(menu.get_n_items()):
+                label = menu.get_item_attribute_value(i, 'label', None)
+                yield (label.get_string() if label else None), menu, i
+
+        # The entry a person clicks, found in the menu bar's own model, then the action it names.
+        image_menu = next(m.get_item_link(i, 'submenu') for label, m, i in entries(design.menu_bar.get_menu_model())
+                          if label == '_Image')
+        action = next(m.get_item_attribute_value(i, 'action', None).get_string() for label, m, i in entries(image_menu)
+                      if label == 'Place Image…')
+        self.assertTrue(action.startswith('design.'))
+        with tempfile.TemporaryDirectory() as folder:
+            image = Path(folder) / 'sticker.png'
+            make_image(image)
+            with mock.patch.object(design, 'file_dialog', side_effect=lambda _title, opened, **_: opened(image)) as dialog:
+                # By its full name from the menu bar, as a click resolves it: through the group the editor inserts.
+                self.assertTrue(design.menu_bar.activate_action(action, None))
+        dialog.assert_called_once()
+        shape, = design.project.shapes
+        self.assertEqual((shape.kind, shape.sticker.name), ('Sticker', 'sticker.png'))
+
+    def test_a_design_layers_settings_fill_sends_rows_and_reach_the_cut(self):
+        from cutline import actions, editor_model
+
+        win = self.make_window()
+        win.on_edit_template()
+        shapes = (editor_model.Shape('Rectangle', 20, 20, 30, 30, layer='Kiss'),
+                  editor_model.Shape('Ellipse', 80, 20, 30, 30, layer='Die'))
+        layers = (editor_model.Layer('Die', material='Cardstock', holder=2, overrides=(('force', 7),)),
+                  editor_model.Layer('Kiss', material='Lost material'))
+        win.review_design(editor_model.Project(279.4, 215.9, shapes, layers=layers), 'Cut')
+        win._refresh_send_groups()
+        self.assertEqual(win._active_send_mode(), 'layer')
+        self.assertEqual(win._group_assignments(), (
+            actions.Assignment('Die', 'Cardstock', 2, (('force', 7),)),),
+            'a layer whose material is not saved here is not sent with other settings')
+        rows = {key: (row, preset) for key, row, _enabled, preset, *_ in win._send_rows}
+        self.assertEqual(rows['Die'][0].get_subtitle(), '1 path · Layer sets force 7')
+        self.assertEqual(rows['Kiss'][0].get_subtitle(), "1 path · Material 'Lost material' is not saved here. Choose one.")
+        with mock.patch.object(gui.send_sections, 'cut_summary', return_value=('', False)) as summary:
+            win.refresh_section_summaries()
+        self.assertEqual(summary.call_args.kwargs['missing'], 1, 'the collapsed summary says a group is waiting')
+        # Choosing a saved material clears the note and the warning; the group is then the user's to send.
+        rows['Kiss'][1].set_selected(2)
+        self.assertEqual(rows['Kiss'][0].get_subtitle(), '1 path')
+        with mock.patch.object(gui.send_sections, 'cut_summary', return_value=('', False)) as summary:
+            win.refresh_section_summaries()
+        self.assertEqual(summary.call_args.kwargs['missing'], 0)
+
+    def test_a_hidden_or_locked_layer_takes_no_objects_and_locks_reorder_and_group(self):
+        from cutline import editor_model
+
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        layers = (editor_model.Layer('Kiss', visible=False), editor_model.Layer('Die', locked=True))
+        design.history = editor_model.History(editor_model.Project(279.4, 215.9, (
+            editor_model.Shape('Rectangle', 20, 20, 30, 30, layer='Die'),
+            editor_model.Shape('Rectangle', 80, 20, 30, 30)), layers=layers))
+        design.refresh_objects()
+        design.current_layer = 'Kiss'
+        with mock.patch.object(design, 'show_message') as message:
+            design.add_shape(None)
+        self.assertEqual(design.project.shapes[-1].layer, '', 'a new object does not vanish onto a hidden layer')
+        self.assertIn('Kiss is hidden', message.call_args.args[0])
+        design.set_selection((1,))
+        design.current_layer = 'Die'
+        with mock.patch.object(design, 'show_message') as message:
+            design.move_selection_to_layer()
+        self.assertEqual(design.project.shapes[1].layer, '', 'nothing moves onto a locked layer')
+        self.assertIn('Die is locked', message.call_args.args[0])
+        before = design.project.shapes
+        design.set_selection((0,))
+        self.assertEqual(tuple(design.selected_indices()), (0,))
+        design.reorder(1)
+        design.group_selected()
+        self.assertEqual(design.project.shapes, before, "a locked layer's objects keep their order and grouping")
+
+    def test_properties_layer_picker_moves_the_selection_and_refuses_a_locked_layer(self):
+        from cutline import editor_model
+
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        layers = (editor_model.Layer('Kiss'), editor_model.Layer('Die', locked=True))
+        design.history = editor_model.History(editor_model.Project(279.4, 215.9, (
+            editor_model.Shape('Rectangle', 20, 20, 30, 30, layer='Kiss'),
+            editor_model.Shape('Rectangle', 80, 20, 30, 30)), layers=layers))
+        design.refresh_objects()
+        design.set_selection((0,))
+        self.assertEqual(design.object_layers[design.object_layer.get_selected()], 'Kiss')
+        design.object_layer.set_selected(design.object_layers.index(''))
+        self.assertEqual(design.project.shapes[0].layer, '', 'No layer takes it off')
+        design.set_selection((0,))
+        with mock.patch.object(design, 'show_message') as message:
+            design.object_layer.set_selected(design.object_layers.index('Die'))
+        self.assertEqual(design.project.shapes[0].layer, '', 'nothing goes onto a locked layer')
+        self.assertIn('Die is locked', message.call_args.args[0])
+
+    def test_layers_panel_sets_material_overrides_and_hides_a_layers_objects(self):
+        from cutline import editor_model
+
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        design.history = editor_model.History(editor_model.Project(
+            215.9, 279.4, (editor_model.Shape('Rectangle', 20, 20, 30, 30),)))
+        design.refresh_objects()
+        self.assertFalse(design.layer_details.get_visible(), 'no layer chosen: nothing to edit')
+        design.new_layer_button.emit('clicked')
+        self.assertEqual(design.current_layer, 'Layer 1')
+        self.assertTrue(design.layer_details.get_visible())
+        design.layer_material.set_selected(design.layer_materials.index('Cardstock'))
+        use, value = design.layer_overrides['force']
+        use.set_active(True)
+        value.set_value(7)
+        design.set_selection((0,))
+        design.move_to_layer_button.emit('clicked')
+        layer, = design.project.layers
+        self.assertEqual((layer.material, layer.overrides), ('Cardstock', (('force', 7),)))
+        self.assertEqual(design.project.shapes[0].layer, 'Layer 1')
+        summary = design.layer_rows.get_row_at_index(0).get_child().get_last_child().get_label()
+        self.assertEqual(summary, 'Cardstock · force 7')
+
+        design.add_shape(None)
+        self.assertEqual(design.project.shapes[-1].layer, 'Layer 1', 'a new object goes on the chosen layer')
+        visibility = design.layer_rows.get_row_at_index(0).get_child().get_first_child()
+        design.set_object_visibility(0, False)
+        visibility = design.layer_rows.get_row_at_index(0).get_child().get_first_child()
+        visibility.set_active(False)
+        self.assertEqual([shape.visible for shape in design.project.shapes], [False, True],
+                         "hiding the layer leaves each object's own eye as it was")
+        self.assertEqual(design.project.artwork().paths, (), 'a hidden layer sends nothing')
+        self.assertIn('Layer hidden', design.objects.get_row_at_index(1).get_child().get_tooltip_text())
+        visibility = design.layer_rows.get_row_at_index(0).get_child().get_first_child()
+        visibility.set_active(True)
+        self.assertEqual([shape.visible for shape in design.project.shapes], [False, True],
+                         'showing the layer again keeps the object hidden on its own hidden')
+        lock = design.layer_rows.get_row_at_index(0).get_child().get_first_child().get_next_sibling()
+        lock.set_active(True)
+        self.assertFalse(design.project.shapes[1].locked)
+        self.assertTrue(design.refuse_locked((1,)), 'a locked layer refuses edits to its objects')
+        design.layer_name.set_text('Kiss')
+        design.layer_name.emit('activate')
+        self.assertEqual({shape.layer for shape in design.project.shapes}, {'Kiss'})
+        self.assertEqual(design.current_layer, 'Kiss')
+
+    def test_a_click_passes_through_objects_on_a_hidden_layer(self):
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        under = editor_model.Shape('Rectangle', 20, 20, 60, 80)
+        over = editor_model.Shape('Rectangle', 20, 20, 60, 80, layer='Top')
+        from gi.repository import Gdk
+        gesture = mock.Mock()
+        gesture.get_current_event_state.return_value = Gdk.ModifierType(0)
+        picked = {}
+        for hidden in (False, True):
+            design.history = editor_model.History(editor_model.Project(
+                215.9, 279.4, (under, over), layers=(editor_model.Layer('Top', visible=not hidden),)))
+            design.refresh_objects(())
+            with mock.patch.object(design.canvas, 'viewport', return_value=(0, 0, 1)):
+                design.drag_begin(gesture, 50, 60)  # inside both, clear of the rulers' guide band
+            picked[hidden] = design.selected_indices()
+            design.cancel_drag()
+        self.assertEqual(picked, {False: (1,), True: (0,)}, 'the top object is picked only while its layer shows')
+
+    def test_a_layer_material_not_saved_here_is_shown_not_replaced(self):
+        from cutline import editor_model
+
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        design.history = editor_model.History(editor_model.Project(
+            215.9, 279.4, (editor_model.Shape('Rectangle', 20, 20, 30, 30, layer='Die'),),
+            layers=(editor_model.Layer('Die', material='Lost material'),)))
+        design.refresh_objects()
+        design.layer_rows.select_row(design.layer_rows.get_row_at_index(0))
+        shown = design.layer_material_names.get_string(design.layer_material.get_selected())
+        self.assertEqual(shown, 'Lost material (not saved here)')
+        self.assertEqual(design.project.layers[0].material, 'Lost material', 'showing it must not change it')
 
     def test_opening_multilayer_css_svg_in_design_carries_layers_and_name_to_send(self):
         sticker_svg = """<svg xmlns="http://www.w3.org/2000/svg"
@@ -1775,6 +2219,31 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertEqual((win.job.marks.inset_mm, win.job.marks.length_mm), (14, 9))
         self.assertEqual(win.job.blocked, [])
 
+    def test_design_separate_insets_reach_the_cut_job(self):
+        from cutline.editor_model import Shape
+
+        win = self.make_window()
+        win.design_button.emit('clicked')
+        design = win.design
+        design.commit((Shape('Rectangle', x=60, y=60, width=20, height=30),), (0,))
+        design.register.set_active(True)
+        self.assertFalse(design.side_insets[0].get_parent().get_visible())
+        design.separate_insets.set_active(True)
+        self.assertFalse(design.mark_inset.get_parent().get_visible())
+        self.assertTrue(design.side_insets[0].get_parent().get_visible())
+        design.side_insets[0].set_value(6)
+        design.side_insets[1].set_value(8)
+        self.assertEqual(design.project.registration.insets_mm, (6, 8, 10, 10))
+        design.send_workspace.emit('clicked')
+        self.assertTrue(win.r_separate.get_active())
+        self.assertFalse(win.r_inset.get_visible())
+        self.assertEqual(win.job.marks.origin_mm, (6, 8))
+        self.assertEqual(win.job.blocked, [])
+        win.design_button.emit('clicked')
+        design.register.set_active(False)
+        design.send_workspace.emit('clicked')
+        self.assertFalse(win.r_separate.get_active(), "a design without marks clears Send's separate insets")
+
     def test_design_icon_palette_tracks_canvas_shortcuts_and_object_keys(self):
         from gi.repository import Gdk
 
@@ -1795,7 +2264,7 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertTrue(design.canvas_key(None, Gdk.KEY_u, 0, no_modifiers))
         self.assertIn('(U)', rounded.get_tooltip_text())
         self.assertTrue(rounded.get_active())
-        self.assertEqual(palette.active_label.get_label(), 'Rounded rectangle')
+        self.assertEqual(GTK_TOOL_NAMES[palette.get_selected()], 'Rounded rectangle')
         design.add_button.emit('clicked')
         self.assertEqual(design.project.shapes[-1].kind, 'Rounded rectangle')
 
@@ -1803,7 +2272,7 @@ class TestDesignWorkspace(unittest.TestCase):
         select.emit('clicked')
         self.assertTrue(select.get_active())
         self.assertFalse(rounded.get_active())
-        self.assertEqual(palette.active_label.get_label(), 'Select')
+        self.assertEqual(GTK_TOOL_NAMES[palette.get_selected()], 'Select')
         start = design.project.shapes[-1].x
         self.assertTrue(design.canvas_key(None, Gdk.KEY_Right, 0, no_modifiers))
         self.assertEqual(design.project.shapes[-1].x, start + 1)
@@ -3772,8 +4241,8 @@ class TestOpenDialogs(unittest.TestCase):
         filters = dialog.return_value.set_filters.call_args.args[0]
         self.assertEqual(filters.get_n_items(), 1)
         filt = filters.get_item(0)
-        self.assertEqual(filt.get_name(), 'Cut templates (SVG, DXF, Studio3)')
-        for name, accepted in (('tokens.svg', True), ('TOKENS.SVG', True), ('notes.txt', False)):
+        self.assertEqual(filt.get_name(), 'Cut templates (SVG, DXF, Studio3, 2MF)')
+        for name, accepted in (('tokens.svg', True), ('TOKENS.SVG', True), ('pack.2MF', True), ('notes.txt', False)):
             entry = gui.Gio.FileInfo()
             entry.set_display_name(name)
             self.assertEqual(filt.match(entry), accepted)
@@ -3844,7 +4313,8 @@ class TestOpenDialogs(unittest.TestCase):
             position.get_value.return_value = order
             return key, None, enabled, preset, slot, position
 
-        window = types.SimpleNamespace(_text=lambda value: value, _send_rows=[
+        window = types.SimpleNamespace(_text=lambda value: value, _send_overrides={},
+                                       _active_send_mode=lambda: "layer", _send_rows=[
             row("Cut", True, "Plain paper test", 1, 3),
             row("Guide", False, "Plain paper test", 0, 2),
             row("Score", True, "Pen, no blade", 2, 1),

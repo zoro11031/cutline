@@ -233,9 +233,10 @@ def move(shapes, indices, dx, dy):
                  for i, shape in enumerate(shapes))
 
 
-def snap_move(shapes, indices, dx, dy, width, height, tolerance, guides=()):
+def snap_move(shapes, indices, dx, dy, width, height, tolerance, guides=(), hidden=frozenset()):
     selection = bounds(shapes[i] for i in indices)
-    others = [bounds((shape,)) for i, shape in enumerate(shapes) if shape.visible and i not in indices]
+    others = [bounds((shape,)) for i, shape in enumerate(shapes)
+              if shape.visible and shape.layer.strip() not in hidden and i not in indices]
     targets = ([0, width / 2, width], [0, height / 2, height])
     for orient, pos in guides:
         if orient == "v":
@@ -267,7 +268,62 @@ def rotate_page(project, clockwise):
         center = (project.height - y, x) if clockwise else (y, project.width - x)
         rotation = (shape.rotation + (90 if clockwise else -90)) % 360
         shapes.append(_place_center(shape, *center, rotation=rotation))
-    return replace(project, width=project.height, height=project.width, shapes=tuple(shapes))
+    # Guides and separate mark insets turn with the page: a point (x, y) goes to (H - y, x) clockwise and to
+    # (y, W - x) counter-clockwise, so a vertical guide becomes horizontal and the inset sides rotate one place.
+    w, h = project.width, project.height
+    guides = tuple(("h", pos) if orient == "v" else ("v", h - pos) for orient, pos in project.guides) if clockwise \
+        else tuple(("h", w - pos) if orient == "v" else ("v", pos) for orient, pos in project.guides)
+    registration = project.registration
+    if registration is not None and registration.insets_mm:
+        left, top, right, bottom = registration.insets_mm
+        sides = (bottom, left, top, right) if clockwise else (top, right, bottom, left)
+        registration = replace(registration, insets_mm=sides)
+    return replace(project, width=h, height=w, shapes=tuple(shapes), guides=guides, registration=registration)
+
+
+def page_orientation(project, portrait, rotate, origin_portrait, turned):
+    """Page Setup's Orientation and its 'Rotate objects with page' box, in either order. The page takes `portrait`'s
+    orientation, and its objects are turned a quarter turn from how they lay on the page Page Setup opened with
+    (`origin_portrait`) exactly when the box is ticked and the orientation differs from that one: ticking after
+    the change turns them, unticking turns them back. `turned` is whether they are turned now; returns the project
+    and that flag after. A square page has no orientation. Raises rotate_page's ValueError for a refused turn."""
+    short, long = sorted((project.width, project.height))
+    if short == long:
+        return project, turned
+    size = lambda p: {"width": short, "height": long} if p else {"width": long, "height": short}
+    want = rotate and portrait != origin_portrait
+    if want != turned:
+        laid = origin_portrait != turned   # the orientation the objects are laid out for now
+        project = rotate_page(replace(project, **size(laid)), clockwise=laid)   # into landscape is clockwise
+    return replace(project, **size(portrait)), want
+
+
+class PageTurn:
+    """What Page Setup remembers while it is open: the orientation it opened with, and whether the objects of each
+    project it has produced are turned. Undo and redo bring back a project it has seen, so the turn comes back with
+    it; an edit keeps the turn of the project it was made on, since only an orientation change turns objects.
+    `history` is the document's: another document (a new History) starts a new PageTurn."""
+
+    def __init__(self, project, history=None):
+        self.origin, self.turned, self.history = project.width <= project.height, False, history
+        self._seen = [(project, False)]   # the projects themselves, so `is` never matches a recycled id
+
+    def turn_of(self, project):
+        """Whether `project`'s objects are turned: its own record, else that of the newest project it was edited from
+        (the History's past, undone steps already off it), else not turned."""
+        chain = (project, *reversed(self.history.past)) if self.history and project is self.history.current else (project,)
+        return next((turned for p in chain for seen, turned in reversed(self._seen) if seen is p), False)
+
+    def apply(self, project, portrait, rotate):
+        """The project for this orientation and box; page_orientation's ValueError on a refused turn."""
+        self.turned = self.turn_of(project)
+        result, turned = page_orientation(project, portrait, rotate, self.origin, self.turned)
+        self.turned = turned
+        return result
+
+    def record(self, project):
+        """The project the editor holds after applying, under the turn it has."""
+        self._seen.append((project, self.turned))
 
 
 def transform_selection(shapes, indices, operation):
@@ -358,9 +414,10 @@ def edit_selection_bounds(shapes, selection, field, value):
     return scale_selection(shapes, selection, (area.x, area.y), value / current)
 
 
-def matching_color(shapes, indices, field):
+def matching_color(shapes, indices, field, hidden=frozenset()):
     colors = {getattr(shapes[index], field) for index in indices}
-    return tuple(i for i, shape in enumerate(shapes) if shape.visible and getattr(shape, field) in colors)
+    return tuple(i for i, shape in enumerate(shapes)
+                 if shape.visible and shape.layer.strip() not in hidden and getattr(shape, field) in colors)
 
 
 def convert_path(shape, simplify=False):
@@ -694,6 +751,58 @@ def pattern_image(encoded):
     return sticker_assets._image(encoded)
 
 
+# What a layer may change over its material, with the range each accepts. Force
+# and speed go up to the highest any cutter takes, as Send's panel does for the
+# chosen model; Send then warns and clamps a value above the cutter in use.
+# Unknown fields are refused on load.
+LAYER_OVERRIDES = {"force": (1, max(device.max_pressure for device in graphtec.DEVICES)),
+                   "speed": (1, max(device.max_speed for device in graphtec.DEVICES)),
+                   "depth": (0, 10), "passes": (1, graphtec.MAX_PASSES)}
+
+
+@dataclass(frozen=True)
+class Layer:
+    """A layer of objects with what it cuts with, as Studio's Send by Layer.
+
+    Objects name their layer in `Shape.layer`. `material` is a saved
+    material preset ("" for Send's current blade settings), `overrides` are
+    (field, value) pairs from LAYER_OVERRIDES applied over it, and the
+    layer's place in `Project.layers` is its cut order. A hidden layer or one
+    whose `cut` is off sends nothing."""
+    name: str
+    visible: bool = True
+    locked: bool = False
+    cut: bool = True
+    material: str = ""
+    holder: int | None = None
+    overrides: tuple[tuple[str, int], ...] = ()
+
+
+def layer_problem(layer) -> str | None:
+    """Why a layer is not one a project can hold, or None."""
+    if not (isinstance(layer.name, str) and layer.name == layer.name.strip() and
+            0 < len(layer.name) <= 100 and "\0" not in layer.name):
+        return "A layer needs a name of 1 to 100 characters."
+    if not all(type(value) is bool for value in (layer.visible, layer.locked, layer.cut)):
+        return f"Layer {layer.name!r} has an invalid setting."
+    if not (isinstance(layer.material, str) and len(layer.material) <= 100 and "\0" not in layer.material):
+        return f"Layer {layer.name!r} has an invalid material name."
+    if not (layer.holder is None or (type(layer.holder) is int and layer.holder in (1, 2))):
+        return f"Layer {layer.name!r} can use tool holder 1 or 2."
+    fields = [field for field, _ in layer.overrides]
+    if not all(isinstance(field, str) for field in fields):
+        return f"Layer {layer.name!r} has an invalid override name."
+    if len(set(fields)) != len(fields):
+        return f"Layer {layer.name!r} overrides a setting twice."
+    for field, value in layer.overrides:
+        low, high = LAYER_OVERRIDES.get(field, (None, None))
+        if low is None:
+            return f"Layer {layer.name!r} cannot override {field!r}."
+        if type(value) is not int or not low <= value <= high:
+            return f"Layer {layer.name!r}: {field} must be a whole number from {low} to {high}."
+    return None
+
+
 def stroke_color(value):
     if value == "":
         return value
@@ -703,14 +812,25 @@ def stroke_color(value):
     return canonical.lower()
 
 
-def artwork(shapes, width, height, action="Cut"):
+def artwork(shapes, width, height, action="Cut", layers=()):
     paths = []
-    for shape in shapes:
+    # Unlayered objects are grouped by their action ("Cut", "Score"). When a layer has that name too, they are
+    # keyed apart, so the layer's material never reaches objects that are not on it.
+    named = {shape.layer.strip() for shape in shapes if shape.layer.strip()} | {layer.name for layer in layers}
+    unlayered = {}
+    for action_name in ACTIONS:
+        key = action_name
+        suffix = 1
+        while key in named:
+            key = f"{action_name} (no layer)" if suffix == 1 else f"{action_name} (no layer {suffix})"
+            suffix += 1
+        unlayered[action_name] = key
+    for shape in live_shapes(shapes, layers):
         if not shape.visible or shape.action == "None":
             continue
         if action not in (shape.action, ALL_ACTIONS):
             continue
-        base_layer = shape.layer.strip() if shape.layer.strip() else shape.action
+        base_layer = shape.layer.strip() or unlayered[shape.action]
         layer_tuple = ((base_layer, actions.HOLDER_SETTINGS[shape.holder])
                        if shape.holder else (base_layer,))
         for path in shape.paths():
@@ -718,6 +838,129 @@ def artwork(shapes, width, height, action="Cut"):
     return importer.Imported(tuple(paths), width, height,
                              "Template editor", "editor coordinates in millimetres",
                              page_size_mm=(width, height), use_document_page=True)
+
+
+def layer_list(project):
+    """Every layer the design has, in order: the saved ones, then any name an
+    object carries (from an SVG, say) that has no settings yet."""
+    listed = [layer.name for layer in project.layers]
+    named = [shape.layer.strip() for shape in project.shapes if shape.layer.strip()]
+    extra = [Layer(name) for name in dict.fromkeys(named) if name not in listed]
+    return (*project.layers, *extra)
+
+
+def _with_layers(project, layers):
+    for layer in layers:
+        if problem := layer_problem(layer):
+            raise ValueError(problem)
+    if len({layer.name for layer in layers}) != len(layers):
+        raise ValueError("Another layer already has that name.")
+    return replace(project, layers=tuple(layers))
+
+
+def add_layer(project):
+    """A new layer at the end of the list; returns (project, its name)."""
+    names = {layer.name for layer in layer_list(project)}
+    name = next(f"Layer {number}" for number in range(1, len(names) + 2) if f"Layer {number}" not in names)
+    return _with_layers(project, (*layer_list(project), Layer(name))), name
+
+
+def update_layer(project, layer_name, /, **changes):
+    """Change one layer's settings. As in Illustrator, a layer's eye and lock
+    sit over its objects' own (see shown and locked) and never change them."""
+    layers = list(layer_list(project))
+    position = next((i for i, layer in enumerate(layers) if layer.name == layer_name), None)
+    if position is None:
+        raise ValueError(f"There is no layer {layer_name!r}.")
+    old = layers[position]
+    new = replace(old, **changes)
+    if new.name != old.name and new.name.strip() != new.name:
+        new = replace(new, name=new.name.strip())
+    layers[position] = new
+    project = _with_layers(project, layers)
+    if new.name != old.name:
+        project = replace(project, shapes=tuple(replace(shape, layer=new.name) if shape.layer.strip() == old.name
+                                                else shape for shape in project.shapes))
+    return project
+
+
+def remove_layer(project, name):
+    """Drop a layer and its settings; its objects stay, on no layer."""
+    if name not in {layer.name for layer in layer_list(project)}:
+        raise ValueError(f"There is no layer {name!r}.")
+    return replace(project, layers=tuple(layer for layer in layer_list(project) if layer.name != name),
+                   shapes=tuple(replace(shape, layer="") if shape.layer.strip() == name else shape
+                                for shape in project.shapes))
+
+
+def move_layer(project, name, step):
+    """Move a layer up (-1) or down (+1) the list, which is its cut order."""
+    layers = list(layer_list(project))
+    position = next(i for i, layer in enumerate(layers) if layer.name == name)
+    target = max(0, min(len(layers) - 1, position + step))
+    layers.insert(target, layers.pop(position))
+    return replace(project, layers=tuple(layers))
+
+
+def move_to_layer(project, indices, name):
+    """Put these objects on a layer, keeping their own eye and lock."""
+    layer = next((layer for layer in layer_list(project) if layer.name == name), None)
+    if layer is None:
+        raise ValueError(f"There is no layer {name!r}.")
+    chosen = set(indices)
+    project = replace(project, layers=layer_list(project))
+    return replace(project, shapes=tuple(
+        replace(shape, layer=name) if i in chosen else shape for i, shape in enumerate(project.shapes)))
+
+
+def layer_refusal(project, name):
+    """Why objects cannot go onto this layer now (it is hidden or locked), or None."""
+    layer = next((layer for layer in project.layers if layer.name == name), None)
+    if layer is not None and layer.locked:
+        return f"{name} is locked. Unlock it to put objects on it."
+    if layer is not None and not layer.visible:
+        return f"{name} is hidden. Show it to put objects on it."
+    return None
+
+
+def hidden_layers(project):
+    return frozenset(layer.name for layer in project.layers if not layer.visible)
+
+
+def shown(project, shape) -> bool:
+    """Drawn, hit and selectable on the canvas: the object's own eye and its
+    layer's both open. A hidden layer leaves its objects' eyes as they were."""
+    return shape.visible and shape.layer.strip() not in hidden_layers(project)
+
+
+def selectable(project, shape) -> bool:
+    """Taken by Select All and kept selected across layer edits: shown, and not on a locked layer. An object's
+    own lock still lets it be selected, as before layers."""
+    return shown(project, shape) and shape.layer.strip() not in {layer.name for layer in project.layers
+                                                                  if layer.locked}
+
+
+def locked(project, shape) -> bool:
+    """Not editable: the object is locked, or its layer is."""
+    return shape.locked or shape.layer.strip() in {layer.name for layer in project.layers if layer.locked}
+
+
+def layer_summary(layer):
+    """One line for the layer list: what the layer cuts with."""
+    if not layer.cut:
+        return "no cut"
+    parts = [layer.material or "current settings"]
+    if layer.holder:
+        parts.append(f"holder {layer.holder}")
+    if layer.overrides:
+        parts.append(actions.describe_overrides(layer.overrides))
+    return " · ".join(parts)
+
+
+def live_shapes(shapes, layers=()):
+    """The objects Send sees: none from a hidden layer or one set not to cut."""
+    off = {layer.name for layer in layers if not (layer.visible and layer.cut)}
+    return tuple(shape for shape in shapes if shape.layer.strip() not in off) if off else tuple(shapes)
 
 
 def holder_defaults(drawing):
@@ -735,14 +978,52 @@ class Registration:
     length_mm: float
     thickness_mm: float
     pattern: str
+    insets_mm: tuple[float, float, float, float] | None = None  # Studio's separate insets: left, top, right, bottom
 
     @classmethod
     def from_marks(cls, marks):
-        return cls(marks.inset_mm, marks.length_mm, marks.thickness_mm, marks.pattern)
+        return cls(marks.inset_mm, marks.length_mm, marks.thickness_mm, marks.pattern, marks.insets_mm)
 
     def on_page(self, width, height):
         return regmarks.marks(width, height, self.inset_mm, self.length_mm,
-                              self.thickness_mm, self.pattern)
+                              self.thickness_mm, self.pattern, insets_mm=self.insets_mm)
+
+
+def send_defaults(project, drawing):
+    """Send's layer rows for a design: each layer the project lists sends with its
+    material and holder, in the project's layer order; the rest as holder_defaults.
+    A shape's own tool holder still picks that holder's settings."""
+    defaults = holder_defaults(drawing)
+    if not project.layers:
+        return defaults
+    rank = {layer.name: number for number, layer in enumerate(project.layers)}
+    by_name = {layer.name: layer for layer in project.layers}
+    labels = set(actions.HOLDER_SETTINGS.values())
+    keys = sorted(actions.group_paths(drawing.paths, "layer"), key=lambda key: rank.get(_layer_of(key, labels), len(rank)))
+    rows = {}
+    for position, key in enumerate(keys, 1):
+        name = _layer_of(key, labels)
+        layer = by_name.get(name)
+        if name != key:  # a shape-level holder: that holder's settings, as before
+            rows[key] = (True, key.rsplit(" / ", 1)[-1], None, position)
+        elif layer is None:
+            rows[key] = (True, actions.CURRENT_SETTINGS, None, position)
+        else:
+            rows[key] = (True, layer.material or actions.CURRENT_SETTINGS, layer.holder, position)
+    return rows
+
+
+def send_overrides(project, drawing):
+    """The overrides each of Send's layer groups carries from its project layer."""
+    by_name = {layer.name: layer.overrides for layer in project.layers if layer.overrides}
+    labels = set(actions.HOLDER_SETTINGS.values())
+    return {key: by_name[name] for key in actions.group_paths(drawing.paths, "layer")
+            if (name := _layer_of(key, labels)) in by_name}
+
+
+def _layer_of(key, labels):
+    head, separator, tail = key.rpartition(" / ")
+    return head if separator and tail in labels else key
 
 
 @dataclass(frozen=True)
@@ -753,9 +1034,10 @@ class Project:
     registration: Registration | None = None
     mat: str = "auto"
     guides: tuple[tuple[str, float], ...] = ()
+    layers: tuple[Layer, ...] = ()
 
     def artwork(self, action="Cut"):
-        return artwork(self.shapes, self.width, self.height, action)
+        return artwork(self.shapes, self.width, self.height, action, self.layers)
 
 
 def send_action(shapes):
@@ -777,9 +1059,10 @@ def send_handoff(project, origin, applied):
     as the second item)."""
     if project == applied or (applied is None and project == origin):
         return "keep", None
-    if any(shape.visible and shape.sticker for shape in project.shapes):
+    shapes = live_shapes(project.shapes, project.layers)
+    if any(shape.visible and shape.sticker for shape in shapes):
         return "stickers", None
-    action = send_action(project.shapes)
+    action = send_action(shapes)
     if action is None:
         if applied is not None:
             return "invalid", "No cut paths in this design. Add a cut path or undo the last edit."
@@ -835,7 +1118,22 @@ def project_version(project):
         version = 9
     if any(shape.gradient or shape.pattern for shape in project.shapes):
         version = 10
+    if project.registration and project.registration.insets_mm:
+        version = 11
+    if project.layers:
+        version = 12
     return version
+
+
+def _registration_document(registration):
+    if registration is None:
+        return None
+    fields = asdict(registration)
+    if fields["insets_mm"] is None:
+        del fields["insets_mm"]  # so older releases still open the file
+    else:
+        fields["insets_mm"] = list(fields["insets_mm"])
+    return fields
 
 
 def project_document(project):
@@ -855,10 +1153,13 @@ def project_document(project):
                     del fields["sticker"][effect]
         objects.append(fields)
     document = {"version": project_version(project), "page_mm": [project.width, project.height],
-                "registration": asdict(project.registration) if project.registration else None,
+                "registration": _registration_document(project.registration),
                 "mat": project.mat, "objects": objects}
     if project.guides:
         document["guides"] = [list(g) for g in project.guides]
+    if project.layers:
+        document["layers"] = [dict(asdict(layer), overrides=[list(pair) for pair in layer.overrides])
+                              for layer in project.layers]
     return document
 
 
@@ -925,7 +1226,7 @@ def shape_from_path(contour):
     if not all(_number(value) for value in (x, y, w, h)):
         raise ValueError("The vector positions are outside the design workspace's editable range.")
     points = tuple(((u-x)/(w or 1), (v-y)/(h or 1)) for u, v in contour.points)
-    layer = " / ".join(contour.layer).replace("\0", "").strip()[:100]
+    layer = " / ".join(contour.layer).replace("\0", "").strip()[:100].strip()
     return Shape("Path", x, y, w, h, points=points, closed=contour.closed,
                  stroke=contour.stroke if _COLOR.fullmatch(contour.stroke) else "",
                  fill=contour.fill if _COLOR.fullmatch(contour.fill) else "",
@@ -1051,10 +1352,13 @@ def paste(shapes, clipboard, *, offset=False):
     return tuple(shapes) + tuple(pasted)
 
 
-def erase(shapes, indices, stroke, radius):
+def erase(shapes, indices, stroke, radius, layers=()):
     """Erase a brush stroke from the chosen shapes. A closed shape keeps its
-    style in every piece left; a piece with holes becomes a compound path."""
-    chosen = [i for i in indices if shapes[i].visible and not shapes[i].sticker and not shapes[i].locked]
+    style in every piece left; a piece with holes becomes a compound path.
+    Objects on a hidden or locked layer are left alone, as on the canvas."""
+    off = {layer.name for layer in layers if not layer.visible or layer.locked}
+    chosen = [i for i in indices if shapes[i].visible and not shapes[i].sticker and not shapes[i].locked
+              and shapes[i].layer.strip() not in off]
     inputs = [(all(path.closed for path in shapes[i].paths()), tuple(path.points for path in shapes[i].paths()))
               for i in chosen]
     results = dict(zip(chosen, vector_regions.erase(inputs, stroke, radius)))
@@ -1094,8 +1398,12 @@ def _valid_handles(handles, count):
 
 
 def load_project(path, legacy_registration=None):
-    document = json.loads(path.read_text(encoding="utf-8"))
-    if not isinstance(document, dict) or document.get("version") not in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10):
+    return project_from_document(json.loads(path.read_text(encoding="utf-8")), legacy_registration)
+
+
+def project_from_document(document, legacy_registration=None):
+    """A project from its saved JSON, every field checked (a .2mf carries one)."""
+    if not isinstance(document, dict) or document.get("version") not in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12):
         raise ValueError("Unsupported template project version.")
     page = document.get("page_mm")
     if not isinstance(page, list) or len(page) != 2 or not all(_number(v, 1) for v in page):
@@ -1105,6 +1413,12 @@ def load_project(path, legacy_registration=None):
     if not legacy and document.get('registration') is not None:
         try:
             registration = Registration(**document['registration'])
+            insets = registration.insets_mm
+            if insets is not None:
+                if (document['version'] < 11 or not isinstance(insets, list) or len(insets) != 4 or
+                        not all(_number(side, 2, 40) for side in insets)):
+                    raise ValueError('Invalid project registration settings.')
+                registration = replace(registration, insets_mm=tuple(insets))
             if (registration.pattern not in regmarks.PATTERNS or
                     not _number(registration.inset_mm, 2, 40) or
                     not _number(registration.length_mm, regmarks.MIN_LENGTH_MM, regmarks.MAX_LENGTH_MM) or
@@ -1124,6 +1438,7 @@ def load_project(path, legacy_registration=None):
             for guide in guides_data):
         raise ValueError("Invalid template guides.")
     guides = tuple((axis, float(position)) for axis, position in guides_data)
+    layers = _document_layers(document)
     shapes = document.get("shapes" if legacy else "objects")
     if not isinstance(shapes, list):
         raise ValueError("Missing template shapes.")
@@ -1202,7 +1517,32 @@ def load_project(path, legacy_registration=None):
         if not valid:
             raise ValueError("Invalid template shape.")
         result.append(shape)
-    return Project(*page, tuple(result), registration, mat, guides=guides)
+    return Project(*page, tuple(result), registration, mat, guides=guides, layers=layers)
+
+
+def _document_layers(document):
+    data = document.get("layers", [])
+    if data and document["version"] < 12:
+        raise ValueError("Layer settings need template project version 12.")
+    if not isinstance(data, list):
+        raise ValueError("Invalid template layers.")
+    layers = []
+    for item in data:
+        try:
+            if not isinstance(item, dict) or "name" not in item or not item.keys() <= Layer.__dataclass_fields__.keys():
+                raise TypeError("incomplete layer")
+            overrides = item.get("overrides", [])
+            if not isinstance(overrides, list) or not all(isinstance(pair, list) and len(pair) == 2 for pair in overrides):
+                raise TypeError("overrides")
+            layer = Layer(**dict(item, overrides=tuple(tuple(pair) for pair in overrides)))
+        except TypeError as error:
+            raise ValueError("Invalid template layers.") from error
+        if problem := layer_problem(layer):
+            raise ValueError(problem)
+        layers.append(layer)
+    if len({layer.name for layer in layers}) != len(layers):
+        raise ValueError("Two template layers share a name.")
+    return tuple(layers)
 
 
 def read_project(path, width, height):
@@ -1215,8 +1555,9 @@ def read_project(path, width, height):
 LOCKED_MESSAGE = "Unlock the selected object before editing it."
 
 
-def has_locked(shapes, indices) -> bool:
-    return any(shapes[i].locked for i in indices)
+def has_locked(shapes, indices, layers=()) -> bool:
+    held = {layer.name for layer in layers if layer.locked}
+    return any(shapes[i].locked or shapes[i].layer.strip() in held for i in indices)
 
 
 def clean_object_name(value: str) -> str:

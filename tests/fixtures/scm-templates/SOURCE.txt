@@ -1,0 +1,24 @@
+Silhouette Card Maker's Studio3 cutting templates, the 14 that cutline's published layout presets
+(cutline/layout_presets.py) were built from, for tests/test_layout_presets.py.
+
+Repository: https://github.com/Alan-Cha/silhouette-card-maker
+Commit:     0da09b729814aa5aafde024b5a6059624fa87951
+License:    MIT, LICENSE.txt beside this file (as cutline/assets/scm/LICENSE.txt)
+Fetched:    2026-12-06, each file byte-for-byte from raw.githubusercontent.com at that commit;
+            sizes match the repository tree there.
+
+SHA-256:
+01acc200500ac4280d072e47890aef24b56af5ff37a40127fad50deebc6087c7  cutting_templates/letter-standard-v6.studio3
+198fc0c3994376ab9485162bd25d5a8514b3ceedf65cdf4e6438a8225d67bf4d  cutting_templates/letter-poker-v4.studio3
+16160b6e7dd5370c79ea9b3a72faea6730d0bafd3830c750bffe081e9a3a217d  cutting_templates/letter-japanese-v3.studio3
+b92012664910f7b29f4923582b613b1183de782ee1b65ee00497bcc21256a1e5  cutting_templates/letter-bridge-v4.studio3
+65c330fa91c61b8a70890fd7749ba355862d97df761250bd4265c45ee7ba8bd7  cutting_templates/letter-catan-v2.studio3
+5f7dd2e57db37b6741ae5ef9997cd5e3fa9421ee1b1181909447bfa35d69df9a  cutting_templates/letter-tarot-v3.studio3
+e5a25f774470404c3848c40bd694acf02106f020616d33b120c991735ef7f900  cutting_templates/borderless/letter-standard-borderless-v2.studio3
+98375fd74b5fd133ade7484d89774d26db044c9410174f2720b00e3fade100c8  cutting_templates/a4-standard-v5.studio3
+703dfbf3eea912242e2e83dd255dcc201cd7a9d69c3db635ed0550f721816d90  cutting_templates/a4-poker-v3.studio3
+daaf1a1b9dcddef978c9bc9cdbfd08f290cc9ad7f80fc967836d6d54c55eb185  cutting_templates/a4-japanese-v4.studio3
+30cfb42e9e7c7d4c2fcdd164b13d8271f626e9a8f3b674a72d24d1574b84016b  cutting_templates/a4-bridge-v4.studio3
+a6ca02b0bd69b7fad7f2a7c053cc5cd24f091e25cd0ee40e32efce918862d06e  cutting_templates/a4-catan-v2.studio3
+5696192fd1b7c278b98460b45cd2d5bfcf8a4a60a76c5cf365d55b282b18c5af  cutting_templates/a4-tarot-v3.studio3
+3680ef9e25d4cd25603e35f2dd4ceedcbcfc2734b91cfe2b2cdea804f909d74c  cutting_templates/borderless/a4-standard-borderless-v2.studio3

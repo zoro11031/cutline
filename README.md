@@ -13,6 +13,9 @@ own projects. It's a hobby project, and I'm sharing it so others can use it too.
   text.
 - Open a design you already have, including SVG, DXF, and Silhouette Studio
   files.
+- Save a design with its materials and cut settings as one `.2mf` file, and
+  export a design as a Silhouette Studio `.studio3`. Opening a `.2mf` adds
+  its materials and brings back how each layer or colour cuts.
 
 ![Eight-card sheet with one card selected in Design](screenshots/design-workspace.png)
 
@@ -34,6 +37,16 @@ own projects. It's a hobby project, and I'm sharing it so others can use it too.
 
 ![Lighter first passes in Cut Settings](screenshots/lighter-first-passes.png)
 
+### Layers
+
+- Put objects on layers in Design, and give each layer its own material, tool
+  holder, and cut order.
+- Change force, speed, blade depth, or passes for one layer without changing
+  its material.
+- Hide or lock a layer without changing the objects in it.
+
+![Layers in Design, each with the material it cuts with](screenshots/design-layers.png)
+
 ### Machine calibration
 
 - If cuts land in the same wrong place on every sheet, or come out slightly
@@ -49,6 +62,7 @@ own projects. It's a hobby project, and I'm sharing it so others can use it too.
 
 Download the AppImage, Flatpak, or experimental Windows installer.
 [GitHub Releases](https://github.com/zoro11031/cutline/releases)
+The Windows installer needs Windows 10 version 1903 or later, or Windows 11.
 
 On Windows, run the first update-enabled Setup over your existing installation.
 For later updates, choose **Help → Check for Updates…** in Cutline. Download
@@ -73,7 +87,7 @@ Cutline already handles everyday design, Print & Cut registration, and
 multi-pass cutting on a Cameo 4 over USB and Bluetooth, though some
 Silhouette Studio effects and other cutter models are still missing or
 untested. See the [Silhouette Studio parity chart](docs/studio-parity.md)
-(72.8% parity) for the full breakdown.
+(74.2% parity) for the full breakdown.
 
 ## Thanks
 
