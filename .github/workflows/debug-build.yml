@@ -27,7 +27,7 @@ jobs:
       - name: Run the offline tests
         env:
           QT_QPA_PLATFORM: offscreen
-        run: xvfb-run -a ./run-tests.sh
+        run: xvfb-run -a tools/run-tests.sh
 
   linux-debug:
     needs: tests
