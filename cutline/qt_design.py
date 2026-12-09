@@ -4186,9 +4186,11 @@ class Design(QWidget):
         self.objects.clear()
         project = self.project
         shapes = project.shapes
+        display_names = model.object_display_names(shapes, unit=self.unit)
         active_groups = {shape.group for shape in shapes if shape.group is not None}
         self.collapsed_groups &= active_groups
-        names = [layer.name for layer in model.layer_list(project)]
+        layers = {layer.name: layer for layer in model.layer_list(project)}
+        names = list(layers)
         self.collapsed_layers &= set(names)
         if self.current_layer not in names:   # new objects always have a layer to go on
             self.current_layer = names[0] if names else None
@@ -4196,7 +4198,7 @@ class Design(QWidget):
         for row in model.layer_rows(project, self.collapsed_layers, self.collapsed_groups):
             if row[0] == "layer":
                 _, name, members = row
-                layer = next(layer for layer in model.layer_list(project) if layer.name == name)
+                layer = layers[name]
                 collapsed = name in self.collapsed_layers
                 color = model.layer_color(layer)
                 item = QListWidgetItem(name)
@@ -4231,7 +4233,7 @@ class Design(QWidget):
                 continue
             _, index, indent = row
             shape = shapes[index]
-            display = model.object_display_name(shapes, index, unit=self.unit)
+            display = display_names[index]
             details = (f" · {shape.layer.strip()}" if shape.layer.strip() else "") + (
                 f" · Tool {shape.holder}" if shape.holder else "")
             # The layer's eye and lock sit over the object's own, which stay as set.

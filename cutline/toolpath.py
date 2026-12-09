@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import collections
+import dataclasses
 import math
+import threading
 
 from .template import CutPath
 
@@ -160,7 +163,35 @@ def _alternate_winding(contours):
         yield i, points, closed
 
 
+_SCHEDULES: collections.OrderedDict = collections.OrderedDict()
+_SCHEDULES_LOCK = threading.Lock()
+
+
 def schedule(paths, settings, start=(0.0, 0.0)):
+    """Return (source index, pen-down vertices) in the order the cutter uses.
+
+    Building a job schedules the same paths many times (once for the stream,
+    then once for each verification and liveness probe), so recent results
+    are kept, keyed on the paths, every setting, and the start.
+    """
+    try:
+        key = (tuple(paths), dataclasses.astuple(settings), tuple(start))
+        hash(key)
+    except TypeError:
+        return _schedule(paths, settings, start)
+    with _SCHEDULES_LOCK:
+        if key in _SCHEDULES:
+            _SCHEDULES.move_to_end(key)
+            return _SCHEDULES[key]
+    result = _schedule(paths, settings, start)
+    with _SCHEDULES_LOCK:
+        _SCHEDULES[key] = result
+        while len(_SCHEDULES) > 16:
+            _SCHEDULES.popitem(last=False)
+    return result
+
+
+def _schedule(paths, settings, start):
     """Return (source index, pen-down vertices) in the order the cutter uses.
 
     The nearest-start strategy is based on inkscape-silhouette's

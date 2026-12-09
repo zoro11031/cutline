@@ -385,7 +385,7 @@ def _derived_sections(shapes, cut, page_mm, mat) -> dict:
     plain, cut = _plain(shapes), _plain(cut)
     s38, s40 = derived.cut_streams(cut, page_mm, mat)
     return {0x20: derived.thumbnail_png(plain), 0x28: derived.preview_rgb565(plain, page_mm),
-            0x30: derived.bbox_array(cut, page_mm, mat), 0x38: s38, 0x40: s40}
+            0x30: derived.bbox_array(cut, page_mm, mat, len(s38)), 0x38: s38, 0x40: s40}
 
 
 _MAT_NAME = re.compile(rb"\x05\x00\x00\x0012x(12|24)")

@@ -7,6 +7,7 @@ Design can commit the result as one undoable step.
 
 from __future__ import annotations
 
+import bisect
 import math
 from dataclasses import replace
 
@@ -128,20 +129,20 @@ def replicate_line(shapes, indices, count, axis, gap=0.0):
     box = _box(shapes, indices)
     step = (box.w + gap, 0) if axis == 0 else (0, box.h + gap)
     original = tuple(shapes[i] for i in sorted(indices))
-    copies = ()
+    copies = []
     for k in range(1, count):
-        copies += model.move(original, range(len(original)), step[0] * k, step[1] * k)
-    return _append(shapes, copies)
+        copies.extend(model.move(original, range(len(original)), step[0] * k, step[1] * k))
+    return _append(shapes, tuple(copies))
 
 
 def rotate_copies(shapes, indices, count):
     """Studio's Rotate One/Two/Three/Five Copies: copies turned evenly about the centre."""
     centre = _centre(shapes, indices)
     original = tuple(shapes[i] for i in sorted(indices))
-    copies = ()
+    copies = []
     for k in range(1, count + 1):
-        copies += model.rotate_selection(original, range(len(original)), 360 * k / (count + 1), center=centre)
-    return _append(shapes, copies)
+        copies.extend(model.rotate_selection(original, range(len(original)), 360 * k / (count + 1), center=centre))
+    return _append(shapes, tuple(copies))
 
 
 def replicate_direction(shapes, indices, copies, gap, angle):
@@ -153,10 +154,10 @@ def replicate_direction(shapes, indices, copies, gap, angle):
     ux, uy = math.cos(radians), math.sin(radians)
     extent = abs(box.w * ux) + abs(box.h * uy)
     original = tuple(shapes[i] for i in sorted(indices))
-    made = ()
+    made = []
     for k in range(1, copies + 1):
-        made += model.move(original, range(len(original)), ux * (extent + gap) * k, uy * (extent + gap) * k)
-    return _append(shapes, made)
+        made.extend(model.move(original, range(len(original)), ux * (extent + gap) * k, uy * (extent + gap) * k))
+    return _append(shapes, tuple(made))
 
 
 def fill_page(shapes, indices, area, gap=0.0):
@@ -170,12 +171,12 @@ def fill_page(shapes, indices, area, gap=0.0):
         raise ValueError("The selection is larger than the cutting area.")
     moved = model.move(shapes, indices, ax - box.x, ay - box.y)
     original = tuple(moved[i] for i in sorted(indices))
-    copies = ()
+    copies = []
     for row in range(rows):
         for column in range(columns):
             if row or column:
-                copies += model.move(original, range(len(original)), column * (box.w + gap), row * (box.h + gap))
-    return _append(moved, copies)
+                copies.extend(model.move(original, range(len(original)), column * (box.w + gap), row * (box.h + gap)))
+    return _append(moved, tuple(copies))
 
 
 def along_path(shapes, indices, path_index, count, *, rotate=True):
@@ -196,11 +197,11 @@ def along_path(shapes, indices, path_index, count, *, rotate=True):
         raise ValueError("The path has no length.")
     centre = _centre(shapes, carried)
     original = tuple(shapes[i] for i in sorted(carried))
-    made = ()
+    made = []
     spacing = total / count if line.closed else total / max(1, count - 1)
     for k in range(count):
         target = min(total, k * spacing)
-        segment = max(i for i, length in enumerate(lengths) if length <= target) if target < total else len(points) - 2
+        segment = bisect.bisect_right(lengths, target) - 1 if target < total else len(points) - 2
         segment = min(segment, len(points) - 2)
         a, b = points[segment], points[segment + 1]
         span = math.dist(a, b) or 1
@@ -211,8 +212,8 @@ def along_path(shapes, indices, path_index, count, *, rotate=True):
             angle = math.degrees(math.atan2(b[1] - a[1], b[0] - a[0]))
             if angle % 360:
                 placed = model.rotate_selection(placed, range(len(placed)), angle, center=at)
-        made += placed
-    return _append(shapes, made)
+        made.extend(placed)
+    return _append(shapes, tuple(made))
 
 
 # ---- Nesting ----------------------------------------------------------------------

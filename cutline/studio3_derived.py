@@ -141,11 +141,6 @@ def _bbox(pts):
     return min(xs), min(ys), max(xs), max(ys)
 
 
-def _bbox_in(outer, inner):
-    a, b = _bbox(outer), _bbox(inner)
-    return a[0] <= b[0] and a[1] <= b[1] and b[2] <= a[2] and b[3] <= a[3]
-
-
 def _encloses(outer, inner):
     return all(_inside(pt, outer) for pt in inner)
 
@@ -170,10 +165,19 @@ def cut_order(shapes):
             if len({(cu(v[0]), cu(v[1])) for v in sp[1]}) > 1]
     outl = [_outline(c, vs) for c, vs in subs]
     area = [_area(o) if c else 0.0 for o, (c, _) in zip(outl, subs)]
+    boxes = [_bbox(o) for o in outl]
+
+    def box_in(i, j, margin=0.0):
+        a, b = boxes[i], boxes[j]
+        return (a[0] - margin <= b[0] and a[1] - margin <= b[1]
+                and b[2] <= a[2] + margin and b[3] <= a[3] + margin)
+
+    # A subpath wholly inside another lies inside its box, give or take
+    # _inside's boundary tolerance, so the box test rules most pairs out first.
     waits = [{j for j in range(len(subs)) if j != i and subs[i][0] and area[j] < area[i]
-              and _encloses(outl[i], outl[j])} for i in range(len(subs))]
+              and box_in(i, j, 1e-3) and _encloses(outl[i], outl[j])} for i in range(len(subs))]
     loose = [{j for j in range(len(subs)) if j != i and subs[i][0] and area[j] < area[i] and j not in waits[i]
-              and _bbox_in(outl[i], outl[j])} for i in range(len(subs))]
+              and box_in(i, j)} for i in range(len(subs))]
     done, out = set(), []
 
     def cut(item, i):
@@ -297,11 +301,11 @@ def bounds(shapes):
     return min(xs), min(ys), max(xs), max(ys)
 
 
-def bbox_array(shapes, page, mat='12x12'):
+def bbox_array(shapes, page, mat='12x12', stream_length=None):
     """Section 0x30: 98 u32. [0] len(0x38), [1..4] floor(xmin, ymin, xmax, ymax in units),
     [5] Z height, [6] Z width, [7] 1, [8] Z height, [21] 1 if any shape, [96] mat code + 1; rest 0."""
     a = [0] * 98
-    a[0] = len(cut_streams(shapes, page, mat)[0])
+    a[0] = len(cut_streams(shapes, page, mat)[0]) if stream_length is None else stream_length
     b = bounds(shapes)
     if b:
         a[1:5] = [math.floor(f32(f32(v) * UNITS)) for v in b]

@@ -113,10 +113,17 @@ class Shape:
     pattern: tuple = ()
 
     def paths(self):
-        if self.kind not in MULTI_CONTOUR_KINDS:
-            return (self.path(),)
-        return tuple(self._cut_path(tuple((self.x + x * self.width, self.y + y * self.height)
-                                          for x, y in ring), closed=True) for ring in self.contours)
+        """The cut paths on the page. A shape never changes, so they are
+        worked out once per shape and kept."""
+        cached = self.__dict__.get("_paths")
+        if cached is None:
+            if self.kind not in MULTI_CONTOUR_KINDS:
+                cached = (self.path(),)
+            else:
+                cached = tuple(self._cut_path(tuple((self.x + x * self.width, self.y + y * self.height)
+                                                    for x, y in ring), closed=True) for ring in self.contours)
+            object.__setattr__(self, "_paths", cached)
+        return cached
 
     def path(self):
         if self.kind in MULTI_CONTOUR_KINDS:
@@ -1798,17 +1805,28 @@ def object_display_name(shapes, index: int, *, unit: str = "mm") -> str:
     sequentially (for example, `Path 1 · 63 × 88` through `Path 8 · 63 × 88`) so
     identical shapes remain individually identifiable.
     """
-    shape = shapes[index]
-    if shape.name.strip():
-        return shape.name.strip()
-    label = _KIND_LABELS.get(shape.kind, shape.kind)
-    same_kind = [i for i, item in enumerate(shapes)
-                 if not item.name.strip() and _KIND_LABELS.get(item.kind, item.kind) == label]
-    dim = _dimension_text(shape, unit=unit, spaced=True)
-    if len(same_kind) > 1:
-        ordinal = same_kind.index(index) + 1
-        return f"{label} {ordinal} · {dim}"
-    return f"{label} · {dim}"
+    return object_display_names(shapes, unit=unit, only=index)[index]
+
+
+def object_display_names(shapes, *, unit: str = "mm", only=None) -> dict[int, str]:
+    """object_display_name for every shape, or for index *only*, in one pass."""
+    counts, ordinals = {}, {}
+    for i, item in enumerate(shapes):
+        if not item.name.strip():
+            label = _KIND_LABELS.get(item.kind, item.kind)
+            counts[label] = counts.get(label, 0) + 1
+            ordinals[i] = counts[label]
+    names = {}
+    for i, shape in enumerate(shapes):
+        if only is not None and i != only:
+            continue
+        if shape.name.strip():
+            names[i] = shape.name.strip()
+            continue
+        label = _KIND_LABELS.get(shape.kind, shape.kind)
+        dim = _dimension_text(shape, unit=unit, spaced=True)
+        names[i] = f"{label} {ordinals[i]} · {dim}" if counts[label] > 1 else f"{label} · {dim}"
+    return names
 
 
 def save_state_label(path, dirty: bool) -> str:

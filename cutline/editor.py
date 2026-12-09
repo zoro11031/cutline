@@ -2555,6 +2555,7 @@ class DesignWorkspace:
         self.loading = True
         project = self.project
         shapes = project.shapes
+        display_names = editor_model.object_display_names(shapes, unit=self.unit)
         active_groups = {shape.group for shape in shapes if shape.group is not None}
         self.collapsed_groups &= active_groups
         layers = editor_model.layer_list(project)
@@ -2613,7 +2614,7 @@ class DesignWorkspace:
             obj = shapes[i]
             tooltip = obj.action if obj.group is None else f'{obj.action} · Group {obj.group}'
             tool = (f' · {obj.layer.strip()}' if obj.layer.strip() else '') + (f' · Tool {obj.holder}' if obj.holder else '')
-            display = editor_model.object_display_name(shapes, i, unit=self.unit)
+            display = display_names[i]
             name = f'{display}{tool}'
             # The layer's eye and lock sit over the object's own, which stay as set.
             layer_note = ((' · Layer hidden' if obj.visible and not editor_model.shown(self.project, obj) else '') +
