@@ -128,6 +128,8 @@ class StickerAndTokenSvgWorkflow(unittest.TestCase):
             self.assertEqual(built.liveness_failures, [])
 
     def test_token_with_interior_cutout_cuts_inner_hole_before_outer_ring(self):
+        """PASSES ON BASE: pins existing behaviour. Inner contours already cut before the ring around them; this
+        keeps that order for a token imported through the hardened SVG path."""
         from cutline import job, verify
 
         donut = svg(

@@ -29,6 +29,7 @@ CONTROL_HELP = {
     "registration": "Use printed marks to line up the cut.",
     "auto_search": "Let the cutter find the first mark on its own.",
     "mark_inset_mm": "Distance from the paper edge to the marks.",
+    "separate_insets": "Set the left, top, right and bottom insets one by one.",
     "mark_length_mm": "Length of the marks. Auto fits them around your cards.",
     "mark_thickness_mm": "Width of the printed mark lines.",
     "bleed_mm": "How far the artwork extends past each card edge.",
@@ -37,11 +38,15 @@ CONTROL_HELP = {
     "end_feed_mm": "How far to feed past the last cut.",
 }
 
-SETUP_STEPS = (
-    "1. Open or draw: In Send, What to cut shows what will be cut; Open… takes a design, a cut file, or a printed sheet, and Edit in Design opens it for drawing. Drop SVG, DXF, Studio3, or image files on the Design canvas to add them. Use Curve for smooth paths through clicked points.\n\n"
-    "2. Choose material: In Send → Cut Job, connect your cutter and select a material.\n\n"
-    "3. Test & cut: For printed sheets, choose Test Registration under Registration in Cut Job. Then choose Send to Cutter."
-)
+# Design controls, shared by both Designs (CONTROL_HELP is Send's).
+DESIGN_HELP = {
+    "object_layer": "The layer the selected objects are on. Its material and settings decide how they cut.",
+    "layers": "Each layer can cut with its own material and settings. Send cuts them in this order.",
+    "layer_options": "Material, tool holder, cut and settings for the chosen layer.",
+    "move_selection_here": "Put the selected objects on the chosen layer.",
+    "rotate_objects": "Turn the design with the page when its orientation differs from the one Page Setup opened "
+                      "with: clockwise into landscape, back into portrait.",
+}
 
 # Adapted from the Silhouette Card Maker cutting guide and troubleshooting pages:
 # https://alan-cha.github.io/silhouette-card-maker/tutorial/guide/

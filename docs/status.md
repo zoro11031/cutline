@@ -93,6 +93,14 @@ bytes are checked, but no cutter has done them yet:
   inkscape-silhouette's table, not replies seen here.
 - **DXF bulge corners** are SCM's finding, taken on trust.
 - **Rewritten `.studio3` files** have not been opened in Studio.
+- **Separate registration-mark insets** (2026-12-08): the marks, the scan window
+  and the verifier follow each side's inset in decoded jobs and proofs, but no
+  sheet with separate insets has been printed, scanned or cut.
+- **Written `.studio3` documents** open in Studio 5.0.414 and survive its re-save
+  (2026-12-03; with a line colour's cut switched off, 2026-12-05), but none has been
+  cut, and only that Studio version was used. Export Studio3 File from Design
+  (2026-12-08) goes through the same writer, but no exported design has been
+  opened in Studio yet.
 - **PixScan** has not seen a real photograph, and which mat each key
   describes is unknown.
 - **Bluetooth LE** has not carried a reply from a Cameo 4 on Linux.
@@ -127,7 +135,7 @@ setting changed at a time and an unchanged repeat as a control.
 | Overcut | Toggle Studio's overcut alone on a square. Do not equate it with `FE`/`FF`/`FC` without a capture. |
 | Second tool | Capture a compatible tool in each holder; holder selection (`J`) alone does not prove Kraft or Rotary support. |
 | DXF import | Repeat a known 100 mm square, one import preference at a time, to explain the 2.84%. |
-| `.studio3` | Controlled saves in Studio (blank, one square, the square moved, one setting changed) to decode the remaining fields, and opening a rewritten file. |
+| `.studio3` | Controlled saves with one style setting changed (line colour, fill, cut action) to decode styling; probes for the partly-inside pre-cut rule, ties and nesting (the cut-order weights are measured, cutline#5); opening a file from the Card Maker rewriter. |
 | Material resource | How `SPEC_CUTTER/materials` is encoded, and whether Studio still reads `condition.csv`. |
 | PixScan | Which physical mat each key is, and where each frame sits on the cutting mat. |
 | Unknown queries | What `ESC 0x16`, `TI` and `TO` report. |

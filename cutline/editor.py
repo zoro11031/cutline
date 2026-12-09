@@ -9,12 +9,13 @@ import threading
 import cairo
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango
 
-from . import config, design_text, design_tools, editor_model, geometry, graphtec, importer, linux_usb, path_edit, pixscan, regmarks, sticker_assets, sticker_print, sticker_trace, template, transforms
+from . import config, design_text, design_tools, editor_model, geometry, graphtec, importer, linux_usb, path_edit, pixscan, presets, regmarks, sticker_assets, sticker_print, sticker_trace, template, transforms, twomf
 from .design_tools import (ALIGNMENT_ROWS, CLICK_PATH_TOOLS, COMMAND_ICONS, OBJECT_ICONS, ROTATE_MODES, SCALE_MODES,
                            GTK_TOOL_GROUPS as TOOL_GROUPS, GTK_TOOL_KEYS as TOOL_KEYS, GTK_TOOL_NAMES as TOOL_NAMES,
                            GTK_TOOLS as TOOLS, TRANSFORM_FIELDS, TRANSFORM_ICONS, TRANSFORM_MODES,
                            HANDLE_ROTATE_MODES, HANDLE_SCALE_MODES, RotationHandle, constrain_angle, contextual_hint, radius_at, radius_handle,
                            rotation_handle, scale_from_corner, segment_measurement, stretch_factor)
+from .desktop_help import CONTROL_HELP, DESIGN_HELP
 from .editor_canvas import DesignCanvas, draw_strokes
 from .editor_model import (ACTIONS, ALIGNMENTS,
                            History, Registration, Shape,
@@ -114,7 +115,6 @@ class GtkToolStrip(Gtk.Box):
         self._last_choice = {}
         self._selected = 0
         self._changed = changed
-        self.active_label = Gtk.Label(label=TOOL_NAMES[0], xalign=0, css_classes=["heading"])
         for title, tools in TOOL_GROUPS:
             if title in ("Shape tools", "Cut tools", "View tools"):
                 self.append(Gtk.Separator(margin_top=2, margin_bottom=2))
@@ -193,7 +193,6 @@ class GtkToolStrip(Gtk.Box):
                 self._last_choice[primary] = index
             self._selected = index
             primary.set_active(True)
-            self.active_label.set_label(tool.label)
             self._changed()
 
 
@@ -351,9 +350,6 @@ class DesignWorkspace:
                 self.project.shapes + (design_tools.basic_shape(name, self.project.width, self.project.height),),
                 (len(self.project.shapes),))))
             shape_list.append(item)
-        self.place_image_button = design_icon_button(COMMAND_ICONS['image'], size=38, icon_size=22)
-        self.place_image_button.set_halign(Gtk.Align.START)
-        self.place_image_button.connect('clicked', lambda *_: self.place_sticker())
         self.clipboard = ()
         self.options_bar = self.tool_options_bar()
         self.commands.append(self.options_bar)
@@ -385,7 +381,7 @@ class DesignWorkspace:
         self.properties_empty.append(Gtk.Label(label='Select an object to see its properties.', xalign=0,
                                                wrap=True, css_classes=['dim-label']))
         page_setup = Gtk.Button(label='Page Setup…', halign=Gtk.Align.START)
-        page_setup.connect('clicked', lambda *_: self.open_panel('page'))
+        page_setup.connect('clicked', lambda *_: self.open_page_setup())
         self.properties_empty.append(page_setup)
         self.inspector.append(self.properties_empty)
         for key, label, build, window in self._panels:
@@ -803,6 +799,8 @@ class DesignWorkspace:
         menu.set_child(more_objects)
         options.set_popover(menu)
         header.append(options)
+        panel.append(self.layers_panel())
+        panel.append(Gtk.Separator())
         panel.append(header)
         self.objects = Gtk.ListBox(selection_mode=Gtk.SelectionMode.MULTIPLE, css_classes=['scc-objects-list'])
         self.objects.update_property([Gtk.AccessibleProperty.LABEL], ['Object list'])
@@ -826,6 +824,187 @@ class DesignWorkspace:
         scroller.set_min_content_height(72)
         panel.append(scroller)
         return panel
+
+    # Override fields as the layer panel shows them, in LAYER_OVERRIDES' order.
+    LAYER_OVERRIDE_LABELS = {'force': 'Force', 'speed': 'Speed', 'depth': 'Blade depth', 'passes': 'Passes'}
+    LAYER_HOLDERS = (None, 1, 2)
+
+    def layers_panel(self):
+        """Illustrator-style layers. Each sends with its own material, tool
+        holder and overrides; the list order is the cut order, and new objects
+        go on the selected layer."""
+        self.current_layer = None
+        panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        header = Gtk.Box(spacing=4)
+        header.append(Gtk.Label(label='Layers', xalign=0, hexpand=True, css_classes=['heading']))
+        new = self.new_layer_button = self.button(header, 'New Layer',
+                                                   lambda *_: self.change_layers(lambda p: self.new_layer(p)))
+        new.add_css_class('flat')
+        panel.append(header)
+        self.layer_rows = Gtk.ListBox(selection_mode=Gtk.SelectionMode.SINGLE, css_classes=['scc-objects-list'])
+        self.layer_rows.set_tooltip_text(DESIGN_HELP['layers'])
+        self.layer_rows.update_property([Gtk.AccessibleProperty.LABEL], ['Layer list'])
+        self.layer_rows.set_placeholder(Gtk.Label(label='No layers. Objects send by their action.',
+                                                  margin_top=6, margin_bottom=6, wrap=True, css_classes=['dim-label']))
+        self.layer_rows.connect('row-selected', self.select_layer)
+        panel.append(self.layer_rows)
+        details = self.layer_details = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, visible=False)
+        self.layer_name = Gtk.Entry(tooltip_text='Press Enter to rename the layer')
+        self.layer_name.update_property([Gtk.AccessibleProperty.LABEL], ['Layer name'])
+        self.layer_name.connect('activate', lambda entry: self.edit_layer(name=entry.get_text()))
+        details.append(self.layer_name)
+        self.layer_materials = ('', *sorted(presets.all_presets(self.cutter.name)))
+        # The materials saved for this Design's cutter; Send flags one another cutter lacks.
+        self.layer_material_names = Gtk.StringList.new(["Send's current settings", *self.layer_materials[1:]])
+        self.layer_material = Gtk.DropDown(model=self.layer_material_names)
+        self.layer_material.set_tooltip_text('The material this layer cuts with')
+        self.layer_material.update_property([Gtk.AccessibleProperty.LABEL], ['Layer material'])
+        self.layer_material.connect('notify::selected', lambda drop, _p: self.edit_layer(
+            material=self.layer_materials[drop.get_selected()]))
+        details.append(self.layer_material)
+        self.layer_holder = Gtk.DropDown.new_from_strings(("The material's Tool Holder", 'Tool Holder 1', 'Tool Holder 2'))
+        self.layer_holder.update_property([Gtk.AccessibleProperty.LABEL], ['Layer tool holder'])
+        self.layer_holder.connect('notify::selected', lambda drop, _p: self.edit_layer(
+            holder=self.LAYER_HOLDERS[drop.get_selected()]))
+        details.append(self.layer_holder)
+        self.layer_cut = Gtk.CheckButton(label='Cut this layer')
+        self.layer_cut.connect('toggled', lambda check: self.edit_layer(cut=check.get_active()))
+        details.append(self.layer_cut)
+        self.layer_overrides = {}
+        for field, label in self.LAYER_OVERRIDE_LABELS.items():
+            low, high = editor_model.LAYER_OVERRIDES[field]
+            row = Gtk.Box(spacing=6)
+            use = Gtk.CheckButton(label=label, hexpand=True,
+                                  tooltip_text=f"Set {label.lower()} for this layer instead of the material's")
+            value = Gtk.SpinButton.new_with_range(low, high, 1)
+            value.set_numeric(True)
+            value.update_property([Gtk.AccessibleProperty.LABEL], [f'Layer {label.lower()}'])
+            use.connect('toggled', lambda *_: self.edit_layer(overrides=self.layer_override_values()))
+            value.connect('value-changed', lambda *_: self.edit_layer(overrides=self.layer_override_values()))
+            row.append(use)
+            row.append(value)
+            details.append(row)
+            self.layer_overrides[field] = (use, value)
+        actions_row = Gtk.Box(spacing=4)
+        here = self.move_to_layer_button = self.button(actions_row, 'Move Selection Here',
+                                                       lambda *_: self.move_selection_to_layer())
+        here.set_tooltip_text(DESIGN_HELP['move_selection_here'])
+        for label, tip, step in (('Up', 'Cut this layer earlier', -1), ('Down', 'Cut this layer later', 1)):
+            self.button(actions_row, label, lambda *_, s=step: self.change_layers(
+                lambda p: editor_model.move_layer(p, self.current_layer, s))).set_tooltip_text(tip)
+        remove = self.button(actions_row, 'Remove', lambda *_: self.change_layers(
+            lambda p: editor_model.remove_layer(p, self.current_layer)))
+        remove.set_tooltip_text('Remove the layer; its objects stay, on no layer')
+        details.append(actions_row)
+        panel.append(details)
+        return panel
+
+    def new_layer(self, project):
+        project, self.current_layer = editor_model.add_layer(project)
+        return project
+
+    def change_layers(self, change):
+        """Apply a layer edit as one undoable step, or say why it was refused."""
+        try:
+            project = change(self.project)
+        except ValueError as error:
+            self.show_message(str(error), level='warning')
+            self.refresh_layers()
+            return
+        self.history.commit(project)
+        # Hiding or locking a layer lets go of its objects.
+        self.refresh_objects(tuple(i for i in self.selected_indices()
+                                   if editor_model.selectable(project, project.shapes[i])))
+
+    def edit_layer(self, **changes):
+        if self.loading or self.current_layer is None:
+            return
+        if 'name' in changes:
+            changes['name'] = changes['name'].strip()
+            if changes['name'] == self.current_layer:
+                return
+        old = self.current_layer
+
+        def change(project):
+            project = editor_model.update_layer(project, old, **changes)
+            self.current_layer = changes.get('name', old)
+            return project
+        self.change_layers(change)
+
+    def layer_override_values(self):
+        return tuple((field, int(value.get_value())) for field, (use, value) in self.layer_overrides.items()
+                     if use.get_active())
+
+    def move_selection_to_layer(self):
+        indices = self.selected_indices()
+        if self.current_layer is None or not indices:
+            self.show_message('Select objects and a layer first.', level='warning')
+            return
+        if self.refuse_locked(indices):
+            return
+        if refusal := editor_model.layer_refusal(self.project, self.current_layer):
+            self.show_message(refusal, level='warning')
+            return
+        self.change_layers(lambda p: editor_model.move_to_layer(p, indices, self.current_layer))
+
+    def select_layer(self, _list, row):
+        if self.loading:
+            return
+        self.current_layer = getattr(row, '_layer_name', None)
+        self.refresh_layers()
+
+    def refresh_layers(self):
+        previous, self.loading = self.loading, True
+        try:
+            layers = editor_model.layer_list(self.project)
+            if self.current_layer not in {layer.name for layer in layers}:
+                self.current_layer = None
+            while (row := self.layer_rows.get_row_at_index(0)) is not None:
+                self.layer_rows.remove(row)
+            for layer in layers:
+                box = Gtk.Box(spacing=4, margin_top=2, margin_bottom=2, margin_start=4, margin_end=6)
+                visible = Gtk.ToggleButton(icon_name='view-reveal-symbolic' if layer.visible else 'view-conceal-symbolic',
+                                           active=layer.visible, css_classes=['flat', 'scc-object-visibility'],
+                                           tooltip_text='Hide layer' if layer.visible else 'Show layer')
+                visible.update_property([Gtk.AccessibleProperty.LABEL], [f'Visibility of layer {layer.name}'])
+                visible.connect('toggled', lambda button, name=layer.name: self.change_layers(
+                    lambda p: editor_model.update_layer(p, name, visible=button.get_active())))
+                box.append(visible)
+                lock = design_icon_button(COMMAND_ICONS['lock' if layer.locked else 'unlock'], toggle=True,
+                                          size=24, icon_size=14)
+                lock.set_active(layer.locked)
+                lock.add_css_class('scc-object-lock')
+                lock.set_tooltip_text('Unlock layer' if layer.locked else 'Lock layer')
+                lock.update_property([Gtk.AccessibleProperty.LABEL], [f'Lock layer {layer.name}'])
+                lock.connect('toggled', lambda button, name=layer.name: self.change_layers(
+                    lambda p: editor_model.update_layer(p, name, locked=button.get_active())))
+                box.append(lock)
+                box.append(Gtk.Label(label=layer.name, xalign=0, hexpand=True, ellipsize=Pango.EllipsizeMode.END))
+                box.append(Gtk.Label(label=editor_model.layer_summary(layer), xalign=1,
+                                     ellipsize=Pango.EllipsizeMode.END, css_classes=['dim-label']))
+                row = Gtk.ListBoxRow(child=box)
+                row._layer_name = layer.name
+                self.layer_rows.append(row)
+                if layer.name == self.current_layer:
+                    self.layer_rows.select_row(row)
+            current = next((layer for layer in layers if layer.name == self.current_layer), None)
+            self.layer_details.set_visible(current is not None)
+            if current is not None:
+                self.layer_name.set_text(current.name)
+                if current.material not in self.layer_materials:  # from a file: show it, never a stand-in
+                    self.layer_materials += (current.material,)
+                    self.layer_material_names.append(f'{current.material} (not saved here)')
+                self.layer_material.set_selected(self.layer_materials.index(current.material))
+                self.layer_holder.set_selected(self.LAYER_HOLDERS.index(current.holder))
+                self.layer_cut.set_active(current.cut)
+                chosen = dict(current.overrides)
+                for field, (use, value) in self.layer_overrides.items():
+                    use.set_active(field in chosen)
+                    value.set_sensitive(field in chosen)
+                    if field in chosen:
+                        value.set_value(chosen[field])
+        finally:
+            self.loading = previous
 
     @staticmethod
     def spin(parent, label, low, high, value, step=0.1, digits=2):
@@ -852,10 +1031,14 @@ class DesignWorkspace:
         inspector.append(self.page)
         self.orientation = Gtk.DropDown.new_from_strings(('Portrait', 'Landscape'))
         inspector.append(self.orientation)
+        self.rotate_objects = Gtk.CheckButton(label='Rotate objects with page')
+        self.rotate_objects.set_tooltip_text(DESIGN_HELP['rotate_objects'])
+        inspector.append(self.rotate_objects)
         self.page_width = self.spin(inspector, 'Width (mm)', 1, 1000, self.project.width)
         self.page_height = self.spin(inspector, 'Height (mm)', 1, 1000, self.project.height)
         self.page.connect('notify::selected', self.change_page)
         self.orientation.connect('notify::selected', self.change_orientation)
+        self.rotate_objects.connect('toggled', self.change_rotate_objects)
         for spin in (self.page_width, self.page_height):
             spin.connect('value-changed', self.change_custom_page)
         self.heading(inspector, 'Cutting Mat')
@@ -875,11 +1058,17 @@ class DesignWorkspace:
         self.mark_pattern.connect('notify::selected', self.change_registration)
         inspector.append(self.mark_pattern)
         self.mark_inset = self.spin(inspector, 'Inset (mm)', 2, 40, 10)
+        self.separate_insets = Gtk.CheckButton(label='Separate insets')
+        self.separate_insets.set_tooltip_text(CONTROL_HELP['separate_insets'])
+        self.separate_insets.connect('toggled', self.change_registration)
+        inspector.append(self.separate_insets)
+        self.side_insets = tuple(self.spin(inspector, f'{side.title()} (mm)', 2, 40, 10)
+                                 for side in regmarks.INSET_SIDES)
         self.mark_length = self.spin(inspector, 'Length (mm)', regmarks.MIN_LENGTH_MM,
                                      regmarks.MAX_LENGTH_MM, 20)
         self.mark_thickness = self.spin(inspector, 'Thickness (mm)', regmarks.MIN_THICKNESS_MM,
                                         regmarks.MAX_THICKNESS_MM, 1, step=0.05)
-        for spin in (self.mark_inset, self.mark_length, self.mark_thickness):
+        for spin in (self.mark_inset, self.mark_length, self.mark_thickness, *self.side_insets):
             spin.connect('value-changed', self.change_registration)
         self.heading(inspector, 'Canvas')
         state = self._ui_state
@@ -1202,8 +1391,9 @@ class DesignWorkspace:
         command(self.recent_menu, 'Clear Recent', 'clear-recent', self.clear_recent)
         command(files, 'Save Selection…', 'save-selection', self.save_selection)
         command(files, 'Library…', 'library', self.open_library, '<Control>l')
-        command(files, 'Page Setup…', 'page-options', lambda: self.open_panel('page'))
+        command(files, 'Page Setup…', 'page-options', self.open_page_setup)
         command(files, 'Export Print & Cut…', 'export-stickers', self.export_stickers)
+        command(files, 'Export Studio3 File…', 'export-studio3', self.export_studio3)
         edit = Gio.Menu()
         command(edit, 'Undo', 'undo', lambda: self.change_history(self.history.undo))
         command(edit, 'Redo', 'redo', lambda: self.change_history(self.history.redo))
@@ -1213,7 +1403,7 @@ class DesignWorkspace:
         for label, field in (('Line Color', 'stroke'), ('Fill Color', 'fill')):
             command(same, label, f'select-{field}', lambda channel=field: self.select_color(channel))
         command(edit, 'Select All', 'select-all', lambda: self.set_selection(
-            i for i, shape in enumerate(self.project.shapes) if shape.visible))
+            i for i, shape in enumerate(self.project.shapes) if editor_model.selectable(self.project, shape)))
         command(edit, 'Cut', 'cut', lambda: self.copy(cut=True), '<Control>x', canvas=True)
         command(edit, 'Copy', 'copy', self.copy, '<Control>c', canvas=True)
         command(edit, 'Paste', 'paste', self.paste, '<Control>v', canvas=True)
@@ -1342,7 +1532,7 @@ class DesignWorkspace:
         return Gtk.PopoverMenuBar.new_from_model(menus)
 
     def show_page_options(self, field):
-        self.open_panel('page')
+        self.open_page_setup()
         self.page_advanced.set_expanded(True)
 
         def reveal():
@@ -1386,7 +1576,7 @@ class DesignWorkspace:
 
     def refuse_locked(self, indices=None):
         indices = self.selected_indices() if indices is None else tuple(indices)
-        if editor_model.has_locked(self.project.shapes, indices):
+        if editor_model.has_locked(self.project.shapes, indices, self.project.layers):
             self.show_message(editor_model.LOCKED_MESSAGE, level='warning')
             return True
         return False
@@ -1416,7 +1606,8 @@ class DesignWorkspace:
             self.status.set_text(str(error))
 
     def select_color(self, field):
-        self.set_selection(editor_model.matching_color(self.project.shapes, self.selected_indices(), field))
+        self.set_selection(editor_model.matching_color(self.project.shapes, self.selected_indices(), field,
+                                                             editor_model.hidden_layers(self.project)))
 
     def convert_selection(self, simplify=False):
         selected = self.selected_indices()
@@ -1631,6 +1822,27 @@ class DesignWorkspace:
         if index is not None:
             self.set_selection((index,))
             self.trace_sticker()
+
+    def export_studio3(self):
+        """The design as a Silhouette Studio .studio3 document (studio3_export says what it leaves out)."""
+        from . import studio3_export
+        try:
+            data, notes = studio3_export.document(self.project)
+        except studio3_export.ExportError as error:
+            self.show_message(str(error), level='warning')
+            return
+
+        def chosen(path):
+            path = Path(path)
+            try:
+                path = studio3_export.save(path, data)
+            except (OSError, studio3_export.ExportError) as error:
+                self.show_message(f'Could not save {path.name}. {error}', level='warning')
+                return
+            self.show_message(' '.join((f'Saved {path.name}.', *notes)))
+
+        stem = self.project_path.stem if self.project_path else (self.source_name or 'design').rsplit('.', 1)[0]
+        self.file_dialog('Export Studio3 File', chosen, filters=('*.studio3',), save_name=f'{stem}.studio3')
 
     def export_stickers(self):
         if self.exporting_stickers:
@@ -1968,6 +2180,14 @@ class DesignWorkspace:
         self.action = Gtk.DropDown.new_from_strings(ACTIONS)
         self.action.connect('notify::selected', self.change_action)
         inspector.append(self.action)
+        self.heading(inspector, 'Layer')
+        self.object_layers = ('',)
+        self.object_layer_names = Gtk.StringList.new(['No layer'])
+        self.object_layer = Gtk.DropDown(model=self.object_layer_names)
+        self.object_layer.set_tooltip_text(DESIGN_HELP['object_layer'])
+        self.object_layer.update_property([Gtk.AccessibleProperty.LABEL], ['Layer'])
+        self.object_layer.connect('notify::selected', self.change_object_layer)
+        inspector.append(self.object_layer)
         # One tick box; its settings appear only while it is on.
         self.shadow_check = Gtk.CheckButton(label='Shadow', margin_top=6)
         self.shadow_check.set_tooltip_text("Offset shadow copy in one color, printed under filled "
@@ -2270,6 +2490,8 @@ class DesignWorkspace:
     def refresh_objects(self, selection=()):
         self.loading = True
         self.refresh_page()
+        self.refresh_layers()
+        self.loading = True
         shapes = self.project.shapes
         active_groups = {shape.group for shape in shapes if shape.group is not None}
         self.collapsed_groups &= active_groups
@@ -2317,11 +2539,14 @@ class DesignWorkspace:
             _, i, indent = entry
             obj = shapes[i]
             tooltip = obj.action if obj.group is None else f'{obj.action} · Group {obj.group}'
-            tool = f' · Tool {obj.holder}' if obj.holder else ''
+            tool = (f' · {obj.layer.strip()}' if obj.layer.strip() else '') + (f' · Tool {obj.holder}' if obj.holder else '')
             display = editor_model.object_display_name(shapes, i, unit=self.unit)
             name = f'{display}{tool}'
+            # The layer's eye and lock sit over the object's own, which stay as set.
+            layer_note = ((' · Layer hidden' if obj.visible and not editor_model.shown(self.project, obj) else '') +
+                          (' · Layer locked' if not obj.locked and editor_model.locked(self.project, obj) else ''))
             box = Gtk.Box(spacing=5, margin_top=2, margin_bottom=2, margin_start=20 if indent else 6, margin_end=6,
-                          tooltip_text=f'{name}\n{tooltip}' + (' · Locked' if obj.locked else ''))
+                          tooltip_text=f'{name}\n{tooltip}' + (' · Locked' if obj.locked else '') + layer_note)
             visible = Gtk.ToggleButton(icon_name='view-reveal-symbolic' if obj.visible else 'view-conceal-symbolic',
                                        active=obj.visible, css_classes=['flat', 'scc-object-visibility'])
             visible.update_property([Gtk.AccessibleProperty.LABEL], [f'Visibility of {name}'])
@@ -2340,7 +2565,9 @@ class DesignWorkspace:
             box.append(lock_btn)
             box.append(tool_image(OBJECT_ICONS.get(obj.kind, COMMAND_ICONS['path']), 16))
             name_label = Gtk.EditableLabel(text=name, hexpand=True)
-            name_label.update_property([Gtk.AccessibleProperty.LABEL], [name])
+            name_label.update_property([Gtk.AccessibleProperty.LABEL], [name + layer_note])
+            if layer_note:
+                name_label.add_css_class('dim-label')
             name_label.connect('notify::editing', lambda lbl, _p, index=i:
                                (not lbl.get_editing()) and self.commit_inline_name(index, lbl.get_text()))
             box.append(name_label)
@@ -2372,10 +2599,16 @@ class DesignWorkspace:
         self.mat.set_selected(list(graphtec.MAT_OPTIONS).index(p.mat))
         reg = p.registration or self.last_registration
         self.register.set_active(p.registration is not None)
-        for widget in (self.mark_pattern, self.mark_inset, self.mark_length, self.mark_thickness):
+        for widget in (self.mark_pattern, self.mark_inset, self.mark_length, self.mark_thickness,
+                       self.separate_insets, *self.side_insets):
             widget.set_sensitive(self.register.get_active())
         self.mark_pattern.set_selected(regmarks.PATTERNS.index(reg.pattern))
         self.mark_inset.set_value(reg.inset_mm)
+        self.separate_insets.set_active(reg.insets_mm is not None)
+        self.mark_inset.get_parent().set_visible(reg.insets_mm is None)
+        for spin, value in zip(self.side_insets, reg.insets_mm or (reg.inset_mm,) * 4):
+            spin.set_value(value)
+            spin.get_parent().set_visible(reg.insets_mm is not None)
         self.mark_length.set_value(reg.length_mm)
         self.mark_thickness.set_value(reg.thickness_mm)
         self.loading = previous
@@ -2547,6 +2780,14 @@ class DesignWorkspace:
         object_actions = {shapes[index].action for index in indices}
         self.action.set_selected(ACTIONS.index(object_actions.pop()) if len(object_actions) == 1
                                  else Gtk.INVALID_LIST_POSITION)
+        self.object_layers = ('', *(layer.name for layer in editor_model.layer_list(self.project)))
+        self.object_layer_names.splice(0, self.object_layer_names.get_n_items(),
+                                       ['No layer', *self.object_layers[1:]])
+        on = {shapes[index].layer.strip() for index in indices}
+        self.object_layer.set_selected(self.object_layers.index(next(iter(on)))
+                                       if len(on) == 1 and next(iter(on)) in self.object_layers
+                                       else Gtk.INVALID_LIST_POSITION)
+        self.object_layer.set_sensitive(bool(indices))
         self.rename_button.set_sensitive(len(indices) == 1)
         self.lock_button.set_sensitive(bool(indices))
         all_locked = bool(indices) and all(shapes[i].locked for i in indices)
@@ -2622,8 +2863,20 @@ class DesignWorkspace:
 
     def commit(self, shapes, selection):
         shapes = tuple(shapes)
-        self.history.commit(replace(self.history.current, shapes=shapes))
+        project = replace(self.history.current, shapes=shapes)
+        existing = {id(shape) for shape in self.history.current.shapes}
+        fresh = [i for i, shape in enumerate(shapes) if id(shape) not in existing and not shape.layer]
+        refusal = None
+        if (getattr(self, 'current_layer', None) and len(shapes) > len(self.history.current.shapes) and fresh and
+                self.current_layer in {layer.name for layer in editor_model.layer_list(project)}):
+            # New objects join the chosen layer, unless it is hidden or locked: then they would vanish or be stuck.
+            refusal = editor_model.layer_refusal(project, self.current_layer)
+            if refusal is None:
+                project = editor_model.move_to_layer(project, fresh, self.current_layer)
+        self.history.commit(project)
         self.refresh_objects(selection)
+        if refusal:
+            self.show_message(f'New objects go on no layer: {refusal}', level='warning')
 
     def change_history(self, callback):
         indices = self.selected_indices()
@@ -2683,6 +2936,18 @@ class DesignWorkspace:
         if picker.get_selected() < len(ACTIONS):
             self.change_properties(action=ACTIONS[picker.get_selected()])
 
+    def change_object_layer(self, picker, *_args):
+        """Properties → Layer: put the selection on a layer, or on none."""
+        position = picker.get_selected()
+        if self.loading or position >= len(self.object_layers):
+            return
+        name = self.object_layers[position]
+        if name and (refusal := editor_model.layer_refusal(self.project, name)):
+            self.select_shape()   # back to the layer it is on
+            self.show_message(refusal, level='warning')
+            return
+        self.change_properties(layer=name)
+
     def change_color(self, _entry, field):
         if not self.loading:
             self.color_edits.add(field)
@@ -2713,12 +2978,42 @@ class DesignWorkspace:
         else:
             self.set_media_size(*geometry.SHEETS[name].size(self.orientation.get_selected() == 0))
 
+    _page_turn = None   # editor_model.PageTurn: what Page Setup remembers from when it was opened
+
+    def open_page_setup(self):
+        if 'page' not in self.shown_panels():   # opened, not raised again: what it remembers starts here
+            self._page_turn = editor_model.PageTurn(self.project, self.history)
+        self.open_panel('page')
+
     def change_orientation(self, *_args):
-        if self.loading:
-            return
-        short, long = sorted((self.project.width, self.project.height))
-        size = (short, long) if self.orientation.get_selected() == 0 else (long, short)
-        self.set_media_size(*size)
+        if not self.loading:
+            self.turn_page()
+
+    def change_rotate_objects(self, *_args):
+        if not self.loading and not self.turn_page():
+            self.loading = True   # a refused turn: the box says what the objects are, not what was asked
+            self.rotate_objects.set_active(not self.rotate_objects.get_active())
+            self.loading = False
+
+    def turn_page(self):
+        if self._page_turn is None or self._page_turn.history is not self.history:   # not opened, or another document
+            self._page_turn = editor_model.PageTurn(self.project, self.history)
+        before = (self.project.width, self.project.height)
+        try:
+            project = self._page_turn.apply(self.project, self.orientation.get_selected() == 0,
+                                            self.rotate_objects.get_active())
+        except ValueError as error:
+            self.status.set_text(str(error))
+            self.refresh_page()  # a refused turn leaves the page as it was: show that, not the choice
+            return False
+        if project != self.project:
+            self.history.commit(project)
+            self.refresh_objects(self.selected_indices())
+            if (project.width, project.height) != before:
+                self.fit(None)   # a new page shape needs a new fit; a turn on the same page keeps the view
+        self._page_turn.record(self.project)
+        self.refresh_page()
+        return True
 
     def change_custom_page(self, *_args):
         if not self.loading and self.page_sizes[self.page.get_selected()] == 'Custom':
@@ -2735,9 +3030,11 @@ class DesignWorkspace:
             return
         setup = None
         if self.register.get_active():
+            insets = (tuple(spin.get_value() for spin in self.side_insets)
+                      if self.separate_insets.get_active() else None)
             setup = Registration(inset_mm=self.mark_inset.get_value(), length_mm=self.mark_length.get_value(),
                                  thickness_mm=self.mark_thickness.get_value(),
-                                 pattern=regmarks.PATTERNS[self.mark_pattern.get_selected()])
+                                 pattern=regmarks.PATTERNS[self.mark_pattern.get_selected()], insets_mm=insets)
             self.last_registration = setup
         self.history.commit(replace(self.history.current, registration=setup))
         self.refresh_page()
@@ -2758,7 +3055,7 @@ class DesignWorkspace:
 
     def group_selected(self, *, release=False):
         shapes, indices = self.project.shapes, self.selected_indices()
-        if indices:
+        if indices and not self.refuse_locked():
             selection = {member for i in indices for member in editor_model.group_members(shapes, i)}
             edited = editor_model.group_selection(shapes, indices, release=release)
             self.commit(edited, tuple(sorted(selection)))
@@ -2819,7 +3116,7 @@ class DesignWorkspace:
         try:
             for index, shape in enumerate(shapes):
                 pieces = (editor_model.slice_shape(shape, start, end)
-                          if index in targets and shape.visible and not shape.locked and shape.closed
+                          if index in targets and editor_model.shown(self.project, shape) and not editor_model.locked(self.project, shape) and shape.closed
                           and not shape.sticker and shape.kind != 'Line' else (shape,))
                 if len(pieces) > 1:
                     made.extend(range(len(out), len(out) + len(pieces)))
@@ -2837,7 +3134,8 @@ class DesignWorkspace:
         shapes = self.project.shapes
         targets = self.selected_indices() or range(len(shapes))
         try:
-            out, changed = editor_model.erase(shapes, targets, stroke, self.eraser_size.get_value() / 2)
+            out, changed = editor_model.erase(shapes, targets, stroke, self.eraser_size.get_value() / 2,
+                                               self.project.layers)
         except ValueError as error:
             self.show_message(str(error), level='warning')
             return
@@ -2852,7 +3150,7 @@ class DesignWorkspace:
 
     def reorder(self, step):
         shapes, indices = list(self.project.shapes), self.selected_indices()
-        if not indices or indices[0] + step < 0 or indices[-1] + step >= len(shapes):
+        if not indices or indices[0] + step < 0 or indices[-1] + step >= len(shapes) or self.refuse_locked():
             return
         for i in (reversed(indices) if step > 0 else indices):
             shapes[i], shapes[i+step] = shapes[i+step], shapes[i]
@@ -2978,7 +3276,7 @@ class DesignWorkspace:
             return
         if mode == 'Eyedropper':
             source = next((index for index in reversed(range(len(self.project.shapes)))
-                           if self.project.shapes[index].visible
+                           if editor_model.shown(self.project, self.project.shapes[index])
                            and editor_model.hit(self.project.shapes[index], (x, y), 5 / scale)), None)
             self.transfer_properties(source)
             return
@@ -3001,7 +3299,7 @@ class DesignWorkspace:
         if mode == 'Type':
             for index in reversed(range(len(self.project.shapes))):
                 shape = self.project.shapes[index]
-                if shape.visible and shape.text and editor_model.hit(shape, (x, y), 5 / scale):
+                if editor_model.shown(self.project, shape) and shape.text and editor_model.hit(shape, (x, y), 5 / scale):
                     self.set_selection((index,))
                     self.text_dialog()
                     return
@@ -3059,7 +3357,7 @@ class DesignWorkspace:
             return
         for index in reversed(range(len(self.project.shapes))):
             shape = self.project.shapes[index]
-            if shape.visible and editor_model.hit(shape, (x, y), 5 / scale):
+            if editor_model.shown(self.project, shape) and editor_model.hit(shape, (x, y), 5 / scale):
                 members = set(editor_model.group_members(self.project.shapes, index))
                 if extend:
                     chosen = set(indices)
@@ -3067,7 +3365,7 @@ class DesignWorkspace:
                 elif not members <= set(indices):
                     self.set_selection(tuple(sorted(members)))
                 selected = self.selected_indices()
-                if editor_model.has_locked(self.project.shapes, selected):
+                if editor_model.has_locked(self.project.shapes, selected, self.project.layers):
                     self.show_message(editor_model.LOCKED_MESSAGE, level='warning')
                     return
                 if mode == 'Rotate':
@@ -3088,7 +3386,7 @@ class DesignWorkspace:
         if len(indices) == 1:
             index = indices[0]
             shape = self.project.shapes[index]
-            if shape.locked:
+            if editor_model.locked(self.project, shape):
                 self.show_message(editor_model.LOCKED_MESSAGE, level='warning')
                 return
             if path_edit.editable(shape):
@@ -3112,7 +3410,7 @@ class DesignWorkspace:
                     self.drag = Drag('node', x, y, scale, indices, node=(added, 'point', point, None))
                     self.canvas.queue_draw()
                     return
-            elif shape.visible and shape.kind in editor_model.POINT_EDIT_KINDS:
+            elif editor_model.shown(self.project, shape) and shape.kind in editor_model.POINT_EDIT_KINDS:
                 distance, vertex = editor_model.nearest_vertex(shape, position)
                 if distance <= 7 / scale:
                     self.drag = Drag('point', x, y, scale, indices, vertex=vertex)
@@ -3121,7 +3419,7 @@ class DesignWorkspace:
         for index in reversed(range(len(self.project.shapes))):
             shape = self.project.shapes[index]
             editable = path_edit.editable(shape) or shape.kind in editor_model.POINT_EDIT_KINDS
-            if shape.visible and editable and editor_model.hit(shape, position, 5 / scale):
+            if editor_model.shown(self.project, shape) and editable and editor_model.hit(shape, position, 5 / scale):
                 self.set_selection((index,))
                 break
         self.refresh_tool_hint()
@@ -3176,7 +3474,7 @@ class DesignWorkspace:
         if mode != 'Select' or not self.show_guides.get_active():
             return False
         index = design_tools.guide_at(self.project.guides, (x, y), 4 / scale)
-        if index is None or any(shape.visible and editor_model.hit(shape, (x, y), 5 / scale)
+        if index is None or any(editor_model.shown(self.project, shape) and editor_model.hit(shape, (x, y), 5 / scale)
                                 for shape in self.project.shapes):
             return False
         self.drag = Drag('guide', x, y, scale, points=[index, self.project.guides[index][0], raw_x, raw_y])
@@ -3289,7 +3587,8 @@ class DesignWorkspace:
                 ax, ay = self.grid_point(ax, ay)
                 mx, my = ax - anchor.x, ay - anchor.y
                 if self.smart_snap.get_active():
-                    mx, my = editor_model.snap_move(base.shapes, drag.indices, mx, my, base.width, base.height, 6 / drag.scale)
+                    mx, my = editor_model.snap_move(base.shapes, drag.indices, mx, my, base.width, base.height, 6 / drag.scale,
+                                                          hidden=editor_model.hidden_layers(base))
                 shapes = editor_model.move(base.shapes, drag.indices, mx, my)
                 self.draft = replace(base, shapes=shapes)
         else:
@@ -3358,7 +3657,7 @@ class DesignWorkspace:
             region = self.marquee
             selected = set(self.drag.indices)
             for i, shape in enumerate(self.project.shapes):
-                if shape.visible:
+                if editor_model.shown(self.project, shape):
                     box = editor_model.bounds((shape,))
                     if region.x <= box.x <= box.x2 <= region.x2 and region.y <= box.y <= box.y2 <= region.y2:
                         selected.update(editor_model.group_members(self.project.shapes, i))
@@ -3524,7 +3823,7 @@ class DesignWorkspace:
             else:
                 self.paste(in_front=bool(state & Gdk.ModifierType.SHIFT_MASK))
         elif ctrl and key == Gdk.KEY_a:
-            self.set_selection(i for i, shape in enumerate(self.project.shapes) if shape.visible)
+            self.set_selection(i for i, shape in enumerate(self.project.shapes) if editor_model.shown(self.project, shape))
         elif ctrl and key in (Gdk.KEY_g, Gdk.KEY_G):
             self.group_selected(release=bool(state & Gdk.ModifierType.SHIFT_MASK))
         elif ctrl and key == Gdk.KEY_d:
@@ -3613,16 +3912,22 @@ class DesignWorkspace:
             self.show_message(str(error), level='warning')
 
     def open_project(self, _button):
-        self.file_dialog('Open Design', self.open_path, filters=('*.scc-template', '*.svg', '*.SVG',
+        self.file_dialog('Open Design', self.open_path, filters=('*.scc-template', '*.2mf', '*.2MF', '*.svg', '*.SVG',
                          '*.dxf', '*.DXF', '*.studio3', '*.STUDIO3', '*.pdf', '*.PDF', '*.ai', '*.AI', '*.eps', '*.EPS'))
 
     def open_path(self, path):
         native_project = path.suffix.lower() == '.scc-template'
+        package, package_note = None, ''
+        if path.suffix.lower() == '.2mf':
+            package = twomf.read(path)
+            names = twomf.install_all(package, self.cutter.name, path.stem)
+            package_note = twomf.cutter_note(package, self.cutter.name)
+
         def replace_project(project, details=''):
             def confirmed():
                 self.replace_document(project, path if native_project else None, path.name)
                 self.remember_design(path)
-                notice = design_text.unavailable_fonts(project) or details
+                notice = ' '.join(filter(None, (design_text.unavailable_fonts(project) or details, package_note)))
                 if notice:
                     self.show_message(notice)
             self.confirm_discard(confirmed)
@@ -3634,7 +3939,9 @@ class DesignWorkspace:
                 raise ValueError('Design supports page dimensions from 1 to 1,000 mm.')
             replace_project(editor_model.Project(*size, shapes, mat=self.project.mat), details)
 
-        if native_project:
+        if package is not None and package.project is not None:
+            replace_project(twomf.project_for(package, names))
+        elif native_project:
             replace_project(load_project(path, legacy_registration=self.project.registration))
         else:
             self.load_vector(path, vector)

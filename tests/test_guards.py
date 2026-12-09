@@ -22,6 +22,21 @@ from cutline.graphtec import CutSettings, Step
 
 
 
+class TestSeparateInsetGuard(unittest.TestCase):
+    def test_separate_insets_must_be_four_sides_in_range(self):
+        for insets in ((10, 10, 10), (10, 0, 10, 10), (10, 10, 10, regmarks.MAX_INSET_MM + 1)):
+            with self.subTest(insets=insets), self.assertRaisesRegex(ValueError, "separate inset"):
+                job_mod.build(sheet="Letter", portrait=False, mark_insets_mm=insets)
+        self.assertEqual(job_mod.build(sheet="Letter", portrait=False, mark_insets_mm=(10,) * 4).blocked, [])
+
+    def test_separate_insets_that_meet_across_the_page_are_refused(self):
+        page = editor_model.Project(120, 120, (editor_model.Shape("Rectangle", 50, 50, 10, 10),))
+        build = lambda insets: job_mod.build(imported=page.artwork(), use_document_page=True, mark_insets_mm=insets)
+        with self.assertRaisesRegex(ValueError, "no room between the marks"):
+            build((60, 10, 60, 10))
+        build((40, 10, 40, 10))
+
+
 class TestDroppedProjectGuard(unittest.TestCase):
     """A project replaces the design, so it is only opened when dropped on its own."""
 
@@ -1156,3 +1171,112 @@ class TestPhase2SecurityAndStabilityGuards(unittest.TestCase):
         dlg.close()
         parent.close()
         app.processEvents()
+
+
+class TestPackageMaterialProvenance(unittest.TestCase):
+    """A .2mf material claiming "measured" must not arrive measured: that origin
+    silences the untested-material warning, and the cut was not checked here."""
+
+    def setUp(self):
+        import shutil
+        import tempfile
+        from pathlib import Path
+        from cutline import presets
+        self.folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.folder)
+        patcher = mock.patch.object(presets, "user_dir", return_value=self.folder / "presets")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.studio3 = (Path(__file__).parent / "fixtures" / "studio3" / "letter-catan-v2.studio3").read_bytes()
+        self.claimed = presets.Preset("Glossy vinyl", "Settings you saved.", "measured",
+                                      dict(force=9, speed=5, passes=1, depth=1, blade_diameter_mm=0.9),
+                                      "Clean cut checked.")
+
+    def install(self, material):
+        from cutline import twomf
+        path = self.folder / "deck.2mf"
+        twomf.write(path, self.studio3, (material,), material.name)
+        return twomf.install(twomf.read(path), source="deck")
+
+    def test_a_measured_claim_from_a_package_is_saved_as_derived(self):
+        from cutline import presets
+        saved = presets.get(self.install(self.claimed))
+        self.assertEqual(saved.origin, "derived")
+        self.assertTrue(saved.note.startswith("Added from a .2mf package. Not cut on this machine."))
+        self.assertEqual(saved.cut_settings(), self.claimed.cut_settings())
+
+    def test_a_matching_material_measured_here_is_reused_and_stays_measured(self):
+        from cutline import presets
+        presets.save(self.claimed)
+        name = self.install(self.claimed)
+        self.assertEqual(name, "Glossy vinyl")
+        self.assertEqual(presets.get(name).origin, "measured")
+
+
+class TestStudio3ExportRefusals(unittest.TestCase):
+    """What a .studio3 cannot hold yet is refused by name, never written approximately; what it can hold goes."""
+
+    def project(self, *shapes, **changes):
+        return editor_model.Project(279.4, 215.9, shapes, **changes)
+
+    def test_score_is_refused(self):
+        from cutline import studio3_export
+        with self.assertRaisesRegex(studio3_export.ExportError, "Score"):
+            studio3_export.document(self.project(editor_model.Shape("Rectangle", 20, 20, 30, 30, action="Score")))
+
+    def test_a_line_colour_both_cut_and_not_cut_is_refused(self):
+        from cutline import studio3_export
+        with self.assertRaisesRegex(studio3_export.ExportError, "#ff0000 are cut and not cut"):
+            studio3_export.document(self.project(
+                editor_model.Shape("Rectangle", 20, 20, 30, 30, stroke="#ff0000"),
+                editor_model.Shape("Rectangle", 80, 20, 30, 30, stroke="#ff0000", action="None")))
+
+    def test_an_object_above_or_left_of_the_page_is_refused(self):
+        from cutline import studio3_export
+        with self.assertRaisesRegex(studio3_export.ExportError, "above or left of the page"):
+            studio3_export.document(self.project(editor_model.Shape("Rectangle", -5, 20, 30, 30)))
+
+    def test_a_mat_studio_files_cannot_hold_is_refused(self):
+        from cutline import studio3_export
+        with self.assertRaisesRegex(studio3_export.ExportError, "cannot be saved in a .studio3"):
+            studio3_export.document(self.project(editor_model.Shape("Rectangle", 20, 20, 30, 30),
+                                                 mat="cameo-plus-15x15"))
+
+    def test_a_plain_design_is_written(self):
+        from cutline import studio3_export
+        data, _ = studio3_export.document(self.project(
+            editor_model.Shape("Rectangle", 20, 20, 30, 30, stroke="#ff0000"),
+            editor_model.Shape("Rectangle", 80, 20, 30, 30, stroke="#0000ff", action="None")))
+        self.assertTrue(data.startswith(b"silhouette05;"))
+
+
+class TestPackageMaterialRanges(unittest.TestCase):
+    """A .2mf material with a value no cutter takes is refused on open, naming the field; one in range opens."""
+
+    def setUp(self):
+        import shutil
+        import tempfile
+        from pathlib import Path
+        self.folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.folder)
+        self.studio3 = (Path(__file__).parent / "fixtures" / "studio3" / "letter-catan-v2.studio3").read_bytes()
+
+    def package(self, **settings):
+        from cutline import presets, twomf
+        path = self.folder / "deck.2mf"
+        material = presets.Preset("Packed", "", "derived", dict(dict(force=9, speed=5, passes=1), **settings))
+        twomf.write(path, self.studio3, (material,), material.name)
+        return twomf.read(path)
+
+    def test_force_beyond_every_cutter_is_refused(self):
+        from cutline import twomf
+        with self.assertRaisesRegex(twomf.TwoMFError, "unusable value for force: 99"):
+            self.package(force=99)
+
+    def test_an_unknown_path_order_is_refused(self):
+        from cutline import twomf
+        with self.assertRaisesRegex(twomf.TwoMFError, "unusable value for path_order"):
+            self.package(path_order="sideways")
+
+    def test_values_a_cutter_takes_open(self):
+        self.assertEqual(self.package(force=40, speed=30, passes=50).materials[0].settings["force"], 40)

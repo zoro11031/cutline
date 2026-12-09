@@ -83,6 +83,33 @@ class TestRegistrationOnly(unittest.TestCase):
 
 
 
+class TestSeparateInsets(unittest.TestCase):
+    def test_a_card_sheet_cuts_from_marks_at_each_side_inset(self):
+        same = job.build(sheet="Letter", portrait=False, mark_inset_mm=10)
+        separate = job.build(sheet="Letter", portrait=False, mark_insets_mm=(8, 9, 10, 10))
+        self.assertEqual(separate.blocked, [])
+        self.assertEqual(separate.marks.origin_mm, (8, 9))
+        self.assertAlmostEqual(separate.marks.reg_width_mm, 279.4 - 8 - 10)
+        self.assertEqual(separate.grid.cards, same.grid.cards, "cards are laid out for the largest inset")
+
+    def test_positional_registration_arguments_keep_their_meaning(self):
+        checked = job.build("Letter", "standard", False, "scm", "Silhouette starting point",
+                            "Silhouette Cameo 4", "rounded", None, 10, 8, 1, "three")
+        self.assertEqual((checked.marks.length_mm, checked.marks.thickness_mm), (8, 1))
+        self.assertFalse(checked.blocked)
+
+    def test_the_cli_takes_four_separate_insets(self):
+        with mock.patch.object(cli.job_mod, "build", wraps=cli.job_mod.build) as build, \
+                mock.patch.object(cli, "say"):
+            self.assertEqual(cli.main(["cut", "--dry-run", "--mark-insets", "8", "9", "10", "10"]), 0)
+        self.assertEqual(build.call_args.kwargs["mark_insets_mm"], [8, 9, 10, 10])
+        with mock.patch.object(cli.job_mod, "build", wraps=cli.job_mod.build) as build, \
+                mock.patch.object(cli, "say"):
+            self.assertEqual(cli.main(["cut", "--dry-run", "--layout-preset", "mtg-cameo-letter",
+                                       "--mark-insets", "3", "3", "3", "3"]), 0)
+        self.assertIsNone(build.call_args.kwargs["mark_insets_mm"], "a layout preset's printed marks win")
+
+
 class TestMediaHandling(unittest.TestCase):
     def test_requested_long_mat_replaces_the_default_letter_sequence(self):
         chosen = job.build(mat="cameo-12x24", offset_mm=(0, 0))

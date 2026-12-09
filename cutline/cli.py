@@ -125,12 +125,15 @@ def common_layout_args(p, bundles=False):
                         "cross-cuts for a corner punch")
     p.add_argument("--radius", type=float, default=None,
                    metavar="MM", help="corner radius (default: per card size)")
-    p.add_argument("--pattern", default=regmarks.THREE,
+    p.add_argument("--pattern", default=None,
                    choices=regmarks.PATTERNS,
                    help="three = every Cameo; four = Cameo 5 Alpha")
     p.add_argument("--mark-inset", type=float, default=None, metavar="MM",
                    help="distance from the paper edge to the marks "
                         "(10 = standard, 3.5 = borderless)")
+    p.add_argument("--mark-insets", type=float, nargs=4, default=None,
+                   metavar=("LEFT", "TOP", "RIGHT", "BOTTOM"),
+                   help="Studio's separate insets, in mm; replaces --mark-inset")
     p.add_argument("--mark-length", type=float, default=None, metavar="MM")
     p.add_argument("--mark-thickness", type=float, default=None, metavar="MM")
     p.add_argument("--bleed", type=float, default=0.0, metavar="MM",
@@ -157,7 +160,7 @@ def common_layout_args(p, bundles=False):
 
 def common_cut_args(p):
     p.add_argument("--cutter", help="cutter model (Bluetooth detects it for live jobs; otherwise defaults to Cameo 4)")
-    p.add_argument("--preset", default=config.DEFAULT_PRESET)
+    p.add_argument("--preset", help=f"material (default: a .2mf's own material, else {config.DEFAULT_PRESET})")
     p.add_argument("--force", type=int, default=None)
     p.add_argument("--speed", type=int, default=None)
     p.add_argument("--passes", type=int, default=None)
@@ -221,8 +224,10 @@ def advanced_settings(args):
 
 
 def build_from_args(args, matched=None, bundle_row=None) -> job_mod.Job:
+    project = None
     imported = matched.artwork(bundle_row) if matched else None
-    send_mode = getattr(args, "send_by", "simple")
+    explicit_mode = getattr(args, "send_by", None)
+    send_mode = explicit_mode or "simple"
     if send_mode != "simple" and getattr(args, "colour", None):
         fail("--color is available in Simple mode. Assign groups with --group in Line mode.")
     assignments = tuple(actions.parse_assignment(value) for value in getattr(args, "group", ()))
@@ -232,9 +237,11 @@ def build_from_args(args, matched=None, bundle_row=None) -> job_mod.Job:
         fail("--svg-page requires --from an Inkscape SVG.")
     if source and matched is None:
         from . import importer
+        from . import twomf
         try:
-            imported = importer.load(source, page=svg_page)
-        except (importer.ImportError_, OSError) as exc:
+            package = twomf.read(source) if pathlib.Path(source).suffix.lower() == ".2mf" else None
+            imported = importer.package_artwork(source, package) if package else importer.load(source, page=svg_page)
+        except (importer.ImportError_, twomf.TwoMFError, OSError) as exc:
             fail(str(exc))
         colour = getattr(args, "colour", None)
         if colour:
@@ -248,6 +255,38 @@ def build_from_args(args, matched=None, bundle_row=None) -> job_mod.Job:
             say(f"  only stroke {colour}", style="dim")
         for w in imported.warnings:
             warn(w)
+        if package:
+            from . import editor_model
+            try:
+                layered = package.project is not None and bool(package.project.layers)
+                # A --preset given for a package without layers leaves the local materials as they are.
+                names = (twomf.install_all(package, getattr(args, "cutter", None) or presets.DEFAULT_CUTTER,
+                                           pathlib.Path(source).stem)
+                         if layered or package.send or not getattr(args, "preset", None) else {})
+            except (twomf.TwoMFError, OSError) as exc:
+                fail(str(exc))
+            if not getattr(args, "preset", None):
+                args.preset = names[package.selected]
+                say(f"  material from the package: {args.preset}", style="dim")
+            project = twomf.project_for(package, names)
+            use_saved = explicit_mode is None and not assignments and not colour
+            if use_saved and (saved := twomf.send_rows(package, names)) is not None:
+                send_mode, rows = saved
+                overrides = editor_model.send_overrides(project, imported) if project and send_mode == "layer" else {}
+                assignments = tuple(actions.Assignment(key, preset, holder, overrides.get(key, ()))
+                                    for key, (on, preset, holder, _) in sorted(rows.items(), key=lambda kv: kv[1][3])
+                                    if on)
+            elif use_saved and project is not None and project.layers:
+                # The package's layers send as Design set them, unless --send-by or --group says otherwise.
+                defaults = editor_model.send_defaults(project, imported)
+                overrides = editor_model.send_overrides(project, imported)
+                send_mode = "layer"
+                assignments = tuple(actions.Assignment(key, preset, holder, overrides.get(key, ()))
+                                    for key, (on, preset, holder, _) in sorted(defaults.items(), key=lambda kv: kv[1][3])
+                                    if on)
+                for item in assignments:
+                    extra = f" · {actions.describe_overrides(item.overrides)}" if item.overrides else ""
+                    say(f"  layer {item.key}: {item.preset}{extra}", style="dim")
     options = dict(
         imported=imported,
         send_mode=send_mode,
@@ -260,11 +299,11 @@ def build_from_args(args, matched=None, bundle_row=None) -> job_mod.Job:
         sheet=args.sheet or config.DEFAULT_SHEET, card=args.card,
         portrait=config.DEFAULT_PORTRAIT if args.portrait is None else args.portrait,
         engine=args.engine,
-        preset_name=getattr(args, "preset", config.DEFAULT_PRESET),
+        preset_name=getattr(args, "preset", None) or config.DEFAULT_PRESET,
         cutter=getattr(args, "cutter", None) or "Silhouette Cameo 4",
         mode=args.mode, radius_mm=args.radius,
-        mark_inset_mm=args.mark_inset, mark_length_mm=args.mark_length,
-        mark_thickness_mm=args.mark_thickness, pattern=args.pattern,
+        mark_inset_mm=args.mark_inset, mark_insets_mm=args.mark_insets, mark_length_mm=args.mark_length,
+        mark_thickness_mm=args.mark_thickness, pattern=args.pattern or regmarks.THREE,
         passes=getattr(args, "passes", None),
         force=getattr(args, "force", None),
         speed=getattr(args, "speed", None),
@@ -273,7 +312,19 @@ def build_from_args(args, matched=None, bundle_row=None) -> job_mod.Job:
         auto_search=not getattr(args, "manual_registration", False),
         skip=tuple(getattr(args, "skip", []) or ()),
     )
-    if imported and imported.studio3_page:
+    if project is not None:
+        if options["mat"] == "auto":
+            options["mat"] = project.mat
+        marks = project.registration
+        options["registration"] = options["registration"] and marks is not None
+        if marks is not None:
+            for key in ("inset_mm", "length_mm", "thickness_mm"):
+                if options["mark_" + key] is None:
+                    options["mark_" + key] = getattr(marks, key)
+            if args.mark_insets is None and args.mark_inset is None:
+                options["mark_insets_mm"] = marks.insets_mm
+            options["pattern"] = args.pattern or marks.pattern
+    if imported and (imported.studio3_page or imported.use_document_page):
         if args.sheet is None and args.portrait is None:
             options["use_document_page"] = True
         elif (paper := geometry.match_sheet(imported.page_size_mm)) is not None:
@@ -286,7 +337,8 @@ def build_from_args(args, matched=None, bundle_row=None) -> job_mod.Job:
     selected = getattr(args, 'layout_preset', None)
     if selected:
         preset = layout_presets.available()[selected]
-        options.update(preset.options(), use_document_page=False)
+        # A preset's printed marks win over --mark-inset and --mark-insets alike.
+        options.update(preset.options(), use_document_page=False, mark_insets_mm=None)
         if isinstance(preset, layout_presets.PublishedTemplate) and imported is None:
             options.update(imported=preset.artwork(), use_document_page=True)
     if matched:
@@ -650,7 +702,7 @@ def cmd_testcut(args):
 
 def _testcut(args, link, options):
     device = graphtec.device_by_name(args.cutter or "Silhouette Cameo 4")
-    base = dataclasses.replace(presets.get(args.preset, device.name).cut_settings(), **advanced_settings(args))
+    base = dataclasses.replace(presets.get(args.preset or config.DEFAULT_PRESET, device.name).cut_settings(), **advanced_settings(args))
     sheet = geometry.sheet(args.sheet)
     w, h = sheet.size(portrait=not args.landscape)
     try:
@@ -816,7 +868,7 @@ def _calibration_sheet_size(args):
 
 
 def _calibration_options(args):
-    options = dict(cutter=args.cutter or "Silhouette Cameo 4", preset_name=args.preset,
+    options = dict(cutter=args.cutter or "Silhouette Cameo 4", preset_name=args.preset or config.DEFAULT_PRESET,
                    force=getattr(args, "force", None), speed=getattr(args, "speed", None),
                    passes=getattr(args, "passes", None), blade_options=advanced_settings(args),
                    mat=args.mat, end_position=args.end_position, end_feed_mm=args.feed_mm)
@@ -1194,6 +1246,45 @@ def _plan(j):
     return j.steps
 
 
+def cmd_pack(args):
+    from . import twomf
+    if not args.output.lower().endswith(".2mf"):
+        fail("Name the output file .2mf.")
+    cutter = args.cutter or presets.DEFAULT_CUTTER
+    try:
+        if args.design.lower().endswith(".studio3"):
+            studio3, project = pathlib.Path(args.design).read_bytes(), None
+        else:   # a Cutline design: its layers and the materials they cut with travel too
+            from . import editor_model
+            studio3, project = None, editor_model.load_project(pathlib.Path(args.design))
+        chosen = [presets.get(name, cutter) for name in args.material] + twomf.layer_materials(project, cutter)
+        if not chosen:
+            fail("Name a material with --material, or give the design's layers materials.")
+        twomf.write(args.output, studio3, chosen, chosen[0].name, project, cutter=cutter)
+    except KeyError as exc:
+        fail(exc.args[0])
+    except (OSError, ValueError) as exc:
+        fail(str(exc))
+    say(f"Wrote {args.output} with {', '.join(dict.fromkeys(preset.name for preset in chosen))}.")
+    return 0
+
+
+def cmd_export_studio3(args):
+    from . import editor_model, studio3_export
+    if not args.output.lower().endswith(".studio3"):
+        fail("Name the output file .studio3.")
+    try:
+        project = editor_model.load_project(pathlib.Path(args.design))
+        data, notes = studio3_export.document(project)
+        studio3_export.save(args.output, data)
+    except (OSError, ValueError) as exc:
+        fail(str(exc))
+    say(f"Wrote {args.output}.")
+    for note in notes:
+        say(f"  {note}", style="dim")
+    return 0
+
+
 def cmd_library(args):
     from . import library, editor_model
     action = getattr(args, "lib_action", None) or "list"
@@ -1449,6 +1540,20 @@ def main(argv=None):
     mp = machine.add_parser("reset", help="set the cutter's calibration back to zero")
     link_args(mp)
 
+    es = sub.add_parser("export-studio3", help="save a Cutline design as a Silhouette Studio .studio3 file")
+    es.add_argument("design", help="the Cutline design (.scc-template)")
+    es.add_argument("output", help="the .studio3 file to write")
+    es.set_defaults(func=cmd_export_studio3)
+
+    pk = sub.add_parser("pack", help="save a design and its materials as one .2mf file")
+    pk.add_argument("design", help="the .studio3 design, or a Cutline design whose layers carry their materials")
+    pk.add_argument("output", help="the .2mf file to write")
+    pk.add_argument("--material", action="append", default=[],
+                    help="a material to include; repeat for more. The first is selected when the file is opened. "
+                         "A Cutline design's layer materials are added")
+    pk.add_argument("--cutter", help="cutter whose materials to look in (default: Cameo 4)")
+    pk.set_defaults(func=cmd_pack)
+
     ma = sub.add_parser("materials",
                         help="Silhouette's own material settings, read from "
                              "a Studio installation")
@@ -1469,10 +1574,11 @@ def main(argv=None):
     c = sub.add_parser("cut", help="register and cut")
     common_layout_args(c, bundles=True)
     common_cut_args(c)
-    c.add_argument("--send-by", choices=actions.SEND_MODES, default="simple",
+    c.add_argument("--send-by", choices=actions.SEND_MODES, default=None,
                    help="send everything together or group by line color, fill color, or layer")
     c.add_argument("--group", action="append", default=[], metavar="GROUP=PRESET",
-                   help="enable a group in send order. Use GROUP=2:PRESET for holder 2")
+                   help="enable a group in send order. Use GROUP=2:PRESET for holder 2, and end with "
+                        "@force=7,speed=3,depth=4,passes=2 to set any of those over the preset")
     connection_args(c)
     c.add_argument("--dry-run", action="store_true",
                    help="build and check the job, send nothing")

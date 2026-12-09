@@ -18,6 +18,8 @@ class Assignment:
     key: str
     preset: str = CURRENT_SETTINGS
     holder: int | None = None
+    # (field, value) pairs a design's layer sets over the preset, e.g. (("force", 25),)
+    overrides: tuple[tuple[str, int], ...] = ()
 
 
 @dataclasses.dataclass(frozen=True)
@@ -33,6 +35,15 @@ class CutGroup:
         depth = f", AutoBlade {s.depth}" if s.depth is not None else ""
         return (f"{self.preset.name}, holder {s.holder}, force {s.force}, "
                 f"speed {s.speed}, {s.passes} pass(es){depth}")
+
+
+# How the layer panels name the fields a layer can set (see editor_model.LAYER_OVERRIDES).
+OVERRIDE_NAMES = {"depth": "blade depth"}
+
+
+def describe_overrides(overrides) -> str:
+    """A layer's overrides as Send shows them: "force 25, passes 2"."""
+    return ", ".join(f"{OVERRIDE_NAMES.get(field, field)} {value}" for field, value in overrides)
 
 
 def light_pass_problem(key: str, settings: CutSettings) -> str | None:
@@ -122,16 +133,42 @@ def group_paths(paths, mode: str) -> dict[str, tuple[CutPath, ...]]:
 
 
 def parse_assignment(value: str) -> Assignment:
+    """--group 'GROUP=PRESET', 'GROUP=2:PRESET' for holder 2, and either with
+    '@force=7,passes=2' after it for values set over the preset, as a design
+    layer's overrides are."""
     key, separator, profile = value.partition("=")
     if not separator or not key.strip():
-        raise ValueError("Use --group 'GROUP=PRESET' or 'GROUP=2:PRESET'.")
+        raise ValueError("Use --group 'GROUP=PRESET' or 'GROUP=2:PRESET', optionally ending '@force=7,passes=2'.")
+    name, at, extra = profile.rpartition("@")
+    overrides = ()
+    if at and "=" in extra:
+        profile = name
+        overrides = parse_overrides(extra)
     profile = profile.strip()
     holder, colon, remaining = profile.partition(":")
     if colon and holder.strip().isdigit():
         if int(holder) not in (1, 2):
             raise ValueError("A group can use tool holder 1 or 2.")
-        return Assignment(key.strip(), remaining.strip() or CURRENT_SETTINGS, int(holder))
-    return Assignment(key.strip(), profile or CURRENT_SETTINGS)
+        return Assignment(key.strip(), remaining.strip() or CURRENT_SETTINGS, int(holder), overrides)
+    return Assignment(key.strip(), profile or CURRENT_SETTINGS, None, overrides)
+
+
+def parse_overrides(text: str) -> tuple[tuple[str, int], ...]:
+    """'force=7,passes=2' as (field, value) pairs, each checked as a layer's are."""
+    from .editor_model import LAYER_OVERRIDES
+    pairs = []
+    for part in text.split(","):
+        field, equals, number = part.strip().partition("=")
+        field = field.strip()
+        if field not in LAYER_OVERRIDES or not equals:
+            raise ValueError(f"Set {', '.join(LAYER_OVERRIDES)} after @, as in @force=7,passes=2.")
+        low, high = LAYER_OVERRIDES[field]
+        if not number.strip().isdigit() or not low <= int(number) <= high:
+            raise ValueError(f"{field} must be a whole number from {low} to {high}.")
+        if field in dict(pairs):
+            raise ValueError(f"{field} is set twice.")
+        pairs.append((field, int(number)))
+    return tuple(pairs)
 
 
 def resolve(paths, mode, assignments, preset, current, device, holder_profiles=None,
@@ -166,6 +203,8 @@ def resolve(paths, mode, assignments, preset, current, device, holder_profiles=N
             settings = current if item.preset == CURRENT_SETTINGS else group_preset.cut_settings()
             if item.holder is not None:
                 settings = dataclasses.replace(settings, holder=item.holder)
+        if item.overrides:
+            settings = dataclasses.replace(settings, **dict(item.overrides))
         if manual_depth and settings.holder == 1:
             settings = dataclasses.replace(settings, depth=None)
         # A change of settings can adjust an installed AutoBlade between cuts,

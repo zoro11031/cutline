@@ -1346,7 +1346,6 @@ class ToolStrip(QFrame):
         self._last_choice = {}
         self._index = 0
         self._changed = changed
-        self.active_label = styled_label(TOOL_NAMES[0], role="heading")
         for title, tools in TOOL_GROUPS:
             if title in ("Shape tools", "Cut tools", "View tools"):
                 divider = design_divider()
@@ -1421,7 +1420,6 @@ class ToolStrip(QFrame):
                 self.choices[tool.name].setChecked(True)
             self._index = index
             primary.setChecked(True)
-            self.active_label.setText(tool.label)
             self._changed()
 
     def setCurrentText(self, text):

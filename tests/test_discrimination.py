@@ -20,7 +20,7 @@ import unittest
 from unittest import mock
 
 from cutline import (actions, ble, calibration, config, corner_test, design_tools, importer, materials, pixscan, cutters, editor_model, graphtec, job, regmarks, rfcomm, sheet,
-                         starting_guide, sticker_print, testcut, tooling, transport, verify)
+                         starting_guide, sticker_print, testcut, tooling, transport, twomf, studio3_export, verify)
 
 
 def _run(class_paths):
@@ -268,9 +268,11 @@ CASES += (
     (starting_guide, "has_cutter_endpoint", lambda *_: False, "every material test cutter refused",
      ["tests.test_starting_guide.TestStartingGuide.test_sending_requires_a_selected_cutter_endpoint"]),
     (sheet.RegistrationDecision, "evaluate", classmethod(lambda *_: (True, "")), "registration decision always allows",
-     ["tests.test_qt_frontend.TestQtFrontend.test_standalone_pdf_registration_check_gates_hardware_actions_in_qt"]),
+     ["tests.test_qt_frontend.TestQtFrontend.test_standalone_pdf_registration_check_gates_hardware_actions_in_qt",
+      "tests.test_gui.TestDesignWorkspace.test_standalone_pdf_registration_check_gates_hardware_actions_in_gtk"]),
     (sheet.RegistrationDecision, "evaluate", classmethod(lambda *_: (False, "blocked")), "registration decision always refuses",
-     ["tests.test_qt_frontend.TestQtFrontend.test_standalone_pdf_registration_check_gates_hardware_actions_in_qt"]),
+     ["tests.test_qt_frontend.TestQtFrontend.test_standalone_pdf_registration_check_gates_hardware_actions_in_qt",
+      "tests.test_gui.TestDesignWorkspace.test_standalone_pdf_registration_check_gates_hardware_actions_in_gtk"]),
     (tooling, "depth_correction", lambda *a, **k: (None, ""), "every detected tool keeps automatic depth",
      ["tests.test_tooling.TestDepthCorrection"]),
     (tooling, "depth_correction", lambda *a, **k: (tooling.MANUAL_DEPTH, "manual"),
@@ -309,7 +311,25 @@ CASES += (
      ["tests.test_guards.TestPhase1SafetyGuards.test_sketch_pen_emits_no_autoblade_tap_and_pen_depth_is_cleared"]),
     (materials.Material, "autoblade_depth", property(lambda self: None),
      "blade material never emits AutoBlade depth",
-     ["tests.test_templates.TestMaterials"]),
+     ["tests.test_templates.TestPresets.test_the_vendor_presets_match_the_vendor_file"]),
+    (twomf, "_installed_copy", lambda preset, name: __import__("dataclasses").replace(preset, name=name),
+     "package material keeps the origin it claims",
+     ["tests.test_guards.TestPackageMaterialProvenance"]),
+    (twomf, "_installed_copy", lambda preset, name: (_ for _ in ()).throw(twomf.TwoMFError("refused")),
+     "package material is always refused",
+     ["tests.test_guards.TestPackageMaterialProvenance"]),
+    (studio3_export, "shape_problem", lambda *_: None, ".studio3 export never refuses an object",
+     ["tests.test_guards.TestStudio3ExportRefusals"]),
+    (studio3_export, "shape_problem", lambda *_: "refused", ".studio3 export refuses every object",
+     ["tests.test_guards.TestStudio3ExportRefusals"]),
+    (studio3_export, "mat_name", lambda _p: "12x12", ".studio3 export takes any mat",
+     ["tests.test_guards.TestStudio3ExportRefusals"]),
+    (studio3_export, "mat_name", lambda _p: (_ for _ in ()).throw(studio3_export.ExportError("no mat")),
+     ".studio3 export refuses every mat", ["tests.test_guards.TestStudio3ExportRefusals"]),
+    (twomf, "_in_range", lambda *_: True, ".2mf takes any material value",
+     ["tests.test_guards.TestPackageMaterialRanges"]),
+    (twomf, "_in_range", lambda *_: False, ".2mf refuses every material value",
+     ["tests.test_guards.TestPackageMaterialRanges"]),
     (ble, "_is_not_supported_error", lambda _exc: False,
      "BLE not-supported fallback never triggers",
      ["tests.test_ble.TestBle"]),
@@ -377,8 +397,15 @@ def _lock_bundle_always(window):
 class TestGuardsDiscriminate(unittest.TestCase):
 
     def test_each_hardwired_guard_is_noticed(self):
+        clean = {}
         for module, attr, stub, description, classes in CASES:
             with self.subTest(guard=description):
+                # Unhardwired first: a test that fails or errors on its own would count as a catch below.
+                if tuple(classes) not in clean:
+                    clean[tuple(classes)] = _run(classes)
+                base = clean[tuple(classes)]
+                self.assertFalse(base.failures or base.errors,
+                                 f"{description}: its tests fail without the stub, so a failure under it proves nothing")
                 real = getattr(module, attr)
                 setattr(module, attr, stub)
                 try:

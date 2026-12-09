@@ -408,6 +408,7 @@ def contextual_hint(tool, *, shape_count, selected_count, is_sticker=False, is_t
 
 
 PROJECT_SUFFIX = ".scc-template"
+PROJECT_SUFFIXES = (PROJECT_SUFFIX, ".2mf")   # opened (replacing the design), never imported
 ARTWORK_SUFFIXES = (".svg", ".dxf", ".studio3", ".pdf", ".ai", ".eps")
 from .sticker_assets import SUFFIXES as IMAGE_SUFFIXES  # noqa: E402
 
@@ -431,13 +432,13 @@ class Drop:
             return ""
         names = ", ".join(path.name for path in self.skipped)
         return (f"Skipped {names}. Drop SVG, DXF, Studio3, PDF, Ai, or EPS artwork, a PNG, JPEG, WebP, BMP, TIFF, "
-                "or GIF image, or one design project.")
+                "or GIF image, or one design project or .2mf.")
 
 
 def drop_refusal(projects, others):
     """Opening a project replaces the design, so it must arrive on its own."""
     if projects > 1 or (projects and others):
-        return "Drop a design project on its own to open it."
+        return "Drop a design project or .2mf on its own to open it."
     return ""
 
 
@@ -445,7 +446,7 @@ def sort_drop(paths):
     projects, artwork, images, skipped = [], [], [], []
     for path in map(Path, paths):
         suffix = path.suffix.casefold()
-        if suffix == PROJECT_SUFFIX:
+        if suffix in PROJECT_SUFFIXES:
             projects.append(path)
         elif suffix in ARTWORK_SUFFIXES:
             artwork.append(path)

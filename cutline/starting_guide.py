@@ -476,6 +476,7 @@ class Guide:
             setting = {key: cut.pop(key) for key in ("force", "speed", "depth", "passes")}
             plan = cut_job.build(cutter=device.name, imported=image, use_document_page=True,
                                  registration=True, pattern=marks.pattern, mark_inset_mm=marks.inset_mm,
+                                 mark_insets_mm=marks.insets_mm,
                                  mark_length_mm=marks.length_mm, mark_thickness_mm=marks.thickness_mm,
                                  mat=placement.mat, end_position="start", offset_mm=placement.offset,
                                  blade_options=cut, **setting)

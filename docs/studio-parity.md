@@ -2,7 +2,7 @@
 
 How Cutline compares with Silhouette Studio 5.0.556.1 and the Silhouette Studio
 5.0 User's Manual (`SS-UM-101`, 1st edition, 2024-12-01), feature by feature,
-as of 2026-11-30. Rows the manual does not describe, such as text warp,
+as of 2026-12-08. Rows the manual does not describe, such as text warp,
 firmware updates, and cutting without a mat, come from Studio itself.
 
 | Mark | Meaning |
@@ -18,7 +18,7 @@ verified commands (such as path ordering, weed paths, test cuts, action
 filtering, and end position) count as working; options whose protocol
 commands are not yet confirmed on hardware stay partial.
 
-**Parity: 74.2%** (61 ✅, 22 🟡, 14 ❌ across 97 features; 3 ➖ not counted; ✅ counts 1, 🟡 counts ½).
+**Parity: 74.2%** (61 ✅, 25 🟡, 13 ❌ across 99 features; 3 ➖ not counted; ✅ counts 1, 🟡 counts ½).
 
 ## Design walkthrough
 
@@ -89,7 +89,7 @@ either frontend is partial.
 
 | Silhouette Studio | Cutline | |
 |---|---|---|
-| Page Setup: size, mat, registration marks | Page Setup in both panel pickers; blank designs open it in Qt | ✅ |
+| Page Setup: size, mat, registration marks | Page Setup in both panel pickers; blank designs open it in Qt; a Rotate objects with page tick box turns the design when the orientation differs from the one Page Setup opened with, ticked before or after the change (unticking turns it back) | ✅ |
 | Transform: move, rotate, scale, shear, mirror | Both edit numeric selection bounds, flips, and 9-point transform origin, and have Move By, Rotate By, Scale, Shear, and a draggable Center of Rotation (O) | ✅ |
 | Align and distribute | Align panel | ✅ |
 | Arrange (front and back) | Object → Arrange | ✅ |
@@ -107,7 +107,7 @@ either frontend is partial.
 | Pattern and gradient fills | Cut and Fill in both: a linear gradient from the fill colour to an end colour at an angle, or a pattern tiled from an image at a chosen width; shown on the canvas and printed on the Print & Cut sheet | ✅ |
 | Shadow: offset, colour, transparency (Designer edition) | Cut and Fill in both: X and Y offset, colour, and opacity; shown under filled shapes and images and printed on the Print & Cut sheet; never cut | ✅ |
 | Grid and snap | Both have square and isometric grids with divisions and color, rulers, crosshairs, guides dragged from the rulers (and back to remove), grid snapping, and smart snapping | ✅ |
-| Layers | Objects supports custom names, locking, visibility, collapsible groups, drag reordering, and context menus. Full multi-level layer hierarchies remain partial. | 🟡 |
+| Layers | Objects supports custom names, locking, visibility, collapsible groups, drag reordering, and context menus. The GTK Design has a Layers list (flat, no sublayers): new, rename, show/hide and lock that sit over each object's own eye and lock without changing them (as in Illustrator), reorder, remove, and Move Selection Here; new objects join the chosen layer. The Qt Design has the same Layers list, with a tick box for each layer's eye and its lock among the layer's settings. In both, each object's row names its layer and Properties has a Layer picker; a hidden or locked layer takes no new or moved objects. | 🟡 |
 | Image effects (brightness, colour) | The Image section of Properties in both: brightness, contrast, saturation, and hue on a placed image, kept as settings (the original is untouched), shown on the canvas and printed; tracing reads the original | ✅ |
 | Sketch fills and edges | — | ❌ |
 | Rhinestones (single, multi-pattern, custom library, counts) | — | ❌ |
@@ -120,7 +120,7 @@ either frontend is partial.
 | Silhouette Studio | Cutline | |
 |---|---|---|
 | Open `.studio3` | Paths, compound paths, curves and page size; not registration, colours, images or effects | 🟡 |
-| Save `.studio3` | Card Maker template rewriter and native path-block encoder; Studio compatibility remains unverified | 🟡 |
+| Save `.studio3` | Design's Export Studio3 File… and `cutline export-studio3`: shapes with their curves, compound paths, page size, 12×12 or 12×24 mat; line colour, width and fill; cut on/off per line colour (Send's "Cut by Line Color" table). The writer's files open and re-save in Studio 5.0.414; an exported design has not been opened there yet. Score, registration marks, text as text, images and layers are not written | 🟡 |
 | Import SVG (Designer edition) | SVG import with Inkscape layers and marks in Send. Both Design frontends let you pick an Inkscape page to open or import. | ✅ |
 | Import DXF | DXF import | ✅ |
 | Export DXF | DXF export with true arcs (Studio opens it 2.84% too large) | ✅ |
@@ -139,6 +139,7 @@ either frontend is partial.
 | Silhouette Studio | Cutline | |
 |---|---|---|
 | Registration marks: pattern, length, thickness, inset | Studio's three- and four-mark patterns with Card Maker's geometry; inset, arm length, and thickness in Page Setup, with arm length searched for a clear fit | ✅ |
+| Separate registration-mark insets (More settings) | Left, top, right and bottom insets in Page Setup, Send's Registration Marks, Print & Cut bundles and `cutline cut --mark-insets`; the marks and the verifier follow each side, but no sheet with separate insets has been scanned or cut | 🟡 |
 | Scan the marks on the cutter | Studio's captured sequence; found the marks from Linux | ✅ |
 | Print from Studio | Export a printable SVG or a matched Print & Cut ZIP; no direct printing | 🟡 |
 | Print bleed and print border | Both have Trace and Bleed, print margin and border; Qt shows trace prerequisites before export | ✅ |
@@ -150,9 +151,10 @@ either frontend is partial.
 |---|---|---|
 | Material list | Studio's own table, bundled, or imported from an installation | ✅ |
 | Custom materials | Save, update and delete presets | ✅ |
+| Material settings kept with the document | A `.2mf` carries the design (Studio3, a Cutline design with its layers, or both) with every material it cuts with and the cutter they were saved for: File → Save Design and Material as .2mf… in both frontends, or `cutline pack`. Opening it, in Send or in Design, adds the materials without changing saved ones; Both desktops and the CLI restore saved cut groups. A packaged Cutline project also supplies its page size, mat and registration settings. No physical cut from one yet | 🟡 |
 | Force, speed, passes, blade depth | All, used on real cuts | ✅ |
 | Cut style per object: Cut, Cut Edge, Perforate Edge, No Cut | Cut, Score, None (removing all cut paths blocks Send handoff); no automatic Cut Edge outer-contour suppression or Perforate Edge | 🟡 |
-| Send by line colour, fill colour, or layer (order, auto-weld, pauses) | Send by line or fill colour; layers from SVG and CLI; per-group order and holder; no per-group auto-weld or scheduled tool-change pauses | 🟡 |
+| Send by line colour, fill colour, or layer (order, auto-weld, pauses) | Send by line or fill colour; layers from SVG and CLI; per-group order and holder; a design's layers carry their material, holder, cut order and force/speed/depth/passes overrides into Send, and a hidden or no-cut layer sends nothing (saved in the project; set in either Design's Layers list); no per-group auto-weld or scheduled tool-change pauses | 🟡 |
 | Two tool holders | Tool Holder 1 and 2 per object, used on registered cuts | ✅ |
 | Blade type (AutoBlade, ratchet, deep-cut, Kraft, Rotary) | Per-holder picker that follows the connected cutter; only the AutoBlade has cut, and Kraft or Rotary in holder 2 is unconfirmed | 🟡 |
 | Cutting mat size and cutting without a mat | Every Cameo and Portrait mat plus No cutting mat, from inkscape-silhouette's mat commands; no-mat cutting not yet tried on a cutter | 🟡 |
@@ -182,7 +184,7 @@ either frontend is partial.
 | Media Layout View and Matrix Copy (Business edition) | — | ❌ |
 | Tiling a large design (Business edition) | — | ❌ |
 | Other cutters (Portrait, Curio) | Portrait 1–4 and every Cameo are known; only a Cameo 4 has been tried; no Curio | 🟡 |
-| Windows and macOS | Linux; an experimental Windows installer; no macOS package | ❌ |
+| Windows and macOS | Linux; a Windows installer for Windows 10 version 1903 or later (unsigned); no macOS package | 🟡 |
 | Help | Setup Guide and Troubleshoot a Cut | ✅ |
 
 ## Only in Cutline

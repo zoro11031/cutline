@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
-from dataclasses import replace
+from dataclasses import asdict, replace
 import io
 from pathlib import Path
 import sys
@@ -19,10 +19,10 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFileDialog, 
 
 from . import (actions, bluetooth, bundle, config, confirmation, corner_test, debug_log, editor_model, geometry, graphtec, importer, job,
                layout_presets, linux_usb, materials, presets, regmarks, sheet, sources, starting_guide, template, testcut, toolpath,
-               transport)
+               transport, twomf)
 from . import calibration as machine_calibration
 from .desktop_help import (BLADE_VALUE_TEXT, CALIBRATE, CONTROL_HELP, CUT_PROBLEMS, CUT_SETTINGS, DIAL_IN, MACHINE_CALIBRATION, QUIT_BUSY,
-                           OPEN_SHEET, REGISTRATION_PROBLEM, SETUP_STEPS)
+                           OPEN_SHEET, REGISTRATION_PROBLEM)
 from .holder_settings import HolderSettings, for_holder
 from . import tooling
 from .qt_canvas import PREVIEW_MODES, Preview, ZoomControls
@@ -31,7 +31,7 @@ from .qt_controls import (AdaptiveActions, Form, Page, SectionColumn, SettingsWh
                           workspace_style, workspace_tools)
 
 APP_ID = "io.github.zoro11031.Cutline"
-ARTWORK_FILTER = "Cut templates (*.svg *.SVG *.dxf *.DXF *.studio3 *.STUDIO3)"
+ARTWORK_FILTER = "Cut templates (*.svg *.SVG *.dxf *.DXF *.studio3 *.STUDIO3 *.2mf *.2MF)"
 from . import cutters
 from . import send_sections
 
@@ -64,6 +64,7 @@ BLADE_CHOICES = (
     ("pass_order", "Pass order", toolpath.PASS_ORDERS),
 )
 QUICK_NUMBERS = {"force", "speed", "passes", "acceleration", "depth"}
+INSET_KEYS = tuple(f"mark_{side}_inset_mm" for side in regmarks.INSET_SIDES)
 # In Cut Settings itself, with Track Enhancing. Acceleration and Line Segment
 # Overcut sit in Advanced Options with the other settings people rarely change.
 EVERYDAY_NUMBERS = QUICK_NUMBERS - {"acceleration"}
@@ -137,6 +138,8 @@ class Window(QMainWindow):
         self.guide = starting_guide.Guide(config.CONFIG_DIR / "material-test.json")
         self.group_rows = {}
         self.group_choices = {}
+        self.group_overrides = {}
+        self.group_missing = {}   # Send groups held off because their material is not saved here
         self.pages = {}
         self.controls = {}
         self.blade = {}
@@ -313,10 +316,14 @@ class Window(QMainWindow):
             needs_cut_file=bool(self.bundle) and self.artwork is None and not self.bundle_row_error,
             file_error=bool(self.bundle) and bool(self.bundle_row_error))
         cutter = self.controls["cutter"].currentText() if self.detected.currentData() else ""
+        grouped = self.artwork is not None and getattr(self, "rendered_group_mode", "simple") != "simple"
         cut = send_sections.cut_summary(cutter, material=self.controls["preset"].currentText(),
-                                        passes=self.blade["passes"].value())
+                                        passes=self.blade["passes"].value(),
+                                        groups=len(self.group_assignments()) if grouped else None,
+                                        missing=len(self.group_missing) if grouped else 0)
         for name, (text, attention) in (("Layout", layout), ("Sheet", printed), ("Send", cut)):
             self.tabs.set_summary(self.tab(name), text, attention)
+        self.refresh_setup_guide()
 
     def build_workspace_menus(self):
         # Shortcuts are scoped to the Send page, so Design's own keys (Ctrl+O
@@ -336,6 +343,7 @@ class Window(QMainWindow):
         self.open_artwork_action = self.open_print_action = command(files, "Open…", self.open_any, "Ctrl+O")
         self.close_print_action = command(files, "Close Print File", self.close_printed_sheet)
         self.paired_cut_action = command(files, "Save Paired Cut File…", self.save_bundle_file)
+        self.package_action = command(files, "Save Design and Material as .2mf…", self.save_package)
         files.addSeparator()
         # The same two choices as Send's "What to cut", by the same names.
         command(files, "Edit in Design", self.edit_in_design)
@@ -587,9 +595,12 @@ class Window(QMainWindow):
         self.choose(format_options, "mode", "Cut mode", dict(zip(template.MODES, ("Rounded", "Square", "Cross-cuts"))))
         self.number(format_options, "radius_mm", "Corner radius (mm)", 3.2, 0, 10, 0.1, 1)
         self.choose(format_options, "colour", "Line color", {"": "All colors"})
-        marks = advanced.group("Registration Marks")
+        self.marks_form = marks = advanced.group("Registration Marks")
         self.choose(marks, "pattern", "Pattern", {regmarks.THREE: "Type 1 (3 marks)", regmarks.FOUR: "4 marks"})
         self.number(marks, "mark_inset_mm", "Inset (mm)", 10, 2, 40, 0.1, 2)
+        self.check(marks, "separate_insets", "Separate insets")
+        for side in regmarks.INSET_SIDES:
+            self.number(marks, f"mark_{side}_inset_mm", f"{side.title()} (mm)", 10, 2, 40, 0.1, 2)
         self.number(marks, "mark_length_mm", "Arm length (mm)", 0, 0, regmarks.MAX_LENGTH_MM, 0.1, 4)
         self.controls["mark_length_mm"].setSpecialValueText("Auto")
         self.number(marks, "mark_thickness_mm", "Thickness (mm)", 1, regmarks.MIN_THICKNESS_MM, regmarks.MAX_THICKNESS_MM, 0.05, 2)
@@ -967,17 +978,101 @@ class Window(QMainWindow):
 
         self.tasks.run(lambda: linux_usb.install_udev_rules(method="pkexec"), done)
 
+    def setup_steps(self):
+        """The Setup Guide's steps for Send as it is now (send_sections.setup_steps)."""
+        grid = getattr(self.job, "grid", None) if self.job is not None else None
+        layout, _ = send_sections.layout_summary(
+            self.source_kind, self.source_name, sheet_name=getattr(grid, "sheet_name", ""),
+            portrait=getattr(grid, "portrait", None), cards=getattr(grid, "count", 0) if grid is not None else 0)
+        name = self.controls["preset"].currentText()
+        preset = getattr(self, "materials", {}).get(name)
+        tested = preset is not None and (preset.origin == "measured" or config.is_preset_tested(preset))
+        return send_sections.setup_steps(
+            layout=layout, cutter=self.detected.currentText() if self.detected.currentData() else "",
+            material=name, tested=tested, has_tests=self.guide.has_tests,
+            registration=self.controls["registration"].isChecked(),
+            sheet_file=getattr(self.pdf, "name", None) or (str(self.pdf) if self.pdf else None),
+            marks=self.pdf_check_state)
+
     def show_setup_guide(self):
-        dialog = QMessageBox(self)
+        """Help → Setup Guide: each step of a first cut, where it stands, and the control that does it."""
+        from PySide6.QtWidgets import QDialog, QGridLayout
+        if getattr(self, "setup_guide", None) is not None:
+            self.setup_guide.raise_()
+            self.setup_guide.activateWindow()
+            return
+        dialog = self.setup_guide = QDialog(self)
         dialog.setWindowTitle("Set Up Your First Cut")
-        dialog.setText("Set up your first cut")
-        dialog.setInformativeText(SETUP_STEPS)
-        tune = dialog.addButton("Resume Material Test" if self.guide.has_tests else "Dial In a Material…",
-                                QMessageBox.ButtonRole.ActionRole)
-        dialog.addButton(QMessageBox.StandardButton.Close)
-        dialog.exec()
-        if dialog.clickedButton() is tune:
-            self.open_material_guide()
+        dialog.setMinimumWidth(520)
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        dialog.destroyed.connect(lambda *_: setattr(self, "setup_guide", None))
+        layout = QVBoxLayout(dialog)
+        layout.setContentsMargins(18, 16, 18, 14)
+        layout.setSpacing(14)
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(12)
+        grid.setVerticalSpacing(10)
+        grid.setColumnStretch(1, 1)
+        layout.addLayout(grid)
+        actions = {"source": lambda: self.open_any(), "cutter": lambda: self.find_cutters(),
+                   "material": lambda: self.open_material_guide(), "sheet": lambda: self.open_sheet(),
+                   "marks": lambda: self.scan_button.click()}
+        dialog.rows = {}
+        # The dialog is a window of its own, outside the workspace stylesheet: weight and colour are set here.
+        bold = dialog.font()
+        bold.setBold(True)
+        muted = dialog.palette()
+        muted.setColor(muted.ColorRole.WindowText, muted.color(muted.ColorRole.PlaceholderText))
+        for row, step in enumerate(self.setup_steps()):
+            mark = styled_label("", "heading")
+            mark.setFixedWidth(16)
+            mark.setFont(bold)
+            title = styled_label(step.title, "heading")
+            title.setFont(bold)
+            status = styled_label("", "caption")
+            status.setPalette(muted)
+            status.setWordWrap(True)
+            text = QVBoxLayout()
+            text.setSpacing(2)
+            text.addWidget(title)
+            text.addWidget(status)
+            act = button(step.action or "", actions[step.key])
+            grid.addWidget(mark, row, 0, Qt.AlignmentFlag.AlignTop)
+            grid.addLayout(text, row, 1)
+            grid.addWidget(act, row, 2, Qt.AlignmentFlag.AlignTop)
+            dialog.rows[step.key] = (mark, status, act)
+        footer = QHBoxLayout()
+        footer.addStretch(1)
+        footer.addWidget(button("Close", dialog.close))
+        dialog.send_button = button("Go to Send", lambda: (self.leave_design() if self.workspaces.currentWidget()
+                                                           is self.design else None, dialog.close()))
+        footer.addWidget(dialog.send_button)
+        layout.addLayout(footer)
+        self.refresh_setup_guide()
+        dialog.show()
+
+    def refresh_setup_guide(self):
+        """The Setup Guide follows Send: each step's state, and the next step's button as the one to press."""
+        dialog = getattr(self, "setup_guide", None)
+        if dialog is None:
+            return
+
+        def emphasize(widget, on):
+            widget.setDefault(on)   # the platform's default-button look; Enter presses it
+        steps = self.setup_steps()
+        upcoming = send_sections.next_step(steps)
+        marks = {send_sections.DONE: "✓", send_sections.ATTENTION: "!", send_sections.TODO: "", send_sections.OFF: ""}
+        for step in steps:
+            mark, status, act = dialog.rows[step.key]
+            mark.setText(marks[step.state])
+            mark.setAccessibleName({"done": "Done", "attention": "Check this"}.get(step.state, ""))
+            status.setText(step.status)
+            act.setText(step.action)
+            act.setVisible(bool(step.action))
+            if step.key == "marks":
+                act.setEnabled(self.scan_button.isEnabled())
+            emphasize(act, upcoming is not None and step.key == upcoming.key)
+        emphasize(dialog.send_button, upcoming is None)
 
     def troubleshoot_cut(self, symptom=None):
         from PySide6.QtWidgets import QDialog
@@ -1582,6 +1677,7 @@ class Window(QMainWindow):
                 self.select(key, "best" if key == "portrait" and settings[key] is None else settings[key])
             for key in ("radius_mm", "mark_inset_mm", "mark_length_mm", "mark_thickness_mm", "bleed_mm"):
                 self.controls[key].setValue(settings[key] or 0)
+            self.controls["separate_insets"].setChecked(False)
             self.controls["registration"].setChecked(True)
             self.controls["auto_search"].setChecked(True)
             self.skip.clear()
@@ -1632,7 +1728,14 @@ class Window(QMainWindow):
         if not self.can_import_template():
             return
         try:
-            drawing = importer.load(path, page=page)
+            package = twomf.read(path) if path.suffix.lower() == ".2mf" else None
+            drawing = importer.package_artwork(path, package) if package else importer.load(path, page=page)
+            design_bytes = package.studio3 if package else path.read_bytes() if path.suffix.lower() == ".studio3" else None
+            project = None
+            if package:
+                names = twomf.install_all(package, self.choice("cutter"), path.stem)
+                name = names[package.selected]
+                project = twomf.project_for(package, names)
         except importer.InkscapePageRequired as error:
             page, accepted = QInputDialog.getInt(self, f"Choose {'an Inkscape' if error.kind == 'Inkscape' else 'a PDF'} Page",
                                                  "Page", 1, 1, error.count)
@@ -1648,6 +1751,64 @@ class Window(QMainWindow):
         with self.editing():
             self.select("layout_preset", "")
         self.use_artwork(drawing, path.name + (f" · Page {page}" if page else ""), kind=sources.CUT_FILE)
+        self.package_design = (drawing, design_bytes, project)
+        if package:
+            self.refresh_preset_choices(name)
+            self.load_materials()
+            self.load_preset()
+            if project is not None:
+                with self.editing():
+                    self.apply_project_page(project)
+            if project is not None and project.layers and package.send is None:
+                self.use_artwork(drawing, path.name, "layer", editor_model.send_defaults(project, drawing),
+                                 kind=sources.CUT_FILE, group_overrides=editor_model.send_overrides(project, drawing))
+                self.package_design = (drawing, self.package_design[1], project)
+            elif (saved := twomf.send_rows(package, names)) is not None:
+                mode, rows = saved
+                self.use_artwork(drawing, path.name, mode, kind=sources.CUT_FILE,
+                                 group_overrides=editor_model.send_overrides(project, drawing) if project else None)
+                self.package_design = (drawing, self.package_design[1], project)
+                self.group_choices[mode] = rows
+                self.change_group_mode(keep=False)
+            if note := twomf.cutter_note(package, self.choice("cutter")):
+                self.message(f"Opened {path.name}. {note}")
+
+    def save_package(self):
+        """Write the open design and the material as set now to a .2mf: a Studio3
+        file as opened, or a design sent from Design with its layers and theirs."""
+        artwork, design, project = getattr(self, "package_design", (None, None, None))
+        if getattr(self, "reviewed_design", None) is not None:   # Send holds a design from Design
+            design, project = None, self.reviewed_design
+        elif (design is None and project is None) or artwork is not self.artwork:
+            self.message("Open a Studio3 or .2mf cut file, or send a design from Design, first. "
+                         "A .2mf saves the design with its materials.")
+            return
+        preset, settings = self.current_holder_profile()
+        preset = replace(preset, settings=asdict(settings))
+        mode = self.rendered_group_mode if self.artwork is not None else "simple"
+        rows = {key: (enable.isChecked(), profile.currentData(), holder.currentData(), order.value())
+                for key, (enable, profile, holder, order) in self.group_rows.items()}
+        cutter = self.choice("cutter")
+        try:
+            design, materials, project, send = twomf.from_send(project, design, mode, rows, preset, cutter)
+        except ValueError as error:
+            self.message(str(error))
+            return
+        path = self.choose_output("Save Design and Material", Path(self.source_name).stem + ".2mf",
+                                  "Cutline design and material (*.2mf)")
+        if path is None:
+            return
+        if path.suffix.lower() != ".2mf":
+            path = path.with_name(path.name + ".2mf")
+            if path.exists():
+                self.message(f"{path.name} already exists. Choose it in the dialog to replace it.")
+                return
+        try:
+            twomf.write(path, design, materials, preset.name, project, cutter=cutter, send=send)
+        except (OSError, ValueError) as error:
+            self.message(str(error))
+        else:
+            self.message(f"Saved {path.name} with {', '.join(dict.fromkeys(m.name for m in materials))}.")
 
     def reset_artwork(self):
         if self.settings_locked():
@@ -1659,8 +1820,10 @@ class Window(QMainWindow):
             self.select("layout_preset", "")
         self.use_artwork(None, "", kind=sources.CARD)
 
-    def use_artwork(self, drawing, label, send_mode="simple", group_defaults=None, *, kind=None):
+    def use_artwork(self, drawing, label, send_mode="simple", group_defaults=None, *, kind=None,
+                    group_overrides=None):
         self.artwork = drawing
+        self.group_overrides = group_overrides or {}
         self.source_kind = kind or (sources.CARD if drawing is None else sources.CUT_FILE)
         self.source_name = label
         self.clear_scan_result()
@@ -1694,29 +1857,49 @@ class Window(QMainWindow):
         while self.group_layout.count():
             self.group_layout.takeAt(0).widget().deleteLater()
         self.group_rows.clear()
+        self.group_missing.clear()
         self.rendered_group_mode = mode = self.choice("send_mode") if self.artwork else "simple"
         if mode != "simple":
             groups = actions.group_paths(self.artwork.paths, mode)
             saved = self.group_choices.get(mode, {})
             for number, (key, paths) in enumerate(groups.items(), 1):
+                enabled, profile, holder, order = saved.get(
+                    key, (True, actions.CURRENT_SETTINGS, None, number))
+                profiles = (actions.CURRENT_SETTINGS, *actions.HOLDER_SETTINGS.values(),
+                            *sorted(presets.all_presets(self.choice("cutter"))))
+                extra = (self.group_overrides.get(key) or ()) if mode == "layer" else ()
+                missing = "" if profile in profiles else profile
+                if missing:  # never cut a missing material with other settings unseen
+                    enabled = False
                 box = QGroupBox(f"{key} · {len(paths)} paths")
                 self.group_layout.addWidget(box)
                 form = Form(box)
-                enabled, profile, holder, order = saved.get(
-                    key, (True, actions.CURRENT_SETTINGS, None, number))
-                holder_profiles = actions.HOLDER_SETTINGS.values()
-                self.group_rows[key] = (
+                note = form.note("\n".join(send_sections.group_notes(extra, missing)))
+                note.setVisible(bool(extra or missing))
+                row = self.group_rows[key] = (
                     form.check("Send this group", enabled, self.rebuild),
-                    form.choice("Preset", (actions.CURRENT_SETTINGS, *holder_profiles,
-                                           *sorted(presets.all_presets(self.choice("cutter")))),
-                                profile, self.rebuild),
+                    form.choice("Preset", profiles, profile, self.rebuild),
                     form.choice("Tool holder", {None: "Use preset", 1: "1", 2: "2"}, holder, self.rebuild),
                     form.number("Send order", order, 1, len(groups), changed=self.rebuild))
+                if missing:
+                    self.group_missing[key] = missing
+                    settle = lambda *_, key=key, note=note, extra=extra: self.settle_group_material(key, note, extra)
+                    row[0].toggled.connect(settle)
+                    row[1].currentIndexChanged.connect(settle)
         self.rebuild()
+
+    def settle_group_material(self, key, note, extra):
+        """The user has turned on or re-chosen a group whose material was missing: drop the note."""
+        if self.group_missing.pop(key, None) is None:
+            return
+        note.setText("\n".join(send_sections.group_notes(extra)))
+        note.setVisible(bool(extra))
+        self.refresh_section_summaries()
 
     def group_assignments(self):
         rows = sorted(self.group_rows.items(), key=lambda item: item[1][-1].value())
-        return tuple(actions.Assignment(key, profile.currentData(), holder.currentData())
+        overrides = self.group_overrides if self.rendered_group_mode == "layer" else {}
+        return tuple(actions.Assignment(key, profile.currentData(), holder.currentData(), overrides.get(key, ()))
                      for key, (enabled, profile, holder, _) in rows if enabled.isChecked())
 
     def blade_values(self):
@@ -1728,7 +1911,7 @@ class Window(QMainWindow):
                 values[name] = None
         return values
 
-    def job_options(self):
+    def job_options(self, *, holder_profiles=True):
         mode = self.choice("send_mode") if self.artwork else "simple"
         artwork = self.artwork
         if artwork and mode == "simple" and self.choice("colour") and not self.bundle:
@@ -1739,6 +1922,8 @@ class Window(QMainWindow):
         options.update({key: self.controls[key].value() for key in (
             "radius_mm", "mark_inset_mm", "mark_length_mm", "mark_thickness_mm", "bleed_mm", "end_feed_mm")})
         options["mark_length_mm"] = options["mark_length_mm"] or None
+        options["mark_insets_mm"] = (tuple(self.controls[key].value() for key in INSET_KEYS)
+                                     if self.controls["separate_insets"].isChecked() else None)
         options["auto_search"] = self.controls["auto_search"].isChecked()
         options["registration"] = self.controls["registration"].isChecked()
         values = self.blade_values()
@@ -1760,7 +1945,7 @@ class Window(QMainWindow):
                        portrait=portrait if type(portrait) is bool else None, skip=skip,
                        use_document_page=source_sheet == "Document Size", offset_mm=(self.cal_x.value(), self.cal_y.value()),
                        send_mode=mode, assignments=self.group_assignments() if mode != "simple" else ())
-        if mode != "simple":
+        if holder_profiles and mode != "simple":
             options["holder_profiles"] = self.holder_state.profiles(*self.current_holder_profile())
         if options["end_position"] != "below":
             options["end_feed_mm"] = 0
@@ -1849,6 +2034,10 @@ class Window(QMainWindow):
             self.artwork is not None and self.choice("send_mode") == "simple" and self.bundle is None)
         self.controls["end_feed_mm"].setEnabled(self.choice("end_position") == "below")
         self.controls["auto_search"].setEnabled(self.controls["registration"].isChecked())
+        separate = self.controls["separate_insets"].isChecked()
+        self.marks_form.setRowVisible(self.controls["mark_inset_mm"], not separate)
+        for key in INSET_KEYS:
+            self.marks_form.setRowVisible(self.controls[key], separate)
         self.group_mode_box.setVisible(self.shows_send_modes())
         self.group_box.setVisible(self.shows_cut_groups())
         can_reset = self.artwork is not None or self.bundle is not None
@@ -2230,6 +2419,7 @@ class Window(QMainWindow):
         self.close_print_action.setEnabled(editable and self.pdf is not None)
         self.update_sheet_controls()
         self.paired_cut_action.setEnabled(self.bundle is not None)
+        self.package_action.setEnabled(self.can_save_package())
         can_reset = editable and (self.artwork is not None or self.bundle is not None)
         self.reset_layout_action.setEnabled(can_reset)
         self.use_generated.setEnabled(can_reset)
@@ -2401,8 +2591,8 @@ class Window(QMainWindow):
             self.preview_mode.hide()
 
     BUNDLE_LOCKED = ("layout_preset", "sheet", "portrait", "engine", "card", "mode", "radius_mm",
-                     "pattern", "mark_inset_mm", "mark_length_mm", "mark_thickness_mm", "bleed_mm",
-                     "registration")
+                     "pattern", "mark_inset_mm", "separate_insets", *INSET_KEYS, "mark_length_mm",
+                     "mark_thickness_mm", "bleed_mm", "registration")
 
     def lock_bundle_controls(self, locked):
         self.bundle_locked = bool(locked)
@@ -3190,13 +3380,14 @@ class Window(QMainWindow):
             self.guide_confirm_pass.setText("Pass Finished — Count It")
         self.guide_registration.setEnabled(not self.settings_locked() and not (state.spots or state.sheet_exported))
         self.guide_marked_sheet.setEnabled(not self.settings_locked() and state.registered)
-        self.guide_send.setText(state.pass_label(self.job_options()))
+        guide_options = self.job_options(holder_profiles=False) if state.completed and state.trial else {}
+        self.guide_send.setText(state.pass_label(guide_options))
         if hasattr(self, "guide_spot_selector"):
             blocked = self.guide_spot_selector.blockSignals(True)
             self.guide_spot_selector.setMaximum(max(state.max_spots, state.spot))
             self.guide_spot_selector.setValue(state.spot)
             self.guide_spot_selector.blockSignals(blocked)
-        differ = state.completed > 0 and state.settings_differ(self.job_options())
+        differ = state.settings_differ(guide_options)
         self.material_guide.setText("Resume Material Test" if state.has_tests else "Dial In a Material…")
         # Inside the test, Cut Settings needs no way back into it.
         self.material_guide.setVisible(not self.tuning)
@@ -3502,6 +3693,18 @@ class Window(QMainWindow):
             else:
                 self.message("The settings or cutter connection changed. Review the test cut again.")
 
+    def can_save_package(self):
+        """Save Design and Material packs a design from Design, or the Studio3 or .2mf open in Send."""
+        if getattr(self, "reviewed_design", None) is not None:
+            return True
+        artwork, studio3, project = getattr(self, "package_design", (None, None, None))
+        return artwork is not None and artwork is self.artwork and (studio3 is not None or project is not None)
+
+    def packaged_project(self):
+        """The Cutline design inside the .2mf open in Send, or None."""
+        artwork, _studio3, project = getattr(self, "package_design", (None, None, None))
+        return project if project is not None and artwork is self.artwork else None
+
     def open_design(self, *, blank=False, replace_design=False):
         exported = self.exported_design
         if (self.bundle and exported is not None and self.pdf == exported[0] and self.design is not None
@@ -3539,6 +3742,8 @@ class Window(QMainWindow):
                 return
             registration = editor_model.Registration.from_marks(plan.marks) if plan.registration else None
             project = editor_model.Project(plan.grid.sheet_w_mm, plan.grid.sheet_h_mm, shapes, registration, plan.mat)
+            if not blank and (packaged := self.packaged_project()) is not None:
+                project = packaged   # the design inside a .2mf, with its layers, not its cut paths
             if self.design is None:
                 self.design = Design(project, plan.device, self.send_from_design, self.review_design)
                 self.fill_cutter_menu(self.design.menu_bar.addMenu("&Cutter"), before=self.leave_design)
@@ -3621,6 +3826,19 @@ class Window(QMainWindow):
         self.tabs.setCurrentIndex(idx)
         self.refresh_send()
 
+    def apply_project_page(self, project):
+        self.select("mat", project.mat)
+        self.controls["registration"].setChecked(project.registration is not None)
+        self.controls["separate_insets"].setChecked(False)
+        if project.registration:
+            marks = project.registration
+            self.select("pattern", marks.pattern)
+            for field in ("inset_mm", "length_mm", "thickness_mm"):
+                self.controls[f"mark_{field}"].setValue(getattr(marks, field))
+            self.controls["separate_insets"].setChecked(marks.insets_mm is not None)
+            for key, value in zip(INSET_KEYS, marks.insets_mm or ()):
+                self.controls[key].setValue(value)
+
     def review_design(self, project, action):
         artwork = project.artwork(action)
         if not artwork.paths or any(path.length_mm() <= 0 for path in artwork.paths):
@@ -3632,19 +3850,14 @@ class Window(QMainWindow):
         with self.editing():
             self.select("layout_preset", "")
             self.select("mode", template.ROUNDED)
-            self.select("mat", project.mat)
             self.skip.clear()
-            self.controls["registration"].setChecked(project.registration is not None)
-            if project.registration:
-                marks = project.registration
-                self.select("pattern", marks.pattern)
-                for field in ("inset_mm", "length_mm", "thickness_mm"):
-                    self.controls[f"mark_{field}"].setValue(getattr(marks, field))
-        groups = editor_model.holder_defaults(artwork)
+            self.apply_project_page(project)
+        groups = editor_model.send_defaults(project, artwork)
         grouped = groups or action == editor_model.ALL_ACTIONS
         name = (self.design.path.name if self.design is not None and self.design.path
                 else (getattr(self.design, "source", None) or "Untitled"))
-        self.use_artwork(artwork, name, "layer" if grouped else "simple", groups, kind=sources.DESIGN)
+        self.use_artwork(artwork, name, "layer" if grouped else "simple", groups, kind=sources.DESIGN,
+                         group_overrides=editor_model.send_overrides(project, artwork))
         self.leave_design()
         self.tabs.setCurrentIndex(self.tab("Send"))
 

@@ -23,7 +23,7 @@ placeholder icon from the compositor.
 
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import asdict, replace
 from functools import lru_cache
 import math
 import io
@@ -41,14 +41,14 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango  # noqa: E402
 
 from . import (actions, bluetooth, bundle, config, confirmation, corner_test, debug_log, geometry, graphtec, job as job_mod, layout_presets, linux_usb, presets, regmarks, sources,
-               sheet as sheet_mod, starting_guide, template, testcut, toolpath, tooling, transport)  # noqa: E402
+               sheet as sheet_mod, starting_guide, template, testcut, toolpath, tooling, transport, twomf)  # noqa: E402
 
 _log = debug_log.get_logger("gtk")
 from . import calibration as machine_calibration  # noqa: E402
 from . import send_sections  # noqa: E402
 from .design_tools import zoom_percent  # noqa: E402
 from .desktop_help import (BLADE_VALUE_TEXT, CALIBRATE, CONTROL_HELP, CUT_PROBLEMS, CUT_SETTINGS,  # noqa: E402
-                           DIAL_IN, MACHINE_CALIBRATION, OPEN_SHEET, QUIT_BUSY, REGISTRATION_PROBLEM, SETUP_STEPS)
+                           DIAL_IN, MACHINE_CALIBRATION, OPEN_SHEET, QUIT_BUSY, REGISTRATION_PROBLEM)
 from .editor_canvas import DesignCanvas, draw_feed_arrow  # noqa: E402
 from .gtk_controls import (choose_inkscape_page, disclosure, menu_item, protect_settings_wheel, save_file, workspace_header,  # noqa: E402
                            workspace_tools, zoom_controls)
@@ -753,6 +753,8 @@ class Window(Adw.ApplicationWindow):
         self._send_profiles = ()
         self._send_choices = {}
         self._send_defaults = {}
+        self._send_overrides = {}
+        self._send_missing = {}   # Send groups held off because their material is not saved here
         self._send_rows = []
         self.template_shapes = ()
         self.design = None
@@ -940,6 +942,7 @@ class Window(Adw.ApplicationWindow):
             files, "Open…", "open-any", self.on_open_any, "<Control>o")
         self.close_print_action = command(files, "Close Print File", "close-print", self.close_printed_sheet)
         self.paired_cut_action = command(files, "Save Paired Cut File…", "paired-cut", self.on_save_bundle_file)
+        self.package_action = command(files, "Save Design and Material as .2mf…", "save-2mf", self.on_save_package)
         # The same two choices as Send's "What to cut", by the same names.
         command(files, "Edit in Design", "design", lambda: self.edit_in_design())
         self.reset_layout_action = command(files, "Use Card Layout", "reset-layout", self.on_clear_artwork)
@@ -1009,11 +1012,15 @@ class Window(Adw.ApplicationWindow):
             needs_cut_file=bool(self.pdf_bundle) and self.imported is None and not self.bundle_row_error,
             file_error=bool(self.pdf_bundle) and bool(self.bundle_row_error))
         cutter = self._text(self.r_cutter) if self.r_bluetooth.get_selected() > 0 else ""
+        grouped = self._active_send_mode() != "simple"
         cut = send_sections.cut_summary(cutter, material=self._text(self.r_preset),
-                                        passes=int(self.r_passes.get_value()))
+                                        passes=int(self.r_passes.get_value()),
+                                        groups=len(self._group_assignments()) if grouped else None,
+                                        missing=len(self._send_missing) if grouped else 0)
         for name, (text, attention) in ((send_sections.LAYOUT, layout), (send_sections.SHEET, printed),
                                         (send_sections.CUT, cut)):
             self.stack.set_summary(name, text, attention)
+        self.refresh_setup_guide()
 
     def open_cut_settings(self):
         """Show the editable cut settings. An open material test stays open:
@@ -1136,6 +1143,7 @@ class Window(Adw.ApplicationWindow):
         self.update_sheet_controls()
         self.update_machine_calibration()
         self.paired_cut_action.set_enabled(self.pdf_bundle is not None)
+        self.package_action.set_enabled(self.can_save_package())
         can_reset_layout = self.imported is not None or self.pdf_bundle is not None
         self.reset_layout_action.set_enabled(editable and can_reset_layout)
         self.use_generated.set_sensitive(editable and can_reset_layout)
@@ -1360,14 +1368,93 @@ class Window(Adw.ApplicationWindow):
 
         threading.Thread(target=work, daemon=True).start()
 
+    def setup_steps(self):
+        """The Setup Guide's steps for Send as it is now (send_sections.setup_steps)."""
+        grid = getattr(self.job, "grid", None) if self.job is not None else None
+        layout, _ = send_sections.layout_summary(
+            self.source_kind, getattr(self, "source_name", ""), sheet_name=getattr(grid, "sheet_name", ""),
+            portrait=getattr(grid, "portrait", None), cards=getattr(grid, "count", 0) if grid is not None else 0)
+        name = self._text(self.r_preset)
+        preset = getattr(self, "_materials", {}).get(name)
+        tested = preset is not None and (preset.origin == "measured" or config.is_preset_tested(preset))
+        return send_sections.setup_steps(
+            layout=layout, cutter=self._text(self.r_bluetooth) if self.r_bluetooth.get_selected() > 0 else "",
+            material=name, tested=tested, has_tests=self.guide.has_tests, registration=self.r_register.get_active(),
+            sheet_file=pathlib.Path(self.pdf_path).name if self.pdf_path else None, marks=self.pdf_check_state)
+
     def show_setup_guide(self, *_args):
-        dialog = Adw.AlertDialog(heading="Set Up Your First Cut", body=SETUP_STEPS)
-        dialog.add_response("close", "Close")
-        dialog.add_response("tune", "Dial In a Material…")
-        dialog.set_response_appearance("tune", Adw.ResponseAppearance.SUGGESTED)
-        dialog.set_close_response("close")
-        dialog.connect("response::tune", self.open_material_guide)
+        """Help → Setup Guide: each step of a first cut, where it stands, and the control that does it."""
+        if getattr(self, "setup_guide", None) is not None:
+            self.setup_guide.present(self)
+            return
+        actions = {"source": lambda: self.on_open_any(), "cutter": lambda: self.refresh_cutters_button.emit("clicked"),
+                   "material": lambda: self.open_material_guide(),
+                   "sheet": lambda: self.open_print_button.emit("clicked"),
+                   "marks": lambda: self.scan_button.emit("clicked")}
+        group = Adw.PreferencesGroup()
+        dialog = self.setup_guide = Adw.Dialog(title="Set Up Your First Cut", content_width=600)
+        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18, margin_top=6, margin_bottom=18,
+                       margin_start=18, margin_end=18)
+        body.append(group)
+        dialog.rows = {}
+        for step in self.setup_steps():
+            row = Adw.ActionRow(title=step.title)
+            row.set_use_markup(False)
+            mark = Gtk.Image()
+            row.add_prefix(mark)
+            act = Gtk.Button(valign=Gtk.Align.CENTER)
+            act.connect("clicked", lambda _b, key=step.key: actions[key]())
+            row.add_suffix(act)
+            group.add(row)
+            dialog.rows[step.key] = (row, mark, act)
+        footer = Gtk.Box(spacing=12, halign=Gtk.Align.END)
+        close = Gtk.Button(label="Close")
+        close.connect("clicked", lambda *_: dialog.close())
+        dialog.send_button = Gtk.Button(label="Go to Send")
+
+        def go_to_send(*_):
+            if self.workspaces.get_visible_child_name() == "design":
+                self.leave_design()
+            dialog.close()
+        dialog.send_button.connect("clicked", go_to_send)
+        footer.append(close)
+        footer.append(dialog.send_button)
+        body.append(footer)
+        view = Adw.ToolbarView(content=body)
+        view.add_top_bar(Adw.HeaderBar())
+        dialog.set_child(view)
+        dialog.connect("closed", lambda *_: setattr(self, "setup_guide", None))
+        self.refresh_setup_guide()
         dialog.present(self)
+
+    def refresh_setup_guide(self):
+        """The Setup Guide follows Send: each step's state, and the next step's button as the one to press."""
+        dialog = getattr(self, "setup_guide", None)
+        if dialog is None:
+            return
+        steps = self.setup_steps()
+        upcoming = send_sections.next_step(steps)
+        icons = {send_sections.DONE: ("object-select-symbolic", "Done"),
+                 send_sections.ATTENTION: ("dialog-warning-symbolic", "Check this")}
+        for step in steps:
+            row, mark, act = dialog.rows[step.key]
+            row.set_subtitle(step.status)
+            icon, label = icons.get(step.state, (None, ""))
+            mark.set_from_icon_name(icon)
+            mark.set_opacity(1 if icon else 0)
+            mark.update_property([Gtk.AccessibleProperty.LABEL], [label])
+            act.set_label(step.action)
+            act.set_visible(bool(step.action))
+            if step.key == "marks":
+                act.set_sensitive(self.scan_button.get_sensitive())
+            if upcoming is not None and step.key == upcoming.key:
+                act.add_css_class("suggested-action")
+            else:
+                act.remove_css_class("suggested-action")
+        if upcoming is None:
+            dialog.send_button.add_css_class("suggested-action")
+        else:
+            dialog.send_button.remove_css_class("suggested-action")
 
     def troubleshoot_cut(self, symptom=None, *_args):
         problems = tuple(CUT_PROBLEMS)
@@ -1606,16 +1693,21 @@ class Window(Adw.ApplicationWindow):
             "Pattern", ["Type 1 (3 marks)", "4 marks"],
             subtitle="Four marks are for Cameo 5 Alpha.")
         self.r_inset = _spin("Inset (mm)", 2, 40, 10.0, 0.5, 1)
+        self.r_separate = _switch("Separate insets", False)
+        self.r_side_insets = tuple(_spin(f"{side.title()} (mm)", 2, 40, 10.0, 0.5, 1)
+                                   for side in regmarks.INSET_SIDES)
+        self.r_separate.connect("notify::active", lambda *_: self._show_insets())
         self.r_length = _spin("Arm length (mm)", 0, 20, 0.0, 0.5, 1)
         _special_value(self.r_length, 0, "Auto")
         self.r_thickness = _spin("Line thickness (mm)", 0.5, 1.0, 1.0, 0.1, 1)
         self.r_bleed = _spin("Bleed (mm)", 0, 5, 0.0, 0.25, 2)
         self.r_skip = Adw.EntryRow(title="Skip slots")
         self.r_skip.set_tooltip_text("Enter card numbers to skip, such as 0, 3. The first card is 0.")
-        for r in (self.r_pattern, self.r_inset, self.r_length,
+        for r in (self.r_pattern, self.r_inset, self.r_separate, *self.r_side_insets, self.r_length,
                   self.r_thickness, self.r_bleed, self.r_skip):
             g3.add(r)
         advanced.append(g3)
+        self._show_insets()
 
         g4 = Adw.PreferencesGroup(title="Templates")
         row = Adw.ActionRow(
@@ -1633,8 +1725,9 @@ class Window(Adw.ApplicationWindow):
                   self.r_mode, self.r_pattern):
             r.connect("notify::selected", self.on_changed)
         for r in (self.r_radius, self.r_inset, self.r_length,
-                  self.r_thickness, self.r_bleed):
+                  self.r_thickness, self.r_bleed, *self.r_side_insets):
             r.connect("notify::value", self.on_changed)
+        self.r_separate.connect("notify::active", self.on_changed)
         self.r_skip.connect("changed", self.on_changed)
 
         self.stack.add_titled(page, "layout", "Layout")
@@ -2099,7 +2192,7 @@ class Window(Adw.ApplicationWindow):
             "sharpen_corners": self.r_corners, "corner_start_mm": self.r_corner_start, "corner_end_mm": self.r_corner_end,
             "track_enhancing": self.r_track, "path_order": self.r_path_order, "pass_order": self.r_pass_order,
             "interior_first": self.r_interiors, "delicate_media": self.r_delicate, "overcut_mm": self.r_overcut,
-            "registration": self.r_register, "auto_search": self.r_auto, "mark_inset_mm": self.r_inset,
+            "registration": self.r_register, "auto_search": self.r_auto, "mark_inset_mm": self.r_inset, "separate_insets": self.r_separate,
             "mark_length_mm": self.r_length, "mark_thickness_mm": self.r_thickness, "bleed_mm": self.r_bleed,
             "mat": self.r_mat, "end_position": self.r_end_position, "end_feed_mm": self.r_feed,
         }.items():
@@ -2144,6 +2237,7 @@ class Window(Adw.ApplicationWindow):
         self.r_radius.set_value(options['radius_mm'])
         self.r_pattern.set_selected(0)
         self.r_inset.set_value(options['mark_inset_mm'])
+        self.r_separate.set_active(False)
         self.r_length.set_value(options['mark_length_mm'] or 0)
         self.r_thickness.set_value(options['mark_thickness_mm'])
         self.r_bleed.set_value(options['bleed_mm'])
@@ -2161,7 +2255,7 @@ class Window(Adw.ApplicationWindow):
         model = row.get_model()
         return model.get_string(row.get_selected())
 
-    def options(self) -> dict:
+    def options(self, *, holder_profiles=True) -> dict:
         orient = self._text(self.r_orient)
         portrait = {"Best fit": None, "Portrait": True,
                     "Landscape": False}[orient]
@@ -2179,6 +2273,8 @@ class Window(Adw.ApplicationWindow):
             mode=template.MODES[self.r_mode.get_selected()],
             radius_mm=self.r_radius.get_value(),
             mark_inset_mm=self.r_inset.get_value(),
+            mark_insets_mm=(tuple(r.get_value() for r in self.r_side_insets)
+                            if self.r_separate.get_active() else None),
             mark_length_mm=(None if length <= 0 else length),
             mark_thickness_mm=self.r_thickness.get_value(),
             pattern=regmarks.PATTERNS[self.r_pattern.get_selected()],
@@ -2204,7 +2300,7 @@ class Window(Adw.ApplicationWindow):
             weed_lines=(list(toolpath.WEED_LINES)[self.r_weed_lines.get_selected()]
                         if self.imported and self.r_weed_border.get_value() else "none"),
         )
-        if send_mode != "simple":
+        if holder_profiles and send_mode != "simple":
             options["holder_profiles"] = self.holder_state.profiles(*self.current_holder_profile())
         if options["sheet"] == "Document Size":
             options.update(sheet=config.DEFAULT_SHEET, use_document_page=True)
@@ -2218,7 +2314,9 @@ class Window(Adw.ApplicationWindow):
 
     def _group_assignments(self):
         ordered = sorted(self._send_rows, key=lambda entry: entry[-1].get_value())
-        return tuple(actions.Assignment(key, self._text(profile), holder.get_selected() or None)
+        overrides = self._send_overrides if self._active_send_mode() == "layer" else {}
+        return tuple(actions.Assignment(key, self._text(profile), holder.get_selected() or None,
+                                        overrides.get(key, ()))
                      for key, _row, enabled, profile, holder, _order in ordered if enabled.get_active())
 
     def _shows_send_modes(self):
@@ -2255,6 +2353,7 @@ class Window(Adw.ApplicationWindow):
         for _, row, *_ in self._send_rows:
             self.send_groups.remove(row)
         self._send_rows = []
+        self._send_missing = {}
         self._send_source, self._send_mode, self._send_profiles = source, mode, profiles
         if mode == "simple":
             return
@@ -2265,11 +2364,22 @@ class Window(Adw.ApplicationWindow):
         for index, (key, paths) in enumerate(found.items(), 1):
             active, preset_name, slot, position = choices.get(key, (True, names[0], 0, index))
             p_unit = "path" if len(paths) == 1 else "paths"
-            row = Adw.ExpanderRow(title=key, subtitle=f"{len(paths)} {p_unit}", expanded=len(found) <= 4)
+            extra = (self._send_overrides.get(key) or ()) if mode == "layer" else ()
+            missing = "" if preset_name in names else preset_name
+            if missing:  # never cut a missing material with other settings unseen
+                active = False
+                self._send_missing[key] = missing
+            row = Adw.ExpanderRow(title=key, subtitle=" · ".join(
+                (f"{len(paths)} {p_unit}", *send_sections.group_notes(extra, missing))), expanded=len(found) <= 4)
             enabled = _switch("Send this group", active)
             preset = _combo("Preset", names, names.index(preset_name) if preset_name in names else 0)
             holder = _combo("Tool Holder", ["Use preset", "1", "2"], slot or 0)
             order = _spin("Send order", 1, len(found), position)
+            if missing:
+                settle = (lambda *_, key=key, row=row, extra=extra, plain=f"{len(paths)} {p_unit}":
+                          self._settle_group_material(key, row, plain, extra))
+                enabled.connect("notify::active", settle)
+                preset.connect("notify::selected", settle)
             for control, prop in ((enabled, "active"), (preset, "selected"),
                                   (holder, "selected"), (order, "value")):
                 row.add_row(control)
@@ -2277,6 +2387,13 @@ class Window(Adw.ApplicationWindow):
                 protect_settings_wheel(control)
             self.send_groups.add(row)
             self._send_rows.append((key, row, enabled, preset, holder, order))
+
+    def _settle_group_material(self, key, row, plain, extra):
+        """The user has turned on or re-chosen a group whose material was missing: drop the note."""
+        if self._send_missing.pop(key, None) is None:
+            return
+        row.set_subtitle(" · ".join((plain, *send_sections.group_notes(extra))))
+        self.refresh_section_summaries()
 
     def _selected_artwork(self):
         """The imported drawing, narrowed to one line colour if chosen."""
@@ -2733,13 +2850,14 @@ class Window(Adw.ApplicationWindow):
             return
         dialog = Gtk.FileDialog(title="Open Cut Template")
         filt = Gtk.FileFilter()
-        filt.set_name("Cut templates (SVG, DXF, Studio3)")
+        filt.set_name("Cut templates (SVG, DXF, Studio3, 2MF)")
         filt.add_pattern("*.svg")
         filt.add_pattern("*.SVG")
         filt.add_pattern("*.dxf")
         filt.add_pattern("*.DXF")
         filt.add_pattern("*.studio3")
         filt.add_pattern("*.STUDIO3")
+        filt.add_suffix("2mf")
         filters = Gio.ListStore.new(Gtk.FileFilter)
         filters.append(filt)
         dialog.set_filters(filters)
@@ -2811,7 +2929,14 @@ class Window(Adw.ApplicationWindow):
             return
         from . import importer
         try:
-            artwork = importer.load(path, page=page)
+            package = twomf.read(path) if path.suffix.lower() == ".2mf" else None
+            artwork = importer.package_artwork(path, package) if package else importer.load(path, page=page)
+            design_bytes = package.studio3 if package else path.read_bytes() if path.suffix.lower() == ".studio3" else None
+            project = None
+            if package:
+                names = twomf.install_all(package, self._text(self.r_cutter), path.stem)
+                material = names[package.selected]
+                project = twomf.project_for(package, names)
         except importer.InkscapePageRequired as exc:
             choose_inkscape_page(self, path, exc.count, lambda page: self.load_artwork_file(path, page), exc.kind)
             return
@@ -2822,6 +2947,84 @@ class Window(Adw.ApplicationWindow):
         self.template_shapes = ()
         name = f"{path.name} · Page {page}" if page is not None else path.name
         self.set_artwork(artwork, name)
+        self.package_name = path.stem
+        self.package_design = (artwork, design_bytes, project)
+        if package:
+            self.refresh_preset_choices(material)
+            self._load_materials()
+            self.on_preset()
+            if project is not None:
+                self.apply_project_page(project)
+            if project is not None and project.layers and package.send is None:
+                from .editor_model import send_defaults, send_overrides
+                self.package_design = (artwork, self.package_design[1], project)
+                self._send_defaults = send_defaults(project, artwork)
+                self._send_overrides = send_overrides(project, artwork)
+                self.r_send_mode.set_selected(list(actions.SEND_MODES).index("layer"))
+                self._refresh_send_groups()
+            elif (saved := twomf.send_rows(package, names)) is not None:
+                mode, rows = saved
+                if project is not None:
+                    from .editor_model import send_overrides
+                    self._send_overrides = send_overrides(project, artwork)
+                self.package_design = (artwork, self.package_design[1], project)
+                self._send_choices[mode] = {key: (on, material, holder or 0, order)
+                                            for key, (on, material, holder, order) in rows.items()}
+                self._send_mode = None   # rebuild from the package's rows, not the rows on screen
+                self.r_send_mode.set_selected(list(actions.SEND_MODES).index(mode))
+                self._refresh_send_groups()
+            if note := twomf.cutter_note(package, self._text(self.r_cutter)):
+                self.toast(f"Opened {path.name}. {note}")
+
+    def on_save_package(self, *_args):
+        """Write the open design and the material as set now to a .2mf: a Studio3
+        file as opened, or a design sent from Design with its layers and theirs."""
+        artwork, design, project = getattr(self, "package_design", (None, None, None))
+        if getattr(self, "reviewed_design", None) is not None:   # Send holds a design from Design
+            design, project = None, self.reviewed_design
+        elif (design is None and project is None) or artwork is not self.imported:
+            self.toast("Open a Studio3 or .2mf cut file, or send a design from Design, first. "
+                       "A .2mf saves the design with its materials.")
+            return
+        preset, settings = self.current_holder_profile()
+        preset = replace(preset, settings=asdict(settings))
+        mode = self._active_send_mode()
+        rows = {key: (enabled.get_active(), self._text(profile), holder.get_selected() or None, int(order.get_value()))
+                for key, _row, enabled, profile, holder, order in self._send_rows}
+        cutter = self._text(self.r_cutter)
+        try:
+            design, materials, project, send = twomf.from_send(project, design, mode, rows, preset, cutter)
+        except ValueError as error:
+            self.toast(str(error))
+            return
+
+        def chosen(path):
+            path = pathlib.Path(path)
+            if path.suffix.lower() != ".2mf":
+                path = path.with_name(path.name + ".2mf")
+                if path.exists():
+                    self.toast(f"{path.name} already exists. Choose it in the dialog to replace it.")
+                    return
+            try:
+                twomf.write(path, design, materials, preset.name, project, cutter=cutter, send=send)
+            except (OSError, ValueError) as error:
+                self.toast(str(error))
+            else:
+                self.toast(f"Saved {path.name} with {', '.join(dict.fromkeys(m.name for m in materials))}.")
+
+        save_file(self, "Save Design and Material", getattr(self, "package_name", "design") + ".2mf", chosen)
+
+    def can_save_package(self):
+        """Save Design and Material packs a design from Design, or the Studio3 or .2mf open in Send."""
+        if getattr(self, "reviewed_design", None) is not None:
+            return True
+        artwork, studio3, project = getattr(self, "package_design", (None, None, None))
+        return artwork is not None and artwork is self.imported and (studio3 is not None or project is not None)
+
+    def packaged_project(self):
+        """The Cutline design inside the .2mf open in Send, or None."""
+        artwork, _studio3, project = getattr(self, "package_design", (None, None, None))
+        return project if project is not None and artwork is self.imported else None
 
     def on_edit_template(self, *_args, blank=False, replace_design=False):
         exported = self.exported_design
@@ -2869,6 +3072,8 @@ class Window(Adw.ApplicationWindow):
         grid = self.job.grid
         registration = Registration.from_marks(self.job.marks) if self.job.registration else None
         project = Project(grid.sheet_w_mm, grid.sheet_h_mm, shapes, registration, self.job.mat)
+        if not blank and (packaged := self.packaged_project()) is not None:
+            project = packaged   # the design inside a .2mf, with its layers, not its cut paths
         device = self.job.device
 
         def open_document():
@@ -2973,44 +3178,53 @@ class Window(Adw.ApplicationWindow):
         self.design.confirm_discard(discard)
         return True
 
+    def apply_project_page(self, project):
+        self.r_mat.set_selected(list(graphtec.MAT_OPTIONS).index(project.mat))
+        self.r_register.set_active(project.registration is not None)
+        self.r_separate.set_active(False)
+        if (marks := project.registration) is not None:
+            self.r_pattern.set_selected(regmarks.PATTERNS.index(marks.pattern))
+            self.r_inset.set_value(marks.inset_mm)
+            self.r_separate.set_active(marks.insets_mm is not None)
+            for row, value in zip(self.r_side_insets, marks.insets_mm or ()):
+                row.set_value(value)
+            self.r_length.set_value(marks.length_mm)
+            self.r_thickness.set_value(marks.thickness_mm)
+
     def review_design(self, project, action):
-        from .editor_model import ALL_ACTIONS, holder_defaults
+        from .editor_model import ALL_ACTIONS, send_defaults, send_overrides
         artwork = project.artwork(action)
         if not artwork.paths or any(path.length_mm() <= 0 for path in artwork.paths):
             self.design.show_message('Draw or resize the paths before reviewing.', level='warning')
             return
         self.tuning = False
-        group_defaults = holder_defaults(artwork)
+        group_defaults = send_defaults(project, artwork)
         self.template_shapes = project.shapes
         self._suppress = True
         try:
             self.r_layout_preset.set_selected(0)
             self.r_mode.set_selected(0)
-            self.r_mat.set_selected(list(graphtec.MAT_OPTIONS).index(project.mat))
             send_mode = "layer" if group_defaults or action == ALL_ACTIONS else "simple"
             self.r_send_mode.set_selected(list(actions.SEND_MODES).index(send_mode))
             self.r_skip.set_text('')
-            self.r_register.set_active(project.registration is not None)
-            if (marks := project.registration) is not None:
-                self.r_pattern.set_selected(regmarks.PATTERNS.index(marks.pattern))
-                self.r_inset.set_value(marks.inset_mm)
-                self.r_length.set_value(marks.length_mm)
-                self.r_thickness.set_value(marks.thickness_mm)
+            self.apply_project_page(project)
         finally:
             self._suppress = False
         design_path = getattr(self.design, 'project_path', None)
         design_name = design_path.name if design_path else (getattr(self.design, 'source_name', None) or 'Untitled')
-        self.set_artwork(artwork, design_name, group_defaults, kind=sources.DESIGN)
+        self.set_artwork(artwork, design_name, group_defaults, kind=sources.DESIGN,
+                         group_overrides=send_overrides(project, artwork))
         self.reviewed_design = project
         self.leave_design()
         self.stack.set_visible_child_name("cut")
 
-    def set_artwork(self, artwork, name, group_defaults=None, *, kind=None):
+    def set_artwork(self, artwork, name, group_defaults=None, *, kind=None, group_overrides=None):
         self.forget_sent_design()
         self.imported = artwork
         self.source_kind = kind or (sources.CARD if artwork is None else sources.CUT_FILE)
         self.source_name = name if artwork is not None else ""
         self._send_defaults = group_defaults or {}
+        self._send_overrides = group_overrides or {}
         self.import_row.set_title(sources.headline(self.source_kind, name))
         lines = [artwork.describe(), *artwork.warnings] if artwork else ['Cut template for Silhouette Studio']
         self.import_row.set_subtitle("\n".join(lines))
@@ -3056,11 +3270,17 @@ class Window(Adw.ApplicationWindow):
             "Using the sheet and card settings below")
         self.on_changed()
 
+    def _show_insets(self):
+        separate = self.r_separate.get_active()
+        self.r_inset.set_visible(not separate)
+        for row in self.r_side_insets:
+            row.set_visible(separate)
+
     # ---- the printed sheet -------------------------------------------
     def bundle_locked_controls(self):
         return (self.r_layout_preset, self.r_sheet, self.r_orient, self.r_engine,
-                self.r_card, self.r_pattern, self.r_inset, self.r_length,
-                self.r_thickness, self.r_bleed, self.r_register, self.r_mode,
+                self.r_card, self.r_pattern, self.r_inset, self.r_separate, *self.r_side_insets,
+                self.r_length, self.r_thickness, self.r_bleed, self.r_register, self.r_mode,
                 self.r_radius, self.r_skip, self.r_colour)
 
     def lock_bundle_layout(self, locked):
@@ -3663,9 +3883,10 @@ class Window(Adw.ApplicationWindow):
             self.send_status.set_label(status)
             self.send_status.set_tooltip_text(status)
             self.send_status.remove_css_class("warning")
-        label = state.pass_label(self.options())
+        guide_options = self.options(holder_profiles=False) if state.completed and state.trial else {}
+        label = state.pass_label(guide_options)
         self.guide_send.set_label(label)
-        differ = state.completed > 0 and state.settings_differ(self.options())
+        differ = state.settings_differ(guide_options)
         title, _, body = state.summary(differ).partition("\n")
         self.guide_status.set_title(title)
         if not connected:

@@ -229,7 +229,8 @@ def build(sheet: str = config.DEFAULT_SHEET,
           end_position: str = "below", end_feed_mm: float = 0.0,
           weed_border_mm: float = 0.0, weed_lines: str = "none",
           send_mode: str = "simple", assignments: tuple[actions.Assignment, ...] = (),
-          use_document_page: bool = False, holder_profiles=None, manual_depth: bool = False) -> Job:
+          use_document_page: bool = False, holder_profiles=None, manual_depth: bool = False, *,
+          mark_insets_mm: tuple[float, float, float, float] | None = None) -> Job:
     """Build and check a job.  Raises only on things that cannot be reported."""
     device = graphtec.device_by_name(cutter)
     preset = presets.get(preset_name, cutter)
@@ -246,6 +247,13 @@ def build(sheet: str = config.DEFAULT_SHEET,
         requested.depth = None
     if requested.passes < 1:
         raise ValueError("Set at least one cutting pass.")
+    if mark_insets_mm is not None:
+        sides = tuple(mark_insets_mm)
+        if len(sides) != 4 or not all(
+                isinstance(side, (int, float)) and 0 < side <= regmarks.MAX_INSET_MM for side in sides):
+            raise ValueError(f"Set each separate inset between 0 and {regmarks.MAX_INSET_MM:g} mm.")
+        # The layout clears the largest inset; the marks then sit at each side's own.
+        mark_insets_mm, mark_inset_mm = (sides[0], sides[1], sides[2], sides[3]), max(sides)
 
     groups = ()
     if send_mode not in actions.SEND_MODES:
@@ -298,21 +306,23 @@ def build(sheet: str = config.DEFAULT_SHEET,
 
     # Stock landscape jobs and bare cut files share the printed paper preset.
     if (length is None and not grid.portrait and card == "standard"
-            and inset == 10 and grid_settings is None and pattern == regmarks.THREE):
+            and inset == 10 and mark_insets_mm is None and grid_settings is None and pattern == regmarks.THREE):
         layout_preset = layout_presets.BUILTIN.get(f"mtg-cameo-{sheet.lower()}")
         if layout_preset is not None:
             length = layout_preset.arm_mm
     # So do stock borderless portrait ones: Card Maker prints the arm its
     # borderless template carries, not the quarter-millimetre search result.
     elif (length is None and engine == "scm" and grid.portrait and card == "standard"
-            and inset == regmarks.BORDERLESS_INSET_MM and pattern == regmarks.THREE):
+            and inset == regmarks.BORDERLESS_INSET_MM and mark_insets_mm is None and pattern == regmarks.THREE):
         length = layout_presets.borderless_arm_mm(sheet)
 
     # 2. the marks
     if use_document_page and imported is not None:
         grid = _grid_from_paths(imported, grid)
     mk = regmarks.for_grid(grid, inset_mm=inset, length_mm=length,
-                           thickness_mm=thickness, pattern=pattern)
+                           thickness_mm=thickness, pattern=pattern, insets_mm=mark_insets_mm)
+    if mark_insets_mm and (mk.reg_width_mm <= 0 or mk.reg_length_mm <= 0):
+        raise ValueError("The separate insets leave no room between the marks on this page.")
     collisions = regmarks.collisions(grid, mk, bleed_mm=bleed_mm)
     off = regmarks.off_sheet(grid, mk)
 
@@ -328,7 +338,7 @@ def build(sheet: str = config.DEFAULT_SHEET,
         if not use_document_page:
             grid = _grid_from_paths(imported, grid)
             mk = regmarks.for_grid(grid, inset_mm=inset, length_mm=length,
-                                   thickness_mm=thickness, pattern=pattern)
+                                   thickness_mm=thickness, pattern=pattern, insets_mm=mark_insets_mm)
         inkscape_marks = imported.inkscape_marks if registration else None
         if inkscape_marks:
             mk = regmarks.marks(grid.sheet_w_mm, grid.sheet_h_mm,

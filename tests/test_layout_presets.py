@@ -116,9 +116,10 @@ class TestPublishedTemplates(unittest.TestCase):
                     self.assertFalse(plan.blocked, plan.blocked)
                     self.assertFalse(plan.liveness_failures)
 
-    @unittest.skipUnless(os.environ.get('SCM_REFERENCE_DIR'), 'requires upstream Studio3 templates')
     def test_installed_paths_match_original_studio3_coordinates(self):
-        source = Path(os.environ['SCM_REFERENCE_DIR'])
+        # Upstream's templates, vendored at a pinned commit (fixtures/scm-templates/SOURCE.txt), so this runs offline
+        # and in CI; SCM_REFERENCE_DIR points it at another copy, such as a newer upstream checkout.
+        source = Path(os.environ.get('SCM_REFERENCE_DIR') or Path(__file__).parent / 'fixtures' / 'scm-templates')
         for preset in layout_presets.available().values():
             if not isinstance(preset, layout_presets.PublishedTemplate):
                 continue

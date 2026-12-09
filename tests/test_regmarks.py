@@ -58,6 +58,26 @@ class TestMarkPlacement(unittest.TestCase):
         self.assertGreater(vertical[3], vertical[1])   # and downward
 
 
+class TestSeparateInsets(unittest.TestCase):
+    """Studio's separate insets: each side's marks sit at that side's own inset."""
+
+    def test_each_mark_sits_at_its_own_side_and_the_scan_window_follows(self):
+        four = regmarks.marks(215.9, 279.4, 10, 20, 1, regmarks.FOUR, insets_mm=(6, 8, 12, 14))
+        self.assertEqual(four.origin_mm, (6, 8))
+        self.assertAlmostEqual(four.reg_width_mm, 215.9 - 6 - 12)
+        self.assertAlmostEqual(four.reg_length_mm, 279.4 - 8 - 14)
+        self.assertEqual((four.inset_mm, four.insets_mm), (14, (6, 8, 12, 14)))
+        three = regmarks.marks(215.9, 279.4, insets_mm=(6, 8, 12, 14))
+        self.assertEqual((three.square.x, three.square.y), (6, 8))
+        self.assertEqual({(e.corner_x, e.corner_y) for e in three.ells}, {(215.9 - 12, 8), (6, 279.4 - 14)})
+
+    def test_equal_separate_insets_draw_the_same_marks_as_one_inset(self):
+        one = regmarks.marks(279.4, 215.9, 10, 20)
+        four = regmarks.marks(279.4, 215.9, 3, 20, insets_mm=(10, 10, 10, 10))
+        self.assertEqual(four.ells, one.ells)
+        self.assertEqual(four.square, one.square)
+
+
 class TestScanWindow(unittest.TestCase):
 
     def test_origin_is_the_top_left_mark(self):

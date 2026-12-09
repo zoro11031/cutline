@@ -25,7 +25,7 @@ connection, and `./run-tests.sh` runs entirely offline.
 | Area | Modules |
 |---|---|
 | Layout and marks | `geometry.py`, `regmarks.py`, `sheet.py` |
-| Files | `importer.py`, `template.py`, `studio3.py`, `pixscan.py` |
+| Files | `importer.py`, `template.py`, `studio3.py`, `studio3_document.py`, `studio3_derived.py`, `pixscan.py` |
 | The cut stream | `graphtec.py`, `job.py`, `actions.py` |
 | Verification | `verify.py` |
 | Materials and tests | `presets.py`, `materials.py`, `testcut.py`, `starting_guide.py` |
@@ -174,8 +174,8 @@ marks are recognised by their shape.
 
 **DXF export** writes rounded cards as closed polylines with bulge corners and
 explicit millimetre units. Studio 5.0.556.1 opened one about 2.84% too large
-(2026-11-08). The cause wasn't isolated, so the writer is not compensated,
-and a template-based `.studio3` rewrite is available in the format module.
+(2026-11-08). The cause wasn't isolated, so the writer is not compensated;
+Export Studio3 File (below) is the way to hand Studio a design without DXF.
 
 **`.studio3`** is Studio's native document, and the only format the free
 edition opens with page and marks intact. It is a plain container, neither
@@ -183,10 +183,56 @@ compressed nor encrypted. Page size, registration marks and card outlines were
 decoded by comparing 32 Card Maker templates (2026-11-15). A few header fields
 remain unidentified. Cutline rewrites coordinates in place without changing
 the file's length, so undecoded fields stay valid; the card count cannot
-change. Whether Studio opens a rewritten file has not been checked. The path-block
-encoder supports open and closed compound outlines and relative Bézier handles.
-Writing a complete document also requires its local geometry, transforms and
-container metadata.
+change. That rewriter and the path-block encoder are kept for their tests; no
+command uses them, and whether Studio opens a rewritten file has not been checked.
+
+`studio3_document.py` writes complete documents (any shapes on or right of and
+below the page origin, page size and mat) from one Studio-saved template;
+Studio 5.0.414 opened and re-saved them unchanged (2026-12-03). See [Writing
+`.studio3` documents](studio3-format.md). Design's File → Export Studio3 File…
+and `cutline export-studio3 DESIGN OUT.studio3` use it through
+`studio3_export.py`: Paths keep their Bézier curves and ellipses become four
+curves, exactly through rotation and flips; other objects go as the outlines
+Cutline cuts. Line colour, width and fill carry over, Cut and None become cut
+on or off per line colour, hidden objects and layers stay out, and a no-cut
+layer's objects go uncut. Score, a line colour both cut and not cut, objects
+above or left of the page, and mats other than the CAMEO 12×12 and 12×24 are
+refused by name. Registration marks, text as text, images, fills other than a
+plain colour, and layers are not written yet; the export says which it left
+out.
+
+**`.2mf`** is Cutline's own package, named after the 3MF projects that
+carry a slicer's print settings. It is a ZIP holding the design, each
+material as the preset JSON Cutline saves (`materials/NN.json`), and
+`manifest.json`: `format: cutline-2mf`, the member list, the material to
+select, the cutter the materials were saved for, and, when Send cut by
+line or fill colour, each group's material, holder, order and on/off
+switch. The design is `design.studio3`, a Cutline design
+(`design.cutline.json`, with its layers), or both. With a Studio3 document
+the manifest is `version: 1`, which older releases open, reading only the
+Studio3; a design alone is `version: 2`, which they refuse by version.
+
+File → Save Design and Material as .2mf… is offered while Send holds a
+design from Design or a Studio3 or `.2mf` file. It packs what Send shows:
+the selected material with Send's edits, every saved material a group
+uses, and a design's layers with the material, holder, order and on/off
+switch their Send group has. A design also gets a Studio3 document beside
+it when Export Studio3 File can write one, so the package stays version 1.
+`cutline pack DESIGN OUT.2mf --material NAME` writes one from the command
+line, from a Studio3 file or a Cutline design.
+
+Opening a package (Send's Open…, or Design's Open and drag and drop for a
+package holding a design) adds its materials to the local presets. Every
+value is checked first, against the widest range any cutter takes; a
+material that matches one already here by name and settings is reused, and
+any other is saved as derived, renamed "Name (file)" if the name is taken,
+so opening a package never changes a saved material and a cut measured
+elsewhere does not count as measured here. Factory links are dropped for
+the same reason. Send then selects the named material, sends a layered
+design by layer and restores colour groups as saved, and says so when the
+materials were saved for another cutter. `cutline cut --from FILE.2mf`
+uses the package's material and layers unless `--preset`, `--send-by` or
+`--group` is given (2026-12-08).
 
 **PixScan photos** are straightened using the mat's bar pattern, whose
 geometry was read out of Studio (2026-11-20). The fit is refused if it is
