@@ -1692,6 +1692,7 @@ class Design(QWidget):
         self.path = None
         self.source = None
         self.refreshing_effects = False  # true while the Image Effects fields follow the selection
+        self._effect_drag = None         # (the design, the selection) when an Image Effects drag began
         self.device = device
         self.loading = False
         self._restoring_ui = True
@@ -3140,7 +3141,7 @@ class Design(QWidget):
         self.effects_body = self.gather_body(panel, start)
 
     def begin_effect_drag(self):
-        self._effect_drag_base = self.history.current
+        self._effect_drag = (self.history.current, tuple(self.selection()))
 
     def change_effect(self, field):
         selection = self.selection()
@@ -3149,8 +3150,11 @@ class Design(QWidget):
         index = selection[0]
         # The image follows the handle while it is dragged, and the whole drag is one undo
         # step: each value it passes through replaces the one before it.
+        # Only this drag's own step on this image is replaced: anything else that changed the
+        # design or the selection since the drag began ends the merge.
         dragged = (self.effect_fields[field].slider.isSliderDown() and bool(self.history.past)
-                   and self.history.past[-1] is getattr(self, "_effect_drag_base", None))
+                   and self._effect_drag is not None and self.history.past[-1] is self._effect_drag[0]
+                   and self._effect_drag[1] == tuple(selection))
         if dragged:
             self.history.current = self.history.past.pop()
         shape = self.project.shapes[index]

@@ -1553,6 +1553,15 @@ class TestQtFrontend(unittest.TestCase):
         blade["light_passes"].setValue(0)
         self.assertEqual(window.job.action_groups, ())
         self.assertFalse(window.stage_toggle.isChecked())
+        # Dragged down to 0, the Light passes slider stays under the mouse until it is let go.
+        blade["light_passes"].setValue(2)
+        blade["light_passes"].slider.setSliderDown(True)
+        blade["light_passes"].slider.setSliderPosition(0)
+        self.assertEqual(window.job.action_groups, (), "the job follows the handle")
+        self.assertTrue(blade["light_passes"].slider.isVisibleTo(window))
+        blade["light_passes"].slider.setSliderDown(False)
+        self.assertFalse(blade["light_passes"].isVisibleTo(window))
+        self.assertFalse(window.stage_note.isVisibleTo(window))
 
         # Unchecking Lighter first passes and re-checking it restores light passes, force, and speed.
         blade["passes"].setValue(10)
@@ -3908,6 +3917,23 @@ class TestQtDesignEditor(unittest.TestCase):
             slider.setSliderPosition(value)
             slider.setSliderDown(False)
         self.assertEqual(len(design.history.past), steps + 2)
+
+    def test_an_effect_drag_that_outlives_its_selection_leaves_the_first_image_as_dragged(self):
+        design = self.editor(editor_model.Project(279.4, 215.9, ()))
+        with TemporaryDirectory() as folder:
+            for name in ("one.png", "two.png"):
+                make_image(Path(folder, name))
+                design.place_image_path(Path(folder, name))
+        design.select((0,))
+        slider = design.effect_fields["brightness"].slider
+        slider.setSliderDown(True)
+        slider.setSliderPosition(30)
+        self.assertEqual(design.project.shapes[0].sticker.effects[0], 30)
+        design.select((1,))            # the selection moves while the handle is still held
+        slider.setSliderPosition(50)
+        slider.setSliderDown(False)
+        self.assertEqual(design.project.shapes[0].sticker.effects[0], 30, "the first image keeps its drag")
+        self.assertEqual(design.project.shapes[1].sticker.effects[0], 50)
 
     def test_shadow_is_set_shown_and_cleared_from_line_and_fill(self):
         from PySide6.QtWidgets import QGraphicsPathItem

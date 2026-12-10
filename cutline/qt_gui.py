@@ -1932,6 +1932,8 @@ class Window(QMainWindow):
                 self.blade[key] = form.number(label, lo, lo, hi, step, decimals, self.update_stages,
                                               slider=True, special_text=BLADE_VALUE_TEXT[key])
                 self.blade[key].setToolTip(CONTROL_HELP[key])
+        # Dragged to 0, Light passes stays under the mouse until it is let go (update_stages).
+        self.blade["light_passes"].slider.sliderReleased.connect(lambda: self.update_stages(rebuild=False))
         self.stage_note = form.note()
 
     GUIDE_SLOT_KEYS = ("force", "speed", "depth")
@@ -2089,9 +2091,11 @@ class Window(QMainWindow):
         # Cut Settings A and B hold force, speed and depth during the test.
         for key in self.GUIDE_SLOT_KEYS:
             form.setRowVisible(self._row_of(self.blade[key]), not testing)
+        # A slider being dragged is never hidden from under the mouse: its rows go when it is let go.
+        staged = count > 0 or self.blade["light_passes"].slider.isSliderDown()
         for key in STAGE_NUMBERS:
-            form.setRowVisible(self._row_of(self.blade[key]), count > 0 and not testing)
-        form.setRowVisible(self.stage_note, count > 0 and not testing)
+            form.setRowVisible(self._row_of(self.blade[key]), staged and not testing)
+        form.setRowVisible(self.stage_note, staged and not testing)
         total, force, speed = (self.blade[key].value() for key in ("passes", "force", "speed"))
         self.stage_note.setText(actions.stage_note(count, total, force, speed,
                                                    None if light_force < 0 else light_force,
