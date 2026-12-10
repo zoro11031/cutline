@@ -182,10 +182,13 @@ that, when on, lowered the tool at two fixed points with zero-length moves;
 it was turned off for the later jobs.
 
 Cutline follows these findings for perforation, Cut Edge, the pause and
-Software Overcut (off by default). It differs on Line Segment Overcut: its
-Lift head option, on by default, already sends `FE1`, and its Line Segment
-Overcut sends the `FF` start and end values, `FF0,0` when off where Studio
-sends `FF1,1`. The physical effect of `FF` alone has not been measured.
+Software Overcut (off by default). Its settings take Studio's names: Line
+Segment Overcut sends `FE`, as Studio's checkbox does, and Point Overcut with
+Start and End Point Overcut (the names of Studio's material columns) sends
+`FF`. The defaults differ: Cutline's Line Segment Overcut is on for a blade,
+where Studio's is off, and Cutline sends `FF0,0` when Point Overcut is off,
+where Studio always sends `FF1,1`. The physical effect of `FF` alone has not
+been measured.
 
 **Text warp** (read from the code, 2026-12-10; nothing run). Studio's Warp
 panel has two kinds. `InternalShape_warp` holds a `WarpField`: a grid of rows

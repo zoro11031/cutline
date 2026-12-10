@@ -469,7 +469,7 @@ IMPORTED_PROBES = (
     ("cutting mat setup", _drop_mat_setup),
     ("no scan commands sent", _inject_scan_command),
     ("return to start", _corrupt_return_to_start),
-    ("line segment overcut", _corrupt_segment_overcut),
+    ("point overcut", _corrupt_segment_overcut),
     ("cuts inside the sheet", _corrupt_outside),
 )
 
@@ -701,7 +701,7 @@ def expectations_met(stream: bytes, grid: Grid, mk, settings, device,
             wanted = (tool.lift(True), *tool.sharpen_corners(
                 round(s.corner_start_mm * 10), round(s.corner_end_mm * 10)))
             found = tuple(command for command in d.commands if command.startswith(("FE", "FF")))
-            row("line segment overcut", " ".join(wanted), " ".join(found), found == wanted)
+            row("point overcut", " ".join(wanted), " ".join(found), found == wanted)
         if d.paths:
             expected = _requested_motion_settings(s, device)
             observed = _observed_motion_settings(d.commands)

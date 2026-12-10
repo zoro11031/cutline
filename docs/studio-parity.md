@@ -159,7 +159,7 @@ either frontend is partial.
 | Blade type (AutoBlade, ratchet, deep-cut, Kraft, Rotary) | Per-holder picker that follows the connected cutter; only the AutoBlade has cut, and Kraft or Rotary in holder 2 is unconfirmed | 🟡 |
 | Cutting mat size and cutting without a mat | Every Cameo and Portrait mat plus No cutting mat, from inkscape-silhouette's mat commands; no-mat cutting not yet tried on a cutter | 🟡 |
 | Tool detection | Reads both holders, over USB and Bluetooth | ✅ |
-| Line segment overcut | Line Segment Overcut sends `FF` start and end values with head lift; Studio's checkbox was captured as `FE1` alone, with `FF1,1` always sent. What `FF` does on its own is unmeasured | 🟡 |
+| Line segment overcut | Line Segment Overcut sends `FE1`, as Studio's checkbox was captured doing, and is on by default for a blade where Studio's is off; Point Overcut sends Start and End Point Overcut as `FF`, which Studio always sends as `FF1,1`. What `FF` does on its own is unmeasured | 🟡 |
 | Software Overcut (Preferences, Advanced) | Software Overcut in Send's advanced options and `cutline cut --software-overcut`: 0.1 mm straight past the start and end of each closed contour, as captured from Studio; off by default, where Studio has it on. Cut on a Cameo 4, 2026-12-10 | ✅ |
 | Track Enhancing | Track Enhancing, tested on a Cameo 4 | ✅ |
 | Cut order and interior first | Path order, pass order, interior first, delicate media | ✅ |

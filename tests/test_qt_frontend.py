@@ -1600,7 +1600,7 @@ class TestQtFrontend(unittest.TestCase):
         window.send_workspace.click()
         self.app.processEvents()
         self.assertTrue(window.send_advanced.isHidden())
-        # Acceleration and Line Segment Overcut wait in Advanced Options;
+        # Acceleration and the overcut settings wait in Advanced Options;
         # Track Enhancing stays in Cut Settings.
         self.assertFalse(window.blade["acceleration"].isVisible())
         self.assertFalse(window.blade["sharpen_corners"].isVisible())

@@ -18,16 +18,17 @@ CONTROL_HELP = {
     "holder": "The slot holding the tool.",
     "acceleration": "How quickly the cutter speeds up and slows down.",
     "blade_diameter_mm": "Helps a blade turn at corners. Use 0 for a pen.",
-    "sharpen_corners": "Slightly overcut straight corners for cleaner edges on thick stock or small sharp shapes. "
-                       "Has no effect on rounded edges.",
-    "corner_start_mm": "How far to extend the start of the cut.",
-    "corner_end_mm": "How far to extend the end of the cut.",
+    "lift_head": "Lifts the blade at sharp corners and turns it above the material. "
+                 "Studio's Line Segment Overcut sends the same command.",
+    "sharpen_corners": "Sends Start and End Point Overcut to the cutter. Studio sends 0.1 mm for both on every cut.",
+    "corner_start_mm": "How far the cutter extends a line segment before its start.",
+    "corner_end_mm": "How far the cutter extends a line segment past its end.",
     "track_enhancing": "Feed the sheet back and forth before cutting to grip thick stock and prevent slipping across passes.",
     "path_order": "Choose the order in which shapes are cut.",
     "pass_order": "Choose when the cutter repeats each cut.",
     "interior_first": "Cut holes before the outside edge.",
     "delicate_media": "Change the cut order to help keep thin material in place.",
-    "overcut_mm": "Overlap the start and end of a closed cut.",
+    "overcut_mm": "Overlap the start and end of a closed cut along the cut itself. Not a Studio setting.",
     "software_overcut": "Start each closed cut 0.1 mm early and end it 0.1 mm late, as Studio does.",
     "light_passes": "How many of the passes go first at the light force and speed. "
                     "The rest use Force and Speed. Passes is still the total.",

@@ -224,7 +224,7 @@ class TestStudioMediaControls(unittest.TestCase):
         ok, rows = verify.expectations_met(broken, checked.grid, checked.marks,
                                            checked.settings, checked.device)
         self.assertFalse(ok)
-        self.assertIn("line segment overcut", {row.label for row in rows if not row.ok})
+        self.assertIn("point overcut", {row.label for row in rows if not row.ok})
         pen = job.build(preset_name="Pen, no blade", blade_options={"sharpen_corners": True})
         self.assertEqual(pen.blocked, [])
         self.assertFalse(pen.settings.sharpen_corners)
