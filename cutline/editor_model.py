@@ -1818,7 +1818,7 @@ def merge_design(project, other, source="the imported design"):
                          f"{other.kerf.describe()} was not taken.")
     if skipped:
         notes.append(f"{source[0].upper() + source[1:]}'s own document settings ({', '.join(skipped)}) "
-                     "were not merged; this design keeps its own.")
+                     "were not merged; this design keeps its own, or none where it has none.")
     start = len(base.shapes)
     return merged, tuple(range(start, start + len(shapes))), "\n".join(notes)
 

@@ -579,6 +579,30 @@ class TestDryRunEndsOnItsWarnings(unittest.TestCase):
         self.assertIn("everything checks out", self.last_line())
 
 
+class TestLayoutPresetMarkOptions(unittest.TestCase):
+    """--layout-preset cuts against the marks its sheet prints: a mark option typed with it that
+    the preset sets otherwise is not used, and the job's warnings say which (cli.build_from_args)."""
+
+    def said(self, *args):
+        from cutline import cli
+        with mock.patch.object(cli, "say") as say:
+            self.assertEqual(cli.main(["cut", "--layout-preset", "mtg-cameo-letter", "--dry-run", *args]), 0)
+        return "\n".join(str(call.args[0]) for call in say.call_args_list if call.args)
+
+    def test_mark_options_the_preset_overrides_are_named(self):
+        said = self.said("--mark-square", "6", "--mark-anchor", "outer", "--mark-inset", "0")
+        self.assertIn("! --layout-preset mtg-cameo-letter cuts against the marks its sheet prints, so "
+                      "--mark-inset, --mark-square, --mark-anchor were not used.", said)
+
+    def test_no_word_when_nothing_typed_is_overridden(self):
+        """PASSES ON BASE: the silent half; the base says nothing in either case. It fails when
+        the warning fires for options the preset does not change."""
+        for args in ((), ("--mark-inset", "10")):      # the preset's own inset
+            with self.subTest(args=args):
+                self.assertNotIn("were not used", self.said(*args))
+                self.assertNotIn("was not used", self.said(*args))
+
+
 class TestApplyKerfWidth(unittest.TestCase):
     """--apply-kerf takes a width from 0 to 10 mm, or none for the document's own."""
 
@@ -647,9 +671,12 @@ class TestUnopenableProjectGuard(unittest.TestCase):
         kept = editor_model.Project(100, 100, (editor_model.Shape("Rectangle", 10, 10, 20, 20),),
                                     extra='{"images": [{"png_base64": "' + "A" * 64 + '"}]}')
         wide = editor_model.Project(100, 100, (), kerf=editor_model.Kerf(15.0, True))
-        for project, patch, phrase in ((kept, 32, "larger than"), (wide, editor_model.MAX_EXTRA_CHARS, "kerf")):
+        # Kept data that is not one JSON object: project_from_document would refuse it.
+        listed = editor_model.Project(100, 100, (editor_model.Shape("Rectangle", 10, 10, 20, 20, extra="[1, 2]"),))
+        for project, patch, phrase in ((kept, 32, "larger than"), (wide, editor_model.MAX_EXTRA_CHARS, "kerf"),
+                                       (listed, editor_model.MAX_EXTRA_CHARS, "is not valid")):
             with self.subTest(phrase), mock.patch.object(editor_model, "MAX_EXTRA_CHARS", patch), \
-                    self.assertRaisesRegex(ValueError, "cannot be saved as a Cutline project"):
+                    self.assertRaisesRegex(ValueError, f"cannot be saved as a Cutline project.*{phrase}"):
                 editor_model.save_project(self.target, project)
             self.assertEqual(self.target.read_text(), "old")
 
@@ -1063,6 +1090,58 @@ class TestStencilCraftHostileInput(unittest.TestCase):
                 self.assertEqual(project.layers[0].overrides, used)
                 self.assertEqual("were not valid and not used" in notes, not used)
                 self.assertEqual(stencilcraft.layer_project(target).layers[0].overrides, used)
+
+    def test_a_text_whose_text_is_not_a_string_opens_as_its_outline_with_a_note(self):
+        import json
+        import pathlib
+        from cutline import stencilcraft
+        features = pathlib.Path(__file__).parent / "fixtures/stencilcraft/oracle/features.stencilcraft"
+        for value in (5, None, {}, [], "Cut me"):
+            doc = json.loads(features.read_text())
+            doc["shapes"][3]["text"]["text"] = value       # "Cut me", a live text with its outline
+            with self.subTest(text=value):
+                _project, notes = stencilcraft.to_project(self.write(doc))
+                self.assertEqual("Text '' stays an outline: its text is not a string" in notes,
+                                 not isinstance(value, str))
+
+    def test_a_print_sheet_margin_too_large_for_a_float_is_not_used_when_writing(self):
+        import json
+        from cutline import stencilcraft
+        box = editor_model.Shape("Rectangle", 20, 20, 10, 10)
+        # A project's kept StencilCraft data can say anything: a margin past a float's range is
+        # taken as none, and the 12 mm a print-and-cut sheet opens with is taken off the page.
+        for label, margin, board in (("10**400", 10 ** 400, 200.0), ("12", 12, 176.0)):
+            project = editor_model.Project(200, 200, (box,), extra=json.dumps({stencilcraft.SHEET_KEY: margin}))
+            with self.subTest(margin=label):
+                doc, _notes = stencilcraft.document(project)
+                self.assertEqual(doc["board"]["width_mm"], board)
+
+    def test_closed_contours_too_small_for_a_compound_path_are_named(self):
+        from cutline import stencilcraft
+
+        def ring(x0, y0, x1, y1):
+            return [{"MoveTo": {"x": x0, "y": y0}}, {"LineTo": {"x": x1, "y": y0}}, {"LineTo": {"x": x1, "y": y1}},
+                    {"LineTo": {"x": x0, "y": y1}}, "ClosePath"]
+        # A 50 mm ring with a hole and an open line: 0.08 mm high, its closed contours cannot be one
+        # compound path (Design's 0.1 mm), and a kerf would grow the hole; 8 mm high, they can.
+        for high, named in ((0.08, True), (8.0, False)):
+            doc = self.fresh()
+            doc["shapes"][0]["path"] = (ring(10, 10, 60, 10 + high) + ring(20, 10 + high / 4, 40, 10 + high * 3 / 4)
+                                        + [{"MoveTo": {"x": 10, "y": 30}}, {"LineTo": {"x": 20, "y": 30}}])
+            with self.subTest(high=high):
+                _project, notes = stencilcraft.to_project(self.write(doc))
+                self.assertEqual("too small for one compound path" in notes, named)
+
+    def test_cutline_s_list_of_operations_it_hid_is_used_only_where_it_checks_out(self):
+        from cutline import stencilcraft
+        doc = self.fresh()
+        doc["operations"][0]["visible"] = False     # the starter's cut operation (id 1), hidden
+        for record, restored in ((5, False), ("1", False), ([True, "1", 1.5], False), ([1], True)):
+            doc["cutline"] = {"version": 1, "layers": {"cut": {"cut": False}}, "cut-off-operations": record}
+            with self.subTest(record=record):
+                project, _notes = stencilcraft.to_project(self.write(doc))
+                self.assertEqual([s.action for s in project.shapes if s.layer == "cut"],
+                                 ["Cut", "Cut"] if restored else ["None", "None"])
 
 
 class TestSvgImportGuards(unittest.TestCase):

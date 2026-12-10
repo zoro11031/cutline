@@ -3996,6 +3996,10 @@ class DesignWorkspace:
 
         def respond(_dialog, response):
             if response == 'save':
+                if cancelled is not None:
+                    # Back as before the question while the save runs: a save that completes goes
+                    # on, and one cancelled in the file chooser, or failed, leaves it there.
+                    cancelled()
                 self.save(None, continuation=continuation)
             elif response == 'discard':
                 continuation()

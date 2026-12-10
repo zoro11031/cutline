@@ -176,9 +176,9 @@ class TestGroupsToolsAndView(Scratch):
 
 
 def cut_paths(paths):
-    """Paths as a cutter follows them, comparable across routes: points to a micrometre's
-    thousandth, and whether each is closed."""
-    return sorted((tuple((round(x, 6), round(y, 6)) for x, y in p.points), p.closed) for p in paths)
+    """Paths as a cutter follows them, in the order it cuts them, comparable across routes:
+    points to a micrometre's thousandth, and whether each is closed."""
+    return [(tuple((round(x, 6), round(y, 6)) for x, y in p.points), p.closed) for p in paths]
 
 
 def M(x, y):
@@ -187,6 +187,10 @@ def M(x, y):
 
 def L(x, y):
     return {"LineTo": {"x": x, "y": y}}
+
+
+def C(first, second, end):
+    return {"CurveTo": [{"x": x, "y": y} for x, y in (first, second, end)]}
 
 
 class TestDesignCutsWhatTheFileCuts(Scratch):
@@ -250,8 +254,56 @@ class TestDesignCutsWhatTheFileCuts(Scratch):
         notes = stencilcraft.to_project(target)[1]
         self.assertIn("1 shape set to cut only their outer outline in StencilCraft came in as the outline", notes)
 
+    def test_a_curve_whose_anchors_share_an_x_or_a_y_is_cut_as_a_curve(self):
+        """A lens, an arch and an upright arch, each with its anchors on one horizontal or
+        vertical line: Design cuts the curve, as the file route does, not the line between
+        the anchors."""
+        for name, path, axis, bulge in (
+                ("lens", [M(10, 90), C((20, 100), (30, 100), (40, 90)), C((30, 80), (20, 80), (10, 90)), "ClosePath"],
+                 1, (82.5, 97.5)),
+                ("arch", [M(10, 90), C((20, 95), (30, 95), (40, 90))], 1, (90.0, 93.75)),
+                ("upright arch", [M(90, 10), C((95, 20), (95, 30), (90, 40))], 0, (90.0, 93.75))):
+            for kerf_mm in (0.0, 1.0):
+                with self.subTest(name, kerf_mm=kerf_mm):
+                    target, ident = self.frame(path, kerf_mm)
+                    sent, designed = self.routes(target, ident)
+                    self.assertEqual(designed, sent)
+                    across = [point[axis] for points, _closed in designed for point in points]
+                    if not kerf_mm:
+                        self.assertAlmostEqual(min(across), bulge[0], places=6)
+                        self.assertAlmostEqual(max(across), bulge[1], places=6)
+        # An arch with one anchor 1 mm off the line still comes in as an editable curve.
+        target, ident = self.frame([M(10, 90), C((20, 95), (30, 95), (40, 91))])
+        (arch,) = [s for s in stencilcraft.to_project(target)[0].shapes if s.extra and json.loads(s.extra)["id"] == ident]
+        self.assertTrue(arch.handles)
+
+    def test_an_open_contour_between_closed_ones_is_cut_later_in_design(self):
+        """Design cuts the same paths as the file route, but not in the same order when an
+        open contour is drawn between closed ones: Design keeps a shape's closed contours as
+        one object, so a hole stays a hole under the kerf, and cuts the open contour after
+        them; the file route cuts them as drawn. docs/stencilcraft-format.md says so."""
+        line = (((10.0, 90.0), (20.0, 90.0)), False)
+        target, ident = self.frame([M(20, 20), L(80, 20), L(80, 80), L(20, 80), "ClosePath", M(10, 90), L(20, 90),
+                                    M(35, 35), L(65, 35), L(65, 65), L(35, 65), "ClosePath"], kerf_mm=1.0)
+        sent, designed = self.routes(target, ident)
+        self.assertEqual(sorted(designed), sorted(sent))
+        self.assertEqual((sent.index(line), designed.index(line)), (1, 2))
+
+    def test_a_shape_of_open_contours_only_is_not_said_to_mix_open_and_closed(self):
+        target, _ident = self.frame([M(10, 10), L(20, 10), M(10, 20), L(20, 20)])
+        notes = stencilcraft.to_project(target)[1]
+        self.assertIn("1 shape with several contours, some of them open, became grouped paths.", notes)
+        self.assertNotIn("closed", notes)
+
 
 class TestMerging(Scratch):
+    def test_document_settings_not_merged_are_not_said_to_be_the_design_s_own(self):
+        # features.stencilcraft has grid and snap settings; the stencil frame has neither.
+        frame, _notes = stencilcraft.to_project(FRAME)
+        _merged, _added, notes = editor_model.import_design(frame, FEATURES)
+        self.assertIn("Features.stencilcraft's own document settings (grid, snap) were not merged; this design "
+                      "keeps its own, or none where it has none.", notes)
+
     def test_import_adds_the_whole_design_on_its_own_layers(self):
         own = editor_model.Project(279.4, 215.9, (editor_model.Shape("Rectangle", 5, 5, 10, 10, layer="Mine", group=1),),
                                    layers=(editor_model.Layer("Mine"),), kerf=editor_model.Kerf(0.3, True))
@@ -304,6 +356,25 @@ class TestMerging(Scratch):
         source = [s["path"] for s in json.loads(FRAME.read_text())["shapes"]] + \
             [s["path"] for s in json.loads(junk.read_text())["shapes"]]
         self.assertEqual([s["path"] for s in doc["shapes"]], source)
+
+    def test_a_grouped_document_imported_into_one_with_its_own_groups_keeps_both_sets(self):
+        """The features document imported into itself: its groups' ids move past the open
+        design's, so both "Outer" groups hold their own "Inner" and both keep their names."""
+        project, _notes = stencilcraft.to_project(FEATURES)
+        merged, _added, _notes = editor_model.import_design(project, FEATURES)
+        doc, _ = self.written(merged)
+        ids = [g["id"] for g in doc["groups"]]
+        self.assertEqual(len(ids), len(set(ids)))
+        self.assertEqual(sorted(g.get("name", "") for g in doc["groups"]), ["Inner", "Inner", "Outer", "Outer"])
+        by_id = {g["id"]: g for g in doc["groups"]}
+        paths = {s["id"]: s["path"] for s in doc["shapes"]}
+        source = {s["id"]: s["path"] for s in json.loads(FEATURES.read_text())["shapes"]}
+        outers = [g for g in doc["groups"] if g.get("name") == "Outer"]
+        self.assertEqual(len({outer["children"][1]["group"] for outer in outers}), 2)
+        for outer in outers:
+            inner = by_id[outer["children"][1]["group"]]
+            self.assertEqual(inner.get("name"), "Inner")
+            self.assertEqual([paths[c["shape"]] for c in inner["children"]], [source[1], source[2]])
         self.assertEqual({g["name"] for g in doc["groups"]}, {"Inner", "Outer"})
 
 

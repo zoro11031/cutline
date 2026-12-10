@@ -159,6 +159,15 @@ class TestRules(unittest.TestCase):
             xs = [x for x, _y in points]
             self.assertAlmostEqual(max(xs) - min(xs), 0.7, places=9)
 
+    def test_a_hole_whose_box_touches_its_outline_s_box_is_still_a_hole(self):
+        # A triangle with a corner on the square's left edge: the ray cast counts that corner
+        # inside, so the triangle is a hole, though the two boxes share their left side. The box
+        # shortcut must not skip a box that only touches.
+        square, triangle = self.square(0, 0, 10), [(0.0, 5.0), (5.0, 3.0), (5.0, 7.0)]
+        self.assertEqual(stencilcraft._depths([square, triangle]), [0, 1])
+        moved = kerf.compensate([(square, True), (triangle, True)], 1.0)
+        self.assertGreater(min(x for x, _y in moved[1][0]), 0.0, "the hole moves in, off the edge")
+
 
 class TestWhereItApplies(unittest.TestCase):
     def setUp(self):
@@ -202,9 +211,9 @@ class TestWhereItApplies(unittest.TestCase):
         self.assertEqual(unapplied.paths, editor_model.Project(100, 100, (shape,)).artwork().paths)
         self.assertEqual(unapplied.warnings, [])
 
-    def test_the_cli_cuts_the_compensated_outline(self):
-        # The stencil frame moved 20 mm in from the sheet's corner, so its grown outline stays on it.
-        doc = json.loads(self.frame().read_text())
+    def moved_frame(self, **kerf_fields):
+        """The stencil frame moved 20 mm in from the sheet's corner, so its grown outline stays on it."""
+        doc = json.loads(self.frame(**kerf_fields).read_text())
         for shape in doc["shapes"]:
             for element in shape["path"]:
                 for point in element.values() if isinstance(element, dict) else ():
@@ -212,20 +221,48 @@ class TestWhereItApplies(unittest.TestCase):
                     point["y"] += 20
         moved = self.folder / "moved.stencilcraft"
         moved.write_text(json.dumps(doc))
-        sizes = {}
-        for label, extra in (("document", []), ("asked", ["--apply-kerf", "0.6"])):
-            target = self.folder / f"{label}.bin"
-            with mock.patch("sys.stdout"), mock.patch("sys.stderr"):
-                self.assertEqual(cli.main(["cut", "--from", str(moved),
-                                           "--no-registration", "--mark-inset", "3.5", "--sheet", "Letter",
-                                           "--dry-run", "--dump", str(target), *extra]), 0)
-            boxes = verify.decode(target.read_bytes()).path_bboxes()
-            sizes[label] = max(b.w for b in boxes)
+        return moved
+
+    def cut(self, source, *extra):
+        """`cutline cut --from source --dry-run` with `extra`: its exit code, what it said, and
+        the widest path in the stream it dumped (None when it dumped none)."""
+        target = self.folder / "cut.bin"
+        target.unlink(missing_ok=True)
+        with mock.patch.object(cli, "say") as say, mock.patch("sys.stdout"), mock.patch("sys.stderr"):
+            try:
+                code = cli.main(["cut", "--from", str(source), "--no-registration", "--mark-inset", "3.5",
+                                 "--sheet", "Letter", "--dry-run", "--dump", str(target), *extra])
+            except SystemExit as stop:
+                code = stop.code
+        said = "\n".join(str(call.args[0]) for call in say.call_args_list if call.args)
+        widest = max(b.w for b in verify.decode(target.read_bytes()).path_bboxes()) if target.exists() else None
+        return code, said, widest
+
+    def test_the_cli_cuts_the_compensated_outline(self):
         # The 100 mm square grows by the kerf: 0.2 mm from the document, 0.6 mm when asked.
-        self.assertAlmostEqual(sizes["document"], 100.2, delta=0.06)
-        self.assertAlmostEqual(sizes["asked"], 100.6, delta=0.06)
-        with mock.patch("sys.stdout"), mock.patch("sys.stderr"), self.assertRaises(SystemExit):
-            cli.main(["cut", "--from", str(FIXTURES / "starter.stencilcraft"), "--apply-kerf", "--dry-run"])
+        moved = self.moved_frame()
+        for extra, grown in (([], 100.2), (["--apply-kerf", "0.6"], 100.6)):
+            code, _said, widest = self.cut(moved, *extra)
+            with self.subTest(extra=extra):
+                self.assertEqual(code, 0)
+                self.assertAlmostEqual(widest, grown, delta=0.06)
+
+    def test_a_bare_apply_kerf_cuts_with_the_document_s_own_kerf(self):
+        # The frame's 0.2 mm kerf, which the document does not say applies to output.
+        moved = self.moved_frame(apply_to_exports=False)
+        code, said, widest = self.cut(moved)
+        self.assertEqual(code, 0)
+        self.assertAlmostEqual(widest, 100.0, delta=0.06)
+        self.assertIn("does not say it applies to output", said)
+        code, said, widest = self.cut(moved, "--apply-kerf")
+        self.assertEqual(code, 0)
+        self.assertAlmostEqual(widest, 100.2, delta=0.06)
+        self.assertIn("Kerf compensation applied (as asked): 0.2 mm", said)
+
+    def test_a_bare_apply_kerf_on_a_document_with_no_kerf_is_refused_for_that(self):
+        code, said, widest = self.cut(FIXTURES / "starter.stencilcraft", "--apply-kerf")
+        self.assertEqual((code, widest), (1, None))
+        self.assertIn("The document has no kerf width; give one, as in --apply-kerf 0.2.", said)
 
 
 if __name__ == "__main__":

@@ -221,6 +221,24 @@ class TestOpeningAndSending(unittest.TestCase):
         self.assertEqual(sorted((s["path"][0]["MoveTo"]["x"], s["path"][0]["MoveTo"]["y"])
                                 for s in written["shapes"][-len(added):]), starts)
 
+    def test_imported_guides_and_images_land_on_the_board_of_a_printed_sheet_too(self):
+        # The features document's image at (55, 85), and two guides added at 33 and 44 mm.
+        source = json.loads((ORACLE / "features.stencilcraft").read_text())
+        source["guides"] = [{"axis": "horizontal", "position_mm": 33.0}, {"axis": "vertical", "position_mm": 44.0}]
+        with tempfile.TemporaryDirectory() as folder:
+            features = Path(folder, "features.stencilcraft")
+            features.write_text(json.dumps(source))
+            opened, _ = stencilcraft.to_project(DOC)
+            merged, added, _notes = editor_model.import_design(opened, features)
+        margin = stencilcraft.PRINT_CUT_MARGIN_MM
+        (image,) = [merged.shapes[i] for i in added if merged.shapes[i].kind == "Sticker"]
+        self.assertEqual((image.x, image.y), (55.0 + margin, 85.0 + margin))
+        self.assertEqual(set(merged.guides) - set(opened.guides), {("h", 33.0 + margin), ("v", 44.0 + margin)})
+        written, _ = stencilcraft.document(merged)
+        self.assertIn((55.0, 85.0), [(i["x_mm"], i["y_mm"]) for i in written["images"]])
+        self.assertTrue({("horizontal", 33.0), ("vertical", 44.0)} <= {(g["axis"], g["position_mm"])
+                                                                         for g in written["guides"]})
+
 
 class TestSavingBack(unittest.TestCase):
     def setUp(self):

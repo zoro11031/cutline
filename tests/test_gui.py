@@ -4608,6 +4608,30 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertFalse(fourth.get_visible())
         self.assertEqual((design.project.width, design.project.height, design.source_name), (210, 297, 'Kept'))
 
+    def test_new_document_answered_save_but_not_saved_goes_back_to_the_dialog(self):
+        win = self.make_window()
+        win.on_edit_template(blank=True)
+        design = win.design
+        design.commit((editor_model.Shape('Rectangle', 20, 20, 40, 30),), (0,))
+        dialog = design.new_project(None)
+        dialog.select('sheet:A4')
+        dialog.name.set_text('Kept')
+        asked = []
+        # Save answered, then the file chooser cancelled (or the save failed): the save never
+        # calls its continuation.
+        with mock.patch.object(gui.Adw.AlertDialog, 'present', lambda alert, _parent: asked.append(alert)), \
+                mock.patch.object(design, 'save') as save:
+            dialog.create()
+            asked[0].emit('response', 'save')
+        save.assert_called_once()
+        self.assertTrue(dialog.get_visible(), 'the dialog is back, not left hidden')
+        self.assertEqual((dialog.current_preset().key, dialog.details.name), ('sheet:A4', 'Kept'))
+        self.assertTrue(design.project.shapes)
+        # A save that completes makes the page and closes the dialog.
+        save.call_args.kwargs['continuation']()
+        self.assertFalse(dialog.get_visible())
+        self.assertEqual((design.project.width, design.project.height, design.source_name), (210, 297, 'Kept'))
+
     def test_new_document_card_layouts_make_the_marks_their_sheets_print(self):
         from cutline import layout_presets, new_document
         win = self.make_window()
@@ -4652,6 +4676,33 @@ class TestDesignWorkspace(unittest.TestCase):
         self.addCleanup(dialog.destroy)
         self.assertEqual(dialog.mat_keys[dialog.mat.get_selected()], 'cameo-12x12')
         self.assertEqual(dialog.project().mat, 'cameo-12x12')
+
+    def test_new_document_keeps_the_exact_size_when_focus_passes_through_a_box(self):
+        """GTK sets a spin button to the value on view when focus leaves it: A4 in inches shows
+        8.27 in, and passing through the box must not make the page 210.058 mm wide."""
+        from cutline.gtk_new_document import NewDocumentDialog
+        win = self.make_window()
+        dialog = NewDocumentDialog(win, lambda _details: None, unit='mm')
+        self.addCleanup(dialog.destroy)
+        dialog.present()
+        dialog.select('sheet:A4')
+        dialog.units.set_selected(1)
+
+        def settle():
+            for _ in range(50):
+                gui.GLib.MainContext.default().iteration(False)
+
+        for box in (dialog.width, dialog.height):
+            box.grab_focus()
+            settle()
+            dialog.name.grab_focus()
+            settle()
+        # Focus did pass through: each box now holds the two places it shows.
+        self.assertEqual((round(dialog.width.get_value(), 9), round(dialog.height.get_value(), 9)), (8.27, 11.69))
+        self.assertEqual((dialog.project().width, dialog.project().height), (210, 297))
+        dialog.units.set_selected(0)
+        self.assertAlmostEqual(dialog.width.get_value(), 210, places=6)
+        self.assertAlmostEqual(dialog.height.get_value(), 297, places=6)
 
     def test_gtk_second_pass_panel_rail_origin_grid_fit_and_persistence(self):
         from cutline import config

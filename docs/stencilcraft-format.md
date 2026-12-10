@@ -66,6 +66,12 @@ passes. Cutline does not: a blade would cut through what was meant to be drawn,
 engraved, dashed or punched. Open the file in Design and set them to Cut to
 include them.
 
+Design's Send cuts the same paths as sending the document itself, but not always
+in the same order: where a shape's open contour is drawn between its closed
+ones, Design cuts the closed ones first and the open one after them (it keeps a
+shape's closed contours as one compound object, so a hole stays a hole when the
+kerf moves it), while the document itself is cut in the order it was drawn.
+
 ## Kerf
 
 A document's kerf (width and whether it applies to output) is read, kept in the
@@ -133,7 +139,7 @@ warning.
 | Ellipses | four cubic arcs (within 0.03 % of the radius) |
 | Paths with curves | their own cubics; rotation and flips carried exactly |
 | Layers, their order, visibility and locks | layers |
-| Each layer's Cut objects, Score lines | a cut operation, a score operation; a layer whose Cut is off writes them hidden, and its objects open again with their actions |
+| Each layer's Cut objects, Score lines | a cut operation, a score operation; a layer whose Cut is off writes them hidden, and its objects open again with their actions (only those Cutline hid: an object in a hidden operation of the document's own stays None) |
 | Passes override | the operation's passes |
 | Hidden, locked objects | hidden, locked shapes |
 | Line and fill colour, line width | line_color, fill_color, stroke_width_mm |
@@ -143,7 +149,7 @@ warning.
 | Groups | groups |
 | Guides | guides |
 | Kerf width and whether it applies | kerf |
-| Object names, layer materials, holders and overrides, the kerf's join and limit | Cutline's own `"cutline"` member, which StencilCraft ignores and drops if it saves the file |
+| Object names, layer materials, holders and overrides, the kerf's join and limit, the operations hidden for a layer whose Cut is off | Cutline's own `"cutline"` member, which StencilCraft ignores and drops if it saves the file |
 
 The file is written to a temporary file beside the target, read back by
 Cutline's own reader, and only then renamed over the target, so a failed save
@@ -152,8 +158,8 @@ leaves the old file. Placed images are written as StencilCraft placed images
 text (see Text).
 
 StencilCraft has no field for Page Setup's registration marks (its only
-registration setting prints its own sheet, 12 mm larger than the board; see
-Registration marks), line styles, shadows or the cutting mat. They are not
+registration setting prints its own sheet, 12 mm larger than the board on every
+side; see Registration marks), line styles, shadows or the cutting mat. They are not
 written, and the save's notes name each one (Save As in both windows,
 `cutline export`); a dashed or dotted line is written solid.
 

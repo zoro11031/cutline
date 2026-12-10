@@ -126,8 +126,9 @@ def _mark_mm(limit):
 CLI_INSET = regmarks.Limit(regmarks.INSET.name, regmarks.INSET.low, regmarks.MAX_INSET_MM, regmarks.INSET.previous)
 
 # --apply-kerf given without a width: the document's own. Not a number, so no width
-# typed on the command line can be taken for it.
-DOCUMENT_KERF = "document"
+# typed on the command line can be taken for it, and not a string, which argparse would
+# run through type=float.
+DOCUMENT_KERF = object()
 
 
 def common_layout_args(p, bundles=False):
@@ -269,7 +270,7 @@ def kerf_request(args, source):
         if getattr(args, "kerf_join", None) or getattr(args, "kerf_limit", None) is not None:
             fail("--kerf-join and --kerf-limit go with --apply-kerf.")
         return None
-    if width == DOCUMENT_KERF:
+    if width is DOCUMENT_KERF:
         from . import importer, stencilcraft, twomf
         try:
             if str(source).lower().endswith(".2mf"):
@@ -385,19 +386,32 @@ def build_from_args(args, matched=None, bundle_row=None) -> job_mod.Job:
     if getattr(args, "depth", None) is not None:
         options["depth"] = None if args.depth == -1 else args.depth
     selected = getattr(args, 'layout_preset', None)
+    overridden = []
     if selected:
         preset = layout_presets.available()[selected]
+        typed = {flag: options[key] for flag, key in MARK_OPTIONS}
         # A preset's printed marks win over every mark option: --mark-inset and --mark-insets,
         # and --mark-square and --mark-anchor, which a preset leaves at Card Maker's.
         options.update({"mark_square_mm": None, "mark_anchor": None, **preset.options()},
                        use_document_page=False, mark_insets_mm=None)
+        overridden = [flag for flag, key in MARK_OPTIONS if typed[flag] is not None and options[key] != typed[flag]]
         if isinstance(preset, layout_presets.PublishedTemplate) and imported is None:
             options.update(imported=preset.artwork(), use_document_page=True)
     if matched:
         # The same for a matched bundle: a layout without a square or anchor printed Card Maker's.
         options.update({"mark_square_mm": None, "mark_anchor": None, **matched.layout},
                        engine='scm', mode=template.ROUNDED, bleed_mm=0)
-    return job_mod.build(**options)
+    built = job_mod.build(**options)
+    if overridden:
+        built.warnings.append(f"--layout-preset {selected} cuts against the marks its sheet prints, so "
+                              f"{', '.join(overridden)} {'was' if len(overridden) == 1 else 'were'} not used.")
+    return built
+
+
+# The mark options a --layout-preset sets for itself, as (option, job.build keyword).
+MARK_OPTIONS = (("--mark-inset", "mark_inset_mm"), ("--mark-insets", "mark_insets_mm"),
+                ("--mark-length", "mark_length_mm"), ("--mark-thickness", "mark_thickness_mm"),
+                ("--mark-square", "mark_square_mm"), ("--mark-anchor", "mark_anchor"))
 
 
 # --------------------------------------------------------------------------

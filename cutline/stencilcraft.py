@@ -582,7 +582,7 @@ def _groups(groups, store):
 def _extension(value, store):
     """Cutline's own member, written by Cutline: kept only where it checks out."""
     notes = []
-    out = {"names": {}, "layers": {}, "kerf": {}}
+    out = {"names": {}, "layers": {}, "kerf": {}, "cut-off": set()}
     if value is None:
         return out, notes
     if not isinstance(value, dict) or value.get("version") != EXTENSION_VERSION:
@@ -597,6 +597,9 @@ def _extension(value, store):
     if isinstance(layers, dict):
         out["layers"] = {name: settings for name, settings in layers.items()
                          if isinstance(name, str) and isinstance(settings, dict)}
+    cut_off = value.get("cut-off-operations", [])
+    if isinstance(cut_off, list):
+        out["cut-off"] = {ident for ident in cut_off if _whole(ident)}
     kerf = value.get("kerf", {})
     if isinstance(kerf, dict):
         from . import kerf as kerf_mod
@@ -891,9 +894,13 @@ def _path_shape(sub, editor_model):
     w, h = max(xs) - x, max(ys) - y
     if not all(editor_model._number(v) for v in (x, y, w, h)):
         raise ValueError("A StencilCraft shape lies outside Design's 1,000 mm workspace.")
+    curved = any(a or b for a, b in handles)
+    if curved and not (w and h):
+        # Anchors on one horizontal or vertical line: a box of no height (or width) scales
+        # every handle onto that line, so Design would cut the line. Kept flattened.
+        return "flatten"
     frame = lambda p: ((p[0] - x) / (w or 1), (p[1] - y) / (h or 1))  # noqa: E731
     points = tuple(frame(p) for p in anchors)
-    curved = any(a or b for a, b in handles)
     normalized = ()
     if curved:
         normalized = tuple(() if not (a or b) else (frame(a or anchor), frame(b or anchor), False)
@@ -963,9 +970,11 @@ def _text_spec(text):
         ("justified lines", text.get("alignment", "left") not in ("left", "centre", "center", "right"))) if bad]
     if unsupported:
         return None, "it uses " + ", ".join(unsupported) + ", which Cutline's text does not do"
+    if not isinstance(text.get("text"), str):
+        return None, "its text is not a string"
     font = text.get("font") if isinstance(text.get("font"), dict) else {}
     style = str(font.get("style", "Regular")).strip().lower()
-    if style not in _STYLES or not isinstance(font.get("family"), str) or not isinstance(text.get("text"), str):
+    if style not in _STYLES or not isinstance(font.get("family"), str):
         return None, f"its font style {font.get('style')!r} has no Cutline equivalent"
     size, spacing, lines = text.get("size"), text.get("letter_spacing", 0), text.get("line_spacing", 100)
     wrap = text.get("wrap_width_mm") or 0
@@ -1036,16 +1045,19 @@ def _image_shapes(doc, notes, offset=0.0):
 def _layers_cut_off(doc, decisions):
     """The decisions, with the shapes of a layer Cutline wrote with its Cut off given back
     the action they had. document() writes such a layer's operations hidden, which
-    StencilCraft does not send; Cutline's own member says the layer's Cut is off, and
-    the shape's first hidden operation says what it was."""
+    StencilCraft does not send; Cutline's own member says the layer's Cut is off and
+    which operations it hid for that, and the shape's first such operation says what it
+    was. A hidden operation Cutline did not hide (StencilCraft's own) restores nothing."""
     off = {name for name, settings in doc.extension["layers"].items() if settings.get("cut") is False}
-    if not off:
+    hid = doc.extension["cut-off"]
+    if not off or not hid:
         return decisions
     out = []
     for d in decisions:
         if d.kind is None and d.layer in off:
             kind = next((doc.operations[i].kind for i in doc.operations_of(d.shape.id)
-                         if not doc.operations[i].visible and doc.operations[i].kind != "guide"), None)
+                         if doc.operations[i].id in hid and not doc.operations[i].visible
+                         and doc.operations[i].kind != "guide"), None)
             if kind is not None:
                 action = "Cut" if kind in CUT_KINDS else "Score" if kind == "score" else "None"
                 d = dataclasses.replace(d, kind=kind, action=action)
@@ -1089,7 +1101,7 @@ def to_project(path, data=None, *, print_sheet=True, board_at=0.0):
     next_group = len(doc.groups) + 1
     layer_names = _layer_names(doc, notes)
     shapes, failed_images = _image_shapes(doc, notes, move)
-    flattened = skipped = open_split = outline = wide = texts = 0
+    flattened = skipped = open_split = apart = outline = wide = texts = 0
     text_notes = []
     for d in decisions:
         s = d.shape
@@ -1103,7 +1115,8 @@ def to_project(path, data=None, *, print_sheet=True, board_at=0.0):
                 made, roles = [text_shape], ["all"]
                 texts += 1
             else:
-                text_notes.append(f"text {s.text.get('text', '')[:30]!r} stays an outline: {why}")
+                value = s.text.get("text") if isinstance(s.text.get("text"), str) else ""
+                text_notes.append(f"text {value[:30]!r} stays an outline: {why}")
         if made:
             pass
         elif s.send in ("tool1-outline", "tool2-outline") and len(contours) > 1:
@@ -1146,6 +1159,7 @@ def to_project(path, data=None, *, print_sheet=True, board_at=0.0):
                     compound = editor_model.compound_shape(rings) if len(rings) > 1 else None
                 except ValueError:
                     compound = None
+                    apart += 1
                 for n, (sub, contour) in enumerate(zip(subs, contours)):
                     if contour[1] and compound is not None:
                         if "closed" not in roles:
@@ -1260,7 +1274,11 @@ def to_project(path, data=None, *, print_sheet=True, board_at=0.0):
         notes.append(f"{_plural(flattened, 'shape')} with several contours became compound paths with flattened "
                      "curves; their exact curves are written back to StencilCraft unless they are reshaped.")
     if open_split:
-        notes.append(f"{_plural(open_split, 'shape')} mixing open and closed contours became grouped paths.")
+        notes.append(f"{_plural(open_split, 'shape')} with several contours, some of them open, became grouped paths.")
+    if apart:
+        notes.append(f"{_plural(apart, 'shape')} with open contours and closed ones under 0.1 mm across, too small "
+                     "for one compound path, came in with each closed contour a path of its own: a kerf moves a "
+                     "hole among them out, as if it were solid, where cutline cut --from moves it in.")
     if skipped:
         notes.append(f"{_plural(skipped, 'shape')} with no length or area left out.")
     if outline:
@@ -1567,7 +1585,7 @@ def document(project):
     # A design opened on StencilCraft's print-and-cut sheet is written back as the
     # board inside it: everything moves back by the margin it was opened with.
     margin = kept.get(SHEET_KEY, 0.0)
-    if isinstance(margin, bool) or not isinstance(margin, (int, float)) or not math.isfinite(margin) or margin < 0:
+    if not _finite(margin) or margin < 0:       # _finite: not NaN, inf, a bool, or an integer past a float's range
         margin = 0.0
     if margin and min(project.width, project.height) - 2 * margin < 1:
         raise ValueError(f"The page is too small for StencilCraft's {margin:g} mm print-and-cut margin.")
@@ -1680,7 +1698,7 @@ def document(project):
         new_to_original.setdefault(number, ident)
     by_layer = {layer.name: layer for layer in layers}
     preserved_ops = [op for op in kept.get("operations", []) if isinstance(op, dict)]
-    operations = []
+    operations, cut_off = [], []
     for layer in layers:
         for kind in ("cut", "kiss-cut", "die-cut", "print-then-cut", "score", *NOT_CUT_KINDS, "guide"):
             members = ops.get((layer.name, kind))
@@ -1705,6 +1723,7 @@ def document(project):
                         op[key] = match[key]
             if not by_layer[layer.name].cut:
                 op["visible"] = False
+                cut_off.append(op["id"])        # so to_project restores these, and only these
             operations.append(op)
     # Guide and hidden operations hold shapes StencilCraft does not send (Design shows them
     # as None): each goes back as it was, with those of its members still here that are
@@ -1775,6 +1794,8 @@ def document(project):
     settings = {name: value for name, value in settings.items() if value}
     if settings:
         extension["layers"] = settings
+    if cut_off:
+        extension["cut-off-operations"] = cut_off
     if project.kerf is not None and (project.kerf.join, float(project.kerf.limit)) != ("miter", 4.0):
         extension["kerf"] = {"join": project.kerf.join, "limit": float(project.kerf.limit)}
     if extension:

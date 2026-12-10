@@ -456,6 +456,28 @@ class TestWhatSavingKeeps(Scratch):
         self.assertEqual([(op["kind"], op.get("visible", True), op["members"]) for op in doc["operations"]],
                          [("cut", True, [1]), ("score", True, [2])])
 
+    def test_a_shape_at_none_stays_none_through_saves_with_its_layer_s_cut_off(self):
+        """Only what Cutline hid for a layer's Cut being off is given its action back: a shape
+        in a hidden cut operation of the document's own opens at None and stays None, however
+        often it is saved and opened with its layer's Cut off, while the layer's Cut objects
+        keep theirs."""
+        # The features document's "engrave" operation (shape 3, on layer "engrave") made a
+        # hidden cut; the layer also holds the two texts, which are in the visible cut operation.
+        target = self.variant(lambda doc: doc["operations"][1].update(kind="cut", visible=False), "hidden.stencilcraft")
+        project, _notes = stencilcraft.to_project(target)
+        actions = [s.action for s in project.shapes]
+        index = next(i for i, s in enumerate(project.shapes) if s.extra and json.loads(s.extra).get("id") == 3)
+        self.assertEqual(actions[index], "None")
+        self.assertIn("Cut", [s.action for s in project.shapes if s.layer == "engrave"])
+        for cycle in range(3):
+            off = dataclasses.replace(project, layers=tuple(dataclasses.replace(layer, cut=layer.name != "engrave")
+                                                            for layer in project.layers))
+            stencilcraft.save(target, off)
+            project, _notes = stencilcraft.to_project(target)
+            with self.subTest(cycle=cycle):
+                self.assertEqual([s.action for s in project.shapes], actions)
+                self.assertEqual([layer.cut for layer in project.layers], [True, False])
+
     def test_a_kerf_wider_than_cutline_takes_is_kept_not_used(self):
         """A 15 mm kerf: Design does not use it, says so, and writes it back to StencilCraft;
         its project file opens again."""

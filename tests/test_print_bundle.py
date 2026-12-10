@@ -162,6 +162,20 @@ class BundleRules(unittest.TestCase):
             with mock.patch.object(cli, 'say'):
                 self.assertEqual(cli.main(['cut', '--from', str(self.path), '--dry-run']), 0)
 
+    def test_a_matched_bundle_s_marks_win_over_the_square_and_anchor(self):
+        """The bundle's sheet prints Card Maker's marks (no square or anchor in its layout): a
+        --mark-square or --mark-anchor given with it would describe marks the sheet does not have."""
+        self.write()
+        with mock.patch.object(bundle.Bundle, 'measure') as measure, mock.patch.object(cli, 'say'), \
+                mock.patch.object(cli.job_mod, 'build', wraps=job.build) as built:
+            report = mock.Mock()
+            measure.return_value = report, None
+            report.problems.return_value = []
+            self.assertEqual(cli.main(['cut', '--from', str(self.path), '--mark-square', '6',
+                                       '--mark-anchor', 'outer', '--dry-run']), 0)
+        options = built.call_args.kwargs
+        self.assertEqual((options['mark_square_mm'], options['mark_anchor']), (None, None))
+
 
 @unittest.skipUnless(os.environ.get('CUTLINE_CARD_BUNDLE_DIR'), 'generate fresh card print bundles first')
 class ExportedBundles(unittest.TestCase):

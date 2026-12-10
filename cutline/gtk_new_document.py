@@ -222,8 +222,18 @@ class NewDocumentDialog(Adw.Window):
             self._loading = False
         self._refresh()
 
+    def _exact(self, spin, held):
+        """The box's value, or the exact `held` one while the box shows it rounded to its
+        digits: GTK sets the value to the 8.27 in on view when focus passes through the box,
+        and A4's 8.2677 in must stay 210 mm (as qt_new_document._exact)."""
+        value = spin.get_value()
+        return held if abs(value - held) <= 0.5 * 10 ** -spin.get_digits() + 1e-12 else value
+
     def _from_form(self):
-        return new_document.Details(self.name.get_text().strip(), self.width.get_value(), self.height.get_value(),
+        held = self.details
+        width = self._exact(self.width, held.width) if held is not None else self.width.get_value()
+        height = self._exact(self.height, held.height) if held is not None else self.height.get_value()
+        return new_document.Details(self.name.get_text().strip(), width, height,
                                     self.unit(), self.orientation.get_selected() == 0,
                                     self.mat_keys[self.mat.get_selected()], self.registration.get_active(),
                                     self.details.layout if self.details is not None else "")
