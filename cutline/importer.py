@@ -59,6 +59,8 @@ class InkscapeMarks:
     length_mm: float = 20.0
     thickness_mm: float = 0.3
     window_mm: tuple[float, float, float, float] | None = None
+    # Studio's separate insets (left, top, right, bottom), from a .studio3 document's Print & Cut settings.
+    insets_mm: tuple[float, float, float, float] | None = None
 
 # CSS px per inch, which is what an SVG user unit means when nothing else
 # says otherwise.
@@ -104,6 +106,8 @@ class Imported:
     inkscape_mark_error: str | None = None
     studio3_page: bool = False
     use_document_page: bool = False
+    # Raster images placed in a .studio3 document (studio3_paths.PlacedImage): never cut; Design shows them.
+    images: tuple = ()
 
     def colors(self) -> dict[str, int]:
         """Stroke colors present, and how many paths each has."""
@@ -1500,10 +1504,22 @@ def load_studio3(path, tolerance: float = CHORD_TOLERANCE_MM, data: bytes | None
     from pathlib import Path
     from . import studio3, studio3_paths
 
+    data = Path(path).read_bytes() if data is None else data
     try:
-        page, outlines = studio3_paths.load_vectors(Path(path).read_bytes() if data is None else data)
+        page, outlines = studio3_paths.load_vectors(data)
     except studio3.Studio3Error as exc:
         raise ImportError_(str(exc)) from exc
+    marks = mark_error = None
+    try:
+        registration = studio3_paths.load_registration(data)
+    except studio3.Studio3Error as exc:
+        registration, mark_error = None, str(exc)
+    if registration is not None and registration.inverted:
+        mark_error = ("This document uses Studio's Inverted registration marks, which Cutline does not cut. "
+                      "Choose Default in Studio's Print & Cut panel and save again.")
+    elif registration is not None:
+        marks = InkscapeMarks(max(registration.insets_mm), "three", registration.length_mm,
+                              registration.thickness_mm, insets_mm=registration.insets_mm)
 
     def control(vertex, handle):
         x, y = vertex.point
@@ -1526,13 +1542,15 @@ def load_studio3(path, tolerance: float = CHORD_TOLERANCE_MM, data: bytes | None
             name = outline.name.replace("|", "/") or f"Path {len(paths) + 1}"
             paths.append(CutPath(tuple(points), outline.closed,
                                  f"{name}|{outline.stroke}" if outline.stroke else name, fill=outline.fill))
-    if not paths:
+    images = studio3_paths.load_images(data)
+    if not paths and not images:
         raise ImportError_("The Studio3 document has no usable vector paths.")
     warnings = ["Studio3 imports stored outlines. Verify which lines should cut. "
-                "Line and fill colors are read. Layer visibility, raster images, effects and "
-                "registration settings are not imported."]
+                "Line and fill colors, registration marks and placed images are read. Layer visibility "
+                "and effects are not imported."]
     return Imported(tuple(paths), *page, str(path), "Studio3 page coordinates in mm", warnings,
-                    page_size_mm=page, studio3_page=True, use_document_page=True)
+                    page_size_mm=page, studio3_page=True, use_document_page=True,
+                    inkscape_marks=marks, inkscape_mark_error=mark_error, images=images)
 
 
 def load(path, tolerance: float = CHORD_TOLERANCE_MM, *,

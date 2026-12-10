@@ -343,8 +343,9 @@ def build(sheet: str = config.DEFAULT_SHEET,
         if inkscape_marks:
             mk = regmarks.marks(grid.sheet_w_mm, grid.sheet_h_mm,
                                 inkscape_marks.inset_mm, inkscape_marks.length_mm,
-                                pattern=inkscape_marks.pattern, window_mm=inkscape_marks.window_mm)
-            # The plugin prints thinner strokes than the SCM presets.
+                                pattern=inkscape_marks.pattern, window_mm=inkscape_marks.window_mm,
+                                insets_mm=inkscape_marks.insets_mm)
+            # The file's own stroke: the plugin prints thinner strokes than the SCM presets.
             thickness = inkscape_marks.thickness_mm
             mk = dataclasses.replace(mk, thickness_mm=thickness,
                                      ells=tuple(dataclasses.replace(ell, thickness=thickness)
@@ -370,7 +371,9 @@ def build(sheet: str = config.DEFAULT_SHEET,
         if weed_border_mm or weed_lines != "none":
             raise ValueError("Open a cut template or send a Design to add a Weed Border.")
     if not paths:
-        off.append("No cut paths remain after skipping slots.")
+        off.append("This file has no cut lines. Its images print but are not cut."
+                   if imported is not None and not imported.paths and imported.images
+                   else "No cut paths remain after skipping slots.")
     weed = toolpath.weed_paths(paths, weed_border_mm, weed_lines) if paths else ()
     if weed:
         weed_grid = dataclasses.replace(grid, cards=tuple(geometry.Rect.around(p.points) for p in weed))

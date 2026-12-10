@@ -4078,7 +4078,9 @@ class DesignWorkspace:
             size = drawing.page_size_mm or (self.project.width, self.project.height)
             if not all(1 <= mm <= editor_model.SHAPE_LIMIT for mm in size):
                 raise ValueError('Design supports page dimensions from 1 to 1,000 mm.')
-            replace_project(editor_model.Project(*size, shapes, mat=self.project.mat), details)
+            registration, mark_note = editor_model.document_registration(drawing)
+            replace_project(editor_model.Project(*size, shapes, registration, mat=self.project.mat),
+                            ' '.join(filter(None, (details, mark_note))))
 
         if package is not None and package.project is not None:
             replace_project(twomf.project_for(package, names))

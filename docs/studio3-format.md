@@ -36,7 +36,7 @@ The 20 re-saved and saved documents are the fixtures in
 | 0x010..0x078 | 14 x u64 section lengths. Sections follow 0x400 end to end; 0x400 + sum = file size. |
 | 0x3E8.. | three u64 (500000414, 300000000, 300000000): version numbers (guess) |
 | 0x400 | section 0x10: the document. `silhouette05;` again, then the root block at 0x40D |
-| after it | 0x18 constant (17 B); **0x20 PNG thumbnail**; 0x28 RGB565 preview 124x172; 0x30 u32 array (content box in 1/20 mm at [1..4]); **0x38, 0x40 cut-command streams, XOR 0xA9**; 0x58 CSV + root_uuid; 0x60/0x68/0x78 base64 JSON with root_uuid |
+| after it | 0x18 image table (17 B when empty, see below); **0x20 PNG thumbnail**; 0x28 RGB565 preview 124x172; 0x30 u32 array (content box in 1/20 mm at [1..4]); **0x38, 0x40 cut-command streams, XOR 0xA9**; 0x58 CSV + root_uuid; 0x60/0x68/0x78 base64 JSON with root_uuid |
 
 Blocks are `01 [u32 len] body`, ending at start + 1 + len.
 
@@ -181,6 +181,42 @@ differing only at the octagon. Studio regenerates the streams whenever it saves 
 (above), so this affects only a file's cached order.
 
 The weights are fits to measured crossovers, not decoded constants.
+
+## Registration marks (Studio 5.0.556.1, 2026-12-10)
+
+Read from Studio saves of a blank Letter page with one Print & Cut setting changed per save, offsets from the
+page block's content (0x454 in every sample, so the page size is at +0x29):
+
+| Offset | Field |
+|---|---|
+| +0x04 | u8 Enable Registration Marks: 0 off, 1 on |
+| +0x05 | 4 x f32 insets in mm: left, top, right, bottom (one Inset value writes all four) |
+| +0x15 | 2 x u32, both 1 in every sample: the mark kind (unknown; Cutline refuses other values) |
+| +0x1D | f32 arm length in mm (Studio caps it at 0.787 in) |
+| +0x21 | f32 thickness in mm |
+| +0x25 | f32 2.0 in every sample (unknown) |
+| +0x41 | u8 page Inverted (More Settings): 1 turns the page 180°, with the angle stored as π nearby |
+
+The same values repeat in the page-setup copies. Card Maker's templates carry marks the same way: inset 10.008
+mm, thickness 0.991 mm, and arm lengths that match Cutline's Card Maker layout table (8.026 mm Letter, 9.398
+mm A4). Cutline reads these for Send and for Design's Page Setup, and refuses Inverted marks and other kinds.
+
+## Placed images (Studio 5.0.556.1, 2026-12-10)
+
+Read from saves of a merged 200 x 100 PNG, then moved, resized, flipped, and saved beside a rectangle.
+
+Section 0x18 is the image table: `01`, u64 length, i64 entries − 1 (−1 when empty), then per entry a u64
+entry length that counts itself, a u64-prefixed key (`pic.png_3879737812`), a u64 (72 in the sample), a
+u64-prefixed file name, u64 width, height and resolution (200, 100, 300: Studio places at 300 dpi whatever the
+file says), more fields, and the file itself after a u64 length. The PNG was stored byte for byte.
+
+A placed image is a shape record whose properties carry `rounded`, `05`, then a u32-prefixed table key
+(at +0x32 in the sample, where a vector shape keeps its fill at +0x6C). Its transform at the end of the
+properties block maps a −1..1 square to the page: (a, b, tx, c, d, ty) with a and d the half width and half
+height in mm and (tx, ty) the center; a horizontal flip negates a. The record also carries the image's frame
+as a path, which Studio does not cut, and which Cutline therefore skips. A rotation turns both axes: the
+45° clockwise sample has a = c and b = −d. Cutline opens images in Design as placed images, moved, scaled,
+turned and flipped as saved, and leaves out a slanted one (axes not at right angles) with a note.
 
 ## Limits
 

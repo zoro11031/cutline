@@ -123,11 +123,20 @@ def _image(encoded):
 
 
 def load(path):
+    return _load(path, path.name)
+
+
+def load_bytes(data, name):
+    """An image held in another file (a .studio3 document's image table), as load reads a file."""
+    return _load(BytesIO(data), name)
+
+
+def _load(file, name):
     Image = pillow()
     from PIL import ImageOps
 
     try:
-        with Image.open(path, formats=FORMATS) as source:
+        with Image.open(file, formats=FORMATS) as source:
             if source.width * source.height > MAX_PIXELS:
                 raise ValueError("Choose a sticker image under 24 megapixels.")
             if getattr(source, "n_frames", 1) != 1:
@@ -140,5 +149,5 @@ def load(path):
             data = BytesIO()
             image.save(data, "PNG")
     except (OSError, Image.DecompressionBombError) as error:
-        raise ValueError(f"Could not open {path.name} as a still {FORMAT_NAMES} image.") from error
-    return Sticker(base64.b64encode(data.getvalue()).decode("ascii"), path.name), size_mm
+        raise ValueError(f"Could not open {name} as a still {FORMAT_NAMES} image.") from error
+    return Sticker(base64.b64encode(data.getvalue()).decode("ascii"), name), size_mm
