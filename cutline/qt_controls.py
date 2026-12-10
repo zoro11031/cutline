@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (QAbstractScrollArea, QAbstractSpinBox, QApplicati
                                QWidgetAction, QProxyStyle)
 
 from . import appearance
-from .design_tools import WORKSPACE_TOOL_GROUPS as TOOL_GROUPS, WORKSPACE_TOOL_NAMES as TOOL_NAMES, \
+from .design_tools import COMMAND_ICONS, WORKSPACE_TOOL_GROUPS as TOOL_GROUPS, WORKSPACE_TOOL_NAMES as TOOL_NAMES, \
     WORKSPACE_TOOLS as TOOLS
 
 # Shared sizing and spacing tokens (logical pixels; scaled by Qt HiDPI and OS fonts).
@@ -173,6 +173,11 @@ QFrame#designNotice {
     border-radius: 0;
 }
 QFrame#designNotice[level="warning"] { border-bottom-color: @destructive; }
+QScrollArea#designNoticeText, QScrollArea#designNoticeText > QWidget, QScrollArea#designNoticeText QLabel {
+    background: transparent;
+    border: 0;
+}
+QLabel[role="warningNote"] { font-size: @caption_pt; }
 QScrollArea[role="settings"], QWidget[role="settingsPage"] { background: @panel; }
 QTabWidget[role="settings"]::pane { border: 0; border-top: 1px solid @hairline; }
 QTabWidget[role="settings"] QTabBar::tab {
@@ -696,6 +701,12 @@ def apply_theme(app, name):
     app.setFont(font)
 
 
+def destructive_color(palette):
+    """The theme's colour for warnings and destructive buttons."""
+    window = palette.color(QPalette.ColorGroup.Active, QPalette.ColorRole.Window)
+    return QColor("#e05c54") if window.lightnessF() <= 0.5 else QColor("#c0392b")
+
+
 def workspace_style(palette, base_pt=None):
     active, role = QPalette.ColorGroup.Active, QPalette.ColorRole
     window = palette.color(active, role.Window)
@@ -730,7 +741,7 @@ def workspace_style(palette, base_pt=None):
     muted_text = _mix(window, text, 0.68)
     selection = _mix(panel, accent, 0.34 if dark else 0.20)
 
-    destructive = QColor("#c0392b") if not dark else QColor("#e05c54")
+    destructive = destructive_color(palette)
     destructive_text = _legible(QColor("white"), destructive)
     destructive_edge = destructive.darker(125) if not dark else destructive.lighter(115)
 
@@ -1120,6 +1131,115 @@ class Note(QLabel):
                 widget = widget.parentWidget()
 
 
+class WarningNote(Note):
+    """A Note with the warning icon at its first line, in the theme's warning colour."""
+
+    ICON = 14
+
+    def __init__(self, text=""):
+        super().__init__(text)
+        self.setProperty("role", "warningNote")
+        self.setContentsMargins(self.ICON + 6, 0, 0, 0)
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        top = max(0, (self.fontMetrics().height() - self.ICON) // 2)
+        painter.translate(0, top)
+        painter.scale(self.ICON / 24, self.ICON / 24)
+        paint_icon(painter, COMMAND_ICONS["status_problem"], destructive_color(self.palette()))
+        painter.end()
+
+
+class StatusLine(QLabel):
+    """Design's status bar text: always one line, cut short with an ellipsis when it
+    does not fit, so the bar never grows. text() keeps the whole text."""
+
+    def __init__(self, role="body"):
+        super().__init__()
+        self.setTextFormat(Qt.TextFormat.PlainText)
+        self.setProperty("role", role)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+
+    def line(self):
+        """The text as one line: line breaks and runs of spaces become one space."""
+        return " ".join(self.text().split())
+
+    def sizeHint(self):
+        margins = self.contentsMargins()
+        metrics = self.fontMetrics()
+        return QSize(metrics.horizontalAdvance(self.line()) + margins.left() + margins.right() + 2,
+                     metrics.height() + margins.top() + margins.bottom())
+
+    def minimumSizeHint(self):
+        return QSize(0, self.sizeHint().height())
+
+    def heightForWidth(self, _width):
+        return self.sizeHint().height()
+
+    def shown_text(self):
+        """What fits: the line, elided at the end."""
+        return self.fontMetrics().elidedText(self.line(), Qt.TextElideMode.ElideRight, self.contentsRect().width())
+
+    def paintEvent(self, _event):
+        painter = QPainter(self)
+        self.style().drawItemText(painter, self.contentsRect(), int(self.alignment()), self.palette(),
+                                  self.isEnabled(), self.shown_text(), self.foregroundRole())
+        painter.end()
+
+
+class NoticeText(QScrollArea):
+    """The text of the notice over the canvas: it wraps, shows at most `lines` lines,
+    and scrolls inside the notice for the rest, so a long message never pushes the
+    design off the window."""
+
+    def __init__(self, label, lines):
+        super().__init__()
+        self.setObjectName("designNoticeText")
+        self.lines = lines
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        self.setWidgetResizable(True)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        label.setWordWrap(True)
+        label.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+        self.setWidget(label)
+        policy = QSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        policy.setHeightForWidth(True)
+        self.setSizePolicy(policy)
+
+    def line_height(self):
+        return self.widget().fontMetrics().lineSpacing()
+
+    def most(self):
+        """The tallest the notice's text gets: `lines` lines."""
+        return self.lines * self.line_height() + 2
+
+    def hasHeightForWidth(self):
+        return True
+
+    def heightForWidth(self, width):
+        needed = self.widget().heightForWidth(max(1, width))
+        return max(self.line_height(), min(needed, self.most()))
+
+    def sizeHint(self):
+        width = self.width() if self.width() > 0 else 400
+        return QSize(120, self.heightForWidth(width))
+
+    def minimumSizeHint(self):
+        return QSize(60, self.line_height())
+
+    def scrolls(self):
+        """Whether the text is longer than the notice shows."""
+        return self.widget().heightForWidth(max(1, self.viewport().width())) > self.most()
+
+    def show_text(self, text):
+        self.widget().setText(text)
+        self.verticalScrollBar().setValue(0)
+        self.updateGeometry()
+
+
 class AdaptiveActions(QWidget):
     """Keep action labels intact when a settings pane gets narrow."""
 
@@ -1291,8 +1411,8 @@ class Form(QFormLayout):
         self.addRow(label, field)
         return field
 
-    def note(self, text=""):
-        field = Note(text)
+    def note(self, text="", *, warning=False):
+        field = WarningNote(text) if warning else Note(text)
         self.addRow(field)
         return field
 

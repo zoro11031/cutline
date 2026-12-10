@@ -263,3 +263,18 @@ class TestBasicShapes(unittest.TestCase):
         from cutline.design_tools import basic_shape
         self.assertEqual(len(basic_shape("Star", 200, 100).points), 10)
         self.assertGreater(len(basic_shape("Heart", 200, 100).points), 60)
+
+
+class TestStatusLine(unittest.TestCase):
+    """Design's one-line status bar while the notice over the canvas shows a message."""
+
+    def test_notes_are_counted_and_a_one_line_message_is_itself(self):
+        notes = "First note.\n\nSecond note.\nThird note.\nFourth note."
+        self.assertEqual(design_tools.status_line(notes, kind="import"), "4 import notes")
+        self.assertEqual(design_tools.status_line("Only note.", kind="import"), "1 import note")
+        self.assertEqual(design_tools.status_line("One.\nTwo."), "2 notes")
+        self.assertEqual(design_tools.status_line("  Saved design.svg.  "), "Saved design.svg.")
+        self.assertEqual(design_tools.status_line(""), "")
+        self.assertEqual(design_tools.status_line("\n \n", kind="import"), "")
+        for text in (notes, "One.\nTwo.", "Saved."):
+            self.assertNotIn("\n", design_tools.status_line(text))

@@ -221,6 +221,9 @@ notebook.scc-dock-tabs > stack { background-color: @cutline_panel; }
     border-color: @error_color;
     background: alpha(@error_color, 0.12);
 }
+/* The notice's text is three lines high at most: a scroll bar short enough to fit beside them. */
+.scc-notice-text scrollbar slider { min-height: 16px; }
+.scc-notice-text scrollbar.vertical > range > trough { margin-top: 0; margin-bottom: 0; }
 """
 
 

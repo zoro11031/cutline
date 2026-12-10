@@ -366,6 +366,23 @@ def contextual_hint(tool, *, shape_count, selected_count, is_sticker=False, is_t
     return tool.hint
 
 
+# The notice over the canvas shows this many lines of a message; the rest scrolls inside it.
+NOTICE_LINES = 3
+
+
+def status_line(text, *, kind=""):
+    """What Design's one-line status bar says while the notice over the canvas shows `text`
+    in full. Notes (a message of several lines, or any message of a `kind` such as
+    "import") are only counted there, as "4 import notes"; a one-line message is itself."""
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    if not lines:
+        return ""
+    if kind or len(lines) > 1:
+        noun = f"{kind} note" if kind else "note"
+        return f"{len(lines)} {noun}{'' if len(lines) == 1 else 's'}"
+    return lines[0]
+
+
 PROJECT_SUFFIX = ".scc-template"
 ARTWORK_SUFFIXES = (".svg", ".dxf", ".studio3", ".pdf", ".ai", ".eps", ".stencilcraft")
 from .sticker_assets import SUFFIXES as IMAGE_SUFFIXES  # noqa: E402

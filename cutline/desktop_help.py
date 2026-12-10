@@ -38,6 +38,37 @@ CONTROL_HELP = {
     "end_feed_mm": "How far to feed past the last cut.",
 }
 
+# Design's Page tab: the mark shape (with the registration marks) and the Kerf section,
+# each control's help, by the same keys as PAGE_CONTROL_NAMES.
+PAGE_HELP = {
+    "mark_square_mm": "The top-left square's side. Card Maker prints 5 mm; StencilCraft prints 6 mm, which has "
+                      "never been cut-tested with Cutline. No cutter command carries it.",
+    "mark_anchor": "Which part of each L mark sits at the inset: its centre lines, as Card Maker prints them, or "
+                   "its outer edge, as StencilCraft prints them at the page corners.",
+    "kerf_width_mm": "The strip of material the blade or beam removes. Cut outlines move half this far, outward "
+                     "on outlines and inward on holes, as StencilCraft does.",
+    "kerf_join": "How a moved outline meets itself at a corner: Miter keeps the point, Round rounds it, "
+                 "Bevel cuts it off.",
+    "kerf_limit": "A miter longer than this many times the offset is bevelled.",
+    "kerf_apply": "Cut the outlines moved by the kerf. Off, the kerf is kept with the design and saved to "
+                  "StencilCraft, and the cut follows the lines as drawn.",
+}
+
+# The names those controls have in both frontends, which the help (PAGE_HELP, SETUP_STEPS)
+# uses too. A kerf width in inches shows "Width (in)".
+PAGE_CONTROL_NAMES = {
+    "mark_square_mm": "Square (mm)",
+    "mark_anchor": "L marks at the inset",
+    "kerf_width_mm": "Width (mm)",
+    "kerf_join": "Corner join",
+    "kerf_limit": "Corner limit",
+    "kerf_apply": "Apply to cut output",
+}
+KERF_SECTION = "Kerf"
+# L mark placement, by regmarks.ANCHORS: centre lines (regmarks.CENTRE) or outer edge (regmarks.OUTER).
+ANCHOR_LABELS = {"centre": "Centre lines", "outer": "Outer edge"}
+KERF_JOIN_LABELS = {"miter": "Miter", "round": "Round", "bevel": "Bevel"}
+
 # The Tool Path view of the sheet preview: the same words in both frontends.
 TOOL_PATH_HELP = {
     "view": "Show the cut as the cutter is told to make it: each cut in order, and the travel between cuts. "
@@ -52,7 +83,7 @@ TOOL_PATH_HELP = {
 }
 
 SETUP_STEPS = (
-    "1. Open or draw: In Send, What to cut shows what will be cut; Open… takes a design, a cut file, or a printed sheet, and Edit in Design opens it for drawing. File → New in Design opens New Document: pick a sheet, a cutting mat, a card layout or a Print & Cut page. Page Setup is a tab of the right dock, under Properties and Layers, as is each other panel; the toolbar's Page Setup button (Ctrl+F1) selects it. Drop SVG, DXF, Studio3, StencilCraft, or image files on the Design canvas to add them. Use Curve for smooth paths through clicked points.\n\n"
+    "1. Open or draw: In Send, What to cut shows what will be cut; Open… takes a design, a cut file, or a printed sheet, and Edit in Design opens it for drawing. File → New in Design opens New Document: pick a sheet, a cutting mat, a card layout or a Print & Cut page. Page Setup is a tab of the right dock, under Properties and Layers, as is each other panel; the toolbar's Page Setup button (Ctrl+F1) selects it. There, the registration mark settings include Square (mm), the top-left square's size, and L marks at the inset, which puts each L mark at the inset by its centre lines or its outer edge; the Kerf section sets the width the blade removes, and with Apply to cut output on, cut outlines move by half of it. Drop SVG, DXF, Studio3, StencilCraft, or image files on the Design canvas to add them. Use Curve for smooth paths through clicked points.\n\n"
     "2. Choose material: In Send → Cut Job, connect your cutter and select a material.\n\n"
     "3. Test & cut: For printed sheets, choose Test Registration under Registration in Cut Job. Then choose Send to Cutter."
 )

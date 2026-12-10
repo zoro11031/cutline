@@ -7,6 +7,42 @@ from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 from . import config
 
 
+def lines_height(label, lines):
+    """How tall `lines` lines of `label`'s text are, in pixels, in its current font."""
+    return label.create_pango_layout("\n".join("X" * lines)).get_pixel_size()[1]
+
+
+class NoticeText(Gtk.ScrolledWindow):
+    """The text of the notice over the canvas: `label` wraps, shows at most `lines` lines,
+    and scrolls inside the notice for the rest, so a long message never pushes the
+    design off the window. Its scroll bar shows whenever there is more."""
+
+    def __init__(self, label, lines):
+        super().__init__(hscrollbar_policy=Gtk.PolicyType.NEVER, vscrollbar_policy=Gtk.PolicyType.AUTOMATIC,
+                         propagate_natural_height=True, overlay_scrolling=False, hexpand=True,
+                         css_classes=['scc-notice-text'])
+        self.label, self.lines = label, lines
+        label.set_wrap(True)
+        self.set_child(label)
+        self.set_max_content_height(self.most())
+
+    def most(self):
+        """The tallest the notice's text gets: `lines` lines."""
+        return lines_height(self.label, self.lines)
+
+    def show_text(self, text):
+        self.label.set_text(text)
+        self.fit()
+        self.get_vadjustment().set_value(0)
+        # A hidden notice takes the theme's font only once it shows: measure again then.
+        GLib.idle_add(self.fit)
+
+    def fit(self):
+        if self.get_max_content_height() != self.most():
+            self.set_max_content_height(self.most())
+        return False
+
+
 def workspace_header(design, send, *, active):
     header = Adw.HeaderBar()
     header.set_title_widget(Adw.WindowTitle(title="Cutline"))

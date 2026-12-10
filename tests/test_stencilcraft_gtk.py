@@ -159,6 +159,100 @@ class TestGtkStencilCraft(unittest.TestCase):
         self.assertEqual(job.blocked, [])
         self.assertTrue(any("never been cut-tested" in w for w in job.warnings))
 
+    def test_import_notes_fill_a_three_line_notice_and_the_status_bar_stays_one_line(self):
+        from gi.repository import Gtk, Pango
+        from cutline.gtk_controls import lines_height
+        design = self.design
+        vertical = Gtk.Orientation.VERTICAL
+        one_line = design.status.measure(vertical, 120)[1]
+        _project, notes = editor_model.open_design(PRINT_CUT)
+        lines = [line for line in notes.splitlines() if line.strip()]
+        self.assertGreaterEqual(len(lines), 4)
+        self.open(PRINT_CUT)
+        # The status bar only counts the notes, on one line, cut short rather than wrapped.
+        self.assertEqual(design.status.get_text(), f"{len(lines)} import notes")
+        self.assertEqual(design.status.get_ellipsize(), Pango.EllipsizeMode.END)
+        self.assertFalse(design.status.get_wrap())
+        self.assertEqual(design.status.measure(vertical, 120)[1], one_line)
+        # The notice has every note, shows about three lines of them and scrolls for the rest.
+        self.assertEqual(design.notice_label.get_text(), notes)
+        self.assertTrue(design.notice_bar.get_visible())
+        label = design.notice_label
+        self.assertEqual(design.notice_text.get_max_content_height(), lines_height(label, 3))
+        self.assertEqual(design.notice_text.get_policy()[1], Gtk.PolicyType.AUTOMATIC)
+        shown = design.notice_text.measure(vertical, 600)[1]
+        self.assertGreater(shown, lines_height(label, 2))
+        self.assertLessEqual(shown, lines_height(label, 3))
+        self.assertGreater(label.measure(vertical, 600)[1], shown, "the rest scrolls inside the notice")
+        # A long one-line message stays one line in the status bar.
+        design.show_message("A message far longer than the status bar has room for. " * 20)
+        self.assertEqual(design.status.measure(vertical, 120)[1], one_line)
+        design.dismiss_notice_button.emit("clicked")
+        self.assertFalse(design.notice_bar.get_visible())
+        self.assertNotIn("note", design.status.get_text())
+
+    def test_kerf_and_mark_shape_are_in_the_page_tab_with_the_shared_names_and_help(self):
+        from gi.repository import Gtk
+        from cutline import desktop_help, kerf, gtk_regmarks
+        names, help_ = desktop_help.PAGE_CONTROL_NAMES, desktop_help.PAGE_HELP
+        self.open(PRINT_CUT)
+        design = self.design
+        design.open_page_setup()
+        self.assertEqual(design.dock_tabs.current_key(), "page")
+        column = design.page_options
+        panel, shape = design.kerf_panel, design.mark_shape
+        # Kerf is its own collapsible section of the Page tab, after Registration Marks and
+        # outside Advanced Options; the mark shape is with the rest of the mark geometry.
+        self.assertIs(panel.section, column.sections["Kerf"])
+        sections = list(column.sections)
+        self.assertEqual(sections.index("Kerf"), sections.index("Registration Marks") + 1)
+        for field in (panel.width, panel.join, panel.limit, panel.apply):
+            self.assertTrue(field.is_ancestor(panel.section))
+            self.assertFalse(field.is_ancestor(design.page_advanced))
+        design.page_advanced.set_expanded(True)     # GTK parents an expander's child only while it is open
+        for field in (shape.square, shape.anchor):
+            self.assertTrue(field.is_ancestor(design.page_advanced))
+        self.assertTrue(shape.warning.is_ancestor(column.sections["Registration Marks"]))
+        # Names and help come from desktop_help, as in the Qt window.
+        for key, field in (("mark_square_mm", shape.square), ("mark_anchor", shape.anchor),
+                           ("kerf_width_mm", panel.width), ("kerf_join", panel.join), ("kerf_limit", panel.limit)):
+            self.assertEqual(field.get_parent().get_first_child().get_label(), names[key])
+            self.assertEqual(field.get_tooltip_text(), help_[key])
+        self.assertEqual((panel.apply.get_label(), panel.apply.get_tooltip_text()),
+                         (names["kerf_apply"], help_["kerf_apply"]))
+        self.assertEqual(gtk_regmarks.ANCHOR_LABELS, tuple(desktop_help.ANCHOR_LABELS[a] for a in regmarks.ANCHORS))
+        self.assertEqual([shape.anchor.get_model().get_string(i) for i in range(len(regmarks.ANCHORS))],
+                         list(gtk_regmarks.ANCHOR_LABELS))
+        self.assertEqual(tuple(panel.join.get_model().get_string(i) for i in range(len(kerf.JOINS))),
+                         tuple(desktop_help.KERF_JOIN_LABELS[j] for j in kerf.JOINS))
+        # The untested-marks warning: the warning icon, then caption-size text.
+        self.assertTrue(shape.warning_row.get_visible())
+        icon = shape.warning_row.get_first_child()
+        self.assertIsInstance(icon, Gtk.DrawingArea)
+        self.assertTrue(icon.has_css_class("warning"))
+        self.assertTrue(shape.warning.has_css_class("caption"))
+
+    def test_the_stencilcraft_additions_in_the_inventory_are_all_there(self):
+        from gi.repository import Gtk
+        from cutline import design_tools
+        from tests import menu_inventory
+        design = self.design
+        column = design.page_options
+        design.page_advanced.set_expanded(True)     # its rows are in the tree only while it is open
+        self.assertEqual([s for s in menu_inventory.PAGE_TAB_SECTIONS if s not in column.sections], [])
+        names, pending = set(), [column]
+        while pending:
+            widget = pending.pop()
+            if isinstance(widget, (Gtk.Label, Gtk.CheckButton)) and widget.get_label():
+                names.add(widget.get_label())
+            child = widget.get_first_child()
+            while child is not None:
+                pending.append(child)
+                child = child.get_next_sibling()
+        self.assertEqual(menu_inventory.missing(names, menu_inventory.PAGE_TAB_CONTROLS), [])
+        for suffix in menu_inventory.DESIGN_SUFFIXES:
+            self.assertIn(suffix, design_tools.ARTWORK_SUFFIXES)       # Open, Import and drops
+
 
 if __name__ == "__main__":
     unittest.main()

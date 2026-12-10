@@ -22,15 +22,15 @@ from . import (appearance, config, design_text, design_tools, editor_model as mo
                sticker_assets,
                sticker_print, sticker_trace, template)
 from .desktop_help import CONTROL_HELP
-from .design_tools import (ALIGNMENT_ROWS, CLICK_PATH_TOOLS, COMMAND_ICONS, DRAWING_TOOLS, OBJECT_ICONS,
+from .design_tools import (ALIGNMENT_ROWS, CLICK_PATH_TOOLS, COMMAND_ICONS, DRAWING_TOOLS, NOTICE_LINES, OBJECT_ICONS,
                            IMAGE_EFFECTS, TRANSFORM_FIELDS, TRANSFORM_ICONS, TURN_RIGHT, WORKSPACE_KEYS, WORKSPACE_TOOLS, contextual_hint,
                            grid_lines, guide_at, place_guide, radius_at, radius_handle, rotation_handle,
-                           scale_from_corner, segment_measurement, stretch_factor)
+                           scale_from_corner, segment_measurement, status_line, stretch_factor)
 from .qt_canvas import (SheetView, ZoomControls, draw_contours, draw_feed_arrow, draw_guides, draw_marks, draw_paper,
                         draw_path, pen, rect)
 from . import qt_kerf, qt_regmarks, qt_stencilcraft
-from .qt_controls import (ColorSwatch, DesignIconButton, DockPanel, Inspector, OriginGrid, Tasks, ToggleSwitch,
-                          ToolStrip, UI_TOKENS, accent_color, bar, button, design_divider, design_icon,
+from .qt_controls import (ColorSwatch, DesignIconButton, DockPanel, Inspector, NoticeText, OriginGrid, StatusLine, Tasks,
+                          ToggleSwitch, ToolStrip, UI_TOKENS, accent_color, bar, button, design_divider, design_icon,
                           footer_bar_widget, icon_outline, paint_icon, rail_scroll, ribbon_button, set_choices, styled_label,
                           workspace_header, workspace_layout)
 
@@ -1803,8 +1803,7 @@ class Design(QWidget):
         footer.setSpacing(appearance.METRICS["spacing"])
         footer_column.addLayout(footer)
         footer.addWidget(self.tool_hint, 1)
-        self.status = styled_label(role="body")
-        self.status.setWordWrap(True)
+        self.status = StatusLine(role="body")   # one line: long messages are in the notice over the canvas
         self.status.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         footer.addWidget(self.status, 1)
         # View state people change while working: labelled, in the status
@@ -2354,11 +2353,12 @@ class Design(QWidget):
         notice.setContentsMargins(10, 5, 6, 5)
         notice.setSpacing(8)
         self.notice_label = styled_label(role="body")
-        self.notice_label.setWordWrap(True)
+        # At most NOTICE_LINES lines over the canvas; a longer message scrolls inside the notice.
+        self.notice_text = NoticeText(self.notice_label, NOTICE_LINES)
         self.dismiss_notice_button = button("Dismiss", self.clear_notice, role="compactTool")
         self.dismiss_notice_button.setAccessibleName("Dismiss notice")
-        notice.addWidget(self.notice_label, 1)
-        notice.addWidget(self.dismiss_notice_button)
+        notice.addWidget(self.notice_text, 1)
+        notice.addWidget(self.dismiss_notice_button, 0, Qt.AlignmentFlag.AlignTop)
         self.notice_bar.hide()
         layout.addWidget(self.notice_bar)
         layout.addWidget(self.canvas, 1)
@@ -3809,12 +3809,14 @@ class Design(QWidget):
         else:
             self.begin_text()
 
-    def message(self, text, *, level="info"):
-        self.status.setText(text)
+    def message(self, text, *, level="info", kind=""):
+        """Show `text` in full in the notice over the canvas. The one-line status bar
+        repeats a one-line message and only counts notes (design_tools.status_line)."""
+        self.status.setText(status_line(text, kind=kind))
         if not text:
             self.notice_bar.hide()
             return
-        self.notice_label.setText(text)
+        self.notice_text.show_text(text)
         self.notice_bar.setProperty("level", level)
         self.notice_bar.style().unpolish(self.notice_bar)
         self.notice_bar.style().polish(self.notice_bar)
@@ -5051,7 +5053,7 @@ class Design(QWidget):
             config.remember_design(path)
             notice = design_text.unavailable_fonts(project) or details
             if notice:
-                self.message(notice)
+                self.message(notice, kind="" if native else "import")
 
     def import_art(self):
         """One Import… for artwork and images, routed by file type."""
@@ -5072,7 +5074,7 @@ class Design(QWidget):
                 shapes, details = model.editable_import(drawing)
                 start = len(self.project.shapes)
                 self.commit_shapes(self.project.shapes + shapes, range(start, start + len(shapes)))
-                self.message(details)
+                self.message(details, kind="import")
         except (ValueError, OSError) as error:
             self.message(str(error), level="warning")
 

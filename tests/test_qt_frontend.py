@@ -4957,7 +4957,11 @@ class TestQtDesignEditor(unittest.TestCase):
         good = Path(folder.name) / "mat.png"
         photograph(pixscan.MATS[2]).save(good)
         blank = Path(folder.name) / "blank.png"
-        QImage(400, 300, QImage.Format.Format_RGB32).save(str(blank))
+        # White, as the GTK test's: a new QImage holds whatever memory it got, which
+        # can read as marks (it failed once in five runs of its batch on the merged tree).
+        image = QImage(400, 300, QImage.Format.Format_RGB32)
+        image.fill(QColor("white"))
+        image.save(str(blank))
         design = self.editor()
         with mock.patch.object(QFileDialog, "getOpenFileName", return_value=(str(blank), "")):
             design.import_pixscan()

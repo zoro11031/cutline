@@ -65,6 +65,16 @@ PANEL_COMMANDS = {
 }
 
 
+# What the StencilCraft work (agent/stencilcraft-reader at 56892b8) added to Design. None of it
+# is a menu command: controls in the Page tab (Page Setup), as the names desktop_help gives
+# them, and a file type that Open, Import, drops and Save As take. Both frontends' tests
+# (tests/test_stencilcraft_qt.py and _gtk.py) check each is still there.
+PAGE_TAB_SECTIONS = ("Kerf",)
+PAGE_TAB_CONTROLS = ("Square (mm)", "L marks at the inset", "Width (mm)", "Corner join", "Corner limit",
+                     "Apply to cut output")
+DESIGN_SUFFIXES = (".stencilcraft",)
+
+
 def missing(found, expected):
     """The expected commands no label in `found` names, in their order."""
     have = {menu_label(label) for label in found}

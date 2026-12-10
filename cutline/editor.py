@@ -11,7 +11,8 @@ from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango
 
 from . import (config, design_text, design_tools, editor_model, geometry, graphtec, importer, new_document, path_edit,
                pixscan, presets, regmarks, sticker_assets, sticker_print, sticker_trace, template, transforms)
-from .design_tools import (ALIGNMENT_ROWS, CLICK_PATH_TOOLS, COMMAND_ICONS, OBJECT_ICONS, ROTATE_MODES, SCALE_MODES,
+from .design_tools import (ALIGNMENT_ROWS, CLICK_PATH_TOOLS, COMMAND_ICONS, NOTICE_LINES, OBJECT_ICONS, ROTATE_MODES,
+                           SCALE_MODES,
                            GTK_TOOL_GROUPS as TOOL_GROUPS, GTK_TOOL_KEYS as TOOL_KEYS, GTK_TOOL_NAMES as TOOL_NAMES,
                            GTK_TOOLS as TOOLS, TRANSFORM_FIELDS, TRANSFORM_ICONS, TRANSFORM_MODES,
                            HANDLE_ROTATE_MODES, HANDLE_SCALE_MODES, RotationHandle, constrain_angle, contextual_hint, radius_at, radius_handle,
@@ -22,7 +23,7 @@ from .editor_canvas import DesignCanvas, draw_icon, draw_strokes
 from .editor_model import (ACTIONS, ALIGNMENTS,
                            History, Registration, Shape,
                            load_project, save_project)
-from .gtk_controls import (DockTabs, PanelColumn, Section, choose_inkscape_page, disclosure, menu_item,
+from .gtk_controls import (DockTabs, NoticeText, PanelColumn, Section, choose_inkscape_page, disclosure, menu_item,
                            protect_settings_wheel, workspace_header, workspace_tools, zoom_controls)
 
 
@@ -454,11 +455,14 @@ class DesignWorkspace:
         canvas_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         self.notice_bar = Gtk.Frame(visible=False, css_classes=['scc-notice'])
         notice_row = Gtk.Box(spacing=8, margin_start=10, margin_end=6, margin_top=5, margin_bottom=5)
-        self.notice_label = Gtk.Label(xalign=0, hexpand=True, wrap=True)
-        dismiss = self.button(notice_row, 'Dismiss', lambda *_: self.clear_notice())
+        self.notice_label = Gtk.Label(xalign=0, yalign=0, hexpand=True, wrap=True)
+        # At most NOTICE_LINES lines over the canvas; a longer message scrolls inside the notice.
+        self.notice_text = NoticeText(self.notice_label, NOTICE_LINES)
+        self.dismiss_notice_button = dismiss = self.button(notice_row, 'Dismiss', lambda *_: self.clear_notice())
         dismiss.update_property([Gtk.AccessibleProperty.LABEL], ['Dismiss notice'])
-        notice_row.append(self.notice_label)
-        notice_row.reorder_child_after(self.notice_label, None)
+        dismiss.set_valign(Gtk.Align.START)
+        notice_row.append(self.notice_text)
+        notice_row.reorder_child_after(self.notice_text, None)
         self.notice_bar.set_child(notice_row)
         canvas_box.append(self.notice_bar)
         self.canvas.set_vexpand(True)
@@ -474,7 +478,9 @@ class DesignWorkspace:
 
         footer = Gtk.Box(spacing=8, margin_start=12, margin_end=12, margin_top=6, margin_bottom=8)
         footer.append(self.tool_hint)
-        self.status = Gtk.Label(xalign=1, hexpand=True, wrap=True)
+        # One line, cut short with an ellipsis: long messages are in the notice over the canvas.
+        self.status = Gtk.Label(xalign=1, hexpand=True, single_line_mode=True, ellipsize=Pango.EllipsizeMode.END,
+                                width_chars=8)
         footer.append(self.status)
         self.option_grid.set_active(self.show_grid.get_active())
         self.option_grid.connect('toggled', lambda widget: self.show_grid.set_active(widget.get_active()))
@@ -1117,6 +1123,7 @@ class DesignWorkspace:
         self.register = Gtk.CheckButton(label='Add registration marks')
         self.register.connect('toggled', self.change_registration)
         inspector.append(self.register)
+        self.kerf_panel = gtk_kerf.KerfPanel(self, inspector)   # its own section, as in Qt's Page tab
         inspector.end_section()
         inspector, self.page_advanced = disclosure(inspector)
         self.heading(inspector, 'Mark Geometry')
@@ -1137,7 +1144,6 @@ class DesignWorkspace:
         for spin in (self.mark_inset, self.mark_length, self.mark_thickness, *self.side_insets):
             spin.connect('value-changed', self.change_registration)
         self.mark_shape = gtk_regmarks.MarkShape(self, inspector)
-        self.kerf_panel = gtk_kerf.KerfPanel(self, inspector)
         self.heading(inspector, 'Canvas')
         state = self._ui_state
         self.show_grid = self.view_toggle(inspector, 'Show Paper Grid', state['grid'], 'grid')
@@ -1641,9 +1647,11 @@ class DesignWorkspace:
         self.set_sidebar_visible(show, persist=False)
         self.canvas.grab_focus()
 
-    def show_message(self, text, *, level='info'):
-        self.status.set_text(text)
-        self.notice_label.set_text(text)
+    def show_message(self, text, *, level='info', kind=''):
+        """Show `text` in full in the notice over the canvas. The one-line status bar
+        repeats a one-line message and only counts notes (design_tools.status_line)."""
+        self.status.set_text(design_tools.status_line(text, kind=kind))
+        self.notice_text.show_text(text)
         if level == 'warning':
             self.notice_bar.add_css_class('scc-notice-warning')
         else:
@@ -4049,7 +4057,7 @@ class DesignWorkspace:
                 self.remember_design(path)
                 notice = design_text.unavailable_fonts(project) or details
                 if notice:
-                    self.show_message(notice)
+                    self.show_message(notice, kind='' if native_project else 'import')
             self.confirm_discard(confirmed)
 
         def vector(drawing):
@@ -4231,6 +4239,6 @@ class DesignWorkspace:
             shapes, details = editor_model.editable_import(drawing)
             start = len(self.project.shapes)
             self.commit(self.project.shapes + shapes, range(start, start + len(shapes)))
-            self.show_message(details)
+            self.show_message(details, kind='import')
 
         self.load_vector(path, opened)

@@ -22,7 +22,10 @@ def import_design(design, path):
     design.sync_page()
     design.canvas.redraw()
     design.refresh_status()
-    design.message(notes or f"Imported {len(added)} object(s) from {path.name}.")
+    if notes:
+        design.message(notes, kind="import")
+    else:
+        design.message(f"Imported {len(added)} object(s) from {path.name}.")
     return True
 
 

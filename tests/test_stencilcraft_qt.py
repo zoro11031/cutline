@@ -181,6 +181,98 @@ class TestQtStencilCraft(unittest.TestCase):
         self.assertEqual(job.blocked, [])
         self.assertTrue(any("never been cut-tested" in w for w in job.warnings))
 
+    def shown(self):
+        self.window.resize(1280, 800)
+        self.window.show()
+        self.app.processEvents()
+
+    def test_import_notes_fill_a_three_line_notice_and_the_status_bar_stays_one_line(self):
+        self.shown()
+        design = self.design
+        footer = design.status.parentWidget()
+        footer_height = footer.height()
+        _project, notes = editor_model.open_design(PRINT_CUT)
+        lines = [line for line in notes.splitlines() if line.strip()]
+        self.assertGreaterEqual(len(lines), 4)
+        self.open(PRINT_CUT)
+        self.app.processEvents()
+        # The status bar only counts the notes, on one line; the bar does not grow.
+        self.assertEqual(design.status.text(), f"{len(lines)} import notes")
+        self.assertEqual(footer.height(), footer_height)
+        self.assertLessEqual(design.status.height(), design.status.fontMetrics().height() + 2)
+        # The notice has every note, shows about three lines of them and scrolls for the rest.
+        self.assertEqual(design.notice_label.text(), notes)
+        spacing = design.notice_label.fontMetrics().lineSpacing()
+        self.assertTrue(design.notice_bar.isVisible())
+        self.assertGreater(design.notice_text.height(), 2 * spacing)
+        self.assertLessEqual(design.notice_text.height(), 3 * spacing + 2)
+        self.assertTrue(design.notice_text.scrolls())
+        bar = design.notice_text.verticalScrollBar()
+        self.assertGreater(bar.maximum(), 0)
+        bar.setValue(bar.maximum())     # the last note can be scrolled to
+        self.assertEqual(bar.value(), bar.maximum())
+        # A long one-line message is cut short in the status bar, never wrapped.
+        design.message("A message far longer than the status bar has room for. " * 20)
+        self.app.processEvents()
+        self.assertEqual(footer.height(), footer_height)
+        self.assertTrue(design.status.shown_text().endswith("…"))
+        self.assertEqual(bar.value(), 0, "a new message shows from its start")
+        design.dismiss_notice_button.click()
+        self.assertFalse(design.notice_bar.isVisible())
+        self.assertNotIn("note", design.status.text())
+
+    def test_kerf_and_mark_shape_are_in_the_page_tab_with_the_shared_names_and_help(self):
+        from cutline import desktop_help, kerf, qt_controls
+        names, help_ = desktop_help.PAGE_CONTROL_NAMES, desktop_help.PAGE_HELP
+        self.shown()
+        self.open(PRINT_CUT)
+        design = self.design
+        design.open_page_setup()
+        self.app.processEvents()
+        self.assertEqual(design.dock.bottom.current_key(), "page")
+        page = design.dock.panels["page"]
+        panel, shape = design.kerf_panel, design.mark_shape
+        # Kerf is its own collapsible section of the Page tab, after Registration marks.
+        self.assertIs(panel.section, page.sections["Kerf"])
+        sections = list(page.sections)
+        self.assertEqual(sections.index("Kerf"), sections.index("Registration marks") + 1)
+        for field in (panel.width, panel.join, panel.limit, panel.apply):
+            self.assertTrue(panel.section.isAncestorOf(field))
+            self.assertTrue(field.isVisibleTo(design))
+        for field in (shape.square, shape.anchor, shape.warning):
+            self.assertTrue(page.sections["Registration marks"].isAncestorOf(field))
+            self.assertTrue(field.isVisibleTo(design))
+        # Names and help come from desktop_help, as in the GTK window.
+        for key, field, form in (("mark_square_mm", shape.square, design.marks_form),
+                                 ("mark_anchor", shape.anchor, design.marks_form),
+                                 ("kerf_width_mm", panel.width, panel.form), ("kerf_join", panel.join, panel.form),
+                                 ("kerf_limit", panel.limit, panel.form)):
+            self.assertEqual(form.labelForField(field).text(), names[key])
+            self.assertEqual(field.toolTip(), help_[key])
+        self.assertEqual((panel.apply.accessibleName(), panel.apply.caption.text(), panel.apply.toolTip()),
+                         (names["kerf_apply"], names["kerf_apply"], help_["kerf_apply"]))
+        self.assertEqual([shape.anchor.itemText(i) for i in range(shape.anchor.count())],
+                         [desktop_help.ANCHOR_LABELS[a] for a in regmarks.ANCHORS])
+        self.assertEqual([panel.join.itemData(i) for i in range(panel.join.count())], list(kerf.JOINS))
+        # The untested-marks warning carries the warning icon and a caption-size text.
+        self.assertIsInstance(shape.warning, qt_controls.WarningNote)
+        self.assertEqual(shape.warning.property("role"), "warningNote")
+        self.assertGreaterEqual(shape.warning.contentsMargins().left(), qt_controls.WarningNote.ICON)
+
+    def test_the_stencilcraft_additions_in_the_inventory_are_all_there(self):
+        from PySide6.QtWidgets import QAbstractButton, QLabel
+        from cutline import design_tools, qt_design
+        from tests import menu_inventory
+        page = self.design.dock.panels["page"]
+        self.assertEqual([s for s in menu_inventory.PAGE_TAB_SECTIONS if s not in page.sections], [])
+        names = {label.text() for label in page.findChildren(QLabel)}
+        names |= {widget.accessibleName() for widget in page.findChildren(QAbstractButton)}
+        self.assertEqual(menu_inventory.missing(names, menu_inventory.PAGE_TAB_CONTROLS), [])
+        for suffix in menu_inventory.DESIGN_SUFFIXES:
+            self.assertIn(f"*{suffix}", qt_design.DESIGN_FILTER)       # Open and Import
+            self.assertIn(f"*{suffix}", qt_gui.ARTWORK_FILTER)        # Send's Open
+            self.assertIn(suffix, design_tools.ARTWORK_SUFFIXES)       # drops
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -21,7 +21,10 @@ def import_design(design, path):
     design.refresh_objects(added)
     design.refresh_page()
     design.refresh_status()
-    design.show_message(notes or f"Imported {len(added)} object(s) from {path.name}.")
+    if notes:
+        design.show_message(notes, kind="import")
+    else:
+        design.show_message(f"Imported {len(added)} object(s) from {path.name}.")
     return True
 
 

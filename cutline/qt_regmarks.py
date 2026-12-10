@@ -2,7 +2,8 @@
 each L mark's inset point is, and the warning for marks Cutline has never cut-tested.
 Kept apart from qt_design so that file only builds it and asks it to refresh.
 
-The limits are regmarks' (one definition for every window and the command line).
+The limits are regmarks' (one definition for every window and the command line); the
+controls' names and help are desktop_help's, as in the GTK window.
 """
 
 from __future__ import annotations
@@ -10,22 +11,24 @@ from __future__ import annotations
 from dataclasses import replace
 
 from . import regmarks
+from .desktop_help import ANCHOR_LABELS, PAGE_CONTROL_NAMES, PAGE_HELP
 
-ANCHOR_LABELS = {regmarks.CENTRE: "Centre lines (Card Maker)", regmarks.OUTER: "Outer edge (StencilCraft)"}
+NAMES = PAGE_CONTROL_NAMES
 
 
 class MarkShape:
     def __init__(self, design, form):
         self.design = design
         self.form = form
-        self.square = form.number("Square (mm)", regmarks.SQUARE_MM, regmarks.SQUARE.low, regmarks.SQUARE.high,
-                                  0.1, 2, design.change_marks)
-        self.square.setToolTip("The top-left square's side. Card Maker prints 5 mm; StencilCraft prints 6 mm, "
-                               "which has never been cut-tested with Cutline. No cutter command carries it.")
-        self.anchor = form.choice("L marks at the inset", ANCHOR_LABELS, changed=design.change_marks)
-        self.anchor.setToolTip("Which part of each L mark sits at the inset: its centre lines, as Card Maker "
-                               "prints them, or its outer edge, as StencilCraft prints them at the page corners.")
-        self.warning = form.note()
+        self.square = form.number(NAMES["mark_square_mm"], regmarks.SQUARE_MM, regmarks.SQUARE.low,
+                                  regmarks.SQUARE.high, 0.1, 2, design.change_marks)
+        self.square.setToolTip(PAGE_HELP["mark_square_mm"])
+        self.anchor = form.choice(NAMES["mark_anchor"], {anchor: ANCHOR_LABELS[anchor] for anchor in regmarks.ANCHORS},
+                                  changed=design.change_marks)
+        self.anchor.setToolTip(PAGE_HELP["mark_anchor"])
+        self.anchor.setAccessibleName(NAMES["mark_anchor"])
+        # The warning icon and caption-size text, under the mark settings.
+        self.warning = form.note(warning=True)
         self.warning.setObjectName("untestedMarks")
 
     def apply(self, registration):

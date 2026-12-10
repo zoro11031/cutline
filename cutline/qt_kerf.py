@@ -3,28 +3,31 @@
 The kerf kept with a design (editor_model.Kerf, StencilCraft's kerf): its width
 in the window's units, corner join and limit, and whether cut output is
 compensated. Each change is one undo step. Kept apart from qt_design so that
-file only builds it and asks it to refresh.
+file only builds it and asks it to refresh. The controls' names and help are
+desktop_help's, as in the GTK window.
 """
 
 from __future__ import annotations
 
 from . import editor_model as model, kerf as kerf_mod
-
-JOIN_LABELS = {"miter": "Miter", "round": "Round", "bevel": "Bevel"}
+from .desktop_help import KERF_JOIN_LABELS as JOIN_LABELS, KERF_SECTION, PAGE_CONTROL_NAMES as NAMES, PAGE_HELP
 
 
 class KerfPanel:
     def __init__(self, design, panel):
         self.design = design
-        form = panel.form("Kerf")
+        form = panel.form(KERF_SECTION)      # a collapsible section of the Page tab
         self.form = form
-        self.width = form.number("Width (mm)", 0, 0, kerf_mod.MAX_WIDTH_MM, 0.05, 3, self.changed)
-        self.width.setToolTip("The strip of material the blade or beam removes. Cut outlines move half this "
-                              "far, outward on outlines and inward on holes, as StencilCraft does.")
-        self.join = form.choice("Corner join", JOIN_LABELS, changed=self.changed)
-        self.limit = form.number("Corner limit", kerf_mod.DEFAULT_LIMIT, 1, 100, 0.5, 2, self.changed)
-        self.limit.setToolTip("A miter longer than this many times the offset is bevelled.")
-        self.apply = form.check("Apply to cut output", changed=self.changed)
+        self.section = panel.sections.get(KERF_SECTION)
+        self.width = form.number(NAMES["kerf_width_mm"], 0, 0, kerf_mod.MAX_WIDTH_MM, 0.05, 3, self.changed)
+        self.join = form.choice(NAMES["kerf_join"], {join: JOIN_LABELS[join] for join in kerf_mod.JOINS},
+                                changed=self.changed)
+        self.limit = form.number(NAMES["kerf_limit"], kerf_mod.DEFAULT_LIMIT, 1, 100, 0.5, 2, self.changed)
+        self.apply = form.check(NAMES["kerf_apply"], changed=self.changed)
+        for key, field in (("kerf_width_mm", self.width), ("kerf_join", self.join), ("kerf_limit", self.limit),
+                           ("kerf_apply", self.apply)):
+            field.setToolTip(PAGE_HELP[key])
+            field.setAccessibleName(NAMES[key])
         self.apply_row = self.apply.parentWidget() if hasattr(self.apply, "caption") else self.apply
         self.loading = False
 
@@ -34,7 +37,7 @@ class KerfPanel:
         self.loading = True
         inches = self.design.unit == "in"
         self.width.setSuffix("")
-        self.form.labelForField(self.width).setText("Width (in)" if inches else "Width (mm)")
+        self.form.labelForField(self.width).setText("Width (in)" if inches else NAMES["kerf_width_mm"])
         self.width.setDecimals(4 if inches else 3)
         self.width.setRange(0, kerf_mod.MAX_WIDTH_MM / 25.4 if inches else kerf_mod.MAX_WIDTH_MM)
         self.width.setSingleStep(0.002 if inches else 0.05)
