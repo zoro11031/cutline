@@ -112,17 +112,26 @@ class CutControl:
         self._condition = threading.Condition()
         self._state = "running"
         self._on_change = on_change
+        self._reason = ""   # why a planned pause stopped the job, shown while paused
 
     @property
     def state(self):
         with self._condition:
             return self._state
 
+    def pause_here(self, reason):
+        """Stop at a planned pause: the job waits in checkpoint() until resumed."""
+        with self._condition:
+            if self._state in ("running", "pausing"):
+                self._reason = reason
+                self._set_state("paused")
+
     def toggle_pause(self):
         with self._condition:
             if self._state == "running":
                 self._set_state("pausing")
             elif self._state in ("pausing", "paused"):
+                self._reason = ""
                 self._set_state("running")
 
     def cancel(self):
@@ -138,7 +147,7 @@ class CutControl:
     def status_text(self):
         return {"running": "Sending to the cutter…",
                 "pausing": "Pausing after the current cutter operation…",
-                "paused": "Cut paused. Leave the mat loaded to resume.",
+                "paused": f"{self._reason or 'Cut paused.'} Leave the mat loaded to resume.",
                 "canceling": "Stopping after the current cutter operation…",
                 "finishing": "Waiting for the cutter to finish…"}[self.state]
 
@@ -159,13 +168,22 @@ class CutControl:
 
     def checkpoint(self):
         with self._condition:
-            paused = self._state == "pausing"
-            if paused:
+            paused = self._state in ("pausing", "paused")
+            if self._state == "pausing":
                 self._set_state("paused")
             self._condition.wait_for(lambda: self._state != "paused")
             if self._state == "canceling":
                 raise CutCanceled("Cut canceled. No more commands were sent.")
             return paused
+
+
+def pause_refusal(steps, control) -> str:
+    """Why a job with a planned pause cannot run here, or "". Only a sender with Pause and Resume can wait at
+    a pause; any other would cut straight through it."""
+    if control is None and any(step.kind == "pause" for step in steps):
+        return ("This job pauses after a layer, and this way of sending has no Pause and Resume. "
+                "Turn off the layer's Pause after cutting.")
+    return ""
 
 
 def check_autoblade(codes):
@@ -205,6 +223,8 @@ class Transport:
         if (wait_done or control is not None) and not self.can_read:
             raise TransportError("Waiting for completion requires a readable cutter connection.")
         steps = tuple(steps)
+        if refusal := pause_refusal(steps, control):
+            raise TransportError(refusal)
         _log.info(
             "Starting job on %s via %s (%d step(s), wait_done=%s, controllable=%s)",
             self.device.name if self.device else "unknown cutter",
@@ -232,6 +252,12 @@ class Transport:
                 paced_wait = step.pace and (control is not None or len(step.data) > PATH_BATCH_BYTES)
                 if step.wait_ready and not paced_wait:
                     self._wait_until_ready()
+            elif step.kind == "pause":
+                # Let the cutter finish the group, then stop until Resume. checkpoint() before the next write
+                # waits, and confirms the cutter is still ready.
+                self._wait_until_ready()
+                log(step.note)
+                control.pause_here(step.note)
             elif step.kind == "expect":
                 _log.debug(
                     "Step %d/%d expect (%s, timeout=%dms): want %r",
@@ -1290,6 +1316,8 @@ class FileTransport(Transport):
                 if step.note:
                     log(step.note)
                 sent += self.write(step.data)
+            elif step.kind == "pause":
+                log(f"{step.note} (dry run; the job would wait for Resume here)")
             elif step.kind == "expect":
                 log(f"{step.note or 'reply'}: not checked (dry run; the "
                     f"cutter would answer {step.expect!r})")

@@ -1797,6 +1797,12 @@ class TestDesignWorkspace(unittest.TestCase):
         layer_row = design.objects.get_row_at_index(0).get_child()
         summary = layer_row.get_last_child().get_prev_sibling().get_label()
         self.assertEqual(summary, 'Cardstock · force 7')
+        design.layer_cut_edge.set_active(True)
+        design.layer_pause.set_active(True)
+        layer, = design.project.layers
+        self.assertEqual((layer.cut_edge, layer.pause_after), (True, True))
+        design.layer_cut_edge.set_active(False)
+        design.layer_pause.set_active(False)
 
         design.add_shape(None)
         self.assertEqual(design.project.shapes[-1].layer, 'Layer 1', 'a new object goes on the current layer')

@@ -16,6 +16,19 @@ class TestToolpathSchedule(unittest.TestCase):
         self.assertEqual(points, ((20, 22), *SQUARE.points, (20, 20), (22, 20)))
         self.assertAlmostEqual(sum(math.dist(a, b) for a, b in zip(points, points[1:])), 44)
 
+    def test_software_overcut_extends_each_closed_contour_as_studio_does(self):
+        # Studio 5.0.556.1 capture: M400,418 BE(0,+2) square BE(-2,0), in (y, x) plotter units of 0.05 mm.
+        settings = graphtec.CutSettings(software_overcut=True)
+        (_, points), (_, line) = toolpath.schedule([SQUARE, LINE], settings)
+        self.assertEqual(points[1:-1], SQUARE.points + (SQUARE.points[0],))
+        self.assertAlmostEqual(points[0][0], 19.9)
+        self.assertEqual(points[0][1], 20)
+        self.assertEqual(points[-1][0], 20)
+        self.assertAlmostEqual(points[-1][1], 19.9)
+        self.assertEqual(line, LINE.points)
+        self.assertTrue(settings.custom_toolpath)
+        self.assertFalse(graphtec.CutSettings().software_overcut)
+
     def test_large_overcut_stops_after_one_lap_and_ignores_open_paths(self):
         settings = graphtec.CutSettings(overcut_mm=1000)
         (_, points), (_, line) = toolpath.schedule([SQUARE, LINE], settings)

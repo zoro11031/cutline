@@ -1371,3 +1371,22 @@ class TestRunWhenReady(unittest.TestCase):
         transport.run_when_ready(write_only, (), wait_done=True)
         write_only.status.assert_not_called()
         write_only.run.assert_called_once_with(())
+
+
+class TestLayerPauseNeedsControl(unittest.TestCase):
+    """A planned pause can only be honored by a sender that can stop and resume."""
+
+    def steps(self):
+        return (graphtec.Step("write", b"A\x03"), graphtec.Step("pause", note="Paused after cut group 1."),
+                graphtec.Step("write", b"B\x03"))
+
+    def test_a_job_with_a_pause_and_no_control_is_refused_before_any_write(self):
+        fake = FakeTransport()
+        with self.assertRaisesRegex(transport.TransportError, "pauses after a layer"):
+            fake.run(self.steps())
+        self.assertFalse(fake.written)
+
+    def test_a_job_without_a_pause_runs_without_control(self):
+        fake = FakeTransport()
+        fake.run((graphtec.Step("write", b"A\x03"),))
+        self.assertTrue(fake.written)

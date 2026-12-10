@@ -2,7 +2,7 @@
 
 How Cutline compares with Silhouette Studio 5.0.556.1 and the Silhouette Studio
 5.0 User's Manual (`SS-UM-101`, 1st edition, 2024-12-01), feature by feature,
-as of 2026-12-08. Rows the manual does not describe, such as text warp,
+as of 2026-12-10. Rows the manual does not describe, such as text warp,
 firmware updates, and cutting without a mat, come from Studio itself.
 
 | Mark | Meaning |
@@ -18,7 +18,7 @@ verified commands (such as path ordering, weed paths, test cuts, action
 filtering, and end position) count as working; options whose protocol
 commands are not yet confirmed on hardware stay partial.
 
-**Parity: 74.2%** (61 ✅, 25 🟡, 13 ❌ across 99 features; 3 ➖ not counted; ✅ counts 1, 🟡 counts ½).
+**Parity: 75.0%** (63 ✅, 24 🟡, 13 ❌ across 100 features; 3 ➖ not counted; ✅ counts 1, 🟡 counts ½).
 
 ## Design walkthrough
 
@@ -83,7 +83,7 @@ either frontend is partial.
 | Undo, redo, cut, copy, paste, paste in front, duplicate | Both | ✅ |
 | Select All and Select Same | Both, Select Same by line or fill color | ✅ |
 | Basic shapes library (hearts, stars, arrows…) | Object → Basic Shapes in both places a triangle, right triangle, diamond, pentagon, hexagon, octagon, star, heart, arrow, double arrow, or cross as an editable path; Add Shape places the drawing tools' shapes | ✅ |
-| Line styles and perforated cuts (dashed/dotted, caps, print lines) | Both show solid, dashed, and dotted strokes and widths on canvas; cuts are always continuous with no dashed perforation or Print Lines toggle | 🟡 |
+| Line styles and perforated cuts (dashed/dotted, caps, print lines) | Both have Studio's five dashed styles (1, 2.5 and 5 mm dashes, 3 mm with 1 mm gaps, and dash dot), drawn and cut as separate dashes with Studio's lengths (perforations cut on a Cameo 4, 2026-12-10); no corner or cap styles or Print Lines toggle | 🟡 |
 
 ## Design: panels
 
@@ -119,7 +119,7 @@ either frontend is partial.
 
 | Silhouette Studio | Cutline | |
 |---|---|---|
-| Open `.studio3` | Paths, compound paths, curves and page size; not registration, colors, images or effects | 🟡 |
+| Open `.studio3` | Paths, compound paths, curves, page size, and line and fill colors (so Send by line color works); not registration, images or effects | 🟡 |
 | Save `.studio3` | Design's Export Studio3 File… and `cutline export-studio3`: shapes with their curves, compound paths, page size, 12×12 or 12×24 mat; line color, width and fill; cut on/off per line color (Send's "Cut by Line Color" table). The writer's files open and re-save in Studio 5.0.414; an exported design has not been opened there yet. Score, registration marks, text as text, images and layers are not written | 🟡 |
 | Import SVG (Designer edition) | SVG import with Inkscape layers and marks in Send. Both Design frontends let you pick an Inkscape page to open or import. | ✅ |
 | Import DXF | DXF import | ✅ |
@@ -153,13 +153,14 @@ either frontend is partial.
 | Custom materials | Save, update and delete presets | ✅ |
 | Material settings kept with the document | A `.2mf` carries the design (Studio3, a Cutline design with its layers, or both) with every material it cuts with and the cutter they were saved for: File → Save Design and Material as .2mf… in both frontends, or `cutline pack`. Opening it, in Send or in Design, adds the materials without changing saved ones; Both desktops and the CLI restore saved cut groups. A packaged Cutline project also supplies its page size, mat and registration settings. No physical cut from one yet | 🟡 |
 | Force, speed, passes, blade depth | All, used on real cuts | ✅ |
-| Cut style per object: Cut, Cut Edge, Perforate Edge, No Cut | Cut, Score, None (removing all cut paths blocks Send handoff); no automatic Cut Edge outer-contour suppression or Perforate Edge | 🟡 |
-| Send by line color, fill color, or layer (order, auto-weld, pauses) | Send by line or fill color; layers from SVG and CLI; per-group order and holder; a design's layers carry their material, holder, cut order and force/speed/depth/passes overrides into Send, and a hidden or no-cut layer sends nothing (saved in the project; set in either Design's Layers panel; a layer's Score lines send as their own group when it also has Cut lines); no per-group auto-weld or scheduled tool-change pauses | 🟡 |
+| Cut style per object: Cut, Cut Edge, Perforate Edge, No Cut | Cut, Score, and None per object; Cut Edge per layer in Layer Options (the outline of the layer's overlapping objects, holes kept, as Studio cuts it); perforation through the dashed line styles. Cut Edge and perforations cut on a Cameo 4, 2026-12-10 | ✅ |
+| Send by line color, fill color, or layer (order, auto-weld, pauses) | Send by line or fill color; layers from SVG and CLI; per-group order and holder; a design's layers carry their material, holder, cut order and force/speed/depth/passes overrides into Send, and a hidden or no-cut layer sends nothing (saved in the project; set in either Design's Layers panel; a layer's Score lines send as their own group when it also has Cut lines); Pause after cutting per layer stops the job until Resume, sending nothing, as Studio does (cut on a Cameo 4, 2026-12-10); no per-group auto-weld or pause between tools | 🟡 |
 | Two tool holders | Tool Holder 1 and 2 per object, used on registered cuts | ✅ |
 | Blade type (AutoBlade, ratchet, deep-cut, Kraft, Rotary) | Per-holder picker that follows the connected cutter; only the AutoBlade has cut, and Kraft or Rotary in holder 2 is unconfirmed | 🟡 |
 | Cutting mat size and cutting without a mat | Every Cameo and Portrait mat plus No cutting mat, from inkscape-silhouette's mat commands; no-mat cutting not yet tried on a cutter | 🟡 |
 | Tool detection | Reads both holders, over USB and Bluetooth | ✅ |
-| Line segment overcut | Line Segment Overcut | 🟡 |
+| Line segment overcut | Line Segment Overcut sends `FF` start and end values with head lift; Studio's checkbox was captured as `FE1` alone, with `FF1,1` always sent. What `FF` does on its own is unmeasured | 🟡 |
+| Software Overcut (Preferences, Advanced) | Software Overcut in Send's advanced options and `cutline cut --software-overcut`: 0.1 mm straight past the start and end of each closed contour, as captured from Studio; off by default, where Studio has it on. Cut on a Cameo 4, 2026-12-10 | ✅ |
 | Track Enhancing | Track Enhancing, tested on a Cameo 4 | ✅ |
 | Cut order and interior first | Path order, pass order, interior first, delicate media | ✅ |
 | Intelligent Path Technology (anti-shift sequencing) | Delicate Media Path, interior contours first, and minimize roller movement; no Studio IPT sequencing | 🟡 |

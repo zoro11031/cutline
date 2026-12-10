@@ -205,6 +205,8 @@ def advanced_cut_args(p):
                    help="reverse the direction on every second pass")
     p.add_argument("--overcut-mm", type=float, metavar="MM",
                    help="seam overcut on closed contours")
+    p.add_argument("--software-overcut", action=argparse.BooleanOptionalAction, default=None,
+                   help="extend each closed contour 0.1 mm before its start and past its end, as Studio does")
     p.add_argument("--light-passes", type=int, metavar="N",
                    help="cut the first N of --passes at --light-force/--light-speed, the rest at full settings")
     p.add_argument("--light-force", type=int, metavar="F", help="force for the light first passes")
@@ -215,7 +217,7 @@ def advanced_settings(args):
     options = {key: getattr(args, key) for key in
                ("holder", "acceleration", "blade_diameter_mm", "lift_head",
                 "sharpen_corners", "corner_start_mm", "corner_end_mm", "path_order",
-                "pass_order", "alternate_direction", "overcut_mm", "interior_first",
+                "pass_order", "alternate_direction", "overcut_mm", "software_overcut", "interior_first",
                 "delicate_media", "track_enhancing", "light_passes", "light_force", "light_speed")
                if getattr(args, key, None) is not None}
     if options.get("acceleration") == -1:
@@ -1143,6 +1145,27 @@ def cmd_status(args):
 # cut
 # --------------------------------------------------------------------------
 
+def _resume_on_enter():
+    """Pause and Resume for a layer's Pause after cutting: Enter resumes, end of input cancels. The run
+    loop has already logged why it stopped."""
+    import threading
+
+    def changed():
+        if control.state == "paused":
+            threading.Thread(target=wait, daemon=True).start()
+
+    def wait():
+        try:
+            input("  Press Enter to resume. ")
+        except EOFError:
+            control.cancel()
+            return
+        control.toggle_pause()
+
+    control = transport.CutControl(changed)
+    return control
+
+
 def cmd_cut(args):
     with cut_connection(args) as (link, options):
         return _cut(args, link, options)
@@ -1221,10 +1244,10 @@ def _cut(args, link, options):
             say("Canceled. Nothing cut.")
             return 0
         say("\nRunning...", style="bold")
+        plan = _plan(j)
         try:
-            sent = t.run(
-                _plan(j),
-                log=lambda m: say("  " + m), wait_done=args.wait_done)
+            sent = t.run(plan, log=lambda m: say("  " + m), wait_done=args.wait_done,
+                         control=_resume_on_enter() if any(step.kind == "pause" for step in plan) else None)
         except transport.RegistrationFailed as exc:
             notes = j.registration_notes(report, matched.near_marks(row) if matched else None)
             notes.append("Check that the printed front is at 100% scale and all marks are visible.")

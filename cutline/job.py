@@ -425,7 +425,9 @@ def build(sheet: str = config.DEFAULT_SHEET,
         mark_shape_mm=(mk.length_mm, mk.thickness_mm),
         sheet_size_mm=(grid.sheet_w_mm, grid.sheet_h_mm),
         mat=mat, end_position=end_position, end_feed_mm=end_feed_mm)
-    steps = tuple(job.plan_matrix([(group.settings, group.paths) for group in groups], wait_between=True)
+    pauses = {index for index, group in enumerate(groups) if group.pause_after}
+    steps = tuple(job.plan_matrix([(group.settings, group.paths) for group in groups], wait_between=True,
+                                  pause_after=pauses)
                   if groups else job.plan(paths))
     stream = b''.join(step.data for step in steps if step.kind == 'write')
 

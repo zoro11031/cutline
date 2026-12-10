@@ -113,6 +113,18 @@ so it is switched off when holder 1 reports another tool, and the transport
 refuses a job that still carries it. The Cameo 4's tool detection can flicker
 between readings; Studio's polling shows the same.
 
+**Cut options taken from Studio's stream** (captured 2026-12-10; see
+[How Studio was studied](studying-studio.md)). None of these adds a command
+byte. A dashed line style cuts as separate open dashes with Studio's lengths,
+the pattern running on around corners from the path's start. Cut Edge, a
+layer option, sends the outline of the union of the layer's solid Cut objects
+of each line color, holes included. Pause after cutting, also per layer, adds
+a pause step after the layer's group: the sender waits for the cutter to
+finish, then stops until Resume (Enter on the command line), and a sender
+without Pause and Resume refuses the job before writing anything. Software
+Overcut starts each closed contour 0.1 mm early along its first edge and ends
+it 0.1 mm late along its last; it is off unless chosen.
+
 **Staged passes** ("Lighter first passes") split each group into a light run
 and a full run over the same paths, using no new command bytes (2026-11-20).
 Passes stays the total.

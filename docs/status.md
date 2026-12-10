@@ -30,6 +30,13 @@ means the bytes are checked but no cutter has done it yet. Details are in
   2026-11-24). The cuts landed slightly off-center; the offset was seen, not
   measured. Jobs using both tool holders register and cut as well (same
   report).
+- Perforated lines, Cut Edge, Pause after cutting, and Software Overcut
+  (Cameo 4, AutoBlade depth 3, force 20, plain paper, 2026-12-10, sent with
+  `cutline cut` from a packaged Design): the operator saw one outline for two
+  overlapping squares, separate 2.5 mm dashes and dash-dot cuts with uncut
+  gaps, a stop of about a minute after the first layer until Enter resumed
+  it, and a square with Software Overcut that dropped out cleanly. The same
+  job at Print Paper's depth 2 and force 15 cut nothing on this paper.
 - Track Enhancing, Pause Cut, and Cancel Cut: tested on the cutter and
   working (reported by the operator, 2026-11-25).
 - Bluetooth cutting: tested on a Cameo 4 and working (reported by the
@@ -69,6 +76,7 @@ means the bytes are checked but no cutter has done it yet. Details are in
 
 These are built from recovered protocol or community documentation, and the
 bytes are checked, but no cutter has done them yet:
+
 
 - **Cut placement** has not been measured. Registered cuts over USB landed
   slightly off-center, and how far, and whether calibration corrects it, is
@@ -136,7 +144,7 @@ setting changed at a time and an unchanged repeat as a control.
 |---|---|
 | AutoBlade | Capture Studio at depths 1, 2, 7 and 10 with everything else fixed. Does Studio send only `TF`, or more? |
 | Registration | Do the replies ever carry coordinates? Is correction done in the cutter or in Studio? Why did identical searches fail twice and then succeed? |
-| Overcut | Toggle Studio's overcut alone on a square. Do not equate it with `FE`/`FF`/`FC` without a capture. |
+| Overcut | Captured 2026-12-10 (see [How Studio was studied](studying-studio.md)): Studio's Line Segment Overcut is `FE1`, and its Software Overcut is 0.1 mm of path geometry. Still open: what `FF` start and end values do on their own, cut on card with each changed alone. |
 | Second tool | Capture a compatible tool in each holder; holder selection (`J`) alone does not prove Kraft or Rotary support. |
 | DXF import | Repeat a known 100 mm square, one import preference at a time, to explain the 2.84%. |
 | `.studio3` | Controlled saves with one style setting changed (line color, fill, cut action) to decode styling; probes for the partly-inside pre-cut rule, ties and nesting (the cut-order weights are measured, cutline#5); opening a file from the Card Maker rewriter. |

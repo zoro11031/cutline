@@ -409,7 +409,7 @@ MEDIA_BY_ID = {m.id: m for m in MEDIA}
 class Step:
     """One thing to do: write bytes, or read and check them."""
 
-    kind: str                   # "write" | "expect"
+    kind: str                   # "write" | "expect" | "pause" (wait for the operator; nothing is sent)
     data: bytes = b""
     expect: bytes = b""
     timeout_ms: int = 10000
@@ -449,6 +449,10 @@ class CutSettings:
     pass_order: str = "sheet"
     alternate_direction: bool = False
     overcut_mm: float = 0.0
+    # Studio's Software Overcut (Preferences > Advanced, on by default there): each closed contour starts
+    # SOFTWARE_OVERCUT_MM before its start point along its first edge and ends the same distance past it along
+    # its last. Studio 5.0.556.1 USB capture, 2026-12-10: 2 plotter units each way, none on open paths.
+    software_overcut: bool = False
     interior_first: bool = False
     delicate_media: bool = False
     track_enhancing: bool = False
@@ -463,7 +467,7 @@ class CutSettings:
     @property
     def custom_toolpath(self) -> bool:
         return (self.path_order != "design" or self.pass_order != "sheet"
-                or self.alternate_direction or self.overcut_mm != 0
+                or self.alternate_direction or self.overcut_mm != 0 or self.software_overcut
                 or self.interior_first or self.delicate_media)
 
     def clamped(self, device: Device) -> "CutSettings":
@@ -754,7 +758,7 @@ class CutJob:
                           note="park the head"))
         return steps
 
-    def plan_matrix(self, groups, *, wait_between: bool = False) -> list[Step]:
+    def plan_matrix(self, groups, *, wait_between: bool = False, pause_after=()) -> list[Step]:
         """One job that cuts each group of paths with its own settings.
 
         `groups` is a sequence of `(CutSettings, paths)`. The machine is set
@@ -766,6 +770,11 @@ class CutJob:
         Everything else is identical to `plan`, deliberately: a test sheet
         that reached the blade by a different route would not be testing the
         thing you are about to cut with.
+
+        `pause_after` holds the indices of groups the job stops after until
+        the operator resumes, as Studio's Pause does. Studio 5.0.556.1 sends
+        no command for it (USB capture, 2026-12-10), so neither does this: a
+        "pause" step only stops the sender. None follows the last group.
         """
         steps = self._registered_setup(
             groups[0][0] if groups else None,
@@ -773,7 +782,7 @@ class CutJob:
         )
         steps.extend(self._legacy_cut_window())
         all_paths = []
-        for settings, paths in groups:
+        for index, (settings, paths) in enumerate(groups):
             s = settings.clamped(self.device)
             steps.append(Step("write", frame(self._setup_commands(s)),
                               note=(f"force {s.force}, speed {s.speed}, "
@@ -784,6 +793,8 @@ class CutJob:
                               frame(self._path_commands(paths, s)),
                               note=f"{len(paths)} path(s)", pace=True, wait_ready=wait_between))
             all_paths.extend(paths)
+            if index in pause_after and index < len(groups) - 1:
+                steps.append(Step("pause", note=f"Paused after cut group {index + 1}. Resume to continue."))
         steps.append(Step("write", frame(self._trailer_commands(all_paths)),
                           note="park the head"))
         return steps

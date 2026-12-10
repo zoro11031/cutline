@@ -6,7 +6,7 @@ import math
 import re
 import zlib
 
-from . import actions, files, geometry, graphtec, importer, regmarks, template, toolpath, vector_regions
+from . import actions, files, geometry, graphtec, importer, perforation, regmarks, template, toolpath, vector_regions
 from .sticker_assets import Sticker
 
 
@@ -21,7 +21,9 @@ def shape_to_add(tool):
 
 ADD_SHAPE_TIP = "Add the shape tool's shape, or a rectangle, at the center of the page."
 ACTIONS = ("Cut", "Score", "None")
-LINE_STYLES = {"solid": "Solid", "dashed": "Dashed", "dotted": "Dotted"}
+# Every style but Solid cuts as a perforation (perforation.PATTERNS), as in Studio.
+LINE_STYLES = {"solid": "Solid", "dotted": "Dashed 1 mm", "dashed": "Dashed 2.5 mm", "dashed-5": "Dashed 5 mm",
+               "dashed-3-1": "Dashed 3 mm, 1 mm gap", "dash-dot": "Dash Dot"}
 ALL_ACTIONS = "All actions"
 ALIGNMENTS = ("Align Left", "Center Horizontally", "Align Right",
               "Align Top", "Center Vertically", "Align Bottom",
@@ -778,6 +780,11 @@ class Layer:
     holder: int | None = None
     overrides: tuple[tuple[str, int], ...] = ()
     color: str = ""   # "#rrggbb", or "" for the one layer_color gives it
+    # Studio's Cut Edge: the layer's solid Cut objects of one line color send as the outline of their union,
+    # holes kept (Studio 5.0.556.1 USB capture, 2026-12-10).
+    cut_edge: bool = False
+    # Studio's Pause: the job stops after this layer until the operator resumes it.
+    pause_after: bool = False
 
 
 # Illustrator's layer colors, in the order it gives them to new layers.
@@ -818,7 +825,8 @@ def layer_problem(layer) -> str | None:
     if not (isinstance(layer.name, str) and layer.name == layer.name.strip() and
             0 < len(layer.name) <= 100 and "\0" not in layer.name):
         return "A layer needs a name of 1 to 100 characters."
-    if not all(type(value) is bool for value in (layer.visible, layer.locked, layer.cut)):
+    if not all(type(value) is bool for value in (layer.visible, layer.locked, layer.cut, layer.cut_edge,
+                                                  layer.pause_after)):
         return f"Layer {layer.name!r} has an invalid setting."
     if not (isinstance(layer.material, str) and len(layer.material) <= 100 and "\0" not in layer.material):
         return f"Layer {layer.name!r} has an invalid material name."
@@ -865,6 +873,8 @@ def artwork(shapes, width, height, action="Cut", layers=()):
             suffix += 1
         unlayered[action_name] = key
     cutting = {shape.layer.strip() or first for shape in shapes if shape.visible and shape.action == "Cut"}
+    edged = {layer.name for layer in layers if layer.cut_edge}
+    edges = {}   # (layer tuple, stroke): the contours of each object to weld, in first-seen order
     for shape in live_shapes(shapes, layers):
         if not shape.visible or shape.action == "None":
             continue
@@ -876,11 +886,28 @@ def artwork(shapes, width, height, action="Cut", layers=()):
         scored = (SCORE_GROUP,) if shape.action == "Score" and home in cutting - {""} else ()
         layer_tuple = ((base_layer, *scored, actions.HOLDER_SETTINGS[shape.holder])
                        if shape.holder else (base_layer, *scored))
-        for path in shape.paths():
+        if home in edged and shape.action == "Cut" and perforation.pattern(shape.line_style) is None:
+            rings = [path.points for path in shape.paths() if path.closed]
+            if rings:
+                edges.setdefault((layer_tuple, shape.stroke), []).append(rings)
+            paths.extend(replace(path, layer=layer_tuple) for path in shape.paths() if not path.closed)
+            continue
+        for path in drawn_paths(shape):
             paths.append(replace(path, layer=layer_tuple))
+    for (layer_tuple, stroke), objects in edges.items():
+        label = f"Cut Edge|{stroke}" if stroke else "Cut Edge"
+        paths.extend(template.CutPath(ring, closed=True, label=label, layer=layer_tuple)
+                     for ring in vector_regions.modify("Weld", objects))
     return importer.Imported(tuple(paths), width, height,
                              "Template editor", "editor coordinates in millimeters",
                              page_size_mm=(width, height), use_document_page=True)
+
+
+def drawn_paths(shape):
+    """The paths a shape cuts: its outline, or its dashes for a dashed line style."""
+    if perforation.pattern(shape.line_style) is None:
+        return shape.paths()
+    return tuple(perforation.perforate_all(shape.paths(), shape.line_style))
 
 
 DEFAULT_LAYER = "Layer 1"
@@ -1110,6 +1137,10 @@ def layer_summary(layer):
         parts.append(f"holder {layer.holder}")
     if layer.overrides:
         parts.append(actions.describe_overrides(layer.overrides))
+    if layer.cut_edge:
+        parts.append("Cut Edge")
+    if layer.pause_after:
+        parts.append("pause after")
     return " · ".join(parts)
 
 
@@ -1178,7 +1209,8 @@ def send_defaults(project, drawing):
 
 def send_overrides(project, drawing):
     """The overrides each of Send's layer groups carries from its project layer."""
-    by_name = {layer.name: layer.overrides for layer in project.layers if layer.overrides}
+    by_name = {layer.name: layer.overrides + (((actions.PAUSE_AFTER, 1),) if layer.pause_after else ())
+               for layer in project.layers if layer.overrides or layer.pause_after}
     labels = set(actions.HOLDER_SETTINGS.values())
     return {key: by_name[name] for key in actions.group_paths(drawing.paths, "layer")
             if (name := _layer_of(key, labels)) in by_name and not key.endswith(f" / {SCORE_GROUP}")}
@@ -1363,11 +1395,11 @@ def project_document(project):
     if project.guides:
         document["guides"] = [list(g) for g in project.guides]
     if project.layers:
-        # A layer's color is written only when set, so a design without one stays readable where layers
-        # had no colors.
+        # A layer's color, Cut Edge and pause are written only when set, so a design without them stays
+        # readable by versions that lacked them.
         document["layers"] = [{key: value for key, value in dict(
             asdict(layer), overrides=[list(pair) for pair in layer.overrides]).items()
-            if key != "color" or value} for layer in project.layers]
+            if key not in ("color", "cut_edge", "pause_after") or value} for layer in project.layers]
     return document
 
 
