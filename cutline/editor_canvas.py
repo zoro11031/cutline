@@ -65,6 +65,39 @@ def draw_strokes(context, strokes):
     context.stroke()
 
 
+def rounded_rectangle(cr, x, y, width, height, radius):
+    radius = max(0.0, min(radius, width / 2, height / 2))
+    cr.new_sub_path()
+    cr.arc(x + width - radius, y + radius, radius, -math.pi / 2, 0)
+    cr.arc(x + width - radius, y + height - radius, radius, 0, math.pi / 2)
+    cr.arc(x + radius, y + height - radius, radius, math.pi / 2, math.pi)
+    cr.arc(x + radius, y + radius, radius, math.pi, 3 * math.pi / 2)
+    cr.close_path()
+
+
+def draw_icon(context, tool):
+    """Draw a Tool's icon in the context's colour, on the 24-unit grid: its strokes
+    with a round pen of each stroke's width, then its solid parts."""
+    context.set_line_cap(cairo.LINE_CAP_ROUND)
+    context.set_line_join(cairo.LINE_JOIN_ROUND)
+    for stroke, width in tool.pens():
+        context.set_line_width(width)
+        draw_strokes(context, (stroke,))
+    source = context.get_source()
+    for polygon, alpha in tool.fills:
+        context.push_group()
+        context.set_source(source)
+        (first, *rest) = polygon
+        context.move_to(*first)
+        for point in rest:
+            context.line_to(*point)
+        context.close_path()
+        context.fill()
+        context.pop_group_to_source()
+        context.paint_with_alpha(alpha)
+        context.set_source(source)
+
+
 def _grid(cr, width, height, spacing):
     for index in range(1, math.ceil(width / spacing)):
         x = index * spacing
@@ -177,6 +210,15 @@ class DesignCanvas(Gtk.DrawingArea):
         self.show_zoom()
         self.queue_draw()
 
+    def center_page(self):
+        """Keep the zoom; bring the page to the middle of the view."""
+        project = self.editor.project
+        mat = self.editor.mat_size if self.editor.show_mat.get_active() else None
+        w, h = (max(a, b) for a, b in zip((project.width, project.height), mat or (0, 0)))
+        _x, _y, scale = self.viewport(self.get_width(), self.get_height())
+        self.pan = ((w - project.width) * scale / 2, (h - project.height) * scale / 2)
+        self.queue_draw()
+
     def fit_page(self):
         project = self.editor.project
         self._fit_box(0, 0, project.width, project.height, pad_ratio=0.05)
@@ -241,8 +283,9 @@ class DesignCanvas(Gtk.DrawingArea):
         cr.set_source_rgba(1, 1, 1, 1 - reveal)
         cr.rectangle(0, 0, w, h)
         cr.fill_preserve()
-        cr.set_source_rgb(0.68, 0.71, 0.74)
-        cr.set_line_width(0.8 / scale)
+        # The page's thin accent border, as the Craft apps draw it.
+        cr.set_source_rgb(*appearance.rgb(appearance.canvas_colors(dark)['page_border']))
+        cr.set_line_width(1.2 / scale)
         cr.stroke()
         if editor.print_border.get_active():
             margin = editor.print_margin.get_value()
@@ -483,8 +526,9 @@ class DesignCanvas(Gtk.DrawingArea):
     def draw_mat(cr, width, height, scale, show_grid=True):
         pad = 15
         colors = appearance.canvas_colors(Adw.StyleManager.get_default().get_dark())
+        # The mat as the Craft apps draw it: a rounded light-grey board.
         cr.set_source_rgb(*appearance.rgb(colors['mat']))
-        cr.rectangle(-pad, -pad, width + 2 * pad, height + 2 * pad)
+        rounded_rectangle(cr, -pad, -pad, width + 2 * pad, height + 2 * pad, appearance.METRICS['mat_radius'])
         cr.fill()
         cr.set_source_rgb(*appearance.rgb(colors['mat_edge']))
         cr.set_line_width(1 / scale)

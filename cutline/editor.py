@@ -16,7 +16,7 @@ from .design_tools import (ALIGNMENT_ROWS, CLICK_PATH_TOOLS, COMMAND_ICONS, OBJE
                            HANDLE_ROTATE_MODES, HANDLE_SCALE_MODES, RotationHandle, constrain_angle, contextual_hint, radius_at, radius_handle,
                            rotation_handle, scale_from_corner, segment_measurement, stretch_factor)
 from .desktop_help import CONTROL_HELP
-from .editor_canvas import DesignCanvas, draw_strokes
+from .editor_canvas import DesignCanvas, draw_icon, draw_strokes
 from .editor_model import (ACTIONS, ALIGNMENTS,
                            History, Registration, Shape,
                            load_project, save_project)
@@ -55,10 +55,7 @@ def draw_tool_icon(area, context, width, height, tool):
     scale = min(width, height, 24) / 24
     context.translate((width - 24 * scale) / 2, (height - 24 * scale) / 2)
     context.scale(scale, scale)
-    context.set_line_width(1.75)
-    context.set_line_cap(cairo.LINE_CAP_ROUND)
-    context.set_line_join(cairo.LINE_JOIN_ROUND)
-    draw_strokes(context, tool.strokes)
+    draw_icon(context, tool)
 
 
 def design_icon_button(tool, *, toggle=False, size=36, icon_size=20):
@@ -169,7 +166,7 @@ class GtkToolStrip(Gtk.Box):
             command.connect("clicked", lambda _button, name=tool.name: self.choose(menu, name))
             self.choices[tool.name] = command
             choices.append(command)
-        arrow = Gtk.MenuButton(icon_name="pan-end-symbolic", direction=Gtk.ArrowType.RIGHT,
+        arrow = Gtk.MenuButton(child=tool_image(COMMAND_ICONS["expand"], 12), direction=Gtk.ArrowType.RIGHT,
                                css_classes=["flat", "scc-tool-flyout"], tooltip_text=title)
         arrow.update_property([Gtk.AccessibleProperty.LABEL], [title])
         arrow.set_popover(menu)
@@ -344,12 +341,12 @@ class DesignWorkspace:
             item.connect('clicked', lambda _b, fn=cb: (fit_popover.popdown(), fn()))
             fit_list.append(item)
         fit_popover.set_child(fit_list)
-        fit_button = Gtk.MenuButton(child=tool_image(COMMAND_ICONS['fit'], 18), css_classes=['flat'],
+        fit_button = Gtk.MenuButton(label='Fit', css_classes=['scc-pill'],
                                     popover=fit_popover, tooltip_text='Fit view (Page, Mat, Selection)')
-        fit_button.set_size_request(30, 30)
         fit_button.update_property([Gtk.AccessibleProperty.LABEL], ['Fit to view'])
         zoom, self.zoom_readout = zoom_controls(lambda factor: self.canvas.zoom_by(factor),
-                                                lambda: self.fit(None), fit_button=fit_button)
+                                                lambda: self.fit(None), fit_button=fit_button,
+                                                center=lambda: self.canvas.center_page())
         self.tools = TOOL_NAMES
         self.tool = GtkToolStrip(changed=self.tool_changed)
         self.tool.add_css_class('scc-design-rail')
@@ -796,7 +793,7 @@ class DesignWorkspace:
         self.add_button.update_property([Gtk.AccessibleProperty.LABEL], ['Add Shape'])
         self.add_button.connect('clicked', self.add_shape)
         header.append(self.add_button)
-        options = Gtk.MenuButton(icon_name='view-more-symbolic', tooltip_text='Object options',
+        options = Gtk.MenuButton(child=tool_image(COMMAND_ICONS['more'], 16), tooltip_text='Object options',
                                  css_classes=['flat'])
         options.update_property([Gtk.AccessibleProperty.LABEL], ['Object options'])
         menu = Gtk.Popover()
@@ -2572,13 +2569,13 @@ class DesignWorkspace:
                 box = Gtk.Box(spacing=4, margin_top=2, margin_bottom=2, margin_start=4, margin_end=6,
                               tooltip_text=label + (' · Locked' if all_locked else ''))
                 box.append(color_stripe(color))
-                expander = Gtk.Button(icon_name='pan-end-symbolic' if collapsed else 'pan-down-symbolic',
+                expander = Gtk.Button(child=tool_image(COMMAND_ICONS['expand' if collapsed else 'collapse'], 14),
                                       css_classes=['flat', 'scc-object-visibility'],
                                       tooltip_text='Expand group' if collapsed else 'Collapse group')
                 expander.update_property([Gtk.AccessibleProperty.LABEL],
                                          [f"{'Expand' if collapsed else 'Collapse'} Group {gid}"])
                 expander.connect('clicked', lambda _b, group_id=gid: self.toggle_group_collapsed(group_id))
-                visible = Gtk.ToggleButton(icon_name='view-reveal-symbolic' if any_visible else 'view-conceal-symbolic',
+                visible = Gtk.ToggleButton(child=tool_image(COMMAND_ICONS['visibility' if any_visible else 'visibility_off'], 14),
                                            active=any_visible, css_classes=['flat', 'scc-object-visibility'])
                 visible.update_property([Gtk.AccessibleProperty.LABEL], [f'Visibility of Group {gid}'])
                 visible.connect('toggled', lambda button, group_members=members:
@@ -2613,7 +2610,7 @@ class DesignWorkspace:
             box = Gtk.Box(spacing=4, margin_top=2, margin_bottom=2, margin_start=4, margin_end=6,
                           tooltip_text=f'{name}\n{tooltip}' + (' · Locked' if obj.locked else '') + layer_note)
             box.append(color_stripe(color))
-            visible = Gtk.ToggleButton(icon_name='view-reveal-symbolic' if obj.visible else 'view-conceal-symbolic',
+            visible = Gtk.ToggleButton(child=tool_image(COMMAND_ICONS['visibility' if obj.visible else 'visibility_off'], 14),
                                        active=obj.visible, css_classes=['flat', 'scc-object-visibility'])
             visible.update_property([Gtk.AccessibleProperty.LABEL], [f'Visibility of {name}'])
             visible.set_tooltip_text('Hide object' if obj.visible else 'Show object')
@@ -2662,14 +2659,14 @@ class DesignWorkspace:
         box = Gtk.Box(spacing=4, margin_top=2, margin_bottom=2, margin_start=4, margin_end=6,
                       tooltip_text=f'{name} · {editor_model.layer_summary(layer)}\n'
                                    'Double-click for Layer Options; drag objects onto it to move them here')
-        expander = Gtk.Button(icon_name='pan-end-symbolic' if collapsed else 'pan-down-symbolic',
+        expander = Gtk.Button(child=tool_image(COMMAND_ICONS['expand' if collapsed else 'collapse'], 14),
                               css_classes=['flat', 'scc-object-visibility'],
                               tooltip_text='Expand layer' if collapsed else 'Collapse layer')
         expander.update_property([Gtk.AccessibleProperty.LABEL], [f"{'Expand' if collapsed else 'Collapse'} layer {name}"])
         expander.connect('clicked', lambda *_: (self.collapsed_layers.symmetric_difference_update({name}),
                                                 self.refresh_objects(self.selected_indices())))
         box.append(color_stripe(editor_model.layer_color(layer)))
-        visible = Gtk.ToggleButton(icon_name='view-reveal-symbolic' if layer.visible else 'view-conceal-symbolic',
+        visible = Gtk.ToggleButton(child=tool_image(COMMAND_ICONS['visibility' if layer.visible else 'visibility_off'], 14),
                                    active=layer.visible, css_classes=['flat', 'scc-object-visibility'],
                                    tooltip_text='Hide layer' if layer.visible else 'Show layer')
         visible.update_property([Gtk.AccessibleProperty.LABEL], [f'Visibility of layer {name}'])

@@ -14,21 +14,25 @@ class TestContrast(unittest.TestCase):
         self.assertGreaterEqual(appearance.contrast("#767676", "#ffffff"), 4.5)
         self.assertLess(appearance.contrast("#777777", "#ffffff"), 4.5)
 
-    def test_every_text_colour_the_dark_theme_introduces_reads_at_4_5_to_1(self):
-        for text, background in appearance.DARK_TEXT_PAIRS:
-            with self.subTest(text=text, background=background):
-                ratio = appearance.contrast(appearance.DARK[text], appearance.DARK[background])
-                self.assertGreaterEqual(ratio, 4.5, f"{text} on {background} is only {ratio:.2f}:1")
+    def test_every_text_colour_each_theme_introduces_reads_at_4_5_to_1(self):
+        for theme, colors in appearance.THEME_COLORS.items():
+            for text, background in appearance.TEXT_PAIRS:
+                with self.subTest(theme=theme, text=text, background=background):
+                    ratio = appearance.contrast(colors[text], colors[background])
+                    self.assertGreaterEqual(ratio, 4.5, f"{theme}: {text} on {background} is only {ratio:.2f}:1")
 
-    def test_every_control_edge_the_dark_theme_introduces_reads_at_3_to_1(self):
-        for edge, background in appearance.DARK_BOUNDARY_PAIRS:
-            with self.subTest(edge=edge, background=background):
-                ratio = appearance.contrast(appearance.DARK[edge], appearance.DARK[background])
-                self.assertGreaterEqual(ratio, 3.0, f"{edge} on {background} is only {ratio:.2f}:1")
+    def test_every_control_edge_each_theme_introduces_reads_at_3_to_1(self):
+        for theme, colors in appearance.THEME_COLORS.items():
+            for edge, background in appearance.BOUNDARY_PAIRS:
+                with self.subTest(theme=theme, edge=edge, background=background):
+                    ratio = appearance.contrast(colors[edge], colors[background])
+                    self.assertGreaterEqual(ratio, 3.0, f"{theme}: {edge} on {background} is only {ratio:.2f}:1")
 
     def test_the_pairs_cover_every_text_colour(self):
-        texts = {name for name in appearance.DARK if "text" in name or name == "accent_link"}
-        self.assertEqual(texts, {text for text, _background in appearance.DARK_TEXT_PAIRS})
+        for colors in appearance.THEME_COLORS.values():
+            texts = {name for name in colors if "text" in name or name == "accent_link"}
+            self.assertEqual(texts, {text for text, _background in appearance.TEXT_PAIRS})
+            self.assertEqual(set(colors), set(appearance.DARK), "both themes name the same colours")
 
     def test_text_on_the_blue_accent_is_black_because_white_falls_short(self):
         accent = appearance.DARK["accent"]
@@ -43,6 +47,23 @@ class TestThemeColours(unittest.TestCase):
         self.assertEqual(appearance.DARK["panel"], "#323232")
         self.assertEqual(appearance.DARK["ground"], "#1e1e1e")
         self.assertEqual(appearance.DARK["accent"], "#378ef0")
+
+    def test_light_is_built_from_stencilcrafts_light_tokens_with_a_blue_accent(self):
+        # StencilCraft's light theme file: panel F3F5F8 on background E6E9EE, raised and
+        # sunken surfaces white, text 1B1F27, muted text 58606E.
+        light = appearance.LIGHT
+        self.assertEqual((light["panel"], light["header"], light["ground"], light["raised"]),
+                         ("#f3f5f8", "#e6e9ee", "#ffffff", "#ffffff"))
+        self.assertEqual((light["text"], light["dim_text"]), ("#1b1f27", "#58606e"))
+        red, green, blue = appearance.rgb(light["accent"])
+        self.assertGreater(blue, max(red, green), "a blue accent, as Dark's, not their coral")
+
+    def test_the_metrics_are_compact_and_their_pills_fit_their_controls(self):
+        metrics = appearance.METRICS
+        self.assertLessEqual(metrics["control"], 28)
+        self.assertLess(metrics["pill"], metrics["control"] / 2, "Qt drops a radius over half the height")
+        self.assertLess(metrics["control_small"], metrics["control"])
+        self.assertLess(metrics["rail"], 48)
 
     def test_the_canvas_surroundings_follow_the_theme(self):
         # The same notes: a 646464 pasteboard and E0E0E0 mat in dark, DFE3E9 and F3F5F8 in light.

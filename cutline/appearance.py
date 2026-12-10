@@ -1,10 +1,12 @@
-"""Cutline's themes and the colours they bring, shared by both frontends.
+"""Cutline's themes, the colours they bring and the compact metrics of the Craft
+look, shared by both frontends.
 
-Dark follows the Craft apps' dark look: charcoal panels on a darker ground
-with a blue accent. Light and System keep the toolkit's own light palette or
-the desktop's. A theme changes only window chrome, panels and the canvas
-around the page (the pasteboard and the cutting mat); design objects and cut
-lines keep their colours in every theme.
+Dark follows the Craft apps' dark look: charcoal panels on a darker ground with
+a blue accent. Light is built from StencilCraft's light tokens with a blue
+accent of its own, so the two themes agree. System keeps the desktop's look. A
+theme changes only window chrome, panels and the canvas around the page (the
+pasteboard, the cutting mat, the page's border); design objects, cut lines and
+registration marks keep their colours in every theme.
 """
 
 from .config import DEFAULT_THEME, THEMES  # noqa: F401 - the names the frontends offer
@@ -25,24 +27,63 @@ DARK = {
     "control_edge": "#8c8c8c", # the edge of an unticked check box or radio button
 }
 
-# Control boundaries the Dark theme draws, which need WCAG's 3:1 against what
-# they sit on: a box on a panel, a field or a popup.
-DARK_BOUNDARY_PAIRS = (("control_edge", "panel"), ("control_edge", "ground"), ("control_edge", "raised"),
-                       ("accent", "panel"), ("accent", "ground"))
-
-# Around the page: the pasteboard and the cutting mat, for a dark or a light window.
-CANVAS = {
-    True: {"pasteboard": "#646464", "mat": "#e0e0e0", "mat_grid": "#b4b4b4", "mat_edge": "#8a8a8a"},
-    False: {"pasteboard": "#dfe3e9", "mat": "#f3f5f8", "mat_grid": "#cbd2da", "mat_edge": "#aab3bd"},
+# The Light theme, from StencilCraft's light tokens (panel F3F5F8 on E6E9EE,
+# white fields, text 1B1F27, muted 58606E). Their coral accent becomes a blue
+# dark enough for white text, and their control edge (C3C9D3, under 1.6:1 on
+# the panel) a grey that reaches 3:1.
+LIGHT = {
+    "panel": "#f3f5f8",
+    "ground": "#ffffff",
+    "header": "#e6e9ee",
+    "raised": "#ffffff",
+    "edge": "#d0d5dd",
+    "text": "#1b1f27",
+    "dim_text": "#58606e",
+    "accent": "#0f6ad8",
+    "accent_text": "#ffffff",
+    "accent_link": "#0f6ad8",
+    "control_edge": "#7d8696",
 }
 
-# Every (text, background) pair the Dark theme introduces; each must reach
-# WCAG's 4.5:1 for body text.
-DARK_TEXT_PAIRS = (
+THEME_COLORS = {"Dark": DARK, "Light": LIGHT}
+
+# Every (text, background) pair a theme introduces; each must reach WCAG's
+# 4.5:1 for body text. Icons are drawn in the text colours, so these cover them.
+TEXT_PAIRS = (
     ("text", "panel"), ("text", "ground"), ("text", "header"), ("text", "raised"),
     ("dim_text", "panel"), ("dim_text", "ground"), ("dim_text", "raised"),
     ("accent_text", "accent"), ("accent_link", "panel"), ("accent_link", "ground"),
 )
+
+# Control boundaries a theme draws, which need WCAG's 3:1 against what they sit
+# on: a box on a panel, a field or a popup, and the accent's own edge.
+BOUNDARY_PAIRS = (("control_edge", "panel"), ("control_edge", "ground"), ("control_edge", "raised"),
+                  ("accent", "panel"), ("accent", "ground"))
+
+# Around the page: the pasteboard, the cutting mat (a rounded board) and the
+# page's thin border, for a dark or a light window.
+CANVAS = {
+    True: {"pasteboard": "#646464", "mat": "#e0e0e0", "mat_grid": "#b4b4b4", "mat_edge": "#8a8a8a",
+           "page_border": DARK["accent"]},
+    False: {"pasteboard": "#dfe3e9", "mat": "#f3f5f8", "mat_grid": "#cbd2da", "mat_edge": "#aab3bd",
+            "page_border": LIGHT["accent"]},
+}
+
+# The Craft apps' compact chrome, in logical pixels and points: small text, low
+# controls, pill buttons and hairline dividers.
+METRICS = {
+    "text_pt": 9.0,            # body text
+    "control": 26,             # buttons, fields and choosers
+    "control_small": 22,       # segmented switches, status-bar pills, tab strips
+    "radius": 4,               # fields and panels
+    "pill": 11,                # buttons: just under half the control height (Qt drops a larger radius)
+    "spacing": 6,
+    "hairline": 1,
+    "rail": 40,                # the tool rail's width
+    "rail_button": 32,
+    "rail_icon": 18,
+    "mat_radius": 6,           # the cutting mat's corners, in millimetres on the canvas
+}
 
 
 def canvas_colors(dark):

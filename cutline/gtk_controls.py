@@ -1,5 +1,7 @@
 """Small native controls shared by the GTK workspaces."""
 
+import math
+
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 
 from . import config
@@ -8,7 +10,8 @@ from . import config
 def workspace_header(design, send, *, active):
     header = Adw.HeaderBar()
     header.set_title_widget(Adw.WindowTitle(title="Cutline"))
-    switch = Gtk.Box(spacing=4)
+    # A compact segmented control, as the Craft apps switch modes.
+    switch = Gtk.Box(spacing=0, css_classes=["linked", "scc-segmented"], valign=Gtk.Align.CENTER)
     buttons = []
     for name, callback in (("Design", design), ("Send", send)):
         # A toggle, so assistive technology hears which workspace is current.
@@ -31,19 +34,61 @@ def workspace_tools(**properties):
     return Gtk.Box(spacing=8, **properties)
 
 
-def zoom_controls(zoom_by, fit, *, fit_button=None):
+class ZoomLevel(Gtk.Label):
+    """The zoom percentage. Setting it moves the zoom slider beside it, so the two agree."""
+
+    def __init__(self, scale):
+        super().__init__(label="100%", width_chars=5)
+        self.scale = scale
+        self.syncing = False
+
+    def set_label(self, text):
+        super().set_label(text)
+        try:
+            percent = float(text.rstrip("%"))
+        except ValueError:
+            return
+        self.syncing = True
+        self.scale.set_value(math.log10(max(ZOOM_RANGE[0], min(ZOOM_RANGE[1], percent))))
+        self.syncing = False
+
+    def percent(self):
+        try:
+            return max(1.0, float(self.get_label().rstrip("%")))
+        except ValueError:
+            return 100.0
+
+
+ZOOM_RANGE = (10, 1000)   # the slider's range, in percent, on a log scale
+
+
+def zoom_controls(zoom_by, fit, *, fit_button=None, center=None):
+    """The Craft apps' zoom strip: Fit and Center pills, then − slider + and the percentage."""
     box = Gtk.Box(spacing=4)
-    level = Gtk.Label(label="100%", width_chars=5)
-    for label, tip, action in (("−", "Zoom out", lambda: zoom_by(0.8)),
-                               ("+", "Zoom in", lambda: zoom_by(1.25))):
-        widget = Gtk.Button(label=label, tooltip_text=tip)
-        widget.connect("clicked", lambda _button, call=action: call())
-        box.append(widget)
-    box.insert_child_after(level, box.get_first_child())
     if fit_button is None:
-        fit_button = Gtk.Button(label="Fit", tooltip_text="Fit to view")
+        fit_button = Gtk.Button(label="Fit", tooltip_text="Fit to view", css_classes=["scc-pill"])
         fit_button.connect("clicked", lambda _button: fit())
     box.append(fit_button)
+    if center is not None:
+        center_button = Gtk.Button(label="Center", tooltip_text="Center the page", css_classes=["scc-pill"])
+        center_button.connect("clicked", lambda _button: center())
+        box.append(center_button)
+    scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, *(math.log10(v) for v in ZOOM_RANGE), 0.01)
+    scale.set_draw_value(False)
+    scale.set_size_request(110, -1)
+    scale.update_property([Gtk.AccessibleProperty.LABEL], ["Zoom"])
+    level = ZoomLevel(scale)
+    scale.connect("value-changed", lambda widget: None if level.syncing else
+                  zoom_by(10 ** widget.get_value() / level.percent()))
+    for label, tip, action in (("−", "Zoom out", lambda: zoom_by(0.8)), (None, None, None),
+                               ("+", "Zoom in", lambda: zoom_by(1.25))):
+        if label is None:
+            box.append(scale)
+            continue
+        widget = Gtk.Button(label=label, tooltip_text=tip, css_classes=["flat", "scc-zoom-step"])
+        widget.connect("clicked", lambda _button, call=action: call())
+        box.append(widget)
+    box.append(level)
     return box, level
 
 

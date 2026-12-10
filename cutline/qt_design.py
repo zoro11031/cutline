@@ -12,7 +12,7 @@ from pathlib import Path
 from PySide6.QtCore import QEvent, QSignalBlocker, QPointF, QRect, QRectF, QSize, Qt, Signal, QTimer
 from PySide6.QtGui import (QAction, QBrush, QColor, QIcon, QImage, QKeySequence, QLinearGradient, QPainter, QPainterPath, QPen,
                            QPixmap, QPolygonF, QTransform)
-from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QApplication, QCheckBox, QColorDialog, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
+from PySide6.QtWidgets import (QPushButton, QAbstractButton, QAbstractItemView, QApplication, QCheckBox, QColorDialog, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
                                QFileDialog, QFormLayout, QFrame, QGridLayout, QHBoxLayout, QInputDialog, QLabel, QLayout, QLineEdit, QListWidget,
                                QListWidgetItem, QMenu, QMessageBox, QPlainTextEdit, QSizePolicy, QSpinBox, QSplitter,
                                QStackedWidget, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QToolButton, QVBoxLayout, QWidget, QWidgetAction)
@@ -30,7 +30,7 @@ from .qt_canvas import (SheetView, ZoomControls, draw_contours, draw_feed_arrow,
                         draw_path, pen, rect)
 from .qt_controls import (ColorSwatch, DesignIconButton, DockPanel, Inspector, OriginGrid, Tasks, ToggleSwitch,
                           ToolStrip, UI_TOKENS, accent_color, bar, button, design_divider, design_icon,
-                          footer_bar_widget, icon_outline, rail_scroll, ribbon_button, set_choices, styled_label,
+                          footer_bar_widget, icon_outline, paint_icon, rail_scroll, ribbon_button, set_choices, styled_label,
                           workspace_header, workspace_layout)
 
 FILL_KINDS = {"colour": "Color", "gradient": "Gradient", "pattern": "Pattern"}
@@ -85,9 +85,7 @@ class ObjectRowDelegate(QStyledItemDelegate):
         scale = size / 24.0
         painter.translate(area.center().x() - 12 * scale, area.center().y() - 12 * scale)
         painter.scale(scale, scale)
-        painter.setPen(QPen(color, 1.75, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
-        painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.drawPath(icon_outline(tool.strokes))
+        paint_icon(painter, tool, color)
         painter.restore()
 
     def paint(self, painter, option, index):
@@ -796,6 +794,12 @@ class Canvas(SheetView):
         if not self.page_bounds.isEmpty():
             self._fit_target(self.page_bounds, mark_fitted=True)
 
+    def center_page(self):
+        """Keep the zoom; bring the page to the middle of the view."""
+        project = self.design.project
+        self.centerOn(QRectF(0, 0, project.width, project.height).center())
+        self.fitted = False
+
     def fit_page(self):
         project = self.design.project
         page = QRectF(0, 0, project.width, project.height)
@@ -829,11 +833,17 @@ class Canvas(SheetView):
         scene.clear()
         if mat_visible:
             colors = appearance.canvas_colors(self.palette().window().color().lightnessF() <= 0.5)
-            scene.addRect(mat.adjusted(-8, -13, 8, 8), pen(colors["mat_edge"]), QBrush(QColor(colors["mat"])))
+            # The mat as the Craft apps draw it: a rounded light-grey board, its feed arrow in the top rim.
+            board = QPainterPath()
+            radius = appearance.METRICS["mat_radius"]
+            board.addRoundedRect(mat.adjusted(-8, -13, 8, 8), radius, radius)
+            scene.addPath(board, QPen(Qt.PenStyle.NoPen), QBrush(QColor(colors["mat"])))
+            scene.addRect(mat, pen(colors["mat_edge"]))
             if editor.show_mat_grid.isChecked():
                 self.grid(scene, mat, 25.4, colors["mat_grid"])
             draw_feed_arrow(scene, mat.width(), "#535e68")
         draw_paper(scene, page, shadow=not mat_visible,
+                   border=appearance.canvas_colors(self.palette().window().color().lightnessF() <= 0.5)["page_border"],
                    reveal=editor.reveal_mat.value() if mat_visible and hasattr(editor, "reveal_mat") else 0)
         if editor.print_border.isChecked():
             margin = editor.print_margin.value()
@@ -1741,7 +1751,7 @@ class Design(QWidget):
         workspace = QHBoxLayout()
         workspace.setContentsMargins(0, 0, 0, 0)
         workspace.setSpacing(0)
-        self.tool_scroll = rail_scroll(self.tool, 48)
+        self.tool_scroll = rail_scroll(self.tool, appearance.METRICS["rail"])
         workspace.addWidget(self.tool_scroll)
         panes = self.panes = QSplitter(Qt.Orientation.Horizontal)
         panes.setChildrenCollapsible(False)
@@ -1795,7 +1805,7 @@ class Design(QWidget):
         footer_column.addWidget(self.export_requirement)
         footer = QHBoxLayout()
         footer.setContentsMargins(0, 0, 0, 0)
-        footer.setSpacing(8)
+        footer.setSpacing(appearance.METRICS["spacing"])
         footer_column.addLayout(footer)
         footer.addWidget(self.tool_hint, 1)
         self.status = styled_label(role="body")
@@ -1822,7 +1832,7 @@ class Design(QWidget):
         self.unit_button.activated.connect(lambda _index: self.set_unit(self.unit_button.currentData()))
         for widget in (self.option_snap, self.option_grid, self.unit_button):
             footer.addWidget(widget)
-        self.fit_button = DesignIconButton(COMMAND_ICONS["fit"], size=28, icon_size=16)
+        self.fit_button = QPushButton("Fit")
         self.fit_button.setToolTip("Fit view (click for menu: Fit to Page, Fit to Mat, Fit to Selection)")
         self.fit_menu = QMenu(self.fit_button)
         self.fit_menu.addAction("Fit to Page\tCtrl+0", self.canvas.fit_page)
@@ -1832,7 +1842,6 @@ class Design(QWidget):
         self.fit_menu.addAction(self.page_focus)
         self.fit_menu.addAction("Fit All", self.canvas.fit)
         self.fit_button.setMenu(self.fit_menu)
-        self.fit_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         self.zoom = ZoomControls(self.canvas, fit_button=self.fit_button)
         footer.addWidget(self.zoom)
         self.trace_next_button = button("Trace and Bleed…", self.trace_next_sticker, primary=True)

@@ -1,5 +1,6 @@
 """GUI handlers and a display-backed Design button smoke test."""
 from dataclasses import replace
+import math
 import os
 import tempfile
 from pathlib import Path
@@ -531,14 +532,20 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertNotIn('378ef0', gui._THEME_PROVIDER[gui.Gdk.Display.get_default()].to_string())
 
     def test_dark_check_buttons_show_their_box_ticked_or_not(self):
+        self.check_buttons_show_their_box('Dark')
+
+    def test_light_check_buttons_show_their_box_ticked_or_not(self):
+        self.check_buttons_show_their_box('Light')
+
+    def check_buttons_show_their_box(self, theme):
         """A ticked box is filled with the accent and an unticked one has an edge,
-        both at 3:1 or more against the Dark panel, and the tick reads on the fill."""
+        both at 3:1 or more against the theme's panel, and the tick reads on the fill."""
         from cutline import appearance
         if not gui.Gtk.init_check() or gui.Gdk.Display.get_default() is None:
             self.skipTest('a display is required to create GTK widgets')
         gui.Adw.init()
         self.addCleanup(gui.apply_theme, 'System')
-        gui.apply_theme('Dark')
+        gui.apply_theme(theme)
         window = gui.Gtk.Window(default_width=200, default_height=170)
         self.addCleanup(window.destroy)
         column = gui.Gtk.Box(orientation=gui.Gtk.Orientation.VERTICAL, spacing=6, margin_start=12, margin_top=12)
@@ -566,7 +573,7 @@ class TestDesignWorkspace(unittest.TestCase):
             return '#%02x%02x%02x' % image.getpixel((x, y))
 
         panel = colour(min(width, window.get_width()) - 12, 6)   # top right, clear of every control
-        self.assertEqual(panel, appearance.DARK['panel'])
+        self.assertEqual(panel, appearance.THEME_COLORS[theme]['panel'])
         for name, button in buttons:
             indicator = button.get_first_child()   # the check or radio node, before the label
             placed, box = indicator.compute_bounds(window)
@@ -580,6 +587,28 @@ class TestDesignWorkspace(unittest.TestCase):
         spots = [colour(x, y) for x in range(int(box.get_x()), int(box.get_x() + box.get_width()))
                  for y in range(int(box.get_y()), int(box.get_y() + box.get_height()))]
         self.assertGreaterEqual(max(appearance.contrast(spot, fill) for spot in spots), 4.5, 'the tick reads')
+
+    def test_the_zoom_slider_and_percentage_agree_and_center_keeps_the_zoom(self):
+        win = self.make_window()
+        win.set_default_size(1200, 800)
+        win.present()
+        win.on_edit_template()
+        design = win.design
+        context = gui.GLib.MainContext.default()
+        for _ in range(200):
+            context.iteration(False)
+        level = design.zoom_readout
+        design.canvas.zoom_by(2)
+        percent = level.percent()
+        # The slider sits on a log scale: log10 of the percentage shown beside it.
+        self.assertAlmostEqual(level.scale.get_value(), math.log10(percent), places=2)
+        level.scale.set_value(math.log10(percent * 2))
+        self.assertAlmostEqual(level.percent() / percent, 2, delta=0.05)
+        before = level.percent()
+        design.canvas.pan = (37.0, -12.0)
+        design.canvas.center_page()
+        self.assertEqual(level.percent(), before, 'Center keeps the zoom')
+        self.assertNotEqual(design.canvas.pan, (37.0, -12.0))
 
     def test_add_shape_works_with_the_default_select_tool(self):
         from cutline import editor_model

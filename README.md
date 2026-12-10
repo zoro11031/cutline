@@ -44,7 +44,7 @@ own projects. It's a hobby project, and I'm sharing it so others can use it too.
 - Press **Play** to watch a simulated cut at 0.25× to 16×, or drag the
   scrubber to any point in it.
 - Color the cuts by order, by pass, or by tool and settings, and click a
-  path's box in the key to hide it or show it again.
+  path's eye in the key to hide it or show it again.
 
 ![The Tool Path view part-way through an eight-card sheet](screenshots/tool-path.png)
 
@@ -112,6 +112,12 @@ Thanks to Alan Cha for the card layouts and cutting guides, and to the
 Discord community for sharing what works.
 [Silhouette Card Maker](https://alan-cha.github.io/silhouette-card-maker/) ·
 [Silhouette Card Makers Discord](https://discord.gg/jhsKmAgbXc)
+
+Cutline's icons are those of the ArtCraft Craft apps: VectorCraft's own icons
+(MIT OR Apache-2.0, © VectorCraft contributors) and the
+[Lucide](https://lucide.dev) icons VectorCraft uses (ISC), carried as data in
+`cutline/icons.py`. `cutline/icons-NOTICE.txt` lists each one's source and
+keeps both licences. Cutline is not affiliated with ArtCraft.
 
 Cutline is an independent project, unaffiliated with Silhouette America.
 It's licensed under the [GNU GPL v3](LICENSE).

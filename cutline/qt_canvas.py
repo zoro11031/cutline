@@ -1,5 +1,6 @@
 """Qt drawing primitives for the physical sheet and Design workspace."""
 
+import math
 from math import floor
 
 from PySide6.QtCore import QElapsedTimer, QPointF, QRectF, Qt, QTimer, Signal
@@ -9,8 +10,8 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QFrame, QGraphicsItem, QGra
 
 from . import appearance, toolpath, toolpath_preview
 from .desktop_help import TOOL_PATH_HELP
-from .design_tools import zoom_percent
-from .qt_controls import button, set_choices, styled_label
+from .design_tools import COMMAND_ICONS, zoom_percent
+from .qt_controls import button, paint_icon, set_choices, styled_label
 
 PREVIEW_MODES = ("Cut paths", "Print PDF", "Overlay")
 
@@ -60,14 +61,16 @@ def draw_marks(scene, marks, *, ink=True, outline=False):
                 scene.addLine(*arm, stroke)
 
 
-def draw_paper(scene, page, shadow=True, reveal=0):
+def draw_paper(scene, page, shadow=True, reveal=0, border=None):
     """The media. `reveal` (0-100) is Studio's Reveal Cutting Mat: how much
-    of the mat shows through the paper."""
+    of the mat shows through the paper. `border`, when given, is the thin
+    accent line the Craft apps draw round the page, a screen pixel wide."""
     no_pen = QPen(Qt.PenStyle.NoPen)
     if shadow:
         for shift, alpha in ((2.6, 12), (1.8, 17), (0.9, 24)):
             scene.addRect(page.translated(shift, shift), no_pen, QBrush(QColor(12, 23, 37, alpha)))
-    scene.addRect(page, pen("#9aa7b4"), QBrush(QColor(255, 255, 255, round(255 * (1 - reveal / 100)))))
+    edge = _screen_pen(border, 1.2) if border else pen("#9aa7b4")
+    scene.addRect(page, edge, QBrush(QColor(255, 255, 255, round(255 * (1 - reveal / 100)))))
 
 
 def draw_guides(scene, page, guides):
@@ -166,31 +169,61 @@ class SheetView(QGraphicsView):
 
 
 class ZoomControls(QWidget):
+    """The Craft apps' zoom strip: Fit and Center pills, then − slider + and the percentage."""
+
+    LOW, HIGH = 10, 1000    # the slider's range, in percent, on a log scale
+
     def __init__(self, canvas, *, fit_button=None):
         super().__init__()
+        self.canvas = canvas
         row = QHBoxLayout(self)
         row.setContentsMargins(0, 0, 0, 0)
-        row.setSpacing(4)
+        row.setSpacing(2)
+        small = appearance.METRICS["control_small"]
+        self.fit_button = fit_button if fit_button is not None else button("Fit", canvas.fit)
+        self.center_button = button("Center", self.center)
         self.out_button = button("−", lambda: canvas.zoom_by(0.8))
+        self.slider = QSlider(Qt.Orientation.Horizontal)
+        self.slider.setRange(round(100 * math.log10(self.LOW)), round(100 * math.log10(self.HIGH)))
+        self.slider.setMinimumWidth(16)   # shrinks first, so compact windows keep their size
+        self.slider.setMaximumWidth(110)
+        self.slider.setProperty("role", "cutSlider")
+        self.slider.valueChanged.connect(self.slide)
+        self.in_button = button("+", lambda: canvas.zoom_by(1.25))
         self.level = styled_label("100%", "metric")
         self.level.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.level.setMinimumWidth(52)
-        self.in_button = button("+", lambda: canvas.zoom_by(1.25))
-        self.fit_button = fit_button if fit_button is not None else button("Fit", canvas.fit)
+        self.level.setMinimumWidth(32)
+        for widget in (self.fit_button, self.center_button):
+            widget.setFixedHeight(small)
+            widget.setProperty("role", "statusPill")
         for widget in (self.out_button, self.in_button):
-            widget.setFixedSize(28, 28)
-            widget.setProperty("role", "workspaceTool")
-        if fit_button is None:
-            self.fit_button.setFixedHeight(28)
-            self.fit_button.setMinimumWidth(48)
-            self.fit_button.setProperty("role", "workspaceTool")
-        for widget, label in ((self.out_button, "Zoom out"), (self.in_button, "Zoom in"),
-                              (self.fit_button, "Fit to view")):
+            widget.setFixedSize(small - 6, small)
+            widget.setProperty("role", "flatTool")
+        for widget, label in ((self.out_button, "Zoom out"), (self.in_button, "Zoom in"), (self.slider, "Zoom"),
+                              (self.fit_button, "Fit to view"), (self.center_button, "Center the page")):
             widget.setAccessibleName(label)
             widget.setToolTip(label)
-        for widget in (self.out_button, self.level, self.in_button, self.fit_button):
+        for widget in (self.fit_button, self.center_button, self.out_button, self.slider, self.in_button, self.level):
             row.addWidget(widget)
-        canvas.zoom_changed.connect(lambda percent: self.level.setText(f"{percent}%"))
+        canvas.zoom_changed.connect(self.show_level)
+
+    def show_level(self, percent):
+        self.level.setText(f"{percent}%")
+        blocked = self.slider.blockSignals(True)
+        self.slider.setValue(round(100 * math.log10(max(self.LOW, min(self.HIGH, percent)))))
+        self.slider.blockSignals(blocked)
+
+    def slide(self, value):
+        current = max(1, self.canvas.actual_percent())
+        self.canvas.zoom_by(10 ** (value / 100) / current)
+
+    def center(self):
+        """Keep the zoom and bring the page (or the whole sheet) to the middle of the view."""
+        center_page = getattr(self.canvas, "center_page", None)
+        if center_page is not None:
+            center_page()
+        else:
+            self.canvas.centerOn(self.canvas.sceneRect().center())
 
 
 def _polyline(points):
@@ -408,15 +441,12 @@ class Preview(SheetView):
             middle = box.top() + 5 + line * number + line / 2
             self.legend_hits.append((QRectF(box.left(), middle - line / 2, box.width(), line), key))
             if key:
-                # A box to click: ticked while the row's strokes are shown.
-                tick = QRectF(box.left() + 8, middle - 5.5, 11, 11)
-                painter.setPen(QPen(text, 1))
-                painter.setBrush(Qt.BrushStyle.NoBrush)
-                painter.drawRect(tick)
-                if key not in self.toolpath_hidden:
-                    painter.setPen(QPen(text, 1.8))
-                    painter.drawPolyline(QPolygonF([QPointF(tick.left() + 2.5, middle), QPointF(tick.left() + 4.8, middle + 2.6),
-                                                    QPointF(tick.right() - 2, middle - 3)]))
+                # Click to hide or show the row's strokes: an open eye while they show.
+                painter.save()
+                painter.translate(box.left() + 7, middle - 7)
+                painter.scale(14 / 24, 14 / 24)
+                paint_icon(painter, COMMAND_ICONS["visibility_off" if key in self.toolpath_hidden else "visibility"], text)
+                painter.restore()
             left, right = box.left() + 26, box.left() + 48
             if style in markers:
                 # The marker itself, smaller, where a line's swatch would be.

@@ -45,11 +45,11 @@ from . import (actions, appearance, bluetooth, bundle, config, confirmation, cor
 
 _log = debug_log.get_logger("gtk")
 from . import calibration as machine_calibration  # noqa: E402
-from .design_tools import zoom_percent  # noqa: E402
+from .design_tools import COMMAND_ICONS, zoom_percent  # noqa: E402
 from .desktop_help import (BLADE_VALUE_TEXT, CALIBRATE, CONTROL_HELP, CUT_PROBLEMS, CUT_SETTINGS,  # noqa: E402
                            DIAL_IN, MACHINE_CALIBRATION, OPEN_SHEET, QUIT_BUSY, REGISTRATION_PROBLEM, SETUP_STEPS,
                            TOOL_PATH_HELP)
-from .editor_canvas import DesignCanvas, draw_feed_arrow  # noqa: E402
+from .editor_canvas import DesignCanvas, draw_feed_arrow, draw_icon  # noqa: E402
 from .gtk_controls import (choose_inkscape_page, disclosure, menu_item, protect_settings_wheel, save_file, workspace_header,  # noqa: E402
                            workspace_tools, zoom_controls)
 from .holder_settings import HolderSettings, for_holder  # noqa: E402
@@ -60,6 +60,18 @@ PREVIEW_MODES = ("Cut paths", "Print PDF", "Overlay")
 _CUT_SETTINGS_CSS = """
 @define-color cutline_accent #4c64ad;
 @define-color cutline_accent_fg #ffffff;
+/* The Craft apps' compact chrome (appearance.METRICS): pill buttons, low controls. */
+.scc-workspace button.text-button:not(.flat), .scc-design button.text-button:not(.flat),
+.scc-workspace menubutton.scc-pill > button, .scc-design menubutton.scc-pill > button, button.scc-pill {
+    border-radius: 999px;
+    min-height: 22px;
+    padding: 2px 12px;
+}
+.scc-workspace entry, .scc-design entry, .scc-workspace spinbutton, .scc-design spinbutton { min-height: 24px; }
+.scc-segmented button { min-height: 20px; padding: 0 14px; }
+.scc-segmented button:first-child { border-radius: 999px 0 0 999px; }
+.scc-segmented button:last-child { border-radius: 0 999px 999px 0; }
+.scc-zoom-step { min-width: 20px; min-height: 20px; padding: 0; }
 .scc-tabs button { min-width: 0; padding: 6px 12px; }
 .scc-cut-settings row > box.header { min-height: 36px; padding: 4px 12px; }
 .scc-cut-settings spinbutton button { min-width: 18px; min-height: 28px; padding: 0 4px; }
@@ -81,6 +93,13 @@ _CUT_SETTINGS_CSS = """
     background-color: @cutline_accent;
     background-image: none;
     color: @cutline_accent_fg;
+}
+/* The selected tool: an outlined square in the accent, as in the Craft apps. */
+.scc-design .scc-design-rail button.toggle:checked,
+.scc-design .scc-design-rail button.flat:checked {
+    background: transparent;
+    box-shadow: inset 0 0 0 2px @cutline_accent;
+    color: @cutline_accent;
 }
 .scc-design-commands {
     border: 0;
@@ -162,10 +181,10 @@ def _install_cut_settings_css(display):
 _THEME_PROVIDER = {}
 
 
-def _dark_theme_css():
-    """The Craft apps' dark look as Adwaita colours. Adwaita 1.6 and later read
-    CSS variables; earlier releases read the named colours."""
-    d = appearance.DARK
+def _theme_css(d):
+    """A Craft theme (appearance.THEME_COLORS) as Adwaita colours, with the Craft
+    apps' compact text. Adwaita 1.6 and later read CSS variables; earlier
+    releases read the named colours."""
     colors = {
         "window-bg-color": d["panel"], "window-fg-color": d["text"],
         "view-bg-color": d["ground"], "view-fg-color": d["text"],
@@ -181,19 +200,22 @@ def _dark_theme_css():
     else:
         body = "".join(f"@define-color {name.replace('-', '_')} {value};\n" for name, value in colors.items())
     # Adwaita rings an unticked box in 15% of the text colour, about 1.5:1 on
-    # the charcoal panel: give it an edge that reaches 3:1. Popover menus draw
-    # their own checks and keep them.
+    # the panel: give it an edge that reaches 3:1. Popover menus draw their own
+    # checks and keep them.
     edges = ("checkbutton > check:not(:checked):not(:indeterminate), "
              "checkbutton > radio:not(:checked):not(:indeterminate) "
              f"{{ box-shadow: inset 0 0 0 2px {d['control_edge']}; }}\n")
-    return (body + edges + f"@define-color cutline_accent {d['accent']};\n"
+    text = (f"window {{ font-size: {appearance.METRICS['text_pt']}pt; }}\n"
+            # Adwaita dims secondary text by opacity, under 4.5:1 on these panels: use the theme's dim text.
+            f".dim-label {{ opacity: 1; color: {d['dim_text']}; }}\n")
+    return (body + edges + text + f"@define-color cutline_accent {d['accent']};\n"
             f"@define-color cutline_accent_fg {d['accent_text']};\n")
 
 
 def apply_theme(name, display=None):
-    """Dark, Light or System for the whole app. Dark forces Adwaita's dark
-    scheme and recolours it after the Craft apps; Light forces Adwaita's light
-    scheme as it is; System follows the desktop's preference."""
+    """Dark, Light or System for the whole app. Dark and Light force Adwaita's
+    dark or light scheme and recolour it with the Craft theme's tokens; System
+    follows the desktop's preference with Adwaita's own colours."""
     schemes = {"Dark": Adw.ColorScheme.FORCE_DARK, "Light": Adw.ColorScheme.FORCE_LIGHT}
     Adw.StyleManager.get_default().set_color_scheme(schemes.get(name, Adw.ColorScheme.DEFAULT))
     display = display or Gdk.Display.get_default()
@@ -203,11 +225,34 @@ def apply_theme(name, display=None):
     if provider is None:
         provider = _THEME_PROVIDER[display] = Gtk.CssProvider()
         Gtk.StyleContext.add_provider_for_display(display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1)
-    provider.load_from_data((_dark_theme_css() if name == "Dark" else "/* Adwaita's own colours */\n").encode())
+    tokens = appearance.THEME_COLORS.get(name)
+    provider.load_from_data((_theme_css(tokens) if tokens else "/* Adwaita's own colours */\n").encode())
 
 
 # Design's display units, by the labels its View › Units menu uses.
 UNIT_CHOICES = (("mm", "Millimetres (mm)"), ("in", "Inches (in)"))
+
+
+class StatusIcon(Gtk.DrawingArea):
+    """The Send summary's state, drawn with Cutline's icons: checked, a problem, or a file to open."""
+
+    ICONS = {'ok': 'status_ok', 'problem': 'status_problem', 'open': 'status_open'}
+
+    def __init__(self, state='ok'):
+        super().__init__(content_width=16, content_height=16, valign=Gtk.Align.CENTER)
+        self.state = state
+        self.set_draw_func(self._draw)
+
+    def set_state(self, state):
+        self.state = state
+        self.queue_draw()
+
+    def _draw(self, _area, cr, width, height):
+        color = self.get_color()
+        cr.set_source_rgba(color.red, color.green, color.blue, color.alpha)
+        cr.translate((width - 16) / 2, (height - 16) / 2)
+        cr.scale(16 / 24, 16 / 24)
+        draw_icon(cr, COMMAND_ICONS[self.ICONS[self.state]])
 
 
 def cut_refusal(current, confirmed, sending):
@@ -578,17 +623,13 @@ class Preview(Gtk.DrawingArea):
             middle = top + 5 + line * number + line / 2
             self.legend_hits.append((10, middle - line / 2, 10 + width, middle + line / 2, key))
             if key:
-                # A box to click: ticked while the row's strokes are shown.
+                # Click to hide or show the row's strokes: an open eye while they show.
+                cr.save()
                 cr.set_source_rgb(*text)
-                cr.set_line_width(1)
-                cr.rectangle(18.5, middle - 5.5, 11, 11)
-                cr.stroke()
-                if key not in self.toolpath_hidden:
-                    cr.set_line_width(1.8)
-                    cr.move_to(21, middle)
-                    cr.line_to(23.3, middle + 2.6)
-                    cr.line_to(27.5, middle - 3)
-                    cr.stroke()
+                cr.translate(17, middle - 7)
+                cr.scale(14 / 24, 14 / 24)
+                draw_icon(cr, COMMAND_ICONS['visibility_off' if key in self.toolpath_hidden else 'visibility'])
+                cr.restore()
             left, right = 36, 58
             if style in markers:
                 # The marker itself, smaller, where a line's swatch would be.
@@ -1171,7 +1212,9 @@ class Window(Adw.ApplicationWindow):
         self.toolpath_toggle.connect("toggled", self.on_toolpath_view_changed)
         preview_bar.append(self.toolpath_toggle)
         preview_bar.append(self.preview_mode)
-        zoom, self.preview_zoom = zoom_controls(self.preview.zoom_by, self.preview.fit)
+        zoom, self.preview_zoom = zoom_controls(
+            self.preview.zoom_by, self.preview.fit,
+            center=lambda: (setattr(self.preview, "pan", (0, 0)), self.preview.queue_draw()))
         self.preview.connect("zoom-changed", lambda _preview, value: self.preview_zoom.set_label(f"{value}%"))
         self.preview.connect("resize", lambda *_: self.preview_zoom.set_label(f"{self.preview.actual_percent()}%"))
         preview_bar.append(zoom)
@@ -1194,7 +1237,7 @@ class Window(Adw.ApplicationWindow):
         for side in ('top', 'bottom', 'start', 'end'):
             getattr(inner, 'set_margin_' + side)(14)
         status = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        self.summary_icon = Gtk.Image(icon_name='emblem-default-symbolic')
+        self.summary_icon = StatusIcon()
         self.summary_title = Gtk.Label(label='Checking layout', xalign=0)
         self.summary_title.add_css_class('heading')
         status.append(self.summary_icon)
@@ -2894,7 +2937,7 @@ class Window(Adw.ApplicationWindow):
         if self.pdf_bundle and self.imported is None:
             self.job = None
             self.preview.set_job(None)
-            self.summary_icon.set_from_icon_name('document-open-symbolic')
+            self.summary_icon.set_state('open')
             self.summary_title.set_label('Cut paths unavailable' if self.bundle_row_error else 'Legacy cut file')
             self.summary_layout.set_label(self.bundle_row_error or 'Use Sheet → Save Paired Cut File.')
             self.summary_material.set_label('')
@@ -2919,7 +2962,7 @@ class Window(Adw.ApplicationWindow):
             self.job = None
             self.preview.set_job(None)
             self.checks.set_text("")
-            self.summary_icon.set_from_icon_name('dialog-error-symbolic')
+            self.summary_icon.set_state('problem')
             self.summary_title.set_label('Layout needs attention')
             self.summary_layout.set_label(str(exc))
             self.summary_material.set_label('')
@@ -2933,7 +2976,7 @@ class Window(Adw.ApplicationWindow):
             self.job = None
             self.preview.set_job(None)
             self.checks.set_text(traceback.format_exc())
-            self.summary_icon.set_from_icon_name('dialog-error-symbolic')
+            self.summary_icon.set_state('problem')
             self.summary_title.set_label('Could not check the layout')
             self.summary_layout.set_label(str(exc))
             self.summary_material.set_label('')
@@ -2947,8 +2990,7 @@ class Window(Adw.ApplicationWindow):
         self.job = j
         self.preview.set_job(j)
         failed_pdf = self.pdf_bundle and self.sheet_report is not None and not self.bundle_checked
-        self.summary_icon.set_from_icon_name(
-            'dialog-error-symbolic' if j.blocked or failed_pdf else 'emblem-default-symbolic')
+        self.summary_icon.set_state('problem' if j.blocked or failed_pdf else 'ok')
         self.summary_title.set_label(
             'Layout needs attention' if j.blocked else
             'PDF registration needs attention' if failed_pdf else 'Layout checked')

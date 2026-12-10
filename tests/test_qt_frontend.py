@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest import mock
 
-from cutline import actions, cli, corner_test, cutters, editor_model, job, materials, path_edit, presets, sticker_trace, transport
+from cutline import actions, appearance, cli, corner_test, cutters, editor_model, job, materials, path_edit, presets, sticker_trace, transport
 from tests.test_vector_editing import compound_project
 from tests.test_sticker_print import make_image
 
@@ -2074,7 +2074,7 @@ class TestQtFrontend(unittest.TestCase):
         for name, role in roles.items():
             widget = getattr(window, name)
             self.assertEqual(widget.property("role"), role, name)
-            self.assertGreaterEqual(widget.minimumHeight(), 32, name)
+            self.assertGreaterEqual(widget.minimumHeight(), appearance.METRICS["control"], name)
 
         # Every role resolves against the theme, in light and in dark.
         for name, window_color, text_color in (("light", "#f6f5f4", "#1b1b1b"), ("dark", "#1e1e1e", "#f2f2f2")):
@@ -4517,6 +4517,28 @@ class TestQtDesignEditor(unittest.TestCase):
         QTest.mouseRelease(canvas.viewport(), Qt.MouseButton.LeftButton, pos=QPoint(200, 300))
         self.assertGreater(canvas.horizontalScrollBar().value(), before)
         self.assertEqual(design.project.shapes, shapes, "the Hand tool never edits")
+
+    def test_the_zoom_slider_and_percentage_agree_and_center_keeps_the_zoom(self):
+        design = self.editor(editor_model.Project(279.4, 215.9, (editor_model.Shape("Rectangle", 20, 20, 100, 50),)))
+        design.resize(1100, 720)
+        design.show()
+        self.app.processEvents()
+        zoom, canvas = design.zoom, design.canvas
+        canvas.zoom_by(2)
+        percent = canvas.actual_percent()
+        self.assertEqual(zoom.level.text(), f"{percent}%")
+        # The slider sits on a log scale: a hundred times log10 of the percentage shown beside it.
+        self.assertAlmostEqual(zoom.slider.value(), 100 * math.log10(percent), delta=1)
+        zoom.slider.setValue(round(100 * math.log10(percent * 2)))
+        self.assertAlmostEqual(canvas.actual_percent() / percent, 2, delta=0.05)
+        before = canvas.actual_percent()
+        canvas.horizontalScrollBar().setValue(canvas.horizontalScrollBar().minimum())
+        zoom.center_button.click()
+        self.assertEqual(canvas.actual_percent(), before, "Center keeps the zoom")
+        page_center = canvas.mapFromScene(QPointF(139.7, 107.95))
+        middle = canvas.viewport().rect().center()
+        self.assertLessEqual(abs(page_center.x() - middle.x()), 2)
+        self.assertLessEqual(abs(page_center.y() - middle.y()), 2)
 
     def test_measure_tool_scales_a_photo_to_a_known_length(self):
         photo = editor_model.Shape("Rectangle", 20, 20, 100, 50)

@@ -3,7 +3,7 @@
 import threading
 
 from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRectF, QSize, Qt, QTimer, Signal, Slot
-from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPalette, QPen, QPixmap, QPolygonF, QWheelEvent
+from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath, QPalette, QPen, QPixmap, QPolygonF, QWheelEvent
 from PySide6.QtWidgets import (QAbstractScrollArea, QAbstractSpinBox, QApplication, QBoxLayout, QButtonGroup, QCheckBox,
                                QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QFrame, QGridLayout, QGroupBox, QHBoxLayout, QLayout,
                                QLabel, QLineEdit, QMenu, QMenuBar, QPushButton, QScrollArea, QSizePolicy, QSlider, QSpinBox, QStackedWidget, QStyle,
@@ -20,8 +20,8 @@ UI_TOKENS = {
     "spacing_sm": 8,
     "spacing_md": 12,
     "spacing_lg": 16,
-    "primary_tool": 38,
-    "primary_icon": 22,
+    "primary_tool": 32,
+    "primary_icon": 18,
     "toolbar_btn": 34,
     "toolbar_icon": 19,
     "panel_tab": 36,
@@ -30,11 +30,22 @@ UI_TOKENS = {
     "secondary_icon": 17,
     "input_height": 30,
     "object_row_height": 32,
-    "tool_rail_width": 48,
+    "tool_rail_width": 40,
     "panel_rail_width": 46,
 }
 
 _WORKSPACE_STYLE = """
+QPushButton {
+    /* The Craft apps' buttons: compact pills. Rules for a role, below, win over this. */
+    background: @input_bg;
+    border: 1px solid @hairline;
+    border-radius: @pill;
+    padding: 2px 8px;
+    min-height: @field_min;
+}
+QPushButton:hover { border-color: @accent; background: @hover_surface; }
+QPushButton:focus { border-color: @accent; }
+QPushButton:checked { background: @design_selection; border-color: @accent; }
 QWidget#workspace { background: @panel; }
 QLabel[role="title"] { font-size: @title_pt; font-weight: 650; }
 QLabel[role="heading"] { font-weight: 650; }
@@ -123,11 +134,27 @@ QToolButton[role="compactMenu"]:disabled {
     background: @disabled_button;
     color: @disabled_text;
 }
+QPushButton[role="statusPill"] {
+    background: @input_bg;
+    border: 1px solid @hairline;
+    border-radius: @pill_inner;
+    padding: 0 8px;
+    min-height: 0;
+}
+QPushButton[role="statusPill"]:hover { border-color: @accent; }
+QPushButton[role="flatTool"] {
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: @pill_inner;
+    padding: 0;
+    min-height: 0;
+}
+QPushButton[role="flatTool"]:hover { background: @hover_surface; }
 QPushButton[role="compactTool"] {
     background: @input_bg;
     border: 1px solid @hairline;
-    border-radius: 4px;
-    min-height: 28px;
+    border-radius: @pill;
+    min-height: @field_min;
     padding: 4px 10px;
 }
 QPushButton[role="compactTool"]:hover { border-color: @accent; background: @hover_surface; }
@@ -178,7 +205,7 @@ QGroupBox[role="card"] QLabel { font-weight: normal; }
 QGroupBox[role="card"] QLabel[role="heading"] { font-weight: 650; }
 QGroupBox[role="card"] QLabel[role="warning"] { font-weight: 600; }
 QGroupBox[role="card"] QAbstractSpinBox, QGroupBox[role="card"] QComboBox,
-QGroupBox[role="card"] QLineEdit, QGroupBox[role="card"] QPushButton { min-height: 28px; }
+QGroupBox[role="card"] QLineEdit, QGroupBox[role="card"] QPushButton { min-height: @field_min; }
 QCheckBox::indicator:unchecked {
     width: 14px;
     height: 14px;
@@ -187,17 +214,21 @@ QCheckBox::indicator:unchecked {
     border-radius: 3px;
 }
 QCheckBox::indicator:unchecked:hover { border-color: @accent; }
+QFrame#workspaceSwitch {
+    background: @input_bg;
+    border: 1px solid @hairline;
+    border-radius: @pill;
+}
 QPushButton[role="workspaceTab"] {
     background: transparent;
     border: 1px solid transparent;
-    border-radius: 5px;
-    padding: 5px 18px;
-    min-height: 28px;
-    font-weight: 650;
+    border-radius: @pill_inner;
+    padding: 1px 16px;
+    min-height: @segment_min;
+    font-weight: 600;
 }
 QPushButton[role="workspaceTab"]:hover {
     background: @hover_surface;
-    border-color: @hairline;
 }
 QPushButton[role="workspaceTab"]:focus {
     border-color: @accent;
@@ -210,9 +241,9 @@ QPushButton[role="workspaceTab"][active="true"] {
 QPushButton[role="workspaceTool"], QToolButton[role="workspaceTool"] {
     background: @input_bg;
     border: 1px solid @hairline;
-    border-radius: 4px;
-    padding: 4px 8px;
-    min-height: 28px;
+    border-radius: @pill;
+    padding: 2px 10px;
+    min-height: @field_min;
 }
 QPushButton[role="workspaceTool"]:hover, QPushButton[role="workspaceTool"]:focus,
 QToolButton[role="workspaceTool"]:hover, QToolButton[role="workspaceTool"]:focus {
@@ -235,8 +266,9 @@ QToolButton[role="designTool"]:hover {
     border-color: @hairline;
 }
 QToolButton[role="designTool"]:checked, QToolButton[role="designTool"]:pressed {
-    background: @accent;
-    border-color: @accent;
+    /* The Craft apps' selected tool: an outlined square in the accent. */
+    background: transparent;
+    border: 1.5px solid @accent;
 }
 QToolButton[role="designTool"]:focus {
     border: 2px solid @accent;
@@ -323,7 +355,7 @@ QWidget[role="dockBody"] QAbstractSpinBox, QWidget[role="dockBody"] QComboBox,
 QWidget[role="dockBody"] QLineEdit, QWidget[role="dockBody"] QPushButton,
 QFrame#designCommands QAbstractSpinBox, QFrame#designCommands QComboBox,
 QFrame#designCommands QLineEdit {
-    min-height: 28px;
+    min-height: @field_min;
 }
 QWidget[role="dockBody"] QLineEdit,
 QFrame#designCommands QLineEdit {
@@ -349,8 +381,8 @@ QFrame#designCommands QLineEdit:focus {
 QWidget[role="dockBody"] QPushButton {
     background: @input_bg;
     border: 1px solid @hairline;
-    border-radius: 4px;
-    padding: 4px 10px;
+    border-radius: @pill;
+    padding: 2px 12px;
 }
 QWidget[role="dockBody"] QPushButton:hover {
     background: @hover_surface;
@@ -394,14 +426,14 @@ QPushButton[role="primary"] {
     color: @accent_text;
     font-weight: 650;
     border: 1px solid @accent;
-    border-radius: 5px;
-    padding: 6px 16px;
+    border-radius: @pill;
+    padding: 2px 16px;
 }
 QPushButton[role="primary"]:hover, QPushButton[role="primary"]:focus {
     background: @accent_hover;
     border-color: @accent_text;
 }
-QPushButton[role="primary"]:pressed { padding-top: 7px; padding-bottom: 5px; }
+QPushButton[role="primary"]:pressed { padding-top: 3px; padding-bottom: 1px; }
 QPushButton[role="primary"]:disabled {
     background: @disabled_button;
     color: @disabled_text;
@@ -411,14 +443,14 @@ QPushButton[role="secondary"] {
     background: @input_bg;
     color: palette(button-text);
     border: 1px solid @hairline;
-    border-radius: 5px;
-    padding: 6px 14px;
+    border-radius: @pill;
+    padding: 2px 14px;
 }
 QPushButton[role="secondary"]:hover, QPushButton[role="secondary"]:focus {
     background: @hover_surface;
     border-color: @accent;
 }
-QPushButton[role="secondary"]:pressed { padding-top: 7px; padding-bottom: 5px; }
+QPushButton[role="secondary"]:pressed { padding-top: 3px; padding-bottom: 1px; }
 QPushButton[role="secondary"]:disabled {
     background: @disabled_button;
     color: @disabled_text;
@@ -429,14 +461,14 @@ QPushButton[role="destructive"] {
     color: @destructive_text;
     font-weight: 650;
     border: 1px solid @destructive_edge;
-    border-radius: 5px;
-    padding: 6px 14px;
+    border-radius: @pill;
+    padding: 2px 14px;
 }
 QPushButton[role="destructive"]:hover, QPushButton[role="destructive"]:focus {
     background: @destructive_edge;
     border-color: @destructive_text;
 }
-QPushButton[role="destructive"]:pressed { padding-top: 7px; padding-bottom: 5px; }
+QPushButton[role="destructive"]:pressed { padding-top: 3px; padding-bottom: 1px; }
 QPushButton[role="destructive"]:disabled {
     background: @disabled_button;
     color: @disabled_text;
@@ -448,7 +480,7 @@ QToolButton[role="disclosure"] {
     border: 1px solid transparent;
     border-radius: 4px;
     padding: 4px 6px;
-    min-height: 28px;
+    min-height: @field_min;
     background: transparent;
     color: @muted_text;
     font-weight: 500;
@@ -475,14 +507,14 @@ QSlider[role="cutSlider"]::handle:horizontal:focus,
 QSlider[role="cutSlider"]::handle:horizontal:hover { border: 1px solid palette(window-text); }
 QSlider[role="cutSlider"]::handle:horizontal:disabled,
 QSlider[role="cutSlider"]::sub-page:horizontal:disabled { background: palette(mid); }
-QMenuBar { padding: 2px 4px; }
-QMenuBar::item { padding: 6px 10px; }
+QMenuBar { padding: 0 4px; }
+QMenuBar::item { padding: 4px 8px; }
 QMenuBar#workspaceMenu { background: transparent; padding: 0; }
 QMenuBar#workspaceMenu::item {
     background: transparent;
     color: palette(window-text);
-    border-radius: 4px;
-    padding: 6px 10px;
+    border-radius: @radius;
+    padding: 4px 8px;
 }
 QMenuBar#workspaceMenu::item:selected,
 QMenuBar#workspaceMenu::item:pressed { background: @hover_surface; }
@@ -510,6 +542,14 @@ def accent_color(palette):
         return QColor(_THEME["accent"])
     window = palette.color(QPalette.ColorGroup.Active, QPalette.ColorRole.Window)
     return QColor("#3d5599") if window.lightnessF() > 0.5 else QColor("#4c64ad")
+
+
+def _accent_label(palette):
+    """The accent as text or an icon on the panels: lightened on a dark panel, as the
+    stylesheet's accent label, so it reads."""
+    window = palette.color(QPalette.ColorGroup.Active, QPalette.ColorRole.Window)
+    accent = accent_color(palette)
+    return _mix(accent, QColor("white"), 0.35) if window.lightnessF() <= 0.5 else accent
 
 
 def _contrast(first, second):
@@ -567,7 +607,12 @@ def _card_surface(base, text):
 
 def dark_palette():
     """The Craft apps' dark look: charcoal panels on a darker ground, the blue accent."""
-    d, role = appearance.DARK, QPalette.ColorRole
+    return theme_palette(appearance.DARK)
+
+
+def theme_palette(d):
+    """A Qt palette from one of appearance.THEME_COLORS."""
+    role = QPalette.ColorRole
     palette = QPalette()
     for which, color in ((role.Window, d["panel"]), (role.WindowText, d["text"]), (role.Base, d["ground"]),
                          (role.AlternateBase, d["header"]), (role.Text, d["text"]), (role.Button, d["raised"]),
@@ -575,8 +620,8 @@ def dark_palette():
                          (role.ToolTipText, d["text"]), (role.PlaceholderText, d["dim_text"]),
                          (role.Highlight, d["accent"]), (role.HighlightedText, d["accent_text"]),
                          (role.Link, d["accent_link"]), (role.LinkVisited, d["accent_link"]),
-                         (role.Light, "#4a4a4a"), (role.Midlight, "#3e3e3e"), (role.Mid, d["edge"]),
-                         (role.Dark, d["ground"]), (role.Shadow, "#141414")):
+                         (role.Light, d["raised"]), (role.Midlight, d["header"]), (role.Mid, d["edge"]),
+                         (role.Dark, d["control_edge"]), (role.Shadow, d["control_edge"])):
         palette.setColor(which, QColor(color))
     for which in (role.WindowText, role.Text, role.ButtonText):
         palette.setColor(QPalette.ColorGroup.Disabled, which, QColor(d["dim_text"]))
@@ -618,22 +663,25 @@ def apply_theme(app, name):
     style, which draws a palette faithfully on every platform; System puts back
     the style and palette the desktop gave."""
     if _THEME["system"] is None:
-        _THEME["system"] = (app.style().name(), QPalette(app.palette()))
+        _THEME["system"] = (app.style().name(), QPalette(app.palette()), QFont(app.font()))
     hints = app.styleHints()
     if hasattr(hints, "setColorScheme"):   # Qt 6.8: title bars and native dialogs follow too
         hints.setColorScheme({"Dark": Qt.ColorScheme.Dark, "Light": Qt.ColorScheme.Light}.get(
             name, Qt.ColorScheme.Unknown))
-    _THEME["accent"] = appearance.DARK["accent"] if name == "Dark" else None
-    style, palette = ("Fusion", None) if name in ("Dark", "Light") else _THEME["system"]
+    tokens = appearance.THEME_COLORS.get(name)
+    _THEME["accent"] = tokens["accent"] if tokens else None
+    style, palette, font = ("Fusion", None, None) if tokens else _THEME["system"]
     current = app.style()
     if not (isinstance(current, IndicatorStyle) and current.key.casefold() == style.casefold()):
         _THEME["style"] = IndicatorStyle(style)   # a new style resets the palette, so it goes first
         app.setStyle(_THEME["style"])
-    if name == "Dark":
-        palette = dark_palette()
-    elif name == "Light":
-        palette = app.style().standardPalette()
+    if tokens:
+        palette = theme_palette(tokens)
+        # The Craft apps' compact text: the desktop's family at a smaller size.
+        font = QFont(_THEME["system"][2])
+        font.setPointSizeF(appearance.METRICS["text_pt"])
     app.setPalette(palette)
+    app.setFont(font)
 
 
 def workspace_style(palette, base_pt=None):
@@ -674,7 +722,13 @@ def workspace_style(palette, base_pt=None):
     destructive_text = _legible(QColor("white"), destructive)
     destructive_edge = destructive.darker(125) if not dark else destructive.lighter(115)
 
+    metrics = appearance.METRICS
     return (_WORKSPACE_STYLE
+            .replace("@field_min", f"{metrics['control'] - 6}px")   # + a 1px border and 2px padding each side
+            .replace("@segment_min", f"{metrics['control_small'] - 6}px")
+            .replace("@pill_inner", f"{metrics['control_small'] // 2 - 3}px")
+            .replace("@pill", f"{metrics['pill']}px")
+            .replace("@radius", f"{metrics['radius']}px")
             .replace("@title_pt", f"{pt * 1.25:.1f}pt")
             .replace("@panel_title_pt", f"{pt * 1.12:.1f}pt")
             .replace("@section_pt", f"{max(8.5, pt * 0.90):.1f}pt")
@@ -757,21 +811,41 @@ class Tasks(QObject):
         callback(value, error)
 
 
+class PushButton(QPushButton):
+    """A push button with one of Cutline's icons, redrawn in the button's text colour
+    whenever the theme changes."""
+
+    def __init__(self, label, tool):
+        super().__init__(label)
+        self.tool = tool
+        self.repaint_icon()
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() in (QEvent.Type.PaletteChange, QEvent.Type.StyleChange, QEvent.Type.EnabledChange):
+            self.repaint_icon()
+
+    def repaint_icon(self):
+        palette = self.palette()
+        if self.property("role") == "primary":
+            color = _legible(QColor("white"), accent_color(palette))   # as the stylesheet's accent text
+        else:
+            color = palette.buttonText().color()
+        self.setIcon(design_icon(self.tool, color, 16))
+
+
 def button(label, callback, *, primary=False, role=None, icon=None):
-    widget = QPushButton(label)
+    """A push button. `icon` is one of Cutline's icons (a design_tools Tool)."""
+    widget = PushButton(label, icon) if icon is not None else QPushButton(label)
     if primary:
         widget.setProperty("role", "primary")
     elif role:
         widget.setProperty("role", role)
-    widget.setMinimumHeight(32)
-    if icon:
-        widget.setIcon(themed_icon(widget, *icon))
+    widget.setMinimumHeight(appearance.METRICS["control"])
+    if icon is not None:
+        widget.repaint_icon()
     widget.clicked.connect(lambda: callback())
     return widget
-
-
-def themed_icon(widget, name, fallback):
-    return QIcon.fromTheme(name, widget.style().standardIcon(fallback))
 
 
 def styled_label(text="", role="heading"):
@@ -790,7 +864,7 @@ def bar(parent, margins=(12, 8, 12, 8), *, name="workspaceBar"):
     return surface, layout
 
 
-def footer_bar_widget(parent, margins=(12, 6, 12, 6)):
+def footer_bar_widget(parent, margins=(8, 4, 8, 4)):
     return bar(parent, margins, name="workspaceFooter")
 
 
@@ -817,10 +891,12 @@ def workspace_header(parent, design, send, *, active, document=None):
         top.addStretch(1)
     else:
         top.addWidget(document, 1)
-    switch = QWidget(header)
+    # A compact segmented control, as the Craft apps switch modes.
+    switch = QFrame(header)
+    switch.setObjectName("workspaceSwitch")
     row = QHBoxLayout(switch)
-    row.setContentsMargins(0, 0, 0, 0)
-    row.setSpacing(4)
+    row.setContentsMargins(2, 2, 2, 2)
+    row.setSpacing(0)
     buttons = []
     for name, callback in (("Design", design), ("Send", send)):
         # Checkable, so assistive technology hears which workspace is current.
@@ -832,6 +908,7 @@ def workspace_header(parent, design, send, *, active, document=None):
         item.clicked.connect(lambda _checked=False, item=item, keep=name == active: item.setChecked(keep))
         item.setProperty("role", "workspaceTab")
         item.setProperty("active", name == active)
+        item.setMinimumHeight(appearance.METRICS["control_small"])
         if name == active:
             item.setAccessibleDescription("Current workspace")
         row.addWidget(item)
@@ -1239,6 +1316,23 @@ def icon_outline(strokes):
     return outline
 
 
+def paint_icon(painter, tool, color):
+    """Draw a Tool's icon in `color` on a painter already scaled to the 24-unit grid:
+    its strokes with a round pen of each stroke's width, then its solid parts."""
+    painter.save()
+    painter.setBrush(Qt.BrushStyle.NoBrush)
+    for stroke, width in tool.pens():
+        painter.setPen(QPen(color, width, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+        painter.drawPath(icon_outline((stroke,)))
+    painter.setPen(Qt.PenStyle.NoPen)
+    for polygon, alpha in tool.fills:
+        solid = QColor(color)
+        solid.setAlphaF(solid.alphaF() * alpha)
+        painter.setBrush(solid)
+        painter.drawPolygon(QPolygonF([QPointF(x, y) for x, y in polygon]))
+    painter.restore()
+
+
 def design_icon(tool, color, size=18):
     dpr = 3
     pixmap = QPixmap(size * dpr, size * dpr)
@@ -1247,8 +1341,7 @@ def design_icon(tool, color, size=18):
     painter = QPainter(pixmap)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
     painter.scale(size / 24, size / 24)
-    painter.setPen(QPen(color, 1.75, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
-    painter.drawPath(icon_outline(tool.strokes))
+    paint_icon(painter, tool, color)
     painter.end()
     return QIcon(pixmap)
 
@@ -1309,7 +1402,7 @@ class DesignIconButton(QToolButton):
         self.setAccessibleName(tool.label)
         self.setAccessibleDescription(tool.hint)
         self.setToolTip(tool.tooltip)
-        self.outline = icon_outline(tool.strokes)
+        self.tool = tool
         self.update()
 
     def paintEvent(self, _event):
@@ -1321,6 +1414,8 @@ class DesignIconButton(QToolButton):
         palette = option.palette
         if not self.isEnabled():
             color = _mix(palette.button().color(), palette.buttonText().color(), 0.45)
+        elif (self.isChecked() or self.isDown()) and self.property("role") == "designTool":
+            color = _accent_label(palette)   # the selected tool's outlined square, in the accent
         elif (self.isChecked() or self.isDown()) and self.property("role") not in ("toolbarToggle", "panelAction"):
             color = _legible(QColor("white"), accent_color(palette))
         else:
@@ -1330,9 +1425,7 @@ class DesignIconButton(QToolButton):
         scale = icon_px / 24
         painter.translate((self.width() - 24 * scale) / 2, (self.height() - 24 * scale) / 2)
         painter.scale(scale, scale)
-        painter.setPen(QPen(color, 1.75, Qt.PenStyle.SolidLine,
-                            Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
-        painter.drawPath(self.outline)
+        paint_icon(painter, self.tool, color)
         if self.flyout:
             # Small filled triangle in the bottom-right corner indicating a tool flyout.
             painter.resetTransform()
@@ -1382,7 +1475,8 @@ class ToolStrip(QFrame):
                 divider = design_divider()
                 divider.setContentsMargins(4, 2, 4, 2)
                 layout.addWidget(divider)
-            primary = DesignIconButton(tools[0], checkable=True, size=38, icon_size=22)
+            primary = DesignIconButton(tools[0], checkable=True, size=appearance.METRICS["rail_button"],
+                                       icon_size=appearance.METRICS["rail_icon"])
             self.group.addButton(primary)
             self.slots[title] = primary
             self._last_choice[primary] = TOOL_NAMES.index(tools[0].name)

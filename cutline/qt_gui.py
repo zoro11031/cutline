@@ -23,6 +23,7 @@ from . import (actions, bluetooth, bundle, config, confirmation, corner_test, de
 from . import calibration as machine_calibration
 from .desktop_help import (BLADE_VALUE_TEXT, CALIBRATE, CONTROL_HELP, CUT_PROBLEMS, CUT_SETTINGS, DIAL_IN, MACHINE_CALIBRATION, QUIT_BUSY,
                            OPEN_SHEET, REGISTRATION_PROBLEM, SETUP_STEPS, TOOL_PATH_HELP)
+from .design_tools import COMMAND_ICONS
 from .holder_settings import HolderSettings, for_holder
 from . import tooling
 from .qt_canvas import PREVIEW_MODES, Preview, ToolPathBar, ZoomControls
@@ -247,9 +248,7 @@ class Window(QMainWindow):
         self.footer_status.setMinimumWidth(0)
         footer.addWidget(self.footer_status, 1)
         self.review_button = button("Review Cut Job", self.follow_review, primary=True)
-        self.send_button = button("Send to Cutter", self.confirm_send, primary=True,
-                                  icon=("media-playback-start", QStyle.StandardPixmap.SP_MediaPlay))
-        self.send_button.setMinimumHeight(32)
+        self.send_button = button("Send to Cutter", self.confirm_send, primary=True, icon=COMMAND_ICONS["send"])
         self.back_to_send = button("Exit Material Test", self.close_material_guide, role="secondary")
         self.guide_send = button("Cut One Pass…", self.confirm_guide_pass, primary=True)
         self.pause_cut = button("Pause Cut", lambda: self.cut_control.toggle_pause(), role="secondary")
