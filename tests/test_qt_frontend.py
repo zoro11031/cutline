@@ -483,6 +483,13 @@ class TestQtFrontend(unittest.TestCase):
         self.assertEqual(window.blade["force"].value(), 22)
         self.assertEqual(window.job.settings.force, 22)
         self.assertEqual(window.job.settings.passes, 3)
+        # While the Force slider is dragged, its number and the job follow the handle.
+        window.blade["force"].slider.setSliderDown(True)
+        window.blade["force"].slider.setSliderPosition(17)
+        self.assertEqual(window.blade["force"].value(), 17)
+        self.assertEqual(window.job.settings.force, 17)
+        window.blade["force"].slider.setSliderDown(False)
+        window.blade["force"].slider.setValue(22)
         window.blade["track_enhancing"].setChecked(False)
         self.assertFalse(window.job.settings.track_enhancing)
         cut_job = window.tabs.widget(window.tab("Send"))
@@ -3701,6 +3708,15 @@ class TestQtDesignEditor(unittest.TestCase):
         design.reveal_mat.setValue(60)
         self.assertEqual(paper_alpha(), round(255 * 0.4))
 
+        # Dragging the slider: the number and the paper follow the handle before the mouse is let go.
+        slider = design.reveal_mat.slider
+        slider.setSliderDown(True)
+        slider.setSliderPosition(20)
+        self.assertEqual(design.reveal_mat.value(), 20)
+        self.assertEqual(paper_alpha(), round(255 * 0.8))
+        slider.setSliderDown(False)
+        self.assertEqual(design.reveal_mat.value(), 20)
+
     def test_orientation_turns_objects_with_the_page_only_when_ticked(self):
         project = editor_model.Project(215.9, 279.4, (editor_model.Shape("Rectangle", 10, 20, 30, 40),))
         design = self.editor(project)
@@ -3859,6 +3875,39 @@ class TestQtDesignEditor(unittest.TestCase):
         self.assertEqual(design.effect_fields["brightness"].value(), 40)
         design.effects_reset.click()
         self.assertEqual(design.project.shapes[1].sticker.effects, (0, 0, 0, 0))
+
+    def test_dragging_an_image_effect_slider_shows_each_value_and_is_one_undo_step(self):
+        design = self.editor(editor_model.Project(279.4, 215.9, ()))
+        with TemporaryDirectory() as folder:
+            image = Path(folder, "sticker.png")
+            make_image(image)
+            design.place_image_path(image)
+        before = design.project
+        steps = len(design.history.past)
+        slider = design.effect_fields["brightness"].slider
+        slider.setSliderDown(True)
+        for value in (10, 25, 40):
+            slider.setSliderPosition(value)
+            self.assertEqual(design.effect_fields["brightness"].value(), value)
+            self.assertEqual(design.project.shapes[0].sticker.effects[0], value, "the image follows the handle")
+        slider.setSliderDown(False)
+        self.assertEqual(design.project.shapes[0].sticker.effects[0], 40)
+        self.assertEqual(len(design.history.past), steps + 1, "one drag, one undo step")
+        design.undo()
+        self.assertEqual(design.project, before)
+        # A drag that ends where it began leaves nothing to undo.
+        slider.setSliderDown(True)
+        slider.setSliderPosition(30)
+        slider.setSliderPosition(0)
+        slider.setSliderDown(False)
+        self.assertEqual(design.project, before)
+        self.assertEqual(len(design.history.past), steps)
+        # Two drags are two steps.
+        for value in (15, 35):
+            slider.setSliderDown(True)
+            slider.setSliderPosition(value)
+            slider.setSliderDown(False)
+        self.assertEqual(len(design.history.past), steps + 2)
 
     def test_shadow_is_set_shown_and_cleared_from_line_and_fill(self):
         from PySide6.QtWidgets import QGraphicsPathItem

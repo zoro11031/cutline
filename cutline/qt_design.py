@@ -3130,6 +3130,7 @@ class Design(QWidget):
         self.effect_fields = {}
         for field, label, low, high in IMAGE_EFFECTS:
             spin = form.number(label, 0, low, high, 5, 0, lambda field=field: self.change_effect(field), slider=True)
+            spin.slider.sliderPressed.connect(self.begin_effect_drag)
             self.effect_fields[field] = spin
         self.effects_reset = self.dock_button("Reset Effects", self.reset_effects)
         panel.row(self.effects_reset)
@@ -3138,17 +3139,28 @@ class Design(QWidget):
         panel.row(self.image_trace_button, self.image_bleed_button)
         self.effects_body = self.gather_body(panel, start)
 
+    def begin_effect_drag(self):
+        self._effect_drag_base = self.history.current
+
     def change_effect(self, field):
         selection = self.selection()
         if self.refreshing_effects or len(selection) != 1 or not self.project.shapes[selection[0]].sticker:
             return
         index = selection[0]
+        # The image follows the handle while it is dragged, and the whole drag is one undo
+        # step: each value it passes through replaces the one before it.
+        dragged = (self.effect_fields[field].slider.isSliderDown() and bool(self.history.past)
+                   and self.history.past[-1] is getattr(self, "_effect_drag_base", None))
+        if dragged:
+            self.history.current = self.history.past.pop()
         shape = self.project.shapes[index]
         sticker = replace(shape.sticker, **{field: int(self.effect_fields[field].value())})
         if sticker != shape.sticker:
             shapes = list(self.project.shapes)
             shapes[index] = replace(shape, sticker=sticker)
             self.commit_shapes(shapes, (index,))
+        elif dragged:
+            self.refresh((index,))      # dragged back to where it started
 
     def reset_effects(self):
         selection = self.selection()

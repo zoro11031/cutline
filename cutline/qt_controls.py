@@ -1362,7 +1362,8 @@ class Form(QFormLayout):
             track.setRange(minimum, maximum)
             track.setSingleStep(step)
             track.setValue(value)
-            track.setTracking(False)
+            # Tracking stays on: the number and whatever it drives follow the handle while it
+            # is dragged, not only once the mouse is let go.
             track.valueChanged.connect(field.setValue)
             field.valueChanged.connect(track.setValue)
             content.addWidget(track, 1)
