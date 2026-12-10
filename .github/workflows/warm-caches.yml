@@ -1,0 +1,58 @@
+name: Warm build caches
+
+# GitHub shares caches only from the default branch, so release branches can reuse the Flatpak's compiled
+# poppler and GEOS and the Windows downloads only once a run on main has saved them. This runs when what
+# they are keyed on changes.
+on:
+  push:
+    branches: [main]
+    paths:
+      - packaging/build-flatpak.sh
+      - packaging/build-windows.py
+      - packaging/windows-dependencies.json
+      - .github/workflows/warm-caches.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  flatpak:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - id: cache
+        uses: actions/cache@v4
+        with:
+          path: out/flatpak-deps
+          key: flatpak-deps-${{ hashFiles('packaging/build-flatpak.sh') }}
+      - name: Install Flatpak and the GNOME 50 SDK
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          sudo add-apt-repository -y ppa:flatpak/stable
+          sudo apt-get update
+          sudo apt-get install -y flatpak librsvg2-common
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user -y --noninteractive flathub org.gnome.Sdk//50 org.gnome.Platform//50
+      - name: Build poppler and GEOS (and the Flatpak, which checks them)
+        if: steps.cache.outputs.cache-hit != 'true'
+        env:
+          SCC_FLATPAK_BUILD_SHARE_NETWORK: "1"
+          SCC_FLATPAK_DEPS_CACHE: ${{ github.workspace }}/out/flatpak-deps
+        run: sh packaging/build-flatpak.sh
+
+  windows:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - id: cache
+        uses: actions/cache@v4
+        with:
+          path: out/windows-cache
+          key: windows-cache-${{ hashFiles('packaging/windows-dependencies.json', 'packaging/build-windows.py') }}
+      - name: Download the Windows dependencies
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update && sudo apt-get install -y zstd librsvg2-bin python3-pil
+          python3 packaging/build-windows.py --payload-only

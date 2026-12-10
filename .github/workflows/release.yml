@@ -11,14 +11,41 @@ on:
 permissions:
   contents: read
 
+# A newer push to the same release branch replaces a run still in progress.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ startsWith(github.ref, 'refs/heads/') }}
+
 env:
   # Pinned AppImage type2 runtime (AppImage/type2-runtime release 20251108).
   APPIMAGE_RUNTIME_URL: https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64
   APPIMAGE_RUNTIME_SHA256: 2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d
 
 jobs:
+  reuse:
+    # A version tag points at a commit its release branch already built and checked. Publish that run's
+    # packages instead of building them again; build only when no such run exists (a tag pushed directly).
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+    outputs:
+      run_id: ${{ steps.find.outputs.run_id }}
+    steps:
+      - id: find
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run_id=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow release.yml --commit "$GITHUB_SHA" \
+            --status success --limit 20 --json databaseId,headBranch \
+            --jq '[.[] | select(.headBranch | startswith("release/"))][0].databaseId // empty')
+          echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
+          echo "Release branch run to publish from: ${run_id:-none, building}"
+
   tests:
     # Arch carries current Qt, GTK 4 and libadwaita, so both windows' tests run.
+    needs: reuse
+    if: needs.reuse.outputs.run_id == ''
     runs-on: ubuntu-24.04
     container: archlinux:latest
     steps:
@@ -35,6 +62,8 @@ jobs:
 
   linux:
     # Build the AppImage with Arch's Qt and GTK libraries.
+    needs: reuse
+    if: needs.reuse.outputs.run_id == ''
     runs-on: ubuntu-24.04
     container: archlinux:latest
     steps:
@@ -69,9 +98,17 @@ jobs:
           path: out/packages/Cutline-*-x86_64.AppImage
 
   flatpak:
+    needs: reuse
+    if: needs.reuse.outputs.run_id == ''
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
+      - name: Restore poppler and GEOS built by an earlier run
+        # Keyed on the build script, which pins their versions, hashes and build flags.
+        uses: actions/cache@v4
+        with:
+          path: out/flatpak-deps
+          key: flatpak-deps-${{ hashFiles('packaging/build-flatpak.sh') }}
       - name: Install Flatpak and the GNOME 50 SDK
         run: |
           # bubblewrap needs unprivileged user namespaces, which the runner's
@@ -88,6 +125,7 @@ jobs:
       - name: Build the Flatpak (includes a dry-run cut)
         env:
           SCC_FLATPAK_BUILD_SHARE_NETWORK: "1"
+          SCC_FLATPAK_DEPS_CACHE: ${{ github.workspace }}/out/flatpak-deps
         run: sh packaging/build-flatpak.sh
       - uses: actions/upload-artifact@v7
         with:
@@ -95,9 +133,17 @@ jobs:
           path: out/packages/Cutline-*-x86_64.flatpak
 
   windows-build:
+    needs: reuse
+    if: needs.reuse.outputs.run_id == ''
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
+      - name: Restore Windows downloads
+        # Every file is checked against its pinned SHA-256 before use, so a stale cache cannot slip through.
+        uses: actions/cache@v4
+        with:
+          path: out/windows-cache
+          key: windows-cache-${{ hashFiles('packaging/windows-dependencies.json', 'packaging/build-windows.py') }}
       - name: Install NSIS
         run: sudo apt-get update && sudo apt-get install -y nsis zstd libglib2.0-bin librsvg2-bin python3-pil
       - name: Build the Windows installer
@@ -187,19 +233,40 @@ jobs:
           }
 
   publish:
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: [tests, linux, flatpak, windows-check]
+    # Skipped builds (reused from the release branch) are not failures; a failed or canceled one stops it.
+    if: startsWith(github.ref, 'refs/tags/v') && !cancelled() && !failure()
+    needs: [reuse, tests, linux, flatpak, windows-check]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+      actions: read
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - uses: actions/download-artifact@v8
+      - if: needs.reuse.outputs.run_id == ''
+        uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true
+      - name: Take the packages from the release branch run
+        if: needs.reuse.outputs.run_id != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ needs.reuse.outputs.run_id }}
+        run: |
+          gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --dir artifacts \
+            --name linux --name flatpak --name windows
+          mkdir dist
+          find artifacts -type f -exec mv -t dist {} +
+      - name: Check every package is there and carries the tag's version
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          for package in "Cutline-$version-x86_64.AppImage" "Cutline-$version-x86_64.flatpak" \
+              "Cutline-$version-Windows-x86_64-Setup.exe"; do
+            test -f "dist/$package" || { echo "Missing dist/$package"; ls dist; exit 1; }
+          done
+          test "$(ls dist | wc -l)" -eq 3 || { echo "Unexpected files:"; ls dist; exit 1; }
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
