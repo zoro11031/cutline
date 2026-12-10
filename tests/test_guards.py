@@ -461,6 +461,17 @@ class TestMarkZonesNeedRegistration(unittest.TestCase):
         self.assertEqual(unscanned.collisions, [])
         self.assertEqual(unscanned.blocked, [])
 
+    def test_a_mark_off_the_sheet_is_refused_only_when_the_marks_are_scanned(self):
+        off = "a registration mark"
+        scanned = job_mod.build(mark_insets_mm=(0, 0, 0, 0))
+        self.assertTrue(any(off in reason for reason in scanned.blocked))
+        unscanned = job_mod.build(mark_insets_mm=(0, 0, 0, 0), registration=False)
+        self.assertFalse(any(off in reason for reason in unscanned.blocked))
+        # A card off the sheet still stops the job either way.
+        cards = regmarks.off_sheet(dataclasses.replace(unscanned.grid, cards=(geometry.Rect(-5, 10, 20, 20),)),
+                                   unscanned.marks, marks=False)
+        self.assertEqual(len(cards), 1)
+
     def test_an_imported_shape_in_a_page_corner_cuts_with_registration_off(self):
         import contextlib
         import io

@@ -333,7 +333,7 @@ def build(sheet: str = config.DEFAULT_SHEET,
     # A mark's corner zone is kept clear for the sensor. A job that does not scan the marks
     # has nothing to keep clear, so a shape there does not stop it.
     collisions = regmarks.collisions(grid, mk, bleed_mm=bleed_mm) if registration else []
-    off = regmarks.off_sheet(grid, mk)
+    off = regmarks.off_sheet(grid, mk, marks=registration)
 
     # 3. the paths, minus any slot deliberately left empty
     #
@@ -371,7 +371,7 @@ def build(sheet: str = config.DEFAULT_SHEET,
                                      ells=tuple(dataclasses.replace(ell, thickness=thickness)
                                                 for ell in mk.ells))
         collisions = regmarks.collisions(grid, mk, bleed_mm=bleed_mm) if registration else []
-        off = regmarks.off_sheet(grid, mk)
+        off = regmarks.off_sheet(grid, mk, marks=registration)
         off += imported_mode_errors(imported, mode)
         if registration:
             off += imported_page_errors(imported, grid)
@@ -401,7 +401,7 @@ def build(sheet: str = config.DEFAULT_SHEET,
         weed_grid = dataclasses.replace(grid, cards=tuple(weed_boxes))
         if registration:
             collisions += regmarks.collisions(weed_grid, mk, bleed_mm=0.0)
-        off += regmarks.off_sheet(weed_grid, mk)
+        off += regmarks.off_sheet(weed_grid, mk, marks=registration)
     paths += weed
     if groups and weed:
         blade_indices = [i for i, group in enumerate(groups) if group.settings.blade_diameter_mm > 0]

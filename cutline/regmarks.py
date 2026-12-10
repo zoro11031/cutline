@@ -547,11 +547,12 @@ def _zone_name(zone: Rect, mk: Marks) -> str:
     return f"{vertical}-{horizontal}"
 
 
-def off_sheet(grid: Grid, mk: Marks) -> list[str]:
-    """Marks or cards that fall outside the sheet at all."""
+def off_sheet(grid: Grid, mk: Marks, marks: bool = True) -> list[str]:
+    """Marks or cards that fall outside the sheet at all. `marks` False leaves the marks
+    out: a job that does not scan them has none to lose."""
     out: list[str] = []
     page = Rect(0, 0, mk.sheet_w_mm, mk.sheet_h_mm)
-    for name, box in (("a registration mark", b) for b in mk.bboxes()):
+    for name, box in (("a registration mark", b) for b in mk.bboxes() if marks):
         if (box.x < 0 or box.y < 0 or box.x2 > page.x2 or box.y2 > page.y2):
             out.append(f"{name} at ({box.x:.2f}, {box.y:.2f}) mm "
                        f"falls off the {mk.sheet_w_mm:g}x{mk.sheet_h_mm:g} mm sheet")
