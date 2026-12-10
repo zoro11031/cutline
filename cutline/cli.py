@@ -120,6 +120,16 @@ def _mark_mm(limit):
     return parse
 
 
+# The command line takes every inset job.build takes, up to regmarks.MAX_INSET_MM, as it
+# did before Page Setup's INSET limit existed; past INSET's tested range the job warns
+# that the marks were never cut-tested, as any other new mark value does.
+CLI_INSET = regmarks.Limit(regmarks.INSET.name, regmarks.INSET.low, regmarks.MAX_INSET_MM, regmarks.INSET.previous)
+
+# --apply-kerf given without a width: the document's own. Not a number, so no width
+# typed on the command line can be taken for it.
+DOCUMENT_KERF = "document"
+
+
 def common_layout_args(p, bundles=False):
     p.add_argument('--layout-preset', choices=tuple(layout_presets.available()),
                    help='apply a complete printed-sheet layout; overrides layout '
@@ -141,11 +151,11 @@ def common_layout_args(p, bundles=False):
     p.add_argument("--pattern", default=regmarks.THREE,
                    choices=regmarks.PATTERNS,
                    help="three = every Cameo; four = Cameo 5 Alpha")
-    p.add_argument("--mark-inset", type=_mark_mm(regmarks.INSET), default=None, metavar="MM",
+    p.add_argument("--mark-inset", type=_mark_mm(CLI_INSET), default=None, metavar="MM",
                    help="distance from the paper edge to the marks "
-                        f"(10 = standard, 3.5 = borderless; {regmarks.INSET.range_text()}, "
-                        f"never cut-tested outside {regmarks.INSET.previous_text()})")
-    p.add_argument("--mark-insets", type=_mark_mm(regmarks.INSET), nargs=4, default=None,
+                        f"(10 = standard, 3.5 = borderless; {CLI_INSET.range_text()}, "
+                        f"never cut-tested outside {CLI_INSET.previous_text()})")
+    p.add_argument("--mark-insets", type=_mark_mm(CLI_INSET), nargs=4, default=None,
                    metavar=("LEFT", "TOP", "RIGHT", "BOTTOM"),
                    help="Studio's separate insets, in mm; replaces --mark-inset")
     p.add_argument("--mark-length", type=_mark_mm(regmarks.LENGTH), default=None, metavar="MM",
@@ -166,7 +176,7 @@ def common_layout_args(p, bundles=False):
                                              if bundles else "an SVG, DXF, Studio3 or StencilCraft file"))
     p.add_argument("--svg-page", type=int, metavar="N",
                    help="select a page in an Inkscape SVG (starting at 1)")
-    p.add_argument("--apply-kerf", nargs="?", type=float, const=-1.0, default=None, metavar="MM",
+    p.add_argument("--apply-kerf", nargs="?", type=float, const=DOCUMENT_KERF, default=None, metavar="MM",
                    help="compensate a StencilCraft design's cut shapes for the kerf, StencilCraft's way: "
                         "this width, or the document's own when no width is given")
     p.add_argument("--kerf-join", choices=("miter", "round", "bevel"), help="corner join for --apply-kerf")
@@ -259,7 +269,7 @@ def kerf_request(args, source):
         if getattr(args, "kerf_join", None) or getattr(args, "kerf_limit", None) is not None:
             fail("--kerf-join and --kerf-limit go with --apply-kerf.")
         return None
-    if width < 0:
+    if width == DOCUMENT_KERF:
         from . import importer, stencilcraft, twomf
         try:
             if str(source).lower().endswith(".2mf"):
@@ -377,12 +387,16 @@ def build_from_args(args, matched=None, bundle_row=None) -> job_mod.Job:
     selected = getattr(args, 'layout_preset', None)
     if selected:
         preset = layout_presets.available()[selected]
-        # A preset's printed marks win over --mark-inset and --mark-insets alike.
-        options.update(preset.options(), use_document_page=False, mark_insets_mm=None)
+        # A preset's printed marks win over every mark option: --mark-inset and --mark-insets,
+        # and --mark-square and --mark-anchor, which a preset leaves at Card Maker's.
+        options.update({"mark_square_mm": None, "mark_anchor": None, **preset.options()},
+                       use_document_page=False, mark_insets_mm=None)
         if isinstance(preset, layout_presets.PublishedTemplate) and imported is None:
             options.update(imported=preset.artwork(), use_document_page=True)
     if matched:
-        options.update(matched.layout, engine='scm', mode=template.ROUNDED, bleed_mm=0)
+        # The same for a matched bundle: a layout without a square or anchor printed Card Maker's.
+        options.update({"mark_square_mm": None, "mark_anchor": None, **matched.layout},
+                       engine='scm', mode=template.ROUNDED, bleed_mm=0)
     return job_mod.build(**options)
 
 
@@ -1224,7 +1238,13 @@ def _cut(args, link, options):
             style="bold green")
 
     if args.dry_run:
-        say("\nDry run: everything checks out, nothing sent.", style="bold")
+        if j.warnings:
+            # Never the all-clear when a warning stands (such as marks never cut-tested).
+            count = len(j.warnings)
+            say(f"\nDry run: the checks pass with {count} warning{'s' if count > 1 else ''} above; read "
+                f"{'them' if count > 1 else 'it'} before cutting. Nothing sent.", style="bold yellow")
+        else:
+            say("\nDry run: everything checks out, nothing sent.", style="bold")
         return 0
 
     known_tested = config.tested_presets()

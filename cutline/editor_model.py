@@ -1325,7 +1325,25 @@ def _registration_document(registration):
     return fields
 
 
+def unsaveable(project):
+    """Why a Cutline project file of this design would be refused when opened again
+    (project_from_document's kerf and kept-data checks), or "" when it would open."""
+    if project.kerf is not None and (problem := project.kerf.problem()):
+        return f"Its kerf cannot be kept in a project: {problem}"
+    kept = [text for text in (project.extra, *(shape.extra for shape in project.shapes)) if text]
+    if any(len(text) > MAX_EXTRA_CHARS for text in kept):
+        return (f"The StencilCraft data it keeps is larger than the {MAX_EXTRA_CHARS // (1024 * 1024)} MiB a "
+                "project holds; save it as a .stencilcraft document instead.")
+    if not all(valid_extra(text) for text in kept):
+        return "The data it keeps from another format is not valid."
+    return ""
+
+
 def project_document(project):
+    """The design as Cutline's project document. Raises ValueError for a design whose
+    project file Cutline would refuse to open (unsaveable)."""
+    if problem := unsaveable(project):
+        raise ValueError(f"This design cannot be saved as a Cutline project. {problem}")
     project = _stored(project)
     objects = []
     for shape in project.shapes:
@@ -1767,7 +1785,8 @@ def merge_design(project, other, source="the imported design"):
     Layers: a layer `other` names that `project` has keeps `project`'s settings and
     takes the objects; the others are added after `project`'s layers. The page, mat and
     registration stay `project`'s. Kerf: `project`'s own if it has one, else `other`'s.
-    Groups are renumbered so they stay apart from `project`'s."""
+    Groups are renumbered so they stay apart from `project`'s. Kept foreign data:
+    stencilcraft.merge_kept joins `other`'s to `project`'s."""
     notes = []
     base = with_layers(project) if other.layers else project
     names = {layer.name for layer in base.layers}
@@ -1781,8 +1800,14 @@ def merge_design(project, other, source="the imported design"):
     shapes = tuple(replace(shape, group=None if shape.group is None else shape.group + offset,
                            layer=shape.layer or ("" if not other.layers else first_layer))
                    for shape in other.shapes)
+    extra, skipped = base.extra, []
+    if other.extra:
+        # The imported document's own data (its operations, groups, unreadable images) joins
+        # this design's, so saving back to StencilCraft keeps both.
+        from . import stencilcraft
+        extra, shapes, skipped = stencilcraft.merge_kept(base.extra, base.shapes, other.extra, shapes, offset)
     merged = replace(base, shapes=base.shapes + shapes, layers=base.layers + added_layers,
-                     guides=base.guides + tuple(g for g in other.guides if g not in base.guides))
+                     guides=base.guides + tuple(g for g in other.guides if g not in base.guides), extra=extra)
     if other.kerf is not None:
         if project.kerf is None:
             merged = replace(merged, kerf=other.kerf)
@@ -1791,12 +1816,9 @@ def merge_design(project, other, source="the imported design"):
         elif other.kerf != project.kerf:
             notes.append(f"This design keeps its own {project.kerf.describe()}; {source}'s "
                          f"{other.kerf.describe()} was not taken.")
-    if other.extra:
-        if not project.extra:
-            merged = replace(merged, extra=other.extra)
-        else:
-            notes.append(f"{source[0].upper() + source[1:]}'s own document settings (laser settings, title, grid) "
-                         "were not merged; this design keeps its own.")
+    if skipped:
+        notes.append(f"{source[0].upper() + source[1:]}'s own document settings ({', '.join(skipped)}) "
+                     "were not merged; this design keeps its own.")
     start = len(base.shapes)
     return merged, tuple(range(start, start + len(shapes))), "\n".join(notes)
 

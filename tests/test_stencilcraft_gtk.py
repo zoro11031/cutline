@@ -63,6 +63,28 @@ class TestGtkStencilCraft(unittest.TestCase):
         self.assertEqual(doc["grid"]["spacing_mm"], 7.5)
         self.assertEqual(self.design.project_path, target)
 
+    def test_save_as_stencilcraft_names_what_is_not_written(self):
+        self.design.replace_document(editor_model.Project(
+            200, 200, (editor_model.Shape("Rectangle", 10, 10, 20, 20, line_style="dashed"),),
+            registration=editor_model.Registration(10.0, 10.0, 1.0, regmarks.THREE)))
+        target = self.folder / "noted.stencilcraft"
+        with mock.patch.object(self.design, "show_message") as message:
+            self.design.write_design(target, None)
+        said = message.call_args.args[0]
+        self.assertIn("registration marks are not written", said)
+        self.assertIn("line style of 1 object is not written", said)
+        self.assertEqual(self.design.project_path, target)
+
+    def test_a_design_a_project_cannot_hold_is_not_saved_as_one(self):
+        self.open(FEATURES)
+        target = self.folder / "big.scc-template"
+        with mock.patch.object(editor_model, "MAX_EXTRA_CHARS", 64), \
+                mock.patch.object(self.design, "show_message") as message:
+            self.design.write_design(target, None)
+        self.assertIn("cannot be saved as a Cutline project", message.call_args.args[0])
+        self.assertFalse(target.exists())
+        self.assertIsNone(self.design.project_path)
+
     def test_import_and_drop_bring_the_whole_design(self):
         own = editor_model.Project(279.4, 215.9, (editor_model.Shape("Rectangle", 5, 5, 10, 10, layer="Mine"),),
                                    layers=(editor_model.Layer("Mine"),), kerf=editor_model.Kerf(0.3, True))

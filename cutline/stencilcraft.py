@@ -758,12 +758,17 @@ def load(path, tolerance: float = CHORD_TOLERANCE_MM, *, kerf=None, data=None) -
         warnings.append(f"Kerf compensation applied ({kerf_reason}): {kerf_width:g} mm, {join} joins"
                         + (f", corner limit {limit:g}" if join == "miter" else "")
                         + f"; {_plural(compensated, 'cut shape')} moved {kerf_width / 2:g} mm.")
-    elif doc.kerf_mm > 0:
+    elif doc.kerf_mm > 0 and kerf is not None and not kerf_width:
+        warnings.append(f"The StencilCraft kerf of {doc.kerf_mm:g} mm is not applied: a kerf of 0 was asked for.")
+    elif doc.kerf_mm > 0 and kerf is None:
         warnings.append(f"The StencilCraft kerf of {doc.kerf_mm:g} mm is not applied: the document does not "
                         "say it applies to output. Use --apply-kerf to apply it.")
     if mirrored:
         warnings.append("Mirrored left to right, as the StencilCraft board is set to cut mirrored.")
     warnings.extend(_unused(doc, decisions))
+    hidden = sum(_hidden_count(d.shape) for d in decisions if not d.out)
+    if hidden:
+        warnings.append(f"{_plural(hidden, 'contour')} StencilCraft hides (hidden_contours) left out.")
     if degenerate:
         warnings.append(f"{_plural(degenerate, 'zero-length contour')} skipped.")
     note = f"StencilCraft board {doc.width:g}x{doc.height:g} mm; document millimetres used as-is"
@@ -801,6 +806,23 @@ def _unused(doc, decisions):
     if extras:
         out.append("Not used for cutting, so not imported: " + ", ".join(extras) + ".")
     return out
+
+
+def _hidden_count(shape):
+    """How many of the shape's contours its hidden_contours removes: the contours are
+    numbered as _contours splits them (a MoveTo, or drawing on after a ClosePath,
+    starts one), without flattening any curve."""
+    if not shape.hidden_contours:
+        return 0
+    count, closed = 0, False
+    for verb, _pts in shape.elements:
+        if verb == "MoveTo":
+            count, closed = count + 1, False
+        elif verb == "ClosePath":
+            closed = True
+        elif closed:
+            count, closed = count + 1, False
+    return sum(1 for n in shape.hidden_contours if n < count)
 
 
 # --------------------------------------------------------------------------
@@ -1011,6 +1033,26 @@ def _image_shapes(doc, notes, offset=0.0):
     return shapes, failed
 
 
+def _layers_cut_off(doc, decisions):
+    """The decisions, with the shapes of a layer Cutline wrote with its Cut off given back
+    the action they had. document() writes such a layer's operations hidden, which
+    StencilCraft does not send; Cutline's own member says the layer's Cut is off, and
+    the shape's first hidden operation says what it was."""
+    off = {name for name, settings in doc.extension["layers"].items() if settings.get("cut") is False}
+    if not off:
+        return decisions
+    out = []
+    for d in decisions:
+        if d.kind is None and d.layer in off:
+            kind = next((doc.operations[i].kind for i in doc.operations_of(d.shape.id)
+                         if not doc.operations[i].visible and doc.operations[i].kind != "guide"), None)
+            if kind is not None:
+                action = "Cut" if kind in CUT_KINDS else "Score" if kind == "score" else "None"
+                d = dataclasses.replace(d, kind=kind, action=action)
+        out.append(d)
+    return out
+
+
 def to_project(path, data=None, *, print_sheet=True, board_at=0.0):
     """The document as a Cutline design, and a note of what was mapped or kept aside.
 
@@ -1034,7 +1076,7 @@ def to_project(path, data=None, *, print_sheet=True, board_at=0.0):
     move = offset or board_at      # where the board's origin is on the page
     if not all(1 <= v + 2 * offset <= editor_model.SHAPE_LIMIT for v in (doc.width, doc.height)):
         raise ValueError("Design supports page dimensions from 1 to 1,000 mm.")
-    decisions = decide(doc)
+    decisions = _layers_cut_off(doc, decide(doc))
     notes = list(doc.notes)
     if offset:
         marks = print_cut_marks(doc.width, doc.height)
@@ -1174,15 +1216,27 @@ def to_project(path, data=None, *, print_sheet=True, board_at=0.0):
     if offset:
         # Read back by document(): the board is the page less this margin on every side.
         kept_doc[SHEET_KEY] = offset
+    kerf = editor_model.Kerf(doc.kerf_mm, doc.kerf_apply, doc.extension["kerf"].get("join", kerf_mod.DEFAULT_JOIN),
+                             doc.extension["kerf"].get("limit", kerf_mod.DEFAULT_LIMIT)) \
+        if doc.kerf_mm > 0 or doc.kerf_apply or doc.extension["kerf"] else None
+    if kerf is not None and (problem := kerf.problem()):
+        # A design must hold only a kerf Cutline can use, or it could not be saved and opened
+        # again; the document's own is kept and written back unless the design sets one.
+        notes.append(f"The StencilCraft kerf of {doc.kerf_mm:g} mm is not used: {problem} It is kept for saving "
+                     "back to StencilCraft.")
+        kept_doc["kerf"] = doc.raw["kerf"]
+        kerf = None
     project = editor_model.Project(
         doc.width + 2 * offset, doc.height + 2 * offset, tuple(shapes),
         print_cut_registration() if offset else None,
         guides=tuple((axis, position + move) for axis, position in doc.guides),
         layers=_project_layers(doc, layer_names, decisions, notes),
-        kerf=editor_model.Kerf(doc.kerf_mm, doc.kerf_apply, doc.extension["kerf"].get("join", kerf_mod.DEFAULT_JOIN),
-                               doc.extension["kerf"].get("limit", kerf_mod.DEFAULT_LIMIT))
-        if doc.kerf_mm > 0 or doc.kerf_apply or doc.extension["kerf"] else None,
+        kerf=kerf,
         extra=json.dumps(kept_doc, separators=(",", ":")))
+    if any(len(text) > editor_model.MAX_EXTRA_CHARS for text in (project.extra, *(s.extra for s in shapes))):
+        notes.append(f"The StencilCraft data this design keeps is larger than the "
+                     f"{editor_model.MAX_EXTRA_CHARS // (1024 * 1024)} MiB a Cutline project holds: it can be "
+                     "saved as a .stencilcraft document, not as a Cutline project.")
     actions = {}
     for d in decisions:
         if d.kind and d.action == "None":
@@ -1194,7 +1248,12 @@ def to_project(path, data=None, *, print_sheet=True, board_at=0.0):
     unassigned = sum(1 for d in decisions if not d.kind)
     if unassigned:
         notes.append(f"{_plural(unassigned, 'shape')} StencilCraft would not send (no visible operation, or "
-                     "Guide only) came in as None (not cut).")
+                     "Guide only) came in as None (not cut); their Guide and hidden operations are kept for "
+                     "saving back to StencilCraft.")
+    hidden = sum(_hidden_count(d.shape) for d in decisions)
+    if hidden:
+        notes.append(f"{_plural(hidden, 'contour')} StencilCraft hides (hidden_contours) left out of Design; "
+                     "written back to StencilCraft unless reshaped.")
     if sum(1 for d in decisions if d.action == "Score"):
         notes.append("Score passes came in as Score lines.")
     if flattened:
@@ -1544,10 +1603,12 @@ def document(project):
     for index, (shape, extra) in enumerate(zip(project.shapes, extras)):
         ident = extra.get("id")
         unchanged = ident in whole and isinstance(extra.get("path"), list)
-        if shape.sticker is not None and not shape.contours:
+        if shape.sticker is not None:
             image_unchanged = isinstance(extra.get("fp"), list) and extra["fp"][:1] == [_fingerprint(shape)]
             images.append(_image_entry(on_board(shape), extra, image_unchanged, notes))
-            continue
+            if not shape.contours:
+                continue
+            # A traced sticker: its image above, and its cut outline as a shape of its own.
         if unchanged and ident in original_to_new:
             continue        # the other parts of an object already written whole
         number = len(shapes) + 1
@@ -1645,10 +1706,30 @@ def document(project):
             if not by_layer[layer.name].cut:
                 op["visible"] = False
             operations.append(op)
+    # Guide and hidden operations hold shapes StencilCraft does not send (Design shows them
+    # as None): each goes back as it was, with those of its members still here that are
+    # not already in a written operation of its kind.
+    written = {}
+    for op in operations:
+        written.setdefault(op["kind"], set()).update(op["members"])
+    for p in preserved_ops:
+        if p.get("kind") != "guide" and p.get("visible", True) is not False:
+            continue
+        listed = p.get("members") if isinstance(p.get("members"), list) else []
+        members = [n for n in dict.fromkeys(original_to_new[m] for m in listed if isinstance(m, int)
+                                            and not isinstance(m, bool) and m in original_to_new)
+                   if n not in written.get(p.get("kind"), ())]
+        if members:
+            operations.append({"id": len(operations) + 1, **{k: v for k, v in p.items() if k not in ("id", "members")},
+                               "members": members})
+            written.setdefault(p.get("kind"), set()).update(members)
+    kerf = {"width_mm": float(project.kerf.width_mm) if project.kerf else 0.0,
+            "apply_to_exports": bool(project.kerf.apply) if project.kerf else False}
+    if project.kerf is None and isinstance(kept.get("kerf"), dict):
+        kerf = kept["kerf"]         # the document's own, wider than Cutline can use (to_project)
     doc = {"stencilcraft": {"name": FORMAT_NAME, "version": FORMAT_VERSION},
            "board": {"width_mm": float(project.width - 2 * margin), "height_mm": float(project.height - 2 * margin)},
-           "kerf": {"width_mm": float(project.kerf.width_mm) if project.kerf else 0.0,
-                    "apply_to_exports": bool(project.kerf.apply) if project.kerf else False},
+           "kerf": kerf,
            "layers": [dict({"name": layer.name, "visible": layer.visible, "members": home.get(layer.name, [])},
                            **({"locked": True} if layer.locked else {})) for layer in layers],
            "operations": operations, "shapes": shapes}
@@ -1676,6 +1757,7 @@ def document(project):
             doc["board-setup"] = setup
         else:
             doc.pop("board-setup", None)
+    notes.extend(_not_written(project, margin))
     next_id = len(shapes) + 1
     for image in [*images, *(i for i in kept.get("images", []) if isinstance(i, dict))]:
         images_out = doc.setdefault("images", [])
@@ -1702,10 +1784,13 @@ def document(project):
 
 def _write_groups(groups, kept, original_to_new, new_to_original):
     """Cutline's flat groups as StencilCraft groups. A group whose members are exactly those
-    of a group it came from is written as that group was: its name and nested groups."""
+    of a group it came from is written as that group was: its name and nested groups.
+    "group-ids" is positional: Cutline group N came from StencilCraft group group-ids[N - 1]
+    (None where it came from none), so a gap must stay a gap."""
     raw = {g["id"]: g for g in kept.get("groups", []) if isinstance(g, dict) and isinstance(g.get("id"), int)
            and not isinstance(g.get("id"), bool)}
-    outer = [i for i in kept.get("group-ids", []) if i in raw]
+    listed = kept.get("group-ids") if isinstance(kept.get("group-ids"), list) else []
+    outer = [i if isinstance(i, int) and not isinstance(i, bool) and i in raw else None for i in listed]
 
     def subtree(gid, seen):
         if gid in seen or gid not in raw:
@@ -1725,8 +1810,11 @@ def _write_groups(groups, kept, original_to_new, new_to_original):
     next_id = max(used, default=0) + 1
     for number, members in groups.items():
         gid = outer[number - 1] if isinstance(number, int) and 0 < number <= len(outer) else None
+        shared = False
         if gid is not None:
             shapes, ids = subtree(gid, set())
+            # A changed group keeps its name only while it still holds some of its own shapes.
+            shared = bool({original_to_new[s] for s in shapes if s in original_to_new} & set(members))
             if shapes and all(s in original_to_new for s in shapes) and \
                     {original_to_new[s] for s in shapes} == set(members):
                 for group_id in ids:
@@ -1738,11 +1826,102 @@ def _write_groups(groups, kept, original_to_new, new_to_original):
                     out.append(entry)
                 continue
         entry = {"id": next_id, "children": [{"shape": m} for m in members]}
-        if gid is not None and isinstance(raw[gid].get("name"), str) and raw[gid]["name"]:
+        if shared and isinstance(raw[gid].get("name"), str) and raw[gid]["name"]:
             entry["name"] = raw[gid]["name"]
         out.append(entry)
         next_id += 1
     return out
+
+
+def _not_written(project, margin):
+    """What a Cutline design has that a StencilCraft document has no field for, in words:
+    document() leaves it out, and the save says so."""
+    notes = []
+    if project.registration is not None and not margin:
+        notes.append("Page Setup's registration marks are not written: StencilCraft's only registration setting "
+                     f"prints its own sheet, {PRINT_CUT_MARGIN_MM:g} mm larger than the board on every side, with "
+                     "its own marks.")
+    styled = sum(1 for shape in project.shapes if shape.line_style != "solid")
+    if styled:
+        notes.append(f"The dashed or dotted line style of {_plural(styled, 'object')} is not written: StencilCraft "
+                     "has no line style, so the line is written solid.")
+    shadows = sum(1 for shape in project.shapes if shape.shadow)
+    if shadows:
+        notes.append(f"The shadow of {_plural(shadows, 'object')} is not written: StencilCraft has no shadow.")
+    if project.mat != "auto":
+        notes.append(f"The cutting mat ({project.mat}) is not written: StencilCraft has no field for it.")
+    return notes
+
+
+def _kept(text):
+    try:
+        value = json.loads(text) if text else {}
+    except (ValueError, RecursionError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def _whole(value):
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def merge_kept(own_text, own_shapes, other_text, other_shapes, group_offset):
+    """The StencilCraft data a design keeps (`own_text`, with its objects `own_shapes`)
+    once another document's design is imported into it (`other_text`, `other_shapes`,
+    whose groups editor_model.merge_design has numbered after `group_offset`).
+
+    Returns the merged data, the imported objects, and the names of the imported
+    document's settings this design kept its own of. The imported operations, groups
+    and unreadable images are added, so they are written back; the imported objects'
+    StencilCraft ids, and its group ids, move past this design's so the two documents'
+    ids cannot be taken for each other. Document settings (board setup, pages, title,
+    grid, snap) are the import's only when this design has none of its own."""
+    own, other = _kept(own_text), _kept(other_text)
+    if not other:
+        return own_text, tuple(other_shapes), []
+
+    def listed(data, key):
+        return data.get(key) if isinstance(data.get(key), list) else []
+
+    used = [e["id"] for e in map(_kept, (s.extra for s in own_shapes)) if _whole(e.get("id"))]
+    used += [m for op in listed(own, "operations") if isinstance(op, dict) for m in listed(op, "members") if _whole(m)]
+    used += [c["shape"] for g in listed(own, "groups") if isinstance(g, dict) for c in listed(g, "children")
+             if isinstance(c, dict) and _whole(c.get("shape"))]
+    shift = max(used) + 1 if used else 0
+    group_ids = [g["id"] for g in listed(own, "groups") if isinstance(g, dict) and _whole(g.get("id"))]
+    group_shift = max(group_ids) + 1 if group_ids else 0
+    shapes = []
+    for shape in other_shapes:
+        extra = _kept(shape.extra)
+        if shift and _whole(extra.get("id")):
+            shape = dataclasses.replace(shape, extra=json.dumps(dict(extra, id=extra["id"] + shift),
+                                                                separators=(",", ":")))
+        shapes.append(shape)
+
+    def child(c):
+        return {"shape": c["shape"] + shift} if _whole(c.get("shape")) else {"group": c["group"] + group_shift}
+
+    merged = dict(own) if own else {k: v for k, v in other.items() if k != SHEET_KEY}
+    merged["operations"] = listed(own, "operations") + [
+        dict(op, members=[m + shift for m in listed(op, "members") if _whole(m)])
+        for op in listed(other, "operations") if isinstance(op, dict)]
+    merged["groups"] = listed(own, "groups") + [
+        dict(g, id=g["id"] + group_shift, children=[child(c) for c in listed(g, "children") if isinstance(c, dict)
+                                                    and (_whole(c.get("shape")) or _whole(c.get("group")))])
+        for g in listed(other, "groups") if isinstance(g, dict) and _whole(g.get("id"))]
+    # Positional: this design's groups 1..group_offset, then the import's.
+    merged["group-ids"] = (listed(own, "group-ids") + [None] * group_offset)[:group_offset] + [
+        i + group_shift if _whole(i) else None for i in listed(other, "group-ids")]
+    merged["images"] = listed(own, "images") + listed(other, "images")
+    for key in ("operations", "groups", "images"):
+        if not merged[key]:
+            del merged[key]
+    if not any(_whole(i) for i in merged["group-ids"]):
+        del merged["group-ids"]
+    labels = (("board-setup", "board setup"), ("pages", "extra pages"), ("meta", "title and notes"),
+              ("grid", "grid"), ("snap", "snap"), ("kerf", "kerf"))
+    skipped = [label for key, label in labels if own and key in other and other[key] != own.get(key)]
+    return json.dumps(merged, separators=(",", ":")), tuple(shapes), skipped
 
 
 def save(path, project):

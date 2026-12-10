@@ -4145,7 +4145,11 @@ class DesignWorkspace:
         def write(path):
             if path.suffix.lower() != '.scc-template':
                 path = path.with_name(path.name + '.scc-template')
-            save_project(path, project)
+            try:
+                save_project(path, project)
+            except (OSError, ValueError) as error:
+                self.show_message(f'Could not save {path.name}. {error}', level='warning')
+                return
             self.remember_design(path)
             self.show_message(f'Saved {len(project.shapes)} object(s) to {path.name}.')
 

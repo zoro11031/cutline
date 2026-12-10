@@ -13,7 +13,9 @@ hand, and then never exercised again.
 These tests use fake transports to exercise failure paths without USB.
 """
 
+import dataclasses
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from cutline import (calibration, cutters, editor_model, geometry, graphtec, job as job_mod, regmarks,
@@ -28,10 +30,16 @@ class TestSeparateInsetGuard(unittest.TestCase):
             with self.subTest(insets=insets), self.assertRaisesRegex(ValueError, "separate inset"):
                 job_mod.build(sheet="Letter", portrait=False, mark_insets_mm=insets)
         self.assertEqual(job_mod.build(sheet="Letter", portrait=False, mark_insets_mm=(10,) * 4).blocked, [])
-        # A side at the paper edge is allowed since 2026-12-10 (StencilCraft prints there), with
-        # the never-cut-tested warning rather than a refusal.
+        # A side at the paper edge passes this guard since 2026-12-10 (StencilCraft prints there),
+        # with the never-cut-tested warning. With Card Maker's marks, placed by their centre
+        # lines, half the line then lies off the paper, so the off-sheet check blocks the job;
+        # with the Ls placed by their outer edge, as StencilCraft places them, it builds.
         edge = job_mod.build(sheet="Letter", portrait=False, mark_insets_mm=(10, 0, 10, 10))
         self.assertTrue(any("never cut-tested" in w for w in edge.warnings))
+        self.assertTrue(edge.blocked and all("falls off" in reason for reason in edge.blocked), edge.blocked)
+        outer = job_mod.build(sheet="Letter", portrait=False, mark_insets_mm=(10, 0, 10, 10), mark_anchor=regmarks.OUTER)
+        self.assertEqual(outer.blocked, [])
+        self.assertTrue(any("never cut-tested" in w for w in outer.warnings))
 
     def test_separate_insets_that_meet_across_the_page_are_refused(self):
         page = editor_model.Project(120, 120, (editor_model.Shape("Rectangle", 50, 50, 10, 10),))
@@ -518,9 +526,10 @@ class TestMarkLimitRefusal(unittest.TestCase):
         return cut.call_args.args[0] if cut.called else None
 
     def test_values_outside_the_limits_are_refused(self):
-        for args in (["--mark-inset", "-0.5"], ["--mark-inset", "40.5"], ["--mark-thickness", "1.6"],
+        # The inset's ceiling on the command line is job.build's, regmarks.MAX_INSET_MM (86.36).
+        for args in (["--mark-inset", "-0.5"], ["--mark-inset", "86.5"], ["--mark-thickness", "1.6"],
                      ["--mark-thickness", "0.4"], ["--mark-length", "20.5"], ["--mark-square", "6.5"],
-                     ["--mark-square", "4.9"], ["--mark-insets", "10", "10", "41", "10"], ["--mark-anchor", "middle"]):
+                     ["--mark-square", "4.9"], ["--mark-insets", "10", "10", "87", "10"], ["--mark-anchor", "middle"]):
             with self.subTest(args=args):
                 self.assertEqual(self.parse(*args), 2)
 
@@ -534,6 +543,172 @@ class TestMarkLimitRefusal(unittest.TestCase):
                 parsed = self.parse(*args)
                 self.assertNotIn(parsed, (None, 2))
                 self.assertEqual(getattr(parsed, field), value)
+
+    def test_insets_job_build_takes_are_taken_and_warn(self):
+        """Before 2026-12-10 the command line took insets up to 86.36 mm and sent them; past
+        Page Setup's 40 mm they still build, with the never-cut-tested warning."""
+        for args, field, value in ((["--mark-inset", "45"], "mark_inset", 45.0),
+                                   (["--mark-inset", "86.36"], "mark_inset", 86.36),
+                                   (["--mark-insets", "45", "10", "10", "10"], "mark_insets", [45.0, 10.0, 10.0, 10.0])):
+            with self.subTest(args=args):
+                parsed = self.parse(*args)
+                self.assertNotIn(parsed, (None, 2))
+                self.assertEqual(getattr(parsed, field), value)
+        from cutline import cli
+        with mock.patch.object(cli, "say") as say:
+            self.assertEqual(cli.main(["cut", "--dry-run", "--sheet", "Letter", "--mark-inset", "45",
+                                       "--mark-length", "8"]), 0)
+        said = "\n".join(str(call.args[0]) for call in say.call_args_list if call.args)
+        self.assertIn("inset 45 mm", said)
+        self.assertIn("never been cut-tested", said)
+
+
+class TestDryRunEndsOnItsWarnings(unittest.TestCase):
+    """A dry run whose job carries a warning never ends on the all-clear."""
+
+    def last_line(self, *args):
+        from cutline import cli
+        with mock.patch.object(cli, "say") as say:
+            self.assertEqual(cli.main(["cut", "--dry-run", *args]), 0)
+        return str(say.call_args_list[-1].args[0])
+
+    def test_the_last_line_says_a_warning_stands(self):
+        warned = self.last_line("--mark-thickness", "1.5")      # marks never cut-tested
+        self.assertIn("1 warning", warned)
+        self.assertNotIn("everything checks out", warned)
+        self.assertIn("everything checks out", self.last_line())
+
+
+class TestApplyKerfWidth(unittest.TestCase):
+    """--apply-kerf takes a width from 0 to 10 mm, or none for the document's own."""
+
+    FRAME = Path(__file__).resolve().parent / "fixtures" / "stencilcraft" / "stencil-frame.stencilcraft"
+
+    def said(self, *args):
+        from cutline import cli
+        with mock.patch.object(cli, "say") as say:
+            try:
+                code = cli.main(["cut", "--from", str(self.FRAME), "--no-registration", "--mark-inset", "3.5",
+                                 "--sheet", "Letter", "--dry-run", *args])
+            except SystemExit as stop:
+                code = stop.code
+        return code, "\n".join(str(call.args[0]) for call in say.call_args_list if call.args)
+
+    def test_a_negative_width_is_refused_not_taken_for_the_document_s(self):
+        code, said = self.said("--apply-kerf", "-1")
+        self.assertEqual(code, 1)
+        self.assertIn("kerf width must be from 0 to 10 mm", said)
+        self.assertNotIn("Kerf compensation applied", said)
+
+    def test_a_zero_width_says_it_was_asked_for(self):
+        _code, said = self.said("--apply-kerf", "0")
+        self.assertIn("0.2 mm is not applied: a kerf of 0 was asked for", said)
+        self.assertNotIn("does not say it applies", said)
+
+
+class TestStencilCraftSaveNotes(unittest.TestCase):
+    """Saving as .stencilcraft names what StencilCraft has no field for (stencilcraft._not_written)."""
+
+    def notes(self, project):
+        from cutline import stencilcraft
+        return stencilcraft.document(project)[1]
+
+    def test_each_thing_not_written_is_named(self):
+        box = editor_model.Shape("Rectangle", 10, 10, 20, 20)
+        plain = editor_model.Project(200, 200, (box,))
+        for change, phrase in (
+                (dict(registration=editor_model.Registration(10.0, 10.0, 1.0, regmarks.THREE)), "registration marks"),
+                (dict(shapes=(editor_model.Shape("Rectangle", 10, 10, 20, 20, line_style="dashed"),)), "line style"),
+                (dict(shapes=(editor_model.Shape("Rectangle", 10, 10, 20, 20, shadow=(1.0, 1.0, "#000000", 50)),)),
+                 "shadow"),
+                (dict(mat=next(iter(graphtec.MATS))), "cutting mat")):
+            with self.subTest(phrase):
+                notes = self.notes(dataclasses.replace(plain, **change))
+                self.assertTrue(any(phrase in note and "not written" in note for note in notes), notes)
+
+    def test_a_design_stencilcraft_holds_whole_saves_without_a_note(self):
+        """PASSES ON BASE: the half that must stay quiet; the base says nothing either way. It
+        fails when a note is given for a design StencilCraft can hold."""
+        box = editor_model.Shape("Rectangle", 10, 10, 20, 20, stroke="#ff0000", line_width_mm=0.5)
+        self.assertEqual(self.notes(editor_model.Project(200, 200, (box,), layers=(editor_model.Layer("A"),))), [])
+
+
+class TestUnopenableProjectGuard(unittest.TestCase):
+    """Cutline never writes a project file it would refuse to open (editor_model.unsaveable)."""
+
+    def setUp(self):
+        import tempfile
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.target = Path(folder.name) / "design.scc-template"
+
+    def test_a_project_that_would_not_open_is_not_written(self):
+        self.target.write_text("old")
+        kept = editor_model.Project(100, 100, (editor_model.Shape("Rectangle", 10, 10, 20, 20),),
+                                    extra='{"images": [{"png_base64": "' + "A" * 64 + '"}]}')
+        wide = editor_model.Project(100, 100, (), kerf=editor_model.Kerf(15.0, True))
+        for project, patch, phrase in ((kept, 32, "larger than"), (wide, editor_model.MAX_EXTRA_CHARS, "kerf")):
+            with self.subTest(phrase), mock.patch.object(editor_model, "MAX_EXTRA_CHARS", patch), \
+                    self.assertRaisesRegex(ValueError, "cannot be saved as a Cutline project"):
+                editor_model.save_project(self.target, project)
+            self.assertEqual(self.target.read_text(), "old")
+
+    def test_a_project_that_opens_again_is_written(self):
+        """PASSES ON BASE: the half that must still save; the base saves every project. It fails
+        when the guard refuses a project Cutline can open again."""
+        project = editor_model.Project(100, 100, (editor_model.Shape("Rectangle", 10, 10, 20, 20),),
+                                       kerf=editor_model.Kerf(0.2, True), extra='{"meta": {"title": "x"}}')
+        editor_model.save_project(self.target, project)
+        self.assertEqual(editor_model.load_project(self.target), project)
+
+    def test_a_stencilcraft_kerf_cutline_cannot_use_is_named_and_kept_aside(self):
+        import json
+        from cutline import stencilcraft
+        frame = Path(__file__).resolve().parent / "fixtures" / "stencilcraft" / "stencil-frame.stencilcraft"
+        doc = json.loads(frame.read_text())
+        doc["kerf"]["width_mm"] = 15.0
+        project, notes = stencilcraft.to_project(frame, json.dumps(doc).encode())
+        self.assertIsNone(project.kerf)
+        self.assertIn("kerf of 15 mm is not used", notes)
+        self.assertEqual(editor_model.unsaveable(project), "")
+
+    def test_a_design_too_big_for_a_project_says_so_when_it_opens(self):
+        from cutline import stencilcraft
+        features = Path(__file__).resolve().parent / "fixtures" / "stencilcraft" / "oracle" / "features.stencilcraft"
+        with mock.patch.object(editor_model, "MAX_EXTRA_CHARS", 64):
+            _project, notes = stencilcraft.to_project(features)
+        self.assertIn("saved as a .stencilcraft document, not as a Cutline project", notes)
+        _project, notes = stencilcraft.to_project(features)
+        self.assertNotIn("not as a Cutline project", notes)
+
+
+class TestHiddenContoursAreCounted(unittest.TestCase):
+    """Contours a StencilCraft shape hides (production.hidden_contours) are left out, and counted."""
+
+    FEATURES = Path(__file__).resolve().parent / "fixtures" / "stencilcraft" / "oracle" / "features.stencilcraft"
+
+    def opened(self, hidden):
+        import json
+        from cutline import stencilcraft
+        doc = json.loads(self.FEATURES.read_text())
+        if hidden is not None:
+            # Shape 7, the 30 mm square with its 14 mm hole: hide the hole (contour 1).
+            next(s for s in doc["shapes"] if s["id"] == 7)["production"]["hidden_contours"] = hidden
+        data = json.dumps(doc).encode()
+        # Send and `cutline cut --from` read through load(); Design through to_project().
+        return stencilcraft.load(self.FEATURES, data=data).warnings, stencilcraft.to_project(self.FEATURES, data)[1]
+
+    def test_a_hidden_contour_is_counted_where_it_is_left_out(self):
+        warnings, notes = self.opened([1, 9])         # 9 names no contour, so it removes nothing
+        self.assertIn("1 contour StencilCraft hides (hidden_contours) left out.", warnings)
+        self.assertIn("1 contour StencilCraft hides (hidden_contours) left out of Design", notes)
+
+    def test_nothing_hidden_nothing_counted(self):
+        """PASSES ON BASE: the half that must stay quiet. It fails when the count is given for
+        a document that hides nothing."""
+        warnings, notes = self.opened(None)
+        self.assertFalse(any("hidden_contours" in w for w in warnings))
+        self.assertNotIn("hidden_contours", notes)
 
 
 if __name__ == "__main__":

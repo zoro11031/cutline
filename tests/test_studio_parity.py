@@ -37,6 +37,15 @@ class TestStudioParity(unittest.TestCase):
         self.assertIn("## Workspace and preferences", sections)
         self.assertIn("Multiple document tabs", sections)
 
+    def test_a_row_with_never_cut_tested_values_is_not_scored_as_working(self):
+        """AGENTS.md: a cutting option stays partial until it has been used for a physical cut."""
+        text = PAGE.read_text()
+        tables = HEADLINE.split(text, 1)[-1].split("## Only in Cutline", 1)[0]
+        rows = [line for line in tables.splitlines() if line.startswith("|") and "never cut-tested" in line]
+        self.assertTrue(rows, "the registration row says its new values were never cut-tested")
+        for row in rows:
+            self.assertNotEqual(row.rstrip(" |").rsplit("|", 1)[1].strip(), "✅", row[:80])
+
     def test_count_fails_when_a_row_is_left_out(self):
         text = PAGE.read_text()
         trimmed = text.replace("| Multiple document tabs |", "Multiple document tabs |", 1)

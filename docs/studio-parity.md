@@ -18,7 +18,7 @@ verified commands (such as path ordering, weed paths, test cuts, action
 filtering, and end position) count as working; options whose protocol
 commands are not yet confirmed on hardware stay partial.
 
-**Parity: 75.0%** (61 ✅, 25 🟡, 12 ❌ across 98 features; 3 ➖ not counted; ✅ counts 1, 🟡 counts ½).
+**Parity: 74.5%** (60 ✅, 26 🟡, 12 ❌ across 98 features; 3 ➖ not counted; ✅ counts 1, 🟡 counts ½).
 
 ## Design walkthrough
 
@@ -140,7 +140,7 @@ either frontend is partial.
 
 | Silhouette Studio | Cutline | |
 |---|---|---|
-| Registration marks: pattern, length, thickness, inset | Studio's three- and four-mark patterns with Card Maker's geometry; inset, arm length, and thickness in Page Setup, with arm length searched for a clear fit; Separate insets sets left, top, right and bottom like Studio's More settings, in Page Setup, Send's Registration Marks and `cutline cut --mark-insets`. The values Card Maker uses are cut-tested; the wider ones added on 2026-12-10 for StencilCraft's sheet (inset from 0 mm, lines to 1.5 mm, a 6 mm square, L marks placed by their outer edge) are partial, never cut-tested, and warn (see Only in Cutline) | ✅ |
+| Registration marks: pattern, length, thickness, inset | Studio's three- and four-mark patterns with Card Maker's geometry; inset, arm length, and thickness in Page Setup, with arm length searched for a clear fit; Separate insets sets left, top, right and bottom like Studio's More settings, in Page Setup, Send's Registration Marks and `cutline cut --mark-insets`. The values Card Maker uses are cut-tested; the wider ones added on 2026-12-10 for StencilCraft's sheet (inset from 0 mm, lines to 1.5 mm, a 6 mm square, L marks placed by their outer edge) are partial, never cut-tested, and warn (see Only in Cutline), so the row is partial | 🟡 |
 | Scan the marks on the cutter | Studio's captured sequence; found the marks from Linux | ✅ |
 | Print from Studio | Export a printable SVG or a matched Print & Cut ZIP; no direct printing | 🟡 |
 | Print bleed and print border | Both have Trace and Bleed, print margin and border; Qt shows trace prerequisites before export | ✅ |

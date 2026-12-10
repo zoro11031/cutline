@@ -77,7 +77,10 @@ Those values are **never cut-tested** (2026-12-10; checked only by decoding
 the stream and comparing with StencilCraft's own output). They are allowed,
 and every place a job is described (the command line summary, Send in both
 windows, Page Setup) warns: the sensor may not find the marks, run Test
-Registration on scrap first. The warning also says what the cutter is not
+Registration on scrap first. The command line's `--mark-inset` and
+`--mark-insets` go further, to the 86.36 mm the job builder takes, as they did
+before 2026-12-10; past 40 mm they carry the same warning, and a dry run with a
+warning ends by saying so, not with "everything checks out". The warning also says what the cutter is not
 told: no command carries the square's size, models other than the Cameo 4
 are sent the reference 20 mm arm and 0.5 mm line, and the inset is told only
 as where to start searching. An L placed by its outer edge is measured, in

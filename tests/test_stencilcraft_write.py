@@ -389,5 +389,90 @@ class TestPackage(Scratch):
         self.assertAlmostEqual(max(b.y + b.h for b in boxes) - min(b.y for b in boxes), 50.0, delta=0.05)
 
 
+class TestWhatSavingKeeps(Scratch):
+    """Saving as .stencilcraft either writes a thing or names it in the notes, and a design
+    opened and saved again keeps what Design does not show."""
+
+    def variant(self, change, name):
+        doc = json.loads((ORACLE / "features.stencilcraft").read_text())
+        change(doc)
+        target = self.folder / name
+        target.write_text(json.dumps(doc))
+        return target
+
+    def test_a_traced_sticker_is_written_as_its_image_and_its_cut_outline(self):
+        project, _notes = stencilcraft.to_project(ORACLE / "features.stencilcraft")
+        image = next(s for s in project.shapes if s.kind == "Sticker")
+        # A traced sticker: the image with a cut outline round it (as sticker_trace makes one),
+        # its contours in the object's own 0..1 frame.
+        ring = ((55.0, 85.0), (85.0, 85.0), (85.0, 100.0), (55.0, 100.0))
+        traced = dataclasses.replace(image, contours=(((0, 0), (1, 0), (1, 1), (0, 1)),), action="Cut", extra="")
+        target = self.folder / "traced.stencilcraft"
+        notes = stencilcraft.save(target, editor_model.Project(200, 200, (traced,)))
+        doc = json.loads(target.read_text())
+        self.assertEqual(notes, [])
+        (written,) = doc["images"]
+        self.assertEqual((written["x_mm"], written["y_mm"], written["width_mm"], written["height_mm"]),
+                         (55.0, 85.0, 30.0, 15.0))
+        self.assertEqual(written["png_base64"], image.sticker.png)
+        (outline,) = doc["shapes"]
+        self.assertEqual(contours(outline["path"]), [(ring, True)])
+        self.assertEqual([op["members"] for op in doc["operations"] if op["kind"] == "cut"], [[outline["id"]]])
+
+    def test_guide_and_hidden_operations_go_back_as_they_were(self):
+        """features.stencilcraft's operation 2 (engrave, holding shape 3) made a Guide, then
+        hidden: the shape opens as None, and the operation is written back with it."""
+        for label, change, expected in (
+                ("guide", lambda doc: doc["operations"][1].update(kind="guide"), ("guide", True)),
+                ("hidden", lambda doc: doc["operations"][1].update(visible=False), ("engrave", False))):
+            with self.subTest(label):
+                project, _notes = editor_model.open_design(self.variant(change, f"{label}.stencilcraft"))
+                target = self.folder / f"{label}-saved.stencilcraft"
+                editor_model.save_design(target, project)
+                doc = json.loads(target.read_text())
+                (kept,) = [op for op in doc["operations"] if op["kind"] == "guide" or op.get("visible") is False]
+                self.assertEqual(kept["name"], "engrave")
+                self.assertEqual((kept["kind"], kept.get("visible", True)), expected)
+                # Shape 3 is the third shape written.
+                self.assertEqual(kept["members"], [3])
+                self.assertEqual(doc["shapes"][2]["path"], json.loads(
+                    (ORACLE / "features.stencilcraft").read_text())["shapes"][2]["path"])
+
+    def test_a_layer_with_cut_off_keeps_its_objects_actions(self):
+        project = editor_model.Project(200, 200, (S("Rectangle", 10, 10, 20, 20, layer="A"),
+                                                  S("Line", 40, 40, 20, 0, action="Score", layer="A")),
+                                       layers=(L("A", cut=False),))
+        target = self.folder / "cut-off.stencilcraft"
+        stencilcraft.save(target, project)
+        # StencilCraft does not send the layer: its operations are hidden.
+        self.assertEqual([op.get("visible") for op in json.loads(target.read_text())["operations"]], [False, False])
+        back, _notes = stencilcraft.to_project(target)
+        self.assertEqual([s.action for s in back.shapes], ["Cut", "Score"])
+        self.assertEqual(back.layers, project.layers)
+        # Cut switched back on, they cut, and the hidden operations are not written twice.
+        on = dataclasses.replace(back, layers=(L("A"),))
+        stencilcraft.save(target, on)
+        doc = json.loads(target.read_text())
+        self.assertEqual([(op["kind"], op.get("visible", True), op["members"]) for op in doc["operations"]],
+                         [("cut", True, [1]), ("score", True, [2])])
+
+    def test_a_kerf_wider_than_cutline_takes_is_kept_not_used(self):
+        """A 15 mm kerf: Design does not use it, says so, and writes it back to StencilCraft;
+        its project file opens again."""
+        source = self.variant(lambda doc: doc["kerf"].update(width_mm=15.0, apply_to_exports=True), "wide.stencilcraft")
+        project, notes = editor_model.open_design(source)
+        self.assertIsNone(project.kerf)
+        self.assertIn("kerf of 15 mm is not used", notes)
+        target = self.folder / "wide.scc-template"
+        editor_model.save_design(target, project)
+        self.assertEqual(editor_model.load_project(target), project)
+        written = self.folder / "wide-saved.stencilcraft"
+        editor_model.save_design(written, project)
+        self.assertEqual(json.loads(written.read_text())["kerf"], {"width_mm": 15.0, "apply_to_exports": True})
+        # A kerf set in Design is the one written.
+        editor_model.save_design(written, dataclasses.replace(project, kerf=editor_model.Kerf(0.2, False)))
+        self.assertEqual(json.loads(written.read_text())["kerf"], {"width_mm": 0.2, "apply_to_exports": False})
+
+
 if __name__ == "__main__":
     unittest.main()

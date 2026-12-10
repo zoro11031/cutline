@@ -136,6 +136,16 @@ class TestGroupsToolsAndView(Scratch):
         self.assertEqual(groups["Inner"]["children"], [{"shape": 1}, {"shape": 2}])
         self.assertEqual(groups["Outer"]["children"], [{"shape": 6}, {"group": groups["Inner"]["id"]}])
 
+    def test_a_group_number_given_to_other_objects_does_not_take_the_old_name(self):
+        project, _notes = stencilcraft.to_project(FEATURES)
+        # Ungroup "Outer" (Cutline group 1) and give its number to a new rectangle.
+        shapes = tuple(dataclasses.replace(s, group=None) if s.group == 1 else s for s in project.shapes)
+        shapes += (editor_model.Shape("Rectangle", 150, 150, 10, 10, group=1),)
+        doc, _ = self.written(dataclasses.replace(project, shapes=shapes))
+        (group,) = doc["groups"]
+        self.assertNotIn("name", group)
+        self.assertEqual(group["children"], [{"shape": len(doc["shapes"])}])
+
     def test_outline_only_cuts_the_outline_with_its_holder_and_not_the_hole(self):
         drawing = importer.load(FEATURES)
         (outline,) = [p for p in drawing.paths if p.label == "cut 7|#112233"]
@@ -265,6 +275,36 @@ class TestMerging(Scratch):
         self.assertEqual(merged.kerf, own.kerf)
         self.assertIn("keeps its own kerf 0.5 mm", notes)
         self.assertIsNone(editor_model.import_design(bare, pathlib.Path("art.svg")))
+
+    def test_imported_groups_keep_their_names_and_nesting_next_to_the_design_s_own(self):
+        own = editor_model.Project(279.4, 215.9, tuple(
+            editor_model.Shape("Rectangle", 5 + 20 * n, 5, 10, 10, group=n + 1) for n in range(3)))
+        merged, _added, _notes = editor_model.import_design(own, FEATURES)
+        doc, _ = self.written(merged)
+        # The design's three groups stay unnamed; "Outer" holds the compound square (shape 7) and
+        # "Inner", which holds shapes 1 and 2, as in the fixture.
+        named = {g.get("name"): g for g in doc["groups"]}
+        self.assertEqual(set(named), {None, "Inner", "Outer"})
+        self.assertEqual(sum(1 for g in doc["groups"] if "name" not in g), 3)
+        by_id = {s["id"]: s for s in doc["shapes"]}
+        source = {s["id"]: s["path"] for s in json.loads(FEATURES.read_text())["shapes"]}
+        self.assertEqual([by_id[c["shape"]]["path"] for c in named["Inner"]["children"]], [source[1], source[2]])
+        self.assertEqual(named["Outer"]["children"][1], {"group": named["Inner"]["id"]})
+        self.assertEqual(by_id[named["Outer"]["children"][0]["shape"]]["path"], source[7])
+
+    def test_import_into_a_stencilcraft_design_keeps_both_documents_data(self):
+        """Into a design opened from StencilCraft: the import's unreadable image, operations and
+        groups are kept too, and its shape ids do not stand for the open design's."""
+        junk = self.variant(lambda doc: doc["images"][0].update(png_base64="bm90IGFuIGltYWdl"), "junk.stencilcraft")
+        frame, _notes = stencilcraft.to_project(FRAME)
+        merged, _added, notes = editor_model.import_design(frame, junk)
+        self.assertIn("kept for saving back", notes)
+        doc, _ = self.written(merged)
+        self.assertEqual([image["png_base64"] for image in doc["images"]], ["bm90IGFuIGltYWdl"])
+        source = [s["path"] for s in json.loads(FRAME.read_text())["shapes"]] + \
+            [s["path"] for s in json.loads(junk.read_text())["shapes"]]
+        self.assertEqual([s["path"] for s in doc["shapes"]], source)
+        self.assertEqual({g["name"] for g in doc["groups"]}, {"Inner", "Outer"})
 
 
 class TestEditedDesignInAPackage(Scratch):

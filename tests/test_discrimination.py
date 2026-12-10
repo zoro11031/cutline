@@ -352,6 +352,21 @@ CASES += (
      ["tests.test_transport.TestWinUsbPrintTransport"]),
 )
 
+CASES += (
+    (editor_model, "unsaveable", lambda *a: "", "every project written, whether it opens again or not",
+     ["tests.test_guards.TestUnopenableProjectGuard"]),
+    (editor_model, "unsaveable", lambda *a: "refused", "every project refused",
+     ["tests.test_guards.TestUnopenableProjectGuard"]),
+    (stencilcraft, "_not_written", lambda *a: [], "nothing ever named as left out of a StencilCraft save",
+     ["tests.test_guards.TestStencilCraftSaveNotes"]),
+    (stencilcraft, "_not_written", lambda *a: ["Something is not written."],
+     "every StencilCraft save names something left out", ["tests.test_guards.TestStencilCraftSaveNotes"]),
+    (stencilcraft, "_hidden_count", lambda *a: 0, "hidden contours never counted",
+     ["tests.test_guards.TestHiddenContoursAreCounted"]),
+    (stencilcraft, "_hidden_count", lambda *a: 1, "every shape counted as hiding a contour",
+     ["tests.test_guards.TestHiddenContoursAreCounted"]),
+)
+
 try:
     from cutline import gui
 except ImportError:
