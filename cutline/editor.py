@@ -1435,6 +1435,7 @@ class DesignWorkspace:
     def build_design_menus(self, shortcuts):
         self.menu_actions = Gio.SimpleActionGroup()
         self.view.insert_action_group('design', self.menu_actions)
+        self.command_keys = {}   # every key of every command, second keys too: design.<name> -> (key, ...)
 
         def command(menu, label, name, callback, shortcut=None, field=None, *, canvas=False):
             if field is None:
@@ -1446,6 +1447,7 @@ class DesignWorkspace:
             self.menu_actions.add_action(action)
             full_name = f'design.{name}'
             menu.append_item(menu_item(label, full_name, shortcut))
+            self.command_keys[full_name] = tuple(shortcut.split('|')) if shortcut else ()
             if shortcut and not canvas:
                 shortcuts.add_shortcut(Gtk.Shortcut.new(
                     Gtk.ShortcutTrigger.parse_string(shortcut), Gtk.NamedAction.new(full_name)))
@@ -1667,7 +1669,7 @@ class DesignWorkspace:
         try:
             project = editor_model.rotate_page(self.project, clockwise)
         except ValueError as error:
-            self.status.set_text(str(error))
+            self.show_message(str(error))
             return
         self.history.commit(project)
         self.refresh_objects(self.selected_indices())
@@ -1690,7 +1692,7 @@ class DesignWorkspace:
             else:
                 shapes = editor_model.transform_selection(self.project.shapes, selected, operation)
         except ValueError as error:
-            self.status.set_text(str(error))
+            self.show_message(str(error))
             return
         self.commit(shapes, selected)
 
@@ -1701,7 +1703,7 @@ class DesignWorkspace:
         try:
             self.commit(editor_model.align(self.project.shapes, indices, option), indices)
         except ValueError as error:
-            self.status.set_text(str(error))
+            self.show_message(str(error))
 
     def select_color(self, field):
         self.set_selection(editor_model.matching_color(self.project.shapes, self.selected_indices(), field,
@@ -1715,7 +1717,7 @@ class DesignWorkspace:
             shapes = tuple(editor_model.convert_path(shape, simplify) if index in selected else shape
                            for index, shape in enumerate(self.project.shapes))
         except ValueError as error:
-            self.status.set_text(str(error))
+            self.show_message(str(error))
         else:
             self.commit(shapes, selected)
 
@@ -1762,7 +1764,7 @@ class DesignWorkspace:
         try:
             shapes, selected = editor_model.modify_selection(self.project.shapes, self.selected_indices(), operation)
         except ValueError as error:
-            self.status.set_text(str(error))
+            self.show_message(str(error))
         else:
             self.commit(shapes, selected)
 
@@ -1773,7 +1775,7 @@ class DesignWorkspace:
         try:
             families, family, notice = design_text.font_choices(spec)
         except ValueError as error:
-            self.status.set_text(str(error))
+            self.show_message(str(error))
             return
         dialog = Adw.Dialog(title='Edit Text' if spec else 'Add Text', content_width=420)
         view = Adw.ToolbarView()
@@ -1939,7 +1941,7 @@ class DesignWorkspace:
             project, cutter = self.project, self.cutter.name
             self.exporting_stickers = True
             self.refresh_status()
-            self.status.set_text('Exporting Print & Cut…')
+            self.show_message('Exporting Print & Cut…')
 
             def done(message, result):
                 self.exporting_stickers = False
@@ -1948,7 +1950,7 @@ class DesignWorkspace:
                 if result is not None and callable(opener) and opener(result, project):
                     message = (f'Saved {result.name} and opened it in Send → Printed Sheet. Print its '
                                'print.pdf at 100%, then choose Send.')
-                self.status.set_text(message)
+                self.show_message(message)
                 return GLib.SOURCE_REMOVE
 
             def write():
@@ -2174,7 +2176,7 @@ class DesignWorkspace:
             return
         self.tracing_area = True
         self.canvas.set_cursor_from_name('crosshair')
-        self.status.set_text('Drag over the part of the image to trace.')
+        self.show_message('Drag over the part of the image to trace.')
 
     def clear_trace_area(self):
         self.trace_area = None
@@ -3088,7 +3090,7 @@ class DesignWorkspace:
             values = {field: editor_model.stroke_color(self.colors[field].get_text().strip())
                       for field in self.color_edits}
         except ValueError as error:
-            self.status.set_text(str(error))
+            self.show_message(str(error))
             return
         if values:
             self.change_properties(**values)
@@ -3134,7 +3136,7 @@ class DesignWorkspace:
             project = self._page_turn.apply(self.project, self.orientation.get_selected() == 0,
                                             self.rotate_objects.get_active())
         except ValueError as error:
-            self.status.set_text(str(error))
+            self.show_message(str(error))
             self.refresh_page()  # a refused turn leaves the page as it was: show that, not the choice
             return False
         if project != self.project:
@@ -3200,7 +3202,7 @@ class DesignWorkspace:
             result = editor_model.duplicate(shapes, indices)
             self.commit(result, range(len(shapes), len(result)))
         except ValueError as error:
-            self.status.set_text(str(error))
+            self.show_message(str(error))
 
     def copy(self, *, cut=False):
         indices = self.selected_indices()
@@ -3295,7 +3297,7 @@ class DesignWorkspace:
                                             self.column_gap.get_value(), self.row_gap.get_value())
             self.commit(shapes, (*indices, *range(len(original), len(shapes))))
         except ValueError as error:
-            self.status.set_text(str(error))
+            self.show_message(str(error))
 
     def fit(self, _button):
         self.canvas.pan = (0, 0)
@@ -3368,8 +3370,8 @@ class DesignWorkspace:
 
     def finish_polygon(self, *, closed=True):
         if len(set(self.polygon)) < (3 if closed else 2):
-            self.status.set_text("Place at least three points to close the outline." if closed
-                                 else "Place at least two points to draw a line.")
+            self.show_message("Place at least three points to close the outline." if closed
+                              else "Place at least two points to draw a line.")
             return
         try:
             points = tuple(self.polygon)
@@ -3377,7 +3379,7 @@ class DesignWorkspace:
                      else path_edit.Nodes(points, (), closed))
             shape = path_edit.to_shape(nodes, Shape("Path"))
         except ValueError as error:
-            self.status.set_text(str(error))
+            self.show_message(str(error))
             return
         self.polygon.clear()
         self.commit(self.project.shapes + (shape,), (len(self.project.shapes),))
@@ -3960,9 +3962,10 @@ class DesignWorkspace:
             self.group_selected(release=bool(state & Gdk.ModifierType.SHIFT_MASK))
         elif ctrl and key == Gdk.KEY_d:
             self.duplicate_shape(None)
-        elif ctrl and key == Gdk.KEY_z:
-            self.change_history(self.history.undo)
-        elif ctrl and key in (Gdk.KEY_Z, Gdk.KEY_y):   # Ctrl+Shift+Z, and Ctrl+Y as a second key
+        elif ctrl and key in (Gdk.KEY_z, Gdk.KEY_Z):
+            # Shift tells Redo from Undo, not the keyval's case: Caps Lock turns z into Z.
+            self.change_history(self.history.redo if state & Gdk.ModifierType.SHIFT_MASK else self.history.undo)
+        elif ctrl and key in (Gdk.KEY_y, Gdk.KEY_Y):   # Ctrl+Y as a second key for Redo
             self.change_history(self.history.redo)
         elif key == Gdk.KEY_F2 and len(indices) == 1:
             self.rename_object()
@@ -3978,7 +3981,7 @@ class DesignWorkspace:
             return False
         return True
 
-    def confirm_discard(self, continuation):
+    def confirm_discard(self, continuation, cancelled=None):
         if not self.dirty:
             continuation()
             return
@@ -3996,6 +3999,8 @@ class DesignWorkspace:
                 self.save(None, continuation=continuation)
             elif response == 'discard':
                 continuation()
+            elif cancelled is not None:
+                cancelled()
 
         alert.connect('response', respond)
         alert.present(self.parent)
@@ -4188,14 +4193,19 @@ class DesignWorkspace:
         return dialog
 
     def create_document(self, details):
-        """A page from New Document: kept in Recent, then the blank document."""
+        """A page from New Document: kept in Recent, then the blank document. Cancel on
+        the discard question goes back to the dialog, with its choices as they were."""
+        dialog = getattr(self, 'new_document_dialog', None)
+
         def make():
             project = new_document.project_for(details)
             new_document.remember_page(details.name, project.width, project.height, project.mat,
-                                       project.registration is not None)
+                                       project.registration is not None, details.layout)
             self.replace_document(project, source=details.name or None)
+            if dialog is not None:
+                dialog.close()
 
-        self.confirm_discard(make)
+        self.confirm_discard(make, dialog.present if dialog is not None else None)
 
     def save(self, _button, *, continuation=None):
         if self.project_path is None:

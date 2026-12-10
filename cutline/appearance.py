@@ -41,7 +41,7 @@ LIGHT = {
     "dim_text": "#58606e",
     "accent": "#0f6ad8",
     "accent_text": "#ffffff",
-    "accent_link": "#0f6ad8",
+    "accent_link": "#0d64cc",  # a shade darker than the accent: 4.6:1 on the header bar
     "control_edge": "#7d8696",
 }
 
@@ -54,6 +54,7 @@ TEXT_PAIRS = (
     ("dim_text", "panel"), ("dim_text", "ground"), ("dim_text", "raised"),
     ("dim_text", "header"),   # the dock's unselected tabs sit on the header colour
     ("accent_text", "accent"), ("accent_link", "panel"), ("accent_link", "ground"),
+    ("accent_link", "header"), ("accent_link", "raised"),   # accent text in the header bar and in popups
 )
 
 # Control boundaries a theme draws, which need WCAG's 3:1 against what they sit

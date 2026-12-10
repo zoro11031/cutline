@@ -34,6 +34,15 @@ class TestContrast(unittest.TestCase):
             self.assertEqual(texts, {text for text, _background in appearance.TEXT_PAIRS})
             self.assertEqual(set(colors), set(appearance.DARK), "both themes name the same colours")
 
+    def test_accent_text_is_paired_with_every_surface_and_reads_on_the_header_bar(self):
+        # Adwaita's accent colour and Qt's link colour are drawn on any surface,
+        # the header and menu bars included.
+        for background in ("panel", "ground", "header", "raised"):
+            self.assertIn(("accent_link", background), appearance.TEXT_PAIRS)
+        for theme, colors in appearance.THEME_COLORS.items():
+            with self.subTest(theme=theme):
+                self.assertGreaterEqual(appearance.contrast(colors["accent_link"], colors["header"]), 4.5)
+
     def test_text_on_the_blue_accent_is_black_because_white_falls_short(self):
         accent = appearance.DARK["accent"]
         self.assertLess(appearance.contrast("#ffffff", accent), 4.5)

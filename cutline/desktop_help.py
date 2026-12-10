@@ -82,6 +82,9 @@ TOOL_PATH_HELP = {
     "travel": "Show the moves the tool makes lifted, between cuts.",
 }
 
+# Colorblind mode, in Preferences and the Send preview's options: the same words in both frontends.
+COLORBLIND_HELP = "Use blue and orange. Failed checks also get a label or dashed outline."
+
 SETUP_STEPS = (
     "1. Open or draw: In Send, What to cut shows what will be cut; Open… takes a design, a cut file, or a printed sheet, and Edit in Design opens it for drawing. File → New in Design opens New Document: pick a sheet, a cutting mat, a card layout or a Print & Cut page. Page Setup is a tab of the right dock, under Properties and Layers, as is each other panel; the toolbar's Page Setup button (Ctrl+F1) selects it. There, the registration mark settings include Square (mm), the top-left square's size, and L marks at the inset, which puts each L mark at the inset by its centre lines or its outer edge; the Kerf section sets the width the blade removes, and with Apply to cut output on, cut outlines move by half of it. Drop SVG, DXF, Studio3, StencilCraft, or image files on the Design canvas to add them. Use Curve for smooth paths through clicked points.\n\n"
     "2. Choose material: In Send → Cut Job, connect your cutter and select a material.\n\n"

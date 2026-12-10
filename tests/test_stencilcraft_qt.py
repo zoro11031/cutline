@@ -267,7 +267,15 @@ class TestQtStencilCraft(unittest.TestCase):
         self.assertEqual(bar.value(), 0, "a new message shows from its start")
         design.dismiss_notice_button.click()
         self.assertFalse(design.notice_bar.isVisible())
-        self.assertNotIn("note", design.status.text())
+        dismissed = design.status.text()
+        design.refresh_status()
+        self.assertEqual(dismissed, design.status.text(), "Dismiss puts back the document's own line")
+        self.assertNotIn("note", dismissed)
+        # The count goes with Dismiss too.
+        design.message(notes, kind="import")
+        self.assertEqual(design.status.text(), f"{len(lines)} import notes")
+        design.dismiss_notice_button.click()
+        self.assertEqual(design.status.text(), dismissed)
 
     def test_kerf_and_mark_shape_are_in_the_page_tab_with_the_shared_names_and_help(self):
         from cutline import desktop_help, kerf, qt_controls

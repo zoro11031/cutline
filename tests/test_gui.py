@@ -465,10 +465,21 @@ class TestDesignWorkspace(unittest.TestCase):
                 self.assertEqual(accels[label], accel)
         keys = self.shortcuts(win.design.shortcuts)
         self.assertIn('<Control>l', next(trigger for trigger, action in keys.items() if action.endswith('design.send)')))
-        parsed = [gui.Gtk.accelerator_parse(accel) for _label, accel, _action in entries if accel]
-        self.assertTrue(all(ok and key for ok, key, _mods in parsed), 'every key parses')
-        keys = [(key, int(mods)) for _ok, key, mods in parsed]
-        self.assertEqual(len(keys), len(set(keys)), 'one key, one command')
+        # One key, one command, over every key of every command as Qt's twin compares them:
+        # second keys (Ctrl+Y, Ctrl+L, Ctrl+plus) and keys only the canvas handles included.
+        design = win.design
+        self.assertEqual(design.command_keys['design.redo'], ('<Control><Shift>z', '<Control>y'))
+        pairs = [(name, key) for name, keys_ in design.command_keys.items() for key in keys_]
+        pairs += [(action.removeprefix('action(').removesuffix(')'), key)
+                  for trigger, action in keys.items() for key in trigger.split('|')]
+        self.assertEqual({accel for _label, accel, _action in entries if accel} - {key for _name, key in pairs}, set(),
+                         'every key a menu shows is counted')
+        owners = {}
+        for name, key in pairs:
+            ok, keyval, mods = gui.Gtk.accelerator_parse(key)
+            self.assertTrue(ok and keyval, f'{key} parses')
+            owners.setdefault((keyval, int(mods)), set()).add(name)
+        self.assertEqual({key: names for key, names in owners.items() if len(names) > 1}, {}, 'one key, one command')
 
     def test_preferences_round_trip_with_the_menus(self):
         self.addCleanup(gui.apply_theme, 'System')
@@ -483,6 +494,9 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertEqual(units[rows['units'].get_selected()], design.unit)
         was = win.colorblind_toggle.get_active()
         self.assertEqual(rows['colorblind'].get_active(), was)
+        from cutline import desktop_help
+        self.assertEqual(win.colorblind_toggle.get_tooltip_text(), desktop_help.COLORBLIND_HELP, 'the shared help text')
+        self.assertEqual(rows['colorblind'].get_subtitle(), desktop_help.COLORBLIND_HELP)
         manager = gui.Adw.StyleManager.get_default()
         rows['theme'].set_selected(config.THEMES.index('Light'))
         self.assertEqual(config.theme(), 'Light')
@@ -2031,6 +2045,37 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertGreaterEqual(win.r_depth.get_width_chars(), len(win.r_depth.get_text()))
         self.assertIsNone(win.job.settings.depth)
 
+    def test_send_preview_draws_the_mark_arms_with_flat_ends_as_printed(self):
+        import cairo
+
+        win = self.make_window()
+        preview = win.preview
+        job_ = preview.job
+        self.assertTrue(job_.registration)
+        image = cairo.ImageSurface(cairo.FORMAT_RGB24, 3200, 2400)
+        cr = cairo.Context(image)
+        preview.draw_sheet(cr, 3200, 2400)   # leaves the sheet's millimetres as the user space
+        image.flush()
+        data, stride = image.get_data(), image.get_stride()
+
+        def dark(x_mm, y_mm):
+            x, y = (round(value) for value in cr.user_to_device(x_mm, y_mm))
+            blue, green, red = data[y * stride + x * 4:y * stride + x * 4 + 3]
+            return max(red, green, blue) < 90
+
+        marks = job_.marks
+        step = marks.thickness_mm * 0.3   # inside a round cap (half a line), past a flat end
+        for ell in marks.ells:
+            for x1, y1, x2, y2 in ell.arms():
+                # The arm's free end: the one away from the corner, where the other arm does not cross.
+                if math.hypot(x1 - ell.corner_x, y1 - ell.corner_y) > math.hypot(x2 - ell.corner_x, y2 - ell.corner_y):
+                    x1, y1, x2, y2 = x2, y2, x1, y1
+                length = math.hypot(x2 - x1, y2 - y1)
+                ux, uy = (x2 - x1) / length, (y2 - y1) / length
+                with self.subTest(arm=(x1, y1, x2, y2)):
+                    self.assertTrue(dark(x2 - ux * step, y2 - uy * step), 'the arm is drawn up to its end')
+                    self.assertFalse(dark(x2 + ux * step, y2 + uy * step), 'and stops there: no cap past it')
+
     def test_workspace_menus_open_send_settings_and_run_design_commands(self):
         import cairo
 
@@ -2659,6 +2704,77 @@ class TestDesignWorkspace(unittest.TestCase):
         design.change_history(design.history.redo)
         self.assertEqual(len(design.project.shapes), 6)
         self.assertNotIn('<Control>v', self.shortcuts(design.shortcuts))
+
+    def test_undo_and_redo_keys_follow_shift_with_or_without_caps_lock(self):
+        from gi.repository import Gdk
+
+        win = self.make_window()
+        win.on_edit_template(blank=True)
+        design = win.design
+        one = (editor_model.Shape('Rectangle', 20, 20, 40, 30),)
+        two = one + (editor_model.Shape('Ellipse', 80, 20, 40, 30),)
+        design.commit(one, (0,))
+        design.commit(two, (1,))
+        ctrl, shift = Gdk.ModifierType.CONTROL_MASK, Gdk.ModifierType.SHIFT_MASK
+        # Caps Lock turns the keyval's case round: Ctrl+Z arrives as Z, Ctrl+Shift+Z as z, Ctrl+Y as Y.
+        for caps_lock, lock in ((False, Gdk.ModifierType(0)), (True, Gdk.ModifierType.LOCK_MASK)):
+            undo_key, redo_key, y_key = ((Gdk.KEY_Z, Gdk.KEY_z, Gdk.KEY_Y) if caps_lock
+                                         else (Gdk.KEY_z, Gdk.KEY_Z, Gdk.KEY_y))
+            with self.subTest(caps_lock=caps_lock):
+                self.assertTrue(design.canvas_key(None, undo_key, 0, ctrl | lock))
+                self.assertEqual(design.project.shapes, one, 'Ctrl+Z undoes')
+                self.assertTrue(design.canvas_key(None, redo_key, 0, ctrl | shift | lock))
+                self.assertEqual(design.project.shapes, two, 'Ctrl+Shift+Z redoes')
+                design.change_history(design.history.undo)
+                self.assertTrue(design.canvas_key(None, y_key, 0, ctrl | lock))
+                self.assertEqual(design.project.shapes, two, 'Ctrl+Y redoes')
+
+    def test_a_refusal_is_shown_in_full_in_the_notice_not_cut_short_in_the_status_bar(self):
+        from cutline import design_text, path_edit
+
+        win = self.make_window()
+        win.on_edit_template(blank=True)
+        design = win.design
+        design.commit((editor_model.Shape('Rectangle', 20, 20, 40, 30),), (0,))
+        refusal = ' '.join(['A refusal far longer than the one-line status bar has room for.'] * 4)
+        # Every handler that refuses with the model's message, as Qt's Design does with message().
+        handlers = {
+            'rotate page': (editor_model, 'rotate_page', lambda: design.rotate_page(True)),
+            'transform': (editor_model, 'transform_selection', lambda: design.transform_objects('flip-horizontal')),
+            'align': (editor_model, 'align', lambda: design.align_objects('left')),
+            'convert': (editor_model, 'convert_path', design.convert_selection),
+            'modify': (editor_model, 'modify_selection', lambda: design.modify_shapes('Weld')),
+            'text': (design_text, 'font_choices', design.text_dialog),
+            'colours': (editor_model, 'stroke_color', design.apply_colors),
+            'orientation': (editor_model.PageTurn, 'apply', design.turn_page),
+            'duplicate': (editor_model, 'duplicate', lambda: design.duplicate_shape(None)),
+            'replicate': (editor_model, 'replicate', lambda: design.replicate_selection(None)),
+            'draw': (path_edit, 'to_shape', design.finish_polygon),
+        }
+        for name, (owner, attribute, refuse) in handlers.items():
+            with self.subTest(name), mock.patch.object(owner, attribute, side_effect=ValueError(refusal)):
+                design.clear_notice()
+                design.set_selection((0,))
+                design.color_edits.add(next(iter(design.colors)))
+                design.polygon[:] = [(10, 10), (60, 10), (60, 60)]
+                before = design.project
+                refuse()
+                self.assertEqual(design.project, before, 'refused: nothing changes')
+                self.assertTrue(design.notice_bar.get_visible(), 'the notice shows the refusal')
+                self.assertEqual(design.notice_label.get_text(), refusal)
+        # The review's case, unmocked: weld with one object selected; and a line with too few points.
+        design.polygon.clear()
+        design.clear_notice()
+        design.set_selection((0,))
+        design.modify_shapes('Weld')
+        self.assertTrue(design.notice_bar.get_visible())
+        self.assertIn('weld', design.notice_label.get_text())
+        for closed, wanted in ((True, 'three points'), (False, 'two points')):
+            with self.subTest(closed=closed):
+                design.clear_notice()
+                design.finish_polygon(closed=closed)
+                self.assertTrue(design.notice_bar.get_visible())
+                self.assertIn(wanted, design.notice_label.get_text())
 
     def test_point_actions_follow_the_selected_node_and_join_open_ends(self):
         from cutline import path_edit
@@ -4297,9 +4413,11 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertEqual(section.get_label(), 'Registration Marks')
         self.assertTrue(section.get_expanded())
         self.assertIs(design.register.get_parent(), section.body, 'the controls under a heading are in its section')
+        self.assertTrue(design.register.is_ancestor(section))
         section.set_expanded(False)
         self.assertFalse(section.get_expanded())
-        self.assertFalse(design.register.get_mapped() if design.register.get_realized() else False)
+        # A collapsed Gtk.Expander takes its child out of the widget tree: the controls are hidden.
+        self.assertFalse(design.register.is_ancestor(section), 'collapsing hides the controls')
         self.assertTrue(page.sections['Media Size'].get_expanded(), 'other sections stay open')
         self.assertEqual(gtk_controls.SECTION_STATE[('Page Setup', 'Registration Marks')], False)
         # Another window in this session starts with the section as it was left.
@@ -4429,8 +4547,15 @@ class TestDesignWorkspace(unittest.TestCase):
         dialog.select('sheet:A4')
         dialog.units.set_selected(1)
         self.assertAlmostEqual(dialog.width.get_value(), 210 / 25.4, places=2)
+        # The box shows inches to two places; the page stays the sheet named, to the millimetre.
+        self.assertEqual((dialog.project().width, dialog.project().height), (210, 297))
+        dialog.units.set_selected(0)
+        self.assertEqual((dialog.project().width, dialog.project().height), (210, 297), 'mm, in, mm: still A4')
+        self.assertAlmostEqual(dialog.width.get_value(), 210, places=6)
+        dialog.units.set_selected(1)
         dialog.orientation.set_selected(1)
         self.assertAlmostEqual(dialog.width.get_value(), 297 / 25.4, places=2)
+        self.assertEqual((dialog.project().width, dialog.project().height), (297, 210), 'turned in inches')
         dialog.units.set_selected(0)
         dialog.width.set_value(300)
         dialog.height.set_value(150)
@@ -4466,10 +4591,67 @@ class TestDesignWorkspace(unittest.TestCase):
         # A changed design asks before it is replaced.
         design.commit((editor_model.Shape('Rectangle', 20, 20, 40, 30),), (0,))
         fourth = design.new_project(None)
-        with mock.patch.object(gui.Adw.AlertDialog, 'present') as present:
+        fourth.select('sheet:A4')
+        fourth.name.set_text('Kept')
+        asked = []
+        with mock.patch.object(gui.Adw.AlertDialog, 'present', lambda alert, _parent: asked.append(alert)):
             fourth.create()
-        present.assert_called_once()
-        self.assertTrue(design.project.shapes)
+            self.assertEqual(len(asked), 1)
+            self.assertTrue(design.project.shapes)
+            # Cancel keeps the design and goes back to the dialog with its choices.
+            asked[0].emit('response', 'cancel')
+            self.assertTrue(design.project.shapes)
+            self.assertTrue(fourth.get_visible(), 'the dialog is back')
+            self.assertEqual((fourth.current_preset().key, fourth.details.name), ('sheet:A4', 'Kept'))
+            fourth.create()
+            asked[1].emit('response', 'discard')
+        self.assertFalse(fourth.get_visible())
+        self.assertEqual((design.project.width, design.project.height, design.source_name), (210, 297, 'Kept'))
+
+    def test_new_document_card_layouts_make_the_marks_their_sheets_print(self):
+        from cutline import layout_presets, new_document
+        win = self.make_window()
+        win.on_edit_template(blank=True)
+        design = win.design
+        dialog = design.new_document_dialog
+        layouts = {**layout_presets.CARD_LAYOUTS, **layout_presets.BUILTIN}
+        # Card Maker's borderless portrait sheet has its marks at 3.5 mm; the MTG Cameo sheets have their own arms.
+        printed = {'default': (10, 8.0264), 'default-portrait': (3.5, None), 'mtg-cameo-letter': (10, 8.0264),
+                   'mtg-cameo-a4': (10, 9.398)}
+        for key, (inset, arm) in printed.items():
+            with self.subTest(key):
+                self.assertTrue(dialog.select(f'cards:{key}'))
+                marks = job.build(**layouts[key].options()).marks   # what Send prints for the layout
+                project = dialog.project()
+                self.assertEqual(project.registration.on_page(project.width, project.height), marks)
+                self.assertEqual(project.registration.inset_mm, inset)
+                if arm is not None:
+                    self.assertEqual(project.registration.length_mm, arm)
+                self.assertIn(f'{inset:g} mm inset', dialog.summary.get_label(), 'the details say which marks')
+        dialog.registration.set_active(False)
+        self.assertIsNone(dialog.project().registration)
+        dialog.select('print:Letter:portrait')
+        self.assertEqual(dialog.project().registration.inset_mm, 10)
+        # Created, the page has the layout's marks, and so does the page made again from Recent.
+        dialog.select('cards:default-portrait')
+        made = dialog.project().registration
+        dialog.create()
+        self.assertEqual(design.project.registration, made)
+        again = design.new_project(None)
+        self.assertEqual(again.current_preset().key, 'recent:0')
+        self.assertEqual(again.project().registration, made)
+        self.assertEqual([page.layout for page in new_document.recent_pages()], ['default-portrait'])
+        again.close()
+
+    def test_new_document_starts_on_the_designs_mat(self):
+        """PASSES ON BASE: GTK's dialog already started on the design's mat (run against the base
+        code); only Qt's lost it. This guards GTK through the same change made for Qt."""
+        from cutline.gtk_new_document import NewDocumentDialog
+        win = self.make_window()
+        dialog = NewDocumentDialog(win, lambda _details: None, unit='mm', mat='cameo-12x12')
+        self.addCleanup(dialog.destroy)
+        self.assertEqual(dialog.mat_keys[dialog.mat.get_selected()], 'cameo-12x12')
+        self.assertEqual(dialog.project().mat, 'cameo-12x12')
 
     def test_gtk_second_pass_panel_rail_origin_grid_fit_and_persistence(self):
         from cutline import config

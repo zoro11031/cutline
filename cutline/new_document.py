@@ -1,12 +1,14 @@
 """New Document: the presets the dialog offers and the page each creates, shared
 by both frontends. A preset only sets up what Page Setup already can: the page
 size and orientation, the cutting mat and whether the page has registration
-marks. The sizes a person creates are kept as Recent in the settings.
+marks. A card layout's page has that layout's own marks. The sizes a person
+creates are kept as Recent in the settings.
 """
 
 from dataclasses import dataclass, replace
+from functools import lru_cache
 
-from . import config, editor_model, geometry, graphtec, layout_presets, regmarks
+from . import config, editor_model, geometry, graphtec, job, layout_presets, regmarks
 
 RECENT, MATS, PAPER, PRINT_AND_CUT = "Recent", "Cut Mats", "Paper and Card", "Print and Cut"
 GROUPS = (RECENT, MATS, PAPER, PRINT_AND_CUT)
@@ -29,6 +31,7 @@ class Preset:
     mat: str = "auto"     # a graphtec.MAT_OPTIONS key
     registration: bool = False
     mark: str = PAGE
+    layout: str = ""      # a card layout's key (LAYOUTS): its page has that layout's marks
 
     @property
     def portrait(self):
@@ -62,12 +65,25 @@ def _paper_presets():
         sheet = geometry.SHEETS[options["sheet"]]
         portrait = bool(options["portrait"])
         width, height = sheet.size(portrait)
-        found.append(Preset(f"cards:{key}", PAPER, layout.name, width, height, registration=True, mark=CARDS))
+        found.append(Preset(f"cards:{key}", PAPER, layout.name, width, height, registration=True, mark=CARDS,
+                            layout=key))
     for key, layout in layout_presets.BUILTIN.items():
         sheet = geometry.SHEETS[layout.sheet]
         width, height = sheet.size(False)
-        found.append(Preset(f"cards:{key}", PAPER, layout.name, width, height, registration=True, mark=CARDS))
+        found.append(Preset(f"cards:{key}", PAPER, layout.name, width, height, registration=True, mark=CARDS,
+                            layout=key))
     return found
+
+
+# The card layouts a preset can name, by key.
+LAYOUTS = {**layout_presets.CARD_LAYOUTS, **layout_presets.BUILTIN}
+
+
+@lru_cache(maxsize=None)
+def layout_registration(key):
+    """The marks the card layout `key` prints, as Page Setup's settings: its own
+    inset, arm and line, as Send builds them for that layout (job.build)."""
+    return editor_model.Registration.from_marks(job.build(**LAYOUTS[key].options()).marks)
 
 
 def _print_and_cut_presets():
@@ -101,22 +117,28 @@ def recent_pages():
         mat = item.get("mat") if item.get("mat") in graphtec.MAT_OPTIONS else "auto"
         name = str(item.get("name") or size_text(width, height))
         registration = bool(item.get("registration"))
+        layout = item.get("layout") if registration and isinstance(item.get("layout"), str) else ""
+        layout = layout if layout in LAYOUTS else ""
         found.append(Preset(f"recent:{index}", RECENT, name, width, height, mat=mat, registration=registration,
-                            mark=MARKS if registration else PAGE))
+                            mark=MARKS if registration else PAGE, layout=layout))
     return found[:RECENT_LIMIT]
 
 
-def remember_page(name, width, height, mat="auto", registration=False):
-    """Keep a created page in Recent (newest first, RECENT_LIMIT kept, no repeats)."""
+def remember_page(name, width, height, mat="auto", registration=False, layout=""):
+    """Keep a created page in Recent (newest first, RECENT_LIMIT kept, no repeats).
+    A card layout's page keeps the layout's key, so it is made with its marks again."""
     entry = {"name": str(name or size_text(width, height)), "width": round(float(width), 3),
              "height": round(float(height), 3), "mat": mat, "registration": bool(registration)}
+    if registration and layout:
+        entry["layout"] = layout
     with config._SETTINGS_LOCK:
         data = config.load_settings()
         previous = data.get("recent_pages")
         previous = [item for item in previous if isinstance(item, dict)] if isinstance(previous, list) else []
         same = [item for item in previous
-                if (item.get("width"), item.get("height"), item.get("mat"), bool(item.get("registration")))
-                == (entry["width"], entry["height"], entry["mat"], entry["registration"])]
+                if (item.get("width"), item.get("height"), item.get("mat"), bool(item.get("registration")),
+                    item.get("layout", "")) == (entry["width"], entry["height"], entry["mat"], entry["registration"],
+                                                entry.get("layout", ""))]
         data["recent_pages"] = [entry, *(item for item in previous if item not in same)][:RECENT_LIMIT]
         return config.save_settings(data)
 
@@ -145,12 +167,13 @@ class Details:
     portrait: bool = True
     mat: str = "auto"
     registration: bool = False
+    layout: str = ""  # the preset's card layout, whose marks the page gets while it has marks
 
     @classmethod
     def of(cls, preset, unit="mm"):
         scale = UNITS[unit]
         return cls(preset.name, preset.width / scale, preset.height / scale, unit, preset.portrait,
-                   preset.mat, preset.registration)
+                   preset.mat, preset.registration, preset.layout)
 
     def in_unit(self, unit):
         if unit == self.unit:
@@ -178,12 +201,28 @@ class Details:
         return None
 
 
+def registration_for(details):
+    """The marks the page gets: none, its card layout's own, or Page Setup's defaults."""
+    if not details.registration:
+        return None
+    if details.layout:
+        return layout_registration(details.layout)
+    width, height = details.size_mm()
+    return editor_model.Registration.from_marks(regmarks.marks(width, height))
+
+
+def marks_text(details):
+    """The details' summary of the marks: '' without them, the inset and arm with them."""
+    registration = registration_for(details)
+    if registration is None:
+        return ""
+    return f" · registration marks, {registration.inset_mm:g} mm inset, {registration.length_mm:g} mm arms"
+
+
 def project_for(details):
     """The blank page a New Document makes: what Page Setup would set up."""
     width, height = details.size_mm()
-    registration = (editor_model.Registration.from_marks(regmarks.marks(width, height))
-                    if details.registration else None)
-    return editor_model.Project(width, height, (), registration, details.mat)
+    return editor_model.Project(width, height, (), registration_for(details), details.mat)
 
 
 def mark_geometry(mark, width, height):

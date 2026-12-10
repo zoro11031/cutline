@@ -231,11 +231,10 @@ class NewDocumentDialog(QDialog):
 
         first = new_document.first_preset(self.groups)
         if mat in graphtec.MAT_OPTIONS and first.group != new_document.RECENT:
-            first = new_document.Preset(first.key, first.group, first.name, first.width, first.height,
-                                        mat=mat, registration=first.registration, mark=first.mark)
+            first = replace(first, mat=mat)   # the design's mat, unless Recent says which
         self.select(first.key)
-        if self.details is None:
-            self._show(new_document.Details.of(first, unit))
+        # Selecting shows the card's own details; the first card shows these, with the design's mat.
+        self._show(new_document.Details.of(first, unit))
 
     # Cards -------------------------------------------------------------------------------------
     def select(self, key):
@@ -288,10 +287,20 @@ class NewDocumentDialog(QDialog):
             self._loading = False
         self._refresh()
 
+    def _exact(self, spin, held):
+        """The box's value, or the exact `held` one while the box shows it rounded to its
+        decimals: 8.27 in on view keeps A4's 8.2677 in, so a round trip keeps 210 mm."""
+        value = spin.value()
+        return held if abs(value - held) <= 0.5 * 10 ** -spin.decimals() + 1e-12 else value
+
     def _from_form(self):
-        return new_document.Details(self.name.text().strip(), self.width.value(), self.height.value(),
+        held = self.details
+        width = self._exact(self.width, held.width) if held is not None else self.width.value()
+        height = self._exact(self.height, held.height) if held is not None else self.height.value()
+        return new_document.Details(self.name.text().strip(), width, height,
                                     self.units.currentData(), self.orientation.currentData(),
-                                    self.mat.currentData(), self.registration.isChecked())
+                                    self.mat.currentData(), self.registration.isChecked(),
+                                    held.layout if held is not None else "")
 
     def _edited(self):
         if self._loading:
@@ -302,7 +311,7 @@ class NewDocumentDialog(QDialog):
         self.orientation.setCurrentIndex(self.orientation.findData(portrait))
         self._loading = False
         self.details = new_document.Details(details.name, details.width, details.height, details.unit, portrait,
-                                            details.mat, details.registration)
+                                            details.mat, details.registration, details.layout)
         self._refresh()
 
     def _unit_changed(self):
@@ -326,7 +335,7 @@ class NewDocumentDialog(QDialog):
         self.create_button.setEnabled(problem is None)
         if self.details is not None:
             width, height = self.details.size_mm()
-            marks = " · registration marks" if self.details.registration else ""
+            marks = new_document.marks_text(self.details)
             self.summary.setText(f"{new_document.size_text(width, height)} · {graphtec.MAT_OPTIONS[self.details.mat]}{marks}")
 
     def project(self):

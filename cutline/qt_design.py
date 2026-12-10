@@ -5134,10 +5134,13 @@ class Design(QWidget):
         """A page from New Document: kept in Recent, then the blank document."""
         self.finish_text()
         if not self.may_replace():
+            dialog = getattr(self, "new_document_dialog", None)
+            if dialog is not None:
+                dialog.show()   # Cancel goes back to the dialog, with its choices as they were
             return False
         project = new_document.project_for(details)
         new_document.remember_page(details.name, project.width, project.height, project.mat,
-                                   project.registration is not None)
+                                   project.registration is not None, details.layout)
         self.replace_document(project, source=details.name or None)
         return True
 

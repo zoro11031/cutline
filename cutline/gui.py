@@ -49,6 +49,7 @@ from .design_tools import COMMAND_ICONS, zoom_percent  # noqa: E402
 from .desktop_help import (BLADE_VALUE_TEXT, CALIBRATE, CONTROL_HELP, CUT_PROBLEMS, CUT_SETTINGS,  # noqa: E402
                            DIAL_IN, MACHINE_CALIBRATION, OPEN_SHEET, QUIT_BUSY, REGISTRATION_PROBLEM, SETUP_STEPS,
                            TOOL_PATH_HELP)
+from .desktop_help import COLORBLIND_HELP  # noqa: E402
 from .editor_canvas import DesignCanvas, draw_feed_arrow, draw_icon  # noqa: E402
 from .gtk_controls import (choose_inkscape_page, disclosure, menu_item, protect_settings_wheel, save_file, workspace_header,  # noqa: E402
                            workspace_tools, zoom_controls)
@@ -951,7 +952,7 @@ class Preview(Gtk.DrawingArea):
                 cr.rectangle(s.x, s.y, s.w, s.h)
                 cr.fill()
             cr.set_line_width(mk.thickness_mm)
-            cr.set_line_cap(1)      # butt
+            cr.set_line_cap(cairo.LINE_CAP_BUTT)   # flat ends, as printed (1 would be ROUND)
             for ell in mk.ells:
                 for x1, y1, x2, y2 in ell.arms():
                     cr.move_to(x1, y1)
@@ -1287,7 +1288,7 @@ class Window(Adw.ApplicationWindow):
         right.append(self.toolpath_bar)
 
         self.colorblind_toggle = Gtk.CheckButton(label='Colorblind mode')
-        self.colorblind_toggle.set_tooltip_text('Use blue and orange. Failed checks also get a label or dashed outline.')
+        self.colorblind_toggle.set_tooltip_text(COLORBLIND_HELP)
         self.colorblind_toggle.connect('toggled', self.on_colorblind_changed)
         self.colorblind_toggle.set_active(bool(config.load_settings().get('colorblind_mode', False)))
 

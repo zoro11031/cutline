@@ -23,6 +23,7 @@ from . import (actions, bluetooth, bundle, config, confirmation, corner_test, de
 from . import calibration as machine_calibration
 from .desktop_help import (BLADE_VALUE_TEXT, CALIBRATE, CONTROL_HELP, CUT_PROBLEMS, CUT_SETTINGS, DIAL_IN, MACHINE_CALIBRATION, QUIT_BUSY,
                            OPEN_SHEET, REGISTRATION_PROBLEM, SETUP_STEPS, TOOL_PATH_HELP)
+from .desktop_help import COLORBLIND_HELP
 from .design_tools import COMMAND_ICONS
 from .holder_settings import HolderSettings, for_holder
 from . import tooling
@@ -1040,7 +1041,7 @@ class Window(QMainWindow):
         units.setCurrentIndex(units.findData(self.design_unit()))
         units.setAccessibleName("Units")
         colorblind = QCheckBox("Colorblind mode")
-        colorblind.setToolTip("Use blue and orange. Failed checks also get a label or dashed outline.")
+        colorblind.setToolTip(COLORBLIND_HELP)
         colorblind.setChecked(self.colorblind.isChecked())
         theme.currentTextChanged.connect(self.set_theme)
         units.currentIndexChanged.connect(lambda _index: self.set_design_unit(units.currentData()))

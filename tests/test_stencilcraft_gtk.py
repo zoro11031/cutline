@@ -231,12 +231,20 @@ class TestGtkStencilCraft(unittest.TestCase):
         self.assertGreater(shown, lines_height(label, 2))
         self.assertLessEqual(shown, lines_height(label, 3))
         self.assertGreater(label.measure(vertical, 600)[1], shown, "the rest scrolls inside the notice")
-        # A long one-line message stays one line in the status bar.
-        design.show_message("A message far longer than the status bar has room for. " * 20)
+        # Dismiss puts back the document's own line, not the stale count.
+        design.dismiss_notice_button.emit("clicked")
+        self.assertFalse(design.notice_bar.get_visible())
+        dismissed = design.status.get_text()
+        design.refresh_status()
+        self.assertEqual(dismissed, design.status.get_text())
+        self.assertNotIn("note", dismissed)
+        # A long one-line message stays one line in the status bar, and goes on Dismiss too.
+        message = "A message far longer than the status bar has room for. " * 20
+        design.show_message(message)
         self.assertEqual(design.status.measure(vertical, 120)[1], one_line)
         design.dismiss_notice_button.emit("clicked")
         self.assertFalse(design.notice_bar.get_visible())
-        self.assertNotIn("note", design.status.get_text())
+        self.assertEqual(design.status.get_text(), dismissed)
 
     def test_kerf_and_mark_shape_are_in_the_page_tab_with_the_shared_names_and_help(self):
         from gi.repository import Gtk

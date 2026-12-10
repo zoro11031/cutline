@@ -162,11 +162,10 @@ class NewDocumentDialog(Adw.Window):
 
         first = new_document.first_preset(self.groups)
         if mat in graphtec.MAT_OPTIONS and first.group != new_document.RECENT:
-            first = new_document.Preset(first.key, first.group, first.name, first.width, first.height,
-                                        mat=mat, registration=first.registration, mark=first.mark)
+            first = replace(first, mat=mat)   # the design's mat, unless Recent says which
         self.select(first.key)
-        if self.details is None:
-            self._show(new_document.Details.of(first, unit))
+        # Selecting shows the card's own details; the first card shows these, with the design's mat.
+        self._show(new_document.Details.of(first, unit))
 
     # Cards -------------------------------------------------------------------------------------
     def select(self, key):
@@ -226,7 +225,8 @@ class NewDocumentDialog(Adw.Window):
     def _from_form(self):
         return new_document.Details(self.name.get_text().strip(), self.width.get_value(), self.height.get_value(),
                                     self.unit(), self.orientation.get_selected() == 0,
-                                    self.mat_keys[self.mat.get_selected()], self.registration.get_active())
+                                    self.mat_keys[self.mat.get_selected()], self.registration.get_active(),
+                                    self.details.layout if self.details is not None else "")
 
     def _edited(self):
         if self._loading:
@@ -237,7 +237,7 @@ class NewDocumentDialog(Adw.Window):
         self.orientation.set_selected(0 if portrait else 1)
         self._loading = False
         self.details = new_document.Details(details.name, details.width, details.height, details.unit, portrait,
-                                            details.mat, details.registration)
+                                            details.mat, details.registration, details.layout)
         self._refresh()
 
     def _unit_changed(self):
@@ -260,7 +260,7 @@ class NewDocumentDialog(Adw.Window):
         self.create_button.set_sensitive(problem is None)
         if self.details is not None:
             width, height = self.details.size_mm()
-            marks = " · registration marks" if self.details.registration else ""
+            marks = new_document.marks_text(self.details)
             self.summary.set_label(f"{new_document.size_text(width, height)} · "
                                    f"{graphtec.MAT_OPTIONS[self.details.mat]}{marks}")
 
@@ -269,8 +269,10 @@ class NewDocumentDialog(Adw.Window):
         return new_document.project_for(self.details)
 
     def create(self):
+        """Hide, then hand over the page: on_create closes the dialog once the page is
+        made, or presents it again as it was if the discard question is cancelled."""
         if self.details is None or self.details.problem():
             return
         details = self.details
-        self.close()
+        self.set_visible(False)
         self.on_create(details)
