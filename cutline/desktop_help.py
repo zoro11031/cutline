@@ -81,7 +81,9 @@ KERF_JOIN_LABELS = {"miter": "Miter", "round": "Round", "bevel": "Bevel"}
 # The Tool Path view of the sheet preview: the same words in both frontends.
 TOOL_PATH_HELP = {
     "view": "Show the cut as the cutter is told to make it: each cut in order, and the travel between cuts. "
-            "Play it, or drag to any point.",
+            "Play it, or drag to any point. Line Segment Overcut is made by the cutter itself, so the job holds "
+            "no move for it: its start and end extensions are drawn from the setting, at each corner that turns "
+            "30° or more.",
     "play": "Play the cut from the scrubber's position. At the end, Play starts over. "
             "The tool marker is a crosshair while the blade is down and a triangle while the tool is lifted.",
     "position": "Drag to any point in the cut.",

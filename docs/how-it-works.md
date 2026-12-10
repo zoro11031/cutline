@@ -194,6 +194,18 @@ marker's two shapes too. The tool
 marker is a pink crosshair while the blade is down and a violet triangle
 pointing up while the tool travels lifted. It draws
 the stream, so a calibration offset moves the picture as it moves the blade.
+
+Line Segment Overcut is the one thing in the view that is not a move in the
+stream (2026-12-10). The stream carries it as a setting (`FF start,end,holder`,
+in tenths of a millimetre) and the cutter makes the extra cuts itself: at a
+corner the blade runs on past it by the end extension, lifts, and comes down
+short of it by the start extension on the line of the next segment. The view
+draws both extensions at every vertex where a cut turns 30° or more, the corner
+a closed cut starts and ends on included, each as the tool reaches its corner;
+the key has a row for them that says so, and its eye hides them. Which
+vertices the cutter itself takes for corners is not documented: curves arrive
+as chords a few degrees apart, so 30° is Cutline's reading
+(`toolpath_preview.OVERCUT_CORNER_DEGREES`), not a measurement.
 Playback is by distance, 100 mm of tool movement a second at 1× for every
 move: with the speed scale disputed (see Materials and presets) it gives
 distances and no time. What the cutter does between commands, such as
