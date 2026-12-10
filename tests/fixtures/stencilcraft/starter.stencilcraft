@@ -1,0 +1,132 @@
+{
+  "board": {
+    "height_mm": 150.0,
+    "width_mm": 100.0
+  },
+  "kerf": {
+    "apply_to_exports": false,
+    "width_mm": 0.0
+  },
+  "layers": [
+    {
+      "members": [
+        1,
+        2
+      ],
+      "name": "cut",
+      "visible": true
+    },
+    {
+      "members": [
+        3
+      ],
+      "name": "engrave",
+      "visible": true
+    }
+  ],
+  "next-shape-id": 4,
+  "operations": [
+    {
+      "id": 1,
+      "kind": "cut",
+      "members": [
+        1,
+        2
+      ],
+      "name": "cut",
+      "visible": true
+    },
+    {
+      "id": 2,
+      "kind": "engrave",
+      "members": [
+        3
+      ],
+      "name": "engrave",
+      "visible": true
+    }
+  ],
+  "shapes": [
+    {
+      "id": 1,
+      "path": [
+        {
+          "MoveTo": {
+            "x": 10.0,
+            "y": 10.0
+          }
+        },
+        {
+          "LineTo": {
+            "x": 60.0,
+            "y": 10.0
+          }
+        },
+        {
+          "LineTo": {
+            "x": 60.0,
+            "y": 60.0
+          }
+        },
+        {
+          "LineTo": {
+            "x": 10.0,
+            "y": 60.0
+          }
+        },
+        "ClosePath"
+      ]
+    },
+    {
+      "id": 2,
+      "path": [
+        {
+          "MoveTo": {
+            "x": 70.0,
+            "y": 20.0
+          }
+        },
+        {
+          "LineTo": {
+            "x": 85.0,
+            "y": 20.0
+          }
+        },
+        {
+          "LineTo": {
+            "x": 85.0,
+            "y": 60.0
+          }
+        },
+        {
+          "LineTo": {
+            "x": 70.0,
+            "y": 60.0
+          }
+        },
+        "ClosePath"
+      ]
+    },
+    {
+      "id": 3,
+      "path": [
+        {
+          "MoveTo": {
+            "x": 10.0,
+            "y": 90.0
+          }
+        },
+        {
+          "LineTo": {
+            "x": 90.0,
+            "y": 90.0
+          }
+        }
+      ]
+    }
+  ],
+  "stencilcraft": {
+    "name": "stencilcraft",
+    "version": 2
+  }
+}

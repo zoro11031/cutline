@@ -1,0 +1,105 @@
+"""Kerf compensation as StencilCraft defines it, for cut geometry.
+
+A blade or beam removes a strip of material `width` wide centred on the line it
+follows. To cut a part at its drawn size, StencilCraft moves each closed contour
+of a shape by half the width: outward when the contour is solid, inward when it
+is a hole (a contour inside an odd number of the shape's other contours). Open
+contours stay as drawn, a hole too small to survive the move stays on its drawn
+line, and corners that open up are joined miter (limited to `limit` times the
+distance, bevelled past it), round, or bevel. Source: StencilCraft's
+crates/kerf (commit 274cccb8572be54529b23f58beaa56059e720b23); see
+docs/stencilcraft-format.md.
+
+The offset itself is Cutline's Offset machinery (GEOS buffers, in
+vector_regions), applied to one contour at a time so each moves to its own side.
+This is applied to geometry before a job is built, never inside the job.
+"""
+
+from __future__ import annotations
+
+import math
+
+from . import template, vector_regions
+
+JOINS = ("miter", "round", "bevel")
+DEFAULT_JOIN = "miter"
+DEFAULT_LIMIT = 4.0
+MAX_WIDTH_MM = 10.0       # a kerf wider than 1 cm is not a kerf
+# Round joins are drawn to within 5 µm, finer than the cutter's 50 µm step, so they
+# follow StencilCraft's exact arcs.
+ROUND_TOLERANCE_MM = 0.005
+
+
+def check(width_mm, join=DEFAULT_JOIN, limit=DEFAULT_LIMIT):
+    """The settings, or ValueError saying which one is unusable."""
+    if isinstance(width_mm, bool) or not isinstance(width_mm, (int, float)) or not math.isfinite(width_mm)             or not 0 <= width_mm <= MAX_WIDTH_MM:
+        raise ValueError(f"A kerf width must be from 0 to {MAX_WIDTH_MM:g} mm.")
+    if join not in JOINS:
+        raise ValueError("The kerf join must be miter, round or bevel.")
+    if isinstance(limit, bool) or not isinstance(limit, (int, float)) or not math.isfinite(limit)             or not 1 <= limit <= 100:
+        raise ValueError("The kerf corner limit must be a number from 1 to 100.")
+    return float(width_mm), join, float(limit)
+
+
+def _inside(point, ring):
+    """Even-odd ray cast, as StencilCraft decides whether a vertex lies in a contour."""
+    x, y = point
+    inside = False
+    for i, (ax, ay) in enumerate(ring):
+        bx, by = ring[(i + 1) % len(ring)]
+        if (ay > y) != (by > y):
+            if x < ax + (y - ay) / (by - ay) * (bx - ax):
+                inside = not inside
+    return inside
+
+
+def _distinct(points):
+    out = []
+    for p in points:
+        if not out or math.dist(out[-1], p) > 1e-9:
+            out.append(tuple(p))
+    while len(out) > 1 and math.dist(out[0], out[-1]) <= 1e-9:
+        out.pop()
+    return out
+
+
+def compensate(contours, width_mm, join=DEFAULT_JOIN, limit=DEFAULT_LIMIT):
+    """One shape's contours, each (points, closed), with the kerf applied.
+
+    Returns a list of (points, closed). A zero width returns the contours as
+    they are. Raises ValueError for unusable settings."""
+    width_mm, join, limit = check(width_mm, join, limit)
+    delta = width_mm / 2
+    if delta == 0:
+        return [(tuple(points), closed) for points, closed in contours]
+    rings = [(_distinct(points), closed) for points, closed in contours]
+    solid = [i for i, (points, closed) in enumerate(rings) if closed and len(points) >= 3]
+    out = []
+    for i, (points, closed) in enumerate(rings):
+        if i not in solid:
+            out.append((tuple(contours[i][0]), closed))
+            continue
+        depth = sum(1 for j in solid if j != i and all(_inside(p, rings[j][0]) for p in points))
+        signed = -delta if depth % 2 else delta
+        pieces = vector_regions.offset_contour(points, signed, join, limit,
+                                               template._arc_segments(delta, math.pi / 2, ROUND_TOLERANCE_MM),
+                                               bevel_past_limit=True)
+        if not pieces:
+            out.append((tuple(contours[i][0]), True))    # a hole narrower than the kerf: cut as drawn
+        out.extend((_like(piece, points), True) for piece in pieces)
+    return out
+
+
+def _area(points):
+    return sum(points[i][0] * points[(i + 1) % len(points)][1] - points[(i + 1) % len(points)][0] * points[i][1]
+               for i in range(len(points))) / 2
+
+
+def _like(piece, source):
+    """A moved contour running the way its source ran, from the point nearest the
+    source's start, as StencilCraft's are: the blade keeps its direction and entry."""
+    piece = list(piece)
+    if (_area(piece) > 0) != (_area(source) > 0):
+        piece.reverse()
+    start = min(range(len(piece)), key=lambda k: math.dist(piece[k], source[0]))
+    return tuple(piece[start:] + piece[:start])

@@ -24,10 +24,14 @@ from cutline.graphtec import CutSettings, Step
 
 class TestSeparateInsetGuard(unittest.TestCase):
     def test_separate_insets_must_be_four_sides_in_range(self):
-        for insets in ((10, 10, 10), (10, 0, 10, 10), (10, 10, 10, regmarks.MAX_INSET_MM + 1)):
+        for insets in ((10, 10, 10), (10, -0.1, 10, 10), (10, 10, 10, regmarks.MAX_INSET_MM + 1)):
             with self.subTest(insets=insets), self.assertRaisesRegex(ValueError, "separate inset"):
                 job_mod.build(sheet="Letter", portrait=False, mark_insets_mm=insets)
         self.assertEqual(job_mod.build(sheet="Letter", portrait=False, mark_insets_mm=(10,) * 4).blocked, [])
+        # A side at the paper edge is allowed since 2026-12-10 (StencilCraft prints there), with
+        # the never-cut-tested warning rather than a refusal.
+        edge = job_mod.build(sheet="Letter", portrait=False, mark_insets_mm=(10, 0, 10, 10))
+        self.assertTrue(any("never cut-tested" in w for w in edge.warnings))
 
     def test_separate_insets_that_meet_across_the_page_are_refused(self):
         page = editor_model.Project(120, 120, (editor_model.Shape("Rectangle", 50, 50, 10, 10),))
@@ -437,6 +441,99 @@ class TestJobRefusalFires(unittest.TestCase):
         self.assertTrue(any("mode='cross'" in e for e in j.blocked), j.blocked)
 
 
+class TestUntestedMarkGeometry(unittest.TestCase):
+    """Marks outside what Cutline sent before 2026-12-10 are allowed, with a warning
+    wherever the job is described, and never a refusal by themselves."""
+
+    WARNING = "never been cut-tested"
+
+    def warned(self, plan):
+        return any(self.WARNING in w for w in plan.warnings)
+
+    def test_every_earlier_sheet_builds_without_it(self):
+        from cutline import layout_presets
+        borderless = layout_presets.available()["scm-letter-standard-borderless"].options()
+        for options in ({}, dict(sheet="A4"), borderless, dict(mark_inset_mm=3.5, portrait=True),
+                        dict(mark_inset_mm=2.0, mark_thickness_mm=1.0), dict(mark_insets_mm=(10, 12, 10, 12)),
+                        dict(mark_thickness_mm=0.5, mark_length_mm=8), dict(mark_square_mm=5.0, mark_anchor="centre")):
+            with self.subTest(options=options):
+                self.assertFalse(self.warned(job_mod.build(**options)))
+
+    def test_each_new_value_warns(self):
+        for options, phrase in ((dict(mark_inset_mm=0.0), "inset 0 mm"), (dict(mark_inset_mm=1.9), "inset 1.9 mm"),
+                                (dict(mark_thickness_mm=1.5), "line 1.5 mm"), (dict(mark_thickness_mm=1.05), "line 1.05 mm"),
+                                (dict(mark_square_mm=6.0), "square 6 mm"),
+                                (dict(mark_anchor=regmarks.OUTER), "outer edge"),
+                                (dict(mark_insets_mm=(10, 1, 10, 10)), "inset 1 mm")):
+            with self.subTest(options=options):
+                plan = job_mod.build(**options)
+                warning = next(w for w in plan.warnings if self.WARNING in w)
+                self.assertIn(phrase, warning)
+                self.assertIn("Test Registration", warning)
+                self.assertIn("square's size", warning)
+
+    def test_it_says_what_this_cutter_is_told(self):
+        options = dict(mark_thickness_mm=1.5, mark_length_mm=8)
+        cameo4 = next(w for w in job_mod.build(**options).warnings if self.WARNING in w)
+        self.assertIn("is told the 8 mm arm and 1.5 mm line", cameo4)
+        cameo3 = next(w for w in job_mod.build(cutter="Silhouette Cameo 3", **options).warnings if self.WARNING in w)
+        self.assertIn("reference 20 mm arm and 0.5 mm line", cameo3)
+
+    def test_it_never_blocks_a_job_by_itself(self):
+        from pathlib import Path
+        from cutline import stencilcraft
+        sheet = Path(__file__).resolve().parent / "fixtures" / "stencilcraft" / "oracle" / "print-cut.stencilcraft"
+        plan = job_mod.build(imported=stencilcraft.load(sheet), use_document_page=True)
+        self.assertTrue(self.warned(plan))
+        self.assertEqual(plan.blocked, [])
+
+    def test_unregistered_jobs_do_not_warn(self):
+        self.assertFalse(self.warned(job_mod.build(mark_thickness_mm=1.5, registration=False)))
+
+    def test_the_command_line_summary_shows_it(self):
+        import contextlib
+        import io
+        from cutline import cli
+        for args, shown in (([], False), (["--mark-thickness", "1.5"], True)):
+            out = io.StringIO()
+            with self.subTest(args=args), contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+                self.assertEqual(cli.main(["cut", "--dry-run", *args]), 0)
+                self.assertEqual(self.WARNING in out.getvalue(), shown)
+
+
+class TestMarkLimitRefusal(unittest.TestCase):
+    """The command line takes the same mark limits as Page Setup and Send (regmarks)."""
+
+    def parse(self, *args):
+        import contextlib
+        import io
+        from cutline import cli
+        with contextlib.redirect_stderr(io.StringIO()), mock.patch.object(cli, "cmd_cut", return_value=0) as cut:
+            try:
+                cli.main(["cut", "--dry-run", *args])
+            except SystemExit as stop:
+                return stop.code
+        return cut.call_args.args[0] if cut.called else None
+
+    def test_values_outside_the_limits_are_refused(self):
+        for args in (["--mark-inset", "-0.5"], ["--mark-inset", "40.5"], ["--mark-thickness", "1.6"],
+                     ["--mark-thickness", "0.4"], ["--mark-length", "20.5"], ["--mark-square", "6.5"],
+                     ["--mark-square", "4.9"], ["--mark-insets", "10", "10", "41", "10"], ["--mark-anchor", "middle"]):
+            with self.subTest(args=args):
+                self.assertEqual(self.parse(*args), 2)
+
+    def test_values_inside_the_limits_are_taken(self):
+        for args, field, value in ((["--mark-inset", "0"], "mark_inset", 0.0),
+                                   (["--mark-inset", "40"], "mark_inset", 40.0),
+                                   (["--mark-thickness", "1.5"], "mark_thickness", 1.5),
+                                   (["--mark-square", "6"], "mark_square", 6.0),
+                                   (["--mark-anchor", "outer"], "mark_anchor", "outer")):
+            with self.subTest(args=args):
+                parsed = self.parse(*args)
+                self.assertNotIn(parsed, (None, 2))
+                self.assertEqual(getattr(parsed, field), value)
+
+
 if __name__ == "__main__":
     unittest.main()
 
@@ -707,6 +804,29 @@ class TestLockedObjectGuard(unittest.TestCase):
         out, changed = editor_model.erase(shapes, (0,), ((5, 25), (55, 25)), 3.0)
         self.assertFalse(changed)
         self.assertEqual(out, shapes)
+
+
+class TestStencilCraftImportGuards(unittest.TestCase):
+    """Firing cases for the StencilCraft reader's refusals: a newer format and an oversized file."""
+
+    def test_a_newer_format_version_and_an_oversized_file_are_refused(self):
+        import json
+        import pathlib
+        import tempfile
+        from cutline import importer, stencilcraft
+
+        starter = pathlib.Path(__file__).parent / "fixtures/stencilcraft/starter.stencilcraft"
+        self.assertEqual(len(importer.load(starter).paths), 2)   # the engrave line is not cut
+        doc = json.loads(starter.read_text())
+        doc["stencilcraft"]["version"] = 3
+        with tempfile.TemporaryDirectory() as folder:
+            newer = pathlib.Path(folder, "newer.stencilcraft")
+            newer.write_text(json.dumps(doc))
+            with self.assertRaisesRegex(importer.ImportError_, "format version 3, newer than the version 2"):
+                importer.load(newer)
+        with mock.patch.object(stencilcraft, "MAX_BYTES", starter.stat().st_size - 1), \
+                self.assertRaisesRegex(importer.ImportError_, "size limit"):
+            importer.load(starter)
 
 
 class TestSvgImportGuards(unittest.TestCase):

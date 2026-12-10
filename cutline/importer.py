@@ -104,6 +104,10 @@ class Imported:
     inkscape_mark_error: str | None = None
     studio3_page: bool = False
     use_document_page: bool = False
+    # Registration marks the document itself prints (regmarks.Marks): a
+    # StencilCraft print-and-cut sheet, or a Design page whose marks Send
+    # has no setting for. Registration uses them in place of Send's.
+    sheet_marks: object | None = None
 
     def colours(self) -> dict[str, int]:
         """Stroke colours present, and how many paths each has."""
@@ -1465,9 +1469,13 @@ def load_studio3(path, tolerance: float = CHORD_TOLERANCE_MM, data: bytes | None
 
 
 def load(path, tolerance: float = CHORD_TOLERANCE_MM, *,
-         page: int | None = None) -> Imported:
-    """Read an SVG, DXF, Studio3, or PDF file, chosen by extension."""
+         page: int | None = None, kerf=None) -> Imported:
+    """Read an SVG, DXF, Studio3, StencilCraft, or PDF file, chosen by extension.
+    `kerf` (width mm, join, corner limit) compensates a StencilCraft design's cut
+    shapes whatever the document says; other files refuse it."""
     name = str(path).lower()
+    if kerf is not None and not name.endswith((".stencilcraft", ".2mf")):
+        raise ImportError_("Kerf compensation is for StencilCraft documents and .2mf packages holding one.")
     if name.endswith(".svg"):
         return load_svg(path, tolerance, page=page)
     if name.endswith(".pdf"):
@@ -1482,12 +1490,20 @@ def load(path, tolerance: float = CHORD_TOLERANCE_MM, *,
         return load_dxf(path, tolerance)
     if name.endswith(".studio3"):
         return load_studio3(path, tolerance)
+    if name.endswith(".stencilcraft"):
+        from . import stencilcraft
+        return stencilcraft.load(path, tolerance, kerf=kerf)
     if name.endswith(".2mf"):
         from . import twomf
         try:
             package = twomf.read(path)
         except twomf.TwoMFError as exc:
             raise ImportError_(str(exc)) from exc
+        if package.stencilcraft is not None:
+            from . import stencilcraft
+            return stencilcraft.load(path, tolerance, kerf=kerf, data=package.stencilcraft)
+        if kerf is not None:
+            raise ImportError_("Kerf compensation is for a .2mf holding a StencilCraft design.")
         if package.project is not None:
             # The Cutline project keeps the layers a Studio3 document cannot.
             from . import editor_model
@@ -1498,7 +1514,7 @@ def load(path, tolerance: float = CHORD_TOLERANCE_MM, *,
                 raise ImportError_(f"{Path(path).name} has no objects to cut.")
             return project.artwork(action)
         return load_studio3(path, tolerance, package.studio3)
-    raise ImportError_(f"Unsupported cut file {path}. Expected SVG, DXF, Studio3, 2MF, PDF, Ai, or EPS.")
+    raise ImportError_(f"Unsupported cut file {path}. Expected SVG, DXF, Studio3, StencilCraft, 2MF, PDF, Ai, or EPS.")
 
 
 def load_ai(path, tolerance: float = CHORD_TOLERANCE_MM, *, page: int | None = None) -> Imported:

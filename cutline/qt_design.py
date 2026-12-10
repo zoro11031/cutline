@@ -28,6 +28,7 @@ from .design_tools import (ALIGNMENT_ROWS, CLICK_PATH_TOOLS, COMMAND_ICONS, DRAW
                            scale_from_corner, segment_measurement, stretch_factor)
 from .qt_canvas import (SheetView, ZoomControls, draw_contours, draw_feed_arrow, draw_guides, draw_marks, draw_paper,
                         draw_path, pen, rect)
+from . import qt_kerf, qt_regmarks, qt_stencilcraft
 from .qt_controls import (ColorSwatch, DesignIconButton, DockPanel, Inspector, OriginGrid, Tasks, ToggleSwitch,
                           ToolStrip, UI_TOKENS, accent_color, bar, button, design_divider, design_icon,
                           footer_bar_widget, icon_outline, paint_icon, rail_scroll, ribbon_button, set_choices, styled_label,
@@ -35,7 +36,8 @@ from .qt_controls import (ColorSwatch, DesignIconButton, DockPanel, Inspector, O
 
 FILL_KINDS = {"colour": "Color", "gradient": "Gradient", "pattern": "Pattern"}
 DESIGN_FILTER = ("Design projects (*.scc-template);;"
-                 "Artwork (*.svg *.SVG *.dxf *.DXF *.studio3 *.STUDIO3 *.pdf *.PDF *.ai *.AI *.eps *.EPS)")
+                 "Artwork (*.svg *.SVG *.dxf *.DXF *.studio3 *.STUDIO3 *.pdf *.PDF *.ai *.AI *.eps *.EPS "
+                 "*.stencilcraft *.STENCILCRAFT)")
 ACTION_LABELS = {"Cut": "Cut", "Score": "Score", "None": "None (not cut)"}
 # One clipboard for every Design document, so an outline traced on one page
 # can be pasted into a new one, as in Studio's template workflow.
@@ -2465,15 +2467,17 @@ class Design(QWidget):
         self.register = marks.check("Add registration marks", changed=self.change_marks)
         self.pattern = marks.choice("Pattern", {regmarks.THREE: "Type 1 (3 marks)", regmarks.FOUR: "4 marks"},
                                     changed=self.change_marks)
-        self.inset = marks.number("Inset (mm)", 10, 2, 40, 0.1, 3, self.change_marks)
+        self.inset = marks.number("Inset (mm)", 10, regmarks.INSET.low, regmarks.INSET.high, 0.1, 3, self.change_marks)
         self.separate_insets = marks.check("Separate insets", changed=self.change_marks)
         self.separate_insets.setToolTip(CONTROL_HELP["separate_insets"])
-        self.side_insets = tuple(marks.number(f"{side.title()} (mm)", 10, 2, 40, 0.1, 3, self.change_marks)
+        self.side_insets = tuple(marks.number(f"{side.title()} (mm)", 10, regmarks.INSET.low, regmarks.INSET.high, 0.1, 3, self.change_marks)
                                  for side in regmarks.INSET_SIDES)
         self.length = marks.number("Length (mm)", 20, regmarks.MIN_LENGTH_MM,
                                    regmarks.MAX_LENGTH_MM, 0.1, 4, self.change_marks)
         self.thickness = marks.number("Thickness (mm)", 1, regmarks.MIN_THICKNESS_MM,
                                       regmarks.MAX_THICKNESS_MM, 0.05, 3, self.change_marks)
+        self.mark_shape = qt_regmarks.MarkShape(self, marks)
+        self.kerf_panel = qt_kerf.KerfPanel(self, panel)
 
     POINTS_PER_MM = 72 / 25.4  # Studio sizes text in points: 72 pt is about an inch
 
@@ -4323,6 +4327,8 @@ class Design(QWidget):
         self.marks_form.setRowVisible(self.inset, shown and not separate)
         for field in self.side_insets:
             self.marks_form.setRowVisible(field, shown and separate)
+        self.mark_shape.sync(reg, shown)
+        self.kerf_panel.sync()
         self.loading = prev
 
     def refresh_selection(self):
@@ -4585,6 +4591,7 @@ class Design(QWidget):
             insets = tuple(field.value() for field in self.side_insets) if self.separate_insets.isChecked() else None
             self.last_marks = setup = model.Registration(self.inset.value(), self.length.value(),
                                                          self.thickness.value(), self.pattern.currentData(), insets)
+            self.last_marks = setup = self.mark_shape.apply(setup)
         self.change_project(registration=setup)
 
     def change_project(self, **updates):
@@ -5024,9 +5031,8 @@ class Design(QWidget):
         self.finish_text()
         native = path.suffix.casefold() == ".scc-template"
         try:
-            if native:
-                project = model.load_project(path, legacy_registration=self.project.registration)
-                details = ""
+            if native or path.suffix.casefold() == ".stencilcraft":
+                project, details = model.open_design(path, legacy_registration=self.project.registration)
             else:
                 drawing = self.load_vector(path)
                 if drawing is None:
@@ -5041,6 +5047,7 @@ class Design(QWidget):
             return
         if self.may_replace():
             self.replace_document(project, path if native else None, path.name)
+            qt_stencilcraft.opened(self, path)
             config.remember_design(path)
             notice = design_text.unavailable_fonts(project) or details
             if notice:
@@ -5057,6 +5064,8 @@ class Design(QWidget):
 
     def import_art_path(self, path):
         self.finish_text()
+        if qt_stencilcraft.import_design(self, path):
+            return
         try:
             drawing = self.load_vector(path)
             if drawing is not None:
@@ -5190,22 +5199,23 @@ class Design(QWidget):
         if path is None or as_new:
             default = str(path) if path else str(
                 config.design_folder() / Path(self.source or "design").with_suffix(".scc-template").name)
-            value, _ = QFileDialog.getSaveFileName(self, "Save Design", default, "Design projects (*.scc-template)")
+            value, _ = QFileDialog.getSaveFileName(self, "Save Design", default, "Design projects (*.scc-template);;"
+                                                   "StencilCraft documents (*.stencilcraft)")
             if not value:
                 return False
             path = Path(value)
-            if path.suffix.casefold() != ".scc-template":
+            if path.suffix.casefold() not in (".scc-template", ".stencilcraft"):
                 path = path.with_name(path.name + ".scc-template")
                 if path.exists():
                     self.message(f"Choose the full name {path.name} to confirm replacement.", level="warning")
                     return False
         try:
-            model.save_project(path, self.project)
+            notes = qt_stencilcraft.save_design(self, path)
         except (OSError, ValueError) as error:
             self.message(str(error), level="warning")
             return False
         self.path, self.saved = path, self.project
         config.remember_design(path)
         self.refresh_status()
-        self.message(f"Saved {path.name}.")
+        self.message(" ".join([f"Saved {path.name}.", *(notes or ())]))
         return True

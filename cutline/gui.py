@@ -1949,14 +1949,14 @@ class Window(Adw.ApplicationWindow):
         self.r_pattern = _combo(
             "Pattern", ["Type 1 (3 marks)", "4 marks"],
             subtitle="Four marks are for Cameo 5 Alpha.")
-        self.r_inset = _spin("Inset (mm)", 2, 40, 10.0, 0.5, 1)
+        self.r_inset = _spin("Inset (mm)", regmarks.INSET.low, regmarks.INSET.high, 10.0, 0.5, 1)
         self.r_separate = _switch("Separate insets", False)
-        self.r_side_insets = tuple(_spin(f"{side.title()} (mm)", 2, 40, 10.0, 0.5, 1)
+        self.r_side_insets = tuple(_spin(f"{side.title()} (mm)", regmarks.INSET.low, regmarks.INSET.high, 10.0, 0.5, 1)
                                    for side in regmarks.INSET_SIDES)
         self.r_separate.connect("notify::active", lambda *_: self._show_insets())
-        self.r_length = _spin("Arm length (mm)", 0, 20, 0.0, 0.5, 1)
+        self.r_length = _spin("Arm length (mm)", 0, regmarks.LENGTH.high, 0.0, 0.5, 1)
         _special_value(self.r_length, 0, "Auto")
-        self.r_thickness = _spin("Line thickness (mm)", 0.5, 1.0, 1.0, 0.1, 1)
+        self.r_thickness = _spin("Line thickness (mm)", regmarks.THICKNESS.low, regmarks.THICKNESS.high, 1.0, 0.1, 1)
         self.r_bleed = _spin("Bleed (mm)", 0, 5, 0.0, 0.25, 2)
         self.r_skip = Adw.EntryRow(title="Skip slots")
         self.r_skip.set_tooltip_text("Enter card numbers to skip, such as 0, 3. The first card is 0.")
@@ -3140,7 +3140,7 @@ class Window(Adw.ApplicationWindow):
             return
         dialog = Gtk.FileDialog(title="Open Cut Template")
         filt = Gtk.FileFilter()
-        filt.set_name("Cut templates (SVG, DXF, Studio3, 2MF)")
+        filt.set_name("Cut templates (SVG, DXF, Studio3, 2MF, StencilCraft)")
         filt.add_pattern("*.svg")
         filt.add_pattern("*.SVG")
         filt.add_pattern("*.dxf")
@@ -3148,6 +3148,7 @@ class Window(Adw.ApplicationWindow):
         filt.add_pattern("*.studio3")
         filt.add_pattern("*.STUDIO3")
         filt.add_suffix("2mf")
+        filt.add_suffix("stencilcraft")
         filters = Gio.ListStore.new(Gtk.FileFilter)
         filters.append(filt)
         dialog.set_filters(filters)
@@ -3235,8 +3236,7 @@ class Window(Adw.ApplicationWindow):
         try:
             package = twomf.read(path) if suffix == ".2mf" else None
             # Kept with the artwork it came from: Save offers it only while that artwork is open.
-            self.package_design = (artwork, package.studio3 if package else path.read_bytes() if suffix == ".studio3" else None,
-                                   package.project if package else None)
+            self.package_design = (artwork, *twomf.design_parts(path, package))
             if package:
                 names = twomf.install_all(package, self._text(self.r_cutter), path.stem)
                 material = names[package.selected]

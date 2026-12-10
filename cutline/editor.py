@@ -17,6 +17,7 @@ from .design_tools import (ALIGNMENT_ROWS, CLICK_PATH_TOOLS, COMMAND_ICONS, OBJE
                            HANDLE_ROTATE_MODES, HANDLE_SCALE_MODES, RotationHandle, constrain_angle, contextual_hint, radius_at, radius_handle,
                            rotation_handle, scale_from_corner, segment_measurement, stretch_factor)
 from .desktop_help import CONTROL_HELP
+from . import gtk_kerf, gtk_regmarks, gtk_stencilcraft
 from .editor_canvas import DesignCanvas, draw_icon, draw_strokes
 from .editor_model import (ACTIONS, ALIGNMENTS,
                            History, Registration, Shape,
@@ -1122,12 +1123,12 @@ class DesignWorkspace:
         self.mark_pattern = Gtk.DropDown.new_from_strings(('Type 1 (3 marks)', '4 marks'))
         self.mark_pattern.connect('notify::selected', self.change_registration)
         inspector.append(self.mark_pattern)
-        self.mark_inset = self.spin(inspector, 'Inset (mm)', 2, 40, 10)
+        self.mark_inset = self.spin(inspector, 'Inset (mm)', regmarks.INSET.low, regmarks.INSET.high, 10)
         self.separate_insets = Gtk.CheckButton(label='Separate insets')
         self.separate_insets.set_tooltip_text(CONTROL_HELP['separate_insets'])
         self.separate_insets.connect('toggled', self.change_registration)
         inspector.append(self.separate_insets)
-        self.side_insets = tuple(self.spin(inspector, f'{side.title()} (mm)', 2, 40, 10)
+        self.side_insets = tuple(self.spin(inspector, f'{side.title()} (mm)', regmarks.INSET.low, regmarks.INSET.high, 10)
                                  for side in regmarks.INSET_SIDES)
         self.mark_length = self.spin(inspector, 'Length (mm)', regmarks.MIN_LENGTH_MM,
                                      regmarks.MAX_LENGTH_MM, 20)
@@ -1135,6 +1136,8 @@ class DesignWorkspace:
                                         regmarks.MAX_THICKNESS_MM, 1, step=0.05)
         for spin in (self.mark_inset, self.mark_length, self.mark_thickness, *self.side_insets):
             spin.connect('value-changed', self.change_registration)
+        self.mark_shape = gtk_regmarks.MarkShape(self, inspector)
+        self.kerf_panel = gtk_kerf.KerfPanel(self, inspector)
         self.heading(inspector, 'Canvas')
         state = self._ui_state
         self.show_grid = self.view_toggle(inspector, 'Show Paper Grid', state['grid'], 'grid')
@@ -2746,6 +2749,8 @@ class DesignWorkspace:
             spin.get_parent().set_visible(reg.insets_mm is not None)
         self.mark_length.set_value(reg.length_mm)
         self.mark_thickness.set_value(reg.thickness_mm)
+        self.mark_shape.sync(reg)
+        self.kerf_panel.sync()
         self.loading = previous
 
     def refresh_status(self):
@@ -3153,6 +3158,7 @@ class DesignWorkspace:
             setup = Registration(inset_mm=self.mark_inset.get_value(), length_mm=self.mark_length.get_value(),
                                  thickness_mm=self.mark_thickness.get_value(),
                                  pattern=regmarks.PATTERNS[self.mark_pattern.get_selected()], insets_mm=insets)
+            setup = self.mark_shape.apply(setup)
             self.last_registration = setup
         self.history.commit(replace(self.history.current, registration=setup))
         self.refresh_page()
@@ -4031,13 +4037,15 @@ class DesignWorkspace:
 
     def open_project(self, _button):
         self.file_dialog('Open Design', self.open_path, filters=('*.scc-template', '*.svg', '*.SVG',
-                         '*.dxf', '*.DXF', '*.studio3', '*.STUDIO3', '*.pdf', '*.PDF', '*.ai', '*.AI', '*.eps', '*.EPS'))
+                         '*.dxf', '*.DXF', '*.studio3', '*.STUDIO3', '*.pdf', '*.PDF', '*.ai', '*.AI', '*.eps', '*.EPS',
+                         '*.stencilcraft', '*.STENCILCRAFT'))
 
     def open_path(self, path):
         native_project = path.suffix.lower() == '.scc-template'
         def replace_project(project, details=''):
             def confirmed():
                 self.replace_document(project, path if native_project else None, path.name)
+                gtk_stencilcraft.opened(self, path)
                 self.remember_design(path)
                 notice = design_text.unavailable_fonts(project) or details
                 if notice:
@@ -4053,6 +4061,8 @@ class DesignWorkspace:
 
         if native_project:
             replace_project(load_project(path, legacy_registration=self.project.registration))
+        elif path.suffix.lower() == '.stencilcraft':
+            replace_project(*editor_model.open_design(path))
         else:
             self.load_vector(path, vector)
 
@@ -4188,13 +4198,13 @@ class DesignWorkspace:
                          save_name=name)
 
     def write_design(self, path, continuation):
-        if path.suffix.lower() != '.scc-template':
+        if path.suffix.lower() not in ('.scc-template', '.stencilcraft'):
             path = path.with_name(path.name + '.scc-template')
             if path.exists():
                 self.show_message(f'Choose the full name {path.name} to confirm replacement.', level='warning')
                 return
         try:
-            save_project(path, self.project)
+            notes = gtk_stencilcraft.save_design(self, path)
         except (OSError, ValueError) as error:
             self.show_message(f'Could not save {path.name}. {error}', level='warning')
             return
@@ -4202,7 +4212,7 @@ class DesignWorkspace:
         self.saved = self.project
         self.remember_design(path)
         self.refresh_status()
-        self.show_message(f'Saved {path.name}')
+        self.show_message(' '.join([f'Saved {path.name}', *(notes or ())]))
         if continuation:
             continuation()
 
@@ -4211,9 +4221,12 @@ class DesignWorkspace:
         images = tuple(pattern for suffix in sticker_assets.SUFFIXES for pattern in (f'*{suffix}', f'*{suffix.upper()}'))
         self.file_dialog('Import', lambda path: self.open_dropped([path]),
                          filters=('*.svg', '*.dxf', '*.SVG', '*.DXF', '*.studio3', '*.STUDIO3', '*.pdf', '*.PDF',
-                                  '*.ai', '*.AI', '*.eps', '*.EPS', *images))
+                                  '*.ai', '*.AI', '*.eps', '*.EPS', '*.stencilcraft', '*.STENCILCRAFT', *images))
 
     def import_art_path(self, path):
+        if gtk_stencilcraft.import_design(self, path):
+            return
+
         def opened(drawing):
             shapes, details = editor_model.editable_import(drawing)
             start = len(self.project.shapes)

@@ -57,6 +57,7 @@ def draw_marks(scene, marks, *, ink=True, outline=False):
             scene.addRect(rect(marks.square), no_pen, QBrush(Qt.GlobalColor.black))
         for ell in marks.ells:
             stroke = pen("#101217", ell.thickness)
+            stroke.setCapStyle(Qt.PenCapStyle.FlatCap)     # butt ends, as printed; Qt's default squares them off
             for arm in ell.arms():
                 scene.addLine(*arm, stroke)
 

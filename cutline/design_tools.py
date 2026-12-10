@@ -367,7 +367,7 @@ def contextual_hint(tool, *, shape_count, selected_count, is_sticker=False, is_t
 
 
 PROJECT_SUFFIX = ".scc-template"
-ARTWORK_SUFFIXES = (".svg", ".dxf", ".studio3", ".pdf", ".ai", ".eps")
+ARTWORK_SUFFIXES = (".svg", ".dxf", ".studio3", ".pdf", ".ai", ".eps", ".stencilcraft")
 from .sticker_assets import SUFFIXES as IMAGE_SUFFIXES  # noqa: E402
 
 
@@ -389,7 +389,7 @@ class Drop:
         if not self.skipped:
             return ""
         names = ", ".join(path.name for path in self.skipped)
-        return (f"Skipped {names}. Drop SVG, DXF, Studio3, PDF, Ai, or EPS artwork, a PNG, JPEG, WebP, BMP, TIFF, "
+        return (f"Skipped {names}. Drop SVG, DXF, Studio3, StencilCraft, PDF, Ai, or EPS artwork, a PNG, JPEG, WebP, BMP, TIFF, "
                 "or GIF image, or one design project.")
 
 

@@ -54,8 +54,8 @@ Knife, Eraser, and Eyedropper tools.
 |---|---|---|
 | Home screen and Starter / Guide mode | File → New and a blank Design open a New Document dialog in the Craft style: preset cards for Recent sizes, Cut Mats, Paper and Card (sheets and Cutline's card layouts) and Print and Cut, with name, size, units, orientation and mat beside them; Setup Guide and Dial In a Material exist; no Home screen, Starter mode, or step-by-step Send Guide mode | 🟡 |
 | Multiple document tabs | One project per window; the dock's panels are tabs (Properties, Layers, Page Setup, Transform, …) | ❌ |
-| Merge file, Open Recent, and Save Selection | File → Import… merges SVG, DXF, `.studio3`, PDF, Ai, EPS, or an image onto the page; File → Open Recent lists the last 10 designs opened or saved; Save Selection writes the selected objects to a new design | ✅ |
-| Drag-and-drop files onto the canvas | Both Design canvases take dropped files: SVG, DXF, and Studio3 are imported, images are placed, and a design project dropped on its own opens | ✅ |
+| Merge file, Open Recent, and Save Selection | File → Import… merges SVG, DXF, `.studio3`, `.stencilcraft`, PDF, Ai, EPS, or an image onto the page; File → Open Recent lists the last 10 designs opened or saved; Save Selection writes the selected objects to a new design | ✅ |
+| Drag-and-drop files onto the canvas | Both Design canvases take dropped files: SVG, DXF, Studio3, and StencilCraft are imported, images are placed, and a design project dropped on its own opens | ✅ |
 | Reveal Cutting Mat transparency and Rotate View | Both have a Reveal cutting mat slider in Page Setup and separate paper and mat grid toggles; no Rotate View | 🟡 |
 | Preferences (units, defaults, theme, language) | Edit → Preferences… (Ctrl+K) in both frontends sets the theme (Dark, the default, Light, or System), Design's display units (mm / in), and the colorblind preview palette, kept in step with View → Units and Preview Options; no default style overrides or localization | 🟡 |
 
@@ -140,7 +140,7 @@ either frontend is partial.
 
 | Silhouette Studio | Cutline | |
 |---|---|---|
-| Registration marks: pattern, length, thickness, inset | Studio's three- and four-mark patterns with Card Maker's geometry; inset, arm length, and thickness in Page Setup, with arm length searched for a clear fit; Separate insets sets left, top, right and bottom like Studio's More settings, in Page Setup, Send's Registration Marks and `cutline cut --mark-insets` | ✅ |
+| Registration marks: pattern, length, thickness, inset | Studio's three- and four-mark patterns with Card Maker's geometry; inset, arm length, and thickness in Page Setup, with arm length searched for a clear fit; Separate insets sets left, top, right and bottom like Studio's More settings, in Page Setup, Send's Registration Marks and `cutline cut --mark-insets`. The values Card Maker uses are cut-tested; the wider ones added on 2026-12-10 for StencilCraft's sheet (inset from 0 mm, lines to 1.5 mm, a 6 mm square, L marks placed by their outer edge) are partial, never cut-tested, and warn (see Only in Cutline) | ✅ |
 | Scan the marks on the cutter | Studio's captured sequence; found the marks from Linux | ✅ |
 | Print from Studio | Export a printable SVG or a matched Print & Cut ZIP; no direct printing | 🟡 |
 | Print bleed and print border | Both have Trace and Bleed, print margin and border; Qt shows trace prerequisites before export | ✅ |
@@ -152,7 +152,7 @@ either frontend is partial.
 |---|---|---|
 | Material list | Studio's own table, bundled, or imported from an installation | ✅ |
 | Custom materials | Save, update and delete presets | ✅ |
-| Material settings kept with the document | A `.2mf` carries a Studio3 design with its material and cut settings: File → Save Design and Material as .2mf… in both frontends, or `cutline pack`; opening it adds the material without changing saved ones and selects it, and `cutline cut --from` uses it. A design from Design carries its layers, each with its material, holder, cut order and overrides, and opens sending by layer; line- and fill-colour groups still carry one material; no physical cut from one yet | 🟡 |
+| Material settings kept with the document | A `.2mf` carries a Studio3 or StencilCraft design with its material and cut settings: File → Save Design and Material as .2mf… in both frontends, or `cutline pack`; opening it adds the material without changing saved ones and selects it, and `cutline cut --from` uses it. A design from Design carries its layers, each with its material, holder, cut order and overrides, and opens sending by layer; line- and fill-colour groups still carry one material; no physical cut from one yet | 🟡 |
 | Force, speed, passes, blade depth | All, used on real cuts | ✅ |
 | Cut style per object: Cut, Cut Edge, Perforate Edge, No Cut | Cut, Score, None (removing all cut paths blocks Send handoff); no automatic Cut Edge outer-contour suppression or Perforate Edge | 🟡 |
 | Send by line colour, fill colour, or layer (order, auto-weld, pauses) | Send by line or fill colour; layers from SVG and CLI; per-group order and holder; a design's layers carry their material, holder, cut order and force/speed/depth/passes overrides into Send, and a hidden or no-cut layer sends nothing (saved in the project; set in either Design's Layers list); no per-group auto-weld or scheduled tool-change pauses | 🟡 |
@@ -201,4 +201,12 @@ Not counted above, since Studio has no equivalent:
   and keep what worked.
 - Help → Troubleshoot a Cut, linked to the controls each fix needs.
 - A command line for every action, including a dry run that needs no cutter.
+- StencilCraft documents (`.stencilcraft`) open, import and drop in Design,
+  open in Send, and save from Design and `cutline export`, with their board
+  size, curves, layers, placed images, text and kerf (set in Page Setup); a
+  `.2mf` can carry one ([details](stencilcraft-format.md)).
+- StencilCraft's print-and-cut marks (2026-12-10): a document set up for print
+  and cut opens on StencilCraft's printed sheet with its marks in Page Setup,
+  and Send registers against them. Partial: never cut-tested; checked only by
+  decoding the stream and comparing with StencilCraft's own output.
 - Two windows, Qt and GTK, over one engine.

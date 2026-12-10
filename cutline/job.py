@@ -216,6 +216,8 @@ def build(sheet: str = config.DEFAULT_SHEET,
           mark_length_mm: float | None = None,
           mark_thickness_mm: float | None = None,
           pattern: str = regmarks.THREE,
+          mark_square_mm: float | None = None,
+          mark_anchor: str | None = None,
           passes: int | None = None,
           force: int | None = None,
           speed: int | None = None,
@@ -247,11 +249,15 @@ def build(sheet: str = config.DEFAULT_SHEET,
         requested.depth = None
     if requested.passes < 1:
         raise ValueError("Set at least one cutting pass.")
+    # The square and the L anchor are new settings (2026-12-10); left unset
+    # they are Card Maker's, so every earlier job builds exactly as before.
+    shape = dict(square_mm=regmarks.SQUARE_MM if mark_square_mm is None else mark_square_mm,
+                 anchor=regmarks.CENTRE if mark_anchor is None else mark_anchor)
     if mark_insets_mm is not None:
         sides = tuple(mark_insets_mm)
         if len(sides) != 4 or not all(
-                isinstance(side, (int, float)) and 0 < side <= regmarks.MAX_INSET_MM for side in sides):
-            raise ValueError(f"Set each separate inset between 0 and {regmarks.MAX_INSET_MM:g} mm.")
+                isinstance(side, (int, float)) and 0 <= side <= regmarks.MAX_INSET_MM for side in sides):
+            raise ValueError(f"Set each separate inset from 0 to {regmarks.MAX_INSET_MM:g} mm.")
         # The layout clears the largest inset; the marks then sit at each side's own.
         mark_insets_mm, mark_inset_mm = (sides[0], sides[1], sides[2], sides[3]), max(sides)
 
@@ -317,10 +323,11 @@ def build(sheet: str = config.DEFAULT_SHEET,
         length = layout_presets.borderless_arm_mm(sheet)
 
     # 2. the marks
+    sheet_note = ""
     if use_document_page and imported is not None:
         grid = _grid_from_paths(imported, grid)
     mk = regmarks.for_grid(grid, inset_mm=inset, length_mm=length,
-                           thickness_mm=thickness, pattern=pattern, insets_mm=mark_insets_mm)
+                           thickness_mm=thickness, pattern=pattern, insets_mm=mark_insets_mm, **shape)
     if mark_insets_mm and (mk.reg_width_mm <= 0 or mk.reg_length_mm <= 0):
         raise ValueError("The separate insets leave no room between the marks on this page.")
     collisions = regmarks.collisions(grid, mk, bleed_mm=bleed_mm)
@@ -338,8 +345,20 @@ def build(sheet: str = config.DEFAULT_SHEET,
         if not use_document_page:
             grid = _grid_from_paths(imported, grid)
             mk = regmarks.for_grid(grid, inset_mm=inset, length_mm=length,
-                                   thickness_mm=thickness, pattern=pattern, insets_mm=mark_insets_mm)
+                                   thickness_mm=thickness, pattern=pattern, insets_mm=mark_insets_mm, **shape)
         inkscape_marks = imported.inkscape_marks if registration else None
+        # Marks a file or a design printed itself (a StencilCraft print-and-cut
+        # sheet, or a Design page with marks Send has no setting for) are where
+        # the cutter must look, whatever Send's mark settings say.
+        sheet_marks = imported.sheet_marks if registration and not inkscape_marks else None
+        if sheet_marks is not None:
+            asked = (pattern, mark_inset_mm, mark_length_mm, mark_thickness_mm, mark_square_mm, mark_anchor)
+            mk = sheet_marks
+            if any(want is not None and want != got for want, got in zip(asked, (
+                    mk.pattern, mk.inset_mm, mk.length_mm, mk.thickness_mm, mk.square_mm, mk.anchor))):
+                sheet_note = (f"The marks are the ones {pathlib.Path(imported.source).name or 'the file'} "
+                              f"prints ({mk.describe()}); "
+                              "the mark settings chosen for this job are not used.")
         if inkscape_marks:
             mk = regmarks.marks(grid.sheet_w_mm, grid.sheet_h_mm,
                                 inkscape_marks.inset_mm, inkscape_marks.length_mm,
@@ -460,6 +479,16 @@ def build(sheet: str = config.DEFAULT_SHEET,
         warnings.append(
             f"Mark arms are {mk.length_mm:g} mm but this layout only has "
             f"{grid.max_mark_length_mm:g} mm of clearance.")
+    if sheet_note:
+        warnings.append(sheet_note)
+    if registration and not (imported is not None and imported.inkscape_marks):
+        # Not a refusal: the marks may well scan. But nobody has cut them with
+        # Cutline, and the operator should know before using good material.
+        told = graphtec.registration_preamble(device, (mk.length_mm, mk.thickness_mm))[3:5]
+        untested = regmarks.untested_warning(mk, shape_sent=told == (
+            f"TB51,{graphtec.su(mk.length_mm)}", f"TB53,{graphtec.su(mk.thickness_mm)}"))
+        if untested:
+            warnings.append(untested)
 
     return Job(grid=grid, marks=mk, paths=paths, settings=cut, device=device,
                preset=preset, mode=mode, stream=stream, rows=rows, ok=ok,

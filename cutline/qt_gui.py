@@ -34,7 +34,7 @@ from .qt_controls import (AdaptiveActions, Form, Page, SectionColumn, SettingsWh
 APP_ID = "io.github.zoro11031.Cutline"
 # Design's display units, by the labels its View › Units menu uses.
 UNIT_CHOICES = (("mm", "Millimetres (mm)"), ("in", "Inches (in)"))
-ARTWORK_FILTER = "Cut templates (*.svg *.SVG *.dxf *.DXF *.studio3 *.STUDIO3 *.2mf *.2MF)"
+ARTWORK_FILTER = "Cut templates (*.svg *.SVG *.dxf *.DXF *.studio3 *.STUDIO3 *.2mf *.2MF *.stencilcraft *.STENCILCRAFT)"
 from . import cutters
 
 DEVICES = {device.name: device.name.removeprefix("Silhouette ") for device in graphtec.DEVICES}
@@ -584,10 +584,10 @@ class Window(QMainWindow):
         self.choose(format_options, "colour", "Line color", {"": "All colors"})
         self.marks_form = marks = advanced.group("Registration Marks")
         self.choose(marks, "pattern", "Pattern", {regmarks.THREE: "Type 1 (3 marks)", regmarks.FOUR: "4 marks"})
-        self.number(marks, "mark_inset_mm", "Inset (mm)", 10, 2, 40, 0.1, 2)
+        self.number(marks, "mark_inset_mm", "Inset (mm)", 10, regmarks.INSET.low, regmarks.INSET.high, 0.1, 2)
         self.check(marks, "separate_insets", "Separate insets")
         for side in regmarks.INSET_SIDES:
-            self.number(marks, f"mark_{side}_inset_mm", f"{side.title()} (mm)", 10, 2, 40, 0.1, 2)
+            self.number(marks, f"mark_{side}_inset_mm", f"{side.title()} (mm)", 10, regmarks.INSET.low, regmarks.INSET.high, 0.1, 2)
         self.number(marks, "mark_length_mm", "Arm length (mm)", 0, 0, regmarks.MAX_LENGTH_MM, 0.1, 4)
         self.controls["mark_length_mm"].setSpecialValueText("Auto")
         self.number(marks, "mark_thickness_mm", "Thickness (mm)", 1, regmarks.MIN_THICKNESS_MM, regmarks.MAX_THICKNESS_MM, 0.05, 2)
@@ -1627,8 +1627,7 @@ class Window(QMainWindow):
         try:
             package = twomf.read(path) if suffix == ".2mf" else None
             # Kept with the artwork it came from: Save offers it only while that artwork is open.
-            self.package_design = (drawing, package.studio3 if package else path.read_bytes() if suffix == ".studio3" else None,
-                                   package.project if package else None)
+            self.package_design = (drawing, *twomf.design_parts(path, package))
             if package:
                 names = twomf.install_all(package, self.choice("cutter"), path.stem)
                 name = names[package.selected]

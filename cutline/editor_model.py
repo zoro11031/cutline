@@ -114,6 +114,10 @@ class Shape:
     gradient: tuple = ()
     # Studio's pattern fill: (PNG as base64, tile width in mm), or ().
     pattern: tuple = ()
+    # What a foreign document said about this object that Cutline has no field
+    # for, kept as JSON text so saving back to that format loses nothing (see
+    # cutline/stencilcraft.py). Opaque here; "" for none.
+    extra: str = ""
 
     def paths(self):
         if self.kind not in MULTI_CONTOUR_KINDS:
@@ -834,8 +838,11 @@ def stroke_color(value):
     return canonical.lower()
 
 
-def artwork(shapes, width, height, action="Cut", layers=()):
+def artwork(shapes, width, height, action="Cut", layers=(), *, kerf=None):
+    """What Send cuts from a design. With a kerf that applies, each Cut object's
+    closed contours are compensated first (cutline/kerf.py), and the result says so."""
     paths = []
+    compensated = 0
     cutting = {shape.layer.strip() for shape in shapes if shape.visible and shape.action == "Cut"}
     for shape in live_shapes(shapes, layers):
         if not shape.visible or shape.action == "None":
@@ -847,11 +854,35 @@ def artwork(shapes, width, height, action="Cut", layers=()):
         scored = (SCORE_GROUP,) if shape.action == "Score" and shape.layer.strip() in cutting - {""} else ()
         layer_tuple = ((base_layer, *scored, actions.HOLDER_SETTINGS[shape.holder])
                        if shape.holder else (base_layer, *scored))
-        for path in shape.paths():
+        shape_paths = shape.paths()
+        if kerf is not None and kerf.apply and kerf.width_mm > 0 and shape.action == "Cut" and kerf_applies(shape):
+            from . import kerf as kerf_mod
+            moved = kerf_mod.compensate([(path.points, path.closed) for path in shape_paths],
+                                        kerf.width_mm, kerf.join, kerf.limit)
+            template_path = shape_paths[0]
+            shape_paths = tuple(replace(template_path, points=points, closed=closed) for points, closed in moved)
+            compensated += 1
+        for path in shape_paths:
             paths.append(replace(path, layer=layer_tuple))
+    warnings = []
+    if compensated:
+        warnings.append(f"Kerf compensation applied to {compensated} object(s): {kerf.describe()}; "
+                        f"each cut outline moves {kerf.width_mm / 2:g} mm.")
     return importer.Imported(tuple(paths), width, height,
-                             "Template editor", "editor coordinates in millimetres",
+                             "Template editor", "editor coordinates in millimetres", warnings,
                              page_size_mm=(width, height), use_document_page=True)
+
+
+def kerf_applies(shape):
+    """StencilCraft compensates only its plain Cut passes: not kiss cuts, die cuts or the
+    rest, which an object opened from StencilCraft remembers in `extra`."""
+    if not shape.extra:
+        return True
+    try:
+        kind = json.loads(shape.extra).get("kind")
+    except (ValueError, AttributeError):
+        return True
+    return kind in (None, "cut")
 
 
 DEFAULT_LAYER = "Layer 1"
@@ -1068,14 +1099,32 @@ class Registration:
     thickness_mm: float
     pattern: str
     insets_mm: tuple[float, float, float, float] | None = None  # Studio's separate insets: left, top, right, bottom
+    # The top-left square's side, and where each L's inset point is (regmarks.ANCHORS).
+    # Card Maker's by default; StencilCraft's print-and-cut sheet uses 6 mm and OUTER.
+    square_mm: float = regmarks.SQUARE_MM
+    anchor: str = regmarks.CENTRE
 
     @classmethod
     def from_marks(cls, marks):
-        return cls(marks.inset_mm, marks.length_mm, marks.thickness_mm, marks.pattern, marks.insets_mm)
+        return cls(marks.inset_mm, marks.length_mm, marks.thickness_mm, marks.pattern, marks.insets_mm,
+                   marks.square_mm, marks.anchor)
 
     def on_page(self, width, height):
         return regmarks.marks(width, height, self.inset_mm, self.length_mm,
-                              self.thickness_mm, self.pattern, insets_mm=self.insets_mm)
+                              self.thickness_mm, self.pattern, insets_mm=self.insets_mm,
+                              square_mm=self.square_mm, anchor=self.anchor)
+
+    @property
+    def card_maker_shape(self):
+        """Whether the square and the L placement are Card Maker's: the marks every
+        Send setting can describe."""
+        return self.square_mm == regmarks.SQUARE_MM and self.anchor == regmarks.CENTRE
+
+    def job_options(self):
+        """These marks as job.build's mark options."""
+        return dict(pattern=self.pattern, mark_inset_mm=self.inset_mm, mark_insets_mm=self.insets_mm,
+                    mark_length_mm=self.length_mm, mark_thickness_mm=self.thickness_mm,
+                    mark_square_mm=self.square_mm, mark_anchor=self.anchor)
 
 
 def _configured(layer):
@@ -1126,6 +1175,29 @@ def _layer_of(key, labels):
 
 
 @dataclass(frozen=True)
+class Kerf:
+    """Kerf compensation kept with a design, as StencilCraft defines it
+    (cutline/kerf.py): the width the blade or beam removes, whether cut
+    geometry is compensated when it is sent, and the corner join and limit."""
+    width_mm: float = 0.0
+    apply: bool = False
+    join: str = "miter"
+    limit: float = 4.0
+
+    def problem(self):
+        from . import kerf as kerf_mod
+        try:
+            kerf_mod.check(self.width_mm, self.join, self.limit)
+        except ValueError as error:
+            return str(error)
+        return None if type(self.apply) is bool else "Kerf apply must be true or false."
+
+    def describe(self):
+        return (f"kerf {self.width_mm:g} mm ({self.join} joins"
+                + (f", corner limit {self.limit:g}" if self.join == "miter" else "") + ")")
+
+
+@dataclass(frozen=True)
 class Project:
     width: float
     height: float
@@ -1134,9 +1206,17 @@ class Project:
     mat: str = "auto"
     guides: tuple[tuple[str, float], ...] = ()
     layers: tuple[Layer, ...] = ()
+    kerf: Kerf | None = None
+    # Document-level content of a foreign document Cutline has no field for,
+    # kept as JSON text for saving back (see Shape.extra).
+    extra: str = ""
 
     def artwork(self, action="Cut"):
-        return artwork(self.shapes, self.width, self.height, action, self.layers)
+        drawing = artwork(self.shapes, self.width, self.height, action, self.layers, kerf=self.kerf)
+        if self.registration is not None and not self.registration.card_maker_shape:
+            # Send's mark settings cannot describe these marks, so the cut carries them.
+            drawing = replace(drawing, sheet_marks=self.registration.on_page(self.width, self.height))
+        return drawing
 
 
 def send_action(shapes):
@@ -1222,6 +1302,10 @@ def project_version(project):
         version = 11
     if project.layers:
         version = 12
+    if project.kerf is not None or project.extra or any(shape.extra for shape in project.shapes):
+        version = 13
+    if project.registration and not project.registration.card_maker_shape:
+        version = 14
     return version
 
 
@@ -1233,6 +1317,11 @@ def _registration_document(registration):
         del fields["insets_mm"]  # so older releases still open the file
     else:
         fields["insets_mm"] = list(fields["insets_mm"])
+    # Card Maker's square and placement stay out, so files that use them are unchanged.
+    if fields["square_mm"] == regmarks.SQUARE_MM:
+        del fields["square_mm"]
+    if fields["anchor"] == regmarks.CENTRE:
+        del fields["anchor"]
     return fields
 
 
@@ -1244,7 +1333,7 @@ def project_document(project):
         for name, default in (("holder", None), ("line_style", "solid"), ("line_width_mm", 0.0),
                               ("text", None), ("contours", ()), ("sticker", None), ("layer", ""),
                               ("handles", ()), ("name", ""), ("locked", False), ("shadow", ()),
-                              ("gradient", ()), ("pattern", ())):
+                              ("gradient", ()), ("pattern", ()), ("extra", "")):
             if fields[name] == default:
                 del fields[name]
         if fields.get("sticker"):
@@ -1261,6 +1350,10 @@ def project_document(project):
     if project.layers:
         document["layers"] = [dict(asdict(layer), overrides=[list(pair) for pair in layer.overrides])
                               for layer in project.layers]
+    if project.kerf is not None:
+        document["kerf"] = asdict(project.kerf)
+    if project.extra:
+        document["extra"] = project.extra
     return document
 
 
@@ -1501,7 +1594,7 @@ def load_project(path, legacy_registration=None):
 
 def project_from_document(document, legacy_registration=None):
     """A project from its saved JSON, every field checked (a .2mf carries one)."""
-    if not isinstance(document, dict) or document.get("version") not in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12):
+    if not isinstance(document, dict) or document.get("version") not in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14):
         raise ValueError("Unsupported template project version.")
     page = document.get("page_mm")
     if not isinstance(page, list) or len(page) != 2 or not all(_number(v, 1) for v in page):
@@ -1514,13 +1607,16 @@ def project_from_document(document, legacy_registration=None):
             insets = registration.insets_mm
             if insets is not None:
                 if (document['version'] < 11 or not isinstance(insets, list) or len(insets) != 4 or
-                        not all(_number(side, 2, 40) for side in insets)):
+                        not all(regmarks.INSET.allows(side) for side in insets)):
                     raise ValueError('Invalid project registration settings.')
                 registration = replace(registration, insets_mm=tuple(insets))
             if (registration.pattern not in regmarks.PATTERNS or
-                    not _number(registration.inset_mm, 2, 40) or
-                    not _number(registration.length_mm, regmarks.MIN_LENGTH_MM, regmarks.MAX_LENGTH_MM) or
-                    not _number(registration.thickness_mm, regmarks.MIN_THICKNESS_MM, regmarks.MAX_THICKNESS_MM)):
+                    not regmarks.INSET.allows(registration.inset_mm) or
+                    not regmarks.LENGTH.allows(registration.length_mm) or
+                    not regmarks.THICKNESS.allows(registration.thickness_mm) or
+                    not regmarks.SQUARE.allows(registration.square_mm) or
+                    registration.anchor not in regmarks.ANCHORS or
+                    (not registration.card_maker_shape and document['version'] < 14)):
                 raise ValueError('Invalid project registration settings.')
         except TypeError as error:
             raise ValueError('Invalid project registration settings.') from error
@@ -1547,7 +1643,7 @@ def project_from_document(document, legacy_registration=None):
             required = fields if legacy else fields - {"stroke", "fill", "group", "holder", "line_style",
                                                         "line_width_mm", "contours", "text", "sticker", "layer",
                                                         "handles", "name", "locked", "shadow", "gradient",
-                                                        "pattern"}
+                                                        "pattern", "extra"}
             if not isinstance(item, dict) or not required <= item.keys() <= fields:
                 raise TypeError("incomplete shape")
             shape = Shape(**item)
@@ -1571,6 +1667,7 @@ def project_from_document(document, legacy_registration=None):
                      (not shape.shadow or (document["version"] >= 9 and valid_shadow(shape.shadow))) and
                      (not shape.gradient or (document["version"] >= 10 and valid_gradient(shape.gradient))) and
                      (not shape.pattern or (document["version"] >= 10 and valid_pattern(shape.pattern))) and
+                     (not shape.extra or (document["version"] >= 13 and valid_extra(shape.extra))) and
                      all(type(v) is bool for v in (shape.closed, shape.visible, shape.flip_x, shape.flip_y)))
             shape = replace(shape, stroke=stroke_color(shape.stroke), fill=stroke_color(shape.fill),
                             shadow=tuple(shape.shadow) if valid and shape.shadow else (),
@@ -1615,7 +1712,106 @@ def project_from_document(document, legacy_registration=None):
         if not valid:
             raise ValueError("Invalid template shape.")
         result.append(shape)
-    return Project(*page, tuple(result), registration, mat, guides=guides, layers=layers)
+    kerf = None
+    if document.get("kerf") is not None:
+        try:
+            if document["version"] < 13 or not isinstance(document["kerf"], dict):
+                raise TypeError("kerf")
+            kerf = Kerf(**document["kerf"])
+        except TypeError as error:
+            raise ValueError("Invalid project kerf settings.") from error
+        if problem := kerf.problem():
+            raise ValueError(problem)
+    extra = document.get("extra", "")
+    if extra and (document["version"] < 13 or not valid_extra(extra)):
+        raise ValueError("Invalid project foreign-format data.")
+    return Project(*page, tuple(result), registration, mat, guides=guides, layers=layers, kerf=kerf, extra=extra)
+
+
+# Kept foreign data is bounded like the documents it came from.
+MAX_EXTRA_CHARS = 16 * 1024 * 1024
+
+
+def valid_extra(value):
+    """Foreign-format data kept opaque: JSON text holding one object."""
+    if not isinstance(value, str) or len(value) > MAX_EXTRA_CHARS:
+        return False
+    try:
+        return isinstance(json.loads(value), dict)
+    except (ValueError, RecursionError):
+        return False
+
+
+def save_design(path, project):
+    """Save a design: a .stencilcraft path writes StencilCraft's format, any other a Cutline project."""
+    if path.suffix.casefold() == ".stencilcraft":
+        from . import stencilcraft
+        return stencilcraft.save(path, project)
+    return save_project(path, project)
+
+
+def open_design(path, legacy_registration=None):
+    """A design to edit and what to tell the user: Cutline's own project, or a StencilCraft
+    document with its layers, curves and settings."""
+    if path.suffix.casefold() == ".stencilcraft":
+        from . import stencilcraft
+        return stencilcraft.to_project(path)
+    return load_project(path, legacy_registration), ""
+
+
+def merge_design(project, other, source="the imported design"):
+    """`other` added to `project` as Import adds a file: its objects on top, on their own
+    layers, with their curves, fills, holders and groups. Returns the merged project,
+    the new objects' indices and a note of what was chosen.
+
+    Layers: a layer `other` names that `project` has keeps `project`'s settings and
+    takes the objects; the others are added after `project`'s layers. The page, mat and
+    registration stay `project`'s. Kerf: `project`'s own if it has one, else `other`'s.
+    Groups are renumbered so they stay apart from `project`'s."""
+    notes = []
+    base = with_layers(project) if other.layers else project
+    names = {layer.name for layer in base.layers}
+    added_layers = tuple(layer for layer in other.layers if layer.name not in names)
+    shared = [layer.name for layer in other.layers if layer.name in names]
+    if shared:
+        notes.append("Objects on layers this design already has joined them, with this design's layer settings: "
+                     + ", ".join(shared) + ".")
+    offset = max((shape.group for shape in base.shapes if shape.group is not None), default=0)
+    first_layer = (base.layers[0].name if base.layers else "")
+    shapes = tuple(replace(shape, group=None if shape.group is None else shape.group + offset,
+                           layer=shape.layer or ("" if not other.layers else first_layer))
+                   for shape in other.shapes)
+    merged = replace(base, shapes=base.shapes + shapes, layers=base.layers + added_layers,
+                     guides=base.guides + tuple(g for g in other.guides if g not in base.guides))
+    if other.kerf is not None:
+        if project.kerf is None:
+            merged = replace(merged, kerf=other.kerf)
+            notes.append(f"This design takes {source}'s {other.kerf.describe()}"
+                         + (", applied to cut output." if other.kerf.apply else ", not applied to cut output."))
+        elif other.kerf != project.kerf:
+            notes.append(f"This design keeps its own {project.kerf.describe()}; {source}'s "
+                         f"{other.kerf.describe()} was not taken.")
+    if other.extra:
+        if not project.extra:
+            merged = replace(merged, extra=other.extra)
+        else:
+            notes.append(f"{source[0].upper() + source[1:]}'s own document settings (laser settings, title, grid) "
+                         "were not merged; this design keeps its own.")
+    start = len(base.shapes)
+    return merged, tuple(range(start, start + len(shapes))), "\n".join(notes)
+
+
+def import_design(project, path):
+    """Import… for a design file Design opens whole (a StencilCraft document): the merged
+    project, the new objects' indices and what to tell the user. None for other files,
+    which import as plain artwork."""
+    if path.suffix.casefold() != ".stencilcraft":
+        return None
+    from . import stencilcraft
+    # Import keeps this design's page and marks, so objects keep their board positions.
+    other, notes = stencilcraft.to_project(path, print_sheet=False)
+    merged, added, merge_notes = merge_design(project, other, path.name)
+    return merged, added, "\n".join(filter(None, (notes, merge_notes)))
 
 
 def _document_layers(document):
