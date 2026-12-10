@@ -30,8 +30,11 @@ PLAYBACK_MM_PER_S = 100.0
 PLAYBACK_SPEEDS = {0.25: "0.25×", 0.5: "0.5×", 1.0: "1×", 2.0: "2×", 4.0: "4×", 8.0: "8×", 16.0: "16×"}
 
 TRAVEL_COLOR = "#75808c"
-# Line Segment Overcut's start and end extensions: short, so drawn darker than any cut colour.
-OVERCUT_COLOR = "#212529"
+# Line Segment Overcut's start and end extensions: a colour no cut, travel or tool marker has. They are
+# tenths of a millimetre long, a pixel or two at the zoom the sheet opens at, so each corner they are
+# made at is ringed too, OVERCUT_RING_PX across the screen whatever the zoom.
+OVERCUT_COLOR = "#0b7285"
+OVERCUT_RING_PX = 4.0
 # The cutter overcuts "straight corners", not curves, and nothing in the stream says which
 # vertices it takes for corners. A curve arrives as short chords that turn a few degrees each,
 # so the view takes a turn of at least this much for a corner. It is this program's reading.
@@ -173,7 +176,9 @@ class ToolPath:
         that is a move in the stream, so these are worked out from the setting each cut is
         made with, at every vertex where the cut turns OVERCUT_CORNER_DEGREES or more. The
         corner a closed cut starts and ends on is one of them, reached as the cut closes.
-        A corner cut again on a later pass is listed once."""
+        A corner cut again on a later pass is listed once, and a cut that turns straight back on
+        itself, as a second pass of an open cut does at its end, is not a corner. Each extension
+        runs from its corner, so a drawing can mark the corner at its first point."""
         limit = math.cos(math.radians(OVERCUT_CORNER_DEGREES))
         joints, first = [], {}
         for index, move in enumerate(self.moves):
@@ -192,11 +197,12 @@ class ToolPath:
                 continue
             ax, ay = ((b - a) / before.length_mm for a, b in zip(before.start, before.end))
             bx, by = ((b - a) / after.length_mm for a, b in zip(after.start, after.end))
-            if ax * bx + ay * by > limit:
-                continue            # not a corner: the cut runs on, or bends as a curve does
+            turn = ax * bx + ay * by
+            if turn > limit or turn < -1 + 1e-9:
+                continue            # not a corner: the cut runs on, bends as a curve does, or turns back
             x, y = after.start
             for extension in (((x, y), (x + ax * end_mm, y + ay * end_mm)) if end_mm else None,
-                              ((x - bx * start_mm, y - by * start_mm), (x, y)) if start_mm else None):
+                              ((x, y), (x - bx * start_mm, y - by * start_mm)) if start_mm else None):
                 if extension is None:
                     continue
                 key = tuple(round(value, 3) for point in extension for value in point)

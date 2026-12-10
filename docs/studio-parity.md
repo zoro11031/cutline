@@ -160,7 +160,7 @@ either frontend is partial.
 | Blade type (AutoBlade, ratchet, deep-cut, Kraft, Rotary) | Per-holder picker that follows the connected cutter; only the AutoBlade has cut, and Kraft or Rotary in holder 2 is unconfirmed | 🟡 |
 | Cutting mat size and cutting without a mat | Every Cameo and Portrait mat plus No cutting mat, from inkscape-silhouette's mat commands; no-mat cutting not yet tried on a cutter | 🟡 |
 | Tool detection | Reads both holders, over USB and Bluetooth | ✅ |
-| Line segment overcut | Line Segment Overcut | 🟡 |
+| Line segment overcut | Line Segment Overcut; the Tool Path view draws its extensions and rings each corner, from the setting, where Cutline reads the cutter to make them (not measured on a cutter) | 🟡 |
 | Track Enhancing | Track Enhancing, tested on a Cameo 4 | ✅ |
 | Cut order and interior first | Path order, pass order, interior first, delicate media | ✅ |
 | Intelligent Path Technology (anti-shift sequencing) | Delicate Media Path, interior contours first, and minimize roller movement; no Studio IPT sequencing | 🟡 |

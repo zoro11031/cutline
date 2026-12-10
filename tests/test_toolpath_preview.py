@@ -331,10 +331,13 @@ class TestLineSegmentOvercut(unittest.TestCase):
         self.assertEqual(sum(move.cut for move in path.moves), 4)
         # Cut clockwise from (30, 30). At (80, 30) the blade runs on 0.5 mm along the first
         # side, then comes down 0.3 mm short of the corner on the line of the second.
-        self.assertEqual(self.rounded(path.overcuts)[:2], [((80.0, 30.0), (80.5, 30.0)), ((80.0, 29.7), (80.0, 30.0))])
+        self.assertEqual(self.rounded(path.overcuts)[:2], [((80.0, 30.0), (80.5, 30.0)), ((80.0, 30.0), (80.0, 29.7))])
         # Four corners, the one the cut starts and ends on among them.
         self.assertEqual(len(path.overcuts), 8)
-        self.assertEqual(self.rounded(path.overcuts)[-2:], [((30.0, 30.0), (30.0, 29.5)), ((29.7, 30.0), (30.0, 30.0))])
+        self.assertEqual(self.rounded(path.overcuts)[-2:], [((30.0, 30.0), (30.0, 29.5)), ((30.0, 30.0), (29.7, 30.0))])
+        # Each runs from its corner, which is where a drawing rings it.
+        self.assertEqual({start for start, _end in self.rounded(path.overcuts)},
+                         {(30.0, 30.0), (80.0, 30.0), (80.0, 80.0), (30.0, 80.0)})
         # Each is reached when the tool reaches its corner, in order.
         reached = [at for _start, _end, at in path.overcuts]
         self.assertEqual(reached, sorted(reached))
@@ -374,6 +377,14 @@ class TestLineSegmentOvercut(unittest.TestCase):
         twice, _built = self.path(self.square(), passes=2, **self.OVERCUT)
         self.assertGreater(sum(move.cut for move in twice.moves), sum(move.cut for move in once.moves))
         self.assertEqual(self.rounded(twice.overcuts), self.rounded(once.overcuts))
+
+    def test_a_cut_that_turns_straight_back_has_no_corner_where_it_turns(self):
+        # Two passes along an open cut, the second coming back: the far end is a turn of 180 degrees, not a corner.
+        angle = template.CutPath(((30, 30), (80, 30), (80, 80)), False)
+        path, _built = self.path(angle, passes=2, alternate_direction=True, pass_order="path", **self.OVERCUT)
+        corners = {start for start, _end in self.rounded(path.overcuts)}
+        self.assertEqual(corners, {(80.0, 30.0)})
+        self.assertGreater(len(path.overcuts), 2, "the corner is reached from both sides")
 
     def test_the_extensions_are_strokes_of_their_own_row_drawn_as_the_tool_reaches_them(self):
         path, _built = self.path(self.square(), **self.OVERCUT)

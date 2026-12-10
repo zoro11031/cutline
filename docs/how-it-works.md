@@ -197,15 +197,19 @@ the stream, so a calibration offset moves the picture as it moves the blade.
 
 Line Segment Overcut is the one thing in the view that is not a move in the
 stream (2026-12-10). The stream carries it as a setting (`FF start,end,holder`,
-in tenths of a millimetre) and the cutter makes the extra cuts itself: at a
-corner the blade runs on past it by the end extension, lifts, and comes down
-short of it by the start extension on the line of the next segment. The view
-draws both extensions at every vertex where a cut turns 30° or more, the corner
-a closed cut starts and ends on included, each as the tool reaches its corner;
-the key has a row for them that says so, and its eye hides them. Which
-vertices the cutter itself takes for corners is not documented: curves arrive
-as chords a few degrees apart, so 30° is Cutline's reading
-(`toolpath_preview.OVERCUT_CORNER_DEGREES`), not a measurement.
+in tenths of a millimetre) and the cutter makes the extra cuts itself. The view
+draws them as Cutline reads the setting: at a corner the blade runs on past it
+by the end extension, lifts, and comes down short of it by the start extension
+on the line of the next segment. It draws both extensions at every vertex where
+a cut turns 30° or more, the corner a closed cut starts and ends on included,
+but not where a cut turns straight back on itself (a second pass of an open
+cut), each as the tool reaches its corner. They are tenths of a millimetre
+long, so each corner is also ringed, the same size at any zoom. The key has a
+row for them that says so, and its eye hides them. Neither the placement nor
+which vertices the cutter takes for corners is documented or measured on a
+cutter: curves arrive as chords a few degrees apart, so 30°
+(`toolpath_preview.OVERCUT_CORNER_DEGREES`) and the placement are Cutline's
+reading.
 Playback is by distance, 100 mm of tool movement a second at 1× for every
 move: with the speed scale disputed (see Materials and presets) it gives
 distances and no time. What the cutter does between commands, such as

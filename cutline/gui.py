@@ -641,6 +641,12 @@ class Preview(Gtk.DrawingArea):
                 # Where the blade comes down: the seam of a closed cut.
                 cr.arc(*stroke.points[0], 3 * pixel, 0, 2 * math.pi)
                 cr.fill()
+            elif stroke.key == "overcut":
+                # The corner it is made at, ringed so it shows at any zoom.
+                cr.set_line_width(1.5 * pixel)
+                cr.new_sub_path()
+                cr.arc(*stroke.points[0], toolpath_preview.OVERCUT_RING_PX * pixel, 0, 2 * math.pi)
+                cr.stroke()
         cr.set_dash([])
         if position < self.toolpath.total_mm:
             (x, y), cutting = self.toolpath.tool(position)
