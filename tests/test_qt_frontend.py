@@ -1305,6 +1305,110 @@ class TestQtFrontend(unittest.TestCase):
                          ("Dark", back, was))
         window.preferences.reject()
 
+    # The Dark and Light themes' type before Text size, unrounded: 9 pt body text (appearance.METRICS)
+    # and the sizes workspace_style derives from it. Default must still set these.
+    TODAY_TYPE = {"title": 11.25, "panelTitle": 10.08, "caption": 8.5, "fieldLabel": 8.55}
+    # And as the style sheet wrote them, to a tenth (9.0 × 0.95 is 8.5499... in floating point).
+    TODAY_SHEET = (9.0, {"title": 11.2, "panelTitle": 10.1, "caption": 8.5, "fieldLabel": 8.5})
+
+    @classmethod
+    def applied_type(cls, window):
+        """The app's body text size and the label roles' sizes in the workspaces' style sheet, in points."""
+        import re
+        sheet = window.workspaces.styleSheet()
+        roles = {role: float(re.search(r'QLabel\[role="%s"\] \{ font-size: ([\d.]+)pt;' % role, sheet).group(1))
+                 for role in cls.TODAY_TYPE}
+        return QApplication.instance().font().pointSizeF(), roles
+
+    def test_text_size_in_preferences_scales_the_theme_type_and_is_saved(self):
+        from cutline import desktop_help
+        app = QApplication.instance()
+        self.addCleanup(qt_controls.apply_theme, app, "System")
+        window = self.window
+        window.set_theme("Dark")
+        window.preferences_action.trigger()
+        field = window.preference_fields["text_size"]
+        self.assertEqual([field.itemText(i) for i in range(field.count())], ["Small", "Default", "Large", "Larger"])
+        self.assertEqual(field.currentText(), "Default", "nothing saved: Default")
+        self.assertEqual((field.accessibleName(), field.toolTip()),
+                         (desktop_help.TEXT_SIZE_NAME, desktop_help.TEXT_SIZE_HELP), "the shared name and help")
+        form = window.preferences.layout()
+        self.assertEqual(form.labelForField(field).text(), desktop_help.TEXT_SIZE_NAME)
+        self.assertEqual(form.getWidgetPosition(field)[0],
+                         form.getWidgetPosition(window.preference_fields["theme"])[0] + 1, "the row under Theme")
+        self.assertEqual(self.applied_type(window), self.TODAY_SHEET, "Default: the sizes as they were")
+        for name, factor in (("Larger", 1.33), ("Small", 0.83), ("Large", 1.17)):
+            field.setCurrentText(name)
+            self.assertEqual(qt_gui.config.load_settings()["text_size"], name, "saved as it changes")
+            body, roles = self.applied_type(window)
+            self.assertAlmostEqual(body, 9.0 * factor, places=6, msg=name)
+            for role, today in self.TODAY_TYPE.items():
+                self.assertAlmostEqual(roles[role], today * factor, delta=0.051, msg=(name, role))
+        window.set_theme("Light")
+        self.assertAlmostEqual(app.font().pointSizeF(), 9.0 * 1.17, places=6, msg="a theme change keeps the size")
+        # System: the desktop's own size is the base. Offscreen Qt's desktop font is 9 pt, the
+        # themes' own size, so the desktop here is given 11 pt to tell the two apart.
+        from PySide6.QtGui import QFont
+        style, palette, font = qt_controls._THEME["system"]
+        desktop = QFont(font)
+        desktop.setPointSizeF(11.0)
+        with mock.patch.dict(qt_controls._THEME, {"system": (style, palette, desktop)}):
+            window.set_theme("System")
+            field.setCurrentText("Default")
+            self.assertEqual(app.font(), desktop, "System at Default: the desktop's font, untouched")
+            body, roles = self.applied_type(window)
+            self.assertEqual(roles["title"], round(11.0 * 1.25, 1))
+            field.setCurrentText("Larger")
+            self.assertAlmostEqual(app.font().pointSizeF(), 11.0 * 1.33, places=6)
+            for role, size in self.applied_type(window)[1].items():   # both to a tenth: 0.05 × 1.33 + 0.05 apart
+                self.assertAlmostEqual(size, roles[role] * 1.33, delta=0.12, msg=role)
+        window.preferences.reject()
+
+    def test_a_restart_applies_the_saved_text_size_and_nonsense_reads_as_default(self):
+        app = QApplication.instance()
+        self.addCleanup(qt_controls.apply_theme, app, "System")
+        qt_gui.config.save_theme("Dark")
+        qt_gui.config.save_text_size("Larger")
+        qt_gui.apply_saved_appearance(app)   # as main() does, before the window
+        window = qt_gui.Window()
+        body, roles = self.applied_type(window)
+        self.assertAlmostEqual(body, 9.0 * 1.33, places=6)
+        self.assertAlmostEqual(roles["title"], self.TODAY_TYPE["title"] * 1.33, delta=0.051)
+        window.open_preferences()
+        self.assertEqual(window.preference_fields["text_size"].currentText(), "Larger")
+        window.preferences.reject()
+        qt_gui.config.save_settings({"theme": "Dark", "text_size": "Huge"})
+        qt_gui.apply_saved_appearance(app)
+        window = qt_gui.Window()
+        self.assertEqual(self.applied_type(window), self.TODAY_SHEET, "an unknown size: Default")
+        window.open_preferences()
+        self.assertEqual(window.preference_fields["text_size"].currentText(), "Default")
+        window.preferences.reject()
+
+    def test_new_document_cards_grow_to_hold_a_larger_text_size(self):
+        """Each card's size line fits inside the card, in millimetres and inches; at Default the cards
+        keep their size."""
+        from PySide6.QtGui import QFontMetrics
+        from PySide6.QtWidgets import QStyleOptionViewItem
+        from cutline import qt_new_document
+        app = QApplication.instance()
+        self.addCleanup(qt_controls.apply_theme, app, "System")
+        for size in ("Default", "Larger"):
+            qt_controls.apply_theme(app, "Dark", size)
+            dialog = qt_new_document.NewDocumentDialog()
+            option = QStyleOptionViewItem()
+            option.font = dialog.lists["Paper and Card"].font()
+            card = dialog.delegate.sizeHint(option, None)
+            if size == "Default":
+                self.assertEqual(card, qt_new_document.CARD)
+            line = QFontMetrics(dialog.delegate.size_font(option.font))
+            room = card.width() - 20   # paint's text rectangle: 4 px around the face, 6 px inside it
+            for preset in (preset for group in dialog.groups.values() for preset in group):
+                for unit in ("mm", "in"):
+                    self.assertLessEqual(line.horizontalAdvance(preset.size_text(unit)), room,
+                                         (size, preset.name, unit))
+            dialog.deleteLater()
+
     def test_the_app_reopens_on_the_material_used_last(self):
         window = self.window
         names = [window.controls["preset"].itemData(i) for i in range(window.controls["preset"].count())]

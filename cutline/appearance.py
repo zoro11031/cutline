@@ -9,7 +9,7 @@ pasteboard, the cutting mat, the page's border); design objects, cut lines and
 registration marks keep their colours in every theme.
 """
 
-from .config import DEFAULT_THEME, THEMES  # noqa: F401 - the names the frontends offer
+from .config import DEFAULT_TEXT_SIZE, DEFAULT_THEME, TEXT_SIZES, THEMES, text_scale  # noqa: F401 - what the frontends offer
 
 # The Dark theme's chrome.
 DARK = {

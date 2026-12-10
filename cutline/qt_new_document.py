@@ -7,7 +7,7 @@ is what Page Setup can set up: new_document.project_for(details)."""
 from dataclasses import replace
 
 from PySide6.QtCore import QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QPainter, QPen
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
                                QFormLayout, QHBoxLayout, QLineEdit, QListWidget, QListWidgetItem, QStackedWidget,
                                QStyle, QStyledItemDelegate, QVBoxLayout, QWidget)
@@ -17,6 +17,7 @@ from .qt_controls import DockTabBar, _dimmest_legible, _mix, accent_color, desig
 
 CARD = QSize(132, 128)
 PAGE_BOX = 68   # the page outline fits a square this wide, at its aspect
+SIZE_SAMPLE = "888.8 × 888.8 mm"   # as wide as the widest size line a card shows
 
 
 class PresetDelegate(QStyledItemDelegate):
@@ -26,8 +27,22 @@ class PresetDelegate(QStyledItemDelegate):
         super().__init__(parent)
         self.unit = "mm"
 
-    def sizeHint(self, _option, _index):
-        return CARD
+    @staticmethod
+    def size_font(font):
+        """The size line's font: a step under the name's."""
+        font = QFont(font)
+        font.setWeight(QFont.Weight.Normal)
+        font.setPointSizeF(max(7.5, font.pointSizeF() * 0.9))
+        return font
+
+    def sizeHint(self, option, _index):
+        """CARD, grown where a larger text size needs it to hold the name and size lines."""
+        bold = QFont(option.font)
+        bold.setWeight(QFont.Weight.DemiBold)
+        line = QFontMetrics(bold).height()
+        widest = QFontMetrics(self.size_font(option.font)).horizontalAdvance(SIZE_SAMPLE)
+        # paint's layout: 4 px around the face, the page box 10 px down, 4 px to the name, 1 px to the size.
+        return QSize(max(CARD.width(), widest + 24), max(CARD.height(), 93 + 2 * line))
 
     def paint(self, painter, option, index):
         preset = index.data(Qt.ItemDataRole.UserRole)
@@ -67,9 +82,7 @@ class PresetDelegate(QStyledItemDelegate):
         name_rect = QRectF(rect.left() + 6, box.bottom() + 4, rect.width() - 12, metrics.height())
         painter.drawText(name_rect, Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop,
                          metrics.elidedText(preset.name, Qt.TextElideMode.ElideRight, int(name_rect.width())))
-        font.setWeight(QFont.Weight.Normal)
-        font.setPointSizeF(max(7.5, option.font.pointSizeF() * 0.9))
-        painter.setFont(font)
+        painter.setFont(self.size_font(option.font))
         painter.setPen(_dimmest_legible(text, face))
         size_rect = QRectF(rect.left() + 6, name_rect.bottom() + 1, rect.width() - 12, metrics.height())
         painter.drawText(size_rect, Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop,

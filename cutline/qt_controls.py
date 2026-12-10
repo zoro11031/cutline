@@ -547,9 +547,10 @@ def _mix(first, second, ratio):
                              for a, b in zip(first.getRgbF()[:3], second.getRgbF()[:3])))
 
 
-# What apply_theme set: the Dark theme's accent (None in Light and System) and
-# the style and palette the desktop gave, for System to return to.
-_THEME = {"accent": None, "system": None, "style": None}
+# What apply_theme set: the Dark theme's accent (None in Light and System), the
+# style and palette the desktop gave, for System to return to, and the text
+# size's factor.
+_THEME = {"accent": None, "system": None, "style": None, "text_scale": 1.0}
 
 
 def accent_color(palette):
@@ -675,10 +676,11 @@ class IndicatorStyle(QProxyStyle):
         super().drawPrimitive(element, option, painter, widget)
 
 
-def apply_theme(app, name):
+def apply_theme(app, name, text_size=appearance.DEFAULT_TEXT_SIZE):
     """Dark, Light or System for the whole app. Dark and Light use the Fusion
     style, which draws a palette faithfully on every platform; System puts back
-    the style and palette the desktop gave."""
+    the style and palette the desktop gave. The text size scales the type, the
+    theme's compact size or the desktop's own, by its factor."""
     if _THEME["system"] is None:
         _THEME["system"] = (app.style().name(), QPalette(app.palette()), QFont(app.font()))
     hints = app.styleHints()
@@ -687,6 +689,7 @@ def apply_theme(app, name):
             name, Qt.ColorScheme.Unknown))
     tokens = appearance.THEME_COLORS.get(name)
     _THEME["accent"] = tokens["accent"] if tokens else None
+    scale = _THEME["text_scale"] = appearance.text_scale(text_size)
     style, palette, font = ("Fusion", None, None) if tokens else _THEME["system"]
     current = app.style()
     if not (isinstance(current, IndicatorStyle) and current.key.casefold() == style.casefold()):
@@ -696,7 +699,13 @@ def apply_theme(app, name):
         palette = theme_palette(tokens)
         # The Craft apps' compact text: the desktop's family at a smaller size.
         font = QFont(_THEME["system"][2])
-        font.setPointSizeF(appearance.METRICS["text_pt"])
+        font.setPointSizeF(appearance.METRICS["text_pt"] * scale)
+    elif scale != 1:
+        font = QFont(font)
+        if font.pointSizeF() > 0:
+            font.setPointSizeF(font.pointSizeF() * scale)
+        else:   # a desktop font given in pixels
+            font.setPixelSize(max(1, round(font.pixelSize() * scale)))
     app.setPalette(palette)
     app.setFont(font)
 
@@ -715,14 +724,21 @@ def workspace_style(palette, base_pt=None):
     button = palette.color(active, role.Button)
     dark = window.lightnessF() <= 0.5
 
+    # Every size below comes from the body size before the text size's factor
+    # (base_pt, or the app's font with the factor taken out), floors included,
+    # and then takes the factor: each scales by exactly that much.
+    scale = _THEME["text_scale"]
     if base_pt is None:
         app = QApplication.instance()
-        pt = app.font().pointSizeF() if app is not None else 10.0
+        pt = app.font().pointSizeF() / scale if app is not None else 10.0
     else:
         pt = float(base_pt)
     if pt <= 0:
         pt = 10.0
     pt = max(9.0, pt)
+
+    def type_pt(factor, floor=0.0):
+        return f"{max(floor, pt * factor) * scale:.1f}pt"
 
     label = _legible(palette.color(active, role.ButtonText), button)
     disabled = _dimmest_legible(label, button)
@@ -752,11 +768,11 @@ def workspace_style(palette, base_pt=None):
             .replace("@pill_inner", f"{metrics['control_small'] // 2 - 3}px")
             .replace("@pill", f"{metrics['pill']}px")
             .replace("@radius", f"{metrics['radius']}px")
-            .replace("@title_pt", f"{pt * 1.25:.1f}pt")
-            .replace("@panel_title_pt", f"{pt * 1.12:.1f}pt")
-            .replace("@section_pt", f"{max(8.5, pt * 0.90):.1f}pt")
-            .replace("@caption_pt", f"{max(8.5, pt * 0.90):.1f}pt")
-            .replace("@field_label_pt", f"{max(8.5, pt * 0.95):.1f}pt")
+            .replace("@title_pt", type_pt(1.25))
+            .replace("@panel_title_pt", type_pt(1.12))
+            .replace("@section_pt", type_pt(0.90, 8.5))
+            .replace("@caption_pt", type_pt(0.90, 8.5))
+            .replace("@field_label_pt", type_pt(0.95, 8.5))
             .replace("@accent_hover", accent_hover.name())
             .replace("@accent_text", accent_text.name())
             .replace("@accent_label", accent_label.name())

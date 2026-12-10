@@ -523,6 +523,85 @@ class TestDesignWorkspace(unittest.TestCase):
                           rows['colorblind'].get_active()), ('Dark', back, was))
         win.preferences.force_close()
 
+    @staticmethod
+    def type_sizes():
+        """Body, caption and title text in a window as the theme styles them, in Pango's units
+        (CSS pixels): Adwaita sizes captions and titles in percent of the window's text."""
+        from gi.repository import Pango
+        box = gui.Gtk.Box()
+        labels = {name: gui.Gtk.Label(label='Aa', css_classes=classes)
+                  for name, classes in (('body', []), ('caption', ['caption']), ('title', ['title-2']))}
+        for label in labels.values():
+            box.append(label)
+        window = gui.Gtk.Window(child=box)   # a fresh window: its style is the provider's as it is now
+        try:
+            return {name: label.get_pango_context().get_font_description().get_size() / Pango.SCALE
+                    for name, label in labels.items()}
+        finally:
+            window.destroy()
+
+    def test_text_size_in_preferences_scales_the_theme_type_and_is_saved(self):
+        from cutline import desktop_help
+        self.addCleanup(gui.apply_theme, 'System')
+        win = self.make_window()
+        win.set_theme('Dark')
+        win.open_preferences()
+        row = win.preference_rows['text_size']
+        model = row.get_model()
+        sizes = [model.get_string(i) for i in range(model.get_n_items())]
+        self.assertEqual(sizes, ['Small', 'Default', 'Large', 'Larger'])
+        self.assertEqual(sizes[row.get_selected()], 'Default', 'nothing saved: Default')
+        self.assertEqual((row.get_title(), row.get_subtitle()),
+                         (desktop_help.TEXT_SIZE_NAME, desktop_help.TEXT_SIZE_HELP), 'the shared name and help')
+        self.assertIs(win.preference_rows['theme'].get_next_sibling(), row, 'the row under Theme')
+        today = self.type_sizes()
+        self.assertAlmostEqual(today['body'], 9.0 * 96 / 72, places=2, msg="Default: the themes' 9 pt, as it was")
+        for name, factor in (('Larger', 1.33), ('Small', 0.83), ('Large', 1.17)):
+            row.set_selected(sizes.index(name))
+            self.assertEqual(config.load_settings()['text_size'], name, 'saved as it changes')
+            for kind, size in self.type_sizes().items():
+                self.assertAlmostEqual(size, today[kind] * factor, delta=0.05, msg=(name, kind))
+        win.set_theme('Light')
+        self.assertAlmostEqual(self.type_sizes()['body'], today['body'] * 1.17, delta=0.05,
+                               msg='a theme change keeps the size')
+        # System: the desktop's own size is the base. The test display's desktop font is
+        # set to 13 pt to tell it from the themes' 9 pt.
+        settings = gui.Gtk.Settings.get_default()
+        was = settings.props.gtk_font_name
+        self.addCleanup(settings.set_property, 'gtk-font-name', was)
+        settings.props.gtk_font_name = 'Sans 13'
+        win.set_theme('System')
+        row.set_selected(sizes.index('Default'))
+        desktop = self.type_sizes()
+        self.assertAlmostEqual(desktop['body'], 13 * 96 / 72, places=2, msg="System at Default: the desktop's size")
+        row.set_selected(sizes.index('Larger'))
+        for kind, size in self.type_sizes().items():
+            self.assertAlmostEqual(size, desktop[kind] * 1.33, delta=0.05, msg=('System', kind))
+        win.preferences.force_close()
+
+    def test_a_restart_applies_the_saved_text_size_and_nonsense_reads_as_default(self):
+        self.addCleanup(gui.apply_theme, 'System')
+        self.make_window()
+        starting = types.SimpleNamespace(props=types.SimpleNamespace(active_window=None))
+
+        def restart():
+            with mock.patch.object(gui, 'Window') as window:
+                gui.Application.do_activate(starting)   # the start-up's own path, with no window yet
+            window.return_value.present.assert_called_once()
+
+        config.save_theme('Dark')
+        config.save_text_size('Larger')
+        restart()
+        self.assertAlmostEqual(self.type_sizes()['body'], 9.0 * 1.33 * 96 / 72, places=2)
+        config.save_settings({'theme': 'Dark', 'text_size': 'Huge'})
+        restart()
+        self.assertAlmostEqual(self.type_sizes()['body'], 9.0 * 96 / 72, places=2, msg='an unknown size: Default')
+        win = self.make_window()
+        win.open_preferences()
+        rows = win.preference_rows
+        self.assertEqual(rows['text_size'].get_model().get_string(rows['text_size'].get_selected()), 'Default')
+        win.preferences.force_close()
+
     def test_the_theme_recolours_the_mat(self):
         import cairo
         from cutline.editor_canvas import DesignCanvas

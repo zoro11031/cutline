@@ -69,6 +69,28 @@ class TestConfig(unittest.TestCase):
         config.save_theme('Light')
         self.assertEqual(config.load_settings(), {'theme': 'Light', 'colorblind_mode': True}, 'other settings kept')
 
+    def test_text_size_starts_default_and_a_saved_choice_wins(self):
+        self.assertEqual(config.TEXT_SIZES, {'Small': 0.83, 'Default': 1.0, 'Large': 1.17, 'Larger': 1.33},
+                         "the Craft apps' four steps, in their order")
+        self.assertEqual(list(config.TEXT_SIZES), ['Small', 'Default', 'Large', 'Larger'])
+        self.assertEqual(config.text_size(), 'Default', 'nothing saved: the theme as it is')
+        self.assertEqual(config.text_scale(config.text_size()), 1.0)
+        for name in ('Larger', 'Small', 'Large', 'Default'):
+            config.save_text_size(name)
+            self.assertEqual(config.text_size(), name)
+            self.assertEqual(json.loads(config.settings_path().read_text())['text_size'], name)
+            self.assertEqual(config.text_scale(name), config.TEXT_SIZES[name])
+
+    def test_text_size_ignores_nonsense_and_refuses_an_unknown_name(self):
+        for saved in ('Huge', 'larger', 1.33, None, ['Larger'], {'Larger': 1}):
+            config.save_settings({'text_size': saved, 'theme': 'Light'})
+            self.assertEqual(config.text_size(), 'Default', saved)
+        self.assertEqual(config.text_scale('Huge'), 1.0, 'an unknown size scales nothing')
+        with self.assertRaises(ValueError):
+            config.save_text_size('Huge')
+        config.save_text_size('Large')
+        self.assertEqual(config.load_settings(), {'text_size': 'Large', 'theme': 'Light'}, 'other settings kept')
+
     def test_load_settings_missing_file(self):
         self.assertEqual(config.load_settings(), {})
 

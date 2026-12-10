@@ -23,7 +23,7 @@ from . import (actions, bluetooth, bundle, config, confirmation, corner_test, de
 from . import calibration as machine_calibration
 from .desktop_help import (BLADE_VALUE_TEXT, CALIBRATE, CONTROL_HELP, CUT_PROBLEMS, CUT_SETTINGS, DIAL_IN, MACHINE_CALIBRATION, QUIT_BUSY,
                            OPEN_SHEET, REGISTRATION_PROBLEM, SETUP_STEPS, TOOL_PATH_HELP)
-from .desktop_help import COLORBLIND_HELP
+from .desktop_help import COLORBLIND_HELP, TEXT_SIZE_HELP, TEXT_SIZE_NAME
 from .design_tools import COMMAND_ICONS
 from .holder_settings import HolderSettings, for_holder
 from . import tooling
@@ -1012,20 +1012,30 @@ class Window(QMainWindow):
                 self.message(f"Could not save preference. {error}")
 
     def set_theme(self, name):
-        apply_theme(QApplication.instance(), name)
-        # The palette events do not reliably reach this window when the style
-        # changes too, so redraw here rather than wait for one.
-        self.setPalette(QApplication.instance().palette())
-        self.restyle()
+        self.apply_appearance(name, config.text_size())
         try:
             config.save_theme(name)
         except OSError as error:
             self.message(f"Could not save preference. {error}")
 
+    def set_text_size(self, name):
+        self.apply_appearance(config.theme(), name)
+        try:
+            config.save_text_size(name)
+        except OSError as error:
+            self.message(f"Could not save preference. {error}")
+
+    def apply_appearance(self, theme, text_size):
+        apply_theme(QApplication.instance(), theme, text_size)
+        # The palette events do not reliably reach this window when the style
+        # changes too, so redraw here rather than wait for one.
+        self.setPalette(QApplication.instance().palette())
+        self.restyle()
+
     def open_preferences(self):
-        """Edit › Preferences…: the theme, Design's units and the colorblind
-        palette. Each applies and saves as it changes, and each reads what the
-        menus and Preview Options last set."""
+        """Edit › Preferences…: the theme, the text size, Design's units and the
+        colorblind palette. Each applies and saves as it changes, and each reads
+        what the menus and Preview Options last set."""
         from PySide6.QtWidgets import QDialog, QDialogButtonBox, QFormLayout
 
         dialog = QDialog(self)
@@ -1035,6 +1045,11 @@ class Window(QMainWindow):
         theme.addItems(config.THEMES)
         theme.setCurrentText(config.theme())
         theme.setAccessibleName("Theme")
+        text_size = QComboBox()
+        text_size.addItems(config.TEXT_SIZES)
+        text_size.setCurrentText(config.text_size())
+        text_size.setAccessibleName(TEXT_SIZE_NAME)
+        text_size.setToolTip(TEXT_SIZE_HELP)
         units = QComboBox()
         for key, label in UNIT_CHOICES:
             units.addItem(label, key)
@@ -1044,16 +1059,18 @@ class Window(QMainWindow):
         colorblind.setToolTip(COLORBLIND_HELP)
         colorblind.setChecked(self.colorblind.isChecked())
         theme.currentTextChanged.connect(self.set_theme)
+        text_size.currentTextChanged.connect(self.set_text_size)
         units.currentIndexChanged.connect(lambda _index: self.set_design_unit(units.currentData()))
         colorblind.toggled.connect(self.colorblind.setChecked)
         form.addRow("Theme", theme)
+        form.addRow(TEXT_SIZE_NAME, text_size)
         form.addRow("Units", units)
         form.addRow("", colorblind)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         buttons.rejected.connect(dialog.reject)
         form.addRow(buttons)
         self.preferences = dialog
-        self.preference_fields = {"theme": theme, "units": units, "colorblind": colorblind}
+        self.preference_fields = {"theme": theme, "text_size": text_size, "units": units, "colorblind": colorblind}
         dialog.open()
         return dialog
 
@@ -3746,6 +3763,11 @@ class Window(QMainWindow):
             super().closeEvent(event)
 
 
+def apply_saved_appearance(app):
+    """The theme and text size saved last, as the app starts."""
+    apply_theme(app, config.theme(), config.text_size())
+
+
 def main(argv=None):
     debug_log.configure()
     _set_windows_app_id()
@@ -3756,7 +3778,7 @@ def main(argv=None):
     icon = _app_icon()
     if not icon.isNull():
         app.setWindowIcon(icon)
-    apply_theme(app, config.theme())
+    apply_saved_appearance(app)
     window = Window()
     window.show()
     return app.exec()

@@ -324,6 +324,33 @@ def save_theme(name: str) -> pathlib.Path:
         return save_settings(data)
 
 
+# Text size: the Craft apps' four steps, which scale the interface's type and
+# nothing else. Default is the theme's own size; a saved value that is not one
+# of these reads as Default.
+TEXT_SIZES = {"Small": 0.83, "Default": 1.0, "Large": 1.17, "Larger": 1.33}
+DEFAULT_TEXT_SIZE = "Default"
+
+
+def text_size() -> str:
+    """The saved text size, or Default when none was ever chosen (or the file holds nonsense)."""
+    saved = load_settings().get("text_size")
+    return saved if isinstance(saved, str) and saved in TEXT_SIZES else DEFAULT_TEXT_SIZE
+
+
+def text_scale(name: str) -> float:
+    """The factor a text size applies to the theme's type: 1 for Default and for anything unknown."""
+    return TEXT_SIZES.get(name, 1.0) if isinstance(name, str) else 1.0
+
+
+def save_text_size(name: str) -> pathlib.Path:
+    if not isinstance(name, str) or name not in TEXT_SIZES:
+        raise ValueError(f"unknown text size {name!r}; known: {', '.join(TEXT_SIZES)}")
+    with _SETTINGS_LOCK:
+        data = load_settings()
+        data["text_size"] = name
+        return save_settings(data)
+
+
 RECENT_LIMIT = 10
 
 

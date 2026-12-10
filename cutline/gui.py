@@ -49,7 +49,7 @@ from .design_tools import COMMAND_ICONS, zoom_percent  # noqa: E402
 from .desktop_help import (BLADE_VALUE_TEXT, CALIBRATE, CONTROL_HELP, CUT_PROBLEMS, CUT_SETTINGS,  # noqa: E402
                            DIAL_IN, MACHINE_CALIBRATION, OPEN_SHEET, QUIT_BUSY, REGISTRATION_PROBLEM, SETUP_STEPS,
                            TOOL_PATH_HELP)
-from .desktop_help import COLORBLIND_HELP  # noqa: E402
+from .desktop_help import COLORBLIND_HELP, TEXT_SIZE_HELP, TEXT_SIZE_NAME  # noqa: E402
 from .editor_canvas import DesignCanvas, draw_feed_arrow, draw_icon  # noqa: E402
 from .gtk_controls import (choose_inkscape_page, disclosure, menu_item, protect_settings_wheel, save_file, workspace_header,  # noqa: E402
                            workspace_tools, zoom_controls)
@@ -238,10 +238,10 @@ def _install_cut_settings_css(display):
 _THEME_PROVIDER = {}
 
 
-def _theme_css(d):
+def _theme_css(d, scale=1.0):
     """A Craft theme (appearance.THEME_COLORS) as Adwaita colours, with the Craft
-    apps' compact text. Adwaita 1.6 and later read CSS variables; earlier
-    releases read the named colours."""
+    apps' compact text times the text size's factor. Adwaita 1.6 and later read
+    CSS variables; earlier releases read the named colours."""
     colors = {
         "window-bg-color": d["panel"], "window-fg-color": d["text"],
         "view-bg-color": d["ground"], "view-fg-color": d["text"],
@@ -262,7 +262,8 @@ def _theme_css(d):
     edges = ("checkbutton > check:not(:checked):not(:indeterminate), "
              "checkbutton > radio:not(:checked):not(:indeterminate) "
              f"{{ box-shadow: inset 0 0 0 2px {d['control_edge']}; }}\n")
-    text = (f"window {{ font-size: {appearance.METRICS['text_pt']}pt; }}\n"
+    # Adwaita sizes its titles, headings and captions in percent of this, so they scale with it.
+    text = (f"window {{ font-size: {round(appearance.METRICS['text_pt'] * scale, 2)}pt; }}\n"
             # Adwaita dims secondary text by opacity, under 4.5:1 on these panels: use the theme's dim text.
             f".dim-label {{ opacity: 1; color: {d['dim_text']}; }}\n")
     return (body + edges + text + f"@define-color cutline_accent {d['accent']};\n"
@@ -273,10 +274,11 @@ def _theme_css(d):
             f"@define-color cutline_text {d['text']};\n")
 
 
-def apply_theme(name, display=None):
+def apply_theme(name, display=None, text_size=appearance.DEFAULT_TEXT_SIZE):
     """Dark, Light or System for the whole app. Dark and Light force Adwaita's
     dark or light scheme and recolour it with the Craft theme's tokens; System
-    follows the desktop's preference with Adwaita's own colours."""
+    follows the desktop's preference with Adwaita's own colours. The text size
+    scales the type, the theme's compact size or the desktop's own, by its factor."""
     schemes = {"Dark": Adw.ColorScheme.FORCE_DARK, "Light": Adw.ColorScheme.FORCE_LIGHT}
     Adw.StyleManager.get_default().set_color_scheme(schemes.get(name, Adw.ColorScheme.DEFAULT))
     display = display or Gdk.Display.get_default()
@@ -287,7 +289,15 @@ def apply_theme(name, display=None):
         provider = _THEME_PROVIDER[display] = Gtk.CssProvider()
         Gtk.StyleContext.add_provider_for_display(display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1)
     tokens = appearance.THEME_COLORS.get(name)
-    provider.load_from_data((_theme_css(tokens) if tokens else "/* Adwaita's own colours */\n").encode())
+    scale = appearance.text_scale(text_size)
+    if tokens:
+        css = _theme_css(tokens, scale)
+    elif scale != 1:
+        # A percentage on the top-level window is of the desktop's font, and follows it when it changes.
+        css = f"/* Adwaita's own colours */\nwindow {{ font-size: {round(scale * 100, 2)}%; }}\n"
+    else:
+        css = "/* Adwaita's own colours */\n"
+    provider.load_from_data(css.encode())
 
 
 # Design's display units, by the labels its View › Units menu uses.
@@ -2476,35 +2486,46 @@ class Window(Adw.ApplicationWindow):
                 self.toast(f'Could not save the units: {exc}')
 
     def set_theme(self, name):
-        apply_theme(name, self.get_display())
+        apply_theme(name, self.get_display(), config.text_size())
         try:
             config.save_theme(name)
         except OSError as exc:
             self.toast(f'Could not save the theme: {exc}')
 
+    def set_text_size(self, name):
+        apply_theme(config.theme(), self.get_display(), name)
+        try:
+            config.save_text_size(name)
+        except OSError as exc:
+            self.toast(f'Could not save the text size: {exc}')
+
     def open_preferences(self):
-        """Edit › Preferences…: the theme, Design's units and the colorblind
-        palette. Each applies and saves as it changes, and each reads what the
-        menus and the Preview Options toggle last set."""
+        """Edit › Preferences…: the theme, the text size, Design's units and the
+        colorblind palette. Each applies and saves as it changes, and each reads
+        what the menus and the Preview Options toggle last set."""
         dialog = Adw.PreferencesDialog(title="Preferences")
         page = Adw.PreferencesPage()
         group = Adw.PreferencesGroup()
         theme = Adw.ComboRow(title="Theme", model=Gtk.StringList.new(list(config.THEMES)))
         theme.set_selected(config.THEMES.index(config.theme()))
+        sizes = list(config.TEXT_SIZES)
+        text_size = Adw.ComboRow(title=TEXT_SIZE_NAME, subtitle=TEXT_SIZE_HELP, model=Gtk.StringList.new(sizes))
+        text_size.set_selected(sizes.index(config.text_size()))
         units = Adw.ComboRow(title="Units", subtitle="What Design measures in",
                              model=Gtk.StringList.new([label for _key, label in UNIT_CHOICES]))
         units.set_selected([key for key, _label in UNIT_CHOICES].index(self.design_unit()))
         colorblind = Adw.SwitchRow(title="Colorblind mode", subtitle=self.colorblind_toggle.get_tooltip_text())
         colorblind.set_active(self.colorblind_toggle.get_active())
         theme.connect("notify::selected", lambda row, _param: self.set_theme(config.THEMES[row.get_selected()]))
+        text_size.connect("notify::selected", lambda row, _param: self.set_text_size(sizes[row.get_selected()]))
         units.connect("notify::selected", lambda row, _param: self.set_design_unit(UNIT_CHOICES[row.get_selected()][0]))
         colorblind.connect("notify::active", lambda row, _param: self.colorblind_toggle.set_active(row.get_active()))
-        for row in (theme, units, colorblind):
+        for row in (theme, text_size, units, colorblind):
             group.add(row)
         page.add(group)
         dialog.add(page)
         self.preferences = dialog
-        self.preference_rows = {"theme": theme, "units": units, "colorblind": colorblind}
+        self.preference_rows = {"theme": theme, "text_size": text_size, "units": units, "colorblind": colorblind}
         dialog.present(self)
         return dialog
 
@@ -5572,7 +5593,7 @@ class Application(Adw.Application):
 
     def do_activate(self):
         if self.props.active_window is None:
-            apply_theme(config.theme())
+            apply_theme(config.theme(), text_size=config.text_size())
         win = self.props.active_window or Window(self)
         win.present()
 
