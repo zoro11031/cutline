@@ -242,7 +242,19 @@ _ROUNDING_CROSSINGS = (
 )
 
 
-def _noise_scenes():
+# The same, with a-b and c-d in neighbouring direction buckets of _EdgeIndex:
+# found by a search for rounding crossings whose direction lies on a boundary.
+_STRADDLING_CROSSINGS = (
+    ((-1361.49743030034, -407.9747852482304), (-695.3545438252145, -948.3839318664462),
+     (-633.6049407467203, -998.478365029636), (-302.3801929943612, -1267.1848046027471)),
+    ((-80.06563348346657, 40.0319978760738), (-45.85835537892003, -0.07771936341005414),
+     (-11.503922957166584, -40.35998228266707), (21.963183911596623, -79.60181231740654)),
+    ((-276.2467253536944, -1047.7806528914819), (-149.19022497054982, -943.9635200275848),
+     (271.32647445174206, -600.3617529101024), (841.0620341130846, -134.8341166515562)),
+)
+
+
+def _noise_scenes(crossings=_ROUNDING_CROSSINGS):
     """A triangle on edge a-b inside a border with edge c-d, for each rounding crossing.
 
     Nothing touches the triangle, yet the old test calls it separate. The
@@ -251,7 +263,7 @@ def _noise_scenes():
     land in different ones.
     """
     scenes = []
-    for a, b, c, d in _ROUNDING_CROSSINGS:
+    for a, b, c, d in crossings:
         length = math.dist(a, d)
         dx, dy = (d[0] - a[0]) / length, (d[1] - a[1]) / length
         ts = [(p[0] - a[0]) * dx + (p[1] - a[1]) * dy for p in (a, b, c, d)]
@@ -399,6 +411,17 @@ class TestInteriorSortMatchesReference(unittest.TestCase):
                 self.assertEqual(_ref_interior_depths(scene)[1], 0)
                 self.assert_matches(scene)
 
+    def test_rounding_crossings_across_a_direction_bucket_boundary(self):
+        for n, scene in enumerate(_noise_scenes(_STRADDLING_CROSSINGS)):
+            with self.subTest(scene=n):
+                a, b, c, d = _STRADDLING_CROSSINGS[n]
+                grid = toolpath._EdgeIndex([(0, toolpath._edges(scene[0][1], True))])
+                self.assertNotEqual(grid._line(a, b)[0], grid._line(c, d)[0])
+                self.assertTrue(_ref_intersects(a, b, c, d))
+                self.assertEqual(_ref_candidates(scene), 1)
+                self.assertEqual(_ref_interior_depths(scene)[1], 0)
+                self.assert_matches(scene)
+
     def test_touches_across_a_cell_boundary(self):
         # The grid depends only on the borders' bounds and edge count, so a notch
         # corner can be moved just short of a cell boundary without moving the
@@ -442,6 +465,9 @@ class TestInteriorSortMatchesReference(unittest.TestCase):
             tested.reset_mock()
             self.assertEqual(toolpath._interior_depths(floats), {0: 0, 1: 1})
             self.assertGreater(tested.call_count, 0)
+            tested.reset_mock()     # the floats' answer is kept now, and the ints equal them
+            self.assertEqual(toolpath._interior_depths(ints), {0: 0, 1: 1})
+            self.assertGreater(tested.call_count, 0)
 
     def test_points_moved_in_place_are_worked_out_again(self):
         """PASSES ON BASE: the base is the reference. It works every call out, and this
@@ -456,6 +482,22 @@ class TestInteriorSortMatchesReference(unittest.TestCase):
 
 
 class TestInteriorSortSpeed(unittest.TestCase):
+    def test_a_long_edge_beside_a_comb_meets_each_border_edge_once(self):
+        # 400 slanted teeth and a thin path lying along one of them: the path's
+        # long edges share many cells with each tooth they pass.
+        step = 0.5
+        comb = [(0.0, 0.0)]
+        for k in range(400):
+            comb += [(step * (k + 0.5) + 50, 50.0), (step * (k + 1), 0.0)]
+        comb += [(300.0, 100.0), (100.0, 100.0)]
+        path = ((100.9975, 1.0), (101.0025, 1.0), (180.2, 80.0), (179.8, 80.0))
+        contours = [(0, tuple(comb), True), (1, path, True)]
+        self.assertEqual(_ref_interior_depths(contours), {0: 0, 1: 1})
+        with mock.patch.object(toolpath, "_intersects", wraps=toolpath._intersects) as tested:
+            self.assertEqual(toolpath._interior_depths(contours), {0: 0, 1: 1})
+        # Every edge against every edge is 4 * 803 tests; nothing touches, so none ends early.
+        self.assertLess(tested.call_count, len(path) * len(comb))
+
     def test_two_800_point_rings_test_few_edge_pairs(self):
         def ring(radius):
             return tuple((100 + radius * math.cos(2 * math.pi * k / 800),

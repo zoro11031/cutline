@@ -247,8 +247,13 @@ def _interior_depths(contours):
                and any(_intersects(*left, *right) for left in edges for right in border)}
         waiting = {j for j, _, border_plain in nesting[i] if plain and border_plain}
         for a, b in edges if waiting else ():
-            for j, c, d in index.near(a, b):
-                if j in waiting and _intersects(a, b, c, d):
+            tested = set()      # near offers an edge once for each cell it shares with a-b
+            for entry in index.near(a, b):
+                j, c, d = entry
+                if j not in waiting or id(entry) in tested:
+                    continue
+                tested.add(id(entry))
+                if _intersects(a, b, c, d):
                     waiting.discard(j)
                     met.add(j)
                     if not waiting:
