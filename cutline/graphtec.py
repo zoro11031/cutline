@@ -438,7 +438,8 @@ class CutSettings:
     blade_diameter_mm: float = 0.9
     holder: int = 1
     passes: int = 1
-    lift_head: bool = True
+    # Studio's Line Segment Overcut checkbox (FE1), off by default as in Studio (USB capture, 2026-12-10).
+    lift_head: bool = False
     sharpen_corners: bool = False
     media: int | None = None            # advisory; no command carries it
 
@@ -449,10 +450,10 @@ class CutSettings:
     pass_order: str = "sheet"
     alternate_direction: bool = False
     overcut_mm: float = 0.0
-    # Studio's Software Overcut (Preferences > Advanced, on by default there): each closed contour starts
+    # Studio's Software Overcut (Preferences > Advanced), on by default as in Studio: each closed contour starts
     # SOFTWARE_OVERCUT_MM before its start point along its first edge and ends the same distance past it along
     # its last. Studio 5.0.556.1 USB capture, 2026-12-10: 2 plotter units each way, none on open paths.
-    software_overcut: bool = False
+    software_overcut: bool = True
     interior_first: bool = False
     delicate_media: bool = False
     track_enhancing: bool = False

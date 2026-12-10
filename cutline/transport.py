@@ -181,8 +181,8 @@ def pause_refusal(steps, control) -> str:
     """Why a job with a planned pause cannot run here, or "". Only a sender with Pause and Resume can wait at
     a pause; any other would cut straight through it."""
     if control is None and any(step.kind == "pause" for step in steps):
-        return ("This job pauses after a layer, and this way of sending has no Pause and Resume. "
-                "Turn off the layer's Pause after cutting.")
+        return ("This job pauses after a layer and can't be sent this way. "
+                "Turn off Pause after cutting for that layer.")
     return ""
 
 

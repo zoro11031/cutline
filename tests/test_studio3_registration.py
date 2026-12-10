@@ -43,7 +43,7 @@ class TestReading(unittest.TestCase):
         data = bytearray((SAVES / "marks-inverted.studio3").read_bytes())
         page_block = studio3_paths._page_block(bytes(data))[0]
         data[page_block + studio3_paths.REG_KIND] = 2
-        with self.assertRaisesRegex(studio3.Studio3Error, "kind Cutline has not seen"):
+        with self.assertRaisesRegex(studio3.Studio3Error, "can't be read"):
             studio3_paths.load_registration(bytes(data))
 
 
@@ -64,7 +64,7 @@ class TestSend(unittest.TestCase):
             art = importer.load(path)
         self.assertIsNone(art.inkscape_marks)
         blocked = job.build(imported=art, sheet="letter", portrait=False, use_document_page=True).blocked
-        self.assertTrue(any("Inverted registration marks" in reason for reason in blocked), blocked)
+        self.assertTrue(any("set to Inverted" in reason for reason in blocked), blocked)
         unregistered = job.build(imported=art, sheet="letter", portrait=False, use_document_page=True,
                                  registration=False)
         self.assertFalse(unregistered.blocked, "without registration the marks do not matter")

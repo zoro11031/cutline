@@ -220,7 +220,10 @@ leaf,c,g,,portrait,12,2,off,1
                 rows = materials.select_condition_csv(root)
                 self.assertEqual(len(rows), 3)
                 self.assertEqual(rows[0].categories, ("Vinyl",))
-                self.assertTrue(rows[0].cut_settings().sharpen_corners)
+                # Studio's Line Segment Overcut column is its head-lift checkbox (FE); no Point Overcut lengths.
+                self.assertTrue(rows[0].cut_settings().lift_head)
+                self.assertFalse(rows[0].cut_settings().sharpen_corners)
+                self.assertFalse(rows[1].cut_settings().lift_head)
                 self.assertEqual(len(materials.cutter_divisions(rows, "Silhouette Cameo 4", False)), 2)
                 self.assertEqual(materials.cutter_divisions(rows, "Silhouette Portrait 4", False)["Sample"].force, 12)
                 self.assertEqual(materials.select_condition_csv(root), rows)

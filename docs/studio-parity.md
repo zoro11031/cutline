@@ -159,15 +159,15 @@ either frontend is partial.
 | Blade type (AutoBlade, ratchet, deep-cut, Kraft, Rotary) | Per-holder picker that follows the connected cutter; only the AutoBlade has cut, and Kraft or Rotary in holder 2 is unconfirmed | 🟡 |
 | Cutting mat size and cutting without a mat | Every Cameo and Portrait mat plus No cutting mat, from inkscape-silhouette's mat commands; no-mat cutting not yet tried on a cutter | 🟡 |
 | Tool detection | Reads both holders, over USB and Bluetooth | ✅ |
-| Line segment overcut | Line Segment Overcut sends `FE1`, as Studio's checkbox was captured doing, and is on by default for a blade where Studio's is off; Point Overcut sends Start and End Point Overcut as `FF`, which Studio always sends as `FF1,1`. What `FF` does on its own is unmeasured | 🟡 |
-| Software Overcut (Preferences, Advanced) | Software Overcut in Send's advanced options and `cutline cut --software-overcut`: 0.1 mm straight past the start and end of each closed contour, as captured from Studio; off by default, where Studio has it on. Cut on a Cameo 4, 2026-12-10 | ✅ |
+| Line segment overcut | Line Segment Overcut in Cut Settings sends `FE1`, as Studio's checkbox was captured doing, and is off by default as in Studio; Point Overcut in Advanced Options sends Start and End Point Overcut as `FF`, which Studio always sends as `FF1,1`. What `FF` does on its own is unmeasured | 🟡 |
+| Software Overcut (Preferences, Advanced) | Software Overcut in Send's advanced options and `cutline cut --software-overcut`: 0.1 mm straight past the start and end of each closed contour, as captured from Studio; on by default, as in Studio (since 2026-12-10). A preset saved before the option existed gets a notice in the job warnings until it is saved again or the option is turned off. Cut on a Cameo 4, 2026-12-10 | ✅ |
 | Track Enhancing | Track Enhancing, tested on a Cameo 4 | ✅ |
 | Cut order and interior first | Path order, pass order, interior first, delicate media | ✅ |
 | Intelligent Path Technology (anti-shift sequencing) | Delicate Media Path, interior contours first, and minimize roller movement; no Studio IPT sequencing | 🟡 |
 | Weed lines and border (Business edition) | Weed Lines and Weed Border | ✅ |
 | Test cut | Corner Test Cut, Test-Cut Matrix, Dial In a Material | ✅ |
 | Pause and cancel | Pause Cut and Cancel Cut, tested on a Cameo 4 | ✅ |
-| Feed and end position | Feed Options and end position | ✅ |
+| Feed and end position | After cutting (feed the sheet out by a distance, or return to start) in More Cut Options | ✅ |
 | Sketch pen and pen styles | The pen as a tool; no sketch fills | 🟡 |
 
 ## The cutter
@@ -177,7 +177,7 @@ either frontend is partial.
 | Connect over USB | PyUSB or the kernel's printer driver | ✅ |
 | Connect over Bluetooth | Bluetooth Classic, link held open as in Studio | ✅ |
 | Find and pair a new cutter | Scan for Cutters shows available devices; pairs on Linux, system settings elsewhere | ✅ |
-| Cutter status and firmware version | Check Status verifies a Bluetooth selection while layout editing stays available | ✅ |
+| Cutter status and firmware version | Status is read when a cutter is chosen, and Cutter → Check Status verifies a Bluetooth selection while layout editing stays available | ✅ |
 | Cut over USB | Registered Print & Cut sheets cut; placement slightly off-center | ✅ |
 | Cut over Bluetooth | Tested on a Cameo 4 | ✅ |
 | Firmware updates | Out of scope: the update protocol is undocumented and a bad write could brick the cutter; use Studio | ➖ |

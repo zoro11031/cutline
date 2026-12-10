@@ -64,7 +64,7 @@ class TestDecodedMoves(unittest.TestCase):
         self.assertGreater(path.travel_mm, 500)
 
     def test_without_registration_the_moves_are_in_sheet_coordinates(self):
-        built = job.build(registration=False, end_position="start")
+        built = job.build(registration=False, end_position="start", blade_options=dict(software_overcut=False))
         path = preview.from_job(built)
         self.assertEqual(path.start, (0.0, 0.0))
         self.assertEqual(path.moves[0].start, (0.0, 0.0))
@@ -84,13 +84,14 @@ class TestDecodedMoves(unittest.TestCase):
         self.assertEqual(path.blocks[0].holder, 1)
 
     def test_a_second_pass_over_a_stretch_is_counted(self):
-        sheet_order = preview.from_job(job.build(passes=2))
+        sheet_order = preview.from_job(job.build(passes=2, blade_options=dict(software_overcut=False)))
         self.assertEqual(sheet_order.cuts, 16)
         self.assertEqual(sheet_order.max_passes, 2)
         self.assertEqual({move.passes for move in sheet_order.moves if move.cut and move.path < 8}, {1})
         self.assertEqual({move.passes for move in sheet_order.moves if move.cut and move.path >= 8}, {2})
         # Finish each path: one cut per card, twice round it.
-        path_order = preview.from_job(job.build(passes=2, blade_options=dict(pass_order="path")))
+        path_order = preview.from_job(job.build(passes=2, blade_options=dict(pass_order="path",
+                                                                              software_overcut=False)))
         self.assertEqual(path_order.cuts, 8)
         first = [move.passes for move in path_order.moves if move.cut and move.path == 0]
         self.assertEqual(first, [1] * (len(first) // 2) + [2] * (len(first) // 2))

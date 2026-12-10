@@ -123,7 +123,12 @@ a pause step after the layer's group: the sender waits for the cutter to
 finish, then stops until Resume (Enter on the command line), and a sender
 without Pause and Resume refuses the job before writing anything. Software
 Overcut starts each closed contour 0.1 mm early along its first edge and ends
-it 0.1 mm late along its last; it is off unless chosen.
+it 0.1 mm late along its last. It is on by default, as in Studio. The verifier
+takes those two leads off before it checks that each contour closes and has
+the right size, so neither check is lost. A preset
+saved before the option existed has no setting for it, so it gets the default,
+and the job warns about it until the preset is saved again or the option is
+turned off.
 
 **Staged passes** ("Lighter first passes") split each group into a light run
 and a full run over the same paths, using no new command bytes (2026-11-20).

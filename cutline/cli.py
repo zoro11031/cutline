@@ -185,7 +185,7 @@ def advanced_cut_args(p):
     p.add_argument("--blade-diameter-mm", type=float, choices=[i / 20 for i in range(47)], metavar="MM")
     p.add_argument("--line-segment-overcut", "--lift-head", dest="lift_head",
                    action=argparse.BooleanOptionalAction, default=None,
-                   help="lift the blade at sharp corners, as Studio's Line Segment Overcut does")
+                   help="lift the blade at sharp corners")
     p.add_argument("--point-overcut", "--sharpen-corners", dest="sharpen_corners",
                    action=argparse.BooleanOptionalAction, default=None,
                    help="send Start and End Point Overcut to the cutter")
@@ -208,7 +208,7 @@ def advanced_cut_args(p):
     p.add_argument("--overcut-mm", type=float, metavar="MM",
                    help="seam overcut on closed contours")
     p.add_argument("--software-overcut", action=argparse.BooleanOptionalAction, default=None,
-                   help="extend each closed contour 0.1 mm before its start and past its end, as Studio does")
+                   help="start and end each closed cut 0.1 mm past its starting point (on by default)")
     p.add_argument("--light-passes", type=int, metavar="N",
                    help="cut the first N of --passes at --light-force/--light-speed, the rest at full settings")
     p.add_argument("--light-force", type=int, metavar="F", help="force for the light first passes")
@@ -1510,7 +1510,7 @@ def main(argv=None):
     cal.add_argument("--clear", action="store_true")
     cal.set_defaults(func=cmd_calibrate, cal_action=None)
     machine = cal.add_subparsers(dest="cal_action", metavar="STEP",
-                                 help="machine calibration stored in the cutter, as Studio does it")
+                                 help="calibration stored in the cutter")
 
     def sheet_args(mp, separation=False):
         mp.add_argument("--sheet", default=config.DEFAULT_SHEET, choices=sorted(geometry.SHEETS))

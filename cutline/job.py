@@ -416,6 +416,10 @@ def build(sheet: str = config.DEFAULT_SHEET,
     else:
         warnings = requested.warnings(device)
         cut = requested.clamped(device)
+    used = [(group.preset.name, group.settings) for group in groups] or [(preset.name, cut)]
+    for name in dict.fromkeys(name for name, s in used if s.software_overcut):
+        if presets.predates_software_overcut(name, cutter):
+            warnings.append(presets.SOFTWARE_OVERCUT_NOTICE.format(name=name))
 
     # No explicit offset means "use whatever this machine was calibrated to".
     offset = config.cut_offset() if offset_mm is None else offset_mm

@@ -69,7 +69,7 @@ class TestOriginShift(unittest.TestCase):
     def _job(self, registration):
         dev = graphtec.device_by_name("Silhouette Cameo 4")
         return graphtec.CutJob(
-            dev, CutSettings(force=20, speed=5, passes=1),
+            dev, CutSettings(force=20, speed=5, passes=1, software_overcut=False),
             origin_mm=(10.0, 10.0), reg_width_mm=259.4, reg_length_mm=195.9,
             registration=registration)
 
@@ -190,7 +190,7 @@ class TestWholeChain(unittest.TestCase):
 
     def test_all_paths_are_closed_loops(self):
         from cutline import verify
-        d = verify.decode(self.job.stream)
+        d = verify.decode(self.job.stream).trimmed()
         self.assertEqual(len(d.closed_paths), self.job.grid.count)
 
 

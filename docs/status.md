@@ -81,6 +81,9 @@ bytes are checked, but no cutter has done them yet:
 - **Cut placement** has not been measured. Registered cuts over USB landed
   slightly off-center, and how far, and whether calibration corrects it, is
   open.
+- **Software Overcut on registered card sheets**: on by default since
+  2026-12-10, as in Studio. It has been cut on a plain-paper square only.
+  The registered card sheets listed above were all cut without it.
 - **Every preset except Silhouette's own** has not been cut. The speed scale
   is disputed (Silhouette's table never exceeds 10; the Card Maker guide uses
   25 on a Cameo 5).

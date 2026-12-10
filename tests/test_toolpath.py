@@ -10,7 +10,7 @@ LINE = template.CutPath(((50, 25), (65, 26), (55, 31)), closed=False)
 
 class TestToolpathSchedule(unittest.TestCase):
     def test_seam_overlap_follows_both_sides_of_the_original_contour(self):
-        settings = graphtec.CutSettings(overcut_mm=2)
+        settings = graphtec.CutSettings(overcut_mm=2, software_overcut=False)
         (source, points), = toolpath.schedule([SQUARE], settings)
         self.assertEqual(source, 0)
         self.assertEqual(points, ((20, 22), *SQUARE.points, (20, 20), (22, 20)))
@@ -27,17 +27,17 @@ class TestToolpathSchedule(unittest.TestCase):
         self.assertAlmostEqual(points[-1][1], 19.9)
         self.assertEqual(line, LINE.points)
         self.assertTrue(settings.custom_toolpath)
-        self.assertFalse(graphtec.CutSettings().software_overcut)
+        self.assertTrue(graphtec.CutSettings().software_overcut)
 
     def test_large_overcut_stops_after_one_lap_and_ignores_open_paths(self):
-        settings = graphtec.CutSettings(overcut_mm=1000)
+        settings = graphtec.CutSettings(overcut_mm=1000, software_overcut=False)
         (_, points), (_, line) = toolpath.schedule([SQUARE, LINE], settings)
         self.assertEqual(len(points), 13)
         self.assertEqual(points[::4], ((20, 20),) * 4)
         self.assertEqual(line, LINE.points)
 
     def test_path_order_groups_closed_and_open_passes_in_place(self):
-        settings = graphtec.CutSettings(passes=2, pass_order="path")
+        settings = graphtec.CutSettings(passes=2, pass_order="path", software_overcut=False)
         paths = toolpath.schedule([SQUARE, LINE], settings)
         self.assertEqual([index for index, _ in paths], [0, 1, 1])
         self.assertEqual(paths[0][1], SQUARE.points + SQUARE.points + (SQUARE.points[0],))
@@ -50,7 +50,7 @@ class TestToolpathSchedule(unittest.TestCase):
         self.assertEqual(points, LINE.points + tuple(reversed(LINE.points[:-1])))
 
     def test_sheet_order_reverses_every_other_pass_at_the_authored_entry(self):
-        settings = graphtec.CutSettings(passes=2, alternate_direction=True)
+        settings = graphtec.CutSettings(passes=2, alternate_direction=True, software_overcut=False)
         paths = toolpath.schedule([SQUARE, LINE], settings)
         self.assertEqual([index for index, _ in paths], [0, 1, 0, 1])
         self.assertEqual(paths[2][1], ((20, 20), (20, 30), (30, 30), (30, 20), (20, 20)))
@@ -106,7 +106,7 @@ class TestStudioSorting(unittest.TestCase):
     def test_delicate_media_alternates_winding_and_keeps_contour_starts(self):
         paths = [template.CutPath(tuple((x + offset, y) for x, y in SQUARE.points), True)
                  for offset in (0, 20, 40)]
-        scheduled = toolpath.schedule(paths, graphtec.CutSettings(delicate_media=True))
+        scheduled = toolpath.schedule(paths, graphtec.CutSettings(delicate_media=True, software_overcut=False))
         self.assertEqual([points[0] for _, points in scheduled], [p.points[0] for p in paths])
         self.assertEqual([points[1] for _, points in scheduled],
                          [paths[0].points[1], paths[1].points[-1], paths[2].points[1]])
@@ -124,7 +124,8 @@ class TestWeedSettings(unittest.TestCase):
                             blade_options={"path_order": "rollers"})
         self.assertEqual(checked.blocked, [])
         self.assertEqual([p.label for p in checked.paths[-3:]], ["Weed line", "Weed line", "Weed border"])
-        actual = verify.decode(checked.stream).paths
+        # Software Overcut (on by default) adds 0.1 mm leads to the closed border; take them off to compare.
+        actual = verify.decode(checked.stream).trimmed().paths
         self.assertEqual(actual[2], [(17, 50), (73, 50)])
         self.assertEqual(actual[3], [(45, 17), (45, 83)])
         self.assertEqual(actual[4], [(17, 17), (73, 17), (73, 83), (17, 83), (17, 17)])

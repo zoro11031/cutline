@@ -1459,7 +1459,7 @@ def editable_import(drawing):
     images, skipped = image_shapes(drawing.images)
     notes = [drawing.scale_note, *drawing.warnings]
     if skipped:
-        notes.append(f"{skipped} slanted image(s) were not placed. Cutline places images moved, scaled, turned or flipped.")
+        notes.append(f"{skipped} slanted image(s) could not be placed.")
     return images + shapes_from_paths(drawing.paths), "\n".join(notes)
 
 

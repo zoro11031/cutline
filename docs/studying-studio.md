@@ -182,13 +182,20 @@ that, when on, lowered the tool at two fixed points with zero-length moves;
 it was turned off for the later jobs.
 
 Cutline follows these findings for perforation, Cut Edge, the pause and
-Software Overcut (off by default). Its settings take Studio's names: Line
+Software Overcut (on by default, as in Studio). Studio's factory default was
+checked on 2026-12-10 in Studio 5.0.556.1: `Preferences_Default.software_overcut`
+returns True in the disassembly, and Preferences → Advanced shows a checked box
+labelled "Software Overcut". Silhouette's Studio 5 user guide (silhcdn.com
+Studio5.pdf, checked 2026-12-10) leaves the option out of its Preferences →
+Advanced list. Its settings take Studio's names: Line
 Segment Overcut sends `FE`, as Studio's checkbox does, and Point Overcut with
 Start and End Point Overcut (the names of Studio's material columns) sends
-`FF`. The defaults differ: Cutline's Line Segment Overcut is on for a blade,
-where Studio's is off, and Cutline sends `FF0,0` when Point Overcut is off,
-where Studio always sends `FF1,1`. The physical effect of `FF` alone has not
-been measured.
+`FF`. Line Segment Overcut is off by default, as in Studio, and sits in Cut
+Settings beside the blade values, where Studio's Modify Settings has it. An
+imported Studio material sets it from its Line Segment Overcut column. One
+difference remains: Cutline sends `FF0,0` when Point Overcut is off, where
+Studio always sends `FF1,1`. The physical effect of `FF` alone has not been
+measured.
 
 **Text warp** (read from the code, 2026-12-10; nothing run). Studio's Warp
 panel has two kinds. `InternalShape_warp` holds a `WarpField`: a grid of rows

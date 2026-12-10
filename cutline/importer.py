@@ -1515,8 +1515,8 @@ def load_studio3(path, tolerance: float = CHORD_TOLERANCE_MM, data: bytes | None
     except studio3.Studio3Error as exc:
         registration, mark_error = None, str(exc)
     if registration is not None and registration.inverted:
-        mark_error = ("This document uses Studio's Inverted registration marks, which Cutline does not cut. "
-                      "Choose Default in Studio's Print & Cut panel and save again.")
+        mark_error = ("This file's registration marks are set to Inverted. Set them to Default in "
+                      "Silhouette Studio's Print & Cut panel and save the file again.")
     elif registration is not None:
         marks = InkscapeMarks(max(registration.insets_mm), "three", registration.length_mm,
                               registration.thickness_mm, insets_mm=registration.insets_mm)

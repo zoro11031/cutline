@@ -47,7 +47,8 @@ class TestInkscapeImport(unittest.TestCase):
 
     def test_custom_origin_and_spacing_are_used_in_the_scan_and_paths(self):
         design = self.load_sheet(top=19, right=260, bottom=188)
-        checked = job.build(imported=design, offset_mm=(0, 0))
+        # Pinned off so the first move lands on the artwork's corner, not 0.1 mm before it.
+        checked = job.build(imported=design, offset_mm=(0, 0), blade_options={"software_overcut": False})
         self.assertEqual(checked.blocked, [])
         self.assertEqual(checked.marks.origin_mm, (15, 19))
         self.assertEqual(checked.marks.reg_width_mm, 245)
