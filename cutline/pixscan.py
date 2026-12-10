@@ -3,14 +3,14 @@
 A PixScan mat carries black bars 1.5 mm thick just outside its photo area,
 broken by short gaps. The gaps form a pattern unique to each line, so a
 photo of the mat says which mat it is and where every gap sits in the
-picture. Mapping the gaps' known millimetre positions onto where they were
+picture. Mapping the gaps' known millimeter positions onto where they were
 found gives the perspective of the photo, which is then undone.
 
 **Where the numbers come from.** Every mat, line, gap and the bar thickness
 was read out of Silhouette Studio 5.0.556.1 (`Studio.exe` sha256
 4871EDB71FB28B02…), `PhotoScan_spec.!spec` and
 `PhotoScan_spec.MARKER_THICKNESS_MM`. Which physical mat each key is, and the
-frame offset on the cutting mat, are not yet known. Coordinates are Studio's: millimetres, x right, y
+frame offset on the cutting mat, are not yet known. Coordinates are Studio's: millimeters, x right, y
 down, the photo area from (0, 0) to its size.
 
 **What is not Studio's.** The detection and fitting below are this
@@ -192,7 +192,7 @@ def _solve(matrix, vector):
     return [a[i][n] / a[i][i] for i in range(n)]
 
 
-def _normaliser(points):
+def _normalizer(points):
     cx = sum(p[0] for p in points) / len(points)
     cy = sum(p[1] for p in points) / len(points)
     spread = sum(math.dist(p, (cx, cy)) for p in points) / len(points) or 1
@@ -226,7 +226,7 @@ def homography(source, target):
     """The projective map taking each source point to its target (least squares)."""
     if len(source) < 4:
         raise PixScanError("Too few marker positions to fit the photo's perspective.")
-    ns, nt = _normaliser(source), _normaliser(target)
+    ns, nt = _normalizer(source), _normalizer(target)
     rows, values = [], []
     for (x, y), (u, v) in zip((apply(ns, p) for p in source), (apply(nt, p) for p in target)):
         rows.append([x, y, 1, 0, 0, 0, -u * x, -u * y]); values.append(u)
@@ -250,7 +250,7 @@ class _Segment:
     width: float
 
     @property
-    def centre(self):
+    def center(self):
         return (self.a[0] + self.b[0]) / 2, (self.a[1] + self.b[1]) / 2
 
     @property
@@ -264,7 +264,7 @@ class _Segment:
 
 
 def _dark_mask(gray):
-    """Pixels clearly darker than their neighbourhood: bars under uneven light."""
+    """Pixels clearly darker than their neighborhood: bars under uneven light."""
     from PIL import ImageChops, ImageFilter
 
     radius = max(4, round(max(gray.size) / 60))
@@ -274,7 +274,7 @@ def _dark_mask(gray):
 
 
 def _segments(mask):
-    """Long thin dark components, each reduced to its centre line."""
+    """Long thin dark components, each reduced to its center line."""
     width, height = mask.size
     data = bytearray(mask.tobytes())
     out = []
@@ -312,7 +312,7 @@ def _segments(mask):
         thickness = max(across) - min(across) + 1
         if length < 4 * thickness or thickness > 25:
             continue
-        # Pixel centres are half a pixel inside the bar's true ends.
+        # Pixel centers are half a pixel inside the bar's true ends.
         lo, hi = min(along) - 0.5, max(along) + 0.5
         out.append(_Segment((mx + ux * lo, my + uy * lo), (mx + ux * hi, my + uy * hi), thickness))
     return out
@@ -339,7 +339,7 @@ def _group(segments):
         members = [seed]
         rest = []
         for segment in remaining:
-            (members if _collinear(segment, seed.centre, seed.direction, tolerance) else rest).append(segment)
+            (members if _collinear(segment, seed.center, seed.direction, tolerance) else rest).append(segment)
         remaining = rest
         if len(members) >= 2:
             lines.append(members)
@@ -349,7 +349,7 @@ def _group(segments):
 def _gap_edges(members):
     """Detected gaps on one line as pairs of end points, in order along it."""
     ux, uy = members[0].direction
-    origin = members[0].centre
+    origin = members[0].center
     def t(point):
         return (point[0] - origin[0]) * ux + (point[1] - origin[1]) * uy
     ordered = sorted(((min(t(s.a), t(s.b)), s) for s in members), key=lambda item: item[0])
@@ -453,7 +453,7 @@ class Scan:
 def check_fit(residual_mm: float, worst_mm: float, lines: int) -> str | None:
     """Why a fitted scan cannot be used, or None. A wrong fit cuts at the wrong size."""
     if lines < MIN_LINES:
-        return "Fewer than two marker edges were recognised. Photograph the whole mat, square on, in even light."
+        return "Fewer than two marker edges were recognized. Photograph the whole mat, square on, in even light."
     if residual_mm > MAX_RESIDUAL_MM or worst_mm > MAX_POINT_ERROR_MM:
         return (f"The markers fit only to within {residual_mm:.2f} mm (worst {worst_mm:.2f} mm). "
                 "Retake the photo flatter and closer to straight above the mat.")
@@ -513,7 +513,7 @@ def _key(edge):
 
 
 def _pixel_tolerance(h):
-    # One millimetre on the mat, in detection pixels, near the frame origin.
+    # One millimeter on the mat, in detection pixels, near the frame origin.
     a, b = apply(h, (0, 0)), apply(h, (1, 0))
     return max(2.5, 1.0 * math.dist(a, b))
 

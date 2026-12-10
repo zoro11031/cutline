@@ -23,7 +23,7 @@ MANUAL_DIALOG_BODY = (
 
 @dataclass(frozen=True)
 class InstallResult:
-    status: str   # "installed", "cancelled", or "error"
+    status: str   # "installed", "canceled", or "error"
     message: str
 
 
@@ -155,7 +155,7 @@ def install_udev_rules(*, method: str = "auto") -> InstallResult:
             "USB access granted. Reconnect the cutter if it still does not respond.",
         )
     if elevator == "pkexec" and completed.returncode == 126:
-        return InstallResult("cancelled", "USB access setup was cancelled.")
+        return InstallResult("canceled", "USB access setup was canceled.")
     detail = ""
     if completed.stderr:
         detail = completed.stderr.decode("utf-8", errors="replace").strip()

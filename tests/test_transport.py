@@ -127,7 +127,7 @@ class TestPathBatches(unittest.TestCase):
                                              self.data + graphtec.frame("SO0"))
                         else:
                             control.cancel()
-                            with self.assertRaises(transport.CutCancelled):
+                            with self.assertRaises(transport.CutCanceled):
                                 future.result(timeout=2)
                             self.cutter.write.assert_called_once()
                     finally:
@@ -510,7 +510,7 @@ class TestWinUsbPrintTransport(unittest.TestCase):
             def __init__(self):
                 self._cond = threading.Condition()
                 self._chunks: list[bytes] = []
-                self._cancelled = False
+                self._canceled = False
                 self.read_calls = 0
                 self.cancel_calls = 0
                 self.closed = False
@@ -523,9 +523,9 @@ class TestWinUsbPrintTransport(unittest.TestCase):
             def read_blocking(self, size: int = 64) -> bytes:
                 with self._cond:
                     self.read_calls += 1
-                    while not self._chunks and not self._cancelled:
+                    while not self._chunks and not self._canceled:
                         self._cond.wait(timeout=1.0)
-                    if self._cancelled:
+                    if self._canceled:
                         return b""
                     return self._chunks.pop(0)
 
@@ -535,7 +535,7 @@ class TestWinUsbPrintTransport(unittest.TestCase):
             def cancel_io(self):
                 with self._cond:
                     self.cancel_calls += 1
-                    self._cancelled = True
+                    self._canceled = True
                     self._cond.notify_all()
 
             def close(self):
@@ -600,7 +600,7 @@ class TestCutControlButtons(unittest.TestCase):
             "running": ("Pause Cut", True, "Cancel Cut", True),
             "pausing": ("Pausing…", True, "Cancel Cut", True),
             "paused": ("Resume Cut", True, "Cancel Cut", True),
-            "cancelling": ("Pause Cut", False, "Stopping…", False),
+            "canceling": ("Pause Cut", False, "Stopping…", False),
             "finishing": ("Pause Cut", False, "Cancel Cut", False),
         }
         for state, buttons in expected.items():

@@ -295,7 +295,7 @@ class TestEditorModel(unittest.TestCase):
         history.redo()
         self.assertEqual(history.current,project(60))
 
-    def test_import_preserves_millimetres_and_stops_on_partial_svg(self):
+    def test_import_preserves_millimeters_and_stops_on_partial_svg(self):
         with tempfile.TemporaryDirectory() as folder:
             target = pathlib.Path(folder) / 'drawing.svg'
 

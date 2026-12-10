@@ -613,7 +613,7 @@ class Window(QMainWindow):
         self.choose(format_options, "engine", "Layout engine", {"scm": "Silhouette Card Maker", "centered": "Centered grid"})
         self.choose(format_options, "mode", "Cut mode", dict(zip(template.MODES, ("Rounded", "Square", "Cross-cuts"))))
         self.number(format_options, "radius_mm", "Corner radius (mm)", 3.2, 0, 10, 0.1, 1)
-        self.choose(format_options, "colour", "Line color", {"": "All colors"})
+        self.choose(format_options, "color", "Line color", {"": "All colors"})
         self.marks_form = marks = advanced.group("Registration Marks")
         self.choose(marks, "pattern", "Pattern", {regmarks.THREE: "Type 1 (3 marks)", regmarks.FOUR: "4 marks"})
         self.number(marks, "mark_inset_mm", "Inset (mm)", 10, 2, 40, 0.1, 2)
@@ -985,7 +985,7 @@ class Window(QMainWindow):
                 connection = self.connection()
                 if connection[0] == "auto" and connection[1] and not cutters.wireless_endpoint(connection):
                     self.check_device()
-            elif result.status == "cancelled":
+            elif result.status == "canceled":
                 self.set_cutter_status(linux_usb.BLOCKED_STATUS_TEXT if self.usb_access_needed else result.message)
                 self._set_usb_access_needed(self.usb_access_needed)
             else:
@@ -1036,7 +1036,7 @@ class Window(QMainWindow):
                    "material": lambda: self.open_material_guide(), "sheet": lambda: self.open_sheet(),
                    "marks": lambda: self.scan_button.click()}
         dialog.rows = {}
-        # The dialog is a window of its own, outside the workspace stylesheet: weight and colour are set here.
+        # The dialog is a window of its own, outside the workspace stylesheet: weight and color are set here.
         bold = dialog.font()
         bold.setBold(True)
         muted = dialog.palette()
@@ -1833,8 +1833,8 @@ class Window(QMainWindow):
             selected = self.choice("sheet")
             set_choices(self.controls["sheet"], sizes, "Document Size" if document_size else (
                 selected if selected in sizes else config.DEFAULT_SHEET))
-            set_choices(self.controls["colour"], {"": "All colors", **(
-                {name: name for name in drawing.colours()} if drawing else {})}, "")
+            set_choices(self.controls["color"], {"": "All colors", **(
+                {name: name for name in drawing.colors()} if drawing else {})}, "")
             self.select("send_mode", send_mode)
         self.change_group_mode(keep=False)
 
@@ -1905,8 +1905,8 @@ class Window(QMainWindow):
     def job_options(self, *, holder_profiles=True):
         mode = self.choice("send_mode") if self.artwork else "simple"
         artwork = self.artwork
-        if artwork and mode == "simple" and self.choice("colour") and not self.bundle:
-            artwork = artwork.only(self.choice("colour"))
+        if artwork and mode == "simple" and self.choice("color") and not self.bundle:
+            artwork = artwork.only(self.choice("color"))
         names = ("card", "engine", "cutter", "mode", "pattern", "mat", "end_position")
         options = {key: self.choice(key) for key in names}
         options["preset_name"] = self.choice("preset")
@@ -2021,7 +2021,7 @@ class Window(QMainWindow):
         self.controls["weed_border_mm"].setEnabled(self.artwork is not None)
         self.controls["weed_lines"].setEnabled(
             self.artwork is not None and self.controls["weed_border_mm"].value() > 0)
-        self.controls["colour"].setEnabled(
+        self.controls["color"].setEnabled(
             self.artwork is not None and self.choice("send_mode") == "simple" and self.bundle is None)
         self.controls["end_feed_mm"].setEnabled(self.choice("end_position") == "below")
         self.controls["auto_search"].setEnabled(self.controls["registration"].isChecked())

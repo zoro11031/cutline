@@ -45,7 +45,7 @@ class TestLayerFile(unittest.TestCase):
             'invalid color': dict(document, layers=[dict(good, color='red')]),
             'share a name': dict(document, layers=[good, good]),
             'needs a name': dict(document, layers=[dict(good, name=' ')]),
-            'Invalid template layers': dict(document, layers=[dict(good, colour='red')]),
+            'Invalid template layers': dict(document, layers=[dict(good, shade='red')]),
         }
         with tempfile.TemporaryDirectory() as folder:
             target = pathlib.Path(folder) / 'bad.scc-template'
@@ -190,7 +190,7 @@ class TestLayerEditing(unittest.TestCase):
         self.assertEqual((moved.shapes[2].layer, moved.shapes[2].visible), ('Kiss', True))
         self.assertFalse(editor_model.shown(moved, moved.shapes[2]))
 
-    def test_a_hidden_layer_does_not_print_snap_or_match_colours(self):
+    def test_a_hidden_layer_does_not_print_snap_or_match_colors(self):
         from cutline import sticker_print
 
         filled = replace(design().shapes[0], fill='#ff0000')
@@ -209,7 +209,7 @@ if __name__ == '__main__':
     unittest.main()
 
 
-class TestLayersHonouredEverywhere(unittest.TestCase):
+class TestLayersHonoredEverywhere(unittest.TestCase):
     """Every path that edits, cuts or prints objects treats a hidden, locked or no-cut layer the same way."""
 
     def test_the_eraser_leaves_hidden_and_locked_layers_alone(self):

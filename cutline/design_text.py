@@ -227,7 +227,7 @@ def _flattened(text):
 
 def _along_path(text):
     """Studio's Text to Path: each character's outline set on the guide line,
-    centred on its advance and turned to the line's direction. Letters are
+    centered on its advance and turned to the line's direction. Letters are
     laid out one at a time, so pair kerning between them is not applied."""
     guide = list(text.path)
     lengths = [0.0]
@@ -305,7 +305,7 @@ def edit(project, spec, index=None):
 def set_on_path(shapes, selection, offset=0.0, start=0.0):
     """Studio's Text to Path for a selection of one text and one line or
     shape: the text follows the guide, and the guide stops cutting (Studio
-    greys it out). Returns (shapes, selection)."""
+    grays it out). Returns (shapes, selection)."""
     texts = [i for i in selection if shapes[i].text]
     guides = [i for i in selection if not shapes[i].text and not shapes[i].sticker]
     if len(texts) != 1 or len(guides) != 1:

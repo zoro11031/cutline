@@ -27,7 +27,7 @@ class SvgFidelity(unittest.TestCase):
             with self.subTest(body=body), self.assertRaises(ImportError_):
                 load_text(svg(body, w='200mm', extra=extra))
 
-    def test_group_scale_preserves_curve_tolerance_in_millimetres(self):
+    def test_group_scale_preserves_curve_tolerance_in_millimeters(self):
         import math
         from cutline.template import CHORD_TOLERANCE_MM
         path = load_text(svg('<g transform="scale(20)"><circle cx="2" cy="2" r="1"/></g>')).paths[0]
@@ -77,7 +77,7 @@ class StickerAndTokenSvgWorkflow(unittest.TestCase):
         drawing = load_text(self.STICKER_SHEET)
         self.assertEqual(drawing.warnings, [])
         self.assertEqual(len(drawing.paths), 3)
-        self.assertEqual(drawing.colours(), {"#0000ff": 2, "#ff0000": 1})
+        self.assertEqual(drawing.colors(), {"#0000ff": 2, "#ff0000": 1})
         built = job.build(
             sheet="A4", portrait=True, imported=drawing, offset_mm=(0, 0),
             send_mode="line",
@@ -128,7 +128,7 @@ class StickerAndTokenSvgWorkflow(unittest.TestCase):
             self.assertEqual(built.liveness_failures, [])
 
     def test_token_with_interior_cutout_cuts_inner_hole_before_outer_ring(self):
-        """PASSES ON BASE: pins existing behaviour. Inner contours already cut before the ring around them; this
+        """PASSES ON BASE: pins existing behavior. Inner contours already cut before the ring around them; this
         keeps that order for a token imported through the hardened SVG path."""
         from cutline import job, verify
 

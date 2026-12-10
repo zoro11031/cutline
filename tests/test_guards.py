@@ -481,7 +481,7 @@ class TestVerifierLiveness(unittest.TestCase):
 
         A mock returning no rows would look like a run where none of the
         checks exist, and every probe would be skipped as inapplicable
-        rather than reported - which is the correct behaviour for an
+        rather than reported - which is the correct behavior for an
         unregistered job and the wrong answer here.
         """
         _, rows = self.verify.expectations_met(
@@ -532,7 +532,7 @@ class TestVerifierLiveness(unittest.TestCase):
                               f"{label!r} was rejected by {failed} instead")
 
     def test_a_probe_caught_by_the_wrong_check_is_reported(self):
-        # Synthesise the shape: rejected, but never by the named check.
+        # Synthesize the shape: rejected, but never by the named check.
         import unittest.mock as mock
         Row = self.verify.Row
         # Every real check present and passing, plus one unrelated failure:
@@ -809,13 +809,13 @@ class TestPhase1SafetyGuards(unittest.TestCase):
         self.assertTrue(any("mark" in b.lower() for b in j_hit.blocked), j_hit.blocked)
 
         # Grouped send: pen + blade attaches weed border to blade group; pen-only refuses.
-        two_colour = importer.load_svg(StringIO(
+        two_color = importer.load_svg(StringIO(
             '<svg xmlns="http://www.w3.org/2000/svg" width="279.4mm" height="215.9mm" '
             'viewBox="0 0 279.4 215.9">'
             '<rect x="50" y="50" width="30" height="30" stroke="#0000ff" fill="none"/>'
             '<rect x="100" y="50" width="30" height="30" stroke="#ff0000" fill="none"/></svg>'))
         j_ok = job_mod.build(
-            preset_name="Plain paper test", imported=two_colour, weed_border_mm=3.0,
+            preset_name="Plain paper test", imported=two_color, weed_border_mm=3.0,
             send_mode="line",
             assignments=(
                 actions.Assignment("#ff0000", "Plain paper test", holder=1),
@@ -827,7 +827,7 @@ class TestPhase1SafetyGuards(unittest.TestCase):
 
         with self.assertRaisesRegex(ValueError, "cutting blade"):
             job_mod.build(
-                preset_name="Plain paper test", imported=two_colour, weed_border_mm=3.0,
+                preset_name="Plain paper test", imported=two_color, weed_border_mm=3.0,
                 send_mode="line",
                 assignments=(
                     actions.Assignment("#0000ff", "Silhouette Sketch Pen", holder=2),
@@ -1172,7 +1172,7 @@ class TestPhase2SecurityAndStabilityGuards(unittest.TestCase):
                 loaded = config.load_settings()
                 self.assertIn("cut_offset_mm", loaded)
 
-    def test_qt_update_checked_ignores_cancelled_dialog(self):
+    def test_qt_update_checked_ignores_canceled_dialog(self):
         try:
             from PySide6.QtWidgets import QApplication, QMainWindow
             from cutline import qt_update, windows_update
@@ -1184,7 +1184,7 @@ class TestPhase2SecurityAndStabilityGuards(unittest.TestCase):
         parent.tasks = type("_Tasks", (), {"run": staticmethod(lambda *a: None)})()
         dlg = qt_update.UpdateDialog(parent)
         dlg.status.setText("Checking…")
-        dlg.cancelled.set()
+        dlg.canceled.set()
         release = windows_update.Update("9.9.9", "Cutline-9.9.9-Setup.exe", 1024, "0" * 64)
         dlg.checked(release, None)
         self.assertIsNone(dlg.update_release)
@@ -1245,7 +1245,7 @@ class TestStudio3ExportRefusals(unittest.TestCase):
         with self.assertRaisesRegex(studio3_export.ExportError, "Score"):
             studio3_export.document(self.project(editor_model.Shape("Rectangle", 20, 20, 30, 30, action="Score")))
 
-    def test_a_line_colour_both_cut_and_not_cut_is_refused(self):
+    def test_a_line_color_both_cut_and_not_cut_is_refused(self):
         from cutline import studio3_export
         with self.assertRaisesRegex(studio3_export.ExportError, "#ff0000 are cut and not cut"):
             studio3_export.document(self.project(

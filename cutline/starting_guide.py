@@ -470,7 +470,7 @@ class Guide:
         if marks:
             placement_size = (placement.width, placement.height)
             image = importer.Imported(sheet.paths, sheet.size_mm, sheet.size_mm, "Material test",
-                                      "millimetres", page_size_mm=placement_size, use_document_page=True)
+                                      "millimeters", page_size_mm=placement_size, use_document_page=True)
             cut = asdict(sheet.cells[0].settings)
             setting = {key: cut.pop(key) for key in ("force", "speed", "depth", "passes")}
             plan = cut_job.build(cutter=device.name, imported=image, use_document_page=True,

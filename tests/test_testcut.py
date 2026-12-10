@@ -105,7 +105,7 @@ class TestStream(unittest.TestCase):
                   for c in d.commands if c.startswith("FX")}
         self.assertEqual(forces, {25, 29, 33})
 
-    def test_pass_counts_are_honoured_per_square(self):
+    def test_pass_counts_are_honored_per_square(self):
         # Three squares at one pass and three at two: nine paths, not twelve.
         d = verify.decode(self.ts.stream)
         self.assertEqual(len(d.paths), 3 * 1 + 3 * 2)
@@ -214,14 +214,14 @@ class TestCalibrationOffset(unittest.TestCase):
 
 class TestProofMap(unittest.TestCase):
 
-    def test_the_map_is_labelled_and_says_it_is_not_a_cut_file(self):
+    def test_the_map_is_labeled_and_says_it_is_not_a_cut_file(self):
         ts = testcut.build(cameo4(), CutSettings(), forces="20,30")
         svg = testcut.write_proof(None, ts, 215.9, 279.4)
         self.assertIn("MAP, NOT A CUT FILE", svg)
         self.assertIn("<text", svg)
         self.assertEqual(svg.count("<text"), 2 * len(ts.cells))
 
-    def test_the_map_is_millimetre_locked_like_every_other_output(self):
+    def test_the_map_is_millimeter_locked_like_every_other_output(self):
         ts = testcut.build(cameo4(), CutSettings(), forces="20")
         svg = testcut.write_proof(None, ts, 215.9, 279.4)
         self.assertIn('width="215.9mm"', svg)

@@ -358,11 +358,11 @@ class RotationHandle:
         return 15 * round(angle / 15) if snap else round(angle, 3)
 
 
-def turn_angle(centre, start, end, *, snap=False):
-    """Degrees turned about *centre* from *start* to *end*, rounded to
+def turn_angle(center, start, end, *, snap=False):
+    """Degrees turned about *center* from *start* to *end*, rounded to
     0.001 or snapped to 15."""
-    turn = math.degrees(math.atan2(end[1] - centre[1], end[0] - centre[0])
-                        - math.atan2(start[1] - centre[1], start[0] - centre[0]))
+    turn = math.degrees(math.atan2(end[1] - center[1], end[0] - center[0])
+                        - math.atan2(start[1] - center[1], start[0] - center[0]))
     return 15 * round(turn / 15) if snap else round(turn, 3)
 
 
@@ -501,7 +501,7 @@ def _clip(a, b, width, height):
 
 
 def grid_lines(width, height, spacing, divisions=1, style="square"):
-    """Studio's page grid as segments in page millimetres: (start, end, major).
+    """Studio's page grid as segments in page millimeters: (start, end, major).
 
     Square grids draw a major line every `spacing` and `divisions - 1` minor
     lines between. Isometric grids draw horizontals `spacing` × √3/2 apart
@@ -538,7 +538,7 @@ def grid_lines(width, height, spacing, divisions=1, style="square"):
 
 
 def mm_per_unit(unit: str) -> float:
-    """Millimetres in one display unit: 25.4 for inches, otherwise 1."""
+    """Millimeters in one display unit: 25.4 for inches, otherwise 1."""
     return MM_PER_INCH if unit == "in" else 1.0
 
 
@@ -650,7 +650,7 @@ BASIC_SHAPES = {
 
 
 def basic_shape(name, page_width, page_height, size=40.0):
-    """One of BASIC_SHAPES as an editable closed path at the centre of the page."""
+    """One of BASIC_SHAPES as an editable closed path at the center of the page."""
     from .editor_model import Shape
 
     outline, aspect = BASIC_SHAPES[name]
@@ -676,7 +676,7 @@ SHARED_DESIGN_COMMANDS = frozenset((
     'Fill Color', 'Fit All', 'Fit to Mat', 'Fit to Page', 'Fit to Selection', 'Flip Horizontally',
     'Flip Vertically', 'Grid Settings', 'Group', 'Guides', 'Heart', 'Hexagon', 'Image Effects', 'Import', 'Inches (in)',
     'Intersect', 'Left', 'Library', 'Line Color', 'Lock / Unlock', 'Make Compound Path', 'Mat Grid',
-    'Millimetres (mm)', 'Nest', 'New', 'Octagon', 'Offset', 'Open', 'Page Focus', 'Page Setup', 'Paper Grid', 'Paste',
+    'Millimeters (mm)', 'Nest', 'New', 'Octagon', 'Offset', 'Open', 'Page Focus', 'Page Setup', 'Paper Grid', 'Paste',
     'Paste in Front', 'Pentagon', 'Place Image', 'Print Border', 'Redo',
     'Release Compound Path', 'Release Path', 'Rename', 'Replicate', 'Right', 'Right Triangle',
     'Rotate 90° Clockwise', 'Rotate 90° Counterclockwise', 'Rulers', 'Save', 'Save As', 'Save Selection',

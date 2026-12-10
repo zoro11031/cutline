@@ -49,8 +49,8 @@ class TestCardBounds(unittest.TestCase):
         self.grid = geometry.scm_layout("Letter", "standard", False, 10.0)
 
     def test_every_card_is_exactly_the_nominal_size(self):
-        # 63 x 88 mm quantised to 300 ppi integer pixels, which is the
-        # quantisation SCM's algorithm applies on purpose.
+        # 63 x 88 mm quantized to 300 ppi integer pixels, which is the
+        # quantization SCM's algorithm applies on purpose.
         for i, c in enumerate(self.grid.cards):
             with self.subTest(card=i):
                 self.assertAlmostEqual(c.w, 63.0, delta=0.05)
@@ -71,11 +71,11 @@ class TestCardBounds(unittest.TestCase):
                 with self.subTest(a=i, b=k):
                     self.assertFalse(cards[i].overlaps(cards[k]))
 
-    def test_the_grid_is_centred_on_the_usable_area(self):
+    def test_the_grid_is_centered_on_the_usable_area(self):
         # Left and right slack must match, and top and bottom likewise, or a
         # double-sided sheet will not line up when it is turned over.
         # The slack may differ by up to one 300 ppi pixel (0.085 mm), which
-        # is the quantisation SCM's integer-pixel algorithm introduces.
+        # is the quantization SCM's integer-pixel algorithm introduces.
         one_px = geometry.px_to_mm(1) * 1.01   # allow the rounding itself
         b = self.grid.bounds
         self.assertAlmostEqual(b.x, self.grid.sheet_w_mm - b.x2, delta=one_px)
@@ -143,7 +143,7 @@ class TestCardNames(unittest.TestCase):
 
 
 class TestCenteredLayout(unittest.TestCase):
-    """The grid centred on the whole sheet, against hand-worked layouts."""
+    """The grid centered on the whole sheet, against hand-worked layouts."""
 
     def test_letter_landscape_nine_up_rotated(self):
         # Its Silhouette preset: Letter landscape, no bleed, no gap. With
@@ -158,7 +158,7 @@ class TestCenteredLayout(unittest.TestCase):
         self.assertAlmostEqual(g.card.width_mm, 88.0)
         self.assertAlmostEqual(g.card.height_mm, 63.0)
 
-    def test_grid_is_centred_on_the_whole_sheet(self):
+    def test_grid_is_centered_on_the_whole_sheet(self):
         s = CenteredGridSettings(margin_mm=4.0)
         g = geometry.centered_layout("Letter", False, s)
         b = g.bounds
@@ -174,7 +174,7 @@ class TestCenteredLayout(unittest.TestCase):
         for a, b in zip(row0, row0[1:]):
             self.assertAlmostEqual(b.x - a.x2, 2.0, places=6)
 
-    def test_explicit_cols_and_rows_are_honoured(self):
+    def test_explicit_cols_and_rows_are_honored(self):
         s = CenteredGridSettings(cols=2, rows=2, rotation="upright")
         g = geometry.centered_layout("Letter", False, s)
         self.assertEqual((g.cols, g.rows), (2, 2))

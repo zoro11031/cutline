@@ -101,7 +101,7 @@ class UsbPermissionError(TransportError):
     """Linux denied access to a detected USB cutter (missing udev rule)."""
 
 
-class CutCancelled(TransportError):
+class CutCanceled(TransportError):
     pass
 
 
@@ -128,7 +128,7 @@ class CutControl:
     def cancel(self):
         with self._condition:
             if self._state != "finishing":
-                self._set_state("cancelling")
+                self._set_state("canceling")
 
     def finishing(self):
         with self._condition:
@@ -139,7 +139,7 @@ class CutControl:
         return {"running": "Sending to the cutter…",
                 "pausing": "Pausing after the current cutter operation…",
                 "paused": "Cut paused. Leave the mat loaded to resume.",
-                "cancelling": "Stopping after the current cutter operation…",
+                "canceling": "Stopping after the current cutter operation…",
                 "finishing": "Waiting for the cutter to finish…"}[self.state]
 
     @property
@@ -148,7 +148,7 @@ class CutControl:
         Pause Cut and Cancel Cut buttons."""
         state = self.state
         pause = {"pausing": "Pausing…", "paused": "Resume Cut"}.get(state, "Pause Cut")
-        cancel = "Stopping…" if state == "cancelling" else "Cancel Cut"
+        cancel = "Stopping…" if state == "canceling" else "Cancel Cut"
         return (pause, state in ("running", "pausing", "paused"),
                 cancel, state in ("running", "pausing", "paused"))
 
@@ -163,8 +163,8 @@ class CutControl:
             if paused:
                 self._set_state("paused")
             self._condition.wait_for(lambda: self._state != "paused")
-            if self._state == "cancelling":
-                raise CutCancelled("Cut cancelled. No more commands were sent.")
+            if self._state == "canceling":
+                raise CutCanceled("Cut canceled. No more commands were sent.")
             return paused
 
 

@@ -6,7 +6,7 @@ open a file, cut what is in it. That covers Card Maker's own `.dxf`
 templates, a sheet laid out by hand in Inkscape, a shape someone sent you,
 and the templates this project writes.
 
-Everything resolves to millimetres and then to flattened polylines, because
+Everything resolves to millimeters and then to flattened polylines, because
 that is what the machine takes. Curves are subdivided to
 `template.CHORD_TOLERANCE_MM`, which is half a Silhouette unit, so the
 flattening error is below the smallest step the cutter can make.
@@ -105,29 +105,29 @@ class Imported:
     studio3_page: bool = False
     use_document_page: bool = False
 
-    def colours(self) -> dict[str, int]:
-        """Stroke colours present, and how many paths each has."""
+    def colors(self) -> dict[str, int]:
+        """Stroke colors present, and how many paths each has."""
         out: dict[str, int] = {}
         for p in self.paths:
             c = p.stroke
             out[c or "(none)"] = out.get(c or "(none)", 0) + 1
         return dict(sorted(out.items(), key=lambda kv: -kv[1]))
 
-    def only(self, colour: str) -> "Imported":
-        """The same drawing with only the paths of one stroke colour.
+    def only(self, color: str) -> "Imported":
+        """The same drawing with only the paths of one stroke color.
 
-        This is Studio's cut-by-colour, and it is what makes a file that
+        This is Studio's cut-by-color, and it is what makes a file that
         carries both cut lines and printed guides usable: cut the red,
         leave the black alone.
         """
-        want = normalise_colour(colour)
+        want = normalize_color(color)
         if want in ("(none)", "none", "transparent"):
             want = ""
         kept = tuple(p for p in self.paths if p.stroke == want)
         if not kept:
             raise ImportError_(
-                f"no paths with stroke {colour!r}; this file has "
-                + ", ".join(f"{c} ({n})" for c, n in self.colours().items()))
+                f"no paths with stroke {color!r}; this file has "
+                + ", ".join(f"{c} ({n})" for c, n in self.colors().items()))
         return dataclasses.replace(self, paths=kept)
 
     @property
@@ -150,7 +150,7 @@ class Imported:
 # --------------------------------------------------------------------------
 
 def length_mm(value: str | None, default: float | None = None) -> float | None:
-    """An SVG length to millimetres, or None if absent."""
+    """An SVG length to millimeters, or None if absent."""
     if value is None:
         return default
     value = value.strip()
@@ -492,7 +492,7 @@ def _tag(el) -> str:
     return el.tag.split("}")[-1] if "}" in el.tag else el.tag
 
 
-# SVG 1.1 / CSS Color Module Level 3 named colours plus paint keywords.
+# SVG 1.1 / CSS Color Module Level 3 named colors plus paint keywords.
 _NAMED = {
     "aliceblue": "#f0f8ff", "antiquewhite": "#faebd7", "aqua": "#00ffff",
     "aquamarine": "#7fffd4", "azure": "#f0ffff", "beige": "#f5f5dc",
@@ -561,13 +561,13 @@ def _rgb_byte(token: str) -> int:
     return max(0, min(255, val))
 
 
-def normalise_colour(value: str | None) -> str:
+def normalize_color(value: str | None) -> str:
     """A stroke value to a comparable lower-case hex string.
 
-    Silhouette Studio selects what to cut by line colour, which is how a
+    Silhouette Studio selects what to cut by line color, which is how a
     single file carries both cut lines and print-only guides. Matching it
-    needs colours that compare equal regardless of spelling: `#F00`,
-    `#ff0000` and `red` are one colour.
+    needs colors that compare equal regardless of spelling: `#F00`,
+    `#ff0000` and `red` are one color.
     """
     if not value:
         return ""
@@ -871,7 +871,7 @@ def _read_svg_bytes(path) -> bytes:
 
 def load_svg(path, tolerance: float = CHORD_TOLERANCE_MM, *,
              page: int | None = None) -> Imported:
-    """Read an SVG into cut paths in millimetres."""
+    """Read an SVG into cut paths in millimeters."""
     raw = _read_svg_bytes(path)
     try:
         root = ET.fromstring(raw)
@@ -1083,11 +1083,11 @@ def load_svg(path, tolerance: float = CHORD_TOLERANCE_MM, *,
             clipped = True
         own_stroke = style.get("stroke")
         if own_stroke and own_stroke.lower() != "inherit":
-            stroke = normalise_colour(own_stroke)
+            stroke = normalize_color(own_stroke)
         own_fill = style.get("fill")
         if own_fill and own_fill.lower() != "inherit":
-            fill = normalise_colour(own_fill)
-        own_color = normalise_colour(style.get("color"))
+            fill = normalize_color(own_fill)
+        own_color = normalize_color(style.get("color"))
         if own_color and own_color not in ("inherit", "currentcolor"):
             color = own_color
         if not instance and el in captions:
@@ -1132,7 +1132,7 @@ def load_svg(path, tolerance: float = CHORD_TOLERANCE_MM, *,
                 seen_unsupported.add(name)
             return
         # Largest singular value bounds error after every parent transform,
-        # including unequal scales and shear. Flatten in final millimetres.
+        # including unequal scales and shear. Flatten in final millimeters.
         a, b, c, d = mat[:4]
         norm2 = a*a + b*b + c*c + d*d
         stretch = math.sqrt((norm2 + math.sqrt(max(0.0, norm2*norm2 - 4*(a*d-b*c)**2))) / 2)
@@ -1155,7 +1155,7 @@ def load_svg(path, tolerance: float = CHORD_TOLERANCE_MM, *,
                         raise ImportError_(f"A cut path crosses the edge of Inkscape page {page}. "
                                            "Split it at the page edge before importing.")
                     pts = tuple((min(w_mm, max(0, x)), min(h_mm, max(0, y))) for x, y in pts)
-                # The colour rides in the label so the whole pipeline can
+                # The color rides in the label so the whole pipeline can
                 # carry it without a second channel.
                 line_color = color if stroke == "currentcolor" else stroke
                 if line_color in ("none", "transparent"):
@@ -1235,7 +1235,7 @@ def _bulge_arc(p0, p1, bulge, tolerance):
     n = max(2, min(200, int(math.ceil(
         abs(theta) / (2 * math.acos(max(-1.0, min(1.0,
             1 - tolerance / radius))))))))
-    # Centre: perpendicular offset from the chord midpoint.
+    # Center: perpendicular offset from the chord midpoint.
     mx, my = (p0[0] + p1[0]) / 2, (p0[1] + p1[1]) / 2
     dx, dy = p1[0] - p0[0], p1[1] - p0[1]
     h = radius * math.cos(theta / 2)
@@ -1249,12 +1249,12 @@ def _bulge_arc(p0, p1, bulge, tolerance):
     return out
 
 
-# $INSUNITS length codes from the DXF header reference, in millimetres.
+# $INSUNITS length codes from the DXF header reference, in millimeters.
 _DXF_UNITS = {
-    1: ("inches", MM_PER_INCH), 2: ("feet", 304.8), 4: ("millimetres", 1.0),
-    5: ("centimetres", 10.0), 6: ("metres", 1000.0), 8: ("microinches", MM_PER_INCH / 1e6),
+    1: ("inches", MM_PER_INCH), 2: ("feet", 304.8), 4: ("millimeters", 1.0),
+    5: ("centimeters", 10.0), 6: ("meters", 1000.0), 8: ("microinches", MM_PER_INCH / 1e6),
     9: ("mils", MM_PER_INCH / 1000), 10: ("yards", 914.4), 13: ("microns", 0.001),
-    14: ("decimetres", 100.0),
+    14: ("decimeters", 100.0),
 }
 
 
@@ -1270,8 +1270,8 @@ def load_dxf(path, tolerance: float = CHORD_TOLERANCE_MM) -> Imported:
 
     Handles LINE, POLYLINE/VERTEX (with bulges), LWPOLYLINE, ARC and CIRCLE
     — which is what Silhouette Card Maker's templates and this project's own
-    exports contain. DXF has no reliable units, so `$INSUNITS` is honoured
-    when present and millimetres assumed otherwise; the assumption is
+    exports contain. DXF has no reliable units, so `$INSUNITS` is honored
+    when present and millimeters assumed otherwise; the assumption is
     reported rather than hidden.
     """
     text = _read_text(path)
@@ -1288,14 +1288,14 @@ def load_dxf(path, tolerance: float = CHORD_TOLERANCE_MM) -> Imported:
                 units = None
             break
     if units is None:
-        scale, note = 1.0, "no $INSUNITS; millimetres assumed"
+        scale, note = 1.0, "no $INSUNITS; millimeters assumed"
     elif units in _DXF_UNITS:
         name, scale = _DXF_UNITS[units]
         note = f"$INSUNITS says {name}"
     elif units == 0:
-        scale, note = 1.0, "$INSUNITS says unitless; millimetres assumed"
+        scale, note = 1.0, "$INSUNITS says unitless; millimeters assumed"
     else:
-        scale, note = 1.0, f"unknown $INSUNITS {units}; millimetres assumed"
+        scale, note = 1.0, f"unknown $INSUNITS {units}; millimeters assumed"
 
     # Walk the ENTITIES section.
     start = next(i for i, (c, v) in enumerate(pairs)
@@ -1316,7 +1316,7 @@ def load_dxf(path, tolerance: float = CHORD_TOLERANCE_MM) -> Imported:
             return default
         return _dxf_number(code, vals[which])
 
-    def colour_num(code, default):
+    def color_num(code, default):
         try:
             return num(code, default)
         except ImportError_:
@@ -1381,15 +1381,15 @@ def load_dxf(path, tolerance: float = CHORD_TOLERANCE_MM) -> Imported:
             seen_other.add(entity)
         if len(paths) > first:
             layer = data.get(8, ["0"])[0]
-            true_colour = colour_num(420, -1)
-            aci_value = colour_num(62, 256)
+            true_color = color_num(420, -1)
+            aci_value = color_num(62, 256)
             aci = int(aci_value) if math.isfinite(aci_value) else 256
             primary = {1: "#ff0000", 2: "#ffff00", 3: "#00ff00", 4: "#00ffff",
                        5: "#0000ff", 6: "#ff00ff"}
-            colour = (f"#{int(true_colour):06x}" if 0 <= true_colour <= 0xffffff
+            color = (f"#{int(true_color):06x}" if 0 <= true_color <= 0xffffff
                       else primary.get(aci, f"aci {aci}" if 0 < aci < 256 else ""))
             paths[first:] = [dataclasses.replace(
-                path, layer=(layer,), label=f"{path.label}|{colour}" if colour else path.label)
+                path, layer=(layer,), label=f"{path.label}|{color}" if color else path.label)
                 for path in paths[first:]]
         entity, data, ordered, verts, poly_closed, in_polyline = None, {}, [], [], False, False
 

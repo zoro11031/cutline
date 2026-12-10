@@ -323,7 +323,7 @@ class TestSendAndCutter(unittest.TestCase):
         studio3, *_ = twomf.from_send(LAYERED, None, "layer", rows, VINYL, presets.DEFAULT_CUTTER)
         self.assertTrue(studio3.startswith(b"silhouette05;"), "a Studio3 beside the project when one can be written")
 
-    def test_from_send_keeps_colour_groups_for_a_studio3(self):
+    def test_from_send_keeps_color_groups_for_a_studio3(self):
         rows = {"#ff0000": (True, "Cardstock", None, 1)}
         _studio3, materials, project, send = twomf.from_send(None, STUDIO3.read_bytes(), "line", rows, VINYL,
                                                              presets.DEFAULT_CUTTER)

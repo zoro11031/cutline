@@ -133,7 +133,7 @@ def audit():
             svg = svg.replace('<g id="cut"', '<g><rect x="40" y="40" width="30" height="60" fill="#2472bd"/></g><g id="cut"')
             proof.write_text(svg)
             subprocess.run(['rsvg-convert', '-f', 'pdf', '-o', str(pdf), str(proof)], check=True)
-            image = sheet.render(pdf, dpi=100, colour=True)
+            image = sheet.render(pdf, dpi=100, color=True)
             report = sheet.measure(pdf, j.marks, dpi=100, image=image)
             stream = io.BytesIO()
             image.save(stream, format='PNG')
@@ -142,7 +142,7 @@ def audit():
             assert window.preview.pdf_surface is not None
             assert window.preview.pdf_size_mm == (report.page_w_mm, report.page_h_mm)
             assert image.getpixel((int(50 * 100 / 25.4), int(50 * 100 / 25.4)))[2] > 150
-            results['checks'].append('Full-colour PDF artwork renders behind paths at its physical page dimensions')
+            results['checks'].append('Full-color PDF artwork renders behind paths at its physical page dimensions')
         GLib.idle_add(next_page)
     except Exception:
         failed.append(traceback.format_exc())

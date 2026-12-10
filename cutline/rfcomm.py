@@ -55,7 +55,7 @@ class LinkDropped(TransportError):
 
 _DROPPED = {errno.ECONNABORTED, errno.ECONNRESET, errno.ENOTCONN}
 _ADDRESS = re.compile(r"(?:[0-9a-f]{2}:){5}[0-9a-f]{2}", re.I)
-# bluetoothctl colours some lines even when its output is not a terminal.
+# bluetoothctl colors some lines even when its output is not a terminal.
 _ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 

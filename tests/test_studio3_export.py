@@ -68,7 +68,7 @@ class TestGeometry(unittest.TestCase):
 
 
 class TestStyles(unittest.TestCase):
-    def test_colours_width_fill_and_cut_map_to_studio_styles(self):
+    def test_colors_width_fill_and_cut_map_to_studio_styles(self):
         shapes = (em.Shape("Rectangle", 20, 20, 30, 30, stroke="#ff0000", line_width_mm=0.5),
                   em.Shape("Rectangle", 80, 20, 30, 30, stroke="#0000ff", fill="#00ff00", action="None"))
         with mock.patch.object(studio3_document, "write_document", wraps=studio3_document.write_document) as write:

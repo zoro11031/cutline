@@ -303,7 +303,7 @@ class TestOldFoldersMoveForward(unittest.TestCase):
 
 
 class TestEarlierEngineName(unittest.TestCase):
-    def test_a_saved_proxypress_engine_reads_back_as_the_centred_grid(self):
+    def test_a_saved_proxypress_engine_reads_back_as_the_centered_grid(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(config, "CONFIG_DIR", Path(tmp)):
             config.save_settings({"engine": "proxypress", "sheet": "A4"})
             self.assertEqual(config.load_settings(), {"engine": "centered", "sheet": "A4"})

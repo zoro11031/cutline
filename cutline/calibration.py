@@ -73,8 +73,8 @@ CROSS_LINE_MM = 0.5
 SQUARE_MM = 15.0
 TICK_MM = 10.0
 # Rulers on each cross, read against the cut square's edges: ticks every
-# 0.5 mm within ±3 mm of the centre and every 1 mm out to ±5 mm, longer at
-# whole millimetres and longest at 5 mm. Studio's readings span ±2 mm.
+# 0.5 mm within ±3 mm of the center and every 1 mm out to ±5 mm, longer at
+# whole millimeters and longest at 5 mm. Studio's readings span ±2 mm.
 RULER_FINE_MM, RULER_END_MM, RULER_TICK_W_MM = 3.0, 5.0, 0.1
 RULER_TICK_MM = {0.5: 0.8, 1: 1.4, 5: 2.4}
 RULER_CLEARANCE_MM = 0.15  # between the X and Y ticks in the lower-right quadrant
@@ -142,7 +142,7 @@ def _finite(*values) -> None:
 
 
 def offset_units(mm: float) -> int:
-    """A ruler reading in millimetres as TB72 units."""
+    """A ruler reading in millimeters as TB72 units."""
     _finite(mm)
     return int(round(mm / OFFSET_STEP_MM))
 
@@ -449,7 +449,7 @@ def write(cutter, target: MachineCalibration, sleep=time.sleep, *,
 @dataclasses.dataclass(frozen=True)
 class Target:
     number: int
-    x: float               # centre of the printed cross
+    x: float               # center of the printed cross
     y: float
 
 
@@ -523,7 +523,7 @@ def distance_lines(width: float, height: float, separation: float = SEPARATION_M
 
 
 def _imported(paths, width, height, source):
-    return importer.Imported(paths, width, height, source, "millimetres",
+    return importer.Imported(paths, width, height, source, "millimeters",
                              page_size_mm=(width, height), use_document_page=True)
 
 
@@ -552,17 +552,17 @@ def _n(v: float) -> str:
 
 
 # The sheet's ink, shared by the PDF and the SVG so the two cannot differ.
-BLACK, GREEN, GREY = (0, 0, 0), (0xd6, 0xf5, 0xc8), (0x44, 0x44, 0x44)
+BLACK, GREEN, GRAY = (0, 0, 0), (0xd6, 0xf5, 0xc8), (0x44, 0x44, 0x44)
 INSTRUCTIONS = ("Print at 100 %, no fit-to-page. Cut it with Cutline's calibration cut.",
                 "X: how far to move the cut square's right edge to the line (+ right, - left).",
                 "Y: how far to move its bottom edge to the line (+ down, - up).",
                 "Average the crosses and enter X and Y.",
-                "Ruler ticks: every 0.5 mm near the centre, longer at each 1 mm, longest at 5 mm.")
+                "Ruler ticks: every 0.5 mm near the center, longer at each 1 mm, longest at 5 mm.")
 
 
 def ruler_ticks():
-    """(offset, length) for each tick on one arm, in mm from the cross centre.
-    The centre itself is the cross's other line."""
+    """(offset, length) for each tick on one arm, in mm from the cross center.
+    The center itself is the cross's other line."""
     ticks = []
     steps = round(RULER_END_MM * 2)
     for half_mm in range(-steps, steps + 1):
@@ -588,10 +588,10 @@ def ruler_ticks():
 
 
 def sheet_items(plan):
-    """Filled rectangles (x, y, w, h, colour) and texts (x, baseline, size, text, colour), in mm.
+    """Filled rectangles (x, y, w, h, color) and texts (x, baseline, size, text, color), in mm.
 
     Mark arms are butt-capped strokes, so each is exactly the rectangle
-    around its centre line.
+    around its center line.
     """
     width, height = plan.grid.sheet_w_mm, plan.grid.sheet_h_mm
     marks = plan.marks
@@ -623,24 +623,24 @@ def sheet_items(plan):
     # Between the first two rows, well away from the marks the sensor reads.
     first = found[0]
     for i, line in enumerate(INSTRUCTIONS):
-        texts.append((first.x - a, first.y + a + 6 + i * 4, 3.0, line, GREY))
+        texts.append((first.x - a, first.y + a + 6 + i * 4, 3.0, line, GRAY))
     return rects, texts
 
 
 def calibration_sheet_svg(plan) -> str:
     width, height = plan.grid.sheet_w_mm, plan.grid.sheet_h_mm
     rects, texts = sheet_items(plan)
-    hexcolour = lambda c: "#%02x%02x%02x" % c
+    hexcolor = lambda c: "#%02x%02x%02x" % c
     out = ['<?xml version="1.0" encoding="UTF-8"?>',
            f'<svg xmlns="http://www.w3.org/2000/svg" version="1.1" width="{_n(width)}mm" '
            f'height="{_n(height)}mm" viewBox="0 0 {_n(width)} {_n(height)}">',
            '  <title>Cutline calibration sheet</title>',
            '  <desc>PRINT AT 100 %. Not a cut file. ' + xml_escape(plan.marks.describe()) + '</desc>']
-    for x, y, w, h, colour in rects:
-        out.append(f'  <rect x="{_n(x)}" y="{_n(y)}" width="{_n(w)}" height="{_n(h)}" fill="{hexcolour(colour)}"/>')
-    for x, y, size, text, colour in texts:
+    for x, y, w, h, color in rects:
+        out.append(f'  <rect x="{_n(x)}" y="{_n(y)}" width="{_n(w)}" height="{_n(h)}" fill="{hexcolor(color)}"/>')
+    for x, y, size, text, color in texts:
         out.append(f'  <text x="{_n(x)}" y="{_n(y)}" font-family="Helvetica, Arial, sans-serif" '
-                   f'font-size="{_n(size)}" fill="{hexcolour(colour)}">{xml_escape(text)}</text>')
+                   f'font-size="{_n(size)}" fill="{hexcolor(color)}">{xml_escape(text)}</text>')
     return template.finish_svg(out)
 
 
@@ -652,12 +652,12 @@ def calibration_sheet_pdf(plan) -> bytes:
     rgb = lambda c: " ".join(_n(v / 255) for v in c)
     # PDF measures up from the bottom-left; the sheet measures down from the top.
     ops = [f"{_n(pt)} 0 0 {_n(-pt)} 0 {_n(height * pt)} cm"]
-    for x, y, w, h, colour in rects:
-        ops.append(f"{rgb(colour)} rg {_n(x)} {_n(y)} {_n(w)} {_n(h)} re f")
-    for x, y, size, text, colour in texts:
+    for x, y, w, h, color in rects:
+        ops.append(f"{rgb(color)} rg {_n(x)} {_n(y)} {_n(w)} {_n(h)} re f")
+    for x, y, size, text, color in texts:
         escaped = text.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
         # Undo the flip for the glyphs so the text reads upright.
-        ops.append(f"BT {rgb(colour)} rg /F1 1 Tf {_n(size)} 0 0 {_n(-size)} {_n(x)} {_n(y)} Tm "
+        ops.append(f"BT {rgb(color)} rg /F1 1 Tf {_n(size)} 0 0 {_n(-size)} {_n(x)} {_n(y)} Tm "
                    f"({escaped}) Tj ET")
     stream = "\n".join(ops).encode("cp1252")
     objects = [
@@ -698,7 +698,7 @@ def write_calibration_sheet(path, plan):
 
 
 def write_distance_map(path, lines: DistanceLines) -> str:
-    """A labelled map of where the test lines are cut. Not a cut file."""
+    """A labeled map of where the test lines are cut. Not a cut file."""
     w, h = lines.width, lines.height
     out = ['<?xml version="1.0" encoding="UTF-8"?>',
            f'<svg xmlns="http://www.w3.org/2000/svg" version="1.1" width="{_n(w)}mm" height="{_n(h)}mm" '

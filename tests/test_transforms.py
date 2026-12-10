@@ -16,7 +16,7 @@ from cutline.graphtec import CutSettings
 
 class TestUnits(unittest.TestCase):
 
-    def test_one_silhouette_unit_is_a_twentieth_of_a_millimetre(self):
+    def test_one_silhouette_unit_is_a_twentieth_of_a_millimeter(self):
         self.assertEqual(graphtec.su(1.0), 20)
         self.assertEqual(graphtec.su(0.05), 1)
         self.assertEqual(graphtec.su(63.0), 1260)
@@ -56,7 +56,7 @@ class TestFraming(unittest.TestCase):
             graphtec.REGMARK_PREAMBLE,
             ("TB50,0", "TB99", "TB52,2", "TB51,400", "TB53,10", "TB55,1"))
 
-    def test_scan_commands_carry_millimetres_as_units(self):
+    def test_scan_commands_carry_millimeters_as_units(self):
         cmd = graphtec.auto_regmark_search_mm(195.9, 259.4, 0.0, 0.0)
         self.assertEqual(cmd, "TB123,3918,5188,0,0")
         quad = graphtec.auto_quad_regmark_search_mm(195.9, 259.4, 0.0, 0.0)
@@ -110,18 +110,18 @@ class TestArcFlattening(unittest.TestCase):
         rect = geometry.Rect(0, 0, 63, 88)
         pts = template.rounded_rect_points(rect, r)
         # Every point on a corner arc must sit within tolerance of radius r
-        # from that corner's centre.
-        centre = (rect.x2 - r, rect.y + r)
+        # from that corner's center.
+        center = (rect.x2 - r, rect.y + r)
         on_arc = [p for p in pts
-                  if p[0] > centre[0] - 1e-9 and p[1] < centre[1] + 1e-9]
+                  if p[0] > center[0] - 1e-9 and p[1] < center[1] + 1e-9]
         for p in on_arc:
-            d = math.dist(p, centre)
+            d = math.dist(p, center)
             self.assertLessEqual(abs(d - r), 1e-9,
                                  f"{p} is not on the corner arc")
         # And consecutive chords deviate by less than the tolerance.
         for a, b in zip(on_arc, on_arc[1:]):
             mid = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
-            sag = r - math.dist(mid, centre)
+            sag = r - math.dist(mid, center)
             self.assertLessEqual(sag, template.CHORD_TOLERANCE_MM + 1e-9)
 
     def test_flattening_is_finer_than_the_machine_can_step(self):

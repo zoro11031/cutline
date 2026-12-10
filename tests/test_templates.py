@@ -45,7 +45,7 @@ class TestSvg(unittest.TestCase):
         self.paths = template.cut_paths(self.grid)
         self.svg = template.write_svg(None, self.grid, self.paths)
 
-    def test_width_and_height_are_in_millimetres(self):
+    def test_width_and_height_are_in_millimeters(self):
         self.assertIn('width="279.4mm"', self.svg)
         self.assertIn('height="215.9mm"', self.svg)
 
@@ -102,10 +102,10 @@ class TestDxf(unittest.TestCase):
         self.grid = geometry.scm_layout("Letter", "standard", False, 10.0)
         self.dxf = template.write_dxf(None, self.grid)
 
-    def test_units_are_declared_as_millimetres(self):
+    def test_units_are_declared_as_millimeters(self):
         self.assertIn("$INSUNITS", self.dxf)
         self.assertIn("$MEASUREMENT", self.dxf)
-        # 4 is millimetres in the DXF units enumeration.
+        # 4 is millimeters in the DXF units enumeration.
         idx = self.dxf.index("$INSUNITS")
         self.assertIn("4", self.dxf[idx:idx + 40])
 
@@ -195,7 +195,7 @@ class TestJobBuilding(unittest.TestCase):
             job_mod.build(engine="centered", pattern='centered')
 
     def test_both_engines_put_the_cards_in_the_same_place(self):
-        """The seamless bit: a centred card sheet and a template from
+        """The seamless bit: a centered card sheet and a template from
         the Card Maker layout have to be the same sheet."""
         a = job_mod.build(engine="scm", preset_name="Plain paper test")
         b = job_mod.build(engine="centered", preset_name="Plain paper test")

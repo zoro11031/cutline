@@ -27,7 +27,7 @@ means the bytes are checked but no cutter has done it yet. Details are in
   14.51 s, using Studio's captured sequence (2026-11-17).
 - Cutting: Cutline has cut several registered Print & Cut sheets over USB,
   scanning the marks and cutting around the print (reported by the operator,
-  2026-11-24). The cuts landed slightly off-centre; the offset was seen, not
+  2026-11-24). The cuts landed slightly off-center; the offset was seen, not
   measured. Jobs using both tool holders register and cut as well (same
   report).
 - Track Enhancing, Pause Cut, and Cancel Cut: tested on the cutter and
@@ -71,7 +71,7 @@ These are built from recovered protocol or community documentation, and the
 bytes are checked, but no cutter has done them yet:
 
 - **Cut placement** has not been measured. Registered cuts over USB landed
-  slightly off-centre, and how far, and whether calibration corrects it, is
+  slightly off-center, and how far, and whether calibration corrects it, is
   open.
 - **Every preset except Silhouette's own** has not been cut. The speed scale
   is disputed (Silhouette's table never exceeds 10; the Card Maker guide uses
@@ -97,7 +97,7 @@ bytes are checked, but no cutter has done them yet:
   and the verifier follow each side's inset in decoded jobs and proofs, but no
   sheet with separate insets has been printed, scanned or cut.
 - **Written `.studio3` documents** open in Studio 5.0.414 and survive its re-save
-  (2026-12-03; with a line colour's cut switched off, 2026-12-05), but none has been
+  (2026-12-03; with a line color's cut switched off, 2026-12-05), but none has been
   cut, and only that Studio version was used. Export Studio3 File from Design
   (2026-12-08) goes through the same writer, but no exported design has been
   opened in Studio yet.
@@ -125,7 +125,7 @@ bytes are checked, but no cutter has done them yet:
   `verify.liveness_failures` offline; live hardware testing on Cameo 3 and
   models other than Cameo 4 is still needed.
 - **Cards near a mark**: the 5 mm masking threshold and the stricter
-  collision rule are judgement calls a cutter has not tested.
+  collision rule are judgment calls a cutter has not tested.
 
 ## Open experiments
 
@@ -139,7 +139,7 @@ setting changed at a time and an unchanged repeat as a control.
 | Overcut | Toggle Studio's overcut alone on a square. Do not equate it with `FE`/`FF`/`FC` without a capture. |
 | Second tool | Capture a compatible tool in each holder; holder selection (`J`) alone does not prove Kraft or Rotary support. |
 | DXF import | Repeat a known 100 mm square, one import preference at a time, to explain the 2.84%. |
-| `.studio3` | Controlled saves with one style setting changed (line colour, fill, cut action) to decode styling; probes for the partly-inside pre-cut rule, ties and nesting (the cut-order weights are measured, cutline#5); opening a file from the Card Maker rewriter. |
+| `.studio3` | Controlled saves with one style setting changed (line color, fill, cut action) to decode styling; probes for the partly-inside pre-cut rule, ties and nesting (the cut-order weights are measured, cutline#5); opening a file from the Card Maker rewriter. |
 | Material resource | How `SPEC_CUTTER/materials` is encoded, and whether Studio still reads `condition.csv`. |
 | PixScan | Which physical mat each key is, and where each frame sits on the cutting mat. |
 | Unknown queries | What `ESC 0x16`, `TI` and `TO` report. |

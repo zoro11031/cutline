@@ -166,7 +166,7 @@ class Bundle:
                     pdf = pathlib.Path(tmp) / 'sheet.pdf'
                     with pdf.open('wb') as dst:
                         _copy_limited(src, dst, MAX_PDF_BYTES, self.pdf)
-                    image = sheet.render(pdf, row['frontPage'], dpi, colour=True)
+                    image = sheet.render(pdf, row['frontPage'], dpi, color=True)
                     turn = (270 if self.layout['portrait'] else 90) if self.turned else 0
                     if turn:
                         image = image.rotate(turn, expand=True)

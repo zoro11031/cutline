@@ -80,19 +80,19 @@ def verified(path, update):
         return False
 
 
-def download(update, cache, cancelled, progress):
+def download(update, cache, canceled, progress):
     from tempfile import NamedTemporaryFile
 
     cache.mkdir(parents=True, exist_ok=True)
     target = cache / update.filename
     if verified(target, update):
-        return None if cancelled.is_set() else target
+        return None if canceled.is_set() else target
     with NamedTemporaryFile(dir=cache, suffix=".part", delete=False) as output:
         partial = Path(output.name)
         try:
             with request(update.url) as response:
                 count = 0
-                while not cancelled.is_set():
+                while not canceled.is_set():
                     chunk = response.read(256 * 1024)
                     if not chunk:
                         break
@@ -102,14 +102,14 @@ def download(update, cache, cancelled, progress):
                     output.write(chunk)
                     progress(count)
             output.close()
-            if cancelled.is_set():
+            if canceled.is_set():
                 return None
             if not verified(partial, update):
                 raise ValueError("The installer download could not be verified. Download it again.")
             if os.name == "nt":
                 Path(f"{partial}:Zone.Identifier").write_text(
                     f"[ZoneTransfer]\r\nZoneId=3\r\nHostUrl={update.url}\r\n", newline="")
-            if cancelled.is_set():
+            if canceled.is_set():
                 return None
             partial.replace(target)
             return target

@@ -10,7 +10,7 @@ part of the writer rests on.
 
 Silhouette Studio 5.0.414 (the Windows build, signed by Silhouette Research &
 Technology Ltd) ran under Wine 10.0 on Linux with a virtual display, driven by
-synthetic input. Its licence was accepted by the operator.
+synthetic input. Its license was accepted by the operator.
 
 - **Controlled saves.** Studio opened DXF files with known shapes and saved them:
   a blank page, one square, the same square saved twice, two squares, a triangle, a
@@ -47,7 +47,7 @@ Blocks are `01 [u32 len] body`, ending at start + 1 + len.
 | 0x40D | root block | length kept in step with every insertion (verified: T3 without it, "could not be loaded") |
 | 0x44F | page-setup block | length follows the media id |
 | 0x47D | f32 page width, height (mm) | verified (Letter page opens as Letter) |
-| 0x499 | f32 page top-left on the mat, centred: ((mat w - w)/2, (mat h - h)/2), e.g. 304.8 or 609.6 | from 3 Studio samples |
+| 0x499 | f32 page top-left on the mat, centered: ((mat w - w)/2, (mat h - h)/2), e.g. 304.8 or 609.6 | from 3 Studio samples |
 | 0x51B | u32 len + media id: `auto:auto` (12x12), `constant:letter`, empty for custom | writer writes `auto:auto` for a full 12x12 page on the 12x12 mat, else empty (custom); for Letter Studio writes `constant:letter` |
 | media end | `01 a4 ..` block: cut-margin box 10,10,w-10,h-10 at +0x27 (w-10, h-10) | from 3 Studio samples |
 | 0x4AE, +0x3A | mat name "12x12" / "12x24" (twice per page-setup copy) | verified (12x24 document opens on the 12x24 mat) |
@@ -67,7 +67,7 @@ Blocks are `01 [u32 len] body`, ending at start + 1 + len.
       01 [u32 len] [i32 subpaths-1]
         subpath: 01 [u32 len] [u8 closed] [i32 vertices-1]
           vertex: 01 [u32 len] [f32 x][f32 y] [handle in][handle out] 00 00 00
-  transform: 9 x f32 (3x3, local -> page mm) + 6 x f32 (box centre, transformed half-axes) + 5 bytes
+  transform: 9 x f32 (3x3, local -> page mm) + 6 x f32 (box center, transformed half-axes) + 5 bytes
   page path: 01 [u32 len] [i32 subpaths-1] { [u32 size][u8 closed][i32 n-1] { f32 x, f32 y, handle, handle } }
   01 [u64 serial]  ... name "Polygon" ... [u32 32][32 lowercase hex id] ...
 handle = 00 | 01 f32 dx f32 dy   (offset from the vertex)
@@ -82,16 +82,16 @@ against a plain re-save of the same document):
 
 | Offset | Field |
 |---|---|
-| +0x12 | line colour, 4 x f32 RGBA in 0..1 (Studio's default: black) |
+| +0x12 | line color, 4 x f32 RGBA in 0..1 (Studio's default: black) |
 | +0x26 | line width, f32 in mm / 100 (2 pt is 0.0070556; 0 is a hairline) |
 | +0x6C | after the 2nd "rounded": `00` no fill, or `01` then 4 x f32 RGBA; a fill adds 16 bytes, so the properties block and its children at +0x5 and +0xB grow by 16 |
 
 Studio re-saved a document the writer styled this way with every value kept
 (tests/fixtures/studio3/studio5-style).
 
-### Cut on/off: per line colour (cutline#6)
+### Cut on/off: per line color (cutline#6)
 
-Studio 5 has no per-shape cut switch. Send's "Cut by Line Color" keeps one per line colour, and it
+Studio 5 has no per-shape cut switch. Send's "Cut by Line Color" keeps one per line color, and it
 exists in a document only once the document has been through Send in that mode. Measured with three saves of
 the two-rect style fixture through Send (both on, blue off, red off) and three of a single black square
 (Design re-save, on, off). The three cut-off saves are committed
@@ -101,24 +101,24 @@ below.
 - **The cut-settings map** (template 0x1023): `01 [u32 len] [u32 mode] 00 [u32 entries - 1]`, then entries
   `[u32 klen] key [u32 elen] body`, where elen counts its own 4 bytes, then a byte, `[u32 len]` and the current key.
   Standard mode: mode 4, ten `layer_@c…`/`layer_@weed:` entries, current key `01` + `@cper:`.
-- **"Cut by Line Color"** sets mode 2, appends one 326-byte entry per line colour present, keyed
+- **"Cut by Line Color"** sets mode 2, appends one 326-byte entry per line color present, keyed
   `layer_@line:RRGGBB` (upper-case hex of the RGB, alpha left out), and makes the current key `00` + `@line:RRGGBB`
-  (the row last clicked: in all three saves the colour switched off, so the writer names the last colour that is
-  off). The entries are byte-identical apart from the colour, which appears twice, and the cut
+  (the row last clicked: in all three saves the color switched off, so the writer names the last color that is
+  off). The entries are byte-identical apart from the color, which appears twice, and the cut
   byte at entry offset 77 (`01` cut, `00` don't). Studio always keeps an FF0000 entry, cut on, even with no red
   shape: it comes first in all three Send saves, and when Studio re-saved a writer document whose table lacked one,
   it appended one (fixture one-square-written-cut-off-resaved-by-studio). The writer puts FF0000 first, then the
-  other colours in order of first appearance. The order of several non-red colours is unsampled.
+  other colors in order of first appearance. The order of several non-red colors is unsampled.
 - **Each shape's record**: the first of the 5 bytes after its transform goes from `02` to `01`, for every shape,
-  whether its colour is cut or not. A Design re-save puts it back to `02` and keeps the table (same fixture), so
+  whether its color is cut or not. A Design re-save puts it back to `02` and keeps the table (same fixture), so
   it records the page last used, not a setting.
-- **What Studio derives for cutting uses only the shapes whose colour cuts**: sections 0x30, 0x38 and 0x40 and the
+- **What Studio derives for cutting uses only the shapes whose color cuts**: sections 0x30, 0x38 and 0x40 and the
   root object's cached box (at +0x2CA) all match `studio3_derived` run on those shapes alone; with nothing cut they
   are the empty-document values. The thumbnail (0x20) and preview (0x28) still draw every shape.
 - Not reproduced: a view float at 0x677 (1.0 to about 0.64, Send's zoom) and the Standard-mode entries' small
   differences between Design re-saves and the template.
 
-Round trip: Studio opened two writer documents with a colour switched off (two rects with blue off; one black
+Round trip: Studio opened two writer documents with a color switched off (two rects with blue off; one black
 square) and re-saved them. It kept every cut flag, mode 2 and sections 0x30/0x38/0x40: Studio reads the table the
 writer writes. The square's re-save is committed and tested. No such document has been cut on a cutter.
 
@@ -137,7 +137,7 @@ Each shape record gets its own id and a serial above every serial in the templat
 |---|---|---|
 | 0x38 / 0x40 | cut commands, each byte XOR 0xA9, separated by 0x03: `FN0 TB50,0 \30,30 Z<h-30>,<w-30>` (20 units/mm, y first), paths as `M`+`E` (relative, max 21 pairs per E) and `BZ0/1` (absolute cubic), `L0 \0,0 M0,0 ...`; 0x40 wraps the same paths in `TG1`/`TG2` (mat) `J1 ... J0` | byte-exact on every Studio sample (cut order rules in derived.py) |
 | 0x30 | 98 x u32: [0] len(0x38), [1..4] content box floor(mm*20), [5..8] Z, [21] has shapes, [96] mat | byte-exact on every sample |
-| root object +0x2CA | content box as a matrix + centre + half axes | byte-exact on every sample |
+| root object +0x2CA | content box as a matrix + center + half axes | byte-exact on every sample |
 | 0x28 | 124x172 RGB565 cutter preview, rotated | placement solved, pixel values approximate |
 | 0x20 | 512x512 RGBA PNG thumbnail | placement and style match, not pixel-exact |
 
@@ -151,7 +151,7 @@ output and exact on 42 of 43 fixtures (the exception is below):
   subpath lying wholly inside it (boundary included) has been cut, an island inside a hole
   included (fixture 39).
 - From the pen, starting at (0, 0), the next subpath is the cheapest that is not
-  waiting, ties going to document order. The cost is √(dx² + (w·dy)²) in millimetres
+  waiting, ties going to document order. The cost is √(dx² + (w·dy)²) in millimeters
   (y is the feed axis) with two weights, measured separately: w = 2.04 picks which
   subpath is next (the fixtures allow 2.03–2.09, fixture 35 setting the floor; ladder
   re-saves that are not fixtures put the main geometry's crossover between 2.0 and 2.05), and w = 1.79 picks where a closed
@@ -159,7 +159,7 @@ output and exact on 42 of 43 fixtures (the exception is below):
   both. An open path's starting end is chosen with the pick weight (fixtures 42, 43).
 - A closed subpath starts at its cheapest vertex. On an exact tie: the larger y, then the
   larger x if the subpath winds clockwise (y down), else the smaller x (fixtures 13, 16,
-  36-41; 40 and 41 are a clockwise triangle and an anticlockwise square, so it is the
+  36-41; 40 and 41 are a clockwise triangle and an counterclockwise square, so it is the
   winding, not the shape);
   an open one at its cheaper end, reversed if that is its last vertex.
 - Before a picked subpath is cut, subpaths inside its bounding box but not wholly inside
@@ -186,6 +186,6 @@ The weights are fits to measured crossovers, not decoded constants.
 
 - The cutter preview (section 0x28) and the PNG thumbnail match Studio's placement and
   style but not its pixels.
-- Every shape takes the template's layer and its material, action and tool settings; line colour,
+- Every shape takes the template's layer and its material, action and tool settings; line color,
   width, fill and cut on/off come from its Style. Text, images and registration marks are not written.
 - Only Studio 5.0.414 was studied, and no written document has been cut on a cutter.

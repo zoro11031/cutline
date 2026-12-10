@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Refresh the built-in catalogue from a Silhouette Card Maker checkout."""
+"""Refresh the built-in catalog from a Silhouette Card Maker checkout."""
 
 import argparse
 import json

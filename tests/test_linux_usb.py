@@ -70,10 +70,10 @@ class TestLinuxUsbRules(unittest.TestCase):
             self.assertEqual(run.call_args.args[0][0], "pkexec")
             self.assertEqual(run.call_args.kwargs["input"], expected_bytes)
 
-            cancelled = mock.Mock(returncode=126, stderr=b"Error executing command")
-            with mock.patch.object(linux_usb.subprocess, "run", return_value=cancelled):
+            canceled = mock.Mock(returncode=126, stderr=b"Error executing command")
+            with mock.patch.object(linux_usb.subprocess, "run", return_value=canceled):
                 res = linux_usb.install_udev_rules(method="pkexec")
-            self.assertEqual(res.status, "cancelled")
+            self.assertEqual(res.status, "canceled")
 
             failed = mock.Mock(returncode=1, stderr=b"permission denied")
             with mock.patch.object(linux_usb.subprocess, "run", return_value=failed):

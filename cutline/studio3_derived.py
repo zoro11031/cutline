@@ -99,7 +99,7 @@ def _start(sub, p, w=START_WEIGHT):
     Open: the cheaper end by PICK_WEIGHT (42, 43), reversed when that is the last vertex (11, 13, 15)."""
     closed, vs = sub
     if closed:
-        # shortcut: winding from the anchors only (handles ignored; zero area counts as anticlockwise);
+        # shortcut: winding from the anchors only (handles ignored; zero area counts as counterclockwise);
         # a tie on a curve-only or self-intersecting subpath is unsampled
         cw = sum(vs[i][0] * vs[(i + 1) % len(vs)][1] - vs[(i + 1) % len(vs)][0] * vs[i][1] for i in range(len(vs))) > 0
         k = min(range(len(vs)), key=lambda k: (_cost(p, vs[k], w), -cu(vs[k][1]), -cu(vs[k][0]) if cw else cu(vs[k][0])))
@@ -321,14 +321,14 @@ ROOT_BBOX_OFFSET = 0x2CA   # from the 01 marker of the root object block (tag 25
 
 def root_bbox(shapes):
     """15 f32 at ROOT_BBOX_OFFSET: 3x3 row-major matrix mapping the unit square onto the content
-    box [w,0,xmin, 0,h,ymin, 0,0,1], then centre (cx, cy) and half-axes (w/2, 0), (0, h/2).
+    box [w,0,xmin, 0,h,ymin, 0,0,1], then center (cx, cy) and half-axes (w/2, 0), (0, h/2).
     No shapes: identity and (0.5, 0.5, 0.5, 0, 0, 0.5), as in the blank samples."""
     b = bounds(shapes)
     if not b:
         return struct.pack('<15f', 1, 0, 0, 0, 1, 0, 0, 0, 1, .5, .5, .5, 0, 0, .5)
     x0, y0, x1, y1 = b
-    # Studio keeps f32 half-size, centre = min + half (rounded to f32), and rebuilds the corner as
-    # centre - half: bit-exact on all samples; (min+max)/2 for the centre is 1 ulp off on 18 and 19.
+    # Studio keeps f32 half-size, center = min + half (rounded to f32), and rebuilds the corner as
+    # center - half: bit-exact on all samples; (min+max)/2 for the center is 1 ulp off on 18 and 19.
     hw, hh = f32((x1 - x0) / 2), f32((y1 - y0) / 2)
     cx, cy = f32(x0 + hw), f32(y0 + hh)
     return struct.pack('<15f', x1 - x0, 0, cx - hw, 0, y1 - y0, cy - hh, 0, 0, 1, cx, cy, hw, 0, 0, hh)
@@ -381,7 +381,7 @@ def _coverage(W, H, lines, width):
 
 def _fit(shapes, W, H, rotate, margin=0.0):
     """Scale and offsets of Studio's content fit: the box (0,0)-(xmax,ymax) of the page,
-    scaled to the canvas and centred on the short axis; the preview is rotated (page x up)."""
+    scaled to the canvas and centered on the short axis; the preview is rotated (page x up)."""
     b = bounds(shapes)
     x1, y1 = b[2] or 1.0, b[3] or 1.0   # content on the page's left or top edge: any scale fits a 0 axis
     if rotate:     # preview: canvas x <- page y, canvas y <- -page x
@@ -426,18 +426,18 @@ def _png(W, H, rgba):
 
 def thumbnail_png(shapes, size=512):
     """512x512 RGBA, content-fitted (not pixel-exact). Background opaque white; outline pixels as
-    Studio writes them: a 1.5 px box-filtered stroke where alpha = 255*(1-coverage) and grey = 254-alpha."""
+    Studio writes them: a 1.5 px box-filtered stroke where alpha = 255*(1-coverage) and gray = 254-alpha."""
     W = H = size
     rgba = bytearray(b'\xff' * (W * H * 4))
     if shapes and bounds(shapes) is not None:
         # measured on 02's edges (1.5 px profiles at 38.914 and 509.896): scale = (512 - 3.64) / extent,
-        # centred, then 0.28 px up-left; an offline grid search agrees (margin 4, shift -0.25)
+        # centered, then 0.28 px up-left; an offline grid search agrees (margin 4, shift -0.25)
         m = _fit(shapes, W, H, False, margin=3.64)
         lines = [[(x - .28, y - .28) for x, y in (m(*p) for p in pts)] for pts in _polylines(shapes)]
         cov = _coverage(W, H, lines, 1.5)
         for i, c in enumerate(cov):
             a = int(round(255 * (1 - c)))
             if a < 255:
-                # Studio's ink pixels: alpha = 255 * (1 - coverage), grey = about 254 - alpha
+                # Studio's ink pixels: alpha = 255 * (1 - coverage), gray = about 254 - alpha
                 rgba[i * 4:i * 4 + 4] = bytes((254 - a,) * 3 + (a,))
     return _png(W, H, bytes(rgba))

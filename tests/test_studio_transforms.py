@@ -29,12 +29,12 @@ class TestTransformPanel(unittest.TestCase):
         turned = transforms.rotate_by((SQUARE, OTHER), (0, 1), 90)
         self.assertEqual([s.rotation for s in turned], [90, 90])
         self.assertEqual(box(model.Shape("Path", 0, 0)) if False else box(turned[0]), (20, 10, 20, 20))
-        about = transforms.rotate_by((SQUARE,), (0,), 180, centre=(0, 0))
+        about = transforms.rotate_by((SQUARE,), (0,), 180, center=(0, 0))
         self.assertEqual(box(about[0]), (-30, -30, 20, 20))
         absolute = transforms.rotate_to((model.Shape("Rectangle", 0, 0, 10, 10, rotation=30),), (0,), 45)
         self.assertAlmostEqual(absolute[0].rotation, 45)
 
-    def test_scale_by_percent_about_the_centre(self):
+    def test_scale_by_percent_about_the_center(self):
         scaled = transforms.scale_by((SQUARE,), (0,), 50)[0]
         self.assertEqual(box(scaled), (15, 15, 10, 10))
         with self.assertRaisesRegex(ValueError, "above 0%"):
@@ -83,9 +83,9 @@ class TestReplicatePanel(unittest.TestCase):
     def test_object_to_path_spaces_copies_along_the_line(self):
         line = model.Shape("Line", 0, 100, 90, 0)
         shapes, made = transforms.along_path((SQUARE, line), (0, 1), 1, 4)
-        centres = [model.bounds((shapes[i],)) for i in made]
-        self.assertEqual([round(b.x + b.w / 2) for b in centres], [0, 30, 60, 90])
-        self.assertTrue(all(round(b.y + b.h / 2) == 100 for b in centres))
+        centers = [model.bounds((shapes[i],)) for i in made]
+        self.assertEqual([round(b.x + b.w / 2) for b in centers], [0, 30, 60, 90])
+        self.assertTrue(all(round(b.y + b.h / 2) == 100 for b in centers))
         with self.assertRaisesRegex(ValueError, "Select the object"):
             transforms.along_path((line,), (0,), 0, 3)
 
@@ -245,7 +245,7 @@ class TestReplicatePresets(unittest.TestCase):
                          transforms.duplicate_side(shapes, (0,), "right", 2))
         self.assertEqual(transforms.replicate_preset(shapes, (0,), "Column of 4", 1),
                          transforms.replicate_line(shapes, (0,), 4, 1, 1))
-        self.assertEqual(transforms.replicate_preset(shapes, (0,), "Rotate 3 copies around the centre", 9),
+        self.assertEqual(transforms.replicate_preset(shapes, (0,), "Rotate 3 copies around the center", 9),
                          transforms.rotate_copies(shapes, (0,), 3))
         self.assertEqual(len(transforms.REPLICATE_PRESETS), 16)
         with self.assertRaises(ValueError):
