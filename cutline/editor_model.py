@@ -1438,6 +1438,15 @@ def _number(value, low=-SHAPE_LIMIT, high=SHAPE_LIMIT):
     return type(value) in (int, float) and low <= value <= high
 
 
+def document_registration(drawing):
+    """(Registration or None, a note or "") for a design opened from a file that stores Studio's Print & Cut
+    marks: a .studio3 document. Other files leave Page Setup as it was (None)."""
+    marks = drawing.inkscape_marks
+    if marks is not None and marks.insets_mm is not None:
+        return Registration(marks.inset_mm, marks.length_mm, marks.thickness_mm, marks.pattern, marks.insets_mm), ""
+    return None, drawing.inkscape_mark_error or ""
+
+
 def import_shapes(path):
     return editable_import(importer.load(path))
 
@@ -1447,7 +1456,32 @@ def editable_import(drawing):
         "ignored ", "the file uses CSS", "Excluded Inkscape layers"))]
     if omissions:
         raise ValueError("\n".join(omissions))
-    return shapes_from_paths(drawing.paths), "\n".join([drawing.scale_note, *drawing.warnings])
+    images, skipped = image_shapes(drawing.images)
+    notes = [drawing.scale_note, *drawing.warnings]
+    if skipped:
+        notes.append(f"{skipped} slanted image(s) were not placed. Cutline places images moved, scaled, turned or flipped.")
+    return images + shapes_from_paths(drawing.paths), "\n".join(notes)
+
+
+def image_shapes(images):
+    """(Sticker shapes, how many were skipped) for a .studio3 document's placed images. Studio keeps each as
+    a matrix over a -1..1 square: rotation, then the half width (negative when flipped) and half height
+    (Studio 5.0.556.1 saves, 2026-12-10). A slanted one has no Cutline equivalent and is skipped."""
+    from . import sticker_assets
+    shapes, skipped = [], 0
+    for image in images:
+        a, b, tx, c, d, ty = image.matrix
+        half_w, half_h = math.hypot(a, c), math.hypot(b, d)
+        if min(half_w, half_h) < 1e-6 or abs(a * b + c * d) > 1e-4 * half_w * half_h:
+            skipped += 1
+            continue
+        flip = a * d - b * c < 0
+        sign = -1 if flip else 1
+        rotation = round(math.degrees(math.atan2(sign * c, sign * a)), 6) % 360
+        sticker, _size = sticker_assets.load_bytes(image.data, image.name)
+        shapes.append(Shape("Sticker", tx - half_w, ty - half_h, 2 * half_w, 2 * half_h,
+                            rotation=rotation if rotation < 359.999999 else 0.0, flip_x=flip, sticker=sticker))
+    return tuple(shapes), skipped
 
 
 def shape_from_path(contour):

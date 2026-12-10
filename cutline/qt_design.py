@@ -5047,7 +5047,9 @@ class Design(QWidget):
                 size = drawing.page_size_mm or (self.project.width, self.project.height)
                 if not all(1 <= value <= model.SHAPE_LIMIT for value in size):
                     raise ValueError("Design supports page dimensions from 1 to 1,000 mm.")
-                project = model.Project(*size, shapes, mat=self.project.mat)
+                registration, mark_note = model.document_registration(drawing)
+                details = " ".join(filter(None, (details, mark_note)))
+                project = model.Project(*size, shapes, registration, mat=self.project.mat)
         except (ValueError, OSError) as error:
             self.message(str(error), level="warning")
             return

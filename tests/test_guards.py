@@ -13,11 +13,15 @@ hand, and then never exercised again.
 These tests use fake transports to exercise failure paths without USB.
 """
 
+import pathlib
+import shutil
+import tempfile
 import unittest
 from unittest import mock
 
 from cutline import (calibration, cutters, editor_model, geometry, graphtec, job as job_mod, regmarks,
                          template, transport)
+from cutline import importer
 from cutline.graphtec import CutSettings, Step
 
 
@@ -1390,3 +1394,36 @@ class TestLayerPauseNeedsControl(unittest.TestCase):
         fake = FakeTransport()
         fake.run((graphtec.Step("write", b"A\x03"),))
         self.assertTrue(fake.written)
+
+
+class TestStudio3MarkRefusals(unittest.TestCase):
+    """Registration marks Cutline cannot reproduce are refused by name, never cut against default marks."""
+
+    SAVE = pathlib.Path(__file__).parent / "fixtures" / "studio3" / "studio5-registration" / \
+        "separate-insets-with-rectangle.studio3"
+
+    def patched(self, offset, value):
+        from cutline import studio3_paths
+        data = bytearray(self.SAVE.read_bytes())
+        data[studio3_paths._page_block(bytes(data))[0] + offset] = value
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder)
+        path = pathlib.Path(folder, "patched.studio3")
+        path.write_bytes(bytes(data))
+        return importer.load(path)
+
+    def test_inverted_marks_block_a_registered_job(self):
+        from cutline import studio3_paths
+        art = self.patched(studio3_paths.PAGE_INVERTED, 1)
+        blocked = job_mod.build(imported=art, sheet="letter", portrait=False, use_document_page=True).blocked
+        self.assertTrue(any("Inverted registration marks" in reason for reason in blocked))
+
+    def test_an_unseen_mark_kind_blocks_a_registered_job(self):
+        from cutline import studio3_paths
+        art = self.patched(studio3_paths.REG_KIND, 2)
+        blocked = job_mod.build(imported=art, sheet="letter", portrait=False, use_document_page=True).blocked
+        self.assertTrue(any("kind Cutline has not seen" in reason for reason in blocked))
+
+    def test_default_marks_are_not_blocked(self):
+        art = importer.load(self.SAVE)
+        self.assertFalse(job_mod.build(imported=art, sheet="letter", portrait=False, use_document_page=True).blocked)

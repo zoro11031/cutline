@@ -119,7 +119,7 @@ either frontend is partial.
 
 | Silhouette Studio | Cutline | |
 |---|---|---|
-| Open `.studio3` | Paths, compound paths, curves, page size, and line and fill colors (so Send by line color works); not registration, images or effects | 🟡 |
+| Open `.studio3` | Paths, compound paths, curves, page size, line and fill colors, registration marks (inset per side, length, thickness; Send registers with them and Design's Page Setup takes them), and placed images (opened in Design as placed images, turned and flipped as saved); Inverted marks, slanted images, text as text and effects are not read | 🟡 |
 | Save `.studio3` | Design's Export Studio3 File… and `cutline export-studio3`: shapes with their curves, compound paths, page size, 12×12 or 12×24 mat; line color, width and fill; cut on/off per line color (Send's "Cut by Line Color" table). The writer's files open and re-save in Studio 5.0.414; an exported design has not been opened there yet. Score, registration marks, text as text, images and layers are not written | 🟡 |
 | Import SVG (Designer edition) | SVG import with Inkscape layers and marks in Send. Both Design frontends let you pick an Inkscape page to open or import. | ✅ |
 | Import DXF | DXF import | ✅ |
