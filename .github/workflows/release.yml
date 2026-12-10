@@ -40,8 +40,8 @@ jobs:
     steps:
       - name: Install build tools
         run: |
-          # The container skips licence files; the AppImage must ship them.
-          # Reinstall what the image already has so its licences come back.
+          # The container skips license files; the AppImage must ship them.
+          # Reinstall what the image already has so its licenses come back.
           sed -i '/^NoExtract/d' /etc/pacman.conf
           pacman -Syu --noconfirm
           pacman -Qqn | pacman -S --noconfirm -

@@ -18,7 +18,7 @@ downgraded to a warning to let a job through.
 
 The Qt and GTK windows are two front ends over one engine. Anything that
 decides what is sent (job building, verification, connections, tool labels)
-lives in shared modules, so behaviour that differs between the windows is a
+lives in shared modules, so behavior that differs between the windows is a
 bug. `cutline cut --dry-run` builds and verifies a real job without opening a
 connection, and `tools/run-tests.sh` runs entirely offline.
 
@@ -58,7 +58,7 @@ not need that. Whether the Cameo finds marks 3.5 mm from the paper edge is
 untested; see [status](status.md).
 
 **Marks follow Card Maker's code, not its prose.** The specification puts the
-square's centre at the inset; the code, which its published templates were cut
+square's center at the inset; the code, which its published templates were cut
 against, puts the corner there. Cutline follows the code.
 
 **The arm length is part of the scan command**, so it has to match what was
@@ -92,7 +92,7 @@ Every command byte in `graphtec.py` comes either from
 (recovered from Studio's USB traffic) or from a capture of Studio made here,
 and each one cites its source. Values whose meaning is unknown (`TB99`,
 `TB55,1`, the force command sent twice) are sent exactly as Studio sends them
-and labelled unknown. Force and speed are unitless indices.
+and labeled unknown. Force and speed are unitless indices.
 
 The essentials: one unit is 0.05 mm; commands end with `ETX`; moves and draws
 take **y, x**; and after a successful scan, (0, 0) is the top-left mark.
@@ -124,7 +124,7 @@ back with `TB71` or `FA` before Cutline reports success. A calibration sheet
 with eight crosses, saved as a one-page PDF at the paper's exact size by a
 standard-library writer, is scanned by its registration marks and cut with a
 square in each cross's corner. Each cross carries two rulers, ticked every
-0.5 mm within 3 mm of the centre and every 1 mm out to 5 mm: the X scale
+0.5 mm within 3 mm of the center and every 1 mm out to 5 mm: the X scale
 hangs below the horizontal arm, where the square's right edge meets it, and
 the Y scale points right of the vertical arm. Positive X moves cuts right and
 negative moves them left (confirmed on paper on a Cameo 4, 2026-12-04; Y and
@@ -166,14 +166,14 @@ each other is not a scale check, because both are built from the same numbers.
 
 **SVG import** always reports the scale it used, because an import at the
 wrong size looks fine and cuts wrong. It follows the SVG coordinate rules
-(bare numbers are pixels even on a millimetre page; `viewBox` honours
+(bare numbers are pixels even on a millimeter page; `viewBox` honors
 `preserveAspectRatio`), flattens curves after all transforms, and refuses a
 registered job whose SVG declares a different page size. Imported outlines
 render pixel-identical to the originals. Inkscape Silhouette's registration
-marks are recognised by their shape.
+marks are recognized by their shape.
 
 **DXF export** writes rounded cards as closed polylines with bulge corners and
-explicit millimetre units. Studio 5.0.556.1 opened one about 2.84% too large
+explicit millimeter units. Studio 5.0.556.1 opened one about 2.84% too large
 (2026-11-08). The cause wasn't isolated, so the writer is not compensated;
 Export Studio3 File (below) is the way to hand Studio a design without DXF.
 
@@ -193,12 +193,12 @@ Studio 5.0.414 opened and re-saved them unchanged (2026-12-03). See [Writing
 and `cutline export-studio3 DESIGN OUT.studio3` use it through
 `studio3_export.py`: Paths keep their Bézier curves and ellipses become four
 curves, exactly through rotation and flips; other objects go as the outlines
-Cutline cuts. Line colour, width and fill carry over, Cut and None become cut
-on or off per line colour, hidden objects and layers stay out, and a no-cut
-layer's objects go uncut. Score, a line colour both cut and not cut, objects
+Cutline cuts. Line color, width and fill carry over, Cut and None become cut
+on or off per line color, hidden objects and layers stay out, and a no-cut
+layer's objects go uncut. Score, a line color both cut and not cut, objects
 above or left of the page, and mats other than the CAMEO 12×12 and 12×24 are
 refused by name. Registration marks, text as text, images, fills other than a
-plain colour, and layers are not written yet; the export says which it left
+plain color, and layers are not written yet; the export says which it left
 out.
 
 **`.2mf`** is Cutline's own package, named after the 3MF projects that
@@ -206,7 +206,7 @@ carry a slicer's print settings. It is a ZIP holding the design, each
 material as the preset JSON Cutline saves (`materials/NN.json`), and
 `manifest.json`: `format: cutline-2mf`, the member list, the material to
 select, the cutter the materials were saved for, and, when Send cut by
-line or fill colour, each group's material, holder, order and on/off
+line or fill color, each group's material, holder, order and on/off
 switch. The design is `design.studio3`, a Cutline design
 (`design.cutline.json`, with its layers), or both. With a Studio3 document
 the manifest is `version: 1`, which older releases open, reading only the
@@ -229,7 +229,7 @@ any other is saved as derived, renamed "Name (file)" if the name is taken,
 so opening a package never changes a saved material and a cut measured
 elsewhere does not count as measured here. Factory links are dropped for
 the same reason. Send then selects the named material, sends a layered
-design by layer and restores colour groups as saved, and says so when the
+design by layer and restores color groups as saved, and says so when the
 materials were saved for another cutter. `cutline cut --from FILE.2mf`
 uses the package's material and layers unless `--preset`, `--send-by` or
 `--group` is given (2026-12-08).

@@ -96,7 +96,7 @@ def sheet_summary(file_name=None, *, state=RegistrationDecision.NONE, registrati
 
 def cut_summary(cutter="", *, material="", passes=1, groups=None, missing=0):
     """(text, needs_attention) for Cut Job. `cutter` is empty when none is selected.
-    `groups` is how many cut groups are on when Send cuts by layer, colour or
+    `groups` is how many cut groups are on when Send cuts by layer, color or
     holder, None otherwise: each group has its own material and passes, so the
     summary counts groups instead of naming one material. `missing` is how many
     groups are held off because their material is not saved here."""

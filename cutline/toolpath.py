@@ -1,4 +1,4 @@
-"""Cut order, pass direction and seam overlap in sheet millimetres."""
+"""Cut order, pass direction and seam overlap in sheet millimeters."""
 
 from __future__ import annotations
 

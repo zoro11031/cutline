@@ -217,7 +217,7 @@ CASES += tuple(
     (pixscan, "check_fit", stub, description,
      ["tests.test_pixscan.TestFitGuard",
       "tests.test_pixscan.TestStraightening.test_markers_no_perspective_explains_are_refused",
-      "tests.test_pixscan.TestStraightening.test_each_mat_is_recognised_and_straightened_to_true_size"])
+      "tests.test_pixscan.TestStraightening.test_each_mat_is_recognized_and_straightened_to_true_size"])
     for stub, description in ((lambda *a: None, "every PixScan fit accepted"),
                               (lambda *a: "refused", "every PixScan fit refused"))
 )

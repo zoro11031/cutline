@@ -282,7 +282,7 @@ def build(sheet: str = config.DEFAULT_SHEET,
         thickness = config.DEFAULT_MARK_THICKNESS_MM if mark_thickness_mm is None else mark_thickness_mm
         length = mark_length_mm
     elif engine == "centered":
-        # A grid centred on the whole sheet, as card-printing tools draw it,
+        # A grid centered on the whole sheet, as card-printing tools draw it,
         # with the eight-up settings by default; `cutline print-settings`
         # lists them for typing into the software that prints the sheet.
         settings_pp = grid_settings or config.CARD_SHEET_8UP
@@ -311,7 +311,7 @@ def build(sheet: str = config.DEFAULT_SHEET,
         if layout_preset is not None:
             length = layout_preset.arm_mm
     # So do stock borderless portrait ones: Card Maker prints the arm its
-    # borderless template carries, not the quarter-millimetre search result.
+    # borderless template carries, not the quarter-millimeter search result.
     elif (length is None and engine == "scm" and grid.portrait and card == "standard"
             and inset == regmarks.BORDERLESS_INSET_MM and mark_insets_mm is None and pattern == regmarks.THREE):
         length = layout_presets.borderless_arm_mm(sheet)

@@ -15,7 +15,7 @@ from .design_tools import (HANDLE_ROTATE_MODES, HANDLE_SCALE_MODES, TRANSFORM_MO
 
 
 def fill_source(shape):
-    """The fill as it prints: a colour, Studio's linear gradient (0° runs left
+    """The fill as it prints: a color, Studio's linear gradient (0° runs left
     to right), or a pattern tiled from the shape's top-left corner."""
     box = editor_model.bounds((shape,))
     if shape.pattern:
@@ -28,15 +28,15 @@ def fill_source(shape):
         source.set_matrix(matrix)
         return source
     if shape.gradient:
-        colour, angle = shape.gradient
+        color, angle = shape.gradient
         cos, sin = math.cos(math.radians(angle)), math.sin(math.radians(angle))
         corners = [x * cos + y * sin for x in (box.x, box.x2) for y in (box.y, box.y2)]
         offset = (max(corners) - min(corners)) / 2
-        centre_x, centre_y = box.x + box.w / 2, box.y + box.h / 2
-        source = cairo.LinearGradient(centre_x - cos * offset, centre_y - sin * offset,
-                                      centre_x + cos * offset, centre_y + sin * offset)
+        center_x, center_y = box.x + box.w / 2, box.y + box.h / 2
+        source = cairo.LinearGradient(center_x - cos * offset, center_y - sin * offset,
+                                      center_x + cos * offset, center_y + sin * offset)
         source.add_color_stop_rgb(0, *_rgb(shape.fill))
-        source.add_color_stop_rgb(1, *_rgb(colour))
+        source.add_color_stop_rgb(1, *_rgb(color))
         return source
     return cairo.SolidPattern(*_rgb(shape.fill))
 
@@ -205,7 +205,7 @@ class DesignCanvas(Gtk.DrawingArea):
                     self.pan[1] + min(height - 24, max(24, y)) - y)
 
     def show_zoom(self, *_args):
-        """100% is actual size: the canvas draws in millimetres at 96 px per inch."""
+        """100% is actual size: the canvas draws in millimeters at 96 px per inch."""
         _, _, scale = self.viewport(max(1, self.get_width()), max(1, self.get_height()))
         self.editor.zoom_readout.set_label(f'{zoom_percent(scale)}%')
 
@@ -365,8 +365,8 @@ class DesignCanvas(Gtk.DrawingArea):
             elif editor_model.shown(project, shape) and shape.kind in editor_model.POINT_EDIT_KINDS:
                 for path in shape.paths():
                     self.draw_vertices(cr, path.points, scale)
-        if editor.rotation_centre:
-            rx, ry = editor.rotation_centre
+        if editor.rotation_center:
+            rx, ry = editor.rotation_center
             cr.save()
             cr.set_source_rgb(0.12, 0.54, 0.30)
             cr.set_line_width(1.4 / scale)
@@ -660,10 +660,10 @@ class DesignCanvas(Gtk.DrawingArea):
     @staticmethod
     def draw_shadow(cr, shape):
         """Studio's Shadow, as it prints: the object's coverage, offset, in
-        the shadow colour and opacity. Only printed objects cast one."""
-        dx, dy, colour, opacity = shape.shadow
+        the shadow color and opacity. Only printed objects cast one."""
+        dx, dy, color, opacity = shape.shadow
         cr.save()
-        cr.set_source_rgba(*_rgb(colour), opacity / 100)
+        cr.set_source_rgba(*_rgb(color), opacity / 100)
         if shape.sticker:
             image = _sticker_surface(shape.sticker.png_bytes())
             (x, y), (rx, ry), _, (bx, by) = shape.frame().points

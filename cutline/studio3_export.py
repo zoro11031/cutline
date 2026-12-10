@@ -3,8 +3,8 @@
 Turns a project's objects into the shapes and styles `studio3_document.write_document` takes. Paths keep their
 cubic curves and ellipses are written as four curves, both exact through the object's rotation and flips (an affine
 map keeps a Bezier a Bezier); other objects go as the outlines Cutline cuts. What the writer cannot represent yet is
-refused by name rather than approximated: Score, a line colour that is cut on some objects and not others (Studio
-keeps cut per line colour), objects above or left of the page, and mats other than the CAMEO 12x12 and 12x24.
+refused by name rather than approximated: Score, a line color that is cut on some objects and not others (Studio
+keeps cut per line color), objects above or left of the page, and mats other than the CAMEO 12x12 and 12x24.
 """
 
 from __future__ import annotations
@@ -83,10 +83,10 @@ def outlines(shape):
     return _outline_from_paths(shape)
 
 
-def _rgba(colour, default):
-    if not colour:
+def _rgba(color, default):
+    if not color:
         return default
-    value = colour.lstrip("#")
+    value = color.lstrip("#")
     return tuple(int(value[i:i + 2], 16) / 255 for i in (0, 2, 4)) + (1.0,)
 
 
@@ -94,18 +94,18 @@ def _name(shape, index):
     return shape.name or f"{shape.kind} {index + 1}"
 
 
-def shape_problem(shape, index, cut, cut_by_colour):
-    """Why this object cannot go in a .studio3 yet, or None. `cut_by_colour` collects each line colour's cut
-    setting as objects are checked, since Studio keeps one per line colour."""
+def shape_problem(shape, index, cut, cut_by_color):
+    """Why this object cannot go in a .studio3 yet, or None. `cut_by_color` collects each line color's cut
+    setting as objects are checked, since Studio keeps one per line color."""
     if shape.action == "Score":
         return f"{_name(shape, index)} is set to Score, which Studio files cannot hold yet. Set it to Cut or None."
     box = editor_model.bounds((shape,))
     if box.x < 0 or box.y < 0:
         return f"{_name(shape, index)} reaches above or left of the page. Move it onto the page."
     key = shape.stroke.lower() or "#000000"
-    if cut_by_colour.setdefault(key, cut) != cut:
-        return (f"Objects with line colour {key} are cut and not cut. Studio keeps one setting per line colour; "
-                "give the objects that should not cut another line colour.")
+    if cut_by_color.setdefault(key, cut) != cut:
+        return (f"Objects with line color {key} are cut and not cut. Studio keeps one setting per line color; "
+                "give the objects that should not cut another line color.")
     return None
 
 
@@ -127,7 +127,7 @@ def mat_name(project):
 
 def document(project):
     """(bytes of a .studio3 document, notes on what it leaves out). Raises ExportError when it cannot be written."""
-    shapes, styles, cut_by_colour = [], [], {}
+    shapes, styles, cut_by_color = [], [], {}
     # Hidden objects and layers stay out, as on the canvas; a layer set not to cut keeps its objects, uncut.
     chosen = [(i, shape) for i, shape in enumerate(project.shapes) if editor_model.shown(project, shape)]
     no_cut = {layer.name for layer in project.layers if not layer.cut}
@@ -136,7 +136,7 @@ def document(project):
         if not geometry:
             continue
         cut = shape.action == "Cut" and shape.layer.strip() not in no_cut
-        if problem := shape_problem(shape, index, cut, cut_by_colour):
+        if problem := shape_problem(shape, index, cut, cut_by_color):
             raise ExportError(problem)
         line = _rgba(shape.stroke, (0.0, 0.0, 0.0, 1.0))
         shapes.append(geometry)

@@ -300,7 +300,7 @@ class StyleTest(unittest.TestCase):
                 write_document(one, styles=bad)
 
 
-# Studio 5.0.414's saves of STYLE_FIXTURE after Send > "Cut by Line Color", with one colour's cut switched off (cutline#6).
+# Studio 5.0.414's saves of STYLE_FIXTURE after Send > "Cut by Line Color", with one color's cut switched off (cutline#6).
 CUT_OFF_FIXTURES = {i: STYLE_FIXTURE.with_name(f"two-styled-rects-{c}-cut-off-by-studio.studio3")
                     for i, c in ((0, "blue"), (1, "red"))}
 # One black square through Send, its cut switched off (the predecessor's sample; cutline#6).
@@ -310,7 +310,7 @@ SQUARE_WRITTEN_RESAVED = STYLE_FIXTURE.with_name("one-square-written-cut-off-res
 
 
 def cut_fields(d, n=2):
-    """What a cut setting changes: the cut-settings map's mode and count, its line-colour entries and current
+    """What a cut setting changes: the cut-settings map's mode and count, its line-color entries and current
     key, each shape's cut mode, the root object's cached box and the sections Studio derives from what it cuts."""
     o = d.index(b"layer_@cnon:") - 18
     m = d[o:W._block_end(d, o)]
@@ -385,7 +385,7 @@ class CutTest(unittest.TestCase):
         self.assertEqual(sec[2], D.thumbnail_png(plain))
         self.assertEqual(read_document(d), read_document(write_document(self.shapes, styles=STYLES)))
 
-    def test_shapes_sharing_a_line_colour_must_agree_on_cut(self):
+    def test_shapes_sharing_a_line_color_must_agree_on_cut(self):
         red = W.Style(line_rgba=(1, 0, 0, 1))
         with self.assertRaises(Studio3Error):
             write_document(self.shapes, styles=[red, dataclasses.replace(red, cut=False)])

@@ -14,7 +14,7 @@ and it finds them but the cut lands somewhere else.
 
 Mark geometry is taken from Silhouette Card Maker's `page_manager.py`
 (`generate_reg_mark`) and the constants in its SPECIFICATION.md.  Note that
-the prose in that specification says the 5x5 mm square is *centred* on the
+the prose in that specification says the 5x5 mm square is *centered* on the
 inset, while its own code places the square's **corner** there
 (`Rectangle((inset, paper_height - inset - 5), 5, 5)` in matplotlib's
 lower-left-origin coordinates).  The code wins: it is what the published
@@ -73,7 +73,7 @@ class Ell:
     thickness: float
 
     def arms(self) -> tuple[tuple[float, float, float, float], ...]:
-        """The two arms as (x1, y1, x2, y2) centre-lines.
+        """The two arms as (x1, y1, x2, y2) center-lines.
 
         SCM shortens each arm by half the line thickness so that the two arms
         meet flush at the corner instead of overshooting by a half-width.
@@ -242,7 +242,7 @@ def for_grid(grid: Grid, inset_mm: float = DEFAULT_INSET_MM,
     """Marks sized for a grid, defaulting the arm to the longest that clears.
 
     `Grid.max_mark_length_mm` is a per-engine estimate and only the Card
-    Maker engine computes it the way the corner rule works. The centred-grid
+    Maker engine computes it the way the corner rule works. The centered-grid
     engine reported the slack to the nearer edge, which on an eight-up
     landscape sheet is an arm long enough to sit *on top of* four cards -
     the marks and the grid both want the same corners, so an estimate that
@@ -267,7 +267,7 @@ def for_grid(grid: Grid, inset_mm: float = DEFAULT_INSET_MM,
                      thickness_mm, pattern, insets_mm=insets_mm)
 
     best = None
-    # Quarter-millimetre steps: finer than the sensor cares about, and the
+    # Quarter-millimeter steps: finer than the sensor cares about, and the
     # whole search is still a few dozen cheap tests.
     step = 0.25
     candidate = MIN_LENGTH_MM
@@ -330,7 +330,7 @@ def collisions(grid: Grid, mk: Marks, bleed_mm: float = 0.0,
 # bottom-left L registration mark, and the machine can confuse the two", and
 # `create_pdf.py --skip N` exists to leave that slot empty instead. Measuring
 # its own layouts, the offending card clears the mark's corner zone by about
-# 1.3 mm. So the threshold below is a judgement call, set well above the
+# 1.3 mm. So the threshold below is a judgment call, set well above the
 # distance that is known to fail and below anything that would flag a layout
 # with real room. This measures proximity; it does not establish that every
 # nearby card needs covering. The documented workaround is bottom-left only.

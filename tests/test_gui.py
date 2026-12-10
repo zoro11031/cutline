@@ -558,7 +558,7 @@ class TestDesignWorkspace(unittest.TestCase):
             win.design.open_path(package)
             self.assertEqual(win.design.project.layers, project.layers, "Design's Open takes a .2mf")
 
-    def test_colour_groups_travel_in_a_2mf_and_come_back(self):
+    def test_color_groups_travel_in_a_2mf_and_come_back(self):
         from cutline import actions
         win = self.make_window()
         project = editor_model.Project(279.4, 215.9, (
@@ -574,7 +574,7 @@ class TestDesignWorkspace(unittest.TestCase):
             red = next(key for key in rows if 'ff0000' in key)
             names = [rows[red].get_model().get_string(i) for i in range(rows[red].get_model().get_n_items())]
             rows[red].set_selected(names.index('Cardstock'))
-            saved = Path(folder, 'colours.2mf')
+            saved = Path(folder, 'colors.2mf')
             with mock.patch.object(gui, 'save_file', lambda parent, title, name, chosen: chosen(str(saved))):
                 win.on_save_package()
             win.forget_sent_design()
@@ -1096,14 +1096,14 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertEqual(design.selected_indices(), (0,))
 
         design.change_history(design.history.undo)
-        design.centre_check.set_active(True)
-        self.assertEqual(design.rotation_centre, (40, 45))
-        design.rotation_centre = (30, 40)
+        design.center_check.set_active(True)
+        self.assertEqual(design.rotation_center, (40, 45))
+        design.rotation_center = (30, 40)
         controls['buttons']['+90°'].emit('clicked')
         self.assertEqual(design.project.shapes, transforms.rotate_by(shapes, (0,), 90, (30, 40)))
         design.refresh_objects(())
-        self.assertIsNone(design.rotation_centre)
-        self.assertFalse(design.centre_check.get_active())
+        self.assertIsNone(design.rotation_center)
+        self.assertFalse(design.center_check.get_active())
 
         locked = (editor_model.Shape('Rectangle', 30, 40, 20, 10, locked=True),)
         design.history = editor_model.History(editor_model.Project(215.9, 279.4, locked))
@@ -1623,7 +1623,7 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertEqual([shape.kind for shape in design.project.shapes], ['Ellipse'])
 
     def test_image_menu_places_an_image(self):
-        """PASSES ON BASE: pins existing behaviour. Image ▸ Place Image… is the only button-style way to place an
+        """PASSES ON BASE: pins existing behavior. Image ▸ Place Image… is the only button-style way to place an
         image since the unused button went (#22), and no test reached it through the menu."""
         from cutline import editor_model
 
@@ -2978,7 +2978,7 @@ class TestDesignWorkspace(unittest.TestCase):
             x, y, scale = canvas.viewport(700, 450)
             self.assertAlmostEqual(x + location[0] * scale, anchor[0])
             self.assertAlmostEqual(y + location[1] * scale, anchor[1])
-            # 100% is actual size: millimetres at 96 px per inch.
+            # 100% is actual size: millimeters at 96 px per inch.
             self.assertEqual(design.zoom_readout.get_label(), f'{round(scale * 25.4 / 96 * 100)}%')
             design.fit(None)
             _, _, fitted = canvas.viewport(700, 450)
@@ -3786,9 +3786,9 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertIs(win.active_job, original_job)
         self.assertEqual(win.active_job.settings.force, 25)
 
-        # Cancelling state
+        # Canceling state
         control.cancel()
-        self.assertEqual(control.state, "cancelling")
+        self.assertEqual(control.state, "canceling")
         win.update_send_actions()
         self.assertEqual(win.cancel_cut.get_label(), "Stopping…")
         self.assertFalse(win.cancel_cut.get_sensitive())
@@ -3928,7 +3928,7 @@ class TestDesignWorkspace(unittest.TestCase):
             # Transform origin rotates square around top-left corner.
             design.set_selection((1,))
             design.set_rotation_origin(0, 0)
-            self.assertEqual(design.rotation_centre, (square.x, square.y))
+            self.assertEqual(design.rotation_center, (square.x, square.y))
             design.transform_objects('right')
             rotated = design.project.shapes[1]
             self.assertEqual(rotated.rotation, 90)
@@ -4045,10 +4045,10 @@ class TestDesignWorkspace(unittest.TestCase):
                 design.open_panel('replicate')
             present.assert_called_once()
 
-            # Interactive 3x3 Origin Grid updates rotation centre.
+            # Interactive 3x3 Origin Grid updates rotation center.
             design.origin_cells[(0.0, 0.0)].emit('clicked')
-            self.assertIsNotNone(design.rotation_centre)
-            self.assertAlmostEqual(design.rotation_centre[0], design.project.shapes[0].x, places=3)
+            self.assertIsNotNone(design.rotation_center)
+            self.assertAlmostEqual(design.rotation_center[0], design.project.shapes[0].x, places=3)
 
             # Inline rename + direct lock toggle.
             design.commit_inline_name(0, 'Card One')

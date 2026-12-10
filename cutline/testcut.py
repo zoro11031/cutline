@@ -23,7 +23,7 @@ Two deliberate choices:
   you are about to cut with, not an approximation of it.
 
 The settings that come out of this are the only ones in the project that may
-be labelled `origin: "measured"`.
+be labeled `origin: "measured"`.
 """
 
 from __future__ import annotations

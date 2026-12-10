@@ -1,4 +1,4 @@
-"""Filled path operations in millimetres, using the GEOS C API."""
+"""Filled path operations in millimeters, using the GEOS C API."""
 
 from contextlib import ExitStack
 from ctypes import CDLL, POINTER, byref, c_byte, c_char_p, c_double, c_int, c_uint, c_void_p, cast
@@ -165,7 +165,7 @@ def modify(operation, shapes, *, distance=0, join="corner"):
             collection = context.geom("GEOSGeoJSONReader_readGeometry", context.reader, data)
             result = context.geom("GEOSUnaryUnion", collection)
         elif operation == "Offset":
-            # GEOS join styles: 1 round, 2 mitre. Studio's Offset offers Corner and Round.
+            # GEOS join styles: 1 round, 2 miter. Studio's Offset offers Corner and Round.
             result = context.geom("GEOSBufferWithStyle", regions[0], distance, 8, 1, 1 if join == "round" else 2, 5.0)
         else:
             function = {"Subtract": "GEOSDifference", "Intersect": "GEOSIntersection"}[operation]

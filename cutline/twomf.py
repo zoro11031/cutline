@@ -337,7 +337,7 @@ def from_send(project, studio3, mode, rows, edited, cutter):
     """What Save Design and Material packs, as Send shows it now: (studio3, materials, project, send).
 
     `rows` are Send's groups {key: (on, material, holder, order)} for `mode`. A design's layers take their
-    group's material, holder, on/off and order; groups by line or fill colour (or by layer in a Studio3
+    group's material, holder, on/off and order; groups by line or fill color (or by layer in a Studio3
     file) travel as `send`. `edited` is the selected material with Send's edits, packed first so it wins over
     the saved copy of the same name. A design also gets a Studio3 document beside its project when one can be
     written, so releases that read only Studio3 still open it."""

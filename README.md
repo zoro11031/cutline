@@ -15,7 +15,7 @@ own projects. It's a hobby project, and I'm sharing it so others can use it too.
   files.
 - Save a design with its materials and cut settings as one `.2mf` file, and
   export a design as a Silhouette Studio `.studio3`. Opening a `.2mf` adds
-  its materials and brings back how each layer or colour cuts.
+  its materials and brings back how each layer or color cuts.
 
 ![Eight-card sheet with one card selected in Design](screenshots/design-workspace.png)
 

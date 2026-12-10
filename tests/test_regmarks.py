@@ -22,7 +22,7 @@ class TestMarkPlacement(unittest.TestCase):
         self.assertEqual(len(self.mk.ells), 2)
 
     def test_the_square_corner_sits_on_the_inset(self):
-        # SCM's prose says the square is centred on the inset; its code puts
+        # SCM's prose says the square is centered on the inset; its code puts
         # the square's corner there, and the code is what the published
         # templates were cut against.
         s = self.mk.square
@@ -140,7 +140,7 @@ class TestClearance(unittest.TestCase):
 
         `Grid.max_mark_length_mm` is a per-engine estimate and only the
         Card Maker engine computes it the way the corner rule works; the
-        centred-grid engine's version put 11.2 mm arms on top of four cards
+        centered-grid engine's version put 11.2 mm arms on top of four cards
         on an eight-up sheet. The arm is now the longest that actually
         clears with one card gap to spare.
         """
@@ -167,7 +167,7 @@ class TestClearance(unittest.TestCase):
 
         SCM's table gives 8.04 mm for Letter eight-up and 9.40 mm for A4.
         This searches rather than reproducing their formula, so landing
-        inside a quarter-millimetre of both is a real cross-check of the
+        inside a quarter-millimeter of both is a real cross-check of the
         rule rather than of the arithmetic.
         """
         for sheet, published in (("Letter", 8.04), ("A4", 9.40)):
@@ -177,7 +177,7 @@ class TestClearance(unittest.TestCase):
                 self.assertAlmostEqual(mk.length_mm, published, delta=0.3)
 
     def test_both_engines_choose_the_same_arm_for_the_same_sheet(self):
-        """The centred and Card Maker eight-up grids are the same
+        """The centered and Card Maker eight-up grids are the same
         grid to within rounding, so they must get the same marks."""
         from cutline import config
         for sheet in ("Letter", "A4"):

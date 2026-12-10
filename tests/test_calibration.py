@@ -265,7 +265,7 @@ class TestSheets(unittest.TestCase):
         per_cross = len(ticks) // 8
         self.assertEqual(len(ticks), per_cross * 8)
         offsets = [offset for offset, _ in calibration.ruler_ticks()]
-        # Both sides of Studio's ±2 mm range at every half millimetre, then whole ones to ±5.
+        # Both sides of Studio's ±2 mm range at every half millimeter, then whole ones to ±5.
         for wanted in (-5, -2, -1.5, -0.5, 1.5, 2, 5):
             self.assertIn(wanted, offsets)
         self.assertNotIn(-3.5, offsets)

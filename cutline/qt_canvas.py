@@ -111,7 +111,7 @@ class SheetView(QGraphicsView):
         self.setAccessibleName("Sheet preview")
 
     def actual_percent(self):
-        """100% is actual size: scene units are millimetres."""
+        """100% is actual size: scene units are millimeters."""
         return zoom_percent(self.transform().m11(), self.logicalDpiX())
 
     def fit(self):

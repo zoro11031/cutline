@@ -16,7 +16,7 @@ class UpdateDialog(QDialog):
     def __init__(self, window):
         super().__init__(window)
         self.window = window
-        self.cancelled = Event()
+        self.canceled = Event()
         self.running = False
         self.setWindowTitle("Cutline Updates")
         self.setMinimumWidth(360)
@@ -49,14 +49,14 @@ class UpdateDialog(QDialog):
 
     def reject(self):
         if self.running:
-            self.cancelled.set()
+            self.canceled.set()
         super().reject()
 
     def run(self, message, work, done):
         if self.running:
             return
         self.running = True
-        self.cancelled.clear()
+        self.canceled.clear()
         self.status.setText(message)
         self.primary.setEnabled(False)
 
@@ -73,7 +73,7 @@ class UpdateDialog(QDialog):
         self.run("Checking for updates…", lambda: windows_update.check(__version__), self.checked)
 
     def checked(self, release, error):
-        if self.cancelled.is_set():
+        if self.canceled.is_set():
             return
         self.update_release = release
         self.action = self.check
@@ -93,13 +93,13 @@ class UpdateDialog(QDialog):
         self.progress.show()
         self.close_button.setText("Cancel Download")
         self.run("Downloading update…", lambda: windows_update.download(
-            release, self.cache, self.cancelled,
+            release, self.cache, self.canceled,
             lambda received: self.progress_changed.emit(received * 100 // release.size)),
             self.downloaded)
 
     def downloaded(self, path, error):
         if error or path is None:
-            self.status.setText(f"Couldn’t download the update. {error}" if error else "Download cancelled.")
+            self.status.setText(f"Couldn’t download the update. {error}" if error else "Download canceled.")
             return
         self.path = path
         self.status.setText(f"Cutline {self.update_release.version} is ready to install.")
@@ -112,7 +112,7 @@ class UpdateDialog(QDialog):
             self.path, self.update_release), self.verified)
 
     def verified(self, valid, error):
-        if self.cancelled.is_set():
+        if self.canceled.is_set():
             return
         if not valid or error:
             self.status.setText("The installer could not be verified. Download it again.")

@@ -129,8 +129,8 @@ def from_clicks(points, *, closed, smooth=True) -> Nodes:
     handles = []
     for i, p in enumerate(points):
         if not closed and i in (0, count - 1):
-            neighbour = points[1] if i == 0 else points[-2]
-            tx, ty = (neighbour[0] - p[0], neighbour[1] - p[1]) if i == 0 else (p[0] - neighbour[0], p[1] - neighbour[1])
+            neighbor = points[1] if i == 0 else points[-2]
+            tx, ty = (neighbor[0] - p[0], neighbor[1] - p[1]) if i == 0 else (p[0] - neighbor[0], p[1] - neighbor[1])
             tx, ty = tx / 3, ty / 3
         else:
             before, after = points[(i - 1) % count], points[(i + 1) % count]
@@ -308,7 +308,7 @@ def smooth(nodes, i):
         after = nodes.points[(i + 1) % count] if nodes.closed or i < count - 1 else p
         dx, dy = (after[0] - before[0]) / 6, (after[1] - before[1]) / 6
         if not dx and not dy:
-            raise ValueError("This point has no neighbours to smooth between.")
+            raise ValueError("This point has no neighbors to smooth between.")
         a, b = (p[0] - dx, p[1] - dy), (p[0] + dx, p[1] + dy)
     else:
         dx, dy = b[0] - a[0], b[1] - a[1]
@@ -410,14 +410,14 @@ def stretch_selection(shapes, indices, anchor, axis, factor):
         if quarter in (0, 90):
             frame_axis = axis if quarter == 0 else 1 - axis
             size = "width" if frame_axis == 0 else "height"
-            centre = (shape.x + shape.width / 2, shape.y + shape.height / 2)
-            moved = anchor[axis] + (centre[axis] - anchor[axis]) * factor
+            center = (shape.x + shape.width / 2, shape.y + shape.height / 2)
+            moved = anchor[axis] + (center[axis] - anchor[axis]) * factor
             new_size = getattr(shape, size) * factor
             changes = {size: new_size}
-            other_centre = list(centre)
-            other_centre[axis] = moved
-            changes["x"] = other_centre[0] - (new_size if size == "width" else shape.width) / 2
-            changes["y"] = other_centre[1] - (new_size if size == "height" else shape.height) / 2
+            other_center = list(center)
+            other_center[axis] = moved
+            changes["x"] = other_center[0] - (new_size if size == "width" else shape.width) / 2
+            changes["y"] = other_center[1] - (new_size if size == "height" else shape.height) / 2
             stretched = replace(shape, **changes)
         elif editable(shape):
             n = nodes(shape)

@@ -528,7 +528,7 @@ def _legible(preferred, background):
 
 
 def _dimmest_legible(text, background, minimum=4.6):
-    """The colour nearest the background, on the line toward the text, that
+    """The color nearest the background, on the line toward the text, that
     still reads at the minimum contrast. Disabled controls stay legible but
     look clearly different from enabled ones; a fixed mix toward the text
     left them nearly identical on a high-contrast theme."""
@@ -547,7 +547,7 @@ def _dimmest_legible(text, background, minimum=4.6):
 def _control_edge(surface, text):
     """An outline between the surface and its text, just far enough toward
     the text to reach the 3:1 that a control's boundary needs. A theme's
-    own `mid` colour falls well short of that in many dark palettes."""
+    own `mid` color falls well short of that in many dark palettes."""
     for amount in (0.45, 0.55, 0.65, 0.8, 1.0):
         edge = QColor.fromRgbF(*(a + (b - a) * amount for a, b in zip(surface.getRgbF()[:3], text.getRgbF()[:3])))
         if _contrast(edge, surface) >= 3:
@@ -556,7 +556,7 @@ def _control_edge(surface, text):
 
 
 def _card_surface(base, text):
-    """A card a step off the field colour, so fields drawn in `base` read as
+    """A card a step off the field color, so fields drawn in `base` read as
     fields inside it in light and dark themes alike."""
     step = 0.035 if base.lightnessF() > 0.5 else 0.07
     return QColor.fromRgbF(*(a + (b - a) * step for a, b in zip(base.getRgbF()[:3], text.getRgbF()[:3])))
@@ -1825,14 +1825,14 @@ class Inspector(QFrame):
         return header + self.pages.widget().sizeHint().height() + 6
 
 
-# Studio's basic colour menu, a plain palette that reads on screen and in print.
+# Studio's basic color menu, a plain palette that reads on screen and in print.
 BASIC_COLORS = ("#000000", "#595959", "#a6a6a6", "#ffffff", "#d0202e", "#f26b1d", "#f7c600", "#3fa34d",
                 "#1f6f3a", "#1f8fd1", "#244b9a", "#6b3fa0", "#d23c8f", "#8b5a2b", "#00a99d", "#e0313f")
 
 
 class ColorSwatch(QToolButton):
-    """A colour well: the current colour (hatched when clear) with Studio's
-    basic colours, Clear, Pick from Canvas and More Colors in its menu."""
+    """A color well: the current color (hatched when clear) with Studio's
+    basic colors, Clear, Pick from Canvas and More Colors in its menu."""
 
     picked = Signal(str)
     pick_from_canvas = Signal()

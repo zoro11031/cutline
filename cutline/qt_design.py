@@ -33,7 +33,7 @@ from .qt_controls import (ColorSwatch, DesignIconButton, DockPanel, Inspector, O
                           footer_bar_widget, icon_outline, rail_scroll, ribbon_button, set_choices, styled_label,
                           workspace_header, workspace_layout)
 
-FILL_KINDS = {"colour": "Color", "gradient": "Gradient", "pattern": "Pattern"}
+FILL_KINDS = {"color": "Color", "gradient": "Gradient", "pattern": "Pattern"}
 DESIGN_FILTER = ("Designs (*.scc-template *.2mf *.2MF);;"
                  "Artwork (*.svg *.SVG *.dxf *.DXF *.studio3 *.STUDIO3 *.pdf *.PDF *.ai *.AI *.eps *.EPS)")
 ACTION_LABELS = {"Cut": "Cut", "Score": "Score", "None": "None (not cut)"}
@@ -350,26 +350,26 @@ class CommandStrip(QFrame):
 
 
 class ElidedLabel(QLabel):
-    """A label that elides in the middle. With ``centre_on`` set, the text is
-    centred on that widget (the header) rather than on the label, and moves
+    """A label that elides in the middle. With ``center_on`` set, the text is
+    centerd on that widget (the header) rather than on the label, and moves
     only as far as the label's own space allows."""
 
-    centre_on = None
+    center_on = None
 
     def shown_text(self):
         return self.fontMetrics().elidedText(self.text(), Qt.TextElideMode.ElideMiddle, self.width())
 
     def text_rect(self):
-        """Where centred text is drawn, in the label's coordinates."""
+        """Where centerd text is drawn, in the label's coordinates."""
         width = self.fontMetrics().horizontalAdvance(self.shown_text())
-        centre = self.mapFrom(self.centre_on, QPoint(self.centre_on.width() // 2, 0)).x()
-        left = max(0, min(self.width() - width, centre - width // 2))
+        center = self.mapFrom(self.center_on, QPoint(self.center_on.width() // 2, 0)).x()
+        left = max(0, min(self.width() - width, center - width // 2))
         return QRect(left, 0, width, self.height())
 
     def paintEvent(self, event):
         painter = QPainter(self)
         painter.setPen(self.palette().windowText().color())
-        if self.centre_on is None:
+        if self.center_on is None:
             painter.drawText(self.rect(), self.alignment(), self.shown_text())
         else:
             painter.drawText(self.text_rect(), Qt.AlignmentFlag.AlignCenter, self.shown_text())
@@ -448,7 +448,7 @@ def _pattern_pixmap(encoded):
 
 
 def fill_brush(shape):
-    """The fill as it prints: a colour, Studio's linear gradient (0° runs left
+    """The fill as it prints: a color, Studio's linear gradient (0° runs left
     to right), or a pattern tiled from the shape's top-left corner."""
     box = model.bounds((shape,))
     if shape.pattern:
@@ -459,27 +459,27 @@ def fill_brush(shape):
         brush.setTransform(QTransform(scale, 0, 0, scale, box.x, box.y))
         return brush
     if shape.gradient:
-        colour, angle = shape.gradient
+        color, angle = shape.gradient
         cos, sin = math.cos(math.radians(angle)), math.sin(math.radians(angle))
         corners = [(x * cos + y * sin, (x, y)) for x in (box.x, box.x2) for y in (box.y, box.y2)]
         low, high = min(corners)[0], max(corners)[0]
-        centre_x, centre_y = box.x + box.w / 2, box.y + box.h / 2
+        center_x, center_y = box.x + box.w / 2, box.y + box.h / 2
         offset = (high - low) / 2
-        gradient = QLinearGradient(centre_x - cos * offset, centre_y - sin * offset,
-                                   centre_x + cos * offset, centre_y + sin * offset)
+        gradient = QLinearGradient(center_x - cos * offset, center_y - sin * offset,
+                                   center_x + cos * offset, center_y + sin * offset)
         gradient.setColorAt(0, QColor(shape.fill))
-        gradient.setColorAt(1, QColor(colour))
+        gradient.setColorAt(1, QColor(color))
         return QBrush(gradient)
     return QBrush(QColor(shape.fill))
 
 
 @lru_cache(maxsize=8)
-def _shadow_pixmap(png, colour):
-    """A placed image's coverage in one colour: its shadow on the canvas."""
+def _shadow_pixmap(png, color):
+    """A placed image's coverage in one color: its shadow on the canvas."""
     image = QImage.fromData(png, "PNG").convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)
     painter = QPainter(image)
     painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceIn)
-    painter.fillRect(image.rect(), QColor(colour))
+    painter.fillRect(image.rect(), QColor(color))
     painter.end()
     return QPixmap.fromImage(image)
 
@@ -520,7 +520,7 @@ class Canvas(SheetView):
         self.space = False
         self.dragging = False
         self.sampling = None        # "stroke" or "fill" while Pick from Canvas waits for a click
-        self.rotation_centre = None  # Studio's centre of rotation (O), in page mm
+        self.rotation_center = None  # Studio's center of rotation (O), in page mm
         self.guide_drag = None       # (guide index or None for a new one, "h" or "v")
         self.guide_preview = None    # (orient, position) while a guide is dragged
         self.last_selected = None
@@ -533,7 +533,7 @@ class Canvas(SheetView):
 
     # ---- painting -----------------------------------------------------------
     def px(self, pixels):
-        """A length in scene millimetres that looks `pixels` wide on screen."""
+        """A length in scene millimeters that looks `pixels` wide on screen."""
         return pixels / max(0.02, self.transform().m11())
 
     def rotation_handle(self):
@@ -576,7 +576,7 @@ class Canvas(SheetView):
         painter.restore()
 
     def paint_guides(self, painter):
-        """Centre of rotation, crosshairs and edge rulers, over everything else."""
+        """Center of rotation, crosshairs and edge rulers, over everything else."""
         scale = self.transform().m11()
         if self.guide_preview is not None:
             orient, position = self.guide_preview
@@ -590,8 +590,8 @@ class Canvas(SheetView):
             else:
                 painter.drawLine(QPointF(position, 0), QPointF(position, project.height))
             painter.restore()
-        if self.rotation_centre:
-            x, y = self.rotation_centre
+        if self.rotation_center:
+            x, y = self.rotation_center
             painter.save()
             painter.setPen(pen("#1f8a4c", 1.4 / scale))
             painter.setBrush(Qt.BrushStyle.NoBrush)
@@ -738,7 +738,7 @@ class Canvas(SheetView):
         return selection[0], path_edit.nodes(shape)
 
     def paint_nodes(self, painter):
-        """Studio's Point Editing view: grey points, the chosen one white, its
+        """Studio's Point Editing view: gray points, the chosen one white, its
         segment in bold red, and blue handles on curved segments."""
         found = self.edited_nodes()
         if not found:
@@ -960,10 +960,10 @@ class Canvas(SheetView):
 
     def draw_shadow(self, scene, shape):
         """Studio's Shadow, as it prints: the object's coverage, offset, in
-        the shadow colour and opacity. Only printed objects cast one."""
-        dx, dy, colour, opacity = shape.shadow
+        the shadow color and opacity. Only printed objects cast one."""
+        dx, dy, color, opacity = shape.shadow
         if shape.sticker:
-            pixmap = _shadow_pixmap(shape.sticker.png_bytes(), colour)
+            pixmap = _shadow_pixmap(shape.sticker.png_bytes(), color)
             (x, y), (rx, ry), _, (bx, by) = shape.frame().points
             item = scene.addPixmap(pixmap)
             item.setTransform(QTransform((rx - x) / pixmap.width(), (ry - y) / pixmap.width(),
@@ -976,7 +976,7 @@ class Canvas(SheetView):
                 for px, py in path.points[1:]:
                     outline.lineTo(px + dx, py + dy)
                 outline.closeSubpath()
-            item = scene.addPath(outline, QPen(Qt.PenStyle.NoPen), QBrush(QColor(colour)))
+            item = scene.addPath(outline, QPen(Qt.PenStyle.NoPen), QBrush(QColor(color)))
         else:
             return
         item.setOpacity(opacity / 100)
@@ -1036,17 +1036,17 @@ class Canvas(SheetView):
         return round(start[0] + length * math.cos(angle), 4), round(start[1] + length * math.sin(angle), 4)
 
     # ---- mouse --------------------------------------------------------------
-    def set_rotation_centre(self, on):
+    def set_rotation_center(self, on):
         if on:
             selection = self.design.selection()
             if selection:
                 box = model.bounds(self.design.project.shapes[i] for i in selection)
-                self.rotation_centre = (box.x + box.w / 2, box.y + box.h / 2)
+                self.rotation_center = (box.x + box.w / 2, box.y + box.h / 2)
             else:
                 project = self.design.project
-                self.rotation_centre = (project.width / 2, project.height / 2)
+                self.rotation_center = (project.width / 2, project.height / 2)
         else:
-            self.rotation_centre = None
+            self.rotation_center = None
         self.viewport().update()
 
     def begin_trace_area(self):
@@ -1149,8 +1149,8 @@ class Canvas(SheetView):
         radius = None if shift else self.radius_handle()
         scale_anchor = handle.opposite_corner(point) if handle else None
         side = handle.side_at(point) if handle else None
-        if self.rotation_centre and math.dist(self.rotation_centre, point) <= self.px(7):
-            self.edit = "centre"
+        if self.rotation_center and math.dist(self.rotation_center, point) <= self.px(7):
+            self.edit = "center"
         elif radius and math.dist(radius, point) <= self.px(6):
             self.edit = "radius"
         elif handle and handle.hit(point):
@@ -1169,7 +1169,7 @@ class Canvas(SheetView):
             self.edit = self.rotation = self.scale_anchor = None
             self.design.message(model.LOCKED_MESSAGE, level="warning")
             return
-        if self.edit in ("rotate", "scale", "stretch", "radius", "centre"):
+        if self.edit in ("rotate", "scale", "stretch", "radius", "center"):
             self.setCursor(Qt.CursorShape.ClosedHandCursor)
 
     def begin_node_edit(self):
@@ -1275,8 +1275,8 @@ class Canvas(SheetView):
     def update_drag(self, point, *, snap=False, alt=False):
         base = self.design.history.current.shapes
         delta = point - self.start
-        if self.edit == "centre":
-            self.rotation_centre = self.point(point)
+        if self.edit == "center":
+            self.rotation_center = self.point(point)
             self.viewport().update()
             return
         if self.edit == "trace-area":
@@ -1284,15 +1284,15 @@ class Canvas(SheetView):
             self.redraw()
             return
         if self.edit == "rotate" and self.rotation:
-            centre = self.rotation_centre or self.rotation.center
-            if self.rotation_centre:
-                angle = design_tools.turn_angle(centre, (self.start.x(), self.start.y()), (point.x(), point.y()),
+            center = self.rotation_center or self.rotation.center
+            if self.rotation_center:
+                angle = design_tools.turn_angle(center, (self.start.x(), self.start.y()), (point.x(), point.y()),
                                                 snap=snap)
             else:
                 angle = self.rotation.angle((self.start.x(), self.start.y()), (point.x(), point.y()), snap=snap)
             if angle is not None:
                 try:
-                    self.draft = model.rotate_selection(base, self.active, angle, center=centre)
+                    self.draft = model.rotate_selection(base, self.active, angle, center=center)
                 except ValueError:
                     self.draft, self.angle = None, 0
                 else:
@@ -1459,7 +1459,7 @@ class Canvas(SheetView):
         if self.edit == "trace-area":
             self.finish_trace_area()
             return
-        if self.edit == "centre":
+        if self.edit == "center":
             self.cancel()
             self.viewport().update()
             return
@@ -1554,7 +1554,7 @@ class Canvas(SheetView):
         self.design.add_shape(shape)
 
     def cancel(self):
-        if self.edit in ("rotate", "scale", "stretch", "radius", "centre"):
+        if self.edit in ("rotate", "scale", "stretch", "radius", "center"):
             self.unsetCursor()
         self.rotation, self.angle = None, 0
         self.scale_anchor = None
@@ -1639,7 +1639,7 @@ class Canvas(SheetView):
                                             x * distance, y * distance), editor.selection())
             return
         if event.modifiers() == Qt.KeyboardModifier.NoModifier and event.key() == Qt.Key.Key_O:
-            editor.centre_check.toggle()
+            editor.center_check.toggle()
             return
         if event.modifiers() == Qt.KeyboardModifier.NoModifier and event.key() in WORKSPACE_KEYS:
             editor.tool.setCurrentIndex(WORKSPACE_KEYS[event.key()])
@@ -1719,8 +1719,8 @@ class Design(QWidget):
         title_row.addWidget(self.save_state)
         header, self.menu_bar, self.design_workspace, self.send_workspace = workspace_header(
             self, lambda: self.canvas.setFocus(), open_send, active="Design", document=document)
-        # On the window's centre, not the centre of the gap between the menus and the switch.
-        self.document_title.centre_on = header
+        # On the window's center, not the center of the gap between the menus and the switch.
+        self.document_title.center_on = header
         body.addWidget(header)
         new = self.command("New", self.new_project, QKeySequence.StandardKey.New)
         open_file = self.command("Open…", self.open_project, QKeySequence.StandardKey.Open)
@@ -1810,7 +1810,7 @@ class Design(QWidget):
         self.status.setWordWrap(True)
         self.status.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         footer.addWidget(self.status, 1)
-        # View state people change while working: labelled, in the status
+        # View state people change while working: labeled, in the status
         # bar, as in Inkscape and Affinity. The rest is under View → Show.
         self.option_snap = QCheckBox("Snap")
         self.option_snap.setToolTip("Snap to the grid")
@@ -2709,7 +2709,7 @@ class Design(QWidget):
             return
         kind = self.fill_kind.currentData()
         shapes = [self.project.shapes[i] for i in self.selection()]
-        if kind == "colour":
+        if kind == "color":
             self.change_selected(gradient=(), pattern=())
         elif kind == "gradient":
             start = next((shape.fill for shape in shapes if shape.fill), "#000000")
@@ -2760,7 +2760,7 @@ class Design(QWidget):
                                      self.shadow_color.color or "#000000", int(self.shadow_opacity.value())))
 
     def text_button_row(self, panel, *specs, columns=4):
-        """Small labelled buttons in rows, as Studio's panel presets."""
+        """Small labeled buttons in rows, as Studio's panel presets."""
         made = {}
         for start in range(0, len(specs), columns):
             widgets = []
@@ -2945,17 +2945,17 @@ class Design(QWidget):
         panel.layout_.addWidget(styled_label("Rotate", role="dockSection"))
         self.rotate_buttons = self.text_button_row(panel, *(
             (f"{value:+g}°", lambda value=value: self.apply_transform(
-                transforms.rotate_by, value, self.canvas.rotation_centre)) for value in (-90, -45, 45, 90, 180)),
+                transforms.rotate_by, value, self.canvas.rotation_center)) for value in (-90, -45, 45, 90, 180)),
             columns=5)
         self.rotate_by = QDoubleSpinBox(decimals=2, minimum=-360, maximum=360, singleStep=5)
         self.rotate_by.setAccessibleName("Rotate By (°)")
         self.rotate_by_button = self.dock_button("Rotate By", lambda: self.apply_transform(
-            transforms.rotate_by, self.rotate_by.value(), self.canvas.rotation_centre))
+            transforms.rotate_by, self.rotate_by.value(), self.canvas.rotation_center))
         panel.row(self.rotate_by, self.rotate_by_button)
-        self.centre_check = QCheckBox("Center of rotation (O)")
-        self.centre_check.setToolTip("Show a crosshair you can drag; rotations turn about it.")
-        self.centre_check.toggled.connect(self.canvas.set_rotation_centre)
-        panel.row(self.centre_check)
+        self.center_check = QCheckBox("Center of rotation (O)")
+        self.center_check.setToolTip("Show a crosshair you can drag; rotations turn about it.")
+        self.center_check.toggled.connect(self.canvas.set_rotation_center)
+        panel.row(self.center_check)
         scale = panel.form("Scale")
         self.scale_buttons = self.text_button_row(panel, *(
             (f"{value}%", lambda value=value: self.apply_transform(transforms.scale_by, value))
@@ -2984,8 +2984,8 @@ class Design(QWidget):
         shapes = [self.project.shapes[i] for i in self.selection()]
         if shapes:
             box = model.bounds(shapes)
-            self.centre_check.setChecked(True)
-            self.canvas.rotation_centre = (box.x + box.w * x, box.y + box.h * y)
+            self.center_check.setChecked(True)
+            self.canvas.rotation_center = (box.x + box.w * x, box.y + box.h * y)
             self.canvas.redraw()
 
     def align_panel(self, panel):
@@ -3279,7 +3279,7 @@ class Design(QWidget):
         # one panel holds the layers with their objects nested in them.
         header.addWidget(styled_label("Layers", role="panelTitle"))
         header.addStretch(1)
-        # Labelled, so the button that makes layers stands out among the icon-only ones.
+        # Labeled, so the button that makes layers stands out among the icon-only ones.
         self.new_layer_button = ribbon_button(COMMAND_ICONS["new_layer"], lambda: self.change_layers(self.new_layer),
                                               tip="New Layer: added on top; new objects go on it")
         header.addWidget(self.new_layer_button)
@@ -3601,7 +3601,7 @@ class Design(QWidget):
         command(rotate, "Right", lambda: self.rotate_page(True))
         units_menu = view.addMenu("Units")
         self.unit_actions = {}
-        for key, title in (("mm", "Millimetres (mm)"), ("in", "Inches (in)")):
+        for key, title in (("mm", "Millimeters (mm)"), ("in", "Inches (in)")):
             action = units_menu.addAction(title, lambda u=key: self.set_unit(u))
             action.setCheckable(True)
             action.setChecked(self.unit == key)
@@ -4375,8 +4375,8 @@ class Design(QWidget):
         for hint, body in ((self.trace_hint, self.trace_body), (self.effects_hint, self.effects_body)):
             hint.setVisible(not image)
             body.setVisible(image)
-        if self.canvas.rotation_centre and not indices:
-            self.centre_check.setChecked(False)
+        if self.canvas.rotation_center and not indices:
+            self.center_check.setChecked(False)
         for widget in (self.action, self.line_color, self.line_style, self.line_width, self.fill_color):
             widget.setEnabled(bool(indices))
 
@@ -4417,7 +4417,7 @@ class Design(QWidget):
         styles = {shapes[i].line_style for i in indices}
         self.line_style.setCurrentIndex(self.line_style.findData(styles.pop()) if len(styles) == 1 else -1)
         self.line_width.setValue(shape.line_width_mm if shape else 0)
-        kind = "pattern" if shape and shape.pattern else "gradient" if shape and shape.gradient else "colour"
+        kind = "pattern" if shape and shape.pattern else "gradient" if shape and shape.gradient else "color"
         self.fill_kind.setCurrentIndex(self.fill_kind.findData(kind))
         self.fill_kind.setEnabled(bool(indices))
         if shape and shape.gradient:
@@ -4430,10 +4430,10 @@ class Design(QWidget):
             self.fill_form.setRowVisible(widget, shown)
         shadow = shape.shadow if shape else ()
         self.shadow_check.setChecked(bool(shadow))
-        x, y, colour, opacity = shadow or model.SHADOW_DEFAULT
+        x, y, color, opacity = shadow or model.SHADOW_DEFAULT
         self.shadow_x.setValue(x)
         self.shadow_y.setValue(y)
-        self.shadow_color.set_color(colour)
+        self.shadow_color.set_color(color)
         self.shadow_opacity.setValue(opacity)
         self.shadow_check.setEnabled(bool(indices))
         for widget in (self.shadow_x, self.shadow_y, self.shadow_color, self.shadow_opacity):

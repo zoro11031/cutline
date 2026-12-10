@@ -1,4 +1,4 @@
-"""Editable cutter shapes and versioned template projects in millimetres."""
+"""Editable cutter shapes and versioned template projects in millimeters."""
 
 from dataclasses import asdict, dataclass, replace
 import json
@@ -19,7 +19,7 @@ def shape_to_add(tool):
     return tool if tool in KINDS else "Rectangle"
 
 
-ADD_SHAPE_TIP = "Add the shape tool's shape, or a rectangle, at the centre of the page."
+ADD_SHAPE_TIP = "Add the shape tool's shape, or a rectangle, at the center of the page."
 ACTIONS = ("Cut", "Score", "None")
 LINE_STYLES = {"solid": "Solid", "dashed": "Dashed", "dotted": "Dotted"}
 ALL_ACTIONS = "All actions"
@@ -106,7 +106,7 @@ class Shape:
     # Studio's Shadow: (x offset mm, y offset mm, "#rrggbb", opacity percent),
     # or () for none. Printed and shown under the object; never cut.
     shadow: tuple = ()
-    # Studio's gradient fill: ("#rrggbb" end colour, angle in degrees),
+    # Studio's gradient fill: ("#rrggbb" end color, angle in degrees),
     # blending from `fill`; or () for a plain fill.
     gradient: tuple = ()
     # Studio's pattern fill: (PNG as base64, tile width in mm), or ().
@@ -189,7 +189,7 @@ class Shape:
 
     def orienter(self):
         """A function that turns and flips a page point about the shape's
-        centre, the inverse of local_point."""
+        center, the inverse of local_point."""
         cx, cy = self.x + self.width / 2, self.y + self.height / 2
         r = math.radians(self.rotation)
         c, s = math.cos(r), math.sin(r)
@@ -721,7 +721,7 @@ SHADOW_DEFAULT = (1.5, 1.5, "#000000", 50)
 
 def valid_shadow(shadow):
     """A shadow as Studio's Shadow panel sets one: offsets within 50 mm, a
-    colour, and an opacity from 1 to 100 percent."""
+    color, and an opacity from 1 to 100 percent."""
     return (isinstance(shadow, (tuple, list)) and len(shadow) == 4
             and _number(shadow[0], -50, 50) and _number(shadow[1], -50, 50)
             and isinstance(shadow[2], str) and bool(_COLOR.fullmatch(shadow[2]))
@@ -729,7 +729,7 @@ def valid_shadow(shadow):
 
 
 def valid_gradient(gradient):
-    """A linear gradient: an end colour and an angle from -360° to 360°."""
+    """A linear gradient: an end color and an angle from -360° to 360°."""
     return (isinstance(gradient, (tuple, list)) and len(gradient) == 2 and isinstance(gradient[0], str)
             and bool(_COLOR.fullmatch(gradient[0])) and _number(gradient[1], -360, 360))
 
@@ -843,7 +843,7 @@ def layer_problem(layer) -> str | None:
 def stroke_color(value):
     if value == "":
         return value
-    canonical = importer.normalise_colour(value)
+    canonical = importer.normalize_color(value)
     if not isinstance(canonical, str) or not _COLOR.fullmatch(canonical):
         raise ValueError("Enter a color such as #336699 or leave it blank.")
     return canonical.lower()
@@ -879,7 +879,7 @@ def artwork(shapes, width, height, action="Cut", layers=()):
         for path in shape.paths():
             paths.append(replace(path, layer=layer_tuple))
     return importer.Imported(tuple(paths), width, height,
-                             "Template editor", "editor coordinates in millimetres",
+                             "Template editor", "editor coordinates in millimeters",
                              page_size_mm=(width, height), use_document_page=True)
 
 

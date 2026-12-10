@@ -7,7 +7,7 @@ Silhouette Studio ships its material database as plain CSV at
 inside its install directory. That file is the vendor's published answer to
 "what force and speed does this material want", and it is the only source in
 this project that is neither recovered by packet capture nor extrapolated. A
-preset built from it is the one kind that can honestly be labelled
+preset built from it is the one kind that can honestly be labeled
 `origin: "silhouette"`.
 
 A complete snapshot from a named Studio release is bundled at
@@ -26,7 +26,7 @@ What the columns mean, and how they map onto what the machine is sent:
     (it says 25). Until a real cut settles it, the presets follow the vendor.
 
 `(blade_depth)`
-    Millimetres of blade extension, 0.1 to 0.9. The AutoBlade depth command
+    Millimeters of blade extension, 0.1 to 0.9. The AutoBlade depth command
     (`TF`) takes an index 0-10, and the mapping is depth_mm x 10: Coverstock's
     0.7 mm is the "depth 7" that the Card Maker guide recommends for
     cardstock. That correspondence is an inference, clearly, but it is an
@@ -55,7 +55,7 @@ from . import config, files
 from .graphtec import CutSettings, su_to_mm
 
 # A material heavier than anything else made of paper in the table; the
-# closest published analogue to 330 gsm black-core stock.
+# closest published analog to 330 gsm black-core stock.
 HEAVIEST_PAPER = "Coverstock"
 
 STUDIO_TITLES = {
@@ -92,12 +92,12 @@ class Material:
 
     @property
     def blade_diameter_mm(self) -> float:
-        """The `FC` value in millimetres: 0.9 for a blade, 0 for a pen."""
+        """The `FC` value in millimeters: 0.9 for a blade, 0 for a pen."""
         return su_to_mm(self.offset_su)
 
     @property
     def autoblade_depth(self) -> int | None:
-        """The AutoBlade `TF` index, 0-10, from the millimetre extension.
+        """The AutoBlade `TF` index, 0-10, from the millimeter extension.
 
         Pens (zero blade offset or pen tool type) never use AutoBlade depth.
         """

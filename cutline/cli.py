@@ -119,7 +119,7 @@ def common_layout_args(p, bundles=False):
     orient.add_argument("--landscape", dest="portrait", action="store_false")
     p.add_argument("--engine", default="scm", choices=("scm", "centered"),
                    help="which layout to match: Silhouette Card Maker's, or "
-                        "a grid centred on the whole sheet")
+                        "a grid centered on the whole sheet")
     p.add_argument("--mode", default=template.ROUNDED, choices=template.MODES,
                    help="rounded corners, square corners, or straight "
                         "cross-cuts for a corner punch")
@@ -143,9 +143,9 @@ def common_layout_args(p, bundles=False):
                                              if bundles else "an SVG, DXF or Studio3 template"))
     p.add_argument("--svg-page", type=int, metavar="N",
                    help="select a page in an Inkscape SVG (starting at 1)")
-    p.add_argument("--color", "--colour", dest="colour", metavar="COLOUR",
-                   help="cut only the paths with this stroke colour, the "
-                        "way Studio selects by line colour (e.g. red, "
+    p.add_argument("--color", dest="color", metavar="COLOR",
+                   help="cut only the paths with this stroke color, the "
+                        "way Studio selects by line color (e.g. red, "
                         "#ff0000)")
     p.add_argument("--weed-border-mm", type=float, default=0.0, metavar="MM",
                    help="padding for a Weed Border around imported paths")
@@ -228,7 +228,7 @@ def build_from_args(args, matched=None, bundle_row=None) -> job_mod.Job:
     imported = matched.artwork(bundle_row) if matched else None
     explicit_mode = getattr(args, "send_by", None)
     send_mode = explicit_mode or "simple"
-    if send_mode != "simple" and getattr(args, "colour", None):
+    if send_mode != "simple" and getattr(args, "color", None):
         fail("--color is available in Simple mode. Assign groups with --group in Line mode.")
     assignments = tuple(actions.parse_assignment(value) for value in getattr(args, "group", ()))
     source = getattr(args, "source", None)
@@ -243,16 +243,16 @@ def build_from_args(args, matched=None, bundle_row=None) -> job_mod.Job:
             imported = importer.package_artwork(source, package) if package else importer.load(source, page=svg_page)
         except (importer.ImportError_, twomf.TwoMFError, OSError) as exc:
             fail(str(exc))
-        colour = getattr(args, "colour", None)
-        if colour:
+        color = getattr(args, "color", None)
+        if color:
             try:
-                imported = imported.only(colour)
+                imported = imported.only(color)
             except importer.ImportError_ as exc:
                 fail(str(exc))
         say(f"Imported {pathlib.Path(source).name}: {imported.describe()}",
             style="bold")
-        if colour:
-            say(f"  only stroke {colour}", style="dim")
+        if color:
+            say(f"  only stroke {color}", style="dim")
         for w in imported.warnings:
             warn(w)
         if package:
@@ -269,7 +269,7 @@ def build_from_args(args, matched=None, bundle_row=None) -> job_mod.Job:
                 args.preset = names[package.selected]
                 say(f"  material from the package: {args.preset}", style="dim")
             project = twomf.project_for(package, names)
-            use_saved = explicit_mode is None and not assignments and not colour
+            use_saved = explicit_mode is None and not assignments and not color
             if use_saved and (saved := twomf.send_rows(package, names)) is not None:
                 send_mode, rows = saved
                 overrides = editor_model.send_overrides(project, imported) if project and send_mode == "layer" else {}
@@ -530,7 +530,7 @@ def cmd_print_settings(args):
     say(f"\nThese place every card within {worst:.3f} mm of where "
         f"Silhouette Card Maker\nwould put it, which is the rounding "
         f"difference between its integer-pixel\nlayout and a "
-        f"centred grid in floating point.", style="dim")
+        f"centered grid in floating point.", style="dim")
 
     mk = regmarks.for_grid(pp, inset_mm=m["regInset"],
                            length_mm=matched['mark_length_mm'],
@@ -566,9 +566,9 @@ def cmd_import(args):
     if group_mode := getattr(args, "list_groups", None):
         for key, paths in actions.group_paths(im.paths, group_mode).items():
             say(f"  {actions.SEND_MODES[group_mode]} group {key} ({len(paths)} paths)")
-    cols = im.colours()
+    cols = im.colors()
     if cols:
-        say("  colours:       "
+        say("  colors:       "
             + ", ".join(f"{c} ({n})" for c, n in cols.items()))
         if len(cols) > 1:
             say("                 cut one with --color "
@@ -642,7 +642,7 @@ def cmd_check_sheet(args):
     for pr in problems:
         say(f"  {pr}", style="bold red")
     say("\nThis measures where the ink is, not whether the sensor can read "
-        "it. A mark\nthat is grey, or printed over dark art, can pass here "
+        "it. A mark\nthat is gray, or printed over dark art, can pass here "
         "and still be missed.", style="dim")
     return 1
 
@@ -737,7 +737,7 @@ def _testcut(args, link, options):
         proof = folder / "testcut-map.svg"
         testcut.write_proof(proof, ts, w, h)
         say(f"\nmap    {proof}", style="bold green")
-        say("The map is labelled, so it is not a cut file.", style="dim")
+        say("The map is labeled, so it is not a cut file.", style="dim")
 
     if args.dump:
         dump = pathlib.Path(args.dump)
@@ -762,7 +762,7 @@ def _testcut(args, link, options):
             if reason:
                 fail(reason)
         if not args.yes and not ask_yes("\nCut the test sheet now?", "n"):
-            say("Cancelled.")
+            say("Canceled.")
             return 0
         try:
             sent = cutter.run(ts.steps, log=lambda m: say("  " + m))
@@ -928,7 +928,7 @@ def _send_calibration_job(args, plan, prompt):
                 if reason:
                     fail(reason)
             if not args.yes and not ask_yes(f"\n{prompt}", "n"):
-                say("Cancelled.")
+                say("Canceled.")
                 return 0
             try:
                 sent = cutter.run(plan.steps, log=lambda m: say("  " + m))
@@ -1001,7 +1001,7 @@ def _calibrate_write(args):
             say(f"\nDry run: would send {', '.join(target.commands())}.", style="bold")
             return 0
         if not args.yes and not ask_yes("\nStore this in the cutter?", "n"):
-            say("Cancelled.")
+            say("Canceled.")
             return 0
         try:
             got = calibration.write(cutter, target)
@@ -1023,7 +1023,7 @@ def cmd_materials(args):
         fail(str(exc))
     say("\nSilhouette's own material settings", style="bold")
     say("from Studio's condition.csv. Force and speed are machine indices; "
-        "depth is\nmillimetres of blade extension, which is the AutoBlade "
+        "depth is\nmillimeters of blade extension, which is the AutoBlade "
         "index divided by ten.", style="dim")
     say()
     say(f"  {'material':34} {'force':>5} {'speed':>5} {'pass':>4} "
@@ -1218,7 +1218,7 @@ def _cut(args, link, options):
             say("\nPosition the cutter head over the first mark before starting the scan.")
         prompt = "Register and cut now?" if j.registration else "Cut now?"
         if not args.yes and not ask_yes(f"\n{prompt}", "n"):
-            say("Cancelled. Nothing cut.")
+            say("Canceled. Nothing cut.")
             return 0
         say("\nRunning...", style="bold")
         try:
@@ -1348,7 +1348,7 @@ def cmd_setup_usb(args):
     if result.status == "installed":
         say(result.message, style="bold green")
         return 0
-    if result.status == "cancelled":
+    if result.status == "canceled":
         say(result.message, style="yellow")
         return 1
     fail(result.message)
@@ -1472,7 +1472,7 @@ def main(argv=None):
                     help="scan for marks first; off by default, because a "
                          "settings test should use a blank offcut")
     connection_args(tc)
-    tc.add_argument("--out", help="also write a labelled map SVG here")
+    tc.add_argument("--out", help="also write a labeled map SVG here")
     tc.add_argument("--dump", metavar="PATH")
     tc.add_argument("--dry-run", action="store_true")
     tc.add_argument("-y", "--yes", action="store_true")
@@ -1516,7 +1516,7 @@ def main(argv=None):
     mp = machine.add_parser("distance-cut", help="cut Studio's A-B and 1-2 test lines")
     sheet_args(mp, separation=True)
     connection_args(mp)
-    mp.add_argument("--out", help="also write a labelled map SVG here")
+    mp.add_argument("--out", help="also write a labeled map SVG here")
     mp.add_argument("--dump", metavar="PATH")
     mp.add_argument("--dry-run", action="store_true")
     mp.add_argument("-y", "--yes", action="store_true")

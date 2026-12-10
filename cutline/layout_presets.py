@@ -1,6 +1,6 @@
 """Printed-sheet presets, separate from material/blade presets.
 
-Source: the eight-up centred card sheet and STUDIO3_ARMS. These presets
+Source: the eight-up centered card sheet and STUDIO3_ARMS. These presets
 describe printed geometry; they make no claim about a physical cut.
 """
 import dataclasses

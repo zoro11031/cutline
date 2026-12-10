@@ -5,7 +5,7 @@ Every command byte in this file was read out of
 own traffic, and each one carries the reference it came from.  Nothing here is
 inferred from a plausible-looking pattern: where the meaning of a command is
 not known, that is said, and where a value is a magic constant copied verbatim
-it is labelled as one.  The citations are to `silhouette/Graphtec.py` in that
+it is labeled as one.  The citations are to `silhouette/Graphtec.py` in that
 project unless stated otherwise.
 
 Two things about this protocol catch people out:
@@ -41,7 +41,7 @@ from .geometry import UnknownName
 
 CMD_ETX = b"\x03"           # every command is terminated with this
 CMD_ESC = b"\x1b"
-ESC_EOT = b"\x04"           # escape: initialise the device
+ESC_EOT = b"\x04"           # escape: initialize the device
 ESC_ENQ = b"\x05"           # escape: return status
 ESC_NAK = b"\x15"           # escape: return tool setup (Cameo 4 and later)
 
@@ -76,7 +76,7 @@ SU_PER_MM = 20.0
 
 
 def su(mm: float) -> int:
-    """Millimetres to Silhouette units, rounded as the reference does."""
+    """Millimeters to Silhouette units, rounded as the reference does."""
     return int(round(mm * SU_PER_MM))
 
 
@@ -486,7 +486,7 @@ class CutSettings:
                 or self.pass_order not in toolpath.PASS_ORDERS):
             raise ValueError("Unknown path or pass order.")
         if not math.isfinite(self.overcut_mm) or self.overcut_mm < 0:
-            raise ValueError("Overcut must be a finite distance of zero or more millimetres.")
+            raise ValueError("Overcut must be a finite distance of zero or more millimeters.")
         if not device.cameo3_on or not self.blade_diameter_mm:
             out.sharpen_corners = False
         if out.sharpen_corners and not all(math.isfinite(v) and v >= 0
@@ -524,7 +524,7 @@ class CutSettings:
 class CutJob:
     """Builds the full step list for one registered cut.
 
-    The caller supplies paths in **sheet millimetres, top-left origin**.  This
+    The caller supplies paths in **sheet millimeters, top-left origin**.  This
     class is the only place that knows about the mark origin shift, the (y, x)
     order or Silhouette units.
     """
@@ -683,7 +683,7 @@ class CutJob:
 
     # ---- assembly ----------------------------------------------------
     def _initial_steps(self) -> list[Step]:
-        steps = [Step("write", CMD_ESC + ESC_EOT, note="initialise the device")]
+        steps = [Step("write", CMD_ESC + ESC_EOT, note="initialize the device")]
         if not self.device.cameo3_on and not self.registration:
             # The reference setup selects portrait coordinates on legacy units.
             # This is also our wire orientation for landscape SVGs.

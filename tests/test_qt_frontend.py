@@ -112,7 +112,7 @@ class TestQtFrontend(unittest.TestCase):
         QApplication.processEvents()
         self.assertLess(holder.mapTo(box, QPoint()).y(), with_action)
 
-    def test_design_title_is_centred_on_the_window(self):
+    def test_design_title_is_centered_on_the_window(self):
         window = self.window
         window.resize(1600, 800)
         window.show()
@@ -120,11 +120,11 @@ class TestQtFrontend(unittest.TestCase):
         QApplication.processEvents()
         design = window.design
         title = design.document_title
-        header = title.centre_on
+        header = title.center_on
         self.assertIsNotNone(header)
         text = title.text_rect()
-        centre = title.mapTo(header, text.center()).x()
-        self.assertLessEqual(abs(centre - header.width() // 2), 2)
+        center = title.mapTo(header, text.center()).x()
+        self.assertLessEqual(abs(center - header.width() // 2), 2)
 
     def test_send_opens_with_focus_on_the_sheet_not_the_design_tab(self):
         window = self.window
@@ -877,7 +877,7 @@ class TestQtFrontend(unittest.TestCase):
         self.assertIn("Frontend: qt", out.read_text(encoding="utf-8"))
 
     def test_image_menu_places_an_image(self):
-        """PASSES ON BASE: pins existing behaviour. Image ▸ Place Image… is the only button-style way to place an
+        """PASSES ON BASE: pins existing behavior. Image ▸ Place Image… is the only button-style way to place an
         image since the unused ribbon button went (#21), and no test reached it through the menu."""
         window = self.window
         window.open_design()
@@ -1012,7 +1012,7 @@ class TestQtFrontend(unittest.TestCase):
         from cutline.qt_controls import _contrast, workspace_style
 
         # The second pair is the dark theme where unchecked boxes disappeared:
-        # the theme's mid colour sat almost on the panel.
+        # the theme's mid color sat almost on the panel.
         for base, text, mid in (("#ffffff", "#202020", "#b8b8b8"), ("#1e2124", "#eeeeee", "#2a2e32")):
             palette = QPalette()
             palette.setColor(QPalette.ColorRole.Base, QColor(base))
@@ -1020,7 +1020,7 @@ class TestQtFrontend(unittest.TestCase):
             palette.setColor(QPalette.ColorRole.Mid, QColor(mid))
             style = workspace_style(palette)
             edge = re.search(r"QCheckBox::indicator:unchecked \{[^}]*border: 1px solid (#[0-9a-f]+)", style)
-            self.assertIsNotNone(edge, "the outline is a computed colour, not palette(mid)")
+            self.assertIsNotNone(edge, "the outline is a computed color, not palette(mid)")
             self.assertGreaterEqual(_contrast(QColor(edge[1]), QColor(base)), 3)
 
     def test_compound_and_text_reopen_and_review_as_verified_contours(self):
@@ -1707,7 +1707,7 @@ class TestQtFrontend(unittest.TestCase):
             self.assertEqual(window.design.project.layers, project.layers, "Design's Open takes a .2mf")
             self.assertIn(material.name, presets.all_presets())
 
-    def test_colour_groups_travel_in_a_2mf_and_come_back(self):
+    def test_color_groups_travel_in_a_2mf_and_come_back(self):
         window = self.window
         project = editor_model.Project(279.4, 215.9, (
             editor_model.Shape("Rectangle", 20, 20, 30, 30, stroke="#ff0000"),
@@ -1719,7 +1719,7 @@ class TestQtFrontend(unittest.TestCase):
             window.select("send_mode", "line")
             red = next(key for key in window.group_rows if "ff0000" in key)
             window.group_rows[red][1].setCurrentIndex(window.group_rows[red][1].findData("Cardstock"))
-            saved = Path(folder, "colours.2mf")
+            saved = Path(folder, "colors.2mf")
             with mock.patch.object(QFileDialog, "getSaveFileName", return_value=(str(saved), "")):
                 window.save_package()
             window.use_artwork(None, "", kind=qt_gui.sources.CARD)
@@ -2058,7 +2058,7 @@ class TestQtFrontend(unittest.TestCase):
         fitted = window.preview_zoom.level.text()
         window.preview_zoom.in_button.click()
         scale = window.preview.transform().m11()
-        # 100% is actual size: the preview draws in millimetres.
+        # 100% is actual size: the preview draws in millimeters.
         actual = round(scale * 25.4 / window.preview.logicalDpiX() * 100)
         self.assertEqual(window.preview_zoom.level.text(), f"{actual}%")
         self.assertAlmostEqual(actual, int(fitted[:-1]) * 1.25, delta=1)
@@ -2725,9 +2725,9 @@ class TestQtFrontend(unittest.TestCase):
         self.assertIs(window.active_job, original_job)
         self.assertEqual(window.active_job.settings.force, 25)
 
-        # Cancelling state
+        # Canceling state
         control.cancel()
-        self.assertEqual(control.state, "cancelling")
+        self.assertEqual(control.state, "canceling")
         window.refresh_send()
         self.assertEqual(window.cancel_cut.text(), "Stopping…")
         self.assertFalse(window.cancel_cut.isEnabled())
@@ -3331,7 +3331,7 @@ class TestQtDesignEditor(unittest.TestCase):
         design.select(())
         self.assertFalse(design.preset_button.isEnabled())
         design.select((0,))
-        picker.setCurrentIndex(picker.findData("Rotate 3 copies around the centre"))
+        picker.setCurrentIndex(picker.findData("Rotate 3 copies around the center"))
         design.preset_button.click()
         self.assertEqual(len(design.project.shapes), 4)
 
@@ -3614,7 +3614,7 @@ class TestQtDesignEditor(unittest.TestCase):
         self.assertEqual((shape.gradient, shape.pattern[1]), ((), 20))
         design.pattern_width.setValue(10)
         self.assertEqual(design.project.shapes[0].pattern[1], 10)
-        design.fill_kind.setCurrentIndex(design.fill_kind.findData("colour"))
+        design.fill_kind.setCurrentIndex(design.fill_kind.findData("color"))
         self.assertEqual((design.project.shapes[0].gradient, design.project.shapes[0].pattern), ((), ()))
 
     def test_trace_controls_follow_a_placed_image(self):
@@ -4252,15 +4252,15 @@ class TestQtDesignEditor(unittest.TestCase):
         design.shear_buttons["H +15°"].click()
         self.assertEqual(design.project.shapes[0].kind, "Path")
         design.undo()
-        # Centre of rotation: O shows it, and Rotate By turns about it.
+        # Center of rotation: O shows it, and Rotate By turns about it.
         QTest.keyClick(design.canvas, Qt.Key.Key_O)
-        self.assertTrue(design.centre_check.isChecked())
-        design.canvas.rotation_centre = (50, 55)
+        self.assertTrue(design.center_check.isChecked())
+        design.canvas.rotation_center = (50, 55)
         design.rotate_buttons["+90°"].click()
         moved = editor_model.bounds(design.project.shapes)
-        self.assertAlmostEqual(moved.x, 40, delta=0.01, msg="turned about the chosen centre, not its own")
+        self.assertAlmostEqual(moved.x, 40, delta=0.01, msg="turned about the chosen center, not its own")
         QTest.keyClick(design.canvas, Qt.Key.Key_O)
-        self.assertIsNone(design.canvas.rotation_centre)
+        self.assertIsNone(design.canvas.rotation_center)
 
     def test_replicate_presets_mirror_and_fill_page(self):
         design = self.editor(editor_model.Project(279.4, 215.9, (editor_model.Shape("Rectangle", 10, 10, 20, 20),)))
@@ -4277,7 +4277,7 @@ class TestQtDesignEditor(unittest.TestCase):
         self.assertTrue(design.project.shapes[1].flip_x)
         design.undo()
         design.select((0,))
-        design.replicate_preset.setCurrentIndex(design.replicate_preset.findData("Rotate 3 copies around the centre"))
+        design.replicate_preset.setCurrentIndex(design.replicate_preset.findData("Rotate 3 copies around the center"))
         design.preset_button.click()
         self.assertEqual(len(design.project.shapes), 4)
         design.undo()
@@ -4696,11 +4696,11 @@ class TestQtDesignEditor(unittest.TestCase):
         design.commit_inline_rename(design.objects.item(1), "Hero Card")
         self.assertEqual(design.project.shapes[0].name, "Hero Card")
 
-        # Interactive 3x3 OriginGrid updates rotation centre.
+        # Interactive 3x3 OriginGrid updates rotation center.
         design.select((0,))
         design.origin_grid.select(0.0, 0.0, emit=True)
-        self.assertIsNotNone(design.canvas.rotation_centre)
-        self.assertAlmostEqual(design.canvas.rotation_centre[0], design.project.shapes[0].x, places=3)
+        self.assertIsNotNone(design.canvas.rotation_center)
+        self.assertAlmostEqual(design.canvas.rotation_center[0], design.project.shapes[0].x, places=3)
 
         # Distinct fit actions (Fit to Page, Fit to Mat, Fit to Selection) all adjust view cleanly.
         design.canvas.fit_mat()

@@ -8,7 +8,7 @@ template that is subtly wrong is to look at it next to the marks it has to
 line up with.  So the preview draws what the cutter will actually do: the
 sheet, the registration marks at their real size, the exclusion zones around
 them, and the flattened cut paths - the same points that go down the wire,
-not an idealised redraw.
+not an idealized redraw.
 
 The Cut button follows the rule the printer driver settled on: it stays
 insensitive until the job has been built and every check has passed for the
@@ -61,7 +61,7 @@ _CUT_SETTINGS_CSS = """
 @define-color cutline_accent_fg #ffffff;
 /* One accent in the window, the same as Qt's: primary buttons, checks and
    sliders follow the workspace toggle. Variables for libadwaita 1.6 and
-   later, named colours for older runtimes. */
+   later, named colors for older runtimes. */
 :root {
     --accent-bg-color: #4c64ad;
     --accent-fg-color: #ffffff;
@@ -439,7 +439,7 @@ class Preview(Gtk.DrawingArea):
         return self.pdf_size_mm
 
     def actual_percent(self, *_args):
-        """100% is actual size: the preview draws in millimetres at 96 px per inch."""
+        """100% is actual size: the preview draws in millimeters at 96 px per inch."""
         size = self.page_size()
         if not size:
             return 100
@@ -1358,7 +1358,7 @@ class Window(Adw.ApplicationWindow):
                 connection = self._connection()
                 if connection[0] == "auto" and connection[1] and not cutters.wireless_endpoint(connection):
                     self.on_refresh_status()
-            elif result.status == "cancelled":
+            elif result.status == "canceled":
                 self.connection_status.set_subtitle(
                     linux_usb.BLOCKED_STATUS_TEXT if self._usb_access_needed else result.message
                 )
@@ -1667,8 +1667,8 @@ class Window(Adw.ApplicationWindow):
         actions.append(self.use_generated)
         gsrc.add(self.import_row)
         gsrc.add(Adw.PreferencesRow(child=actions, activatable=False, selectable=False))
-        self.r_colour = _combo("Line color", ["All colors"], subtitle="Cut only lines of this color.")
-        self.r_colour.connect("notify::selected", self.on_changed)
+        self.r_color = _combo("Line color", ["All colors"], subtitle="Cut only lines of this color.")
+        self.r_color.connect("notify::selected", self.on_changed)
         page.add(gsrc)
 
         g = Adw.PreferencesGroup(title="Sheet and cards")
@@ -1690,7 +1690,7 @@ class Window(Adw.ApplicationWindow):
         advanced, _expander = disclosure(page.controls)
         g2 = Adw.PreferencesGroup(title="Cut layout")
         g2.add(self.r_engine)
-        g2.add(self.r_colour)
+        g2.add(self.r_color)
         self.r_mode = _combo(
             "Cut mode", ["Rounded", "Square", "Cross-cuts"],
             subtitle="Cross-cuts cut straight across for a corner punch")
@@ -2244,8 +2244,8 @@ class Window(Adw.ApplicationWindow):
         self.source_kind, self.source_name = sources.CARD, ""
         self.import_row.set_title(sources.headline(sources.CARD))
         self.import_row.set_subtitle('Using the sheet and card settings below')
-        self.r_colour.set_model(Gtk.StringList.new(['All colors']))
-        self.r_colour.set_selected(0)
+        self.r_color.set_model(Gtk.StringList.new(['All colors']))
+        self.r_color.set_selected(0)
         self.r_engine.set_selected(0 if options['engine'] == 'scm' else 1)
         self.r_sheet.set_selected(sorted(geometry.SHEETS).index(options['sheet']))
         self.r_card.set_selected(sorted(geometry.CARDS).index(options['card']))
@@ -2353,7 +2353,7 @@ class Window(Adw.ApplicationWindow):
         source = self.imported
         mode = self._active_send_mode()
         self.send_modes.set_visible(self._shows_send_modes())
-        self.r_colour.set_sensitive(source is not None and mode == "simple" and self.pdf_bundle is None)
+        self.r_color.set_sensitive(source is not None and mode == "simple" and self.pdf_bundle is None)
         self.send_groups.set_visible(mode != "simple")
         cutter = self._text(self.r_cutter)
         holder_profiles = tuple(actions.HOLDER_SETTINGS.values())
@@ -2413,11 +2413,11 @@ class Window(Adw.ApplicationWindow):
         self.refresh_section_summaries()
 
     def _selected_artwork(self):
-        """The imported drawing, narrowed to one line colour if chosen."""
+        """The imported drawing, narrowed to one line color if chosen."""
         if self.imported is None:
             return None
-        choice = self._text(self.r_colour)
-        if choice in ("All colors", "all colours"):
+        choice = self._text(self.r_color)
+        if choice == "All colors":
             return self.imported
         return self.imported.only(choice)
 
@@ -3237,8 +3237,8 @@ class Window(Adw.ApplicationWindow):
         if not layout_presets.is_published(artwork):
             self.r_layout_preset.set_selected(0)
         self._update_document_sheet(artwork)
-        self.r_colour.set_model(Gtk.StringList.new(["All colors", *(artwork.colours() if artwork else ())]))
-        self.r_colour.set_selected(0)
+        self.r_color.set_model(Gtk.StringList.new(["All colors", *(artwork.colors() if artwork else ())]))
+        self.r_color.set_selected(0)
         self._suppress = was
         self.on_changed()
 
@@ -3266,8 +3266,8 @@ class Window(Adw.ApplicationWindow):
         was, self._suppress = self._suppress, True
         self.r_layout_preset.set_selected(0)
         self._update_document_sheet(None)
-        self.r_colour.set_model(Gtk.StringList.new(["All colors"]))
-        self.r_colour.set_selected(0)
+        self.r_color.set_model(Gtk.StringList.new(["All colors"]))
+        self.r_color.set_selected(0)
         self._suppress = was
         self.source_kind, self.source_name = sources.CARD, ""
         self.import_row.set_title(sources.headline(sources.CARD))
@@ -3286,7 +3286,7 @@ class Window(Adw.ApplicationWindow):
         return (self.r_layout_preset, self.r_sheet, self.r_orient, self.r_engine,
                 self.r_card, self.r_pattern, self.r_inset, self.r_separate, *self.r_side_insets,
                 self.r_length, self.r_thickness, self.r_bleed, self.r_register, self.r_mode,
-                self.r_radius, self.r_skip, self.r_colour)
+                self.r_radius, self.r_skip, self.r_color)
 
     def lock_bundle_layout(self, locked):
         self._bundle_locked = bool(locked)
@@ -3668,7 +3668,7 @@ class Window(Adw.ApplicationWindow):
             problem or mask_hint_text or
             ('Test these material settings on an offcut.'
              if j.preset.origin == 'derived' and not config.is_preset_tested(j.preset) else ''))
-        # A problem reads in the warning colour; a hint stays dim.
+        # A problem reads in the warning color; a hint stays dim.
         for css, wanted in (('warning', bool(problem)), ('dim-label', not problem)):
             (self.summary_note.add_css_class if wanted else self.summary_note.remove_css_class)(css)
 
@@ -5183,7 +5183,7 @@ class Window(Adw.ApplicationWindow):
             except transport.RegistrationFailed as exc:
                 GLib.idle_add(self.show_registration_failure, str(exc), j, matched, row, report,
                               mode, time.monotonic() - started)
-            except transport.CutCancelled as exc:
+            except transport.CutCanceled as exc:
                 GLib.idle_add(self.toast, str(exc))
             except Exception as exc:              # noqa: BLE001
                 _log.exception("Send failed: %s", exc)

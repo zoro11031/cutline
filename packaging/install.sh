@@ -27,7 +27,7 @@ ICONS="${HOME}/.local/share/icons/hicolor"
 
 # Sizes a taskbar or dock may ask for. SVG alone is enough for GNOME and
 # for KDE's launcher, but several panels and the window switcher look for a
-# raster first and fall back to a generic icon rather than rasterising.
+# raster first and fall back to a generic icon rather than rasterizing.
 PNG_SIZES="16 22 24 32 48 64 128 256"
 
 say() { printf '  %s\n' "$*"; }

@@ -9,7 +9,7 @@ how that was done and what was found in Studio itself.
 - **Nothing is a lookalike.** A command byte, file field or constant enters
   Cutline only with a source: a capture of Studio's traffic, Studio's own
   files, or a published project that recovered it. A value whose meaning is
-  unknown is sent as Studio sends it and labelled unknown.
+  unknown is sent as Studio sends it and labeled unknown.
 - **Byte claims and hardware claims are different claims.** "The stream
   decodes correctly" is checked by decoding it; "the cutter cuts in the right
   place" only by a cutter cutting. [Status](status.md) keeps them apart.
@@ -59,7 +59,7 @@ All of this concerns Studio 5.0.556.1 (`Silhouette Studio.exe` SHA-256
 
 **It is a Xojo application that ships its full symbol table**, so methods have
 readable names and can be disassembled by name. A name alone is never treated
-as evidence of behaviour.
+as evidence of behavior.
 
 **Registering and cutting** (USB capture, Cameo 4 firmware 1.20, 2026-11-17).
 Studio sends the mark settings and the search, waits about 14 s for "found",
@@ -73,7 +73,7 @@ classic Bluetooth API, with no LE anywhere. It searches with a 12.8 s classic
 inquiry, repeated about every 22 s, and connects RFCOMM, letting Windows find
 channel 1 through SDP. After connecting it only sends queries, then polls
 status and tools about once a second on the same connection, never sending
-initialisation.
+initialization.
 
 **Files.** Material settings live in a plain CSV, alongside a second, encoded
 materials resource that Studio was seen opening. Its free edition refuses SVG.
@@ -138,7 +138,7 @@ devices. `GITKUSBP.DLL` likewise uses SetupAPI enumeration with
 `{4801e3b2-66a1-4785-8d5c-dedc47d54049}`). Combined with
 `inkscape-silhouette`'s Windows USBPRINT observations (`GUID_DEVINTERFACE_USBPRINT`,
 exclusive `CreateFileW`, persistent background overlapped `ReadFile` that is
-not cancelled on short read timeouts) and Zadig `libusb-win32` (`libusb0`)
+not canceled on short read timeouts) and Zadig `libusb-win32` (`libusb0`)
 support, Cutline supports WinUSB (`libusb1`), `libusb-win32` (`libusb0`), and
 native `usbprint.sys` on Windows without replacing the user's driver.
 

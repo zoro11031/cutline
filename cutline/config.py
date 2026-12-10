@@ -71,13 +71,13 @@ DEFAULT_PRESET = STARTING_NAME
 DEFAULT_MARK_INSET_MM = regmarks.DEFAULT_INSET_MM
 DEFAULT_MARK_THICKNESS_MM = regmarks.DEFAULT_THICKNESS_MM
 
-# The eight-up centred grid. These settings put eight on the paper and place
+# The eight-up centered grid. These settings put eight on the paper and place
 # every card within 0.07 mm of where Silhouette Card Maker would, which is
-# inside the quantisation difference between SCM's integer-pixel layout and
-# a centred grid computed in floats.
+# inside the quantization difference between SCM's integer-pixel layout and
+# a centered grid computed in floats.
 #
 # bleed 0.625 and gap 0 is the pair that matters: Card Maker spaces cards
-# 1.25 mm apart, and a centred grid expresses that as bleed on both sides.
+# 1.25 mm apart, and a centered grid expresses that as bleed on both sides.
 CARD_SHEET_8UP = CenteredGridSettings(
     card_w_mm=63.0, card_h_mm=88.0, bleed_mm=0.625, gap_mm=0.0,
     margin_mm=10.0, cols=4, rows=2, rotation="upright",
@@ -109,7 +109,7 @@ def load_settings() -> dict:
         if not isinstance(data, dict):
             _set_aside(path, "not a JSON object")
             return {}
-        if data.get("engine") == "proxypress":  # the centred grid's earlier name
+        if data.get("engine") == "proxypress":  # the centered grid's earlier name
             data["engine"] = "centered"
         return data
 

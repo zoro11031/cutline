@@ -2,7 +2,7 @@
 paths, cubic Beziers, compound paths, a page size and the 12x12 or 12x24 mat.
 
 A shape is a sequence of `studio3_paths.Outline` subpaths (several make a compound path) in
-page millimetres, y down, with handles as offsets from their vertex, the same form
+page millimeters, y down, with handles as offsets from their vertex, the same form
 `studio3_paths.load_vectors` reads. The writer reshapes one document Silhouette Studio saved
 (assets/studio3/one-polygon.studio3) and rewrites only decoded parts; docs/studio3-format.md
 describes them. Sections Studio derives from geometry come from studio3_derived.
@@ -38,16 +38,16 @@ ROOT_OBJ = 0x1DD4       # root object block (tag 0x1AE25): cached content boundi
 SECTIONS = 0x10         # 14 x u64 section lengths; sections follow 0x400 end to end
 # Style fields in the record's properties block (it starts at RECORD + 6), measured by setting each in Studio
 # 5.0.414 and diffing its save against a plain re-save (cutline#6):
-LINE_RGBA = 0x12        # 4 x f32 line colour, 0..1 (the template's: black)
+LINE_RGBA = 0x12        # 4 x f32 line color, 0..1 (the template's: black)
 LINE_WIDTH = 0x26       # f32 line width in mm / 100 (2 pt is 0.0070556; the template's: 0, a hairline)
 FILL = 0x6C             # after the 2nd "rounded": 00 no fill, or 01 then 4 x f32 RGBA (16 more bytes)
 FILL_BLOCKS = (0x5, 0xB)  # the two blocks inside the properties block that enclose FILL, each [tag][u32 len]
-# Cut on/off is per line colour, in the table Send's "Cut by Line Color" adds to the cut-settings map (cutline#6):
+# Cut on/off is per line color, in the table Send's "Cut by Line Color" adds to the cut-settings map (cutline#6):
 CUT_MAP = 0x1023        # cut-settings map: 01 [u32 len] [u32 mode] 00 [u32 entries - 1], entries, current key
 CUT_MODE_BY_LINE = 2    # the map's mode after "Cut by Line Color" (the template's 4 is Standard)
-LINE_ENTRY = TEMPLATE.parent / "line-cut-entry.bin"   # one colour's entry as Studio writes it, for 000000
+LINE_ENTRY = TEMPLATE.parent / "line-cut-entry.bin"   # one color's entry as Studio writes it, for 000000
 LINE_ENTRY_CUT = 77     # its cut byte: 01 cut, 00 don't
-# Per shape, the first of the 5 bytes after the record's transform: 02 as Design saves it, 01 once cut by line colour.
+# Per shape, the first of the 5 bytes after the record's transform: 02 as Design saves it, 01 once cut by line color.
 
 # IDs Studio makes fresh on every save (02 vs 03 differ only in these), with copies:
 # document id x4, layer-group id x3 (one as "@surf:<id>"), Layer 1, Layer 0, root object.
@@ -85,8 +85,8 @@ def _handle(h, flip):
 
 @dataclasses.dataclass(frozen=True)
 class Style:
-    """How Studio draws a shape: line colour and fill as (r, g, b, a) in 0..1, line width in mm, and whether
-    the cutter cuts it. Studio keeps cut per line colour, so shapes sharing a line colour must agree on it."""
+    """How Studio draws a shape: line color and fill as (r, g, b, a) in 0..1, line width in mm, and whether
+    the cutter cuts it. Studio keeps cut per line color, so shapes sharing a line color must agree on it."""
     line_rgba: tuple = (0.0, 0.0, 0.0, 1.0)
     line_width_mm: float = 0.0
     fill_rgba: tuple | None = None
@@ -170,7 +170,7 @@ def _bounds(shape):
 def _transform(shape) -> bytes:
     x0, y0, x1, y1 = _bounds(shape)
     cx, cy, hx, hy = (x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0) / 2, (y1 - y0) / 2
-    # 3x3 matrix mapping local (x, -y) back to page (x, y), then the box as centre and
+    # 3x3 matrix mapping local (x, -y) back to page (x, y), then the box as center and
     # the two transformed half-axes, then Studio's 5 trailing bytes.
     return (struct.pack("<9f", 1, 0, 0, 0, -1, 0, 0, 0, 1)
             + struct.pack("<6f", cx, cy, hx, 0, 0, -hy))
@@ -204,7 +204,7 @@ class _Template:
                          if d[o] == 1 and o + 1 + _u32(d, o + 1) == self.props_end)
         self.xform = self.props_end                # 60 bytes of floats + 5 trailing bytes
         p = self.props
-        _require(struct.unpack_from("<4f", d, p + LINE_RGBA) == (0.0, 0.0, 0.0, 1.0), "line colour")
+        _require(struct.unpack_from("<4f", d, p + LINE_RGBA) == (0.0, 0.0, 0.0, 1.0), "line color")
         _require(struct.unpack_from("<f", d, p + LINE_WIDTH)[0] == 0.0, "line width")
         _require(d[p + FILL - 7:p + FILL] == b"rounded" and d[p + FILL] == 0, "fill style")
         for b in FILL_BLOCKS:
@@ -256,10 +256,10 @@ class _Template:
 def write_document(shapes, page_mm=None, mat="12x12", styles=None) -> bytes:
     """Return the bytes of a .studio3 document holding these shapes.
 
-    page_mm: (width, height) in millimetres, at most the mat; None makes the page the mat's size.
+    page_mm: (width, height) in millimeters, at most the mat; None makes the page the mat's size.
     mat: "12x12" or "12x24" (CAMEO cutting mats).
     styles: one Style per shape; None draws every shape as Studio's default (black hairline, no fill, cut).
-    A Style with cut=False writes Send's "Cut by Line Color" table, which turns cutting off for its line colour.
+    A Style with cut=False writes Send's "Cut by Line Color" table, which turns cutting off for its line color.
     """
     if mat not in MATS:
         raise Studio3Error(f"mat must be one of {sorted(MATS)}")
@@ -278,19 +278,19 @@ def write_document(shapes, page_mm=None, mat="12x12", styles=None) -> bytes:
         raise Studio3Error(f"styles must have one Style per shape ({len(shapes)}), got {len(styles)}")
     for st in styles:
         _style_bytes(st)
-    cut_by_colour = {}
+    cut_by_color = {}
     for st in styles:
         key = _line_key(st.line_rgba)
-        if cut_by_colour.setdefault(key, st.cut) != st.cut:
-            raise Studio3Error(f"shapes with line colour {key} disagree on cut: Studio keeps one setting per line colour")
-    by_line = not all(cut_by_colour.values())
+        if cut_by_color.setdefault(key, st.cut) != st.cut:
+            raise Studio3Error(f"shapes with line color {key} disagree on cut: Studio keeps one setting per line color")
+    by_line = not all(cut_by_color.values())
     cut = [s for s, st in zip(shapes, styles) if st.cut]   # Studio derives cut data from these alone
     t = _Template()
     out = bytearray(t.d)
     _fresh_ids(out)
     _root_bbox(out, cut)                          # template coordinates: before any splice
     if by_line:
-        _cut_by_line_colour(out, cut_by_colour)   # after the records' place, so RECORD still holds
+        _cut_by_line_color(out, cut_by_color)   # after the records' place, so RECORD still holds
     records = b"".join(t.record(s, t.next_serial + i, st, by_line) for i, (s, st) in enumerate(zip(shapes, styles)))
     out = out[:RECORD] + records + out[t.rec_end:]
     grow = len(records) - (t.rec_end - RECORD)
@@ -304,28 +304,28 @@ def write_document(shapes, page_mm=None, mat="12x12", styles=None) -> bytes:
 
 
 def _line_key(rgba) -> str:
-    """Studio's name for a line colour in the cut table: RRGGBB, upper-case hex (alpha is not part of it)."""
+    """Studio's name for a line color in the cut table: RRGGBB, upper-case hex (alpha is not part of it)."""
     return "".join(f"{math.floor(derived.f32(c) * 255 + 0.5):02X}" for c in rgba[:3])
 
 
-def _cut_by_line_colour(out: bytearray, cut_by_colour: dict) -> None:
-    """Send's "Cut by Line Color" table: one entry per line colour, appended to the cut-settings map,
-    then the map's current key names a colour instead of Standard's "@cper:"."""
+def _cut_by_line_color(out: bytearray, cut_by_color: dict) -> None:
+    """Send's "Cut by Line Color" table: one entry per line color, appended to the cut-settings map,
+    then the map's current key names a color instead of Standard's "@cper:"."""
     entry = LINE_ENTRY.read_bytes()
     if len(entry) != 326 or entry.count(b"line:000000") != 2 or entry[LINE_ENTRY_CUT] != 1:
         raise Studio3Error(f"{LINE_ENTRY.name} is not the 000000 entry Studio wrote")
     # Studio always keeps an FF0000 entry (cut, unless a red shape says otherwise), first in its Send saves, and adds
-    # it to a table that lacks one. shortcut: the other colours' order is unsampled (each sample had one); they go
-    # in order of first appearance. Get a 3-colour Send sample if a reader turns out to care.
-    cut_by_colour = {"FF0000": cut_by_colour.get("FF0000", True), **cut_by_colour}
-    keys = list(cut_by_colour)
+    # it to a table that lacks one. shortcut: the other colors' order is unsampled (each sample had one); they go
+    # in order of first appearance. Get a 3-color Send sample if a reader turns out to care.
+    cut_by_color = {"FF0000": cut_by_color.get("FF0000", True), **cut_by_color}
+    keys = list(cut_by_color)
     new = bytearray()
     for k in keys:
         e = bytearray(entry.replace(b"line:000000", b"line:" + k.encode()))
-        e[LINE_ENTRY_CUT] = cut_by_colour[k]
+        e[LINE_ENTRY_CUT] = cut_by_color[k]
         new += e
-    # The current key is the row last clicked; in each sample that was the colour switched off.
-    current = [k for k in keys if not cut_by_colour[k]][-1]
+    # The current key is the row last clicked; in each sample that was the color switched off.
+    current = [k for k in keys if not cut_by_color[k]][-1]
     new += b"\x00" + struct.pack("<I", 12) + b"@line:" + current.encode()
     end = _block_end(out, CUT_MAP)
     out[end - 11:end] = new                      # replaces 01 [u32 6] "@cper:"
@@ -402,7 +402,7 @@ def _page_copies(out):
 
 def _set_page(out: bytearray, page, mat) -> bytearray:
     """Page size and mat in all three copies, as Studio writes them: copies 1 and 2 hold the page
-    centred on the mat, copy 3 the mat itself; all three carry the page's cut-margin box. Only
+    centered on the mat, copy 3 the mat itself; all three carry the page's cut-margin box. Only
     copy 1 names the media; a custom size is an empty name there, 'auto:auto' elsewhere."""
     w, h = page
     mw, mh = MATS[mat]

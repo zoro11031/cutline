@@ -22,7 +22,7 @@ def _box(shapes, indices):
     return model.bounds(shapes[i] for i in indices)
 
 
-def _centre(shapes, indices):
+def _center(shapes, indices):
     box = _box(shapes, indices)
     return box.x + box.w / 2, box.y + box.h / 2
 
@@ -45,14 +45,14 @@ def move_to(shapes, indices, x, y):
     return model.move(shapes, indices, x - box.x, y - box.y)
 
 
-def rotate_by(shapes, indices, angle, centre=None):
-    """Turn the selection as one, about its centre or a chosen centre of rotation."""
+def rotate_by(shapes, indices, angle, center=None):
+    """Turn the selection as one, about its center or a chosen center of rotation."""
     _box(shapes, indices)
-    return model.rotate_selection(shapes, indices, angle, center=centre or _centre(shapes, indices))
+    return model.rotate_selection(shapes, indices, angle, center=center or _center(shapes, indices))
 
 
 def rotate_to(shapes, indices, angle):
-    """Studio's Rotate To: each object to an absolute angle about its own centre."""
+    """Studio's Rotate To: each object to an absolute angle about its own center."""
     _box(shapes, indices)
     out = shapes
     for i in indices:
@@ -63,7 +63,7 @@ def rotate_to(shapes, indices, angle):
 def scale_by(shapes, indices, percent):
     if not math.isfinite(percent) or percent <= 0:
         raise ValueError("Enter a scale above 0%.")
-    return model.scale_selection(shapes, indices, _centre(shapes, indices), percent / 100)
+    return model.scale_selection(shapes, indices, _center(shapes, indices), percent / 100)
 
 
 def _map_shape(shape, mapping):
@@ -81,14 +81,14 @@ def _map_shape(shape, mapping):
 
 
 def shear(shapes, indices, horizontal, vertical):
-    """Studio's Shear: slant by angles in degrees about the selection's centre."""
+    """Studio's Shear: slant by angles in degrees about the selection's center."""
     if not all(math.isfinite(v) and -89 < v < 89 for v in (horizontal, vertical)):
         raise ValueError("Enter shear angles between -89° and 89°.")
     if any(shapes[i].kind == "Sticker" for i in indices):
         raise ValueError("Images can be moved, scaled and rotated, but not sheared or distorted.")
     if not horizontal and not vertical:
         return shapes
-    cx, cy = _centre(shapes, indices)
+    cx, cy = _center(shapes, indices)
     th, tv = math.tan(math.radians(horizontal)), math.tan(math.radians(vertical))
 
     def slant(point):
@@ -136,12 +136,12 @@ def replicate_line(shapes, indices, count, axis, gap=0.0):
 
 
 def rotate_copies(shapes, indices, count):
-    """Studio's Rotate One/Two/Three/Five Copies: copies turned evenly about the centre."""
-    centre = _centre(shapes, indices)
+    """Studio's Rotate One/Two/Three/Five Copies: copies turned evenly about the center."""
+    center = _center(shapes, indices)
     original = tuple(shapes[i] for i in sorted(indices))
     copies = []
     for k in range(1, count + 1):
-        copies.extend(model.rotate_selection(original, range(len(original)), 360 * k / (count + 1), center=centre))
+        copies.extend(model.rotate_selection(original, range(len(original)), 360 * k / (count + 1), center=center))
     return _append(shapes, tuple(copies))
 
 
@@ -195,7 +195,7 @@ def along_path(shapes, indices, path_index, count, *, rotate=True):
     total = lengths[-1]
     if total <= 0:
         raise ValueError("The path has no length.")
-    centre = _centre(shapes, carried)
+    center = _center(shapes, carried)
     original = tuple(shapes[i] for i in sorted(carried))
     made = []
     spacing = total / count if line.closed else total / max(1, count - 1)
@@ -207,7 +207,7 @@ def along_path(shapes, indices, path_index, count, *, rotate=True):
         span = math.dist(a, b) or 1
         t = (target - lengths[segment]) / span
         at = (a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t)
-        placed = model.move(original, range(len(original)), at[0] - centre[0], at[1] - centre[1])
+        placed = model.move(original, range(len(original)), at[0] - center[0], at[1] - center[1])
         if rotate:
             angle = math.degrees(math.atan2(b[1] - a[1], b[0] - a[0]))
             if angle % 360:
@@ -273,7 +273,7 @@ REPLICATE_PRESETS = (
     ("Row of 4", replicate_line, (4, 0), True),
     ("Column of 3", replicate_line, (3, 1), True),
     ("Column of 4", replicate_line, (4, 1), True),
-    *((f"Rotate {count} {'copy' if count == 1 else 'copies'} around the centre", rotate_copies, (count,), False)
+    *((f"Rotate {count} {'copy' if count == 1 else 'copies'} around the center", rotate_copies, (count,), False)
       for count in (1, 2, 3, 5)),
 )
 

@@ -105,7 +105,7 @@ def trace_mask(shape, *, area=None, threshold=128, high_pass=False, smoothing=0.
     if smoothing > 0:
         gray = gray.filter(ImageFilter.GaussianBlur(smoothing))
     if high_pass:
-        # Edges: how far each pixel differs from its neighbourhood.
+        # Edges: how far each pixel differs from its neighborhood.
         coverage = ImageOps.autocontrast(ImageChops.difference(gray, gray.filter(ImageFilter.GaussianBlur(4))))
     else:
         coverage = ImageOps.invert(gray)

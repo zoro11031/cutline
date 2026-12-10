@@ -22,7 +22,7 @@ from .geometry import Grid, Rect
 
 # A decoded card must measure its nominal size to within this.  One
 # Silhouette unit is 0.05 mm, and arc flattening is held to half of that, so
-# anything above ~0.1 mm is a real error rather than quantisation.
+# anything above ~0.1 mm is a real error rather than quantization.
 SIZE_TOLERANCE_MM = 0.12
 
 # How far a decoded card corner may sit from where the grid put it.

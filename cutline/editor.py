@@ -235,7 +235,7 @@ class DesignWorkspace:
         self.polygon = []
         self.selected_node = None
         self.measurement = None
-        self.rotation_centre = None
+        self.rotation_center = None
         self.guide_preview = None
         self.refreshing_effects = False  # true while the Image Effects fields follow the selection
         self.trace_area = None        # (left, top, right, bottom) in 0..1 of the selected image
@@ -638,7 +638,7 @@ class DesignWorkspace:
         self.point_menu = Gtk.MenuButton(label='Point Actions', menu_model=self.point_menu_items,
                                          visible=False)
         row.append(self.point_menu)
-        # Snap, Grid and units sit in the status bar, labelled, as in Qt.
+        # Snap, Grid and units sit in the status bar, labeled, as in Qt.
         self.option_snap = Gtk.CheckButton(label='Snap', tooltip_text='Snap to the grid')
         self.option_grid = Gtk.CheckButton(label='Grid', tooltip_text='Show the grid')
         self.unit_button = Gtk.DropDown.new_from_strings(['mm', 'in'])
@@ -785,7 +785,7 @@ class DesignWorkspace:
         header = Gtk.Box(spacing=4)
         # As in Illustrator, one panel holds the layers with their objects nested in them.
         header.append(Gtk.Label(label='Layers', xalign=0, hexpand=True, css_classes=['heading']))
-        # Labelled, so the button that makes layers stands out among the icon-only ones.
+        # Labeled, so the button that makes layers stands out among the icon-only ones.
         self.new_layer_button = ribbon_button(COMMAND_ICONS['new_layer'], 'New Layer',
                                               lambda *_: self.change_layers(self.new_layer),
                                               tip='New Layer: added on top; new objects go on it')
@@ -1309,16 +1309,16 @@ class DesignWorkspace:
         row(action('Move By', transforms.move_by, move_x.get_value, move_y.get_value))
 
         self.heading(advanced, 'Rotate')
-        centre = lambda: self.rotation_centre  # noqa: E731
-        presets = [action(f'{angle:+g}°', transforms.rotate_by, angle, centre) for angle in (-90, -45, 45, 90, 180)]
+        center = lambda: self.rotation_center  # noqa: E731
+        presets = [action(f'{angle:+g}°', transforms.rotate_by, angle, center) for angle in (-90, -45, 45, 90, 180)]
         row(*presets[:3])
         row(*presets[3:])
         rotate = number('Rotate By (°)', -360, 360, 0, 5, 2)
-        row(rotate, action('Rotate By', transforms.rotate_by, rotate.get_value, centre))
-        self.centre_check = Gtk.CheckButton(label='Center of rotation (O)')
-        self.centre_check.set_tooltip_text('Show a crosshair you can drag; rotations turn about it.')
-        self.centre_check.connect('toggled', lambda check: self.set_rotation_centre(check.get_active()))
-        advanced.append(self.centre_check)
+        row(rotate, action('Rotate By', transforms.rotate_by, rotate.get_value, center))
+        self.center_check = Gtk.CheckButton(label='Center of rotation (O)')
+        self.center_check.set_tooltip_text('Show a crosshair you can drag; rotations turn about it.')
+        self.center_check.connect('toggled', lambda check: self.set_rotation_center(check.get_active()))
+        advanced.append(self.center_check)
 
         self.heading(advanced, 'Scale')
         steps = [action(f'{percent}%', transforms.scale_by, percent) for percent in (50, 90, 110, 200)]
@@ -1384,16 +1384,16 @@ class DesignWorkspace:
         overlay.add_overlay(grid)
         return overlay
 
-    def set_rotation_centre(self, on):
+    def set_rotation_center(self, on):
         if on:
             selection = self.selected_indices()
             if selection:
                 box = editor_model.bounds(self.project.shapes[i] for i in selection)
-                self.rotation_centre = (box.x + box.w / 2, box.y + box.h / 2)
+                self.rotation_center = (box.x + box.w / 2, box.y + box.h / 2)
             else:
-                self.rotation_centre = (self.project.width / 2, self.project.height / 2)
+                self.rotation_center = (self.project.width / 2, self.project.height / 2)
         else:
-            self.rotation_centre = None
+            self.rotation_center = None
         self.canvas.queue_draw()
 
     def set_rotation_origin(self, x, y, popover=None):
@@ -1409,7 +1409,7 @@ class DesignWorkspace:
         selection = self.selected_indices()
         if selection:
             box = editor_model.bounds(self.project.shapes[i] for i in selection)
-            self.rotation_centre = (box.x + box.w * x, box.y + box.h * y)
+            self.rotation_center = (box.x + box.w * x, box.y + box.h * y)
             self.canvas.queue_draw()
 
     def build_design_menus(self, shortcuts):
@@ -1485,7 +1485,7 @@ class DesignWorkspace:
         command(rotate, 'Right', 'rotate-page-right', lambda: self.rotate_page(True))
         units = Gio.Menu()
         view.append_submenu('Units', units)
-        command(units, 'Millimetres (mm)', 'units-mm', lambda: self.set_unit('mm'))
+        command(units, 'Millimeters (mm)', 'units-mm', lambda: self.set_unit('mm'))
         command(units, 'Inches (in)', 'units-in', lambda: self.set_unit('in'))
         # Qt's View menu: a Show submenu, then the snapping toggles.
         show = Gio.Menu()
@@ -1642,9 +1642,9 @@ class DesignWorkspace:
         if self.refuse_locked(selected):
             return
         try:
-            if operation in ('left', 'right') and self.rotation_centre is not None:
+            if operation in ('left', 'right') and self.rotation_center is not None:
                 shapes = editor_model.rotate_selection(
-                    self.project.shapes, selected, -90 if operation == 'left' else 90, center=self.rotation_centre)
+                    self.project.shapes, selected, -90 if operation == 'left' else 90, center=self.rotation_center)
             else:
                 shapes = editor_model.transform_selection(self.project.shapes, selected, operation)
         except ValueError as error:
@@ -2200,8 +2200,8 @@ class DesignWorkspace:
             self.colors[field] = entry
             self.color_pickers[field] = picker
         self.button(inspector, 'Apply Colors', self.apply_colors)
-        # Studio's fills: a colour, a gradient from the fill colour, or a tiled pattern.
-        self.fill_kinds = ('colour', 'gradient', 'pattern')
+        # Studio's fills: a color, a gradient from the fill color, or a tiled pattern.
+        self.fill_kinds = ('color', 'gradient', 'pattern')
         kind_row = Gtk.Box(spacing=6)
         kind_row.append(Gtk.Label(label='Fill type', xalign=0, hexpand=True))
         self.fill_kind = Gtk.DropDown.new_from_strings(['Color', 'Gradient', 'Pattern'])
@@ -2275,7 +2275,7 @@ class DesignWorkspace:
             return
         kind = self.fill_kinds[self.fill_kind.get_selected()]
         shapes = [self.project.shapes[i] for i in self.selected_indices()]
-        if kind == 'colour':
+        if kind == 'color':
             self.change_properties(gradient=(), pattern=())
         elif kind == 'gradient':
             start = next((shape.fill for shape in shapes if shape.fill), '#000000')
@@ -2316,9 +2316,9 @@ class DesignWorkspace:
             self.change_properties(shadow=())
             return
         rgba = self.shadow_color.get_rgba()
-        colour = '#{:02x}{:02x}{:02x}'.format(*(round(channel * 255) for channel in (rgba.red, rgba.green, rgba.blue)))
+        color = '#{:02x}{:02x}{:02x}'.format(*(round(channel * 255) for channel in (rgba.red, rgba.green, rgba.blue)))
         self.change_properties(shadow=(round(self.shadow_x.get_value(), 2), round(self.shadow_y.get_value(), 2),
-                                       colour, int(self.shadow_opacity.get_value())))
+                                       color, int(self.shadow_opacity.get_value())))
 
     def pick_color(self, picker, field):
         color = picker.get_rgba()
@@ -2893,7 +2893,7 @@ class DesignWorkspace:
                                      else Gtk.INVALID_LIST_POSITION)
         self.line_width.set_sensitive(bool(indices))
         self.line_width.set_value(obj.line_width_mm if obj else 0)
-        kind = 'pattern' if obj and obj.pattern else 'gradient' if obj and obj.gradient else 'colour'
+        kind = 'pattern' if obj and obj.pattern else 'gradient' if obj and obj.gradient else 'color'
         self.fill_kind.set_selected(self.fill_kinds.index(kind))
         self.fill_kind.set_sensitive(bool(indices))
         if obj and obj.gradient:
@@ -2909,11 +2909,11 @@ class DesignWorkspace:
         self.pattern_width.get_parent().set_visible(kind == 'pattern')
         shadow = obj.shadow if obj else ()
         self.shadow_check.set_active(bool(shadow))
-        x, y, colour, opacity = shadow or editor_model.SHADOW_DEFAULT
+        x, y, color, opacity = shadow or editor_model.SHADOW_DEFAULT
         self.shadow_x.set_value(x)
         self.shadow_y.set_value(y)
         rgba = Gdk.RGBA()
-        rgba.parse(colour)
+        rgba.parse(color)
         self.shadow_color.set_rgba(rgba)
         self.shadow_opacity.set_value(opacity)
         self.shadow_check.set_sensitive(bool(indices))
@@ -2943,10 +2943,10 @@ class DesignWorkspace:
             collapsed = all(g in self.collapsed_groups for g in selected_groups)
             self.toggle_group_button.set_label('Expand Group' if collapsed else 'Collapse Group')
         self.origin_grid.set_sensitive(bool(indices))
-        if self.rotation_centre is not None and not indices:
-            self.rotation_centre = None
-            if self.centre_check.get_active():
-                self.centre_check.set_active(False)
+        if self.rotation_center is not None and not indices:
+            self.rotation_center = None
+            if self.center_check.get_active():
+                self.center_check.set_active(False)
         self.menu_actions.lookup_action('rename-object').set_enabled(len(indices) == 1)
         self.menu_actions.lookup_action('toggle-lock').set_enabled(bool(indices))
         for btn in (self.duplicate, self.remove, self.duplicate_ribbon_button, self.delete_ribbon_button):
@@ -3458,8 +3458,8 @@ class DesignWorkspace:
 
         extend = mode != 'Rotate' and bool(gesture.get_current_event_state() & Gdk.ModifierType.SHIFT_MASK)
         indices = self.selected_indices()
-        if self.rotation_centre and math.dist(self.rotation_centre, (x, y)) <= 7 / scale:
-            self.drag = Drag('centre', x, y, scale, indices)
+        if self.rotation_center and math.dist(self.rotation_center, (x, y)) <= 7 / scale:
+            self.drag = Drag('center', x, y, scale, indices)
             self.canvas.set_cursor_from_name('grabbing')
             return
         handle = rotation_handle(self.project.shapes, indices, scale) if mode in ('Select', *TRANSFORM_MODES) else None
@@ -3629,8 +3629,8 @@ class DesignWorkspace:
         if drag.mode == 'measure':
             self.measurement = ((drag.x, drag.y), (x, y))
             self.refresh_measurement()
-        elif drag.mode == 'centre':
-            self.rotation_centre = self.grid_point(x, y)
+        elif drag.mode == 'center':
+            self.rotation_center = self.grid_point(x, y)
         elif drag.mode == 'knife':
             state = gesture.get_current_event_state() if gesture is not None else Gdk.ModifierType(0)
             start, end = (drag.x, drag.y), (x, y)
@@ -3678,14 +3678,14 @@ class DesignWorkspace:
         elif drag.mode == 'rotate':
             state = gesture.get_current_event_state() if gesture is not None else Gdk.ModifierType(0)
             snap = bool(state & Gdk.ModifierType.SHIFT_MASK)
-            centre = self.rotation_centre or drag.rotation.center
-            if self.rotation_centre is not None:
-                angle = design_tools.turn_angle(centre, (drag.x, drag.y), (x, y), snap=snap)
+            center = self.rotation_center or drag.rotation.center
+            if self.rotation_center is not None:
+                angle = design_tools.turn_angle(center, (drag.x, drag.y), (x, y), snap=snap)
             else:
                 angle = drag.rotation.angle((drag.x, drag.y), (x, y), snap=snap)
             if angle is not None:
                 try:
-                    rotated = editor_model.rotate_selection(base.shapes, drag.indices, angle, center=centre)
+                    rotated = editor_model.rotate_selection(base.shapes, drag.indices, angle, center=center)
                 except ValueError:
                     self.draft, drag.angle = None, 0
                 else:
@@ -3768,7 +3768,7 @@ class DesignWorkspace:
             self.cancel_drag()
             self.erase_stroke(stroke)
             return
-        if self.drag.mode == 'centre':
+        if self.drag.mode == 'center':
             self.cancel_drag()
             self.canvas.queue_draw()
             return
@@ -3809,7 +3809,7 @@ class DesignWorkspace:
             self.set_selection(indices)
 
     def cancel_drag(self, *_args):
-        if self.drag and self.drag.mode in ('rotate', 'scale', 'stretch', 'radius', 'centre'):
+        if self.drag and self.drag.mode in ('rotate', 'scale', 'stretch', 'radius', 'center'):
             self.refresh_cursor()
         self.drag = self.draft = self.marquee = self.knife = None
         self.eraser_stroke = []
@@ -3945,7 +3945,7 @@ class DesignWorkspace:
         elif self.active_tool in ('Polygon', 'Curve') and key in (Gdk.KEY_Return, Gdk.KEY_KP_Enter):
             self.finish_polygon(closed=False)
         elif not (state & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.ALT_MASK)) and Gdk.keyval_to_upper(key) == Gdk.KEY_O:
-            self.set_rotation_centre(self.rotation_centre is None)
+            self.set_rotation_center(self.rotation_center is None)
         elif not (state & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.ALT_MASK)) and (
                 tool_index := TOOL_KEYS.get(Gdk.keyval_to_upper(key))) is not None:
             self.tool.set_selected(tool_index)
@@ -4159,7 +4159,7 @@ class DesignWorkspace:
     def replace_document(self, project, path=None, source=None):
         self.cancel_drag()
         self.measurement = None
-        self.rotation_centre = None
+        self.rotation_center = None
         self.collapsed_groups.clear()
         self.polygon.clear()
         self.notice_bar.set_visible(False)

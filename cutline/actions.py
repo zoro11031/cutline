@@ -84,7 +84,7 @@ def stage_passes(groups, *, device=None) -> tuple[CutGroup, ...]:
     A forum report on laminated card: full force on the first pass lifts
     the edge; easing the first passes through the top film and finishing
     at full force did not. This makes that one job instead of a template
-    copied onto a second colour."""
+    copied onto a second color."""
     staged = []
     for group in groups:
         s = group.settings.clamped(device) if device is not None else group.settings
@@ -112,7 +112,7 @@ def stage_passes(groups, *, device=None) -> tuple[CutGroup, ...]:
 
 
 def _paint_key(value: str) -> str:
-    return "(none)" if value in ("", "none", "(none)", "transparent") else importer.normalise_colour(value)
+    return "(none)" if value in ("", "none", "(none)", "transparent") else importer.normalize_color(value)
 
 
 def key_for(path: CutPath, mode: str) -> str:

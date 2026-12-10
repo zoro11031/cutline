@@ -416,13 +416,13 @@ class TestPairing(unittest.TestCase):
             rfcomm.pair(self.address)
         self.assertEqual(self.call.call_count, 0)
 
-    def test_coloured_bluetoothctl_lines_are_read(self):
-        # bluetoothctl 5.88 colours devices it is not connected to, even into
-        # a pipe; a coloured line would not parse as "Device <address>".
+    def test_colored_bluetoothctl_lines_are_read(self):
+        # bluetoothctl 5.88 colors devices it is not connected to, even into
+        # a pipe; a colored line would not parse as "Device <address>".
         self.bluez.side_effect = None
-        coloured = mock.Mock(stdout="\x1b[1;30mDevice AA:BB:CC:55:55:55 CAMEO 4-5555\x1b[0m\n", stderr="")
+        colored = mock.Mock(stdout="\x1b[1;30mDevice AA:BB:CC:55:55:55 CAMEO 4-5555\x1b[0m\n", stderr="")
         with mock.patch.object(rfcomm, "_run", self.real_run), mock.patch.object(rfcomm, "_call", self.real_call), \
-             mock.patch.object(rfcomm.subprocess, "run", return_value=coloured):
+             mock.patch.object(rfcomm.subprocess, "run", return_value=colored):
             self.assertEqual(rfcomm._run(["bluetoothctl", "devices"]),
                              "Device AA:BB:CC:55:55:55 CAMEO 4-5555\n")
             self.assertEqual(rfcomm._call(["bluetoothctl", "devices"], 5)[1],

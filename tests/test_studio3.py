@@ -343,7 +343,7 @@ class TestArmLengthMatchesTheCardSheet(unittest.TestCase):
         pw, ph = studio3.page_size(data)
         inset, arm, half = 10.0, 20.0, 0.5
         arms = [
-            # (x0, y0, x1, y1) centre-lines of the four L arms
+            # (x0, y0, x1, y1) center-lines of the four L arms
             (pw - inset - arm, inset, pw - inset, inset),
             (pw - inset, inset, pw - inset, inset + arm),
             (inset, ph - inset, inset + arm, ph - inset),
