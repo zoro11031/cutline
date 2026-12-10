@@ -22,12 +22,13 @@ from . import (actions, bluetooth, bundle, config, confirmation, corner_test, de
                transport, twomf)
 from . import calibration as machine_calibration
 from .desktop_help import (BLADE_VALUE_TEXT, CALIBRATE, CONTROL_HELP, CUT_PROBLEMS, CUT_SETTINGS, DIAL_IN, MACHINE_CALIBRATION, QUIT_BUSY,
-                           OPEN_SHEET, REGISTRATION_PROBLEM, TOOL_PATH_HELP)
+                           OPEN_SHEET, REGISTRATION_PROBLEM, TOOL_PATH_HELP, AFTER_CUTTING, GROUP_HELP,
+                           SETTINGS_GUIDE, SETTINGS_GUIDE_TITLE, WEED_VISIBILITY_HELP, CONNECTION_HELP)
 from .holder_settings import HolderSettings, for_holder
 from . import tooling
 from .qt_canvas import PREVIEW_MODES, Preview, ToolPathBar, ZoomControls
-from .qt_controls import (AdaptiveActions, Form, Page, SectionColumn, SettingsWheel, Tasks, align_form_labels, bar,
-                          button, design_divider, footer_bar_widget, set_choices, styled_label, themed_icon,
+from .qt_controls import (AdaptiveActions, Form, Note, Page, add_hint, SectionColumn, SettingsWheel, Tasks, align_form_labels, bar, scroll,
+                          button, describe, design_divider, footer_bar_widget, set_choices, styled_label, themed_icon,
                           workspace_header, workspace_layout, workspace_style, workspace_tools)
 
 APP_ID = "io.github.zoro11031.Cutline"
@@ -63,11 +64,19 @@ BLADE_CHOICES = (
     ("path_order", "Cut Order Sorting", toolpath.PATH_ORDERS),
     ("pass_order", "Pass order", toolpath.PASS_ORDERS),
 )
-QUICK_NUMBERS = {"force", "speed", "passes", "acceleration", "depth"}
+QUICK_NUMBERS = {"force", "speed", "passes", "depth"}
 INSET_KEYS = tuple(f"mark_{side}_inset_mm" for side in regmarks.INSET_SIDES)
-# In Cut Settings itself, with Track Enhancing. Acceleration and the overcut
-# settings sit in Advanced Options with the other settings people rarely change.
-EVERYDAY_NUMBERS = QUICK_NUMBERS - {"acceleration"}
+# In Cut Settings itself, with Line Segment Overcut and Track Enhancing, as in Studio's Modify Settings.
+# Acceleration and the other overcuts sit in More Cut Options with the settings people rarely change.
+EVERYDAY_NUMBERS = QUICK_NUMBERS
+
+
+def _show_row(form, field, visible):
+    """Show or hide a form row by its field, which may sit inside a row widget (a check with a caption),
+    together with the description under it."""
+    form.setRowVisible(field if form.indexOf(field) >= 0 else field.parentWidget(), visible)
+    if getattr(field, "hint", None) is not None:
+        form.setRowVisible(field.hint, visible)
 
 
 def _app_icon():
@@ -282,10 +291,21 @@ class Window(QMainWindow):
         self.restore_collapsed_sections()
         self.build_workspace_menus()
         for field, description in CONTROL_HELP.items():
-            widget = self.blade.get(field) or self.controls.get(field)
-            widget.setToolTip(description)
-            if hasattr(widget, "slider"):
-                widget.slider.setToolTip(description)
+            describe(self.blade.get(field) or self.controls.get(field), description)
+        # In More Cut Options every setting also shows what it does, under its row.
+        for form, keys in ((self.blade_form, ("acceleration", "blade_diameter_mm")),
+                           (self.overcut_form, ("software_overcut", "sharpen_corners", "corner_start_mm",
+                                                "corner_end_mm", "overcut_mm")),
+                           (self.order_form, ("path_order", "interior_first", "delicate_media", "pass_order",
+                                              "alternate_direction")),
+                           (self.media_form, ("mat", "end_position", "end_feed_mm")),
+                           (self.weed_form, ("weed_border_mm", "weed_lines"))):
+            for key in keys:
+                add_hint(form, self.blade.get(key) or self.controls.get(key), CONTROL_HELP[key])
+        add_hint(self.weed_form, self.weed_visibility, WEED_VISIBILITY_HELP)
+        add_hint(self.advanced_connection_form, self.link, CONNECTION_HELP)
+        self.update_enabled_fields()
+        describe(self.weed_visibility, WEED_VISIBILITY_HELP)
         self.skip.setToolTip("Comma-separated slot numbers, starting at 0 in the top-left. Skipped slots are left uncut.")
         align_form_labels(self.tabs)
         self.rebuild()
@@ -380,6 +400,10 @@ class Window(QMainWindow):
         self.reset_layout_action = command(files, "Use Card Layout", self.reset_artwork)
         files.addSeparator()
         command(files, "Export Cut Templates…", self.export_job)
+        files.addSeparator()
+        command(files, "Import Materials…", self.choose_material_csv)
+        command(files, "Import Materials from Folder…", lambda: self.choose_material_csv(folder=True))
+        command(files, "Restore Default Materials…", self.restore_materials)
 
         view = self.menu_bar.addMenu("&View")
         # The same keys switch workspace in Design: Ctrl+F1 Design, Ctrl+F2 Send.
@@ -389,7 +413,7 @@ class Window(QMainWindow):
             command(view, self.tabs.tabText(index), lambda page=index: self.tabs.setCurrentIndex(page),
                     f"Ctrl+{number}")
         command(view, "Cut Settings", self.open_cut_settings)
-        command(view, "Advanced Send Settings", self.open_send_advanced)
+        command(view, "More Cut Options", self.open_send_advanced)
         view.addSeparator()
         command(view, "Zoom In", lambda: self.preview.zoom_by(1.25), "Ctrl+=", "Ctrl++")
         command(view, "Zoom Out", lambda: self.preview.zoom_by(0.8), "Ctrl+-")
@@ -399,8 +423,10 @@ class Window(QMainWindow):
         self.fill_cutter_menu(self.cutter_menu)
         help_menu = self.menu_bar.addMenu("&Help")
         command(help_menu, "Setup Guide", self.show_setup_guide)
+        command(help_menu, SETTINGS_GUIDE_TITLE, self.show_settings_guide)
         command(help_menu, "Troubleshoot a Cut…", self.troubleshoot_cut)
         command(help_menu, "Save Debug Log…", self.save_debug_log)
+        command(help_menu, "Save Cutter Commands…", self.dump_stream)
         if linux_usb.is_linux():
             command(help_menu, "USB Access…", self.setup_usb_access)
         if self.can_update_windows:
@@ -504,6 +530,15 @@ class Window(QMainWindow):
         self.machine_distance_preview = distance.note()
         self.machine_distance = distance.push("Save Distance",
                                               lambda *_: self.store_machine_calibration("distance"))
+        # For cutters that cannot store a calibration: a shift Cutline adds to every job on this computer.
+        offset = disclosure("Cutter can't store a calibration? Set an offset")
+        offset.note(MACHINE_CALIBRATION["software_offset_hint"])
+        dx, dy = config.cut_offset()
+        self.cal_x = offset.number("X (mm)", dx, -5, 5, 0.05, 2, self.rebuild)
+        self.cal_y = offset.number("Y (mm)", dy, -5, 5, 0.05, 2, self.rebuild)
+        self.cal_x.setToolTip("+ moves cuts right, − moves left.")
+        self.cal_y.setToolTip("+ moves cuts down, − moves up.")
+        offset.push("Save Offset", self.save_calibration)
         self.machine_feedback = styled_label("", "caption")
         self.machine_feedback.setWordWrap(True)
         self.machine_feedback.hide()
@@ -619,7 +654,7 @@ class Window(QMainWindow):
         self.choose(layout, "portrait", "Orientation", {"best": "Best fit", True: "Portrait", False: "Landscape"})
         self.choose(layout, "card", "Card size", {key: geometry.card_label(key) for key in sorted(geometry.CARDS)},
                     config.DEFAULT_CARD)
-        advanced = page.advanced()
+        advanced = page.advanced("More Layout Options")
         format_options = advanced.group("Cut layout")
         self.choose(format_options, "engine", "Layout engine", {"scm": "Silhouette Card Maker", "centered": "Centered grid"})
         self.choose(format_options, "mode", "Cut mode", dict(zip(template.MODES, ("Rounded", "Square", "Cross-cuts"))))
@@ -675,29 +710,35 @@ class Window(QMainWindow):
         self.copy_scan = scan.push("Copy Scan Details", self.copy_scan_details)
         scan.push("Troubleshoot Registration…", lambda: self.troubleshoot_cut(REGISTRATION_PROBLEM))
         self.clear_scan_result()
-        self.sheet_advanced = advanced = page.advanced()
+        self.sheet_advanced = advanced = page.advanced("More Sheet Options")
         self.sheet_dpi = advanced.group("PDF check").choice("Measurement resolution", (150, 200, 300), 200, self.measure_sheet)
         self.update_sheet_controls()
         self.install_page("Sheet", page, title="Printed Sheet")
 
     def add_advanced_cut_settings(self, advanced):
-        blade_details = advanced.group("Blade details")
-        for key, label, lo, hi, step, decimals in BLADE_NUMBERS:
-            if key not in self.blade and key not in STAGE_NUMBERS:
-                self.blade[key] = blade_details.number(label, lo, lo, hi, step, decimals, self.rebuild,
-                                                       slider=key in QUICK_NUMBERS,
-                                                       special_text=BLADE_VALUE_TEXT.get(key, ""))
-        self.blade["lift_head"] = blade_details.check("Line Segment Overcut", changed=self.rebuild)
-        self.blade["sharpen_corners"] = blade_details.check("Point Overcut", changed=self.rebuild)
-        path_settings = advanced.group("Cut paths")
-        for key, label, choices in BLADE_CHOICES:
-            self.blade[key] = path_settings.choice(label, choices, changed=self.rebuild)
-        for key, label in BLADE_SWITCHES[3:]:
-            self.blade[key] = path_settings.check(label, changed=self.rebuild)
-        weed = advanced.group("Weed Settings")
-        self.weed_box = weed.parentWidget()
-        self.number(weed, "weed_border_mm", "Weed border padding (mm)", 0, 0, 1000, 0.5, 2)
-        self.choose(weed, "weed_lines", "Weed Lines", toolpath.WEED_LINES)
+        """Blade, Overcut and Cut Order, the first groups of More Cut Options."""
+        guide = button("What do these settings do?", self.show_settings_guide, role="secondary")
+        advanced.body.addWidget(guide, alignment=Qt.AlignmentFlag.AlignLeft)
+        self.blade_form = blade = advanced.group("Blade")
+        blade.note(GROUP_HELP["Blade"])
+        for key in ("acceleration", "blade_diameter_mm"):
+            _, label, low, high, step, decimals = next(row for row in BLADE_NUMBERS if row[0] == key)
+            self.blade[key] = blade.number(label, low, low, high, step, decimals, self.rebuild,
+                                           special_text=BLADE_VALUE_TEXT.get(key, ""))
+        self.overcut_form = overcut = advanced.group("Overcut")
+        overcut.note(GROUP_HELP["Overcut"])
+        self.blade["software_overcut"] = overcut.check("Software Overcut", changed=self.rebuild)
+        self.blade["sharpen_corners"] = overcut.check("Point Overcut", changed=self.rebuild)
+        for key in ("corner_start_mm", "corner_end_mm", "overcut_mm"):
+            _, label, low, high, step, decimals = next(row for row in BLADE_NUMBERS if row[0] == key)
+            self.blade[key] = overcut.number(label, low, low, high, step, decimals, self.rebuild)
+        self.order_form = order = advanced.group("Cut Order")
+        order.note(GROUP_HELP["Cut Order"])
+        self.blade["path_order"] = order.choice("Cut Order Sorting", toolpath.PATH_ORDERS, changed=self.rebuild)
+        self.blade["interior_first"] = order.check("Sort Interior Contours First", changed=self.rebuild)
+        self.blade["delicate_media"] = order.check("Delicate Media Path", changed=self.rebuild)
+        self.blade["pass_order"] = order.choice("Pass order", toolpath.PASS_ORDERS, changed=self.rebuild)
+        self.blade["alternate_direction"] = order.check("Alternate pass direction", changed=self.rebuild)
 
     def send_page(self):
         page = Page()
@@ -730,7 +771,8 @@ class Window(QMainWindow):
         self.refresh_cutter = button("Check Status", lambda: self.check_device())
         self.calibrate_button = button("Calibrate…", self.open_machine_calibration)
         self.calibrate_button.setToolTip("Fix cuts that land off the print.")
-        cutter.actions(self.discover, self.refresh_cutter, self.calibrate_button)
+        # Status is read when a cutter is chosen; Check Status stays in the Cutter menu.
+        cutter.actions(self.discover, self.calibrate_button)
 
         mode = normal.group("Send by")
         self.group_mode_box = mode.parentWidget()
@@ -758,10 +800,6 @@ class Window(QMainWindow):
         # choice, and saving the tuned values sits after the values.
         self.material_note = settings.note()
         self.material_note.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        self.tested_preset_check = settings.check("Tested on this stock", changed=self.toggle_preset_tested)
-        self.tested_preset_row = (self.tested_preset_check.parentWidget()
-                                  if hasattr(self.tested_preset_check, "caption")
-                                  else self.tested_preset_check)
         for key, label, low, high, step, decimals in BLADE_NUMBERS:
             if key in EVERYDAY_NUMBERS:
                 self.blade[key] = settings.number(label, low, low, high, step, decimals, self.rebuild,
@@ -783,23 +821,46 @@ class Window(QMainWindow):
             field.setFixedWidth(widest)
         self.update_stages(rebuild=False)
         self.automatic_depth_maximum = self.blade["depth"].maximum()
+        self.blade["lift_head"] = settings.check("Line Segment Overcut", changed=self.rebuild)
         self.blade["track_enhancing"] = settings.check("Track Enhancing", changed=self.rebuild)
         self.save_preset_btn = button("Update Preset", self.save_preset, role="secondary")
         self.save_new_preset_btn = button("Save as New…", self.save_new_preset, role="secondary")
-        self.preset_actions = AdaptiveActions((self.save_preset_btn, self.save_new_preset_btn))
+        # Beside the other material actions, shown only for a material that can be deleted or reverted.
+        self.delete_preset_btn = button("Delete Preset", self.delete_selected_preset, role="secondary")
+        self.preset_actions = AdaptiveActions((self.save_preset_btn, self.save_new_preset_btn,
+                                               self.delete_preset_btn))
         settings.addRow(self.preset_actions)
+        # It silences a warning, so it follows the actions instead of sitting among the values.
+        self.tested_preset_check = settings.check("Tested on this stock", changed=self.toggle_preset_tested)
+        self.tested_preset_row = self.tested_preset_check.parentWidget()
 
         registration = normal.group("Registration")
         self.registration_box = registration.parentWidget()
+        self.registration_form = registration
         self.check(registration, "registration", "Scan for printed marks", True)
+        self.check(registration, "auto_search", "Find marks automatically", True)
         self.scan_button = button("Test Registration", lambda: self.confirm_send(scan_only=True), role="secondary")
         self.corner_button = button("Corner Test Cut…", self.confirm_corner_test, role="secondary")
         self.scan_button.setToolTip("Scan the printed marks without cutting.")
         self.corner_button.setToolTip("Cut a single 3 mm square outside the artwork in a clear corner.")
         registration.actions(self.scan_button, self.corner_button)
 
-        self.send_advanced = advanced = normal.advanced()
+        self.send_advanced = advanced = normal.advanced("More Cut Options")
+        self.add_advanced_cut_settings(advanced)
+        self.media_form = media = advanced.group("Feed and Mat")
+        media.note(GROUP_HELP["Feed and Mat"])
+        self.choose(media, "mat", "Cutting mat", graphtec.MAT_OPTIONS)
+        self.choose(media, "end_position", "After cutting", AFTER_CUTTING)
+        self.number(media, "end_feed_mm", "Feed Distance (mm)", 0, 0, 3000, 0.5, 2)
+        self.weed_form = weed = advanced.group("Weed Settings")
+        self.weed_box = weed.parentWidget()
+        weed.note(GROUP_HELP["Weed Settings"])
+        self.weed_visibility = weed.choice("Show Weed Settings", ("Auto", "Always", "Never"),
+                                           self.settings.get("show_weed_settings"), self.update_weed_preference)
+        self.number(weed, "weed_border_mm", "Weed Border Padding (mm)", 0, 0, 1000, 0.5, 2)
+        self.choose(weed, "weed_lines", "Weed Lines", toolpath.WEED_LINES)
         connection = advanced.group("Connection")
+        connection.note(GROUP_HELP["Connection"])
         self.advanced_connection_form = connection
         self.link = connection.choice("Connection method", {"auto": "Automatic", **bluetooth.BLUETOOTH_MODES},
                                       changed=self.change_connection)
@@ -808,24 +869,11 @@ class Window(QMainWindow):
         self.identifier.textChanged.connect(lambda: self.change_target())
         self.channel = connection.number("Channel", 1, 1, 30, changed=self.change_target)
         self.channel.setToolTip("Bluetooth Classic usually uses channel 1.")
-
-        media = advanced.group("Media handling")
-        self.choose(media, "mat", "Cutting mat", graphtec.MAT_OPTIONS)
-        self.choose(media, "end_position", "Feed Options", graphtec.END_POSITIONS)
-        self.number(media, "end_feed_mm", "Feed Distance (mm)", 0, 0, 3000, 0.5, 2)
-        self.weed_visibility = media.choice("Show Weed Settings", ("Auto", "Always", "Never"),
-                                          self.settings.get("show_weed_settings"), self.update_weed_preference)
-        self.check(media, "auto_search", "Search automatically", True)
-        self.add_advanced_cut_settings(advanced)
-        library = advanced.group("Material library")
-        self.delete_preset_btn = button("Delete Preset", self.delete_selected_preset, role="secondary")
+        # Import and restore are in the File menu; Delete Preset is beside the material's other actions.
         self.import_csv_btn = button("Import CSV…", self.choose_material_csv, role="secondary")
         self.import_folder_btn = button("Import Folder…", lambda: self.choose_material_csv(folder=True),
                                         role="secondary")
         self.restore_materials_btn = button("Restore Defaults…", self.restore_materials, role="secondary")
-        library.actions(self.delete_preset_btn)
-        library.addRow(AdaptiveActions((self.import_csv_btn, self.import_folder_btn)))
-        library.actions(self.restore_materials_btn)
 
         self.guide_page = page.section()
         guide = self.guide_page.group("Dial In a Material")
@@ -876,20 +924,12 @@ class Window(QMainWindow):
         help_form.note(starting_guide.TUNING_TIPS)
         help_form.push("Troubleshoot a Cut…", self.troubleshoot_cut)
         self.build_calibration_dialog()
-        calibration = advanced.group("Cutline Offset")
-        calibration.note(MACHINE_CALIBRATION["software_offset_hint"])
-        dx, dy = config.cut_offset()
-        self.cal_x = calibration.number("X (mm)", dx, -5, 5, 0.05, 2, self.rebuild)
-        self.cal_y = calibration.number("Y (mm)", dy, -5, 5, 0.05, 2, self.rebuild)
-        self.cal_x.setToolTip("+ moves cuts right, − moves left.")
-        self.cal_y.setToolTip("+ moves cuts down, − moves up.")
-        calibration.push("Save Offset", self.save_calibration)
-        tests = advanced.group("Test-Cut Matrix")
+        # The Test-Cut Matrix is a material test, so it sits with Dial In a Material.
+        tests = extras.group("Test-Cut Matrix")
         self.test_shape = tests.choice("Shape", testcut.TEST_SHAPES)
         self.test_force = tests.text("Force values", "25,29,33")
         self.test_passes = tests.text("Pass counts", "1,2,3,4")
         self.test_button = tests.push("Test Cut…", self.confirm_test_cut)
-        advanced.group("Diagnostics").push("Save Raw Stream…", self.dump_stream)
         self.install_page("Send", page, title="Cut Job")
         self.change_connection()
         self.usb_timer = QTimer(self)
@@ -1103,6 +1143,42 @@ class Window(QMainWindow):
             emphasize(act, upcoming is not None and step.key == upcoming.key)
         emphasize(dialog.send_button, upcoming is None)
 
+    def show_settings_guide(self):
+        """Help > Cut Settings Explained: every cut setting, defined, by the group it sits in."""
+        from PySide6.QtWidgets import QDialog
+
+        dialog = QDialog(self)
+        dialog.setWindowTitle(SETTINGS_GUIDE_TITLE)
+        dialog.resize(560, 640)
+        outer = QVBoxLayout(dialog)
+        outer.setContentsMargins(18, 16, 18, 14)
+        body = QWidget()
+        column = QVBoxLayout(body)
+        column.setSpacing(10)
+        for section, entries in SETTINGS_GUIDE:
+            column.addSpacing(8)
+            heading = styled_label(section, "heading")
+            heading.setStyleSheet("font-weight: 700; font-size: 12pt;")
+            column.addWidget(heading)
+            for term, text in entries:
+                # Each term sits with its definition; entries are spaced apart from each other.
+                entry = QVBoxLayout()
+                entry.setSpacing(1)
+                name = styled_label(term, "body")
+                name.setStyleSheet("font-weight: 650;")
+                entry.addWidget(name)
+                # A Note reserves the height its wrapped lines need, so nothing below is cut off.
+                entry.addWidget(Note(text))
+                column.addLayout(entry)
+        column.addStretch(1)
+        outer.addWidget(scroll(body), 1)
+        close = button("Close", dialog.accept)
+        footer = QHBoxLayout()
+        footer.addStretch(1)
+        footer.addWidget(close)
+        outer.addLayout(footer)
+        dialog.exec()
+
     def troubleshoot_cut(self, symptom=None):
         from PySide6.QtWidgets import QDialog
 
@@ -1294,7 +1370,7 @@ class Window(QMainWindow):
             self.tested_preset_check.setChecked(config.is_preset_tested(preset))
         self.tested_preset_check.setEnabled(preset is not None and not measured and not self.settings_locked())
         tip = ("Saved from Dial In a Material." if measured
-               else "Silence the hardware-test warning for this material preset.")
+               else "Stops the untested-material warning for this material.")
         self.tested_preset_check.setToolTip(tip)
         if hasattr(self.tested_preset_check, "caption"):
             self.tested_preset_check.caption.setToolTip(tip)
@@ -1302,6 +1378,7 @@ class Window(QMainWindow):
         self.delete_preset_btn.setText(f"Revert ‘{name}’ to Default" if action == "restore"
                                        else f"Delete ‘{name}’")
         self.delete_preset_btn.setEnabled(bool(action) and not self.settings_locked())
+        self.delete_preset_btn.setVisible(bool(action))
         self.delete_preset_btn.setToolTip("" if action else "Built-in presets cannot be deleted.")
         self.save_preset_btn.setToolTip(f"Save the current values to ‘{name}’.")
 
@@ -2031,17 +2108,20 @@ class Window(QMainWindow):
         self.blade["lift_head"].setEnabled(device.cameo3_on)
         corners = device.cameo3_on and self.blade["blade_diameter_mm"].value() > 0
         self.blade["sharpen_corners"].setEnabled(corners)
+        # Lean panels: a setting's own values show only while it is on.
         for field in ("corner_start_mm", "corner_end_mm"):
-            self.blade[field].setEnabled(corners and self.blade["sharpen_corners"].isChecked())
+            _show_row(self.overcut_form, self.blade[field], corners and self.blade["sharpen_corners"].isChecked())
         weed = self.weed_visibility.currentData()
-        self.weed_box.setVisible(weed == "Always" or (weed == "Auto" and self.artwork is not None))
+        shown = weed == "Always" or (weed == "Auto" and self.artwork is not None)
+        for field in ("weed_border_mm", "weed_lines"):
+            _show_row(self.weed_form, self.controls[field], shown)
         self.controls["weed_border_mm"].setEnabled(self.artwork is not None)
         self.controls["weed_lines"].setEnabled(
             self.artwork is not None and self.controls["weed_border_mm"].value() > 0)
         self.controls["color"].setEnabled(
             self.artwork is not None and self.choice("send_mode") == "simple" and self.bundle is None)
-        self.controls["end_feed_mm"].setEnabled(self.choice("end_position") == "below")
-        self.controls["auto_search"].setEnabled(self.controls["registration"].isChecked())
+        _show_row(self.media_form, self.controls["end_feed_mm"], self.choice("end_position") == "below")
+        _show_row(self.registration_form, self.controls["auto_search"], self.controls["registration"].isChecked())
         separate = self.controls["separate_insets"].isChecked()
         self.marks_form.setRowVisible(self.controls["mark_inset_mm"], not separate)
         for key in INSET_KEYS:

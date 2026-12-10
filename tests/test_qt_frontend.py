@@ -88,6 +88,44 @@ class TestQtFrontend(unittest.TestCase):
             self.window.refresh_usb()
         self.addCleanup(self.window.deleteLater)
 
+    def test_cut_settings_tooltips_cover_the_label_and_never_explain_where_a_setting_came_from(self):
+        win = self.window
+        win.send_advanced.disclosure.setChecked(True)
+        QApplication.processEvents()
+        fields = ("lift_head", "track_enhancing", "acceleration", "blade_diameter_mm", "software_overcut",
+                  "sharpen_corners", "overcut_mm", "path_order", "interior_first", "delicate_media", "pass_order",
+                  "alternate_direction")
+        for field in fields:
+            with self.subTest(field=field):
+                widget = win.blade[field]
+                self.assertTrue(widget.toolTip())
+                self.assertNotIn("Studio", widget.toolTip())
+                caption = getattr(widget, "caption", None)
+                if caption is not None:
+                    self.assertEqual(caption.toolTip(), widget.toolTip(), "pointing at the words shows it too")
+        for field in ("mat", "end_position", "weed_border_mm", "weed_lines", "auto_search"):
+            with self.subTest(field=field):
+                self.assertTrue(win.controls[field].toolTip())
+
+    def test_line_segment_overcut_is_off_and_with_the_blade_values(self):
+        win = self.window
+        lift = win.blade["lift_head"]
+        self.assertFalse(lift.isChecked())
+        self.assertTrue(win.settings_box.isAncestorOf(lift))
+        self.assertFalse(win.send_advanced.isAncestorOf(lift))
+
+    def test_checks_in_a_group_line_up(self):
+        win = self.window
+        win.send_advanced.disclosure.setChecked(True)
+        QApplication.processEvents()
+        checks = [win.blade[f] for f in ("software_overcut", "sharpen_corners")]
+        win.blade["software_overcut"].setChecked(True)
+        win.blade["sharpen_corners"].setChecked(False)
+        QApplication.processEvents()
+        box = {check.mapTo(win, check.rect().topLeft()).x() for check in checks}
+        text = {check.caption.mapTo(win, check.caption.rect().topLeft()).x() for check in checks}
+        self.assertEqual((len(box), len(text)), (1, 1))
+
     def test_everyday_cards_start_their_fields_at_one_x(self):
         window = self.window
         window.resize(1280, 800)
@@ -1305,7 +1343,7 @@ class TestQtFrontend(unittest.TestCase):
         workspace_actions = window.menu_bar.actions()
         menus = {action.text().replace("&", ""): action.menu() for action in workspace_actions}
         self.assertEqual(tuple(menus), ("File", "View", "Cutter", "Help"))
-        advanced = next(action for action in menus["View"].actions() if action.text() == "Advanced Send Settings")
+        advanced = next(action for action in menus["View"].actions() if action.text() == "More Cut Options")
         advanced.trigger()
         self.assertEqual(window.tabs.currentIndex(), window.tab("Send"))
         self.assertTrue(window.send_advanced.disclosure.isChecked())

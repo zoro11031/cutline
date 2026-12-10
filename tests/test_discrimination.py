@@ -19,7 +19,7 @@ import io
 import unittest
 from unittest import mock
 
-from cutline import (actions, ble, calibration, config, corner_test, design_tools, importer, materials, pixscan, cutters, editor_model, graphtec, job, regmarks, rfcomm, sheet,
+from cutline import (actions, presets, ble, calibration, config, corner_test, design_tools, importer, materials, pixscan, cutters, editor_model, graphtec, job, regmarks, rfcomm, sheet,
                          starting_guide, sticker_print, testcut, tooling, transport, twomf, studio3_export, verify)
 
 
@@ -53,6 +53,10 @@ def refuse_sticker_ink(*args):
 
 
 CASES = (
+    (presets, "predates_software_overcut", lambda *a, **k: False, "older presets never get the Software Overcut notice",
+     ["tests.test_guards.TestSoftwareOvercutNoticeForOlderPresets"]),
+    (presets, "predates_software_overcut", lambda *a, **k: True, "every preset gets the Software Overcut notice",
+     ["tests.test_guards.TestSoftwareOvercutNoticeForOlderPresets"]),
     (calibration, "value_errors", lambda *a: [], "machine calibration range always allows",
      ["tests.test_guards.TestMachineCalibrationGuards"]),
     (calibration, "value_errors", lambda *a: ["out of range"], "machine calibration range always refuses",

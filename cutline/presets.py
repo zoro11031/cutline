@@ -46,7 +46,7 @@ _LEGACY: tuple[Preset, ...] = (
         description="Older settings for 310 gsm black-core stock.",
         origin="derived",
         settings=dict(force=35, speed=25, depth=7, passes=4,
-                      blade_diameter_mm=0.9, lift_head=True,
+                      blade_diameter_mm=0.9,
                       sharpen_corners=False, media=135, acceleration=1),
         note="Never cut in this project.",
     ),
@@ -55,7 +55,7 @@ _LEGACY: tuple[Preset, ...] = (
         description="Older settings for 330 gsm black-core stock.",
         origin="derived",
         settings=dict(force=35, speed=25, depth=7, passes=4,
-                      blade_diameter_mm=0.9, lift_head=True,
+                      blade_diameter_mm=0.9,
                       sharpen_corners=False, media=135, acceleration=1),
         note="Never cut in this project.",
     ),
@@ -64,7 +64,7 @@ _LEGACY: tuple[Preset, ...] = (
         description="Factory preset for heavy cardstock.",
         origin="silhouette",
         settings=dict(force=33, speed=1, depth=7, passes=2,
-                      blade_diameter_mm=0.9, lift_head=True, media=135,
+                      blade_diameter_mm=0.9, media=135,
                       acceleration=1),
         note="From Silhouette Studio.",
     ),
@@ -73,7 +73,7 @@ _LEGACY: tuple[Preset, ...] = (
         description="Older settings for 300 gsm cardstock.",
         origin="derived",
         settings=dict(force=32, speed=2, depth=6, passes=2,
-                      blade_diameter_mm=0.9, lift_head=True, media=135,
+                      blade_diameter_mm=0.9, media=135,
                       acceleration=1),
         note="Based on Studio’s cardstock settings. Never cut.",
     ),
@@ -82,7 +82,7 @@ _LEGACY: tuple[Preset, ...] = (
         description="Factory preset for plain cardstock.",
         origin="silhouette",
         settings=dict(force=20, speed=4, depth=3, passes=1,
-                      blade_diameter_mm=0.9, lift_head=True, media=122,
+                      blade_diameter_mm=0.9, media=122,
                       acceleration=3),
         note="From Silhouette Studio.",
     ),
@@ -91,7 +91,7 @@ _LEGACY: tuple[Preset, ...] = (
         description="Settings for laminated cardstock.",
         origin="guide",
         settings=dict(force=33, speed=25, depth=7, passes=4,
-                      blade_diameter_mm=0.9, lift_head=True, media=135,
+                      blade_diameter_mm=0.9, media=135,
                       acceleration=3),
         note="From Alan Cha’s Silhouette Card Maker guide.",
     ),
@@ -100,7 +100,7 @@ _LEGACY: tuple[Preset, ...] = (
         description="One pass for a material test.",
         origin="guide",
         settings=dict(force=25, speed=25, depth=7, passes=1,
-                      blade_diameter_mm=0.9, lift_head=True, media=135,
+                      blade_diameter_mm=0.9, media=135,
                       acceleration=3),
         note="From the Silhouette Card Maker guide.",
     ),
@@ -109,7 +109,7 @@ _LEGACY: tuple[Preset, ...] = (
         description="One pass for a material test.",
         origin="guide",
         settings=dict(force=25, speed=25, depth=7, passes=1,
-                      blade_diameter_mm=0.9, lift_head=True, media=135,
+                      blade_diameter_mm=0.9, media=135,
                       acceleration=3),
         note="From the Silhouette Card Maker guide.",
     ),
@@ -118,7 +118,7 @@ _LEGACY: tuple[Preset, ...] = (
         description="Older settings for a deep-cut blade and heavy card.",
         origin="derived",
         settings=dict(force=30, speed=1, passes=2, blade_diameter_mm=2.0,
-                      lift_head=True, media=135, acceleration=1),
+                      media=135, acceleration=1),
         note="Never cut in this project.",
     ),
     Preset(
@@ -126,7 +126,7 @@ _LEGACY: tuple[Preset, ...] = (
         description="Cut a sample from ordinary paper.",
         origin="silhouette",
         settings=dict(force=15, speed=10, depth=2, passes=1,
-                      blade_diameter_mm=0.9, lift_head=True, media=132,
+                      blade_diameter_mm=0.9, media=132,
                       acceleration=3),
         note="Studio’s Print Paper preset.",
     ),
@@ -135,7 +135,7 @@ _LEGACY: tuple[Preset, ...] = (
         description="Draw the cut lines with a sketch pen.",
         origin="silhouette",
         settings=dict(force=18, speed=10, passes=1, blade_diameter_mm=0.0,
-                      lift_head=False, media=132, acceleration=3),
+                      media=132, acceleration=3),
         note="Studio’s Silhouette Sketch Pen preset.",
     ),
 )
@@ -277,6 +277,21 @@ def all_presets(cutter=DEFAULT_CUTTER) -> dict[str, Preset]:
     return {name: preset for name, (preset, _) in _catalog_entries(cutter).items()}
 
 
+def predates_software_overcut(name: str, cutter=DEFAULT_CUTTER) -> bool:
+    """True for a preset you saved before Software Overcut existed.
+
+    Its file has no software_overcut entry, so it now gets the option's
+    default (on, as in Studio) instead of the uncut-over seams it was saved with.
+    """
+    entry = _catalog_entries(cutter).get(name)
+    return bool(entry and entry[1] is not None and "software_overcut" not in entry[0].settings)
+
+
+SOFTWARE_OVERCUT_NOTICE = (
+    "Software Overcut is now on for {name}. To cut as before, turn it off in More Cut Options "
+    "and update the preset.")
+
+
 def describe(preset: Preset, settings: CutSettings) -> str:
     depth = "Manual / off" if settings.depth is None else str(settings.depth)
     summary = (f"Blade depth {depth} · Force {settings.force} · Speed {settings.speed}"
@@ -343,6 +358,8 @@ def save_blade_settings(name: str, *, force: int, speed: int, depth: int | None,
     preset = get(name, cutter)
     settings = dict(preset.settings, force=force, speed=speed, depth=depth, passes=passes)
     settings.update(blade_options or {})
+    # Record Software Overcut, so a preset saved now is never taken for one that predates it.
+    settings.setdefault("software_overcut", preset.cut_settings().software_overcut)
     if new_name is not None:
         new_name = new_name.strip()
         if not new_name:
@@ -351,7 +368,8 @@ def save_blade_settings(name: str, *, force: int, speed: int, depth: int | None,
             raise ValueError("A preset with that name already exists.")
         preset = dataclasses.replace(preset, name=new_name, factory_id="", factory_group="",
                                      factory_holder=None, factory_tool="", factory_action="")
-    elif CutSettings(**settings) == preset.cut_settings():
+    elif (CutSettings(**settings) == preset.cut_settings()
+          and not ("software_overcut" in settings and predates_software_overcut(name, cutter))):
         return None
     elif not preset.factory_id and preset.name.endswith(" · Personal"):
         entry = _catalog_entries(cutter).get(preset.name)

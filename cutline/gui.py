@@ -49,7 +49,8 @@ from . import send_sections  # noqa: E402
 from .design_tools import zoom_percent  # noqa: E402
 from .desktop_help import (BLADE_VALUE_TEXT, CALIBRATE, CONTROL_HELP, CUT_PROBLEMS, CUT_SETTINGS,  # noqa: E402
                            DIAL_IN, MACHINE_CALIBRATION, OPEN_SHEET, QUIT_BUSY, REGISTRATION_PROBLEM,
-                           TOOL_PATH_HELP)
+                           TOOL_PATH_HELP, WEED_VISIBILITY_HELP, AFTER_CUTTING, GROUP_HELP, SETTINGS_GUIDE,
+                           SETTINGS_GUIDE_TITLE, CONNECTION_HELP)
 from .editor_canvas import DesignCanvas, draw_feed_arrow  # noqa: E402
 from .gtk_controls import (choose_inkscape_page, disclosure, menu_item, protect_settings_wheel, save_file, workspace_header,  # noqa: E402
                            workspace_tools, zoom_controls)
@@ -1308,6 +1309,10 @@ class Window(Adw.ApplicationWindow):
         command(files, "Edit in Design", "design", lambda: self.edit_in_design())
         self.reset_layout_action = command(files, "Use Card Layout", "reset-layout", self.on_clear_artwork)
         command(files, "Export Cut Templates…", "export-templates", self.on_export)
+        command(files, "Import Materials…", "import-materials", self.on_choose_material_csv)
+        command(files, "Import Materials from Folder…", "import-materials-folder",
+                lambda: self.on_choose_material_csv(folder=True))
+        command(files, "Restore Default Materials…", "restore-materials", self.on_restore_default_materials)
 
         view = Gio.Menu()
         # The same keys switch workspace in Design: Ctrl+F1 Design, Ctrl+F2 Send.
@@ -1319,7 +1324,7 @@ class Window(Adw.ApplicationWindow):
         command(view, "Zoom Out", "zoom-out", lambda: self.preview.zoom_by(0.8), "<Control>minus")
         command(view, "Fit Preview", "fit-preview", self.preview.fit, "<Control>0")
         command(view, "Cut Settings", "cut-settings", self.open_cut_settings)
-        command(view, "Advanced Send Settings", "advanced-settings", self.open_send_advanced)
+        command(view, "More Cut Options", "advanced-settings", self.open_send_advanced)
 
         # One Cutter menu, shared with Design, whose menu bar shows this same
         # model. No shortcuts: nothing that moves the cutter is one keystroke away.
@@ -1336,8 +1341,10 @@ class Window(Adw.ApplicationWindow):
         hardware("Calibrate Cutter…", "cutter-calibration", self.open_machine_calibration)
         help_menu = Gio.Menu()
         command(help_menu, "Setup Guide", "setup-guide", self.show_setup_guide)
+        command(help_menu, SETTINGS_GUIDE_TITLE, "settings-guide", self.show_settings_guide)
         command(help_menu, "Troubleshoot a Cut…", "troubleshoot-cut", self.troubleshoot_cut)
         command(help_menu, "Save Debug Log…", "save-debug-log", self.save_debug_log)
+        command(help_menu, "Save Cutter Commands…", "save-cutter-commands", self.on_dump)
         if linux_usb.is_linux():
             command(help_menu, "USB Access…", "usb-access", self.setup_usb_access)
         menus = Gio.Menu()
@@ -1805,6 +1812,27 @@ class Window(Adw.ApplicationWindow):
         else:
             dialog.send_button.remove_css_class("suggested-action")
 
+    def show_settings_guide(self, *_args):
+        """Help > Cut Settings Explained: every cut setting, defined, by the group it sits in."""
+        dialog = Adw.Dialog(title=SETTINGS_GUIDE_TITLE, content_width=560, content_height=640)
+        view = Adw.ToolbarView()
+        view.add_top_bar(Adw.HeaderBar())
+        scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, vexpand=True)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18,
+                      margin_start=12, margin_end=12, margin_top=12, margin_bottom=18)
+        for section, entries in SETTINGS_GUIDE:
+            group = Adw.PreferencesGroup(title=section)
+            for term, text in entries:
+                row = Adw.ActionRow(title=term, subtitle=text)
+                row.set_subtitle_lines(0)
+                group.add(row)
+            box.append(group)
+        scroll.set_child(box)
+        view.set_content(scroll)
+        dialog.set_child(view)
+        dialog.present(self)
+        return dialog
+
     def troubleshoot_cut(self, symptom=None, *_args):
         problems = tuple(CUT_PROBLEMS)
         dialog = Adw.AlertDialog(heading="Troubleshoot a Cut")
@@ -2028,7 +2056,7 @@ class Window(Adw.ApplicationWindow):
         g.add(self.r_orient)
         page.add(g)
 
-        advanced, _expander = disclosure(page.controls)
+        advanced, _expander = disclosure(page.controls, "More Layout Options")
         g2 = Adw.PreferencesGroup(title="Cut layout")
         g2.add(self.r_engine)
         g2.add(self.r_color)
@@ -2139,7 +2167,7 @@ class Window(Adw.ApplicationWindow):
         g2.add(self.scan_result)
 
         page.add(g2)
-        advanced, self.sheet_advanced = disclosure(page.controls)
+        advanced, self.sheet_advanced = disclosure(page.controls, "More Sheet Options")
         pdf_options = Adw.PreferencesGroup(title="PDF check")
         pdf_options.add(self.r_sheet_dpi)
         advanced.append(pdf_options)
@@ -2148,54 +2176,62 @@ class Window(Adw.ApplicationWindow):
         self.stack.add_titled(page, "sheet", "Printed Sheet")
 
     def add_advanced_cut_settings(self, advanced):
-        blade = Adw.PreferencesGroup(title="Blade details")
-        self.r_diameter = _spin("Tool Offset (mm)", 0, 2.3, 0.9, 0.05, 2)
-        self.r_lift = _switch("Line Segment Overcut", True)
-        self.r_corner_start = _spin("Start Point Overcut (mm)", 0, 0.9, 0.1, 0.1, 1)
-        self.r_corner_end = _spin("End Point Overcut (mm)", 0, 0.9, 0.1, 0.1, 1)
-        for row in (self.r_diameter, self.r_lift, self.r_corner_start, self.r_corner_end):
-            blade.add(row)
-        # Rarely changed, so here rather than in Cut Settings; Track Enhancing stays there.
+        """Blade, Overcut and Cut Order, the first groups of More Cut Options."""
+        guide = Gtk.Button(label="What do these settings do?", halign=Gtk.Align.START)
+        guide.connect("clicked", lambda *_: self.show_settings_guide())
+        advanced.append(guide)
+        blade = Adw.PreferencesGroup(title="Blade", description=GROUP_HELP["Blade"])
         self.send_sliders, self.send_rows = getattr(self, "send_sliders", {}), getattr(self, "send_rows", {})
         row, self.r_acceleration, slider = self._slider_row("acceleration", "Acceleration", -1, 3, -1,
                                                             self.on_changed)
         self.send_sliders["acceleration"], self.send_rows["acceleration"] = slider, row
         blade.add(row)
-        self.r_corners = Gtk.CheckButton(label="Point Overcut", margin_start=12, margin_top=6,
-                                         margin_bottom=6)
-        self.r_corners.connect("notify::active", self.on_changed)
-        blade.add(Adw.PreferencesRow(child=self.r_corners, activatable=False, selectable=False))
+        self.r_diameter = _spin("Tool Offset (mm)", 0, 2.3, 0.9, 0.05, 2)
+        blade.add(self.r_diameter)
         advanced.append(blade)
 
-        paths = Adw.PreferencesGroup(title="Cut paths")
+        overcut = Adw.PreferencesGroup(title="Overcut", description=GROUP_HELP["Overcut"])
+        self.r_software_overcut = _switch("Software Overcut", True)
+        self.r_corners = _switch("Point Overcut", False)
+        self.r_corner_start = _spin("Start Point Overcut (mm)", 0, 0.9, 0.1, 0.1, 1)
+        self.r_corner_end = _spin("End Point Overcut (mm)", 0, 0.9, 0.1, 0.1, 1)
+        self.r_overcut = _spin("Seam Overcut (mm)", 0, 1000, 0, 0.1, 2)
+        for row in (self.r_software_overcut, self.r_corners, self.r_corner_start, self.r_corner_end, self.r_overcut):
+            overcut.add(row)
+        advanced.append(overcut)
+
+        order = Adw.PreferencesGroup(title="Cut Order", description=GROUP_HELP["Cut Order"])
         self.r_path_order = _combo("Cut Order Sorting", list(toolpath.PATH_ORDERS.values()))
         self.r_interiors = _switch("Sort Interior Contours First", False)
         self.r_delicate = _switch("Delicate Media Path", False)
         self.r_pass_order = _combo("Pass order", list(toolpath.PASS_ORDERS.values()))
         self.r_alternate = _switch("Alternate pass direction", False)
-        self.r_overcut = _spin("Seam Overcut (mm)", 0, 1000, 0, 0.1, 2,
-                               subtitle="Overlap the seam of each closed contour")
-        self.r_software_overcut = _switch("Software Overcut", False)
-        for row in (self.r_path_order, self.r_interiors, self.r_delicate,
-                    self.r_pass_order, self.r_alternate, self.r_overcut, self.r_software_overcut):
-            paths.add(row)
-        advanced.append(paths)
+        for row in (self.r_path_order, self.r_interiors, self.r_delicate, self.r_pass_order, self.r_alternate):
+            order.add(row)
+        advanced.append(order)
 
-        self.weed_group = Adw.PreferencesGroup(
-            title="Weed Settings", description="Available for imported artwork and Design projects")
+        for row in (self.r_path_order, self.r_pass_order):
+            row.connect("notify::selected", self.on_changed)
+        for r in (self.r_corners, self.r_alternate, self.r_interiors, self.r_delicate, self.r_software_overcut):
+            r.connect("notify::active", self.on_changed)
+        for r in (self.r_diameter, self.r_corner_start, self.r_corner_end, self.r_overcut):
+            r.connect("notify::value", self.on_changed)
+
+    def add_weed_settings(self, advanced):
+        """Weed Settings, with the choice of when its values show inside the group."""
+        self.weed_group = Adw.PreferencesGroup(title="Weed Settings", description=GROUP_HELP["Weed Settings"])
+        modes = ["Auto", "Always", "Never"]
+        preferred = config.load_settings().get("show_weed_settings")
+        self.r_show_weed = _combo("Show Weed Settings", modes, modes.index(preferred) if preferred in modes else 0)
+        self.r_show_weed.connect("notify::selected", self.on_show_weed_settings)
         self.r_weed_border = _spin("Weed Border Padding (mm)", 0, 1000, 0, 0.5, 2,
                                    subtitle="Positive padding adds a cut border")
         self.r_weed_lines = _combo("Weed Lines", list(toolpath.WEED_LINES.values()))
-        self.weed_group.add(self.r_weed_border)
-        self.weed_group.add(self.r_weed_lines)
+        for row in (self.r_show_weed, self.r_weed_border, self.r_weed_lines):
+            self.weed_group.add(row)
+        self.r_weed_lines.connect("notify::selected", self.on_changed)
+        self.r_weed_border.connect("notify::value", self.on_changed)
         advanced.append(self.weed_group)
-
-        for row in (self.r_path_order, self.r_pass_order, self.r_weed_lines):
-            row.connect("notify::selected", self.on_changed)
-        for r in (self.r_lift, self.r_alternate, self.r_interiors, self.r_delicate, self.r_software_overcut):
-            r.connect("notify::active", self.on_changed)
-        for r in (self.r_diameter, self.r_corner_start, self.r_corner_end, self.r_overcut, self.r_weed_border):
-            r.connect("notify::value", self.on_changed)
 
     def _page_cut(self):
         self.send_page = page = ControlPage()
@@ -2215,8 +2251,9 @@ class Window(Adw.ApplicationWindow):
 
         self.registration_group = g = Adw.PreferencesGroup(title="Registration")
         self.r_register = _switch("Scan for printed marks", True)
-        self.r_auto = _switch("Search automatically", True)
+        self.r_auto = _switch("Find marks automatically", True)
         g.add(self.r_register)
+        g.add(self.r_auto)
         self.scan_button = Gtk.Button(label="Test Registration")
         self.scan_button.set_valign(Gtk.Align.CENTER)
         self.scan_button.set_tooltip_text("Scan the marks without cutting.")
@@ -2242,7 +2279,7 @@ class Window(Adw.ApplicationWindow):
         cutter_actions.append(scan)
         self.check_cutter_status = Gtk.Button(label="Check Status", valign=Gtk.Align.CENTER)
         self.check_cutter_status.connect("clicked", self.on_refresh_status)
-        cutter_actions.append(self.check_cutter_status)
+        # Status is read when a cutter is chosen; Check Status stays in the Cutter menu.
         self.calibrate_button = Gtk.Button(label="Calibrate…", valign=Gtk.Align.CENTER,
                                            tooltip_text="Fix cuts that land off the print.")
         self.calibrate_button.connect("clicked", lambda *_: self.open_machine_calibration())
@@ -2295,16 +2332,11 @@ class Window(Adw.ApplicationWindow):
         self.cut_settings = self.cut_settings_group()
         normal.append(self.cut_settings)
         normal.append(g)
-        advanced, self.send_advanced = disclosure(normal)
-        bluetooth_options = Adw.PreferencesGroup(title="Connection")
-        bluetooth_options.add(self.r_connection)
-        bluetooth_options.add(self.r_bluetooth_id)
-        bluetooth_options.add(self.r_bluetooth_channel)
-        advanced.append(bluetooth_options)
-
-        media = Adw.PreferencesGroup(title="Media handling")
+        advanced, self.send_advanced = disclosure(normal, "More Cut Options")
+        self.add_advanced_cut_settings(advanced)
+        media = Adw.PreferencesGroup(title="Feed and Mat", description=GROUP_HELP["Feed and Mat"])
         self.r_mat = _combo("Cutting mat", list(graphtec.MAT_OPTIONS.values()))
-        self.r_end_position = _combo("Feed Options", list(graphtec.END_POSITIONS.values()))
+        self.r_end_position = _combo("After cutting", [AFTER_CUTTING[key] for key in graphtec.END_POSITIONS])
         self.r_feed = _spin("Feed Distance (mm)", 0, max(d.length_mm for d in graphtec.DEVICES),
                             0, 0.5, 2, subtitle="Distance beyond the farthest cut")
         for row in (self.r_mat, self.r_end_position):
@@ -2312,16 +2344,14 @@ class Window(Adw.ApplicationWindow):
             row.connect("notify::selected", self.on_changed)
         media.add(self.r_feed)
         self.r_feed.connect("notify::value", self.on_changed)
-        modes = ["Auto", "Always", "Never"]
-        preferred = config.load_settings().get("show_weed_settings")
-        self.r_show_weed = _combo("Show Weed Settings", modes,
-                                  modes.index(preferred) if preferred in modes else 0)
-        self.r_show_weed.connect("notify::selected", self.on_show_weed_settings)
-        media.add(self.r_show_weed)
-        media.add(self.r_auto)
         advanced.append(media)
-        self.add_advanced_cut_settings(advanced)
-        advanced.append(self.material_library_group())
+        self.add_weed_settings(advanced)
+        bluetooth_options = Adw.PreferencesGroup(title="Connection", description=GROUP_HELP["Connection"])
+        bluetooth_options.add(self.r_connection)
+        bluetooth_options.add(self.r_bluetooth_id)
+        bluetooth_options.add(self.r_bluetooth_channel)
+        advanced.append(bluetooth_options)
+        self.material_library_group()
 
         self.guide_view = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, visible=False)
         page.add(self.guide_view)
@@ -2402,7 +2432,9 @@ class Window(Adw.ApplicationWindow):
         cal_btn.connect("clicked", self.on_save_calibration)
         save_cal.add_suffix(cal_btn)
         gcal.add(save_cal)
-        advanced.append(gcal)
+        # For cutters that cannot store a calibration: in Calibrate Cutter, after its own steps.
+        gcal.set_title("Cutter can't store a calibration? Set an offset")
+        self.calibration_box.append(gcal)
         for r in (self.r_cal_x, self.r_cal_y):
             r.connect("notify::value", self.on_changed)
 
@@ -2426,7 +2458,7 @@ class Window(Adw.ApplicationWindow):
         test_btn.connect("clicked", self.on_test_cut)
         test_row.add_suffix(test_btn)
         gtest.add(test_row)
-        advanced.append(gtest)
+        extras.append(gtest)   # a material test, so it sits with Dial In a Material
 
         g3 = Adw.PreferencesGroup(title="Export")
         dump = Adw.ActionRow(
@@ -2470,13 +2502,12 @@ class Window(Adw.ApplicationWindow):
         group.add(Adw.PreferencesRow(child=self.material_note, activatable=False, selectable=False))
         # An action row with the check as its prefix, so the title lines up with the rows around it.
         self.r_preset_tested = Gtk.CheckButton(valign=Gtk.Align.CENTER)
-        self.r_preset_tested.set_tooltip_text("Silence the hardware-test warning for this material preset.")
+        self.r_preset_tested.set_tooltip_text("Stops the untested-material warning for this material.")
         self.preset_tested_id = self.r_preset_tested.connect("notify::active", self.on_toggle_preset_tested)
         self.preset_tested_row = Adw.ActionRow(title="Tested on this stock", activatable_widget=self.r_preset_tested)
         self.preset_tested_row.add_prefix(self.r_preset_tested)
         self.r_preset_tested.bind_property("sensitive", self.preset_tested_row, "sensitive",
                                            GObject.BindingFlags.SYNC_CREATE)
-        group.add(self.preset_tested_row)
         self.send_sliders, self.send_rows = getattr(self, "send_sliders", {}), getattr(self, "send_rows", {})
         for field, title, low, high, value in (
                 ("force", "Force", 1, 40, 30), ("speed", "Speed", 1, 30, 3),
@@ -2494,6 +2525,10 @@ class Window(Adw.ApplicationWindow):
         for field in (self.r_force, self.r_speed, self.r_passes):
             field.connect("value-changed", self._refresh_stage_note)
         toggles = Gtk.Box(spacing=16, css_classes=["cut-toggles"])
+        # As in Studio's Modify Settings: Line Segment Overcut beside the blade values.
+        self.r_lift = Gtk.CheckButton(label="Line Segment Overcut")
+        self.r_lift.connect("notify::active", self.on_changed)
+        toggles.append(self.r_lift)
         self.r_track = Gtk.CheckButton(label="Track Enhancing")
         self.r_track.connect("notify::active", self.on_changed)
         toggles.append(self.r_track)
@@ -2507,22 +2542,26 @@ class Window(Adw.ApplicationWindow):
         saving = Gtk.Box(spacing=8, homogeneous=True, margin_top=6, margin_bottom=6, margin_start=12, margin_end=12)
         saving.append(self.save_preset_btn)
         saving.append(self.save_new_preset_btn)
+        # Beside the other material actions, shown only for a material that can be deleted or reverted.
+        self.delete_preset_btn = Gtk.Button(label="Delete Preset")
+        self.delete_preset_btn.connect("clicked", self.on_delete_selected_preset)
+        saving.append(self.delete_preset_btn)
         self.preset_actions = Adw.PreferencesRow(child=saving, activatable=False, selectable=False)
         group.add(self.preset_actions)
+        # It silences a warning, so it follows the actions instead of sitting among the values.
+        group.add(self.preset_tested_row)
         return group
 
     def material_library_group(self):
+        """The material import and restore buttons; their commands are in the File menu."""
         library = Adw.PreferencesGroup(title="Material library")
-        self.delete_preset_btn = Gtk.Button(label="Delete Preset")
-        self.delete_preset_btn.connect("clicked", self.on_delete_selected_preset)
         self.import_csv_btn = Gtk.Button(label="Import CSV…")
         self.import_csv_btn.connect("clicked", self.on_choose_material_csv)
         self.import_folder_btn = Gtk.Button(label="Import Folder…")
         self.import_folder_btn.connect("clicked", lambda *_: self.on_choose_material_csv(folder=True))
         self.restore_materials_btn = Gtk.Button(label="Restore Defaults…")
         self.restore_materials_btn.connect("clicked", self.on_restore_default_materials)
-        for buttons in ((self.delete_preset_btn,), (self.import_csv_btn, self.import_folder_btn),
-                        (self.restore_materials_btn,)):
+        for buttons in ((self.import_csv_btn, self.import_folder_btn), (self.restore_materials_btn,)):
             row = Gtk.Box(spacing=8, homogeneous=True, margin_top=6, margin_bottom=6, margin_start=12, margin_end=12)
             for button in buttons:
                 row.append(button)
@@ -2551,14 +2590,28 @@ class Window(Adw.ApplicationWindow):
             "lift_head": self.r_lift, "sharpen_corners": self.r_corners, "corner_start_mm": self.r_corner_start, "corner_end_mm": self.r_corner_end,
             "track_enhancing": self.r_track, "path_order": self.r_path_order, "pass_order": self.r_pass_order,
             "interior_first": self.r_interiors, "delicate_media": self.r_delicate, "overcut_mm": self.r_overcut,
-            "software_overcut": self.r_software_overcut,
+            "software_overcut": self.r_software_overcut, "alternate_direction": self.r_alternate,
+            "weed_border_mm": self.r_weed_border, "weed_lines": self.r_weed_lines,
             "registration": self.r_register, "auto_search": self.r_auto, "mark_inset_mm": self.r_inset, "separate_insets": self.r_separate,
             "mark_length_mm": self.r_length, "mark_thickness_mm": self.r_thickness, "bleed_mm": self.r_bleed,
             "mat": self.r_mat, "end_position": self.r_end_position, "end_feed_mm": self.r_feed,
         }.items():
             row.set_tooltip_text(CONTROL_HELP[field])
+        self.r_show_weed.set_tooltip_text(WEED_VISIBILITY_HELP)
         for field, slider in self.send_sliders.items():
             slider.set_tooltip_text(CONTROL_HELP[field])
+        # In More Cut Options every setting also shows what it does, as its row's subtitle.
+        for field, row in (("acceleration", self.send_rows["acceleration"]), ("blade_diameter_mm", self.r_diameter),
+                           ("software_overcut", self.r_software_overcut), ("sharpen_corners", self.r_corners),
+                           ("corner_start_mm", self.r_corner_start), ("corner_end_mm", self.r_corner_end),
+                           ("overcut_mm", self.r_overcut), ("path_order", self.r_path_order),
+                           ("interior_first", self.r_interiors), ("delicate_media", self.r_delicate),
+                           ("pass_order", self.r_pass_order), ("alternate_direction", self.r_alternate),
+                           ("mat", self.r_mat), ("end_position", self.r_end_position), ("end_feed_mm", self.r_feed),
+                           ("weed_border_mm", self.r_weed_border), ("weed_lines", self.r_weed_lines)):
+            row.set_subtitle(CONTROL_HELP[field])
+        self.r_show_weed.set_subtitle(WEED_VISIBILITY_HELP)
+        self.r_connection.set_subtitle(CONNECTION_HELP)
 
     def on_toolpath_view_changed(self, toggle):
         on = toggle.get_active()
@@ -2798,10 +2851,11 @@ class Window(Adw.ApplicationWindow):
         self.r_lift.set_sensitive(device.cameo3_on)
         corner_capable = device.cameo3_on and self.r_diameter.get_value() > 0
         self.r_corners.set_sensitive(corner_capable)
+        # Lean panels: a setting's own values show only while it is on.
         for extension in (self.r_corner_start, self.r_corner_end):
-            extension.set_sensitive(corner_capable and self.r_corners.get_active())
-        self.r_feed.set_sensitive(self.r_end_position.get_selected() == 0)
-        self.r_auto.set_sensitive(self.r_register.get_active())
+            extension.set_visible(corner_capable and self.r_corners.get_active())
+        self.r_feed.set_visible(self.r_end_position.get_selected() == 0)
+        self.r_auto.set_visible(self.r_register.get_active())
         self._update_weed_controls()
         self._refresh_send_groups()
         self.job = None
@@ -2827,7 +2881,9 @@ class Window(Adw.ApplicationWindow):
     def _update_weed_controls(self):
         mode = self._text(self.r_show_weed)
         can_weed = self.imported is not None
-        self.weed_group.set_visible(mode == "Always" or (mode == "Auto" and can_weed))
+        shown = mode == "Always" or (mode == "Auto" and can_weed)
+        self.r_weed_border.set_visible(shown)
+        self.r_weed_lines.set_visible(shown)
         self.r_weed_border.set_sensitive(can_weed)
         self.r_weed_lines.set_sensitive(can_weed and self.r_weed_border.get_value() > 0)
 
@@ -4034,11 +4090,12 @@ class Window(Adw.ApplicationWindow):
         self.r_preset_tested.set_sensitive(preset is not None and not measured and not (self._job_locked or self._sending))
         self.r_preset_tested.set_tooltip_text(
             "Saved from Dial In a Material." if measured
-            else "Silence the hardware-test warning for this material preset."
+            else "Stops the untested-material warning for this material."
         )
         action = presets.removal_action(name, cutter) if preset else ""
         self.delete_preset_btn.set_label(f"Revert ‘{name}’ to Default" if action == "restore" else f"Delete ‘{name}’")
         self.delete_preset_btn.set_sensitive(bool(action) and not (self._job_locked or self._sending))
+        self.delete_preset_btn.set_visible(bool(action))
         self.delete_preset_btn.set_tooltip_text(None if action else "Built-in presets cannot be deleted.")
         self.save_preset_btn.set_tooltip_text(f"Save the current values to ‘{name}’.")
 
@@ -4522,6 +4579,7 @@ class Window(Adw.ApplicationWindow):
         distance_row.add_row(self.machine_distance_preview)
 
         box.append(more_group)
+        self.calibration_box = box
         self.machine_buttons = [read, squares, offset, lines, distance, reset]
 
     def calibration_sheet_name(self):

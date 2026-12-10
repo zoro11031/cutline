@@ -178,6 +178,12 @@ QGroupBox[role="card"] QLabel[role="heading"] { font-weight: 650; }
 QGroupBox[role="card"] QLabel[role="warning"] { font-weight: 600; }
 QGroupBox[role="card"] QAbstractSpinBox, QGroupBox[role="card"] QComboBox,
 QGroupBox[role="card"] QLineEdit, QGroupBox[role="card"] QPushButton { min-height: 28px; }
+QCheckBox::indicator {
+    /* One box in every state: the checked box is drawn by the platform style, and without a size of
+       its own it sits a few pixels off the unchecked one, and its label with it. */
+    width: 16px;
+    height: 16px;
+}
 QCheckBox::indicator:unchecked {
     width: 14px;
     height: 14px;
@@ -1095,14 +1101,46 @@ class AdaptiveActions(QWidget):
 
     def event(self, event):
         if event.type() in (QEvent.Type.Resize, QEvent.Type.LayoutRequest):
-            needed = sum(item.minimumSizeHint().width() for item in self.buttons)
-            needed += self.row.spacing() * (len(self.buttons) - 1)
+            shown = [item for item in self.buttons if not item.isHidden()]
+            needed = sum(item.minimumSizeHint().width() for item in shown)
+            needed += self.row.spacing() * max(0, len(shown) - 1)
             direction = (QBoxLayout.Direction.TopToBottom if self.width() < needed
                          else QBoxLayout.Direction.LeftToRight)
             if self.row.direction() != direction:
                 self.row.setDirection(direction)
                 self.updateGeometry()
         return super().event(event)
+
+
+def add_hint(form, field, text):
+    """A dimmed line under a setting's row saying what it does; shown and hidden with the row."""
+    target = field if form.indexOf(field) >= 0 else field.parentWidget()
+    row, _role = form.getWidgetPosition(target)
+    hint = Note(text)
+    hint.setProperty("role", "caption")
+    form.insertRow(row + 1, hint)
+    field.hint = hint
+    return hint
+
+
+def describe(field, text):
+    """Give a setting its tooltip everywhere it can be pointed at: the control, its slider, the caption
+    beside a check, and the label of its form row."""
+    targets = [field, getattr(field, "slider", None), getattr(field, "caption", None)]
+    parent = field.parentWidget()
+    while parent is not None:
+        layout = parent.layout()
+        if isinstance(layout, QFormLayout):
+            for candidate in (field, field.parentWidget()):
+                label = layout.labelForField(candidate)
+                if label is not None:
+                    targets.append(label)
+                    break
+            break
+        parent = parent.parentWidget()
+    for target in targets:
+        if target is not None:
+            target.setToolTip(text)
 
 
 class CheckCaption(QLabel):
@@ -1186,26 +1224,24 @@ class Form(QFormLayout):
         return field
 
     def check(self, label, value=False, changed=None):
-        """A checkbox whose label wraps: QCheckBox text never does, so a long
-        one is clipped at the widths the inspector has to work at."""
+        """A checkbox with its label as a separate wrapping caption: QCheckBox text never wraps, so a long
+        one is clipped at the widths the inspector has to work at. Every check is built this way, so their
+        boxes and labels line up."""
         field = QCheckBox(label)
         field.setChecked(value)
         if changed:
             field.toggled.connect(lambda: changed())
-        if len(label) > 14:
-            row = QWidget()
-            layout = QHBoxLayout(row)
-            layout.setContentsMargins(0, 0, 0, 0)
-            layout.setSpacing(6)
-            field.setText("")
-            field.setAccessibleName(label)
-            caption = CheckCaption(label, field)
-            layout.addWidget(field)
-            layout.addWidget(caption, 1)
-            field.caption = caption
-            self.addRow(row)
-            return field
-        self.addRow(field)
+        row = QWidget()
+        layout = QHBoxLayout(row)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(6)
+        field.setText("")
+        field.setAccessibleName(label)
+        caption = CheckCaption(label, field)
+        layout.addWidget(field)
+        layout.addWidget(caption, 1)
+        field.caption = caption
+        self.addRow(row)
         return field
 
     def holders(self, changed):

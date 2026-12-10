@@ -889,6 +889,9 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertTrue(win.r_corners.is_ancestor(advanced))
         self.assertFalse(win.r_track.is_ancestor(advanced))
         self.assertTrue(win.r_track.is_ancestor(win.cut_settings))
+        # Line Segment Overcut sits with the blade values, as in Studio's Modify Settings.
+        self.assertTrue(win.r_lift.is_ancestor(win.cut_settings))
+        self.assertFalse(win.r_lift.get_active())
 
     def test_a_busy_cutter_never_traps_the_window(self):
         win = self.make_window()
@@ -4666,9 +4669,11 @@ class TestOpenDialogs(unittest.TestCase):
                 window._text.return_value = mode
                 window.imported = imported
                 gui.Window._update_weed_controls(window)
-                window.weed_group.set_visible.assert_called_with(visible)
+                # The group stays, so Show Weed Settings can be changed back; its values come and go.
+                window.r_weed_border.set_visible.assert_called_with(visible)
+                window.r_weed_lines.set_visible.assert_called_with(visible)
                 window.r_weed_border.set_sensitive.assert_called_with(imported is not None)
-        self.assertEqual(window.weed_group.set_visible.call_count, 4)
+        self.assertEqual(window.weed_group.set_visible.call_count, 0)
         self.assertEqual(window.r_weed_border.set_value.call_count, 0)
 
     def test_colorblind_preference_preserves_calibration(self):

@@ -91,7 +91,7 @@ class StickerAndTokenSvgWorkflow(unittest.TestCase):
         self.assertEqual([g.key for g in built.action_groups], ["#0000ff", "#ff0000"])
         decoded = verify.decode(built.stream)
         # 2 kiss-cut paths (1 pass) + 1 die-cut path (4 passes in 330 gsm black-core)
-        self.assertEqual(len(decoded.closed_paths), 6)
+        self.assertEqual(len(decoded.trimmed().closed_paths), 6)
 
     def test_design_import_preserves_svg_layers_save_and_grouped_send(self):
         import pathlib

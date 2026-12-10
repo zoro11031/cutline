@@ -16,6 +16,7 @@ worth running before every job.
 from __future__ import annotations
 
 import dataclasses
+import math
 
 from . import graphtec, toolpath
 from .geometry import Grid, Rect
@@ -67,6 +68,38 @@ class Decoded:
 
     def path_bboxes(self) -> list[Rect]:
         return [Rect.around(p) for p in self.paths]
+
+    def trimmed(self) -> "Decoded":
+        """The same stream with Software Overcut's 0.1 mm lead-in and lead-out taken off each path that has
+        both, so closure and size are judged on the contour itself. A lead is recognized only where it
+        continues the neighboring edge in a straight line."""
+        return dataclasses.replace(self, paths=[_trim_software_overcut(p) for p in self.paths])
+
+
+def _is_lead(edge_from, edge_to, lead_from, lead_to):
+    """True when lead_from->lead_to is a Software Overcut lead running the way of edge_from->edge_to. Both
+    ends of a 0.1 mm lead are rounded to 0.05 mm plotter units, which can stretch it to about 0.17 mm and
+    turn it by up to about 45 degrees, so it is matched loosely; the scheduled-geometry check holds every
+    vertex to the plan exactly."""
+    edge = (edge_to[0] - edge_from[0], edge_to[1] - edge_from[1])
+    lead = (lead_to[0] - lead_from[0], lead_to[1] - lead_from[1])
+    length, edge_length = math.hypot(*lead), math.hypot(*edge)
+    if not 0.04 <= length <= 0.17 or edge_length < 1e-9:
+        return False
+    return (lead[0] * edge[0] + lead[1] * edge[1]) / (length * edge_length) > 0.7
+
+
+def _trim_software_overcut(path):
+    """The path without a lead-in along its first edge and a lead-out along its last, when it has both.
+    Rounding to plotter units can repeat a point, so each edge runs to the next distinct one."""
+    if len(path) < 5:
+        return path
+    after = next((p for p in path[2:] if p != path[1]), None)
+    before = next((p for p in reversed(path[:-2]) if p != path[-2]), None)
+    if (after is not None and before is not None and _is_lead(path[1], after, path[0], path[1])
+            and _is_lead(before, path[-2], path[-2], path[-1])):
+        return path[1:-1]
+    return path
 
 
 def decode(stream: bytes) -> Decoded:
@@ -836,16 +869,18 @@ def expectations_met(stream: bytes, grid: Grid, mk, settings, device,
         want_cards = [cards[index] for index, _ in scheduled] if scheduled is not None else cards * passes
         if scheduled is None:
             row("cut paths", len(want_cards), len(d.paths), len(d.paths) == len(want_cards))
-        # Overcut traces a full closed contour, with a lead-in and lead-out
-        # along its seam (Seam Overcut) or straight past it (Software Overcut).
-        # The scheduled-geometry check verifies those vertices.
-        if not s.overcut_mm and not s.software_overcut:
-            row("closed loops", len(want_cards), len(d.closed_paths),
-                len(d.closed_paths) == len(want_cards))
+        # Seam Overcut traces a full closed contour with a lead-in and lead-out
+        # along its seam, checked by the scheduled-geometry row. Software
+        # Overcut's straight 0.1 mm leads are taken off before closure and
+        # size are judged, so those checks still apply.
+        contours = d.trimmed() if s.software_overcut else d
+        if not s.overcut_mm:
+            row("closed loops", len(want_cards), len(contours.closed_paths),
+                len(contours.closed_paths) == len(want_cards))
 
         worst_size = 0.0
         worst_pos = 0.0
-        boxes = d.path_bboxes()
+        boxes = contours.path_bboxes()
         for rect, box in zip(want_cards, boxes):
             worst_size = max(worst_size,
                              abs(box.w - rect.w), abs(box.h - rect.h))

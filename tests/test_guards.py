@@ -552,7 +552,7 @@ class TestVerifierLiveness(unittest.TestCase):
     def test_the_position_probe_keeps_the_card_closed_and_its_size(self):
         # If it did not, it would be caught by closure or size instead.
         broken = self.verify._corrupt_position(self.job.stream)
-        d = self.verify.decode(broken)
+        d = self.verify.decode(broken).trimmed()   # Software Overcut's leads off, as the verifier judges it
         self.assertEqual(len(d.closed_paths), len(d.paths))
         for box in d.path_bboxes():
             self.assertAlmostEqual(box.w, 63.0, delta=0.1)
@@ -560,8 +560,8 @@ class TestVerifierLiveness(unittest.TestCase):
 
     def test_the_size_probe_keeps_the_card_closed_and_its_origin(self):
         broken = self.verify._corrupt_size(self.job.stream)
-        clean = self.verify.decode(self.job.stream).path_bboxes()[0]
-        d = self.verify.decode(broken)
+        clean = self.verify.decode(self.job.stream).trimmed().path_bboxes()[0]
+        d = self.verify.decode(broken).trimmed()
         self.assertEqual(len(d.closed_paths), len(d.paths))
         grown = d.path_bboxes()[0]
         self.assertAlmostEqual(grown.x, clean.x, delta=0.01)
@@ -1416,14 +1416,46 @@ class TestStudio3MarkRefusals(unittest.TestCase):
         from cutline import studio3_paths
         art = self.patched(studio3_paths.PAGE_INVERTED, 1)
         blocked = job_mod.build(imported=art, sheet="letter", portrait=False, use_document_page=True).blocked
-        self.assertTrue(any("Inverted registration marks" in reason for reason in blocked))
+        self.assertTrue(any("set to Inverted" in reason for reason in blocked))
 
     def test_an_unseen_mark_kind_blocks_a_registered_job(self):
         from cutline import studio3_paths
         art = self.patched(studio3_paths.REG_KIND, 2)
         blocked = job_mod.build(imported=art, sheet="letter", portrait=False, use_document_page=True).blocked
-        self.assertTrue(any("kind Cutline has not seen" in reason for reason in blocked))
+        self.assertTrue(any("can't be read" in reason for reason in blocked))
 
     def test_default_marks_are_not_blocked(self):
         art = importer.load(self.SAVE)
         self.assertFalse(job_mod.build(imported=art, sheet="letter", portrait=False, use_document_page=True).blocked)
+
+
+class TestSoftwareOvercutNoticeForOlderPresets(unittest.TestCase):
+    """A preset saved before Software Overcut existed now cuts with it on; the job says so."""
+
+    def setUp(self):
+        from cutline import presets
+        self.presets = presets
+        self.folder = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.folder)
+        patcher = mock.patch.object(presets, "user_dir", return_value=self.folder / "presets")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        presets.save(presets.Preset("Old card", "Settings you saved.", "derived",
+                                    dict(force=20, speed=3, passes=1, depth=3, blade_diameter_mm=0.9)))
+
+    def notices(self, **options):
+        built = job_mod.build(sheet="Letter", portrait=False, preset_name="Old card", **options)
+        return [w for w in built.warnings if "Software Overcut is now on" in w]
+
+    def test_an_older_preset_with_software_overcut_on_is_reported(self):
+        self.assertEqual(len(self.notices()), 1)
+
+    def test_turning_it_off_or_saving_the_choice_silences_the_notice(self):
+        self.assertEqual(self.notices(blade_options={"software_overcut": False}), [])
+        self.presets.save_blade_settings("Old card", force=20, speed=3, depth=3, passes=1,
+                                         blade_options={"software_overcut": True})
+        self.assertFalse(self.presets.predates_software_overcut("Old card"))
+        self.assertEqual(self.notices(), [])
+
+    def test_bundled_presets_are_not_reported(self):
+        self.assertFalse(self.presets.predates_software_overcut(self.presets.STARTING_NAME))

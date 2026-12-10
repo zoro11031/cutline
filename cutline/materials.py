@@ -110,11 +110,13 @@ class Material:
             force=self.force, speed=self.speed, passes=self.passes,
             depth=self.autoblade_depth,
             blade_diameter_mm=self.blade_diameter_mm,
-            lift_head=bool(self.offset_su),
+            # Studio's Line Segment Overcut column is the head lift (FE) its checkbox sends; Point Overcut
+            # (FF) follows its Start and End Point Overcut lengths.
+            lift_head=bool(self.line_segment_overcut),
             holder=self.holder or 1,
             acceleration=self.acceleration,
             track_enhancing=self.track_enhancing or False,
-            sharpen_corners=self.line_segment_overcut or False,
+            sharpen_corners=bool(self.corner_start_mm or self.corner_end_mm) and bool(self.offset_su),
             **{key: value for key, value in (
                 ("corner_start_mm", self.corner_start_mm),
                 ("corner_end_mm", self.corner_end_mm)) if value is not None},

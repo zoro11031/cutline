@@ -179,8 +179,9 @@ class TestGroupedSend(unittest.TestCase):
         path_steps = [step for step in checked.steps if step.pace]
         self.assertEqual(len(path_steps), 2)
         self.assertTrue(all(step.wait_ready for step in path_steps))
-        self.assertLess(checked.stream.index(b"M800,900\x03"),
-                        checked.stream.index(b"M800,1560\x03"))
+        # The pen's group first, then the blade's (whose closed path starts 0.1 mm early, Software Overcut).
+        self.assertEqual([path[0] for path in verify.decode(checked.stream).trimmed().paths],
+                         [(45.0, 40.0), (78.0, 40.0)])
         states = verify._observed_motion_settings(verify.decode(checked.stream).commands)
         self.assertEqual(states[0][:5], (2, 18, 10, None, 0))
         self.assertEqual(states[1][:5], (1, 15, 10, 2, 18))

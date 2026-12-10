@@ -114,7 +114,7 @@ class TestAllCutterModels(unittest.TestCase):
             decoded.commands[:16],
             [
                 "TG1", "FN0", "TB50,0", r"\0,0", "Z6096,6096",
-                "J1", "!6,1", "FX18,1", "FE1,1", "FF0,0,1", "FF0,0,1",
+                "J1", "!6,1", "FX18,1", "FE0,1", "FF0,0,1", "FF0,0,1",
                 "FC0,1,1", "FC18,1,1", "TF4,1",
                 "TB50,0", "TB99",
             ],

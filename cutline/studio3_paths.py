@@ -211,8 +211,8 @@ def load_registration(data):
     insets = struct.unpack_from("<4f", data, page_block + REG_INSETS)
     length, thickness = struct.unpack_from("<2f", data, page_block + REG_LENGTH)
     if struct.unpack_from("<2I", data, page_block + REG_KIND) != (1, 1):
-        raise Studio3Error("These Studio registration marks are of a kind Cutline has not seen. "
-                           "Use Studio's default marks.")
+        raise Studio3Error("This file's registration marks can't be read. Choose the default marks in "
+                           "Silhouette Studio and save the file again.")
     if not (all(math.isfinite(v) and 0 <= v <= 100 for v in insets) and math.isfinite(length)
             and 0 < length <= 100 and math.isfinite(thickness) and 0 < thickness <= 10):
         raise Studio3Error("Invalid Studio3 registration mark settings.")

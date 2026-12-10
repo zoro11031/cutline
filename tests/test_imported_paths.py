@@ -20,8 +20,10 @@ class TestImportedPaths(unittest.TestCase):
         j = job.build(imported=self.design, passes=2, offset_mm=(0.3, -0.2))
         self.assertEqual(j.blocked, [])
         decoded = verify.decode(j.stream)
-        self.assertEqual([len(p) for p in decoded.paths], [2, 4, 2, 4])
-        self.assertEqual(len(decoded.closed_paths), 2)
+        # The closed triangle gains Software Overcut's lead-in and lead-out; the open line does not.
+        self.assertEqual([len(p) for p in decoded.paths], [2, 6, 2, 6])
+        self.assertEqual([len(p) for p in decoded.trimmed().paths], [2, 4, 2, 4])
+        self.assertEqual(len(decoded.trimmed().closed_paths), 2)
 
     def test_a_changed_final_pass_fails_vertex_check(self):
         j = job.build(imported=self.design, passes=2, offset_mm=(0, 0))

@@ -3,6 +3,92 @@
 BLADE_VALUE_TEXT = {"depth": "Manual", "acceleration": "Auto", "light_passes": "Off",
                     "light_force": "Same as Force", "light_speed": "Same as Speed"}
 
+# One line under each group of More Cut Options, saying what the group is for.
+GROUP_HELP = {
+    "Blade": "How the blade moves and steers.",
+    "Overcut": "Extra cutting past corners and start points, so shapes come free cleanly.",
+    "Cut Order": "Which shapes are cut first, and in which direction.",
+    "Feed and Mat": "The cutting mat, and where the sheet goes when the cut is done.",
+    "Weed Settings": "Extra cuts in the waste around vinyl and sticker shapes, so it peels away easily.",
+    "Connection": "How Cutline reaches the cutter.",
+}
+
+SETTINGS_GUIDE_TITLE = "Cut Settings Explained"
+# Help > Cut Settings Explained: every setting in Cut Settings and More Cut Options, by group.
+SETTINGS_GUIDE = (
+    ("Cut Settings", (
+        ("Tool Holder", "Chooses which of the cutter's two slots these settings are for. Holder 1 is on the left."),
+        ("Blade", "Shows the tool in that holder. Cutline detects it when the cutter connects. If the "
+                  "detection is wrong, choose the tool here."),
+        ("Material", "A material is a saved set of the settings below for one kind of paper, card or vinyl."),
+        ("Force", "Sets how hard the blade presses. With too little force the shape stays attached. With too "
+                  "much, the blade scores the mat and can tear coated stock."),
+        ("Speed", "Sets how fast the blade moves. A slower speed cuts thick or delicate stock more cleanly."),
+        ("Passes", "Sets how many times the blade goes over every cut. Thick card often needs 2 to 4 passes."),
+        ("Lighter first passes", "Cuts the first passes with less force and speed than the rest. This scores "
+                                 "a coating or laminate before the blade cuts through it."),
+        ("Blade depth", "Sets how far the tip of an AutoBlade sticks out, from 1 to 10. Manual leaves the "
+                        "depth that was set by hand on the blade."),
+        ("Line Segment Overcut", "Lifts the blade at sharp corners and lowers it again facing the new direction, "
+                                 "so the blade does not twist in the material. This makes cleaner corners on "
+                                 "thick card."),
+        ("Track Enhancing", "Rolls the sheet back and forth before the cut so the rollers grip it. This stops "
+                            "the sheet from slipping between passes."),
+    )),
+    ("Blade", (
+        ("Acceleration", "Sets how quickly the cutter speeds up and slows down. A lower value is gentler on "
+                         "delicate or loosely held material. Auto uses the value saved with the material."),
+        ("Tool Offset", "Sets how far the blade tip sits behind the center of the holder. The cutter uses it to "
+                        "steer the blade around corners. Use 0.9 mm for a standard blade and 0 for a pen."),
+    )),
+    ("Overcut", (
+        ("Software Overcut", "Starts the cut of each closed shape 0.1 mm early and ends it 0.1 mm late. The shape "
+                             "then comes free at the point where its cut begins and ends."),
+        ("Point Overcut", "Makes the cutter run each straight cut a little past its corners. Start Point "
+                          "Overcut and End Point Overcut set how far."),
+        ("Seam Overcut", "Keeps cutting along the outline of each closed shape for this distance past where the "
+                         "cut started, so that part is cut twice. Use it when shapes stay attached at one spot."),
+    )),
+    ("Cut Order", (
+        ("Cut Order Sorting", "Sets the order in which shapes are cut. No Sort cuts them in the order they were "
+                              "drawn. Maximize Speed shortens the travel between shapes. Minimize Roller "
+                              "Movement works down the sheet, so the sheet moves in one direction."),
+        ("Sort Interior Contours First", "Cuts holes and inner shapes before the outline around them, so the "
+                                         "piece is still held while its inside is cut."),
+        ("Delicate Media Path", "Also changes the direction of every second closed cut, which keeps thin "
+                                "material from shifting."),
+        ("Pass order", "Applies when there is more than one pass. Repeat the sheet cuts every shape once and "
+                       "then starts again. Finish each path cuts all the passes of one shape before the next."),
+        ("Alternate pass direction", "Cuts every second pass in the opposite direction."),
+    )),
+    ("Feed and Mat", (
+        ("Cutting mat", "Sets the mat the sheet is on. Automatic chooses a mat from the page size. Choose No "
+                        "cutting mat for backed material that goes into the cutter without a mat."),
+        ("After cutting", "Sets where the sheet goes when the cut is done. Feed the sheet out moves it out by the "
+                          "Feed Distance past the last cut. Return to start moves it back to where it began."),
+    )),
+    ("Weed Settings", (
+        ("Weeding", "Weeding is peeling the waste away after you cut vinyl or stickers. These settings add cuts "
+                    "in the waste to make that easier."),
+        ("Show Weed Settings", "Sets when Weed Border Padding and Weed Lines appear. Auto shows them for imported "
+                               "artwork and designs. Always and Never override that."),
+        ("Weed Border Padding", "Cuts a rectangle this far around the whole design, so the waste comes away in "
+                                "one piece. A value of 0 cuts no rectangle."),
+        ("Weed Lines", "Cuts straight lines through the waste between shapes, so the waste peels off in strips."),
+    )),
+    ("Registration", (
+        ("Scan for printed marks", "The cutter reads the marks printed on the sheet and lines up the cuts with "
+                                   "the print."),
+        ("Find marks automatically", "The cutter looks for the first mark by itself. Turn it off to move the "
+                                     "blade over the first mark yourself before the scan."),
+    )),
+)
+
+WEED_VISIBILITY_HELP = "Auto shows them only for artwork and designs."
+CONNECTION_HELP = "Automatic finds USB and Bluetooth cutters."
+
+AFTER_CUTTING = {"below": "Feed the sheet out", "start": "Return to start"}
+
 # Layer Options in both Designs.
 LAYER_HELP = {
     "cut_edge": "Cut only the outline of this layer's overlapping objects. Holes are still cut.",
@@ -13,27 +99,27 @@ CONTROL_HELP = {
     "force": "How hard the tool presses.",
     "speed": "How fast the tool moves.",
     "passes": "How many times the tool goes over each cut.",
-    "depth": "Sets AutoBlade depth in holder 1 on compatible cutters. "
-             "Choose Manual to leave the depth set on the tool.",
-    "holder": "The slot holding the tool.",
+    "depth": "How far the AutoBlade tip sticks out. Manual keeps the depth set by hand.",
+    "holder": "The slot the tool is in.",
     "acceleration": "How quickly the cutter speeds up and slows down.",
-    "blade_diameter_mm": "Helps a blade turn at corners. Use 0 for a pen.",
-    "lift_head": "Lifts the blade at sharp corners and turns it above the material. "
-                 "Studio's Line Segment Overcut sends the same command.",
-    "sharpen_corners": "Sends Start and End Point Overcut to the cutter. Studio sends 0.1 mm for both on every cut.",
-    "corner_start_mm": "How far the cutter extends a line segment before its start.",
-    "corner_end_mm": "How far the cutter extends a line segment past its end.",
-    "track_enhancing": "Feed the sheet back and forth before cutting to grip thick stock and prevent slipping across passes.",
-    "path_order": "Choose the order in which shapes are cut.",
-    "pass_order": "Choose when the cutter repeats each cut.",
-    "interior_first": "Cut holes before the outside edge.",
-    "delicate_media": "Change the cut order to help keep thin material in place.",
-    "overcut_mm": "Overlap the start and end of a closed cut along the cut itself. Not a Studio setting.",
-    "software_overcut": "Start each closed cut 0.1 mm early and end it 0.1 mm late, as Studio does.",
-    "light_passes": "How many of the passes go first at the light force and speed. "
-                    "The rest use Force and Speed. Passes is still the total.",
-    "light_force": "Force for the light first passes, to ease through a top film before full force.",
-    "light_speed": "Speed for the light first passes.",
+    "blade_diameter_mm": "How far the blade tip sits off center, for steering around corners.",
+    "lift_head": "Lifts the blade at sharp corners so it turns above the material.",
+    "sharpen_corners": "Runs straight cuts slightly past their corners.",
+    "corner_start_mm": "How far each straight cut starts before its corner.",
+    "corner_end_mm": "How far each straight cut runs past its corner.",
+    "track_enhancing": "Rolls the sheet back and forth first so it can't slip between passes.",
+    "path_order": "Drawing order, shortest travel, or top to bottom.",
+    "pass_order": "Repeat the whole sheet, or finish each shape.",
+    "interior_first": "Cuts holes before outer edges.",
+    "delicate_media": "Alternates cut direction to hold thin material.",
+    "overcut_mm": "How far to cut again along each closed shape.",
+    "software_overcut": "Cuts 0.1 mm past the start of each closed shape.",
+    "alternate_direction": "Cuts every second pass in reverse.",
+    "weed_border_mm": "How far out to cut a frame around the design. 0 for none.",
+    "weed_lines": "Cuts lines through the waste between shapes.",
+    "light_passes": "How many of the passes are cut lighter first.",
+    "light_force": "Force for the lighter passes.",
+    "light_speed": "Speed for the lighter passes.",
     "registration": "Use printed marks to line up the cut.",
     "auto_search": "Let the cutter find the first mark on its own.",
     "mark_inset_mm": "Distance from the paper edge to the marks.",
@@ -41,9 +127,9 @@ CONTROL_HELP = {
     "mark_length_mm": "Length of the marks. Auto fits them around your cards.",
     "mark_thickness_mm": "Width of the printed mark lines.",
     "bleed_mm": "How far the artwork extends past each card edge.",
-    "mat": "Choose the mat you loaded.",
-    "end_position": "Choose where the cutter stops after the job.",
-    "end_feed_mm": "How far to feed past the last cut.",
+    "mat": "Automatic picks the mat from the page size.",
+    "end_position": "Feed the sheet out, or move it back to the start.",
+    "end_feed_mm": "How far past the last cut to feed.",
 }
 
 # Design controls, shared by both Designs (CONTROL_HELP is Send's).

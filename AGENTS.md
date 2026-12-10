@@ -1,8 +1,14 @@
 # Cutline contributor guide
 
 Cutline is an independent hobby project for design and Print & Cut on
-Silhouette cutters, mainly for cutting Magic proxies. See [README.md](README.md)
-for setup and [docs/](docs/README.md) for implementation and hardware findings.
+Silhouette cutters, and aims for parity with Silhouette Studio. See
+[README.md](README.md) for setup and [docs/](docs/README.md) for
+implementation and hardware findings.
+
+Keep every Studio setting and feature, whatever material it is for. Never
+remove or hide one because it does not matter for a particular use such as
+cutting cards; when a setting is unclear, explain it in its tooltip and in
+Help > Cut Settings Explained.
 
 Commit Markdown only in `README.md`, `AGENTS.md`, and `docs/`. Keep local
 plans, raw captures, and research out of Git. Public files must be

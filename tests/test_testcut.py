@@ -137,13 +137,13 @@ class TestStream(unittest.TestCase):
             testcut.build(cameo4(), CutSettings(), depths="-1,7")
 
     def test_every_square_comes_out_the_right_size(self):
-        d = verify.decode(self.ts.stream)
+        d = verify.decode(self.ts.stream).trimmed()   # without Software Overcut's 0.1 mm leads
         for box in d.path_bboxes():
             self.assertAlmostEqual(box.w, 15.0, delta=0.06)
             self.assertAlmostEqual(box.h, 15.0, delta=0.06)
 
     def test_squares_are_closed_loops(self):
-        d = verify.decode(self.ts.stream)
+        d = verify.decode(self.ts.stream).trimmed()
         self.assertEqual(len(d.closed_paths), len(d.paths))
 
     def test_registration_is_off_by_default(self):
