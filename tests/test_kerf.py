@@ -519,6 +519,7 @@ class TestBladeKerfTable(unittest.TestCase):
         self.assertEqual(config.load_settings()["blade_kerf_mm"], {"autoblade": 0.15, "rotary": 0.5})
         config.save_blade_kerf("autoblade", 0)
         self.assertEqual(config.blade_kerf(), {"rotary": 0.5})
+        self.assertEqual(config.load_settings()["blade_kerf_mm"], {"rotary": 0.5}, "the key is gone from the file")
         # The other settings are left alone.
         config.save_settings({**config.load_settings(), "last_preset": "Cardstock"})
         config.save_blade_kerf("rotary", 0.4)
