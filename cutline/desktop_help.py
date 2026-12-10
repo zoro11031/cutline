@@ -45,6 +45,19 @@ DESIGN_HELP = {
                       "with: clockwise into landscape, back into portrait.",
 }
 
+# The Tool Path view of the sheet preview: the same words in both frontends.
+TOOL_PATH_HELP = {
+    "view": "Show the cut as the cutter is told to make it: each cut in order, and the travel between cuts. "
+            "Play it, or drag to any point.",
+    "play": "Play the cut from the scrubber's position. At the end, Play starts over. "
+            "The tool marker is a crosshair while the blade is down and a triangle while the tool is lifted.",
+    "position": "Drag to any point in the cut.",
+    "speed": "How fast the cut plays back. It is a viewing speed: the same for every move, and not the cutter's.",
+    "color": "What the colors of the cuts show: their order, which pass each is, or the tool and settings. "
+             "Click a path's box in the key on the sheet to hide it or show it again.",
+    "travel": "Show the moves the tool makes lifted, between cuts.",
+}
+
 # Adapted from the Silhouette Card Maker cutting guide and troubleshooting pages:
 # https://alan-cha.github.io/silhouette-card-maker/tutorial/guide/
 # https://alan-cha.github.io/silhouette-card-maker/tutorial/troubleshooting/

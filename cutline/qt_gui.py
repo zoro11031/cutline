@@ -22,10 +22,10 @@ from . import (actions, bluetooth, bundle, config, confirmation, corner_test, de
                transport, twomf)
 from . import calibration as machine_calibration
 from .desktop_help import (BLADE_VALUE_TEXT, CALIBRATE, CONTROL_HELP, CUT_PROBLEMS, CUT_SETTINGS, DIAL_IN, MACHINE_CALIBRATION, QUIT_BUSY,
-                           OPEN_SHEET, REGISTRATION_PROBLEM)
+                           OPEN_SHEET, REGISTRATION_PROBLEM, TOOL_PATH_HELP)
 from .holder_settings import HolderSettings, for_holder
 from . import tooling
-from .qt_canvas import PREVIEW_MODES, Preview, ZoomControls
+from .qt_canvas import PREVIEW_MODES, Preview, ToolPathBar, ZoomControls
 from .qt_controls import (AdaptiveActions, Form, Page, SectionColumn, SettingsWheel, Tasks, align_form_labels, bar,
                           button, design_divider, footer_bar_widget, set_choices, styled_label, themed_icon,
                           workspace_header, workspace_layout, workspace_style, workspace_tools)
@@ -180,6 +180,14 @@ class Window(QMainWindow):
         self.preview_mode.currentIndexChanged.connect(lambda: self.change_preview())
         self.preview_mode.setAccessibleName("Sheet preview mode")
         self.preview_mode.hide()
+        # As a slicer's preview: the cut as the cutter is told to make it, to play and scrub.
+        self.toolpath_toggle = QPushButton("Tool Path")
+        self.toolpath_toggle.setCheckable(True)
+        self.toolpath_toggle.setMinimumHeight(28)
+        self.toolpath_toggle.setProperty("role", "workspaceTool")
+        self.toolpath_toggle.setToolTip(TOOL_PATH_HELP["view"])
+        self.toolpath_toggle.toggled.connect(self.change_toolpath_view)
+        preview_controls.addWidget(self.toolpath_toggle)
         preview_controls.addWidget(self.preview_mode)
         self.preview_zoom = ZoomControls(self.preview)
         preview_controls.addWidget(self.preview_zoom)
@@ -187,6 +195,9 @@ class Window(QMainWindow):
         content.addWidget(split, 1)
         self.preview.colorblind = bool(self.settings.get("colorblind_mode"))
         right.addWidget(self.preview, 1)
+        self.toolpath_bar = ToolPathBar(self.preview)
+        self.toolpath_bar.hide()
+        right.addWidget(self.toolpath_bar)
 
         self.bundle_notice_bar, bundle_notice_row = bar(preview_panel, (12, 8, 12, 8))
         self.bundle_notice = styled_label(role="body")
@@ -1183,6 +1194,12 @@ class Window(QMainWindow):
     def change_preview(self):
         self.preview.mode = self.preview_mode.currentData()
         self.preview.render_sheet()
+
+    def change_toolpath_view(self, on):
+        if not on:
+            self.toolpath_bar.pause()
+        self.preview.set_toolpath_view(on)
+        self.toolpath_bar.setVisible(on and not self.tuning)
 
     def message(self, text):
         self.statusBar().showMessage(text, 9000)
@@ -3415,6 +3432,11 @@ class Window(QMainWindow):
                                 grid=self.guide.fresh_spots() if self.tuning else {})
         self.preview_title.setText("Material test sheet" if self.preview.test_placement else "Sheet preview")
         self.preview_mode.setVisible(self.preview.test_placement is None and not self.preview.pdf.isNull())
+        # The material test sheet has the preview while a material is dialled in.
+        if self.tuning:
+            self.toolpath_bar.pause()
+        self.toolpath_toggle.setVisible(not self.tuning)
+        self.toolpath_bar.setVisible(not self.tuning and self.toolpath_toggle.isChecked())
         self.summary_bar.setVisible(not self.tuning)
         self.bundle_notice_bar.setVisible(self.bundle is not None and not self.tuning)
         self.details.setVisible(not self.tuning and self.details_toggle.isChecked())

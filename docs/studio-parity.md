@@ -196,6 +196,8 @@ Not counted above, since Studio has no equivalent:
 - Silhouette Card Maker's layouts reproduced exactly, with cards near a mark
   flagged for masking.
 - A printed PDF's marks are measured against the template before cutting.
+- Tool Path plays the decoded stream back on the sheet: cut order, passes,
+  tool settings, and the travel between cuts.
 - Dial In a Material: repeat a pass on the same spot, compare two settings,
   and keep what worked.
 - Help → Troubleshoot a Cut, linked to the controls each fix needs.

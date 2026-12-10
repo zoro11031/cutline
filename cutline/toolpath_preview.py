@@ -1,0 +1,380 @@
+"""The tool path a cut stream carries, move by move, for the sheet preview.
+
+This reads the bytes the job checks and sends, not the paths they were built
+from, so the picture is of what the cutter is told: every cut in the order it
+is made, the tool-up travel between cuts, and the holder, force and speed
+each cut is made with.
+
+Playback follows distance. What a speed setting is in millimetres per second
+is disputed (docs/how-it-works.md, Materials and presets), so every move plays
+at one rate and the preview gives no time.
+"""
+
+from __future__ import annotations
+
+import bisect
+import dataclasses
+import functools
+import math
+
+from . import graphtec, verify
+
+COLOR_MODES = {"order": "Cut order", "pass": "Pass", "settings": "Tool and settings"}
+# Millimetres of tool movement per second of playback at 1×.
+PLAYBACK_MM_PER_S = 100.0
+PLAYBACK_SPEEDS = {0.25: "0.25×", 0.5: "0.5×", 1.0: "1×", 2.0: "2×", 4.0: "4×", 8.0: "8×", 16.0: "16×"}
+
+TRAVEL_COLOR = "#75808c"
+PENDING_COLOR = "#bcc4cc"
+# The tool marker: a crosshair while the blade is down, a triangle pointing up while the tool is lifted.
+HEAD_COLOR = "#d6336c"
+LIFTED_HEAD_COLOR = "#7048e8"
+# A legend row's third field is False for a line, True for a dashed line, or one of these for a tool marker.
+MARKER_DOWN, MARKER_UP = "down", "up"
+# ... or this, for the cut-order ramp from its first color to its last.
+RAMP = "ramp"
+BLOCKED_LABEL = "Blocked: this job will not be sent"
+# The cut-order ramp: matplotlib's viridis up to its green, without the yellow end that is lost on white paper.
+_ORDER_RAMP = ((68, 1, 84), (59, 82, 139), (33, 145, 140), (53, 183, 121))
+ORDER_STOPS = tuple("#%02x%02x%02x" % stop for stop in _ORDER_RAMP)      # the ramp's colors, evenly spaced
+# Okabe and Ito's palette for color-blind readers, without yellow.
+_PALETTE = ("#0072b2", "#d55e00", "#009e73", "#cc79a7", "#e69f00", "#56b4e9")
+
+
+def rgb(color):
+    """A #rrggbb color as three floats from 0 to 1."""
+    return tuple(int(color[i:i + 2], 16) / 255 for i in (1, 3, 5))
+
+
+def _ramp(fraction):
+    scaled = min(1.0, max(0.0, fraction)) * (len(_ORDER_RAMP) - 1)
+    lower = min(int(scaled), len(_ORDER_RAMP) - 2)
+    low, high = _ORDER_RAMP[lower], _ORDER_RAMP[lower + 1]
+    return "#%02x%02x%02x" % tuple(round(a + (b - a) * (scaled - lower)) for a, b in zip(low, high))
+
+
+@dataclasses.dataclass(frozen=True)
+class Block:
+    """The tool state a run of cuts is made with, as the stream set it."""
+
+    holder: int
+    force: int | None
+    speed: int | None
+    depth: int | None = None
+
+    @property
+    def label(self):
+        parts = [f"Holder {self.holder}"]
+        for name, value in (("force", self.force), ("speed", self.speed), ("depth", self.depth)):
+            if value is not None:
+                parts.append(f"{name} {value}")
+        return ", ".join(parts)
+
+
+@dataclasses.dataclass(frozen=True)
+class Move:
+    """One straight move in sheet millimetres."""
+
+    start: tuple[float, float]
+    end: tuple[float, float]
+    cut: bool             # False: the tool is up
+    path: int             # the cut this is part of or travels to; the cut count once the cuts are done
+    block: int            # index into ToolPath.blocks; meaningful on cuts
+    passes: int           # times the blade has been along this stretch, this move included
+    begins_mm: float      # tool movement before this move
+    length_mm: float
+
+    @property
+    def ends_mm(self):
+        return self.begins_mm + self.length_mm
+
+
+@dataclasses.dataclass(frozen=True)
+class Stroke:
+    """Consecutive moves drawn alike, as one polyline."""
+
+    points: tuple[tuple[float, float], ...]
+    marks: tuple[float, ...]     # tool movement at each point
+    cut: bool
+    color: str
+    starts_cut: bool             # its first point is where a cut begins
+    key: str = "cuts"            # which row of the legend it belongs to, and is shown or hidden with
+
+    @property
+    def begins_mm(self):
+        return self.marks[0]
+
+    @property
+    def ends_mm(self):
+        return self.marks[-1]
+
+    def upto(self, distance_mm):
+        """The part of the polyline the tool has covered by distance_mm."""
+        if distance_mm >= self.ends_mm:
+            return self.points
+        if distance_mm <= self.begins_mm:
+            return self.points[:1]
+        last = bisect.bisect_right(self.marks, distance_mm) - 1
+        (ax, ay), (bx, by) = self.points[last], self.points[last + 1]
+        fraction = (distance_mm - self.marks[last]) / (self.marks[last + 1] - self.marks[last])
+        return self.points[:last + 1] + ((ax + (bx - ax) * fraction, ay + (by - ay) * fraction),)
+
+
+@dataclasses.dataclass(frozen=True)
+class ToolPath:
+    moves: tuple[Move, ...] = ()
+    blocks: tuple[Block, ...] = ()
+    cuts: int = 0
+    start: tuple[float, float] = (0.0, 0.0)
+
+    # Worked out once: playback asks for these on every frame.
+    @functools.cached_property
+    def cut_mm(self):
+        return sum(move.length_mm for move in self.moves if move.cut)
+
+    @functools.cached_property
+    def travel_mm(self):
+        return sum(move.length_mm for move in self.moves if not move.cut)
+
+    @property
+    def total_mm(self):
+        return self.moves[-1].ends_mm if self.moves else 0.0
+
+    @functools.cached_property
+    def max_passes(self):
+        return max((move.passes for move in self.moves if move.cut), default=0)
+
+    @functools.cached_property
+    def begins(self):
+        return [move.begins_mm for move in self.moves]
+
+    def bounds(self):
+        """(left, top, right, bottom) of everything the tool visits."""
+        xs = [self.start[0]] + [move.end[0] for move in self.moves]
+        ys = [self.start[1]] + [move.end[1] for move in self.moves]
+        return min(xs), min(ys), max(xs), max(ys)
+
+    def locate(self, distance_mm):
+        """The move under way at distance_mm and where the tool is: (index, (x, y))."""
+        if not self.moves:
+            return None, self.start
+        distance_mm = min(max(distance_mm, 0.0), self.total_mm)
+        index = min(bisect.bisect_right(self.begins, distance_mm) - 1, len(self.moves) - 1)
+        move = self.moves[index]
+        if distance_mm >= move.ends_mm:
+            return index, move.end
+        fraction = (distance_mm - move.begins_mm) / move.length_mm
+        return index, tuple(a + (b - a) * fraction for a, b in zip(move.start, move.end))
+
+    def tool(self, distance_mm):
+        """Where the tool is at distance_mm and whether the blade is down: ((x, y), cutting)."""
+        index, point = self.locate(distance_mm)
+        return point, index is not None and self.moves[index].cut
+
+    def color(self, move, color_by):
+        if not move.cut:
+            return TRAVEL_COLOR
+        if color_by == "pass":
+            return _PALETTE[(move.passes - 1) % len(_PALETTE)]
+        if color_by == "settings":
+            return _PALETTE[move.block % len(_PALETTE)]
+        return _ramp(move.path / (self.cuts - 1) if self.cuts > 1 else 0.0)
+
+    def key(self, move, color_by):
+        """The legend row a move belongs to: what is shown or hidden together."""
+        if not move.cut:
+            return "travel"
+        if color_by == "pass":
+            # Passes past the palette share a color with an earlier one, and its row.
+            return f"pass{(move.passes - 1) % len(_PALETTE) + 1}"
+        if color_by == "settings":
+            return f"block{move.block}"
+        return "cuts"
+
+    def strokes(self, color_by="order"):
+        """The moves as polylines, in the order the tool makes them."""
+        runs = []                # [points, marks, cut, color, starts a cut, key]
+        previous = None
+        for move in self.moves:
+            color, key = self.color(move, color_by), self.key(move, color_by)
+            starts_cut = move.cut and (previous is None or not previous.cut or previous.path != move.path)
+            if not runs or starts_cut or (runs[-1][3], runs[-1][5]) != (color, key):
+                runs.append([[move.start], [move.begins_mm], move.cut, color, starts_cut, key])
+            runs[-1][0].append(move.end)
+            runs[-1][1].append(move.ends_mm)
+            previous = move
+        return tuple(Stroke(tuple(points), tuple(marks), cut, color, first, key)
+                     for points, marks, cut, color, first, key in runs)
+
+    def legend(self, color_by="order"):
+        """What the colors and the tool marker's two shapes mean: (color, label, style, key) rows.
+
+        style is False for a line, True for a dashed one, RAMP, or a tool marker.
+        A row with a key can be switched off: its strokes carry the same key.
+        """
+        if not self.cuts:
+            return ()
+        if color_by == "pass":
+            # Passes past the palette share an earlier pass's color and its row, so the row names them all.
+            shared = [range(n + 1, self.max_passes + 1, len(_PALETTE)) for n in range(min(self.max_passes, len(_PALETTE)))]
+            rows = [(_PALETTE[n], ("Pass " if len(passes) == 1 else "Passes ") + ", ".join(map(str, passes)),
+                     False, f"pass{n + 1}") for n, passes in enumerate(shared)]
+        elif color_by == "settings":
+            used = sorted({move.block for move in self.moves if move.cut})
+            rows = [(_PALETTE[n % len(_PALETTE)], self.blocks[n].label, False, f"block{n}") for n in used]
+        elif self.cuts == 1:
+            rows = [(_ramp(0), "The only cut", False, "cuts")]
+        else:
+            rows = [(_ramp(0), f"Cuts, first to last ({self.cuts})", RAMP, "cuts")]
+        if self.travel_mm:
+            rows.append((TRAVEL_COLOR, "Travel, tool up", True, "travel"))
+        rows += [(HEAD_COLOR, "Tool, blade down", MARKER_DOWN, None), (LIFTED_HEAD_COLOR, "Tool, lifted", MARKER_UP, None)]
+        return tuple(rows)
+
+    def describe(self, distance_mm):
+        """One line for the place playback has reached."""
+        if not self.moves:
+            return "This job has no cuts."
+        if distance_mm >= self.total_mm:
+            text = (f"{self.cuts} cut{'' if self.cuts == 1 else 's'} · {self.cut_mm:,.0f} mm cut · "
+                    f"{self.travel_mm:,.0f} mm travel")
+            return text + (f" · up to {self.max_passes} passes" if self.max_passes > 1 else "")
+        index, _ = self.locate(distance_mm)
+        move = self.moves[index]
+        if not move.cut:
+            text = (f"Travel to cut {move.path + 1} of {self.cuts}" if move.path < self.cuts
+                    else "Travel to the end position")
+        else:
+            text = f"Cut {move.path + 1} of {self.cuts}"
+            if self.max_passes > 1:
+                text += f" · pass {move.passes}"
+            text += f" · {self.blocks[move.block].label}"
+        return f"{text} · {distance_mm:,.0f} of {self.total_mm:,.0f} mm"
+
+
+def frame(strokes, position_mm, hidden=()):
+    """What one frame shows: (stroke index, its points so far) for each stroke the tool has begun,
+    less the ones whose legend row is switched off."""
+    return [(index, stroke.upto(position_mm)) for index, stroke in enumerate(strokes)
+            if stroke.begins_mm < position_mm and stroke.key not in hidden]
+
+
+def decode(stream: bytes, origin_mm=(0.0, 0.0)) -> ToolPath:
+    """Read a cut stream into moves.
+
+    The stream measures from origin_mm: the registration origin, or the sheet
+    corner without registration. The tool starts there, as toolpath.schedule
+    assumes. The calibration offset is already in the stream's coordinates,
+    so the moves land where the blade does.
+    """
+    ox, oy = origin_mm
+    tools: dict[int, dict[str, int]] = {}
+    selected = 1
+    here = (0, 0)                # in Silhouette units, (x, y)
+    moves: list[Move] = []
+    blocks: list[Block] = []
+    seen: dict[frozenset, int] = {}
+    travelled = 0.0
+    cuts = 0
+    cutting = False
+    block = 0
+    commands = verify.decode(stream).commands
+
+    def sheet(point):
+        return ox + graphtec.su_to_mm(point[0]), oy + graphtec.su_to_mm(point[1])
+
+    def add(target, cut):
+        nonlocal here, travelled
+        if target == here:
+            return
+        length = math.dist(sheet(here), sheet(target))
+        passes = 1
+        if cut:
+            stretch = frozenset((here, target))
+            passes = seen[stretch] = seen.get(stretch, 0) + 1
+        moves.append(Move(sheet(here), sheet(target), cut, cuts - 1 if cut else cuts, block, passes,
+                          travelled, length))
+        travelled += length
+        here = target
+
+    for command in commands:
+        if command in ("J1", "J2"):
+            selected = int(command[1:])
+        elif command.startswith(("FX", "!", "TF")):
+            prefix = "!" if command.startswith("!") else command[:2]
+            values = command[len(prefix):].split(",")
+            holder = int(values[1]) if len(values) > 1 else 1
+            tools.setdefault(holder, {})[prefix] = int(values[0])
+        elif command.startswith(("M", "D")):
+            y, x = (int(value) for value in command[1:].split(","))
+            if command.startswith("M"):
+                cutting = False
+                add((x, y), False)
+                continue
+            if not cutting:
+                cutting = True
+                cuts += 1
+                tool = tools.get(selected, {})
+                state = Block(selected, tool.get("FX"), tool.get("!"), tool.get("TF"))
+                # One block for each tool state, however often the stream comes back to it.
+                if state not in blocks:
+                    blocks.append(state)
+                block = blocks.index(state)
+            add((x, y), True)
+        elif command == "H":
+            cutting = False
+            add((0, 0), False)
+    return ToolPath(tuple(moves), tuple(blocks), cuts, (ox, oy))
+
+
+def from_job(job) -> ToolPath:
+    """The tool path of a built job, placed on its sheet."""
+    return decode(job.stream, job.marks.origin_mm if job.registration else (0.0, 0.0))
+
+
+class Playback:
+    """Where a simulated cut has got to. A frontend's timer calls advance()."""
+
+    def __init__(self):
+        self.total_mm = 0.0
+        self.position_mm = 0.0
+        self.speed = 1.0
+        self.playing = False
+
+    def load(self, total_mm):
+        """A new tool path: show all of it, stopped."""
+        self.total_mm = self.position_mm = total_mm
+        self.playing = False
+
+    @property
+    def fraction(self):
+        return self.position_mm / self.total_mm if self.total_mm else 1.0
+
+    def play(self):
+        if not self.total_mm:
+            return
+        if self.position_mm >= self.total_mm:
+            self.position_mm = 0.0
+        self.playing = True
+
+    def pause(self):
+        self.playing = False
+
+    def toggle(self):
+        if self.playing:
+            self.pause()
+        else:
+            self.play()
+
+    def seek(self, fraction):
+        """Move to a fraction of the job."""
+        self.position_mm = min(1.0, max(0.0, fraction)) * self.total_mm
+
+    def advance(self, seconds):
+        """Play for seconds of wall time. Stops at the end. Returns whether the tool moved."""
+        if not self.playing:
+            return False
+        self.position_mm = min(self.total_mm, self.position_mm + seconds * PLAYBACK_MM_PER_S * self.speed)
+        if self.position_mm >= self.total_mm:
+            self.playing = False
+        return True
