@@ -1385,6 +1385,33 @@ class TestQtFrontend(unittest.TestCase):
         self.assertEqual(window.preference_fields["text_size"].currentText(), "Default")
         window.preferences.reject()
 
+    def test_main_starts_with_the_saved_theme_and_text_size(self):
+        app = QApplication.instance()
+        self.addCleanup(qt_controls.apply_theme, app, "System")
+        qt_gui.config.save_theme("Dark")
+        qt_gui.config.save_text_size("Large")
+        started = mock.Mock()
+        started.return_value.exec.return_value = 0
+        with mock.patch.object(qt_gui, "QApplication", started), mock.patch.object(qt_gui, "Window"), \
+                mock.patch.object(qt_gui, "apply_theme") as applied, \
+                mock.patch.object(qt_gui.debug_log, "configure"), mock.patch.object(qt_gui, "_set_windows_app_id"):
+            self.assertEqual(qt_gui.main([]), 0)
+        applied.assert_called_once_with(started.return_value, "Dark", "Large")
+
+    def test_a_desktop_font_given_in_pixels_is_scaled_in_the_system_theme(self):
+        from PySide6.QtGui import QFont
+        app = QApplication.instance()
+        self.addCleanup(qt_controls.apply_theme, app, "System")
+        qt_controls.apply_theme(app, "System")      # so the desktop's own look is on record
+        style, palette, font = qt_controls._THEME["system"]
+        pixels = QFont(font)
+        pixels.setPixelSize(15)
+        with mock.patch.dict(qt_controls._THEME, {"system": (style, palette, pixels)}):
+            qt_controls.apply_theme(app, "System", "Larger")
+            self.assertEqual(app.font().pixelSize(), 20)        # 15 x 1.33
+            qt_controls.apply_theme(app, "System", "Default")
+            self.assertEqual(app.font().pixelSize(), 15)
+
     def test_new_document_cards_grow_to_hold_a_larger_text_size(self):
         """Each card's size line fits inside the card, in millimetres and inches; at Default the cards
         keep their size."""
