@@ -1523,13 +1523,14 @@ def load_studio3(path, tolerance: float = CHORD_TOLERANCE_MM, data: bytes | None
         if outline.closed:
             points.pop()
         if len(set(points)) >= 2:
+            name = outline.name.replace("|", "/") or f"Path {len(paths) + 1}"
             paths.append(CutPath(tuple(points), outline.closed,
-                                 outline.name.replace("|", "/") or f"Path {len(paths) + 1}"))
+                                 f"{name}|{outline.stroke}" if outline.stroke else name, fill=outline.fill))
     if not paths:
         raise ImportError_("The Studio3 document has no usable vector paths.")
     warnings = ["Studio3 imports stored outlines. Verify which lines should cut. "
-                "Layer visibility, colors, raster images, effects and registration settings "
-                "are not imported."]
+                "Line and fill colors are read. Layer visibility, raster images, effects and "
+                "registration settings are not imported."]
     return Imported(tuple(paths), *page, str(path), "Studio3 page coordinates in mm", warnings,
                     page_size_mm=page, studio3_page=True, use_document_page=True)
 
