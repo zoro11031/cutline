@@ -47,6 +47,7 @@ def _library():
             "GEOSGeomGetY": (c_int, pointer, pointer, POINTER(c_double)),
             "GEOSDifference": (pointer, pointer, pointer, pointer),
             "GEOSIntersection": (pointer, pointer, pointer, pointer),
+            "GEOSUnion": (pointer, pointer, pointer, pointer),
             "GEOSBufferWithStyle": (pointer, pointer, pointer, c_double, c_int, c_int, c_int, c_double),
             "GEOSIntersects": (c_byte, pointer, pointer, pointer),
         }
@@ -186,19 +187,36 @@ def offset_contour(points, distance, join="miter", mitre_limit=4.0, quadrant_seg
     style = {"round": 1, "miter": 2, "bevel": 3}[join]
     with ExitStack() as stack:
         context = _RegionContext(stack)
-        result = context.geom("GEOSBufferWithStyle", context.region([points]), distance,
+        solid = context.region([points])
+        result = context.geom("GEOSBufferWithStyle", solid, distance,
                               max(1, int(quadrant_segments)), 1, style, float(mitre_limit))
         spikes = _long_mitres(points, distance, mitre_limit) if join == "miter" and bevel_past_limit else []
-        if spikes:
+        if spikes and distance > 0:
+            # Growing: the clipped miter is a spike of extra area, so it is cut off.
             for quad in spikes:
                 result = context.geom("GEOSDifference", result, context.read("Polygon", [[*map(list, quad), list(quad[0])]]))
+        elif spikes:
+            # Shrinking (a hole): the clipped miter is a notch of missing area, so the bevel
+            # puts it back, taken from the bevel-joined offset so nothing else is added.
+            bevel = context.geom("GEOSBufferWithStyle", solid, distance, max(1, int(quadrant_segments)), 1, 3,
+                                 float(mitre_limit))
+            for quad in spikes:
+                patch = context.geom("GEOSIntersection", bevel,
+                                     context.read("Polygon", [[*map(list, quad), list(quad[0])]]))
+                result = context.geom("GEOSUnion", result, patch)
+            # The two offsets put a chord's ends a rounding error apart: one vertex, not two.
+            rings = (tuple(p for k, p in enumerate(ring) if math.dist(p, ring[k - 1]) > 1e-9)
+                     for ring in _contours(context.write(result)))
+            return tuple(ring for ring in rings if len(ring) >= 3)
         return _contours(context.write(result))
 
 
 def _long_mitres(points, distance, limit):
     """For each corner the offset opens whose miter would be longer than `limit`
     times the distance: the region past its bevel chord, as a quadrilateral that
-    reaches beyond the clipped miter GEOS draws there."""
+    reaches beyond the clipped miter GEOS draws there. Shrinking, the polygon also
+    reaches back to the corner itself, so it covers the chord whole: the caller
+    takes from it only what the bevel-joined offset holds."""
     ring = [tuple(p) for p in points]
     n = len(ring)
     area = sum(ring[i][0] * ring[(i + 1) % n][1] - ring[(i + 1) % n][0] * ring[i][1] for i in range(n))
@@ -237,6 +255,8 @@ def _long_mitres(points, distance, limit):
         if math.dist(far1, far2) < 1e-9:
             far1 = far2 = (far1[0] + bisector[0] * eps, far1[1] + bisector[1] * eps)
         corner = [(a[0] + n1[0] * eps, a[1] + n1[1] * eps), far1, far2, (b[0] + n2[0] * eps, b[1] + n2[1] * eps)]
+        if distance < 0:
+            corner.insert(0, v)
         quads.append(tuple(dict.fromkeys(corner)))
     return quads
 

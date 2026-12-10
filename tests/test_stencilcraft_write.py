@@ -344,6 +344,22 @@ class TestPackage(Scratch):
         with self.assertRaisesRegex(twomf.TwoMFError, "version 4; this Cutline reads versions 1, 2, 3"):
             twomf.read(self.manifest_package(*cases["newer version"]))
 
+    def test_a_package_whose_layer_overrides_are_not_pairs_opens_without_them(self):
+        # Cutline's own member is untrusted in a package too: "overrides": 5 once raised
+        # TypeError out of twomf.read, a traceback from cut --from.
+        doc = json.loads((FIXTURES / "starter.stencilcraft").read_text())
+        name = doc["layers"][0]["name"]
+        manifest = {"format": "cutline-2mf", "version": 3, "materials": ["materials/01.json"],
+                    "selected": "Glossy vinyl", "stencilcraft": "design.stencilcraft"}
+        for overrides in (5, [[{}, 1]]):
+            doc["cutline"] = {"version": 1, "layers": {name: {"overrides": overrides}}}
+            package = self.manifest_package(manifest, {"design.stencilcraft": json.dumps(doc)})
+            with self.subTest(overrides=overrides):
+                self.assertIsNone(twomf.read(package).project)     # no layer keeps settings of its own
+                with mock.patch.object(cli, "say"), mock.patch.object(cli, "warn"):
+                    self.assertEqual(cli.main(["cut", "--from", str(package), "--dry-run", "--no-registration",
+                                               "--mark-inset", "3.5"]), 0)
+
     def test_an_oversized_document_is_refused_before_it_is_read(self):
         doc = (FIXTURES / "starter.stencilcraft").read_bytes()
         manifest = {"format": "cutline-2mf", "version": 3, "materials": ["materials/01.json"],

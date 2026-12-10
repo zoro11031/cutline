@@ -114,6 +114,51 @@ class TestRules(unittest.TestCase):
             with self.subTest(args), self.assertRaises(ValueError):
                 kerf.check(*args)
 
+    def test_a_number_too_large_for_a_float_is_refused_not_a_crash(self):
+        # A JSON integer of 400 digits once overflowed in math.isfinite instead of being refused.
+        for args in ((10 ** 400,), (0.2, "miter", 10 ** 400), (-10 ** 400,)):
+            with self.subTest(args), self.assertRaises(ValueError):
+                kerf.check(*args)
+
+    def test_a_hole_s_corner_past_the_limit_is_bevelled_as_a_solid_s_is(self):
+        # Moving a hole in opens its reflex corners: a star-shaped hole's inner corners (miter
+        # 1.32 times the offset) and a thin tooth of material pointing into a square hole.
+        # Past the corner limit the corner is bevelled, the same outline as bevel joins draw;
+        # within the limit it keeps its whole miter. No oracle covers a hole's reflex corner:
+        # this is the rule StencilCraft's kerf documents (see the module docstring), not its output.
+        star = [(40 * (1 if k % 2 == 0 else 0.3) * math.cos(math.pi / 2 + k * math.pi / 5),
+                 40 * (1 if k % 2 == 0 else 0.3) * math.sin(math.pi / 2 + k * math.pi / 5)) for k in range(10)]
+        tooth = [(-20, -20), (20, -20), (20, 20), (-20, 20), (-20, 0.8), (5, 0), (-20, -0.8)]
+        frame = self.square(-100, -100, 200)
+        for name, ring, past, within in (("star", star, 1.2, 1.5), ("tooth", tooth, 4, 100)):
+            def hole(join, limit):
+                return kerf.compensate([(frame, True), (ring, True)], 2.0, join, limit)[1][0]
+            with self.subTest(name):
+                bevelled, bevel = hole("miter", past), hole("bevel", 4)
+                self.assertEqual(len(bevelled), len(bevel))
+                self.assertLessEqual(to_outline(bevelled, bevel), 1e-9)
+                self.assertLessEqual(to_outline(bevel, bevelled), 1e-9)
+                if name == "star":
+                    mitred, whole = hole("miter", within), hole("miter", 100)
+                    self.assertEqual(len(mitred), len(whole))
+                    self.assertLessEqual(to_outline(mitred, whole), 1e-9)
+                    self.assertGreater(to_outline(whole, bevel), 0.1)
+
+    def test_contours_apart_are_not_ray_cast_against_each_other(self):
+        # A perforation: 400 small squares in one shape. Whether one lies in another is settled
+        # by their boxes first; the vertex-by-vertex ray cast runs only where a box holds
+        # another's, and here none does. Each square is solid, so each grows.
+        squares = [(self.square(x * 2.0, y * 2.0, 0.5), True) for x in range(20) for y in range(20)]
+        with mock.patch.object(kerf, "_inside", wraps=kerf._inside) as inside:
+            moved = kerf.compensate(squares, 0.2)
+            depths = stencilcraft._depths([points for points, _closed in squares])
+        self.assertEqual(inside.call_count, 0)
+        self.assertEqual(depths, [0] * 400)
+        self.assertEqual(len(moved), 400)
+        for points, _closed in moved:
+            xs = [x for x, _y in points]
+            self.assertAlmostEqual(max(xs) - min(xs), 0.7, places=9)
+
 
 class TestWhereItApplies(unittest.TestCase):
     def setUp(self):

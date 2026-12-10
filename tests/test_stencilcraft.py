@@ -356,6 +356,61 @@ class TestRefusals(Scratch):
             with self.subTest(name), self.assertRaises(ImportError_):
                 self.load(text)
 
+    def test_an_integer_too_large_for_a_float_is_refused_not_a_crash(self):
+        # JSON integers have any length; 10**400 used to overflow converting to a float
+        # (OverflowError, a traceback in the CLI and the windows) instead of being refused.
+        big = 10 ** 400
+        cases = {
+            "coordinate": lambda d: d["shapes"][0]["path"][0].update(MoveTo={"x": big, "y": 0}),
+            "board size": lambda d: d["board"].update(width_mm=big),
+            "kerf width": lambda d: d["kerf"].update(width_mm=big),
+            "stroke width": lambda d: d["shapes"][0].setdefault("production", {}).update(stroke_width_mm=-big),
+        }
+        for name, change in cases.items():
+            doc = document("starter")
+            change(doc)
+            target = self.write(doc)
+            with self.subTest(name):
+                with self.assertRaisesRegex(ImportError_, "cannot be read"):
+                    importer.load(target)
+                with self.assertRaisesRegex(ImportError_, "cannot be read"):
+                    stencilcraft.to_project(target)
+                with mock.patch.object(cli, "say") as say, mock.patch("sys.stdout"), mock.patch("sys.stderr"), \
+                        self.assertRaises(SystemExit) as stop:
+                    cli.main(["cut", "--from", str(target), "--dry-run"])
+                self.assertEqual(stop.exception.code, 1)
+                self.assertIn("cannot be read", say.call_args.args[0])
+
+    def test_an_integer_too_large_for_a_float_in_what_design_only_shows_is_left_aside(self):
+        big = 10 ** 400
+        doc = document("starter")
+        doc["shapes"][0]["production"] = {"fill_gradient": {"from": "#000000", "to": "#ffffff", "angle_deg": big}}
+        doc["shapes"][0]["text"] = {"text": "A", "font": {"family": "DejaVu Sans", "style": "Book"}, "size": big}
+        doc["grid"] = {"spacing_mm": big, "subdivisions": 4, "visible": True}
+        doc["images"] = [{"name": "far", "x_mm": big, "y_mm": 0, "width_mm": 1, "height_mm": 1, "png_base64": ""}]
+        doc["cutline"] = {"version": 1, "kerf": {"limit": big}}
+        project, notes = stencilcraft.to_project(self.write(doc))
+        self.assertEqual([s.gradient for s in project.shapes if s.gradient], [])
+        self.assertNotIn("spacing", stencilcraft.view_settings(project))
+        self.assertIn("Image 'far' is not shown: its place or size is not usable", notes)
+        self.assertIn("its size or spacing is not a number", notes)
+        self.assertIn("The file's Cutline kerf settings were not used", notes)
+
+    def test_the_point_cap_stops_flattening_part_way_through_a_shape(self):
+        # One shape of many curves: flattening stops at the cap, not after the whole shape
+        # has been flattened into memory.
+        doc = document("starter")
+        curve = {"CurveTo": [{"x": 30, "y": 0}, {"x": 60, "y": 40}, {"x": 90, "y": 0}]}
+        doc["shapes"][0]["path"] = [{"MoveTo": {"x": 0, "y": 0}}] + [curve, {"LineTo": {"x": 0, "y": 0}}] * 200
+        target = self.write(doc)
+        per_curve = len(stencilcraft._cubic((0, 0), (30, 0), (60, 40), (90, 0), importer.CHORD_TOLERANCE_MM))
+        with mock.patch.object(stencilcraft, "MAX_POINTS", 500), \
+                mock.patch.object(stencilcraft, "_cubic", wraps=stencilcraft._cubic) as cubic, \
+                self.assertRaisesRegex(ImportError_, "more than 500 points"):
+            importer.load(target)
+        self.assertLessEqual(cubic.call_count, 500 // per_curve + 1)
+        self.assertLess(cubic.call_count, 200)
+
     def test_nothing_is_imported_when_the_last_shape_is_broken(self):
         doc = document("editor-rosette")
         doc["shapes"][-1]["path"][1] = {"LineTo": {"x": None, "y": 0}}

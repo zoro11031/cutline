@@ -32,11 +32,12 @@ ROUND_TOLERANCE_MM = 0.005
 
 def check(width_mm, join=DEFAULT_JOIN, limit=DEFAULT_LIMIT):
     """The settings, or ValueError saying which one is unusable."""
-    if isinstance(width_mm, bool) or not isinstance(width_mm, (int, float)) or not math.isfinite(width_mm)             or not 0 <= width_mm <= MAX_WIDTH_MM:
+    # The range first: math.isfinite overflows on an integer too large for a float.
+    if isinstance(width_mm, bool) or not isinstance(width_mm, (int, float)) or not 0 <= width_mm <= MAX_WIDTH_MM             or not math.isfinite(width_mm):
         raise ValueError(f"A kerf width must be from 0 to {MAX_WIDTH_MM:g} mm.")
     if join not in JOINS:
         raise ValueError("The kerf join must be miter, round or bevel.")
-    if isinstance(limit, bool) or not isinstance(limit, (int, float)) or not math.isfinite(limit)             or not 1 <= limit <= 100:
+    if isinstance(limit, bool) or not isinstance(limit, (int, float)) or not 1 <= limit <= 100             or not math.isfinite(limit):
         raise ValueError("The kerf corner limit must be a number from 1 to 100.")
     return float(width_mm), join, float(limit)
 
@@ -51,6 +52,28 @@ def _inside(point, ring):
             if x < ax + (y - ay) / (by - ay) * (bx - ax):
                 inside = not inside
     return inside
+
+
+def _box(ring):
+    xs, ys = [p[0] for p in ring], [p[1] for p in ring]
+    return min(xs), min(ys), max(xs), max(ys)
+
+
+def _reach(ring):
+    """Where _inside can say yes for this ring: its box, padded. _inside never says yes
+    outside a ring's box (a ray from beyond it crosses the ring an even number of times,
+    or not at all) except by the rounding of its crossing, which the pad covers a
+    million times over."""
+    box = _box(ring)
+    pad = 1e-9 * (1 + max(map(abs, box)))
+    return box[0] - pad, box[1] - pad, box[2] + pad, box[3] + pad
+
+
+def _could_hold(reach, box):
+    """Whether every point of a ring with this box could be _inside a ring with this reach.
+    It skips only ray casts that would answer no, so the answer is the same without
+    testing every contour's every vertex against every other contour."""
+    return reach[0] <= box[0] and box[2] <= reach[2] and reach[1] <= box[1] and box[3] <= reach[3]
 
 
 def _distinct(points):
@@ -74,12 +97,15 @@ def compensate(contours, width_mm, join=DEFAULT_JOIN, limit=DEFAULT_LIMIT):
         return [(tuple(points), closed) for points, closed in contours]
     rings = [(_distinct(points), closed) for points, closed in contours]
     solid = [i for i, (points, closed) in enumerate(rings) if closed and len(points) >= 3]
+    boxes = {j: _box(rings[j][0]) for j in solid}
+    reaches = {j: _reach(rings[j][0]) for j in solid}
     out = []
     for i, (points, closed) in enumerate(rings):
-        if i not in solid:
+        if i not in boxes:
             out.append((tuple(contours[i][0]), closed))
             continue
-        depth = sum(1 for j in solid if j != i and all(_inside(p, rings[j][0]) for p in points))
+        depth = sum(1 for j in solid if j != i and _could_hold(reaches[j], boxes[i])
+                    and all(_inside(p, rings[j][0]) for p in points))
         signed = -delta if depth % 2 else delta
         pieces = vector_regions.offset_contour(points, signed, join, limit,
                                                template._arc_segments(delta, math.pi / 2, ROUND_TOLERANCE_MM),

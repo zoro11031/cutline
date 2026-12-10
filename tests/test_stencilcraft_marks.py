@@ -206,6 +206,21 @@ class TestOpeningAndSending(unittest.TestCase):
         self.assertEqual((merged.shapes[added[0]].x, merged.shapes[added[0]].y), (10.0, 10.0))
         self.assertIn("Import keeps this design's page", notes)
 
+    def test_import_into_a_design_opened_on_the_printed_sheet_lands_on_its_board(self):
+        # The open design is StencilCraft's printed sheet, its board 12 mm in from the page's
+        # corner. The starter's objects keep their board positions on that board, are cut
+        # there, and go back to them when the design is saved as StencilCraft.
+        opened, _ = stencilcraft.to_project(DOC)
+        merged, added, _notes = editor_model.import_design(opened, STARTER)
+        source = json.loads(STARTER.read_text())
+        starts = sorted((s["path"][0]["MoveTo"]["x"], s["path"][0]["MoveTo"]["y"]) for s in source["shapes"])
+        margin = stencilcraft.PRINT_CUT_MARGIN_MM
+        self.assertEqual(sorted(merged.shapes[i].paths()[0].points[0] for i in added),
+                         [(x + margin, y + margin) for x, y in starts])
+        written, _ = stencilcraft.document(merged)
+        self.assertEqual(sorted((s["path"][0]["MoveTo"]["x"], s["path"][0]["MoveTo"]["y"])
+                                for s in written["shapes"][-len(added):]), starts)
+
 
 class TestSavingBack(unittest.TestCase):
     def setUp(self):

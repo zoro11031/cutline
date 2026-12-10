@@ -36,6 +36,7 @@ import json
 import math
 import os
 import re
+import sys
 import tempfile
 from pathlib import Path
 
@@ -203,10 +204,17 @@ def _field(obj, key, where, kind, default=..., *, required=False):
     return value
 
 
+def _finite(value):
+    """Whether a JSON number is a finite float. JSON allows an integer of any length,
+    and one too large for a float would overflow converting it, so it is not one."""
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and abs(value) <= sys.float_info.max
+
+
 def _mm(obj, key, where, *, positive=False, minimum=None):
-    value = float(_field(obj, key, where, float, required=True))
-    if not math.isfinite(value) or abs(value) > MAX_COORD_MM:
+    value = _field(obj, key, where, float, required=True)
+    if not _finite(value) or abs(value) > MAX_COORD_MM:
         raise _damaged(f"{where}: {key} is not a usable length")
+    value = float(value)
     if positive and value <= 0:
         raise _damaged(f"{where}: {key} must be positive")
     if minimum is not None and value < minimum:
@@ -244,7 +252,7 @@ def _point(value, where):
     else:
         raise _damaged(f"{where}: a point is not {{x, y}}")
     for v in (x, y):
-        if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or abs(v) > MAX_COORD_MM:
+        if not _finite(v) or abs(v) > MAX_COORD_MM:
             raise _damaged(f"{where}: a point is not a usable position")
     return (float(x), float(y))
 
@@ -276,8 +284,19 @@ def _elements(path, where):
     return out
 
 
-def _contours(elements, tolerance):
-    """Flattened contours as (points, closed), one per MoveTo."""
+def _spend(budget, count):
+    """Take `count` points from what the import may still flatten (`budget`, a one-item
+    list). Called as each element is flattened, so a path of curves is refused before
+    it fills memory, not after."""
+    budget[0] -= count
+    if budget[0] < 0:
+        raise ImportError_(f"StencilCraft document flattens to more than {MAX_POINTS:,} points.")
+
+
+def _contours(elements, tolerance, budget=None):
+    """Flattened contours as (points, closed), one per MoveTo. `budget` is what the
+    import may still flatten (see _spend); MAX_POINTS when not given."""
+    budget = [MAX_POINTS] if budget is None else budget
     contours, points, start, closed = [], [], None, False
 
     def finish():
@@ -286,6 +305,7 @@ def _contours(elements, tolerance):
 
     for verb, pts in elements:
         if verb == "MoveTo":
+            _spend(budget, 1)
             finish()
             points, start, closed = [pts[0]], pts[0], False
             continue
@@ -295,15 +315,18 @@ def _contours(elements, tolerance):
             continue
         if closed:
             # Drawing on after a close starts a new contour at the closed one's start.
+            _spend(budget, 1)
             finish()
             points, closed = [start], False
         current = points[-1]
         if verb == "LineTo":
-            points.append(pts[0])
+            added = [pts[0]]
         elif verb == "QuadTo":
-            points.extend(_quadratic(current, pts[0], pts[1], tolerance))
+            added = _quadratic(current, pts[0], pts[1], tolerance)
         else:
-            points.extend(_cubic(current, pts[0], pts[1], pts[2], tolerance))
+            added = _cubic(current, pts[0], pts[1], pts[2], tolerance)
+        _spend(budget, len(added))
+        points.extend(added)
     finish()
     out = []
     for pts, is_closed in contours:
@@ -444,8 +467,7 @@ def read(path, data=None) -> Document:
         if send is not None and send not in _SEND:
             raise _damaged(f"{where}: send is not one of {', '.join(_SEND)}")
         width_mm = production.get("stroke_width_mm")
-        if width_mm is not None and (isinstance(width_mm, bool) or not isinstance(width_mm, (int, float))
-                                     or not math.isfinite(width_mm) or not 0 <= width_mm <= 100):
+        if width_mm is not None and (not _finite(width_mm) or not 0 <= width_mm <= 100):
             raise _damaged(f"{where}: stroke_width_mm is not a line width from 0 to 100 mm")
         store[ident] = SCShape(
             ident, index, path_value, _elements(path_value, where),
@@ -612,7 +634,7 @@ def decide(doc: Document, tolerance=CHORD_TOLERANCE_MM):
         for ident in op.members:
             ops_of.setdefault(ident, []).append(position)
     out = []
-    points = 0
+    budget = [MAX_POINTS]       # every flattened point, hidden contours too: they take memory as well
     for shape in doc.shapes:
         homes = layers_of.get(shape.id, [])
         visible_homes = [i for i in homes if doc.layers[i].visible]
@@ -620,10 +642,8 @@ def decide(doc: Document, tolerance=CHORD_TOLERANCE_MM):
                   and doc.operations[i].kind != "guide"]
         kind = doc.operations[output[0]].kind if output else None
         action = "Cut" if kind in CUT_KINDS else "Score" if kind == "score" else "None"
-        contours = [c for n, c in enumerate(_contours(shape.elements, tolerance)) if n not in shape.hidden_contours]
-        points += sum(len(pts) for pts, _closed in contours)
-        if points > MAX_POINTS:
-            raise ImportError_(f"StencilCraft document flattens to more than {MAX_POINTS:,} points.")
+        contours = [c for n, c in enumerate(_contours(shape.elements, tolerance, budget))
+                    if n not in shape.hidden_contours]
         reason = None
         if shape.hidden:
             reason = "hidden"
@@ -788,11 +808,19 @@ def _unused(doc, decisions):
 # --------------------------------------------------------------------------
 
 def _subpaths(elements):
-    """The path split at each MoveTo, each a list of (verb, points)."""
-    out = []
+    """The path split where _contours splits it, each a list of (verb, points): at each
+    MoveTo, and where drawing goes on after a ClosePath, which starts a new subpath at
+    the closed one's start. So the n-th subpath is the n-th contour."""
+    out, start, closed = [], None, False
     for verb, pts in elements:
         if verb == "MoveTo" or not out:
             out.append([])
+            start, closed = (pts[0] if pts else None), False
+        elif verb == "ClosePath":
+            closed = True
+        elif closed:
+            out.append([("MoveTo", (start,))])
+            closed = False
         out[-1].append((verb, pts))
     return out
 
@@ -854,6 +882,12 @@ def _path_shape(sub, editor_model):
     return editor_model.Shape("Path", x, y, w, h, points=points, closed=closed, handles=normalized)
 
 
+def _one_path(sub, contour, editor_model):
+    """One subpath as an object: its curves where Design can keep them, else its flattened contour."""
+    made = _path_shape(sub, editor_model)
+    return editor_model.shape_from_path(CutPath(tuple(contour[0]), contour[1])) if made == "flatten" else made
+
+
 TEXT_TOLERANCE_MM = 0.1    # Cutline's own outline of a text must land this close to StencilCraft's
 _STYLES = {"regular": (False, False), "book": (False, False), "normal": (False, False), "roman": (False, False),
            "medium": (False, False), "bold": (True, False), "italic": (False, True), "oblique": (False, True),
@@ -862,8 +896,11 @@ _STYLES = {"regular": (False, False), "book": (False, False), "normal": (False, 
 
 def _depths(rings):
     """How many of the other rings each ring lies inside: odd is a hole."""
-    from .kerf import _inside
-    return [sum(1 for j, other in enumerate(rings) if j != i and len(other) >= 3 and all(_inside(p, other) for p in ring))
+    from .kerf import _box, _could_hold, _inside, _reach
+    boxes = [_box(ring) if ring else None for ring in rings]
+    reaches = [_reach(ring) if len(ring) >= 3 else None for ring in rings]
+    return [sum(1 for j, other in enumerate(rings) if j != i and len(other) >= 3
+                and (boxes[i] is None or _could_hold(reaches[j], boxes[i])) and all(_inside(p, other) for p in ring))
             for i, ring in enumerate(rings)]
 
 
@@ -910,8 +947,7 @@ def _text_spec(text):
         return None, f"its font style {font.get('style')!r} has no Cutline equivalent"
     size, spacing, lines = text.get("size"), text.get("letter_spacing", 0), text.get("line_spacing", 100)
     wrap = text.get("wrap_width_mm") or 0
-    if not all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
-               for v in (size, spacing, lines, wrap)):
+    if not all(_finite(v) for v in (size, spacing, lines, wrap)):
         return None, "its size or spacing is not a number"
     bold, italic = _STYLES[style]
     spec = editor_model.TextSpec(text["text"], font["family"], size * 25.4 / 72, bold, italic,
@@ -954,8 +990,7 @@ def _image_shapes(doc, notes, offset=0.0):
         label = image.get("name") if isinstance(image.get("name"), str) and image.get("name").strip() else "an image"
         try:
             frame = [image.get(k) for k in ("x_mm", "y_mm", "width_mm", "height_mm")]
-            if not all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) for v in frame) \
-                    or frame[2] <= 0 or frame[3] <= 0:
+            if not all(_finite(v) for v in frame) or frame[2] <= 0 or frame[3] <= 0:
                 raise ValueError("its place or size is not usable")
             if not all(editor_model._number(v) for v in frame):
                 raise ValueError("it lies outside Design's 1,000 mm workspace")
@@ -976,7 +1011,7 @@ def _image_shapes(doc, notes, offset=0.0):
     return shapes, failed
 
 
-def to_project(path, data=None, *, print_sheet=True):
+def to_project(path, data=None, *, print_sheet=True, board_at=0.0):
     """The document as a Cutline design, and a note of what was mapped or kept aside.
 
     Every shape comes in, so nothing is lost when the design is saved back:
@@ -990,10 +1025,13 @@ def to_project(path, data=None, *, print_sheet=True):
     A document set up for print and cut opens on StencilCraft's printed sheet: the
     page is the board plus PRINT_CUT_MARGIN_MM on every side, every object sits that
     far in, and the registration is StencilCraft's marks. `print_sheet=False` (Import
-    into an open design) keeps board coordinates and leaves page and marks alone."""
+    into an open design) keeps board coordinates and leaves page and marks alone;
+    `board_at` is where the open design's board starts on its page (the margin of a
+    design itself opened on a print-and-cut sheet), and the objects move that far in."""
     from . import editor_model, kerf as kerf_mod, regmarks
     doc = read(path, data)
     offset = PRINT_CUT_MARGIN_MM if print_sheet and prints_marks(doc) else 0.0
+    move = offset or board_at      # where the board's origin is on the page
     if not all(1 <= v + 2 * offset <= editor_model.SHAPE_LIMIT for v in (doc.width, doc.height)):
         raise ValueError("Design supports page dimensions from 1 to 1,000 mm.")
     decisions = decide(doc)
@@ -1008,15 +1046,14 @@ def to_project(path, data=None, *, print_sheet=True):
     group_of = {ident: number for number, members in enumerate(doc.groups, 1) for ident in members}
     next_group = len(doc.groups) + 1
     layer_names = _layer_names(doc, notes)
-    shapes, failed_images = _image_shapes(doc, notes, offset)
+    shapes, failed_images = _image_shapes(doc, notes, move)
     flattened = skipped = open_split = outline = wide = texts = 0
     text_notes = []
     for d in decisions:
         s = d.shape
-        pairs = [(sub, c) for n, (sub, c) in enumerate(zip(
-            [sub for n, sub in enumerate(_subpaths(s.elements)) if n not in s.hidden_contours], d.contours))
-            if len(set(c[0])) >= (3 if c[1] else 2)]
-        subs, contours = [p[0] for p in pairs], [p[1] for p in pairs]
+        visible_subs = [sub for n, sub in enumerate(_subpaths(s.elements)) if n not in s.hidden_contours]
+        usable = [n for n, (pts, closed) in enumerate(d.contours) if len(set(pts)) >= (3 if closed else 2)]
+        subs, contours = [visible_subs[n] for n in usable], [d.contours[n] for n in usable]
         made, roles = [], []
         if s.text is not None and contours and all(closed for _pts, closed in contours):
             text_shape, why = _text_shape(s, [pts for pts, _closed in contours])
@@ -1027,15 +1064,20 @@ def to_project(path, data=None, *, print_sheet=True):
                 text_notes.append(f"text {s.text.get('text', '')[:30]!r} stays an outline: {why}")
         if made:
             pass
-        elif s.send in ("tool1-outline", "tool2-outline") and len(contours) > 1 \
-                and all(closed for _pts, closed in contours):
-            # Outline only: the holder cuts the outer outline; the contours inside are not cut.
-            depths = _depths([pts for pts, _closed in contours])
+        elif s.send in ("tool1-outline", "tool2-outline") and len(contours) > 1:
+            # Outline only: the holder cuts the outer outline; the closed contours inside are not
+            # cut, and open contours are, as Send (load) decides it: depths over every contour.
+            every = _depths([pts for pts, _closed in d.contours])
+            depths = [every[n] for n in usable]
             for role, keep in (("outer", lambda depth: depth % 2 == 0), ("inner", lambda depth: depth % 2 == 1)):
-                rings = [pts for (pts, _closed), depth in zip(contours, depths) if keep(depth)]
+                rings = [pts for (pts, closed), depth in zip(contours, depths) if closed and keep(depth)]
                 if rings:
                     made.append(editor_model.compound_shape(tuple(rings)))
                     roles.append(role)
+            for n, (sub, contour) in enumerate(zip(subs, contours)):
+                if not contour[1]:
+                    made.append(_one_path(sub, contour, editor_model))
+                    roles.append(f"contour {n}")
             outline += 1
             flattened += 1
         elif len(subs) == 1:
@@ -1054,10 +1096,23 @@ def to_project(path, data=None, *, print_sheet=True):
                 flattened += 1
                 roles = ["all"]
             else:
-                made = [_path_shape(sub, editor_model) for sub in subs]
-                made = [m if m != "flatten" else editor_model.shape_from_path(CutPath(tuple(c[0]), c[1]))
-                        for m, c in zip(made, contours)]
-                roles = [f"contour {n}" for n in range(len(made))]
+                # Mixed: the closed contours stay one object, so a hole stays a hole when Send
+                # moves it by the kerf (it compensates each object on its own); each open
+                # contour is a path of its own.
+                rings = tuple(pts for pts, closed in contours if closed)
+                try:
+                    compound = editor_model.compound_shape(rings) if len(rings) > 1 else None
+                except ValueError:
+                    compound = None
+                for n, (sub, contour) in enumerate(zip(subs, contours)):
+                    if contour[1] and compound is not None:
+                        if "closed" not in roles:
+                            made.append(compound)
+                            roles.append("closed")
+                            flattened += 1
+                        continue
+                    made.append(_one_path(sub, contour, editor_model))
+                    roles.append(f"contour {n}")
                 open_split += 1
         kept_made = [(m, r) for m, r in zip(made, roles) if m is not None]
         if not kept_made:
@@ -1075,7 +1130,7 @@ def to_project(path, data=None, *, print_sheet=True):
         if isinstance(production.get("fill_gradient"), dict):
             g = production["fill_gradient"]
             if all(isinstance(g.get(k), str) and _COLOUR.fullmatch(g[k]) for k in ("from", "to")) \
-                    and isinstance(g.get("angle_deg", 0), (int, float)) and math.isfinite(g.get("angle_deg", 0)):
+                    and _finite(g.get("angle_deg", 0)):
                 fill = g["from"].lower()
                 # StencilCraft's 90° runs bottom to top; Cutline's runs top to bottom.
                 angle = (-float(g.get("angle_deg", 0)) + 180) % 360 - 180
@@ -1093,8 +1148,8 @@ def to_project(path, data=None, *, print_sheet=True):
                 line_width_mm=min(float(stroke_width), 5.0), action="None" if inner else d.action,
                 holder=None if inner else d.holder, layer=layer_names.get(d.layer, ""), group=group,
                 gradient=gradient, pattern=pattern, name=doc.extension["names"].get(s.id, ""))
-            if offset:
-                m = dataclasses.replace(m, x=m.x + offset, y=m.y + offset)
+            if move:
+                m = dataclasses.replace(m, x=m.x + move, y=m.y + move)
             built.append(m)
         kept = {"id": s.id, "fp": [_fingerprint(m) for m in built], "path": s.path}
         if d.kind:
@@ -1122,7 +1177,7 @@ def to_project(path, data=None, *, print_sheet=True):
     project = editor_model.Project(
         doc.width + 2 * offset, doc.height + 2 * offset, tuple(shapes),
         print_cut_registration() if offset else None,
-        guides=tuple((axis, position + offset) for axis, position in doc.guides),
+        guides=tuple((axis, position + move) for axis, position in doc.guides),
         layers=_project_layers(doc, layer_names, decisions, notes),
         kerf=editor_model.Kerf(doc.kerf_mm, doc.kerf_apply, doc.extension["kerf"].get("join", kerf_mod.DEFAULT_JOIN),
                                doc.extension["kerf"].get("limit", kerf_mod.DEFAULT_LIMIT))
@@ -1203,7 +1258,7 @@ def view_settings(project):
     if isinstance(grid, dict):
         spacing = grid.get("spacing_mm")
         divisions = grid.get("subdivisions")
-        if isinstance(spacing, (int, float)) and not isinstance(spacing, bool) and math.isfinite(spacing):
+        if _finite(spacing):
             out["spacing"] = min(100.0, max(0.5, float(spacing)))
         if isinstance(divisions, int) and not isinstance(divisions, bool):
             out["divisions"] = min(10, max(1, divisions))
@@ -1255,6 +1310,16 @@ def _layer_names(doc, notes):
     return out
 
 
+def _override_pairs(value):
+    """A layer's overrides from Cutline's member as (setting name, value) pairs, or None
+    when they are not a list of such pairs (a hostile file can hold anything there).
+    Entries that are not lists are skipped, as before."""
+    if not isinstance(value, (list, tuple)):
+        return None
+    pairs = tuple(tuple(pair) for pair in value if isinstance(pair, (list, tuple)))
+    return pairs if all(len(pair) == 2 and isinstance(pair[0], str) for pair in pairs) else None
+
+
 def _project_layers(doc, names, decisions, notes):
     from . import editor_model, graphtec
     out = []
@@ -1279,13 +1344,12 @@ def _project_layers(doc, names, decisions, notes):
             else:
                 notes.append(f"Layer {names[layer.name]!r}: StencilCraft's {p} passes is beyond Cutline's "
                              f"{graphtec.MAX_PASSES}; not used.")
-        candidate = editor_model.Layer(
+        pairs = _override_pairs(settings.get("overrides", overrides))
+        candidate = None if pairs is None else editor_model.Layer(
             names[layer.name], visible=layer.visible, locked=layer.locked,
             cut=settings.get("cut", True), material=settings.get("material", ""), holder=settings.get("holder"),
-            overrides=tuple(tuple(pair) for pair in settings.get("overrides", overrides)
-                            if isinstance(pair, (list, tuple))),
-            color=settings.get("color", ""))
-        if editor_model.layer_problem(candidate):
+            overrides=pairs, color=settings.get("color", ""))
+        if candidate is None or editor_model.layer_problem(candidate):
             notes.append(f"The file's Cutline settings for layer {names[layer.name]!r} were not valid and not used.")
             candidate = editor_model.Layer(names[layer.name], visible=layer.visible, locked=layer.locked,
                                            overrides=overrides)

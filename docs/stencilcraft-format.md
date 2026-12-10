@@ -97,7 +97,8 @@ Cutline's Offset machinery (GEOS buffers) does the offsetting, one contour at a
 time. Two things differ from Offset and are handled in `cutline/kerf.py`: GEOS
 cuts a too-long miter off at the limit, where StencilCraft bevels it, and GEOS
 may start a contour elsewhere or run it the other way, where StencilCraft keeps
-the drawn start and direction.
+the drawn start and direction. A hole's corners that open as it moves in are
+bevelled past the limit by the same rule; no StencilCraft output covers that case.
 
 Compared with StencilCraft's own `run --apply-kerf` output on 2026-12-09 (largest
 distance between the two outlines, both ways):
@@ -243,7 +244,8 @@ inside the sheet: the board size, every object 12 mm back, and
 `registration_marks` kept (removed if marks are switched off in Design; if
 Page Setup's marks were changed, StencilCraft still prints its own, and the notes
 say so). Import into an open design keeps that design's page and marks and the
-objects' board positions. A document without print-and-cut marks opens, sends and
+objects' board positions (on a design itself opened on the printed sheet, on its
+board, 12 mm in). A document without print-and-cut marks opens, sends and
 saves exactly as before.
 
 **What the cutter is told.** On a Cameo 4: `TB51,120` and `TB53,30` (the 6 mm arm

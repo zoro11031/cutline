@@ -87,6 +87,31 @@ class TestQtStencilCraft(unittest.TestCase):
         self.design.undo()
         self.assertNotIn("Sticker", [s.kind for s in self.design.project.shapes])
 
+    def test_a_hostile_document_is_refused_politely_or_opens_with_a_note(self):
+        # A coordinate of 400 digits once escaped as OverflowError, and overrides that are not
+        # pairs as TypeError: both past the window's handler, so no message and a traceback.
+        doc = json.loads(FRAME.read_text())
+        doc["shapes"][0]["path"][0] = {"MoveTo": {"x": 10 ** 400, "y": 0}}
+        huge = self.folder / "huge.stencilcraft"
+        huge.write_text(json.dumps(doc))
+        before = self.design.project
+        with mock.patch.object(self.design, "message") as message:
+            self.design.import_art_path(huge)
+            self.open(huge)
+        self.assertEqual(self.design.project, before)
+        self.assertEqual(message.call_count, 2)
+        for call in message.call_args_list:
+            self.assertIn("cannot be read: shape 1, element 1: a point is not a usable position", call.args[0])
+            self.assertEqual(call.kwargs.get("level"), "warning")
+        doc = json.loads(FRAME.read_text())
+        doc["cutline"] = {"version": 1, "layers": {doc["layers"][0]["name"]: {"overrides": [[{}, 1]]}}}
+        bad = self.folder / "overrides.stencilcraft"
+        bad.write_text(json.dumps(doc))
+        with mock.patch.object(self.design, "message") as message:
+            self.design.import_art_path(bad)
+        self.assertIn("were not valid and not used", message.call_args.args[0])
+        self.assertGreater(len(self.design.project.shapes), len(before.shapes))
+
     def test_the_kerf_control(self):
         self.open(FRAME)
         panel = self.design.kerf_panel

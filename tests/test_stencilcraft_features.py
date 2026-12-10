@@ -165,6 +165,82 @@ class TestGroupsToolsAndView(Scratch):
                                        "spacing": True, "tolerance_mm": 2.0})
 
 
+def cut_paths(paths):
+    """Paths as a cutter follows them, comparable across routes: points to a micrometre's
+    thousandth, and whether each is closed."""
+    return sorted((tuple((round(x, 6), round(y, 6)) for x, y in p.points), p.closed) for p in paths)
+
+
+def M(x, y):
+    return {"MoveTo": {"x": x, "y": y}}
+
+
+def L(x, y):
+    return {"LineTo": {"x": x, "y": y}}
+
+
+class TestDesignCutsWhatTheFileCuts(Scratch):
+    """Design's Send and the file route (cutline cut --from, Send's Open) cut the same paths."""
+
+    def frame(self, path, kerf_mm=0.0):
+        """The stencil frame's first shape, alone in its cut pass, drawn as `path`."""
+        doc = json.loads(FRAME.read_text())
+        doc["shapes"] = doc["shapes"][:1]
+        ident = doc["shapes"][0]["id"]
+        for op in doc["operations"]:
+            op["members"] = [ident] if op["kind"] == "cut" else []
+        doc["shapes"][0]["path"] = path
+        doc["kerf"] = {"width_mm": kerf_mm, "apply_to_exports": kerf_mm > 0}
+        target = self.folder / "frame.stencilcraft"
+        target.write_text(json.dumps(doc))
+        return target, ident
+
+    def routes(self, target, ident):
+        sent = [p for p in importer.load(target).paths if p.label.split("|")[0].split(" ")[-1] == str(ident)]
+        project, _notes = stencilcraft.to_project(target)
+        parts = [s for s in project.shapes if s.extra and json.loads(s.extra).get("id") == ident]
+        designed = editor_model.artwork(parts, project.width, project.height, layers=project.layers, kerf=project.kerf)
+        return cut_paths(sent), cut_paths(designed.paths)
+
+    def test_a_contour_drawn_on_after_a_close_is_not_dropped(self):
+        # A square; a triangle drawn on after its ClosePath with no MoveTo, so from the square's
+        # start (SVG's rule); and a second square.
+        target, ident = self.frame([M(0, 0), L(10, 0), L(10, 10), L(0, 10), "ClosePath", L(30, 0), L(30, 10),
+                                    "ClosePath", M(50, 50), L(60, 50), L(60, 60), L(50, 60), "ClosePath"])
+        sent, designed = self.routes(target, ident)
+        self.assertEqual(len(sent), 3)
+        self.assertIn((((0.0, 0.0), (30.0, 0.0), (30.0, 10.0)), True), designed)
+        self.assertIn((((50.0, 50.0), (60.0, 50.0), (60.0, 60.0), (50.0, 60.0)), True), designed)
+        self.assertEqual(designed, sent)
+
+    def test_a_hole_in_a_shape_with_an_open_line_shrinks_in_design_too(self):
+        # A 60 mm square with a 30 mm square hole and an open line, kerf 1 mm applied.
+        path = [M(20, 20), L(80, 20), L(80, 80), L(20, 80), "ClosePath",
+                M(35, 35), L(65, 35), L(65, 65), L(35, 65), "ClosePath", M(10, 90), L(20, 90)]
+        target, ident = self.frame(path, kerf_mm=1.0)
+        sent, designed = self.routes(target, ident)
+        # Half the kerf: the outline out to 19.5..80.5, the hole in to 35.5..64.5, the line as drawn.
+        hole = {point for points, _closed in designed for point in points if 30 < point[0] < 70 and 30 < point[1] < 70}
+        self.assertEqual(hole, {(35.5, 35.5), (64.5, 35.5), (64.5, 64.5), (35.5, 64.5)})
+        self.assertIn((((10.0, 90.0), (20.0, 90.0)), False), designed)
+        self.assertEqual(designed, sent)
+        # Saved back to StencilCraft unchanged, the shape is the document's own path.
+        doc, _ = self.written(stencilcraft.to_project(target)[0])
+        self.assertEqual(doc["shapes"][0]["path"], path)
+
+    def test_outline_only_with_an_open_line_leaves_the_hole_uncut_in_design_too(self):
+        # The features document's shape 7 (tool 2, outline only: a 30 mm square and its 14 mm
+        # hole) with an open line added.
+        target = self.variant(lambda d: next(s for s in d["shapes"] if s["id"] == 7)["path"].extend(
+            [M(100, 100), L(120, 100)]))
+        sent, designed = self.routes(target, 7)
+        self.assertEqual(designed, [(((20.0, 60.0), (50.0, 60.0), (50.0, 90.0), (20.0, 90.0)), True),
+                                    (((100.0, 100.0), (120.0, 100.0)), False)])
+        self.assertEqual(designed, sent)
+        notes = stencilcraft.to_project(target)[1]
+        self.assertIn("1 shape set to cut only their outer outline in StencilCraft came in as the outline", notes)
+
+
 class TestMerging(Scratch):
     def test_import_adds_the_whole_design_on_its_own_layers(self):
         own = editor_model.Project(279.4, 215.9, (editor_model.Shape("Rectangle", 5, 5, 10, 10, layer="Mine", group=1),),

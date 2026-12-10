@@ -831,6 +831,65 @@ class TestStencilCraftImportGuards(unittest.TestCase):
             importer.load(starter)
 
 
+class TestStencilCraftHostileInput(unittest.TestCase):
+    """Firing cases for the StencilCraft reader's guards against hostile input: a number too
+    large for a float (stencilcraft._finite), the point cap checked while flattening
+    (stencilcraft._spend), and a layer's overrides in Cutline's own member
+    (stencilcraft._override_pairs). Each test also takes the answer that lets input through."""
+
+    def setUp(self):
+        import json
+        import pathlib
+        import tempfile
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = pathlib.Path(folder.name)
+        self.starter = pathlib.Path(__file__).parent / "fixtures/stencilcraft/starter.stencilcraft"
+        self.fresh = lambda: json.loads(self.starter.read_text())
+        self.dumps = json.dumps
+
+    def write(self, doc, name="doc.stencilcraft"):
+        target = self.folder / name
+        target.write_text(self.dumps(doc))
+        return target
+
+    def test_a_number_too_large_for_a_float_is_refused_or_left_aside(self):
+        from cutline import importer, stencilcraft
+        self.assertEqual(len(importer.load(self.starter).paths), 2)
+        doc = self.fresh()
+        doc["board"]["width_mm"] = 10 ** 400
+        with self.assertRaisesRegex(importer.ImportError_, "the board: width_mm is not a usable length"):
+            importer.load(self.write(doc))
+        # Where Design only shows the number (a fill gradient's angle), it is left aside.
+        for angle, kept in ((10 ** 400, False), (30, True)):
+            doc = self.fresh()
+            doc["shapes"][0]["production"] = {"fill_gradient": {"from": "#000000", "to": "#ffffff", "angle_deg": angle}}
+            project, _notes = stencilcraft.to_project(self.write(doc))
+            with self.subTest(angle=angle):
+                self.assertEqual(any(s.gradient for s in project.shapes), kept)
+
+    def test_the_point_cap_refuses_a_document_over_it_and_loads_one_under_it(self):
+        from cutline import importer, stencilcraft
+        with mock.patch.object(stencilcraft, "MAX_POINTS", 5), \
+                self.assertRaisesRegex(importer.ImportError_, "flattens to more than 5 points"):
+            importer.load(self.starter)
+        self.assertEqual(len(importer.load(self.starter).paths), 2)
+
+    def test_layer_overrides_that_are_not_pairs_are_not_used_and_pairs_are(self):
+        from cutline import stencilcraft
+        name = self.fresh()["layers"][0]["name"]
+        for overrides, used in ((5, ()), ([[{}, 1]], ()), ([["passes"]], ()), ("passes", ()),
+                                ([["passes", 2]], (("passes", 2),))):
+            doc = self.fresh()
+            doc["cutline"] = {"version": 1, "layers": {name: {"overrides": overrides}}}
+            target = self.write(doc)
+            with self.subTest(overrides=overrides):
+                project, notes = stencilcraft.to_project(target)
+                self.assertEqual(project.layers[0].overrides, used)
+                self.assertEqual("were not valid and not used" in notes, not used)
+                self.assertEqual(stencilcraft.layer_project(target).layers[0].overrides, used)
+
+
 class TestSvgImportGuards(unittest.TestCase):
     """Firing cases for SVG syntax, unit, and uninterpreted-CSS guards."""
 

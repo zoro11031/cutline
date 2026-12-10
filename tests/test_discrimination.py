@@ -20,7 +20,7 @@ import unittest
 from unittest import mock
 
 from cutline import (actions, ble, calibration, config, corner_test, design_tools, importer, materials, pixscan, cutters, editor_model, graphtec, job, regmarks, rfcomm, sheet,
-                         starting_guide, sticker_print, testcut, tooling, transport, verify)
+                         starting_guide, stencilcraft, sticker_print, testcut, tooling, transport, verify)
 
 
 def _run(class_paths):
@@ -50,6 +50,10 @@ def refuse_depth(codes):
 
 def refuse_sticker_ink(*args):
     raise ValueError("registration marks")
+
+
+def spend_past_the_cap(budget, count):
+    raise importer.ImportError_("StencilCraft document flattens to more than 0 points.")
 
 
 CASES = (
@@ -137,6 +141,18 @@ CASES = (
     (regmarks, "mask_hints", lambda *a, **k: [],
      "mask_hints never warns about a crowded card",
      ["tests.test_guards.TestMaskHintsFire"]),
+    (stencilcraft, "_finite", lambda value: True, "every StencilCraft number taken as a finite float",
+     ["tests.test_guards.TestStencilCraftHostileInput"]),
+    (stencilcraft, "_finite", lambda value: False, "no StencilCraft number taken as a finite float",
+     ["tests.test_guards.TestStencilCraftHostileInput"]),
+    (stencilcraft, "_spend", lambda budget, count: None, "StencilCraft flattening never reaches the point cap",
+     ["tests.test_guards.TestStencilCraftHostileInput"]),
+    (stencilcraft, "_spend", spend_past_the_cap, "StencilCraft flattening always past the point cap",
+     ["tests.test_guards.TestStencilCraftHostileInput"]),
+    (stencilcraft, "_override_pairs", lambda value: value, "StencilCraft layer overrides taken unchecked",
+     ["tests.test_guards.TestStencilCraftHostileInput"]),
+    (stencilcraft, "_override_pairs", lambda value: None, "StencilCraft layer overrides never used",
+     ["tests.test_guards.TestStencilCraftHostileInput"]),
 )
 
 CASES += tuple(

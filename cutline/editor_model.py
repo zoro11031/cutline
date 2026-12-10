@@ -1808,8 +1808,16 @@ def import_design(project, path):
     if path.suffix.casefold() != ".stencilcraft":
         return None
     from . import stencilcraft
-    # Import keeps this design's page and marks, so objects keep their board positions.
-    other, notes = stencilcraft.to_project(path, print_sheet=False)
+    # Import keeps this design's page and marks, so objects keep their board positions: on a
+    # design itself opened on StencilCraft's print-and-cut sheet, its board starts that margin in.
+    try:
+        kept = json.loads(project.extra) if project.extra else {}
+    except ValueError:
+        kept = {}
+    margin = kept.get(stencilcraft.SHEET_KEY, 0.0) if isinstance(kept, dict) else 0.0
+    if isinstance(margin, bool) or not isinstance(margin, (int, float)) or not 0 <= margin <= SHAPE_LIMIT:
+        margin = 0.0
+    other, notes = stencilcraft.to_project(path, print_sheet=False, board_at=float(margin))
     merged, added, merge_notes = merge_design(project, other, path.name)
     return merged, added, "\n".join(filter(None, (notes, merge_notes)))
 
