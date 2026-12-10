@@ -218,6 +218,11 @@ QToolButton[role="workspaceTool"]:hover, QToolButton[role="workspaceTool"]:focus
     border-color: @accent;
     background: @hover_surface;
 }
+QPushButton[role="workspaceTool"]:checked {
+    background: @accent;
+    color: @accent_text;
+    border-color: @accent;
+}
 QToolButton[role="workspaceTool"]:disabled { background: @disabled_button; color: @disabled_text; }
 QToolButton[role="designTool"] {
     background: transparent;

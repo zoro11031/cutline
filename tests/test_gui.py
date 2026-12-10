@@ -2998,6 +2998,239 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertIsNone(win.sheet_report)
         self.assertIsNone(win._sheet_token)
 
+    def tool_path_pixels(self, preview):
+        """How many pixels of the preview carry the cut color, the tool marker's, and the lifted marker's."""
+        import cairo
+        out = cairo.ImageSurface(cairo.FORMAT_RGB24, 640, 440)
+        preview._draw(preview, cairo.Context(out), 640, 440)
+        data = bytes(out.get_data())
+        cut = head = lifted = 0
+        for blue, green, red in zip(data[0::4], data[1::4], data[2::4]):
+            cut += red < 60 and 90 < green < 140 and blue > 150           # #0072b2, pass 1
+            head += red > 190 and green < 100 and 70 < blue < 150         # #d6336c
+            lifted += 90 < red < 135 and 50 < green < 95 and blue > 200   # #7048e8
+        return cut, head, lifted
+
+    def lifted_marker_rows(self, preview):
+        """Lifted-marker pixels in the marker's top three rows and its bottom three, and its height: (apex, base, rows)."""
+        import cairo
+        out = cairo.ImageSurface(cairo.FORMAT_RGB24, 640, 440)
+        preview._draw(preview, cairo.Context(out), 640, 440)
+        data, stride = bytes(out.get_data()), out.get_stride()
+        rows = {}
+        for offset in range(0, len(data), 4):
+            blue, green, red = data[offset:offset + 3]
+            if 90 < red < 135 and 50 < green < 95 and blue > 200:       # #7048e8
+                rows[offset // stride] = rows.get(offset // stride, 0) + 1
+        # The topmost run of rows: the marker on the sheet, or the key's own when the sheet has none.
+        # A small icon's thin strokes can miss the color on a row or two, so a short gap does not end the run.
+        top = bottom = min(rows)
+        while any(bottom + gap in rows for gap in (1, 2, 3)):
+            bottom = next(bottom + gap for gap in (1, 2, 3) if bottom + gap in rows)
+        return (sum(rows.get(top + n, 0) for n in range(3)), sum(rows.get(bottom - n, 0) for n in range(3)),
+                bottom - top + 1)
+
+    def blocked_legend_pixels(self, preview):
+        """How many pixels of the preview carry the color a blocked job is drawn in (#d93326)."""
+        import cairo
+        out = cairo.ImageSurface(cairo.FORMAT_RGB24, 640, 440)
+        preview._draw(preview, cairo.Context(out), 640, 440)
+        data = bytes(out.get_data())
+        return sum(red > 200 and green < 70 and blue < 60
+                   for blue, green, red in zip(data[0::4], data[1::4], data[2::4]))
+
+    def test_tool_path_view_plays_the_checked_stream_at_the_chosen_speed(self):
+        import math
+        from cutline import toolpath_preview
+        win = self.make_window()
+        preview, bar = win.preview, win.toolpath_bar
+        self.assertFalse(bar.get_visible())
+        self.assertIsNone(preview.toolpath, "nothing is decoded until the view is asked for")
+        self.assertEqual(self.tool_path_pixels(preview), (0, 0, 0))
+        win.toolpath_toggle.set_active(True)
+        path, playback = preview.toolpath, preview.playback
+        self.assertTrue(bar.get_visible())
+        self.assertEqual(path.cuts, len(win.job.paths))
+        self.assertEqual(path, toolpath_preview.from_job(win.job))
+        # The whole cut, stopped: every stroke is drawn and the scrubber is at the end.
+        self.assertEqual(len(preview.toolpath_frame()), len(preview.toolpath_strokes))
+        self.assertEqual((bar.position.get_value(), bar.play_button.get_label()), (bar.STEPS, "Play"))
+        self.assertEqual(bar.status.get_label(), path.describe(path.total_mm))
+        bar.color.set_selected(bar.colors.index("pass"))
+        whole_cut, key_head, key_lifted = self.tool_path_pixels(preview)
+        self.assertGreater(whole_cut, 500)
+        # The cut is done, so the sheet has no tool marker: these are the two icons in the key,
+        # drawn as the markers are and not as a line's swatch (three rows high).
+        self.assertGreater(key_head, 10)
+        self.assertGreater(key_lifted, 10)
+        self.assertGreaterEqual(self.lifted_marker_rows(preview)[2], 7)
+
+        bar.play_button.emit("clicked")
+        self.assertEqual((playback.position_mm, playback.playing), (0.0, True))
+        self.assertIsNotNone(bar.timer)
+        first_timer = bar.timer
+        self.addCleanup(lambda: bar.timer and gui.GLib.source_remove(bar.timer))
+        self.assertEqual((bar.play_button.get_label(), bar.position.get_value()), ("Pause", 0))
+        self.assertEqual(preview.toolpath_frame(), [])
+        bar.step(2.0)                    # the test is the clock: the main loop is not running
+        self.assertEqual(playback.position_mm, 2 * toolpath_preview.PLAYBACK_MM_PER_S)
+        bar.speed.set_selected(bar.speeds.index(4.0))
+        bar.step(1.0)
+        self.assertEqual(playback.position_mm, 6 * toolpath_preview.PLAYBACK_MM_PER_S)
+        self.assertEqual(bar.status.get_label(), path.describe(600.0))
+        self.assertEqual(bar.position.get_value(), round(600 / path.total_mm * bar.STEPS))
+        part_cut, part_head, part_lifted = self.tool_path_pixels(preview)
+        self.assertGreater(part_cut, 100)
+        self.assertLess(part_cut, whole_cut * 0.6, "the cuts not reached yet are not in the cut color")
+        self.assertTrue(path.tool(600.0)[1])
+        self.assertGreater(part_head, key_head + 10, "the tool marker is on the sheet")
+        self.assertAlmostEqual(part_lifted, key_lifted, delta=4, msg="the blade is down: the marker is the cutting one")
+        # The picture is of the place playback has reached: the last stroke stops where the tool is.
+        index, points = preview.toolpath_frame()[-1]
+        self.assertLess(math.dist(points[-1], path.locate(600.0)[1]), 1e-9)
+        self.assertLess(len(points), len(preview.toolpath_strokes[index].points))
+
+        bar.play_button.emit("clicked")
+        self.assertEqual((playback.playing, bar.play_button.get_label()), (False, "Play"))
+        bar.step(5.0)
+        self.assertEqual(playback.position_mm, 600.0, "paused")
+        # The timer's own callback stops it once playback has.
+        self.assertEqual(bar.tick(), gui.GLib.SOURCE_REMOVE)
+        self.assertIsNone(bar.timer)
+        gui.GLib.source_remove(first_timer)     # called by hand here: the main loop never ran it to remove it
+        bar.position.set_value(bar.STEPS // 2)
+        self.assertAlmostEqual(playback.position_mm, path.total_mm / 2)
+        self.assertEqual(bar.status.get_label(), path.describe(path.total_mm / 2))
+        bar.play_button.emit("clicked")
+        self.assertEqual(bar.tick(), gui.GLib.SOURCE_CONTINUE)
+        bar.step(1e6)
+        self.assertEqual((playback.position_mm, playback.playing), (path.total_mm, False))
+        self.assertEqual((bar.play_button.get_label(), bar.position.get_value()), ("Play", bar.STEPS))
+        # Moving the scrubber while the cut plays takes over: playback would pull it back.
+        bar.play_button.emit("clicked")
+        bar.step(1.0)
+        self.assertTrue(playback.playing)
+        bar.position.set_value(100)
+        self.assertEqual((playback.playing, bar.play_button.get_label()), (False, "Play"))
+        self.assertAlmostEqual(playback.position_mm, path.total_mm / 10)
+        bar.step(5.0)
+        self.assertAlmostEqual(playback.position_mm, path.total_mm / 10)
+        # On the way to the first cut the tool is up: the marker changes color and shape.
+        bar.position.set_value(1)
+        self.assertFalse(path.tool(playback.position_mm)[1])
+        _cut, down, lifted = self.tool_path_pixels(preview)
+        self.assertAlmostEqual(down, key_head, delta=4, msg="no cutting marker while the tool travels")
+        self.assertGreater(lifted, key_lifted + 10, "the lifted marker is on the sheet")
+        # A triangle pointing up: a point at the top and a wide base. A crosshair is as narrow at both.
+        apex, base, _rows = self.lifted_marker_rows(preview)
+        self.assertGreater(base, 3 * apex)
+
+        win.toolpath_toggle.set_active(False)
+        self.assertFalse(bar.get_visible())
+        self.assertIsNone(preview.toolpath)
+        self.assertEqual(self.tool_path_pixels(preview), (0, 0, 0))
+        self.assertEqual(preview.legend_hits, [], "no key drawn: nothing of it left to click")
+
+    def test_tool_path_colors_travel_and_legend_follow_the_bar(self):
+        win = self.make_window()
+        win.r_passes.set_value(2)
+        win.toolpath_toggle.set_active(True)
+        preview, bar = win.preview, win.toolpath_bar
+        self.assertEqual(preview.toolpath.max_passes, 2)
+        markers = ["Tool, blade down", "Tool, lifted"]
+        self.assertEqual([label for _color, label, _style, _key in preview.toolpath_legend()],
+                         ["Cuts, first to last (16)", "Travel, tool up", *markers])
+        self.assertTrue(any(not preview.toolpath_strokes[index].cut for index, _points in preview.toolpath_frame()))
+        bar.color.set_selected(bar.colors.index("pass"))
+        bar.travel.set_active(False)
+        self.assertEqual((preview.toolpath_color, preview.toolpath_travel), ("pass", False))
+        # Travel stays in the key, unticked, so it can be switched back on there.
+        self.assertEqual([label for _color, label, _style, _key in preview.toolpath_legend()],
+                         ["Pass 1", "Pass 2", "Travel, tool up", *markers])
+        self.assertEqual(preview.toolpath_hidden, {"travel"})
+        drawn = preview.toolpath_frame()
+        self.assertEqual(len(drawn), 16)
+        self.assertTrue(all(preview.toolpath_strokes[index].cut for index, _points in drawn))
+        self.assertEqual(len({preview.toolpath_strokes[index].color for index, _points in drawn}), 2)
+
+        def click(key):       # a click on the row's box in the key, as drawn
+            self.tool_path_pixels(preview)
+            left, top, right, bottom = next(hit[:4] for hit in preview.legend_hits if hit[4] == key)
+            preview.on_preview_clicked(None, 1, (left + right) / 2, (top + bottom) / 2)
+        click("pass2")
+        self.assertEqual(preview.toolpath_hidden, {"travel", "pass2"})
+        shown = preview.toolpath_frame()
+        self.assertEqual(len(shown), 8)
+        self.assertEqual({preview.toolpath_strokes[index].key for index, _points in shown}, {"pass1"})
+        click("travel")
+        self.assertTrue(bar.travel.get_active(), "the bar's Travel box follows the key")
+        self.assertEqual(preview.toolpath_hidden, {"pass2"})
+        click("pass2")
+        self.assertEqual(preview.toolpath_hidden, set())
+        self.assertEqual(len(preview.toolpath_frame()), len(preview.toolpath_strokes))
+        click(None)           # a tool marker's row names a shape: nothing to switch
+        self.assertEqual(preview.toolpath_hidden, set())
+        # A drag that starts on the key does not move the sheet; one that starts on the sheet does.
+        left, top, right, bottom = next(hit[:4] for hit in preview.legend_hits if hit[4] == "pass2")
+        preview.begin_pan(None, (left + right) / 2, (top + bottom) / 2)
+        preview.pan_preview(None, 30, 12)
+        self.assertEqual(preview.pan, (0, 0))
+        preview.begin_pan(None, 300, 40)
+        preview.pan_preview(None, 30, 12)
+        self.assertEqual(preview.pan, (30, 12))
+        preview.fit()
+        # Another color mode has other paths, all shown; travel keeps its setting.
+        click("pass1")
+        bar.travel.set_active(False)
+        bar.color.set_selected(bar.colors.index("settings"))
+        self.assertEqual(preview.toolpath_hidden, {"travel"})
+        bar.color.set_selected(bar.colors.index("pass"))
+        # So does another job: its passes are not this one's.
+        click("pass2")
+        win.r_passes.set_value(3)
+        self.assertEqual(preview.toolpath_hidden, {"travel"})
+        win.r_passes.set_value(2)
+        # The cut colors say nothing of the checks, so a blocked job says so in the legend.
+        from cutline import toolpath_preview
+        self.assertFalse(win.job.blocked)
+        self.assertEqual(self.blocked_legend_pixels(preview), 0)
+        preview.set_job(replace(win.job, collisions=["card 1 overlaps the top-left mark"]))
+        self.assertEqual([label for _color, label, _style, _key in preview.toolpath_legend()],
+                         [toolpath_preview.BLOCKED_LABEL, "Pass 1", "Pass 2", "Travel, tool up", *markers])
+        self.assertGreater(self.blocked_legend_pixels(preview), 30, "the legend's row is drawn")
+
+    def test_tool_path_follows_the_job_and_yields_to_the_material_test(self):
+        win = self.make_window()
+        win.toolpath_toggle.set_active(True)
+        preview, bar = win.preview, win.toolpath_bar
+        first = preview.toolpath
+        bar.position.set_value(250)
+        place = preview.playback.position_mm
+        # A rebuild that sends the same bytes keeps the place.
+        win.rebuild()
+        self.assertIs(preview.toolpath, first)
+        self.assertEqual(preview.playback.position_mm, place)
+        # A changed job is read again and shown whole.
+        bar.play_button.emit("clicked")
+        self.addCleanup(lambda: bar.timer and gui.GLib.source_remove(bar.timer))
+        win.r_passes.set_value(3)
+        self.assertEqual(preview.toolpath.cuts, 3 * first.cuts)
+        self.assertEqual((preview.playback.position_mm, preview.playback.playing), (preview.toolpath.total_mm, False))
+        self.assertEqual(bar.status.get_label(), preview.toolpath.describe(preview.toolpath.total_mm))
+        # The material test sheet takes the preview, and gives it back.
+        bar.play_button.emit("clicked")
+        win.open_material_guide()
+        self.assertTrue(win.tuning)
+        self.assertFalse(win.toolpath_toggle.get_visible())
+        self.assertFalse(bar.get_visible())
+        self.assertFalse(preview.playback.playing)
+        self.assertEqual(preview.toolpath_legend(), ())
+        self.assertEqual(self.tool_path_pixels(preview)[1], 0)
+        win.close_material_guide()
+        self.assertTrue(win.toolpath_toggle.get_visible())
+        self.assertTrue(bar.get_visible())
+        self.assertNotEqual(preview.toolpath_legend(), ())
+
     def test_preview_separates_cut_paths_from_print_and_restores_default_without_a_pdf(self):
         import cairo
         import io

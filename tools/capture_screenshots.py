@@ -151,6 +151,15 @@ def capture_all():
         shot.save(str(SCREENSHOTS_DIR / "design-layers.png"))
         print("Captured screenshots/design-layers.png")
 
+        # 7. Tool Path: the eight-up sheet, two passes, part-way through the second.
+        win = _window()
+        win.tabs.setCurrentIndex(win.tab("Send"))
+        win.blade["passes"].setValue(2)
+        win.toolpath_toggle.setChecked(True)
+        win.toolpath_bar.color.setCurrentIndex(win.toolpath_bar.color.findData("pass"))
+        win.toolpath_bar.position.setValue(690)
+        _save(app, win, "tool-path.png")
+
 
 if __name__ == "__main__":
     capture_all()

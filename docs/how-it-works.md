@@ -158,6 +158,24 @@ The tests hold the guards to the same standard. Every guard is fired, each is
 forced to always refuse and then always allow to show its tests notice, and
 the suite fails on any test that asserts nothing.
 
+**The Tool Path view** (2026-12-09) is the same decoded stream, drawn. Tool
+Path in the sheet preview of either frontend reads the job's bytes into
+moves: each cut in the order it is made, the tool-up travel from the origin,
+between cuts and to the end position, and the holder, force and speed each
+cut is made with. Play runs the cut at 0.25× to 16×, and the scrubber goes to
+any point in it. Cuts are colored by order, by pass (how many times the
+blade has been along that exact stretch) or by tool and settings. The key on
+the sheet names each path beside a box that hides it or shows it again: a
+pass, a tool and its settings, the cuts, or the travel. The key also shows
+the tool marker's two shapes: a pink crosshair while the blade is down and a
+violet triangle pointing up while the tool travels lifted. The view draws
+the stream, so a calibration offset moves the picture as it moves the blade.
+Playback is by distance, 100 mm of tool movement a second at 1× for every
+move. The speed scale is disputed (see Materials and presets), so the view
+gives distances and no time. What the cutter does between commands, such as
+lifting at corners or slowing into a turn, is not in the stream and is not
+drawn.
+
 One check is independent of Cutline's own arithmetic: `rsvg-convert` renders
 the Letter proof at exactly Letter size. The SVG and DXF writers agreeing with
 each other is not a scale check, because both are built from the same numbers.
