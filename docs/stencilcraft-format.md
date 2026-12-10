@@ -66,11 +66,21 @@ passes. Cutline does not: a blade would cut through what was meant to be drawn,
 engraved, dashed or punched. Open the file in Design and set them to Cut to
 include them.
 
-Design's Send cuts the same paths as sending the document itself, but not always
-in the same order: where a shape's open contour is drawn between its closed
-ones, Design cuts the closed ones first and the open one after them (it keeps a
-shape's closed contours as one compound object, so a hole stays a hole when the
-kerf moves it), while the document itself is cut in the order it was drawn.
+Design's Send cuts the same outlines as sending the document itself, with these
+differences:
+
+- Order. Where a shape's open contour is drawn between its closed ones, Design
+  cuts the closed ones first and the open one after them (it keeps a shape's
+  closed contours as one compound object, so a hole stays a hole when the kerf
+  moves it), while the document itself is cut in the order it was drawn.
+- Points on a curve. Design flattens a curve with fewer points than the
+  document route. The two outlines were within 0.025 mm of each other on the
+  curves measured (2026-12-10), not the same points.
+- A closed contour of two points, and a closed curve with a single anchor, are
+  cut from the document itself and left out by Design, which says so when the
+  document opens. Saving back to StencilCraft from Design does not write them.
+- A document set to cut mirrored is mirrored from the document itself and not
+  by Design, which says so when the document opens.
 
 ## Kerf
 

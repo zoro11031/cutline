@@ -3981,7 +3981,7 @@ class DesignWorkspace:
             return False
         return True
 
-    def confirm_discard(self, continuation, cancelled=None):
+    def confirm_discard(self, continuation, cancelled=None, saving=None):
         if not self.dirty:
             continuation()
             return
@@ -3996,10 +3996,10 @@ class DesignWorkspace:
 
         def respond(_dialog, response):
             if response == 'save':
-                if cancelled is not None:
-                    # Back as before the question while the save runs: a save that completes goes
-                    # on, and one cancelled in the file chooser, or failed, leaves it there.
-                    cancelled()
+                if saving is not None:
+                    # Nothing tells us when a save is cancelled in its file chooser, so whatever
+                    # asked must not wait on it, nor stay usable beside the chooser.
+                    saving()
                 self.save(None, continuation=continuation)
             elif response == 'discard':
                 continuation()
@@ -4198,18 +4198,24 @@ class DesignWorkspace:
 
     def create_document(self, details):
         """A page from New Document: kept in Recent, then the blank document. Cancel on
-        the discard question goes back to the dialog, with its choices as they were."""
+        the discard question goes back to the dialog, with its choices as they were. Save
+        closes the dialog: shown beside the save's file chooser, a second Create could put
+        the blank page under the save."""
         dialog = getattr(self, 'new_document_dialog', None)
+
+        def done():
+            if dialog is not None and self.new_document_dialog is dialog:
+                self.new_document_dialog = None
+                dialog.close()
 
         def make():
             project = new_document.project_for(details)
             new_document.remember_page(details.name, project.width, project.height, project.mat,
                                        project.registration is not None, details.layout)
             self.replace_document(project, source=details.name or None)
-            if dialog is not None:
-                dialog.close()
+            done()
 
-        self.confirm_discard(make, dialog.present if dialog is not None else None)
+        self.confirm_discard(make, dialog.present if dialog is not None else None, saving=done)
 
     def save(self, _button, *, continuation=None):
         if self.project_path is None:

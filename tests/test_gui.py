@@ -4608,7 +4608,7 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertFalse(fourth.get_visible())
         self.assertEqual((design.project.width, design.project.height, design.source_name), (210, 297, 'Kept'))
 
-    def test_new_document_answered_save_but_not_saved_goes_back_to_the_dialog(self):
+    def test_new_document_answered_save_closes_the_dialog_before_the_save_runs(self):
         win = self.make_window()
         win.on_edit_template(blank=True)
         design = win.design
@@ -4624,12 +4624,19 @@ class TestDesignWorkspace(unittest.TestCase):
             dialog.create()
             asked[0].emit('response', 'save')
         save.assert_called_once()
-        self.assertTrue(dialog.get_visible(), 'the dialog is back, not left hidden')
-        self.assertEqual((dialog.current_preset().key, dialog.details.name), ('sheet:A4', 'Kept'))
-        self.assertTrue(design.project.shapes)
-        # A save that completes makes the page and closes the dialog.
-        save.call_args.kwargs['continuation']()
+        # Closed for good, not left hidden and not shown beside the save's file chooser, where a
+        # second Create could put the blank page under the save.
         self.assertFalse(dialog.get_visible())
+        self.assertIsNone(design.new_document_dialog)
+        self.assertTrue(design.project.shapes)
+        # New Document opens a fresh dialog if the save was cancelled.
+        again = design.new_document()
+        self.assertIsNot(again, dialog)
+        self.assertTrue(again.get_visible())
+        again.close()
+        design.new_document_dialog = None
+        # A save that completes makes the page.
+        save.call_args.kwargs['continuation']()
         self.assertEqual((design.project.width, design.project.height, design.source_name), (210, 297, 'Kept'))
 
     def test_new_document_card_layouts_make_the_marks_their_sheets_print(self):
