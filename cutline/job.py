@@ -232,8 +232,12 @@ def build(sheet: str = config.DEFAULT_SHEET,
           end_position: str = "below", end_feed_mm: float = 0.0,
           weed_border_mm: float = 0.0, weed_lines: str = "none",
           send_mode: str = "simple", assignments: tuple[actions.Assignment, ...] = (),
-          use_document_page: bool = False, holder_profiles=None, manual_depth: bool = False) -> Job:
-    """Build and check a job.  Raises only on things that cannot be reported."""
+          use_document_page: bool = False, holder_profiles=None, manual_depth: bool = False,
+          holder_kerf=None) -> Job:
+    """Build and check a job.  Raises only on things that cannot be reported.
+
+    `holder_kerf` maps a tool holder to the kerf (kerf.Setting) its cuts are compensated
+    for: imported and Design paths only, never the generated card layout."""
     device = graphtec.device_by_name(cutter)
     preset = presets.get(preset_name, cutter)
     requested = dataclasses.replace(preset.cut_settings(), **(blade_options or {}))
@@ -262,6 +266,7 @@ def build(sheet: str = config.DEFAULT_SHEET,
         mark_insets_mm, mark_inset_mm = (sides[0], sides[1], sides[2], sides[3]), max(sides)
 
     groups = ()
+    kerf_notes = []
     if send_mode not in actions.SEND_MODES:
         raise ValueError(f"Unknown send mode {send_mode!r}.")
     if send_mode == "simple":
@@ -274,8 +279,19 @@ def build(sheet: str = config.DEFAULT_SHEET,
         candidates = tuple(path for index, path in enumerate(imported.paths) if index not in skipped)
         groups = actions.resolve(candidates, send_mode, assignments, preset, requested, device,
                                  holder_profiles, manual_depth=manual_depth)
+        # Each group is cut by one holder, so it takes that holder's kerf.
+        groups = tuple(dataclasses.replace(group, paths=_with_kerf(
+            group.paths, holder_kerf, group.settings.holder, kerf_notes)[0]) for group in groups)
         imported = dataclasses.replace(imported, paths=tuple(path for group in groups for path in group.paths))
         skip = ()
+    if send_mode == "simple" and imported is not None:
+        moved, origins = _with_kerf(imported.paths, holder_kerf, requested.holder, kerf_notes)
+        # A contour can come back as several: a skipped slot stays skipped, whatever it became.
+        skip = tuple(index for index, origin in enumerate(origins) if origin in set(skip))
+        imported = dataclasses.replace(imported, paths=moved)
+    elif imported is None and any(setting.width_mm > 0 for setting in (holder_kerf or {}).values()):
+        kerf_notes.append("Kerf compensation is not applied to the generated card layout: "
+                          "it is cut to the card size as set.")
 
     # 1. the grid
     if use_document_page and imported is not None and imported.page_size_mm:
@@ -483,6 +499,7 @@ def build(sheet: str = config.DEFAULT_SHEET,
             f"{grid.max_mark_length_mm:g} mm of clearance.")
     if sheet_note:
         warnings.append(sheet_note)
+    warnings.extend(kerf_notes)
     if registration and not (imported is not None and imported.inkscape_marks):
         # Not a refusal: the marks may well scan. But nobody has cut them with
         # Cutline, and the operator should know before using good material.
@@ -499,6 +516,23 @@ def build(sheet: str = config.DEFAULT_SHEET,
                liveness_failures=liveness, steps=steps, registration=registration,
                auto_search=auto_search, mat=mat, end_position=end_position, end_feed_mm=end_feed_mm,
                send_mode=send_mode, action_groups=groups)
+
+
+def _with_kerf(paths, holder_kerf, holder, notes):
+    """`paths` compensated for the kerf `holder` cuts with, and the index each result
+    came from. Says what it did in `notes`."""
+    setting = (holder_kerf or {}).get(holder)
+    if setting is None or not setting.width_mm:
+        return tuple(paths), tuple(range(len(paths)))
+    from . import kerf
+    try:
+        moved, origins, objects = kerf.compensate_paths(paths, setting)
+    except OSError as error:        # the offset machinery's library is missing
+        raise ValueError(f"Kerf compensation is unavailable: {error}.") from error
+    if objects:
+        notes.append(f"Kerf compensation applied to {objects} object(s) on Tool Holder {holder}: "
+                     f"{setting.describe()}; each cut outline moves {setting.width_mm / 2:g} mm.")
+    return moved, origins
 
 
 def cutting_mat_errors(device, mat: str, sheet_w: float, sheet_h: float) -> list[str]:

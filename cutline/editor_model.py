@@ -839,12 +839,13 @@ def stroke_color(value):
 
 
 def artwork(shapes, width, height, action="Cut", layers=(), *, kerf=None):
-    """What Send cuts from a design. With a kerf that applies, each Cut object's
-    closed contours are compensated first (cutline/kerf.py), and the result says so."""
+    """What Send cuts from a design, as drawn. Each path says which object it belongs
+    to and whether a kerf may move it, and a design kerf that applies to output rides
+    along as the result's `kerf`: the job is compensated when it is built (job.build),
+    with the kerf of the tool holder that cuts each object."""
     paths = []
-    compensated = 0
     cutting = {shape.layer.strip() for shape in shapes if shape.visible and shape.action == "Cut"}
-    for shape in live_shapes(shapes, layers):
+    for number, shape in enumerate(live_shapes(shapes, layers)):
         if not shape.visible or shape.action == "None":
             continue
         if action not in (shape.action, ALL_ACTIONS):
@@ -854,23 +855,14 @@ def artwork(shapes, width, height, action="Cut", layers=(), *, kerf=None):
         scored = (SCORE_GROUP,) if shape.action == "Score" and shape.layer.strip() in cutting - {""} else ()
         layer_tuple = ((base_layer, *scored, actions.HOLDER_SETTINGS[shape.holder])
                        if shape.holder else (base_layer, *scored))
-        shape_paths = shape.paths()
-        if kerf is not None and kerf.apply and kerf.width_mm > 0 and shape.action == "Cut" and kerf_applies(shape):
-            from . import kerf as kerf_mod
-            moved = kerf_mod.compensate([(path.points, path.closed) for path in shape_paths],
-                                        kerf.width_mm, kerf.join, kerf.limit)
-            template_path = shape_paths[0]
-            shape_paths = tuple(replace(template_path, points=points, closed=closed) for points, closed in moved)
-            compensated += 1
-        for path in shape_paths:
-            paths.append(replace(path, layer=layer_tuple))
-    warnings = []
-    if compensated:
-        warnings.append(f"Kerf compensation applied to {compensated} object(s): {kerf.describe()}; "
-                        f"each cut outline moves {kerf.width_mm / 2:g} mm.")
+        moves = shape.action == "Cut" and kerf_applies(shape)
+        for path in shape.paths():
+            paths.append(replace(path, layer=layer_tuple, shape=number, kerf=moves))
+    asked = ((kerf.width_mm, kerf.join, kerf.limit)
+             if kerf is not None and kerf.apply and kerf.width_mm > 0 and not kerf.problem() else None)
     return importer.Imported(tuple(paths), width, height,
-                             "Template editor", "editor coordinates in millimetres", warnings,
-                             page_size_mm=(width, height), use_document_page=True)
+                             "Template editor", "editor coordinates in millimetres", [],
+                             page_size_mm=(width, height), use_document_page=True, kerf=asked)
 
 
 def kerf_applies(shape):
@@ -1176,9 +1168,10 @@ def _layer_of(key, labels):
 
 @dataclass(frozen=True)
 class Kerf:
-    """Kerf compensation kept with a design, as StencilCraft defines it
-    (cutline/kerf.py): the width the blade or beam removes, whether cut
-    geometry is compensated when it is sent, and the corner join and limit."""
+    """The kerf a document carries, as StencilCraft defines it (cutline/kerf.py): the
+    width the blade or beam removes, whether the document says it applies to output,
+    and the corner join and limit. Cutline keeps it for the document and does not edit
+    it: when it applies, Send takes it as its tool holders' kerf override."""
     width_mm: float = 0.0
     apply: bool = False
     join: str = "miter"

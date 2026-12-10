@@ -136,24 +136,99 @@ class TestQtStencilCraft(unittest.TestCase):
         self.assertGreater(len(self.design.project.shapes), len(before.shapes))
 
     def test_the_kerf_control(self):
-        self.open(FRAME)
-        panel = self.design.kerf_panel
+        """Kerf is a cut setting: each blade has its own, a tool holder can override it, and a
+        document whose kerf applies to output sets the override of both holders."""
+        from cutline import config, desktop_help
+        window = self.window
+        self.assertFalse(hasattr(self.design, "kerf_panel"), "Page Setup no longer has a Kerf section")
+        self.assertEqual(window.kerf_field.specialValueText(), desktop_help.KERF_FROM_BLADE_TEXT)
+        self.assertEqual(window.kerf_field.text(), "Blade's kerf")
+        self.assertEqual(window.job_options()["holder_kerf"], {})
+
         # stencil-frame: "kerf": {"width_mm": 0.2, "apply_to_exports": true}
-        self.assertEqual((panel.width.value(), panel.join.currentData(), panel.apply.isChecked()), (0.2, "miter", True))
-        panel.width.setValue(0.35)
-        panel.join.setCurrentIndex(panel.join.findData("round"))
-        self.assertEqual(self.design.project.kerf, editor_model.Kerf(0.35, True, "round", 4.0))
-        self.design.undo()
-        self.assertEqual(self.design.project.kerf, editor_model.Kerf(0.35, True, "miter", 4.0))
-        self.design.set_unit("in", persist=False)
-        self.assertAlmostEqual(panel.width.value(), 0.35 / 25.4, places=4)
+        with mock.patch.object(window, "message") as message:
+            window.load_artwork(FRAME)
+        said = [call.args[0] for call in message.call_args_list if "kerf" in call.args[0]]
+        self.assertEqual(len(said), 1, said)
+        self.assertIn("0.2 mm", said[0])
+        self.assertIn("both tool holders", said[0])
+        self.assertEqual(window.kerf_state.override, {1: 0.2, 2: 0.2})
+        self.assertEqual(window.kerf_field.value(), 0.2)
+        self.assertIn(FRAME.name, window.kerf_note.text())
+        self.assertEqual(window.job_options()["holder_kerf"][1].width_mm, 0.2)
+        self.assertTrue(any("Kerf compensation applied" in w and "Tool Holder 1" in w and "0.2 mm" in w
+                            for w in window.job.warnings), window.job.warnings)
+
+        # A typed override is this holder's alone, and the job follows it.
+        window.kerf_field.setValue(0.35)
+        self.assertEqual(window.kerf_state.override, {1: 0.35, 2: 0.2})
+        self.assertEqual(window.kerf_note.text(), "Set for this tool holder.")
+        self.assertTrue(any("0.35 mm" in w for w in window.job.warnings))
+        window.blade["holder"].holders.button(2).click()
+        self.assertEqual(window.kerf_field.value(), 0.2)
+        self.assertIn(FRAME.name, window.kerf_note.text())
+        kerfs = window.job_options()["holder_kerf"]
+        self.assertEqual((kerfs[1].width_mm, kerfs[2].width_mm), (0.35, 0.2), "each holder keeps its own")
+        window.blade["holder"].holders.button(1).click()
+        self.assertEqual(window.kerf_field.value(), 0.35)
+
+        # Other artwork: the document's override goes with the document, the typed one stays.
+        window.load_artwork(FIXTURES / "starter.stencilcraft")
+        self.assertEqual(window.kerf_state.override, {1: 0.35, 2: None})
+
+        # Blade's kerf: the lowest value. With no blade known, no kerf is applied.
+        window.kerf_field.setValue(window.kerf_field.minimum())
+        self.assertEqual(window.kerf_state.override[1], None)
+        self.assertEqual(window.kerf_note.text(), "Blade not known: no kerf is applied.")
+        self.assertEqual(window.job_options()["holder_kerf"], {})
+        # Each blade's kerf is kept in the settings file, and the blade the cutter reports brings its own.
+        window.blade_kerf_fields["autoblade"].setValue(0.15)
+        self.assertEqual(config.blade_kerf(), {"autoblade": 0.15})
+        self.assertEqual(window.job_options()["holder_kerf"], {})
+        with mock.patch.object(window, "rebuild", wraps=window.rebuild) as rebuild:
+            window.apply_tool_detection((2, 0))
+        self.assertTrue(rebuild.called, "a blade with a kerf rebuilds the job")
+        self.assertEqual(window.kerf_note.text(), "AutoBlade: 0.15 mm.")
+        self.assertEqual(window.job_options()["holder_kerf"][1].width_mm, 0.15)
+        self.assertIn("the AutoBlade's", window.job_options()["holder_kerf"][1].source)
+        # 0 is no compensation, whatever the blade says.
+        window.kerf_field.setValue(0)
+        self.assertEqual(window.job_options()["holder_kerf"], {})
+        self.assertEqual(window.kerf_note.text(), "No kerf compensation for this tool holder.")
+        # The corner join and limit go with the kerf.
+        window.kerf_field.setValue(0.4)
+        window.kerf_join.setCurrentIndex(window.kerf_join.findData("round"))
+        self.assertEqual(window.job_options()["holder_kerf"][1].join, "round")
+        self.assertFalse(window.kerf_corner_form.isRowVisible(window.kerf_limit))
+
+    def test_a_design_sent_from_design_brings_its_kerf_to_send_once(self):
+        self.open(FRAME)
+        self.assertEqual(self.design.project.kerf, editor_model.Kerf(0.2, True, "miter", 4.0))
+        drawn = self.design.project.artwork()
+        self.assertEqual(drawn.kerf, (0.2, "miter", 4.0))
+        self.assertFalse(any("Kerf" in w for w in drawn.warnings), "the design's artwork is as drawn")
+        self.window.send_from_design()
+        self.assertEqual(self.window.kerf_state.override, {1: 0.2, 2: 0.2})
+        # Changed by hand, then the same design sent again: the hand's value stays.
+        self.window.kerf_field.setValue(0.5)
+        self.window.send_from_design()
+        self.assertEqual(self.window.kerf_state.override, {1: 0.5, 2: 0.2})
+        # The document keeps its own kerf for StencilCraft, whatever Send cuts with.
         target = self.folder / "kerf.stencilcraft"
         with mock.patch.object(QFileDialog, "getSaveFileName", return_value=(str(target), "")):
             self.design.save(as_new=True)
-        self.assertEqual(json.loads(target.read_text())["kerf"], {"width_mm": 0.35, "apply_to_exports": True})
-        # What Send will cut says so.
-        warnings = self.design.project.artwork().warnings
-        self.assertTrue(any("Kerf compensation applied" in w and "0.35 mm" in w for w in warnings))
+        self.assertEqual(json.loads(target.read_text())["kerf"], {"width_mm": 0.2, "apply_to_exports": True})
+
+    def test_a_document_whose_kerf_does_not_apply_sets_nothing(self):
+        doc = json.loads(FRAME.read_text())
+        for name, kerf in (("off", {"width_mm": 0.2, "apply_to_exports": False}),
+                           ("wide", {"width_mm": 15.0, "apply_to_exports": True})):
+            doc["kerf"] = kerf
+            path = self.folder / f"{name}.stencilcraft"
+            path.write_text(json.dumps(doc))
+            self.window.load_artwork(path)
+            self.assertEqual(self.window.kerf_state.override, {1: None, 2: None}, name)
+            self.assertIn("StencilCraft kerf", self.window.source_label.text(), name)
 
     def test_save_design_and_material_after_opening_a_stencilcraft_in_send(self):
         source = self.folder / "layered.stencilcraft"

@@ -18,7 +18,7 @@ from .design_tools import (ALIGNMENT_ROWS, CLICK_PATH_TOOLS, COMMAND_ICONS, NOTI
                            HANDLE_ROTATE_MODES, HANDLE_SCALE_MODES, RotationHandle, constrain_angle, contextual_hint, radius_at, radius_handle,
                            rotation_handle, scale_from_corner, segment_measurement, stretch_factor)
 from .desktop_help import CONTROL_HELP
-from . import gtk_kerf, gtk_regmarks, gtk_stencilcraft
+from . import gtk_regmarks, gtk_stencilcraft
 from .editor_canvas import DesignCanvas, draw_icon, draw_strokes
 from .editor_model import (ACTIONS, ALIGNMENTS,
                            History, Registration, Shape,
@@ -1123,7 +1123,6 @@ class DesignWorkspace:
         self.register = Gtk.CheckButton(label='Add registration marks')
         self.register.connect('toggled', self.change_registration)
         inspector.append(self.register)
-        self.kerf_panel = gtk_kerf.KerfPanel(self, inspector)   # its own section, as in Qt's Page tab
         inspector.end_section()
         inspector, self.page_advanced = disclosure(inspector)
         self.heading(inspector, 'Mark Geometry')
@@ -2760,7 +2759,6 @@ class DesignWorkspace:
         self.mark_length.set_value(reg.length_mm)
         self.mark_thickness.set_value(reg.thickness_mm)
         self.mark_shape.sync(reg)
-        self.kerf_panel.sync()
         self.loading = previous
 
     def refresh_status(self):

@@ -23,7 +23,7 @@ import pathlib
 import sys
 
 from . import (actions, bluetooth, config, debug_log, geometry, graphtec, job as job_mod, layout_presets, presets, regmarks,
-               template, testcut, toolpath, transport, verify)
+               template, testcut, tooling, toolpath, transport, verify)
 
 try:
     from rich.console import Console
@@ -177,11 +177,17 @@ def common_layout_args(p, bundles=False):
                                              if bundles else "an SVG, DXF, Studio3 or StencilCraft file"))
     p.add_argument("--svg-page", type=int, metavar="N",
                    help="select a page in an Inkscape SVG (starting at 1)")
+    p.add_argument("--kerf", action="append", default=[], metavar="[HOLDER:]MM",
+                   help="compensate cut shapes for this kerf, over whatever the blade or the document says: "
+                        "for both tool holders, or for one as in 2:0.3. 0 is no compensation")
+    p.add_argument("--blade", action="append", default=[], metavar="[HOLDER:]BLADE",
+                   help="the blade in a tool holder, to cut with the kerf saved for it: "
+                        + ", ".join(tooling.BLADE_TYPES))
     p.add_argument("--apply-kerf", nargs="?", type=float, const=DOCUMENT_KERF, default=None, metavar="MM",
-                   help="compensate a StencilCraft design's cut shapes for the kerf, StencilCraft's way: "
-                        "this width, or the document's own when no width is given")
-    p.add_argument("--kerf-join", choices=("miter", "round", "bevel"), help="corner join for --apply-kerf")
-    p.add_argument("--kerf-limit", type=float, metavar="N", help="miter corner limit for --apply-kerf (default 4)")
+                   help="--kerf MM for both holders; with no width, a StencilCraft document's own kerf "
+                        "even when the document does not say it applies")
+    p.add_argument("--kerf-join", choices=("miter", "round", "bevel"), help="corner join for the kerf")
+    p.add_argument("--kerf-limit", type=float, metavar="N", help="miter corner limit for the kerf (default 4)")
     p.add_argument("--color", "--colour", dest="colour", metavar="COLOUR",
                    help="cut only the paths with this stroke colour, the "
                         "way Studio selects by line colour (e.g. red, "
@@ -262,37 +268,84 @@ def advanced_settings(args):
     return options
 
 
-def kerf_request(args, source):
-    """--apply-kerf as (width mm, join, corner limit), or None. With no width it is the
-    document's own; the source is read for it."""
-    width = getattr(args, "apply_kerf", None)
-    if width is None:
-        if getattr(args, "kerf_join", None) or getattr(args, "kerf_limit", None) is not None:
-            fail("--kerf-join and --kerf-limit go with --apply-kerf.")
-        return None
-    if width is DOCUMENT_KERF:
+def _per_holder(values, flag, convert):
+    """--kerf and --blade values as {holder: value}: "2:0.3" is holder 2's, "0.3" both holders'."""
+    out = {}
+    for value in values:
+        slot, colon, rest = value.partition(":")
+        holders = (1, 2)
+        if colon:
+            if slot not in ("1", "2"):
+                fail(f"{flag} {value}: the tool holder is 1 or 2.")
+            holders = (int(slot),)
+        else:
+            rest = value
+        try:
+            converted = convert(rest)
+        except ValueError:
+            fail(f"{flag} {value}: {rest!r} is not usable here.")
+        for holder in holders:
+            out[holder] = converted
+    return out
+
+
+def _blade(value):
+    if value not in tooling.BLADE_TYPES:
+        raise ValueError(value)
+    return value
+
+
+def holder_kerf(args, source, imported):
+    """The kerf each tool holder cuts with, for job.build. For each holder, the first of:
+    --kerf (or --apply-kerf MM); the document's own kerf, when the document says it
+    applies or --apply-kerf asks; the kerf saved for the --blade in that holder."""
+    from . import kerf as kerf_mod
+    typed = _per_holder(getattr(args, "kerf", ()), "--kerf", float)
+    blades = _per_holder(getattr(args, "blade", ()), "--blade", _blade)
+    asked = getattr(args, "apply_kerf", None)
+    join, limit = getattr(args, "kerf_join", None), getattr(args, "kerf_limit", None)
+    document = imported.kerf if imported is not None else None
+    if asked is DOCUMENT_KERF:
         from . import importer, stencilcraft, twomf
         try:
             if str(source).lower().endswith(".2mf"):
                 package = twomf.read(source)
                 if package.stencilcraft is None:
-                    fail("--apply-kerf is for StencilCraft documents and .2mf packages holding one.")
+                    fail("--apply-kerf with no width is for StencilCraft documents and .2mf packages holding one.")
                 doc = stencilcraft.read(source, package.stencilcraft)
             elif str(source).lower().endswith(".stencilcraft"):
                 doc = stencilcraft.read(source)
             else:
-                fail("--apply-kerf is for StencilCraft documents and .2mf packages holding one.")
+                fail("--apply-kerf with no width is for StencilCraft documents and .2mf packages holding one.")
         except (importer.ImportError_, OSError) as exc:
             fail(str(exc))
-        width = doc.kerf_mm
-        if width <= 0:
+        if doc.kerf_mm <= 0:
             fail("The document has no kerf width; give one, as in --apply-kerf 0.2.")
-    from . import kerf as kerf_mod
-    try:
-        return kerf_mod.check(width, args.kerf_join or kerf_mod.DEFAULT_JOIN,
-                              kerf_mod.DEFAULT_LIMIT if args.kerf_limit is None else args.kerf_limit)
-    except ValueError as exc:
-        fail(str(exc))
+        document = (doc.kerf_mm, doc.extension["kerf"].get("join", kerf_mod.DEFAULT_JOIN),
+                    doc.extension["kerf"].get("limit", kerf_mod.DEFAULT_LIMIT))
+    elif asked is not None:
+        typed = {1: asked, 2: asked, **typed}
+    table = config.blade_kerf() if blades else {}
+    out = {}
+    for holder in (1, 2):
+        if holder in typed:
+            width, source_note, corner = typed[holder], "from --kerf", (kerf_mod.DEFAULT_JOIN, kerf_mod.DEFAULT_LIMIT)
+        elif document is not None:
+            width, source_note, corner = document[0], "the document's", document[1:]
+        elif holder in blades:
+            width, corner = table.get(blades[holder], 0.0), (kerf_mod.DEFAULT_JOIN, kerf_mod.DEFAULT_LIMIT)
+            source_note = f"the {tooling.BLADE_TYPES[blades[holder]]}'s"
+        else:
+            continue
+        try:
+            width, used_join, used_limit = kerf_mod.check(width, join or corner[0],
+                                                          corner[1] if limit is None else limit)
+        except ValueError as exc:
+            fail(str(exc))
+        out[holder] = kerf_mod.Setting(width, used_join, used_limit, source_note)
+    if not out and (join or limit is not None):
+        fail("--kerf-join and --kerf-limit go with a kerf: --kerf, --blade, or a document's own.")
+    return out
 
 
 def build_from_args(args, matched=None, bundle_row=None) -> job_mod.Job:
@@ -308,7 +361,7 @@ def build_from_args(args, matched=None, bundle_row=None) -> job_mod.Job:
     if source and matched is None:
         from . import importer
         try:
-            imported = importer.load(source, page=svg_page, kerf=kerf_request(args, source))
+            imported = importer.load(source, page=svg_page)
         except (importer.ImportError_, OSError) as exc:
             fail(str(exc))
         colour = getattr(args, "colour", None)
@@ -401,6 +454,7 @@ def build_from_args(args, matched=None, bundle_row=None) -> job_mod.Job:
         # The same for a matched bundle: a layout without a square or anchor printed Card Maker's.
         options.update({"mark_square_mm": None, "mark_anchor": None, **matched.layout},
                        engine='scm', mode=template.ROUNDED, bleed_mm=0)
+    options["holder_kerf"] = holder_kerf(args, source, options.get("imported"))
     built = job_mod.build(**options)
     if overridden:
         built.warnings.append(f"--layout-preset {selected} cuts against the marks its sheet prints, so "

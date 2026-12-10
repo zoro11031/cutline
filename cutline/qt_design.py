@@ -28,7 +28,7 @@ from .design_tools import (ALIGNMENT_ROWS, CLICK_PATH_TOOLS, COMMAND_ICONS, DRAW
                            scale_from_corner, segment_measurement, status_line, stretch_factor)
 from .qt_canvas import (SheetView, ZoomControls, draw_contours, draw_feed_arrow, draw_guides, draw_marks, draw_paper,
                         draw_path, pen, rect)
-from . import qt_kerf, qt_regmarks, qt_stencilcraft
+from . import qt_regmarks, qt_stencilcraft
 from .qt_controls import (ColorSwatch, DesignIconButton, DockPanel, Inspector, NoticeText, OriginGrid, StatusLine, Tasks,
                           ToggleSwitch, ToolStrip, UI_TOKENS, accent_color, bar, button, design_divider, design_icon,
                           footer_bar_widget, icon_outline, paint_icon, rail_scroll, ribbon_button, set_choices, styled_label,
@@ -2478,7 +2478,6 @@ class Design(QWidget):
         self.thickness = marks.number("Thickness (mm)", 1, regmarks.MIN_THICKNESS_MM,
                                       regmarks.MAX_THICKNESS_MM, 0.05, 3, self.change_marks)
         self.mark_shape = qt_regmarks.MarkShape(self, marks)
-        self.kerf_panel = qt_kerf.KerfPanel(self, panel)
 
     POINTS_PER_MM = 72 / 25.4  # Studio sizes text in points: 72 pt is about an inch
 
@@ -4346,7 +4345,6 @@ class Design(QWidget):
         for field in self.side_insets:
             self.marks_form.setRowVisible(field, shown and separate)
         self.mark_shape.sync(reg, shown)
-        self.kerf_panel.sync()
         self.loading = prev
 
     def refresh_selection(self):

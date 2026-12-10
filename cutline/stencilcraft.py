@@ -681,29 +681,26 @@ def _mirror(contours, width):
 # Send: the paths to cut
 # --------------------------------------------------------------------------
 
-def load(path, tolerance: float = CHORD_TOLERANCE_MM, *, kerf=None, data=None) -> Imported:
-    """The document's cut paths in millimetres. `kerf` is (width mm, join, limit) to
-    compensate whatever the document says; otherwise the document's kerf is applied
-    only when the document says it applies to output."""
+def load(path, tolerance: float = CHORD_TOLERANCE_MM, *, data=None) -> Imported:
+    """The document's cut paths in millimetres, as drawn. Its kerf, when it says the
+    kerf applies to output, is returned as the result's `kerf` for whoever builds the
+    job to compensate with (job.build's holder_kerf); it is not applied here."""
     from . import actions, kerf as kerf_mod
     doc = read(path, data)
     decisions = decide(doc, tolerance)
-    join = doc.extension["kerf"].get("join", kerf_mod.DEFAULT_JOIN)
-    limit = doc.extension["kerf"].get("limit", kerf_mod.DEFAULT_LIMIT)
-    if kerf is not None:
-        kerf_width, join, limit = kerf_mod.check(*kerf)
-        kerf_reason = "as asked"
-    elif doc.kerf_apply and doc.kerf_mm > 0:
-        kerf_width, join, limit = kerf_mod.check(doc.kerf_mm, join, limit)
-        kerf_reason = "the document says its kerf applies to output"
-    else:
-        kerf_width = 0.0
+    kerf, kerf_problem = None, ""
+    if doc.kerf_apply and doc.kerf_mm > 0:
+        try:
+            kerf = kerf_mod.check(doc.kerf_mm, doc.extension["kerf"].get("join", kerf_mod.DEFAULT_JOIN),
+                                  doc.extension["kerf"].get("limit", kerf_mod.DEFAULT_LIMIT))
+        except ValueError as error:
+            kerf_problem = str(error)
     mirrored = doc.setup.get("mirror") is True
     cutting = {d.send_layer for d in decisions if not d.out and d.action == "Cut"}
     paths: list[CutPath] = []
     left_out: dict[str, int] = {}
-    degenerate = compensated = 0
-    for d in decisions:
+    degenerate = 0
+    for number, d in enumerate(decisions):
         if d.out:
             left_out[d.out] = left_out.get(d.out, 0) + 1
             continue
@@ -712,9 +709,6 @@ def load(path, tolerance: float = CHORD_TOLERANCE_MM, *, kerf=None, data=None) -
             # StencilCraft's outline-only tool assignment: the contours inside are not cut.
             depths = _depths([pts for pts, _closed in contours])
             contours = [c for c, depth in zip(contours, depths) if depth % 2 == 0 or not c[1]]
-        if kerf_width and d.kind == "cut":
-            contours = kerf_mod.compensate(contours, kerf_width, join, limit)
-            compensated += 1
         if mirrored:
             contours = _mirror(contours, doc.width)
         base = d.send_layer or d.action
@@ -725,7 +719,10 @@ def load(path, tolerance: float = CHORD_TOLERANCE_MM, *, kerf=None, data=None) -
             if len(set(points)) < 2:
                 degenerate += 1
                 continue
-            paths.append(CutPath(tuple(points), closed, label, d.shape.fill, layer))
+            # One shape's contours are one object to a kerf, and StencilCraft compensates
+            # only its plain cut passes.
+            paths.append(CutPath(tuple(points), closed, label, d.shape.fill, layer,
+                                 shape=number, kerf=d.kind == "cut"))
     if not paths:
         raise ImportError_("This StencilCraft document has nothing StencilCraft would send to a cutter.")
     sheet = prints_marks(doc)
@@ -757,15 +754,11 @@ def load(path, tolerance: float = CHORD_TOLERANCE_MM, *, kerf=None, data=None) -
     other = sorted({d.kind for d in decisions if not d.out and d.kind in CUT_KINDS and d.kind != "cut"})
     if other:
         warnings.append(f"StencilCraft {', '.join(other)} passes are cut like cut passes; set the depth for them.")
-    if compensated:
-        warnings.append(f"Kerf compensation applied ({kerf_reason}): {kerf_width:g} mm, {join} joins"
-                        + (f", corner limit {limit:g}" if join == "miter" else "")
-                        + f"; {_plural(compensated, 'cut shape')} moved {kerf_width / 2:g} mm.")
-    elif doc.kerf_mm > 0 and kerf is not None and not kerf_width:
-        warnings.append(f"The StencilCraft kerf of {doc.kerf_mm:g} mm is not applied: a kerf of 0 was asked for.")
+    if kerf_problem:
+        warnings.append(f"The StencilCraft kerf of {doc.kerf_mm:g} mm is not used: {kerf_problem}")
     elif doc.kerf_mm > 0 and kerf is None:
-        warnings.append(f"The StencilCraft kerf of {doc.kerf_mm:g} mm is not applied: the document does not "
-                        "say it applies to output. Use --apply-kerf to apply it.")
+        warnings.append(f"The StencilCraft kerf of {doc.kerf_mm:g} mm is not taken: the document does not "
+                        "say it applies to output. Set Kerf in Cut Settings (--kerf on the command line) to use it.")
     if mirrored:
         warnings.append("Mirrored left to right, as the StencilCraft board is set to cut mirrored.")
     warnings.extend(_unused(doc, decisions))
@@ -782,10 +775,10 @@ def load(path, tolerance: float = CHORD_TOLERANCE_MM, *, kerf=None, data=None) -
         note += f", {PRINT_CUT_MARGIN_MM:g} mm in on the {marks.sheet_w_mm:g}x{marks.sheet_h_mm:g} mm print-and-cut sheet"
         return Imported(tuple(paths), marks.sheet_w_mm, marks.sheet_h_mm, str(path), note, warnings,
                         page_size_mm=(marks.sheet_w_mm, marks.sheet_h_mm), use_document_page=True,
-                        sheet_marks=marks)
+                        sheet_marks=marks, kerf=kerf)
     # The board is the sheet StencilCraft cuts on, so Send offers it as Document Size.
     return Imported(tuple(paths), doc.width, doc.height, str(path), note, warnings,
-                    page_size_mm=(doc.width, doc.height), use_document_page=True)
+                    page_size_mm=(doc.width, doc.height), use_document_page=True, kerf=kerf)
 
 
 def _unused(doc, decisions):

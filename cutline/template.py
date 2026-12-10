@@ -57,6 +57,12 @@ class CutPath:
     label: str = ""
     fill: str = ""
     layer: tuple[str, ...] = ()
+    # For kerf compensation (cutline/kerf.py), and no part of what a path is: paths with
+    # one `shape` number are one object's contours, so an inner one is that object's hole;
+    # None is a contour on its own. `kerf` is False for a line a kerf must not move, such
+    # as a score line.
+    shape: int | None = dataclasses.field(default=None, compare=False)
+    kerf: bool = dataclasses.field(default=True, compare=False)
 
     @property
     def stroke(self) -> str:

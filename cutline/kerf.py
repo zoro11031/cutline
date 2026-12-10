@@ -17,6 +17,7 @@ This is applied to geometry before a job is built, never inside the job.
 
 from __future__ import annotations
 
+import dataclasses
 import math
 
 from . import template, vector_regions
@@ -40,6 +41,21 @@ def check(width_mm, join=DEFAULT_JOIN, limit=DEFAULT_LIMIT):
     if isinstance(limit, bool) or not isinstance(limit, (int, float)) or not 1 <= limit <= 100             or not math.isfinite(limit):
         raise ValueError("The kerf corner limit must be a number from 1 to 100.")
     return float(width_mm), join, float(limit)
+
+
+@dataclasses.dataclass(frozen=True)
+class Setting:
+    """The kerf one tool holder cuts with: the width, how corners that open up are
+    joined, and where the width came from, for the job's notes."""
+    width_mm: float = 0.0
+    join: str = DEFAULT_JOIN
+    limit: float = DEFAULT_LIMIT
+    source: str = ""
+
+    def describe(self):
+        return (f"kerf {self.width_mm:g} mm ({self.join} joins"
+                + (f", corner limit {self.limit:g}" if self.join == "miter" else "") + ")"
+                + (f", {self.source}" if self.source else ""))
 
 
 def _inside(point, ring):
@@ -91,10 +107,16 @@ def compensate(contours, width_mm, join=DEFAULT_JOIN, limit=DEFAULT_LIMIT):
 
     Returns a list of (points, closed). A zero width returns the contours as
     they are. Raises ValueError for unusable settings."""
+    return [(points, closed) for _origin, points, closed in _compensate(contours, width_mm, join, limit)]
+
+
+def _compensate(contours, width_mm, join, limit):
+    """compensate(), each result with the index of the contour it came from: a contour
+    can come back as several pieces."""
     width_mm, join, limit = check(width_mm, join, limit)
     delta = width_mm / 2
     if delta == 0:
-        return [(tuple(points), closed) for points, closed in contours]
+        return [(i, tuple(points), closed) for i, (points, closed) in enumerate(contours)]
     rings = [(_distinct(points), closed) for points, closed in contours]
     solid = [i for i, (points, closed) in enumerate(rings) if closed and len(points) >= 3]
     boxes = {j: _box(rings[j][0]) for j in solid}
@@ -102,7 +124,7 @@ def compensate(contours, width_mm, join=DEFAULT_JOIN, limit=DEFAULT_LIMIT):
     out = []
     for i, (points, closed) in enumerate(rings):
         if i not in boxes:
-            out.append((tuple(contours[i][0]), closed))
+            out.append((i, tuple(contours[i][0]), closed))
             continue
         depth = sum(1 for j in solid if j != i and _could_hold(reaches[j], boxes[i])
                     and all(_inside(p, rings[j][0]) for p in points))
@@ -111,9 +133,40 @@ def compensate(contours, width_mm, join=DEFAULT_JOIN, limit=DEFAULT_LIMIT):
                                                template._arc_segments(delta, math.pi / 2, ROUND_TOLERANCE_MM),
                                                bevel_past_limit=True)
         if not pieces:
-            out.append((tuple(contours[i][0]), True))    # a hole narrower than the kerf: cut as drawn
-        out.extend((_like(piece, points), True) for piece in pieces)
+            out.append((i, tuple(contours[i][0]), True))    # a hole narrower than the kerf: cut as drawn
+        out.extend((i, _like(piece, points), True) for piece in pieces)
     return out
+
+
+def compensate_paths(paths, setting):
+    """Cut paths (template.CutPath) with one holder's kerf applied.
+
+    Paths sharing a `shape` number are compensated together, as one object's contours,
+    so its holes shrink while its outline grows; a path with no number is an object of
+    its own, and one whose `kerf` is False stays as drawn. Returns (paths, origins,
+    objects): origins[i] is the index of the path that result i came from, since a
+    contour can come back as several, and objects is how many objects moved."""
+    paths = tuple(paths)
+    width_mm, join, limit = check(setting.width_mm, setting.join, setting.limit)
+    if not width_mm:
+        return paths, tuple(range(len(paths))), 0
+    objects = {}
+    for index, path in enumerate(paths):
+        if path.kerf:
+            objects.setdefault(("path", index) if path.shape is None else ("shape", path.shape), []).append(index)
+    results, moved = {}, 0
+    for indices in objects.values():
+        pieces = _compensate([(paths[i].points, paths[i].closed) for i in indices], width_mm, join, limit)
+        for origin, points, closed in pieces:
+            results.setdefault(indices[origin], []).append((points, closed))
+        moved += any(results[i] != [(tuple(paths[i].points), paths[i].closed)] for i in indices)
+    out, origins = [], []
+    for index, path in enumerate(paths):
+        for points, closed in results.get(index, ((path.points, path.closed),)):
+            same = tuple(points) == tuple(path.points) and closed == path.closed
+            out.append(path if same else dataclasses.replace(path, points=tuple(points), closed=closed))
+            origins.append(index)
+    return tuple(out), tuple(origins), moved
 
 
 def _area(points):

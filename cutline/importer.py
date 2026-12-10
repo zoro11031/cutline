@@ -108,6 +108,10 @@ class Imported:
     # StencilCraft print-and-cut sheet, or a Design page whose marks Send
     # has no setting for. Registration uses them in place of Send's.
     sheet_marks: object | None = None
+    # The kerf the document asks its cuts to be compensated for, as (width mm, corner
+    # join, corner limit): a StencilCraft document's, when it says the kerf applies to
+    # output. The paths are as drawn; Send takes this as its tool holders' kerf override.
+    kerf: tuple[float, str, float] | None = None
 
     def colours(self) -> dict[str, int]:
         """Stroke colours present, and how many paths each has."""
@@ -1113,6 +1117,7 @@ def load_svg(path, tolerance: float = CHORD_TOLERANCE_MM, *,
         stretch = math.sqrt((norm2 + math.sqrt(max(0.0, norm2*norm2 - 4*(a*d-b*c)**2))) / 2)
         subpaths = (_shape_subpaths(el, tolerance / max(stretch, 1e-9), viewport)
                     if visibility == "visible" else ())
+        element = len(paths)        # one element's subpaths are one object: an inner one is its hole
         for sub, closed in subpaths:
             pts = tuple(apply(mat, x, y) for x, y in sub)
             if len(pts) > 1:
@@ -1137,7 +1142,7 @@ def load_svg(path, tolerance: float = CHORD_TOLERANCE_MM, *,
                     line_color = ""
                 fill_color = color if fill == "currentcolor" else fill
                 tag = f"{name}|{line_color}" if line_color else name
-                paths.append(CutPath(pts, closed=closed, label=tag, fill=fill_color, layer=layer))
+                paths.append(CutPath(pts, closed=closed, label=tag, fill=fill_color, layer=layer, shape=element))
         for child in el:
             walk(child, mat, stroke, fill, layer, visibility, instance=instance, color=color)
 
@@ -1469,13 +1474,10 @@ def load_studio3(path, tolerance: float = CHORD_TOLERANCE_MM, data: bytes | None
 
 
 def load(path, tolerance: float = CHORD_TOLERANCE_MM, *,
-         page: int | None = None, kerf=None) -> Imported:
+         page: int | None = None) -> Imported:
     """Read an SVG, DXF, Studio3, StencilCraft, or PDF file, chosen by extension.
-    `kerf` (width mm, join, corner limit) compensates a StencilCraft design's cut
-    shapes whatever the document says; other files refuse it."""
+    The paths are as drawn: a kerf is applied when the job is built (job.build)."""
     name = str(path).lower()
-    if kerf is not None and not name.endswith((".stencilcraft", ".2mf")):
-        raise ImportError_("Kerf compensation is for StencilCraft documents and .2mf packages holding one.")
     if name.endswith(".svg"):
         return load_svg(path, tolerance, page=page)
     if name.endswith(".pdf"):
@@ -1492,7 +1494,7 @@ def load(path, tolerance: float = CHORD_TOLERANCE_MM, *,
         return load_studio3(path, tolerance)
     if name.endswith(".stencilcraft"):
         from . import stencilcraft
-        return stencilcraft.load(path, tolerance, kerf=kerf)
+        return stencilcraft.load(path, tolerance)
     if name.endswith(".2mf"):
         from . import twomf
         try:
@@ -1501,9 +1503,7 @@ def load(path, tolerance: float = CHORD_TOLERANCE_MM, *,
             raise ImportError_(str(exc)) from exc
         if package.stencilcraft is not None:
             from . import stencilcraft
-            return stencilcraft.load(path, tolerance, kerf=kerf, data=package.stencilcraft)
-        if kerf is not None:
-            raise ImportError_("Kerf compensation is for a .2mf holding a StencilCraft design.")
+            return stencilcraft.load(path, tolerance, data=package.stencilcraft)
         if package.project is not None:
             # The Cutline project keeps the layers a Studio3 document cannot.
             from . import editor_model
