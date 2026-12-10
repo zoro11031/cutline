@@ -3604,6 +3604,9 @@ class Window(QMainWindow):
             self.design.second_holder_action.setEnabled(plan.device.two_tools)
             self.forget_sent_design()
         self.workspaces.setCurrentWidget(self.design)
+        if blank:
+            # A blank start: New Document chooses the page, as in the Craft apps.
+            self.design.new_document()
 
     def send_from_design(self):
         """Hand off the current design or explain why it cannot be sent."""

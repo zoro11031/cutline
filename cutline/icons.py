@@ -63,6 +63,8 @@ SOURCES = {
         '<path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z"/><path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12"/><path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17"/>'),
     'new_layer': ('dc-new-sublayer.svg', 1.5, '0 0 24 24', 'none|currentColor',
         '<rect x="3" y="3" width="18" height="4.5" stroke-width="1.25"/><path d="M6 7.5V16H10" stroke-width="1.25"/><rect x="10" y="11" width="11" height="10" stroke-width="1.25"/><path d="M15.5 13.5V18.5M13 16H18" stroke-width="1.5"/>'),
+    'page_setup': ('dc-artboard-options.svg', 1.5, '0 0 24 24', 'none|currentColor',
+        '<path d="M6 4H14L18 8V20H6Z M14 4V8H18" stroke-width="1.25"/>'),
     'new': ('file-plus.svg', 2.0, '0 0 24 24', 'none|currentColor',
         '<path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/><path d="M9 15h6"/><path d="M12 18v-6"/>'),
     'open': ('folder-open.svg', 2.0, '0 0 24 24', 'none|currentColor',

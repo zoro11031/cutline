@@ -122,6 +122,8 @@ COMMAND_ICONS = {
                  **_icon("grid")),
     "save": Tool("Save", "", "Save the design.",
                  **_icon("save")),
+    "page_setup": Tool("Page Setup…", "Ctrl+F1", "Set the page size, the cutting mat and registration marks.",
+                       **_icon("page_setup")),
     "undo": Tool("Undo", "", "Undo the last change.",
                  **_icon("undo")),
     "redo": Tool("Redo", "", "Redo the last change.",

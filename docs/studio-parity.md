@@ -18,7 +18,7 @@ verified commands (such as path ordering, weed paths, test cuts, action
 filtering, and end position) count as working; options whose protocol
 commands are not yet confirmed on hardware stay partial.
 
-**Parity: 74.5%** (61 ✅, 24 🟡, 13 ❌ across 98 features; 3 ➖ not counted; ✅ counts 1, 🟡 counts ½).
+**Parity: 75.0%** (61 ✅, 25 🟡, 12 ❌ across 98 features; 3 ➖ not counted; ✅ counts 1, 🟡 counts ½).
 
 ## Design walkthrough
 
@@ -39,8 +39,10 @@ length, angle, and Scale to Length action in the contextual toolbar.
 Studio3 export still needs complete files checked in Studio.
 
 Document actions and tool options share a row when they fit and wrap at compact widths.
-The canvas sits between the drawing rail and the independently collapsible
-Properties and Objects panels. Paper and mat grids have separate toggles. Both
+The canvas sits between the drawing rail and the right dock, laid out as the Craft
+apps' is: Properties | Layers as tabs on top, and under them a second tab strip with
+Page Setup, Transform, Replicate and the other panels, one tab each, with
+collapsible section headings inside. Paper and mat grids have separate toggles. Both
 frontends support custom object names, locking, collapsible group rows, visibility,
 and drag reordering in the undo history, persisted in version 7 template projects.
 Both offer a nine-point transform origin, Shift/Alt drawing constraints, and the
@@ -50,8 +52,8 @@ Knife, Eraser, and Eyedropper tools.
 
 | Silhouette Studio | Cutline | |
 |---|---|---|
-| Home screen and Starter / Guide mode | Setup Guide and Dial In a Material exist; no Home screen, Starter mode, or step-by-step Send Guide mode | ❌ |
-| Multiple document tabs | One project per window | ❌ |
+| Home screen and Starter / Guide mode | File → New and a blank Design open a New Document dialog in the Craft style: preset cards for Recent sizes, Cut Mats, Paper and Card (sheets and Cutline's card layouts) and Print and Cut, with name, size, units, orientation and mat beside them; Setup Guide and Dial In a Material exist; no Home screen, Starter mode, or step-by-step Send Guide mode | 🟡 |
+| Multiple document tabs | One project per window; the dock's panels are tabs (Properties, Layers, Page Setup, Transform, …) | ❌ |
 | Merge file, Open Recent, and Save Selection | File → Import… merges SVG, DXF, `.studio3`, PDF, Ai, EPS, or an image onto the page; File → Open Recent lists the last 10 designs opened or saved; Save Selection writes the selected objects to a new design | ✅ |
 | Drag-and-drop files onto the canvas | Both Design canvases take dropped files: SVG, DXF, and Studio3 are imported, images are placed, and a design project dropped on its own opens | ✅ |
 | Reveal Cutting Mat transparency and Rotate View | Both have a Reveal cutting mat slider in Page Setup and separate paper and mat grid toggles; no Rotate View | 🟡 |
@@ -89,9 +91,9 @@ either frontend is partial.
 
 | Silhouette Studio | Cutline | |
 |---|---|---|
-| Page Setup: size, mat, registration marks | Page Setup in both panel pickers; blank designs open it in Qt; a Rotate objects with page tick box turns the design when the orientation differs from the one Page Setup opened with, ticked before or after the change (unticking turns it back) | ✅ |
+| Page Setup: size, mat, registration marks | Page Setup is a tab of the dock in both frontends, reached from File → Page Setup… (Ctrl+F1) and the toolbar's Page Setup button; a blank design opens New Document, which sets up the same page; a Rotate objects with page tick box turns the design when the orientation differs from the one Page Setup opened with, ticked before or after the change (unticking turns it back) | ✅ |
 | Transform: move, rotate, scale, shear, mirror | Both edit numeric selection bounds, flips, and 9-point transform origin, and have Move By, Rotate By, Scale, Shear, and a draggable Center of Rotation (O) | ✅ |
-| Align and distribute | Align panel | ✅ |
+| Align and distribute | Arrange section of Properties (Qt) and Align and Space in Transform (GTK) | ✅ |
 | Arrange (front and back) | Object → Arrange | ✅ |
 | Group and ungroup | Both | ✅ |
 | Replicate | Both have rows and columns, Studio's presets (duplicate, mirror, row/column of 3 or 4, rotated copies), Fill Page, copies in a direction, and copies along a path | ✅ |

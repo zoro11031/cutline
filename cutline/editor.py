@@ -9,7 +9,8 @@ import threading
 import cairo
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango
 
-from . import config, design_text, design_tools, editor_model, geometry, graphtec, importer, path_edit, pixscan, presets, regmarks, sticker_assets, sticker_print, sticker_trace, template, transforms
+from . import (config, design_text, design_tools, editor_model, geometry, graphtec, importer, new_document, path_edit,
+               pixscan, presets, regmarks, sticker_assets, sticker_print, sticker_trace, template, transforms)
 from .design_tools import (ALIGNMENT_ROWS, CLICK_PATH_TOOLS, COMMAND_ICONS, OBJECT_ICONS, ROTATE_MODES, SCALE_MODES,
                            GTK_TOOL_GROUPS as TOOL_GROUPS, GTK_TOOL_KEYS as TOOL_KEYS, GTK_TOOL_NAMES as TOOL_NAMES,
                            GTK_TOOLS as TOOLS, TRANSFORM_FIELDS, TRANSFORM_ICONS, TRANSFORM_MODES,
@@ -20,8 +21,8 @@ from .editor_canvas import DesignCanvas, draw_icon, draw_strokes
 from .editor_model import (ACTIONS, ALIGNMENTS,
                            History, Registration, Shape,
                            load_project, save_project)
-from .gtk_controls import (choose_inkscape_page, disclosure, menu_item, protect_settings_wheel, workspace_header, workspace_tools,
-                           zoom_controls)
+from .gtk_controls import (DockTabs, PanelColumn, Section, choose_inkscape_page, disclosure, menu_item,
+                           protect_settings_wheel, workspace_header, workspace_tools, zoom_controls)
 
 
 @dataclass
@@ -40,10 +41,9 @@ class Drag:
     scale_anchor: tuple | None = None  # a corner, or (anchor, axis) for a side stretch
 
 
-def panel(width):
+def panel(width, title=""):
     scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, vexpand=True)
-    body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8,
-                   margin_top=8, margin_bottom=12, margin_start=12, margin_end=12)
+    body = PanelColumn(title, spacing=8, margin_top=8, margin_bottom=12, margin_start=12, margin_end=12)
     scroll.set_size_request(width, -1)
     scroll.set_child(body)
     return scroll, body
@@ -265,6 +265,10 @@ class DesignWorkspace:
         self.save_button.set_tooltip_text('Save (Ctrl+S)\nSave the design.')
         self.import_button = self.icon_button(doc_tools, 'import', lambda *_: self.import_vector(None))
         self.import_button.set_tooltip_text('Import… (Ctrl+Shift+O)\nAdd artwork or an image to the page.')
+        # Page Setup with the document actions, as the Craft apps keep document setup.
+        self.page_setup_button = self.icon_button(doc_tools, 'page_setup', lambda *_: self.open_page_setup())
+        self.page_setup_button.set_tooltip_text('Page Setup… (Ctrl+F1)\nSet the page size, the cutting mat and registration marks.')
+        self.page_setup_button.update_property([Gtk.AccessibleProperty.LABEL], ['Page Setup…'])
         toolbar.append(doc_tools)
         toolbar.append(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL, margin_top=6, margin_bottom=6))
         edit_tools = Gtk.Box(spacing=4)
@@ -373,64 +377,64 @@ class DesignWorkspace:
         file_drop = Gtk.DropTarget.new(Gdk.FileList, Gdk.DragAction.COPY)
         file_drop.connect('drop', self.files_dropped)
         self.canvas.add_controller(file_drop)
-        # Properties: the sections that apply to the selection, stacked and
-        # visible together. Page settings and one-shot operations open as
-        # windows from the menus, as in Qt.
-        properties = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        # The right dock as the Craft apps have it: Properties | Layers on top,
+        # and under them a second tab strip with the panels that used to open
+        # as windows (Page Setup, Transform, Replicate, …), one tab each.
+        # Properties stacks the sections that apply to the selection.
         self.inspector = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
-        self.panel_windows, self.panel_sections, self.panel_scrolls = {}, {}, {}
+        self.panel_tabs, self.panel_sections, self.panel_scrolls = {}, {}, {}
         self._panel_context, self._pinned_panel = frozenset(), None
+        # key, title, builder, tab (else a Properties section), and the tab's label
+        # when the title is too long for a strip 260 px wide (the title is the tooltip).
         self._panels = (
-            ('line', 'Cut and Fill', self.style_panel, False),
-            ('effects', 'Image', self.effects_panel, False),
-            ('page', 'Page Setup', self.page_panel, True),
-            ('transform', 'Transform', self.transform_panel, True),
-            ('replicate', 'Replicate', self.replicate_panel, True),
-            ('trace', 'Trace', self.trace_panel, True),
-            ('nesting', 'Nest', self.nesting_panel, True),
+            ('line', 'Cut and Fill', self.style_panel, False, None),
+            ('effects', 'Image', self.effects_panel, False, None),
+            ('page', 'Page Setup', self.page_panel, True, 'Page'),
+            ('transform', 'Transform', self.transform_panel, True, None),
+            ('replicate', 'Replicate', self.replicate_panel, True, None),
+            ('trace', 'Trace', self.trace_panel, True, None),
+            ('nesting', 'Nest', self.nesting_panel, True, None),
         )
         self.properties_empty = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8,
                                         margin_start=12, margin_end=12, margin_top=10)
         self.properties_empty.append(Gtk.Label(label='Select an object to see its properties.', xalign=0,
                                                wrap=True, css_classes=['dim-label']))
-        page_setup = Gtk.Button(label='Page Setup…', halign=Gtk.Align.START)
-        page_setup.connect('clicked', lambda *_: self.open_page_setup())
-        self.properties_empty.append(page_setup)
         self.inspector.append(self.properties_empty)
-        for key, label, build, window in self._panels:
-            scroll, content = panel(260)
+        self.dock_tabs = DockTabs('Panels')
+        for key, label, build, tab, short in self._panels:
+            scroll, content = panel(260, label)
             build(content)
+            content.end_section()
             self.panel_scrolls[key] = scroll
-            if window:
-                dialog = Adw.Dialog(title=label, content_width=340, content_height=520)
-                view = Adw.ToolbarView()
-                view.add_top_bar(Adw.HeaderBar())
-                view.set_content(scroll)
-                dialog.set_child(view)
-                dialog.connect('closed', lambda *_: self.canvas.queue_draw())
-                self.panel_windows[key] = dialog
+            if tab:
+                self.panel_tabs[key] = scroll
+                self.dock_tabs.add(key, label, scroll, label=short)
             else:
                 scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.NEVER)
                 scroll.set_vexpand(False)
                 section = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, visible=False)
-                section.append(Gtk.Label(label=label, xalign=0, margin_start=12, margin_top=8,
-                                         css_classes=['heading']))
-                section.append(scroll)
+                expander = Section(label, owner='Properties')
+                expander.set_margin_start(12)
+                expander.set_margin_end(8)
+                expander.set_margin_top(6)
+                expander.body.append(scroll)
+                section.append(expander)
                 section.append(Gtk.Separator())
+                section.section = expander
                 self.panel_sections[key] = section
                 self.inspector.append(section)
         self.option_snap.set_active(self.snap.get_active())
         self.option_snap.connect('toggled', lambda widget: self.snap.set_active(widget.get_active()))
         self.snap.connect('toggled', lambda widget: self.option_snap.set_active(widget.get_active()))
 
-        property_header = Gtk.Box(spacing=8, margin_start=12, margin_end=8, margin_top=8, margin_bottom=4)
-        self.panel_heading = Gtk.Label(label='Properties', xalign=0, hexpand=True, css_classes=['heading'])
-        property_header.append(self.panel_heading)
-        properties.append(property_header)
-        properties.append(Gtk.Separator())
         inspector_scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, vexpand=True)
         inspector_scroll.set_child(self.inspector)
-        properties.append(inspector_scroll)
+        self.inspector_scroll = inspector_scroll
+        self.dock_top = DockTabs('Properties and Layers')
+        self.dock_top.add('properties', 'Properties', inspector_scroll)
+        self.dock_top.add('layers', 'Layers', self.objects_panel())
+        self.dock_top.connect('switch-page', lambda *_: self.canvas.queue_draw())
+        self.dock_tabs.connect('switch-page', lambda *_: self.canvas.queue_draw())
         self._user_split = self._ui_state['sidebar_split_user']
         default_pos = round(600 * self._ui_state['properties_ratio']) if self._user_split else 340
         self.property_position = self.object_position = default_pos
@@ -439,8 +443,8 @@ class DesignWorkspace:
                          css_classes=['scc-design-sidebar'],
                          resize_start_child=False, resize_end_child=True,
                          shrink_start_child=False, shrink_end_child=False)
-        dock.set_start_child(properties)
-        dock.set_end_child(self.objects_panel())
+        dock.set_start_child(self.dock_top)
+        dock.set_end_child(self.dock_tabs)
         dock.connect('notify::position', self._on_dock_split)
         self.workspace_panes = workspace_panes = Gtk.Paned(
             orientation=Gtk.Orientation.HORIZONTAL, wide_handle=False,
@@ -531,20 +535,25 @@ class DesignWorkspace:
         self.properties_empty.set_visible(not shown)
 
     def shown_panels(self):
+        """The Properties sections on view, then the panel whose tab is selected."""
+        current = self.dock_tabs.current_key() if self.dock.get_visible() else None
         return [key for key, *_ in self._panels
-                if (key in self.panel_sections and self.panel_sections[key].get_visible())
-                or (key in self.panel_windows and self.panel_windows[key].get_parent() is not None)]
+                if (key in self.panel_sections and self.panel_sections[key].get_visible()) or key == current]
 
     def open_panel(self, key):
-        if key in self.panel_windows:
-            self.panel_windows[key].present(self.parent)
+        """Show a panel: its tab, or its Properties section."""
+        if key not in self.panel_tabs and key not in self.panel_sections:
             return
-        if key in self.panel_sections:
-            self._pinned_panel = key
-            self._sidebar_open = True
-            self.dock.set_visible(True)
-            self.set_panel_context(self._panel_context)
-            self._pinned_panel = key
+        self._sidebar_open = True
+        self.dock.set_visible(True)
+        if key in self.panel_tabs:
+            self.dock_tabs.select(key)
+            return
+        self._pinned_panel = key
+        self.set_panel_context(self._panel_context)
+        self._pinned_panel = key
+        self.panel_sections[key].section.set_expanded(True)
+        self.dock_top.select('properties')
 
     def set_unit(self, unit, *, persist=True):
         if unit not in ('mm', 'in'):
@@ -781,8 +790,8 @@ class DesignWorkspace:
         panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6,
                         margin_start=8, margin_end=8, margin_top=6, margin_bottom=8)
         header = Gtk.Box(spacing=4)
-        # As in Illustrator, one panel holds the layers with their objects nested in them.
-        header.append(Gtk.Label(label='Layers', xalign=0, hexpand=True, css_classes=['heading']))
+        # The Layers tab names the pane; as in Illustrator, one panel holds the layers with their objects nested in them.
+        header.append(Gtk.Box(hexpand=True))
         # Labelled, so the button that makes layers stands out among the icon-only ones.
         self.new_layer_button = ribbon_button(COMMAND_ICONS['new_layer'], 'New Layer',
                                               lambda *_: self.change_layers(self.new_layer),
@@ -1071,7 +1080,11 @@ class DesignWorkspace:
 
     @staticmethod
     def heading(parent, label):
-        parent.append(Gtk.Label(label=label, xalign=0, css_classes=['heading'], margin_top=4))
+        """A collapsible section in a panel's column; a plain heading elsewhere."""
+        if isinstance(parent, PanelColumn):
+            parent.section(label)
+        else:
+            parent.append(Gtk.Label(label=label, xalign=0, css_classes=['heading'], margin_top=4))
 
     def page_panel(self, inspector):
         self.page_options = inspector
@@ -1103,6 +1116,7 @@ class DesignWorkspace:
         self.register = Gtk.CheckButton(label='Add registration marks')
         self.register.connect('toggled', self.change_registration)
         inspector.append(self.register)
+        inspector.end_section()
         inspector, self.page_advanced = disclosure(inspector)
         self.heading(inspector, 'Mark Geometry')
         self.mark_pattern = Gtk.DropDown.new_from_strings(('Type 1 (3 marks)', '4 marks'))
@@ -1202,7 +1216,7 @@ class DesignWorkspace:
             return spin
 
         def _pair_section(title, specs):
-            inspector.append(Gtk.Label(label=title, xalign=0, css_classes=['dim-label', 'caption']))
+            inspector.section(title)
             row = Gtk.Grid(column_spacing=8, row_spacing=6, css_classes=['scc-transform-grid'])
             for col_idx, (field, short, label) in enumerate(specs):
                 cell = Gtk.Box(spacing=6, hexpand=True)
@@ -1221,6 +1235,7 @@ class DesignWorkspace:
         self.lock_aspect.set_tooltip_text('Keep width and height proportional.')
         lock_row.append(self.lock_aspect)
         inspector.append(lock_row)
+        inspector.end_section()
 
         rot_ref = Gtk.Box(spacing=12, margin_top=4, margin_bottom=2)
         rot_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, hexpand=True)
@@ -1255,6 +1270,7 @@ class DesignWorkspace:
                 btn.set_size_request(32, 32)
                 self.alignment_buttons[icon.name] = btn
 
+        inspector.end_section()
         advanced, _ = disclosure(inspector, 'Advanced transformation')
         self.flips = {}
         for field, label in (('flip_x', 'Flip local X'), ('flip_y', 'Flip local Y'),
@@ -1942,7 +1958,6 @@ class DesignWorkspace:
         self.file_dialog('Export Print & Cut', chosen, save_name='stickers.zip')
 
     def replicate_panel(self, inspector):
-        self.heading(inspector, 'Replicate')
         self.columns = self.spin(inspector, 'Columns', 1, 32, 2, step=1, digits=0)
         self.rows = self.spin(inspector, 'Rows', 1, 32, 2, step=1, digits=0)
         self.column_gap = self.spin(inspector, 'Column Spacing (mm)', 0, 1000, 2)
@@ -2015,7 +2030,6 @@ class DesignWorkspace:
     def effects_panel(self, inspector):
         """Studio's Image Effects, as in Qt: changes to how a placed image looks
         and prints, kept as settings so the original is never altered."""
-        self.heading(inspector, 'Image Effects')
         # Until an image is selected the panel is this one line.
         self.effects_hint = Gtk.Label(label=design_tools.EFFECTS_HINT, xalign=0, wrap=True,
                                       css_classes=['dim-label', 'caption'])
@@ -2056,7 +2070,6 @@ class DesignWorkspace:
     def nesting_panel(self, inspector):
         """Studio's Nesting, as in Qt: pack the selection into the cut area
         or into a selected border shape."""
-        self.heading(inspector, 'Nesting')
         self.nest_area = Gtk.DropDown.new_from_strings(list(transforms.NEST_AREAS.values()))
         self.nest_area.update_property([Gtk.AccessibleProperty.LABEL], ['Nest in'])
         self.nest_area.set_tooltip_text('Selected border: the front-most selected shape is the area to nest into.')
@@ -2083,7 +2096,6 @@ class DesignWorkspace:
     def trace_panel(self, inspector):
         """Studio's Trace panel, as in Qt: what to trace, how, and a yellow
         preview of what the trace will outline."""
-        self.heading(inspector, 'Trace')
         # Until an image is selected the panel is this one line.
         self.trace_hint = Gtk.Label(label=design_tools.TRACE_HINT, xalign=0, wrap=True,
                                     css_classes=['dim-label', 'caption'])
@@ -2174,7 +2186,6 @@ class DesignWorkspace:
                              rotate=self.path_rotate.get_active())
 
     def style_panel(self, inspector):
-        self.heading(inspector, 'Line and Fill')
         self.colors = {}
         self.color_pickers = {}
         self.color_edits = set()
@@ -4140,7 +4151,29 @@ class DesignWorkspace:
         self.refresh_objects((0,) if project.shapes else ())
 
     def new_project(self, _button):
-        self.confirm_discard(lambda: self.replace_document(replace(self.project, shapes=())))
+        """File > New: the New Document dialog chooses the page."""
+        return self.new_document()
+
+    def new_document(self):
+        """Show the New Document dialog; Create makes the page it describes."""
+        from .gtk_new_document import NewDocumentDialog
+
+        dialog = getattr(self, 'new_document_dialog', None)
+        if dialog is None or not dialog.get_visible():
+            dialog = NewDocumentDialog(self.parent, self.create_document, unit=self.unit, mat=self.project.mat)
+            self.new_document_dialog = dialog
+        dialog.present()
+        return dialog
+
+    def create_document(self, details):
+        """A page from New Document: kept in Recent, then the blank document."""
+        def make():
+            project = new_document.project_for(details)
+            new_document.remember_page(details.name, project.width, project.height, project.mat,
+                                       project.registration is not None)
+            self.replace_document(project, source=details.name or None)
+
+        self.confirm_discard(make)
 
     def save(self, _button, *, continuation=None):
         if self.project_path is None:

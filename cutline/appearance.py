@@ -52,13 +52,14 @@ THEME_COLORS = {"Dark": DARK, "Light": LIGHT}
 TEXT_PAIRS = (
     ("text", "panel"), ("text", "ground"), ("text", "header"), ("text", "raised"),
     ("dim_text", "panel"), ("dim_text", "ground"), ("dim_text", "raised"),
+    ("dim_text", "header"),   # the dock's unselected tabs sit on the header colour
     ("accent_text", "accent"), ("accent_link", "panel"), ("accent_link", "ground"),
 )
 
 # Control boundaries a theme draws, which need WCAG's 3:1 against what they sit
 # on: a box on a panel, a field or a popup, and the accent's own edge.
 BOUNDARY_PAIRS = (("control_edge", "panel"), ("control_edge", "ground"), ("control_edge", "raised"),
-                  ("accent", "panel"), ("accent", "ground"))
+                  ("accent", "panel"), ("accent", "ground"), ("accent", "header"))   # the selected tab's marker
 
 # Around the page: the pasteboard, the cutting mat (a rounded board) and the
 # page's thin border, for a dark or a light window.

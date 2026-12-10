@@ -9,7 +9,8 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest import mock
 
-from cutline import actions, appearance, cli, corner_test, cutters, editor_model, job, materials, path_edit, presets, sticker_trace, transport
+from cutline import (actions, appearance, cli, corner_test, cutters, design_tools, editor_model, icons, job, materials,
+                     path_edit, presets, sticker_trace, transport)
 from tests.test_vector_editing import compound_project
 from tests.test_sticker_print import make_image
 
@@ -36,7 +37,7 @@ try:
     from PySide6.QtTest import QTest
     from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QDialog, QDialogButtonBox, QFileDialog,
                                    QInputDialog, QMenu, QPlainTextEdit, QPushButton)
-    from cutline import qt_gui
+    from cutline import qt_controls, qt_gui
 except ImportError:
     qt_gui = None
 
@@ -546,11 +547,26 @@ class TestQtFrontend(unittest.TestCase):
         window.open_design(replace_design=True)
         self.assertTrue(design.project.shapes)
 
+    def test_a_blank_start_opens_new_document_and_page_setup_stays_in_its_tab(self):
+        window = self.window
+        window.open_design(blank=True)
+        design = window.design
+        dialog = design.new_document_dialog
+        self.assertTrue(dialog.isVisible(), "a blank start offers New Document")
+        self.assertEqual(design.project.shapes, ())
+        dialog.reject()
+        self.assertFalse(dialog.isVisible())
+        self.assertEqual(design.dock.bottom.current_key(), "page", "Page Setup stays where it was")
+        self.assertTrue(design.media.isVisibleTo(design.dock))
+
     def test_add_shape_by_keyboard_focuses_transform_and_undoes(self):
         window = self.window
         window.show()
         window.open_design(blank=True)
         design = window.design
+        design.new_document_dialog.reject()   # a blank start offers New Document; keep the blank page
+        window.activateWindow()
+        design.dock.top.select("layers")      # the + button is in the Layers tab
         design.tool.setCurrentText("Ellipse")
         design.add_shape_button.setFocus()
         QTest.keyClick(design.add_shape_button, Qt.Key.Key_Space)
@@ -762,8 +778,9 @@ class TestQtFrontend(unittest.TestCase):
         window.resize(720, 520)
         self.app.processEvents()
         self.assertEqual(window.size().toTuple(), (720, 520))
-        objects = design.sidebar.widget(1)
-        self.assertLess(design.dock.geometry().bottom(), objects.geometry().top())
+        self.assertLess(design.dock.top.geometry().bottom(), design.dock.bottom.geometry().top())
+        design.dock.top.select("layers")
+        self.app.processEvents()
         self.assertTrue(design.objects.isVisible())
         self.assertFalse(design.trace_next_button.isHidden())
 
@@ -3243,7 +3260,13 @@ class TestQtDesignEditor(unittest.TestCase):
         project = project or editor_model.Project(279.4, 215.9, ())
         device = qt_gui.graphtec.device_by_name("Silhouette Cameo 4")
         design = qt_design.Design(project, device, lambda *_: None, lambda *_: None)
-        self.addCleanup(design.deleteLater)
+
+        def drop():   # a test that made two windows: the sweep may have taken this one already
+            try:
+                design.deleteLater()
+            except RuntimeError:
+                pass
+        self.addCleanup(drop)
         return design
 
     def test_a_click_passes_through_objects_on_a_hidden_layer(self):
@@ -3572,7 +3595,7 @@ class TestQtDesignEditor(unittest.TestCase):
         design.rotate_objects.setChecked(True)
         self.assertEqual(design.project, editor_model.rotate_page(project, True))
         design.rotate_objects.setChecked(False)
-        design.dock.window("page").reject()  # closed
+        design.dock.open("grid")  # another tab: Page Setup is off view
         self.assertNotIn("page", design.dock.shown())
         design.open_page_setup()  # opened again: the page as it is now is the one to turn from
         design.rotate_objects.setChecked(True)
@@ -3845,8 +3868,10 @@ class TestQtDesignEditor(unittest.TestCase):
         if design.adaptive_selection.overflow.isVisible():
             self.assertTrue(design.adaptive_selection.overflow.hasFocus())
         self.assertEqual(design.document_title.accessibleName(), title)
-        self.assertTrue(design.import_button.isVisible() and design.add_shape_button.isVisible())
-        self.assertTrue(design.objects.isVisible())
+        self.assertTrue(design.import_button.isVisible() and design.page_setup_button.isVisible())
+        design.dock.top.select("layers")
+        self.app.processEvents()
+        self.assertTrue(design.objects.isVisible() and design.add_shape_button.isVisible())
         self.assertEqual(design.objects.horizontalScrollBar().maximum(), 0)
         self.assertEqual(design.dock.pages.horizontalScrollBar().maximum(), 0)
         self.assertGreaterEqual(design.canvas.width(), 340)
@@ -3868,27 +3893,31 @@ class TestQtDesignEditor(unittest.TestCase):
         dock = design.dock
         self.assertEqual(list(dock.panels), ["line", "text", "effects", "align", "page", "grid", "transform",
                                              "replicate", "modify", "offset", "trace", "nesting"])
-        # Nothing selected: Properties says so and offers Page Setup.
-        self.assertEqual(dock.shown(), [])
+        # Nothing selected: Properties says so; the first panel tab, Page Setup, is on view below.
+        self.assertEqual(dock.shown(), ["page"])
         self.assertTrue(dock.empty.isVisibleTo(design))
-        self.assertEqual(dock.heading.text(), "Properties")
-        self.assertTrue(design.objects.isVisibleTo(design), "Objects stays visible alongside Properties")
+        self.assertEqual(dock.top.tab_text("properties"), "Properties")
+        self.assertEqual(dock.top.current_key(), "properties")
+        dock.top.select("layers")
+        self.assertTrue(design.objects.isVisibleTo(design), "Layers is the tab beside Properties")
+        self.assertFalse(dock.pages.isVisibleTo(design))
+        dock.top.select("properties")
         # Sections follow the selection, all visible together.
         design.select((0,))
-        self.assertEqual(dock.shown(), ["line"])
+        self.assertEqual(dock.shown(), ["line", "page"])
         self.assertFalse(dock.empty.isVisibleTo(design))
         design.select((0, 1))
-        self.assertEqual(dock.shown(), ["line", "align"])
-        # One-shot operations open as windows and leave Properties alone.
+        self.assertEqual(dock.shown(), ["line", "align", "page"])
+        # A panel's command selects its tab and leaves Properties alone.
         dock.open("replicate")
-        self.assertTrue(dock.window("replicate").isVisible())
+        self.assertEqual(dock.bottom.current_key(), "replicate")
         self.assertEqual(dock.shown(), ["line", "align", "replicate"])
         self.assertEqual(dock.current_title(), "Replicate")
         # One Replicate method at a time.
         design.replicate_method.setCurrentIndex(design.replicate_method.findData("grid"))
-        self.assertTrue(design.replicate_bodies["grid"].isVisibleTo(dock.window("replicate")))
-        self.assertFalse(design.replicate_bodies["preset"].isVisibleTo(dock.window("replicate")))
-        dock.close_windows()
+        self.assertTrue(design.replicate_bodies["grid"].isVisibleTo(dock.tab("replicate")))
+        self.assertFalse(design.replicate_bodies["preset"].isVisibleTo(dock.tab("replicate")))
+        dock.open("page")
         self.assertNotIn("replicate", dock.shown())
 
         # Controls follow the selection by enabling, not by moving.
@@ -3922,6 +3951,260 @@ class TestQtDesignEditor(unittest.TestCase):
         self.assertFalse(design.inset.isVisibleTo(design))
         design.register.setChecked(True)
         self.assertTrue(design.inset.isVisibleTo(design))
+
+    def design_menu_actions(self, design):
+        """Every QAction in Design's menus by its plain label, submenus included."""
+        found = {}
+
+        def walk(menu):
+            for action in menu.actions():
+                if action.menu() is not None:
+                    walk(action.menu())
+                elif action.text():
+                    found[design_tools.menu_label(action.text())] = action
+        for top in design.menu_bar.actions():
+            if top.menu() is not None:
+                walk(top.menu())
+        return found
+
+    def test_every_panel_is_a_tab_or_a_section_and_its_command_selects_it(self):
+        from tests import menu_inventory
+
+        design = self.editor(editor_model.Project(279.4, 215.9, (editor_model.Shape("Rectangle", 20, 20, 60, 40),)))
+        design.resize(1100, 720)
+        design.show()
+        dock = design.dock
+        titles = [dock._titles[key] for key in dock.panels]
+        self.assertEqual(menu_inventory.missing(titles, menu_inventory.PANELS["qt"]), [])
+        # Properties | Layers on top; every former window is a tab in the strip below, in order.
+        self.assertEqual(dock.top.keys, ["properties", "layers"])
+        self.assertEqual(dock.bottom.keys, ["page", "grid", "transform", "replicate", "modify", "offset", "trace", "nesting"])
+        for key in dock.bottom.keys:
+            self.assertEqual(dock.bottom.bar.tabToolTip(dock.bottom.keys.index(key)), dock._titles[key])
+        actions = self.design_menu_actions(design)
+        for label, key in menu_inventory.PANEL_COMMANDS["qt"].items():
+            with self.subTest(command=label):
+                dock.open("page" if key != "page" else "grid")
+                dock.top.select("layers")
+                actions[label].trigger()
+                self.app.processEvents()
+                self.assertIn(key, dock.shown())
+                if dock.is_tab(key):
+                    self.assertEqual(dock.bottom.current_key(), key)
+                    self.assertTrue(dock.tab(key).isVisibleTo(design))
+                else:
+                    self.assertEqual(dock.top.current_key(), "properties", "a section's command shows Properties")
+                    self.assertTrue(dock.panels[key].isVisibleTo(design))
+        # The page command and the toolbar button select the tab even with the dock hidden.
+        design.toggle_panels()
+        self.assertFalse(design.sidebar.isVisible())
+        design.page_setup_button.click()
+        self.assertTrue(design.sidebar.isVisible())
+        self.assertEqual(dock.bottom.current_key(), "page")
+
+    def test_the_toolbar_has_a_page_setup_button_that_selects_the_page_setup_tab(self):
+        design = self.editor()
+        design.resize(1100, 720)
+        design.show()
+        button = design.page_setup_button
+        self.assertIs(button.parentWidget(), design.tools_bar)
+        row = [child for child in design.tools_bar.findChildren(qt_controls.DesignIconButton)
+               if child.parentWidget() is design.tools_bar]
+        order = [row.index(widget) for widget in (design.save_button, design.import_button, button, design.undo_button)]
+        self.assertEqual(order, sorted(order), "with the document actions: after Save and Import, before Undo")
+        self.assertEqual(button.accessibleName(), "Page Setup…")
+        self.assertIn("Page Setup…", button.toolTip())
+        self.assertIn("Ctrl+F1", button.toolTip())
+        self.assertTrue(button.isEnabled(), "always enabled, selection or not")
+        self.assertEqual(design.selection(), ())
+        self.assertEqual(design_tools.COMMAND_ICONS["page_setup"].strokes, icons.ICONS["page_setup"].strokes)
+        design.dock.open("grid")
+        self.assertNotEqual(design.dock.bottom.current_key(), "page")
+        button.click()
+        self.app.processEvents()
+        self.assertEqual(design.dock.bottom.current_key(), "page")
+        self.assertTrue(design.dock.panels["page"].isVisibleTo(design))
+        self.assertIn("page", design.dock.shown())
+
+    def test_a_section_collapses_from_its_header_and_the_session_remembers(self):
+        self.addCleanup(qt_controls.SECTION_STATE.clear)
+        qt_controls.SECTION_STATE.clear()
+        design = self.editor()
+        design.resize(1100, 720)
+        design.show()
+        design.dock.open("page")
+        self.app.processEvents()
+        page = design.dock.panels["page"]
+        section = page.sections["Registration marks"]
+        self.assertEqual(section.header.text(), "Registration marks")
+        self.assertTrue(section.is_expanded())
+        self.assertTrue(design.register.isVisibleTo(design))
+        self.assertTrue(page.sections["Media"].is_expanded())
+        section.header.click()
+        self.assertFalse(section.is_expanded())
+        self.assertFalse(section.body.isVisibleTo(page), "the header hides the section's controls")
+        self.assertFalse(design.register.isVisibleTo(design))
+        self.assertTrue(design.media.isVisibleTo(design), "other sections stay open")
+        self.assertEqual(qt_controls.SECTION_STATE[("Page Setup", "Registration marks")], False)
+        # Another window in this session starts with the section as it was left.
+        later = self.editor()
+        self.assertFalse(later.dock.panels["page"].sections["Registration marks"].is_expanded())
+        self.assertTrue(later.dock.panels["page"].sections["Media"].is_expanded())
+        later.dock.panels["page"].sections["Registration marks"].header.click()
+        self.assertTrue(later.dock.panels["page"].sections["Registration marks"].is_expanded())
+        self.assertEqual(qt_controls.SECTION_STATE[("Page Setup", "Registration marks")], True)
+        # Properties' own sections collapse the same way.
+        design.select(())
+        design.commit_shapes((editor_model.Shape("Rectangle", 20, 20, 40, 30),), (0,))
+        self.app.processEvents()
+        cut = design.dock._sections["line"].section
+        self.assertTrue(design.action.isVisibleTo(design))
+        cut.header.click()
+        self.assertFalse(design.action.isVisibleTo(design))
+        design.dock.open("line")
+        self.assertTrue(cut.is_expanded(), "a section's command opens it")
+
+    def test_the_dock_tabs_fit_the_minimum_window_by_scrolling(self):
+        design = self.editor()
+        design.show()
+        design.resize(720, 520)
+        self.app.processEvents()
+        self.assertEqual(design.size().toTuple(), (720, 520))
+        self.assertLessEqual(design.minimumSizeHint().width(), 720)
+        self.assertLessEqual(design.minimumSizeHint().height(), 520)
+        bar = design.dock.bottom.bar
+        self.assertLessEqual(bar.width(), design.sidebar.width())
+        tabs = sum(bar.tabRect(index).width() for index in range(bar.count()))
+        self.assertGreater(tabs, bar.width(), "the strip holds more than fits")
+        self.assertLess(bar.minimumSizeHint().width(), 260, "the strip asks for less than the dock: the rest scrolls")
+        self.assertLess(bar.minimumSizeHint().width(), tabs)
+        for index in range(bar.count()):
+            self.assertEqual(bar.tabRect(index).width(), bar.tabSizeHint(index).width(), "no tab is squeezed")
+        self.assertEqual(bar.tabText(bar.count() - 1), "Nest")
+        design.dock.open("nesting")
+        self.app.processEvents()
+        last = bar.tabRect(bar.count() - 1)
+        self.assertTrue(0 <= last.left() and last.right() <= bar.width(), "the strip scrolls to the selected tab")
+        self.assertGreaterEqual(design.canvas.width(), 240)
+
+    def test_the_dock_tabs_mark_the_selected_tab_in_both_themes(self):
+        self.addCleanup(qt_controls.apply_theme, self.app, "System")
+        for theme in ("Dark", "Light"):
+            qt_controls.apply_theme(self.app, theme)
+            design = self.editor()
+            design.resize(1100, 720)
+            design.show()
+            design.dock.open("transform")
+            self.app.processEvents()
+            with self.subTest(theme=theme):
+                bar = design.dock.bottom.bar
+                strip, selected, marker, text, dim = (color.name() for color in bar.colors())
+                self.assertGreaterEqual(appearance.contrast(marker, strip), 3.0, "the marker against the strip")
+                self.assertGreaterEqual(appearance.contrast(marker, selected), 3.0, "the marker against its tab")
+                self.assertGreaterEqual(appearance.contrast(text, selected), 4.5, "the selected tab's text")
+                self.assertGreaterEqual(appearance.contrast(dim, strip), 4.5, "the other tabs' text")
+                # The painter draws them: the marker runs under the selected tab and only there.
+                image = bar.grab().toImage()
+                rect = bar.tabRect(bar.currentIndex())
+                under = QColor(image.pixel(rect.center().x(), rect.bottom() - 1)).name()
+                self.assertEqual(under, marker)
+                other = bar.tabRect(0 if bar.currentIndex() else 1)
+                self.assertEqual(QColor(image.pixel(other.center().x(), other.bottom() - 1)).name(), strip)
+                self.assertEqual(QColor(image.pixel(rect.center().x(), rect.top() + 2)).name(), selected)
+
+    def test_new_document_presets_create_the_page_they_name(self):
+        from cutline import new_document
+
+        design = self.editor(editor_model.Project(100, 100, ()))
+        design.resize(1100, 720)
+        design.show()
+        dialog = design.new_project()
+        self.assertTrue(dialog.isVisible())
+        self.assertIs(dialog, design.new_document_dialog)
+        self.assertEqual([dialog.tabs.tabText(i) for i in range(dialog.tabs.count())],
+                         ["Recent", "Cut Mats", "Paper and Card", "Print and Cut"])
+        self.assertEqual(dialog.lists["Recent"].count(), 0, "nothing created yet")
+        self.assertEqual(dialog.current_preset().key, "sheet:Letter", "Letter is the first choice")
+        # Every card makes the page it names: size, mat and marks.
+        for group in ("Cut Mats", "Paper and Card", "Print and Cut"):
+            cards = dialog.lists[group]
+            for row in range(cards.count()):
+                preset = cards.preset(cards.item(row))
+                with self.subTest(preset=preset.name):
+                    self.assertTrue(dialog.select(preset.key))
+                    self.assertEqual(dialog.current_group(), group)
+                    self.assertEqual((dialog.width.value(), dialog.height.value()), (preset.width, preset.height))
+                    project = dialog.project()
+                    self.assertEqual((project.width, project.height, project.mat), (preset.width, preset.height, preset.mat))
+                    self.assertEqual(project.registration is not None, preset.registration)
+                    self.assertEqual(project.shapes, ())
+        self.assertEqual(dialog.lists["Cut Mats"].count(), len(qt_gui.graphtec.MATS))
+        # A mat preset: the mat's own size and the mat itself.
+        dialog.select("mat:cameo-12x12")
+        self.assertEqual(dialog.mat.currentData(), "cameo-12x12")
+        self.assertEqual(dialog.project().width, 304.8)
+        # Edited details still make a page, in the unit chosen, turned as asked.
+        dialog.select("sheet:A4")
+        dialog.units.setCurrentIndex(dialog.units.findData("in"))
+        self.assertAlmostEqual(dialog.width.value(), 210 / 25.4, places=2)
+        dialog.orientation.setCurrentIndex(dialog.orientation.findData(False))
+        self.assertAlmostEqual(dialog.width.value(), 297 / 25.4, places=2)
+        dialog.units.setCurrentIndex(dialog.units.findData("mm"))
+        dialog.width.setValue(300)
+        dialog.height.setValue(150)
+        dialog.name.setText("Banner")
+        dialog.name.textEdited.emit("Banner")
+        dialog.registration.setChecked(True)
+        self.assertEqual(dialog.orientation.currentData(), False)
+        self.assertTrue(dialog.create_button.isEnabled())
+        dialog.width.setValue(0.5)
+        self.assertFalse(dialog.create_button.isEnabled(), "out of Page Setup's range")
+        dialog.width.setValue(300)
+        # Keys: arrows move between cards, Enter creates; a double-click creates too.
+        dialog.select("sheet:Letter")
+        cards = dialog.lists["Paper and Card"]
+        QTest.keyClick(cards, Qt.Key.Key_Right)
+        self.assertEqual(dialog.current_preset().key, "sheet:A4")
+        QTest.keyClick(cards, Qt.Key.Key_Left)
+        self.assertEqual(dialog.current_preset().key, "sheet:Letter")
+        dialog.width.setValue(300)
+        dialog.height.setValue(150)
+        dialog.name.setText("Banner")
+        dialog.name.textEdited.emit("Banner")
+        dialog.registration.setChecked(True)
+        made = []
+        dialog.created.connect(made.append)
+        cards.itemDoubleClicked.emit(cards.currentItem())
+        self.assertEqual(len(made), 1)
+        self.assertFalse(dialog.isVisible(), "Create closes the dialog")
+        self.assertEqual((design.project.width, design.project.height), (300, 150))
+        self.assertIsNotNone(design.project.registration)
+        self.assertEqual(design.project.shapes, ())
+        self.assertEqual(design.source, "Banner")
+        self.assertEqual(design.document_title.text(), "Banner")
+        # Recent remembers it, newest first, and the next dialog opens on it.
+        self.assertEqual([(page.name, page.width, page.height, page.registration) for page in new_document.recent_pages()],
+                         [("Banner", 300, 150, True)])
+        again = design.new_project()
+        self.assertEqual(again.current_group(), "Recent")
+        self.assertEqual(again.current_preset().name, "Banner")
+        self.assertEqual(again.project().width, 300)
+        again.select("mat:portrait-8x12")
+        again.create()
+        recent = new_document.recent_pages()
+        self.assertEqual([page.name for page in recent], ["Portrait 8 × 12 in", "Banner"])
+        self.assertEqual(design.project.mat, "portrait-8x12")
+        # The same page again moves to the top rather than repeating.
+        third = design.new_project()
+        third.select("recent:1")
+        third.create()
+        self.assertEqual([page.name for page in new_document.recent_pages()], ["Banner", "Portrait 8 × 12 in"])
+        # A changed design asks before it is replaced; Cancel keeps it and the dialog's page is not made.
+        design.add_default_shape()
+        fourth = design.new_project()
+        with mock.patch.object(qt_gui.QMessageBox, "question", return_value=qt_gui.QMessageBox.StandardButton.Cancel):
+            fourth.create()
+        self.assertTrue(design.project.shapes)
 
     def test_offset_and_modify_work_from_their_panels(self):
         shapes = (editor_model.Shape("Rectangle", 20, 20, 40, 40), editor_model.Shape("Rectangle", 40, 40, 40, 40))
@@ -4014,11 +4297,12 @@ class TestQtDesignEditor(unittest.TestCase):
         dock = design.dock.mapTo(design, QPoint())
         self.assertLess(palette.mapTo(design, QPoint()).x(), canvas.x())
         self.assertLess(canvas.x(), dock.x())
-        self.assertEqual(design.dock.shown(), [], "no selection: Properties offers Page Setup")
+        self.assertEqual(design.dock.shown(), ["page"], "no selection: Properties is empty, Page Setup's tab below")
         self.assertFalse(design.fields["x"].isVisibleTo(design))
         self.assertTrue(design.tools_bar.isVisibleTo(design))
         self.assertTrue(design.import_button.isVisibleTo(design))
-        self.assertTrue(design.add_shape_button.isVisibleTo(design))
+        self.assertTrue(design.page_setup_button.isVisibleTo(design))
+        self.assertTrue(design.add_shape_button.isVisibleTo(design.dock.top.page("layers")), "in the Layers tab")
         self.assertTrue(design.undo_button.isVisibleTo(design))
         self.assertFalse(design.selection_tools.isVisibleTo(design))
         palette.setCurrentText("Select")
@@ -4031,7 +4315,7 @@ class TestQtDesignEditor(unittest.TestCase):
         self.assertTrue(design.group_ribbon_button.isVisibleTo(design))
         self.assertTrue(design.align_button.isVisibleTo(design))
         self.assertEqual(design.save_state.text(), "Unsaved")
-        self.assertEqual(design.dock.shown(), ["line", "align"], "two shapes: Cut and Fill plus Arrange")
+        self.assertEqual(design.dock.shown(), ["line", "align", "page"], "two shapes: Cut and Fill plus Arrange")
 
     def test_new_shapes_take_the_options_bar_settings(self):
         design = self.editor()
@@ -4914,16 +5198,16 @@ class TestQtDesignEditor(unittest.TestCase):
         self.assertFalse(design.lock_ratio.isChecked())
 
         # Content-driven default split hugs Transform without huge empty space, and respects manual override.
-        sizes = design.sidebar.sizes()
+        sizes = design.sidebar.splitter.sizes()
         self.assertLess(sizes[0], 500)
         self.assertGreater(sizes[1], 400)
-        design.sidebar.setSizes([310, sizes[0] + sizes[1] - 310])
+        design.sidebar.splitter.setSizes([310, sizes[0] + sizes[1] - 310])
         design._on_sidebar_split()
         self.assertTrue(config.load_design_ui()["sidebar_split_user"])
-        pinned = design.sidebar.sizes()[0]
+        pinned = design.sidebar.splitter.sizes()[0]
         design.dock.open("align")
         self.app.processEvents()
-        self.assertEqual(design.sidebar.sizes()[0], pinned)
+        self.assertEqual(design.sidebar.splitter.sizes()[0], pinned)
 
         # Page Focus hides cutting mat view without changing physical project.mat or registration.
         orig_mat = design.project.mat

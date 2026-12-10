@@ -11,6 +11,9 @@ own projects. It's a hobby project, and I'm sharing it so others can use it too.
 - Lay out eight proxies on a Letter or A4 sheet and cut them after printing.
 - Make stickers, gift tags, or other designs with your own artwork, shapes, and
   text.
+- Start a design from New Document: a sheet, a cutting mat, one of Cutline's
+  card layouts or a Print & Cut page, with the sizes you created before kept
+  under Recent.
 - Open a design you already have, including SVG, DXF, and Silhouette Studio
   files.
 - Save a Studio3 design, or a Cutline design with its layers, with its materials and cut settings as one `.2mf`
@@ -50,6 +53,11 @@ own projects. It's a hobby project, and I'm sharing it so others can use it too.
 
 ### Layers
 
+- The right dock is laid out as the Craft apps lay theirs out: Properties and
+  Layers as tabs on top, and under them a tab for each panel (Page Setup,
+  Transform, Replicate, Offset, Trace, Nest and the rest). A panel's command
+  in the menus selects its tab, and the Page Setup button in the toolbar
+  (Ctrl+F1) does too. Section headings inside a panel fold away.
 - The Layers panel works like Adobe's: every object sits in a layer (a new
   design starts with Layer 1), and you drag objects into another layer or drag
   a layer to change the cut order.

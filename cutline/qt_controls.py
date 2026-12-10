@@ -7,7 +7,7 @@ from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath, QPalette
 from PySide6.QtWidgets import (QAbstractScrollArea, QAbstractSpinBox, QApplication, QBoxLayout, QButtonGroup, QCheckBox,
                                QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QFrame, QGridLayout, QGroupBox, QHBoxLayout, QLayout,
                                QLabel, QLineEdit, QMenu, QMenuBar, QPushButton, QScrollArea, QSizePolicy, QSlider, QSpinBox, QStackedWidget, QStyle,
-                               QStyleOptionToolButton, QStylePainter, QTabBar, QToolButton, QVBoxLayout, QWidget,
+                               QSplitter, QStyleOptionToolButton, QStylePainter, QTabBar, QToolButton, QVBoxLayout, QWidget,
                                QWidgetAction, QProxyStyle)
 
 from . import appearance
@@ -476,6 +476,18 @@ QPushButton[role="destructive"]:disabled {
 }
 QLabel[role="warning"] { color: @destructive; font-weight: 600; }
 QPlainTextEdit[role="diagnostics"] { font-family: monospace; }
+QToolButton[role="sectionHeader"] {
+    /* The Craft apps' section header: a small triangle and a bold title. */
+    border: 1px solid transparent;
+    border-radius: 4px;
+    padding: 3px 2px;
+    background: transparent;
+    text-align: left;
+    font-size: @section_pt;
+    font-weight: 650;
+}
+QToolButton[role="sectionHeader"]:hover { background: @hover_surface; }
+QToolButton[role="sectionHeader"]:focus { border-color: @accent; }
 QToolButton[role="disclosure"] {
     border: 1px solid transparent;
     border-radius: 4px;
@@ -1559,32 +1571,107 @@ class ToolStrip(QFrame):
             return -1
 
 
+# Whether each section is open, by (panel title, section title), for the session:
+# a section a person closes stays closed in every panel built later in this run.
+SECTION_STATE = {}
+
+
+class Section(QWidget):
+    """A collapsible section, as the Craft apps' panels have: a header with a
+    small triangle and a bold title that opens and closes the body under it.
+    The state is remembered for the session in SECTION_STATE."""
+
+    toggled = Signal(bool)
+
+    def __init__(self, title, body, *, owner="", parent=None):
+        super().__init__(parent)
+        self.key = (owner, title)
+        self.title = title
+        column = QVBoxLayout(self)
+        column.setContentsMargins(0, 0, 0, 0)
+        column.setSpacing(0)
+        self.header = QToolButton(text=title, checkable=True, toolButtonStyle=Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.header.setProperty("role", "sectionHeader")
+        self.header.setAccessibleName(title)
+        self.header.setToolTip(f"Show or hide {title}")
+        self.header.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.header.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.header.setIconSize(QSize(10, 10))
+        column.addWidget(self.header)
+        self.body = body
+        column.addWidget(body)
+        expanded = SECTION_STATE.get(self.key, True)
+        self.header.setChecked(expanded)
+        self.body.setVisible(expanded)
+        self._arrow(expanded)
+        self.header.toggled.connect(self._toggle)
+
+    def _arrow(self, expanded):
+        self.header.setArrowType(Qt.ArrowType.DownArrow if expanded else Qt.ArrowType.RightArrow)
+
+    def _toggle(self, expanded):
+        SECTION_STATE[self.key] = bool(expanded)
+        self.body.setVisible(expanded)
+        self._arrow(expanded)
+        self.toggled.emit(expanded)
+
+    def is_expanded(self):
+        return self.header.isChecked()
+
+    def set_expanded(self, expanded):
+        self.header.setChecked(bool(expanded))
+
+
 class DockPanel(QFrame):
-    """One inspector page whose heading sits in the dock header."""
+    """One dock page. Its titled forms are collapsible sections; untitled forms
+    and rows go in the current section, or the page itself before any."""
 
     def __init__(self, title, parent=None):
         super().__init__(parent)
+        self.title = title
         self.setAccessibleName(title)
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         self.body = QWidget()
         self.body.setProperty("role", "dockBody")
-        self.layout_ = QVBoxLayout(self.body)
-        self.layout_.setContentsMargins(12, 4, 12, 10)
-        self.layout_.setSpacing(8)
+        self.root = QVBoxLayout(self.body)
+        self.root.setContentsMargins(12, 4, 12, 10)
+        self.root.setSpacing(8)
+        self.sections = {}
+        self._current = self.root
         outer.addWidget(self.body)
 
+    @property
+    def layout_(self):
+        """Where the next control goes: the open section's body, or the page."""
+        return self._current
+
+    def section(self, title):
+        """Start a collapsible section; what follows goes inside it."""
+        body = QWidget()
+        column = QVBoxLayout(body)
+        column.setContentsMargins(0, 0, 0, 0)
+        column.setSpacing(self.root.spacing())
+        section = Section(title, body, owner=self.title)
+        self.root.addWidget(section)
+        self.sections[title] = section
+        self._current = column
+        return section
+
+    def end_section(self):
+        """Back to the page: what follows is in no section."""
+        self._current = self.root
+
     def form(self, title=None):
-        """A well-spaced form, optionally under a section heading."""
+        """A well-spaced form, as its own section when titled."""
         if title:
-            caption = styled_label(title, role="dockSection")
-            self.layout_.addWidget(caption)
+            self.section(title)
         holder = QWidget()
         form = Form(holder)
         form.setContentsMargins(0, 0, 0, 0)
         form.setVerticalSpacing(8)
         form.setHorizontalSpacing(12)
-        self.layout_.addWidget(holder)
+        self._current.addWidget(holder)
         return form
 
     def row(self, *widgets, stretch=True):
@@ -1596,7 +1683,7 @@ class DockPanel(QFrame):
             row.addWidget(widget)
         if stretch:
             row.addStretch()
-        self.layout_.addWidget(holder)
+        self._current.addWidget(holder)
         return holder
 
 
@@ -1745,34 +1832,156 @@ class OriginGrid(QWidget):
         painter.end()
 
 
-class Inspector(QFrame):
-    """Design's Properties: every section that applies to the selection,
-    stacked and visible together. Page settings and one-shot operations
-    (Replicate, Offset, Trace, …) open as small windows from the menus.
+class DockTabBar(QTabBar):
+    """The Craft apps' dock tabs: the selected one a lighter block with an accent
+    line under it, the rest in dim text. Tabs keep their own width and the bar
+    scrolls when they do not fit, so the window never grows for them."""
 
-    Keeps the old dock's calls: open(key), panels, shown(), current_key()."""
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setProperty("role", "dockTabs")
+        self.setExpanding(False)
+        self.setDrawBase(False)
+        self.setDocumentMode(True)
+        self.setUsesScrollButtons(True)
+        self.setElideMode(Qt.TextElideMode.ElideRight)
+        self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        self.setMinimumWidth(60)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+
+    def tabSizeHint(self, index):
+        width = self.fontMetrics().horizontalAdvance(self.tabText(index)) + 18
+        return QSize(max(40, width), appearance.METRICS["control"] + 4)
+
+    def minimumTabSizeHint(self, index):
+        # A tab keeps its label whole: the strip scrolls instead of eliding.
+        return self.tabSizeHint(index)
+
+    def colors(self):
+        """(strip, selected tab, marker, selected text, other text) as the bar paints them."""
+        pal = self.palette()
+        window = pal.window().color()
+        text = pal.windowText().color()
+        dark = window.lightnessF() <= 0.5
+        strip = _mix(window, QColor("#000000"), 0.10) if dark else _mix(window, QColor("#000000"), 0.055)
+        return strip, window, accent_color(pal), text, _dimmest_legible(text, strip)
+
+    def paintEvent(self, _event):
+        strip, selected_bg, marker, text, dim = self.colors()
+        painter = QPainter(self)
+        painter.fillRect(self.rect(), strip)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+        current = self.currentIndex()
+        metrics = self.fontMetrics()
+        for index in range(self.count()):
+            rect = self.tabRect(index)
+            if not rect.isValid() or rect.right() < 0 or rect.left() > self.width():
+                continue
+            selected = index == current
+            if selected:
+                painter.fillRect(rect, selected_bg)
+                painter.fillRect(rect.left(), rect.bottom() - 1, rect.width(), 2, marker)
+            elif self.tabAt(self.mapFromGlobal(self.cursor().pos())) == index and self.isEnabled():
+                painter.fillRect(rect, _mix(strip, text, 0.08))
+            painter.setPen(text if selected else dim)
+            font = painter.font()
+            font.setWeight(QFont.Weight.DemiBold if selected else QFont.Weight.Medium)
+            painter.setFont(font)
+            label = metrics.elidedText(self.tabText(index), Qt.TextElideMode.ElideRight, rect.width() - 10)
+            painter.drawText(rect.adjusted(5, 0, -5, -1), Qt.AlignmentFlag.AlignCenter, label)
+            if self.hasFocus() and selected:
+                painter.setPen(QPen(marker, 1))
+                painter.drawRect(rect.adjusted(1, 1, -2, -3))
+        painter.end()
+
+
+class DockGroup(QFrame):
+    """One tab group of the dock: a tab strip over the pages it switches."""
+
+    currentChanged = Signal(str)
+
+    def __init__(self, name):
+        super().__init__()
+        self.setObjectName("designDock")
+        self.setAccessibleName(name)
+        self.keys, self.titles = [], {}
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        self.bar = DockTabBar()
+        self.bar.setAccessibleName(f"{name} tabs")
+        layout.addWidget(self.bar)
+        layout.addWidget(design_divider())
+        self.stack = QStackedWidget()
+        layout.addWidget(self.stack, 1)
+        self.bar.currentChanged.connect(self._changed)
+
+    def add(self, key, title, page, *, label=None):
+        self.keys.append(key)
+        self.titles[key] = title
+        self.stack.addWidget(page)
+        index = self.bar.addTab(label or title)
+        self.bar.setTabToolTip(index, title)
+        self.bar.setTabData(index, key)
+        return index
+
+    def _changed(self, index):
+        if 0 <= index < self.stack.count():
+            self.stack.setCurrentIndex(index)
+            self.currentChanged.emit(self.keys[index])
+
+    def select(self, key):
+        if key in self.keys:
+            self.bar.setCurrentIndex(self.keys.index(key))
+            self.stack.setCurrentIndex(self.keys.index(key))
+
+    def current_key(self):
+        index = self.bar.currentIndex()
+        return self.keys[index] if 0 <= index < len(self.keys) else None
+
+    def page(self, key):
+        return self.stack.widget(self.keys.index(key)) if key in self.keys else None
+
+    def tab_text(self, key):
+        return self.bar.tabText(self.keys.index(key))
+
+
+class Inspector(QFrame):
+    """Design's right dock as the Craft apps have it: Properties | Layers on top,
+    and under them a second tab strip with the panels that used to open as
+    windows (Page Setup, Transform, Replicate, …), one tab each.
+
+    Properties stacks every section that applies to the selection. A panel's
+    command selects its tab. Keeps the old dock's calls: open(key), panels,
+    shown(), current_key()."""
 
     changed = Signal()
     sidebar_toggled = Signal(bool)
+
+    PROPERTIES, LAYERS = "properties", "layers"
 
     def __init__(self, window):
         super().__init__()
         self.setObjectName("designDock")
         self.window_parent = window
-        self.panels, self._titles, self._sections, self._dialogs = {}, {}, {}, {}
+        self.panels, self._titles, self._sections, self._tabs = {}, {}, {}, {}
         self._context, self._pinned, self._current_key = frozenset(), None, None
         self._sidebar_open = True
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
-        header_frame = QFrame()
-        header = QHBoxLayout(header_frame)
-        header.setContentsMargins(12, 8, 8, 8)
-        self.heading = styled_label("Properties", role="panelTitle")
-        header.addWidget(self.heading, 1)
-        self._header_frame = header_frame
-        layout.addWidget(header_frame)
-        layout.addWidget(design_divider())
+        self.splitter = QSplitter(Qt.Orientation.Vertical)
+        self.splitter.setObjectName("designSidebar")
+        self.splitter.setChildrenCollapsible(False)
+        self.splitter.setHandleWidth(3)
+        layout.addWidget(self.splitter, 1)
+        self.top = DockGroup("Properties and Layers")
+        self.bottom = DockGroup("Panels")
+        self.splitter.addWidget(self.top)
+        self.splitter.addWidget(self.bottom)
+        self.splitter.setStretchFactor(0, 0)
+        self.splitter.setStretchFactor(1, 1)
+
         self.pages = QScrollArea()
         self.pages.setFrameShape(QFrame.Shape.NoFrame)
         self.pages.setWidgetResizable(True)
@@ -1791,43 +2000,45 @@ class Inspector(QFrame):
         self.column.addWidget(self.empty)
         self.column.addStretch(1)
         self.pages.setWidget(content)
-        layout.addWidget(self.pages, 1)
+        self.top.add(self.PROPERTIES, "Properties", self.pages)
+        self.top.currentChanged.connect(lambda _key: self.changed.emit())
+        self.bottom.currentChanged.connect(self._tab_changed)
 
-    def add(self, key, title, _icon=None, *, window=False):
+    def set_layers(self, pane):
+        """The Layers tab, beside Properties."""
+        self.top.add(self.LAYERS, "Layers", pane)
+        self.top.select(self.PROPERTIES)
+
+    def add(self, key, title, _icon=None, *, tab=False, label=None):
         panel = DockPanel(title)
         self.panels[key] = panel
         self._titles[key] = title
-        if window:
-            dialog = QDialog(self.window_parent)
-            dialog.setWindowTitle(title)
-            box = QVBoxLayout(dialog)
-            box.setContentsMargins(0, 6, 0, 8)
-            box.addWidget(panel)
-            close = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
-            close.setContentsMargins(12, 0, 12, 0)
-            close.rejected.connect(dialog.reject)
-            box.addWidget(close)
-            dialog.finished.connect(lambda *_: self.changed.emit())
-            self._dialogs[key] = dialog
+        if tab:
+            scroll = QScrollArea()
+            scroll.setFrameShape(QFrame.Shape.NoFrame)
+            scroll.setWidgetResizable(True)
+            scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+            scroll.setWidget(panel)
+            self._tabs[key] = scroll
+            self.bottom.add(key, title, scroll, label=label)
         else:
-            section = QWidget()
-            column = QVBoxLayout(section)
-            column.setContentsMargins(0, 8, 0, 0)
+            section = Section(title, panel, owner="Properties")
+            holder = QWidget()
+            column = QVBoxLayout(holder)
+            column.setContentsMargins(0, 4, 0, 0)
             column.setSpacing(0)
-            heading = styled_label(title, role="dockSection")
-            heading.setContentsMargins(12, 0, 12, 0)
-            column.addWidget(heading)
-            column.addWidget(panel)
+            column.addWidget(section)
             column.addWidget(design_divider())
-            section.hide()
-            self.column.insertWidget(self.column.count() - 1, section)
-            self._sections[key] = section
+            holder.hide()
+            holder.section = section
+            self.column.insertWidget(self.column.count() - 1, holder)
+            self._sections[key] = holder
         return panel
 
     def finish(self):
-        """Called once every panel is built: windows size to their contents."""
-        for dialog in self._dialogs.values():
-            dialog.adjustSize()
+        """Called once every panel is built."""
+        if self.bottom.keys:
+            self.bottom.select(self.bottom.keys[0])
 
     def set_context(self, keys):
         """Show the sections that apply now. A section opened by hand stays
@@ -1846,34 +2057,35 @@ class Inspector(QFrame):
             section.setVisible(key in shown)
         self.empty.setVisible(not shown)
 
+    def _tab_changed(self, key):
+        self._current_key = key
+        self.changed.emit()
+
     def open(self, key):
+        """Show a panel: its tab, or its Properties section."""
         if key not in self.panels:
             return
         self._current_key = key
-        if key in self._dialogs:
-            dialog = self._dialogs[key]
-            dialog.show()
-            dialog.raise_()
-            dialog.activateWindow()
+        if not self._sidebar_open:
+            self._sidebar_open = True
+            self.sidebar_toggled.emit(True)
+        if key in self._tabs:
+            self.bottom.select(key)
         else:
             self._pinned = key
             self._update()
-            if not self._sidebar_open:
-                self._sidebar_open = True
-                self.sidebar_toggled.emit(True)
+            self.top.select(self.PROPERTIES)
             section = self._sections[key]
+            section.section.set_expanded(True)
             QTimer.singleShot(0, self, lambda: self.pages.ensureWidgetVisible(section, 0, 0))
         self.changed.emit()
 
-    def is_window(self, key):
-        return key in self._dialogs
+    def is_tab(self, key):
+        return key in self._tabs
 
-    def window(self, key):
-        return self._dialogs.get(key)
-
-    def close_windows(self):
-        for dialog in self._dialogs.values():
-            dialog.hide()
+    def tab(self, key):
+        """The scroll area holding a tab panel."""
+        return self._tabs.get(key)
 
     def set_sidebar_open(self, open_):
         self._sidebar_open = bool(open_)
@@ -1885,14 +2097,18 @@ class Inspector(QFrame):
         return self._titles.get(self._current_key, "")
 
     def shown(self):
+        """The Properties sections on view, then the panel whose tab is selected."""
+        current = self.bottom.current_key() if self.bottom.isVisibleTo(self.window_parent) else None
         return [key for key in self.panels
-                if (key in self._sections and self._sections[key].isVisibleTo(self))
-                or (key in self._dialogs and self._dialogs[key].isVisible())]
+                if (key in self._sections and self._sections[key].isVisibleTo(self)) or key == current]
 
     def preferred_content_height(self):
-        header = max(40, self._header_frame.sizeHint().height()) + 2
-        self.pages.widget().layout().activate()
-        return header + self.pages.widget().sizeHint().height() + 6
+        header = self.top.bar.sizeHint().height() + 2
+        page = self.top.stack.currentWidget()
+        if page is self.pages:
+            self.pages.widget().layout().activate()
+            return header + self.pages.widget().sizeHint().height() + 6
+        return header + (page.sizeHint().height() if page is not None else 0) + 6
 
 
 # Studio's basic colour menu, a plain palette that reads on screen and in print.

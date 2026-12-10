@@ -135,6 +135,7 @@ def capture_all():
         design.current_layer = "Kiss cut"
         design.collapsed_layers = {"Die cut"}   # so the panel shows every layer and one opened
         design.refresh(())
+        design.dock.top.select("layers")   # the Layers tab, beside Properties
         design.open_layer_options()
         app.processEvents()
         design.canvas.fit()

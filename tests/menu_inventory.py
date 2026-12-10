@@ -48,6 +48,22 @@ SEND = (
 # The Send page Qt calls Printed Sheet and GTK calls Sheet.
 SEND_SHEET = {"qt": "Printed Sheet", "gtk": "Sheet"}
 
+# Design's panels before the dock became tabs (Cutline at f6605d6): the sections
+# Properties showed and the panels its picker opened as windows. Each must still
+# be reachable: as a Properties section or as a tab under Properties | Layers.
+PANELS = {
+    "qt": ("Cut and Fill", "Text", "Image", "Arrange", "Page Setup", "Grid and Guides", "Transform", "Replicate",
+           "Path Operations", "Offset", "Trace", "Nest"),
+    "gtk": ("Cut and Fill", "Image", "Page Setup", "Transform", "Replicate", "Trace", "Nest"),
+}
+# Each panel's command, where the menus have one: it selects the panel's tab now.
+PANEL_COMMANDS = {
+    "qt": {"Page Setup": "page", "Grid Settings": "grid", "Transform": "transform", "Replicate": "replicate",
+           "Nest": "nesting", "Offset": "offset", "Trace": "trace", "Image Effects": "effects"},
+    "gtk": {"Page Setup": "page", "Transform": "transform", "Replicate": "replicate", "Nest": "nesting",
+            "Trace": "trace", "Image Effects": "effects"},
+}
+
 
 def missing(found, expected):
     """The expected commands no label in `found` names, in their order."""

@@ -60,6 +60,10 @@ PREVIEW_MODES = ("Cut paths", "Print PDF", "Overlay")
 _CUT_SETTINGS_CSS = """
 @define-color cutline_accent #4c64ad;
 @define-color cutline_accent_fg #ffffff;
+@define-color cutline_dim_text mix(@window_fg_color, @window_bg_color, 0.3);
+@define-color cutline_panel @window_bg_color;
+@define-color cutline_header @headerbar_bg_color;
+@define-color cutline_text @window_fg_color;
 /* The Craft apps' compact chrome (appearance.METRICS): pill buttons, low controls. */
 .scc-workspace button.text-button:not(.flat), .scc-design button.text-button:not(.flat),
 .scc-workspace menubutton.scc-pill > button, .scc-design menubutton.scc-pill > button, button.scc-pill {
@@ -112,6 +116,55 @@ _CUT_SETTINGS_CSS = """
     border-radius: 0;
     background: @window_bg_color;
 }
+/* The Craft apps' dock tabs: a strip on the header colour, the selected tab a
+   lighter block with an accent line under it, the rest in dim text. */
+notebook.scc-dock-tabs > header {
+    background-color: @cutline_header;
+    background-image: none;
+    border: 0;
+    border-bottom: 1px solid alpha(@window_fg_color, 0.14);
+    padding: 0;
+    box-shadow: none;
+}
+notebook.scc-dock-tabs > header > tabs { margin: 0; }
+notebook.scc-dock-tabs > header > tabs > tab {
+    min-height: 22px;
+    min-width: 0;
+    padding: 4px 9px;
+    margin: 0;
+    border-radius: 0;
+    background-color: transparent;
+    background-image: none;
+    color: @cutline_dim_text;
+    font-weight: 500;
+    box-shadow: none;
+}
+notebook.scc-dock-tabs > header > tabs > tab:hover { background-color: alpha(@window_fg_color, 0.06); }
+notebook.scc-dock-tabs > header > tabs > tab:checked {
+    background-color: @cutline_panel;
+    background-image: none;
+    color: @cutline_text;
+    font-weight: 700;
+    box-shadow: inset 0 -2px @cutline_accent;
+}
+notebook.scc-dock-tabs > header > tabs > tab:focus-visible { outline: 1px solid @cutline_accent; outline-offset: -3px; }
+notebook.scc-dock-tabs > header > tabs > arrow { min-width: 12px; color: @window_fg_color; }
+notebook.scc-dock-tabs > stack { background-color: @cutline_panel; }
+.scc-new-document flowboxchild {
+    padding: 0;
+    border-radius: 8px;
+    border: 1px solid alpha(@window_fg_color, 0.18);
+    background-color: alpha(@window_fg_color, 0.04);
+}
+.scc-new-document flowboxchild:selected {
+    background-color: alpha(@cutline_accent, 0.12);
+    border-color: @cutline_accent;
+    box-shadow: inset 0 0 0 1px @cutline_accent;
+}
+.scc-new-document flowboxchild:focus-visible { outline: 1px solid @cutline_accent; outline-offset: 2px; }
+.scc-section > title { padding: 3px 0; min-height: 22px; }
+.scc-section > title > arrow { min-width: 10px; min-height: 10px; }
+.scc-section > title:hover { background-color: alpha(@window_fg_color, 0.06); border-radius: 4px; }
 .scc-design-rail, .scc-panel-rail {
     background: mix(@window_bg_color, @view_bg_color, 0.35);
 }
@@ -209,7 +262,11 @@ def _theme_css(d):
             # Adwaita dims secondary text by opacity, under 4.5:1 on these panels: use the theme's dim text.
             f".dim-label {{ opacity: 1; color: {d['dim_text']}; }}\n")
     return (body + edges + text + f"@define-color cutline_accent {d['accent']};\n"
-            f"@define-color cutline_accent_fg {d['accent_text']};\n")
+            f"@define-color cutline_accent_fg {d['accent_text']};\n"
+            f"@define-color cutline_dim_text {d['dim_text']};\n"
+            f"@define-color cutline_panel {d['panel']};\n"
+            f"@define-color cutline_header {d['header']};\n"
+            f"@define-color cutline_text {d['text']};\n")
 
 
 def apply_theme(name, display=None):
@@ -3291,6 +3348,9 @@ class Window(Adw.ApplicationWindow):
                 self.workspaces.add_named(self.design.view, 'design')
             self.forget_sent_design()
             self.workspaces.set_visible_child(self.design.view)
+            if blank:
+                # A blank start: New Document chooses the page, as in the Craft apps.
+                self.design.new_document()
 
         if self.design is None:
             open_document()

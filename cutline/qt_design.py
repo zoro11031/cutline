@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (QPushButton, QAbstractButton, QAbstractItemView, 
                                QListWidgetItem, QMenu, QMessageBox, QPlainTextEdit, QSizePolicy, QSpinBox, QSplitter,
                                QStackedWidget, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QToolButton, QVBoxLayout, QWidget, QWidgetAction)
 
-from . import (appearance, config, design_text, design_tools, editor_model as model, geometry, graphtec, importer, path_edit, pixscan, presets, regmarks,
+from . import (appearance, config, design_text, design_tools, editor_model as model, geometry, graphtec, importer, new_document, path_edit, pixscan, presets, regmarks,
                transforms,
                sticker_assets,
                sticker_print, sticker_trace, template)
@@ -1763,17 +1763,11 @@ class Design(QWidget):
         self.on_exported = None
         panes.addWidget(self.document_frame())
 
-        self.sidebar = QSplitter(Qt.Orientation.Vertical)
-        self.sidebar.setObjectName("designSidebar")
-        self.sidebar.setChildrenCollapsible(False)
-        self.sidebar.setHandleWidth(3)
+        # The right dock: Properties | Layers over the panel tabs, the split between them draggable.
+        self.sidebar = self.build_dock()
         self.sidebar.setMinimumWidth(260)
-        self.sidebar.addWidget(self.build_dock())
-        self.sidebar.addWidget(self.objects_pane())
-        self.sidebar.setStretchFactor(0, 0)
-        self.sidebar.setStretchFactor(1, 1)
         ratio = self._saved_split_ratio
-        self.sidebar.setSizes([round(600 * ratio), round(600 * (1 - ratio))])
+        self.sidebar.splitter.setSizes([round(600 * ratio), round(600 * (1 - ratio))])
         # With both Line and Fill and Objects collapsed the splitter is only
         # two headers tall; the stretch below takes the rest, so the sidebar
         # never caps the height of the canvas beside it.
@@ -1782,7 +1776,6 @@ class Design(QWidget):
         holder.setContentsMargins(0, 0, 0, 0)
         holder.setSpacing(0)
         holder.addWidget(self.sidebar, 1)
-        holder.addStretch(0)
         panes.addWidget(self.sidebar_holder)
         panes.setStretchFactor(0, 1)
         panes.setStretchFactor(1, 0)
@@ -1790,7 +1783,7 @@ class Design(QWidget):
         body.addLayout(workspace, 1)
 
         self.panes.splitterMoved.connect(self._on_panes_resized)
-        self.sidebar.splitterMoved.connect(self._on_sidebar_split)
+        self.sidebar.splitter.splitterMoved.connect(self._on_sidebar_split)
         self.dock.sidebar_toggled.connect(self.set_sidebar_visible)
         self.dock.changed.connect(self._on_panel_changed)
         self.build_design_menus((new, open_file, self.save_action, save_as, import_art))
@@ -1882,7 +1875,7 @@ class Design(QWidget):
         return max(260, min(286, int(width * 0.30)))
 
     def _apply_default_sidebar_split(self):
-        """Place Objects neatly beneath the active panel unless the user dragged the split."""
+        """Place the panel tabs neatly beneath Properties unless the user dragged the split."""
         if self._user_split or not hasattr(self, "sidebar") or not self.sidebar.isVisible():
             return
         total = self.sidebar.height()
@@ -1892,7 +1885,7 @@ class Design(QWidget):
         min_objects = min(220, max(130, int(total * 0.34)))
         max_top = max(180, total - min_objects)
         top = max(120, min(wanted, max_top))
-        self.sidebar.setSizes([top, max(120, total - top)])
+        self.sidebar.splitter.setSizes([top, max(120, total - top)])
 
     def _apply_sidebar_width(self):
         if not hasattr(self, "panes") or not self.sidebar.isVisible():
@@ -1915,7 +1908,7 @@ class Design(QWidget):
             self._persist_ui(sidebar_width=sizes[1], sidebar_width_user=True)
 
     def _on_sidebar_split(self, _pos=0, _index=0):
-        sizes = self.sidebar.sizes()
+        sizes = self.sidebar.splitter.sizes()
         total = sum(sizes)
         # A drag while the properties are collapsed is not a chosen split.
         if len(sizes) == 2 and total > 0:
@@ -2071,6 +2064,12 @@ class Design(QWidget):
         self.import_button.setToolTip("Import… (Ctrl+Shift+O)\nAdd artwork or an image to the page.")
         self.import_button.clicked.connect(lambda _checked=False: self.import_art())
         row.addWidget(self.import_button)
+        # Page Setup with the document actions, as the Craft apps keep document setup.
+        self.page_setup_button = DesignIconButton(COMMAND_ICONS["page_setup"], size=btn_sz, icon_size=ico_sz)
+        self.page_setup_button.setAccessibleName("Page Setup…")
+        self.page_setup_button.setToolTip("Page Setup… (Ctrl+F1)\nSet the page size, the cutting mat and registration marks.")
+        self.page_setup_button.clicked.connect(lambda _checked=False: self.open_page_setup())
+        row.addWidget(self.page_setup_button)
 
         row.addWidget(design_divider(vertical=True))
 
@@ -2391,30 +2390,39 @@ class Design(QWidget):
             return QRectF(0, 0, *graphtec.MATS[key][1:])
         return None
 
+    # The dock's panels: key, title, builder, and the tab label when the
+    # title is too long for a strip 260 px wide (the title is the tooltip).
+    # The first four are Properties sections that follow the selection; the
+    # rest are tabs under Properties | Layers.
+    PANELS = (
+        ("line", "Cut and Fill", "style_panel", None),
+        ("text", "Text", "text_panel", None),
+        ("effects", "Image", "effects_panel", None),
+        ("align", "Arrange", "align_panel", None),
+        ("page", "Page Setup", "page_panel", "Page"),
+        ("grid", "Grid and Guides", "grid_panel", "Grid"),
+        ("transform", "Transform", "transform_panel", None),
+        ("replicate", "Replicate", "replicate_panel", None),
+        ("modify", "Path Operations", "modify_panel", "Paths"),
+        ("offset", "Offset", "offset_panel", None),
+        ("trace", "Trace", "trace_panel", None),
+        ("nesting", "Nest", "nesting_panel", None),
+    )
+    SECTIONS = ("line", "text", "effects", "align")
+
     def build_dock(self):
-        """Properties shows the sections that apply to the selection; page
-        settings and one-shot operations open as windows from the menus."""
+        """The right dock: Properties (the sections that apply to the selection)
+        beside Layers, and under them one tab per panel."""
         self.dock = dock = Inspector(self)
         dock.setMinimumWidth(260)
-        for key, title, build, window in (
-                ("line", "Cut and Fill", self.style_panel, False),
-                ("text", "Text", self.text_panel, False),
-                ("effects", "Image", self.effects_panel, False),
-                ("align", "Arrange", self.align_panel, False),
-                ("page", "Page Setup", self.page_panel, True),
-                ("grid", "Grid and Guides", self.grid_panel, True),
-                ("transform", "Transform", self.transform_panel, True),
-                ("replicate", "Replicate", self.replicate_panel, True),
-                ("modify", "Path Operations", self.modify_panel, True),
-                ("offset", "Offset", self.offset_panel, True),
-                ("trace", "Trace", self.trace_panel, True),
-                ("nesting", "Nest", self.nesting_panel, True)):
-            panel = dock.add(key, title, window=window)
-            build(panel)
-            if window:
+        for key, title, build, label in self.PANELS:
+            tab = key not in self.SECTIONS
+            panel = dock.add(key, title, tab=tab, label=label)
+            getattr(self, build)(panel)
+            if tab:
+                panel.end_section()
                 panel.layout_.addStretch(1)
-        dock.empty_layout.addWidget(self.dock_button("Page Setup…", self.open_page_setup),
-                                    alignment=Qt.AlignmentFlag.AlignLeft)
+        dock.set_layers(self.objects_pane())
         dock.finish()
         dock.changed.connect(self.canvas.redraw)
         return dock
@@ -2806,8 +2814,7 @@ class Design(QWidget):
             return spin
 
         def _pair_grid(section_title, first_spec, second_spec):
-            section = styled_label(section_title, role="dockSection")
-            panel.layout_.addWidget(section)
+            panel.section(section_title)
             holder = QWidget()
             grid = QGridLayout(holder)
             grid.setContentsMargins(0, 0, 0, 0)
@@ -2939,7 +2946,7 @@ class Design(QWidget):
             transforms.move_by, self.move_by_x.value(), self.move_by_y.value()))
         panel.row(self.move_by_x, self.move_by_y, self.move_by_button)
 
-        panel.layout_.addWidget(styled_label("Rotate", role="dockSection"))
+        panel.section("Rotate")
         self.rotate_buttons = self.text_button_row(panel, *(
             (f"{value:+g}°", lambda value=value: self.apply_transform(
                 transforms.rotate_by, value, self.canvas.rotation_centre)) for value in (-90, -45, 45, 90, 180)),
@@ -3273,9 +3280,8 @@ class Design(QWidget):
         header = QHBoxLayout()
         header.setContentsMargins(4, 0, 0, 0)
         header.setSpacing(4)
-        # A heading, not a toggle: the split handle sets how tall the list is. As in Illustrator,
-        # one panel holds the layers with their objects nested in them.
-        header.addWidget(styled_label("Layers", role="panelTitle"))
+        # The Layers tab names the pane; as in Illustrator, one panel holds the
+        # layers with their objects nested in them.
         header.addStretch(1)
         # Labelled, so the button that makes layers stands out among the icon-only ones.
         self.new_layer_button = ribbon_button(COMMAND_ICONS["new_layer"], lambda: self.change_layers(self.new_layer),
@@ -4530,7 +4536,9 @@ class Design(QWidget):
     _page_turn = None   # model.PageTurn: what Page Setup remembers from when it was opened
 
     def open_page_setup(self):
-        if "page" not in self.dock.shown():   # opened, not raised again: what it remembers starts here
+        """Select the Page Setup tab. Opened (not raised again): what it
+        remembers starts here."""
+        if "page" not in self.dock.shown():
             self._page_turn = model.PageTurn(self.project, self.history)
         self.dock.open("page")
 
@@ -5093,9 +5101,34 @@ class Design(QWidget):
         self.canvas.fit()
 
     def new_project(self):
+        """File > New: the New Document dialog chooses the page."""
         self.finish_text()
-        if self.may_replace():
-            self.replace_document(replace(self.project, shapes=()))
+        return self.new_document()
+
+    def new_document(self):
+        """Show the New Document dialog; Create makes the page it describes."""
+        from .qt_new_document import NewDocumentDialog
+
+        dialog = getattr(self, "new_document_dialog", None)
+        if dialog is None or not dialog.isVisible():
+            dialog = NewDocumentDialog(self, unit=self.unit, mat=self.project.mat)
+            dialog.created.connect(self.create_document)
+            self.new_document_dialog = dialog
+        dialog.show()
+        dialog.raise_()
+        dialog.activateWindow()
+        return dialog
+
+    def create_document(self, details):
+        """A page from New Document: kept in Recent, then the blank document."""
+        self.finish_text()
+        if not self.may_replace():
+            return False
+        project = new_document.project_for(details)
+        new_document.remember_page(details.name, project.width, project.height, project.mat,
+                                   project.registration is not None)
+        self.replace_document(project, source=details.name or None)
+        return True
 
     def may_replace(self):
         if self.project == self.saved:

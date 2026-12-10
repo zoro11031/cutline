@@ -1395,7 +1395,7 @@ class TestDesignWorkspace(unittest.TestCase):
         design.rotate_objects.set_active(True)
         self.assertEqual(design.project, editor_model.rotate_page(project, True))
         design.rotate_objects.set_active(False)
-        design.panel_windows['page'].close()  # closed
+        design.open_panel('transform')  # another tab: Page Setup is off view
         self.assertNotIn('page', design.shown_panels())
         design.open_page_setup()  # opened again: the page as it is now is the one to turn from
         design.rotate_objects.set_active(True)
@@ -2443,8 +2443,8 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertTrue(design.group_ribbon_button.get_visible())
         self.assertTrue(design.align_button.get_visible())
         self.assertEqual(design.save_state.get_label(), 'Unsaved')
-        self.assertEqual(design.shown_panels(), ['line'], 'Properties follows the selection')
-        self.assertEqual(design.panel_heading.get_text(), 'Properties')
+        self.assertEqual(design.shown_panels(), ['line', 'page'], 'Properties follows the selection')
+        self.assertEqual(design.dock_top.tab_text('properties'), 'Properties')
         self.assertIn('2 selected', design.tool_hint.get_label())
         self.assertTrue(design.canvas_key(None, Gdk.KEY_Escape, 0, Gdk.ModifierType(0)))
         self.assertFalse(design.selection_tools.get_visible())
@@ -4217,6 +4217,258 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertEqual(win.workspaces.get_visible_child_name(), 'tools')
         self.assertEqual(len(win.job.paths), 2)
 
+    def test_every_panel_is_a_tab_or_a_section_and_its_command_selects_it(self):
+        from cutline.design_tools import menu_label
+        from tests import menu_inventory
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        design.commit((editor_model.Shape('Rectangle', 20, 20, 60, 40),), (0,))
+        titles = [title for _key, title, *_rest in design._panels]
+        self.assertEqual(menu_inventory.missing(titles, menu_inventory.PANELS['gtk']), [])
+        # Properties | Layers on top; every former window is a tab in the strip below, in order.
+        self.assertEqual(design.dock_top.keys, ['properties', 'layers'])
+        self.assertEqual(design.dock_tabs.keys, ['page', 'transform', 'replicate', 'trace', 'nesting'])
+        for key in design.dock_tabs.keys:
+            self.assertEqual(design.dock_tabs.get_tab_label(design.panel_tabs[key]).get_tooltip_text(),
+                             design.dock_tabs.titles[key])
+        actions = {menu_label(label): action for label, _accel, action in self.menu_entries(design.menu_bar.get_menu_model())}
+        for label, key in menu_inventory.PANEL_COMMANDS['gtk'].items():
+            with self.subTest(command=label):
+                design.open_panel('page' if key != 'page' else 'transform')
+                design.dock_top.select('layers')
+                name = actions[label].split('.', 1)[1]
+                design.menu_actions.lookup_action(name).activate(None)
+                self.assertIn(key, design.shown_panels())
+                if key in design.panel_tabs:
+                    self.assertEqual(design.dock_tabs.current_key(), key)
+                    self.assertIs(design.dock_tabs.page(key), design.panel_tabs[key])
+                else:
+                    self.assertEqual(design.dock_top.current_key(), 'properties', "a section's command shows Properties")
+                    self.assertTrue(design.panel_sections[key].get_visible())
+        # The page command and the toolbar button select the tab even with the dock hidden.
+        design.toggle_panels()
+        self.assertFalse(design.dock.get_visible())
+        design.page_setup_button.emit('clicked')
+        self.assertTrue(design.dock.get_visible())
+        self.assertEqual(design.dock_tabs.current_key(), 'page')
+
+    def test_the_toolbar_has_a_page_setup_button_that_selects_the_page_setup_tab(self):
+        from cutline import icons
+        from cutline.design_tools import COMMAND_ICONS
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        button = design.page_setup_button
+        doc_tools = design.save_button.get_parent()
+        self.assertIs(button.get_parent(), doc_tools)
+        row = []
+        child = doc_tools.get_first_child()
+        while child is not None:
+            row.append(child)
+            child = child.get_next_sibling()
+        self.assertEqual(row, [design.save_button, design.import_button, button],
+                         'with the document actions: after Save and Import, before Undo')
+        self.assertEqual(design.tools_bar.get_first_child(), doc_tools)
+        self.assertIn('Page Setup…', button.get_tooltip_text())
+        self.assertIn('Ctrl+F1', button.get_tooltip_text())
+        design.set_selection(())
+        self.assertEqual(design.selected_indices(), ())
+        self.assertTrue(button.get_sensitive(), 'always enabled, selection or not')
+        self.assertEqual(COMMAND_ICONS['page_setup'].strokes, icons.ICONS['page_setup'].strokes)
+        design.open_panel('transform')
+        self.assertNotEqual(design.dock_tabs.current_key(), 'page')
+        button.emit('clicked')
+        self.assertEqual(design.dock_tabs.current_key(), 'page')
+        self.assertIn('page', design.shown_panels())
+
+    def test_a_section_collapses_from_its_header_and_the_session_remembers(self):
+        from cutline import gtk_controls
+        self.addCleanup(gtk_controls.SECTION_STATE.clear)
+        gtk_controls.SECTION_STATE.clear()
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        design.open_panel('page')
+        page = design.panel_scrolls['page'].get_child().get_child()
+        section = page.sections['Registration Marks']
+        self.assertEqual(section.get_label(), 'Registration Marks')
+        self.assertTrue(section.get_expanded())
+        self.assertIs(design.register.get_parent(), section.body, 'the controls under a heading are in its section')
+        section.set_expanded(False)
+        self.assertFalse(section.get_expanded())
+        self.assertFalse(design.register.get_mapped() if design.register.get_realized() else False)
+        self.assertTrue(page.sections['Media Size'].get_expanded(), 'other sections stay open')
+        self.assertEqual(gtk_controls.SECTION_STATE[('Page Setup', 'Registration Marks')], False)
+        # Another window in this session starts with the section as it was left.
+        later = self.make_window()
+        later.on_edit_template()
+        later_page = later.design.panel_scrolls['page'].get_child().get_child()
+        self.assertFalse(later_page.sections['Registration Marks'].get_expanded())
+        self.assertTrue(later_page.sections['Media Size'].get_expanded())
+        later_page.sections['Registration Marks'].set_expanded(True)
+        self.assertEqual(gtk_controls.SECTION_STATE[('Page Setup', 'Registration Marks')], True)
+        # Properties' own sections collapse the same way, and a section's command opens it.
+        design.commit((editor_model.Shape('Rectangle', 20, 20, 40, 30),), (0,))
+        cut = design.panel_sections['line'].section
+        self.assertTrue(cut.get_expanded())
+        cut.set_expanded(False)
+        design.open_panel('line')
+        self.assertTrue(cut.get_expanded())
+
+    def test_the_dock_tabs_fit_the_narrowest_window_by_scrolling(self):
+        win = self.make_window()
+        win.present()
+        win.on_edit_template()
+        design = win.design
+        for _ in range(100):
+            gui.GLib.MainContext.default().iteration(False)
+        # The strips ask for no more width than the dock: tabs that do not fit scroll.
+        for tabs in (design.dock_top, design.dock_tabs):
+            header = tabs.get_first_child()
+            self.assertEqual(header.get_css_name(), 'header')
+            minimum = header.measure(gui.Gtk.Orientation.HORIZONTAL, -1)[0]
+            self.assertLessEqual(minimum, 260, 'the strip never widens the dock')
+            self.assertTrue(tabs.get_scrollable())
+        labels = sum(design.dock_tabs.get_tab_label(design.panel_tabs[key]).get_parent().measure(
+            gui.Gtk.Orientation.HORIZONTAL, -1)[1] for key in design.dock_tabs.keys)
+        self.assertLess(minimum, labels, 'the strip asks for less than its tabs: the rest scrolls')
+        self.assertLessEqual(design.dock.measure(gui.Gtk.Orientation.HORIZONTAL, -1)[0],
+                             max(260, design._saved_sidebar_width), 'the dock asks for no more than before')
+        design.open_panel('nesting')
+        self.assertEqual(design.dock_tabs.current_key(), 'nesting')
+        self.assertTrue(design.panel_tabs['nesting'].get_visible())
+
+    def test_the_dock_tabs_mark_the_selected_tab_in_both_themes(self):
+        import io
+        from PIL import Image
+        from cutline import appearance
+        from cutline.gtk_controls import DockTabs
+        if not gui.Gtk.init_check() or gui.Gdk.Display.get_default() is None:
+            self.skipTest('a display is required to create GTK widgets')
+        gui.Adw.init()
+        gui._install_cut_settings_css(gui.Gdk.Display.get_default())   # as the main window does
+        self.addCleanup(gui.apply_theme, 'System')
+        for theme in ('Dark', 'Light'):
+            colors = appearance.THEME_COLORS[theme]
+            gui.apply_theme(theme)
+            window = gui.Gtk.Window(default_width=260, default_height=120)
+            self.addCleanup(window.destroy)
+            tabs = DockTabs('Panels')
+            for key in ('page', 'transform', 'replicate'):
+                tabs.add(key, key.title(), gui.Gtk.Box())
+            holder = gui.Gtk.Box(orientation=gui.Gtk.Orientation.VERTICAL, css_classes=['scc-design'])
+            holder.append(tabs)
+            window.set_child(holder)
+            window.present()
+            tabs.select('transform')
+            context = gui.GLib.MainContext.default()
+            for _ in range(200):
+                context.iteration(False)
+            snapshot = gui.Gtk.Snapshot()
+            gui.Gtk.WidgetPaintable.new(window).snapshot(snapshot, 260, 120)
+            texture = window.get_renderer().render_texture(snapshot.to_node(), None)
+            image = Image.open(io.BytesIO(texture.save_to_png_bytes().get_data())).convert('RGB')
+
+            def colour(x, y):
+                return '#%02x%02x%02x' % image.getpixel((int(x), int(y)))
+
+            with self.subTest(theme=theme):
+                selected = tabs.get_tab_label(tabs.page('transform')).get_parent()
+                other = tabs.get_tab_label(tabs.page('page')).get_parent()
+                placed, box = selected.compute_bounds(window)
+                self.assertTrue(placed)
+                marker = colour(box.get_x() + box.get_width() / 2, box.get_y() + box.get_height() - 1)
+                face = colour(box.get_x() + 2, box.get_y() + 2)
+                placed, box_other = other.compute_bounds(window)
+                strip = colour(box_other.get_x() + 2, box_other.get_y() + box_other.get_height() - 1)
+                self.assertEqual(marker, colors['accent'], 'the selected tab is underlined in the accent')
+                self.assertEqual(face, colors['panel'], 'the selected tab is a lighter block')
+                self.assertEqual(strip, colors['header'], 'the rest of the strip is on the header colour')
+                self.assertGreaterEqual(appearance.contrast(marker, strip), 3.0)
+                self.assertGreaterEqual(appearance.contrast(marker, face), 3.0)
+                # The tab text: the theme's text on the selected tab, its dim text on the strip, both at 4.5:1.
+                self.assertGreaterEqual(appearance.contrast(colors['text'], colors['panel']), 4.5)
+                self.assertGreaterEqual(appearance.contrast(colors['dim_text'], colors['header']), 4.5)
+                spots = {colour(x, y) for x in range(int(box_other.get_x()), int(box_other.get_x() + box_other.get_width()))
+                         for y in range(int(box_other.get_y()), int(box_other.get_y() + box_other.get_height() - 2))}
+                self.assertIn(colors['dim_text'], spots, 'the other tab is lettered in the dim text')
+                spots = {colour(x, y) for x in range(int(box.get_x()), int(box.get_x() + box.get_width()))
+                         for y in range(int(box.get_y()), int(box.get_y() + box.get_height() - 2))}
+                self.assertIn(colors['text'], spots, 'the selected tab is lettered in the text colour')
+            window.destroy()
+
+    def test_new_document_presets_create_the_page_they_name(self):
+        from cutline import new_document
+        win = self.make_window()
+        win.on_edit_template(blank=True)
+        design = win.design
+        dialog = design.new_document_dialog
+        self.assertTrue(dialog.get_visible(), 'a blank start offers New Document')
+        self.assertEqual(design.dock_tabs.current_key(), 'page', 'Page Setup stays in its tab')
+        self.assertEqual(dialog.tabs.keys, ['Recent', 'Cut Mats', 'Paper and Card', 'Print and Cut'])
+        self.assertEqual(len(dialog.boxes['Recent'].get_selected_children()), 0, 'nothing created yet')
+        self.assertEqual(dialog.current_preset().key, 'sheet:Letter', 'Letter is the first choice')
+        # Every card makes the page it names: size, mat and marks.
+        for group in ('Cut Mats', 'Paper and Card', 'Print and Cut'):
+            for preset in new_document.presets()[group]:
+                with self.subTest(preset=preset.name):
+                    self.assertTrue(dialog.select(preset.key))
+                    self.assertEqual(dialog.current_group(), group)
+                    self.assertEqual((dialog.width.get_value(), dialog.height.get_value()), (preset.width, preset.height))
+                    project = dialog.project()
+                    self.assertEqual((project.width, project.height, project.mat), (preset.width, preset.height, preset.mat))
+                    self.assertEqual(project.registration is not None, preset.registration)
+                    self.assertEqual(project.shapes, ())
+        dialog.select('mat:cameo-12x12')
+        self.assertEqual(dialog.mat_keys[dialog.mat.get_selected()], 'cameo-12x12')
+        self.assertEqual(dialog.project().width, 304.8)
+        # Edited details still make a page, in the unit chosen, turned as asked.
+        dialog.select('sheet:A4')
+        dialog.units.set_selected(1)
+        self.assertAlmostEqual(dialog.width.get_value(), 210 / 25.4, places=2)
+        dialog.orientation.set_selected(1)
+        self.assertAlmostEqual(dialog.width.get_value(), 297 / 25.4, places=2)
+        dialog.units.set_selected(0)
+        dialog.width.set_value(300)
+        dialog.height.set_value(150)
+        dialog.name.set_text('Banner')
+        dialog.registration.set_active(True)
+        self.assertEqual(dialog.orientation.get_selected(), 1)
+        self.assertTrue(dialog.create_button.get_sensitive())
+        dialog.width.set_value(0.5)
+        self.assertFalse(dialog.create_button.get_sensitive(), "out of Page Setup's range")
+        dialog.width.set_value(300)
+        # A double-click or Enter on a card creates (child-activated); Create does the same.
+        dialog.boxes['Paper and Card'].emit('child-activated', dialog.cards['sheet:A4'].get_parent())
+        self.assertFalse(dialog.get_visible(), 'Create closes the dialog')
+        self.assertEqual((design.project.width, design.project.height), (300, 150))
+        self.assertIsNotNone(design.project.registration)
+        self.assertEqual(design.project.shapes, ())
+        self.assertEqual(design.source_name, 'Banner')
+        # Recent remembers it, newest first, and the next dialog opens on it.
+        self.assertEqual([(page.name, page.width, page.height, page.registration) for page in new_document.recent_pages()],
+                         [('Banner', 300, 150, True)])
+        again = design.new_project(None)
+        self.assertEqual(again.current_group(), 'Recent')
+        self.assertEqual(again.current_preset().name, 'Banner')
+        self.assertEqual(again.project().width, 300)
+        again.select('mat:portrait-8x12')
+        again.create()
+        self.assertEqual([page.name for page in new_document.recent_pages()], ['Portrait 8 × 12 in', 'Banner'])
+        self.assertEqual(design.project.mat, 'portrait-8x12')
+        third = design.new_project(None)
+        third.select('recent:1')
+        third.create()
+        self.assertEqual([page.name for page in new_document.recent_pages()], ['Banner', 'Portrait 8 × 12 in'])
+        # A changed design asks before it is replaced.
+        design.commit((editor_model.Shape('Rectangle', 20, 20, 40, 30),), (0,))
+        fourth = design.new_project(None)
+        with mock.patch.object(gui.Adw.AlertDialog, 'present') as present:
+            fourth.create()
+        present.assert_called_once()
+        self.assertTrue(design.project.shapes)
+
     def test_gtk_second_pass_panel_rail_origin_grid_fit_and_persistence(self):
         from cutline import config
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(config, 'CONFIG_DIR', Path(folder)):
@@ -4238,15 +4490,15 @@ class TestDesignWorkspace(unittest.TestCase):
             self.assertTrue(row_labels[0].startswith('Path 1 · 63 × 88'))
             self.assertTrue(row_labels[7].startswith('Path 8 · 63 × 88'))
 
-            # Properties follows the selection; one-shot operations open as windows.
+            # Properties follows the selection; a panel's command selects its tab.
             design.set_selection(())
-            self.assertEqual(design.shown_panels(), [])
+            self.assertEqual(design.shown_panels(), ['page'])
             self.assertTrue(design.properties_empty.get_visible())
             design.set_selection((0,))
-            self.assertEqual(design.shown_panels(), ['line'])
-            with mock.patch.object(gui.Adw.Dialog, 'present') as present:
-                design.open_panel('replicate')
-            present.assert_called_once()
+            self.assertEqual(design.shown_panels(), ['line', 'page'])
+            design.open_panel('replicate')
+            self.assertEqual(design.dock_tabs.current_key(), 'replicate')
+            self.assertEqual(design.shown_panels(), ['line', 'replicate'])
 
             # Interactive 3x3 Origin Grid updates rotation centre.
             design.origin_cells[(0.0, 0.0)].emit('clicked')

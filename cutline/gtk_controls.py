@@ -120,6 +120,82 @@ def _scroll_settings_pane(controller, _dx, delta):
     return True
 
 
+# Whether each section is open, by (panel title, section title), for the session.
+SECTION_STATE = {}
+
+
+class Section(Gtk.Expander):
+    """A collapsible section, as the Craft apps' panels have: a small triangle
+    and a bold title over the body it opens and closes. The state is kept for
+    the session in SECTION_STATE."""
+
+    def __init__(self, title, *, owner=""):
+        super().__init__(label=title, hexpand=True, css_classes=["scc-section"])
+        self.key = (owner, title)
+        self.title = title
+        self.get_label_widget().add_css_class("heading")
+        self.body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin_top=6, margin_bottom=4)
+        self.set_child(self.body)
+        self.set_expanded(SECTION_STATE.get(self.key, True))
+        self.connect("notify::expanded", lambda *_: SECTION_STATE.__setitem__(self.key, bool(self.get_expanded())))
+
+
+class PanelColumn(Gtk.Box):
+    """A panel's column of controls. section(title) starts a collapsible
+    section that what is appended next goes in; end_section() returns to the
+    column itself."""
+
+    def __init__(self, owner="", **properties):
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, **properties)
+        self.owner = owner
+        self.sections = {}
+        self._current = None
+
+    def section(self, title):
+        section = Section(title, owner=self.owner)
+        Gtk.Box.append(self, section)
+        self.sections[title] = section
+        self._current = section.body
+        return section
+
+    def end_section(self):
+        self._current = None
+
+    def append(self, child):
+        Gtk.Box.append(self._current if self._current is not None else self, child)
+
+
+class DockTabs(Gtk.Notebook):
+    """One tab group of the dock: a strip of tabs over the pages it switches.
+    The strip scrolls when the tabs do not fit, so the window never grows for them."""
+
+    def __init__(self, name):
+        super().__init__(scrollable=True, show_border=False, css_classes=["scc-dock-tabs"])
+        self.update_property([Gtk.AccessibleProperty.LABEL], [name])
+        self.keys, self.titles = [], {}
+
+    def add(self, key, title, page, *, label=None):
+        tab = Gtk.Label(label=label or title, tooltip_text=title)
+        tab.update_property([Gtk.AccessibleProperty.LABEL], [title])
+        self.keys.append(key)
+        self.titles[key] = title
+        return self.append_page(page, tab)
+
+    def select(self, key):
+        if key in self.keys:
+            self.set_current_page(self.keys.index(key))
+
+    def current_key(self):
+        index = self.get_current_page()
+        return self.keys[index] if 0 <= index < len(self.keys) else None
+
+    def page(self, key):
+        return self.get_nth_page(self.keys.index(key)) if key in self.keys else None
+
+    def tab_text(self, key):
+        return self.get_tab_label(self.page(key)).get_label()
+
+
 def disclosure(parent, title="Advanced Options"):
     toggle = Gtk.Expander(label=title, hexpand=True)
     toggle.get_label_widget().add_css_class("heading")
