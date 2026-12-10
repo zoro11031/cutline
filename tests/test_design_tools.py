@@ -30,6 +30,8 @@ class TestToolKeys(unittest.TestCase):
                          {**CRAFT_TOOL_KEYS, **GTK_ONLY_TOOL_KEYS})
 
     def test_no_key_picks_two_tools_and_every_key_picks_its_tool(self):
+        """PASSES ON BASE: the old keys met this too. It is the rule the new keys must keep,
+        and fails when two tools share a key."""
         for tools, keys in ((design_tools.WORKSPACE_TOOLS, design_tools.WORKSPACE_KEYS),
                             (design_tools.GTK_TOOLS, design_tools.GTK_TOOL_KEYS)):
             named = [tool.shortcut for tool in tools if tool.shortcut]

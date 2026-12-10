@@ -429,6 +429,8 @@ class TestDesignWorkspace(unittest.TestCase):
             self.assertEqual(empty, [])
 
     def test_every_command_from_before_the_craft_menus_is_still_in_a_menu(self):
+        """PASSES ON BASE: the list is the old menus' commands, so the old menus have them all.
+        It fails when the new menus leave one out."""
         from tests import menu_inventory
         win = self.make_window()
         send_bar = next(w for w in self.descendants(win) if isinstance(w, gui.Gtk.PopoverMenuBar))

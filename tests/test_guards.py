@@ -488,6 +488,8 @@ class TestUntestedMarkGeometry(unittest.TestCase):
         self.assertEqual(plan.blocked, [])
 
     def test_unregistered_jobs_do_not_warn(self):
+        """PASSES ON BASE: the half that must stay quiet, and the base never warns. It fails
+        when the warning is given with registration off."""
         self.assertFalse(self.warned(job_mod.build(mark_thickness_mm=1.5, registration=False)))
 
     def test_the_command_line_summary_shows_it(self):
