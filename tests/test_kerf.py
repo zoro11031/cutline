@@ -362,11 +362,17 @@ class TestCompensatePaths(unittest.TestCase):
         # The rest of each path is kept: only its points move.
         self.assertEqual([(p.shape, p.closed) for p in moved], [(7, True), (7, True)])
 
-    def test_paths_with_no_shape_number_are_each_an_object_of_their_own(self):
-        outline, inner = box(0, 0, 100, 100), box(30, 30, 70, 70)
-        moved, origins, objects = kerf.compensate_paths((outline, inner), kerf.Setting(1.0))
-        self.assertEqual([span(p) for p in moved], [(-0.5, 100.5), (29.5, 70.5)])
-        self.assertEqual((origins, objects), ((0, 1), 2))
+    def test_paths_with_no_shape_number_are_taken_together_so_a_contour_inside_another_is_a_hole(self):
+        # A DXF or Studio file numbers no shapes: a washer is two circles, and its hole must shrink.
+        outline, inner, beside = box(0, 0, 100, 100), box(30, 30, 70, 70), box(120, 0, 150, 30)
+        moved, origins, objects = kerf.compensate_paths((outline, inner, beside), kerf.Setting(1.0))
+        self.assertEqual([span(p) for p in moved], [(-0.5, 100.5), (30.5, 69.5), (119.5, 150.5)])
+        self.assertEqual((origins, objects), ((0, 1, 2), 2))
+        # An island in the hole is solid again, and an outline left out still makes its hole a hole.
+        island = box(45, 45, 55, 55)
+        self.assertEqual(span(kerf.compensate_paths((outline, inner, island), kerf.Setting(1.0))[0][2]), (44.5, 55.5))
+        moved, _origins, objects = kerf.compensate_paths((inner,), kerf.Setting(1.0), context=(outline,))
+        self.assertEqual(([span(p) for p in moved], objects), ([(30.5, 69.5)], 1))
         # Two numbers are two objects as well.
         moved = kerf.compensate_paths((box(0, 0, 100, 100, shape=1), box(30, 30, 70, 70, shape=2)), kerf.Setting(1.0))[0]
         self.assertEqual(span(moved[1]), (29.5, 70.5))

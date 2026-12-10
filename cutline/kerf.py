@@ -120,17 +120,13 @@ def _compensate(contours, width_mm, join, limit):
     if delta == 0:
         return [(i, tuple(points), closed) for i, (points, closed) in enumerate(contours)]
     rings = [(_distinct(points), closed) for points, closed in contours]
-    solid = [i for i, (points, closed) in enumerate(rings) if closed and len(points) >= 3]
-    boxes = {j: _box(rings[j][0]) for j in solid}
-    reaches = {j: _reach(rings[j][0]) for j in solid}
+    depths = _depths(rings)
     out = []
     for i, (points, closed) in enumerate(rings):
-        if i not in boxes:
+        if depths[i] is None:
             out.append((i, tuple(contours[i][0]), closed))
             continue
-        depth = sum(1 for j in solid if j != i and _could_hold(reaches[j], boxes[i])
-                    and all(_inside(p, rings[j][0]) for p in points))
-        signed = -delta if depth % 2 else delta
+        signed = -delta if depths[i] % 2 else delta
         pieces = vector_regions.offset_contour(points, signed, join, limit,
                                                template._arc_segments(delta, math.pi / 2, ROUND_TOLERANCE_MM),
                                                bevel_past_limit=True)
@@ -140,12 +136,26 @@ def _compensate(contours, width_mm, join, limit):
     return out
 
 
+def _depths(rings):
+    """For each (points, closed) ring, how many of the others' closed contours hold it:
+    odd is a hole. None for a ring that is open or has fewer than three points."""
+    solid = [i for i, (points, closed) in enumerate(rings) if closed and len(points) >= 3]
+    boxes = {j: _box(rings[j][0]) for j in solid}
+    reaches = {j: _reach(rings[j][0]) for j in solid}
+    return [None if i not in boxes else
+            sum(1 for j in solid if j != i and _could_hold(reaches[j], boxes[i])
+                and all(_inside(p, rings[j][0]) for p in rings[i][0]))
+            for i in range(len(rings))]
+
+
 def compensate_paths(paths, setting, context=()):
     """Cut paths (template.CutPath) with one holder's kerf applied.
 
     Paths sharing a `shape` number are compensated together, as one object's contours,
-    so its holes shrink while its outline grows; a path with no number is an object of
-    its own, and one whose `kerf` is False stays as drawn. Returns (paths, origins,
+    so its holes shrink while its outline grows. Paths with no number (a DXF's, a Studio
+    file's, a PDF's) say nothing of which contours belong together, so they are taken
+    together: a contour inside an odd number of the others is a hole, as a washer drawn
+    as two circles is cut. One whose `kerf` is False stays as drawn. Returns (paths, origins,
     objects): origins[i] is the index of the path that result i came from, since a
     contour can come back as several, and objects is how many objects moved.
 
@@ -156,19 +166,27 @@ def compensate_paths(paths, setting, context=()):
     width_mm, join, limit = check(setting.width_mm, setting.join, setting.limit)
     if not width_mm:
         return paths, tuple(range(len(paths))), 0
-    count, paths = len(paths), paths + tuple(path for path in context if path.shape is not None)
+    count, paths = len(paths), paths + tuple(context)
     objects = {}
     for index, path in enumerate(paths):
         if path.kerf:
-            objects.setdefault(("path", index) if path.shape is None else ("shape", path.shape), []).append(index)
+            objects.setdefault(("free",) if path.shape is None else ("shape", path.shape), []).append(index)
     results, moved = {}, 0
-    for indices in objects.values():
+    for key, indices in objects.items():
         if indices[0] >= count:         # nothing of this object is cut here
             continue
-        pieces = _compensate([(paths[i].points, paths[i].closed) for i in indices], width_mm, join, limit)
+        contours = [(paths[i].points, paths[i].closed) for i in indices]
+        pieces = _compensate(contours, width_mm, join, limit)
         for origin, points, closed in pieces:
             results.setdefault(indices[origin], []).append((points, closed))
-        moved += any(results[i] != [(tuple(paths[i].points), paths[i].closed)] for i in indices if i < count)
+        changed = [k for k, i in enumerate(indices)
+                   if i < count and results[i] != [(tuple(paths[i].points), paths[i].closed)]]
+        if key != ("free",):
+            moved += bool(changed)
+        elif changed:
+            # The unnumbered paths are as many objects as they have outlines (contours no other holds).
+            depths = _depths([(_distinct(points), closed) for points, closed in contours])
+            moved += max(1, sum(1 for k in changed if depths[k] == 0))
     out, origins = [], []
     for index, path in enumerate(paths[:count]):
         for points, closed in results.get(index, ((path.points, path.closed),)):

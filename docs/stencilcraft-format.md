@@ -98,6 +98,14 @@ Kerf is a cut setting (2026-12-10), not a page setting. A tool holder cuts with:
 3. else none. When blades have a kerf saved and a holder's blade cannot be
    told, the job says no kerf was applied on that holder.
 
+Which contours are holes: a StencilCraft document, an SVG or a Design project
+says which contours make one shape, and a contour inside an odd number of its
+own shape's others is a hole. A DXF, a Studio file or a PDF says nothing of
+that, so all of its contours are taken together: a washer drawn as two circles
+cuts its hole smaller, and an island inside the hole is solid again. A colour
+filter keeps only the contours of that colour, so a hole cut on its own colour
+without its outline is taken for an outline and moves outward.
+
 The corner join and limit are one pair for the window, in the Blade kerf group.
 A Layer, Line or Fill job compensates each group for the holder that cuts it;
 a Standard job for the one holder it uses. The generated card layout and the
@@ -106,7 +114,8 @@ are calibration and test cuts. Every time a kerf is applied the job says so,
 with the holder, the width and where the width came from.
 
 A document's kerf (width and whether it applies to output) is read, kept with
-the design and written back unchanged; Cutline no longer edits it. When the
+the design and written back unchanged; only `cutline export`'s `--kerf`
+options still edit it. When the
 document says it applies to output, and the width is one Cutline takes (over 0,
 up to 10 mm), opening it in Send or sending it from Design sets the override of
 both tool holders to it, with its corner join and limit, and a message says so.
