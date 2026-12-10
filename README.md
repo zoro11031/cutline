@@ -54,8 +54,8 @@ own projects. It's a hobby project, and I'm sharing it so others can use it too.
   scrubber to any point in it.
 - Color the cuts by order, by pass, or by tool and settings, and click a
   path's eye in the key to hide it or show it again.
-- With Line Segment Overcut on, the start and end extensions the cutter adds
-  at each corner are drawn too, from the setting.
+- With Line Segment Overcut on, its start and end extensions are drawn at each
+  corner, as Cutline reads the setting (not yet measured on a cutter).
 
 ![The Tool Path view part-way through an eight-card sheet](screenshots/tool-path.png)
 
