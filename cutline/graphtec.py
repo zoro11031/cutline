@@ -521,7 +521,7 @@ class CutSettings:
             out.append(f"light speed {self.light_speed} is above the {device.name} "
                        f"maximum of {device.max_speed}; it will be clamped")
         if self.sharpen_corners and (not device.cameo3_on or not self.blade_diameter_mm):
-            out.append("Line Segment Overcut requires a blade on a cutter that accepts corner extensions.")
+            out.append("Point Overcut requires a blade on a cutter that accepts corner extensions.")
         return out
 
 

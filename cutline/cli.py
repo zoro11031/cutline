@@ -183,15 +183,17 @@ def advanced_cut_args(p):
     p.add_argument("--holder", type=int, choices=(1, 2))
     p.add_argument("--acceleration", type=int, choices=range(-1, 4), help="-1 uses the automatic TJ sequence")
     p.add_argument("--blade-diameter-mm", type=float, choices=[i / 20 for i in range(47)], metavar="MM")
-    p.add_argument("--lift-head", action=argparse.BooleanOptionalAction, default=None)
-    p.add_argument("--line-segment-overcut", "--sharpen-corners", dest="sharpen_corners",
+    p.add_argument("--line-segment-overcut", "--lift-head", dest="lift_head",
                    action=argparse.BooleanOptionalAction, default=None,
-                   help="lift and overcut sharp corners")
+                   help="lift the blade at sharp corners, as Studio's Line Segment Overcut does")
+    p.add_argument("--point-overcut", "--sharpen-corners", dest="sharpen_corners",
+                   action=argparse.BooleanOptionalAction, default=None,
+                   help="send Start and End Point Overcut to the cutter")
     p.add_argument("--track-enhancing", action=argparse.BooleanOptionalAction, default=None,
                    help="run the rollers before registration or cutting")
     for flag in ("--corner-start-mm", "--corner-end-mm"):
         p.add_argument(flag, type=float, choices=[i / 10 for i in range(10)], metavar="MM",
-                       help="line segment extension from 0 to 0.9 mm")
+                       help="point overcut from 0 to 0.9 mm")
 
     p.add_argument("--path-order", choices=toolpath.PATH_ORDERS,
                    help="no sort, maximize speed, or minimize roller movement")

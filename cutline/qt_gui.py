@@ -45,8 +45,8 @@ BLADE_NUMBERS = (
     ("passes", "Passes", 1, graphtec.MAX_PASSES, 1, 0), ("depth", "Blade depth", -1, 10, 1, 0),
     ("holder", "Tool Holder", 1, 2, 1, 0), ("acceleration", "Acceleration", -1, 3, 1, 0),
     ("blade_diameter_mm", "Tool Offset (mm)", 0, 2.3, 0.05, 2),
-    ("corner_start_mm", "Start Extension (mm)", 0, 0.9, 0.1, 1),
-    ("corner_end_mm", "End Extension (mm)", 0, 0.9, 0.1, 1),
+    ("corner_start_mm", "Start Point Overcut (mm)", 0, 0.9, 0.1, 1),
+    ("corner_end_mm", "End Point Overcut (mm)", 0, 0.9, 0.1, 1),
     ("overcut_mm", "Seam Overcut (mm)", 0, 1000, 0.1, 2),
     ("light_passes", "Light passes", 0, graphtec.MAX_LIGHT_PASSES, 1, 0),
     ("light_force", "Light force", -1, 40, 1, 0),
@@ -55,7 +55,7 @@ BLADE_NUMBERS = (
 # Staged passes: the first passes lighter, the rest at full settings.
 STAGE_NUMBERS = ("light_passes", "light_force", "light_speed")
 BLADE_SWITCHES = (
-    ("lift_head", "Lift head"), ("sharpen_corners", "Line Segment Overcut"), ("track_enhancing", "Track Enhancing"),
+    ("lift_head", "Line Segment Overcut"), ("sharpen_corners", "Point Overcut"), ("track_enhancing", "Track Enhancing"),
     ("interior_first", "Sort Interior Contours First"), ("delicate_media", "Delicate Media Path"),
     ("alternate_direction", "Alternate pass direction"), ("software_overcut", "Software Overcut"),
 )
@@ -65,8 +65,8 @@ BLADE_CHOICES = (
 )
 QUICK_NUMBERS = {"force", "speed", "passes", "acceleration", "depth"}
 INSET_KEYS = tuple(f"mark_{side}_inset_mm" for side in regmarks.INSET_SIDES)
-# In Cut Settings itself, with Track Enhancing. Acceleration and Line Segment
-# Overcut sit in Advanced Options with the other settings people rarely change.
+# In Cut Settings itself, with Track Enhancing. Acceleration and the overcut
+# settings sit in Advanced Options with the other settings people rarely change.
 EVERYDAY_NUMBERS = QUICK_NUMBERS - {"acceleration"}
 
 
@@ -687,8 +687,8 @@ class Window(QMainWindow):
                 self.blade[key] = blade_details.number(label, lo, lo, hi, step, decimals, self.rebuild,
                                                        slider=key in QUICK_NUMBERS,
                                                        special_text=BLADE_VALUE_TEXT.get(key, ""))
-        self.blade["lift_head"] = blade_details.check("Lift head", changed=self.rebuild)
-        self.blade["sharpen_corners"] = blade_details.check("Line Segment Overcut", changed=self.rebuild)
+        self.blade["lift_head"] = blade_details.check("Line Segment Overcut", changed=self.rebuild)
+        self.blade["sharpen_corners"] = blade_details.check("Point Overcut", changed=self.rebuild)
         path_settings = advanced.group("Cut paths")
         for key, label, choices in BLADE_CHOICES:
             self.blade[key] = path_settings.choice(label, choices, changed=self.rebuild)

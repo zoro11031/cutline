@@ -133,9 +133,9 @@ class Job:
         s = self.settings
         tool = [f"holder {s.holder}"]
         if self.device.cameo3_on:
-            tool.append("head lift on" if s.lift_head or s.sharpen_corners else "head lift off")
+            tool.append("Line Segment Overcut on" if s.lift_head or s.sharpen_corners else "Line Segment Overcut off")
             if s.sharpen_corners:
-                tool.append(f"Line Segment Overcut {s.corner_start_mm:g}/{s.corner_end_mm:g} mm")
+                tool.append(f"Point Overcut {s.corner_start_mm:g}/{s.corner_end_mm:g} mm")
         if self.device.detects_tools:
             tool.append("automatic acceleration" if s.acceleration is None
                         else f"acceleration {s.acceleration}")

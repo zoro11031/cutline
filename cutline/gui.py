@@ -2150,9 +2150,9 @@ class Window(Adw.ApplicationWindow):
     def add_advanced_cut_settings(self, advanced):
         blade = Adw.PreferencesGroup(title="Blade details")
         self.r_diameter = _spin("Tool Offset (mm)", 0, 2.3, 0.9, 0.05, 2)
-        self.r_lift = _switch("Lift head", True)
-        self.r_corner_start = _spin("Start Extension (mm)", 0, 0.9, 0.1, 0.1, 1)
-        self.r_corner_end = _spin("End Extension (mm)", 0, 0.9, 0.1, 0.1, 1)
+        self.r_lift = _switch("Line Segment Overcut", True)
+        self.r_corner_start = _spin("Start Point Overcut (mm)", 0, 0.9, 0.1, 0.1, 1)
+        self.r_corner_end = _spin("End Point Overcut (mm)", 0, 0.9, 0.1, 0.1, 1)
         for row in (self.r_diameter, self.r_lift, self.r_corner_start, self.r_corner_end):
             blade.add(row)
         # Rarely changed, so here rather than in Cut Settings; Track Enhancing stays there.
@@ -2161,7 +2161,7 @@ class Window(Adw.ApplicationWindow):
                                                             self.on_changed)
         self.send_sliders["acceleration"], self.send_rows["acceleration"] = slider, row
         blade.add(row)
-        self.r_corners = Gtk.CheckButton(label="Line Segment Overcut", margin_start=12, margin_top=6,
+        self.r_corners = Gtk.CheckButton(label="Point Overcut", margin_start=12, margin_top=6,
                                          margin_bottom=6)
         self.r_corners.connect("notify::active", self.on_changed)
         blade.add(Adw.PreferencesRow(child=self.r_corners, activatable=False, selectable=False))
@@ -2548,7 +2548,7 @@ class Window(Adw.ApplicationWindow):
         for field, row in {
             "force": self.r_force, "speed": self.r_speed, "passes": self.r_passes, "depth": self.r_depth,
             "holder": self.r_holder, "acceleration": self.r_acceleration, "blade_diameter_mm": self.r_diameter,
-            "sharpen_corners": self.r_corners, "corner_start_mm": self.r_corner_start, "corner_end_mm": self.r_corner_end,
+            "lift_head": self.r_lift, "sharpen_corners": self.r_corners, "corner_start_mm": self.r_corner_start, "corner_end_mm": self.r_corner_end,
             "track_enhancing": self.r_track, "path_order": self.r_path_order, "pass_order": self.r_pass_order,
             "interior_first": self.r_interiors, "delicate_media": self.r_delicate, "overcut_mm": self.r_overcut,
             "software_overcut": self.r_software_overcut,
