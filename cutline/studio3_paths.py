@@ -25,6 +25,27 @@ class Outline:
     name: str
     closed: bool
     vertices: tuple[Vertex, ...]
+    stroke: str = ""   # "#rrggbb" line color, or "" where the record's style was not recognized
+    fill: str = ""     # "#rrggbb", or "" for none
+
+
+# Style offsets from a shape's properties block, as studio3_document writes them (docs/studio3-format.md).
+LINE_RGBA, FILL = 0x12, 0x6C
+
+
+def _hex(rgba):
+    if not all(math.isfinite(v) and 0 <= v <= 1 for v in rgba):
+        return ""
+    return "#" + "".join(f"{round(v * 255):02x}" for v in rgba[:3])
+
+
+def _style(data, properties, limit):
+    """(stroke, fill) from a shape's properties block, or ("", "") unless the fill marker is where Studio puts it."""
+    if properties + FILL + 17 > limit or data[properties + FILL - 7:properties + FILL] != b"rounded":
+        return "", ""
+    stroke = _hex(struct.unpack_from("<4f", data, properties + LINE_RGBA))
+    fill = _hex(struct.unpack_from("<4f", data, properties + FILL + 1)) if data[properties + FILL] == 1 else ""
+    return stroke, fill
 
 
 def _integer(data, offset, signed=False):
@@ -64,7 +85,7 @@ def _handle(data, offset, limit):
     return _vector(data, offset + 1, limit), offset + 9
 
 
-def _subpaths(data, offset, end, name):
+def _subpaths(data, offset, end, name, style=("", "")):
     if end - offset < 4:
         raise Studio3Error("Truncated Studio3 outline.")
     subpaths = _integer(data, offset, signed=True) + 1
@@ -90,7 +111,7 @@ def _subpaths(data, offset, end, name):
         if offset != stop:
             raise Studio3Error("Studio3 subpath size does not match its points.")
         if len(vertices) >= 2:
-            yield Outline(name, bool(closed), tuple(vertices))
+            yield Outline(name, bool(closed), tuple(vertices), *style)
     if offset != end:
         raise Studio3Error("Studio3 outline size does not match its subpaths.")
 
@@ -124,7 +145,7 @@ def _shape_outline(data, offset, root_end):
         return None
     if name and not name.isprintable():
         return None
-    return outline, name
+    return outline, name, _style(data, offset, root_end)
 
 
 def load_vectors(data):
@@ -148,9 +169,9 @@ def load_vectors(data):
     while marker != -1:
         shape = _shape_outline(data, marker, root_end)
         if shape is not None:
-            (start, end), name = shape
+            (start, end), name, style = shape
             if start not in outlines:
-                outlines[start] = tuple(_subpaths(data, start, end, name))
+                outlines[start] = tuple(_subpaths(data, start, end, name, style))
         marker = data.find(b"\x01", marker + 1, root_end)
     paths = tuple(path for start in sorted(outlines) for path in outlines[start])
     if not paths:
