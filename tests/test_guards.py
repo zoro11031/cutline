@@ -449,6 +449,39 @@ class TestJobRefusalFires(unittest.TestCase):
         self.assertTrue(any("mode='cross'" in e for e in j.blocked), j.blocked)
 
 
+class TestMarkZonesNeedRegistration(unittest.TestCase):
+    """A shape over a mark's corner zone stops a job that scans the marks, and only that job."""
+
+    BLOCK = "overlaps a registration-mark exclusion zone"
+
+    def test_a_card_over_a_mark_zone_is_refused_only_when_the_marks_are_scanned(self):
+        scanned = job_mod.build(bleed_mm=6.0)
+        self.assertTrue(any(self.BLOCK in reason for reason in scanned.blocked))
+        unscanned = job_mod.build(bleed_mm=6.0, registration=False)
+        self.assertEqual(unscanned.collisions, [])
+        self.assertEqual(unscanned.blocked, [])
+
+    def test_an_imported_shape_in_a_page_corner_cuts_with_registration_off(self):
+        import contextlib
+        import io
+        import tempfile
+        from cutline import cli
+        svg = ('<svg xmlns="http://www.w3.org/2000/svg" width="279.4mm" height="215.9mm" viewBox="0 0 279.4 215.9">'
+               '<rect x="4" y="4" width="40" height="30" fill="none" stroke="black" stroke-width="0.1"/></svg>')
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "corner.svg"
+            path.write_text(svg)
+            for extra, code, blocked in (([], 1, True), (["--no-registration"], 0, False)):
+                out = io.StringIO()
+                with self.subTest(extra=extra), contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+                    try:
+                        result = cli.main(["cut", "--from", str(path), "--dry-run", *extra])
+                    except SystemExit as stop:
+                        result = stop.code
+                    self.assertEqual(result, code)
+                    self.assertEqual(self.BLOCK in out.getvalue(), blocked)
+
+
 class TestUntestedMarkGeometry(unittest.TestCase):
     """Marks outside what Cutline sent before 2026-12-10 are allowed, with a warning
     wherever the job is described, and never a refusal by themselves."""

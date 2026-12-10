@@ -330,7 +330,9 @@ def build(sheet: str = config.DEFAULT_SHEET,
                            thickness_mm=thickness, pattern=pattern, insets_mm=mark_insets_mm, **shape)
     if mark_insets_mm and (mk.reg_width_mm <= 0 or mk.reg_length_mm <= 0):
         raise ValueError("The separate insets leave no room between the marks on this page.")
-    collisions = regmarks.collisions(grid, mk, bleed_mm=bleed_mm)
+    # A mark's corner zone is kept clear for the sensor. A job that does not scan the marks
+    # has nothing to keep clear, so a shape there does not stop it.
+    collisions = regmarks.collisions(grid, mk, bleed_mm=bleed_mm) if registration else []
     off = regmarks.off_sheet(grid, mk)
 
     # 3. the paths, minus any slot deliberately left empty
@@ -368,7 +370,7 @@ def build(sheet: str = config.DEFAULT_SHEET,
             mk = dataclasses.replace(mk, thickness_mm=thickness,
                                      ells=tuple(dataclasses.replace(ell, thickness=thickness)
                                                 for ell in mk.ells))
-        collisions = regmarks.collisions(grid, mk, bleed_mm=bleed_mm)
+        collisions = regmarks.collisions(grid, mk, bleed_mm=bleed_mm) if registration else []
         off = regmarks.off_sheet(grid, mk)
         off += imported_mode_errors(imported, mode)
         if registration:
