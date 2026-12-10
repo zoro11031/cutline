@@ -32,5 +32,21 @@ Writing:
               StencilCraft's MCP doc_open of that file answered
                 {"layers":3,"operations":2,"shapes":7,"warnings":[]}
 
+Features (written by StencilCraft itself, through its MCP interface, 2026-12-10):
+  features.stencilcraft  ../starter.stencilcraft opened with doc_open, then
+                         text_add "Cut me" (DejaVu Sans Book, 36 pt, anchor 15,120),
+                         text_add "Ab" (DejaVu Serif Bold, 48 pt, centred on 60,140),
+                         import_file of an 80 x 40 px PNG and image_set_bounds to 55,85 30 x 15 mm,
+                         one compound shape (a 30 mm square with a 14 mm square hole at 20,60, tool
+                         "tool2-outline") added to the JSON and loaded again, group_create "Inner"
+                         (shapes 1, 2) and "Outer" (shape 7 and group Inner), grid_set (12.5 mm,
+                         4 subdivisions, visible), snap_set (grid on, objects off, points on),
+                         and doc_save. StencilCraft wrote the file.
+  Checked: Cutline opens it in Design and saves it back; StencilCraft's doc_open of the result
+  reports no warnings and its "run --export" SVG has the same paths as the original's.
+  Text edited in Cutline and saved: StencilCraft's doc_open reports no warnings, but its
+  text_edit refuses to lay it out again ("shape 4 was edited as a path since its text was laid
+  out"), because the outline is Cutline's layout, not StencilCraft's.
+
 If the writer changes what it writes for that design, native.svg must be made
 again with the commands above; it cannot be edited by hand.

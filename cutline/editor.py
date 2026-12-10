@@ -16,6 +16,7 @@ from .design_tools import (ALIGNMENT_ROWS, CLICK_PATH_TOOLS, COMMAND_ICONS, OBJE
                            HANDLE_ROTATE_MODES, HANDLE_SCALE_MODES, RotationHandle, constrain_angle, contextual_hint, radius_at, radius_handle,
                            rotation_handle, scale_from_corner, segment_measurement, stretch_factor)
 from .desktop_help import CONTROL_HELP
+from . import gtk_kerf, gtk_stencilcraft
 from .editor_canvas import DesignCanvas, draw_strokes
 from .editor_model import (ACTIONS, ALIGNMENTS,
                            History, Registration, Shape,
@@ -1124,6 +1125,7 @@ class DesignWorkspace:
                                         regmarks.MAX_THICKNESS_MM, 1, step=0.05)
         for spin in (self.mark_inset, self.mark_length, self.mark_thickness, *self.side_insets):
             spin.connect('value-changed', self.change_registration)
+        self.kerf_panel = gtk_kerf.KerfPanel(self, inspector)
         self.heading(inspector, 'Canvas')
         state = self._ui_state
         self.show_grid = self.view_toggle(inspector, 'Show Paper Grid', state['grid'], 'grid')
@@ -2712,6 +2714,7 @@ class DesignWorkspace:
             spin.get_parent().set_visible(reg.insets_mm is not None)
         self.mark_length.set_value(reg.length_mm)
         self.mark_thickness.set_value(reg.thickness_mm)
+        self.kerf_panel.sync()
         self.loading = previous
 
     def refresh_status(self):
@@ -4004,6 +4007,7 @@ class DesignWorkspace:
         def replace_project(project, details=''):
             def confirmed():
                 self.replace_document(project, path if native_project else None, path.name)
+                gtk_stencilcraft.opened(self, path)
                 self.remember_design(path)
                 notice = design_text.unavailable_fonts(project) or details
                 if notice:
@@ -4140,7 +4144,7 @@ class DesignWorkspace:
                 self.show_message(f'Choose the full name {path.name} to confirm replacement.', level='warning')
                 return
         try:
-            notes = editor_model.save_design(path, self.project)
+            notes = gtk_stencilcraft.save_design(self, path)
         except (OSError, ValueError) as error:
             self.show_message(f'Could not save {path.name}. {error}', level='warning')
             return
@@ -4160,6 +4164,9 @@ class DesignWorkspace:
                                   '*.ai', '*.AI', '*.eps', '*.EPS', '*.stencilcraft', '*.STENCILCRAFT', *images))
 
     def import_art_path(self, path):
+        if gtk_stencilcraft.import_design(self, path):
+            return
+
         def opened(drawing):
             shapes, details = editor_model.editable_import(drawing)
             start = len(self.project.shapes)

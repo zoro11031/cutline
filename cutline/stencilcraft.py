@@ -328,6 +328,7 @@ class Document:
     groups: list            # each a list of shape ids, nested groups flattened
     extension: dict
     notes: list             # what reading the Cutline extension found wrong
+    group_ids: list = dataclasses.field(default_factory=list)   # the StencilCraft id of each of `groups`
 
     def layers_of(self, ident):
         return [i for i, layer in enumerate(self.layers) if ident in layer.members]
@@ -445,13 +446,16 @@ def read(path, data=None) -> Document:
             raise _damaged(f"{where} is not a horizontal or vertical guide")
         guide_list.append(("h" if guide["axis"] == "horizontal" else "v", _mm(guide, "position_mm", where)))
 
-    group_list = _groups(groups, store)
+    group_pairs = _groups(groups, store)
+    group_list = [members for _ident, members in group_pairs]
     for index, image in enumerate(images):
         if not isinstance(image, dict):
             raise _damaged(f"image {index + 1} is not an object")
     extension, notes = _extension(document.get(EXTENSION_KEY), store)
-    return Document(document, width, height, kerf_mm, kerf_apply, layer_list, op_list, order, page_rects,
-                    setup, images, guide_list, group_list, extension, notes)
+    doc = Document(document, width, height, kerf_mm, kerf_apply, layer_list, op_list, order, page_rects,
+                   setup, images, guide_list, group_list, extension, notes)
+    doc.group_ids = [ident for ident, _members in group_pairs]
+    return doc
 
 
 def _groups(groups, store):
@@ -494,7 +498,7 @@ def _groups(groups, store):
                 elif kind == "group":
                     stack.append(value)
         if shapes:
-            out.append(sorted(dict.fromkeys(shapes), key=lambda i: store[i].index))
+            out.append((ident, sorted(dict.fromkeys(shapes), key=lambda i: store[i].index)))
     return out
 
 
@@ -626,6 +630,10 @@ def load(path, tolerance: float = CHORD_TOLERANCE_MM, *, kerf=None, data=None) -
             left_out[d.out] = left_out.get(d.out, 0) + 1
             continue
         contours = d.contours
+        if d.shape.send in ("tool1-outline", "tool2-outline") and len(contours) > 1:
+            # StencilCraft's outline-only tool assignment: the contours inside are not cut.
+            depths = _depths([pts for pts, _closed in contours])
+            contours = [c for c, depth in zip(contours, depths) if depth % 2 == 0 or not c[1]]
         if kerf_width and d.kind == "cut":
             contours = kerf_mod.compensate(contours, kerf_width, join, limit)
             compensated += 1
@@ -691,8 +699,8 @@ def _unused(doc, decisions):
         out.append(f"{_plural(len(doc.images), 'placed image')} not imported; StencilCraft never cuts images.")
     outline = sum(1 for d in decisions if not d.out and d.shape.send in ("tool1-outline", "tool2-outline"))
     if outline:
-        out.append(f"{_plural(outline, 'shape')} set to cut only their outer outline in StencilCraft; "
-                   "Cutline cuts every contour of them.")
+        out.append(f"{_plural(outline, 'shape')} set to cut only their outer outline in StencilCraft: "
+                   "the contours inside them are not cut, as StencilCraft does.")
     texts = sum(1 for d in decisions if not d.out and d.shape.text is not None)
     if texts:
         out.append(f"{_plural(texts, 'text object')} imported as their outlines.")
@@ -774,6 +782,126 @@ def _path_shape(sub, editor_model):
     return editor_model.Shape("Path", x, y, w, h, points=points, closed=closed, handles=normalized)
 
 
+TEXT_TOLERANCE_MM = 0.1    # Cutline's own outline of a text must land this close to StencilCraft's
+_STYLES = {"regular": (False, False), "book": (False, False), "normal": (False, False), "roman": (False, False),
+           "medium": (False, False), "bold": (True, False), "italic": (False, True), "oblique": (False, True),
+           "bold italic": (True, True), "bold oblique": (True, True)}
+
+
+def _depths(rings):
+    """How many of the other rings each ring lies inside: odd is a hole."""
+    from .kerf import _inside
+    return [sum(1 for j, other in enumerate(rings) if j != i and len(other) >= 3 and all(_inside(p, other) for p in ring))
+            for i, ring in enumerate(rings)]
+
+
+def _gap(a, b):
+    """Largest distance from a vertex of either set of rings to the other's outline."""
+    def segment(p, s, e):
+        dx, dy = e[0] - s[0], e[1] - s[1]
+        length = dx * dx + dy * dy
+        t = 0 if length == 0 else max(0, min(1, ((p[0] - s[0]) * dx + (p[1] - s[1]) * dy) / length))
+        return math.hypot(p[0] - s[0] - t * dx, p[1] - s[1] - t * dy)
+
+    def directed(points, rings):
+        segments = [(r[i], r[(i + 1) % len(r)]) for r in rings for i in range(len(r))]
+        cell = 2.0
+        grid = {}
+        for k, (s, e) in enumerate(segments):
+            for gx in range(int(min(s[0], e[0]) // cell) - 1, int(max(s[0], e[0]) // cell) + 2):
+                for gy in range(int(min(s[1], e[1]) // cell) - 1, int(max(s[1], e[1]) // cell) + 2):
+                    grid.setdefault((gx, gy), []).append(k)
+        worst = 0.0
+        for p in points:
+            near = grid.get((int(p[0] // cell), int(p[1] // cell)))
+            worst = max(worst, min(segment(p, *segments[k]) for k in near) if near
+                        else min(segment(p, s, e) for s, e in segments))
+        return worst
+    return max(directed([p for r in a for p in r], b), directed([p for r in b for p in r], a))
+
+
+def _text_spec(text):
+    """StencilCraft's live text as Cutline's TextSpec, or (None, why not)."""
+    from . import editor_model
+    unsupported = [name for name, bad in (
+        ("text on a curve or path", text.get("flow") not in (None, {"kind": "straight"})),
+        ("letter nudges", bool(text.get("letters"))), ("vertical text", text.get("vertical") is True),
+        ("underline", text.get("underline") is True), ("weld", text.get("weld") is True),
+        ("kerning off", text.get("kerning") is False),
+        ("a turn or scale since layout", text.get("transform") not in (None, [1, 0, 0, 1, 0, 0])),
+        ("justified lines", text.get("alignment", "left") not in ("left", "centre", "center", "right"))) if bad]
+    if unsupported:
+        return None, "it uses " + ", ".join(unsupported) + ", which Cutline's text does not do"
+    font = text.get("font") if isinstance(text.get("font"), dict) else {}
+    style = str(font.get("style", "Regular")).strip().lower()
+    if style not in _STYLES or not isinstance(font.get("family"), str) or not isinstance(text.get("text"), str):
+        return None, f"its font style {font.get('style')!r} has no Cutline equivalent"
+    size, spacing, lines = text.get("size"), text.get("letter_spacing", 0), text.get("line_spacing", 100)
+    wrap = text.get("wrap_width_mm") or 0
+    if not all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+               for v in (size, spacing, lines, wrap)):
+        return None, "its size or spacing is not a number"
+    bold, italic = _STYLES[style]
+    spec = editor_model.TextSpec(text["text"], font["family"], size * 25.4 / 72, bold, italic,
+                                 {"centre": "center"}.get(text.get("alignment", "left"), text.get("alignment", "left")),
+                                 char_spacing=100 + spacing, line_spacing=lines, wrap_mm=wrap)
+    if not editor_model.valid_text(spec):
+        return None, "its size or spacing is outside what Cutline's text allows"
+    return spec, ""
+
+
+def _text_shape(shape, rings):
+    """An editable Cutline text in the outline's place, or (None, why not): only when
+    Cutline's own outline of the same text lands on StencilCraft's within TEXT_TOLERANCE_MM."""
+    from . import design_text
+    spec, why = _text_spec(shape.text)
+    if spec is None:
+        return None, why
+    stored = [tuple(r) for r in rings if len(set(r)) >= 3]
+    if not stored:
+        return None, "it has no outline"
+    try:
+        rendered = design_text._flattened(spec)
+        made = design_text.shape(spec, 0, 0)
+    except ValueError as error:
+        return None, str(error)
+    sx, sy = min(x for r in stored for x, _ in r), min(y for r in stored for _, y in r)
+    rx, ry = min(x for r in rendered for x, _ in r), min(y for r in rendered for _, y in r)
+    moved = [tuple((x - rx + sx, y - ry + sy) for x, y in r) for r in rendered]
+    off = _gap(stored, moved)
+    if off > TEXT_TOLERANCE_MM:
+        return None, f"Cutline's outline of it is {off:.2f} mm off StencilCraft's (more than {TEXT_TOLERANCE_MM:g} mm)"
+    return dataclasses.replace(made, x=sx, y=sy), ""
+
+
+def _image_shapes(doc, notes):
+    """Placed images as Cutline placed images (never cut), and the ones Cutline cannot show."""
+    from . import editor_model, sticker_assets
+    shapes, failed = [], []
+    for image in doc.images:
+        label = image.get("name") if isinstance(image.get("name"), str) and image.get("name").strip() else "an image"
+        try:
+            frame = [image.get(k) for k in ("x_mm", "y_mm", "width_mm", "height_mm")]
+            if not all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) for v in frame) \
+                    or frame[2] <= 0 or frame[3] <= 0:
+                raise ValueError("its place or size is not usable")
+            if not all(editor_model._number(v) for v in frame):
+                raise ValueError("it lies outside Design's 1,000 mm workspace")
+            if not isinstance(image.get("png_base64"), str):
+                raise ValueError("it has no pixels")
+            sticker = sticker_assets.Sticker(image["png_base64"], label[:255])
+            # Decoded within sticker_assets' bounds: one PNG frame, at most 3,200 px a side.
+            sticker.validate()
+        except ValueError as error:
+            failed.append(image)
+            notes.append(f"Image {label[:60]!r} is not shown: {error}. It is kept for saving back to StencilCraft.")
+            continue
+        shape = editor_model.Shape("Sticker", *map(float, frame), sticker=sticker, action="None")
+        kept = {"image": {k: v for k, v in image.items() if k != "png_base64"}, "fp": [_fingerprint(shape)]}
+        shapes.append(dataclasses.replace(shape, extra=json.dumps(kept, separators=(",", ":"))))
+    return shapes, failed
+
+
 def to_project(path, data=None):
     """The document as a Cutline design, and a note of what was mapped or kept aside.
 
@@ -781,7 +909,9 @@ def to_project(path, data=None):
     curves stay curves where an object has one contour; objects with several
     contours become compound paths (their exact curves are kept aside and
     written back if they are not reshaped); passes StencilCraft would not send,
-    or that a blade should not cut, come in as None (not cut)."""
+    or that a blade should not cut, come in as None (not cut). Placed images
+    become placed images, and live text editable text where Cutline draws it the
+    same."""
     from . import editor_model, kerf as kerf_mod
     doc = read(path, data)
     if not all(1 <= v <= editor_model.SHAPE_LIMIT for v in (doc.width, doc.height)):
@@ -791,40 +921,66 @@ def to_project(path, data=None):
     group_of = {ident: number for number, members in enumerate(doc.groups, 1) for ident in members}
     next_group = len(doc.groups) + 1
     layer_names = _layer_names(doc, notes)
-    shapes, flattened, skipped, open_split, outline, wide = [], 0, 0, 0, 0, 0
+    shapes, failed_images = _image_shapes(doc, notes)
+    flattened = skipped = open_split = outline = wide = texts = 0
+    text_notes = []
     for d in decisions:
         s = d.shape
-        subs = [sub for n, sub in enumerate(_subpaths(s.elements)) if n not in s.hidden_contours]
-        made = []
-        if len(subs) == 1:
+        pairs = [(sub, c) for n, (sub, c) in enumerate(zip(
+            [sub for n, sub in enumerate(_subpaths(s.elements)) if n not in s.hidden_contours], d.contours))
+            if len(set(c[0])) >= (3 if c[1] else 2)]
+        subs, contours = [p[0] for p in pairs], [p[1] for p in pairs]
+        made, roles = [], []
+        if s.text is not None and contours and all(closed for _pts, closed in contours):
+            text_shape, why = _text_shape(s, [pts for pts, _closed in contours])
+            if text_shape is not None:
+                made, roles = [text_shape], ["all"]
+                texts += 1
+            else:
+                text_notes.append(f"text {s.text.get('text', '')[:30]!r} stays an outline: {why}")
+        if made:
+            pass
+        elif s.send in ("tool1-outline", "tool2-outline") and len(contours) > 1 \
+                and all(closed for _pts, closed in contours):
+            # Outline only: the holder cuts the outer outline; the contours inside are not cut.
+            depths = _depths([pts for pts, _closed in contours])
+            for role, keep in (("outer", lambda depth: depth % 2 == 0), ("inner", lambda depth: depth % 2 == 1)):
+                rings = [pts for (pts, _closed), depth in zip(contours, depths) if keep(depth)]
+                if rings:
+                    made.append(editor_model.compound_shape(tuple(rings)))
+                    roles.append(role)
+            outline += 1
+            flattened += 1
+        elif len(subs) == 1:
             made = [_path_shape(subs[0], editor_model)]
             if made[0] == "flatten":
-                pts, closed = d.contours[0]
+                pts, closed = contours[0]
                 made = [editor_model.shape_from_path(CutPath(tuple(pts), closed))]
                 flattened += 1
+            roles = ["all"]
         elif subs:
-            rings = [pts for pts, closed in d.contours if closed and len(set(pts)) >= 3]
-            if len(rings) == len(d.contours):
+            if all(closed for _pts, closed in contours):
                 try:
-                    made = [editor_model.compound_shape(tuple(rings))]
+                    made = [editor_model.compound_shape(tuple(pts for pts, _closed in contours))]
                 except ValueError:
                     made = []
                 flattened += 1
+                roles = ["all"]
             else:
                 made = [_path_shape(sub, editor_model) for sub in subs]
                 made = [m if m != "flatten" else editor_model.shape_from_path(CutPath(tuple(c[0]), c[1]))
-                        for m, c in zip(made, d.contours)]
+                        for m, c in zip(made, contours)]
+                roles = [f"contour {n}" for n in range(len(made))]
                 open_split += 1
-        made = [m for m in made if m is not None]
-        if not made:
+        kept_made = [(m, r) for m, r in zip(made, roles) if m is not None]
+        if not kept_made:
             skipped += 1
             continue
+        made, roles = [m for m, _r in kept_made], [r for _m, r in kept_made]
         production = s.production
         stroke_width = production.get("stroke_width_mm") or 0.0
         if stroke_width > 5:
             wide += 1
-        if s.send in ("tool1-outline", "tool2-outline"):
-            outline += 1
         group = group_of.get(s.id)
         if group is None and len(made) > 1:
             group, next_group = next_group, next_group + 1
@@ -843,12 +999,13 @@ def to_project(path, data=None):
             if not p.get("angle_deg") and editor_model.valid_pattern(candidate):
                 pattern = (candidate[0], float(candidate[1]))
         built = []
-        for m in made:
+        for m, role in zip(made, roles):
+            inner = role == "inner"
             m = dataclasses.replace(
                 m, visible=not s.hidden, locked=s.locked, stroke=s.stroke, fill=fill,
-                line_width_mm=min(float(stroke_width), 5.0), action=d.action, holder=d.holder,
-                layer=layer_names.get(d.layer, ""), group=group, gradient=gradient, pattern=pattern,
-                name=doc.extension["names"].get(s.id, ""))
+                line_width_mm=min(float(stroke_width), 5.0), action="None" if inner else d.action,
+                holder=None if inner else d.holder, layer=layer_names.get(d.layer, ""), group=group,
+                gradient=gradient, pattern=pattern, name=doc.extension["names"].get(s.id, ""))
             built.append(m)
         kept = {"id": s.id, "fp": [_fingerprint(m) for m in built], "path": s.path}
         if d.kind:
@@ -862,17 +1019,21 @@ def to_project(path, data=None):
         others = [doc.layers[i].name for i in doc.layers_of(s.id)][1:]
         if others:
             kept["layers"] = others
-        extra = json.dumps(kept, separators=(",", ":"))
-        shapes.extend(dataclasses.replace(m, extra=extra) for m in built)
+        shapes.extend(dataclasses.replace(m, extra=json.dumps(dict(kept, part=n), separators=(",", ":")))
+                      for n, m in enumerate(built))
+    kept_doc = {key: doc.raw[key] for key in ("operations", "board-setup", "pages", "meta", "grid", "snap", "groups")
+                if key in doc.raw}
+    if failed_images:
+        kept_doc["images"] = failed_images
+    if doc.groups:
+        kept_doc["group-ids"] = doc.group_ids
     project = editor_model.Project(
         doc.width, doc.height, tuple(shapes), guides=tuple(doc.guides),
         layers=_project_layers(doc, layer_names, decisions, notes),
         kerf=editor_model.Kerf(doc.kerf_mm, doc.kerf_apply, doc.extension["kerf"].get("join", kerf_mod.DEFAULT_JOIN),
                                doc.extension["kerf"].get("limit", kerf_mod.DEFAULT_LIMIT))
         if doc.kerf_mm > 0 or doc.kerf_apply or doc.extension["kerf"] else None,
-        extra=json.dumps({key: doc.raw[key] for key in ("operations", "board-setup", "pages", "meta", "grid", "snap",
-                                                        "images", "groups") if key in doc.raw},
-                         separators=(",", ":")))
+        extra=json.dumps(kept_doc, separators=(",", ":")))
     actions = {}
     for d in decisions:
         if d.kind and d.action == "None":
@@ -895,8 +1056,8 @@ def to_project(path, data=None):
     if skipped:
         notes.append(f"{_plural(skipped, 'shape')} with no length or area left out.")
     if outline:
-        notes.append(f"{_plural(outline, 'shape')} set to cut only their outline in StencilCraft use that tool "
-                     "holder for every contour here.")
+        notes.append(f"{_plural(outline, 'shape')} set to cut only their outer outline in StencilCraft came in as "
+                     "the outline, cut with its tool holder, grouped with the contours inside it, set not to cut.")
     if wide:
         notes.append(f"{_plural(wide, 'line width')} over 5 mm shown at 5 mm; the width is kept for StencilCraft.")
     if project.kerf is not None:
@@ -906,12 +1067,16 @@ def to_project(path, data=None):
     if doc.setup.get("mirror") is True:
         notes.append("The StencilCraft board is set to cut mirrored; Design shows it unmirrored and the setting "
                      "is kept for StencilCraft.")
-    texts = sum(1 for d in decisions if d.shape.text is not None)
     if texts:
-        notes.append(f"{_plural(texts, 'text object')} came in as outlines; the text is kept for StencilCraft.")
-    kept = [label for key, label in (("images", "placed images"), ("pages", "extra pages"), ("meta", "title and notes"),
-                                     ("grid", "grid"), ("snap", "snap settings"), ("board-setup", "board setup"))
-            if doc.raw.get(key)]
+        notes.append(f"{_plural(texts, 'text object')} came in as editable text: Cutline's own outline of each "
+                     f"lands within {TEXT_TOLERANCE_MM:g} mm of StencilCraft's.")
+    for line in text_notes:
+        notes.append(line[0].upper() + line[1:] + "; the text is kept for StencilCraft.")
+    images = len(doc.images) - len(failed_images)
+    if images:
+        notes.append(f"{_plural(images, 'placed image')} came in as placed (printed, never cut) images.")
+    kept = [label for key, label in (("pages", "extra pages"), ("meta", "title and notes"),
+                                     ("board-setup", "board setup")) if doc.raw.get(key)]
     if kept:
         notes.append("Kept for saving back to StencilCraft, not shown in Design: " + ", ".join(kept) + ".")
     changed = [op.name for op in doc.operations if set(op.changed) - {"passes"}]
@@ -929,6 +1094,53 @@ def layer_project(path, data=None):
     notes = []
     names = _layer_names(doc, notes)
     return editor_model.Project(doc.width, doc.height, (), layers=_project_layers(doc, names, decide(doc), notes))
+
+
+def view_settings(project):
+    """The grid and snap settings a design opened from StencilCraft carries, in Cutline's
+    terms: spacing (0.5 to 100 mm), divisions (1 to 10), style, shown; snap to grid,
+    smart snapping. Empty for a design that carries none."""
+    try:
+        kept = json.loads(project.extra) if project.extra else {}
+    except ValueError:
+        return {}
+    out = {}
+    grid = kept.get("grid") if isinstance(kept, dict) else None
+    if isinstance(grid, dict):
+        spacing = grid.get("spacing_mm")
+        divisions = grid.get("subdivisions")
+        if isinstance(spacing, (int, float)) and not isinstance(spacing, bool) and math.isfinite(spacing):
+            out["spacing"] = min(100.0, max(0.5, float(spacing)))
+        if isinstance(divisions, int) and not isinstance(divisions, bool):
+            out["divisions"] = min(10, max(1, divisions))
+        out["style"] = "isometric" if grid.get("isometric") is True else "square"
+        out["shown"] = grid.get("visible") is True
+    snap = kept.get("snap") if isinstance(kept, dict) else None
+    if isinstance(snap, dict):
+        out["snap"] = snap.get("grid") is True
+        out["smart"] = snap.get("objects", True) is not False
+    return out
+
+
+def with_view(project, *, spacing, divisions, style, shown, snap, smart):
+    """The design with Design's grid and snap settings in what it writes to StencilCraft.
+    StencilCraft's own snap settings Cutline has no control for stay as they were."""
+    try:
+        kept = json.loads(project.extra) if project.extra else {}
+    except ValueError:
+        kept = {}
+    if not isinstance(kept, dict):
+        kept = {}
+    grid = dict(kept.get("grid") or {}) if isinstance(kept.get("grid"), dict) else {}
+    grid.update(spacing_mm=float(spacing), subdivisions=int(divisions), visible=bool(shown))
+    if style == "isometric":
+        grid["isometric"] = True
+    else:
+        grid.pop("isometric", None)
+    snap_settings = dict(kept.get("snap") or {}) if isinstance(kept.get("snap"), dict) else {}
+    snap_settings.update(grid=bool(snap), objects=bool(smart))
+    kept.update(grid=grid, snap=snap_settings)
+    return dataclasses.replace(project, extra=json.dumps(kept, separators=(",", ":")))
 
 
 def _layer_names(doc, notes):
@@ -1078,6 +1290,56 @@ def shape_path(shape):
     return out
 
 
+def _live_text(shape, extra, notes):
+    """A Cutline text as StencilCraft live text, anchored as StencilCraft anchors it (the first
+    line's baseline at its alignment point), or None, saying why, when it cannot be."""
+    from . import design_text
+    spec = shape.text
+    if spec.path or shape.rotation or shape.flip_x or shape.flip_y:
+        notes.append(f"Text {spec.value[:30]!r} is written as its outline: StencilCraft's text cannot be set on a "
+                     "path, turned or flipped the way Cutline's is.")
+        return None
+    try:
+        dx, dy, width, height = design_text.anchor(spec)
+    except ValueError as error:
+        notes.append(f"Text {spec.value[:30]!r} is written as its outline: {error}")
+        return None
+    if abs(width - shape.width) > TEXT_TOLERANCE_MM or abs(height - shape.height) > TEXT_TOLERANCE_MM:
+        notes.append(f"Text {spec.value[:30]!r} is written as its outline: it was resized after it was typed.")
+        return None
+    original = extra.get("text") if isinstance(extra.get("text"), dict) else {}
+    font = original.get("font") if isinstance(original.get("font"), dict) else {}
+    style = font.get("style") if font.get("family") == spec.family and \
+        _STYLES.get(str(font.get("style", "")).strip().lower()) == (spec.bold, spec.italic) else \
+        {(False, False): "Regular", (True, False): "Bold", (False, True): "Italic", (True, True): "Bold Italic"}[
+            (spec.bold, spec.italic)]
+    out = {"text": spec.value, "font": {"family": spec.family, "style": style},
+           "size": round(spec.size_mm * 72 / 25.4, 9), "x": round(shape.x + dx, 9), "y": round(shape.y + dy, 9),
+           "alignment": {"center": "centre"}.get(spec.align, spec.align),
+           "letter_spacing": spec.char_spacing - 100, "line_spacing": spec.line_spacing, "kerning": True}
+    if spec.wrap_mm:
+        out["wrap_width_mm"] = spec.wrap_mm
+    return out
+
+
+def _image_entry(shape, extra, unchanged, notes):
+    """A placed image as StencilCraft's placed image, at its place and size."""
+    import base64
+    sticker = shape.sticker
+    image = sticker.image()
+    entry = dict(extra.get("image")) if unchanged and isinstance(extra.get("image"), dict) else {}
+    entry.pop("original_png_base64", None) if not unchanged else None
+    if shape.rotation or shape.flip_x or shape.flip_y:
+        notes.append(f"Image {sticker.name[:40]!r} is written upright at its box: StencilCraft's placed images "
+                     "do not turn or flip.")
+    if any(sticker.effects):
+        notes.append(f"Image {sticker.name[:40]!r} is written with its image effects applied.")
+    png = sticker.png if not any(sticker.effects) else base64.b64encode(sticker.png_bytes()).decode("ascii")
+    entry.update(name=sticker.name, x_mm=float(shape.x), y_mm=float(shape.y), width_mm=float(shape.width),
+                 height_mm=float(shape.height), width_px=image.width, height_px=image.height, png_base64=png)
+    return entry
+
+
 def document(project):
     """The StencilCraft document for a Cutline design, and what could not be carried."""
     from . import editor_model
@@ -1090,15 +1352,38 @@ def document(project):
     shapes, names, images = [], {}, []
     groups = {}
     ops = {}            # (layer, kind) -> [ids]
-    for number, shape in enumerate(project.shapes, 1):
-        extra = {}
-        if shape.extra:
-            try:
-                extra = json.loads(shape.extra)
-            except ValueError:
-                extra = {}
-        unchanged = (isinstance(extra.get("fp"), list) and len(extra["fp"]) == 1
-                     and extra["fp"][0] == _fingerprint(shape) and isinstance(extra.get("path"), list))
+    extras = []
+    for shape in project.shapes:
+        try:
+            extra = json.loads(shape.extra) if shape.extra else {}
+        except ValueError:
+            extra = {}
+        extras.append(extra if isinstance(extra, dict) else {})
+    # An object split into several (an outline-only shape, mixed contours) is written back
+    # whole when every part is there and none was reshaped.
+    parts = {}
+    for index, (shape, extra) in enumerate(zip(project.shapes, extras)):
+        if isinstance(extra.get("id"), int) and isinstance(extra.get("part"), int) and isinstance(extra.get("fp"), list):
+            parts.setdefault(extra["id"], []).append(index)
+    whole = set()
+    for ident, indices in parts.items():
+        fps = extras[indices[0]]["fp"]
+        if len(indices) == len(fps) and sorted(extras[i]["part"] for i in indices) == list(range(len(fps))) \
+                and all(extras[i]["fp"][extras[i]["part"]] == _fingerprint(project.shapes[i]) for i in indices):
+            whole.add(ident)
+    original_to_new = {}
+    for index, (shape, extra) in enumerate(zip(project.shapes, extras)):
+        ident = extra.get("id")
+        unchanged = ident in whole and isinstance(extra.get("path"), list)
+        if shape.sticker is not None and not shape.contours:
+            image_unchanged = isinstance(extra.get("fp"), list) and extra["fp"][:1] == [_fingerprint(shape)]
+            images.append(_image_entry(shape, extra, image_unchanged, notes))
+            continue
+        if unchanged and ident in original_to_new:
+            continue        # the other parts of an object already written whole
+        number = len(shapes) + 1
+        if ident is not None:
+            original_to_new.setdefault(ident, number)
         item = {"id": number, "path": extra["path"] if unchanged else shape_path(shape)}
         if not shape.visible:
             item["hidden"] = True
@@ -1115,6 +1400,10 @@ def document(project):
                     production[key] = leftover[key]
             if isinstance(extra.get("text"), dict):
                 item["text"] = extra["text"]
+        elif shape.text is not None and shape.kind == "Text":
+            live = _live_text(shape, extra, notes)
+            if live is not None:
+                item["text"] = live
         if shape.stroke:
             production["line_color"] = shape.stroke
         if shape.fill:
@@ -1134,7 +1423,7 @@ def document(project):
             production["fill_pattern"] = leftover["fill_pattern"]
         if shape.holder:
             outline = leftover.get("send") in ("tool1-outline", "tool2-outline") and \
-                leftover["send"].startswith(f"tool{shape.holder}")
+                leftover["send"].startswith(f"tool{shape.holder}") and unchanged
             production["send"] = f"tool{shape.holder}" + ("-outline" if outline else "")
         elif leftover.get("send") == "ignore":
             production["send"] = "ignore"
@@ -1156,8 +1445,9 @@ def document(project):
             ops.setdefault((layer_name, kind), []).append(number)
         if shape.group is not None:
             groups.setdefault(shape.group, []).append(number)
-        if shape.sticker is not None:
-            notes.append(f"The image of {shape.name or 'a traced image'} is not written; only its outline is.")
+    new_to_original = {}
+    for ident, number in original_to_new.items():
+        new_to_original.setdefault(number, ident)
     by_layer = {layer.name: layer for layer in layers}
     preserved_ops = [op for op in kept.get("operations", []) if isinstance(op, dict)]
     operations = []
@@ -1168,8 +1458,9 @@ def document(project):
                 continue
             name = layer.name if kind == "cut" else f"{layer.name} {kind}"
             op = {"id": len(operations) + 1, "name": name, "kind": kind, "members": members}
-            match = next((p for p in preserved_ops if p.get("kind") == kind and set(members) & set(
-                _original_ids(project, p.get("members", []))) and isinstance(p.get("settings"), dict)), None)
+            match = next((p for p in preserved_ops if p.get("kind") == kind and isinstance(p.get("settings"), dict)
+                          and set(members) & {original_to_new[m] for m in p.get("members", [])
+                                              if isinstance(m, int) and m in original_to_new}), None)
             settings = dict(match["settings"]) if match else {}
             passes = dict(layer.overrides).get("passes")
             if passes:
@@ -1192,9 +1483,9 @@ def document(project):
            "layers": [dict({"name": layer.name, "visible": layer.visible, "members": home.get(layer.name, [])},
                            **({"locked": True} if layer.locked else {})) for layer in layers],
            "operations": operations, "shapes": shapes}
-    if groups:
-        doc["groups"] = [{"id": i, "children": [{"shape": m} for m in members]}
-                         for i, members in enumerate(groups.values(), 1)]
+    written_groups = _write_groups(groups, kept, original_to_new, new_to_original)
+    if written_groups:
+        doc["groups"] = written_groups
     if project.guides:
         doc["guides"] = [{"axis": "horizontal" if axis == "h" else "vertical", "position_mm": float(pos)}
                          for axis, pos in project.guides]
@@ -1202,12 +1493,10 @@ def document(project):
         if key in kept:
             doc[key] = kept[key]
     next_id = len(shapes) + 1
-    for image in kept.get("images", []):
-        if isinstance(image, dict):
-            images.append(dict(image, id=next_id))
-            next_id += 1
-    if images:
-        doc["images"] = images
+    for image in [*images, *(i for i in kept.get("images", []) if isinstance(i, dict))]:
+        images_out = doc.setdefault("images", [])
+        images_out.append(dict(image, id=next_id))
+        next_id += 1
     doc["next-shape-id"] = next_id
     extension = {}
     if names:
@@ -1227,18 +1516,49 @@ def document(project):
     return doc, notes
 
 
-def _original_ids(project, members):
-    """The ids a design's objects had in the StencilCraft document they came from, mapped
-    to their place in the design now (ids are renumbered when written)."""
-    now = {}
-    for number, shape in enumerate(project.shapes, 1):
-        try:
-            ident = json.loads(shape.extra).get("id") if shape.extra else None
-        except ValueError:
-            ident = None
-        if ident is not None:
-            now.setdefault(ident, number)
-    return [now[m] for m in members if isinstance(m, int) and m in now]
+def _write_groups(groups, kept, original_to_new, new_to_original):
+    """Cutline's flat groups as StencilCraft groups. A group whose members are exactly those
+    of a group it came from is written as that group was: its name and nested groups."""
+    raw = {g["id"]: g for g in kept.get("groups", []) if isinstance(g, dict) and isinstance(g.get("id"), int)
+           and not isinstance(g.get("id"), bool)}
+    outer = [i for i in kept.get("group-ids", []) if i in raw]
+
+    def subtree(gid, seen):
+        if gid in seen or gid not in raw:
+            return [], []
+        seen.add(gid)
+        shapes, groups_ = [], [gid]
+        for child in raw[gid].get("children", []):
+            if isinstance(child, dict) and isinstance(child.get("shape"), int):
+                shapes.append(child["shape"])
+            elif isinstance(child, dict) and isinstance(child.get("group"), int):
+                more_shapes, more_groups = subtree(child["group"], seen)
+                shapes += more_shapes
+                groups_ += more_groups
+        return shapes, groups_
+
+    out, used = [], set(raw)
+    next_id = max(used, default=0) + 1
+    for number, members in groups.items():
+        gid = outer[number - 1] if isinstance(number, int) and 0 < number <= len(outer) else None
+        if gid is not None:
+            shapes, ids = subtree(gid, set())
+            if shapes and all(s in original_to_new for s in shapes) and \
+                    {original_to_new[s] for s in shapes} == set(members):
+                for group_id in ids:
+                    entry = {k: v for k, v in raw[group_id].items() if k != "children"}
+                    entry["children"] = [{"shape": original_to_new[c["shape"]]} if "shape" in c else {"group": c["group"]}
+                                         for c in raw[group_id].get("children", [])
+                                         if isinstance(c, dict) and (c.get("shape") in original_to_new
+                                                                     or c.get("group") in ids)]
+                    out.append(entry)
+                continue
+        entry = {"id": next_id, "children": [{"shape": m} for m in members]}
+        if gid is not None and isinstance(raw[gid].get("name"), str) and raw[gid]["name"]:
+            entry["name"] = raw[gid]["name"]
+        out.append(entry)
+        next_id += 1
+    return out
 
 
 def save(path, project):

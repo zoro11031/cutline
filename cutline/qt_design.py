@@ -28,6 +28,7 @@ from .design_tools import (ALIGNMENT_ROWS, CLICK_PATH_TOOLS, COMMAND_ICONS, DRAW
                            scale_from_corner, segment_measurement, stretch_factor)
 from .qt_canvas import (SheetView, ZoomControls, draw_contours, draw_feed_arrow, draw_guides, draw_marks, draw_paper,
                         draw_path, pen, rect)
+from . import qt_kerf, qt_stencilcraft
 from .qt_controls import (ColorSwatch, DesignIconButton, DockPanel, Inspector, OriginGrid, Tasks, ToggleSwitch,
                           ToolStrip, UI_TOKENS, accent_color, bar, button, design_divider, design_icon,
                           footer_bar_widget, icon_outline, rail_scroll, ribbon_button, set_choices, styled_label,
@@ -2456,6 +2457,7 @@ class Design(QWidget):
                                    regmarks.MAX_LENGTH_MM, 0.1, 4, self.change_marks)
         self.thickness = marks.number("Thickness (mm)", 1, regmarks.MIN_THICKNESS_MM,
                                       regmarks.MAX_THICKNESS_MM, 0.05, 3, self.change_marks)
+        self.kerf_panel = qt_kerf.KerfPanel(self, panel)
 
     POINTS_PER_MM = 72 / 25.4  # Studio sizes text in points: 72 pt is about an inch
 
@@ -4284,6 +4286,7 @@ class Design(QWidget):
         self.marks_form.setRowVisible(self.inset, shown and not separate)
         for field in self.side_insets:
             self.marks_form.setRowVisible(field, shown and separate)
+        self.kerf_panel.sync()
         self.loading = prev
 
     def refresh_selection(self):
@@ -4999,6 +5002,7 @@ class Design(QWidget):
             return
         if self.may_replace():
             self.replace_document(project, path if native else None, path.name)
+            qt_stencilcraft.opened(self, path)
             config.remember_design(path)
             notice = design_text.unavailable_fonts(project) or details
             if notice:
@@ -5015,6 +5019,8 @@ class Design(QWidget):
 
     def import_art_path(self, path):
         self.finish_text()
+        if qt_stencilcraft.import_design(self, path):
+            return
         try:
             drawing = self.load_vector(path)
             if drawing is not None:
@@ -5134,7 +5140,7 @@ class Design(QWidget):
                     self.message(f"Choose the full name {path.name} to confirm replacement.", level="warning")
                     return False
         try:
-            notes = model.save_design(path, self.project)
+            notes = qt_stencilcraft.save_design(self, path)
         except (OSError, ValueError) as error:
             self.message(str(error), level="warning")
             return False

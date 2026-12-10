@@ -199,7 +199,8 @@ Not counted above, since Studio has no equivalent:
   and keep what worked.
 - Help → Troubleshoot a Cut, linked to the controls each fix needs.
 - A command line for every action, including a dry run that needs no cutter.
-- StencilCraft documents (`.stencilcraft`) open in Send and Design and save
-  from Design and `cutline export`, with their board size, curves, layers and
-  kerf; a `.2mf` can carry one ([details](stencilcraft-format.md)).
+- StencilCraft documents (`.stencilcraft`) open, import and drop in Design,
+  open in Send, and save from Design and `cutline export`, with their board
+  size, curves, layers, placed images, text and kerf (set in Page Setup); a
+  `.2mf` can carry one ([details](stencilcraft-format.md)).
 - Two windows, Qt and GTK, over one engine.

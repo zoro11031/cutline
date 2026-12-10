@@ -1726,6 +1726,59 @@ def open_design(path, legacy_registration=None):
     return load_project(path, legacy_registration), ""
 
 
+def merge_design(project, other, source="the imported design"):
+    """`other` added to `project` as Import adds a file: its objects on top, on their own
+    layers, with their curves, fills, holders and groups. Returns the merged project,
+    the new objects' indices and a note of what was chosen.
+
+    Layers: a layer `other` names that `project` has keeps `project`'s settings and
+    takes the objects; the others are added after `project`'s layers. The page, mat and
+    registration stay `project`'s. Kerf: `project`'s own if it has one, else `other`'s.
+    Groups are renumbered so they stay apart from `project`'s."""
+    notes = []
+    base = with_layers(project) if other.layers else project
+    names = {layer.name for layer in base.layers}
+    added_layers = tuple(layer for layer in other.layers if layer.name not in names)
+    shared = [layer.name for layer in other.layers if layer.name in names]
+    if shared:
+        notes.append("Objects on layers this design already has joined them, with this design's layer settings: "
+                     + ", ".join(shared) + ".")
+    offset = max((shape.group for shape in base.shapes if shape.group is not None), default=0)
+    first_layer = (base.layers[0].name if base.layers else "")
+    shapes = tuple(replace(shape, group=None if shape.group is None else shape.group + offset,
+                           layer=shape.layer or ("" if not other.layers else first_layer))
+                   for shape in other.shapes)
+    merged = replace(base, shapes=base.shapes + shapes, layers=base.layers + added_layers,
+                     guides=base.guides + tuple(g for g in other.guides if g not in base.guides))
+    if other.kerf is not None:
+        if project.kerf is None:
+            merged = replace(merged, kerf=other.kerf)
+            notes.append(f"This design takes {source}'s {other.kerf.describe()}"
+                         + (", applied to cut output." if other.kerf.apply else ", not applied to cut output."))
+        elif other.kerf != project.kerf:
+            notes.append(f"This design keeps its own {project.kerf.describe()}; {source}'s "
+                         f"{other.kerf.describe()} was not taken.")
+    if other.extra:
+        if not project.extra:
+            merged = replace(merged, extra=other.extra)
+        else:
+            notes.append(f"{source[0].upper() + source[1:]}'s own document settings (laser settings, title, grid) "
+                         "were not merged; this design keeps its own.")
+    start = len(base.shapes)
+    return merged, tuple(range(start, start + len(shapes))), "\n".join(notes)
+
+
+def import_design(project, path):
+    """Import… for a design file Design opens whole (a StencilCraft document): the merged
+    project, the new objects' indices and what to tell the user. None for other files,
+    which import as plain artwork."""
+    if path.suffix.casefold() != ".stencilcraft":
+        return None
+    other, notes = open_design(path)
+    merged, added, merge_notes = merge_design(project, other, path.name)
+    return merged, added, "\n".join(filter(None, (notes, merge_notes)))
+
+
 def _document_layers(document):
     data = document.get("layers", [])
     if data and document["version"] < 12:

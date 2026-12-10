@@ -7,7 +7,7 @@ writing) and `cutline/kerf.py` (kerf compensation), standard library only;
 kerf compensation and Design's other filled-path tools use the GEOS library
 Cutline already uses for Offset.
 
-Checked on 2026-12-09 against StencilCraft at commit
+Checked on 2026-12-09 and 2026-12-10 against StencilCraft at commit
 `274cccb8572be54529b23f58beaa56059e720b23` and the format's definition in
 craft-libs at commit `a9949872bd91ecf6bcec4e86339e3f50ad007fb9` (the
 `craft-stencilcraft-format` and `craft-stencilcraft-document` crates, and
@@ -20,10 +20,13 @@ for the checks the tests repeat is in `tests/fixtures/stencilcraft/oracle/`.
 ## Where it comes in and goes out
 
 - Send: Open… and Open Cut Template… in both windows read the cut paths.
-- Design: Open… opens a document as a design (layers, curves, settings);
-  Import… and files dropped on the canvas add its cut paths as plain paths.
-  Save As writes a `.stencilcraft` when the name ends in `.stencilcraft` (Qt
-  offers it as a file type).
+- Design: Open… opens a document as a design (layers, curves, fills, holders,
+  kerf, placed images, text, groups, grid and snap); Import… and files dropped
+  on the canvas merge the same whole design into the open one (below). Save As
+  writes a `.stencilcraft` when the name ends in `.stencilcraft` (Qt offers it
+  as a file type), with Design's grid and snap settings.
+- Page Setup: a Kerf section in both windows (width in the window's units,
+  corner join, corner limit, "Apply to cut output"), each change one undo step.
 - Command line: `cutline import FILE.stencilcraft`, `cutline cut --from
   FILE.stencilcraft`, and `cutline export DESIGN OUT.stencilcraft` (from a
   `.scc-template` design or a `.stencilcraft` document).
@@ -54,7 +57,7 @@ operations, and nothing else. Cutline follows that:
 | send preview set to Ignore | left out | action None |
 | shape centred on an extra page | left out (main board only) | kept |
 | tool 1 / tool 2 in the send preview | that tool holder's group | the object's tool holder |
-| "outline only" tool assignment | every contour cut, with a warning | the holder; outline-only kept for writing back |
+| "outline only" tool assignment | the outer outline cut with that holder; the contours inside it not cut | the outline with that holder, grouped with the inner contours set not to cut; written back as one outline-only shape |
 | locked shape, layer or operation | cut as any other | kept locked |
 
 StencilCraft's cutter output also blade-cuts draw, engrave, perforate and punch
@@ -65,7 +68,10 @@ include them.
 ## Kerf
 
 A document's kerf (width and whether it applies to output) is read, kept in the
-design, written back, and shown in the import summary and in Send's warnings.
+design, shown and edited in Page Setup's Kerf section, written back, and shown in
+the import summary and in Send's warnings whenever it is applied. Opening the
+stencil frame, setting the kerf to 0.35 mm in the window and saving gave a file
+StencilCraft's doc_open read as `kerf_mm 0.35` with no warnings (2026-12-10).
 StencilCraft's model has no corner join or limit; Cutline keeps those in its
 own member (below), defaulting to miter with a corner limit of 4, StencilCraft's
 default.
@@ -137,18 +143,20 @@ warning.
 
 The file is written to a temporary file beside the target, read back by
 Cutline's own reader, and only then renamed over the target, so a failed save
-leaves the old file. Placed images from Design (traced stickers) write their
-outline only, and the save says so.
+leaves the old file. Placed images are written as StencilCraft placed images
+(a traced one with its outline too); edited text as live text (see Text).
 
 ## Round trips
 
 A StencilCraft document opened in Design and saved again keeps everything it
 had: each shape's own path (exact curves, hidden contours, text) is written back
 unless the object was reshaped, in which case its new outline is written; and
-the content Design does not show (laser settings, placed images, extra pages,
-board setup, title and notes, grid, snap) is kept in the design and written
-back. Group names and nested groups are not: Design's groups are flat and
-unnamed, so a nested group comes in as its outermost group. A design saved as `.scc-template` keeps it too (project version
+the content Design does not show (laser settings, extra pages, board setup,
+title and notes) is kept in the design and written back. A StencilCraft-written
+document with text, a placed image, nested named groups, an outline-only shape,
+grid and snap settings (tests/fixtures/stencilcraft/oracle/features.stencilcraft)
+came back with the same paths, text, production settings, image, groups, grid
+and snap, and StencilCraft exported the same SVG paths from it (2026-12-10). A design saved as `.scc-template` keeps it too (project version
 13). Checked 2026-12-09 with all five StencilCraft examples (the four fixtures
 and editor-herbs-label): opened in Design, saved, and loaded in the StencilCraft
 nightly without warnings, each exported the same SVG paths as the original.
@@ -158,6 +166,77 @@ holders, actions, visibility and locks. Rectangles, rounded rectangles and
 ellipses come back as paths with the same outline. Objects with several
 contours come back as compound paths: Design keeps their curves flattened, and
 writes the exact curves back unless they are reshaped.
+
+## Merging on Import and drop
+
+Import… and a dropped `.stencilcraft` add the document's whole design on top of
+the open one, as one undo step. Its layers come after the open design's; a layer
+it shares by name with the open design takes its objects with the open design's
+settings. Its groups are renumbered past the open design's. The page, mat and
+registration stay the open design's. Kerf: the open design keeps its own when it
+has one, and the import's kerf is not taken (the note says so); a design with
+none takes the import's. The import's other StencilCraft settings (laser
+settings, title, grid) are taken only by a design that has none of its own.
+
+## Placed images
+
+StencilCraft's placed images open as Cutline placed images (never cut, printed
+on the Print & Cut sheet like Cutline's own) at their place and size, and are
+written back with the same pixels, place and size. An image is decoded within
+the limits Cutline sets for placed images (one PNG frame, at most 3,200 pixels a
+side, Pillow's decompression-bomb check); one it cannot read is not shown, kept,
+written back unchanged, and named in the notes. A traced image (a sticker) is
+written as its image and its cut outline. StencilCraft's images do not turn or
+flip, so a turned one is written upright in its box, saying so.
+
+## Text
+
+StencilCraft's live text opens as editable Cutline text when Cutline can draw it
+the same: straight text in an installed font with a regular, bold, italic or bold
+italic style, no letter nudges, vertical text, underline, weld, kerning off or
+turn since layout, and Cutline's own outline of it (Pango) lands within 0.1 mm of
+StencilCraft's stored outline (StencilCraft's example "Cut me" in DejaVu Sans
+36 pt: 0.07 mm; "Ab" in DejaVu Serif Bold 48 pt: 0.02 mm). Otherwise it stays an
+outline and the notes say why. Unchanged text is written back exactly. Text
+edited in Cutline is written as StencilCraft live text (string, font, size,
+spacing, alignment, and the anchor at the first line's baseline, computed from
+Cutline's layout: an edit of "Cut me" to "Cut you" kept the anchor at 15, 120 mm
+within 0.001 mm) with Cutline's outline. StencilCraft opens it without warnings,
+but its text.edit will not lay it out again ("was edited as a path since its text
+was laid out"): its outline is Cutline's layout, not StencilCraft's.
+
+## Groups, grid and snap
+
+StencilCraft's groups nest and have names; Cutline's are flat. A nested group
+opens as its outermost group, and is written back as it was (names and nesting)
+when its members are the same; a changed group is written flat, keeping its
+name. Grid spacing, subdivisions and visibility, and snap to grid and to objects,
+set Design's grid and snapping controls when the document opens, and Design's
+settings are written back on Save As (StencilCraft's other snap settings, such as
+points and tolerance, stay as they were).
+
+## Registration marks: not mapped
+
+StencilCraft's print-and-cut sheet (`print-cut`, checked 2026-12-10 on the starter
+document) is a page 12 mm larger than the board on every side (124 x 174 mm for a
+100 x 150 mm board) with three marks at the very corners of the page: a filled
+6 x 6 mm square at (0, 0), and L marks at the top-right and bottom-left corners,
+arms 6 mm long and 1.5 mm thick, their outer corners on the page corners.
+Cutline's registration parameters cannot express that sheet:
+
+| StencilCraft sheet | Cutline parameter | Range Cutline allows |
+|---|---|---|
+| Marks on the page edge: inset 0 mm | Inset (mm) | 2 to 40 |
+| Square 6 x 6 mm | none: the square is always 5 x 5 mm | fixed |
+| Line thickness 1.5 mm | Thickness (mm) | 0.5 to 1.0 |
+| Arm length 6 mm | Length (mm) | 5 to 20 (fits) |
+| Page 124 x 174 mm, marks 124 mm and 174 mm apart | page size and insets | fits |
+
+To register such a sheet the cutter would be told an arm length of 6 mm and a
+stroke of 1.5 mm (TB51 and TB53) and to search for marks 124 x 174 mm apart from
+the page corner (TB123), with a 6 mm square as the first mark. Cutline's job code
+was not extended for this, so StencilCraft's marks stay a warning, and nothing
+here has been cut-tested.
 
 ## What is read but not used for cutting
 
@@ -169,15 +248,20 @@ Reported in the warnings when present:
   Cutline's range. All are kept for writing back.
 - Board mirror: when set, Send cuts the board mirrored left to right and says
   so; Design shows it unmirrored and keeps the setting.
-- Registration marks: StencilCraft's Print & Cut sheet puts its marks on a page
-  12 mm larger than the board on every side, outside the artwork, a layout none
-  of Cutline's mark settings reproduces, so they are not mapped. The setting is
-  kept for writing back. Nothing here has been cut-tested.
-- Placed images, material names, Attach groups and manual mats, extra pages,
-  title and notes, grid and snap: kept for writing back, not shown in Design.
-- Text: imported as its outlines; the text and font are kept for writing back.
+- Registration marks: not mapped (see above). The setting is kept for writing
+  back.
+- Material names, Attach groups and manual mats, extra pages, title and notes:
+  kept for writing back, not shown in Design.
 
 ## .2mf packages
+
+A design opened from a StencilCraft document, edited in Design and sent to
+Send, is saved by Save Design and Material as its Cutline project (version 2),
+not as a StencilCraft document: the project keeps everything Cutline has (line
+styles, shadows, image effects, text on a path) as well as the StencilCraft data
+kept for writing back, while a StencilCraft document would drop what Cutline has
+that StencilCraft does not. Saving it to `.stencilcraft` from Design stays one
+Save As away.
 
 A `.2mf` can carry a StencilCraft document as `design.stencilcraft`, byte for
 byte, with the materials it uses: `cutline pack design.stencilcraft out.2mf

@@ -260,9 +260,7 @@ class TestPackage(Scratch):
         """A StencilCraft document written by Cutline, its Vinyl layer cutting with Glossy vinyl
         and its Folds layer with tool holder 2."""
         target = self.folder / "layered.stencilcraft"
-        project = native_project()
-        stencilcraft.save(target, dataclasses.replace(project, shapes=tuple(
-            dataclasses.replace(shape, holder=None) for shape in project.shapes)))
+        stencilcraft.save(target, native_project())     # its rounded rectangle has tool holder 2 of its own
         return target
 
     def test_a_package_holds_the_document_byte_for_byte_as_version_3(self):
@@ -300,6 +298,11 @@ class TestPackage(Scratch):
         assignments = {a.key: (a.preset, a.holder, a.overrides) for a in build.call_args.kwargs["assignments"]}
         self.assertEqual(assignments["Vinyl"], ("Glossy vinyl", None, (("passes", 2),)))
         self.assertEqual(assignments["Folds"][1], 2)
+        # The rounded rectangle's own holder: Send's Tool Holder 2 settings, cut with holder 2.
+        self.assertEqual(assignments["Vinyl / Tool Holder 2 settings"][0], actions.HOLDER_SETTINGS[2])
+        plan = job.build(**build.call_args.kwargs)
+        holders = {group.key: group.settings.holder for group in plan.action_groups}
+        self.assertEqual(holders["Vinyl / Tool Holder 2 settings"], 2)
 
     def test_packages_made_before_still_open(self):
         studio3 = pathlib.Path(__file__).parent / "fixtures" / "studio3" / "letter-catan-v2.studio3"
