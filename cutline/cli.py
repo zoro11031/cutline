@@ -296,15 +296,17 @@ def _blade(value):
 
 
 def holder_kerf(args, source, imported):
-    """The kerf each tool holder cuts with, for job.build. For each holder, the first of:
-    --kerf (or --apply-kerf MM); the document's own kerf, when the document says it
-    applies or --apply-kerf asks; the kerf saved for the --blade in that holder."""
+    """The kerf each tool holder cuts with, for job.build, and what to say about it. For
+    each holder, the first of: --kerf (or --apply-kerf MM); the document's own kerf, when
+    the document says it applies or --apply-kerf asks; the kerf saved for the --blade in
+    that holder."""
     from . import kerf as kerf_mod
     typed = _per_holder(getattr(args, "kerf", ()), "--kerf", float)
     blades = _per_holder(getattr(args, "blade", ()), "--blade", _blade)
     asked = getattr(args, "apply_kerf", None)
     join, limit = getattr(args, "kerf_join", None), getattr(args, "kerf_limit", None)
     document = imported.kerf if imported is not None else None
+    document_note = "the document's"
     if asked is DOCUMENT_KERF:
         from . import importer, stencilcraft, twomf
         try:
@@ -323,6 +325,7 @@ def holder_kerf(args, source, imported):
             fail("The document has no kerf width; give one, as in --apply-kerf 0.2.")
         document = (doc.kerf_mm, doc.extension["kerf"].get("join", kerf_mod.DEFAULT_JOIN),
                     doc.extension["kerf"].get("limit", kerf_mod.DEFAULT_LIMIT))
+        document_note = "the document's, as --apply-kerf asks"
     elif asked is not None:
         typed = {1: asked, 2: asked, **typed}
     table = config.blade_kerf() if blades else {}
@@ -331,7 +334,7 @@ def holder_kerf(args, source, imported):
         if holder in typed:
             width, source_note, corner = typed[holder], "from --kerf", (kerf_mod.DEFAULT_JOIN, kerf_mod.DEFAULT_LIMIT)
         elif document is not None:
-            width, source_note, corner = document[0], "the document's", document[1:]
+            width, source_note, corner = document[0], document_note, document[1:]
         elif holder in blades:
             width, corner = table.get(blades[holder], 0.0), (kerf_mod.DEFAULT_JOIN, kerf_mod.DEFAULT_LIMIT)
             source_note = f"the {tooling.BLADE_TYPES[blades[holder]]}'s"
@@ -345,7 +348,12 @@ def holder_kerf(args, source, imported):
         out[holder] = kerf_mod.Setting(width, used_join, used_limit, source_note)
     if not out and (join or limit is not None):
         fail("--kerf-join and --kerf-limit go with a kerf: --kerf, --blade, or a document's own.")
-    return out
+    notes = []
+    zeroed = [holder for holder in (1, 2) if holder in typed and not out[holder].width_mm]
+    if document is not None and zeroed:
+        notes.append(f"The document's kerf of {document[0]:g} mm is not applied"
+                     + (f" on Tool Holder {zeroed[0]}" if len(zeroed) == 1 else "") + ": a kerf of 0 was asked for.")
+    return out, notes
 
 
 def build_from_args(args, matched=None, bundle_row=None) -> job_mod.Job:
@@ -454,8 +462,9 @@ def build_from_args(args, matched=None, bundle_row=None) -> job_mod.Job:
         # The same for a matched bundle: a layout without a square or anchor printed Card Maker's.
         options.update({"mark_square_mm": None, "mark_anchor": None, **matched.layout},
                        engine='scm', mode=template.ROUNDED, bleed_mm=0)
-    options["holder_kerf"] = holder_kerf(args, source, options.get("imported"))
+    options["holder_kerf"], kerf_notes = holder_kerf(args, source, options.get("imported"))
     built = job_mod.build(**options)
+    built.warnings.extend(kerf_notes)
     if overridden:
         built.warnings.append(f"--layout-preset {selected} cuts against the marks its sheet prints, so "
                               f"{', '.join(overridden)} {'was' if len(overridden) == 1 else 'were'} not used.")

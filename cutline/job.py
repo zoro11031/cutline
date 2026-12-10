@@ -280,8 +280,10 @@ def build(sheet: str = config.DEFAULT_SHEET,
         groups = actions.resolve(candidates, send_mode, assignments, preset, requested, device,
                                  holder_profiles, manual_depth=manual_depth)
         # Each group is cut by one holder, so it takes that holder's kerf.
+        # A path left out of the job is still part of its object: its hole stays a hole.
+        left_out = tuple(path for index, path in enumerate(imported.paths) if index in skipped)
         groups = tuple(dataclasses.replace(group, paths=_with_kerf(
-            group.paths, holder_kerf, group.settings.holder, kerf_notes)[0]) for group in groups)
+            group.paths, holder_kerf, group.settings.holder, kerf_notes, left_out)[0]) for group in groups)
         imported = dataclasses.replace(imported, paths=tuple(path for group in groups for path in group.paths))
         skip = ()
     if send_mode == "simple" and imported is not None:
@@ -518,15 +520,17 @@ def build(sheet: str = config.DEFAULT_SHEET,
                send_mode=send_mode, action_groups=groups)
 
 
-def _with_kerf(paths, holder_kerf, holder, notes):
+def _with_kerf(paths, holder_kerf, holder, notes, context=()):
     """`paths` compensated for the kerf `holder` cuts with, and the index each result
-    came from. Says what it did in `notes`."""
+    came from. Says what it did in `notes`. `context` is kerf.compensate_paths's."""
     setting = (holder_kerf or {}).get(holder)
     if setting is None or not setting.width_mm:
+        if setting is not None and setting.note and paths and setting.note not in notes:
+            notes.append(setting.note)
         return tuple(paths), tuple(range(len(paths)))
     from . import kerf
     try:
-        moved, origins, objects = kerf.compensate_paths(paths, setting)
+        moved, origins, objects = kerf.compensate_paths(paths, setting, context)
     except OSError as error:        # the offset machinery's library is missing
         raise ValueError(f"Kerf compensation is unavailable: {error}.") from error
     if objects:

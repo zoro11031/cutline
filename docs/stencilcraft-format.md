@@ -25,8 +25,9 @@ for the checks the tests repeat is in `tests/fixtures/stencilcraft/oracle/`.
   on the canvas merge the same whole design into the open one (below). Save As
   writes a `.stencilcraft` when the name ends in `.stencilcraft` (Qt offers it
   as a file type), with Design's grid and snap settings.
-- Page Setup: a Kerf section in both windows (width in the window's units,
-  corner join, corner limit, "Apply to cut output"), each change one undo step.
+- Send, Cut Settings: Kerf (mm) under Blade in both windows, and a Blade kerf
+  group in Advanced Options (one width per blade, corner join, corner limit).
+  A document whose kerf applies to output sets Kerf (mm) for both tool holders.
 - Command line: `cutline import FILE.stencilcraft`, `cutline cut --from
   FILE.stencilcraft`, and `cutline export DESIGN OUT.stencilcraft` (from a
   `.scc-template` design or a `.stencilcraft` document).
@@ -84,24 +85,52 @@ differences:
 
 ## Kerf
 
-A document's kerf (width and whether it applies to output) is read, kept in the
-design, shown and edited in Page Setup's Kerf section, written back, and shown in
-the import summary and in Send's warnings whenever it is applied. Opening the
-stencil frame, setting the kerf to 0.35 mm in the window and saving gave a file
-StencilCraft's doc_open read as `kerf_mm 0.35` with no warnings (2026-12-10).
+Kerf is a cut setting (2026-12-10), not a page setting. A tool holder cuts with:
+
+1. its own override, **Kerf (mm)** under Blade in Send's Cut Settings, when one
+   is set. 0 is no compensation, whatever the blade or a document says. The
+   field's lowest value, "Blade's kerf", is no override;
+2. else the kerf saved for its blade, in the **Blade kerf** group of Advanced
+   Options: one width per blade, every one 0 until set, kept in `settings.json`
+   under `blade_kerf_mm`. The blade is the one chosen in Blade, else the one
+   the cutter reports. A reported "Kraft blade" does not say 2 mm or 3 mm, so
+   it has a kerf only when both are saved the same;
+3. else none. When blades have a kerf saved and a holder's blade cannot be
+   told, the job says no kerf was applied on that holder.
+
+The corner join and limit are one pair for the window, in the Blade kerf group.
+A Layer, Line or Fill job compensates each group for the holder that cuts it;
+a Standard job for the one holder it uses. The generated card layout and the
+published card layouts are never compensated (a job with a kerf says so), nor
+are calibration and test cuts. Every time a kerf is applied the job says so,
+with the holder, the width and where the width came from.
+
+A document's kerf (width and whether it applies to output) is read, kept with
+the design and written back unchanged; Cutline no longer edits it. When the
+document says it applies to output, and the width is one Cutline takes (over 0,
+up to 10 mm), opening it in Send or sending it from Design sets the override of
+both tool holders to it, with its corner join and limit, and a message says so.
+That happens once per document: a value typed afterwards stays when the same
+document is sent again. Other artwork takes the document's override away again;
+a typed override lasts the session. A kerf that does not apply, or is wider
+than 10 mm, sets nothing, and the import summary says why.
+
 StencilCraft's model has no corner join or limit; Cutline keeps those in its
 own member (below), defaulting to miter with a corner limit of 4, StencilCraft's
-default. A kerf wider than the 10 mm Cutline takes opens unused, with a note,
-and is written back unchanged unless a kerf is set in Page Setup.
+default. A kerf wider than the 10 mm Cutline takes is written back unchanged.
 
-Cut geometry changes only when the document says its kerf applies to output, or
-when asked (`cutline cut --apply-kerf [MM] [--kerf-join miter|round|bevel]
-[--kerf-limit N]`, MM from 0 to 10, the document's own when left out, none for
-0; or a design whose kerf is set to apply). Every time it is
-applied Send says so, with the width. It is applied to the geometry before the
-job is built, never inside the job. The StencilCraft nightly does not apply a
-document's kerf in its own `cut` or `run` commands without `--apply-kerf`;
-Cutline follows what the document says.
+On the command line, per tool holder, the first of: `--kerf [HOLDER:]MM` (MM
+from 0 to 10; `2:0.3` is holder 2 alone; 0 is none); the document's own kerf
+when it applies, or when `--apply-kerf` asks with no width; the kerf saved for
+`--blade [HOLDER:]BLADE`. `--apply-kerf MM` is `--kerf MM` for both holders.
+`--kerf-join miter|round|bevel` and `--kerf-limit N` go with any of them.
+
+Paths are read and drawn uncompensated everywhere: the kerf is applied when
+the job is built (`job.build`, with `kerf.compensate_paths`), to the paths each
+holder cuts. A Print & Cut bundle exported from a design holds the drawn
+outlines; the kerf is whatever Send cuts it with. The StencilCraft nightly does
+not apply a document's kerf in its own `cut` or `run` commands without
+`--apply-kerf`; Cutline follows what the document says.
 
 The rules are StencilCraft's: only plain cut passes are compensated (not kiss
 cuts, die cuts or the rest); each closed contour moves half the width, outward
@@ -207,7 +236,7 @@ it shares by name with the open design takes its objects with the open design's
 settings. Its groups are renumbered past the open design's. The page, mat and
 registration stay the open design's. Kerf: the open design keeps its own when it
 has one, and the import's kerf is not taken (the note says so); a design with
-none takes the import's. The import's operations (with their laser settings),
+none takes the import's, which Send then takes as above. The import's operations (with their laser settings),
 groups (names and nesting) and unreadable images are kept with the open
 design's and written back, its StencilCraft ids moved clear of the open
 design's. Its document settings (board setup, extra pages, title and notes,

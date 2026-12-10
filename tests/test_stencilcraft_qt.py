@@ -184,7 +184,9 @@ class TestQtStencilCraft(unittest.TestCase):
         # Each blade's kerf is kept in the settings file, and the blade the cutter reports brings its own.
         window.blade_kerf_fields["autoblade"].setValue(0.15)
         self.assertEqual(config.blade_kerf(), {"autoblade": 0.15})
-        self.assertEqual(window.job_options()["holder_kerf"], {})
+        # Blades have a kerf now and this holder's blade is not known: none is applied, and the job says so.
+        self.assertEqual([setting.width_mm for setting in window.job_options()["holder_kerf"].values()], [0.0, 0.0])
+        self.assertTrue(any("Tool Holder 1: its blade is not known" in w for w in window.job.warnings), window.job.warnings)
         with mock.patch.object(window, "rebuild", wraps=window.rebuild) as rebuild:
             window.apply_tool_detection((2, 0))
         self.assertTrue(rebuild.called, "a blade with a kerf rebuilds the job")
@@ -193,13 +195,20 @@ class TestQtStencilCraft(unittest.TestCase):
         self.assertIn("the AutoBlade's", window.job_options()["holder_kerf"][1].source)
         # 0 is no compensation, whatever the blade says.
         window.kerf_field.setValue(0)
-        self.assertEqual(window.job_options()["holder_kerf"], {})
+        self.assertNotIn(1, window.job_options()["holder_kerf"])
         self.assertEqual(window.kerf_note.text(), "No kerf compensation for this tool holder.")
         # The corner join and limit go with the kerf.
         window.kerf_field.setValue(0.4)
         window.kerf_join.setCurrentIndex(window.kerf_join.findData("round"))
         self.assertEqual(window.job_options()["holder_kerf"][1].join, "round")
         self.assertFalse(window.kerf_corner_form.isRowVisible(window.kerf_limit))
+        # A sent job owns its settings: the kerf cannot change under it.
+        fields = (window.kerf_field, window.kerf_join, window.kerf_limit, *window.blade_kerf_fields.values())
+        self.assertTrue(all(field.isEnabled() for field in fields))
+        window.active_job = object()
+        window.update_enabled_fields()
+        self.assertFalse(any(field.isEnabled() for field in fields))
+        window.active_job = None
 
     def test_a_design_sent_from_design_brings_its_kerf_to_send_once(self):
         self.open(FRAME)
@@ -352,39 +361,41 @@ class TestQtStencilCraft(unittest.TestCase):
         design.dismiss_notice_button.click()
         self.assertEqual(design.status.text(), dismissed)
 
-    def test_kerf_and_mark_shape_are_in_the_page_tab_with_the_shared_names_and_help(self):
+    def test_mark_shape_is_in_the_page_tab_and_kerf_in_cut_settings_with_the_shared_names_and_help(self):
         from cutline import desktop_help, kerf, qt_controls
         names, help_ = desktop_help.PAGE_CONTROL_NAMES, desktop_help.PAGE_HELP
         self.shown()
         self.open(PRINT_CUT)
-        design = self.design
+        design, window = self.design, self.window
         design.open_page_setup()
         self.app.processEvents()
         self.assertEqual(design.dock.bottom.current_key(), "page")
         page = design.dock.panels["page"]
-        panel, shape = design.kerf_panel, design.mark_shape
-        # Kerf is its own collapsible section of the Page tab, after Registration marks.
-        self.assertIs(panel.section, page.sections["Kerf"])
-        sections = list(page.sections)
-        self.assertEqual(sections.index("Kerf"), sections.index("Registration marks") + 1)
-        for field in (panel.width, panel.join, panel.limit, panel.apply):
-            self.assertTrue(panel.section.isAncestorOf(field))
-            self.assertTrue(field.isVisibleTo(design))
+        shape = design.mark_shape
+        # Kerf is a cut setting now: the Page tab has no Kerf section.
+        self.assertNotIn("Kerf", page.sections)
         for field in (shape.square, shape.anchor, shape.warning):
             self.assertTrue(page.sections["Registration marks"].isAncestorOf(field))
             self.assertTrue(field.isVisibleTo(design))
         # Names and help come from desktop_help, as in the GTK window.
         for key, field, form in (("mark_square_mm", shape.square, design.marks_form),
-                                 ("mark_anchor", shape.anchor, design.marks_form),
-                                 ("kerf_width_mm", panel.width, panel.form), ("kerf_join", panel.join, panel.form),
-                                 ("kerf_limit", panel.limit, panel.form)):
+                                 ("mark_anchor", shape.anchor, design.marks_form)):
             self.assertEqual(form.labelForField(field).text(), names[key])
             self.assertEqual(field.toolTip(), help_[key])
-        self.assertEqual((panel.apply.accessibleName(), panel.apply.caption.text(), panel.apply.toolTip()),
-                         (names["kerf_apply"], names["kerf_apply"], help_["kerf_apply"]))
         self.assertEqual([shape.anchor.itemText(i) for i in range(shape.anchor.count())],
                          [desktop_help.ANCHOR_LABELS[a] for a in regmarks.ANCHORS])
-        self.assertEqual([panel.join.itemData(i) for i in range(panel.join.count())], list(kerf.JOINS))
+        # Send: Kerf (mm) is in Cut Settings right under Blade; the corner join and limit are
+        # with each blade's kerf in Advanced Options.
+        kerf_names, kerf_help = desktop_help.KERF_NAMES, desktop_help.KERF_HELP
+        settings = window.cut_form
+        self.assertEqual(settings.getWidgetPosition(window.kerf_field)[0],
+                         settings.getWidgetPosition(window.tool_picker)[0] + 1)
+        for key, field, form in (("kerf", window.kerf_field, settings),
+                                 ("kerf_join", window.kerf_join, window.kerf_corner_form),
+                                 ("kerf_limit", window.kerf_limit, window.kerf_corner_form)):
+            self.assertEqual(form.labelForField(field).text(), kerf_names[key])
+            self.assertEqual(field.toolTip(), kerf_help[key])
+        self.assertEqual([window.kerf_join.itemData(i) for i in range(window.kerf_join.count())], list(kerf.JOINS))
         # The untested-marks warning carries the warning icon and a caption-size text.
         self.assertIsInstance(shape.warning, qt_controls.WarningNote)
         self.assertEqual(shape.warning.property("role"), "warningNote")
@@ -395,10 +406,20 @@ class TestQtStencilCraft(unittest.TestCase):
         from cutline import design_tools, qt_design
         from tests import menu_inventory
         page = self.design.dock.panels["page"]
-        self.assertEqual([s for s in menu_inventory.PAGE_TAB_SECTIONS if s not in page.sections], [])
         names = {label.text() for label in page.findChildren(QLabel)}
         names |= {widget.accessibleName() for widget in page.findChildren(QAbstractButton)}
         self.assertEqual(menu_inventory.missing(names, menu_inventory.PAGE_TAB_CONTROLS), [])
+        # Send's kerf controls, and one kerf field for every blade the picker can name.
+        from cutline import tooling
+        window = self.window
+        labels = {form.labelForField(field).text() for field, form in (
+            (window.kerf_field, window.cut_form), (window.kerf_join, window.kerf_corner_form),
+            (window.kerf_limit, window.kerf_corner_form))}
+        self.assertEqual(menu_inventory.missing(labels, menu_inventory.SEND_KERF_CONTROLS), [])
+        self.assertEqual(window.kerf_corner_form.parentWidget().title(), menu_inventory.SEND_KERF_GROUP)
+        self.assertEqual({key: window.kerf_corner_form.labelForField(field).text()
+                          for key, field in window.blade_kerf_fields.items()},
+                         {key: f"{name} (mm)" for key, name in tooling.BLADE_TYPES.items()})
         for suffix in menu_inventory.DESIGN_SUFFIXES:
             self.assertIn(f"*{suffix}", qt_design.DESIGN_FILTER)       # Open and Import
             self.assertIn(f"*{suffix}", qt_gui.ARTWORK_FILTER)        # Send's Open

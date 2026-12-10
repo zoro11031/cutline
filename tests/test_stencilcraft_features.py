@@ -210,11 +210,22 @@ class TestDesignCutsWhatTheFileCuts(Scratch):
         return target, ident
 
     def routes(self, target, ident):
-        sent = [p for p in importer.load(target).paths if p.label.split("|")[0].split(" ")[-1] == str(ident)]
+        """Shape `ident` as the cutter follows it, opened in Send and sent from Design. Both are
+        read as drawn; the job applies the kerf the document asks for (job.build, with
+        kerf.compensate_paths), so each route is compensated here the same way."""
+        from cutline import kerf
+
+        def as_cut(drawing, paths):
+            if drawing.kerf is None:
+                return paths
+            return kerf.compensate_paths(paths, kerf.Setting(*drawing.kerf))[0]
+
+        loaded = importer.load(target)
+        sent = as_cut(loaded, [p for p in loaded.paths if p.label.split("|")[0].split(" ")[-1] == str(ident)])
         project, _notes = stencilcraft.to_project(target)
         parts = [s for s in project.shapes if s.extra and json.loads(s.extra).get("id") == ident]
         designed = editor_model.artwork(parts, project.width, project.height, layers=project.layers, kerf=project.kerf)
-        return cut_paths(sent), cut_paths(designed.paths)
+        return cut_paths(sent), cut_paths(as_cut(designed, designed.paths))
 
     def test_a_contour_drawn_on_after_a_close_is_not_dropped(self):
         # A square; a triangle drawn on after its ClosePath with no MoveTo, so from the square's

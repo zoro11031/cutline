@@ -77,6 +77,11 @@ class KerfState:
             if width is None:
                 width, blade = tooling.blade_kerf(holder, table, selection, codes)
                 source = f"the {blade}'s"
+                if width is None and table:
+                    # Blades have a kerf saved and this holder's blade cannot be told: the job says so.
+                    out[holder] = kerf.Setting(note=f"No kerf compensation on Tool Holder {holder}: " + (
+                        f"{blade}." if blade else
+                        "its blade is not known. Choose the blade in Cut Settings, or set Kerf (mm)."))
             if width:
                 out[holder] = kerf.Setting(width, self.join, self.limit, source)
         return out

@@ -65,13 +65,14 @@ PANEL_COMMANDS = {
 }
 
 
-# What the StencilCraft work (agent/stencilcraft-reader at 56892b8) added to Design. None of it
-# is a menu command: controls in the Page tab (Page Setup), as the names desktop_help gives
-# them, and a file type that Open, Import, drops and Save As take. Both frontends' tests
-# (tests/test_stencilcraft_qt.py and _gtk.py) check each is still there.
-PAGE_TAB_SECTIONS = ("Kerf",)
-PAGE_TAB_CONTROLS = ("Square (mm)", "L marks at the inset", "Width (mm)", "Corner join", "Corner limit",
-                     "Apply to cut output")
+# What the StencilCraft work (agent/stencilcraft-reader at 56892b8) added. None of it is a
+# menu command: controls in Design's Page tab (Page Setup) and Send's kerf controls, as the
+# names desktop_help gives them, and a file type that Open, Import, drops and Save As take.
+# Both frontends' tests (tests/test_stencilcraft_qt.py and _gtk.py) check each is still there.
+PAGE_TAB_CONTROLS = ("Square (mm)", "L marks at the inset")
+# Kerf is a cut setting: under Blade in Send's Cut Settings, and each blade's own in Advanced Options.
+SEND_KERF_CONTROLS = ("Kerf (mm)", "Kerf corner join", "Kerf corner limit")
+SEND_KERF_GROUP = "Blade kerf"
 DESIGN_SUFFIXES = (".stencilcraft",)
 
 

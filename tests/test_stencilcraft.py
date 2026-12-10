@@ -141,15 +141,27 @@ class TestFixtureGeometry(unittest.TestCase):
         self.assertAlmostEqual(boxes[1].w, 50.0, delta=0.05)
 
     def test_stencil_frame_applies_the_kerf_its_document_says_applies(self):
+        from cutline import kerf
         drawing = importer.load(fixture("stencil-frame"))
-        # "kerf": {"apply_to_exports": true, "width_mm": 0.2}: every cut contour moves 0.1 mm, outward
-        # because each is a separate solid shape (StencilCraft's rule), corners mitred.
-        # Outer square 0..100 and inner square 30..70, both in the cut operation.
-        self.assertEqual([p.points for p in drawing.paths],
+        # "kerf": {"apply_to_exports": true, "width_mm": 0.2}. The paths are read as drawn, outer
+        # square 0..100 and inner square 30..70, and the kerf rides along for the job to apply.
+        drawn = [((0.0, 0.0), (100.0, 0.0), (100.0, 100.0), (0.0, 100.0)),
+                 ((30.0, 30.0), (70.0, 30.0), (70.0, 70.0), (30.0, 70.0))]
+        self.assertEqual([p.points for p in drawing.paths], drawn)
+        self.assertEqual(drawing.kerf, (0.2, "miter", 4.0))
+        self.assertFalse(any("Kerf compensation" in w for w in drawing.warnings), drawing.warnings)
+        # Applied: every cut contour moves 0.1 mm, outward because each is a separate solid
+        # shape (StencilCraft's rule), corners mitred.
+        moved, origins, objects = kerf.compensate_paths(drawing.paths, kerf.Setting(*drawing.kerf))
+        self.assertEqual([p.points for p in moved],
                          [((-0.1, -0.1), (100.1, -0.1), (100.1, 100.1), (-0.1, 100.1)),
                           ((29.9, 29.9), (70.1, 29.9), (70.1, 70.1), (29.9, 70.1))])
-        self.assertTrue(any("Kerf compensation applied" in w and "0.2 mm" in w for w in drawing.warnings),
-                        drawing.warnings)
+        self.assertEqual((origins, objects), ((0, 1), 2))
+        # And the job built with that kerf on the holder that cuts says so.
+        built = job.build(imported=drawing, registration=False,
+                          holder_kerf={1: kerf.Setting(*drawing.kerf, source="the document's")})
+        self.assertTrue(any("Kerf compensation applied to 2 object(s) on Tool Holder 1" in w and "0.2 mm" in w
+                            for w in built.warnings), built.warnings)
 
 
 class TestLayersAndOperations(unittest.TestCase):

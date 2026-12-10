@@ -670,8 +670,8 @@ class TestApplyKerfWidth(unittest.TestCase):
 
     def test_a_zero_width_says_it_was_asked_for(self):
         _code, said = self.said("--apply-kerf", "0")
-        self.assertIn("0.2 mm is not applied: a kerf of 0 was asked for", said)
-        self.assertNotIn("does not say it applies", said)
+        self.assertIn("The document's kerf of 0.2 mm is not applied: a kerf of 0 was asked for.", said)
+        self.assertNotIn("Kerf compensation applied", said)
 
 
 class TestStencilCraftSaveNotes(unittest.TestCase):

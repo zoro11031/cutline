@@ -1281,7 +1281,7 @@ def to_project(path, data=None, *, print_sheet=True, board_at=0.0):
         notes.append(f"{_plural(wide, 'line width')} over 5 mm shown at 5 mm; the width is kept for StencilCraft.")
     if project.kerf is not None:
         notes.append(f"StencilCraft {project.kerf.describe()}, "
-                     + ("applied to cut geometry when sent." if project.kerf.apply and project.kerf.width_mm
+                     + ("which Send takes as its tool holders' kerf override." if project.kerf.apply and project.kerf.width_mm
                         else "not applied (the document does not say it applies to output)."))
     if doc.setup.get("mirror") is True:
         notes.append("The StencilCraft board is set to cut mirrored; Design shows it unmirrored and the setting "

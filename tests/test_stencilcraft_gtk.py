@@ -1,5 +1,5 @@
 """The GTK window's StencilCraft paths: Design opening a .stencilcraft, Save As .stencilcraft,
-Import and drop, the kerf control, and Save Design and Material as .2mf after opening one in Send.
+Import and drop, Send's kerf controls, and Save Design and Material as .2mf after opening one in Send.
 Needs a display (run under xvfb-run with GSK_RENDERER=cairo); without one each test skips.
 
 Expected values come from the fixtures' own JSON (see tests/test_stencilcraft_features.py)."""
@@ -127,22 +127,109 @@ class TestGtkStencilCraft(unittest.TestCase):
         self.assertGreater(len(self.design.project.shapes), len(before.shapes))
 
     def test_the_kerf_control(self):
-        self.open(FRAME)
-        panel = self.design.kerf_panel
+        """Kerf is a cut setting: each blade has its own, a tool holder can override it, and a
+        document whose kerf applies to output sets the override of both holders."""
+        from cutline import config, desktop_help
+        win = self.win
+        self.assertFalse(hasattr(self.design, "kerf_panel"), "Page Setup no longer has a Kerf section")
+        self.assertEqual(win.r_kerf.get_text(), desktop_help.KERF_FROM_BLADE_TEXT)
+        self.assertEqual(win.options()["holder_kerf"], {})
+
         # stencil-frame: "kerf": {"width_mm": 0.2, "apply_to_exports": true}
-        self.assertEqual((panel.width.get_value(), panel.join.get_selected(), panel.apply.get_active()), (0.2, 0, True))
-        panel.width.set_value(0.35)
-        panel.join.set_selected(1)        # Round
-        self.assertEqual(self.design.project.kerf, editor_model.Kerf(0.35, True, "round", 4.0))
-        self.design.change_history(self.design.history.undo)
-        self.assertEqual(self.design.project.kerf, editor_model.Kerf(0.35, True, "miter", 4.0))
-        self.design.set_unit("in", persist=False)
-        self.assertAlmostEqual(panel.width.get_value(), 0.35 / 25.4, places=4)
+        with mock.patch.object(win, "toast") as toast:
+            win.load_artwork_file(FRAME)
+        said = [call.args[0] for call in toast.call_args_list if "kerf" in call.args[0]]
+        self.assertEqual(len(said), 1, said)
+        self.assertIn("0.2 mm", said[0])
+        self.assertIn("both tool holders", said[0])
+        self.assertEqual(win.kerf_state.override, {1: 0.2, 2: 0.2})
+        self.assertEqual(win.r_kerf.get_value(), 0.2)
+        self.assertIn(FRAME.name, win.r_kerf.get_subtitle())
+        self.assertEqual(win.options()["holder_kerf"][1].width_mm, 0.2)
+        self.assertTrue(any("Kerf compensation applied" in w and "Tool Holder 1" in w and "0.2 mm" in w
+                            for w in win.job.warnings), win.job.warnings)
+
+        # A typed override is this holder's alone, and the job follows it.
+        win.r_kerf.set_value(0.35)
+        self.assertEqual(win.kerf_state.override, {1: 0.35, 2: 0.2})
+        self.assertEqual(win.r_kerf.get_subtitle(), "Set for this tool holder.")
+        self.assertTrue(any("0.35 mm" in w for w in win.job.warnings), win.job.warnings)
+        win.send_holder_buttons[2].set_active(True)
+        self.assertEqual(win.r_kerf.get_value(), 0.2)
+        self.assertIn(FRAME.name, win.r_kerf.get_subtitle())
+        kerfs = win.options()["holder_kerf"]
+        self.assertEqual((kerfs[1].width_mm, kerfs[2].width_mm), (0.35, 0.2), "each holder keeps its own")
+        win.send_holder_buttons[1].set_active(True)
+        self.assertEqual(win.r_kerf.get_value(), 0.35)
+
+        # Other artwork: the document's override goes with the document, the typed one stays.
+        win.load_artwork_file(FIXTURES / "starter.stencilcraft")
+        self.assertEqual(win.kerf_state.override, {1: 0.35, 2: None})
+
+        # Blade's kerf: the lowest value. With no blade known, no kerf is applied.
+        win.r_kerf.set_value(win.r_kerf.get_adjustment().get_lower())
+        self.assertEqual(win.kerf_state.override[1], None)
+        self.assertEqual(win.r_kerf.get_text(), desktop_help.KERF_FROM_BLADE_TEXT)
+        self.assertEqual(win.r_kerf.get_subtitle(), "Blade not known: no kerf is applied.")
+        self.assertEqual(win.options()["holder_kerf"], {})
+        # Each blade's kerf is kept in the settings file, and the blade the cutter reports brings its own.
+        win.blade_kerf_rows["autoblade"].set_value(0.15)
+        self.assertEqual(config.blade_kerf(), {"autoblade": 0.15})
+        # Blades have a kerf now and this holder's blade is not known: none is applied, and the job says so.
+        self.assertEqual([setting.width_mm for setting in win.options()["holder_kerf"].values()], [0.0, 0.0])
+        self.assertTrue(any("Tool Holder 1: its blade is not known" in w for w in win.job.warnings), win.job.warnings)
+        with mock.patch.object(win, "rebuild", wraps=win.rebuild) as rebuild:
+            win.apply_tool_detection((2, 0))
+        self.assertTrue(rebuild.called, "a blade with a kerf rebuilds the job")
+        self.assertEqual(win.r_kerf.get_subtitle(), "AutoBlade: 0.15 mm.")
+        self.assertEqual(win.options()["holder_kerf"][1].width_mm, 0.15)
+        self.assertIn("the AutoBlade's", win.options()["holder_kerf"][1].source)
+        self.assertTrue(any("Kerf compensation applied" in w and "0.15 mm" in w for w in win.job.warnings),
+                        win.job.warnings)
+        # 0 is no compensation, whatever the blade says.
+        win.r_kerf.set_value(0)
+        self.assertNotIn(1, win.options()["holder_kerf"])
+        self.assertEqual(win.r_kerf.get_subtitle(), "No kerf compensation for this tool holder.")
+        self.assertFalse(any("Kerf compensation applied" in w for w in win.job.warnings), win.job.warnings)
+        # The corner join and limit go with the kerf.
+        win.r_kerf.set_value(0.4)
+        win.r_kerf_join.set_selected(list(desktop_help.KERF_JOIN_LABELS).index("round"))
+        self.assertEqual(win.options()["holder_kerf"][1].join, "round")
+        self.assertFalse(win.r_kerf_limit.get_visible())
+        # A sent job owns its settings: the kerf cannot change under it.
+        fields = (win.r_kerf, win.r_kerf_join, win.r_kerf_limit, *win.blade_kerf_rows.values())
+        self.assertTrue(all(field.get_sensitive() for field in fields))
+        win._job_locked = True
+        win.update_send_actions()
+        self.assertFalse(any(field.get_sensitive() for field in fields))
+
+    def test_a_design_sent_from_design_brings_its_kerf_to_send_once(self):
+        self.open(FRAME)
+        self.assertEqual(self.design.project.kerf, editor_model.Kerf(0.2, True, "miter", 4.0))
+        drawn = self.design.project.artwork()
+        self.assertEqual(drawn.kerf, (0.2, "miter", 4.0))
+        self.assertFalse(any("Kerf" in w for w in drawn.warnings), "the design's artwork is as drawn")
+        self.win.send_from_design()
+        self.assertEqual(self.win.kerf_state.override, {1: 0.2, 2: 0.2})
+        # Changed by hand, then the same design sent again: the hand's value stays.
+        self.win.r_kerf.set_value(0.5)
+        self.win.send_from_design()
+        self.assertEqual(self.win.kerf_state.override, {1: 0.5, 2: 0.2})
+        # The document keeps its own kerf for StencilCraft, whatever Send cuts with.
         target = self.folder / "kerf.stencilcraft"
         self.design.write_design(target, None)
-        self.assertEqual(json.loads(target.read_text())["kerf"], {"width_mm": 0.35, "apply_to_exports": True})
-        warnings = self.design.project.artwork().warnings
-        self.assertTrue(any("Kerf compensation applied" in w and "0.35 mm" in w for w in warnings))
+        self.assertEqual(json.loads(target.read_text())["kerf"], {"width_mm": 0.2, "apply_to_exports": True})
+
+    def test_a_document_whose_kerf_does_not_apply_sets_nothing(self):
+        doc = json.loads(FRAME.read_text())
+        for name, kerf in (("off", {"width_mm": 0.2, "apply_to_exports": False}),
+                           ("wide", {"width_mm": 15.0, "apply_to_exports": True})):
+            doc["kerf"] = kerf
+            path = self.folder / f"{name}.stencilcraft"
+            path.write_text(json.dumps(doc))
+            self.win.load_artwork_file(path)
+            self.assertEqual(self.win.kerf_state.override, {1: None, 2: None}, name)
+            self.assertIn("StencilCraft kerf", self.win.import_row.get_subtitle(), name)
 
     def test_save_design_and_material_after_opening_a_stencilcraft_in_send(self):
         source = self.folder / "layered.stencilcraft"
@@ -246,39 +333,38 @@ class TestGtkStencilCraft(unittest.TestCase):
         self.assertFalse(design.notice_bar.get_visible())
         self.assertEqual(design.status.get_text(), dismissed)
 
-    def test_kerf_and_mark_shape_are_in_the_page_tab_with_the_shared_names_and_help(self):
+    def test_mark_shape_is_in_the_page_tab_and_kerf_in_cut_settings_with_the_shared_names_and_help(self):
         from gi.repository import Gtk
         from cutline import desktop_help, kerf, gtk_regmarks
         names, help_ = desktop_help.PAGE_CONTROL_NAMES, desktop_help.PAGE_HELP
         self.open(PRINT_CUT)
-        design = self.design
+        design, win = self.design, self.win
         design.open_page_setup()
         self.assertEqual(design.dock_tabs.current_key(), "page")
         column = design.page_options
-        panel, shape = design.kerf_panel, design.mark_shape
-        # Kerf is its own collapsible section of the Page tab, after Registration Marks and
-        # outside Advanced Options; the mark shape is with the rest of the mark geometry.
-        self.assertIs(panel.section, column.sections["Kerf"])
-        sections = list(column.sections)
-        self.assertEqual(sections.index("Kerf"), sections.index("Registration Marks") + 1)
-        for field in (panel.width, panel.join, panel.limit, panel.apply):
-            self.assertTrue(field.is_ancestor(panel.section))
-            self.assertFalse(field.is_ancestor(design.page_advanced))
+        shape = design.mark_shape
+        # Kerf is a cut setting now: the Page tab has no Kerf section.
+        self.assertNotIn("Kerf", column.sections)
         design.page_advanced.set_expanded(True)     # GTK parents an expander's child only while it is open
         for field in (shape.square, shape.anchor):
             self.assertTrue(field.is_ancestor(design.page_advanced))
         self.assertTrue(shape.warning.is_ancestor(column.sections["Registration Marks"]))
         # Names and help come from desktop_help, as in the Qt window.
-        for key, field in (("mark_square_mm", shape.square), ("mark_anchor", shape.anchor),
-                           ("kerf_width_mm", panel.width), ("kerf_join", panel.join), ("kerf_limit", panel.limit)):
+        for key, field in (("mark_square_mm", shape.square), ("mark_anchor", shape.anchor)):
             self.assertEqual(field.get_parent().get_first_child().get_label(), names[key])
             self.assertEqual(field.get_tooltip_text(), help_[key])
-        self.assertEqual((panel.apply.get_label(), panel.apply.get_tooltip_text()),
-                         (names["kerf_apply"], help_["kerf_apply"]))
         self.assertEqual(gtk_regmarks.ANCHOR_LABELS, tuple(desktop_help.ANCHOR_LABELS[a] for a in regmarks.ANCHORS))
         self.assertEqual([shape.anchor.get_model().get_string(i) for i in range(len(regmarks.ANCHORS))],
                          list(gtk_regmarks.ANCHOR_LABELS))
-        self.assertEqual(tuple(panel.join.get_model().get_string(i) for i in range(len(kerf.JOINS))),
+        # Send: Kerf (mm) is in Cut Settings right under Blade; the corner join and limit are
+        # with each blade's kerf in Advanced Options.
+        kerf_names, kerf_help = desktop_help.KERF_NAMES, desktop_help.KERF_HELP
+        self.assertTrue(win.r_kerf.is_ancestor(win.cut_settings))
+        self.assertIs(win.r_tool_selection.get_next_sibling(), win.r_kerf)
+        for key, row in (("kerf", win.r_kerf), ("kerf_join", win.r_kerf_join), ("kerf_limit", win.r_kerf_limit)):
+            self.assertEqual(row.get_title(), kerf_names[key])
+            self.assertEqual(row.get_tooltip_text(), kerf_help[key])
+        self.assertEqual(tuple(win.r_kerf_join.get_model().get_string(i) for i in range(len(kerf.JOINS))),
                          tuple(desktop_help.KERF_JOIN_LABELS[j] for j in kerf.JOINS))
         # The untested-marks warning: the warning icon, then caption-size text.
         self.assertTrue(shape.warning_row.get_visible())
@@ -294,7 +380,6 @@ class TestGtkStencilCraft(unittest.TestCase):
         design = self.design
         column = design.page_options
         design.page_advanced.set_expanded(True)     # its rows are in the tree only while it is open
-        self.assertEqual([s for s in menu_inventory.PAGE_TAB_SECTIONS if s not in column.sections], [])
         names, pending = set(), [column]
         while pending:
             widget = pending.pop()
@@ -305,6 +390,16 @@ class TestGtkStencilCraft(unittest.TestCase):
                 pending.append(child)
                 child = child.get_next_sibling()
         self.assertEqual(menu_inventory.missing(names, menu_inventory.PAGE_TAB_CONTROLS), [])
+        # Send's kerf controls, and one kerf row for every blade the picker can name.
+        from cutline import tooling
+        win = self.win
+        rows = (win.r_kerf, win.r_kerf_join, win.r_kerf_limit)
+        self.assertEqual(menu_inventory.missing({row.get_title() for row in rows}, menu_inventory.SEND_KERF_CONTROLS), [])
+        group = win.r_kerf_join.get_ancestor(gui.Adw.PreferencesGroup)
+        self.assertEqual(group.get_title(), menu_inventory.SEND_KERF_GROUP)
+        self.assertEqual({key: row.get_title() for key, row in win.blade_kerf_rows.items()},
+                         {key: f"{name} (mm)" for key, name in tooling.BLADE_TYPES.items()})
+        self.assertTrue(all(row.get_ancestor(gui.Adw.PreferencesGroup) is group for row in win.blade_kerf_rows.values()))
         for suffix in menu_inventory.DESIGN_SUFFIXES:
             self.assertIn(suffix, design_tools.ARTWORK_SUFFIXES)       # Open, Import and drops
 

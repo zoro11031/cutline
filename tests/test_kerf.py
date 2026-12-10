@@ -17,7 +17,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from cutline import cli, editor_model, importer, kerf, stencilcraft, verify
+from cutline import actions, cli, config, editor_model, holder_settings, importer, job, kerf, stencilcraft, template, tooling, verify
 from cutline.importer import parse_path_d
 
 ORACLE = pathlib.Path(__file__).resolve().parent / "fixtures" / "stencilcraft" / "oracle"
@@ -183,33 +183,64 @@ class TestWhereItApplies(unittest.TestCase):
         return target
 
     def test_only_when_the_document_says_or_when_asked(self):
+        square = ((0.0, 0.0), (100.0, 0.0), (100.0, 100.0), (0.0, 100.0))
+        # Read as drawn either way. The kerf rides along only when the document says it applies.
         off = importer.load(self.frame(apply_to_exports=False))
-        self.assertEqual(off.paths[0].points, ((0.0, 0.0), (100.0, 0.0), (100.0, 100.0), (0.0, 100.0)))
-        self.assertTrue(any("kerf of 0.2 mm is not applied" in w for w in off.warnings), off.warnings)
-        asked = importer.load(self.frame(apply_to_exports=False), kerf=(0.4, "miter", 4.0))
-        self.assertEqual(asked.paths[0].points, ((-0.2, -0.2), (100.2, -0.2), (100.2, 100.2), (-0.2, 100.2)))
-        self.assertTrue(any("Kerf compensation applied (as asked): 0.4 mm" in w for w in asked.warnings))
-        with self.assertRaises(importer.ImportError_):
-            importer.load(FIXTURES / "starter.stencilcraft".replace("stencilcraft", "svg"), kerf=(0.4, "miter", 4.0))
+        self.assertEqual(off.paths[0].points, square)
+        self.assertIsNone(off.kerf)
+        self.assertTrue(any("kerf of 0.2 mm is not taken" in w for w in off.warnings), off.warnings)
+        on = importer.load(self.frame())
+        self.assertEqual(on.paths[0].points, square)
+        self.assertEqual(on.kerf, (0.2, "miter", 4.0))
+        self.assertFalse(any("Kerf" in w for w in on.warnings), on.warnings)
+        # Asked for: the job cuts with the tool holder's kerf, whatever the document says.
+        built = job.build(imported=off, registration=False, holder_kerf={1: kerf.Setting(0.4, source="as asked")})
+        self.assertTrue(any("Kerf compensation applied to 2 object(s) on Tool Holder 1: kerf 0.4 mm" in w and "as asked" in w
+                            for w in built.warnings), built.warnings)
+        moved = kerf.compensate_paths(off.paths, kerf.Setting(0.4))[0]
+        self.assertEqual(moved[0].points, ((-0.2, -0.2), (100.2, -0.2), (100.2, 100.2), (-0.2, 100.2)))
+        # A kerf wider than Cutline takes is not taken, and the file says why.
+        wide = importer.load(self.frame(width_mm=15.0))
+        self.assertIsNone(wide.kerf)
+        self.assertTrue(any("kerf of 15 mm is not used" in w for w in wide.warnings), wide.warnings)
 
     def test_only_plain_cut_passes_are_compensated(self):
+        square = ((0.0, 0.0), (100.0, 0.0), (100.0, 100.0), (0.0, 100.0))
         doc = json.loads(self.frame().read_text())
         doc["operations"][0]["kind"] = "kiss-cut"
         target = self.folder / "kiss.stencilcraft"
         target.write_text(json.dumps(doc))
         drawing = importer.load(target)
-        self.assertEqual(drawing.paths[0].points, ((0.0, 0.0), (100.0, 0.0), (100.0, 100.0), (0.0, 100.0)))
+        self.assertEqual(drawing.kerf, (0.2, "miter", 4.0))
+        # A kiss-cut pass says no kerf may move it, and none does; the plain cut pass moves.
+        self.assertEqual([p.kerf for p in drawing.paths], [False] * len(drawing.paths))
+        moved, _origins, objects = kerf.compensate_paths(drawing.paths, kerf.Setting(*drawing.kerf))
+        self.assertEqual((moved[0].points, objects), (square, 0))
+        plain = importer.load(self.frame())
+        self.assertEqual([p.kerf for p in plain.paths], [True] * len(plain.paths))
+        self.assertNotEqual(kerf.compensate_paths(plain.paths, kerf.Setting(*plain.kerf))[0][0].points, square)
 
     def test_a_design_with_a_kerf_that_applies_is_compensated_when_sent_and_says_so(self):
         shape = editor_model.Shape("Rectangle", 10, 10, 40, 30)
         project = editor_model.Project(100, 100, (shape,), kerf=editor_model.Kerf(0.5, True))
         drawing = project.artwork()
+        # Design hands over what is drawn, with the kerf it asks for; nothing is moved yet.
         xs = [x for x, _ in drawing.paths[0].points]
-        self.assertEqual((min(xs), max(xs)), (9.75, 50.25))
-        self.assertTrue(any("Kerf compensation applied to 1 object(s)" in w for w in drawing.warnings))
+        self.assertEqual((min(xs), max(xs)), (10, 50))
+        self.assertEqual(drawing.kerf, (0.5, "miter", 4.0))
+        self.assertEqual(drawing.warnings, [])
+        # Sent with that kerf on the tool holder: the outline grows by it, and the job says so.
+        built = job.build(imported=drawing, registration=False, use_document_page=True,
+                          holder_kerf={1: kerf.Setting(*drawing.kerf)})
+        self.assertTrue(any("Kerf compensation applied to 1 object(s) on Tool Holder 1" in w for w in built.warnings),
+                        built.warnings)
+        self.assertAlmostEqual(max(b.w for b in verify.decode(built.stream).path_bboxes()), 40.5, delta=0.06)
+        plain = job.build(imported=drawing, registration=False, use_document_page=True)
+        self.assertAlmostEqual(max(b.w for b in verify.decode(plain.stream).path_bboxes()), 40.0, delta=0.06)
+        self.assertFalse(any("Kerf" in w for w in plain.warnings), plain.warnings)
         unapplied = editor_model.Project(100, 100, (shape,), kerf=editor_model.Kerf(0.5, False)).artwork()
         self.assertEqual(unapplied.paths, editor_model.Project(100, 100, (shape,)).artwork().paths)
-        self.assertEqual(unapplied.warnings, [])
+        self.assertEqual((unapplied.kerf, unapplied.warnings), (None, []))
 
     def moved_frame(self, **kerf_fields):
         """The stencil frame moved 20 mm in from the sheet's corner, so its grown outline stays on it."""
@@ -257,12 +288,333 @@ class TestWhereItApplies(unittest.TestCase):
         code, said, widest = self.cut(moved, "--apply-kerf")
         self.assertEqual(code, 0)
         self.assertAlmostEqual(widest, 100.2, delta=0.06)
-        self.assertIn("Kerf compensation applied (as asked): 0.2 mm", said)
+        self.assertIn("Kerf compensation applied to 2 object(s) on Tool Holder 1: kerf 0.2 mm", said)
+        self.assertIn("the document's, as --apply-kerf asks", said)
 
     def test_a_bare_apply_kerf_on_a_document_with_no_kerf_is_refused_for_that(self):
         code, said, widest = self.cut(FIXTURES / "starter.stencilcraft", "--apply-kerf")
         self.assertEqual((code, widest), (1, None))
         self.assertIn("The document has no kerf width; give one, as in --apply-kerf 0.2.", said)
+
+    def test_kerf_on_the_command_line_wins_over_the_document_per_holder(self):
+        moved = self.moved_frame()        # the document's own 0.2 mm applies
+        # --kerf for both holders; for holder 2 alone, holder 1 (which cuts) keeps the document's.
+        for extra, grown in ((["--kerf", "0.6"], 100.6), (["--kerf", "2:1"], 100.2), (["--kerf", "1:0.6"], 100.6)):
+            code, said, widest = self.cut(moved, *extra)
+            with self.subTest(extra=extra):
+                self.assertEqual(code, 0)
+                self.assertAlmostEqual(widest, grown, delta=0.06)
+        # 0 is no compensation, and says the document's kerf was left out.
+        code, said, widest = self.cut(moved, "--kerf", "0")
+        self.assertEqual(code, 0)
+        self.assertAlmostEqual(widest, 100.0, delta=0.06)
+        self.assertNotIn("Kerf compensation applied", said)
+        self.assertIn("The document's kerf of 0.2 mm is not applied: a kerf of 0 was asked for.", said)
+        # There is no tool holder 3, and a width is a number from 0 to 10.
+        for extra, why in ((["--kerf", "3:1"], "--kerf 3:1: the tool holder is 1 or 2."),
+                           (["--kerf", "wide"], "--kerf wide: 'wide' is not usable here."),
+                           (["--kerf", "11"], "kerf width must be from 0 to 10 mm")):
+            code, said, widest = self.cut(moved, *extra)
+            with self.subTest(extra=extra):
+                self.assertEqual((code, widest), (1, None))
+                self.assertIn(why, said)
+
+    def test_a_blade_named_on_the_command_line_brings_the_kerf_saved_for_it(self):
+        plain = self.moved_frame(apply_to_exports=False)
+        with mock.patch.object(config, "blade_kerf", return_value={"autoblade": 0.6}):
+            code, said, widest = self.cut(plain, "--blade", "autoblade")
+            self.assertEqual(code, 0)
+            self.assertAlmostEqual(widest, 100.6, delta=0.06)
+            self.assertIn("the AutoBlade's", said)
+            # A blade with nothing saved has no kerf; holder 2's blade does not reach holder 1's cuts.
+            for extra in (["--blade", "ratchet"], ["--blade", "2:autoblade"]):
+                code, said, widest = self.cut(plain, *extra)
+                with self.subTest(extra=extra):
+                    self.assertEqual(code, 0)
+                    self.assertAlmostEqual(widest, 100.0, delta=0.06)
+            # The document's own kerf, when it applies, comes before the blade's; --kerf before both.
+            for extra, grown in ((["--blade", "autoblade"], 100.2), (["--blade", "autoblade", "--kerf", "0.4"], 100.4)):
+                code, said, widest = self.cut(self.moved_frame(), *extra)
+                with self.subTest(extra=extra):
+                    self.assertAlmostEqual(widest, grown, delta=0.06)
+        code, said, widest = self.cut(plain, "--blade", "laser")
+        self.assertEqual((code, widest), (1, None))
+        self.assertIn("--blade laser: 'laser' is not usable here.", said)
+
+
+def box(x0, y0, x1, y1, **fields):
+    return template.CutPath(((x0, y0), (x1, y0), (x1, y1), (x0, y1)), True, **fields)
+
+
+def span(path):
+    xs = [x for x, _y in path.points]
+    return min(xs), max(xs)
+
+
+class TestCompensatePaths(unittest.TestCase):
+    """kerf.compensate_paths: a job's paths with one tool holder's kerf applied."""
+
+    def test_one_object_s_hole_moves_in_and_its_outline_out(self):
+        outline, hole = box(0, 0, 100, 100, shape=7), box(30, 30, 70, 70, shape=7)
+        moved, origins, objects = kerf.compensate_paths((outline, hole), kerf.Setting(1.0))
+        self.assertEqual([span(p) for p in moved], [(-0.5, 100.5), (30.5, 69.5)])
+        self.assertEqual((origins, objects), ((0, 1), 1))
+        # The rest of each path is kept: only its points move.
+        self.assertEqual([(p.shape, p.closed) for p in moved], [(7, True), (7, True)])
+
+    def test_paths_with_no_shape_number_are_each_an_object_of_their_own(self):
+        outline, inner = box(0, 0, 100, 100), box(30, 30, 70, 70)
+        moved, origins, objects = kerf.compensate_paths((outline, inner), kerf.Setting(1.0))
+        self.assertEqual([span(p) for p in moved], [(-0.5, 100.5), (29.5, 70.5)])
+        self.assertEqual((origins, objects), ((0, 1), 2))
+        # Two numbers are two objects as well.
+        moved = kerf.compensate_paths((box(0, 0, 100, 100, shape=1), box(30, 30, 70, 70, shape=2)), kerf.Setting(1.0))[0]
+        self.assertEqual(span(moved[1]), (29.5, 70.5))
+
+    def test_a_path_a_kerf_must_not_move_and_an_open_line_stay_as_drawn(self):
+        score = box(0, 0, 50, 50, kerf=False)
+        line = template.CutPath(((0.0, 60.0), (50.0, 60.0)), False)
+        cut = box(60, 0, 90, 30)
+        moved, origins, objects = kerf.compensate_paths((score, line, cut), kerf.Setting(1.0))
+        self.assertIs(moved[0], score)
+        self.assertIs(moved[1], line)
+        self.assertEqual((span(moved[2]), origins, objects), ((59.5, 90.5), (0, 1, 2), 1))
+
+    def test_no_width_returns_the_paths_as_they_are(self):
+        paths = (box(0, 0, 10, 10, shape=1),)
+        self.assertEqual(kerf.compensate_paths(paths, kerf.Setting()), (paths, (0,), 0))
+        with self.assertRaises(ValueError):
+            kerf.compensate_paths(paths, kerf.Setting(11.0))
+
+    def test_a_contour_that_splits_keeps_the_index_it_came_from(self):
+        # A hole of two 10 mm squares joined by a 0.4 mm neck: the kerf closes the neck.
+        outline = box(0, 0, 100, 100, shape=3)
+        hole = template.CutPath(((20, 20), (30, 20), (30, 24.8), (40, 24.8), (40, 20), (50, 20), (50, 30), (40, 30),
+                                 (40, 25.2), (30, 25.2), (30, 30), (20, 30)), True, shape=3)
+        after = box(200, 200, 210, 210)
+        moved, origins, objects = kerf.compensate_paths((outline, hole, after), kerf.Setting(1.0))
+        self.assertEqual(origins, (0, 1, 1, 2))
+        self.assertEqual(sorted(span(p) for p in moved[1:3]), [(20.5, 29.5), (40.5, 49.5)])
+        self.assertEqual(objects, 2)
+
+    def test_a_hole_whose_outline_is_left_out_still_moves_in(self):
+        outline, hole = box(0, 0, 100, 100, shape=7), box(30, 30, 70, 70, shape=7)
+        moved, origins, objects = kerf.compensate_paths((hole,), kerf.Setting(1.0), context=(outline,))
+        self.assertEqual(([span(p) for p in moved], origins, objects), ([(30.5, 69.5)], (0,), 1))
+        # Without its outline to say so, it would be taken for a solid part and grow.
+        self.assertEqual(span(kerf.compensate_paths((hole,), kerf.Setting(1.0))[0][0]), (29.5, 70.5))
+        # An object none of whose paths is cut here adds nothing.
+        other = box(200, 200, 210, 210, shape=9)
+        self.assertEqual(len(kerf.compensate_paths((hole,), kerf.Setting(1.0), context=(outline, other))[0]), 1)
+
+
+class Picked:
+    """A blade picked by hand, as tooling.ToolSelection answers."""
+
+    def __init__(self, **choices):
+        self.choices = {int(holder[1:]): blade for holder, blade in choices.items()}
+
+    def selected(self, holder):
+        return self.choices.get(holder, "")
+
+
+class TestBladeKerf(unittest.TestCase):
+    """Which kerf a tool holder cuts with: tooling.blade_kerf and holder_settings.KerfState."""
+
+    TABLE = {"autoblade": 0.15, "kraft-2mm": 0.3, "rotary": 0.5}
+
+    def test_every_blade_the_picker_names_can_have_a_kerf(self):
+        from cutline import graphtec
+        cameo = graphtec.device_by_name("Silhouette Cameo 4")
+        self.assertEqual({key for key in tooling.tool_choices(cameo) if key}, set(tooling.BLADE_TYPES))
+        self.assertTrue(set(tooling.DETECTED_BLADE.values()) <= set(tooling.BLADE_TYPES))
+
+    def test_the_blade_picked_by_hand_then_the_one_the_cutter_reports(self):
+        self.assertEqual(tooling.blade_kerf(1, self.TABLE, None, (2, 0)), (0.15, "AutoBlade"))
+        self.assertEqual(tooling.blade_kerf(1, self.TABLE, Picked(h1="rotary"), (2, 0)), (0.5, "Rotary blade"))
+        self.assertEqual(tooling.blade_kerf(2, self.TABLE, Picked(h1="rotary"), (2, 5)), (0.5, "Rotary blade"))
+        # A known blade with nothing saved has a kerf of 0, not an unknown one.
+        self.assertEqual(tooling.blade_kerf(1, self.TABLE, None, (1, 0)), (0.0, "Ratchet blade"))
+        self.assertEqual(tooling.blade_kerf(1, self.TABLE, Picked(h1="fabric"), ()), (0.0, "Fabric blade"))
+
+    def test_a_blade_that_cannot_be_told_has_no_kerf(self):
+        for codes in ((), (0, 0), (7, 0), (255, 0)):
+            self.assertEqual(tooling.blade_kerf(1, self.TABLE, None, codes), (None, ""), codes)
+        self.assertEqual(tooling.blade_kerf(2, self.TABLE, None, (2,)), (None, ""))     # no reply for holder 2
+        # Code 4 is a Kraft blade of either size: known only when both sizes have the same kerf.
+        width, name = tooling.blade_kerf(1, self.TABLE, None, (4, 0))
+        self.assertEqual((width, "choose 2 mm or 3 mm" in name), (None, True))
+        both = {**self.TABLE, "kraft-3mm": 0.3}
+        self.assertEqual(tooling.blade_kerf(1, both, None, (4, 0)), (0.3, "Kraft blade"))
+        self.assertEqual(tooling.blade_kerf(1, {}, None, (4, 0)), (0.0, "Kraft blade"))
+
+    def test_a_holder_s_override_comes_before_its_blade_and_zero_is_no_kerf(self):
+        state = holder_settings.KerfState()
+        built = state.settings(self.TABLE, None, (2, 5))
+        self.assertEqual({h: (s.width_mm, s.source) for h, s in built.items()},
+                         {1: (0.15, "the AutoBlade's"), 2: (0.5, "the Rotary blade's")})
+        self.assertEqual(state.note(1, self.TABLE, None, (2, 5)), "AutoBlade: 0.15 mm.")
+        state.set(1, 0.4)
+        self.assertEqual(state.settings(self.TABLE, None, (2, 5))[1],
+                         kerf.Setting(0.4, "miter", 4.0, "this tool holder's override"))
+        self.assertEqual(state.note(1, self.TABLE, None, (2, 5)), "Set for this tool holder.")
+        state.set(1, 0.0)           # no compensation, whatever the blade's kerf
+        self.assertEqual(list(state.settings(self.TABLE, None, (2, 5))), [2])
+        self.assertEqual(state.note(1, self.TABLE, None, (2, 5)), "No kerf compensation for this tool holder.")
+        state.set(1, None)          # back to the blade's
+        self.assertEqual(state.settings(self.TABLE, None, (2, 5))[1].width_mm, 0.15)
+        # The corner join and limit are one pair, for both holders.
+        state.join, state.limit = "round", 2.0
+        self.assertEqual({(s.join, s.limit) for s in state.settings(self.TABLE, None, (2, 5)).values()}, {("round", 2.0)})
+
+    def test_an_unknown_blade_gets_no_kerf_and_the_job_is_told_when_blades_have_one(self):
+        state = holder_settings.KerfState()
+        self.assertEqual(state.settings({}, None, ()), {})
+        self.assertEqual(state.note(1, {}, None, ()), "Blade not known: no kerf is applied.")
+        built = state.settings(self.TABLE, None, ())
+        self.assertEqual([s.width_mm for s in built.values()], [0.0, 0.0])
+        self.assertIn("No kerf compensation on Tool Holder 1: its blade is not known.", built[1].note)
+        # A Kraft blade of unknown size says which choice would settle it.
+        self.assertIn("choose 2 mm or 3 mm", state.settings(self.TABLE, None, (4, 0))[1].note)
+        # A known blade with nothing saved is not a problem to report.
+        self.assertNotIn(1, state.settings(self.TABLE, None, (1, 0)))
+
+    def test_a_document_s_kerf_is_taken_once_and_goes_with_the_document(self):
+        state = holder_settings.KerfState()
+        state.set(1, 0.7)
+        said = state.take((0.2, "round", 3.0), "frame.stencilcraft")
+        self.assertIn("frame.stencilcraft asks for a kerf of 0.2 mm", said)
+        self.assertIn("both tool holders, in place of 0.7 mm", said)
+        self.assertEqual((state.override, state.join, state.limit), ({1: 0.2, 2: 0.2}, "round", 3.0))
+        self.assertEqual(state.note(2, {}, None, ()), "From frame.stencilcraft.")
+        self.assertEqual(state.settings({}, None, ())[2].source, "from frame.stencilcraft")
+        # Typed over on one holder, then the same document sent again: nothing changes.
+        state.set(1, 0.5)
+        self.assertEqual(state.take((0.2, "round", 3.0), "frame.stencilcraft"), "")
+        self.assertEqual(state.override, {1: 0.5, 2: 0.2})
+        # Other artwork: what the document set goes, with its corners; what was typed stays.
+        self.assertEqual(state.take(None, "plain.svg"), "")
+        self.assertEqual((state.override, state.join, state.limit), ({1: 0.5, 2: None}, "miter", 4.0))
+        # The same document with another kerf is another request.
+        state.take((0.2, "miter", 4.0), "frame.stencilcraft")
+        self.assertIn("0.3 mm", state.take((0.3, "miter", 4.0), "frame.stencilcraft"))
+        self.assertEqual(state.override, {1: 0.3, 2: 0.3})
+
+
+class TestBladeKerfTable(unittest.TestCase):
+    """config.blade_kerf: each blade's kerf in settings.json, key blade_kerf_mm."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        patch = mock.patch.object(config, "CONFIG_DIR", pathlib.Path(folder.name))
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_a_blade_s_kerf_is_kept_and_zero_takes_it_away(self):
+        self.assertEqual(config.blade_kerf(), {})
+        config.save_blade_kerf("autoblade", 0.15)
+        config.save_blade_kerf("rotary", 0.5)
+        self.assertEqual(config.blade_kerf(), {"autoblade": 0.15, "rotary": 0.5})
+        self.assertEqual(config.load_settings()["blade_kerf_mm"], {"autoblade": 0.15, "rotary": 0.5})
+        config.save_blade_kerf("autoblade", 0)
+        self.assertEqual(config.blade_kerf(), {"rotary": 0.5})
+        # The other settings are left alone.
+        config.save_settings({**config.load_settings(), "last_preset": "Cardstock"})
+        config.save_blade_kerf("rotary", 0.4)
+        self.assertEqual(config.load_settings()["last_preset"], "Cardstock")
+
+    def test_a_width_that_is_no_kerf_is_refused(self):
+        for width in (-0.1, 10.5, float("nan"), float("inf"), "0.2", None, True):
+            with self.subTest(width=width), self.assertRaises(ValueError):
+                config.save_blade_kerf("autoblade", width)
+        with self.assertRaises(ValueError):
+            config.save_blade_kerf("", 0.2)
+        self.assertEqual(config.blade_kerf(), {})
+
+    def test_a_settings_file_holding_something_else_is_read_as_no_kerf(self):
+        for stored in ("0.2", [0.2], {"autoblade": "wide", "rotary": -1, "ratchet": True, "fabric": 99}):
+            config.save_settings({"blade_kerf_mm": stored})
+            with self.subTest(stored=stored):
+                self.assertEqual(config.blade_kerf(), {})
+        config.save_settings({"blade_kerf_mm": {"autoblade": "wide", "rotary": 0.5}})
+        self.assertEqual(config.blade_kerf(), {"rotary": 0.5})
+
+
+class TestJobKerf(unittest.TestCase):
+    """job.build(holder_kerf=): each tool holder's cuts are compensated for its own kerf."""
+
+    def art(self, *paths):
+        return importer.Imported(tuple(paths), 215.9, 279.4, "test", "millimetres", [],
+                                 page_size_mm=(215.9, 279.4), use_document_page=True)
+
+    def widths(self, built):
+        return [round(b.w, 2) for b in verify.decode(built.stream).path_bboxes()]
+
+    def test_a_layer_job_compensates_each_holder_s_cuts_for_its_own_kerf(self):
+        art = self.art(box(30, 30, 80, 80, layer=("A",), shape=0), box(110, 30, 150, 70, layer=("B",), shape=1))
+        assignments = (actions.Assignment("A", holder=1), actions.Assignment("B", holder=2))
+        options = dict(imported=art, send_mode="layer", assignments=assignments, registration=False,
+                       cutter="Silhouette Cameo 4")
+        self.assertEqual(self.widths(job.build(**options)), [50.0, 40.0])
+        built = job.build(**options, holder_kerf={1: kerf.Setting(1.0), 2: kerf.Setting(0.2)})
+        self.assertTrue(built.ok, built.rows)
+        self.assertEqual([group.settings.holder for group in built.action_groups], [1, 2])
+        self.assertEqual(self.widths(built), [51.0, 40.2])
+        said = [w for w in built.warnings if "Kerf compensation applied" in w]
+        self.assertEqual(len(said), 2, built.warnings)
+        self.assertIn("1 object(s) on Tool Holder 1: kerf 1 mm", said[0])
+        self.assertIn("1 object(s) on Tool Holder 2: kerf 0.2 mm", said[1])
+        # A holder with no kerf cuts on the lines.
+        self.assertEqual(self.widths(job.build(**options, holder_kerf={2: kerf.Setting(0.2)})), [50.0, 40.2])
+
+    def test_a_standard_job_uses_the_kerf_of_the_holder_that_cuts(self):
+        art = self.art(box(30, 30, 80, 80), box(110, 30, 150, 70))
+        options = dict(imported=art, registration=False, cutter="Silhouette Cameo 4")
+        self.assertEqual(self.widths(job.build(**options, holder_kerf={1: kerf.Setting(1.0)})), [51.0, 41.0])
+        self.assertEqual(self.widths(job.build(**options, holder_kerf={2: kerf.Setting(1.0)})), [50.0, 40.0])
+        second = job.build(**options, blade_options={"holder": 2}, holder_kerf={2: kerf.Setting(1.0)})
+        self.assertEqual(self.widths(second), [51.0, 41.0])
+
+    def test_a_skipped_path_stays_skipped_and_a_score_line_as_drawn(self):
+        art = self.art(box(30, 30, 80, 80), box(110, 30, 150, 70), box(30, 100, 60, 130, kerf=False))
+        built = job.build(imported=art, registration=False, skip=(0,), holder_kerf={1: kerf.Setting(1.0)})
+        self.assertEqual(built.skip, (0,))
+        self.assertEqual(self.widths(built), [41.0, 30.0])
+
+    def test_a_hole_keeps_moving_in_when_its_outline_is_left_out_of_a_layer_job(self):
+        art = self.art(box(30, 30, 130, 130, layer=("A",), shape=4), box(60, 60, 100, 100, layer=("A",), shape=4))
+        options = dict(imported=art, send_mode="layer", assignments=(actions.Assignment("A", holder=1),),
+                       registration=False, cutter="Silhouette Cameo 4", holder_kerf={1: kerf.Setting(1.0)})
+        self.assertEqual(self.widths(job.build(**options)), [101.0, 39.0])
+        self.assertEqual(self.widths(job.build(**options, skip=(0,))), [39.0])
+
+    def test_the_generated_card_layout_is_not_compensated_and_the_job_says_so(self):
+        plain = job.build(registration=False)
+        built = job.build(registration=False, holder_kerf={1: kerf.Setting(0.5)})
+        self.assertEqual(built.stream, plain.stream)
+        self.assertTrue(any("not applied to the generated card layout" in w for w in built.warnings), built.warnings)
+        self.assertFalse(any("Kerf" in w for w in plain.warnings))
+        # No kerf to apply, nothing to say.
+        quiet = job.build(registration=False, holder_kerf={1: kerf.Setting(note="its blade is not known")})
+        self.assertFalse(any("erf" in w or "not known" in w for w in quiet.warnings), quiet.warnings)
+
+    def test_a_published_card_layout_is_not_compensated_either(self):
+        from cutline import layout_presets
+        published = [preset for preset in layout_presets.available().values() if hasattr(preset, "artwork")]
+        self.assertTrue(published)
+        for preset in published:
+            art = preset.artwork()
+            moved, _origins, objects = kerf.compensate_paths(art.paths, kerf.Setting(1.0))
+            self.assertEqual((moved, objects), (art.paths, 0), preset.name)
+
+    def test_a_holder_whose_blade_is_not_known_is_named_when_it_cuts(self):
+        art = self.art(box(30, 30, 80, 80))
+        note = "No kerf compensation on Tool Holder 1: its blade is not known."
+        built = job.build(imported=art, registration=False,
+                          holder_kerf={1: kerf.Setting(note=note), 2: kerf.Setting(note="about holder 2")})
+        self.assertEqual([w for w in built.warnings if "Tool Holder" in w or "holder 2" in w], [note])
+        self.assertEqual(self.widths(built), [50.0])
 
 
 if __name__ == "__main__":

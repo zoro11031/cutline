@@ -101,7 +101,7 @@ TEXT_SIZE_HELP = "Make the interface text smaller or larger. Controls, icons and
 
 SETUP_STEPS = (
     "1. Open or draw: In Send, What to cut shows what will be cut; Open… takes a design, a cut file, or a printed sheet, and Edit in Design opens it for drawing. File → New in Design opens New Document: pick a sheet, a cutting mat, a card layout or a Print & Cut page. Page Setup is a tab of the right dock, under Properties and Layers, as is each other panel; the toolbar's Page Setup button (Ctrl+F1) selects it. There, the registration mark settings include Square (mm), the top-left square's size, and L marks at the inset, which puts each L mark at the inset by its centre lines or its outer edge. Drop SVG, DXF, Studio3, StencilCraft, or image files on the Design canvas to add them. Use Curve for smooth paths through clicked points.\n\n"
-    "2. Choose material: In Send → Cut Job, connect your cutter and select a material.\n\n"
+    "2. Choose material: In Send → Cut Job, connect your cutter and select a material. Under Blade, Kerf (mm) is the width this tool holder's blade removes: cut outlines move half of it, outward on outlines and inward on holes, so a part comes out at its drawn size. Blade's kerf uses the kerf saved for the blade in the holder, under Blade kerf in Advanced Options; 0 cuts on the lines as drawn.\n\n"
     "3. Test & cut: For printed sheets, choose Test Registration under Registration in Cut Job. Then choose Send to Cutter."
 )
 

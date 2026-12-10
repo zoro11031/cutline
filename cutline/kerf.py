@@ -51,6 +51,8 @@ class Setting:
     join: str = DEFAULT_JOIN
     limit: float = DEFAULT_LIMIT
     source: str = ""
+    # Said by the job when this holder cuts artwork and no kerf is applied: why not.
+    note: str = ""
 
     def describe(self):
         return (f"kerf {self.width_mm:g} mm ({self.join} joins"
@@ -138,30 +140,37 @@ def _compensate(contours, width_mm, join, limit):
     return out
 
 
-def compensate_paths(paths, setting):
+def compensate_paths(paths, setting, context=()):
     """Cut paths (template.CutPath) with one holder's kerf applied.
 
     Paths sharing a `shape` number are compensated together, as one object's contours,
     so its holes shrink while its outline grows; a path with no number is an object of
     its own, and one whose `kerf` is False stays as drawn. Returns (paths, origins,
     objects): origins[i] is the index of the path that result i came from, since a
-    contour can come back as several, and objects is how many objects moved."""
+    contour can come back as several, and objects is how many objects moved.
+
+    `context` is paths that are not cut here but still belong to these objects, such as
+    an outline left out of the job: a hole stays a hole without its outline, and moves
+    inward as it would have. None of them is returned."""
     paths = tuple(paths)
     width_mm, join, limit = check(setting.width_mm, setting.join, setting.limit)
     if not width_mm:
         return paths, tuple(range(len(paths))), 0
+    count, paths = len(paths), paths + tuple(path for path in context if path.shape is not None)
     objects = {}
     for index, path in enumerate(paths):
         if path.kerf:
             objects.setdefault(("path", index) if path.shape is None else ("shape", path.shape), []).append(index)
     results, moved = {}, 0
     for indices in objects.values():
+        if indices[0] >= count:         # nothing of this object is cut here
+            continue
         pieces = _compensate([(paths[i].points, paths[i].closed) for i in indices], width_mm, join, limit)
         for origin, points, closed in pieces:
             results.setdefault(indices[origin], []).append((points, closed))
-        moved += any(results[i] != [(tuple(paths[i].points), paths[i].closed)] for i in indices)
+        moved += any(results[i] != [(tuple(paths[i].points), paths[i].closed)] for i in indices if i < count)
     out, origins = [], []
-    for index, path in enumerate(paths):
+    for index, path in enumerate(paths[:count]):
         for points, closed in results.get(index, ((path.points, path.closed),)):
             same = tuple(points) == tuple(path.points) and closed == path.closed
             out.append(path if same else dataclasses.replace(path, points=tuple(points), closed=closed))
