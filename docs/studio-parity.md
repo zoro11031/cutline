@@ -184,7 +184,7 @@ either frontend is partial.
 | Several cutters at once and machine naming (Business edition) | One at a time; no custom machine names | ❌ |
 | Media Layout View and Matrix Copy (Business edition) | — | ❌ |
 | Tiling a large design (Business edition) | — | ❌ |
-| Other cutters (Portrait, Curio) | Portrait 1–4 and every Cameo are known; only a Cameo 4 has been tried; no Curio | 🟡 |
+| Other cutters (Portrait, Curio) | Portrait 1–4 and every Cameo are known; a Cameo 4 and a Cameo 3 have cut registered Print & Cut sheets over USB (the Cameo 3 by a user report, 2026-12-10); no Portrait tried yet; no Curio | 🟡 |
 | Windows and macOS | Linux; a Windows installer for Windows 10 version 1903 or later (unsigned); no macOS package | 🟡 |
 | Help | Setup Guide and Troubleshoot a Cut | ✅ |
 

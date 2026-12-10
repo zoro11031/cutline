@@ -72,6 +72,12 @@ means the bytes are checked but no cutter has done it yet. Details are in
   blades and 0 for the pen; depth × 10 as the AutoBlade index).
 - The PixScan mat geometry, cross-checked three ways.
 
+**On a Cameo 3**
+
+- Registered Print & Cut over USB: a user reported on 2026-12-10 that Cutline
+  scanned the marks and cut a printed sheet. The Cutline version, firmware and
+  cut settings were not reported, and the accuracy of the cut was not measured.
+
 ## Untested
 
 These are built from recovered protocol or community documentation, and the
@@ -133,8 +139,9 @@ bytes are checked, but no cutter has done them yet:
   `TG8`/`TG9`/`TG11`), Cameo 3 pen-mode `FC` parity, and updated `length_mm`
   specs for Portrait 3, Portrait 4, and Cameo Pro MK-II. Every model in
   `graphtec.DEVICES` builds and passes `verify.expectations_met` and
-  `verify.liveness_failures` offline; live hardware testing on Cameo 3 and
-  models other than Cameo 4 is still needed.
+  `verify.liveness_failures` offline. A Cameo 3 has since cut a registered
+  sheet over USB (see Verified); Bluetooth on a Cameo 3 and every other model
+  apart from the Cameo 4 are still untested.
 - **Cards near a mark**: the 5 mm masking threshold and the stricter
   collision rule are judgment calls a cutter has not tested.
 
