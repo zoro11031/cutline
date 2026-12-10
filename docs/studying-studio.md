@@ -142,6 +142,65 @@ not canceled on short read timeouts) and Zadig `libusb-win32` (`libusb0`)
 support, Cutline supports WinUSB (`libusb1`), `libusb-win32` (`libusb0`), and
 native `usbprint.sys` on Windows without replacing the user's driver.
 
+**The path encoding** (read from Studio 5.0.556.1, 2026-12-10). Studio does not
+send `D` coordinates for a cut. After a pen-up `M y,x` it sends `BE1`, `BE2` or
+`BE3` followed by packed relative moves, each a pen-down segment in the same
+(y, x) order and 0.05 mm units. The encoders are
+`PCode_helpers.make_2_byte_xy`, `make_3_byte_xy` and `make_5_byte_xy`, called
+from `make_bd_relative_sequence`; `BD` is the absolute form.
+
+| Prefix | Bytes per move | Range per axis | Packing |
+|---|---|---|---|
+| `BE1` | 2 | −112 to 111 | each value + 0x90 |
+| `BE2` | 3 | −1676 to 1675 | v = (dy + 0x68C) + (dx + 0x68C) × 0xD18, three base-224 digits, least significant first, each + 0x20 |
+| `BE3` | 5 | −375482 to 375481 | v = (dy + 0x5BABA) + (dx + 0x5BABA) × 0xB7574, five base-224 digits, the same way |
+
+The `BE2` form was checked against the capture below: a 30 mm square decodes
+to four moves of exactly 600 units. The `BE3` form was read from the code only.
+Cutline still sends `D` commands; the decoder is kept in the ignored
+`guest-staging/studio-binary/bedecode.py`.
+
+**Cut options** (USB capture of Studio 5.0.556.1 on a Cameo 4, firmware 1.20,
+2026-12-10; plain paper on the 12 × 12 in mat, Cardstock, Plain, force 20,
+speed 4; a design of 30 mm squares and a 40 × 30 mm rectangle written by
+Cutline's `.studio3` exporter). Each job changed one setting from the
+previous one; the first job is the control.
+
+| Change in Studio | What changed in the stream |
+|---|---|
+| none (control) | Each closed path starts 2 units before its first corner along its first edge and ends 2 units past it along its last: `M400,418`, `BE1 (0,+2)`, the square, `BE1 (−2,0)`. Studio sends `FF1,1,1` for every group. |
+| Send → Line Segment Overcut on | `FE0,1` became `FE1,1` for that material. `FF1,1,1` and the path geometry did not change. |
+| Preferences → Advanced → Software Overcut off | The 2-unit lead-in and lead-out disappeared. Nothing else changed. |
+| Cut by Line Color → outline (Cut Edge) on the blue row | The two overlapping blue squares became one 8-vertex outline of their union. A second job with a ring (a 30 mm square with a 10 mm square hole) cut both rings, the hole first. |
+| Add Pause after the red row | Studio sent the group, then only status polls (`ESC 5`, replies `0`) while showing "Job Paused, Resume or Cancel Job". On Resume it sent `TG1`, `L0`, and the next group's tool setup. No pause command exists in the stream. |
+| Line Style → a dashed style | Each dash became its own pen-down segment, with a pen-up move across each gap, and the dashes were sorted with the other paths. Measured patterns: 1/1 mm, 2.5/2.5 mm, 5/5 mm, 3/1 mm (cut/gap) and a dash dot of 5, 1.5, 1.5, 1.5 mm. On a 31 mm square the pattern ran on around the corners without restarting. Open dashes got no software overcut. |
+
+Studio also started each closed path at the vertex nearest the head and kept
+its direction, which is its default Cut Order Sorting (Minimize Roller
+Movement). Its Send by Line Color table carried a "Punch" row for holder 2
+that, when on, lowered the tool at two fixed points with zero-length moves;
+it was turned off for the later jobs.
+
+Cutline follows these findings for perforation, Cut Edge, the pause and
+Software Overcut (off by default). It differs on Line Segment Overcut: its
+Lift head option, on by default, already sends `FE1`, and its Line Segment
+Overcut sends the `FF` start and end values, `FF0,0` when off where Studio
+sends `FF1,1`. The physical effect of `FF` alone has not been measured.
+
+**Text warp** (read from the code, 2026-12-10; nothing run). Studio's Warp
+panel has two kinds. `InternalShape_warp` holds a `WarpField`: a grid of rows
+and columns whose control points the user drags, with linear, quadratic or
+cubic cells (`WarpField.!generator_linear`, `_quadratic`, `_cubic`).
+`InternalShape_warp_conical` maps a shape onto the flat net of a cone set by
+its top and base radius and height (`ConeInfo`), for tumbler wraps.
+
+**Developer tools** (read from the code, 2026-12-10). Studio holds a hidden
+Developer Mode window (`developer_sa`, `developer_srt`) with a fake cutter
+driver and a GPGL debug output. `Condition_root.!dev_mode` is true when a
+string preference is set. `Cutter_mod.output_debug_gpgl` passes the stream to
+`Streams.!SendDebug` only from the real driver's `CheckWrite`, so it does not
+replace a capture. The mode was not switched on.
+
 **Not captured yet:** the Calibrate cut and the Cut Test Lines job. Both need a
 blade in Tool 1 and a printed page on the mat.
 
@@ -152,7 +211,7 @@ Cutline covers the same ground for USB, Bluetooth, device queries,
 registration, tools and media, path ordering and SVG import. It adds the
 captured Cameo 4 registration sequence, a held Bluetooth Classic link, and
 `.studio3` and PixScan support. It still lacks the extension's support for
-older cutters (Craft Robo, Silhouette SD), dashed-line perforation, clipping at
+older cutters (Craft Robo, Silhouette SD), clipping at
 the boundary (Cutline refuses jobs outside the sheet instead), and some path
 pre-processing. To compare a job, run the extension with `--dry_run` and diff
 the command transcripts one variable at a time.

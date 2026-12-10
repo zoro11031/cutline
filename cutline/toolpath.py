@@ -85,6 +85,22 @@ def _lead(points, distance):
     return tuple(lead)
 
 
+SOFTWARE_OVERCUT_MM = 0.1   # Studio's 2 plotter units; see CutSettings.software_overcut
+
+
+def _extend(vertices, distance):
+    """The run with a straight lead-in before its first edge and a lead-out past its last edge."""
+    def step(a, b):
+        length = math.dist(a, b)
+        return ((b[0] - a[0]) / length * distance, (b[1] - a[1]) / length * distance) if length else None
+    first = next((d for a, b in zip(vertices, vertices[1:]) if (d := step(a, b))), None)
+    last = next((d for a, b in zip(vertices[-2::-1], vertices[::-1]) if (d := step(a, b))), None)
+    if first is None or last is None:
+        return vertices
+    start, end = vertices[0], vertices[-1]
+    return ((start[0] - first[0], start[1] - first[1]), *vertices, (end[0] + last[0], end[1] + last[1]))
+
+
 def _edges(points, closed):
     next_vertices = points[1:] + (points[:1] if closed else ())
     return tuple(zip(points, next_vertices))
@@ -221,6 +237,8 @@ def _schedule(paths, settings, start):
             prefix = _lead(tuple(reversed(runs[0])), settings.overcut_mm)
             suffix = _lead(runs[-1], settings.overcut_mm)
             vertices = tuple(reversed(prefix[1:])) + vertices + suffix[1:]
+        if closed and settings.software_overcut:
+            vertices = _extend(vertices, SOFTWARE_OVERCUT_MM)
         return vertices
 
     if settings.pass_order == "path":

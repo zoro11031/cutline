@@ -29,21 +29,26 @@ class CutGroup:
     settings: CutSettings
     paths: tuple[CutPath, ...]
     warnings: tuple[str, ...] = ()
+    # The job stops after this group until the operator resumes it (a layer's Pause after cutting).
+    pause_after: bool = False
 
     def describe(self) -> str:
         s = self.settings
         depth = f", AutoBlade {s.depth}" if s.depth is not None else ""
         return (f"{self.preset.name}, holder {s.holder}, force {s.force}, "
-                f"speed {s.speed}, {s.passes} pass(es){depth}")
+                f"speed {s.speed}, {s.passes} pass(es){depth}" + (", then pause" if self.pause_after else ""))
 
 
 # How the layer panels name the fields a layer can set (see editor_model.LAYER_OVERRIDES).
 OVERRIDE_NAMES = {"depth": "blade depth"}
+# Not a blade setting: a layer's Pause after cutting, carried with its overrides and kept off CutSettings.
+PAUSE_AFTER = "pause_after"
 
 
 def describe_overrides(overrides) -> str:
     """A layer's overrides as Send shows them: "force 25, passes 2"."""
-    return ", ".join(f"{OVERRIDE_NAMES.get(field, field)} {value}" for field, value in overrides)
+    return ", ".join("pause after" if field == PAUSE_AFTER else f"{OVERRIDE_NAMES.get(field, field)} {value}"
+                     for field, value in overrides)
 
 
 def light_pass_problem(key: str, settings: CutSettings) -> str | None:
@@ -107,7 +112,8 @@ def stage_passes(groups, *, device=None) -> tuple[CutGroup, ...]:
         if light.force > full.force or light.speed > full.speed:
             warnings += ("the light passes are not lighter than the full passes",)
         staged.append(CutGroup(f"{group.key} · light passes", group.preset, light, group.paths, warnings))
-        staged.append(CutGroup(f"{group.key} · full passes", group.preset, full, group.paths))
+        staged.append(CutGroup(f"{group.key} · full passes", group.preset, full, group.paths,
+                               pause_after=group.pause_after))
     return tuple(staged)
 
 
@@ -203,8 +209,10 @@ def resolve(paths, mode, assignments, preset, current, device, holder_profiles=N
             settings = current if item.preset == CURRENT_SETTINGS else group_preset.cut_settings()
             if item.holder is not None:
                 settings = dataclasses.replace(settings, holder=item.holder)
-        if item.overrides:
-            settings = dataclasses.replace(settings, **dict(item.overrides))
+        overrides = dict(item.overrides)
+        pause_after = bool(overrides.pop(PAUSE_AFTER, False))
+        if overrides:
+            settings = dataclasses.replace(settings, **overrides)
         if manual_depth and settings.holder == 1:
             settings = dataclasses.replace(settings, depth=None)
         # A change of settings can adjust an installed AutoBlade between cuts,
@@ -215,5 +223,5 @@ def resolve(paths, mode, assignments, preset, current, device, holder_profiles=N
         if holder_tools.setdefault(settings.holder, physical_tool) != physical_tool:
             raise ValueError(f"Groups using holder {settings.holder} require different tools or "
                              "manual and automatic depth. Assign them to separate holders or sends.")
-        resolved.append(CutGroup(key, group_preset, settings, available[key], warnings))
+        resolved.append(CutGroup(key, group_preset, settings, available[key], warnings, pause_after))
     return tuple(resolved)

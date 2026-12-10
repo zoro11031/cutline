@@ -14,7 +14,7 @@ from .design_tools import (ALIGNMENT_ROWS, CLICK_PATH_TOOLS, COMMAND_ICONS, OBJE
                            GTK_TOOLS as TOOLS, TRANSFORM_FIELDS, TRANSFORM_ICONS, TRANSFORM_MODES,
                            HANDLE_ROTATE_MODES, HANDLE_SCALE_MODES, RotationHandle, constrain_angle, contextual_hint, radius_at, radius_handle,
                            rotation_handle, scale_from_corner, segment_measurement, stretch_factor)
-from .desktop_help import CONTROL_HELP, DESIGN_HELP
+from .desktop_help import CONTROL_HELP, DESIGN_HELP, LAYER_HELP
 from .editor_canvas import DesignCanvas, draw_strokes
 from .editor_model import (ACTIONS, ALIGNMENTS,
                            History, Registration, Shape,
@@ -898,6 +898,12 @@ class DesignWorkspace:
         self.layer_cut = Gtk.CheckButton(label='Cut this layer')
         self.layer_cut.connect('toggled', lambda check: self.edit_layer(cut=check.get_active()))
         details.append(self.layer_cut)
+        self.layer_cut_edge = Gtk.CheckButton(label='Cut Edge', tooltip_text=LAYER_HELP['cut_edge'])
+        self.layer_cut_edge.connect('toggled', lambda check: self.edit_layer(cut_edge=check.get_active()))
+        details.append(self.layer_cut_edge)
+        self.layer_pause = Gtk.CheckButton(label='Pause after cutting', tooltip_text=LAYER_HELP['pause_after'])
+        self.layer_pause.connect('toggled', lambda check: self.edit_layer(pause_after=check.get_active()))
+        details.append(self.layer_pause)
         self.layer_overrides = {}
         for field, label in self.LAYER_OVERRIDE_LABELS.items():
             low, high = editor_model.LAYER_OVERRIDES[field]
@@ -1053,6 +1059,8 @@ class DesignWorkspace:
             self.layer_holder.set_selected(self.LAYER_HOLDERS.index(current.holder))
             self.layer_cut.set_active(current.cut)
             self.layer_lock.set_active(current.locked)
+            self.layer_cut_edge.set_active(current.cut_edge)
+            self.layer_pause.set_active(current.pause_after)
             chosen = dict(current.overrides)
             for field, (use, value) in self.layer_overrides.items():
                 use.set_active(field in chosen)
@@ -2226,7 +2234,7 @@ class DesignWorkspace:
         self.pattern_width.connect('value-changed', lambda *_: self.change_pattern_width())
         self.heading(inspector, 'Line Style')
         self.line_style = Gtk.DropDown.new_from_strings(list(editor_model.LINE_STYLES.values()))
-        self.line_style.set_tooltip_text('Appearance only. The cutter follows the whole line.')
+        self.line_style.set_tooltip_text('Dashed styles cut as separate dashes.')
         self.line_style.connect('notify::selected', self.change_line_style)
         inspector.append(self.line_style)
         self.line_width = self.spin(inspector, 'Line Width (mm)', 0, 5, 0)

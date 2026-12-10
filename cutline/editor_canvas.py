@@ -9,7 +9,7 @@ import cairo
 
 from gi.repository import Adw, Gdk, Gtk
 
-from . import editor_model, path_edit, sticker_print, sticker_trace
+from . import editor_model, path_edit, perforation, sticker_print, sticker_trace
 from .design_tools import (HANDLE_ROTATE_MODES, HANDLE_SCALE_MODES, TRANSFORM_MODES, TURN_RIGHT, grid_lines, radius_handle, ruler_scale,
                            rotation_handle, zoom_percent)
 
@@ -711,9 +711,10 @@ class DesignCanvas(Gtk.DrawingArea):
         cr.set_source_rgb(*color)
         line_width = shape.line_width_mm or (2 if selected else 1.25) / scale
         cr.set_line_width(line_width)
-        if shape.line_style == 'dotted':
-            cr.set_dash([line_width, 2 * line_width])
-        elif shape.line_style == 'dashed' or shape.action == 'Score':
+        dashes = perforation.pattern(shape.line_style)
+        if dashes:
+            cr.set_dash(list(dashes))   # millimeters, as cut
+        elif shape.action == 'Score':
             cr.set_dash([3 * line_width, 2 * line_width])
         cr.stroke()
         cr.set_dash([])

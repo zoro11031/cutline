@@ -837,8 +837,9 @@ def expectations_met(stream: bytes, grid: Grid, mk, settings, device,
         if scheduled is None:
             row("cut paths", len(want_cards), len(d.paths), len(d.paths) == len(want_cards))
         # Overcut traces a full closed contour, with a lead-in and lead-out
-        # along its seam. The scheduled-geometry check verifies those vertices.
-        if not s.overcut_mm:
+        # along its seam (Seam Overcut) or straight past it (Software Overcut).
+        # The scheduled-geometry check verifies those vertices.
+        if not s.overcut_mm and not s.software_overcut:
             row("closed loops", len(want_cards), len(d.closed_paths),
                 len(d.closed_paths) == len(want_cards))
 

@@ -3,6 +3,12 @@
 BLADE_VALUE_TEXT = {"depth": "Manual", "acceleration": "Auto", "light_passes": "Off",
                     "light_force": "Same as Force", "light_speed": "Same as Speed"}
 
+# Layer Options in both Designs.
+LAYER_HELP = {
+    "cut_edge": "Cut only the outline of this layer's overlapping objects. Holes are still cut.",
+    "pause_after": "Stop after this layer until Resume is pressed.",
+}
+
 CONTROL_HELP = {
     "force": "How hard the tool presses.",
     "speed": "How fast the tool moves.",
@@ -22,6 +28,7 @@ CONTROL_HELP = {
     "interior_first": "Cut holes before the outside edge.",
     "delicate_media": "Change the cut order to help keep thin material in place.",
     "overcut_mm": "Overlap the start and end of a closed cut.",
+    "software_overcut": "Start each closed cut 0.1 mm early and end it 0.1 mm late, as Studio does.",
     "light_passes": "How many of the passes go first at the light force and speed. "
                     "The rest use Force and Speed. Passes is still the total.",
     "light_force": "Force for the light first passes, to ease through a top film before full force.",

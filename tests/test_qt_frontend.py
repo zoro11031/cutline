@@ -3409,6 +3409,15 @@ class TestQtDesignEditor(unittest.TestCase):
         layer, = design.project.layers
         self.assertEqual((layer.material, layer.overrides), ("Cardstock", (("force", 7),)))
         self.assertEqual(design.objects.item(0).data(qt_design_meta_role()).get("tag"), "Cardstock · force 7")
+        design.layer_cut_edge.setChecked(True)
+        design.layer_pause.setChecked(True)
+        self.assertEqual((design.project.layers[0].cut_edge, design.project.layers[0].pause_after), (True, True))
+        self.assertEqual(design.objects.item(0).data(qt_design_meta_role()).get("tag"),
+                         "Cardstock · force 7 · Cut Edge · pause after")
+        self.assertTrue(all(path.label.startswith("Cut Edge") for path in design.project.artwork().paths),
+                        "Cut Edge sends the outline of the layer's objects")
+        design.layer_cut_edge.setChecked(False)
+        design.layer_pause.setChecked(False)
 
         design.add_default_shape()
         self.assertEqual(design.project.shapes[-1].layer, "Layer 1", "a new object goes on the current layer")

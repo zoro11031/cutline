@@ -57,7 +57,7 @@ STAGE_NUMBERS = ("light_passes", "light_force", "light_speed")
 BLADE_SWITCHES = (
     ("lift_head", "Lift head"), ("sharpen_corners", "Line Segment Overcut"), ("track_enhancing", "Track Enhancing"),
     ("interior_first", "Sort Interior Contours First"), ("delicate_media", "Delicate Media Path"),
-    ("alternate_direction", "Alternate pass direction"),
+    ("alternate_direction", "Alternate pass direction"), ("software_overcut", "Software Overcut"),
 )
 BLADE_CHOICES = (
     ("path_order", "Cut Order Sorting", toolpath.PATH_ORDERS),

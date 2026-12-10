@@ -2175,8 +2175,9 @@ class Window(Adw.ApplicationWindow):
         self.r_alternate = _switch("Alternate pass direction", False)
         self.r_overcut = _spin("Seam Overcut (mm)", 0, 1000, 0, 0.1, 2,
                                subtitle="Overlap the seam of each closed contour")
+        self.r_software_overcut = _switch("Software Overcut", False)
         for row in (self.r_path_order, self.r_interiors, self.r_delicate,
-                    self.r_pass_order, self.r_alternate, self.r_overcut):
+                    self.r_pass_order, self.r_alternate, self.r_overcut, self.r_software_overcut):
             paths.add(row)
         advanced.append(paths)
 
@@ -2191,7 +2192,7 @@ class Window(Adw.ApplicationWindow):
 
         for row in (self.r_path_order, self.r_pass_order, self.r_weed_lines):
             row.connect("notify::selected", self.on_changed)
-        for r in (self.r_lift, self.r_alternate, self.r_interiors, self.r_delicate):
+        for r in (self.r_lift, self.r_alternate, self.r_interiors, self.r_delicate, self.r_software_overcut):
             r.connect("notify::active", self.on_changed)
         for r in (self.r_diameter, self.r_corner_start, self.r_corner_end, self.r_overcut, self.r_weed_border):
             r.connect("notify::value", self.on_changed)
@@ -2550,6 +2551,7 @@ class Window(Adw.ApplicationWindow):
             "sharpen_corners": self.r_corners, "corner_start_mm": self.r_corner_start, "corner_end_mm": self.r_corner_end,
             "track_enhancing": self.r_track, "path_order": self.r_path_order, "pass_order": self.r_pass_order,
             "interior_first": self.r_interiors, "delicate_media": self.r_delicate, "overcut_mm": self.r_overcut,
+            "software_overcut": self.r_software_overcut,
             "registration": self.r_register, "auto_search": self.r_auto, "mark_inset_mm": self.r_inset, "separate_insets": self.r_separate,
             "mark_length_mm": self.r_length, "mark_thickness_mm": self.r_thickness, "bleed_mm": self.r_bleed,
             "mat": self.r_mat, "end_position": self.r_end_position, "end_feed_mm": self.r_feed,
@@ -2921,6 +2923,7 @@ class Window(Adw.ApplicationWindow):
                     pass_order=list(toolpath.PASS_ORDERS)[self.r_pass_order.get_selected()],
                     alternate_direction=self.r_alternate.get_active(),
                     overcut_mm=round(self.r_overcut.get_value(), 2),
+                    software_overcut=self.r_software_overcut.get_active(),
                     interior_first=self.r_interiors.get_active(),
                     delicate_media=self.r_delicate.get_active(),
                     track_enhancing=self.r_track.get_active(),
@@ -2982,6 +2985,7 @@ class Window(Adw.ApplicationWindow):
         self.r_pass_order.set_selected(list(toolpath.PASS_ORDERS).index(settings.pass_order))
         self.r_alternate.set_active(settings.alternate_direction)
         self.r_overcut.set_value(settings.overcut_mm)
+        self.r_software_overcut.set_active(settings.software_overcut)
         self.r_interiors.set_active(settings.interior_first)
         self.r_delicate.set_active(settings.delicate_media)
         self.r_track.set_active(settings.track_enhancing)

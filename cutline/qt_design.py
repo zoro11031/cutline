@@ -17,11 +17,11 @@ from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QApplication,
                                QListWidgetItem, QMenu, QMessageBox, QPlainTextEdit, QSizePolicy, QSpinBox, QSplitter,
                                QStackedWidget, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QToolButton, QVBoxLayout, QWidget)
 
-from . import (config, design_text, design_tools, editor_model as model, geometry, graphtec, importer, path_edit, pixscan, presets, regmarks,
+from . import (config, design_text, design_tools, editor_model as model, geometry, graphtec, importer, path_edit, perforation, pixscan, presets, regmarks,
                transforms,
                sticker_assets,
                sticker_print, sticker_trace, twomf)
-from .desktop_help import CONTROL_HELP, DESIGN_HELP
+from .desktop_help import CONTROL_HELP, DESIGN_HELP, LAYER_HELP
 from .design_tools import (ALIGNMENT_ROWS, CLICK_PATH_TOOLS, COMMAND_ICONS, DRAWING_TOOLS, OBJECT_ICONS,
                            IMAGE_EFFECTS, TRANSFORM_FIELDS, TRANSFORM_ICONS, TURN_RIGHT, WORKSPACE_KEYS, WORKSPACE_TOOLS, contextual_hint,
                            grid_lines, guide_at, place_guide, radius_at, radius_handle, rotation_handle, ruler_scale,
@@ -896,10 +896,14 @@ class Canvas(SheetView):
             color = (colors[index] if selected
                      else shape.stroke or {1: "#b2323a", 2: "#244b9a"}.get(shape.holder, "#313945"))
             fill = fill_brush(shape) if shape.closed and (shape.fill or shape.pattern) else Qt.BrushStyle.NoBrush
-            line = pen(color, shape.line_width_mm, dashed=shape.action == "Score" or shape.line_style == "dashed")
-            if shape.line_style == "dotted":
-                line.setStyle(Qt.PenStyle.DotLine)
-            draw_contours(scene, shape.paths(), line, fill)
+            line = pen(color, shape.line_width_mm, dashed=shape.action == "Score")
+            if perforation.pattern(shape.line_style):
+                # Draw the dashes that are cut, not a screen dash pattern.
+                if fill != Qt.BrushStyle.NoBrush:
+                    draw_contours(scene, shape.paths(), QPen(Qt.PenStyle.NoPen), fill)
+                draw_contours(scene, model.drawn_paths(shape), pen(color, shape.line_width_mm))
+            else:
+                draw_contours(scene, shape.paths(), line, fill)
         if point_edit and len(selection) == 1:
             shape = project.shapes[selection[0]]
             if shape.kind in model.POINT_EDIT_KINDS and not path_edit.editable(shape) and model.shown(project, shape):
@@ -2674,7 +2678,7 @@ class Design(QWidget):
                                       changed=lambda: self.change_selected(line_style=self.line_style.currentData()))
         self.line_width = line.number("Width (mm)", 0, 0, 5, 0.1, 2,
                                       lambda: self.change_selected(line_width_mm=self.line_width.value()))
-        self.line_style.setToolTip("Appearance only. The cutter follows the whole line.")
+        self.line_style.setToolTip("Dashed styles cut as separate dashes.")
         self.line_width.setSpecialValueText("Hairline")
         fill = panel.form("Fill")
         self.fill_form = fill
@@ -3396,6 +3400,16 @@ class Design(QWidget):
         flags.addWidget(self.layer_cut)
         flags.addWidget(self.layer_lock)
         form.addRow(flags)
+        self.layer_cut_edge = QCheckBox("Cut Edge")
+        self.layer_cut_edge.setToolTip(LAYER_HELP["cut_edge"])
+        self.layer_cut_edge.toggled.connect(lambda on: self.edit_layer(cut_edge=on))
+        self.layer_pause = QCheckBox("Pause after cutting")
+        self.layer_pause.setToolTip(LAYER_HELP["pause_after"])
+        self.layer_pause.toggled.connect(lambda on: self.edit_layer(pause_after=on))
+        cutting = QHBoxLayout()
+        cutting.addWidget(self.layer_cut_edge)
+        cutting.addWidget(self.layer_pause)
+        form.addRow(cutting)
         self.layer_overrides = {}
         for field, label in self.LAYER_OVERRIDE_LABELS.items():
             low, high = model.LAYER_OVERRIDES[field]
@@ -3520,6 +3534,8 @@ class Design(QWidget):
             self.layer_holder.setCurrentIndex(self.layer_holder.findData(current.holder))
             self.layer_cut.setChecked(current.cut)
             self.layer_lock.setChecked(current.locked)
+            self.layer_cut_edge.setChecked(current.cut_edge)
+            self.layer_pause.setChecked(current.pause_after)
             chosen = dict(current.overrides)
             for field, (use, value) in self.layer_overrides.items():
                 use.setChecked(field in chosen)
