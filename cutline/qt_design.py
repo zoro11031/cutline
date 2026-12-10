@@ -28,7 +28,7 @@ from .design_tools import (ALIGNMENT_ROWS, CLICK_PATH_TOOLS, COMMAND_ICONS, DRAW
                            scale_from_corner, segment_measurement, stretch_factor)
 from .qt_canvas import (SheetView, ZoomControls, draw_contours, draw_feed_arrow, draw_guides, draw_marks, draw_paper,
                         draw_path, pen, rect)
-from . import qt_kerf, qt_stencilcraft
+from . import qt_kerf, qt_regmarks, qt_stencilcraft
 from .qt_controls import (ColorSwatch, DesignIconButton, DockPanel, Inspector, OriginGrid, Tasks, ToggleSwitch,
                           ToolStrip, UI_TOKENS, accent_color, bar, button, design_divider, design_icon,
                           footer_bar_widget, icon_outline, rail_scroll, ribbon_button, set_choices, styled_label,
@@ -2448,15 +2448,16 @@ class Design(QWidget):
         self.register = marks.check("Add registration marks", changed=self.change_marks)
         self.pattern = marks.choice("Pattern", {regmarks.THREE: "Type 1 (3 marks)", regmarks.FOUR: "4 marks"},
                                     changed=self.change_marks)
-        self.inset = marks.number("Inset (mm)", 10, 2, 40, 0.1, 3, self.change_marks)
+        self.inset = marks.number("Inset (mm)", 10, regmarks.INSET.low, regmarks.INSET.high, 0.1, 3, self.change_marks)
         self.separate_insets = marks.check("Separate insets", changed=self.change_marks)
         self.separate_insets.setToolTip(CONTROL_HELP["separate_insets"])
-        self.side_insets = tuple(marks.number(f"{side.title()} (mm)", 10, 2, 40, 0.1, 3, self.change_marks)
+        self.side_insets = tuple(marks.number(f"{side.title()} (mm)", 10, regmarks.INSET.low, regmarks.INSET.high, 0.1, 3, self.change_marks)
                                  for side in regmarks.INSET_SIDES)
         self.length = marks.number("Length (mm)", 20, regmarks.MIN_LENGTH_MM,
                                    regmarks.MAX_LENGTH_MM, 0.1, 4, self.change_marks)
         self.thickness = marks.number("Thickness (mm)", 1, regmarks.MIN_THICKNESS_MM,
                                       regmarks.MAX_THICKNESS_MM, 0.05, 3, self.change_marks)
+        self.mark_shape = qt_regmarks.MarkShape(self, marks)
         self.kerf_panel = qt_kerf.KerfPanel(self, panel)
 
     POINTS_PER_MM = 72 / 25.4  # Studio sizes text in points: 72 pt is about an inch
@@ -4286,6 +4287,7 @@ class Design(QWidget):
         self.marks_form.setRowVisible(self.inset, shown and not separate)
         for field in self.side_insets:
             self.marks_form.setRowVisible(field, shown and separate)
+        self.mark_shape.sync(reg, shown)
         self.kerf_panel.sync()
         self.loading = prev
 
@@ -4547,6 +4549,7 @@ class Design(QWidget):
             insets = tuple(field.value() for field in self.side_insets) if self.separate_insets.isChecked() else None
             self.last_marks = setup = model.Registration(self.inset.value(), self.length.value(),
                                                          self.thickness.value(), self.pattern.currentData(), insets)
+            self.last_marks = setup = self.mark_shape.apply(setup)
         self.change_project(registration=setup)
 
     def change_project(self, **updates):

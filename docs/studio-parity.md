@@ -138,7 +138,7 @@ either frontend is partial.
 
 | Silhouette Studio | Cutline | |
 |---|---|---|
-| Registration marks: pattern, length, thickness, inset | Studio's three- and four-mark patterns with Card Maker's geometry; inset, arm length, and thickness in Page Setup, with arm length searched for a clear fit; Separate insets sets left, top, right and bottom like Studio's More settings, in Page Setup, Send's Registration Marks and `cutline cut --mark-insets` | ✅ |
+| Registration marks: pattern, length, thickness, inset | Studio's three- and four-mark patterns with Card Maker's geometry; inset, arm length, and thickness in Page Setup, with arm length searched for a clear fit; Separate insets sets left, top, right and bottom like Studio's More settings, in Page Setup, Send's Registration Marks and `cutline cut --mark-insets`. The values Card Maker uses are cut-tested; the wider ones added on 2026-12-10 for StencilCraft's sheet (inset from 0 mm, lines to 1.5 mm, a 6 mm square, L marks placed by their outer edge) are partial, never cut-tested, and warn (see Only in Cutline) | ✅ |
 | Scan the marks on the cutter | Studio's captured sequence; found the marks from Linux | ✅ |
 | Print from Studio | Export a printable SVG or a matched Print & Cut ZIP; no direct printing | 🟡 |
 | Print bleed and print border | Both have Trace and Bleed, print margin and border; Qt shows trace prerequisites before export | ✅ |
@@ -203,4 +203,8 @@ Not counted above, since Studio has no equivalent:
   open in Send, and save from Design and `cutline export`, with their board
   size, curves, layers, placed images, text and kerf (set in Page Setup); a
   `.2mf` can carry one ([details](stencilcraft-format.md)).
+- StencilCraft's print-and-cut marks (2026-12-10): a document set up for print
+  and cut opens on StencilCraft's printed sheet with its marks in Page Setup,
+  and Send registers against them. Partial: never cut-tested; checked only by
+  decoding the stream and comparing with StencilCraft's own output.
 - Two windows, Qt and GTK, over one engine.

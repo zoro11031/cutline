@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest import mock
 
-from cutline import editor_model, presets, stencilcraft, twomf
+from cutline import editor_model, presets, regmarks, stencilcraft, twomf
 
 try:
     from PySide6.QtWidgets import QApplication, QFileDialog
@@ -22,6 +22,7 @@ except ImportError:
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "stencilcraft"
 FEATURES = FIXTURES / "oracle" / "features.stencilcraft"
 FRAME = FIXTURES / "stencil-frame.stencilcraft"
+PRINT_CUT = FIXTURES / "oracle" / "print-cut.stencilcraft"
 VINYL = presets.Preset("Glossy vinyl", "Settings you saved.", "measured",
                        dict(force=9, speed=5, passes=1, depth=1, blade_diameter_mm=0.9, lift_head=True))
 
@@ -120,6 +121,65 @@ class TestQtStencilCraft(unittest.TestCase):
             package = twomf.read(target)
         self.assertEqual(package.stencilcraft, source.read_bytes())
         self.assertIn(VINYL.name, [m.name for m in package.materials])
+
+
+    def test_print_and_cut_marks_open_in_page_setup_with_the_warning(self):
+        self.open(PRINT_CUT)
+        project, design, shape = self.design.project, self.design, self.design.mark_shape
+        self.assertEqual((project.width, project.height), (124.0, 174.0))
+        self.assertEqual(project.registration, stencilcraft.print_cut_registration())
+        self.assertTrue(design.register.isChecked())
+        self.assertEqual((design.inset.value(), design.length.value(), design.thickness.value()), (0.0, 6.0, 1.5))
+        self.assertEqual((shape.square.value(), shape.anchor.currentData()), (6.0, regmarks.OUTER))
+        self.assertIn("never been cut-tested", shape.warning.text())
+        self.assertTrue(design.marks_form.isRowVisible(shape.warning))
+        # Page Setup and Send read the same limits.
+        self.assertEqual((design.inset.minimum(), design.thickness.maximum(), shape.square.minimum(),
+                          shape.square.maximum()),
+                         (regmarks.INSET.low, regmarks.THICKNESS.high, regmarks.SQUARE.low, regmarks.SQUARE.high))
+        controls = self.window.controls
+        self.assertEqual((controls["mark_inset_mm"].minimum(), controls["mark_left_inset_mm"].minimum(),
+                          controls["mark_thickness_mm"].maximum()),
+                         (regmarks.INSET.low, regmarks.INSET.low, regmarks.THICKNESS.high))
+
+    def test_square_and_l_placement_are_page_setup_settings(self):
+        self.open(PRINT_CUT)
+        shape = self.design.mark_shape
+        shape.square.setValue(5.5)      # not the 5 mm default, which a dropped setting would also give
+        self.assertEqual(self.design.project.registration.square_mm, 5.5)
+        shape.anchor.setCurrentIndex(shape.anchor.findData(regmarks.CENTRE))
+        self.assertEqual(self.design.project.registration.anchor, regmarks.CENTRE)
+        self.design.undo()
+        self.assertEqual(self.design.project.registration.anchor, regmarks.OUTER)
+        # Back inside what Cutline has cut before: the warning goes.
+        shape.anchor.setCurrentIndex(shape.anchor.findData(regmarks.CENTRE))
+        shape.square.setValue(5)
+        self.design.inset.setValue(10)
+        self.design.thickness.setValue(1)
+        self.assertEqual(shape.warning.text(), "")
+        self.assertFalse(self.design.marks_form.isRowVisible(shape.warning))
+
+    def test_l_marks_are_drawn_at_their_printed_length(self):
+        from PySide6.QtCore import Qt
+        from PySide6.QtWidgets import QGraphicsLineItem
+        self.open(PRINT_CUT)
+        self.design.canvas.redraw()
+        arms = [item for item in self.design.canvas.scene().items()
+                if isinstance(item, QGraphicsLineItem) and abs(item.pen().widthF() - 1.5) < 1e-9]
+        self.assertEqual(len(arms), 4)
+        # Butt ends, as printed: a square cap would add half the 1.5 mm line at each end.
+        self.assertEqual({item.pen().capStyle() for item in arms}, {Qt.PenCapStyle.FlatCap})
+        right = max(max(item.line().x1(), item.line().x2()) for item in arms)
+        self.assertEqual(right, 124.0)
+
+    def test_send_registers_against_the_marks_and_warns(self):
+        self.open(PRINT_CUT)
+        self.window.review_design(self.design.project, "Cut")
+        self.window.rebuild()
+        job = self.window.job
+        self.assertEqual(job.marks, stencilcraft.print_cut_marks(100.0, 150.0))
+        self.assertEqual(job.blocked, [])
+        self.assertTrue(any("never been cut-tested" in w for w in job.warnings))
 
 
 if __name__ == "__main__":

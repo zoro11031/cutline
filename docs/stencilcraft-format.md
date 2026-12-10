@@ -215,28 +215,67 @@ set Design's grid and snapping controls when the document opens, and Design's
 settings are written back on Save As (StencilCraft's other snap settings, such as
 points and tolerance, stay as they were).
 
-## Registration marks: not mapped
+## Registration marks (print and cut)
 
-StencilCraft's print-and-cut sheet (`print-cut`, checked 2026-12-10 on the starter
-document) is a page 12 mm larger than the board on every side (124 x 174 mm for a
-100 x 150 mm board) with three marks at the very corners of the page: a filled
-6 x 6 mm square at (0, 0), and L marks at the top-right and bottom-left corners,
-arms 6 mm long and 1.5 mm thick, their outer corners on the page corners.
-Cutline's registration parameters cannot express that sheet:
+**Never cut-tested** (2026-12-10). Everything below was checked by building and
+decoding command streams and by comparing with StencilCraft's own output; no
+cutter has scanned or cut a StencilCraft sheet with Cutline. Run Test Registration
+on scrap before using good material.
 
-| StencilCraft sheet | Cutline parameter | Range Cutline allows |
+A board whose page setup says `"registration_marks": true` is printed by
+StencilCraft's `print-cut` command on a page 12 mm larger than the board on every
+side (124 x 174 mm for a 100 x 150 mm board), the board drawn 12 mm in, with three
+marks at the page corners: a filled 6 x 6 mm square at (0, 0), and L marks at the
+top-right and bottom-left corners, arms 6 mm long and 1.5 mm thick, their outer
+corners on the page corners. Checked 2026-12-10 with the nightly's `print-cut` on
+every fixture (the margin and marks do not change with the board) and on
+`tests/fixtures/stencilcraft/oracle/print-cut.stencilcraft`, which StencilCraft
+itself wrote from its Print & Cut template.
+
+In Cutline's terms that is inset 0, a 6 mm square, 6 mm arms, 1.5 mm lines, and
+L marks placed by their **outer edge** (Card Maker's are placed by their centre
+lines). Design opens such a document on that sheet: the page is the board plus
+the margin, every object sits 12 mm in, and Page Setup shows StencilCraft's marks,
+with the never-cut-tested warning in the import notes and in Page Setup. Send and
+`cutline cut --from` register against the same marks, whatever Send's own mark
+settings say (a warning says when they differ). Save As writes the board back
+inside the sheet: the board size, every object 12 mm back, and
+`registration_marks` kept (removed if marks are switched off in Design; if
+Page Setup's marks were changed, StencilCraft still prints its own, and the notes
+say so). Import into an open design keeps that design's page and marks and the
+objects' board positions. A document without print-and-cut marks opens, sends and
+saves exactly as before.
+
+**What the cutter is told.** On a Cameo 4: `TB51,120` and `TB53,30` (the 6 mm arm
+and 1.5 mm line, in the encoding of Studio's captured `TB51,200 TB53,20` for 10 mm
+and 1 mm), and `TB123,3465,2465,0,0`: marks 173.25 mm and 123.25 mm apart,
+searching from the page corner. Other models are sent the reference `TB51,400
+TB53,10`, as for every sheet. No command carries the square's size, so the cutter
+is never told it is 6 mm; nor is it told the inset, only where to start searching.
+
+**Compared with StencilCraft's own dry run** (`cut --model cameo-4 --regmarks
+124,174,0,0 --regmark-search`, kept as `oracle/print-cut-regmarks.txt`), command by
+command:
+
+| StencilCraft | Cutline | Reading |
 |---|---|---|
-| Marks on the page edge: inset 0 mm | Inset (mm) | 2 to 40 |
-| Square 6 x 6 mm | none: the square is always 5 x 5 mm | fixed |
-| Line thickness 1.5 mm | Thickness (mm) | 0.5 to 1.0 |
-| Arm length 6 mm | Length (mm) | 5 to 20 (fits) |
-| Page 124 x 174 mm, marks 124 mm and 174 mm apart | page size and insets | fits |
+| `TB51,400` | `TB51,120` | StencilCraft sends the reference default (20 mm) whatever it printed. Cutline tells a Cameo 4 the printed 6 mm, as Studio does for its own marks. |
+| `TB53,10` | `TB53,30` | The same for the line: StencilCraft says 0.5 mm, it prints 1.5 mm. |
+| `TB54,0,0` | (not sent) | Not in Studio's captured sequence or inkscape-silhouette; meaning unknown. Cutline does not send unsourced bytes. |
+| `TB123,3480,2480,0,0` | `TB123,3465,2465,0,0` | StencilCraft measures to the L's outer edge (174 x 124 mm). Cutline measures to the L's centre lines, as for every sheet it has cut and as its PDF mark check measures them: 173.25 x 123.25 mm. Neither has been cut; this 0.75 mm is the number most worth a Test Registration. |
+| `M200,200` (first cut) | `M440,440` | StencilCraft cuts the board as if it started at the first mark, 12 mm off what it prints (its issue 211; its `--regmarks` cannot take the sheet's true origin, which is at -12, -12 on the board). Cutline cuts where the board is printed: (22, 22) mm from the square. |
 
-To register such a sheet the cutter would be told an arm length of 6 mm and a
-stroke of 1.5 mm (TB51 and TB53) and to search for marks 124 x 174 mm apart from
-the page corner (TB123), with a 6 mm square as the first mark. Cutline's job code
-was not extended for this, so StencilCraft's marks stay a warning, and nothing
-here has been cut-tested.
+The mat set-up differs too (StencilCraft `TG2` and a 3000 mm window; Cutline
+picks the 12 x 12 mat the sheet fits, `TG1`), as for any job.
+
+**StencilCraft's printed marks are not L's.** The nightly's `print-cut` SVG draws
+each corner mark as one outline that doubles back, so it fills as a block: at the
+top-right a 4.5 mm square and a thin triangle, at the bottom-left a 4.5 x 6 mm
+block and a 1.5 mm square (rendered with `rsvg-convert` and measured,
+2026-12-10; Cutline's PDF mark check reports both as the wrong shape, held by a
+test). A cutter looking for L's may not find them. Cutline's own Export Print & Cut
+of the same design prints whole L's at the same place and size, which the PDF
+check finds within 0.2 mm; print from Cutline until StencilCraft is fixed.
 
 ## What is read but not used for cutting
 
@@ -248,8 +287,7 @@ Reported in the warnings when present:
   Cutline's range. All are kept for writing back.
 - Board mirror: when set, Send cuts the board mirrored left to right and says
   so; Design shows it unmirrored and keeps the setting.
-- Registration marks: not mapped (see above). The setting is kept for writing
-  back.
+- Registration marks: mapped since 2026-12-10, never cut-tested (see above).
 - Material names, Attach groups and manual mats, extra pages, title and notes:
   kept for writing back, not shown in Design.
 

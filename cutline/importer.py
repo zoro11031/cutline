@@ -104,6 +104,10 @@ class Imported:
     inkscape_mark_error: str | None = None
     studio3_page: bool = False
     use_document_page: bool = False
+    # Registration marks the document itself prints (regmarks.Marks): a
+    # StencilCraft print-and-cut sheet, or a Design page whose marks Send
+    # has no setting for. Registration uses them in place of Send's.
+    sheet_marks: object | None = None
 
     def colours(self) -> dict[str, int]:
         """Stroke colours present, and how many paths each has."""

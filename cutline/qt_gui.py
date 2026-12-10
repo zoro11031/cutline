@@ -572,10 +572,10 @@ class Window(QMainWindow):
         self.choose(format_options, "colour", "Line color", {"": "All colors"})
         self.marks_form = marks = advanced.group("Registration Marks")
         self.choose(marks, "pattern", "Pattern", {regmarks.THREE: "Type 1 (3 marks)", regmarks.FOUR: "4 marks"})
-        self.number(marks, "mark_inset_mm", "Inset (mm)", 10, 2, 40, 0.1, 2)
+        self.number(marks, "mark_inset_mm", "Inset (mm)", 10, regmarks.INSET.low, regmarks.INSET.high, 0.1, 2)
         self.check(marks, "separate_insets", "Separate insets")
         for side in regmarks.INSET_SIDES:
-            self.number(marks, f"mark_{side}_inset_mm", f"{side.title()} (mm)", 10, 2, 40, 0.1, 2)
+            self.number(marks, f"mark_{side}_inset_mm", f"{side.title()} (mm)", 10, regmarks.INSET.low, regmarks.INSET.high, 0.1, 2)
         self.number(marks, "mark_length_mm", "Arm length (mm)", 0, 0, regmarks.MAX_LENGTH_MM, 0.1, 4)
         self.controls["mark_length_mm"].setSpecialValueText("Auto")
         self.number(marks, "mark_thickness_mm", "Thickness (mm)", 1, regmarks.MIN_THICKNESS_MM, regmarks.MAX_THICKNESS_MM, 0.05, 2)

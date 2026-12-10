@@ -69,11 +69,66 @@ _KINDS = ("cut", "kiss-cut", "die-cut", "draw", "score", "engrave", "perforate",
 # What each operation kind becomes in Cutline: a blade cut, a Score line, or not cut.
 CUT_KINDS = ("cut", "kiss-cut", "die-cut", "print-then-cut")
 NOT_CUT_KINDS = ("draw", "engrave", "perforate", "punch")
+SHEET_KEY = "cutline-print-sheet"   # in a design's kept document: the print-and-cut margin it opened with
 _DEFAULT_SETTINGS = {"power": 0, "speed_mm_per_min": 0, "passes": 1, "focus_mm": 0, "kerf_mm": 0,
                      "tabs": [], "tip": None, "deboss": False, "punch_diameter_mm": None}
 _SHAPE_EXTRAS = (("material", "material names"), ("attach", "Attach groups"), ("mat", "manual mat choices"),
                  ("group", "Combine and Flatten source shapes"))
 _KAPPA = 4 * (math.sqrt(2) - 1) / 3       # a quarter circle as one cubic Bézier
+
+# StencilCraft's print-and-cut sheet, for a board whose page setup says
+# "registration_marks": its print-cut command (docs/print-cut.md, and the
+# nightly's own output, checked 2026-12-10) prints the board 12 mm in from
+# every edge of a page 24 mm larger, a filled 6 mm square at the top-left page
+# corner, and L marks with 6 mm arms and 1.5 mm lines whose outer corners are
+# the top-right and bottom-left page corners. In Cutline's terms that is inset
+# 0, a 6 mm square, 6 mm arms, 1.5 mm lines, Ls placed by their outer edge.
+PRINT_CUT_MARGIN_MM = 12.0
+PRINT_CUT_SQUARE_MM = 6.0
+PRINT_CUT_ARM_MM = 6.0
+PRINT_CUT_LINE_MM = 1.5
+# What the nightly's print-cut actually draws for the two corner marks: its
+# outlines double back, so they fill as blocks, not L's: a 4.5 mm square and a
+# thin triangle at the top-right, a 4.5 x 6 mm block and a 1.5 mm square at
+# the bottom-left (its SVG rendered and measured 2026-12-10). Cutline's own
+# print draws the L's it describes.
+PRINT_CUT_MARK_FAULT = (
+    "StencilCraft's own print-cut sheet (nightly checked 2026-12-10) prints the top-right and "
+    "bottom-left marks as filled blocks, not L's, so a cutter may not recognise them: print the sheet "
+    "from Cutline's Export Print & Cut instead, or check the printed PDF's marks before cutting.")
+
+
+def prints_marks(doc) -> bool:
+    """Whether the document's page setup says it is printed with registration marks."""
+    return doc.setup.get("registration_marks") is True
+
+
+def print_cut_marks(board_w_mm, board_h_mm):
+    """The registration marks on StencilCraft's print-and-cut sheet for this board, as
+    regmarks.Marks on that sheet (the board plus the margin on every side)."""
+    from . import regmarks
+    margin = 2 * PRINT_CUT_MARGIN_MM
+    return regmarks.marks(board_w_mm + margin, board_h_mm + margin, 0.0, PRINT_CUT_ARM_MM,
+                          PRINT_CUT_LINE_MM, regmarks.THREE, square_mm=PRINT_CUT_SQUARE_MM,
+                          anchor=regmarks.OUTER)
+
+
+def print_cut_registration():
+    """The same marks as Design's registration setting."""
+    from . import editor_model, regmarks
+    return editor_model.Registration(0.0, PRINT_CUT_ARM_MM, PRINT_CUT_LINE_MM, regmarks.THREE,
+                                     square_mm=PRINT_CUT_SQUARE_MM, anchor=regmarks.OUTER)
+
+
+def _sheet_note(doc):
+    """What opening a print-and-cut document sets up, in words."""
+    margin = PRINT_CUT_MARGIN_MM
+    return (f"StencilCraft print-and-cut sheet: the page is the {doc.width:g} x {doc.height:g} mm board plus "
+            f"{margin:g} mm on every side ({doc.width + 2 * margin:g} x {doc.height + 2 * margin:g} mm), the "
+            f"artwork sits {margin:g} mm in, and registration uses StencilCraft's marks: a "
+            f"{PRINT_CUT_SQUARE_MM:g} mm square at the top-left page corner and L marks with "
+            f"{PRINT_CUT_ARM_MM:g} mm arms and {PRINT_CUT_LINE_MM:g} mm lines at the top-right and bottom-left "
+            "page corners.")
 
 
 class Damaged(ImportError_):
@@ -650,7 +705,18 @@ def load(path, tolerance: float = CHORD_TOLERANCE_MM, *, kerf=None, data=None) -
             paths.append(CutPath(tuple(points), closed, label, d.shape.fill, layer))
     if not paths:
         raise ImportError_("This StencilCraft document has nothing StencilCraft would send to a cutter.")
+    sheet = prints_marks(doc)
+    if sheet:
+        # The cut lands where StencilCraft prints the board: 12 mm into its sheet.
+        shift = PRINT_CUT_MARGIN_MM
+        paths = [dataclasses.replace(p, points=tuple((x + shift, y + shift) for x, y in p.points)) for p in paths]
     warnings = list(doc.notes)
+    if sheet:
+        warnings.append(_sheet_note(doc))
+        warnings.append(PRINT_CUT_MARK_FAULT)
+        if mirrored:
+            warnings.append("The board is also set to cut mirrored; StencilCraft refuses to cut mirrored with "
+                            "registration marks. Check this is what you want.")
     if left_out:
         warnings.append("StencilCraft shapes left out: " + ", ".join(f"{n} ({reason})"
                                                                      for reason, n in left_out.items()) + ".")
@@ -681,6 +747,14 @@ def load(path, tolerance: float = CHORD_TOLERANCE_MM, *, kerf=None, data=None) -
     if degenerate:
         warnings.append(f"{_plural(degenerate, 'zero-length contour')} skipped.")
     note = f"StencilCraft board {doc.width:g}x{doc.height:g} mm; document millimetres used as-is"
+    if sheet:
+        # The printed sheet is what goes on the mat, so it is the page; its marks are
+        # the ones the cutter must find.
+        marks = print_cut_marks(doc.width, doc.height)
+        note += f", {PRINT_CUT_MARGIN_MM:g} mm in on the {marks.sheet_w_mm:g}x{marks.sheet_h_mm:g} mm print-and-cut sheet"
+        return Imported(tuple(paths), marks.sheet_w_mm, marks.sheet_h_mm, str(path), note, warnings,
+                        page_size_mm=(marks.sheet_w_mm, marks.sheet_h_mm), use_document_page=True,
+                        sheet_marks=marks)
     # The board is the sheet StencilCraft cuts on, so Send offers it as Document Size.
     return Imported(tuple(paths), doc.width, doc.height, str(path), note, warnings,
                     page_size_mm=(doc.width, doc.height), use_document_page=True)
@@ -693,8 +767,6 @@ def _unused(doc, decisions):
     if changed:
         out.append("StencilCraft operation settings are not used for cutting; Cutline uses the material you "
                    "choose (power, speed and focus are laser numbers): " + "; ".join(changed) + ".")
-    if doc.setup.get("registration_marks") is True:
-        out.append("StencilCraft's registration marks are not used; set Cutline's own marks for Print & Cut.")
     if doc.images:
         out.append(f"{_plural(len(doc.images), 'placed image')} not imported; StencilCraft never cuts images.")
     outline = sum(1 for d in decisions if not d.out and d.shape.send in ("tool1-outline", "tool2-outline"))
@@ -874,7 +946,7 @@ def _text_shape(shape, rings):
     return dataclasses.replace(made, x=sx, y=sy), ""
 
 
-def _image_shapes(doc, notes):
+def _image_shapes(doc, notes, offset=0.0):
     """Placed images as Cutline placed images (never cut), and the ones Cutline cannot show."""
     from . import editor_model, sticker_assets
     shapes, failed = [], []
@@ -897,12 +969,14 @@ def _image_shapes(doc, notes):
             notes.append(f"Image {label[:60]!r} is not shown: {error}. It is kept for saving back to StencilCraft.")
             continue
         shape = editor_model.Shape("Sticker", *map(float, frame), sticker=sticker, action="None")
+        if offset:
+            shape = dataclasses.replace(shape, x=shape.x + offset, y=shape.y + offset)
         kept = {"image": {k: v for k, v in image.items() if k != "png_base64"}, "fp": [_fingerprint(shape)]}
         shapes.append(dataclasses.replace(shape, extra=json.dumps(kept, separators=(",", ":"))))
     return shapes, failed
 
 
-def to_project(path, data=None):
+def to_project(path, data=None, *, print_sheet=True):
     """The document as a Cutline design, and a note of what was mapped or kept aside.
 
     Every shape comes in, so nothing is lost when the design is saved back:
@@ -911,17 +985,30 @@ def to_project(path, data=None):
     written back if they are not reshaped); passes StencilCraft would not send,
     or that a blade should not cut, come in as None (not cut). Placed images
     become placed images, and live text editable text where Cutline draws it the
-    same."""
-    from . import editor_model, kerf as kerf_mod
+    same.
+
+    A document set up for print and cut opens on StencilCraft's printed sheet: the
+    page is the board plus PRINT_CUT_MARGIN_MM on every side, every object sits that
+    far in, and the registration is StencilCraft's marks. `print_sheet=False` (Import
+    into an open design) keeps board coordinates and leaves page and marks alone."""
+    from . import editor_model, kerf as kerf_mod, regmarks
     doc = read(path, data)
-    if not all(1 <= v <= editor_model.SHAPE_LIMIT for v in (doc.width, doc.height)):
+    offset = PRINT_CUT_MARGIN_MM if print_sheet and prints_marks(doc) else 0.0
+    if not all(1 <= v + 2 * offset <= editor_model.SHAPE_LIMIT for v in (doc.width, doc.height)):
         raise ValueError("Design supports page dimensions from 1 to 1,000 mm.")
     decisions = decide(doc)
     notes = list(doc.notes)
+    if offset:
+        marks = print_cut_marks(doc.width, doc.height)
+        notes += [_sheet_note(doc), regmarks.untested_warning(marks), PRINT_CUT_MARK_FAULT]
+    elif prints_marks(doc):
+        notes.append("This document is set up for print and cut. Import keeps this design's page and registration "
+                     "marks, and the objects keep their board positions; open the document instead to register "
+                     "against StencilCraft's marks.")
     group_of = {ident: number for number, members in enumerate(doc.groups, 1) for ident in members}
     next_group = len(doc.groups) + 1
     layer_names = _layer_names(doc, notes)
-    shapes, failed_images = _image_shapes(doc, notes)
+    shapes, failed_images = _image_shapes(doc, notes, offset)
     flattened = skipped = open_split = outline = wide = texts = 0
     text_notes = []
     for d in decisions:
@@ -1006,6 +1093,8 @@ def to_project(path, data=None):
                 line_width_mm=min(float(stroke_width), 5.0), action="None" if inner else d.action,
                 holder=None if inner else d.holder, layer=layer_names.get(d.layer, ""), group=group,
                 gradient=gradient, pattern=pattern, name=doc.extension["names"].get(s.id, ""))
+            if offset:
+                m = dataclasses.replace(m, x=m.x + offset, y=m.y + offset)
             built.append(m)
         kept = {"id": s.id, "fp": [_fingerprint(m) for m in built], "path": s.path}
         if d.kind:
@@ -1027,8 +1116,13 @@ def to_project(path, data=None):
         kept_doc["images"] = failed_images
     if doc.groups:
         kept_doc["group-ids"] = doc.group_ids
+    if offset:
+        # Read back by document(): the board is the page less this margin on every side.
+        kept_doc[SHEET_KEY] = offset
     project = editor_model.Project(
-        doc.width, doc.height, tuple(shapes), guides=tuple(doc.guides),
+        doc.width + 2 * offset, doc.height + 2 * offset, tuple(shapes),
+        print_cut_registration() if offset else None,
+        guides=tuple((axis, position + offset) for axis, position in doc.guides),
         layers=_project_layers(doc, layer_names, decisions, notes),
         kerf=editor_model.Kerf(doc.kerf_mm, doc.kerf_apply, doc.extension["kerf"].get("join", kerf_mod.DEFAULT_JOIN),
                                doc.extension["kerf"].get("limit", kerf_mod.DEFAULT_LIMIT))
@@ -1347,6 +1441,17 @@ def document(project):
     kept = json.loads(project.extra) if project.extra else {}
     if not isinstance(kept, dict):
         kept = {}
+    # A design opened on StencilCraft's print-and-cut sheet is written back as the
+    # board inside it: everything moves back by the margin it was opened with.
+    margin = kept.get(SHEET_KEY, 0.0)
+    if isinstance(margin, bool) or not isinstance(margin, (int, float)) or not math.isfinite(margin) or margin < 0:
+        margin = 0.0
+    if margin and min(project.width, project.height) - 2 * margin < 1:
+        raise ValueError(f"The page is too small for StencilCraft's {margin:g} mm print-and-cut margin.")
+
+    def on_board(shape):
+        return dataclasses.replace(shape, x=shape.x - margin, y=shape.y - margin) if margin else shape
+
     layers = editor_model.layer_list(project)
     home = {layer.name: [] for layer in layers}
     shapes, names, images = [], {}, []
@@ -1377,14 +1482,14 @@ def document(project):
         unchanged = ident in whole and isinstance(extra.get("path"), list)
         if shape.sticker is not None and not shape.contours:
             image_unchanged = isinstance(extra.get("fp"), list) and extra["fp"][:1] == [_fingerprint(shape)]
-            images.append(_image_entry(shape, extra, image_unchanged, notes))
+            images.append(_image_entry(on_board(shape), extra, image_unchanged, notes))
             continue
         if unchanged and ident in original_to_new:
             continue        # the other parts of an object already written whole
         number = len(shapes) + 1
         if ident is not None:
             original_to_new.setdefault(ident, number)
-        item = {"id": number, "path": extra["path"] if unchanged else shape_path(shape)}
+        item = {"id": number, "path": extra["path"] if unchanged else shape_path(on_board(shape))}
         if not shape.visible:
             item["hidden"] = True
         if shape.locked:
@@ -1401,7 +1506,7 @@ def document(project):
             if isinstance(extra.get("text"), dict):
                 item["text"] = extra["text"]
         elif shape.text is not None and shape.kind == "Text":
-            live = _live_text(shape, extra, notes)
+            live = _live_text(on_board(shape), extra, notes)
             if live is not None:
                 item["text"] = live
         if shape.stroke:
@@ -1477,7 +1582,7 @@ def document(project):
                 op["visible"] = False
             operations.append(op)
     doc = {"stencilcraft": {"name": FORMAT_NAME, "version": FORMAT_VERSION},
-           "board": {"width_mm": float(project.width), "height_mm": float(project.height)},
+           "board": {"width_mm": float(project.width - 2 * margin), "height_mm": float(project.height - 2 * margin)},
            "kerf": {"width_mm": float(project.kerf.width_mm) if project.kerf else 0.0,
                     "apply_to_exports": bool(project.kerf.apply) if project.kerf else False},
            "layers": [dict({"name": layer.name, "visible": layer.visible, "members": home.get(layer.name, [])},
@@ -1487,11 +1592,26 @@ def document(project):
     if written_groups:
         doc["groups"] = written_groups
     if project.guides:
-        doc["guides"] = [{"axis": "horizontal" if axis == "h" else "vertical", "position_mm": float(pos)}
+        doc["guides"] = [{"axis": "horizontal" if axis == "h" else "vertical", "position_mm": float(pos - margin)}
                          for axis, pos in project.guides]
     for key in ("board-setup", "pages", "meta", "grid", "snap"):
         if key in kept:
             doc[key] = kept[key]
+    if margin:
+        setup = dict(doc.get("board-setup") or {}) if isinstance(doc.get("board-setup"), dict) else {}
+        if project.registration is None:
+            setup.pop("registration_marks", None)
+            notes.append("Registration marks are off in this design, so the StencilCraft board is no longer set up "
+                         "for print and cut.")
+        else:
+            setup["registration_marks"] = True
+            if project.registration != print_cut_registration():
+                notes.append("StencilCraft prints its own marks (6 mm at the page corners); the marks set in "
+                             "Page Setup are not written.")
+        if setup:
+            doc["board-setup"] = setup
+        else:
+            doc.pop("board-setup", None)
     next_id = len(shapes) + 1
     for image in [*images, *(i for i in kept.get("images", []) if isinstance(i, dict))]:
         images_out = doc.setdefault("images", [])

@@ -10,7 +10,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from cutline import editor_model, presets, stencilcraft, twomf
+from cutline import editor_model, presets, regmarks, stencilcraft, twomf
 
 try:
     from cutline import gui
@@ -21,6 +21,7 @@ except ImportError:
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "stencilcraft"
 FEATURES = FIXTURES / "oracle" / "features.stencilcraft"
 FRAME = FIXTURES / "stencil-frame.stencilcraft"
+PRINT_CUT = FIXTURES / "oracle" / "print-cut.stencilcraft"
 VINYL = presets.Preset("Glossy vinyl", "Settings you saved.", "measured",
                        dict(force=9, speed=5, passes=1, depth=1, blade_diameter_mm=0.9, lift_head=True))
 
@@ -110,6 +111,53 @@ class TestGtkStencilCraft(unittest.TestCase):
             package = twomf.read(target)
         self.assertEqual(package.stencilcraft, source.read_bytes())
         self.assertIn(VINYL.name, [m.name for m in package.materials])
+
+
+    def test_print_and_cut_marks_open_in_page_setup_with_the_warning(self):
+        self.open(PRINT_CUT)
+        project, design, shape = self.design.project, self.design, self.design.mark_shape
+        self.assertEqual((project.width, project.height), (124.0, 174.0))
+        self.assertEqual(project.registration, stencilcraft.print_cut_registration())
+        self.assertTrue(design.register.get_active())
+        self.assertEqual((design.mark_inset.get_value(), design.mark_length.get_value(),
+                          design.mark_thickness.get_value()), (0.0, 6.0, 1.5))
+        self.assertEqual((shape.square.get_value(), regmarks.ANCHORS[shape.anchor.get_selected()]),
+                         (6.0, regmarks.OUTER))
+        self.assertIn("never been cut-tested", shape.warning.get_label())
+        self.assertTrue(shape.warning.get_visible())
+        # Page Setup and Send read the same limits.
+        limits = lambda spin: (spin.get_adjustment().get_lower(), spin.get_adjustment().get_upper())
+        self.assertEqual(limits(design.mark_inset), (regmarks.INSET.low, regmarks.INSET.high))
+        self.assertEqual(limits(design.mark_thickness), (regmarks.THICKNESS.low, regmarks.THICKNESS.high))
+        self.assertEqual(limits(shape.square), (regmarks.SQUARE.low, regmarks.SQUARE.high))
+        self.assertEqual(limits(self.win.r_inset), (regmarks.INSET.low, regmarks.INSET.high))
+        self.assertEqual(limits(self.win.r_side_insets[0]), (regmarks.INSET.low, regmarks.INSET.high))
+        self.assertEqual(limits(self.win.r_thickness), (regmarks.THICKNESS.low, regmarks.THICKNESS.high))
+
+    def test_square_and_l_placement_are_page_setup_settings(self):
+        self.open(PRINT_CUT)
+        shape = self.design.mark_shape
+        shape.square.set_value(5.5)     # not the 5 mm default, which a dropped setting would also give
+        self.assertEqual(self.design.project.registration.square_mm, 5.5)
+        shape.anchor.set_selected(regmarks.ANCHORS.index(regmarks.CENTRE))
+        self.assertEqual(self.design.project.registration.anchor, regmarks.CENTRE)
+        self.design.change_history(self.design.history.undo)
+        self.assertEqual(self.design.project.registration.anchor, regmarks.OUTER)
+        shape.anchor.set_selected(regmarks.ANCHORS.index(regmarks.CENTRE))
+        shape.square.set_value(5)
+        self.design.mark_inset.set_value(10)
+        self.design.mark_thickness.set_value(1)
+        self.assertEqual(shape.warning.get_label(), "")
+        self.assertFalse(shape.warning.get_visible())
+
+    def test_send_registers_against_the_marks_and_warns(self):
+        self.open(PRINT_CUT)
+        self.win.review_design(self.design.project, "Cut")
+        self.win.rebuild()
+        job = self.win.job
+        self.assertEqual(job.marks, stencilcraft.print_cut_marks(100.0, 150.0))
+        self.assertEqual(job.blocked, [])
+        self.assertTrue(any("never been cut-tested" in w for w in job.warnings))
 
 
 if __name__ == "__main__":

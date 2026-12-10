@@ -1098,14 +1098,32 @@ class Registration:
     thickness_mm: float
     pattern: str
     insets_mm: tuple[float, float, float, float] | None = None  # Studio's separate insets: left, top, right, bottom
+    # The top-left square's side, and where each L's inset point is (regmarks.ANCHORS).
+    # Card Maker's by default; StencilCraft's print-and-cut sheet uses 6 mm and OUTER.
+    square_mm: float = regmarks.SQUARE_MM
+    anchor: str = regmarks.CENTRE
 
     @classmethod
     def from_marks(cls, marks):
-        return cls(marks.inset_mm, marks.length_mm, marks.thickness_mm, marks.pattern, marks.insets_mm)
+        return cls(marks.inset_mm, marks.length_mm, marks.thickness_mm, marks.pattern, marks.insets_mm,
+                   marks.square_mm, marks.anchor)
 
     def on_page(self, width, height):
         return regmarks.marks(width, height, self.inset_mm, self.length_mm,
-                              self.thickness_mm, self.pattern, insets_mm=self.insets_mm)
+                              self.thickness_mm, self.pattern, insets_mm=self.insets_mm,
+                              square_mm=self.square_mm, anchor=self.anchor)
+
+    @property
+    def card_maker_shape(self):
+        """Whether the square and the L placement are Card Maker's: the marks every
+        Send setting can describe."""
+        return self.square_mm == regmarks.SQUARE_MM and self.anchor == regmarks.CENTRE
+
+    def job_options(self):
+        """These marks as job.build's mark options."""
+        return dict(pattern=self.pattern, mark_inset_mm=self.inset_mm, mark_insets_mm=self.insets_mm,
+                    mark_length_mm=self.length_mm, mark_thickness_mm=self.thickness_mm,
+                    mark_square_mm=self.square_mm, mark_anchor=self.anchor)
 
 
 def _configured(layer):
@@ -1193,7 +1211,11 @@ class Project:
     extra: str = ""
 
     def artwork(self, action="Cut"):
-        return artwork(self.shapes, self.width, self.height, action, self.layers, kerf=self.kerf)
+        drawing = artwork(self.shapes, self.width, self.height, action, self.layers, kerf=self.kerf)
+        if self.registration is not None and not self.registration.card_maker_shape:
+            # Send's mark settings cannot describe these marks, so the cut carries them.
+            drawing = replace(drawing, sheet_marks=self.registration.on_page(self.width, self.height))
+        return drawing
 
 
 def send_action(shapes):
@@ -1281,6 +1303,8 @@ def project_version(project):
         version = 12
     if project.kerf is not None or project.extra or any(shape.extra for shape in project.shapes):
         version = 13
+    if project.registration and not project.registration.card_maker_shape:
+        version = 14
     return version
 
 
@@ -1292,6 +1316,11 @@ def _registration_document(registration):
         del fields["insets_mm"]  # so older releases still open the file
     else:
         fields["insets_mm"] = list(fields["insets_mm"])
+    # Card Maker's square and placement stay out, so files that use them are unchanged.
+    if fields["square_mm"] == regmarks.SQUARE_MM:
+        del fields["square_mm"]
+    if fields["anchor"] == regmarks.CENTRE:
+        del fields["anchor"]
     return fields
 
 
@@ -1564,7 +1593,7 @@ def load_project(path, legacy_registration=None):
 
 def project_from_document(document, legacy_registration=None):
     """A project from its saved JSON, every field checked (a .2mf carries one)."""
-    if not isinstance(document, dict) or document.get("version") not in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13):
+    if not isinstance(document, dict) or document.get("version") not in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14):
         raise ValueError("Unsupported template project version.")
     page = document.get("page_mm")
     if not isinstance(page, list) or len(page) != 2 or not all(_number(v, 1) for v in page):
@@ -1577,13 +1606,16 @@ def project_from_document(document, legacy_registration=None):
             insets = registration.insets_mm
             if insets is not None:
                 if (document['version'] < 11 or not isinstance(insets, list) or len(insets) != 4 or
-                        not all(_number(side, 2, 40) for side in insets)):
+                        not all(regmarks.INSET.allows(side) for side in insets)):
                     raise ValueError('Invalid project registration settings.')
                 registration = replace(registration, insets_mm=tuple(insets))
             if (registration.pattern not in regmarks.PATTERNS or
-                    not _number(registration.inset_mm, 2, 40) or
-                    not _number(registration.length_mm, regmarks.MIN_LENGTH_MM, regmarks.MAX_LENGTH_MM) or
-                    not _number(registration.thickness_mm, regmarks.MIN_THICKNESS_MM, regmarks.MAX_THICKNESS_MM)):
+                    not regmarks.INSET.allows(registration.inset_mm) or
+                    not regmarks.LENGTH.allows(registration.length_mm) or
+                    not regmarks.THICKNESS.allows(registration.thickness_mm) or
+                    not regmarks.SQUARE.allows(registration.square_mm) or
+                    registration.anchor not in regmarks.ANCHORS or
+                    (not registration.card_maker_shape and document['version'] < 14)):
                 raise ValueError('Invalid project registration settings.')
         except TypeError as error:
             raise ValueError('Invalid project registration settings.') from error
@@ -1774,7 +1806,9 @@ def import_design(project, path):
     which import as plain artwork."""
     if path.suffix.casefold() != ".stencilcraft":
         return None
-    other, notes = open_design(path)
+    from . import stencilcraft
+    # Import keeps this design's page and marks, so objects keep their board positions.
+    other, notes = stencilcraft.to_project(path, print_sheet=False)
     merged, added, merge_notes = merge_design(project, other, path.name)
     return merged, added, "\n".join(filter(None, (notes, merge_notes)))
 

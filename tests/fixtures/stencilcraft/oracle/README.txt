@@ -50,3 +50,16 @@ Features (written by StencilCraft itself, through its MCP interface, 2026-12-10)
 
 If the writer changes what it writes for that design, native.svg must be made
 again with the commands above; it cannot be edited by hand.
+
+Print and cut (written and run by StencilCraft itself, 2026-12-10, same nightly and checksum):
+  print-cut.stencilcraft   written through StencilCraft's MCP interface: command_execute
+                           document.new-from-template {template: "print-and-cut"} (its page setup
+                           says "registration_marks": true), page.set {index: 0, preset: "custom",
+                           width_mm: 100, height_mm: 150}, shape.add-rect 10,10 50x50 and
+                           70,20 15x40, doc_save. Its doc_open reports no warnings.
+  print-cut-sheet.svg      stencilcraft-nightly-cli print-cut --in print-cut.stencilcraft --out print-cut-sheet.svg
+                           (the printed sheet: the board 12 mm in on a 124 x 174 mm page, and its marks)
+  print-cut-regmarks.txt   stencilcraft-nightly-cli cut --in print-cut.stencilcraft --model cameo-4 \
+                               --regmarks 124,174,0,0 --regmark-search
+                           (the dry-run command stream StencilCraft would send for a registered cut)
+  tests/test_stencilcraft_marks.py compares Cutline's marks and registration commands with these.

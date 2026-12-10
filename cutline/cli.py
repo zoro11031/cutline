@@ -107,6 +107,19 @@ def show_checks(j):
         say("Use Cutline's Test Registration to check the printed marks without cutting.", style="dim")
 
 
+def _mark_mm(limit):
+    """An argparse type: millimetres inside one of regmarks' mark limits."""
+    def parse(text):
+        try:
+            value = float(text)
+        except ValueError:
+            raise argparse.ArgumentTypeError(f"{text!r} is not a number of millimetres") from None
+        if not limit.allows(value):
+            raise argparse.ArgumentTypeError(f"set the {limit.name} from {limit.range_text()}")
+        return value
+    return parse
+
+
 def common_layout_args(p, bundles=False):
     p.add_argument('--layout-preset', choices=tuple(layout_presets.available()),
                    help='apply a complete printed-sheet layout; overrides layout '
@@ -128,14 +141,24 @@ def common_layout_args(p, bundles=False):
     p.add_argument("--pattern", default=regmarks.THREE,
                    choices=regmarks.PATTERNS,
                    help="three = every Cameo; four = Cameo 5 Alpha")
-    p.add_argument("--mark-inset", type=float, default=None, metavar="MM",
+    p.add_argument("--mark-inset", type=_mark_mm(regmarks.INSET), default=None, metavar="MM",
                    help="distance from the paper edge to the marks "
-                        "(10 = standard, 3.5 = borderless)")
-    p.add_argument("--mark-insets", type=float, nargs=4, default=None,
+                        f"(10 = standard, 3.5 = borderless; {regmarks.INSET.range_text()}, "
+                        f"never cut-tested outside {regmarks.INSET.previous_text()})")
+    p.add_argument("--mark-insets", type=_mark_mm(regmarks.INSET), nargs=4, default=None,
                    metavar=("LEFT", "TOP", "RIGHT", "BOTTOM"),
                    help="Studio's separate insets, in mm; replaces --mark-inset")
-    p.add_argument("--mark-length", type=float, default=None, metavar="MM")
-    p.add_argument("--mark-thickness", type=float, default=None, metavar="MM")
+    p.add_argument("--mark-length", type=_mark_mm(regmarks.LENGTH), default=None, metavar="MM",
+                   help=f"arm length, {regmarks.LENGTH.range_text()} (default: the longest that clears)")
+    p.add_argument("--mark-thickness", type=_mark_mm(regmarks.THICKNESS), default=None, metavar="MM",
+                   help=f"line thickness, {regmarks.THICKNESS.range_text()}; "
+                        f"never cut-tested outside {regmarks.THICKNESS.previous_text()}")
+    p.add_argument("--mark-square", type=_mark_mm(regmarks.SQUARE), default=None, metavar="MM",
+                   help=f"the top-left square's side, {regmarks.SQUARE.range_text()} "
+                        f"(default {regmarks.SQUARE_MM:g}; StencilCraft prints 6, never cut-tested)")
+    p.add_argument("--mark-anchor", choices=regmarks.ANCHORS, default=None,
+                   help="where each L mark's inset point is: its centre lines (Card Maker, the default) "
+                        "or its outer edge (StencilCraft; never cut-tested)")
     p.add_argument("--bleed", type=float, default=0.0, metavar="MM",
                    help="bleed around each card, for the collision check")
     p.add_argument("--from", dest="source", metavar="FILE",
@@ -332,6 +355,7 @@ def build_from_args(args, matched=None, bundle_row=None) -> job_mod.Job:
         mode=args.mode, radius_mm=args.radius,
         mark_inset_mm=args.mark_inset, mark_insets_mm=args.mark_insets, mark_length_mm=args.mark_length,
         mark_thickness_mm=args.mark_thickness, pattern=args.pattern,
+        mark_square_mm=getattr(args, "mark_square", None), mark_anchor=getattr(args, "mark_anchor", None),
         passes=getattr(args, "passes", None),
         force=getattr(args, "force", None),
         speed=getattr(args, "speed", None),
@@ -340,7 +364,7 @@ def build_from_args(args, matched=None, bundle_row=None) -> job_mod.Job:
         auto_search=not getattr(args, "manual_registration", False),
         skip=tuple(getattr(args, "skip", []) or ()),
     )
-    if imported and imported.studio3_page:
+    if imported and (imported.studio3_page or imported.sheet_marks is not None):
         if args.sheet is None and args.portrait is None:
             options["use_document_page"] = True
         elif (paper := geometry.match_sheet(imported.page_size_mm)) is not None:
