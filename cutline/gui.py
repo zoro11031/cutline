@@ -1267,7 +1267,8 @@ class Window(Adw.ApplicationWindow):
         self.stack.connect("notify::visible-child-name", self.on_page_changed)
         GLib.idle_add(self.refresh_usb)
         GLib.idle_add(self.refresh_wireless)
-        wireless_timer = GLib.timeout_add_seconds(30, lambda: (self.refresh_wireless(), True)[1])
+        # Every 3 minutes: often enough to keep a held Bluetooth link open (it closes after 5 idle minutes).
+        wireless_timer = GLib.timeout_add_seconds(180, lambda: (self.refresh_wireless(), True)[1])
         self.connect("destroy", lambda *_: GLib.source_remove(wireless_timer))
         timer = GLib.timeout_add_seconds(2, lambda: (self.refresh_usb(), True)[1])
         self.connect("destroy", lambda *_: GLib.source_remove(timer))
@@ -2929,9 +2930,10 @@ class Window(Adw.ApplicationWindow):
         self.r_stage.set_tooltip_text("Cut the first passes lighter, then finish at Force and Speed. "
                                       "Useful when a full first pass lifts a laminated edge.")
         self.stage_fields = {}
-        for field, title, low, high in (("light_passes", "Light passes", 1, graphtec.MAX_LIGHT_PASSES),
-                                        ("light_force", "Light force", -1, 40),
-                                        ("light_speed", "Light speed", -1, 30)):
+        # In the same order as Force, Speed and Passes above them.
+        for field, title, low, high in (("light_force", "Light force", -1, 40),
+                                        ("light_speed", "Light speed", -1, 30),
+                                        ("light_passes", "Light passes", 1, graphtec.MAX_LIGHT_PASSES)):
             row, precision, _ = self._slider_row(field, title, low, high, 1 if low > 0 else -1,
                                                  self.on_stage_changed)
             precision.set_tooltip_text(CONTROL_HELP[field])
@@ -5055,7 +5057,7 @@ class Window(Adw.ApplicationWindow):
             return False
         if self._connection_mode() != "auto":
             if not search and self._connection() == self.verified_wireless:
-                self.on_refresh_status()
+                self.on_refresh_status(quiet=True)
             return False
         self._wireless_scanning = True
         self._update_scan_ui()
@@ -5375,7 +5377,9 @@ class Window(Adw.ApplicationWindow):
         self.corrected_tools = None
         self.update_holder_labels()
 
-    def on_refresh_status(self, *_a, pending="Checking…", endpoint=None, target=None):
+    def on_refresh_status(self, *_a, pending="Checking…", endpoint=None, target=None, quiet=False):
+        """Read the cutter's status. `quiet` is the periodic check that keeps the link open: it leaves
+        the window usable and the status line as it is until the answer comes."""
         if self._sending or self._checking_status or self.active_job is not None:
             return
         original = self._connection()
@@ -5386,8 +5390,9 @@ class Window(Adw.ApplicationWindow):
             self.connection_status.set_subtitle("Select a cutter.")
             return
         self._checking_status = True
-        self.update_send_actions()
-        self.connection_status.set_subtitle(pending)
+        if not quiet:
+            self.update_send_actions()
+            self.connection_status.set_subtitle(pending)
 
         def done(text, device, codes, cal=None, usb_blocked=False):
             self._checking_status = False
