@@ -9,6 +9,7 @@ Silhouette Studio was worked out. To install and use Cutline, start with the
 | [How Cutline works](how-it-works.md) | Layouts and marks, the cut stream, verification, files, materials, connecting to a cutter. |
 | [How Silhouette Studio was studied](studying-studio.md) | The rules, the sources, the Windows guest, and what Studio itself does. |
 | [Writing `.studio3` documents](studio3-format.md) | The document layout the writer relies on, how each part was established in Studio, and the cut-order rules. |
+| [StencilCraft documents](stencilcraft-format.md) | What Cutline reads from and writes to a `.stencilcraft` file, StencilCraft's kerf, StencilCraft designs in a `.2mf`, what is left out and why, and the oracle checks. |
 | [Status and open questions](status.md) | What is verified, what is untested, and the experiments still to run. |
 | [Silhouette Studio parity](studio-parity.md) | Studio's features beside Cutline's, each marked working, partial or missing. |
 | [Windows packaging](windows-packaging.md) | Offline installer, locked dependencies, and upgrade compatibility. |

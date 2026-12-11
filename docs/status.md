@@ -144,6 +144,21 @@ bytes are checked, but no cutter has done them yet:
   apart from the Cameo 4 are still untested.
 - **Cards near a mark**: the 5 mm masking threshold and the stricter
   collision rule are judgment calls a cutter has not tested.
+- **StencilCraft's print-and-cut marks and the wider mark limits** (added
+  2026-12-10, never cut-tested): inset from 0 mm, lines up to 1.5 mm, a 6 mm
+  square and L marks placed by their outer edge, so that a StencilCraft sheet
+  (6 mm marks with 1.5 mm lines at the page corners) can be registered. Method:
+  command streams built, decoded and verified offline, and compared with
+  StencilCraft's own `print-cut` sheet and `cut --regmarks` dry run (nightly,
+  2026-12-10). Open: whether the sensor finds marks at the paper edge; whether
+  the mark distances in `TB123` are meant to the L's center lines (Cutline,
+  123.25 x 173.25 mm on a 124 x 174 mm sheet) or its outer edge (StencilCraft,
+  124 x 174 mm); whether the 6 mm square matters, since no command tells the
+  cutter its size; and on models other than the Cameo 4 the cutter is sent the
+  reference 20 mm arm and 0.5 mm line, not the printed 6 mm and 1.5 mm. Cutline
+  warns wherever such a job is described. StencilCraft's own printed sheet draws
+  its corner marks as filled blocks, not L's; print from Cutline instead. Try
+  Test Registration on scrap first.
 
 ## Open experiments
 

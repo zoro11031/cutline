@@ -390,6 +390,16 @@ def _corrupt_mark_arm(stream: bytes) -> bytes | None:
     return None
 
 
+def _corrupt_mark_line(stream: bytes) -> bytes | None:
+    """Thicken the line width the cutter is told (TB53) by half a millimeter."""
+    head, cmds = _split(stream)
+    for i, cmd in enumerate(cmds):
+        if cmd.startswith(b"TB53,"):
+            cmds[i] = b"TB53,%d" % (int(cmd[5:]) + graphtec.su(0.5))
+            return _rejoin(head, cmds)
+    return None
+
+
 def _corrupt_scan_command(stream: bytes) -> bytes | None:
     head, cmds = _split(stream)
     for i, command in enumerate(cmds):
@@ -474,6 +484,7 @@ PROBES = (
     ("registration preamble", _drop_preamble),
     ("mark type", _corrupt_mark_type),
     ("registration mark dimensions", _corrupt_mark_arm),
+    ("registration mark dimensions", _corrupt_mark_line),
     ("registration mat setup", _drop_mat_setup),
     ("scan command", _corrupt_scan_command),
     ("scan window length", lambda stream: _corrupt_scan_argument(stream, 0)),

@@ -53,6 +53,17 @@ class TestCardSheetPreset(unittest.TestCase):
         self.assertEqual(options['force'], 20)
         self.assertEqual(options['preset_name'], config.DEFAULT_PRESET)
 
+    def test_a_preset_s_marks_win_over_the_square_and_anchor_too(self):
+        """The preset prints Card Maker's marks: a --mark-square or --mark-anchor given with it
+        would describe marks the printed sheet does not have."""
+        with mock.patch.object(cli.job_mod, 'build', wraps=job.build) as checked, mock.patch.object(cli, 'say'):
+            self.assertEqual(cli.main(['cut', '--layout-preset', 'mtg-cameo-letter', '--mark-square', '6',
+                                       '--mark-anchor', 'outer', '--dry-run']), 0)
+        options = checked.call_args.kwargs
+        self.assertEqual((options['mark_square_mm'], options['mark_anchor']), (None, None))
+        made = job.build(**options)
+        self.assertEqual((made.marks.square.w, made.marks.anchor), (5.0, 'center'))
+
 
 class TestStandardPortraitPreset(unittest.TestCase):
     def build(self, sheet):

@@ -6,6 +6,7 @@ import dataclasses
 
 from . import importer, presets
 from .graphtec import CutSettings
+from .holder_settings import for_holder
 from .template import CutPath
 
 SEND_MODES = {"simple": "Simple", "line": "Line", "fill": "Fill", "layer": "Layer"}
@@ -194,10 +195,14 @@ def resolve(paths, mode, assignments, preset, current, device, holder_profiles=N
                              + ", ".join(available) + ".")
         seen.add(key)
         slot = next((slot for slot, label in HOLDER_SETTINGS.items() if label == item.preset), None)
-        if slot is not None and holder_profiles is not None:
+        if slot is not None:
+            # "Tool Holder N settings" names that holder's settings as Send has them, never a
+            # saved preset. Without a holder panel (the command line), both holders cut with the
+            # current settings, as Send's panel starts.
             if item.holder not in (None, slot):
                 raise ValueError(f"Group {key!r} uses Tool Holder {slot} settings. Choose the same holder.")
-            group_preset, settings = holder_profiles[slot]
+            group_preset, settings = (holder_profiles[slot] if holder_profiles is not None
+                                      else (preset, for_holder(current, slot)))
         else:
             try:
                 group_preset = preset if item.preset == CURRENT_SETTINGS else presets.get(item.preset, device.name)

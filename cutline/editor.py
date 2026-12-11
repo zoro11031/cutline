@@ -15,6 +15,7 @@ from .design_tools import (ALIGNMENT_ROWS, CLICK_PATH_TOOLS, COMMAND_ICONS, OBJE
                            HANDLE_ROTATE_MODES, HANDLE_SCALE_MODES, RotationHandle, constrain_angle, contextual_hint, radius_at, radius_handle,
                            rotation_handle, scale_from_corner, segment_measurement, stretch_factor)
 from .desktop_help import CONTROL_HELP, DESIGN_HELP, LAYER_HELP
+from . import gtk_regmarks, gtk_stencilcraft
 from .editor_canvas import DesignCanvas, draw_strokes
 from .editor_model import (ACTIONS, ALIGNMENTS,
                            History, Registration, Shape,
@@ -452,11 +453,15 @@ class DesignWorkspace:
         canvas_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         self.notice_bar = Gtk.Frame(visible=False, css_classes=['scc-notice'])
         notice_row = Gtk.Box(spacing=8, margin_start=10, margin_end=6, margin_top=5, margin_bottom=5)
-        self.notice_label = Gtk.Label(xalign=0, hexpand=True, wrap=True)
+        self.notice_label = Gtk.Label(xalign=0, yalign=0, hexpand=True, wrap=True, selectable=True)
+        # About three lines show; a longer notice scrolls inside itself.
+        self.notice_text = Gtk.ScrolledWindow(child=self.notice_label, hexpand=True, propagate_natural_height=True,
+                                              hscrollbar_policy=Gtk.PolicyType.NEVER,
+                                              vscrollbar_policy=Gtk.PolicyType.AUTOMATIC)
         dismiss = self.button(notice_row, 'Dismiss', lambda *_: self.clear_notice())
         dismiss.update_property([Gtk.AccessibleProperty.LABEL], ['Dismiss notice'])
-        notice_row.append(self.notice_label)
-        notice_row.reorder_child_after(self.notice_label, None)
+        notice_row.append(self.notice_text)
+        notice_row.reorder_child_after(self.notice_text, None)
         self.notice_bar.set_child(notice_row)
         canvas_box.append(self.notice_bar)
         self.canvas.set_vexpand(True)
@@ -472,7 +477,7 @@ class DesignWorkspace:
 
         footer = Gtk.Box(spacing=8, margin_start=12, margin_end=12, margin_top=6, margin_bottom=8)
         footer.append(self.tool_hint)
-        self.status = Gtk.Label(xalign=1, hexpand=True, wrap=True)
+        self.status = Gtk.Label(xalign=1, hexpand=True, ellipsize=Pango.EllipsizeMode.END, single_line_mode=True)
         footer.append(self.status)
         self.option_grid.set_active(self.show_grid.get_active())
         self.option_grid.connect('toggled', lambda widget: self.show_grid.set_active(widget.get_active()))
@@ -1158,12 +1163,12 @@ class DesignWorkspace:
         self.mark_pattern = Gtk.DropDown.new_from_strings(('Type 1 (3 marks)', '4 marks'))
         self.mark_pattern.connect('notify::selected', self.change_registration)
         inspector.append(self.mark_pattern)
-        self.mark_inset = self.spin(inspector, 'Inset (mm)', 2, 40, 10)
+        self.mark_inset = self.spin(inspector, 'Inset (mm)', regmarks.INSET.low, regmarks.INSET.high, 10)
         self.separate_insets = Gtk.CheckButton(label='Separate insets')
         self.separate_insets.set_tooltip_text(CONTROL_HELP['separate_insets'])
         self.separate_insets.connect('toggled', self.change_registration)
         inspector.append(self.separate_insets)
-        self.side_insets = tuple(self.spin(inspector, f'{side.title()} (mm)', 2, 40, 10)
+        self.side_insets = tuple(self.spin(inspector, f'{side.title()} (mm)', regmarks.INSET.low, regmarks.INSET.high, 10)
                                  for side in regmarks.INSET_SIDES)
         self.mark_length = self.spin(inspector, 'Length (mm)', regmarks.MIN_LENGTH_MM,
                                      regmarks.MAX_LENGTH_MM, 20)
@@ -1171,6 +1176,7 @@ class DesignWorkspace:
                                         regmarks.MAX_THICKNESS_MM, 1, step=0.05)
         for spin in (self.mark_inset, self.mark_length, self.mark_thickness, *self.side_insets):
             spin.connect('value-changed', self.change_registration)
+        self.mark_shape = gtk_regmarks.MarkShape(self, inspector)
         self.heading(inspector, 'Canvas')
         state = self._ui_state
         self.show_grid = self.view_toggle(inspector, 'Show Paper Grid', state['grid'], 'grid')
@@ -1653,8 +1659,12 @@ class DesignWorkspace:
         self.canvas.grab_focus()
 
     def show_message(self, text, *, level='info'):
-        self.status.set_text(text)
+        self.status.set_text(design_tools.status_line(text))
         self.notice_label.set_text(text)
+        lines = self.notice_label.get_layout().get_pixel_extents()[1].height // max(
+            1, self.notice_label.get_layout().get_line_count())
+        self.notice_text.set_max_content_height(3 * max(lines, 16) + 2)
+        self.notice_text.get_vadjustment().set_value(0)
         if level == 'warning':
             self.notice_bar.add_css_class('scc-notice-warning')
         else:
@@ -1670,7 +1680,7 @@ class DesignWorkspace:
         try:
             project = editor_model.rotate_page(self.project, clockwise)
         except ValueError as error:
-            self.status.set_text(str(error))
+            self.show_message(str(error), level="warning")
             return
         self.history.commit(project)
         self.refresh_objects(self.selected_indices())
@@ -1693,7 +1703,7 @@ class DesignWorkspace:
             else:
                 shapes = editor_model.transform_selection(self.project.shapes, selected, operation)
         except ValueError as error:
-            self.status.set_text(str(error))
+            self.show_message(str(error), level="warning")
             return
         self.commit(shapes, selected)
 
@@ -1704,7 +1714,7 @@ class DesignWorkspace:
         try:
             self.commit(editor_model.align(self.project.shapes, indices, option), indices)
         except ValueError as error:
-            self.status.set_text(str(error))
+            self.show_message(str(error), level="warning")
 
     def select_color(self, field):
         self.set_selection(editor_model.matching_color(self.project.shapes, self.selected_indices(), field,
@@ -1718,7 +1728,7 @@ class DesignWorkspace:
             shapes = tuple(editor_model.convert_path(shape, simplify) if index in selected else shape
                            for index, shape in enumerate(self.project.shapes))
         except ValueError as error:
-            self.status.set_text(str(error))
+            self.show_message(str(error), level="warning")
         else:
             self.commit(shapes, selected)
 
@@ -1773,7 +1783,7 @@ class DesignWorkspace:
         try:
             shapes, selected = editor_model.modify_selection(self.project.shapes, self.selected_indices(), operation)
         except ValueError as error:
-            self.status.set_text(str(error))
+            self.show_message(str(error), level="warning")
         else:
             self.commit(shapes, selected)
 
@@ -1784,7 +1794,7 @@ class DesignWorkspace:
         try:
             families, family, notice = design_text.font_choices(spec)
         except ValueError as error:
-            self.status.set_text(str(error))
+            self.show_message(str(error), level="warning")
             return
         dialog = Adw.Dialog(title='Edit Text' if spec else 'Add Text', content_width=420)
         view = Adw.ToolbarView()
@@ -2923,6 +2933,7 @@ class DesignWorkspace:
             spin.get_parent().set_visible(reg.insets_mm is not None)
         self.mark_length.set_value(reg.length_mm)
         self.mark_thickness.set_value(reg.thickness_mm)
+        self.mark_shape.sync(reg)
         self.loading = previous
 
     def refresh_status(self):
@@ -3269,7 +3280,7 @@ class DesignWorkspace:
             values = {field: editor_model.stroke_color(self.colors[field].get_text().strip())
                       for field in self.color_edits}
         except ValueError as error:
-            self.status.set_text(str(error))
+            self.show_message(str(error), level="warning")
             return
         if values:
             self.change_properties(**values)
@@ -3315,7 +3326,7 @@ class DesignWorkspace:
             project = self._page_turn.apply(self.project, self.orientation.get_selected() == 0,
                                             self.rotate_objects.get_active())
         except ValueError as error:
-            self.status.set_text(str(error))
+            self.show_message(str(error), level="warning")
             self.refresh_page()  # a refused turn leaves the page as it was: show that, not the choice
             return False
         if project != self.project:
@@ -3347,6 +3358,7 @@ class DesignWorkspace:
             setup = Registration(inset_mm=self.mark_inset.get_value(), length_mm=self.mark_length.get_value(),
                                  thickness_mm=self.mark_thickness.get_value(),
                                  pattern=regmarks.PATTERNS[self.mark_pattern.get_selected()], insets_mm=insets)
+            setup = self.mark_shape.apply(setup)
             self.last_registration = setup
         self.history.commit(replace(self.history.current, registration=setup))
         self.refresh_page()
@@ -3380,7 +3392,7 @@ class DesignWorkspace:
             result = editor_model.duplicate(shapes, indices)
             self.commit(result, range(len(shapes), len(result)))
         except ValueError as error:
-            self.status.set_text(str(error))
+            self.show_message(str(error), level="warning")
 
     def copy(self, *, cut=False):
         indices = self.selected_indices()
@@ -3477,7 +3489,7 @@ class DesignWorkspace:
                                             self.column_gap.get_value(), self.row_gap.get_value())
             self.commit(shapes, (*indices, *range(len(original), len(shapes))))
         except ValueError as error:
-            self.status.set_text(str(error))
+            self.show_message(str(error), level="warning")
 
     def fit(self, _button):
         self.canvas.pan = (0, 0)
@@ -3559,7 +3571,7 @@ class DesignWorkspace:
                      else path_edit.Nodes(points, (), closed))
             shape = path_edit.to_shape(nodes, Shape("Path"))
         except ValueError as error:
-            self.status.set_text(str(error))
+            self.show_message(str(error), level="warning")
             return
         self.polygon.clear()
         self.commit(self.project.shapes + (shape,), (len(self.project.shapes),))
@@ -4139,9 +4151,10 @@ class DesignWorkspace:
             self.group_selected(release=bool(state & Gdk.ModifierType.SHIFT_MASK))
         elif ctrl and key == Gdk.KEY_d:
             self.duplicate_shape(None)
-        elif ctrl and key == Gdk.KEY_z:
-            self.change_history(self.history.undo)
-        elif ctrl and key == Gdk.KEY_y:
+        elif ctrl and key in (Gdk.KEY_z, Gdk.KEY_Z):
+            # Shift tells Redo from Undo, not the keyval's case: Caps Lock turns z into Z.
+            self.change_history(self.history.redo if state & Gdk.ModifierType.SHIFT_MASK else self.history.undo)
+        elif ctrl and key in (Gdk.KEY_y, Gdk.KEY_Y):   # Ctrl+Y as a second key for Redo
             self.change_history(self.history.redo)
         elif key == Gdk.KEY_F2 and len(indices) == 1:
             self.rename_object()
@@ -4224,7 +4237,8 @@ class DesignWorkspace:
 
     def open_project(self, _button):
         self.file_dialog('Open Design', self.open_path, filters=('*.scc-template', '*.2mf', '*.2MF', '*.svg', '*.SVG',
-                         '*.dxf', '*.DXF', '*.studio3', '*.STUDIO3', '*.pdf', '*.PDF', '*.ai', '*.AI', '*.eps', '*.EPS'))
+                         '*.dxf', '*.DXF', '*.studio3', '*.STUDIO3', '*.pdf', '*.PDF', '*.ai', '*.AI', '*.eps', '*.EPS',
+                         '*.stencilcraft', '*.STENCILCRAFT'))
 
     def open_path(self, path):
         native_project = path.suffix.lower() == '.scc-template'
@@ -4237,6 +4251,7 @@ class DesignWorkspace:
         def replace_project(project, details=''):
             def confirmed():
                 self.replace_document(project, path if native_project else None, path.name)
+                gtk_stencilcraft.opened(self, path)
                 self.remember_design(path)
                 notice = ' '.join(filter(None, (design_text.unavailable_fonts(project) or details, package_note)))
                 if notice:
@@ -4256,6 +4271,8 @@ class DesignWorkspace:
             replace_project(twomf.project_for(package, names))
         elif native_project:
             replace_project(load_project(path, legacy_registration=self.project.registration))
+        elif path.suffix.lower() == '.stencilcraft':
+            replace_project(*editor_model.open_design(path))
         else:
             self.load_vector(path, vector)
 
@@ -4330,7 +4347,11 @@ class DesignWorkspace:
         def write(path):
             if path.suffix.lower() != '.scc-template':
                 path = path.with_name(path.name + '.scc-template')
-            save_project(path, project)
+            try:
+                save_project(path, project)
+            except (OSError, ValueError) as error:
+                self.show_message(f'Could not save {path.name}. {error}', level='warning')
+                return
             self.remember_design(path)
             self.show_message(f'Saved {len(project.shapes)} object(s) to {path.name}.')
 
@@ -4369,13 +4390,13 @@ class DesignWorkspace:
                          save_name=name)
 
     def write_design(self, path, continuation):
-        if path.suffix.lower() != '.scc-template':
+        if path.suffix.lower() not in ('.scc-template', '.stencilcraft'):
             path = path.with_name(path.name + '.scc-template')
             if path.exists():
                 self.show_message(f'Choose the full name {path.name} to confirm replacement.', level='warning')
                 return
         try:
-            save_project(path, self.project)
+            notes = gtk_stencilcraft.save_design(self, path)
         except (OSError, ValueError) as error:
             self.show_message(f'Could not save {path.name}. {error}', level='warning')
             return
@@ -4383,7 +4404,7 @@ class DesignWorkspace:
         self.saved = self.project
         self.remember_design(path)
         self.refresh_status()
-        self.show_message(f'Saved {path.name}')
+        self.show_message(' '.join([f'Saved {path.name}', *(notes or ())]))
         if continuation:
             continuation()
 
@@ -4392,9 +4413,12 @@ class DesignWorkspace:
         images = tuple(pattern for suffix in sticker_assets.SUFFIXES for pattern in (f'*{suffix}', f'*{suffix.upper()}'))
         self.file_dialog('Import', lambda path: self.open_dropped([path]),
                          filters=('*.svg', '*.dxf', '*.SVG', '*.DXF', '*.studio3', '*.STUDIO3', '*.pdf', '*.PDF',
-                                  '*.ai', '*.AI', '*.eps', '*.EPS', *images))
+                                  '*.ai', '*.AI', '*.eps', '*.EPS', '*.stencilcraft', '*.STENCILCRAFT', *images))
 
     def import_art_path(self, path):
+        if gtk_stencilcraft.import_design(self, path):
+            return
+
         def opened(drawing):
             shapes, details = editor_model.editable_import(drawing)
             start = len(self.project.shapes)

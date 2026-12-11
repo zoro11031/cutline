@@ -48,6 +48,23 @@ class TestArtworkGroups(unittest.TestCase):
             job.build(imported=self.artwork, send_mode="line", holder_profiles=profiles,
                       assignments=(actions.Assignment("red", actions.HOLDER_SETTINGS[1], 2),))
 
+    def test_holder_settings_groups_resolve_without_a_holder_panel(self):
+        """Regression (e6edd3f): an object's own tool holder makes a "Tool Holder N settings"
+        group, which the command line, having no holder panel, looked up as a saved preset."""
+        preset = presets.get("Print Paper")
+        plan = job.build(imported=self.artwork, send_mode="line", preset_name="Print Paper",
+                         assignments=(actions.Assignment("red", actions.HOLDER_SETTINGS[2]),))
+        self.assertEqual(plan.blocked, [])
+        group = plan.action_groups[0]
+        self.assertEqual((group.preset.name, group.settings.holder), ("Print Paper", 2))
+        self.assertEqual(group.settings.force, preset.cut_settings().force)
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, "art.svg")
+            path.write_text(ART)
+            with mock.patch.object(cli, "say"), mock.patch.object(cli, "warn"):
+                self.assertEqual(cli.main(["cut", "--from", str(path), "--send-by", "line", "--group",
+                                           "red=Tool Holder 2 settings", "--dry-run"]), 0)
+
     def test_duplicate_inkscape_layer_names_remain_separate(self):
         svg = ART.replace('inkscape:label="Print"',
                           'id="second-panels" inkscape:label="Panels"')

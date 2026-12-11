@@ -236,3 +236,10 @@ class RulerScaleTests(unittest.TestCase):
         unit_mm, step, label = design_tools.ruler_scale("in", 4)
         self.assertEqual((unit_mm, step, label), (25.4, 0.125, 0.5))
         self.assertEqual(design_tools.ruler_scale("mm", 0.001)[1:], (200, 500), "the widest steps cap the search")
+
+
+class TestStatusLine(unittest.TestCase):
+    def test_one_line_shows_as_itself_and_several_as_a_count(self):
+        self.assertEqual(design_tools.status_line("Saved."), "Saved.")
+        self.assertEqual(design_tools.status_line("First.\n\nSecond.\nThird."), "3 notes")
+        self.assertEqual(design_tools.status_line(""), "")

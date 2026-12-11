@@ -91,7 +91,8 @@ def build(source, artwork=None, design_shapes=(), bleed_mm=0):
     checked = job.build(imported=imported, use_document_page=True, cutter=source.device.name,
                         preset_name=base_preset, blade_options=asdict(settings), pattern=marks.pattern,
                         mark_inset_mm=marks.inset_mm, mark_insets_mm=marks.insets_mm, mark_length_mm=marks.length_mm,
-                        mark_thickness_mm=marks.thickness_mm, registration=source.registration,
+                        mark_thickness_mm=marks.thickness_mm, mark_square_mm=marks.square_mm,
+                        mark_anchor=marks.anchor, registration=source.registration,
                         auto_search=source.auto_search, offset_mm=source.offset_mm, mat=source.mat,
                         end_position="start")
     if checked.blocked or (source.registration and checked.marks != marks):

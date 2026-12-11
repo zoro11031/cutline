@@ -54,7 +54,12 @@ from .desktop_help import (BLADE_VALUE_TEXT, CALIBRATE, CONTROL_HELP, CUT_PROBLE
 from .editor_canvas import DesignCanvas, draw_feed_arrow  # noqa: E402
 from .gtk_controls import (choose_inkscape_page, disclosure, menu_item, protect_settings_wheel, save_file, workspace_header,  # noqa: E402
                            workspace_tools, zoom_controls)
-from .holder_settings import HolderSettings, for_holder  # noqa: E402
+from .holder_settings import HolderSettings, KerfState, for_holder  # noqa: E402
+from . import kerf as kerf_mod  # noqa: E402
+from .desktop_help import KERF_FROM_BLADE_TEXT, KERF_HELP, KERF_JOIN_LABELS, KERF_NAMES  # noqa: E402
+
+# The Kerf row's lowest value, shown as "Blade's kerf": no override for this tool holder.
+KERF_FROM_BLADE = -0.05
 
 APP_ID = "io.github.zoro11031.Cutline"
 PREVIEW_MODES = ("Cut paths", "Print PDF", "Overlay")
@@ -530,6 +535,12 @@ class Preview(Gtk.DrawingArea):
                 # Where the blade comes down: the seam of a closed cut.
                 cr.arc(*stroke.points[0], 3 * pixel, 0, 2 * math.pi)
                 cr.fill()
+            elif stroke.key == "overcut":
+                # The corner it is made at, ringed so it shows at any zoom.
+                cr.set_line_width(1.5 * pixel)
+                cr.new_sub_path()
+                cr.arc(*stroke.points[0], toolpath_preview.OVERCUT_RING_PX * pixel, 0, 2 * math.pi)
+                cr.stroke()
         cr.set_dash([])
         if position < self.toolpath.total_mm:
             (x, y), cutting = self.toolpath.tool(position)
@@ -1120,6 +1131,9 @@ class Window(Adw.ApplicationWindow):
         self.tuning = False
         self.last_send_tab = "cut"
         self.holder_state = HolderSettings()
+        self.kerf_state = KerfState()
+        self.blade_kerf_table = config.blade_kerf()      # each blade's kerf, edited in Advanced Options
+        self.kerf_built = {}                             # the holders' kerf the last job was built with
         self.guide = starting_guide.Guide(config.CONFIG_DIR / "material-test.json")
         self._suppress = True        # don't rebuild while constructing rows
 
@@ -1504,6 +1518,8 @@ class Window(Adw.ApplicationWindow):
         device = graphtec.device_by_name(self._text(self.r_cutter))
         for button in self.send_holder_buttons.values():
             button.set_sensitive(editable and device.two_tools)
+        for row in (self.r_kerf, self.r_kerf_join, self.r_kerf_limit, *self.blade_kerf_rows.values()):
+            row.set_sensitive(editable)
         for control in (self.open_artwork_button, self.open_print_button):
             control.set_sensitive(editable)
         self.open_artwork_action.set_enabled(editable)
@@ -2075,14 +2091,14 @@ class Window(Adw.ApplicationWindow):
         self.r_pattern = _combo(
             "Pattern", ["Type 1 (3 marks)", "4 marks"],
             subtitle="Four marks are for Cameo 5 Alpha.")
-        self.r_inset = _spin("Inset (mm)", 2, 40, 10.0, 0.5, 1)
+        self.r_inset = _spin("Inset (mm)", regmarks.INSET.low, regmarks.INSET.high, 10.0, 0.5, 1)
         self.r_separate = _switch("Separate insets", False)
-        self.r_side_insets = tuple(_spin(f"{side.title()} (mm)", 2, 40, 10.0, 0.5, 1)
+        self.r_side_insets = tuple(_spin(f"{side.title()} (mm)", regmarks.INSET.low, regmarks.INSET.high, 10.0, 0.5, 1)
                                    for side in regmarks.INSET_SIDES)
         self.r_separate.connect("notify::active", lambda *_: self._show_insets())
-        self.r_length = _spin("Arm length (mm)", 0, 20, 0.0, 0.5, 1)
+        self.r_length = _spin("Arm length (mm)", 0, regmarks.LENGTH.high, 0.0, 0.5, 1)
         _special_value(self.r_length, 0, "Auto")
-        self.r_thickness = _spin("Line thickness (mm)", 0.5, 1.0, 1.0, 0.1, 1)
+        self.r_thickness = _spin("Line thickness (mm)", regmarks.THICKNESS.low, regmarks.THICKNESS.high, 1.0, 0.1, 1)
         self.r_bleed = _spin("Bleed (mm)", 0, 5, 0.0, 0.25, 2)
         self.r_skip = Adw.EntryRow(title="Skip slots")
         self.r_skip.set_tooltip_text("Enter card numbers to skip, such as 0, 3. The first card is 0.")
@@ -2190,6 +2206,27 @@ class Window(Adw.ApplicationWindow):
         self.r_diameter = _spin("Tool Offset (mm)", 0, 2.3, 0.9, 0.05, 2)
         blade.add(self.r_diameter)
         advanced.append(blade)
+
+        # Each blade's own kerf, kept in the settings file. A tool holder cuts with its
+        # blade's unless Kerf in Cut Settings overrides it.
+        blade_kerf = Adw.PreferencesGroup(title=KERF_NAMES["blade_kerf"])
+        self.blade_kerf_rows = {}
+        for key, name in tooling.BLADE_TYPES.items():
+            row = _spin(f"{name} (mm)", 0, kerf_mod.MAX_WIDTH_MM, self.blade_kerf_table.get(key, 0.0), 0.05, 2)
+            row.set_tooltip_text(KERF_HELP["blade_kerf"])
+            row.connect("notify::value", self.on_blade_kerf, key)
+            self.blade_kerf_rows[key] = row
+            blade_kerf.add(row)
+        self.r_kerf_join = _combo(KERF_NAMES["kerf_join"], list(KERF_JOIN_LABELS.values()),
+                                  list(KERF_JOIN_LABELS).index(self.kerf_state.join))
+        self.r_kerf_limit = _spin(KERF_NAMES["kerf_limit"], 1, 100, self.kerf_state.limit, 0.5, 2)
+        self.r_kerf_join.set_tooltip_text(KERF_HELP["kerf_join"])
+        self.r_kerf_limit.set_tooltip_text(KERF_HELP["kerf_limit"])
+        self.r_kerf_join.connect("notify::selected", self.on_kerf_corners)
+        self.r_kerf_limit.connect("notify::value", self.on_kerf_corners)
+        blade_kerf.add(self.r_kerf_join)
+        blade_kerf.add(self.r_kerf_limit)
+        advanced.append(blade_kerf)
 
         overcut = Adw.PreferencesGroup(title="Overcut", description=GROUP_HELP["Overcut"])
         self.r_software_overcut = _switch("Software Overcut", True)
@@ -2489,6 +2526,13 @@ class Window(Adw.ApplicationWindow):
         self.tool_picker_choices = ("",)
         self.tool_picker_id = self.r_tool_selection.connect("notify::selected", self.on_tool_selection)
         group.add(self.r_tool_selection)
+        # The lowest value is "Blade's kerf": this holder cuts with the kerf saved for its blade.
+        # The line under the title says where the holder's kerf comes from.
+        self.r_kerf = _spin(KERF_NAMES["kerf"], KERF_FROM_BLADE, kerf_mod.MAX_WIDTH_MM, KERF_FROM_BLADE, 0.05, 2)
+        _special_value(self.r_kerf, KERF_FROM_BLADE, KERF_FROM_BLADE_TEXT)
+        self.r_kerf.set_tooltip_text(KERF_HELP["kerf"])
+        self.kerf_id = self.r_kerf.connect("notify::value", self.on_kerf)
+        group.add(self.r_kerf)
         names = sorted(presets.all_presets())
         # Open on the material used last, when it still exists.
         last = config.load_settings().get("last_preset")
@@ -2723,6 +2767,8 @@ class Window(Adw.ApplicationWindow):
         )
         if holder_profiles and send_mode != "simple":
             options["holder_profiles"] = self.holder_state.profiles(*self.current_holder_profile())
+        self.kerf_built = options["holder_kerf"] = self.kerf_state.settings(
+            self.blade_kerf_table, self.tool_selection, self.detected_tools)
         if options["sheet"] == "Document Size":
             options.update(sheet=config.DEFAULT_SHEET, use_document_page=True)
         if self.pdf_bundle:
@@ -3276,7 +3322,7 @@ class Window(Adw.ApplicationWindow):
             return
         dialog = Gtk.FileDialog(title="Open Cut Template")
         filt = Gtk.FileFilter()
-        filt.set_name("Cut templates (SVG, DXF, Studio3, 2MF)")
+        filt.set_name("Cut templates (SVG, DXF, Studio3, 2MF, StencilCraft)")
         filt.add_pattern("*.svg")
         filt.add_pattern("*.SVG")
         filt.add_pattern("*.dxf")
@@ -3284,6 +3330,7 @@ class Window(Adw.ApplicationWindow):
         filt.add_pattern("*.studio3")
         filt.add_pattern("*.STUDIO3")
         filt.add_suffix("2mf")
+        filt.add_suffix("stencilcraft")
         filters = Gio.ListStore.new(Gtk.FileFilter)
         filters.append(filt)
         dialog.set_filters(filters)
@@ -3643,6 +3690,10 @@ class Window(Adw.ApplicationWindow):
         self.import_row.set_title(sources.headline(self.source_kind, name))
         lines = [artwork.describe(), *artwork.warnings] if artwork else ['Cut template for Silhouette Studio']
         self.import_row.set_subtitle("\n".join(lines))
+        # A document that says its kerf applies to output sets the tool holders' override.
+        kerf_message = self.kerf_state.take(artwork.kerf if artwork is not None else None, name)
+        if kerf_message:
+            self.toast(kerf_message)
         was, self._suppress = self._suppress, True
         if not layout_presets.is_published(artwork):
             self.r_layout_preset.set_selected(0)
@@ -5294,7 +5345,54 @@ class Window(Adw.ApplicationWindow):
             button.get_child().set_wrap(True)
             button.update_property([Gtk.AccessibleProperty.LABEL], [label])
             button.set_tooltip_text(f"{label} (manually selected)" if self.tool_selection.selected(slot) else label)
+        self.sync_kerf()
         return changed
+
+    def kerf_holder(self):
+        device = graphtec.device_by_name(self._text(self.r_cutter))
+        return int(self.r_holder.get_value()) if device.two_tools else 1
+
+    def sync_kerf(self):
+        """Show the selected tool holder's kerf: its override or "Blade's kerf", and where it comes from."""
+        if not hasattr(self, "r_kerf") or not hasattr(self, "r_kerf_limit"):
+            return
+        holder = self.kerf_holder()
+        override = self.kerf_state.override[holder]
+        was, self._suppress = self._suppress, True
+        try:
+            self.r_kerf.set_value(KERF_FROM_BLADE if override is None else override)
+            self.r_kerf_join.set_selected(list(KERF_JOIN_LABELS).index(self.kerf_state.join))
+            self.r_kerf_limit.set_value(self.kerf_state.limit)
+        finally:
+            self._suppress = was
+        self.r_kerf_limit.set_visible(self.kerf_state.join == "miter")
+        self.r_kerf.set_subtitle(self.kerf_state.note(holder, self.blade_kerf_table, self.tool_selection,
+                                                      self.detected_tools))
+
+    def on_kerf(self, *_args):
+        if self._suppress or self.active_job is not None:
+            return
+        value = self.r_kerf.get_value()
+        self.kerf_state.set(self.kerf_holder(), None if value < 0 else round(value, 3))
+        self.on_changed()
+
+    def on_blade_kerf(self, _row, _param, key):
+        if self._suppress or self.active_job is not None:
+            return
+        width = round(self.blade_kerf_rows[key].get_value(), 3)
+        try:
+            config.save_blade_kerf(key, width)
+        except (OSError, ValueError) as error:
+            self.toast(f"The {tooling.BLADE_TYPES[key]}'s kerf was not saved: {error}")
+        self.blade_kerf_table = {name: value for name, value in {**self.blade_kerf_table, key: width}.items() if value}
+        self.on_changed()
+
+    def on_kerf_corners(self, *_args):
+        if self._suppress or self.active_job is not None:
+            return
+        self.kerf_state.join = list(KERF_JOIN_LABELS)[self.r_kerf_join.get_selected()]
+        self.kerf_state.limit = float(self.r_kerf_limit.get_value())
+        self.on_changed()
 
     def on_tool_selection(self, *_args):
         if self._suppress or self._sending or self._checking_status or self.active_job is not None:
@@ -5313,6 +5411,10 @@ class Window(Adw.ApplicationWindow):
         self.tools_connection = self._connection()
         self.update_holder_labels()
         self.correct_detected_depth()
+        # A blade just reported can bring its own kerf: the job is rebuilt for it, so what
+        # was checked is what the blade will cut.
+        if self.kerf_state.settings(self.blade_kerf_table, self.tool_selection, self.detected_tools) != self.kerf_built:
+            self.on_changed()
 
     def correct_detected_depth(self):
         if self.active_job is not None or self._sending:

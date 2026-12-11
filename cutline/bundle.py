@@ -89,7 +89,9 @@ class Bundle:
     def marks(self):
         opts = self.layout
         return regmarks.marks(*self.mat_size, opts['mark_inset_mm'], opts['mark_length_mm'],
-                              opts['mark_thickness_mm'], opts['pattern'], insets_mm=opts['mark_insets_mm'])
+                              opts['mark_thickness_mm'], opts['pattern'], insets_mm=opts['mark_insets_mm'],
+                              square_mm=opts.get('mark_square_mm', regmarks.SQUARE_MM),
+                              anchor=opts.get('mark_anchor', regmarks.CENTER))
 
     def mat_placement(self):
         orientation = 'portrait' if self.layout['portrait'] else 'landscape'
@@ -203,7 +205,8 @@ def load(path):
                 data = json.loads(raw_manifest)
         legacy = 'format' not in data and 'version' not in data
         format_id = data.get('format')
-        sticker = format_id == STICKER_FORMAT and data.get('version') in (1, 2)  # 2: separate insets
+        # 2: separate insets; 3: the square's size and the L placement (StencilCraft's marks).
+        sticker = format_id == STICKER_FORMAT and data.get('version') in (1, 2, 3)
         if (data['units'], data['origin']) != ('mm', 'top left') or (
                 not legacy and not sticker and (format_id, data.get('version')) != (CARD_FORMAT, 1)):
             raise BundleError('This Print & Cut export version is unsupported.')
@@ -232,15 +235,24 @@ def load(path):
             raise BundleError('Invalid paper size, mat or page count for a sticker sheet.')
         pattern = {3: regmarks.THREE, 4: regmarks.FOUR}[reg['pattern']]
         inset, arm, weight = (float(reg[k]) for k in ('inset', 'armLength', 'thickness'))
-        if (not (0 < inset < min(width, height)/2) or
+        shaped = sticker and data['version'] == 3
+        # Only a version 3 file can say where its marks sit at the paper edge (inset 0).
+        lowest = 0 if shaped else 1e-9
+        if (not (lowest <= inset < min(width, height)/2) or
                 regmarks.clamp(inset, arm, weight) != (inset, arm, weight)):
             raise BundleError('The registration settings are outside the cutter range.')
         insets = None
         if 'insets' in reg:
             insets = tuple(float(reg['insets'][side]) for side in regmarks.INSET_SIDES)
-            if (not sticker or data['version'] != 2 or max(insets) != inset or
-                    not all(0 < side < min(width, height)/2 for side in insets)):
+            if (not sticker or data['version'] < 2 or max(insets) != inset or
+                    not all(lowest <= side < min(width, height)/2 for side in insets)):
                 raise BundleError('The registration settings are outside the cutter range.')
+        shape = {}
+        if shaped:
+            square, anchor = float(reg.get('square', regmarks.SQUARE_MM)), regmarks.ANCHOR_ALIASES.get(reg.get('anchor'), reg.get('anchor', regmarks.CENTER))
+            if not regmarks.SQUARE.allows(square) or anchor not in regmarks.ANCHORS:
+                raise BundleError('The registration settings are outside the cutter range.')
+            shape = dict(mark_square_mm=square, mark_anchor=anchor)
         seen = set()
         page_number = 1
         for row in rows:
@@ -267,7 +279,7 @@ def load(path):
     except (AttributeError, OSError, TypeError, ValueError) as exc:
         raise BundleError(f'Could not read the Print & Cut file: {exc}') from exc
     layout = dict(sheet=paper, portrait=portrait, use_document_page=not legacy, mark_inset_mm=inset,
-                  mark_insets_mm=insets, mark_length_mm=arm, mark_thickness_mm=weight, pattern=pattern)
+                  mark_insets_mm=insets, mark_length_mm=arm, mark_thickness_mm=weight, pattern=pattern, **shape)
     if sticker:
         layout['mat'] = cutting_mat
     return Bundle(path, signature, pdf, tuple(rows), layout, turned, (width, height))

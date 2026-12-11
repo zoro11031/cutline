@@ -20,24 +20,47 @@ DETECTION_ERROR = 255
 MANUAL_DEPTH = -1
 
 
+#: Every blade the picker can name, whatever the cutter. A blade's kerf is kept under its key.
+BLADE_TYPES = {
+    "autoblade": "AutoBlade",
+    "ratchet": "Ratchet blade",
+    "manual-1mm": "Manual blade (1 mm)",
+    "manual-2mm": "Manual blade (2 mm)",
+    "deep-cut": "Deep-cut blade",
+    "fabric": "Fabric blade",
+    "premium": "Premium blade",
+    "kraft-2mm": "Kraft blade (2 mm)",
+    "kraft-3mm": "Kraft blade (3 mm)",
+    "rotary": "Rotary blade",
+    "manual": "Other manual blade",
+}
+#: The blade a detected tool code names. 4, "Kraft blade", does not say 2 mm or 3 mm.
+DETECTED_BLADE = {1: "ratchet", AUTOBLADE: "autoblade", 3: "deep-cut", 5: "rotary"}
+KRAFT = 4
+
+
 def tool_choices(device):
     """Blade names shown in the picker for the selected cutter."""
     options = {"": "Detect automatically"}
-    if device.autoblade:
-        options["autoblade"] = "AutoBlade"
-    options.update({
-        "ratchet": "Ratchet blade",
-        "manual-1mm": "Manual blade (1 mm)",
-        "manual-2mm": "Manual blade (2 mm)",
-        "deep-cut": "Deep-cut blade",
-        "fabric": "Fabric blade",
-        "premium": "Premium blade",
-        "kraft-2mm": "Kraft blade (2 mm)",
-        "kraft-3mm": "Kraft blade (3 mm)",
-        "rotary": "Rotary blade",
-    })
-    options["manual"] = "Other manual blade"
+    options.update({key: name for key, name in BLADE_TYPES.items() if key != "autoblade" or device.autoblade})
     return options
+
+
+def blade_kerf(holder, table, selection=None, codes=()):
+    """(kerf in mm, blade name) for the blade in `holder`, from the per-blade `table`
+    (config.blade_kerf): the blade chosen by hand, else the one the cutter reports. The
+    kerf is None when the blade is not known, and no kerf is then applied for it."""
+    choice = selection.selected(holder) if selection else ""
+    if choice in BLADE_TYPES:
+        return float(table.get(choice, 0.0)), BLADE_TYPES[choice]
+    code = installed(codes, holder)
+    if code in DETECTED_BLADE:
+        return float(table.get(DETECTED_BLADE[code], 0.0)), BLADE_TYPES[DETECTED_BLADE[code]]
+    if code == KRAFT:
+        # The cutter cannot tell the two Kraft blades apart: their kerf is known only if it is the same.
+        two, three = (float(table.get(key, 0.0)) for key in ("kraft-2mm", "kraft-3mm"))
+        return (two, "Kraft blade") if two == three else (None, "Kraft blade (choose 2 mm or 3 mm in Blade)")
+    return None, ""
 
 
 def tool_holder(choice, current):

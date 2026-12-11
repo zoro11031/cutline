@@ -421,7 +421,7 @@ def contextual_hint(tool, *, shape_count, selected_count, is_sticker=False, is_t
 
 PROJECT_SUFFIX = ".scc-template"
 PROJECT_SUFFIXES = (PROJECT_SUFFIX, ".2mf")   # opened (replacing the design), never imported
-ARTWORK_SUFFIXES = (".svg", ".dxf", ".studio3", ".pdf", ".ai", ".eps")
+ARTWORK_SUFFIXES = (".svg", ".dxf", ".studio3", ".pdf", ".ai", ".eps", ".stencilcraft")
 from .sticker_assets import SUFFIXES as IMAGE_SUFFIXES  # noqa: E402
 
 
@@ -443,8 +443,8 @@ class Drop:
         if not self.skipped:
             return ""
         names = ", ".join(path.name for path in self.skipped)
-        return (f"Skipped {names}. Drop SVG, DXF, Studio3, PDF, Ai, or EPS artwork, a PNG, JPEG, WebP, BMP, TIFF, "
-                "or GIF image, or one design project or .2mf.")
+        return (f"Skipped {names}. Drop SVG, DXF, Studio3, StencilCraft, PDF, Ai, or EPS artwork, a PNG, JPEG, "
+                "WebP, BMP, TIFF, or GIF image, or one design project or .2mf.")
 
 
 def drop_refusal(projects, others):
@@ -698,6 +698,15 @@ IMAGE_EFFECTS = (("brightness", "Brightness (%)", -100, 100), ("contrast", "Cont
 
 
 # Trace and Image Effects show one line until an image is selected.
+def status_line(text):
+    """What the one-line status bar shows for a message: the message itself, or
+    a count when it has several lines (the notice above the canvas has them all)."""
+    lines = [line for line in str(text).splitlines() if line.strip()]
+    if len(lines) > 1:
+        return f"{len(lines)} notes"
+    return lines[0] if lines else ""
+
+
 PREVIEW_LABEL = "Show preview"
 # The dashed outline of an operation's result before it is applied: the accent.
 PREVIEW_COLOR = "#4c64ad"

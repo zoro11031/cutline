@@ -108,6 +108,14 @@ class Imported:
     use_document_page: bool = False
     # Raster images placed in a .studio3 document (studio3_paths.PlacedImage): never cut; Design shows them.
     images: tuple = ()
+    # Registration marks the document itself prints (regmarks.Marks): a
+    # StencilCraft print-and-cut sheet, or a Design page whose marks Send
+    # has no setting for. Registration uses them in place of Send's.
+    sheet_marks: object | None = None
+    # The kerf the document asks its cuts to be compensated for, as (width mm, corner
+    # join, corner limit): a StencilCraft document's, when it says the kerf applies to
+    # output. The paths are as drawn; Send takes this as its tool holders' kerf override.
+    kerf: tuple[float, str, float] | None = None
 
     def colors(self) -> dict[str, int]:
         """Stroke colors present, and how many paths each has."""
@@ -1142,6 +1150,7 @@ def load_svg(path, tolerance: float = CHORD_TOLERANCE_MM, *,
         stretch = math.sqrt((norm2 + math.sqrt(max(0.0, norm2*norm2 - 4*(a*d-b*c)**2))) / 2)
         subpaths = (_shape_subpaths(el, tolerance / max(stretch, 1e-9), viewport)
                     if visibility == "visible" else ())
+        element = len(paths)        # one element's subpaths are one object: an inner one is its hole
         for sub, closed in subpaths:
             pts = tuple(apply(mat, x, y) for x, y in sub)
             if len(pts) > 1:
@@ -1166,7 +1175,7 @@ def load_svg(path, tolerance: float = CHORD_TOLERANCE_MM, *,
                     line_color = ""
                 fill_color = color if fill == "currentcolor" else fill
                 tag = f"{name}|{line_color}" if line_color else name
-                paths.append(CutPath(pts, closed=closed, label=tag, fill=fill_color, layer=layer))
+                paths.append(CutPath(pts, closed=closed, label=tag, fill=fill_color, layer=layer, shape=element))
         for child in el:
             walk(child, mat, stroke, fill, layer, visibility, instance=instance, color=color)
 
@@ -1555,7 +1564,8 @@ def load_studio3(path, tolerance: float = CHORD_TOLERANCE_MM, data: bytes | None
 
 def load(path, tolerance: float = CHORD_TOLERANCE_MM, *,
          page: int | None = None) -> Imported:
-    """Read an SVG, DXF, Studio3, or PDF file, chosen by extension."""
+    """Read an SVG, DXF, Studio3, StencilCraft, or PDF file, chosen by extension.
+    The paths are as drawn: a kerf is applied when the job is built (job.build)."""
     name = str(path).lower()
     if name.endswith(".svg"):
         return load_svg(path, tolerance, page=page)
@@ -1571,6 +1581,9 @@ def load(path, tolerance: float = CHORD_TOLERANCE_MM, *,
         return load_dxf(path, tolerance)
     if name.endswith(".studio3"):
         return load_studio3(path, tolerance)
+    if name.endswith(".stencilcraft"):
+        from . import stencilcraft
+        return stencilcraft.load(path, tolerance)
     if name.endswith(".2mf"):
         from . import twomf
         try:
@@ -1578,10 +1591,13 @@ def load(path, tolerance: float = CHORD_TOLERANCE_MM, *,
         except twomf.TwoMFError as exc:
             raise ImportError_(str(exc)) from exc
         return package_artwork(path, package, tolerance)
-    raise ImportError_(f"Unsupported cut file {path}. Expected SVG, DXF, Studio3, 2MF, PDF, Ai, or EPS.")
+    raise ImportError_(f"Unsupported cut file {path}. Expected SVG, DXF, Studio3, StencilCraft, 2MF, PDF, Ai, or EPS.")
 
 
 def package_artwork(path, package, tolerance=CHORD_TOLERANCE_MM):
+    if package.stencilcraft is not None:
+        from . import stencilcraft
+        return stencilcraft.load(path, tolerance, data=package.stencilcraft)
     if package.project is not None:
         # The Cutline project keeps the layers a Studio3 document cannot.
         from . import editor_model

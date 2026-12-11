@@ -6,6 +6,7 @@ import collections
 import dataclasses
 import math
 import threading
+from itertools import chain
 
 from .template import CutPath
 
@@ -130,20 +131,157 @@ def _inside(point, edges):
                for a, b in edges) % 2 == 1
 
 
+def _plain(points):
+    """True when every coordinate is a 2-D float or int that _EdgeIndex's bounds cover.
+
+    Outside 1e-100..1e100 a product in _orient can underflow or overflow, and an
+    int beyond 2**53 rounds on its way to a float; those contours meet their
+    borders the slow way.
+    """
+    for point in points:
+        if len(point) != 2:
+            return False
+        for z in point:
+            if type(z) is int:
+                if abs(z) > 2 ** 53:
+                    return False
+            elif type(z) is not float or not (z == 0 or 1e-100 <= abs(z) <= 1e100):
+                return False
+    return True
+
+
+class _EdgeIndex:
+    """Border edges, filed so a path edge meets only those _intersects could accept.
+
+    _touches accepts only points within 1e-9 of an edge's bounds, and a true
+    crossing shares a point, so those pairs share a cell of a uniform grid of
+    edge bounds padded by ``pad``. Rounding adds one non-local case: when four
+    points lie nearly on one line, _orient can give wrong signs and
+    _intersects reports a crossing between edges far apart. A wrong sign needs
+    the point within 7e-16 times its distance from the pivot of the line
+    (Shewchuk's orient2d bound), so for edges more than ``pad`` apart the two
+    lines must agree in direction within 4e-8 radians and in distance from the
+    origin within 2e-7 times the largest coordinate. Edges are also filed by
+    their line, in buckets over ten times wider than that, and offered too.
+    A path inside a border's bounds has no larger coordinate than the border.
+    """
+
+    TURNS = 2_000_000           # buckets of doubled direction angle, 3.1e-6 rad wide
+
+    def __init__(self, borders):
+        """borders: (j, edges) pairs whose edges hold _plain coordinates."""
+        xs = [c[0] for _, edges in borders for c, _ in edges]
+        ys = [c[1] for _, edges in borders for c, _ in edges]
+        x, y, x2, y2 = min(xs), min(ys), max(xs), max(ys)
+        scale = max(abs(x), abs(y), abs(x2), abs(y2))
+        self.pad = 1.000001e-9 + 1e-7 * scale
+        self.offset_width = 1e-5 * scale
+        self.origin = (x - 2 * self.pad, y - 2 * self.pad)
+        width, height = x2 - x + 4 * self.pad, y2 - y + 4 * self.pad
+        count = len(xs)
+        self.size = max(math.sqrt(width * height / count), width / count, height / count)
+        self.counts = (int(width / self.size) + 1, int(height / self.size) + 1)
+        self.cells = [[] for _ in range(self.counts[0] * self.counts[1])]
+        self.lines = {}
+        for j, edges in borders:
+            for c, d in edges:
+                entry = (j, c, d)
+                for cell in self._box(c, d):
+                    self.cells[cell].append(entry)
+                key = self._line(c, d)
+                if key is not None:
+                    self.lines.setdefault(key, []).append(entry)
+
+    def _box(self, a, b):
+        (ox, oy), (nx, ny), size, pad = self.origin, self.counts, self.size, self.pad
+        x0 = min(max(math.floor((min(a[0], b[0]) - pad - ox) / size), 0), nx - 1)
+        x1 = min(max(math.floor((max(a[0], b[0]) + pad - ox) / size), 0), nx - 1)
+        y0 = min(max(math.floor((min(a[1], b[1]) - pad - oy) / size), 0), ny - 1)
+        y1 = min(max(math.floor((max(a[1], b[1]) + pad - oy) / size), 0), ny - 1)
+        return [cx + cy * nx for cy in range(y0, y1 + 1) for cx in range(x0, x1 + 1)]
+
+    def _line(self, a, b):
+        """Bucket a line by its doubled direction angle and its distance from the origin."""
+        u, v = b[0] - a[0], b[1] - a[1]
+        if u == 0 and v == 0:
+            return None         # _orient is zero for every point, so nothing crosses
+        turn = math.floor((math.atan2(2 * u * v, u * u - v * v) / math.pi + 1) * self.TURNS / 2)
+        offset = abs(u * a[1] - v * a[0]) / math.hypot(u, v)
+        return (turn % self.TURNS,
+                math.floor(offset / self.offset_width) if self.offset_width else 0)
+
+    def near(self, a, b):
+        """Yield (j, c, d) for each border edge c-d that might meet a-b, some more than once."""
+        cells = self.cells
+        for cell in self._box(a, b):
+            yield from cells[cell]
+        key = self._line(a, b)
+        if key is not None:
+            turn, offset = key
+            for t in ((turn - 1) % self.TURNS, turn, (turn + 1) % self.TURNS):
+                for o in (offset - 1, offset, offset + 1):
+                    yield from self.lines.get((t, o), ())
+
+
+_last_depths = (None, None)
+
+
 def _interior_depths(contours):
-    """Count strict parents. A path touching or crossing a border is separate."""
+    """Count strict parents. A path touching or crossing a border is separate.
+
+    The answer is that of testing every edge against every border edge with
+    _intersects; _EdgeIndex only skips pairs that test cannot accept. A job
+    is scheduled again for each verification probe, so the last answer is
+    kept for contours of equal float coordinates in tuples, which cannot
+    change under it.
+    """
+    global _last_depths
+    key = tuple(contours)
+    floats = all(type(contour) is tuple and type(contour[1]) is tuple
+                 and set(map(type, contour[1])) <= {tuple}
+                 and set(map(type, chain.from_iterable(contour[1]))) <= {float}
+                 for contour in contours)
+    last = _last_depths         # read once: another thread's build may replace it
+    if floats and last[0] == key:
+        return dict(last[1])
     prepared = []
     for i, points, closed in contours:
         xs, ys = zip(*points)
         prepared.append((i, points, closed, (min(xs), min(ys), max(xs), max(ys)),
-                         _edges(points, closed)))
+                         _edges(points, closed), _plain(points)))
+    nesting = {}
+    for i, points, _closed, (x, y, x2, y2), _edges_i, _plain_i in prepared:
+        nesting[i] = [(j, border, plain)
+                      for j, _, closed, (a, b, c, d), border, plain in prepared
+                      if closed and j != i and a < x <= x2 < c and b < y <= y2 < d
+                      and _inside(points[0], border)]
+    indexed = {j for i, _, _, _, _, plain in prepared if plain
+               for j, _, border_plain in nesting[i] if border_plain}
+    index = (_EdgeIndex([(j, edges) for j, _, _, _, edges, _ in prepared if j in indexed])
+             if indexed else None)
     depths = {}
-    for i, points, _closed, (x, y, x2, y2), edges in prepared:
-        depths[i] = sum(
-            closed and j != i and a < x <= x2 < c and b < y <= y2 < d
-            and _inside(points[0], border)
-            and not any(_intersects(*left, *right) for left in edges for right in border)
-            for j, _, closed, (a, b, c, d), border in prepared)
+    for i, _points, _closed, _bounds, edges, plain in prepared:
+        met = {j for j, border, border_plain in nesting[i]
+               if not (plain and border_plain)
+               and any(_intersects(*left, *right) for left in edges for right in border)}
+        waiting = {j for j, _, border_plain in nesting[i] if plain and border_plain}
+        for a, b in edges if waiting else ():
+            tested = set()      # near offers an edge once for each cell it shares with a-b
+            for entry in index.near(a, b):
+                j, c, d = entry
+                if j not in waiting or id(entry) in tested:
+                    continue
+                tested.add(id(entry))
+                if _intersects(a, b, c, d):
+                    waiting.discard(j)
+                    met.add(j)
+                    if not waiting:
+                        break
+            if not waiting:
+                break
+        depths[i] = len(nesting[i]) - len(met)
+    if floats:
+        _last_depths = (key, dict(depths))
     return depths
 
 
