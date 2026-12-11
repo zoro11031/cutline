@@ -23,12 +23,12 @@ from . import (actions, bluetooth, bundle, config, confirmation, corner_test, de
 from . import calibration as machine_calibration
 from .desktop_help import (BLADE_VALUE_TEXT, CALIBRATE, CONTROL_HELP, CUT_PROBLEMS, CUT_SETTINGS, DIAL_IN, MACHINE_CALIBRATION, QUIT_BUSY,
                            OPEN_SHEET, REGISTRATION_PROBLEM, TOOL_PATH_HELP, AFTER_CUTTING, GROUP_HELP,
-                           SETTINGS_GUIDE, SETTINGS_GUIDE_TITLE, WEED_VISIBILITY_HELP, CONNECTION_HELP)
+                           GLOSSARY_TITLE, WEED_VISIBILITY_HELP, CONNECTION_HELP)
 from .holder_settings import HolderSettings, KerfState, for_holder
 from . import kerf as kerf_mod, tooling
 from .desktop_help import KERF_FROM_BLADE_TEXT, KERF_HELP, KERF_JOIN_LABELS, KERF_NAMES
 from .qt_canvas import PREVIEW_MODES, Preview, ToolPathBar, ZoomControls
-from .qt_controls import (AdaptiveActions, Form, Note, Page, add_hint, SectionColumn, SettingsWheel, Tasks, align_form_labels, bar, scroll,
+from .qt_controls import (AdaptiveActions, Form, Page, add_hint, SectionColumn, SettingsWheel, Tasks, align_form_labels, bar,
                           button, describe, design_divider, footer_bar_widget, set_choices, styled_label, themed_icon,
                           workspace_header, workspace_layout, workspace_style, workspace_tools)
 
@@ -149,7 +149,7 @@ class Window(QMainWindow):
         self.last_send_tab = "Send"
         self.holder_state = HolderSettings()
         self.kerf_state = KerfState()
-        self.blade_kerf_table = config.blade_kerf()      # each blade's kerf, edited in Advanced Options
+        self.blade_kerf_table = config.blade_kerf()      # each blade's kerf, edited in More Cut Options
         self.kerf_built = {}                             # the holders' kerf the last job was built with
         self.guide = starting_guide.Guide(config.CONFIG_DIR / "material-test.json")
         self.group_rows = {}
@@ -430,7 +430,7 @@ class Window(QMainWindow):
         self.fill_cutter_menu(self.cutter_menu)
         help_menu = self.menu_bar.addMenu("&Help")
         command(help_menu, "Setup Guide", self.show_setup_guide)
-        command(help_menu, SETTINGS_GUIDE_TITLE, self.show_settings_guide)
+        command(help_menu, GLOSSARY_TITLE, self.show_glossary)
         command(help_menu, "Troubleshoot a Cut…", self.troubleshoot_cut)
         command(help_menu, "Save Debug Log…", self.save_debug_log)
         command(help_menu, "Save Cutter Commands…", self.dump_stream)
@@ -724,8 +724,6 @@ class Window(QMainWindow):
 
     def add_advanced_cut_settings(self, advanced):
         """Blade, Overcut and Cut Order, the first groups of More Cut Options."""
-        guide = button("What do these settings do?", self.show_settings_guide, role="secondary")
-        advanced.body.addWidget(guide, alignment=Qt.AlignmentFlag.AlignLeft)
         self.blade_form = blade = advanced.group("Blade")
         blade.note(GROUP_HELP["Blade"])
         for key in ("acceleration", "blade_diameter_mm"):
@@ -1174,41 +1172,13 @@ class Window(QMainWindow):
             emphasize(act, upcoming is not None and step.key == upcoming.key)
         emphasize(dialog.send_button, upcoming is None)
 
-    def show_settings_guide(self):
-        """Help > Cut Settings Explained: every cut setting, defined, by the group it sits in."""
-        from PySide6.QtWidgets import QDialog
-
-        dialog = QDialog(self)
-        dialog.setWindowTitle(SETTINGS_GUIDE_TITLE)
-        dialog.resize(560, 640)
-        outer = QVBoxLayout(dialog)
-        outer.setContentsMargins(18, 16, 18, 14)
-        body = QWidget()
-        column = QVBoxLayout(body)
-        column.setSpacing(10)
-        for section, entries in SETTINGS_GUIDE:
-            column.addSpacing(8)
-            heading = styled_label(section, "heading")
-            heading.setStyleSheet("font-weight: 700; font-size: 12pt;")
-            column.addWidget(heading)
-            for term, text in entries:
-                # Each term sits with its definition; entries are spaced apart from each other.
-                entry = QVBoxLayout()
-                entry.setSpacing(1)
-                name = styled_label(term, "body")
-                name.setStyleSheet("font-weight: 650;")
-                entry.addWidget(name)
-                # A Note reserves the height its wrapped lines need, so nothing below is cut off.
-                entry.addWidget(Note(text))
-                column.addLayout(entry)
-        column.addStretch(1)
-        outer.addWidget(scroll(body), 1)
-        close = button("Close", dialog.accept)
-        footer = QHBoxLayout()
-        footer.addStretch(1)
-        footer.addWidget(close)
-        outer.addLayout(footer)
-        dialog.exec()
+    def show_glossary(self):
+        """Help > Glossary: one window for Send and Design, kept while Cutline is open."""
+        from .qt_glossary import Glossary
+        if getattr(self, "glossary", None) is None:
+            self.glossary = Glossary(self)
+        self.glossary.open_at()
+        return self.glossary
 
     def troubleshoot_cut(self, symptom=None):
         from PySide6.QtWidgets import QDialog
@@ -3892,6 +3862,7 @@ class Window(QMainWindow):
                 self.design.on_exported = self.open_exported_bundle
                 help_menu = self.design.menu_bar.addMenu("&Help")
                 help_menu.addAction("Setup Guide", self.show_setup_guide)
+                help_menu.addAction(GLOSSARY_TITLE, self.show_glossary)
                 help_menu.addAction("Troubleshoot a Cut…", self.troubleshoot_cut)
                 help_menu.addAction("Save Debug Log…", self.save_debug_log)
                 if linux_usb.is_linux():

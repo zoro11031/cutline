@@ -55,7 +55,7 @@ class TestQtStencilCraft(unittest.TestCase):
         before = footer.height()
         _project, notes = editor_model.open_design(PRINT_CUT)
         lines = [line for line in notes.splitlines() if line.strip()]
-        self.assertGreaterEqual(len(lines), 4)
+        self.assertGreaterEqual(len(lines), 2)
         self.open(PRINT_CUT)
         self.app.processEvents()
         self.assertEqual(design.status.text(), f"{len(lines)} notes")
@@ -100,8 +100,8 @@ class TestQtStencilCraft(unittest.TestCase):
                 mock.patch.object(self.design, "message") as message:
             self.assertTrue(self.design.save(as_new=True))
         said = message.call_args.args[0]
-        self.assertIn("registration marks are not written", said)
-        self.assertIn("line style of 1 object is not written", said)
+        self.assertIn("registration marks set in Page Setup are not saved", said)
+        self.assertIn("1 dashed or dotted line saved as solid lines", said)
 
     def test_a_design_a_project_cannot_hold_is_not_saved_as_one(self):
         self.open(FEATURES)
@@ -153,7 +153,7 @@ class TestQtStencilCraft(unittest.TestCase):
         bad.write_text(json.dumps(doc))
         with mock.patch.object(self.design, "message") as message:
             self.design.import_art_path(bad)
-        self.assertIn("were not valid and not used", message.call_args.args[0])
+        self.assertIn("are not valid and were not used", message.call_args.args[0])
         self.assertGreater(len(self.design.project.shapes), len(before.shapes))
 
     def test_the_kerf_control(self):
@@ -169,7 +169,7 @@ class TestQtStencilCraft(unittest.TestCase):
         # stencil-frame: "kerf": {"width_mm": 0.2, "apply_to_exports": true}
         with mock.patch.object(window, "message") as message:
             window.load_artwork(FRAME)
-        said = [call.args[0] for call in message.call_args_list if "kerf" in call.args[0]]
+        said = [call.args[0] for call in message.call_args_list if "kerf" in call.args[0].lower()]
         self.assertEqual(len(said), 1, said)
         self.assertIn("0.2 mm", said[0])
         self.assertIn("both tool holders", said[0])
@@ -177,7 +177,7 @@ class TestQtStencilCraft(unittest.TestCase):
         self.assertEqual(window.kerf_field.value(), 0.2)
         self.assertIn(FRAME.name, window.kerf_note.text())
         self.assertEqual(window.job_options()["holder_kerf"][1].width_mm, 0.2)
-        self.assertTrue(any("Kerf compensation applied" in w and "Tool Holder 1" in w and "0.2 mm" in w
+        self.assertTrue(any("compensated for kerf" in w and "Tool Holder 1" in w and "0.2 mm" in w
                             for w in window.job.warnings), window.job.warnings)
 
         # A typed override is this holder's alone, and the job follows it.
@@ -259,7 +259,7 @@ class TestQtStencilCraft(unittest.TestCase):
             path.write_text(json.dumps(doc))
             self.window.load_artwork(path)
             self.assertEqual(self.window.kerf_state.override, {1: None, 2: None}, name)
-            self.assertIn("StencilCraft kerf", self.window.source_label.text(), name)
+            self.assertIn("The file's kerf", self.window.source_label.text(), name)
 
     def test_save_design_and_material_after_opening_a_stencilcraft_in_send(self):
         source = self.folder / "layered.stencilcraft"
@@ -285,7 +285,7 @@ class TestQtStencilCraft(unittest.TestCase):
         self.assertTrue(design.register.isChecked())
         self.assertEqual((design.inset.value(), design.length.value(), design.thickness.value()), (0.0, 6.0, 1.5))
         self.assertEqual((shape.square.value(), shape.anchor.currentData()), (6.0, regmarks.OUTER))
-        self.assertIn("never been cut-tested", shape.warning.text())
+        self.assertIn("have not been tested on a cutter", shape.warning.text())
         self.assertTrue(design.marks_form.isRowVisible(shape.warning))
         # Page Setup and Send read the same limits.
         self.assertEqual((design.inset.minimum(), design.thickness.maximum(), shape.square.minimum(),
@@ -333,7 +333,7 @@ class TestQtStencilCraft(unittest.TestCase):
         job = self.window.job
         self.assertEqual(job.marks, stencilcraft.print_cut_marks(100.0, 150.0))
         self.assertEqual(job.blocked, [])
-        self.assertTrue(any("never been cut-tested" in w for w in job.warnings))
+        self.assertTrue(any("have not been tested on a cutter" in w for w in job.warnings))
 
 
 if __name__ == "__main__":

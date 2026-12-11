@@ -53,3 +53,21 @@ class TestPageHelp(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestGlossary(unittest.TestCase):
+    def test_a_search_keeps_matching_terms_in_their_sections(self):
+        self.assertEqual(desktop_help.glossary_sections(""), desktop_help.GLOSSARY)
+        found = desktop_help.glossary_sections("corner join")
+        self.assertEqual([(section, [term for term, _ in entries]) for section, entries in found],
+                         [("Blade Kerf", ["Kerf corner join"])])
+        self.assertEqual(desktop_help.glossary_sections("KERF CORNER JOIN"), found, "any case")
+        self.assertEqual(desktop_help.glossary_sections("no such term"), ())
+
+    def test_every_term_is_named_once_and_every_kerf_control_is_explained(self):
+        terms = [term for _, entries in desktop_help.GLOSSARY for term, _ in entries]
+        self.assertEqual(len(terms), len(set(terms)))
+        for name in desktop_help.KERF_NAMES.values():
+            self.assertIn(name.removesuffix(" (mm)"), terms)
+        for name in desktop_help.PAGE_CONTROL_NAMES.values():
+            self.assertIn(name.removesuffix(" (mm)"), terms)

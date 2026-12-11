@@ -1964,8 +1964,8 @@ def merge_design(project, other, source="the imported design"):
         if project.kerf is None:
             merged = replace(merged, kerf=other.kerf)
             notes.append(f"This design takes {source}'s {other.kerf.describe()}"
-                         + (", which Send takes as its tool holders' kerf override." if other.kerf.apply
-                            else ", which the document does not apply to output."))
+                         + (", used for both tool holders when it is sent." if other.kerf.apply
+                            else ", which the file does not apply to output."))
         elif other.kerf != project.kerf:
             notes.append(f"This design keeps its own {project.kerf.describe()}; {source}'s "
                          f"{other.kerf.describe()} was not taken.")

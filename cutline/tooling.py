@@ -37,6 +37,7 @@ BLADE_TYPES = {
 #: The blade a detected tool code names. 4, "Kraft blade", does not say 2 mm or 3 mm.
 DETECTED_BLADE = {1: "ratchet", AUTOBLADE: "autoblade", 3: "deep-cut", 5: "rotary"}
 KRAFT = 4
+KRAFT_UNKNOWN = "Kraft blade of unknown size"
 
 
 def tool_choices(device):
@@ -59,7 +60,7 @@ def blade_kerf(holder, table, selection=None, codes=()):
     if code == KRAFT:
         # The cutter cannot tell the two Kraft blades apart: their kerf is known only if it is the same.
         two, three = (float(table.get(key, 0.0)) for key in ("kraft-2mm", "kraft-3mm"))
-        return (two, "Kraft blade") if two == three else (None, "Kraft blade (choose 2 mm or 3 mm in Blade)")
+        return (two, "Kraft blade") if two == three else (None, KRAFT_UNKNOWN)
     return None, ""
 
 

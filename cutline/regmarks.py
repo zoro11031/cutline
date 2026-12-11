@@ -403,7 +403,7 @@ def for_grid(grid: Grid, inset_mm: float = DEFAULT_INSET_MM,
 # --------------------------------------------------------------------------
 
 def departures(mk: Marks) -> list[str]:
-    """Each way these marks leave the geometry Cutline sent before 2026-12-10.
+    """Each way these marks leave the geometry Cutline sent before 2026-12-10, in a few words.
 
     Empty for every sheet Cutline could describe before then, so the warning
     below never fires on them.
@@ -412,49 +412,37 @@ def departures(mk: Marks) -> list[str]:
     insets = mk.insets_mm or (mk.inset_mm,)
     odd = [side for side in insets if not INSET.familiar(side)]
     if odd:
-        out.append(f"inset {' and '.join(f'{side:g}' for side in sorted(set(odd)))} mm "
-                   f"(Cutline offered {INSET.previous_text()})")
+        out.append(f"inset {' and '.join(f'{side:g}' for side in sorted(set(odd)))} mm")
     if mk.square is not None and not SQUARE.familiar(mk.square.w):
-        out.append(f"square {mk.square.w:g} mm (always {SQUARE.previous_text()} before)")
+        out.append(f"{mk.square.w:g} mm square")
     if not THICKNESS.familiar(mk.thickness_mm):
-        out.append(f"line {mk.thickness_mm:g} mm (Cutline offered {THICKNESS.previous_text()})")
+        out.append(f"{mk.thickness_mm:g} mm lines")
     if not LENGTH.familiar(mk.length_mm):
-        out.append(f"arm {mk.length_mm:g} mm (Cutline offered {LENGTH.previous_text()})")
+        out.append(f"{mk.length_mm:g} mm arms")
     if mk.anchor != CENTER:
-        out.append("L marks placed by their outer edge (by their center lines before)")
+        out.append("L marks placed by their outer edge")
     return out
 
 
 def untested_warning(mk: Marks, shape_sent: bool | None = None) -> str:
-    """The warning for marks outside what Cutline has sent before, or "".
+    """The warning for marks outside what Cutline has cut with before, or "".
 
     A warning, not a refusal: StencilCraft's print-and-cut sheet needs these
-    values, and nobody has yet cut one with Cutline. It names exactly which
-    properties of the marks the cutter is told and which it is not.
+    values (2026-12-10), and nobody has yet cut one with Cutline. What the
+    cutter is and is not told about them (TB51/TB53 arm and line on the
+    Cameo 4 only; nothing about the square; TB123 distances to the L's center
+    lines) is in docs/status.md, not in the warning.
 
     `shape_sent` says whether this cutter is sent the marks' own arm length
-    and line width (TB51/TB53: the Cameo 4 only, as captured from Studio);
-    None when no cutter is chosen.
+    and line width; False adds that it scans for the standard marks instead.
     """
     odd = departures(mk)
     if not odd:
         return ""
-    if shape_sent is None:
-        shape = ("A Cameo 4 is told the arm length and line width; other models are sent the "
-                 "reference 20 mm arm and 0.5 mm line for every sheet.")
-    elif shape_sent:
-        shape = (f"The cutter is told the {mk.length_mm:g} mm arm and {mk.thickness_mm:g} mm line "
-                 "(TB51, TB53).")
-    else:
-        shape = (f"This model is sent the reference 20 mm arm and 0.5 mm line, as for every sheet, "
-                 f"not these marks' {mk.length_mm:g} mm and {mk.thickness_mm:g} mm.")
-    square = (f" No command tells it the square's size ({mk.square.w:g} mm)."
-              if mk.square is not None else "")
-    return ("Registration marks Cutline has never cut-tested: " + "; ".join(odd) + ". "
-            "This mark geometry has never been cut-tested with Cutline and the cutter's sensor "
-            "may not find the marks: run Test Registration on scrap first. "
-            f"{shape} It is also told the distances between the marks and where to start "
-            f"searching (TB123).{square}")
+    standard = (" This cutter scans for 20 mm arms and 0.5 mm lines whatever is printed."
+                if shape_sent is False else "")
+    return ("These registration marks have not been tested on a cutter: " + ", ".join(odd) + "."
+            + standard + " Run Test Registration on scrap first.")
 
 
 # --------------------------------------------------------------------------

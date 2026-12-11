@@ -11,11 +11,9 @@ import base64
 import dataclasses
 import io
 import json
-import math
 import pathlib
 import tempfile
 import unittest
-from unittest import mock
 
 from cutline import editor_model, importer, presets, stencilcraft, twomf
 
@@ -62,7 +60,7 @@ class TestImages(Scratch):
         self.assertEqual((image.x, image.y, image.width, image.height), (55.0, 85.0, 30.0, 15.0))
         self.assertEqual(image.sticker.image().size, (80, 40))
         self.assertEqual((image.action, image.contours), ("None", ()))
-        self.assertIn("placed (printed, never cut)", notes)
+        self.assertNotIn("Image", notes, "an image that opens needs no note")
         doc, _ = self.written(project)
         source = json.loads(FEATURES.read_text())["images"][0]
         (written,) = doc["images"]
@@ -94,7 +92,7 @@ class TestText(Scratch):
         self.assertEqual((texts["Cut me"].text.family, texts["Cut me"].text.size_mm, texts["Cut me"].text.bold),
                          ("DejaVu Sans", 36 * 25.4 / 72, False))
         self.assertEqual((texts["Ab"].text.bold, texts["Ab"].text.align), (True, "center"))
-        self.assertIn("2 text objects came in as editable text", notes)
+        self.assertNotIn("Text", notes, "text that opens as text needs no note")
 
     def test_unchanged_text_goes_back_exactly_and_edited_text_as_live_text(self):
         from cutline import design_text
@@ -263,7 +261,7 @@ class TestDesignCutsWhatTheFileCuts(Scratch):
                                     (((100.0, 100.0), (120.0, 100.0)), False)])
         self.assertEqual(designed, sent)
         notes = stencilcraft.to_project(target)[1]
-        self.assertIn("1 shape set to cut only their outer outline in StencilCraft came in as the outline", notes)
+        self.assertIn("1 shape cuts only its outer outline, as set in the file.", notes)
 
     def test_a_curve_whose_anchors_share_an_x_or_a_y_is_cut_as_a_curve(self):
         """A lens, an arch and an upright arch, each with its anchors on one horizontal or
@@ -303,7 +301,6 @@ class TestDesignCutsWhatTheFileCuts(Scratch):
     def test_a_shape_of_open_contours_only_is_not_said_to_mix_open_and_closed(self):
         target, _ident = self.frame([M(10, 10), L(20, 10), M(10, 20), L(20, 20)])
         notes = stencilcraft.to_project(target)[1]
-        self.assertIn("1 shape with several contours, some of them open, became grouped paths.", notes)
         self.assertNotIn("closed", notes)
 
 
@@ -361,7 +358,7 @@ class TestMerging(Scratch):
         junk = self.variant(lambda doc: doc["images"][0].update(png_base64="bm90IGFuIGltYWdl"), "junk.stencilcraft")
         frame, _notes = stencilcraft.to_project(FRAME)
         merged, _added, notes = editor_model.import_design(frame, junk)
-        self.assertIn("kept for saving back", notes)
+        self.assertIn("Image 'swatch.png' is not shown", notes)
         doc, _ = self.written(merged)
         self.assertEqual([image["png_base64"] for image in doc["images"]], ["bm90IGFuIGltYWdl"])
         source = [s["path"] for s in json.loads(FRAME.read_text())["shapes"]] + \

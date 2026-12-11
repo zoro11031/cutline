@@ -178,6 +178,16 @@ to every job on this computer. The verifier subtracts it again before
 measuring, and tests check that it moves the whole sheet rather than growing
 across it.
 
+**Kerf** (2026-12-10) is a cut setting: Kerf (mm) under Blade, for each tool
+holder, and a kerf saved for each kind of blade in More Cut Options
+(`blade_kerf_mm` in the settings file). When the job is built, each object's
+closed contours are offset by half the kerf, outlines outward and holes
+inward, with Miter, Round or Bevel corners. Score lines, open lines and the
+generated card layout are never moved. Only imported files and Design's
+objects are. The verifier checks the moved paths like any others. No
+compensated cut has been measured on a cutter yet. How the offset follows
+StencilCraft's own kerf is in [StencilCraft documents](stencilcraft-format.md#kerf).
+
 ## Verification
 
 Before a job is sent, `verify.py` decodes the stream and checks the blade

@@ -84,8 +84,8 @@ class TestGtkStencilCraft(unittest.TestCase):
         with mock.patch.object(self.design, "show_message") as message:
             self.design.write_design(target, None)
         said = message.call_args.args[0]
-        self.assertIn("registration marks are not written", said)
-        self.assertIn("line style of 1 object is not written", said)
+        self.assertIn("registration marks set in Page Setup are not saved", said)
+        self.assertIn("1 dashed or dotted line saved as solid lines", said)
         self.assertEqual(self.design.project_path, target)
 
     def test_a_design_a_project_cannot_hold_is_not_saved_as_one(self):
@@ -136,7 +136,7 @@ class TestGtkStencilCraft(unittest.TestCase):
         bad.write_text(json.dumps(doc))
         with mock.patch.object(self.design, "show_message") as message:
             self.design.import_art_path(bad)
-        self.assertIn("were not valid and not used", message.call_args.args[0])
+        self.assertIn("are not valid and were not used", message.call_args.args[0])
         self.assertGreater(len(self.design.project.shapes), len(before.shapes))
 
     def test_the_kerf_control(self):
@@ -151,7 +151,7 @@ class TestGtkStencilCraft(unittest.TestCase):
         # stencil-frame: "kerf": {"width_mm": 0.2, "apply_to_exports": true}
         with mock.patch.object(win, "toast") as toast:
             win.load_artwork_file(FRAME)
-        said = [call.args[0] for call in toast.call_args_list if "kerf" in call.args[0]]
+        said = [call.args[0] for call in toast.call_args_list if "kerf" in call.args[0].lower()]
         self.assertEqual(len(said), 1, said)
         self.assertIn("0.2 mm", said[0])
         self.assertIn("both tool holders", said[0])
@@ -159,7 +159,7 @@ class TestGtkStencilCraft(unittest.TestCase):
         self.assertEqual(win.r_kerf.get_value(), 0.2)
         self.assertIn(FRAME.name, win.r_kerf.get_subtitle())
         self.assertEqual(win.options()["holder_kerf"][1].width_mm, 0.2)
-        self.assertTrue(any("Kerf compensation applied" in w and "Tool Holder 1" in w and "0.2 mm" in w
+        self.assertTrue(any("compensated for kerf" in w and "Tool Holder 1" in w and "0.2 mm" in w
                             for w in win.job.warnings), win.job.warnings)
 
         # A typed override is this holder's alone, and the job follows it.
@@ -197,13 +197,13 @@ class TestGtkStencilCraft(unittest.TestCase):
         self.assertEqual(win.r_kerf.get_subtitle(), "AutoBlade: 0.15 mm.")
         self.assertEqual(win.options()["holder_kerf"][1].width_mm, 0.15)
         self.assertIn("the AutoBlade's", win.options()["holder_kerf"][1].source)
-        self.assertTrue(any("Kerf compensation applied" in w and "0.15 mm" in w for w in win.job.warnings),
+        self.assertTrue(any("compensated for kerf" in w and "0.15 mm" in w for w in win.job.warnings),
                         win.job.warnings)
         # 0 is no compensation, whatever the blade says.
         win.r_kerf.set_value(0)
         self.assertNotIn(1, win.options()["holder_kerf"])
         self.assertEqual(win.r_kerf.get_subtitle(), "No kerf compensation for this tool holder.")
-        self.assertFalse(any("Kerf compensation applied" in w for w in win.job.warnings), win.job.warnings)
+        self.assertFalse(any("compensated for kerf" in w for w in win.job.warnings), win.job.warnings)
         # The corner join and limit go with the kerf.
         win.r_kerf.set_value(0.4)
         win.r_kerf_join.set_selected(list(desktop_help.KERF_JOIN_LABELS).index("round"))
@@ -242,7 +242,7 @@ class TestGtkStencilCraft(unittest.TestCase):
             path.write_text(json.dumps(doc))
             self.win.load_artwork_file(path)
             self.assertEqual(self.win.kerf_state.override, {1: None, 2: None}, name)
-            self.assertIn("StencilCraft kerf", self.win.import_row.get_subtitle(), name)
+            self.assertIn("The file's kerf", self.win.import_row.get_subtitle(), name)
 
     def test_save_design_and_material_after_opening_a_stencilcraft_in_send(self):
         source = self.folder / "layered.stencilcraft"
@@ -270,7 +270,7 @@ class TestGtkStencilCraft(unittest.TestCase):
                           design.mark_thickness.get_value()), (0.0, 6.0, 1.5))
         self.assertEqual((shape.square.get_value(), regmarks.ANCHORS[shape.anchor.get_selected()]),
                          (6.0, regmarks.OUTER))
-        self.assertIn("never been cut-tested", shape.warning.get_label())
+        self.assertIn("have not been tested on a cutter", shape.warning.get_label())
         self.assertTrue(shape.warning.get_visible())
         # Page Setup and Send read the same limits.
         limits = lambda spin: (spin.get_adjustment().get_lower(), spin.get_adjustment().get_upper())
@@ -304,7 +304,7 @@ class TestGtkStencilCraft(unittest.TestCase):
         job = self.win.job
         self.assertEqual(job.marks, stencilcraft.print_cut_marks(100.0, 150.0))
         self.assertEqual(job.blocked, [])
-        self.assertTrue(any("never been cut-tested" in w for w in job.warnings))
+        self.assertTrue(any("have not been tested on a cutter" in w for w in job.warnings))
 
 
 if __name__ == "__main__":

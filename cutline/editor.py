@@ -14,7 +14,7 @@ from .design_tools import (ALIGNMENT_ROWS, CLICK_PATH_TOOLS, COMMAND_ICONS, OBJE
                            GTK_TOOLS as TOOLS, TRANSFORM_FIELDS, TRANSFORM_ICONS, TRANSFORM_MODES,
                            HANDLE_ROTATE_MODES, HANDLE_SCALE_MODES, RotationHandle, constrain_angle, contextual_hint, radius_at, radius_handle,
                            rotation_handle, scale_from_corner, segment_measurement, stretch_factor)
-from .desktop_help import CONTROL_HELP, DESIGN_HELP, LAYER_HELP
+from .desktop_help import CONTROL_HELP, DESIGN_HELP, GLOSSARY_TITLE, LAYER_HELP
 from . import gtk_regmarks, gtk_stencilcraft
 from .editor_canvas import DesignCanvas, draw_strokes
 from .editor_model import (ACTIONS, ALIGNMENTS,
@@ -1161,8 +1161,12 @@ class DesignWorkspace:
         inspector, self.page_advanced = disclosure(inspector)
         self.heading(inspector, 'Mark Geometry')
         self.mark_pattern = Gtk.DropDown.new_from_strings(('Type 1 (3 marks)', '4 marks'))
+        self.mark_pattern.update_property([Gtk.AccessibleProperty.LABEL], ['Pattern'])
         self.mark_pattern.connect('notify::selected', self.change_registration)
-        inspector.append(self.mark_pattern)
+        pattern_row = Gtk.Box(spacing=6)
+        pattern_row.append(Gtk.Label(label='Pattern', xalign=0, hexpand=True))
+        pattern_row.append(self.mark_pattern)
+        inspector.append(pattern_row)
         self.mark_inset = self.spin(inspector, 'Inset (mm)', regmarks.INSET.low, regmarks.INSET.high, 10)
         self.separate_insets = Gtk.CheckButton(label='Separate insets')
         self.separate_insets.set_tooltip_text(CONTROL_HELP['separate_insets'])
@@ -1617,6 +1621,7 @@ class DesignWorkspace:
         help_menu = Gio.Menu()
         help_items = [
             ('Setup Guide', 'setup-guide', 'show_setup_guide'),
+            (GLOSSARY_TITLE, 'glossary', 'show_glossary'),
             ('Troubleshoot a Cut…', 'troubleshoot-cut', 'troubleshoot_cut'),
             ('Save Debug Log…', 'save-debug-log', 'save_debug_log'),
         ]
@@ -4404,7 +4409,7 @@ class DesignWorkspace:
         self.saved = self.project
         self.remember_design(path)
         self.refresh_status()
-        self.show_message(' '.join([f'Saved {path.name}', *(notes or ())]))
+        self.show_message(' '.join([f'Saved {path.name}.', *(notes or ())]))
         if continuation:
             continuation()
 

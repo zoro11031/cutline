@@ -154,22 +154,20 @@ def common_layout_args(p, bundles=False):
                    help="three = every Cameo; four = Cameo 5 Alpha")
     p.add_argument("--mark-inset", type=_mark_mm(CLI_INSET), default=None, metavar="MM",
                    help="distance from the paper edge to the marks "
-                        f"(10 = standard, 3.5 = borderless; {CLI_INSET.range_text()}, "
-                        f"never cut-tested outside {CLI_INSET.previous_text()})")
+                        f"(10 = standard, 3.5 = borderless; {CLI_INSET.range_text()})")
     p.add_argument("--mark-insets", type=_mark_mm(CLI_INSET), nargs=4, default=None,
                    metavar=("LEFT", "TOP", "RIGHT", "BOTTOM"),
                    help="Studio's separate insets, in mm; replaces --mark-inset")
     p.add_argument("--mark-length", type=_mark_mm(regmarks.LENGTH), default=None, metavar="MM",
                    help=f"arm length, {regmarks.LENGTH.range_text()} (default: the longest that clears)")
     p.add_argument("--mark-thickness", type=_mark_mm(regmarks.THICKNESS), default=None, metavar="MM",
-                   help=f"line thickness, {regmarks.THICKNESS.range_text()}; "
-                        f"never cut-tested outside {regmarks.THICKNESS.previous_text()}")
+                   help=f"line thickness, {regmarks.THICKNESS.range_text()}")
     p.add_argument("--mark-square", type=_mark_mm(regmarks.SQUARE), default=None, metavar="MM",
-                   help=f"the top-left square's side, {regmarks.SQUARE.range_text()} "
-                        f"(default {regmarks.SQUARE_MM:g}; StencilCraft prints 6, never cut-tested)")
+                   help=f"size of the top-left square mark, {regmarks.SQUARE.range_text()} "
+                        f"(default {regmarks.SQUARE_MM:g})")
     p.add_argument("--mark-anchor", choices=regmarks.ANCHORS, default=None,
-                   help="where each L mark's inset point is: its center lines (Card Maker, the default) "
-                        "or its outer edge (StencilCraft; never cut-tested)")
+                   help="which part of each L mark sits at the inset: its center lines (the default) "
+                        "or its outer edge")
     p.add_argument("--bleed", type=float, default=0.0, metavar="MM",
                    help="bleed around each card, for the collision check")
     p.add_argument("--from", dest="source", metavar="FILE",
@@ -178,14 +176,14 @@ def common_layout_args(p, bundles=False):
     p.add_argument("--svg-page", type=int, metavar="N",
                    help="select a page in an Inkscape SVG (starting at 1)")
     p.add_argument("--kerf", action="append", default=[], metavar="[HOLDER:]MM",
-                   help="compensate cut shapes for this kerf, over whatever the blade or the document says: "
-                        "for both tool holders, or for one as in 2:0.3. 0 is no compensation")
+                   help="kerf to compensate cut shapes for, for both tool holders or for one as in 2:0.3; "
+                        "replaces the blade's and the document's. 0 is none")
     p.add_argument("--blade", action="append", default=[], metavar="[HOLDER:]BLADE",
-                   help="the blade in a tool holder, to cut with the kerf saved for it: "
+                   help="the blade in a tool holder, which brings the kerf saved for it: "
                         + ", ".join(tooling.BLADE_TYPES))
     p.add_argument("--apply-kerf", nargs="?", type=float, const=DOCUMENT_KERF, default=None, metavar="MM",
-                   help="--kerf MM for both holders; with no width, a StencilCraft document's own kerf "
-                        "even when the document does not say it applies")
+                   help="--kerf MM for both holders; with no width, a StencilCraft document's own kerf, "
+                        "even when the document does not apply it")
     p.add_argument("--kerf-join", choices=("miter", "round", "bevel"), help="corner join for the kerf")
     p.add_argument("--kerf-limit", type=float, metavar="N", help="miter corner limit for the kerf (default 4)")
     p.add_argument("--color", dest="color", metavar="COLOR",
