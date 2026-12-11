@@ -10,7 +10,7 @@ import cairo
 from gi.repository import Adw, Gdk, Gtk
 
 from . import editor_model, path_edit, perforation, sticker_print, sticker_trace
-from .design_tools import (HANDLE_ROTATE_MODES, HANDLE_SCALE_MODES, TRANSFORM_MODES, TURN_RIGHT, grid_lines, radius_handle, ruler_scale,
+from .design_tools import (HANDLE_ROTATE_MODES, HANDLE_SCALE_MODES, PREVIEW_COLOR, TRANSFORM_MODES, TURN_RIGHT, grid_lines, radius_handle, ruler_scale,
                            rotation_handle, zoom_percent)
 
 
@@ -313,6 +313,22 @@ class DesignCanvas(Gtk.DrawingArea):
                 if shape.shadow:
                     self.draw_shadow(cr, shape)
                 self.draw_shape(cr, shape, i in indices and colors[i], scale)
+        preview = editor.preview() if hasattr(editor, 'preview') else ()
+        if preview:
+            cr.save()
+            cr.set_source_rgb(*_rgb(PREVIEW_COLOR))
+            cr.set_line_width(1.5 / scale)
+            cr.set_dash([4 / scale, 3 / scale])
+            for shape in preview:
+                for path in shape.paths():
+                    if path.points:
+                        cr.move_to(*path.points[0])
+                        for point in path.points[1:]:
+                            cr.line_to(*point)
+                        if path.closed:
+                            cr.close_path()
+            cr.stroke()
+            cr.restore()
         traced = editor.traced_image() if hasattr(editor, 'trace_preview') else None
         if traced is not None and editor.trace_preview.get_active() and 'trace' in editor.shown_panels():
             try:

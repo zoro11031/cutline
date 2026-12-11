@@ -698,6 +698,26 @@ IMAGE_EFFECTS = (("brightness", "Brightness (%)", -100, 100), ("contrast", "Cont
 
 
 # Trace and Image Effects show one line until an image is selected.
+PREVIEW_LABEL = "Show preview"
+# The dashed outline of an operation's result before it is applied: the accent.
+PREVIEW_COLOR = "#4c64ad"
+PATH_OPERATION_HINT = "Select two or more shapes to combine them."
+# The path operations that work on one selected shape; the rest need two.
+SINGLE_SHAPE_OPERATIONS = ("Release Compound Path", "Detach Lines")
+# Shown on the tool options bar while two or more shapes are selected; the
+# rest of the path operations are in its More menu.
+TOOLBAR_PATH_OPERATIONS = ("Weld", "Subtract", "Intersect")
+
+
+def path_operation_need(operation):
+    """What a path operation needs selected, for its disabled tooltip."""
+    if operation == "Release Compound Path":
+        return "Select one compound path."
+    if operation == "Detach Lines":
+        return "Select one or more shapes."
+    return "Select two or more shapes."
+
+
 TRACE_HINT = "Select a placed image to trace it."
 EFFECTS_HINT = "Select a placed image to adjust it."
 EFFECTS_NOTE = "Changes show and print. Tracing reads the original."
