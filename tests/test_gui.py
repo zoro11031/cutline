@@ -1582,6 +1582,66 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertEqual(len(design.project.shapes), 4)
         self.assertIn('closed shape', design.notice_label.get_text())
 
+    def test_offset_replicate_and_nest_preview_the_result_until_applied(self):
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        shapes = (editor_model.Shape('Rectangle', 30, 40, 20, 10), editor_model.Shape('Ellipse', 80, 40, 20, 20))
+        design.history = editor_model.History(editor_model.Project(215.9, 279.4, shapes))
+        design.refresh_objects((0,))
+        self.assertEqual(design.preview(), (), 'no window, no preview')
+
+        design.offset_selection()
+        amount, corners = design.offset_fields
+        first = design.preview()
+        self.assertEqual(editor_model.bounds(first), editor_model.geometry.Rect(29, 39, 22, 12))
+        amount.set_value(3)
+        self.assertEqual(editor_model.bounds(design.preview()), editor_model.geometry.Rect(27, 37, 26, 16))
+        self.assertEqual(design.project.shapes, shapes, 'a preview never enters the design')
+        design.offset_preview.set_active(False)
+        self.assertEqual(design.preview(), ())
+        design.offset_preview.set_active(True)
+        design.offset_dialog.emit('response::offset', 'offset')
+        design.offset_dialog.emit('closed')
+        self.assertEqual(len(design.project.shapes), 3)
+        self.assertEqual(design.preview(), (), 'the dialog closed')
+
+        design.history = editor_model.History(editor_model.Project(215.9, 279.4, shapes))
+        design.refresh_objects((0,))
+        design.open_panel('replicate')
+        design.replicate_method.set_selected(design.replicate_methods.index('grid'))
+        self.assertEqual(len(design.preview()), 3, 'a 2 × 2 grid adds three copies')
+        design.columns.set_value(3)
+        self.assertEqual(len(design.preview()), 5)
+        design.replicate_button.emit('clicked')
+        self.assertEqual(len(design.project.shapes), 2 + 5)
+        self.assertEqual(design.preview(), (), 'no preview right after Apply')
+        design.rows.set_value(1)
+        self.assertEqual(len(design.preview()), 2 * len(design.selected_indices()), 'a change shows it again')
+        design.panel_windows['replicate'].close()
+
+        design.history = editor_model.History(editor_model.Project(215.9, 279.4, shapes))
+        design.refresh_objects((0, 1))
+        design.open_panel('nesting')
+        moved = design.preview()
+        self.assertTrue(moved)
+        design.nest_button.emit('clicked')
+        self.assertTrue(all(shape in design.project.shapes for shape in moved), 'Nest placed what it previewed')
+        design.panel_windows['nesting'].close()
+
+    def test_path_operations_join_the_toolbar_for_two_or_more_shapes(self):
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        shapes = (editor_model.Shape('Rectangle', 30, 40, 20, 10), editor_model.Shape('Rectangle', 40, 40, 20, 10))
+        design.history = editor_model.History(editor_model.Project(215.9, 279.4, shapes))
+        for selection, shown in (((), False), ((0,), False), ((0, 1), True)):
+            with self.subTest(selection=selection):
+                design.refresh_objects(selection)
+                self.assertEqual(design.path_tools.get_visible(), shown)
+        design.path_buttons['Weld'].emit('clicked')
+        self.assertEqual(len(design.project.shapes), 1)
+
     @staticmethod
     def descendants(widget):
         yield widget

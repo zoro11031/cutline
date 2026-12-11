@@ -718,6 +718,21 @@ def replicate(shapes, indices, columns, rows, gap_x, gap_y):
     return _copy_selection(shapes, indices, offsets)
 
 
+def operation_shapes(result):
+    """The shapes an operation returns, whether alone or as (shapes, made) or
+    (shapes, placed, left over)."""
+    if isinstance(result, tuple) and result and isinstance(result[0], (tuple, list)):
+        return tuple(result[0])
+    return tuple(result)
+
+
+def preview_shapes(before, after):
+    """The shapes an operation adds or moves: what the canvas draws as a
+    preview before the operation is applied."""
+    return tuple(shape for index, shape in enumerate(after)
+                 if index >= len(before) or (shape is not before[index] and shape != before[index]))
+
+
 SHADOW_DEFAULT = (1.5, 1.5, "#000000", 50)
 
 

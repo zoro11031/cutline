@@ -216,6 +216,70 @@ class TestQtFrontend(unittest.TestCase):
             self.assertEqual(dialog.copy_button.text(), "Copied")
             dialog.close()
 
+    def test_offset_replicate_and_nest_preview_the_result_until_applied(self):
+        window = self.window
+        window.open_design()
+        design = window.design
+        shapes = (editor_model.Shape("Rectangle", 30, 40, 20, 10), editor_model.Shape("Ellipse", 80, 40, 20, 20))
+        design.replace_document(editor_model.Project(279.4, 215.9, shapes))
+        design.refresh((0,))
+        self.assertEqual(design.preview(), (), "no window, no preview")
+
+        design.dock.open("offset")
+        self.assertEqual(editor_model.bounds(design.preview()), editor_model.geometry.Rect(29, 39, 22, 12))
+        design.offset_distance.setValue(3)
+        self.assertEqual(editor_model.bounds(design.preview()), editor_model.geometry.Rect(27, 37, 26, 16))
+        self.assertEqual(design.project.shapes, shapes, "a preview never enters the design")
+        design.offset_preview.setChecked(False)
+        self.assertEqual(design.preview(), ())
+        design.offset_preview.setChecked(True)
+        design.offset_button.click()
+        self.assertEqual(len(design.project.shapes), 3)
+        self.assertEqual(design.preview(), (), "no preview right after Apply")
+        design.offset_distance.setValue(1)
+        self.assertTrue(design.preview(), "a change shows it again")
+        design.dock.window("offset").reject()
+        self.assertEqual(design.preview(), (), "the window closed")
+
+        design.replace_document(editor_model.Project(279.4, 215.9, shapes))
+        design.refresh((0,))
+        design.dock.open("replicate")
+        design.replicate_method.setCurrentIndex(design.replicate_method.findData("grid"))
+        self.assertEqual(len(design.preview()), 3, "a 2 × 2 grid adds three copies")
+        design.columns.setValue(3)
+        self.assertEqual(len(design.preview()), 5)
+        design.replicate_button.click()
+        self.assertEqual(len(design.project.shapes), 2 + 5)
+        design.dock.window("replicate").reject()
+
+        design.replace_document(editor_model.Project(279.4, 215.9, shapes))
+        design.refresh((0, 1))
+        design.dock.open("nesting")
+        moved = design.preview()
+        self.assertTrue(moved)
+        design.nest_button.click()
+        self.assertTrue(all(shape in design.project.shapes for shape in moved), "Nest placed what it previewed")
+        design.dock.window("nesting").reject()
+
+    def test_path_operations_say_what_they_need_and_join_the_toolbar_for_two_shapes(self):
+        window = self.window
+        window.open_design()
+        design = window.design
+        shapes = (editor_model.Shape("Rectangle", 30, 40, 20, 10), editor_model.Shape("Rectangle", 40, 40, 20, 10))
+        design.replace_document(editor_model.Project(279.4, 215.9, shapes))
+        design.dock.open("modify")
+        for selection, two in (((), False), ((0,), False), ((0, 1), True)):
+            with self.subTest(selection=selection):
+                design.refresh(selection)
+                self.assertEqual(design.path_tools.isVisibleTo(window), two)
+                self.assertEqual(design.modify_hint.isVisibleTo(design.dock.window("modify")), not two)
+                weld = design.modify_buttons["Weld"]
+                self.assertEqual(weld.isEnabled(), two)
+                self.assertEqual(weld.toolTip(), "" if two else "Select two or more shapes.")
+        design.path_buttons["Weld"].click()
+        self.assertEqual(len(design.project.shapes), 1)
+        design.dock.window("modify").reject()
+
     def test_selecting_objects_never_moves_the_ribbon_or_the_panels_below_it(self):
         """A multiple selection brings Group and Align into the ribbon. Under the app's style sheet, the
         Selection menu button made it taller, and in a narrower window the ribbon took a second row

@@ -320,6 +320,7 @@ class DesignWorkspace:
         self.selection_squeezer.add(self.selection_menu)
         self.selection_tools.append(self.selection_squeezer)
         self.selection_squeezer.connect('notify::visible-child', self.selection_presentation)
+        self.selection_tools.append(self.path_operation_commands())
         self.trace_button = self.icon_button(self.selection_tools, 'trace', lambda *_: self.trace_sticker())
         self.edit_text_ribbon_button = ribbon_button(COMMAND_ICONS['text'], 'Edit Text…',
                                                      lambda *_: self.text_dialog(), tip='Edit the selected text')
@@ -539,7 +540,9 @@ class DesignWorkspace:
 
     def open_panel(self, key):
         if key in self.panel_windows:
+            self.operation_key = key
             self.panel_windows[key].present(self.parent)
+            self.canvas.queue_draw()
             return
         if key in self.panel_sections:
             self._pinned_panel = key
@@ -573,6 +576,40 @@ class DesignWorkspace:
 
     def _from_unit(self, value):
         return value * design_tools.mm_per_unit(self.unit)
+
+    def path_operation_commands(self):
+        """Weld, Subtract and Intersect, with the other path operations in a
+        More menu, while two or more shapes are selected; as in Qt."""
+        def action(name):
+            return 'design.' + name.lower().replace(' ', '-')
+
+        inline = Gtk.Box(spacing=4)
+        self.path_buttons = {}
+        for name in design_tools.TOOLBAR_PATH_OPERATIONS:
+            widget = Gtk.Button(label=name, css_classes=['flat'])
+            widget.connect('clicked', lambda *_, name=name: self.modify_shapes(name))
+            inline.append(widget)
+            self.path_buttons[name] = widget
+        more = Gio.Menu()
+        for name in editor_model.PATH_OPERATIONS:
+            if name not in design_tools.TOOLBAR_PATH_OPERATIONS:
+                more.append(name, action(name))
+        more_button = Gtk.MenuButton(label='More', menu_model=more, css_classes=['flat'])
+        more_button.update_property([Gtk.AccessibleProperty.LABEL], ['More path operations'])
+        inline.append(more_button)
+        compact = Gio.Menu()
+        for name in editor_model.PATH_OPERATIONS:
+            compact.append(name, action(name))
+        compact_button = Gtk.MenuButton(label='Path', menu_model=compact, halign=Gtk.Align.START)
+        compact_button.update_property([Gtk.AccessibleProperty.LABEL], ['Path operations'])
+        squeezer = Adw.Squeezer(transition_type=Adw.SqueezerTransitionType.NONE, halign=Gtk.Align.START,
+                                hexpand=False)
+        squeezer.add(inline)
+        squeezer.add(compact_button)
+        self.path_tools = Gtk.Box(spacing=4, visible=False)
+        self.path_tools.append(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL, margin_top=6, margin_bottom=6))
+        self.path_tools.append(squeezer)
+        return self.path_tools
 
     def tool_options_bar(self):
         frame = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, css_classes=['scc-design-options'])
@@ -1698,6 +1735,9 @@ class DesignWorkspace:
         corners.update_property([Gtk.AccessibleProperty.LABEL], ['Corners'])
         corners_row.append(corners)
         options.append(corners_row)
+        self.offset_fields = (amount, corners)
+        self.offset_preview = self.preview_check(options, (amount, corners))
+        self.operation_key = 'offset'
         protect_settings_wheel(options)
         dialog.set_extra_child(options)
         dialog.add_response('cancel', 'Cancel')
@@ -1708,17 +1748,22 @@ class DesignWorkspace:
         dialog.set_response_appearance('offset', Adw.ResponseAppearance.SUGGESTED)
 
         def apply(_dialog, response):
-            join = ('corner', 'round')[corners.get_selected()]
+            function, args, kwargs = self.operation_call('offset')
             try:
-                shapes, made = editor_model.offset_copies(self.project.shapes, self.selected_indices(),
-                                                          amount.get_value(), join, internal=response == 'internal')
+                shapes, made = function(self.project.shapes, self.selected_indices(), *args,
+                                        internal=response == 'internal', **kwargs)
             except ValueError as error:
                 self.show_message(str(error), level='warning')
             else:
                 self.commit(shapes, made)
 
+        def closed(*_args):
+            self.offset_fields = None
+            self.canvas.queue_draw()
+
         dialog.connect('response::offset', apply)
         dialog.connect('response::internal', apply)
+        dialog.connect('closed', closed)
         self.offset_dialog = dialog
         dialog.present(self.parent)
 
@@ -1956,38 +2001,162 @@ class DesignWorkspace:
         self.file_dialog('Export Print & Cut', chosen, save_name='stickers.zip')
 
     def replicate_panel(self, inspector):
+        """Studio's Replicate, as in Qt: one method at a time, chosen at the top."""
         self.heading(inspector, 'Replicate')
-        self.columns = self.spin(inspector, 'Columns', 1, 32, 2, step=1, digits=0)
-        self.rows = self.spin(inspector, 'Rows', 1, 32, 2, step=1, digits=0)
-        self.column_gap = self.spin(inspector, 'Column Spacing (mm)', 0, 1000, 2)
-        self.row_gap = self.spin(inspector, 'Row Spacing (mm)', 0, 1000, 2)
-        self.replicate_button = self.button(inspector, 'Replicate Selection', self.replicate_selection)
+        methods = {'preset': 'Preset', 'grid': 'Grid', 'direction': 'In a direction', 'path': 'Along a path'}
+        self.replicate_methods = tuple(methods)
+        method_row = Gtk.Box(spacing=6)
+        method_row.append(Gtk.Label(label='Method', xalign=0, hexpand=True))
+        self.replicate_method = Gtk.DropDown.new_from_strings(list(methods.values()))
+        self.replicate_method.update_property([Gtk.AccessibleProperty.LABEL], ['Method'])
+        method_row.append(self.replicate_method)
+        inspector.append(method_row)
+        bodies = {key: Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8) for key in methods}
+        for body in bodies.values():
+            inspector.append(body)
 
         # Studio's presets, from the list Qt uses too, in one picker rather
         # than a wall of buttons.
-        self.heading(inspector, 'Presets')
-        self.replicate_gap = self.spin(inspector, 'Spacing (mm)', 0, 1000, 1)
+        body = bodies['preset']
+        self.replicate_gap = self.spin(body, 'Spacing (mm)', 0, 1000, 1)
         labels = [name for name, *_ in transforms.REPLICATE_PRESETS] + ['Fill Page']
         self.replicate_preset = Gtk.DropDown.new_from_strings(labels)
         self.replicate_preset.update_property([Gtk.AccessibleProperty.LABEL], ['Preset'])
-        inspector.append(self.replicate_preset)
-        self.preset_button = self.button(inspector, 'Apply Preset', lambda *_: self.apply_replicate_preset())
+        body.append(self.replicate_preset)
+        self.preset_button = self.button(body, 'Apply Preset', lambda *_: self.apply_replicate_preset())
 
-        self.heading(inspector, 'In a direction')
-        self.copies = self.spin(inspector, 'Copies', 1, 100, 3, step=1, digits=0)
-        self.copy_gap = self.spin(inspector, 'Distance (mm)', 0, 1000, 2)
-        self.copy_angle = self.spin(inspector, 'Direction (°)', -360, 360, 0, step=15, digits=1)
+        body = bodies['grid']
+        self.columns = self.spin(body, 'Columns', 1, 32, 2, step=1, digits=0)
+        self.rows = self.spin(body, 'Rows', 1, 32, 2, step=1, digits=0)
+        self.column_gap = self.spin(body, 'Column Spacing (mm)', 0, 1000, 2)
+        self.row_gap = self.spin(body, 'Row Spacing (mm)', 0, 1000, 2)
+        self.replicate_button = self.button(body, 'Replicate Selection', self.replicate_selection)
+
+        body = bodies['direction']
+        self.copies = self.spin(body, 'Copies', 1, 100, 3, step=1, digits=0)
+        self.copy_gap = self.spin(body, 'Distance (mm)', 0, 1000, 2)
+        self.copy_angle = self.spin(body, 'Direction (°)', -360, 360, 0, step=15, digits=1)
         self.copy_angle.set_tooltip_text('0° to the right, 90° downward.')
-        self.direction_button = self.button(inspector, 'Replicate in Direction', lambda *_: self.apply_transform(
-            transforms.replicate_direction, int(self.copies.get_value()), self.copy_gap.get_value(),
-            self.copy_angle.get_value()))
+        self.direction_button = self.button(body, 'Replicate in Direction',
+                                            lambda *_: self.apply_replicate('direction'))
 
-        self.heading(inspector, 'Along a path')
-        self.path_copies = self.spin(inspector, 'Copies', 1, 200, 6, step=1, digits=0)
+        body = bodies['path']
+        self.path_copies = self.spin(body, 'Copies', 1, 200, 6, step=1, digits=0)
         self.path_rotate = Gtk.CheckButton(label='Turn to follow the path', active=True)
-        inspector.append(self.path_rotate)
-        self.path_button = self.button(inspector, 'Place on Path', lambda *_: self.place_on_path())
+        body.append(self.path_rotate)
+        self.path_button = self.button(body, 'Place on Path', lambda *_: self.place_on_path())
         self.path_button.set_tooltip_text('Select the object and the path; the front-most selected object is the path.')
+        self.replicate_bodies = bodies
+
+        def show_method(*_args):
+            chosen = self.replicate_methods[self.replicate_method.get_selected()]
+            for key, part in bodies.items():
+                part.set_visible(key == chosen)
+
+        self.replicate_method.connect('notify::selected', show_method)
+        show_method()
+        self.replicate_preview = self.preview_check(inspector, (
+            self.replicate_method, self.replicate_gap, self.replicate_preset, self.columns, self.rows,
+            self.column_gap, self.row_gap, self.copies, self.copy_gap, self.copy_angle, self.path_copies,
+            self.path_rotate))
+
+    def preview_check(self, parent, fields):
+        """The window's "Show preview" box; any change to `fields` redraws the
+        dashed preview of the result."""
+        check = Gtk.CheckButton(label=design_tools.PREVIEW_LABEL, active=True)
+        parent.append(check)
+        for field in (*fields, check):
+            signal = ('toggled' if isinstance(field, Gtk.CheckButton) else
+                      'notify::selected' if isinstance(field, Gtk.DropDown) else 'value-changed')
+            field.connect(signal, lambda *_: self.canvas.queue_draw())
+        return check
+
+    def operation_call(self, key):
+        """The operation a window applies with its current settings, as
+        (function, args, kwargs) taking (shapes, selection) first. Apply and
+        the canvas preview both run it, so the preview shows the result."""
+        if key == 'offset':
+            fields = getattr(self, 'offset_fields', None)
+            if fields is None:
+                return None
+            amount, corners = fields
+            return editor_model.offset_copies, (amount.get_value(), ('corner', 'round')[corners.get_selected()]), {}
+        if key == 'nesting':
+            return transforms.nest_selection, (
+                list(transforms.NEST_AREAS)[self.nest_area.get_selected()],
+                transforms.cut_area(self.project, self.cutter)), {
+                'padding': self.nest_padding.get_value(),
+                'rotations': list(transforms.NEST_ROTATIONS)[self.nest_rotations.get_selected()]}
+        if key == 'replicate':
+            return self.replicate_call(self.replicate_methods[self.replicate_method.get_selected()])
+        return None
+
+    def replicate_call(self, method):
+        if method == 'preset':
+            label = self.replicate_preset.get_model().get_string(self.replicate_preset.get_selected())
+            if label == 'Fill Page':
+                return transforms.fill_page, (transforms.cut_area(self.project, self.cutter),
+                                              self.replicate_gap.get_value()), {}
+            return transforms.replicate_preset, (label, self.replicate_gap.get_value()), {}
+        if method == 'grid':
+            return editor_model.replicate, (self.columns.get_value_as_int(), self.rows.get_value_as_int(),
+                                            self.column_gap.get_value(), self.row_gap.get_value()), {}
+        if method == 'direction':
+            return transforms.replicate_direction, (self.copies.get_value_as_int(), self.copy_gap.get_value(),
+                                                    self.copy_angle.get_value()), {}
+        selection = self.selected_indices()
+        if len(selection) < 2:
+            return None
+        return transforms.along_path, (max(selection), self.path_copies.get_value_as_int()), {
+            'rotate': self.path_rotate.get_active()}
+
+    def preview_state(self):
+        """What the open Offset, Replicate or Nest window would run now, or None."""
+        key = getattr(self, 'operation_key', None)
+        if key == 'offset':
+            check = getattr(self, 'offset_fields', None) and self.offset_preview
+        elif key in ('replicate', 'nesting') and key in self.shown_panels():
+            check = self.replicate_preview if key == 'replicate' else self.nest_preview
+        else:
+            check = None
+        selection = tuple(self.selected_indices())
+        if not (check and check.get_active() and selection):
+            return None
+        call = self.operation_call(key)
+        return None if call is None else (key, call, selection)
+
+    def hold_preview(self):
+        """Called before Apply: once it changes the design, show no preview
+        until a setting or the selection changes."""
+        self._preview_armed = self.project.shapes
+
+    def preview(self):
+        """The shapes the open Offset, Replicate or Nest window would add or
+        move, drawn dashed on the canvas. Never part of the project."""
+        state = self.preview_state()
+        if state is None:
+            return ()
+        shapes = self.project.shapes
+        armed = getattr(self, '_preview_armed', None)
+        if armed is not None:
+            self._preview_armed = None
+            if armed is not shapes:
+                self._preview_hold = (shapes, state)
+        hold = getattr(self, '_preview_hold', None)
+        if hold and hold[0] is shapes and hold[1] == state:
+            return ()
+        key, call, selection = state
+        cached = getattr(self, '_preview_cache', None)
+        if cached and cached[0] is shapes and cached[1] == state:
+            return cached[2]
+        function, args, kwargs = call
+        try:
+            made = editor_model.preview_shapes(
+                shapes, editor_model.operation_shapes(function(shapes, selection, *args, **kwargs)))
+        except ValueError:
+            made = ()
+        self._preview_cache = (shapes, state, made)
+        return made
 
     def text_to_path_dialog(self):
         """Studio's Text to Path: the selected text set on the selected line."""
@@ -2081,16 +2250,16 @@ class DesignWorkspace:
         inspector.append(self.nest_rotations)
         self.nest_padding = self.spin(inspector, 'Padding (mm)', 0, 50, 1, step=0.5)
         self.nest_button = self.button(inspector, 'Nest', lambda *_: self.nest_selection())
+        self.nest_preview = self.preview_check(inspector, (self.nest_area, self.nest_rotations, self.nest_padding))
 
     def nest_selection(self):
+        function, args, kwargs = self.operation_call('nesting')
         try:
-            out, placed, left = transforms.nest_selection(
-                self.project.shapes, self.selected_indices(), list(transforms.NEST_AREAS)[self.nest_area.get_selected()],
-                transforms.cut_area(self.project, self.cutter), padding=self.nest_padding.get_value(),
-                rotations=list(transforms.NEST_ROTATIONS)[self.nest_rotations.get_selected()])
+            out, placed, left = function(self.project.shapes, self.selected_indices(), *args, **kwargs)
         except ValueError as error:
             self.show_message(str(error), level='warning')
             return
+        self.hold_preview()
         self.commit(out, placed)
         self.show_message(transforms.nest_report(placed, left))
 
@@ -2172,20 +2341,19 @@ class DesignWorkspace:
         self.canvas.queue_draw()
 
     def apply_replicate_preset(self):
-        label = self.replicate_preset.get_model().get_string(self.replicate_preset.get_selected())
-        if label == 'Fill Page':
-            self.apply_transform(transforms.fill_page, transforms.cut_area(self.project, self.cutter),
-                                 self.replicate_gap.get_value())
-        else:
-            self.apply_transform(transforms.replicate_preset, label, self.replicate_gap.get_value())
+        self.apply_replicate('preset')
+
+    def apply_replicate(self, method):
+        function, args, kwargs = self.replicate_call(method)
+        self.hold_preview()
+        self.apply_transform(function, *args, **kwargs)
 
     def place_on_path(self):
         selection = self.selected_indices()
         if len(selection) < 2:
             self.show_message('Select the object to place and the path to place it on.', level='warning')
             return
-        self.apply_transform(transforms.along_path, max(selection), int(self.path_copies.get_value()),
-                             rotate=self.path_rotate.get_active())
+        self.apply_replicate('path')
 
     def style_panel(self, inspector):
         self.heading(inspector, 'Line and Fill')
@@ -2973,7 +3141,8 @@ class DesignWorkspace:
         self.ungroup_button.set_sensitive(any(shapes[i].group is not None for i in indices))
         units = len(editor_model.selected_units(shapes, indices))
         any_grouped = any(shapes[i].group is not None for i in indices)
-        show_selection_bar = units > 1 or any_grouped or can_trace or bool(obj and obj.text)
+        show_selection_bar = units > 1 or any_grouped or can_trace or bool(obj and obj.text) or len(indices) >= 2
+        self.path_tools.set_visible(len(indices) >= 2)
         self.selection_separator.set_visible(True)
         self.selection_tools.set_visible(show_selection_bar)
         self.group_ribbon_button.set_visible(units > 1)
@@ -3301,6 +3470,7 @@ class DesignWorkspace:
 
     def replicate_selection(self, _button):
         original, indices = self.project.shapes, self.selected_indices()
+        self.hold_preview()
         try:
             shapes = editor_model.replicate(original, indices, self.columns.get_value_as_int(),
                                             self.rows.get_value_as_int(),

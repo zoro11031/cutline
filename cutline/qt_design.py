@@ -22,7 +22,7 @@ from . import (config, design_text, design_tools, editor_model as model, geometr
                sticker_assets,
                sticker_print, sticker_trace, twomf)
 from .desktop_help import CONTROL_HELP, DESIGN_HELP, LAYER_HELP
-from .design_tools import (ALIGNMENT_ROWS, CLICK_PATH_TOOLS, COMMAND_ICONS, DRAWING_TOOLS, OBJECT_ICONS,
+from .design_tools import (ALIGNMENT_ROWS, CLICK_PATH_TOOLS, COMMAND_ICONS, DRAWING_TOOLS, OBJECT_ICONS, PREVIEW_COLOR,
                            IMAGE_EFFECTS, TRANSFORM_FIELDS, TRANSFORM_ICONS, TURN_RIGHT, WORKSPACE_KEYS, WORKSPACE_TOOLS, contextual_hint,
                            grid_lines, guide_at, place_guide, radius_at, radius_handle, rotation_handle, ruler_scale,
                            scale_from_corner, segment_measurement, stretch_factor)
@@ -904,6 +904,8 @@ class Canvas(SheetView):
                 draw_contours(scene, model.drawn_paths(shape), pen(color, shape.line_width_mm))
             else:
                 draw_contours(scene, shape.paths(), line, fill)
+        for shape in editor.preview():
+            draw_contours(scene, shape.paths(), pen(PREVIEW_COLOR, self.px(1.5), dashed=True))
         if point_edit and len(selection) == 1:
             shape = project.shapes[selection[0]]
             if shape.kind in model.POINT_EDIT_KINDS and not path_edit.editable(shape) and model.shown(project, shape):
@@ -2098,6 +2100,50 @@ class Design(QWidget):
         row.addWidget(self.selection_divider)
         return ribbon
 
+    def path_operation_commands(self, parent):
+        """Weld, Subtract and Intersect, with the other path operations in a
+        More menu, while two or more shapes are selected."""
+        inline = QWidget()
+        row = QHBoxLayout(inline)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(4)
+        self.path_buttons = {}
+        for name in design_tools.TOOLBAR_PATH_OPERATIONS:
+            widget = QToolButton(text=name)
+            widget.setProperty("role", "designRibbon")
+            widget.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+            widget.clicked.connect(lambda _checked=False, name=name: self.modify_shapes(name))
+            self.path_buttons[name] = widget
+            row.addWidget(widget)
+        more = QMenu(parent)
+        for name in model.PATH_OPERATIONS:
+            if name not in design_tools.TOOLBAR_PATH_OPERATIONS:
+                more.addAction(name, lambda name=name: self.modify_shapes(name))
+        more_button = QToolButton(text="More", popupMode=QToolButton.ToolButtonPopupMode.InstantPopup)
+        more_button.setProperty("role", "compactMenu")
+        more_button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        more_button.setAccessibleName("More path operations")
+        more_button.setMenu(more)
+        row.addWidget(more_button)
+        compact = QMenu(parent)
+        for name in model.PATH_OPERATIONS:
+            compact.addAction(name, lambda name=name: self.modify_shapes(name))
+        overflow = QToolButton(text="Path", popupMode=QToolButton.ToolButtonPopupMode.InstantPopup)
+        overflow.setProperty("role", "compactMenu")
+        overflow.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        overflow.setAccessibleName("Path operations")
+        overflow.setMenu(compact)
+        self.adaptive_paths = AdaptiveCommands(inline, overflow)
+        self.path_tools = QWidget()
+        self.path_tools.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Preferred)
+        box = QHBoxLayout(self.path_tools)
+        box.setContentsMargins(0, 0, 0, 0)
+        box.setSpacing(4)
+        box.addWidget(design_divider(vertical=True))
+        box.addWidget(self.adaptive_paths)
+        self.path_tools.hide()
+        return self.path_tools
+
     def tool_options_bar(self):
         options, row = bar(self, (6, 4, 12, 4), name="designToolOptions")
         options.setAccessibleName("Tool options")
@@ -2151,6 +2197,7 @@ class Design(QWidget):
         overflow.setMenu(menu)
         self.adaptive_selection = AdaptiveCommands(inline, overflow)
         selected.addWidget(self.adaptive_selection)
+        selected.addWidget(self.path_operation_commands(options))
         selected.addWidget(self.trace_ribbon_button)
         selected.addWidget(self.edit_text_ribbon_button)
         row.addWidget(self.selection_tools)
@@ -3034,8 +3081,8 @@ class Design(QWidget):
         self.copy_gap = advanced.number("Distance (mm)", 2, 0, 1000, 0.5, 2)
         self.copy_angle = advanced.number("Direction (°)", 0, -360, 360, 15, 1)
         self.copy_angle.setToolTip("0° to the right, 90° downward.")
-        self.direction_button = self.dock_button("Replicate in Direction", lambda: self.apply_transform(
-            transforms.replicate_direction, self.copies.value(), self.copy_gap.value(), self.copy_angle.value()))
+        self.direction_button = self.dock_button("Replicate in Direction",
+                                                 lambda: self.apply_replicate("direction"))
         panel.row(self.direction_button)
         bodies["direction"] = self.gather_body(panel, start)
 
@@ -3058,8 +3105,25 @@ class Design(QWidget):
 
         self.replicate_method.currentIndexChanged.connect(lambda _index: show_method())
         show_method()
+        self.replicate_preview = self.preview_check(panel, (
+            self.replicate_method, self.replicate_gap, self.replicate_preset, self.columns, self.rows, self.x_gap,
+            self.y_gap, self.copies, self.copy_gap, self.copy_angle, self.path_copies, self.path_rotate))
+
+    def preview_check(self, panel, fields):
+        """The window's "Show preview" box; any change to `fields` redraws the
+        dashed preview of the result."""
+        form = panel.form()
+        check = form.check(design_tools.PREVIEW_LABEL, True, self.canvas.redraw)
+        for field in fields:
+            signal = (field.toggled if isinstance(field, QAbstractButton) else
+                      field.currentIndexChanged if isinstance(field, QComboBox) else field.valueChanged)
+            signal.connect(lambda *_: self.canvas.redraw())
+        return check
 
     def modify_panel(self, panel):
+        self.modify_hint = styled_label(design_tools.PATH_OPERATION_HINT, role="caption")
+        self.modify_hint.setWordWrap(True)
+        panel.layout_.addWidget(self.modify_hint)
         self.modify_buttons = {}
         labels = (*model.PATH_OPERATIONS, "Detach Lines")
         made = self.text_button_row(panel, *(
@@ -3074,6 +3138,7 @@ class Design(QWidget):
         self.offset_button = self.dock_button("Apply Offset", self.offset_from_panel)
         self.internal_offset_button = self.dock_button("Internal Offset", lambda: self.offset_from_panel(internal=True))
         panel.row(self.offset_button, self.internal_offset_button)
+        self.offset_preview = self.preview_check(panel, (self.offset_distance, self.offset_join))
 
     @staticmethod
     def hidden_until_image(panel, hint):
@@ -3162,6 +3227,7 @@ class Design(QWidget):
         self.nest_padding = form.number("Padding (mm)", 1, 0, 50, 0.5, 2)
         self.nest_button = self.dock_button("Nest", self.nest_selection)
         panel.row(self.nest_button)
+        self.nest_preview = self.preview_check(panel, (self.nest_area, self.nest_rotations, self.nest_padding))
 
     def grid_panel(self, panel):
         form = panel.form()
@@ -3219,30 +3285,106 @@ class Design(QWidget):
         """The area the cutter can reach on this page: Studio's cut area."""
         return transforms.cut_area(self.project, self.device)
 
+    def operation_call(self, key):
+        """The operation a window applies with its current settings, as
+        (function, args, kwargs) taking (shapes, selection) first. Apply and
+        the canvas preview both run it, so the preview shows the result."""
+        if key == "offset":
+            return model.offset_copies, (self.offset_distance.value(), self.offset_join.currentData()), {}
+        if key == "nesting":
+            return transforms.nest_selection, (self.nest_area.currentData(), self.cut_area()), {
+                "padding": self.nest_padding.value(), "rotations": self.nest_rotations.currentData()}
+        return self.replicate_call(self.replicate_method.currentData()) if key == "replicate" else None
+
+    def replicate_call(self, method):
+        if method == "preset":
+            label = self.replicate_preset.currentData()
+            if label == "Fill Page":
+                return transforms.fill_page, (self.cut_area(), self.replicate_gap.value()), {}
+            return transforms.replicate_preset, (label, self.replicate_gap.value()), {}
+        if method == "grid":
+            return model.replicate, (self.columns.value(), self.rows.value(), self.x_gap.value(),
+                                     self.y_gap.value()), {}
+        if method == "direction":
+            return transforms.replicate_direction, (self.copies.value(), self.copy_gap.value(),
+                                                    self.copy_angle.value()), {}
+        selection = self.selection()
+        if len(selection) < 2:
+            return None
+        return transforms.along_path, (self.path_index(selection), self.path_copies.value()), {
+            "rotate": self.path_rotate.isChecked()}
+
+    def path_index(self, selection):
+        return self.canvas.last_selected if self.canvas.last_selected in selection else selection[-1]
+
+    def preview_state(self):
+        """What the open Offset, Replicate or Nest window would run now, or None."""
+        key = self.dock.current_key()
+        check = {"offset": "offset_preview", "replicate": "replicate_preview", "nesting": "nest_preview"}.get(key)
+        window = self.dock.window(key) if check else None
+        selection = tuple(self.selection())
+        if not (window and window.isVisible() and getattr(self, check).isChecked() and selection):
+            return None
+        call = self.operation_call(key)
+        return None if call is None else (key, call, selection)
+
+    def hold_preview(self):
+        """Called before Apply: once it changes the design, show no preview
+        until a setting or the selection changes."""
+        self._preview_armed = self.project.shapes
+
+    def preview(self):
+        """The shapes the open Offset, Replicate or Nest window would add or
+        move, drawn dashed on the canvas. Never part of the project."""
+        state = self.preview_state()
+        if state is None:
+            return ()
+        shapes = self.project.shapes
+        armed = getattr(self, "_preview_armed", None)
+        if armed is not None:
+            self._preview_armed = None
+            if armed is not shapes:
+                self._preview_hold = (shapes, state)
+        hold = getattr(self, "_preview_hold", None)
+        if hold and hold[0] is shapes and hold[1] == state:
+            return ()
+        key, call, selection = state
+        cached = getattr(self, "_preview_cache", None)
+        if cached and cached[0] is shapes and cached[1] == state:
+            return cached[2]
+        function, args, kwargs = call
+        try:
+            made = model.preview_shapes(shapes, model.operation_shapes(function(shapes, selection, *args, **kwargs)))
+        except ValueError:
+            made = ()
+        self._preview_cache = (shapes, state, made)
+        return made
+
     def apply_replicate_preset(self):
-        label = self.replicate_preset.currentData()
-        if label == "Fill Page":
-            self.apply_transform(transforms.fill_page, self.cut_area(), self.replicate_gap.value())
-        else:
-            self.apply_transform(transforms.replicate_preset, label, self.replicate_gap.value())
+        self.apply_replicate("preset")
+
+    def apply_replicate(self, method):
+        function, args, kwargs = self.replicate_call(method)
+        self.hold_preview()
+        self.apply_transform(function, *args, **kwargs)
 
     def place_on_path(self):
         selection = self.selection()
         if len(selection) < 2:
             self.message("Select the object to place and the path to place it on (the path last).")
             return
-        path_index = self.canvas.last_selected if self.canvas.last_selected in selection else selection[-1]
-        self.apply_transform(transforms.along_path, path_index, self.path_copies.value(),
+        self.hold_preview()
+        self.apply_transform(transforms.along_path, self.path_index(selection), self.path_copies.value(),
                              rotate=self.path_rotate.isChecked())
 
     def nest_selection(self):
+        function, args, kwargs = self.operation_call("nesting")
         try:
-            out, placed, left = transforms.nest_selection(
-                self.project.shapes, self.selection(), self.nest_area.currentData(), self.cut_area(),
-                padding=self.nest_padding.value(), rotations=self.nest_rotations.currentData())
+            out, placed, left = function(self.project.shapes, self.selection(), *args, **kwargs)
         except ValueError as error:
             self.message(str(error))
             return
+        self.hold_preview()
         self.commit_shapes(out, placed)
         self.message(transforms.nest_report(placed, left))
 
@@ -3751,11 +3893,12 @@ class Design(QWidget):
 
     def offset_from_panel(self, internal=False):
         try:
-            shapes, made = model.offset_copies(self.project.shapes, self.selection(), self.offset_distance.value(),
-                                               self.offset_join.currentData(), internal=internal)
+            function, args, kwargs = self.operation_call("offset")
+            shapes, made = function(self.project.shapes, self.selection(), *args, internal=internal, **kwargs)
         except ValueError as error:
             self.message(str(error))
         else:
+            self.hold_preview()
             self.commit_shapes(shapes, made)
 
     def modify_shapes(self, operation):
@@ -4371,7 +4514,12 @@ class Design(QWidget):
         self.offset_button.setEnabled(bool(closed))
         self.replicate_button.setEnabled(bool(indices))
         for name, command in self.modify_buttons.items():
-            command.setEnabled(len(indices) >= (1 if name in ("Release Compound Path", "Detach Lines") else 2))
+            usable = len(indices) >= (1 if name in design_tools.SINGLE_SHAPE_OPERATIONS else 2)
+            command.setEnabled(usable)
+            command.setToolTip("" if usable else design_tools.path_operation_need(name))
+        self.modify_hint.setVisible(len(indices) < 2)
+        self.path_tools.setVisible(len(indices) >= 2)
+        self.adaptive_paths.updateGeometry()
         self.origin_grid.setEnabled(bool(indices))
         for widget in (*self.rotate_buttons.values(), self.rotate_by_button, *self.scale_buttons.values(),
                        self.scale_button, self.shear_button, *self.shear_buttons.values(), self.move_by_button,
@@ -4477,7 +4625,7 @@ class Design(QWidget):
         self.measured()
         self.group_button.setEnabled(units > 1)
         any_grouped = any(shapes[i].group for i in indices)
-        show_selection_bar = units > 1 or any_grouped or can_trace or is_text
+        show_selection_bar = units > 1 or any_grouped or can_trace or is_text or len(indices) >= 2
         self.selection_divider.setVisible(True)
         self.selection_tools.setVisible(show_selection_bar)
         self.group_ribbon_button.setVisible(units > 1)
@@ -4998,6 +5146,7 @@ class Design(QWidget):
         self.commit_shapes(model.group_selection(shapes, selection, release=release), members)
 
     def replicate_from_panel(self):
+        self.hold_preview()
         error = self.replicate(self.columns.value(), self.rows.value(), self.x_gap.value(), self.y_gap.value())
         if error:
             self.message(error)

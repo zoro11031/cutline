@@ -219,6 +219,34 @@ class TestEditorModel(unittest.TestCase):
                 result, _ = editor_model.offset_copies((shape,), (0,), distance, internal=True)
                 self.assertEqual(editor_model.bounds((result[1],)), editor_model.geometry.Rect(32, 42, 16, 6))
 
+    def test_preview_shapes_are_what_an_operation_adds_or_moves(self):
+        from cutline import transforms
+        shapes = (editor_model.Shape("Rectangle", 30, 40, 20, 10), editor_model.Shape("Ellipse", 80, 40, 20, 20))
+        cases = {
+            "offset adds": (editor_model.offset_copies(shapes, (0,), 2.0), 1),
+            "grid adds": (editor_model.replicate(shapes, (0,), 2, 2, 1, 1), 3),
+            "nest moves": (transforms.nest_selection(shapes, (0, 1), "cut", (0, 0, 200, 200)), None),
+        }
+        for name, (result, count) in cases.items():
+            with self.subTest(name):
+                after = editor_model.operation_shapes(result)
+                made = editor_model.preview_shapes(shapes, after)
+                self.assertTrue(made)
+                self.assertTrue(all(shape in after for shape in made))
+                if count is not None:
+                    self.assertEqual(made, after[len(shapes):])
+                    self.assertEqual(len(made), count)
+        self.assertEqual(editor_model.preview_shapes(shapes, shapes), (), "nothing changed, nothing to preview")
+        self.assertEqual(editor_model.preview_shapes(shapes, tuple(replace(s) for s in shapes)), (),
+                         "an equal copy is not a change")
+
+    def test_operation_shapes_reads_every_result_form(self):
+        shapes = (editor_model.Shape("Rectangle"),)
+        self.assertEqual(editor_model.operation_shapes(shapes), shapes)
+        self.assertEqual(editor_model.operation_shapes((shapes, (0,))), shapes)
+        self.assertEqual(editor_model.operation_shapes((shapes, (0,), ())), shapes)
+        self.assertEqual(editor_model.operation_shapes(()), ())
+
     def test_offset_copies_needs_a_closed_shape(self):
         with self.assertRaisesRegex(ValueError, "Select a closed shape"):
             editor_model.offset_copies((editor_model.Shape("Line"),), (0,), 2.0)
