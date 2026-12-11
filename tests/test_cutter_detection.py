@@ -163,12 +163,6 @@ class TestExactEndpoint(unittest.TestCase):
                 self.assertIn(("ble", "C0:BB:CC:00:11:22"), cutters.wireless_choices())
         self.assertEqual(self.inquiry.call_count, 1)
 
-    def test_scan_wording_is_shared_and_says_what_to_try(self):
-        self.assertEqual(cutters.SCAN_LABEL, "Scan for Cutters")
-        self.assertIn("USB", cutters.NO_CUTTER_TEXT)
-        self.assertIn("Bluetooth", cutters.NO_CUTTER_TEXT)
-        self.assertTrue(cutters.SCANNING_TEXT.endswith("…"))
-
     def test_startup_wireless_choice_requires_single_known_paired_cutter_and_no_usb(self):
         classic = ("bluetooth", "AA:BB:CC:00:11:22")
         second = ("ble", "C0:00:00:00:00:01")

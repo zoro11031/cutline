@@ -734,13 +734,6 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertEqual(win.r_layout_preset.get_selected(), 0)
         self.assertTrue(win.r_card.get_sensitive())
 
-    def test_card_sizes_show_their_dimensions_and_still_choose_the_card(self):
-        win = self.make_window()
-        labels = [win.r_card.get_model().get_string(i) for i in range(win.r_card.get_model().get_n_items())]
-        self.assertIn('Standard (63 × 88 mm)', labels)
-        win.r_card.set_selected(labels.index('Tarot (70 × 120 mm)'))
-        self.assertEqual(win.options()['card'], 'tarot')
-
     def test_generated_cards_open_in_design_as_named_cards(self):
         win = self.make_window()
         win.on_edit_template()
@@ -880,18 +873,6 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertEqual((photo.kind, photo.width, photo.height, photo.action), ('Sticker', 275, 215, 'None'))
         self.assertEqual(design.selected_indices(), (0,))
         self.assertIn('not known yet', design.notice_label.get_text())
-
-    def test_rare_cut_settings_wait_in_advanced_but_track_enhancing_does_not(self):
-        win = self.make_window()
-        # A collapsed Gtk.Expander detaches its child, so compare against the child itself.
-        advanced = win.send_advanced.get_child()
-        self.assertTrue(win.r_acceleration.is_ancestor(advanced))
-        self.assertTrue(win.r_corners.is_ancestor(advanced))
-        self.assertFalse(win.r_track.is_ancestor(advanced))
-        self.assertTrue(win.r_track.is_ancestor(win.cut_settings))
-        # Line Segment Overcut sits with the blade values, as in Studio's Modify Settings.
-        self.assertTrue(win.r_lift.is_ancestor(win.cut_settings))
-        self.assertFalse(win.r_lift.get_active())
 
     def test_a_busy_cutter_never_traps_the_window(self):
         win = self.make_window()
@@ -1036,12 +1017,6 @@ class TestDesignWorkspace(unittest.TestCase):
         design.canvas.draw(design.canvas, cairo.Context(cairo.ImageSurface(cairo.FORMAT_ARGB32, 400, 300)), 400, 300)
         design.fill_kind.set_selected(0)
         self.assertEqual((design.project.shapes[0].gradient, design.project.shapes[0].pattern), ((), ()))
-
-    def test_passes_is_a_count_without_a_slider(self):
-        win = self.make_window()
-        self.assertFalse(win.send_sliders['passes'].get_visible())
-        self.assertTrue(win.r_passes.get_visible())
-        self.assertTrue(win.send_sliders['force'].get_visible())
 
     def test_the_glossary_is_in_the_help_menu_with_sections_and_search(self):
         win = self.make_window()

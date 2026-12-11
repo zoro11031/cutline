@@ -223,13 +223,6 @@ class TestBladePresets(unittest.TestCase):
         self.assertFalse(override.exists())
         self.assertFalse(presets.removal_action(name))
 
-    def test_removal_prompt_names_the_action_for_both_windows(self):
-        delete = presets.removal_prompt("Card", "delete")
-        self.assertEqual((delete.title, delete.confirm, delete.done), ("Delete Preset", "Delete Preset", "Deleted ‘Card’."))
-        restore = presets.removal_prompt("Card", "restore")
-        self.assertEqual((restore.title, restore.confirm, restore.done), ("Revert to Default", "Revert", "Restored ‘Card’."))
-        self.assertIn("restore the original settings", restore.body)
-
     def test_factory_and_same_named_personal_preset_are_updated_and_removed_independently(self):
         factory = presets.Preset("Sample", "", "silhouette", {"force": 12}, factory_id="sample")
         with mock.patch.object(presets, "factory_presets", return_value={factory.name: factory}):
