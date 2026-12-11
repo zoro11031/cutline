@@ -64,6 +64,11 @@ Silhouette Card Maker is credited for its layouts and guides.
   committing code changes. The suite and assertion audit must run offline
   without a cutter or guest. Toolkit tests must skip cleanly if Qt or GTK
   is missing.
+- Write a test only for something that can break: a cut, a file, a crash,
+  or the interface itself (controls that overlap, misalign, get clipped, or
+  stop responding). Do not test which group a control sits in, its label,
+  its tooltip, or help text. Moving or renaming a control means fixing the
+  tests it breaks, not adding new ones.
 - For a new guard, test both answers in `tests/test_discrimination.py`. For
   a new refusal or warning, add a firing case in `tests/test_guards.py` and
   verify it fails when the guard is broken.

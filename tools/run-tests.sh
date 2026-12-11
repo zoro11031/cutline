@@ -10,11 +10,7 @@ if [ -z "${CUTLINE_CONFIG}" ]; then
     trap 'rm -rf "${scratch}"' EXIT
     export CUTLINE_CONFIG="${scratch}/config" CUTLINE_TEMPLATES="${scratch}/templates"
 fi
-python3 -m unittest discover -s tests -t . -v "$@"
-
-# Then check the suite is not lying about its own coverage: a test that
-# asserts nothing passes unconditionally, usually because a loop it was
-# built around iterated zero times. Outside the suite because as a test it
-# would discover itself and recurse.
-echo
-./tools/audit_tests.py
+# One pass: the suite runs under the assertion audit, which also reports any
+# test that passes without asserting anything (usually a loop that iterated
+# zero times). Arguments: -k PATTERN to run only matching tests.
+./tools/audit_tests.py "$@"

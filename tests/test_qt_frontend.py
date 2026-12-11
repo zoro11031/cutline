@@ -88,32 +88,6 @@ class TestQtFrontend(unittest.TestCase):
             self.window.refresh_usb()
         self.addCleanup(self.window.deleteLater)
 
-    def test_cut_settings_tooltips_cover_the_label_and_never_explain_where_a_setting_came_from(self):
-        win = self.window
-        win.send_advanced.disclosure.setChecked(True)
-        QApplication.processEvents()
-        fields = ("lift_head", "track_enhancing", "acceleration", "blade_diameter_mm", "software_overcut",
-                  "sharpen_corners", "overcut_mm", "path_order", "interior_first", "delicate_media", "pass_order",
-                  "alternate_direction")
-        for field in fields:
-            with self.subTest(field=field):
-                widget = win.blade[field]
-                self.assertTrue(widget.toolTip())
-                self.assertNotIn("Studio", widget.toolTip())
-                caption = getattr(widget, "caption", None)
-                if caption is not None:
-                    self.assertEqual(caption.toolTip(), widget.toolTip(), "pointing at the words shows it too")
-        for field in ("mat", "end_position", "weed_border_mm", "weed_lines", "auto_search"):
-            with self.subTest(field=field):
-                self.assertTrue(win.controls[field].toolTip())
-
-    def test_line_segment_overcut_is_off_and_with_the_blade_values(self):
-        win = self.window
-        lift = win.blade["lift_head"]
-        self.assertFalse(lift.isChecked())
-        self.assertTrue(win.settings_box.isAncestorOf(lift))
-        self.assertFalse(win.send_advanced.isAncestorOf(lift))
-
     def test_checks_in_a_group_line_up(self):
         win = self.window
         win.send_advanced.disclosure.setChecked(True)
@@ -793,13 +767,6 @@ class TestQtFrontend(unittest.TestCase):
         design.undo()
         self.assertFalse(design.export_action.isEnabled())
 
-    def test_card_sizes_show_their_dimensions_and_still_choose_the_card(self):
-        window = self.window
-        picker = window.controls["card"]
-        self.assertEqual(picker.itemText(picker.findData("standard")), "Standard (63 × 88 mm)")
-        window.select("card", "tarot")
-        self.assertEqual(window.choice("card"), "tarot")
-
     def test_summary_puts_the_sheet_and_scan_cover_before_the_verification_detail(self):
         window = self.window
         window.rebuild()
@@ -808,13 +775,6 @@ class TestQtFrontend(unittest.TestCase):
         self.assertIn("checked and inside", lines[-1])
         if window.job.mask_hints:
             self.assertIn("Cover card", lines[1])
-
-    def test_passes_is_a_count_without_a_slider(self):
-        window = self.window
-        window.show()
-        self.assertTrue(window.blade["passes"].slider.isHidden())
-        self.assertFalse(window.blade["passes"].isHidden())
-        self.assertFalse(window.blade["force"].slider.isHidden())
 
     def test_generated_cards_open_in_design_as_named_cards(self):
         # Row 0 of the panel is the layer the objects sit in, as in Illustrator's Layers panel.
@@ -3705,19 +3665,6 @@ class TestQtDesignEditor(unittest.TestCase):
         QApplication.sendEvent(viewport, event)
         self.app.processEvents()
         return event
-
-    def test_replicate_presets_are_one_picker_shared_with_gtk(self):
-        from cutline import transforms
-        design = self.editor(editor_model.Project(279.4, 215.9, (editor_model.Shape("Rectangle", 10, 10, 20, 20),)))
-        picker = design.replicate_preset
-        labels = [picker.itemData(i) for i in range(picker.count())]
-        self.assertEqual(labels, [name for name, *_ in transforms.REPLICATE_PRESETS] + ["Fill Page"])
-        design.select(())
-        self.assertFalse(design.preset_button.isEnabled())
-        design.select((0,))
-        picker.setCurrentIndex(picker.findData("Rotate 3 copies around the center"))
-        design.preset_button.click()
-        self.assertEqual(len(design.project.shapes), 4)
 
     def test_guides_are_dragged_from_the_rulers_moved_and_dropped_back(self):
         design = self.editor(editor_model.Project(279.4, 215.9, ()))

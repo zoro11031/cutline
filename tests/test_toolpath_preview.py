@@ -421,11 +421,5 @@ class TestPointOvercut(unittest.TestCase):
         self.assertEqual([c for c in preview.verify.decode(built.stream).commands if c.startswith("FF")], ["FF0,0,0"])
         self.assertEqual(path.overcuts, ())
 
-    def test_the_help_names_the_setting_and_the_corner_angle(self):
-        from cutline import desktop_help
-        self.assertIn("Point Overcut", desktop_help.TOOL_PATH_HELP["view"])
-        self.assertIn(f"{preview.OVERCUT_CORNER_DEGREES:g}°", desktop_help.TOOL_PATH_HELP["view"])
-
-
 if __name__ == "__main__":
     unittest.main()
