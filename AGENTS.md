@@ -67,7 +67,8 @@ Silhouette Card Maker is credited for its layouts and guides.
 - When windows change, regenerate and inspect screenshots with
   `python3 tools/capture_screenshots.py`.
 - Work on a branch, squash work in progress, fast-forward `main`, and delete
-  the branch. Commit as zoro11031. Use one commit per piece of work.
+  the branch. Commit as CircuitBoardGames or Claude. Use one commit per piece
+  of work.
 
 ## Releases
 
