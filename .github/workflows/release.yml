@@ -267,6 +267,38 @@ jobs:
             test -f "dist/$package" || { echo "Missing dist/$package"; ls dist; exit 1; }
           done
           test "$(ls dist | wc -l)" -eq 3 || { echo "Unexpected files:"; ls dist; exit 1; }
+      # Signing through SignPath Foundation runs once the project's SignPath settings exist: the
+      # repository variables SIGNPATH_ORGANIZATION_ID, SIGNPATH_PROJECT_SLUG and
+      # SIGNPATH_SIGNING_POLICY_SLUG, and the secret SIGNPATH_API_TOKEN. Until then the installer
+      # is published unsigned, as before.
+      - name: Hand the Windows installer to SignPath
+        id: unsigned
+        if: vars.SIGNPATH_ORGANIZATION_ID != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-unsigned
+          path: dist/Cutline-*-Windows-x86_64-Setup.exe
+          if-no-files-found: error
+      - name: Sign the Windows installer
+        if: vars.SIGNPATH_ORGANIZATION_ID != ''
+        uses: signpath/github-action-submit-signing-request@v1
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: signed
+      - name: Check the signature and publish the signed installer
+        if: vars.SIGNPATH_ORGANIZATION_ID != ''
+        run: |
+          sudo apt-get update && sudo apt-get install -y osslsigncode
+          version=${GITHUB_REF_NAME#v}
+          signed="signed/Cutline-$version-Windows-x86_64-Setup.exe"
+          test -f "$signed" || { echo "SignPath returned no $signed"; ls -R signed; exit 1; }
+          osslsigncode verify -in "$signed"
+          mv "$signed" dist/
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
