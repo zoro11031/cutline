@@ -49,12 +49,13 @@ BLADE_NUMBERS = (
     ("corner_start_mm", "Start Point Overcut (mm)", 0, 0.9, 0.1, 1),
     ("corner_end_mm", "End Point Overcut (mm)", 0, 0.9, 0.1, 1),
     ("overcut_mm", "Seam Overcut (mm)", 0, 1000, 0.1, 2),
-    ("light_passes", "Light passes", 0, graphtec.MAX_LIGHT_PASSES, 1, 0),
+    # In the same order as Force, Speed and Passes above them.
     ("light_force", "Light force", -1, 40, 1, 0),
     ("light_speed", "Light speed", -1, 30, 1, 0),
+    ("light_passes", "Light passes", 0, graphtec.MAX_LIGHT_PASSES, 1, 0),
 )
 # Staged passes: the first passes lighter, the rest at full settings.
-STAGE_NUMBERS = ("light_passes", "light_force", "light_speed")
+STAGE_NUMBERS = ("light_force", "light_speed", "light_passes")
 BLADE_SWITCHES = (
     ("lift_head", "Line Segment Overcut"), ("sharpen_corners", "Point Overcut"), ("track_enhancing", "Track Enhancing"),
     ("interior_first", "Sort Interior Contours First"), ("delicate_media", "Delicate Media Path"),
@@ -938,7 +939,8 @@ class Window(QMainWindow):
         QTimer.singleShot(0, self, self.refresh_usb)
         self.wireless_timer = QTimer(self)
         self.wireless_timer.timeout.connect(self.refresh_wireless)
-        self.wireless_timer.start(30000)
+        # Every 3 minutes: often enough to keep a held Bluetooth link open (it closes after 5 idle minutes).
+        self.wireless_timer.start(180000)
         QTimer.singleShot(0, self, self.refresh_wireless)
 
     def save_debug_log(self, path=None):
@@ -2929,7 +2931,7 @@ class Window(QMainWindow):
             return
         if self.link.currentData() != "auto":
             if not search and self.connection() == self.verified_wireless:
-                self.check_device()
+                self.check_device(quiet=True)
             return
         self.wireless_scanning = True
         self._update_scan_ui()
@@ -3169,7 +3171,9 @@ class Window(QMainWindow):
 
         self.tasks.run(lambda: cutters.discover_desktop(mode), done)
 
-    def check_device(self, pending="Reading cutter status…", *, endpoint=None):
+    def check_device(self, pending="Reading cutter status…", *, endpoint=None, quiet=False):
+        """Read the cutter's status. `quiet` is the periodic check that keeps the link open: it leaves
+        the window usable and the status line as it is until the answer comes."""
         original = self.connection()
         automatic = self.link.currentData() == "auto"
         connection = (*endpoint, None if automatic else original[2]) if endpoint else original
@@ -3178,10 +3182,11 @@ class Window(QMainWindow):
         if connection[0] != "auto" and not connection[1]:
             self.message("Select a Bluetooth cutter.")
             return
-        self.checking_status = True
-        self.update_enabled_fields()
-        self.set_cutter_status(pending)
-        self.refresh_send()
+        if not quiet:
+            self.checking_status = True
+            self.update_enabled_fields()
+            self.set_cutter_status(pending)
+            self.refresh_send()
 
         def work():
             with self.open_link(connection) as cutter:

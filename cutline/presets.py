@@ -37,6 +37,13 @@ class Preset:
 
 
 STARTING_NAME = "Silhouette starting point"
+SAVED_NOTE = "Your saved settings. Not marked as tested yet."
+# Notes earlier versions wrote into saved presets, in today's wording.
+_NOTE_WORDING = {
+    "Saved without a recorded test. Never cut as part of this project’s verification.": SAVED_NOTE,
+    "Never cut in this project.": "Not tested yet. Try it on a scrap first.",
+}
+
 DEFAULT_CUTTER = "Silhouette Cameo 4"
 
 # Keep former names usable by existing projects and command lines.
@@ -48,7 +55,7 @@ _LEGACY: tuple[Preset, ...] = (
         settings=dict(force=35, speed=25, depth=7, passes=4,
                       blade_diameter_mm=0.9,
                       sharpen_corners=False, media=135, acceleration=1),
-        note="Never cut in this project.",
+        note="Not tested yet. Try it on a scrap first.",
     ),
     Preset(
         name="330 gsm black-core",
@@ -57,7 +64,7 @@ _LEGACY: tuple[Preset, ...] = (
         settings=dict(force=35, speed=25, depth=7, passes=4,
                       blade_diameter_mm=0.9,
                       sharpen_corners=False, media=135, acceleration=1),
-        note="Never cut in this project.",
+        note="Not tested yet. Try it on a scrap first.",
     ),
     Preset(
         name="Coverstock (Silhouette)",
@@ -75,7 +82,7 @@ _LEGACY: tuple[Preset, ...] = (
         settings=dict(force=32, speed=2, depth=6, passes=2,
                       blade_diameter_mm=0.9, media=135,
                       acceleration=1),
-        note="Based on Studio’s cardstock settings. Never cut.",
+        note="Based on Studio’s cardstock settings. Not tested yet.",
     ),
     Preset(
         name="Cardstock (Silhouette)",
@@ -119,7 +126,7 @@ _LEGACY: tuple[Preset, ...] = (
         origin="derived",
         settings=dict(force=30, speed=1, passes=2, blade_diameter_mm=2.0,
                       media=135, acceleration=1),
-        note="Never cut in this project.",
+        note="Not tested yet. Try it on a scrap first.",
     ),
     Preset(
         name="Plain paper test",
@@ -240,7 +247,7 @@ def _parse_presets(paths):
             description=raw.get("description", ""),
             origin=raw.get("origin", "derived"),
             settings=raw.get("settings", {}),
-            note=raw.get("note", ""),
+            note=_NOTE_WORDING.get(raw.get("note", ""), raw.get("note", "")),
             factory_id=raw.get("factory_id", ""),
             factory_group=raw.get("factory_group", ""),
             factory_holder=raw.get("factory_holder"),
@@ -379,7 +386,7 @@ def save_blade_settings(name: str, *, force: int, speed: int, depth: int | None,
             preset = dataclasses.replace(preset, name=stored_name)
     return save(dataclasses.replace(
         preset, origin="derived", settings=settings, description="Settings you saved.",
-        note="Saved without a recorded test. Never cut as part of this project’s verification."))
+        note=SAVED_NOTE))
 
 
 def save_tested_settings(name, settings, cutter):
