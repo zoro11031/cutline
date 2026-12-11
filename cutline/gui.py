@@ -2189,10 +2189,17 @@ class Window(Adw.ApplicationWindow):
         blade.add(row)
         self.r_diameter = _spin("Tool Offset (mm)", 0, 2.3, 0.9, 0.05, 2)
         blade.add(self.r_diameter)
+        # The lowest value is "Blade's kerf": this holder cuts with the kerf saved for its blade.
+        # The line under the title says where the holder's kerf comes from.
+        self.r_kerf = _spin(KERF_NAMES["kerf"], KERF_FROM_BLADE, kerf_mod.MAX_WIDTH_MM, KERF_FROM_BLADE, 0.05, 2)
+        _special_value(self.r_kerf, KERF_FROM_BLADE, KERF_FROM_BLADE_TEXT)
+        self.r_kerf.set_tooltip_text(KERF_HELP["kerf"])
+        self.kerf_id = self.r_kerf.connect("notify::value", self.on_kerf)
+        blade.add(self.r_kerf)
         advanced.append(blade)
 
         # Each blade's own kerf, kept in the settings file. A tool holder cuts with its
-        # blade's unless Kerf in Cut Settings overrides it.
+        # blade's unless Kerf above overrides it.
         blade_kerf = Adw.PreferencesGroup(title=KERF_NAMES["blade_kerf"])
         self.blade_kerf_rows = {}
         for key, name in tooling.BLADE_TYPES.items():
@@ -2510,13 +2517,6 @@ class Window(Adw.ApplicationWindow):
         self.tool_picker_choices = ("",)
         self.tool_picker_id = self.r_tool_selection.connect("notify::selected", self.on_tool_selection)
         group.add(self.r_tool_selection)
-        # The lowest value is "Blade's kerf": this holder cuts with the kerf saved for its blade.
-        # The line under the title says where the holder's kerf comes from.
-        self.r_kerf = _spin(KERF_NAMES["kerf"], KERF_FROM_BLADE, kerf_mod.MAX_WIDTH_MM, KERF_FROM_BLADE, 0.05, 2)
-        _special_value(self.r_kerf, KERF_FROM_BLADE, KERF_FROM_BLADE_TEXT)
-        self.r_kerf.set_tooltip_text(KERF_HELP["kerf"])
-        self.kerf_id = self.r_kerf.connect("notify::value", self.on_kerf)
-        group.add(self.r_kerf)
         names = sorted(presets.all_presets())
         # Open on the material used last, when it still exists.
         last = config.load_settings().get("last_preset")

@@ -25,8 +25,8 @@ for the checks the tests repeat is in `tests/fixtures/stencilcraft/oracle/`.
   on the canvas merge the same whole design into the open one (below). Save As
   writes a `.stencilcraft` when the name ends in `.stencilcraft` (Qt offers it
   as a file type), with Design's grid and snap settings.
-- Send, Cut Settings: Kerf (mm) under Blade in both windows, and a Blade kerf
-  group in More Cut Options (one width per blade, corner join, corner limit).
+- Send, More Cut Options: Kerf (mm) in the Blade group in both windows, and a
+  Blade kerf group below it (one width per blade, corner join, corner limit).
   A document whose kerf applies to output sets Kerf (mm) for both tool holders.
 - Command line: `cutline import FILE.stencilcraft`, `cutline cut --from
   FILE.stencilcraft`, and `cutline export DESIGN OUT.stencilcraft` (from a
@@ -77,10 +77,10 @@ kerf moves it), while the document itself is cut in the order it was drawn.
 
 Kerf is a cut setting (2026-12-10), not a page setting. A tool holder cuts with:
 
-1. its own override, **Kerf (mm)** under Blade in Send's Cut Settings, when one
-   is set. 0 is no compensation, whatever the blade or a document says. The
+1. its own override, **Kerf (mm)** in the Blade group of Send's More Cut
+   Options, when one is set. 0 is no compensation, whatever the blade or a document says. The
    field's lowest value, "Blade's kerf", is no override;
-2. else the kerf saved for its blade, in the **Blade kerf** group of Advanced
+2. else the kerf saved for its blade, in the **Blade kerf** group of More Cut
    Options: one width per blade, every one 0 until set, kept in `settings.json`
    under `blade_kerf_mm`. The blade is the one chosen in Blade, else the one
    the cutter reports. A reported "Kraft blade" does not say 2 mm or 3 mm, so

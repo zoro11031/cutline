@@ -730,8 +730,14 @@ class Window(QMainWindow):
             _, label, low, high, step, decimals = next(row for row in BLADE_NUMBERS if row[0] == key)
             self.blade[key] = blade.number(label, low, low, high, step, decimals, self.rebuild,
                                            special_text=BLADE_VALUE_TEXT.get(key, ""))
+        # The lowest value is "Blade's kerf": this holder cuts with the kerf saved for its blade.
+        self.kerf_field = blade.number(KERF_NAMES["kerf"], KERF_FROM_BLADE, KERF_FROM_BLADE, kerf_mod.MAX_WIDTH_MM,
+                                       0.05, 2, self.change_kerf, special_text=KERF_FROM_BLADE_TEXT)
+        self.kerf_field.setAccessibleName(KERF_NAMES["kerf"])
+        self.kerf_field.setToolTip(KERF_HELP["kerf"])
+        self.kerf_note = blade.note()
         # Each blade's own kerf, kept in the settings file. A tool holder cuts with its
-        # blade's unless Kerf in Cut Settings overrides it.
+        # blade's unless Kerf above overrides it.
         blade_kerf = advanced.group(KERF_NAMES["blade_kerf"])
         self.blade_kerf_fields = {}
         for key, name in tooling.BLADE_TYPES.items():
@@ -816,12 +822,6 @@ class Window(QMainWindow):
         self.blade["holder"] = settings.holders(self.rebuild)
         self.tool_picker = settings.choice("Blade", (), changed=self.change_tool_selection)
         self.tool_picker.setToolTip("Choose the blade installed in this holder if detection is wrong.")
-        # The lowest value is "Blade's kerf": this holder cuts with the kerf saved for its blade.
-        self.kerf_field = settings.number(KERF_NAMES["kerf"], KERF_FROM_BLADE, KERF_FROM_BLADE, kerf_mod.MAX_WIDTH_MM,
-                                          0.05, 2, self.change_kerf, special_text=KERF_FROM_BLADE_TEXT)
-        self.kerf_field.setAccessibleName(KERF_NAMES["kerf"])
-        self.kerf_field.setToolTip(KERF_HELP["kerf"])
-        self.kerf_note = settings.note()
         self.choose(settings, "preset", "Material", sorted(presets.all_presets()), config.DEFAULT_PRESET,
                     self.load_preset)
         # One place to choose a material: where it comes from sits under the

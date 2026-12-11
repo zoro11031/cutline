@@ -178,9 +178,11 @@ to every job on this computer. The verifier subtracts it again before
 measuring, and tests check that it moves the whole sheet rather than growing
 across it.
 
-**Kerf** (2026-12-10) is a cut setting: Kerf (mm) under Blade, for each tool
-holder, and a kerf saved for each kind of blade in More Cut Options
-(`blade_kerf_mm` in the settings file). When the job is built, each object's
+**Kerf** (2026-12-10) is a cut setting in More Cut Options: Kerf (mm) in the
+Blade group, for each tool holder, and a kerf saved for each kind of blade
+(`blade_kerf_mm` in the settings file). Every kerf is 0 until set, so a cut
+follows the drawn lines as Silhouette Studio's does: Studio's material
+settings (the bundled `condition.csv` snapshot) have no kerf field. When the job is built, each object's
 closed contours are offset by half the kerf, outlines outward and holes
 inward, with Miter, Round or Bevel corners. Score lines, open lines and the
 generated card layout are never moved. Only imported files and Design's
