@@ -148,7 +148,7 @@ class TestOpeningAndSending(unittest.TestCase):
                          stencilcraft.print_cut_marks(100.0, 150.0))
         board_x, board_y = printed["board"][:2]
         self.assertEqual([(s.x - board_x, s.y - board_y) for s in project.shapes], [(10.0, 10.0), (70.0, 20.0)])
-        self.assertIn("never been cut-tested", notes)
+        self.assertIn("have not been tested on a cutter", notes)
         self.assertIn(stencilcraft.PRINT_CUT_MARK_FAULT, notes)
 
     def test_send_registers_against_stencilcraft_s_marks(self):
@@ -162,7 +162,7 @@ class TestOpeningAndSending(unittest.TestCase):
                          ["TB50,0", "TB99", "TB52,2", "TB51,120", "TB53,30", "TB55,1", "TB123,3465,2465,0,0"])
         # The first cut starts at the board's (10, 10), 12 mm into the sheet: (22, 22), sent (y, x).
         self.assertEqual(next(c for c in commands if c.startswith("M")), "M440,440")
-        self.assertTrue(any("never been cut-tested" in w for w in plan.warnings))
+        self.assertTrue(any("have not been tested on a cutter" in w for w in plan.warnings))
 
     def test_design_send_and_file_send_build_the_same_stream(self):
         project, _ = stencilcraft.to_project(DOC)
@@ -268,7 +268,7 @@ class TestSavingBack(unittest.TestCase):
         written, notes = stencilcraft.document(replace(self.project, registration=None))
         self.assertNotIn("registration_marks", written.get("board-setup", {}))
         self.assertEqual(written["board"], self.original["board"])
-        self.assertTrue(any("no longer set up for print and cut" in n for n in notes))
+        self.assertTrue(any("saved without print and cut" in n for n in notes))
 
     def test_save_as_opens_again_the_same(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -296,7 +296,7 @@ class TestTheDesignFileKeepsTheMarks(unittest.TestCase):
         self.assertEqual(sorted(document["registration"]), ["inset_mm", "length_mm", "pattern", "thickness_mm"])
         self.assertEqual(document["version"], 2)
 
-    def test_out_of_range_or_mislabelled_marks_are_refused(self):
+    def test_out_of_range_or_mislabeled_marks_are_refused(self):
         project, _ = stencilcraft.to_project(DOC)
         good = editor_model.project_document(project)
         for change in ({"square_mm": 6.5}, {"anchor": "middle"}, {"thickness_mm": 1.6}, {"inset_mm": -1}):

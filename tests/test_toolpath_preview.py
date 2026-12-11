@@ -400,10 +400,9 @@ class TestPointOvercut(unittest.TestCase):
         self.assertEqual(strokes[-8:], tuple(ticks), "after the cuts, so over them")
         self.assertEqual({(stroke.cut, stroke.starts_cut, stroke.color) for stroke in ticks},
                          {(True, False, preview.OVERCUT_COLOR)})
-        # The key has a row for them that says whose doing they are, and it switches them off alone.
+        # The key has a row for them, named as the setting is, and it switches them off alone.
         rows = {row[3]: row for row in path.legend()}
-        self.assertEqual(rows["overcut"][:3], (preview.OVERCUT_COLOR,
-                                               "Point Overcut, made by the cutter (from the setting)", False))
+        self.assertEqual(rows["overcut"][:3], (preview.OVERCUT_COLOR, "Point Overcut", False))
         shown = len(preview.frame(strokes, path.total_mm))
         self.assertEqual(shown - len(preview.frame(strokes, path.total_mm, hidden={"overcut"})), 8)
         # Before the tool reaches the first corner none is drawn; just past it, that corner's two.
@@ -422,7 +421,7 @@ class TestPointOvercut(unittest.TestCase):
         self.assertEqual([c for c in preview.verify.decode(built.stream).commands if c.startswith("FF")], ["FF0,0,0"])
         self.assertEqual(path.overcuts, ())
 
-    def test_the_help_says_the_extensions_are_drawn_from_the_setting(self):
+    def test_the_help_names_the_setting_and_the_corner_angle(self):
         from cutline import desktop_help
         self.assertIn("Point Overcut", desktop_help.TOOL_PATH_HELP["view"])
         self.assertIn(f"{preview.OVERCUT_CORNER_DEGREES:g}°", desktop_help.TOOL_PATH_HELP["view"])

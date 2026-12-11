@@ -295,7 +295,7 @@ class ToolPath:
             rows = [(_ramp(0), f"Cuts, first to last ({self.cuts})", RAMP, "cuts")]
         if self.overcuts:
             # Said in the row: these are not moves the job sends.
-            rows.append((OVERCUT_COLOR, "Point Overcut, made by the cutter (from the setting)", False, "overcut"))
+            rows.append((OVERCUT_COLOR, "Point Overcut", False, "overcut"))
         if self.travel_mm:
             rows.append((TRAVEL_COLOR, "Travel, tool up", True, "travel"))
         rows += [(HEAD_COLOR, "Tool, blade down", MARKER_DOWN, None), (LIFTED_HEAD_COLOR, "Tool, lifted", MARKER_UP, None)]

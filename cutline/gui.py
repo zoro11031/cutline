@@ -49,8 +49,8 @@ from . import send_sections  # noqa: E402
 from .design_tools import zoom_percent  # noqa: E402
 from .desktop_help import (BLADE_VALUE_TEXT, CALIBRATE, CONTROL_HELP, CUT_PROBLEMS, CUT_SETTINGS,  # noqa: E402
                            DIAL_IN, MACHINE_CALIBRATION, OPEN_SHEET, QUIT_BUSY, REGISTRATION_PROBLEM,
-                           TOOL_PATH_HELP, WEED_VISIBILITY_HELP, AFTER_CUTTING, GROUP_HELP, SETTINGS_GUIDE,
-                           SETTINGS_GUIDE_TITLE, CONNECTION_HELP)
+                           TOOL_PATH_HELP, WEED_VISIBILITY_HELP, AFTER_CUTTING, GROUP_HELP, GLOSSARY_TITLE,
+                           CONNECTION_HELP)
 from .editor_canvas import DesignCanvas, draw_feed_arrow  # noqa: E402
 from .gtk_controls import (choose_inkscape_page, disclosure, menu_item, protect_settings_wheel, save_file, workspace_header,  # noqa: E402
                            workspace_tools, zoom_controls)
@@ -1132,7 +1132,7 @@ class Window(Adw.ApplicationWindow):
         self.last_send_tab = "cut"
         self.holder_state = HolderSettings()
         self.kerf_state = KerfState()
-        self.blade_kerf_table = config.blade_kerf()      # each blade's kerf, edited in Advanced Options
+        self.blade_kerf_table = config.blade_kerf()      # each blade's kerf, edited in More Cut Options
         self.kerf_built = {}                             # the holders' kerf the last job was built with
         self.guide = starting_guide.Guide(config.CONFIG_DIR / "material-test.json")
         self._suppress = True        # don't rebuild while constructing rows
@@ -1356,7 +1356,7 @@ class Window(Adw.ApplicationWindow):
         hardware("Calibrate Cutter…", "cutter-calibration", self.open_machine_calibration)
         help_menu = Gio.Menu()
         command(help_menu, "Setup Guide", "setup-guide", self.show_setup_guide)
-        command(help_menu, SETTINGS_GUIDE_TITLE, "settings-guide", self.show_settings_guide)
+        command(help_menu, GLOSSARY_TITLE, "glossary", self.show_glossary)
         command(help_menu, "Troubleshoot a Cut…", "troubleshoot-cut", self.troubleshoot_cut)
         command(help_menu, "Save Debug Log…", "save-debug-log", self.save_debug_log)
         command(help_menu, "Save Cutter Commands…", "save-cutter-commands", self.on_dump)
@@ -1829,26 +1829,13 @@ class Window(Adw.ApplicationWindow):
         else:
             dialog.send_button.remove_css_class("suggested-action")
 
-    def show_settings_guide(self, *_args):
-        """Help > Cut Settings Explained: every cut setting, defined, by the group it sits in."""
-        dialog = Adw.Dialog(title=SETTINGS_GUIDE_TITLE, content_width=560, content_height=640)
-        view = Adw.ToolbarView()
-        view.add_top_bar(Adw.HeaderBar())
-        scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, vexpand=True)
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18,
-                      margin_start=12, margin_end=12, margin_top=12, margin_bottom=18)
-        for section, entries in SETTINGS_GUIDE:
-            group = Adw.PreferencesGroup(title=section)
-            for term, text in entries:
-                row = Adw.ActionRow(title=term, subtitle=text)
-                row.set_subtitle_lines(0)
-                group.add(row)
-            box.append(group)
-        scroll.set_child(box)
-        view.set_content(scroll)
-        dialog.set_child(view)
-        dialog.present(self)
-        return dialog
+    def show_glossary(self, *_args):
+        """Help > Glossary: one window for Send and Design, kept while Cutline is open."""
+        from .gtk_glossary import Glossary
+        if getattr(self, "glossary", None) is None:
+            self.glossary = Glossary()
+        self.glossary.present(self)
+        return self.glossary
 
     def troubleshoot_cut(self, symptom=None, *_args):
         problems = tuple(CUT_PROBLEMS)
@@ -2194,9 +2181,6 @@ class Window(Adw.ApplicationWindow):
 
     def add_advanced_cut_settings(self, advanced):
         """Blade, Overcut and Cut Order, the first groups of More Cut Options."""
-        guide = Gtk.Button(label="What do these settings do?", halign=Gtk.Align.START)
-        guide.connect("clicked", lambda *_: self.show_settings_guide())
-        advanced.append(guide)
         blade = Adw.PreferencesGroup(title="Blade", description=GROUP_HELP["Blade"])
         self.send_sliders, self.send_rows = getattr(self, "send_sliders", {}), getattr(self, "send_rows", {})
         row, self.r_acceleration, slider = self._slider_row("acceleration", "Acceleration", -1, 3, -1,

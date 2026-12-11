@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest import mock
 
-from cutline import actions, cli, corner_test, cutters, editor_model, job, materials, path_edit, presets, sticker_trace, transport
+from cutline import actions, cli, desktop_help, corner_test, cutters, editor_model, job, materials, path_edit, presets, sticker_trace, transport
 from tests.test_vector_editing import compound_project
 from tests.test_sticker_print import make_image
 
@@ -215,6 +215,22 @@ class TestQtFrontend(unittest.TestCase):
             dialog.copy_button.click()
             self.assertEqual(dialog.copy_button.text(), "Copied")
             dialog.close()
+
+    def test_design_windows_open_at_their_content_size_and_never_past_the_screen(self):
+        from PySide6.QtWidgets import QScrollArea
+        window = self.window
+        window.open_design()
+        design = window.design
+        for key in ("offset", "replicate", "nesting", "page"):
+            with self.subTest(key=key):
+                design.dock.open(key)
+                dialog = design.dock.window(key)
+                content = dialog.findChild(QScrollArea).widget().sizeHint()
+                room = dialog.screen().availableGeometry().height()
+                self.assertGreaterEqual(dialog.width(), content.width(), "never narrower than its content")
+                self.assertLessEqual(dialog.height(), room, "never taller than the screen")
+                self.assertGreaterEqual(dialog.height(), min(content.height(), room - 60), "tall enough to show it")
+                dialog.reject()
 
     def test_offset_replicate_and_nest_preview_the_result_until_applied(self):
         window = self.window
@@ -966,13 +982,33 @@ class TestQtFrontend(unittest.TestCase):
         self.assertEqual(list(window.group_rows), ["Kiss Cut", "Die Cut"])
         self.assertEqual(window.job.blocked, [])
 
+    def test_the_glossary_is_in_the_help_menu_with_sections_and_search(self):
+        from PySide6.QtWidgets import QPushButton
+        window = self.window
+        help_menu = next(action.menu() for action in window.menu_bar.actions() if action.text() == "&Help")
+        self.assertIn("Glossary", [action.text() for action in help_menu.actions()])
+        self.assertNotIn("What do these settings do?", [b.text() for b in window.findChildren(QPushButton)],
+                         "the glossary is only in the Help menu")
+        glossary = window.show_glossary()
+        self.assertIs(window.show_glossary(), glossary, "one window, kept")
+        names = lambda: [glossary.sections.item(i).text() for i in range(glossary.sections.count())]
+        self.assertEqual(names(), [section for section, _ in desktop_help.GLOSSARY])
+        glossary.sections.setCurrentRow(names().index("Blade Kerf"))
+        self.assertEqual([section for section, _ in glossary.shown()], ["Blade Kerf"])
+        glossary.search.setText("kerf")
+        self.assertEqual(names(), ["All matches", "Cut Settings", "Blade Kerf"])
+        self.assertEqual([section for section, _ in glossary.shown()], ["Cut Settings", "Blade Kerf"])
+        glossary.search.setText("no such term")
+        self.assertEqual((names(), glossary.shown()), ([], ()))
+        glossary.close()
+
     def test_design_keeps_the_help_menu(self):
         window = self.window
         window.open_design()
         menus = {action.text(): action.menu() for action in window.design.menu_bar.actions()}
         self.assertIn("&Help", menus)
         labels = [action.text() for action in menus["&Help"].actions()]
-        self.assertEqual(labels[:3], ["Setup Guide", "Troubleshoot a Cut…", "Save Debug Log…"])
+        self.assertEqual(labels[:4], ["Setup Guide", "Glossary", "Troubleshoot a Cut…", "Save Debug Log…"])
         out = self.config_path / "qt-debug.txt"
         saved = window.save_debug_log(out)
         self.assertEqual(saved, out)

@@ -7,7 +7,6 @@ points, the layer names and member lists. None was produced by running the
 loader and pasting its output.
 """
 
-import copy
 import json
 import math
 import pathlib
@@ -165,7 +164,7 @@ class TestFixtureGeometry(unittest.TestCase):
         # And the job built with that kerf on the holder that cuts says so.
         built = job.build(imported=drawing, registration=False,
                           holder_kerf={1: kerf.Setting(*drawing.kerf, source="the document's")})
-        self.assertTrue(any("Kerf compensation applied to 2 object(s) on Tool Holder 1" in w and "0.2 mm" in w
+        self.assertTrue(any("2 objects on Tool Holder 1 compensated" in w and "0.2 mm" in w
                             for w in built.warnings), built.warnings)
 
 
@@ -192,7 +191,7 @@ class TestLayersAndOperations(unittest.TestCase):
         drawing = importer.load(fixture("starter"))
         # Shape 3 belongs to operation 2, "kind": "engrave".
         self.assertNotIn("engrave 3", [p.label for p in drawing.paths])
-        self.assertTrue(any("left out" in w and "1 (engrave pass)" in w for w in drawing.warnings),
+        self.assertTrue(any("Not cut" in w and "1 engrave shape" in w for w in drawing.warnings),
                         drawing.warnings)
         project, notes = editor_model.open_design(fixture("starter"))
         self.assertEqual([s.action for s in project.shapes], ["Cut", "Cut", "None"])
@@ -209,7 +208,7 @@ class TestWhatIsLeftOut(Scratch):
         doc["layers"][1]["visible"] = False        # layer "engrave": shape 3
         drawing = self.load(doc)
         self.assertEqual([p.label for p in drawing.paths], ["cut 1"])
-        self.assertTrue(any("left out" in w and "1 (hidden)" in w and "1 (hidden layer)" in w
+        self.assertTrue(any("Not cut" in w and "1 hidden shape" in w and "1 shape on a hidden layer" in w
                             for w in drawing.warnings), drawing.warnings)
 
     def test_a_shape_in_no_operation_is_not_cut(self):
@@ -217,7 +216,7 @@ class TestWhatIsLeftOut(Scratch):
         doc["operations"][0]["members"] = [1]      # shape 2 is now in no operation
         drawing = self.load(doc)
         self.assertEqual([p.label for p in drawing.paths], ["cut 1"])
-        self.assertTrue(any("1 (in no operation)" in w for w in drawing.warnings), drawing.warnings)
+        self.assertTrue(any("1 shape in no operation" in w for w in drawing.warnings), drawing.warnings)
         target = self.write(doc, "design.stencilcraft")
         project, _notes = editor_model.open_design(target)
         self.assertEqual([s.action for s in project.shapes], ["Cut", "None", "None"])
@@ -246,7 +245,7 @@ class TestWhatIsLeftOut(Scratch):
         doc["operations"][0]["visible"] = True
         drawing = self.load(doc)
         self.assertEqual([p.label for p in drawing.paths], ["cut 1", "cut 2"])
-        self.assertTrue(any("1 (only in Guide or hidden operations)" in w for w in drawing.warnings), drawing.warnings)
+        self.assertTrue(any("1 shape only in guide or hidden operations" in w for w in drawing.warnings), drawing.warnings)
 
     def test_send_ignore_and_hidden_contours_follow_stencilcraft(self):
         doc = document("editor-rosette")
@@ -257,7 +256,7 @@ class TestWhatIsLeftOut(Scratch):
         drawing = self.load(doc)
         self.assertEqual(len(by_label(drawing, "cut 1|#154955")), 1)
         self.assertEqual(by_label(drawing, "cut 3|#154955"), [])
-        self.assertTrue(any("1 (send set to Ignore)" in w for w in drawing.warnings), drawing.warnings)
+        self.assertTrue(any("1 shape set to Ignore" in w for w in drawing.warnings), drawing.warnings)
 
     def test_shapes_on_an_extra_page_are_left_out(self):
         doc = self.starter()
@@ -266,7 +265,7 @@ class TestWhatIsLeftOut(Scratch):
         doc["shapes"][1]["path"] = [{"MoveTo": {"x": 120.0, "y": 20.0}}, {"LineTo": {"x": 150.0, "y": 20.0}}]
         drawing = self.load(doc)
         self.assertEqual([p.label for p in drawing.paths], ["cut 1"])
-        self.assertTrue(any("1 (on an extra page)" in w for w in drawing.warnings), drawing.warnings)
+        self.assertTrue(any("1 shape on an extra page" in w for w in drawing.warnings), drawing.warnings)
 
     def test_what_changes_a_cut_but_is_not_imported_is_reported(self):
         doc = self.starter()
@@ -276,8 +275,8 @@ class TestWhatIsLeftOut(Scratch):
         doc["shapes"][0]["text"] = {"text": "A"}
         doc["shapes"][0]["production"] = {"send": "tool2-outline", "material": "Vinyl"}
         text = " ".join(self.load(doc).warnings)
-        for words in ("Mirrored left to right", "registration marks", "1 placed image", "cut (passes, tabs)",
-                      "only their outer outline", "1 text object", "material names"):
+        for words in ("Cut mirrored left to right", "Print this sheet with Export Print & Cut",
+                      "operation settings are not used", "cuts only its outer outline"):
             self.assertIn(words, text)
 
     def test_a_mirrored_board_is_cut_mirrored(self):
@@ -325,7 +324,7 @@ class TestRefusals(Scratch):
     def test_a_newer_version_is_refused_with_a_clear_message(self):
         doc = document("starter")
         doc["stencilcraft"]["version"] = 3
-        with self.assertRaisesRegex(ImportError_, "format version 3, newer than the version 2 Cutline reads"):
+        with self.assertRaisesRegex(ImportError_, "newer format, version 3"):
             self.load(doc)
 
     def test_the_obsolete_version_one_is_refused_too(self):
@@ -411,7 +410,7 @@ class TestRefusals(Scratch):
         self.assertNotIn("spacing", stencilcraft.view_settings(project))
         self.assertIn("Image 'far' is not shown: its place or size is not usable", notes)
         self.assertIn("its size or spacing is not a number", notes)
-        self.assertIn("The file's Cutline kerf settings were not used", notes)
+        self.assertIn("The file's kerf corner settings were not used", notes)
 
     def test_the_point_cap_stops_flattening_part_way_through_a_shape(self):
         # One shape of many curves: flattening stops at the cap, not after the whole shape

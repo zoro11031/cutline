@@ -1719,6 +1719,19 @@ class OriginGrid(QWidget):
         painter.end()
 
 
+class FittedScrollArea(QScrollArea):
+    """A scroll area that asks for its content's whole size, so a window holding it opens
+    as large as its content and scrolls only when the screen is too small for it."""
+
+    def __init__(self):
+        super().__init__(widgetResizable=True, frameShape=QFrame.Shape.NoFrame)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+
+    def sizeHint(self):
+        content = self.widget().sizeHint() if self.widget() is not None else QSize()
+        return QSize(content.width() + self.verticalScrollBar().sizeHint().width(), content.height())
+
+
 class Inspector(QFrame):
     """Design's Properties: every section that applies to the selection,
     stacked and visible together. Page settings and one-shot operations
@@ -1776,7 +1789,10 @@ class Inspector(QFrame):
             dialog.setWindowTitle(title)
             box = QVBoxLayout(dialog)
             box.setContentsMargins(0, 6, 0, 8)
-            box.addWidget(panel)
+            # A window taller than the screen scrolls; fit_window sizes it to its content.
+            area = FittedScrollArea()
+            area.setWidget(panel)
+            box.addWidget(area, 1)
             close = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
             close.setContentsMargins(12, 0, 12, 0)
             close.rejected.connect(dialog.reject)
@@ -1801,7 +1817,16 @@ class Inspector(QFrame):
     def finish(self):
         """Called once every panel is built: windows size to their contents."""
         for dialog in self._dialogs.values():
-            dialog.adjustSize()
+            self.fit_window(dialog)
+
+    @staticmethod
+    def fit_window(dialog):
+        """Size a panel's window to its content, up to the screen's free height (less room
+        for the title bar); a taller panel scrolls."""
+        hint = dialog.sizeHint()
+        screen = dialog.screen() or QApplication.primaryScreen()
+        room = screen.availableGeometry().height() - 60 if screen is not None else hint.height()
+        dialog.resize(hint.width(), min(hint.height(), room))
 
     def set_context(self, keys):
         """Show the sections that apply now. A section opened by hand stays
@@ -1826,6 +1851,8 @@ class Inspector(QFrame):
         self._current_key = key
         if key in self._dialogs:
             dialog = self._dialogs[key]
+            if not dialog.isVisible():
+                self.fit_window(dialog)
             dialog.show()
             dialog.raise_()
             dialog.activateWindow()

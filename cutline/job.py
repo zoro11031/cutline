@@ -291,8 +291,7 @@ def build(sheet: str = config.DEFAULT_SHEET,
         skip = tuple(index for index, origin in enumerate(origins) if origin in set(skip))
         imported = dataclasses.replace(imported, paths=moved)
     elif imported is None and any(setting.width_mm > 0 for setting in (holder_kerf or {}).values()):
-        kerf_notes.append("Kerf compensation is not applied to the generated card layout: "
-                          "it is cut to the card size as set.")
+        kerf_notes.append("Kerf is not applied to the card layout. Cards are cut at the card size.")
 
     # 1. the grid
     if use_document_page and imported is not None and imported.page_size_mm:
@@ -538,8 +537,8 @@ def _with_kerf(paths, holder_kerf, holder, notes, context=()):
     except OSError as error:        # the offset machinery's library is missing
         raise ValueError(f"Kerf compensation is unavailable: {error}.") from error
     if objects:
-        notes.append(f"Kerf compensation applied to {objects} object(s) on Tool Holder {holder}: "
-                     f"{setting.describe()}; each cut outline moves {setting.width_mm / 2:g} mm.")
+        notes.append(f"{objects} object{'' if objects == 1 else 's'} on Tool Holder {holder} compensated for "
+                     f"{setting.describe()}.")
     return moved, origins
 
 

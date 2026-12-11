@@ -121,7 +121,7 @@ class TestRules(unittest.TestCase):
             with self.subTest(args), self.assertRaises(ValueError):
                 kerf.check(*args)
 
-    def test_a_hole_s_corner_past_the_limit_is_bevelled_as_a_solid_s_is(self):
+    def test_a_hole_s_corner_past_the_limit_is_beveled_as_a_solid_s_is(self):
         # Moving a hole in opens its reflex corners: a star-shaped hole's inner corners (miter
         # 1.32 times the offset) and a thin tooth of material pointing into a square hole.
         # Past the corner limit the corner is beveled, the same outline as bevel joins draw;
@@ -190,14 +190,14 @@ class TestWhereItApplies(unittest.TestCase):
         off = importer.load(self.frame(apply_to_exports=False))
         self.assertEqual(off.paths[0].points, square)
         self.assertIsNone(off.kerf)
-        self.assertTrue(any("kerf of 0.2 mm is not taken" in w for w in off.warnings), off.warnings)
+        self.assertTrue(any("kerf of 0.2 mm is not applied" in w for w in off.warnings), off.warnings)
         on = importer.load(self.frame())
         self.assertEqual(on.paths[0].points, square)
         self.assertEqual(on.kerf, (0.2, "miter", 4.0))
         self.assertFalse(any("Kerf" in w for w in on.warnings), on.warnings)
         # Asked for: the job cuts with the tool holder's kerf, whatever the document says.
         built = job.build(imported=off, registration=False, holder_kerf={1: kerf.Setting(0.4, source="as asked")})
-        self.assertTrue(any("Kerf compensation applied to 2 object(s) on Tool Holder 1: kerf 0.4 mm" in w and "as asked" in w
+        self.assertTrue(any("2 objects on Tool Holder 1 compensated for kerf 0.4 mm" in w and "as asked" in w
                             for w in built.warnings), built.warnings)
         moved = kerf.compensate_paths(off.paths, kerf.Setting(0.4))[0]
         self.assertEqual(moved[0].points, ((-0.2, -0.2), (100.2, -0.2), (100.2, 100.2), (-0.2, 100.2)))
@@ -234,7 +234,7 @@ class TestWhereItApplies(unittest.TestCase):
         # Sent with that kerf on the tool holder: the outline grows by it, and the job says so.
         built = job.build(imported=drawing, registration=False, use_document_page=True,
                           holder_kerf={1: kerf.Setting(*drawing.kerf)})
-        self.assertTrue(any("Kerf compensation applied to 1 object(s) on Tool Holder 1" in w for w in built.warnings),
+        self.assertTrue(any("1 object on Tool Holder 1 compensated" in w for w in built.warnings),
                         built.warnings)
         self.assertAlmostEqual(max(b.w for b in verify.decode(built.stream).path_bboxes()), 40.5, delta=0.06)
         plain = job.build(imported=drawing, registration=False, use_document_page=True)
@@ -286,11 +286,11 @@ class TestWhereItApplies(unittest.TestCase):
         code, said, widest = self.cut(moved)
         self.assertEqual(code, 0)
         self.assertAlmostEqual(widest, 100.0, delta=0.06)
-        self.assertIn("does not say it applies to output", said)
+        self.assertIn("does not apply it to output", said)
         code, said, widest = self.cut(moved, "--apply-kerf")
         self.assertEqual(code, 0)
         self.assertAlmostEqual(widest, 100.2, delta=0.06)
-        self.assertIn("Kerf compensation applied to 2 object(s) on Tool Holder 1: kerf 0.2 mm", said)
+        self.assertIn("2 objects on Tool Holder 1 compensated for kerf 0.2 mm", said)
         self.assertIn("the document's, as --apply-kerf asks", said)
 
     def test_a_bare_apply_kerf_on_a_document_with_no_kerf_is_refused_for_that(self):
@@ -310,7 +310,7 @@ class TestWhereItApplies(unittest.TestCase):
         code, said, widest = self.cut(moved, "--kerf", "0")
         self.assertEqual(code, 0)
         self.assertAlmostEqual(widest, 100.0, delta=0.06)
-        self.assertNotIn("Kerf compensation applied", said)
+        self.assertNotIn("compensated for kerf", said)
         self.assertIn("The document's kerf of 0.2 mm is not applied: a kerf of 0 was asked for.", said)
         # There is no tool holder 3, and a width is a number from 0 to 10.
         for extra, why in ((["--kerf", "3:1"], "--kerf 3:1: the tool holder is 1 or 2."),
@@ -451,7 +451,7 @@ class TestBladeKerf(unittest.TestCase):
         self.assertEqual(tooling.blade_kerf(2, self.TABLE, None, (2,)), (None, ""))     # no reply for holder 2
         # Code 4 is a Kraft blade of either size: known only when both sizes have the same kerf.
         width, name = tooling.blade_kerf(1, self.TABLE, None, (4, 0))
-        self.assertEqual((width, "choose 2 mm or 3 mm" in name), (None, True))
+        self.assertEqual((width, name), (None, tooling.KRAFT_UNKNOWN))
         both = {**self.TABLE, "kraft-3mm": 0.3}
         self.assertEqual(tooling.blade_kerf(1, both, None, (4, 0)), (0.3, "Kraft blade"))
         self.assertEqual(tooling.blade_kerf(1, {}, None, (4, 0)), (0.0, "Kraft blade"))
@@ -482,9 +482,9 @@ class TestBladeKerf(unittest.TestCase):
         self.assertEqual(state.note(1, self.TABLE, None, ()), "Blade not known: no kerf is applied.")
         built = state.settings(self.TABLE, None, ())
         self.assertEqual([s.width_mm for s in built.values()], [0.0, 0.0])
-        self.assertIn("No kerf compensation on Tool Holder 1: its blade is not known.", built[1].note)
+        self.assertIn("No kerf on Tool Holder 1: its blade is not known.", built[1].note)
         # A Kraft blade of unknown size says which choice would settle it.
-        self.assertIn("choose 2 mm or 3 mm", state.settings(self.TABLE, None, (4, 0))[1].note)
+        self.assertIn("choose the Kraft blade's size", state.settings(self.TABLE, None, (4, 0))[1].note)
         # A known blade with nothing saved is not a problem to report.
         self.assertNotIn(1, state.settings(self.TABLE, None, (1, 0)))
 
@@ -492,8 +492,8 @@ class TestBladeKerf(unittest.TestCase):
         state = holder_settings.KerfState()
         state.set(1, 0.7)
         said = state.take((0.2, "round", 3.0), "frame.stencilcraft")
-        self.assertIn("frame.stencilcraft asks for a kerf of 0.2 mm", said)
-        self.assertIn("both tool holders, in place of 0.7 mm", said)
+        self.assertIn("Kerf set to 0.2 mm for both tool holders, from frame.stencilcraft.", said)
+        self.assertIn("It was 0.7 mm.", said)
         self.assertEqual((state.override, state.join, state.limit), ({1: 0.2, 2: 0.2}, "round", 3.0))
         self.assertEqual(state.note(2, {}, None, ()), "From frame.stencilcraft.")
         self.assertEqual(state.settings({}, None, ())[2].source, "from frame.stencilcraft")
@@ -575,10 +575,10 @@ class TestJobKerf(unittest.TestCase):
         self.assertTrue(built.ok, built.rows)
         self.assertEqual([group.settings.holder for group in built.action_groups], [1, 2])
         self.assertEqual(self.widths(built), [51.0, 40.2])
-        said = [w for w in built.warnings if "Kerf compensation applied" in w]
+        said = [w for w in built.warnings if "compensated for kerf" in w]
         self.assertEqual(len(said), 2, built.warnings)
-        self.assertIn("1 object(s) on Tool Holder 1: kerf 1 mm", said[0])
-        self.assertIn("1 object(s) on Tool Holder 2: kerf 0.2 mm", said[1])
+        self.assertIn("1 object on Tool Holder 1 compensated for kerf 1 mm", said[0])
+        self.assertIn("1 object on Tool Holder 2 compensated for kerf 0.2 mm", said[1])
         # A holder with no kerf cuts on the lines.
         self.assertEqual(self.widths(job.build(**options, holder_kerf={2: kerf.Setting(0.2)})), [50.0, 40.2])
 
@@ -607,7 +607,7 @@ class TestJobKerf(unittest.TestCase):
         plain = job.build(registration=False)
         built = job.build(registration=False, holder_kerf={1: kerf.Setting(0.5)})
         self.assertEqual(built.stream, plain.stream)
-        self.assertTrue(any("not applied to the generated card layout" in w for w in built.warnings), built.warnings)
+        self.assertTrue(any("not applied to the card layout" in w for w in built.warnings), built.warnings)
         self.assertFalse(any("Kerf" in w for w in plain.warnings))
         # No kerf to apply, nothing to say.
         quiet = job.build(registration=False, holder_kerf={1: kerf.Setting(note="its blade is not known")})
@@ -624,7 +624,7 @@ class TestJobKerf(unittest.TestCase):
 
     def test_a_holder_whose_blade_is_not_known_is_named_when_it_cuts(self):
         art = self.art(box(30, 30, 80, 80))
-        note = "No kerf compensation on Tool Holder 1: its blade is not known."
+        note = "No kerf on Tool Holder 1: its blade is not known."
         built = job.build(imported=art, registration=False,
                           holder_kerf={1: kerf.Setting(note=note), 2: kerf.Setting(note="about holder 2")})
         self.assertEqual([w for w in built.warnings if "Tool Holder" in w or "holder 2" in w], [note])

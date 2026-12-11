@@ -73,8 +73,26 @@ NOT_CUT_KINDS = ("draw", "engrave", "perforate", "punch")
 SHEET_KEY = "cutline-print-sheet"   # in a design's kept document: the print-and-cut margin it opened with
 _DEFAULT_SETTINGS = {"power": 0, "speed_mm_per_min": 0, "passes": 1, "focus_mm": 0, "kerf_mm": 0,
                      "tabs": [], "tip": None, "deboss": False, "punch_diameter_mm": None}
-_SHAPE_EXTRAS = (("material", "material names"), ("attach", "Attach groups"), ("mat", "manual mat choices"),
-                 ("group", "Combine and Flatten source shapes"))
+# Why a shape is left out of the cut, as the Send note names such shapes: (one, several).
+_LEFT_OUT = {"hidden": ("hidden shape", "hidden shapes"),
+             "hidden layer": ("shape on a hidden layer", "shapes on hidden layers"),
+             "send set to Ignore": ("shape set to Ignore", "shapes set to Ignore"),
+             "in no operation": ("shape in no operation", "shapes in no operation"),
+             "only in Guide or hidden operations": ("shape only in guide or hidden operations",
+                                                    "shapes only in guide or hidden operations"),
+             "on an extra page": ("shape on an extra page", "shapes on extra pages")}
+
+
+def _left_out(n, reason):
+    """n shapes left out for `reason`, in words: "2 engrave shapes", "1 hidden shape"."""
+    kind = reason.removesuffix(" pass")
+    one, several = _LEFT_OUT.get(reason, (f"{kind} shape", f"{kind} shapes"))
+    return f"{n} {one if n == 1 else several}"
+
+
+def _outline_only(n):
+    return (f"{n} {'shape cuts only its' if n == 1 else 'shapes cut only their'} outer outline, as set in "
+            "the file.")
 _KAPPA = 4 * (math.sqrt(2) - 1) / 3       # a quarter circle as one cubic Bézier
 
 # StencilCraft's print-and-cut sheet, for a board whose page setup says
@@ -93,10 +111,10 @@ PRINT_CUT_LINE_MM = 1.5
 # thin triangle at the top-right, a 4.5 x 6 mm block and a 1.5 mm square at
 # the bottom-left (its SVG rendered and measured 2026-12-10). Cutline's own
 # print draws the L's it describes.
-PRINT_CUT_MARK_FAULT = (
-    "StencilCraft's own print-cut sheet (nightly checked 2026-12-10) prints the top-right and "
-    "bottom-left marks as filled blocks, not L's, so a cutter may not recognize them: print the sheet "
-    "from Cutline's Export Print & Cut instead, or check the printed PDF's marks before cutting.")
+# StencilCraft's own print-cut sheet (nightly, checked 2026-12-10) prints the top-right and
+# bottom-left marks as filled blocks, not L's.
+PRINT_CUT_MARK_FAULT = ("Print this sheet with Export Print & Cut. StencilCraft prints two of its marks as solid "
+                        "blocks, which the cutter may not find.")
 
 
 def prints_marks(doc) -> bool:
@@ -124,12 +142,8 @@ def print_cut_registration():
 def _sheet_note(doc):
     """What opening a print-and-cut document sets up, in words."""
     margin = PRINT_CUT_MARGIN_MM
-    return (f"StencilCraft print-and-cut sheet: the page is the {doc.width:g} x {doc.height:g} mm board plus "
-            f"{margin:g} mm on every side ({doc.width + 2 * margin:g} x {doc.height + 2 * margin:g} mm), the "
-            f"artwork sits {margin:g} mm in, and registration uses StencilCraft's marks: a "
-            f"{PRINT_CUT_SQUARE_MM:g} mm square at the top-left page corner and L marks with "
-            f"{PRINT_CUT_ARM_MM:g} mm arms and {PRINT_CUT_LINE_MM:g} mm lines at the top-right and bottom-left "
-            "page corners.")
+    return (f"Print-and-cut sheet: {doc.width + 2 * margin:g} x {doc.height + 2 * margin:g} mm, with the "
+            f"artwork {margin:g} mm in from each edge.")
 
 
 class Damaged(ImportError_):
@@ -176,11 +190,10 @@ def _check_header(document):
     if isinstance(version, bool) or not isinstance(version, int) or version < 0:
         raise ImportError_("Not a StencilCraft document: the header has no format version.")
     if version > FORMAT_VERSION:
-        raise ImportError_(f"This StencilCraft document uses format version {version}, newer than the "
-                           f"version {FORMAT_VERSION} Cutline reads. Export it from StencilCraft as SVG to cut it.")
+        raise ImportError_(f"This StencilCraft document uses a newer format, version {version}. Update Cutline, or "
+                           "export it from StencilCraft as SVG.")
     if version != FORMAT_VERSION:
-        raise ImportError_(f"This StencilCraft document uses format version {version}, an early development "
-                           f"format that StencilCraft itself no longer opens. Cutline reads version {FORMAT_VERSION}.")
+        raise ImportError_(f"This StencilCraft document uses format version {version}, which can't be opened.")
 
 
 # --------------------------------------------------------------------------
@@ -586,7 +599,7 @@ def _extension(value, store):
     if value is None:
         return out, notes
     if not isinstance(value, dict) or value.get("version") != EXTENSION_VERSION:
-        return out, ["The file's Cutline settings are from another Cutline version and were not used."]
+        return out, ["Settings saved in this file by another version of Cutline were not used."]
     names = value.get("names", {})
     if isinstance(names, dict):
         for key, name in names.items():
@@ -608,7 +621,7 @@ def _extension(value, store):
                                                  kerf.get("limit", kerf_mod.DEFAULT_LIMIT))
             out["kerf"] = {"join": join, "limit": limit}
         except ValueError as error:
-            notes.append(f"The file's Cutline kerf settings were not used: {error}")
+            notes.append(f"The file's kerf corner settings were not used: {error}")
     return out, notes
 
 
@@ -699,7 +712,6 @@ def load(path, tolerance: float = CHORD_TOLERANCE_MM, *, data=None) -> Imported:
     cutting = {d.send_layer for d in decisions if not d.out and d.action == "Cut"}
     paths: list[CutPath] = []
     left_out: dict[str, int] = {}
-    degenerate = 0
     for number, d in enumerate(decisions):
         if d.out:
             left_out[d.out] = left_out.get(d.out, 0) + 1
@@ -717,8 +729,7 @@ def load(path, tolerance: float = CHORD_TOLERANCE_MM, *, data=None) -> Imported:
         label = f"{d.kind} {d.shape.id}" + (f"|{d.shape.stroke}" if d.shape.stroke else "")
         for points, closed in contours:
             if len(set(points)) < 2:
-                degenerate += 1
-                continue
+                continue    # a zero-length contour: nothing to cut
             # One shape's contours are one object to a kerf, and StencilCraft compensates
             # only its plain cut passes.
             paths.append(CutPath(tuple(points), closed, label, d.shape.fill, layer,
@@ -735,38 +746,31 @@ def load(path, tolerance: float = CHORD_TOLERANCE_MM, *, data=None) -> Imported:
         warnings.append(_sheet_note(doc))
         warnings.append(PRINT_CUT_MARK_FAULT)
         if mirrored:
-            warnings.append("The board is also set to cut mirrored; StencilCraft refuses to cut mirrored with "
-                            "registration marks. Check this is what you want.")
+            warnings.append("The board is set to cut mirrored with registration marks. Test it on scrap first.")
     if left_out:
-        warnings.append("StencilCraft shapes left out: " + ", ".join(f"{n} ({reason})"
-                                                                     for reason, n in left_out.items()) + ".")
-    passes = sorted({reason for reason in left_out if reason.endswith(" pass")})
-    if passes:
-        warnings.append("Draw, engrave, perforate and punch passes are not cut: StencilCraft's own cutter output "
-                        "includes them, but a blade would cut them through. Open the file in Design and set "
-                        "them to Cut to include them.")
-    if "in no operation" in left_out:
-        warnings.append("Shapes in no StencilCraft operation are not cut, as StencilCraft does not send them.")
+        warnings.append("Not cut: " + ", ".join(_left_out(n, reason) for reason, n in left_out.items()) + ".")
+    if any(reason.endswith(" pass") for reason in left_out):
+        warnings.append("To cut draw, engrave, perforate or punch passes, open the file in Design and set their "
+                        "Action to Cut.")
     scores = sum(1 for d in decisions if not d.out and d.action == "Score")
     if scores:
-        warnings.append(f"{_plural(scores, 'score line')} from StencilCraft score passes send in their layer's "
-                        "Score group; give that group a scoring tool or leave it out.")
+        warnings.append("Score lines are cut in their layer's Score group. Give that group a scoring tool, or turn "
+                        "it off.")
     other = sorted({d.kind for d in decisions if not d.out and d.kind in CUT_KINDS and d.kind != "cut"})
     if other:
-        warnings.append(f"StencilCraft {', '.join(other)} passes are cut like cut passes; set the depth for them.")
+        warnings.append(f"{' and '.join(other).capitalize()} passes are cut like cut passes. Set the depth for "
+                        "them.")
     if kerf_problem:
-        warnings.append(f"The StencilCraft kerf of {doc.kerf_mm:g} mm is not used: {kerf_problem}")
+        warnings.append(f"The file's kerf of {doc.kerf_mm:g} mm is not used: {kerf_problem}")
     elif doc.kerf_mm > 0 and kerf is None:
-        warnings.append(f"The StencilCraft kerf of {doc.kerf_mm:g} mm is not taken: the document does not "
-                        "say it applies to output. Set Kerf in Cut Settings (--kerf on the command line) to use it.")
+        warnings.append(f"The file's kerf of {doc.kerf_mm:g} mm is not applied, because the file does not apply "
+                        "it to output. To use it, set Kerf in Cut Settings.")
     if mirrored:
-        warnings.append("Mirrored left to right, as the StencilCraft board is set to cut mirrored.")
+        warnings.append("Cut mirrored left to right, as the board is set.")
     warnings.extend(_unused(doc, decisions))
     hidden = sum(_hidden_count(d.shape) for d in decisions if not d.out)
     if hidden:
-        warnings.append(f"{_plural(hidden, 'contour')} StencilCraft hides (hidden_contours) left out.")
-    if degenerate:
-        warnings.append(f"{_plural(degenerate, 'zero-length contour')} skipped.")
+        warnings.append(f"{_plural(hidden, 'hidden contour')} not cut.")
     note = f"StencilCraft board {doc.width:g}x{doc.height:g} mm; document millimeters used as-is"
     if sheet:
         # The printed sheet is what goes on the mat, so it is the page; its marks are
@@ -784,23 +788,11 @@ def load(path, tolerance: float = CHORD_TOLERANCE_MM, *, data=None) -> Imported:
 def _unused(doc, decisions):
     """What the document holds that changes a cut but Send does not carry."""
     out = []
-    changed = [f"{op.name} ({', '.join(op.changed)})" for op in doc.operations if op.changed]
-    if changed:
-        out.append("StencilCraft operation settings are not used for cutting; Cutline uses the material you "
-                   "choose (power, speed and focus are laser numbers): " + "; ".join(changed) + ".")
-    if doc.images:
-        out.append(f"{_plural(len(doc.images), 'placed image')} not imported; StencilCraft never cuts images.")
+    if any(op.changed for op in doc.operations):
+        out.append("The file's operation settings are not used. The cut uses the material chosen in Send.")
     outline = sum(1 for d in decisions if not d.out and d.shape.send in ("tool1-outline", "tool2-outline"))
     if outline:
-        out.append(f"{_plural(outline, 'shape')} set to cut only their outer outline in StencilCraft: "
-                   "the contours inside them are not cut, as StencilCraft does.")
-    texts = sum(1 for d in decisions if not d.out and d.shape.text is not None)
-    if texts:
-        out.append(f"{_plural(texts, 'text object')} imported as their outlines.")
-    extras = sorted({label for d in decisions if not d.out for key, label in _SHAPE_EXTRAS
-                     if d.shape.production.get(key) is not None})
-    if extras:
-        out.append("Not used for cutting, so not imported: " + ", ".join(extras) + ".")
+        out.append(_outline_only(outline))
     return out
 
 
@@ -960,15 +952,16 @@ def _text_spec(text):
         ("underline", text.get("underline") is True), ("weld", text.get("weld") is True),
         ("kerning off", text.get("kerning") is False),
         ("a turn or scale since layout", text.get("transform") not in (None, [1, 0, 0, 1, 0, 0])),
+        # "centre" is how StencilCraft's files spell the centered alignment.
         ("justified lines", text.get("alignment", "left") not in ("left", "centre", "center", "right"))) if bad]
     if unsupported:
-        return None, "it uses " + ", ".join(unsupported) + ", which Cutline's text does not do"
+        return None, "it uses " + ", ".join(unsupported)
     if not isinstance(text.get("text"), str):
         return None, "its text is not a string"
     font = text.get("font") if isinstance(text.get("font"), dict) else {}
     style = str(font.get("style", "Regular")).strip().lower()
     if style not in _STYLES or not isinstance(font.get("family"), str):
-        return None, f"its font style {font.get('style')!r} has no Cutline equivalent"
+        return None, f"its font style {font.get('style')!r} is not available"
     size, spacing, lines = text.get("size"), text.get("letter_spacing", 0), text.get("line_spacing", 100)
     wrap = text.get("wrap_width_mm") or 0
     if not all(_finite(v) for v in (size, spacing, lines, wrap)):
@@ -978,7 +971,7 @@ def _text_spec(text):
                                  {"centre": "center"}.get(text.get("alignment", "left"), text.get("alignment", "left")),
                                  char_spacing=100 + spacing, line_spacing=lines, wrap_mm=wrap)
     if not editor_model.valid_text(spec):
-        return None, "its size or spacing is outside what Cutline's text allows"
+        return None, "its size or spacing is out of range"
     return spec, ""
 
 
@@ -1002,7 +995,7 @@ def _text_shape(shape, rings):
     moved = [tuple((x - rx + sx, y - ry + sy) for x, y in r) for r in rendered]
     off = _gap(stored, moved)
     if off > TEXT_TOLERANCE_MM:
-        return None, f"Cutline's outline of it is {off:.2f} mm off StencilCraft's (more than {TEXT_TOLERANCE_MM:g} mm)"
+        return None, "its font does not match the file's outline"
     return dataclasses.replace(made, x=sx, y=sy), ""
 
 
@@ -1025,7 +1018,7 @@ def _image_shapes(doc, notes, offset=0.0):
             sticker.validate()
         except ValueError as error:
             failed.append(image)
-            notes.append(f"Image {label[:60]!r} is not shown: {error}. It is kept for saving back to StencilCraft.")
+            notes.append(f"Image {label[:60]!r} is not shown: {str(error).rstrip('.')}.")
             continue
         shape = editor_model.Shape("Sticker", *map(float, frame), sticker=sticker, action="None")
         if offset:
@@ -1087,14 +1080,13 @@ def to_project(path, data=None, *, print_sheet=True, board_at=0.0):
         marks = print_cut_marks(doc.width, doc.height)
         notes += [_sheet_note(doc), regmarks.untested_warning(marks), PRINT_CUT_MARK_FAULT]
     elif prints_marks(doc):
-        notes.append("This document is set up for print and cut. Import keeps this design's page and registration "
-                     "marks, and the objects keep their board positions; open the document instead to register "
-                     "against StencilCraft's marks.")
+        notes.append("The file is set up for print and cut. Import keeps this design's page and marks. To use the "
+                     "file's sheet and marks, open it instead.")
     group_of = {ident: number for number, members in enumerate(doc.groups, 1) for ident in members}
     next_group = len(doc.groups) + 1
     layer_names = _layer_names(doc, notes)
     shapes, failed_images = _image_shapes(doc, notes, move)
-    flattened = skipped = open_split = apart = outline = wide = texts = 0
+    apart = outline = 0
     text_notes = []
     for d in decisions:
         s = d.shape
@@ -1106,7 +1098,6 @@ def to_project(path, data=None, *, print_sheet=True, board_at=0.0):
             text_shape, why = _text_shape(s, [pts for pts, _closed in contours])
             if text_shape is not None:
                 made, roles = [text_shape], ["all"]
-                texts += 1
             else:
                 value = s.text.get("text") if isinstance(s.text.get("text"), str) else ""
                 text_notes.append(f"text {value[:30]!r} stays an outline: {why}")
@@ -1127,13 +1118,11 @@ def to_project(path, data=None, *, print_sheet=True, board_at=0.0):
                     made.append(_one_path(sub, contour, editor_model))
                     roles.append(f"contour {n}")
             outline += 1
-            flattened += 1
         elif len(subs) == 1:
             made = [_path_shape(subs[0], editor_model)]
             if made[0] == "flatten":
                 pts, closed = contours[0]
                 made = [editor_model.shape_from_path(CutPath(tuple(pts), closed))]
-                flattened += 1
             roles = ["all"]
         elif subs:
             if all(closed for _pts, closed in contours):
@@ -1141,7 +1130,6 @@ def to_project(path, data=None, *, print_sheet=True, board_at=0.0):
                     made = [editor_model.compound_shape(tuple(pts for pts, _closed in contours))]
                 except ValueError:
                     made = []
-                flattened += 1
                 roles = ["all"]
             else:
                 # Mixed: the closed contours stay one object, so a hole stays a hole when Send
@@ -1158,20 +1146,15 @@ def to_project(path, data=None, *, print_sheet=True, board_at=0.0):
                         if "closed" not in roles:
                             made.append(compound)
                             roles.append("closed")
-                            flattened += 1
                         continue
                     made.append(_one_path(sub, contour, editor_model))
                     roles.append(f"contour {n}")
-                open_split += 1
         kept_made = [(m, r) for m, r in zip(made, roles) if m is not None]
         if not kept_made:
-            skipped += 1
-            continue
+            continue    # no length or area left
         made, roles = [m for m, _r in kept_made], [r for _m, r in kept_made]
         production = s.production
         stroke_width = production.get("stroke_width_mm") or 0.0
-        if stroke_width > 5:
-            wide += 1
         group = group_of.get(s.id)
         if group is None and len(made) > 1:
             group, next_group = next_group, next_group + 1
@@ -1229,8 +1212,7 @@ def to_project(path, data=None, *, print_sheet=True, board_at=0.0):
     if kerf is not None and (problem := kerf.problem()):
         # A design must hold only a kerf Cutline can use, or it could not be saved and opened
         # again; the document's own is kept and written back unless the design sets one.
-        notes.append(f"The StencilCraft kerf of {doc.kerf_mm:g} mm is not used: {problem} It is kept for saving "
-                     "back to StencilCraft.")
+        notes.append(f"The file's kerf of {doc.kerf_mm:g} mm is not used: {problem}")
         kept_doc["kerf"] = doc.raw["kerf"]
         kerf = None
     project = editor_model.Project(
@@ -1241,67 +1223,33 @@ def to_project(path, data=None, *, print_sheet=True, board_at=0.0):
         kerf=kerf,
         extra=json.dumps(kept_doc, separators=(",", ":")))
     if any(len(text) > editor_model.MAX_EXTRA_CHARS for text in (project.extra, *(s.extra for s in shapes))):
-        notes.append(f"The StencilCraft data this design keeps is larger than the "
-                     f"{editor_model.MAX_EXTRA_CHARS // (1024 * 1024)} MiB a Cutline project holds: it can be "
-                     "saved as a .stencilcraft document, not as a Cutline project.")
-    actions = {}
+        notes.append("This design is too large to save as a Cutline design. Save it as a .stencilcraft "
+                     "document instead.")
+    # Shapes the file does not cut, by why: its pass kind, or no operation at all.
+    not_cut = {}
     for d in decisions:
-        if d.kind and d.action == "None":
-            actions[d.kind] = actions.get(d.kind, 0) + 1
-    if actions:
-        notes.append("Not cut (action None): " + ", ".join(f"{_plural(n, kind + ' shape')}" for kind, n in
-                                                           sorted(actions.items()))
-                     + ". Set them to Cut to include them.")
-    unassigned = sum(1 for d in decisions if not d.kind)
-    if unassigned:
-        notes.append(f"{_plural(unassigned, 'shape')} StencilCraft would not send (no visible operation, or "
-                     "Guide only) came in as None (not cut); their Guide and hidden operations are kept for "
-                     "saving back to StencilCraft.")
+        if d.action == "None":
+            label = f"{d.kind} shape" if d.kind else "shape in no operation"
+            not_cut[label] = not_cut.get(label, 0) + 1
+    if not_cut:
+        notes.append("Not cut (Action None): " + ", ".join(_plural(n, label) for label, n in sorted(not_cut.items()))
+                     + ". To cut these, set their Action to Cut.")
     hidden = sum(_hidden_count(d.shape) for d in decisions)
     if hidden:
-        notes.append(f"{_plural(hidden, 'contour')} StencilCraft hides (hidden_contours) left out of Design; "
-                     "written back to StencilCraft unless reshaped.")
-    if sum(1 for d in decisions if d.action == "Score"):
-        notes.append("Score passes came in as Score lines.")
-    if flattened:
-        notes.append(f"{_plural(flattened, 'shape')} with several contours became compound paths with flattened "
-                     "curves; their exact curves are written back to StencilCraft unless they are reshaped.")
-    if open_split:
-        notes.append(f"{_plural(open_split, 'shape')} with several contours, some of them open, became grouped paths.")
-    if apart:
-        notes.append(f"{_plural(apart, 'shape')} with open contours and closed ones under 0.1 mm across, too small "
-                     "for one compound path, came in with each closed contour a path of its own: a kerf moves a "
-                     "hole among them out, as if it were solid, where cutline cut --from moves it in.")
-    if skipped:
-        notes.append(f"{_plural(skipped, 'shape')} with no length or area left out.")
+        notes.append(f"{_plural(hidden, 'hidden contour')} left out.")
     if outline:
-        notes.append(f"{_plural(outline, 'shape')} set to cut only their outer outline in StencilCraft came in as "
-                     "the outline, cut with its tool holder, grouped with the contours inside it, set not to cut.")
-    if wide:
-        notes.append(f"{_plural(wide, 'line width')} over 5 mm shown at 5 mm; the width is kept for StencilCraft.")
+        notes.append(_outline_only(outline) + " The contours inside are grouped with the outline and set not to cut.")
+    if apart and project.kerf is not None and project.kerf.apply:
+        notes.append(f"{_plural(apart, 'shape')} with holes under 0.1 mm across. The kerf moves those holes out, "
+                     "not in.")
     if project.kerf is not None:
-        notes.append(f"StencilCraft {project.kerf.describe()}, "
-                     + ("which Send takes as its tool holders' kerf override." if project.kerf.apply and project.kerf.width_mm
-                        else "not applied (the document does not say it applies to output)."))
+        notes.append(f"The file's {project.kerf.describe()} "
+                     + ("is used for both tool holders when this design is sent."
+                        if project.kerf.apply and project.kerf.width_mm
+                        else "is not applied, because the file does not apply it to output."))
     if doc.setup.get("mirror") is True:
-        notes.append("The StencilCraft board is set to cut mirrored; Design shows it unmirrored and the setting "
-                     "is kept for StencilCraft.")
-    if texts:
-        notes.append(f"{_plural(texts, 'text object')} came in as editable text: Cutline's own outline of each "
-                     f"lands within {TEXT_TOLERANCE_MM:g} mm of StencilCraft's.")
-    for line in text_notes:
-        notes.append(line[0].upper() + line[1:] + "; the text is kept for StencilCraft.")
-    images = len(doc.images) - len(failed_images)
-    if images:
-        notes.append(f"{_plural(images, 'placed image')} came in as placed (printed, never cut) images.")
-    kept = [label for key, label in (("pages", "extra pages"), ("meta", "title and notes"),
-                                     ("board-setup", "board setup")) if doc.raw.get(key)]
-    if kept:
-        notes.append("Kept for saving back to StencilCraft, not shown in Design: " + ", ".join(kept) + ".")
-    changed = [op.name for op in doc.operations if set(op.changed) - {"passes"}]
-    if changed:
-        notes.append("Laser settings (power, speed, focus and the rest) are kept for StencilCraft and never used "
-                     "for cutting: " + ", ".join(changed) + ".")
+        notes.append("The board is set to cut mirrored. Design shows it unmirrored.")
+    notes.extend(line[0].upper() + line[1:] + "." for line in text_notes)
     return project, "\n".join(notes)
 
 
@@ -1409,18 +1357,17 @@ def _project_layers(doc, names, decisions, notes):
         passes = by_layer.get(layer.name, set())
         if len(passes) == 1 and (p := next(iter(passes))) != 1:
             if 1 <= p <= graphtec.MAX_PASSES:
-                overrides = (("passes", p),)
-                notes.append(f"Layer {names[layer.name]!r} cuts {p} passes, from its StencilCraft operation.")
+                overrides = (("passes", p),)    # shown as the layer's Passes override
             else:
-                notes.append(f"Layer {names[layer.name]!r}: StencilCraft's {p} passes is beyond Cutline's "
-                             f"{graphtec.MAX_PASSES}; not used.")
+                notes.append(f"Layer {names[layer.name]!r}: {p} passes is more than the {graphtec.MAX_PASSES} "
+                             "a cut can have, so the layer cuts with the material's passes.")
         pairs = _override_pairs(settings.get("overrides", overrides))
         candidate = None if pairs is None else editor_model.Layer(
             names[layer.name], visible=layer.visible, locked=layer.locked,
             cut=settings.get("cut", True), material=settings.get("material", ""), holder=settings.get("holder"),
             overrides=pairs, color=settings.get("color", ""))
         if candidate is None or editor_model.layer_problem(candidate):
-            notes.append(f"The file's Cutline settings for layer {names[layer.name]!r} were not valid and not used.")
+            notes.append(f"The file's settings for layer {names[layer.name]!r} are not valid and were not used.")
             candidate = editor_model.Layer(names[layer.name], visible=layer.visible, locked=layer.locked,
                                            overrides=overrides)
         out.append(candidate)
@@ -1524,16 +1471,16 @@ def _live_text(shape, extra, notes):
     from . import design_text
     spec = shape.text
     if spec.path or shape.rotation or shape.flip_x or shape.flip_y:
-        notes.append(f"Text {spec.value[:30]!r} is written as its outline: StencilCraft's text cannot be set on a "
-                     "path, turned or flipped the way Cutline's is.")
+        notes.append(f"Text {spec.value[:30]!r} is saved as its outline, because it is on a path, turned or "
+                     "flipped.")
         return None
     try:
         dx, dy, width, height = design_text.anchor(spec)
     except ValueError as error:
-        notes.append(f"Text {spec.value[:30]!r} is written as its outline: {error}")
+        notes.append(f"Text {spec.value[:30]!r} is saved as its outline: {error}")
         return None
     if abs(width - shape.width) > TEXT_TOLERANCE_MM or abs(height - shape.height) > TEXT_TOLERANCE_MM:
-        notes.append(f"Text {spec.value[:30]!r} is written as its outline: it was resized after it was typed.")
+        notes.append(f"Text {spec.value[:30]!r} is saved as its outline, because it was resized after it was typed.")
         return None
     original = extra.get("text") if isinstance(extra.get("text"), dict) else {}
     font = original.get("font") if isinstance(original.get("font"), dict) else {}
@@ -1541,6 +1488,7 @@ def _live_text(shape, extra, notes):
         _STYLES.get(str(font.get("style", "")).strip().lower()) == (spec.bold, spec.italic) else \
         {(False, False): "Regular", (True, False): "Bold", (False, True): "Italic", (True, True): "Bold Italic"}[
             (spec.bold, spec.italic)]
+    # StencilCraft's files spell the centered alignment "centre"; it is a value of the format.
     out = {"text": spec.value, "font": {"family": spec.family, "style": style},
            "size": round(spec.size_mm * 72 / 25.4, 9), "x": round(shape.x + dx, 9), "y": round(shape.y + dy, 9),
            "alignment": {"center": "centre"}.get(spec.align, spec.align),
@@ -1558,10 +1506,10 @@ def _image_entry(shape, extra, unchanged, notes):
     entry = dict(extra.get("image")) if unchanged and isinstance(extra.get("image"), dict) else {}
     entry.pop("original_png_base64", None) if not unchanged else None
     if shape.rotation or shape.flip_x or shape.flip_y:
-        notes.append(f"Image {sticker.name[:40]!r} is written upright at its box: StencilCraft's placed images "
-                     "do not turn or flip.")
+        notes.append(f"Image {sticker.name[:40]!r} is saved upright, because StencilCraft images cannot turn or "
+                     "flip.")
     if any(sticker.effects):
-        notes.append(f"Image {sticker.name[:40]!r} is written with its image effects applied.")
+        notes.append(f"Image {sticker.name[:40]!r} is saved with its image effects applied.")
     png = sticker.png if not any(sticker.effects) else base64.b64encode(sticker.png_bytes()).decode("ascii")
     entry.update(name=sticker.name, x_mm=float(shape.x), y_mm=float(shape.y), width_mm=float(shape.width),
                  height_mm=float(shape.height), width_px=image.width, height_px=image.height, png_base64=png)
@@ -1758,13 +1706,11 @@ def document(project):
         setup = dict(doc.get("board-setup") or {}) if isinstance(doc.get("board-setup"), dict) else {}
         if project.registration is None:
             setup.pop("registration_marks", None)
-            notes.append("Registration marks are off in this design, so the StencilCraft board is no longer set up "
-                         "for print and cut.")
+            notes.append("Registration marks are off, so the file is saved without print and cut.")
         else:
             setup["registration_marks"] = True
             if project.registration != print_cut_registration():
-                notes.append("StencilCraft prints its own marks (6 mm at the page corners); the marks set in "
-                             "Page Setup are not written.")
+                notes.append("The marks set in Page Setup are not saved. StencilCraft prints its own.")
         if setup:
             doc["board-setup"] = setup
         else:
@@ -1852,18 +1798,17 @@ def _not_written(project, margin):
     document() leaves it out, and the save says so."""
     notes = []
     if project.registration is not None and not margin:
-        notes.append("Page Setup's registration marks are not written: StencilCraft's only registration setting "
-                     f"prints its own sheet, {PRINT_CUT_MARGIN_MM:g} mm larger than the board on every side, with "
-                     "its own marks.")
+        notes.append("The registration marks set in Page Setup are not saved. StencilCraft prints its own sheet "
+                     f"and marks, {PRINT_CUT_MARGIN_MM:g} mm larger than the board on every side.")
     styled = sum(1 for shape in project.shapes if shape.line_style != "solid")
     if styled:
-        notes.append(f"The dashed or dotted line style of {_plural(styled, 'object')} is not written: StencilCraft "
-                     "has no line style, so the line is written solid.")
+        notes.append(f"{_plural(styled, 'dashed or dotted line')} saved as solid lines. StencilCraft has no line "
+                     "styles.")
     shadows = sum(1 for shape in project.shapes if shape.shadow)
     if shadows:
-        notes.append(f"The shadow of {_plural(shadows, 'object')} is not written: StencilCraft has no shadow.")
+        notes.append(f"{_plural(shadows, 'shadow')} not saved. StencilCraft has no shadows.")
     if project.mat != "auto":
-        notes.append(f"The cutting mat ({project.mat}) is not written: StencilCraft has no field for it.")
+        notes.append("The cutting mat is not saved. StencilCraft has no mat setting.")
     return notes
 
 

@@ -65,8 +65,8 @@ class KerfState:
         replaced = sorted({f"{value:g} mm" for value in self.override.values() if value is not None and value != width})
         for holder in (1, 2):
             self.override[holder], self.from_document[holder] = float(width), name
-        return (f"{name} asks for a kerf of {width:g} mm: it is set as the kerf override of both tool holders"
-                + (f", in place of {' and '.join(replaced)}" if replaced else "") + ".")
+        return (f"Kerf set to {width:g} mm for both tool holders, from {name}."
+                + (f" It was {' and '.join(replaced)}." if replaced else ""))
 
     def set(self, holder, width_mm):
         self.override[holder], self.from_document[holder] = width_mm, ""
@@ -84,9 +84,9 @@ class KerfState:
                 source = f"the {blade}'s"
                 if width is None and table:
                     # Blades have a kerf saved and this holder's blade cannot be told: the job says so.
-                    out[holder] = kerf.Setting(note=f"No kerf compensation on Tool Holder {holder}: " + (
-                        f"{blade}." if blade else
-                        "its blade is not known. Choose the blade in Cut Settings, or set Kerf (mm)."))
+                    out[holder] = kerf.Setting(note=f"No kerf on Tool Holder {holder}: " + (
+                        "choose the Kraft blade's size in Blade." if blade == tooling.KRAFT_UNKNOWN else
+                        "its blade is not known. Choose the blade in Cut Settings, or set Kerf."))
             if width:
                 out[holder] = kerf.Setting(width, self.join, self.limit, source)
         return out

@@ -6,7 +6,7 @@ from pathlib import Path
 import unittest
 import types
 from unittest import mock
-from cutline import config, corner_test, cutters, editor_model, graphtec, importer, job, linux_usb, presets, starting_guide
+from cutline import desktop_help, config, corner_test, cutters, editor_model, graphtec, importer, job, linux_usb, presets, starting_guide
 from cutline.design_tools import GTK_TOOL_NAMES
 from tests.test_vector_editing import compound_project
 from tests.test_sticker_print import make_image
@@ -1043,6 +1043,25 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertTrue(win.r_passes.get_visible())
         self.assertTrue(win.send_sliders['force'].get_visible())
 
+    def test_the_glossary_is_in_the_help_menu_with_sections_and_search(self):
+        win = self.make_window()
+        labels = [button.get_label() for button in self.descendants(win) if isinstance(button, gui.Gtk.Button)]
+        self.assertNotIn('What do these settings do?', labels, 'the glossary is only in the Help menu')
+        glossary = win.show_glossary()
+        self.assertIs(win.show_glossary(), glossary, 'one window, kept')
+        names = lambda: [row.get_child().get_label() for row in self.descendants(glossary.sections)
+                         if isinstance(row, gui.Gtk.ListBoxRow)]
+        self.assertEqual(names(), [section for section, _ in desktop_help.GLOSSARY])
+        glossary.sections.select_row(glossary.sections.get_row_at_index(names().index('Blade Kerf')))
+        self.assertEqual([section for section, _ in glossary.shown()], ['Blade Kerf'])
+        glossary.search.set_text('kerf')
+        glossary.show_matches('kerf')
+        self.assertEqual(names(), ['All matches', 'Cut Settings', 'Blade Kerf'])
+        self.assertEqual([section for section, _ in glossary.shown()], ['Cut Settings', 'Blade Kerf'])
+        glossary.show_matches('no such term')
+        self.assertEqual((names(), glossary.shown()), ([], ()))
+        glossary.dialog.force_close()
+
     def test_design_keeps_the_help_menu(self):
         win = self.make_window()
         win.on_edit_template()
@@ -1051,13 +1070,16 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertEqual(titles[-1], '_Help')
         help_menu = model.get_item_link(model.get_n_items() - 1, 'submenu')
         labels = [help_menu.get_item_attribute_value(i, 'label').get_string() for i in range(help_menu.get_n_items())]
-        expected = ['Setup Guide', 'Troubleshoot a Cut…', 'Save Debug Log…']
+        expected = ['Setup Guide', 'Glossary', 'Troubleshoot a Cut…', 'Save Debug Log…']
         if linux_usb.is_linux():
             expected.append('USB Access…')
         self.assertEqual(labels, expected)
         with mock.patch.object(win, 'show_setup_guide') as guide:
             win.design.menu_actions.activate_action('setup-guide', None)
         guide.assert_called_once()
+        with mock.patch.object(win, 'show_glossary') as glossary:
+            win.design.menu_actions.activate_action('glossary', None)
+        glossary.assert_called_once()
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp) / 'gtk-debug.txt'
             saved = win.save_debug_log(out)

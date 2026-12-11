@@ -26,7 +26,7 @@ for the checks the tests repeat is in `tests/fixtures/stencilcraft/oracle/`.
   writes a `.stencilcraft` when the name ends in `.stencilcraft` (Qt offers it
   as a file type), with Design's grid and snap settings.
 - Send, Cut Settings: Kerf (mm) under Blade in both windows, and a Blade kerf
-  group in Advanced Options (one width per blade, corner join, corner limit).
+  group in More Cut Options (one width per blade, corner join, corner limit).
   A document whose kerf applies to output sets Kerf (mm) for both tool holders.
 - Command line: `cutline import FILE.stencilcraft`, `cutline cut --from
   FILE.stencilcraft`, and `cutline export DESIGN OUT.stencilcraft` (from a

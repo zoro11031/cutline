@@ -13,13 +13,50 @@ GROUP_HELP = {
     "Connection": "How Cutline reaches the cutter.",
 }
 
-SETTINGS_GUIDE_TITLE = "Cut Settings Explained"
-# Help > Cut Settings Explained: every setting in Cut Settings and More Cut Options, by group.
-SETTINGS_GUIDE = (
+# Design's Page tab: the mark shape (with the registration marks), each control's help,
+# by the same keys as PAGE_CONTROL_NAMES.
+PAGE_HELP = {
+    "mark_square_mm": "The size of the square mark at the top left.",
+    "mark_anchor": "Which part of each L mark sits at the inset: its center lines or its outer edge.",
+}
+
+# Send's kerf controls: Kerf (mm) under Blade in Cut Settings, and the Blade kerf group in
+# Advanced Options. Names and help for both frontends.
+KERF_NAMES = {
+    "kerf": "Kerf (mm)",
+    "blade_kerf": "Blade kerf",
+    "kerf_join": "Kerf corner join",
+    "kerf_limit": "Kerf corner limit",
+}
+KERF_FROM_BLADE_TEXT = "Blade's kerf"
+KERF_HELP = {
+    "kerf": "The width of material the blade removes. Outlines move out by half of it and holes move in, so "
+            "cut parts come out at their drawn size. Blade's kerf uses the kerf saved for the blade in this "
+            "holder, and 0 cuts on the lines as drawn.",
+    "blade_kerf": "The kerf saved for each kind of blade. A tool holder uses it when Kerf is set to Blade's kerf.",
+    "kerf_join": "How a moved outline turns a corner. Miter keeps the point, Round rounds it, and Bevel cuts it off.",
+    "kerf_limit": "With Miter, a corner whose point would reach further than this many times the offset is "
+                  "beveled instead.",
+}
+
+# The names those controls have in both frontends, which the glossary uses too.
+PAGE_CONTROL_NAMES = {
+    "mark_square_mm": "Square (mm)",
+    "mark_anchor": "L marks at the inset",
+}
+# L mark placement, by regmarks.ANCHORS: center lines (regmarks.CENTER) or outer edge (regmarks.OUTER).
+ANCHOR_LABELS = {"center": "Center lines", "outer": "Outer edge"}
+KERF_JOIN_LABELS = {"miter": "Miter", "round": "Round", "bevel": "Bevel"}
+
+GLOSSARY_TITLE = "Glossary"
+# Help > Glossary: every setting in Cut Settings, More Cut Options and Page Setup's registration
+# marks, by the group it sits in. Terms use the names the controls show in both frontends.
+GLOSSARY = (
     ("Cut Settings", (
         ("Tool Holder", "Chooses which of the cutter's two slots these settings are for. Holder 1 is on the left."),
         ("Blade", "Shows the tool in that holder. Cutline detects it when the cutter connects. If the "
                   "detection is wrong, choose the tool here."),
+        ("Kerf", KERF_HELP["kerf"]),
         ("Material", "A material is a saved set of the settings below for one kind of paper, card or vinyl."),
         ("Force", "Sets how hard the blade presses. With too little force the shape stays attached. With too "
                   "much, the blade scores the mat and can tear coated stock."),
@@ -40,6 +77,11 @@ SETTINGS_GUIDE = (
                          "delicate or loosely held material. Auto uses the value saved with the material."),
         ("Tool Offset", "Sets how far the blade tip sits behind the center of the holder. The cutter uses it to "
                         "steer the blade around corners. Use 0.9 mm for a standard blade and 0 for a pen."),
+    )),
+    ("Blade Kerf", (
+        ("Blade kerf", KERF_HELP["blade_kerf"]),
+        ("Kerf corner join", KERF_HELP["kerf_join"]),
+        ("Kerf corner limit", KERF_HELP["kerf_limit"]),
     )),
     ("Overcut", (
         ("Software Overcut", "Starts the cut of each closed shape 0.1 mm early and ends it 0.1 mm late. The shape "
@@ -81,8 +123,32 @@ SETTINGS_GUIDE = (
                                    "the print."),
         ("Find marks automatically", "The cutter looks for the first mark by itself. Turn it off to move the "
                                      "blade over the first mark yourself before the scan."),
+        ("Add registration marks", "Prints marks at the corners of the sheet, which the cutter scans to line up "
+                                   "the cuts with the print."),
+        ("Pattern", "Sets how many marks are printed: three, or four."),
+        ("Inset", "Sets how far the marks sit from the edge of the sheet."),
+        ("Separate insets", "Sets a different inset for each side of the sheet."),
+        ("Length", "Sets the length of each arm of the L-shaped marks."),
+        ("Thickness", "Sets the width of the printed mark lines."),
+        ("Square", PAGE_HELP["mark_square_mm"]),
+        ("L marks at the inset", PAGE_HELP["mark_anchor"]),
     )),
 )
+
+
+def glossary_sections(query=""):
+    """The glossary's sections, each with the terms whose name or text contains `query`
+    (any case); sections with no such term are left out. An empty query keeps everything."""
+    words = query.casefold().split()
+    if not words:
+        return GLOSSARY
+    found = []
+    for section, entries in GLOSSARY:
+        kept = tuple((term, text) for term, text in entries
+                     if all(word in f"{term} {text}".casefold() for word in words))
+        if kept:
+            found.append((section, kept))
+    return tuple(found)
 
 WEED_VISIBILITY_HELP = "Auto shows them only for artwork and designs."
 CONNECTION_HELP = "Automatic finds USB and Bluetooth cutters."
@@ -139,52 +205,11 @@ DESIGN_HELP = {
                       "with: clockwise into landscape, back into portrait.",
 }
 
-# Design's Page tab: the mark shape (with the registration marks), each control's help,
-# by the same keys as PAGE_CONTROL_NAMES.
-PAGE_HELP = {
-    "mark_square_mm": "The top-left square's side. Card Maker prints 5 mm; StencilCraft prints 6 mm, which has "
-                      "never been cut-tested with Cutline. No cutter command carries it.",
-    "mark_anchor": "Which part of each L mark sits at the inset: its center lines, as Card Maker prints them, or "
-                   "its outer edge, as StencilCraft prints them at the page corners.",
-}
-
-# Send's kerf controls: Kerf (mm) under Blade in Cut Settings, and the Blade kerf group in
-# Advanced Options. Names and help for both frontends.
-KERF_NAMES = {
-    "kerf": "Kerf (mm)",
-    "blade_kerf": "Blade kerf",
-    "kerf_join": "Kerf corner join",
-    "kerf_limit": "Kerf corner limit",
-}
-KERF_FROM_BLADE_TEXT = "Blade's kerf"
-KERF_HELP = {
-    "kerf": "The strip of material this tool holder's blade removes. Cut outlines move half this far, outward "
-            "on outlines and inward on holes, as StencilCraft does, so a part comes out at its drawn size. "
-            "Blade's kerf uses the kerf saved for the blade in the holder; 0 cuts on the lines as drawn. "
-            "Opening a StencilCraft document whose kerf applies to output sets this for both holders.",
-    "blade_kerf": "The kerf this kind of blade cuts with, kept for every job. A tool holder holding the blade "
-                  "uses it unless Kerf in Cut Settings says otherwise.",
-    "kerf_join": "How a moved outline meets itself at a corner: Miter keeps the point, Round rounds it, "
-                 "Bevel cuts it off.",
-    "kerf_limit": "A miter longer than this many times the offset is beveled.",
-}
-
-# The names those controls have in both frontends, which the help (PAGE_HELP, SETUP_STEPS)
-# uses too.
-PAGE_CONTROL_NAMES = {
-    "mark_square_mm": "Square (mm)",
-    "mark_anchor": "L marks at the inset",
-}
-# L mark placement, by regmarks.ANCHORS: center lines (regmarks.CENTER) or outer edge (regmarks.OUTER).
-ANCHOR_LABELS = {"center": "Center lines", "outer": "Outer edge"}
-KERF_JOIN_LABELS = {"miter": "Miter", "round": "Round", "bevel": "Bevel"}
-
 # The Tool Path view of the sheet preview: the same words in both frontends.
 TOOL_PATH_HELP = {
     "view": "Show the cut as the cutter is told to make it: each cut in order, and the travel between cuts. "
-            "Play it, or drag to any point. Point Overcut is made by the cutter itself, so the job holds "
-            "no move for it: its start and end extensions are drawn as Cutline reads the setting, at each corner that "
-            "turns 30° or more, and the corner is ringed so it shows at any zoom. Neither is measured on a cutter.",
+            "Play it, or drag to any point. With Point Overcut on, its extensions are drawn at each corner of "
+            "30° or more, and each such corner is ringed.",
     "play": "Play the cut from the scrubber's position. At the end, Play starts over. "
             "The tool marker is a crosshair while the blade is down and a triangle while the tool is lifted.",
     "position": "Drag to any point in the cut.",

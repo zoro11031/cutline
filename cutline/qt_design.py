@@ -3135,7 +3135,7 @@ class Design(QWidget):
                 body.setVisible(key == self.replicate_method.currentData())
             dialog = self.window()
             if panel.window() is not dialog:
-                panel.window().adjustSize()
+                Inspector.fit_window(panel.window())
 
         self.replicate_method.currentIndexChanged.connect(lambda _index: show_method())
         show_method()
