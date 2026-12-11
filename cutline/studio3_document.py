@@ -253,13 +253,15 @@ class _Template:
         return bytes(rec)
 
 
-def write_document(shapes, page_mm=None, mat="12x12", styles=None) -> bytes:
+def write_document(shapes, page_mm=None, mat="12x12", styles=None, marks=None) -> bytes:
     """Return the bytes of a .studio3 document holding these shapes.
 
     page_mm: (width, height) in millimeters, at most the mat; None makes the page the mat's size.
     mat: "12x12" or "12x24" (CAMEO cutting mats).
     styles: one Style per shape; None draws every shape as Studio's default (black hairline, no fill, cut).
     A Style with cut=False writes Send's "Cut by Line Color" table, which turns cutting off for its line color.
+    marks: Print & Cut registration marks to turn on, as (insets left, top, right, bottom, arm length,
+    thickness) in mm; None leaves them off.
     """
     if mat not in MATS:
         raise Studio3Error(f"mat must be one of {sorted(MATS)}")
@@ -299,8 +301,38 @@ def write_document(shapes, page_mm=None, mat="12x12", styles=None) -> bytes:
         struct.pack_into("<I", out, off + 1, _u32(out, off + 1) + grow)
     struct.pack_into("<Q", out, SECTIONS, struct.unpack_from("<Q", out, SECTIONS)[0] + grow)
     out = _set_page(out, page_mm, mat)
+    if marks is not None:
+        _set_marks(out, page_mm, mat, marks)
     out = _replace_sections(out, _derived_sections(shapes, cut, page_mm, mat))
     return bytes(out)
+
+
+# Registration fields, from each page-setup copy's page size (Studio 5.0.556.1 saves, 2026-12-10; the same
+# offsets studio3_paths reads, there counted from the page block's content, where the size is at +0x29).
+REG_FROM_SIZE = {"enabled": 0x04 - 0x29, "insets": 0x05 - 0x29, "kind": 0x15 - 0x29, "length": 0x1D - 0x29,
+                 "thickness": 0x21 - 0x29}
+
+
+def _set_marks(out: bytearray, page, mat, marks) -> None:
+    """Turn on Studio's registration marks in all three page-setup copies. Copies 1 and 2 hold the page's
+    insets; copy 3, the mat, adds the mat's extra width and height to the right and bottom insets, as every
+    Studio save does."""
+    *insets, length, thickness = (float(v) for v in marks)
+    if len(insets) != 4 or not all(math.isfinite(v) and 0 <= v <= 100 for v in insets):
+        raise Studio3Error(f"registration insets must be four values from 0 to 100 mm, got {insets!r}")
+    if not (math.isfinite(length) and 0 < length <= 100 and math.isfinite(thickness) and 0 < thickness <= 10):
+        raise Studio3Error(f"registration arm length {length} or thickness {thickness} out of range")
+    w, h = page
+    mw, mh = MATS[mat]
+    for k, n in enumerate(_page_copies(out)):
+        size = n - 0x31
+        _require(struct.unpack_from("<2I", out, size + REG_FROM_SIZE["kind"]) == (1, 1), "registration mark kind")
+        left, top, right, bottom = insets
+        if k == 2:
+            right, bottom = right + mw - w, bottom + mh - h
+        out[size + REG_FROM_SIZE["enabled"]] = 1
+        struct.pack_into("<4f", out, size + REG_FROM_SIZE["insets"], left, top, right, bottom)
+        struct.pack_into("<2f", out, size + REG_FROM_SIZE["length"], length, thickness)
 
 
 def _line_key(rgba) -> str:
