@@ -247,8 +247,12 @@ class DesignWorkspace:
         self.last_registration = project.registration or Registration.from_marks(
             regmarks.marks(project.width, project.height))
 
-        header, self.design_workspace, self.send_workspace = workspace_header(
-            lambda *_: self.canvas.grab_focus(), open_send, active="Design")
+        # Send is a tab of the dock, beside Properties and Layers: `open_send` chooses it.
+        self.open_send = open_send
+        self.on_changed = None        # set by the window: called after the document is shown again
+        self.on_send_toggled = None   # set by the window: the Send tab was chosen (True) or left (False)
+        self.open_for_send = None     # set by the window: Send's Open…, which File › Open… is while Send is on view
+        header = workspace_header()
         self.view.add_top_bar(header)
         self.shortcuts = shortcuts = Gtk.ShortcutController(scope=Gtk.ShortcutScope.MANAGED)
         self.view.add_controller(shortcuts)
@@ -436,6 +440,10 @@ class DesignWorkspace:
         self.dock_top.add('properties', 'Properties', inspector_scroll)
         self.dock_top.add('layers', 'Layers', self.objects_panel())
         self.dock_top.connect('switch-page', lambda *_: self.canvas.queue_draw())
+        # Send, when the window adds it (set_send), is a third tab here and has the dock to itself.
+        self._sending = False
+        self._design_tab = 'properties'   # the tab Send goes back to when it is left
+        self.dock_top.connect('notify::page', lambda *_: self._top_changed())
         self.dock_tabs.connect('switch-page', lambda *_: self.canvas.queue_draw())
         self._user_split = self._ui_state['sidebar_split_user']
         default_pos = round(600 * self._ui_state['properties_ratio']) if self._user_split else 340
@@ -466,7 +474,9 @@ class DesignWorkspace:
         self.notice_bar.set_child(notice_row)
         canvas_box.append(self.notice_bar)
         self.canvas.set_vexpand(True)
-        canvas_box.append(self.canvas)
+        # The canvas under an overlay, so a widget laid over it (Send's preview) takes exactly its place.
+        self.canvas_area = Gtk.Overlay(child=self.canvas, vexpand=True)
+        canvas_box.append(self.canvas_area)
         workspace_panes.set_start_child(canvas_box)
         workspace_panes.set_end_child(dock)
         workspace = Gtk.Box()
@@ -491,8 +501,8 @@ class DesignWorkspace:
         self.trace_next = self.button(footer, 'Trace and Bleed…', self.trace_next_sticker)
         self.review = self.button(footer, 'Export Print & Cut…', lambda *_: self.export_stickers())
         # A design with nothing to print goes straight to Send for review.
-        self.cut_button = self.button(footer, 'Review in Send', lambda *_: self.send_workspace.emit('clicked'))
-        self.cut_button.set_tooltip_text('Open this design in Send to choose material and cut settings. (Ctrl+F2)')
+        self.cut_button = self.button(footer, 'Review in Send', lambda *_: self.open_send())
+        self.cut_button.set_tooltip_text('Open this design in the Send tab to choose material and cut settings. (Ctrl+F2)')
         for widget in (self.trace_next, self.review, self.cut_button):
             widget.add_css_class('suggested-action')
         self.view.add_bottom_bar(footer)
@@ -529,6 +539,54 @@ class DesignWorkspace:
         if persist:
             self._persist_ui(sidebar_collapsed=not self._sidebar_open)
 
+    SEND = 'send'
+
+    def set_send(self, pane):
+        """The Send tab, after Layers."""
+        self.dock_top.add(self.SEND, 'Send', pane)
+
+    def sending(self):
+        """Whether the Send tab is the one on view."""
+        return self.dock_top.current_key() == self.SEND
+
+    def show_send(self, on=True):
+        """Choose the Send tab, or go back from it to the tab it was chosen from."""
+        if on and not self._sidebar_open:
+            self.set_sidebar_visible(True, persist=False)
+        if bool(on) != self.sending():
+            self.dock_top.select(self.SEND if on else self._design_tab)
+
+    def show_design(self):
+        """Window › Design: leave the Send tab for the design, if Send is on view."""
+        self.show_send(False)
+        if not self.sending():
+            self.canvas.grab_focus()
+
+    def _top_changed(self):
+        key = self.dock_top.current_key()
+        sending = key == self.SEND
+        if not sending and key is not None:
+            self._design_tab = key
+        if sending != self._sending:
+            self._sending = sending
+            if sending:
+                # Send has the dock's whole height: the panel tabs edit the design, which its
+                # preview covers. The dock keeps the width the panel tabs gave it.
+                self.dock.set_size_request(max(self._saved_sidebar_width,
+                                               self.dock.measure(Gtk.Orientation.HORIZONTAL, -1)[1]), -1)
+            self.dock_tabs.set_visible(not sending)
+            if not sending:
+                self.dock.set_size_request(self._saved_sidebar_width, -1)
+            if self.on_send_toggled is not None:
+                self.on_send_toggled(sending)
+
+    def cover_canvas(self, widget):
+        """Lay a widget over the canvas, edge to edge: Send's preview. It starts hidden; showing
+        and hiding it moves nothing, the canvas under it included."""
+        widget.set_visible(False)
+        self.canvas_area.add_overlay(widget)
+        self.canvas_area.set_clip_overlay(widget, True)
+
     def set_panel_context(self, keys):
         """Show the Properties sections that apply now. One opened by hand
         stays until the selection changes what applies."""
@@ -543,7 +601,7 @@ class DesignWorkspace:
 
     def shown_panels(self):
         """The Properties sections on view, then the panel whose tab is selected."""
-        current = self.dock_tabs.current_key() if self.dock.get_visible() else None
+        current = self.dock_tabs.current_key() if self.dock.get_visible() and self.dock_tabs.get_visible() else None
         return [key for key, *_ in self._panels
                 if (key in self.panel_sections and self.panel_sections[key].get_visible()) or key == current]
 
@@ -553,6 +611,11 @@ class DesignWorkspace:
             return
         self._sidebar_open = True
         self.dock.set_visible(True)
+        if self.sending():
+            # Every panel edits the design: leave Send, which hides the panel tabs.
+            self.show_send(False)
+            if self.sending():
+                return   # the window kept Send (a cut is running, say)
         if key in self.panel_tabs:
             self.dock_tabs.select(key)
             return
@@ -1457,7 +1520,7 @@ class DesignWorkspace:
         files = Gio.Menu()
         for label, name, shortcut, callback in (
                 ('New', 'new', '<Control>n', self.new_project),
-                ('Open…', 'open', '<Control>o', self.open_project),
+                ('Open…', 'open', '<Control>o', self.open_document),
                 ('Save', 'save', '<Control>s', self.save),
                 ('Save As…', 'save-as', '<Control><Shift>s', self.save_as)):
             command(files, label, name, lambda handler=callback: handler(None), shortcut)
@@ -1487,7 +1550,7 @@ class DesignWorkspace:
         command(edit, 'Paste in Front', 'paste-front', lambda: self.paste(in_front=True), '<Control>f', canvas=True)
         command(edit, 'Duplicate', 'duplicate', lambda: self.duplicate_shape(None))
         command(edit, 'Delete', 'delete', lambda: self.delete_shape(None))
-        # Preferences belong to the whole window, as Send's Edit menu has them too.
+        # Preferences belong to the whole window: Send's settings and Design's.
         if callable(getattr(self.parent, 'open_preferences', None)):
             command(edit, 'Preferences…', 'preferences', lambda: self.parent.open_preferences(), '<Control>k')
 
@@ -1603,9 +1666,14 @@ class DesignWorkspace:
 
         window = Gio.Menu()
         command(window, 'Show or Hide Panels', 'panels-toggle', self.toggle_panels, 'F9')
-        command(window, 'Switch to Send', 'send', lambda: self.send_workspace.emit('clicked'), '<Control>F2|<Control>l')
-
-        help_menu = Gio.Menu()
+        # Silhouette Studio's keys: Ctrl+Alt+D shows Design, Ctrl+F2 (or Ctrl+L) Send.
+        places = Gio.Menu()
+        command(places, 'Design', 'show-design', self.show_design, '<Control><Alt>d')
+        command(places, 'Send', 'send', lambda: self.open_send(), '<Control>F2|<Control>l')
+        window.append_section(None, places)
+        # The window adds Send's commands to these.
+        self.file_menu, self.edit_menu, self.view_menu, self.window_menu = files, edit, view, window
+        self.help_menu = help_menu = Gio.Menu()
         for label, name, method, shortcut in (('Setup Guide', 'setup-guide', 'show_setup_guide', 'F1'),
                                               ('Troubleshoot a Cut…', 'troubleshoot-cut', 'troubleshoot_cut', None),
                                               ('Save Debug Log…', 'save-debug-log', 'save_debug_log', None)):
@@ -1616,9 +1684,8 @@ class DesignWorkspace:
         for title, menu in (('_File', files), ('_Edit', edit), ('_Object', objects), ('T_ype', type_menu),
                             ('_Select', select), ('Effec_t', effect)):
             menus.append_submenu(title, menu)
-        # Send's own Cutter menu, in the Craft apps' Machine place: its actions
-        # live on the workspace stack, so they resolve here too and switch to
-        # Send before they run.
+        # Send's Cutter menu, in the Craft apps' Machine place: its actions live
+        # on the window, and each puts the Send tab on view before it runs.
         cutter = getattr(self.parent, 'cutter_menu_model', None)
         if isinstance(cutter, Gio.MenuModel):
             menus.append_submenu('_Cutter', cutter)
@@ -2672,6 +2739,8 @@ class DesignWorkspace:
         self.loading = False
         self.set_selection(selection)
         self.load_layer_options()
+        if self.on_changed is not None:
+            self.on_changed()
 
     def layer_row(self, layer, entry):
         """A layer's row in the panel: disclosure, eye, lock, name, what it cuts
@@ -3308,6 +3377,8 @@ class DesignWorkspace:
         return self.tools[self.tool.get_selected()]
 
     def tool_changed(self):
+        if not self._restoring_ui and self.sending():
+            self.show_send(False)   # a tool is for the design, which Send's preview covers
         self.canvas.grab_focus()
         self.selected_node = None
         self.polygon.clear()
@@ -4049,6 +4120,14 @@ class DesignWorkspace:
                                  lambda page: self.load_vector(path, opened, page), error.kind)
         except (OSError, ValueError) as error:
             self.show_message(str(error), level='warning')
+
+    def open_document(self, _button=None):
+        """File › Open…: a design to edit. While Send is on view it is Send's Open…, which also
+        takes a cut file for Send and a printed sheet."""
+        if self.sending() and self.open_for_send is not None:
+            self.open_for_send()
+        else:
+            self.open_project(None)
 
     def open_project(self, _button):
         self.file_dialog('Open Design', self.open_path, filters=('*.scc-template', '*.svg', '*.SVG',

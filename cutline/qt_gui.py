@@ -12,10 +12,9 @@ import zipfile
 
 from PySide6.QtCore import QEvent, QPoint, Qt, QTimer
 from PySide6.QtGui import QAction, QIcon, QKeySequence
-from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFileDialog, QGroupBox, QHBoxLayout, QInputDialog, QMenu,
-                               QMainWindow, QMessageBox, QPlainTextEdit, QPushButton,
-                               QSizePolicy, QSplitter, QStackedWidget, QStyle, QTabWidget, QToolButton, QVBoxLayout,
-                               QWidget)
+from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFileDialog, QFrame, QGroupBox, QHBoxLayout, QInputDialog,
+                               QMenu, QMainWindow, QMessageBox, QPlainTextEdit, QPushButton,
+                               QSizePolicy, QStyle, QTabWidget, QToolButton, QVBoxLayout, QWidget)
 
 from . import (actions, bluetooth, bundle, config, confirmation, corner_test, debug_log, editor_model, geometry, graphtec, importer, job,
                layout_presets, materials, presets, regmarks, sheet, sources, starting_guide, template, testcut, toolpath,
@@ -28,10 +27,9 @@ from .design_tools import COMMAND_ICONS
 from .holder_settings import HolderSettings, KerfState, for_holder
 from . import kerf as kerf_mod, tooling
 from .desktop_help import KERF_FROM_BLADE_TEXT, KERF_HELP, KERF_JOIN_LABELS, KERF_NAMES
-from .qt_canvas import PREVIEW_MODES, Preview, ToolPathBar, ZoomControls
-from .qt_controls import (AdaptiveActions, Form, Page, SectionColumn, SettingsWheel, Tasks, apply_theme, bar, button,
-                          design_divider, footer_bar_widget, set_choices, styled_label, workspace_header, workspace_layout,
-                          workspace_style, workspace_tools)
+from .qt_canvas import PREVIEW_MODES, Preview, ToolPathBar
+from .qt_controls import (AdaptiveActions, Form, Page, SectionColumn, SettingsWheel, StatusLine, Tasks, apply_theme, button,
+                          design_divider, footer_bar_widget, set_choices, styled_label, workspace_layout, workspace_style)
 
 APP_ID = "io.github.zoro11031.Cutline"
 # Design's display units, by the labels its View › Units menu uses.
@@ -97,17 +95,6 @@ def _set_windows_app_id():
         pass
 
 
-class Workspaces(QStackedWidget):
-    """Keep a hidden workspace from setting the window's minimum size."""
-    def __init__(self):
-        super().__init__()
-        self.currentChanged.connect(lambda _: self.updateGeometry())
-
-    def minimumSizeHint(self):
-        page = self.currentWidget()
-        return page.minimumSizeHint() if page else super().minimumSizeHint()
-
-
 class Window(QMainWindow):
     def __init__(self):
         super().__init__()
@@ -149,38 +136,46 @@ class Window(QMainWindow):
         self.pages = {}
         self.controls = {}
         self.blade = {}
-        self._initial_workspace_layout = True
+        self.last_message = ""
+        self._switching = 0          # above zero while this window is choosing the dock's tab itself
+        self._adopting = False       # true while Design is being given Send's job as its document
+        self._followed = None        # what the untouched design was last drawn from
+        self._sent_project = None    # the design as it stood when Send was last put on view
 
-        self.workspaces = Workspaces()
-        self.setCentralWidget(self.workspaces)
-        self.workspaces.setStyleSheet(workspace_style(self.palette()))
+        # One window: Design fills it, and Send is a tab of Design's dock. The style sheet is on
+        # this holder, so what is built before the design exists takes it too.
+        self.shell = QWidget()
+        self.shell.setObjectName("workspace")
+        self.setCentralWidget(self.shell)
+        self.shell.setStyleSheet(workspace_style(self.palette()))
+        self.shell_layout = workspace_layout(self.shell)
+
+        # Send, top to bottom: the preview's controls, the settings in task order (what to cut,
+        # the printed sheet, then the cutter and how to cut), what the checks found, and the
+        # actions. The preview itself lies over Design's canvas.
         self.send_view = setup = QWidget()
-        setup.setObjectName("workspace")
-        self.workspaces.addWidget(setup)
+        setup.setObjectName("sendPanel")
+        setup.setAccessibleName("Send")
         content = workspace_layout(setup)
-        header, self.menu_bar, self.design_button, self.send_workspace = workspace_header(
-            setup, self.open_design, self.open_send_workspace, active="Send")
-        content.addWidget(header)
-        self.workspace_split = split = QSplitter(Qt.Orientation.Horizontal)
-        split.setChildrenCollapsible(False)
-        split.setHandleWidth(4)
-        # One column of sections in task order: what to cut, the printed
-        # sheet, then the cutter and how to cut. Choosing a section scrolls to it.
         self.tabs = SectionColumn()
-        self.tabs.setMinimumWidth(345)
         self.tabs.setAccessibleName("Cut settings")
         self.tabs.currentChanged.connect(self.change_page)
 
-        preview_panel = QWidget()
-        right = QVBoxLayout(preview_panel)
-        right.setContentsMargins(0, 0, 0, 0)
-        right.setSpacing(7)
-        self.preview_bar, preview_controls = workspace_tools(setup)
-        self.preview_title = styled_label("Sheet preview")
-        preview_controls.addWidget(self.preview_title)
-        preview_controls.addStretch(1)
         self.preview = Preview()
         self.preview.on_spot_clicked = self.on_preview_spot_clicked
+        self.preview.colorblind = bool(self.settings.get("colorblind_mode"))
+        self.preview_bar = QFrame(setup)
+        self.preview_bar.setObjectName("workspaceTools")
+        preview_rows = QVBoxLayout(self.preview_bar)
+        preview_rows.setContentsMargins(12, 6, 12, 6)
+        preview_rows.setSpacing(6)
+        preview_controls = QHBoxLayout()
+        preview_controls.setSpacing(6)
+        preview_rows.addLayout(preview_controls)
+        # The dock can be 260 px wide: the title gives way to the buttons, with an ellipsis, not mid-letter.
+        self.preview_title = StatusLine("heading")
+        self.preview_title.setText("Sheet preview")
+        preview_controls.addWidget(self.preview_title, 1)
         self.preview_mode = QComboBox()
         set_choices(self.preview_mode, PREVIEW_MODES, "Overlay")
         self.preview_mode.currentIndexChanged.connect(lambda: self.change_preview())
@@ -194,38 +189,9 @@ class Window(QMainWindow):
         self.toolpath_toggle.setToolTip(TOOL_PATH_HELP["view"])
         self.toolpath_toggle.toggled.connect(self.change_toolpath_view)
         preview_controls.addWidget(self.toolpath_toggle)
-        preview_controls.addWidget(self.preview_mode)
-        self.preview_zoom = ZoomControls(self.preview)
-        preview_controls.addWidget(self.preview_zoom)
-        content.addWidget(self.preview_bar)
-        content.addWidget(split, 1)
-        self.preview.colorblind = bool(self.settings.get("colorblind_mode"))
-        right.addWidget(self.preview, 1)
-        self.toolpath_bar = ToolPathBar(self.preview)
-        self.toolpath_bar.hide()
-        right.addWidget(self.toolpath_bar)
-
-        self.bundle_notice_bar, bundle_notice_row = bar(preview_panel, (12, 8, 12, 8))
-        self.bundle_notice = styled_label(role="body")
-        self.bundle_notice.setWordWrap(True)
-        self.bundle_notice.setText("The cut paths are locked to the printed sheet. "
-                                   "Open Sheet to review the match or clear it.")
-        bundle_notice_row.addWidget(self.bundle_notice, 1)
-        bundle_notice_row.addWidget(button("Open Sheet", lambda: self.tabs.setCurrentIndex(self.tab("Sheet")),
-                                           role="secondary"))
-        self.bundle_notice_bar.hide()
-        right.addWidget(self.bundle_notice_bar)
-
-        self.summary_bar, summary_row = bar(preview_panel, (12, 8, 12, 8))
-        summary_text = QVBoxLayout()
-        summary_text.setSpacing(2)
-        self.summary_title = styled_label()
-        summary_text.addWidget(self.summary_title)
-        self.summary = styled_label(role="body")
-        self.summary.setWordWrap(True)
-        summary_text.addWidget(self.summary)
-        summary_row.addLayout(summary_text, 1)
-        preview_options = button("Preview Options", lambda: None)
+        preview_options = button("Options", lambda: None)
+        preview_options.setAccessibleName("Preview Options")
+        preview_options.setToolTip("Preview Options")
         preview_menu = QMenu(preview_options)
         preview_options.setMenu(preview_menu)
         self.colorblind = preview_menu.addAction("Colorblind mode")
@@ -234,38 +200,75 @@ class Window(QMainWindow):
         self.colorblind.toggled.connect(self.change_palette)
         self.details_toggle = preview_menu.addAction("Job details")
         self.details_toggle.setCheckable(True)
-        summary_row.addWidget(preview_options)
-        right.addWidget(self.summary_bar)
+        preview_controls.addWidget(preview_options)
+        # Offered only over a printed sheet, on a row of its own.
+        preview_rows.addWidget(self.preview_mode)
+        self.toolpath_bar = ToolPathBar(self.preview)
+        self.toolpath_bar.hide()
+        preview_rows.addWidget(self.toolpath_bar)
+        content.addWidget(self.preview_bar)
+        content.addWidget(self.tabs, 1)
+
+        self.bundle_notice_bar, bundle_notice_row = footer_bar_widget(setup, (12, 8, 12, 8))
+        self.bundle_notice = styled_label(role="body")
+        self.bundle_notice.setWordWrap(True)
+        self.bundle_notice.setText("The cut paths are locked to the printed sheet. "
+                                   "Open Sheet to review the match or clear it.")
+        bundle_notice_row.addWidget(self.bundle_notice, 1)
+        bundle_notice_row.addWidget(button("Open Sheet", lambda: self.tabs.setCurrentIndex(self.tab("Sheet")),
+                                           role="secondary"))
+        self.bundle_notice_bar.hide()
+        content.addWidget(self.bundle_notice_bar)
+
+        self.summary_bar, summary_row = footer_bar_widget(setup, (12, 8, 12, 8))
+        summary_text = QVBoxLayout()
+        summary_text.setSpacing(2)
+        self.summary_title = styled_label()
+        self.summary_title.setWordWrap(True)
+        summary_text.addWidget(self.summary_title)
+        self.summary = styled_label(role="body")
+        self.summary.setWordWrap(True)
+        summary_text.addWidget(self.summary)
+        summary_row.addLayout(summary_text, 1)
+        content.addWidget(self.summary_bar)
         self.details = QPlainTextEdit(readOnly=True)
         self.details.setProperty("role", "diagnostics")
         self.details.setMaximumHeight(150)
         self.details.hide()
         self.details_toggle.toggled.connect(self.details.setVisible)
-        right.addWidget(self.details)
-        split.addWidget(preview_panel)
-        split.addWidget(self.tabs)
-        split.setStretchFactor(0, 1)
+        content.addWidget(self.details)
 
-        footer_bar, footer = footer_bar_widget(setup)
+        footer_bar = QFrame(setup)
+        footer_bar.setObjectName("workspaceFooter")
+        footer_rows = QVBoxLayout(footer_bar)
+        footer_rows.setContentsMargins(12, 8, 12, 8)
+        footer_rows.setSpacing(6)
+        # What a command just did or could not do, for a few seconds, where the eye already is.
+        self.notice = styled_label(role="body")
+        self.notice.setWordWrap(True)
+        self.notice.setAccessibleName("Message")
+        self.notice.hide()
+        self.notice_timer = QTimer(self)
+        self.notice_timer.setSingleShot(True)
+        self.notice_timer.setInterval(9000)
+        self.notice_timer.timeout.connect(self.notice.hide)
+        footer_rows.addWidget(self.notice)
         self.footer_status = styled_label(role="body")
         self.footer_status.setWordWrap(True)
-        # The status gives way first: at compact widths it wraps and shrinks so
-        # the actions stay visible, in order, rather than being pushed off.
+        # The status wraps in the width the tab has, so it never widens the dock.
         self.footer_status.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.footer_status.setMinimumWidth(0)
-        footer.addWidget(self.footer_status, 1)
+        footer_rows.addWidget(self.footer_status)
         self.review_button = button("Review Cut Job", self.follow_review, primary=True)
         self.send_button = button("Send to Cutter", self.confirm_send, primary=True, icon=COMMAND_ICONS["send"])
         self.back_to_send = button("Exit Material Test", self.close_material_guide, role="secondary")
         self.guide_send = button("Cut One Pass…", self.confirm_guide_pass, primary=True)
         self.pause_cut = button("Pause Cut", lambda: self.cut_control.toggle_pause(), role="secondary")
         self.cancel_cut = button("Cancel Cut", lambda: self.cut_control.cancel(), role="destructive")
-        footer.addWidget(self.review_button)
-        footer.addWidget(self.send_button)
-        footer.addWidget(self.pause_cut)
-        footer.addWidget(self.cancel_cut)
-        footer.addWidget(self.back_to_send)
-        footer.addWidget(self.guide_send)
+        # At most two show at once; side by side, or stacked where the tab is too narrow.
+        self.send_actions = AdaptiveActions((self.review_button, self.send_button, self.pause_cut, self.cancel_cut,
+                                             self.back_to_send, self.guide_send))
+        footer_rows.addWidget(self.send_actions)
         content.addWidget(footer_bar)
 
         with self.editing():
@@ -278,7 +281,7 @@ class Window(QMainWindow):
                 self.select("preset", last)
             self.load_preset()
             self.load_materials()
-        self.build_workspace_menus()
+        self.build_send_commands()
         for field, description in CONTROL_HELP.items():
             widget = self.blade.get(field) or self.controls.get(field)
             widget.setToolTip(description)
@@ -286,14 +289,7 @@ class Window(QMainWindow):
                 widget.slider.setToolTip(description)
         self.skip.setToolTip("Comma-separated slot numbers, starting at 0 in the top-left. Skipped slots are left uncut.")
         self.rebuild()
-
-    def showEvent(self, event):
-        super().showEvent(event)
-        if self._initial_workspace_layout:
-            self._initial_workspace_layout = False
-            width = self.workspace_split.width()
-            settings_width = min(480, max(360, round(width * 0.36)))
-            self.workspace_split.setSizes([width - settings_width, settings_width])
+        self.build_design()
 
     @contextmanager
     def editing(self):
@@ -310,65 +306,110 @@ class Window(QMainWindow):
     def install_page(self, name, page, *, title=None):
         self.pages[name] = self.tabs.addTab(page.finish_section(), title or name)
 
-    def build_workspace_menus(self):
-        # Shortcuts are scoped to the Send page, so Design's own keys (Ctrl+O
-        # opens a project there) never reach it. Nothing that moves the
-        # cutter gets one: sending stays a deliberate click.
-        def command(menu, title, callback, *keys):
-            action = menu.addAction(title)
-            action.triggered.connect(lambda: callback())
-            if keys:
-                action.setShortcuts([QKeySequence(key) for key in keys])
-                action.setShortcutContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
-                self.send_view.addAction(action)
+    def build_send_commands(self):
+        """Send's menu commands, made before the first job is built: its checks enable and disable
+        them. File › Open… is Send's own Open… while Send is on view (see build_design). Nothing
+        that moves the cutter gets a key: sending stays a deliberate click."""
+        def command(title, callback):
+            action = QAction(title, self)
+            action.triggered.connect(lambda _checked=False: callback())
             return action
 
-        files = self.menu_bar.addMenu("&File")
-        # One Open…: designs go to Design, cut files to Send, PDFs and ZIPs to the printed sheet.
-        self.open_artwork_action = self.open_print_action = command(files, "Open…", self.open_any, "Ctrl+O")
-        self.close_print_action = command(files, "Close Print File", self.close_printed_sheet)
-        self.paired_cut_action = command(files, "Save Paired Cut File…", self.save_bundle_file)
-        command(files, "Save Design and Material as .2mf…", self.save_package)
-        files.addSeparator()
+        self.close_print_action = command("Close Print File", self.close_printed_sheet)
+        self.paired_cut_action = command("Save Paired Cut File…", self.save_bundle_file)
+        self.save_package_action = command("Save Design and Material as .2mf…", self.save_package)
         # The same two choices as Send's "What to cut", by the same names.
-        command(files, "Edit in Design", self.edit_in_design)
-        self.reset_layout_action = command(files, "Use Card Layout", self.reset_artwork)
-        files.addSeparator()
-        command(files, "Export Cut Templates…", self.export_job)
-
-        # Preferences belong to the whole window: the same action sits in
-        # Design's Edit menu too.
+        self.edit_in_design_action = command("Edit in Design", self.edit_in_design)
+        self.reset_layout_action = command("Use Card Layout", self.reset_artwork)
+        self.export_templates_action = command("Export Cut Templates…", self.export_job)
         self.preferences_action = QAction("Preferences…", self)
         self.preferences_action.setShortcut(QKeySequence("Ctrl+K"))
         self.preferences_action.triggered.connect(lambda _checked=False: self.open_preferences())
-        edit = self.menu_bar.addMenu("&Edit")
-        edit.addAction(self.preferences_action)
 
-        # The Craft apps' order, with Cutter in their Machine menu's place.
-        self.cutter_menu = self.menu_bar.addMenu("&Cutter")
+    def build_design(self):
+        """Design, which fills the window, with Send as a tab of its dock and Send's preview over
+        its canvas. It opens on Send's first job, drawn as a design."""
+        from .qt_design import Design
+
+        plan = self.job
+        device = plan.device if plan else graphtec.device_by_name(self.choice("cutter"))
+        project = None
+        if plan is not None:
+            try:
+                project = self.job_project(plan)
+            except ValueError:
+                pass
+        if project is None:   # the saved layout no longer builds: a blank page of the default sheet
+            width, height = geometry.SHEETS[config.DEFAULT_SHEET].size(False)
+            project = editor_model.Project(width, height, (), None, self.choice("mat"))
+        self.design = design = Design(project, device, self.open_send_workspace, self.review_design)
+        design.second_holder_action.setEnabled(device.two_tools)
+        design.on_exported = self.open_exported_bundle
+        # One Open…: with Send on view, designs go to Design, cut files to Send, PDFs and ZIPs to the printed sheet.
+        design.open_for_send = self.open_any
+        self.menu_bar = design.menu_bar
+        self.build_menus()
+        design.dock.set_send(self.send_view)
+        design.cover_canvas(self.preview)
+        self.preview.lie_over(design.canvas, backdrop=design.canvas.draw_sheet, rulers=self.paint_preview_rulers)
+        design.dock.send_toggled.connect(self.choose_workspace)
+        design.on_changed = self.design_edited
+        self.shell_layout.addWidget(design)
+        self.forget_sent_design()
+        self._followed = self.follow_key(plan)
+        # Cutline opens on Send, as it always has: the sheet, and what cuts it.
+        self.show_workspace(True)
+        self.refresh_send()
+
+    def paint_preview_rulers(self, painter):
+        """Design's rulers, on the preview that covers them. Returns the width of their band."""
+        canvas = self.design.canvas
+        if not self.design.rulers.isChecked():
+            return 0
+        canvas.paint_rulers(painter, self.preview)
+        return canvas.RULER_BAND
+
+    def build_menus(self):
+        """Send's commands in Design's menu bar, which is the window's."""
+        design = self.design
+        files = design.file_menu
+        files.addSeparator()
+        files.addActions((self.close_print_action, self.paired_cut_action, self.save_package_action))
+        files.addSeparator()
+        files.addActions((self.edit_in_design_action, self.reset_layout_action))
+        files.addSeparator()
+        files.addAction(self.export_templates_action)
+
+        design.edit_menu.addSeparator()
+        design.edit_menu.addAction(self.preferences_action)
+
+        # Cutter goes where the Craft apps put Machine: before View.
+        self.cutter_menu = QMenu("&Cutter", design.menu_bar)
+        design.menu_bar.insertMenu(design.view_menu.menuAction(), self.cutter_menu)
         self.fill_cutter_menu(self.cutter_menu)
 
-        view = self.menu_bar.addMenu("&View")
-        for number, index in enumerate(self.pages.values(), 1):
-            command(view, self.tabs.tabText(index), lambda page=index: self.tabs.setCurrentIndex(page),
-                    f"Ctrl+{number}")
-        command(view, "Cut Settings", self.open_cut_settings)
-        command(view, "Advanced Send Settings", self.open_send_advanced)
-        view.addSeparator()
-        command(view, "Zoom In", lambda: self.preview.zoom_by(1.25), "Ctrl+=", "Ctrl++")
-        command(view, "Zoom Out", lambda: self.preview.zoom_by(0.8), "Ctrl+-")
-        command(view, "Fit Preview", self.preview.fit, "Ctrl+0")
+        def keyed(action, key):
+            action.setShortcut(QKeySequence(key))
+            action.setShortcutContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+            design.addAction(action)
 
-        window = self.menu_bar.addMenu("&Window")
-        # Silhouette Studio's keys: Ctrl+Alt+D shows Design, Ctrl+F2 (or Ctrl+L) Send.
-        command(window, "Design", self.open_design, "Ctrl+Alt+D")
+        design.view_menu.addSeparator()
+        self.send_menu = sections = design.view_menu.addMenu("Send")
+        for number, name in enumerate(self.pages, 1):
+            keyed(sections.addAction(self.tabs.tabText(self.tab(name)),
+                                     lambda name=name: self.open_send_section(name)), f"Ctrl+{number}")
+        sections.addSeparator()
+        sections.addAction("Cut Settings", self.open_cut_settings)
+        sections.addAction("Advanced Send Settings", self.open_send_advanced)
+        sections.addSeparator()
+        sections.addAction("Fit Preview", self.fit_preview)
 
-        help_menu = self.menu_bar.addMenu("&Help")
-        command(help_menu, "Setup Guide", self.show_setup_guide, "F1")
-        command(help_menu, "Troubleshoot a Cut…", self.troubleshoot_cut)
-        command(help_menu, "Save Debug Log…", self.save_debug_log)
+        help_menu = design.menu_bar.addMenu("&Help")
+        keyed(help_menu.addAction("Setup Guide", self.show_setup_guide), "F1")
+        help_menu.addAction("Troubleshoot a Cut…", self.troubleshoot_cut)
+        help_menu.addAction("Save Debug Log…", self.save_debug_log)
         if self.can_update_windows:
-            command(help_menu, "Check for Updates…", self.check_for_updates)
+            help_menu.addAction("Check for Updates…", self.check_for_updates)
 
     def build_calibration_dialog(self):
         """Calibrate Cutter: Studio's offset and distance calibration, stored
@@ -378,7 +419,7 @@ class Window(QMainWindow):
         self._machine_cal = None
         self._machine_cal_connection = None
         # Parented to the styled workspace so its controls match the rest of Cutline.
-        self.calibration_dialog = dialog = QDialog(self.workspaces)
+        self.calibration_dialog = dialog = QDialog(self.shell)
         dialog.setWindowTitle("Calibrate Cutter")
         dialog.setMinimumWidth(460)
         outer = QVBoxLayout(dialog)
@@ -498,6 +539,7 @@ class Window(QMainWindow):
     def open_cut_settings(self):
         """Show the editable cut settings. An open material test stays open:
         only Exit Material Test closes one."""
+        self.show_send()
         self.tabs.setCurrentIndex(self.tab("Send"))
         page = self.tabs.widget(self.tab("Send"))
         def reveal_settings():
@@ -506,12 +548,12 @@ class Window(QMainWindow):
 
         QTimer.singleShot(0, self, reveal_settings)
 
-    def fill_cutter_menu(self, menu, before=lambda: None):
-        """The hardware commands, in one menu in both workspaces. `before`
-        switches to Send first when the menu belongs to Design. None of them
-        has a shortcut: nothing that moves the cutter is one keystroke away."""
+    def fill_cutter_menu(self, menu):
+        """The hardware commands. Each puts Send on view first, where what it
+        does shows. None of them has a shortcut: nothing that moves the cutter
+        is one keystroke away."""
         def item(label, callback):
-            menu.addAction(label, lambda: (before(), callback()))
+            menu.addAction(label, lambda: (self.show_send(), callback()))
 
         item("Refresh Cutters", self.find_cutters)
         item("Check Status", lambda: self.check_device())
@@ -538,6 +580,7 @@ class Window(QMainWindow):
         self.message(text)
 
     def open_send_advanced(self):
+        self.show_send()
         self.tabs.setCurrentIndex(self.tab("Send"))
         self.send_advanced.disclosure.setChecked(True)
         page = self.tabs.widget(self.tab("Send"))
@@ -801,7 +844,8 @@ class Window(QMainWindow):
         self.check(media, "auto_search", "Search automatically", True)
         self.add_advanced_cut_settings(advanced)
         library = advanced.group("Material library")
-        self.delete_preset_btn = button("Delete Preset", self.delete_selected_preset, role="secondary")
+        # It names the material, whatever its length: the label shortens instead of widening the tab.
+        self.delete_preset_btn = button("Delete Preset", self.delete_selected_preset, role="secondary", eliding=True)
         self.import_csv_btn = button("Import CSV…", self.choose_material_csv, role="secondary")
         self.import_folder_btn = button("Import Folder…", lambda: self.choose_material_csv(folder=True),
                                         role="secondary")
@@ -965,6 +1009,7 @@ class Window(QMainWindow):
 
     def follow_troubleshooting(self, action):
         if action == OPEN_SHEET:
+            self.show_send()
             self.tabs.setCurrentIndex(self.tab("Sheet"))
         elif action == DIAL_IN:
             self.open_material_guide()
@@ -975,6 +1020,7 @@ class Window(QMainWindow):
 
     def open_material_guide(self):
         index = self.tab("Send")
+        self.show_send()
         self.tabs.setCurrentIndex(index)
         self.tuning = True
         self.start_guide_slots()
@@ -989,9 +1035,25 @@ class Window(QMainWindow):
             self.guide_box.mapTo(scroll.widget(), QPoint()).y() - 12))
 
     def open_send_workspace(self):
-        """The Send workspace toggle. An open material test stays open:
-        only Exit Material Test closes one."""
-        self.tabs.setCurrentIndex(self.tab("Send"))
+        """Choose the Send tab, as a click on it does: the design is handed
+        over first, and a design that cannot be sent keeps the window on
+        Design. An open material test stays open: only Exit Material Test
+        closes one. Returns whether Send is on view."""
+        if self.send_open:
+            self.tabs.setCurrentIndex(self.tab("Send"))
+        else:
+            self.design.dock.show_send(True)
+        return self.send_open
+
+    def fit_preview(self):
+        """Fit the sheet Send previews, which is not always the design's page (a material test's is its own)."""
+        if self.open_send_workspace():
+            self.design.canvas.fit_rect(self.preview.page_bounds)
+
+    def open_send_section(self, name):
+        """View › Send: open Send at one of its sections."""
+        if self.open_send_workspace():
+            self.tabs.setCurrentIndex(self.tab(name))
 
     def close_material_guide(self):
         self.tuning = False
@@ -999,7 +1061,7 @@ class Window(QMainWindow):
         self.refresh_send()
 
     def change_page(self, index):
-        if self.workspaces.currentIndex() == 0:
+        if self.send_open:
             for name, idx in self.pages.items():
                 if idx == index:
                     self.last_send_tab = name
@@ -1017,7 +1079,17 @@ class Window(QMainWindow):
         self.toolpath_bar.setVisible(on and not self.tuning)
 
     def message(self, text):
-        self.statusBar().showMessage(text, 9000)
+        """Say what a command did or could not do: in the Send tab for a few
+        seconds, and over the canvas too while the design is on view."""
+        self.last_message = text
+        self.notice.setText(text)
+        self.notice.setVisible(bool(text))
+        if text:
+            self.notice_timer.start()
+            if self.design is not None and not self.send_open:
+                self.design.message(text)
+        else:
+            self.notice_timer.stop()
 
     def save_settings(self, key, value):
         settings = config.load_settings()
@@ -1665,6 +1737,8 @@ class Window(QMainWindow):
         """Send's one Open…: a design opens in Design, a cut file in Send, and
         a PDF or Print & Cut ZIP as the printed sheet."""
         if not self.can_import_template():
+            # File › Open… stays enabled, as it is Design's Open… too: say why nothing opens.
+            self.message("The cutter is running this job. Wait for it to finish before opening a file.")
             return
         path = self.select_open("Open", f"Designs, cut files, and print files ({' '.join(sources.OPEN_PATTERNS)})")
         if path is not None:
@@ -1674,7 +1748,7 @@ class Window(QMainWindow):
         target = sources.open_target(path)
         if target == "design":
             self.open_design()
-            if self.design is not None and self.workspaces.currentWidget() is self.design:
+            if not self.send_open:
                 self.design.open_path(path)
         elif target == "print":
             self.open_sheet_path(path)
@@ -2256,6 +2330,7 @@ class Window(QMainWindow):
                        if self.job else [summary])
         self.details.setPlainText("\n".join(diagnostics))
         self.preview.show_job(self.job)
+        self.follow_send()
         self.refresh_send()
 
     def pending_design(self):
@@ -2293,7 +2368,7 @@ class Window(QMainWindow):
         if self.busy:
             return "The cutter connection is busy."
         if self.pending_design():
-            return "The design has edits Send has not used. Open Design, then switch to Send."
+            return "The design has edits Send has not used. Open Design, then choose the Send tab."
         if self.bundle and self.artwork is None:
             return ("Choose another sheet or reopen the Print & Cut file in Printed Sheet." if self.bundle_row_error
                     else "Save the legacy cut file from Printed Sheet.")
@@ -2374,8 +2449,7 @@ class Window(QMainWindow):
         # it names that step and takes you to it.
         self.review_button.setText("Review Printed Sheet" if target == "Sheet" else f"Review {target}")
         editable = not self.settings_locked()
-        for control in (self.open_artwork_action, self.open_artwork_button):
-            control.setEnabled(self.can_import_template())
+        self.open_artwork_button.setEnabled(self.can_import_template())
         for control in (self.open_print_button, self.draw_in_design_btn):
             control.setEnabled(editable)
         self.close_print_action.setEnabled(editable and self.pdf is not None)
@@ -3653,15 +3727,60 @@ class Window(QMainWindow):
             else:
                 self.message("The settings or cutter connection changed. Review the test cut again.")
 
-    def open_design(self, *, blank=False, replace_design=False):
+    @property
+    def send_open(self):
+        """Whether the Send tab, and with it the preview over the canvas, is on view."""
+        return self.design is not None and self.design.dock.sending()
+
+    def show_workspace(self, send):
+        """Put Send or the design on view: the dock's tab, and the preview over
+        the canvas. Nothing is checked or handed over here."""
+        on = bool(send)
+        self._switching += 1
+        try:
+            self.design.dock.show_send(on)
+        finally:
+            self._switching -= 1
+        if on:
+            self._sent_project = self.design.project
+            self.preview.render_sheet()   # on the mat and under the rulers the design shows now
+            self.preview.show()
+            self.preview.raise_()
+            self.preview.setFocus()   # not the canvas under it: its keys edit the design
+        else:
+            self.toolpath_bar.pause()
+            self.preview.hide()
+            self.design.canvas.setFocus()
+
+    def choose_workspace(self, sending):
+        """The dock's Send tab was chosen, or left for Properties or Layers.
+        Either can be refused, and then the tab goes back."""
+        if self._switching:
+            return
+        if sending:
+            if not self.send_from_design():
+                self.show_workspace(False)
+        else:
+            self.show_workspace(not self.may_open_design())
+
+    def design_edited(self):
+        """The design changed while Send covers it (Undo, a toolbar command, a
+        file opened): show it, so the change is seen. Send takes the design
+        again when its tab is next chosen."""
+        if (self.send_open and not self._adopting and self.design.project != self._sent_project
+                and self.may_open_design(quiet=True)):
+            self.show_workspace(False)
+
+    def may_open_design(self, *, replacing=False, quiet=False):
+        """Whether the design can be shown now. Says why not, unless `quiet`."""
         exported = self.exported_design
-        if (self.bundle and exported is not None and self.pdf == exported[0] and self.design is not None
-                and not (blank or replace_design)):
+        if self.bundle and exported is not None and self.pdf == exported[0] and not replacing:
             # The bundle is this design's own export: go back to the design.
             # Send says to export again if it changes.
-            self.workspaces.setCurrentWidget(self.design)
-            return
+            return True
         if self.bundle:
+            if quiet:
+                return False
             dialog = QMessageBox(self)
             dialog.setWindowTitle("Matched Cut Paths Locked")
             dialog.setText("Matched cut paths are locked to the printed sheet.")
@@ -3670,89 +3789,131 @@ class Window(QMainWindow):
             dialog.addButton("Cancel", QMessageBox.ButtonRole.RejectRole)
             dialog.exec()
             if dialog.clickedButton() == open_sheet:
+                self.show_send()
                 self.tabs.setCurrentIndex(self.tab("Sheet"))
-            return
+            return False
         if self.settings_locked():
-            self.message("Wait for the cutter operation to finish before opening Design.")
+            if not quiet:
+                self.message("Wait for the cutter operation to finish before opening Design.")
+            return False
+        return True
+
+    def job_project(self, plan, *, blank=False):
+        """Send's job as a design: its sheet, mat and marks, and its cut paths as shapes."""
+        shapes = () if blank else (self.project_shapes or (
+            editor_model.editable_import(self.artwork)[0] if self.artwork else
+            editor_model.card_shapes(plan.paths, len(plan.grid.cards))))
+        registration = editor_model.Registration.from_marks(plan.marks) if plan.registration else None
+        return editor_model.Project(plan.grid.sheet_w_mm, plan.grid.sheet_h_mm, shapes, registration, plan.mat)
+
+    def give_design(self, project, plan):
+        """Make a project drawn from Send's job the design's document. The
+        design then counts as seen: only later edits replace Send's artwork."""
+        self._adopting = True
+        try:
+            self.design.replace_document(project)
+        finally:
+            self._adopting = False
+        self.design.device = plan.device
+        self.design.second_holder_action.setEnabled(plan.device.two_tools)
+        self.forget_sent_design()
+        self._followed = self.follow_key(plan)
+        self._sent_project = self.design.project
+
+    def follow_key(self, plan):
+        """What job_project draws a design from. The same key draws the same design."""
+        if plan is None:
+            return None
+        registration = editor_model.Registration.from_marks(plan.marks) if plan.registration else None
+        return (self.artwork if self.artwork is not None else plan.paths, plan.grid.sheet_w_mm,
+                plan.grid.sheet_h_mm, registration, plan.mat)
+
+    def design_untouched(self):
+        """Whether the design is still Send's job as Cutline drew it: never
+        edited, opened from a file, started as a new document or saved."""
+        design = self.design
+        return (design is not None and self.reviewed_design is None and design.path is None
+                and design.source is None and design.project == self.design_origin
+                and design.project == design.saved)
+
+    def follow_send(self):
+        """Draw the untouched design again from Send's job when the job's cut
+        paths, sheet or marks change, so Design shows what Send will cut, as
+        opening Design from Send used to make it. A design someone has worked
+        on is theirs, and stays."""
+        plan = self.job
+        if plan is None or not self.design_untouched():
             return
-        if self.design is None or blank or replace_design:
-            if self.job is None:
+        key = self.follow_key(plan)
+        if key == self._followed:
+            return
+        try:
+            project = self.job_project(plan)
+        except ValueError:
+            return
+        if project == self.design.project:
+            self._followed = key
+        else:
+            self.give_design(project, plan)
+
+    def open_design(self, *, blank=False, replace_design=False):
+        """Show the design. `replace_design` first makes Send's cut paths the
+        design; `blank` an empty page of Send's sheet, and then asks for the
+        new document."""
+        replacing = blank or replace_design
+        if not self.may_open_design(replacing=replacing):
+            return
+        if replacing:
+            plan = self.job
+            if plan is None:
                 self.message("Check the layout before opening Design.")
                 return
-            from .qt_design import Design
-            plan = self.job
             try:
-                shapes = () if blank else (self.project_shapes or (
-                    editor_model.editable_import(self.artwork)[0] if self.artwork else
-                    editor_model.card_shapes(plan.paths, len(plan.grid.cards))))
+                project = self.job_project(plan, blank=blank)
             except ValueError as error:
                 self.message(str(error))
                 return
-            registration = editor_model.Registration.from_marks(plan.marks) if plan.registration else None
-            project = editor_model.Project(plan.grid.sheet_w_mm, plan.grid.sheet_h_mm, shapes, registration, plan.mat)
-            if self.design is None:
-                self.design = Design(project, plan.device, self.send_from_design, self.review_design)
-                # Cutter goes where the Craft apps put Machine: before View.
-                cutter_menu = QMenu("&Cutter", self.design.menu_bar)
-                self.design.menu_bar.insertMenu(self.design.view_menu.menuAction(), cutter_menu)
-                self.fill_cutter_menu(cutter_menu, before=self.leave_design)
-                self.design.edit_menu.addSeparator()
-                self.design.edit_menu.addAction(self.preferences_action)
-                self.design.on_exported = self.open_exported_bundle
-                help_menu = self.design.menu_bar.addMenu("&Help")
-                guide = help_menu.addAction("Setup Guide", self.show_setup_guide)
-                guide.setShortcut(QKeySequence("F1"))
-                guide.setShortcutContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
-                self.design.addAction(guide)
-                help_menu.addAction("Troubleshoot a Cut…", self.troubleshoot_cut)
-                help_menu.addAction("Save Debug Log…", self.save_debug_log)
-                if self.can_update_windows:
-                    help_menu.addAction("Check for Updates…", self.check_for_updates)
-                self.workspaces.addWidget(self.design)
-            elif self.design.may_replace():
-                self.design.replace_document(project)
-            else:
+            if not self.design.may_replace():
                 return
-            self.design.device = plan.device
-            self.design.second_holder_action.setEnabled(plan.device.two_tools)
-            self.forget_sent_design()
-        self.workspaces.setCurrentWidget(self.design)
+            self.give_design(project, plan)
+        self.show_workspace(False)
         if blank:
             # A blank start: New Document chooses the page, as in the Craft apps.
             self.design.new_document()
 
     def send_from_design(self):
-        """Hand off the current design or explain why it cannot be sent."""
+        """Hand off the current design or explain why it cannot be sent.
+        Returns whether Send is on view."""
         self.design.finish_text()
         verdict, detail = editor_model.send_handoff(self.design.project, self.design_origin, self.reviewed_design)
         if verdict == "invalid":
             self.design.message(detail, level="warning")
-            return
+            return False
         if verdict == "apply":
-            self.review_design(self.design.project, detail)
-            return
+            return self.review_design(self.design.project, detail)
         if verdict == "stickers":
             exported = self.exported_design
             if exported is None or self.bundle is None or self.pdf != exported[0]:
                 msg = ("Sticker sheets need a Print & Cut export first. "
                        "Click Export Print & Cut… below, and print the exported PDF at 100%.")
-                self.design.message(msg, level="warning")
                 self.message(msg)
+                self.design.message(msg, level="warning")
                 if self.design.review_button.isEnabled():
                     self.design.review_button.setFocus()
-                return
+                return False
             if self.design.project != exported[1]:
                 msg = ("The design changed after its Print & Cut export. "
                        "Click Export Print & Cut… below, and print the new file, before cutting.")
-                self.design.message(msg, level="warning")
                 self.message(msg)
+                self.design.message(msg, level="warning")
                 if self.design.review_button.isEnabled():
                     self.design.review_button.setFocus()
-                return
+                return False
             self.message(f"Cutting {exported[0].name}, the Print & Cut file exported from this design.")
         if verdict != "keep":
             self.forget_sent_design()
-        self.leave_design()
+        self.show_send()
+        return True
 
     def open_exported_bundle(self, path, project):
         """Export Print & Cut from Design: open it in Printed Sheet straight
@@ -3774,18 +3935,22 @@ class Window(QMainWindow):
         self.reviewed_design = None
         self.design_origin = self.design.project if self.design is not None else None
 
-    def leave_design(self):
-        self.workspaces.setCurrentIndex(0)
+    def show_send(self):
+        """Put Send on view as it stands, at the section it was left on. The
+        design is not handed over: this is the end of a handoff, and what the
+        Cutter menu's commands do first."""
+        self.show_workspace(True)
         target = getattr(self, "last_send_tab", "Send")
         idx = self.tab(target) if target in self.pages else self.tab("Send")
         self.tabs.setCurrentIndex(idx)
         self.refresh_send()
 
     def review_design(self, project, action):
+        """Make a design Send's job, and show Send. Returns whether it did."""
         artwork = project.artwork(action)
         if not artwork.paths or any(path.length_mm() <= 0 for path in artwork.paths):
             self.design.message("Draw or resize the paths before reviewing.", level="warning")
-            return
+            return False
         self.tuning = False
         self.project_shapes = project.shapes
         self.reviewed_design = project
@@ -3810,8 +3975,9 @@ class Window(QMainWindow):
                 else (getattr(self.design, "source", None) or "Untitled"))
         self.use_artwork(artwork, name, "layer" if grouped else "simple", groups, kind=sources.DESIGN,
                          group_overrides=editor_model.send_overrides(project, artwork))
-        self.leave_design()
+        self.show_send()
         self.tabs.setCurrentIndex(self.tab("Send"))
+        return True
 
     def changeEvent(self, event):
         super().changeEvent(event)
@@ -3819,10 +3985,10 @@ class Window(QMainWindow):
             self.restyle()
 
     def restyle(self):
-        """Redraw the workspaces in the current palette: after a theme or font change."""
-        self.workspaces.setStyleSheet("")
-        self.workspaces.setPalette(self.palette())
-        self.workspaces.setStyleSheet(workspace_style(self.palette()))
+        """Redraw the window in the current palette: after a theme or font change."""
+        self.shell.setStyleSheet("")
+        self.shell.setPalette(self.palette())
+        self.shell.setStyleSheet(workspace_style(self.palette()))
         self.preview.render_sheet()
         if self.design is not None:
             self.design.canvas.redraw()

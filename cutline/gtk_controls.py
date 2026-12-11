@@ -43,31 +43,29 @@ class NoticeText(Gtk.ScrolledWindow):
         return False
 
 
-def workspace_header(design, send, *, active):
+def workspace_header():
+    """The window's one header. Send is a tab of Design's dock, so there is no switch here."""
     header = Adw.HeaderBar()
     header.set_title_widget(Adw.WindowTitle(title="Cutline"))
-    # A compact segmented control, as the Craft apps switch modes.
-    switch = Gtk.Box(spacing=0, css_classes=["linked", "scc-segmented"], valign=Gtk.Align.CENTER)
-    buttons = []
-    for name, callback in (("Design", design), ("Send", send)):
-        # A toggle, so assistive technology hears which workspace is current.
-        # Each workspace has its own header, so its state never changes:
-        # a click switches workspace and the press is put back afterwards.
-        current = name == active
-        button = Gtk.ToggleButton(label=name, active=current)
-        button.connect("clicked", callback)
-        button.connect("clicked", lambda widget, keep=current: widget.set_active(keep))
-        if current:
-            button.add_css_class("suggested-action")
-            button.update_property([Gtk.AccessibleProperty.DESCRIPTION], ["Current workspace"])
-        switch.append(button)
-        buttons.append(button)
-    header.pack_end(switch)
-    return header, *buttons
+    return header
 
 
 def workspace_tools(**properties):
     return Gtk.Box(spacing=8, **properties)
+
+
+def wrapping_row(*children, spacing=6, fill=False):
+    """Controls side by side, wrapping onto further lines where the pane is too narrow for
+    them: the pane never widens for their labels. `fill` stretches each line across the row."""
+    if hasattr(Adw, "WrapBox"):
+        row = Adw.WrapBox(child_spacing=spacing, line_spacing=spacing)
+        if fill:
+            row.set_justify(Adw.JustifyMode.FILL)
+    else:   # before libadwaita 1.7: one under another
+        row = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=spacing)
+    for child in children:
+        row.append(child)
+    return row
 
 
 class ZoomLevel(Gtk.Label):

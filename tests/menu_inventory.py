@@ -1,7 +1,8 @@
 """What the menus held before they took the Craft apps' order (Cutline at 06115c3),
 read from that commit's menu code, as `menu_label` spells a label. The menus may
 move these, but none may go: both frontends' tests check every one is still in
-some menu."""
+some menu. One has a new name: Switch to Send is Send, since Send became a tab of
+Design's dock and there is nothing to switch (operator, 2026-12-11)."""
 
 from cutline.design_tools import menu_label
 
@@ -23,7 +24,7 @@ DESIGN = (
     "Zoom In", "Zoom Out", "Fit to Page", "Fit to Mat", "Fit to Selection", "Fit All", "Left", "Right",
     "Millimetres (mm)", "Inches (in)", "Rulers", "Paper Grid", "Guides", "Cutting Mat", "Mat Grid", "Cut Border",
     "Print Border", "Crosshairs", "Page Focus", "Snap to Grid", "Smart Snapping", "Grid Settings",
-    "Show or Hide Panels", "Switch to Send",
+    "Show or Hide Panels", "Send",
     # Object
     "Group", "Ungroup", "Rotate 90° Counterclockwise", "Rotate 90° Clockwise", "Flip Horizontally",
     "Flip Vertically", "Transform", "Bring to Front", "Bring Forward", "Send Backward", "Send to Back",

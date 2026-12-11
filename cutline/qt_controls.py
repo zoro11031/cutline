@@ -7,7 +7,7 @@ from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath, QPalette
 from PySide6.QtWidgets import (QAbstractScrollArea, QAbstractSpinBox, QApplication, QBoxLayout, QButtonGroup, QCheckBox,
                                QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QFrame, QGridLayout, QGroupBox, QHBoxLayout, QLayout,
                                QLabel, QLineEdit, QMenu, QMenuBar, QPushButton, QScrollArea, QSizePolicy, QSlider, QSpinBox, QStackedWidget, QStyle,
-                               QSplitter, QStyleOptionToolButton, QStylePainter, QTabBar, QToolButton, QVBoxLayout, QWidget,
+                               QSplitter, QStyleOptionButton, QStyleOptionToolButton, QStylePainter, QTabBar, QToolButton, QVBoxLayout, QWidget,
                                QWidgetAction, QProxyStyle)
 
 from . import appearance
@@ -219,30 +219,6 @@ QCheckBox::indicator:unchecked {
     border-radius: 3px;
 }
 QCheckBox::indicator:unchecked:hover { border-color: @accent; }
-QFrame#workspaceSwitch {
-    background: @input_bg;
-    border: 1px solid @hairline;
-    border-radius: @pill;
-}
-QPushButton[role="workspaceTab"] {
-    background: transparent;
-    border: 1px solid transparent;
-    border-radius: @pill_inner;
-    padding: 1px 16px;
-    min-height: @segment_min;
-    font-weight: 600;
-}
-QPushButton[role="workspaceTab"]:hover {
-    background: @hover_surface;
-}
-QPushButton[role="workspaceTab"]:focus {
-    border-color: @accent;
-}
-QPushButton[role="workspaceTab"][active="true"] {
-    background: @accent;
-    color: @accent_text;
-    border-color: @accent;
-}
 QPushButton[role="workspaceTool"], QToolButton[role="workspaceTool"] {
     background: @input_bg;
     border: 1px solid @hairline;
@@ -764,7 +740,6 @@ def workspace_style(palette, base_pt=None):
     metrics = appearance.METRICS
     return (_WORKSPACE_STYLE
             .replace("@field_min", f"{metrics['control'] - 6}px")   # + a 1px border and 2px padding each side
-            .replace("@segment_min", f"{metrics['control_small'] - 6}px")
             .replace("@pill_inner", f"{metrics['control_small'] // 2 - 3}px")
             .replace("@pill", f"{metrics['pill']}px")
             .replace("@radius", f"{metrics['radius']}px")
@@ -873,9 +848,41 @@ class PushButton(QPushButton):
         self.setIcon(design_icon(self.tool, color, 16))
 
 
-def button(label, callback, *, primary=False, role=None, icon=None):
+class ElidingButton(QPushButton):
+    """A button that names something of any length (a material, say). Its label
+    shortens in the middle instead of widening the pane; the tooltip has it whole
+    when it is cut."""
+
+    NARROWEST = 96
+
+    def minimumSizeHint(self):
+        hint = super().minimumSizeHint()
+        hint.setWidth(min(hint.width(), self.NARROWEST))
+        return hint
+
+    def shown_text(self):
+        """The label as drawn at this width."""
+        spare = self.width() - (super().minimumSizeHint().width() - self.fontMetrics().horizontalAdvance(self.text()))
+        return self.fontMetrics().elidedText(self.text(), Qt.TextElideMode.ElideMiddle, max(0, spare))
+
+    def paintEvent(self, _event):
+        option = QStyleOptionButton()
+        self.initStyleOption(option)
+        option.text = self.shown_text()
+        QStylePainter(self).drawControl(QStyle.ControlElement.CE_PushButton, option)
+
+    def event(self, event):
+        if event.type() == QEvent.Type.ToolTip and not self.toolTip() and self.shown_text() != self.text():
+            from PySide6.QtWidgets import QToolTip
+            QToolTip.showText(event.globalPos(), self.text(), self)
+            return True
+        return super().event(event)
+
+
+def button(label, callback, *, primary=False, role=None, icon=None, eliding=False):
     """A push button. `icon` is one of Cutline's icons (a design_tools Tool)."""
-    widget = PushButton(label, icon) if icon is not None else QPushButton(label)
+    widget = (PushButton(label, icon) if icon is not None else
+              ElidingButton(label) if eliding else QPushButton(label))
     if primary:
         widget.setProperty("role", "primary")
     elif role:
@@ -919,7 +926,8 @@ def workspace_tools(parent):
     return surface, layout
 
 
-def workspace_header(parent, design, send, *, active, document=None):
+def workspace_header(parent, document=None):
+    """The window's one header: the menu bar, then the document's name."""
     header, top = bar(parent, (8, 6, 12, 6))
     menu = QMenuBar(header)
     menu.setObjectName("workspaceMenu")
@@ -930,30 +938,7 @@ def workspace_header(parent, design, send, *, active, document=None):
         top.addStretch(1)
     else:
         top.addWidget(document, 1)
-    # A compact segmented control, as the Craft apps switch modes.
-    switch = QFrame(header)
-    switch.setObjectName("workspaceSwitch")
-    row = QHBoxLayout(switch)
-    row.setContentsMargins(2, 2, 2, 2)
-    row.setSpacing(0)
-    buttons = []
-    for name, callback in (("Design", design), ("Send", send)):
-        # Checkable, so assistive technology hears which workspace is current.
-        # Each workspace has its own header, so its state never changes:
-        # a click switches workspace and the check is put back afterwards.
-        item = button(name, callback)
-        item.setCheckable(True)
-        item.setChecked(name == active)
-        item.clicked.connect(lambda _checked=False, item=item, keep=name == active: item.setChecked(keep))
-        item.setProperty("role", "workspaceTab")
-        item.setProperty("active", name == active)
-        item.setMinimumHeight(appearance.METRICS["control_small"])
-        if name == active:
-            item.setAccessibleDescription("Current workspace")
-        row.addWidget(item)
-        buttons.append(item)
-    top.addWidget(switch)
-    return header, menu, *buttons
+    return header, menu
 
 
 def set_choices(widget, choices, selected=None):
@@ -1004,7 +989,9 @@ class SectionColumn(QScrollArea):
         self.verticalScrollBar().valueChanged.connect(self._sync_current_from_scroll)
 
     def _sync_current_from_scroll(self, value):
-        if not self.sections:
+        # A column not on view has not laid its sections out: every top reads 0, and a scroll
+        # made there (a result revealed while Design is shown) would name the last section.
+        if not self.sections or not self.isVisible():
             return
         content = QScrollArea.widget(self)
         if content is None:
@@ -1439,11 +1426,8 @@ class Form(QFormLayout):
         return field
 
     def actions(self, *buttons):
-        row = QHBoxLayout()
-        row.setSpacing(6)
-        for widget in buttons:
-            row.addWidget(widget, 1)
-        self.addRow(row)
+        """Buttons side by side, or one under another where the pane is too narrow for their labels."""
+        self.addRow(AdaptiveActions(buttons))
 
 
 def design_divider(*, vertical=False):
@@ -2032,6 +2016,19 @@ class DockTabBar(QTabBar):
         painter.end()
 
 
+class PageStack(QStackedWidget):
+    """Pages of which only the one on view sets the smallest size: a page out of
+    sight (Send's, behind Properties) never makes the window's minimum larger."""
+
+    def __init__(self):
+        super().__init__()
+        self.currentChanged.connect(lambda _index: self.updateGeometry())
+
+    def minimumSizeHint(self):
+        page = self.currentWidget()
+        return page.minimumSizeHint() if page else super().minimumSizeHint()
+
+
 class DockGroup(QFrame):
     """One tab group of the dock: a tab strip over the pages it switches."""
 
@@ -2049,7 +2046,7 @@ class DockGroup(QFrame):
         self.bar.setAccessibleName(f"{name} tabs")
         layout.addWidget(self.bar)
         layout.addWidget(design_divider())
-        self.stack = QStackedWidget()
+        self.stack = PageStack()
         layout.addWidget(self.stack, 1)
         self.bar.currentChanged.connect(self._changed)
 
@@ -2084,18 +2081,20 @@ class DockGroup(QFrame):
 
 
 class Inspector(QFrame):
-    """Design's right dock as the Craft apps have it: Properties | Layers on top,
-    and under them a second tab strip with the panels that used to open as
-    windows (Page Setup, Transform, Replicate, …), one tab each.
+    """Design's right dock as the Craft apps have it: Properties | Layers | Send
+    on top, and under them a second tab strip with the panels that used to open
+    as windows (Page Setup, Transform, Replicate, …), one tab each.
 
     Properties stacks every section that applies to the selection. A panel's
-    command selects its tab. Keeps the old dock's calls: open(key), panels,
-    shown(), current_key()."""
+    command selects its tab. Send has the whole dock: the panel tabs edit the
+    design, which Send's preview covers. Keeps the old dock's calls: open(key),
+    panels, shown(), current_key()."""
 
     changed = Signal()
     sidebar_toggled = Signal(bool)
+    send_toggled = Signal(bool)   # the Send tab was chosen (True) or left (False)
 
-    PROPERTIES, LAYERS = "properties", "layers"
+    PROPERTIES, LAYERS, SEND = "properties", "layers", "send"
 
     def __init__(self, window):
         super().__init__()
@@ -2138,13 +2137,38 @@ class Inspector(QFrame):
         self.column.addStretch(1)
         self.pages.setWidget(content)
         self.top.add(self.PROPERTIES, "Properties", self.pages)
-        self.top.currentChanged.connect(lambda _key: self.changed.emit())
+        self._sending = False
+        self.top.currentChanged.connect(self._top_changed)
         self.bottom.currentChanged.connect(self._tab_changed)
 
     def set_layers(self, pane):
         """The Layers tab, beside Properties."""
         self.top.add(self.LAYERS, "Layers", pane)
         self.top.select(self.PROPERTIES)
+
+    def set_send(self, pane):
+        """The Send tab, after Layers."""
+        self.top.add(self.SEND, "Send", pane)
+
+    def sending(self):
+        """Whether the Send tab is the one on view."""
+        return self.top.current_key() == self.SEND
+
+    def show_send(self, on=True):
+        """Choose the Send tab, or go back to Properties from it."""
+        if on and not self._sidebar_open:
+            self._sidebar_open = True
+            self.sidebar_toggled.emit(True)
+        if on != self.sending():
+            self.top.select(self.SEND if on else self.PROPERTIES)
+
+    def _top_changed(self, key):
+        sending = key == self.SEND
+        self.bottom.setVisible(not sending)
+        if sending != self._sending:
+            self._sending = sending
+            self.send_toggled.emit(sending)
+        self.changed.emit()
 
     def add(self, key, title, _icon=None, *, tab=False, label=None):
         panel = DockPanel(title)
@@ -2206,6 +2230,11 @@ class Inspector(QFrame):
         if not self._sidebar_open:
             self._sidebar_open = True
             self.sidebar_toggled.emit(True)
+        if self.sending():
+            # Every panel edits the design: leave Send, which hides the panel tabs.
+            self.top.select(self.PROPERTIES)
+            if self.sending():
+                return   # the window kept Send (a cut is running, say)
         if key in self._tabs:
             self.bottom.select(key)
         else:

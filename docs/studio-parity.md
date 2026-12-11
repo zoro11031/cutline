@@ -53,11 +53,11 @@ Knife, Eraser, and Eyedropper tools.
 | Silhouette Studio | Cutline | |
 |---|---|---|
 | Home screen and Starter / Guide mode | File → New and a blank Design open a New Document dialog in the Craft style: preset cards for Recent sizes, Cut Mats, Paper and Card (sheets and Cutline's card layouts) and Print and Cut, with name, size, units, orientation and mat beside them; Setup Guide and Dial In a Material exist; no Home screen, Starter mode, or step-by-step Send Guide mode | 🟡 |
-| Multiple document tabs | One project per window; the dock's panels are tabs (Properties, Layers, Page Setup, Transform, …) | ❌ |
+| Multiple document tabs | One project per window; the dock's panels are tabs (Properties, Layers, Send, Page Setup, Transform, …); Send is one of them, its preview laid over the design, so nothing moves between designing and sending | ❌ |
 | Merge file, Open Recent, and Save Selection | File → Import… merges SVG, DXF, `.studio3`, `.stencilcraft`, PDF, Ai, EPS, or an image onto the page; File → Open Recent lists the last 10 designs opened or saved; Save Selection writes the selected objects to a new design | ✅ |
 | Drag-and-drop files onto the canvas | Both Design canvases take dropped files: SVG, DXF, Studio3, and StencilCraft are imported, images are placed, and a design project dropped on its own opens | ✅ |
 | Reveal Cutting Mat transparency and Rotate View | Both have a Reveal cutting mat slider in Page Setup and separate paper and mat grid toggles; no Rotate View | 🟡 |
-| Preferences (units, defaults, theme, language) | Edit → Preferences… (Ctrl+K) in both frontends sets the theme (Dark, the default, Light, or System), the text size (Small, Default, Large or Larger: 0.83× to 1.33× the theme's text, as in the Craft apps), Design's display units (mm / in), and the colorblind preview palette, kept in step with View → Units and Preview Options; no default style overrides or localization | 🟡 |
+| Preferences (units, defaults, theme, language) | Edit → Preferences… (Ctrl+K) in both frontends sets the theme (Dark, the default, Light, or System), the text size (Small, Default, Large or Larger: 0.83× to 1.33× the theme's text, as in the Craft apps), Design's display units (mm / in), and the colorblind preview palette, kept in step with View → Units and the Send tab's preview Options; no default style overrides or localization | 🟡 |
 
 ## Design: drawing and editing
 

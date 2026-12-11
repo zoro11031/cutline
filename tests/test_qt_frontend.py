@@ -373,12 +373,12 @@ class TestQtFrontend(unittest.TestCase):
             self.assertTrue(window.open_print_button.isEnabled())
             self.assertTrue(window.guide_shape.isEnabled())
             window.open_design()
-            self.assertIsNotNone(window.design)
-            window.leave_design()
+            self.assertFalse(window.send_open)
+            window.show_send()
             window.open_artwork_button.click()
             picker.assert_called_once()
             self.assertEqual(window.job.paths, window.artwork.paths)
-            self.send_shortcut("Ctrl+O").trigger()
+            self.shortcut("Ctrl+O").trigger()
             self.assertEqual(picker.call_count, 2)
             run.call_args.args[1](None, transport.NotFound("offline test"))
             self.assertFalse(window.busy)
@@ -475,7 +475,7 @@ class TestQtFrontend(unittest.TestCase):
 
     def test_send_editors_update_the_job_from_the_same_controls(self):
         window = self.window
-        window.send_workspace.click()
+        window.open_send_workspace()
         self.assertEqual(window.tabs.currentIndex(), window.tab("Send"))
         self.assertEqual(window.choice("preset"), presets.STARTING_NAME)
         window.blade["passes"].setValue(3)
@@ -532,12 +532,12 @@ class TestQtFrontend(unittest.TestCase):
         self.assertEqual(design.project.registration, editor_model.Registration.from_marks(original_job.marks))
         self.assertIs(window.job, original_job)
         design.add_default_shape()
-        design.send_workspace.click()
+        window.open_send_workspace()
         previous = design.project
         with mock.patch.object(qt_gui.QMessageBox, "question", return_value=qt_gui.QMessageBox.StandardButton.Cancel):
             window.open_design(blank=True)
         self.assertEqual(design.project, previous)
-        self.assertIsNot(window.workspaces.currentWidget(), design)
+        self.assertTrue(window.send_open)
         window.open_design()
         self.assertEqual(design.project, previous)
         with mock.patch.object(qt_gui.QMessageBox, "question", return_value=qt_gui.QMessageBox.StandardButton.Discard):
@@ -696,19 +696,20 @@ class TestQtFrontend(unittest.TestCase):
             project = Path(folder, "tag.scc-template")
             editor_model.save_project(project, editor_model.Project(200, 150, (editor_model.Shape("Ellipse", 10, 10, 20, 20),)))
             window.open_any_path(project)
-            self.assertIs(window.workspaces.currentWidget(), window.design)
+            self.assertFalse(window.send_open)
             self.assertEqual([s.kind for s in window.design.project.shapes], ["Ellipse"])
-            window.design.send_workspace.click()
+            window.open_send_workspace()
             self.assertTrue(window.source_label.text().startswith("Design: tag.scc-template"))
             with mock.patch.object(window, "measure_sheet"):
                 window.open_any_path(Path(folder, "print.pdf"))
             self.assertEqual(window.pdf, Path(folder, "print.pdf"))
             window.open_any_path(Path(folder, "notes.txt"))
-            self.assertIn("can't open notes.txt", window.statusBar().currentMessage())
+            self.assertIn("can't open notes.txt", window.notice.text())
+            self.assertFalse(window.notice.isHidden(), "said in the Send tab, where the file was opened")
         window.use_generated.click()
         self.assertTrue(window.source_label.text().startswith("Card layout"))
         window.edit_in_design()
-        self.assertIs(window.workspaces.currentWidget(), window.design)
+        self.assertFalse(window.send_open)
         self.assertTrue(window.design.project.shapes, "Send's cut paths, as a design")
 
     def test_opening_multilayer_css_svg_in_design_carries_layers_and_name_to_send(self):
@@ -732,7 +733,7 @@ class TestQtFrontend(unittest.TestCase):
             design.open_path(path)
         self.assertEqual([s.layer for s in design.project.shapes], ["Kiss Cut", "Die Cut"])
         self.assertEqual([s.stroke for s in design.project.shapes], ["#0000ff", "#ff0000"])
-        design.send_workspace.click()
+        window.open_send_workspace()
         self.assertTrue(window.source_label.text().startswith("Design: stickers.svg"))
         self.assertEqual(list(window.group_rows), ["Kiss Cut", "Die Cut"])
         self.assertEqual(window.job.blocked, [])
@@ -809,8 +810,8 @@ class TestQtFrontend(unittest.TestCase):
             design.review_button.click()
         self.assertEqual(window.pdf, target)
         self.assertIn("opened it in Send", design.status.text())
-        design.send_workspace.click()
-        self.assertIs(window.workspaces.currentWidget(), window.send_view)
+        window.open_send_workspace()
+        self.assertTrue(window.send_open)
         self.assertEqual(window.pdf, target, "Send keeps the exported Print & Cut file")
         self.assertTrue(window.bundle_checked)
         self.assertEqual(len(window.job.paths), 3)
@@ -819,16 +820,16 @@ class TestQtFrontend(unittest.TestCase):
         window.open_design()
         design.commit_shapes(design.project.shapes + (editor_model.Shape("Rectangle", 5, 5, 5, 5),),
                              (len(design.project.shapes),))
-        design.send_workspace.click()
-        self.assertIs(window.workspaces.currentWidget(), design)
+        window.open_send_workspace()
+        self.assertFalse(window.send_open)
         self.assertIn("changed after its Print & Cut export", design.status.text())
-        self.assertIn("changed after its Print & Cut export", window.statusBar().currentMessage())
+        self.assertIn("changed after its Print & Cut export", window.notice.text())
 
     def test_wheel_moves_the_pane_without_changing_the_focused_setting(self):
         window = self.window
         window.resize(980, 620)
         window.show()
-        window.send_workspace.click()
+        window.open_send_workspace()
         self.app.processEvents()
         page = window.tabs.currentWidget()
         scroll = page.verticalScrollBar()
@@ -919,7 +920,7 @@ class TestQtFrontend(unittest.TestCase):
         with mock.patch.object(QFileDialog, "getOpenFileName", return_value=(str(path), "")):
             design.open_project()
         self.assertEqual(design.project, reopened)
-        design.send_workspace.click()
+        window.open_send_workspace()
         self.assertFalse(window.job.blocked)
         self.assertCountEqual(window.job.paths, reopened.artwork().paths)
         self.assertEqual(len(window.job.paths), 4)
@@ -930,19 +931,19 @@ class TestQtFrontend(unittest.TestCase):
         window.open_design(blank=True)
         design = window.design
         design.commit_shapes((editor_model.Shape("Rectangle", 30, 30),), (0,))
-        design.send_workspace.click()
+        window.open_send_workspace()
         self.assertEqual(len(window.job.paths), 1)
         previous = window.reviewed_design
-        window.design_button.click()
+        window.open_design()
         design.commit_shapes((), ())
-        design.send_workspace.click()
-        self.assertIs(window.workspaces.currentWidget(), design)
+        window.open_send_workspace()
+        self.assertFalse(window.send_open)
         self.assertIn("No cut paths in this design", design.status.text())
         self.assertTrue(design.notice_bar.isVisible())
         self.assertIs(window.reviewed_design, previous)
         design.undo()
         self.assertFalse(design.notice_bar.isVisible())
-        design.send_workspace.click()
+        window.open_send_workspace()
         self.assertEqual(len(window.job.paths), 1)
         self.assertIs(window.reviewed_design, previous)
 
@@ -954,31 +955,107 @@ class TestQtFrontend(unittest.TestCase):
         design = window.design
         design.commit_shapes((), ())
         self.assertTrue(design.review_button.isHidden())
-        self.assertTrue(design.send_workspace.isEnabled())
-        self.assertIs(design.menu_bar.parentWidget(), design.send_workspace.parentWidget().parentWidget())
-        design.send_workspace.click()
+        self.assertIn(design.dock.SEND, design.dock.top.keys, "the Send tab is there to choose")
+        window.open_send_workspace()
         self.assertEqual(window.tabs.currentIndex(), window.tab("Send"))
         self.assertIsNone(window.reviewed_design)
         self.assertEqual(window.job.paths, original_job.paths)
-        window.design_button.click()
-        self.assertIs(window.workspaces.currentWidget(), design)
+        window.open_design()
+        self.assertFalse(window.send_open)
         self.assertFalse(design.project.shapes)
 
-    def test_workspace_switch_exposes_the_current_workspace_as_checked(self):
+    def test_send_is_a_tab_of_the_dock_beside_properties_and_layers(self):
         window = self.window
-        self.assertTrue(window.send_workspace.isCheckable())
-        self.assertTrue(window.send_workspace.isChecked())
-        self.assertFalse(window.design_button.isChecked())
-        window.send_workspace.click()
-        self.assertTrue(window.send_workspace.isChecked(), "clicking the current workspace keeps it current")
-        window.design_button.click()
+        dock = window.design.dock
+        self.assertEqual([dock.top.tab_text(key) for key in dock.top.keys], ["Properties", "Layers", "Send"])
+        self.assertIs(dock.top.page(dock.SEND), window.send_view)
+        self.assertEqual(dock.top.current_key(), dock.SEND, "Cutline opens on Send")
+        self.assertFalse(window.preview.isHidden(), "the preview lies over the canvas while Send is on view")
+        self.assertTrue(dock.bottom.isHidden(), "the panel tabs edit the design: Send has the whole dock")
+        window.open_send_workspace()
+        self.assertEqual(dock.top.current_key(), dock.SEND, "choosing the current tab keeps it current")
+        # A click on another tab shows the design: the preview goes, the panel tabs come back.
+        dock.top.select(dock.LAYERS)
+        self.assertFalse(window.send_open)
+        self.assertTrue(window.preview.isHidden())
+        self.assertFalse(dock.bottom.isHidden())
+        dock.top.select(dock.PROPERTIES)
+        self.assertTrue(window.preview.isHidden())
+        # And a click on Send hands the design over, as the Send switch did.
+        with mock.patch.object(window, "send_from_design", wraps=window.send_from_design) as handoff:
+            dock.top.select(dock.SEND)
+        handoff.assert_called_once_with()
+        self.assertTrue(window.send_open)
+        self.assertFalse(window.preview.isHidden())
+        # A panel's command is for the design: it leaves Send for its tab.
+        window.design.dock.open("transform")
+        self.assertFalse(window.send_open)
+        self.assertEqual(dock.bottom.current_key(), "transform")
+        self.assertTrue(window.preview.isHidden())
+
+    def test_a_refused_tab_change_puts_the_tab_back(self):
+        window = self.window
+        dock = window.design.dock
+        # A cut is running: the design stays covered, and the message says why.
+        window.active_job = object()
+        dock.top.select(dock.PROPERTIES)
+        self.assertEqual(dock.top.current_key(), dock.SEND)
+        self.assertFalse(window.preview.isHidden())
+        self.assertIn("Wait for the cutter operation", window.notice.text())
+        window.active_job = None
+        dock.top.select(dock.PROPERTIES)
+        self.assertEqual(dock.top.current_key(), dock.PROPERTIES)
+        # A design with nothing to cut, after one was sent: Send stays closed.
         design = window.design
-        self.assertTrue(design.design_workspace.isChecked())
-        self.assertFalse(design.send_workspace.isChecked())
-        design.send_workspace.click()
-        self.assertFalse(window.design_button.isChecked(), "Send's Design button must not stay pressed")
-        self.assertTrue(window.send_workspace.isChecked())
-        self.assertFalse(design.send_workspace.isChecked())
+        design.commit_shapes((editor_model.Shape("Rectangle", 30, 30),), (0,))
+        dock.top.select(dock.SEND)
+        self.assertTrue(window.send_open)
+        dock.top.select(dock.PROPERTIES)
+        design.commit_shapes((), ())
+        dock.top.select(dock.SEND)
+        self.assertEqual(dock.top.current_key(), dock.PROPERTIES)
+        self.assertTrue(window.preview.isHidden())
+        self.assertIn("No cut paths in this design", design.status.text())
+
+    def test_an_edit_made_under_send_shows_the_design(self):
+        window = self.window
+        design = window.design
+        window.open_design()
+        design.commit_shapes((editor_model.Shape("Rectangle", 30, 30),), (0,))
+        window.open_send_workspace()
+        self.assertTrue(window.send_open)
+        design.undo()   # Ctrl+Z works anywhere in the window
+        self.assertFalse(window.send_open, "the change is shown, not made out of sight")
+        self.assertTrue(window.preview.isHidden())
+        window.open_send_workspace()
+        # Choosing a tool is for the design too.
+        design.tool.setCurrentText("Rectangle")
+        self.assertFalse(window.send_open)
+        # What Send itself changes leaves Send on view: a setting, or the untouched design it draws again.
+        window.open_send_workspace()
+        window.blade["force"].setValue(window.blade["force"].value() + 1)
+        self.assertTrue(window.send_open)
+
+    def test_the_untouched_design_follows_sends_layout(self):
+        window = self.window
+        design = window.design
+        self.assertEqual(len(design.project.shapes), len(window.job.grid.cards))
+        self.assertEqual((design.project.width, design.project.height),
+                         (window.job.grid.sheet_w_mm, window.job.grid.sheet_h_mm))
+        window.select("layout_preset", "mtg-cameo-a4")
+        self.assertEqual(window.job.grid.sheet_name, "A4")
+        self.assertTrue(window.send_open, "drawing the design again leaves Send on view")
+        self.assertEqual((design.project.width, design.project.height),
+                         (window.job.grid.sheet_w_mm, window.job.grid.sheet_h_mm), "Design shows Send's sheet")
+        self.assertEqual(len(design.project.shapes), len(window.job.grid.cards))
+        self.assertFalse(design.history.past, "nothing to undo: the design is still as Cutline drew it")
+        # A design someone has worked on is theirs: Send's layout no longer redraws it.
+        window.open_design()
+        design.commit_shapes(design.project.shapes[:1], (0,))
+        edited = design.project
+        window.show_send()   # as the Cutter menu's commands do: nothing is handed over
+        window.select("layout_preset", qt_gui.layout_presets.DEFAULT_KEY)
+        self.assertEqual(design.project, edited)
 
     def test_cut_groups_appear_only_for_a_grouped_send(self):
         window = self.window
@@ -1012,36 +1089,54 @@ class TestQtFrontend(unittest.TestCase):
         self.assertIn("Die · 1 paths · layer sets force 7", titles)
         self.assertIn("Kiss · 1 paths · material 'Lost material' is not saved here; choose one", titles)
 
-    def send_shortcut(self, keys):
+    def shortcut(self, keys):
+        """The window's one command with these keys, live wherever the focus is in it."""
         from PySide6.QtGui import QKeySequence
         wanted = QKeySequence(keys)
-        found = [action for action in self.window.send_view.actions() if wanted in action.shortcuts()]
+        found = [action for action in self.window.design.actions() if wanted in action.shortcuts()]
         self.assertEqual(len(found), 1, keys)
         self.assertEqual(found[0].shortcutContext(), qt_gui.Qt.ShortcutContext.WidgetWithChildrenShortcut)
         return found[0]
 
-    def test_send_workspace_has_keyboard_shortcuts_scoped_to_itself(self):
+    def test_send_keeps_its_keyboard_shortcuts_in_the_one_window(self):
         window = self.window
+        window.show()
+        self.app.processEvents()
+        preview, canvas = window.preview, window.design.canvas
         for keys, page in (("Ctrl+1", "Layout"), ("Ctrl+2", "Sheet"), ("Ctrl+3", "Send")):
-            self.send_shortcut(keys).trigger()
+            self.shortcut(keys).trigger()
             self.assertEqual(window.tabs.currentIndex(), window.tab(page), keys)
-        # One Open…, for designs, cut files, and print files alike.
+        # One Open…: with Send on view it takes designs, cut files, and print files alike.
         with mock.patch.object(window, "select_open", return_value=None) as opened:
-            self.send_shortcut("Ctrl+O").trigger()
+            self.shortcut("Ctrl+O").trigger()
         opened.assert_called_once()
-        levels = []
-        window.preview.zoom_changed.connect(levels.append)
-        self.send_shortcut("Ctrl+=").trigger()
-        self.send_shortcut("Ctrl+-").trigger()
-        self.send_shortcut("Ctrl+0").trigger()
-        self.assertEqual(len(levels), 3)
+        # The zoom keys are the canvas's, and the preview over it goes along.
+        scale = preview.transform().m11()
+        self.shortcut("Ctrl+=").trigger()
+        self.assertAlmostEqual(preview.transform().m11(), scale * 1.25)
+        self.shortcut("Ctrl+-").trigger()
+        self.assertAlmostEqual(preview.transform().m11(), scale)
+        self.shortcut("Ctrl+0").trigger()
+        self.assertEqual(preview.transform(), canvas.transform())
         # Silhouette Studio's Show Design key (Ctrl+F1 is its Design Page Settings, Page Setup in Design).
-        self.send_shortcut("Ctrl+Alt+D").trigger()
-        self.assertIs(window.workspaces.currentWidget(), window.design)
-        # Nothing that moves the cutter is one keystroke away: these are all of them.
-        self.assertEqual(sorted(action.text() for action in window.send_view.actions()),
-                         ["Cut Job", "Design", "Fit Preview", "Layout",
-                          "Open…", "Printed Sheet", "Setup Guide", "Zoom In", "Zoom Out"])
+        self.shortcut("Ctrl+Alt+D").trigger()
+        self.assertFalse(window.send_open)
+        # With the design on view, Open… opens a design.
+        with mock.patch.object(QFileDialog, "getOpenFileName", return_value=("", "")) as picker, \
+                mock.patch.object(window, "select_open", return_value=None) as opened:
+            self.shortcut("Ctrl+O").trigger()
+        picker.assert_called_once()
+        opened.assert_not_called()
+        self.shortcut("Ctrl+F2").trigger()
+        self.assertTrue(window.send_open)
+        # Nothing that moves the cutter is one keystroke away: these are all the keys Send adds.
+        added = [action for action in (*self.menu_actions_of(window.menu_bar, "&Help"), *window.send_menu.actions(),
+                                       *window.cutter_menu.actions(), window.close_print_action,
+                                       window.paired_cut_action, window.save_package_action,
+                                       window.edit_in_design_action, window.reset_layout_action,
+                                       window.export_templates_action) if not action.shortcut().isEmpty()]
+        self.assertEqual(sorted(action.text() for action in added), ["Cut Job", "Layout", "Printed Sheet", "Setup Guide"])
+        self.assertEqual(window.send_view.actions(), [], "the Send tab has no keys of its own to escape that list")
 
     def test_troubleshooting_opens_the_controls_its_advice_names(self):
         window = self.window
@@ -1067,10 +1162,9 @@ class TestQtFrontend(unittest.TestCase):
 
     def test_file_menu_changes_pages_only_after_opening_the_print_file(self):
         window = self.window
-        window.send_workspace.click()
+        window.open_send_workspace()
         file_menu, *_ = window.menu_bar.actions()
-        open_print = file_menu.menu().actions()[0]
-        self.assertEqual(open_print.text(), "Open…")
+        open_print = next(action for action in file_menu.menu().actions() if action.text() == "Open…")
         with mock.patch.object(window, "select_open", return_value=None):
             open_print.trigger()
         self.assertEqual(window.tabs.currentIndex(), window.tab("Send"))
@@ -1151,7 +1245,7 @@ class TestQtFrontend(unittest.TestCase):
         font.setPointSize(18)
         window.resize(980, 760)
         window.show()
-        window.send_workspace.click()
+        window.open_send_workspace()
         window.blade["depth"].setValue(-1)
         field = window.blade["depth"]
         entry = field.lineEdit()
@@ -1166,31 +1260,37 @@ class TestQtFrontend(unittest.TestCase):
 
     def test_workspace_menus_open_send_settings_and_run_design_commands(self):
         window = self.window
-        workspace_actions = window.menu_bar.actions()
-        menus = {action.text().replace("&", ""): action.menu() for action in workspace_actions}
-        self.assertEqual(tuple(menus), ("File", "Edit", "Cutter", "View", "Window", "Help"))
-        advanced = next(action for action in menus["View"].actions() if action.text() == "Advanced Send Settings")
-        advanced.trigger()
-        self.assertEqual(window.tabs.currentIndex(), window.tab("Send"))
-        self.assertTrue(window.send_advanced.disclosure.isChecked())
-        arrow = next(item for item in window.preview.scene().items() if item.toolTip() == "Feed this edge into the cutter")
-        self.assertAlmostEqual(arrow.sceneBoundingRect().center().x(), window.job.grid.sheet_w_mm / 2)
-        self.assertLess(arrow.sceneBoundingRect().bottom(), 0)
-        window.open_design()
         design = window.design
-        design_actions = design.menu_bar.actions()
-        menus = {action.text().replace("&", ""): action.menu() for action in design_actions}
+        self.assertIs(window.menu_bar, design.menu_bar, "one menu bar: the window's")
+        menus = {action.text().replace("&", ""): action.menu() for action in window.menu_bar.actions()}
         self.assertEqual(tuple(menus), ("File", "Edit", "Object", "Type", "Select", "Effect", "Cutter", "View",
                                         "Window", "Help"))
+        window.open_design()
+        advanced = next(action for action in window.send_menu.actions() if action.text() == "Advanced Send Settings")
+        self.assertIn(window.send_menu.menuAction(), menus["View"].actions())
+        advanced.trigger()
+        self.assertTrue(window.send_open, "a Send command puts Send on view")
+        self.assertEqual(window.tabs.currentIndex(), window.tab("Send"))
+        self.assertTrue(window.send_advanced.disclosure.isChecked())
+        # The sheet lies on the mat Design shows, whose rim has the feed arrow, above the sheet.
+        arrow = next(item for item in window.preview.scene().items() if item.toolTip() == "Feed this edge into the cutter")
+        self.assertAlmostEqual(arrow.sceneBoundingRect().center().x(), design.mat_bounds().width() / 2)
+        self.assertLess(arrow.sceneBoundingRect().bottom(), 0)
+        # Without the mat the sheet has an arrow of its own, at its middle.
+        design.show_mat.setChecked(False)
+        window.rebuild()
+        arrow = next(item for item in window.preview.scene().items() if item.toolTip() == "Feed this edge into the cutter")
+        self.assertAlmostEqual(arrow.sceneBoundingRect().center().x(), window.job.grid.sheet_w_mm / 2)
+        design.show_mat.setChecked(True)
+        window.open_design()
+        self.assertIs(menus["Cutter"], window.cutter_menu)
         cutter_items = [action.text() for action in menus["Cutter"].actions() if not action.isSeparator()]
-        send_items = [action.text() for action in window.cutter_menu.actions() if not action.isSeparator()]
-        self.assertEqual(cutter_items, send_items, "one Cutter menu in both workspaces")
         self.assertIn("Calibrate Cutter…", cutter_items)
         self.assertTrue(all(action.shortcut().isEmpty() for action in menus["Cutter"].actions()),
                         "nothing that moves the cutter is one keystroke away")
         guide = next(action for action in menus["Cutter"].actions() if action.text() == "Dial In a Material…")
         guide.trigger()
-        self.assertIs(window.workspaces.currentWidget(), window.send_view)
+        self.assertTrue(window.send_open)
         self.assertTrue(window.tuning)
         window.close_material_guide()
         window.open_design()
@@ -1249,7 +1349,7 @@ class TestQtFrontend(unittest.TestCase):
             "Select All": ["Ctrl+A"], "Deselect": ["Ctrl+Shift+A"], "Weld": ["Ctrl+Shift+W"], "Simplify": ["Ctrl+J"],
             "Paper Grid": ["Ctrl+'"], "Snap to Grid": ["Ctrl+Shift+'"], "Guides": ["Ctrl+;"],
             "Print Border": ["Ctrl+Shift+P"], "Cut Border": ["Ctrl+Shift+L"], "Page Focus": [],
-            "Grid Settings…": ["Ctrl+F4"], "Switch to Send": ["Ctrl+F2", "Ctrl+L"], "Setup Guide": ["F1"],
+            "Grid Settings…": ["Ctrl+F4"], "Send": ["Ctrl+F2", "Ctrl+L"], "Setup Guide": ["F1"],
         }
         for label, keys in expected.items():
             with self.subTest(label=label):
@@ -1262,12 +1362,12 @@ class TestQtFrontend(unittest.TestCase):
         app = QApplication.instance()
         self.addCleanup(qt_controls.apply_theme, app, "System")
         window = self.window
-        send_edit = self.menu_actions_of(window.menu_bar, "&Edit")
-        self.assertEqual(send_edit, [window.preferences_action])
         window.open_design()
         design = window.design
+        named = [action for action in self.menu_actions(window.menu_bar) if action.text() == "Preferences…"]
+        self.assertEqual(named, [window.preferences_action], "one Preferences in the window")
         preferences = next(action for action in design.edit_menu.actions() if action.text() == "Preferences…")
-        self.assertIs(preferences, window.preferences_action, "one Preferences in both workspaces")
+        self.assertIs(preferences, window.preferences_action)
         self.assertEqual(preferences.shortcut().toString(), "Ctrl+K")
         preferences.trigger()
         fields = window.preference_fields
@@ -1291,7 +1391,7 @@ class TestQtFrontend(unittest.TestCase):
         self.assertEqual(app.palette().window().color().name(), "#323232")
         self.assertEqual(app.palette().base().color().name(), "#1e1e1e")
         self.assertEqual(qt_controls.accent_color(app.palette()).name(), "#378ef0")
-        self.assertIn("#378ef0", window.workspaces.styleSheet())
+        self.assertIn("#378ef0", window.shell.styleSheet())
         self.assertEqual(mat_fill(), {"#e0e0e0"})
         other = "in" if design.unit == "mm" else "mm"
         fields["units"].setCurrentIndex(fields["units"].findData(other))
@@ -1322,7 +1422,7 @@ class TestQtFrontend(unittest.TestCase):
     def applied_type(cls, window):
         """The app's body text size and the label roles' sizes in the workspaces' style sheet, in points."""
         import re
-        sheet = window.workspaces.styleSheet()
+        sheet = window.shell.styleSheet()
         roles = {role: float(re.search(r'QLabel\[role="%s"\] \{ font-size: ([\d.]+)pt;' % role, sheet).group(1))
                  for role in cls.TODAY_TYPE}
         return QApplication.instance().font().pointSizeF(), roles
@@ -1590,28 +1690,151 @@ class TestQtFrontend(unittest.TestCase):
             (1, -1, -1),
         )
 
-    def test_wide_workspace_keeps_the_settings_pane_readable_and_resizable(self):
+    def test_send_has_the_docks_width_and_height_and_moves_nothing(self):
         window = self.window
         window.resize(1800, 900)
         window.show()
         self.app.processEvents()
-        split = window.workspace_split
-        self.assertEqual(split.sizes()[1], 480)
-        self.assertIs(window.menu_bar.parentWidget(), window.design_button.parentWidget().parentWidget())
-        # One column of titled sections; no tab bar to line up with the preview bar.
+        design = window.design
+        self.assertTrue(window.send_open)
+        # One column of titled sections, in task order.
         self.assertEqual([window.tabs.tabText(i) for i in range(window.tabs.count())], ["Layout", "Printed Sheet", "Cut Job"])
+        self.assertEqual(design.sidebar.width(), 320, "the dock's own width at this window size")
+        self.assertEqual(window.send_view.height(), design.dock.top.stack.height())
+        self.assertGreater(window.send_view.height(), design.sidebar.height() - 60, "Send has the dock's whole height")
+        self.assertEqual(window.tabs.horizontalScrollBar().maximum(), 0, "its settings fit the dock")
 
-        total = sum(split.sizes())
-        split.setSizes([total - 530, 530])
-        window.hide()
+        def places():
+            self.app.processEvents()
+            return {name: (widget.mapTo(window, QPoint()), widget.size()) for name, widget in (
+                ("header", design.menu_bar.parentWidget()), ("commands", design.commands), ("tools", design.tool_scroll),
+                ("canvas", design.canvas), ("dock", design.sidebar), ("tabs", design.dock.top.bar),
+                ("status", design.status), ("zoom", design.zoom))}
+
+        sending = places()
+        self.assertEqual((window.preview.mapTo(window, QPoint()), window.preview.size()), sending["canvas"],
+                         "the preview covers the canvas, edge to edge")
+        page = design.canvas.mapFromScene(0, 0), design.canvas.mapFromScene(design.project.width, design.project.height)
+        self.assertEqual((window.preview.mapFromScene(0, 0),
+                          window.preview.mapFromScene(design.project.width, design.project.height)), page,
+                         "the sheet lies exactly on the design's page")
+        window.open_design()
+        self.assertEqual(places(), sending, "nothing moves or resizes between Send and Design")
+        self.assertEqual((design.canvas.mapFromScene(0, 0),
+                          design.canvas.mapFromScene(design.project.width, design.project.height)), page)
+        window.open_send_workspace()
+        self.assertEqual(places(), sending)
+
+    def test_the_preview_title_gives_way_with_an_ellipsis_in_a_narrow_dock(self):
+        window = self.window
+        window.resize(1800, 900)
         window.show()
         self.app.processEvents()
-        self.assertEqual(split.sizes()[1], 530)
+        title = window.preview_title
+        self.assertEqual(title.shown_text(), "Sheet preview")
+        window.resize(840, 600)
+        self.app.processEvents()
+        self.assertEqual(window.design.sidebar.width(), 260, "the dock at its narrowest")
+        self.assertEqual(title.text(), "Sheet preview", "the whole title is still what a screen reader gets")
+        self.assertTrue(title.shown_text().endswith("…"), title.shown_text())
+        self.assertLessEqual(title.fontMetrics().horizontalAdvance(title.shown_text()), title.contentsRect().width())
+
+    def test_the_preview_and_the_canvas_share_one_view(self):
+        window = self.window
+        window.resize(1280, 800)
+        window.show()
+        self.app.processEvents()
+        design, preview = window.design, window.preview
+        canvas = design.canvas
+
+        def same_view():
+            return (preview.transform() == canvas.transform()
+                    and preview.mapToScene(QPoint(0, 0)) == canvas.mapToScene(QPoint(0, 0)))
+
+        self.assertTrue(same_view())
+        # The window's zoom strip zooms the canvas: the preview over it follows.
+        design.zoom.in_button.click()
+        design.zoom.in_button.click()
+        self.assertTrue(same_view())
+        # Zooming and panning the preview itself moves the canvas under it, so Design opens where Send was left.
+        preview.zoom_by(1.25)
+        scale = preview.transform().m11()
+        preview.horizontalScrollBar().setValue(preview.horizontalScrollBar().value() + 40)
+        preview.verticalScrollBar().setValue(preview.verticalScrollBar().value() + 25)
+        self.assertEqual(canvas.transform().m11(), scale)
+        self.assertTrue(same_view())
+        self.assertEqual(design.zoom.level.text(), f"{canvas.actual_percent()}%")
+        corner = canvas.mapToScene(QPoint(0, 0))
+        window.open_design()
+        self.assertEqual(canvas.mapToScene(QPoint(0, 0)), corner)
+        # A resize keeps them together too.
+        window.open_send_workspace()
+        window.resize(1100, 700)
+        self.app.processEvents()
+        self.assertEqual(preview.size(), canvas.size())
+        self.assertTrue(same_view())
+        # The rulers Design shows are painted over the preview, and its key keeps clear of them.
+        self.assertEqual(window.paint_preview_rulers.__self__, window)
+        design.rulers.setChecked(False)
+        self.assertEqual(window.paint_preview_rulers(None), 0)
+
+    def test_a_send_sheet_larger_than_the_designs_page_is_all_in_reach(self):
+        """Send's job need not be the design: a design someone worked on keeps its page while Send
+        cuts a larger sheet. The one view the two share scrolls over all of that sheet, Fit Preview
+        fits it, and going between the tabs still moves nothing."""
+        from PySide6.QtCore import QPointF, QRectF
+
+        window = self.window
+        window.resize(1280, 800)
+        window.show()
+        self.app.processEvents()
+        design, preview = window.design, window.preview
+        canvas = design.canvas
+        own = canvas.sceneRect()
+        # The design's own sheet lies inside its page: the canvas scrolls over what it always did.
+        self.assertEqual(canvas.cover, QRectF(0, 0, design.project.width, design.project.height))
+        self.assertEqual(canvas.scroll_bounds(), canvas.page_bounds.adjusted(-1, -1, 1, 1))
+        window.open_design()
+        design.commit_shapes(design.project.shapes[:1], (0,))   # the design is its author's now
+        window.show_send()
+        window.select("layout_preset", "")
+        window.select("sheet", "A3")
+        self.app.processEvents()
+        sheet = QRectF(0, 0, window.job.grid.sheet_w_mm, window.job.grid.sheet_h_mm)
+        self.assertGreater(sheet.width(), design.project.width, "Send's sheet is larger than the design's page")
+        self.assertEqual(canvas.cover, sheet)
+        self.assertTrue(canvas.sceneRect().contains(sheet))
+        self.assertNotEqual(canvas.sceneRect(), own)
+
+        def far_corner():
+            return preview.mapFromScene(QPointF(sheet.width(), sheet.height()))
+
+        # Zoomed in and scrolled to the end, the sheet's far corner is on view.
+        preview.zoom_by(2.0)
+        for bar in (preview.horizontalScrollBar(), preview.verticalScrollBar()):
+            bar.setValue(bar.maximum())
+        self.app.processEvents()
+        view = preview.viewport().rect()
+        self.assertLessEqual(far_corner().x(), view.width())
+        self.assertLessEqual(far_corner().y(), view.height())
+        # Fit Preview shows all of it.
+        window.fit_preview()
+        self.app.processEvents()
+        origin = preview.mapFromScene(QPointF(0, 0))
+        self.assertTrue(view.contains(origin) and view.contains(far_corner()), (origin, far_corner(), view))
+        # And the tabs still move nothing: the page is where it was, under the design and under Send.
+        at = canvas.mapFromScene(QPointF(0, 0))
+        window.open_design()
+        self.app.processEvents()
+        self.assertEqual(canvas.mapFromScene(QPointF(0, 0)), at)
+        window.show_send()
+        self.app.processEvents()
+        self.assertEqual(preview.mapFromScene(QPointF(0, 0)), at)
 
     def test_connection_method_defaults_to_automatic_inside_advanced_options(self):
         window = self.window
         window.show()
-        window.send_workspace.click()
+        window.open_send_workspace()
         self.assertEqual(window.link.currentData(), "auto")
         self.assertFalse(window.link.isVisible())
         self.assertTrue(window.detected.isVisible())
@@ -1646,7 +1869,7 @@ class TestQtFrontend(unittest.TestCase):
             self.assertIsNone(window.artwork)
             self.assertIsNone(window.job)
             self.assertEqual(window.sheet_result.text(), "Unreadable SVG")
-            window.send_workspace.click()
+            window.open_send_workspace()
             self.assertEqual(window.tabs.currentIndex(), window.tab("Send"))
             self.assertFalse(window.send_button.isVisible())
             self.assertFalse(window.send_button.isEnabled())
@@ -1680,7 +1903,7 @@ class TestQtFrontend(unittest.TestCase):
 
         window = self.window
         window.show()
-        window.send_workspace.click()
+        window.open_send_workspace()
         window.material_guide.click()
         self.app.processEvents()
 
@@ -1715,7 +1938,7 @@ class TestQtFrontend(unittest.TestCase):
     def test_advanced_controls_and_tool_profiles_are_independent(self):
         window = self.window
         window.show()
-        window.send_workspace.click()
+        window.open_send_workspace()
         self.app.processEvents()
         self.assertTrue(window.send_advanced.isHidden())
         # Acceleration and Line Segment Overcut wait in Advanced Options;
@@ -1745,7 +1968,7 @@ class TestQtFrontend(unittest.TestCase):
         self.assertTrue(design.dock.panels["page"].body.isVisibleTo(design.dock))
         design.print_border.setChecked(True)
         self.assertTrue(design.print_border.isChecked())
-        design.send_workspace.click()
+        window.open_send_workspace()
         self.assertFalse(window.job.blocked)
         self.assertEqual([(group.settings.holder, group.settings.force) for group in window.job.action_groups],
                          [(1, 28), (2, 12)])
@@ -1840,7 +2063,7 @@ class TestQtFrontend(unittest.TestCase):
         with mock.patch.object(QFileDialog, "getSaveFileName", return_value=(str(target), "")):
             self.assertTrue(design.save())
         self.assertEqual(editor_model.load_project(target), design.project)
-        design.send_workspace.click()
+        window.open_send_workspace()
         self.assertEqual(window.tabs.currentIndex(), window.tab("Send"))
         self.assertEqual(len(window.job.paths), 1)
         self.assertFalse(window.job.blocked)
@@ -1850,14 +2073,14 @@ class TestQtFrontend(unittest.TestCase):
         generated = len(window.job.paths)
         window.open_design()
         design = window.design
-        design.send_workspace.click()
+        window.open_send_workspace()
         self.assertEqual(len(window.job.paths), generated, "a design only looked at leaves Send alone")
         window.open_design()
         cut = editor_model.Shape("Rectangle", 30, 40)
         score = editor_model.Shape("Line", 80, 40, action="Score")
         design.commit_shapes((cut, score), (0, 1))
-        design.send_workspace.click()
-        self.assertEqual(window.workspaces.currentIndex(), 0)
+        window.open_send_workspace()
+        self.assertTrue(window.send_open)
         self.assertEqual(window.tabs.currentIndex(), window.tab("Send"))
         self.assertEqual(len(window.job.paths), 2)
         self.assertEqual(sorted(window.group_rows), ["Cut", "Score"], "mixed actions get their own groups")
@@ -1883,26 +2106,26 @@ class TestQtFrontend(unittest.TestCase):
         design.register.setChecked(True)
         design.separate_insets.setChecked(True)
         design.side_insets[0].setValue(6)
-        design.send_workspace.click()
+        window.open_send_workspace()
         self.assertTrue(separate.isChecked())
         self.assertEqual(window.job.marks.origin_mm, (6, 10))
         self.assertEqual(window.job.blocked, [])
         window.open_design()
         design.register.setChecked(False)
-        design.send_workspace.click()
+        window.open_send_workspace()
         self.assertFalse(separate.isChecked(), "a design without marks clears Send's separate insets")
 
     def test_newly_opened_send_artwork_is_not_replaced_by_an_older_design(self):
         window = self.window
         window.open_design()
         window.design.commit_shapes((editor_model.Shape("Rectangle", 30, 40),), (0,))
-        window.design.send_workspace.click()
+        window.open_send_workspace()
         self.assertEqual(len(window.job.paths), 1)
         window.reset_artwork()
         generated = len(window.job.paths)
         self.assertGreater(generated, 1)
         window.open_design()
-        window.design.send_workspace.click()
+        window.open_send_workspace()
         self.assertEqual(len(window.job.paths), generated)
 
     def test_an_unusable_design_stays_in_design_with_the_reason(self):
@@ -1911,8 +2134,8 @@ class TestQtFrontend(unittest.TestCase):
         design = window.design
         with mock.patch.object(qt_gui.editor_model, "send_handoff",
                                return_value=("invalid", "Draw or resize the paths before sending.")):
-            design.send_workspace.click()
-        self.assertIs(window.workspaces.currentWidget(), design)
+            window.open_send_workspace()
+        self.assertFalse(window.send_open)
         self.assertIn("resize the paths", design.status.text())
 
     def test_send_refuses_a_design_edit_it_has_not_used(self):
@@ -1920,7 +2143,7 @@ class TestQtFrontend(unittest.TestCase):
         window.open_design()
         design = window.design
         design.commit_shapes((editor_model.Shape("Rectangle", 30, 40),), (0,))
-        design.send_workspace.click()
+        window.open_send_workspace()
         self.assertEqual(window.send_refusal(window.job, window.connection()), "")
         design.commit_shapes((editor_model.Shape("Ellipse", 30, 40),), (0,))  # edited without switching
         self.assertIn("has not used", window.send_refusal(window.job, window.connection()))
@@ -2115,17 +2338,20 @@ class TestQtFrontend(unittest.TestCase):
         window = self.window
         window.show()
         self.app.processEvents()
-        fitted = window.preview_zoom.level.text()
-        window.preview_zoom.in_button.click()
+        zoom = window.design.zoom   # the window's one zoom strip: the preview shares the canvas's view
+        window.design.canvas.fit()
+        fitted = zoom.level.text()
+        zoom.in_button.click()
         scale = window.preview.transform().m11()
         # 100% is actual size: the preview draws in millimetres.
         actual = round(scale * 25.4 / window.preview.logicalDpiX() * 100)
-        self.assertEqual(window.preview_zoom.level.text(), f"{actual}%")
+        self.assertEqual(zoom.level.text(), f"{actual}%")
         self.assertAlmostEqual(actual, int(fitted[:-1]) * 1.25, delta=1)
         window.blade["speed"].setValue(12)
         self.assertAlmostEqual(window.preview.transform().m11(), scale)
-        window.preview_zoom.fit_button.click()
-        self.assertEqual(window.preview_zoom.level.text(), fitted)
+        window.design.canvas.fit()
+        self.assertEqual(zoom.level.text(), fitted)
+        self.assertEqual(window.preview.transform(), window.design.canvas.transform())
 
     def test_material_guide_requires_a_selected_cutter_to_send(self):
         window = self.window
@@ -2215,8 +2441,8 @@ class TestQtFrontend(unittest.TestCase):
         window.tabs.setCurrentIndex(window.tab("Sheet"))
         self.assertEqual(window.tabs.currentIndex(), window.tab("Sheet"))
         window.open_design()
-        self.assertIsNotNone(window.design)
-        window.leave_design()
+        self.assertFalse(window.send_open)
+        window.show_send()
         self.assertEqual(window.tabs.currentIndex(), window.tab("Sheet"))
 
         # Matched ZIP locked dialog
@@ -2421,6 +2647,7 @@ class TestQtFrontend(unittest.TestCase):
         bar.clock = mock.Mock(**{"restart.return_value": 0})
         self.assertFalse(bar.isVisible())
         self.assertIsNone(preview.toolpath, "nothing is decoded until the view is asked for")
+        plain = self.tool_path_pixels()   # the page's own border is near the cut colour
         window.toolpath_toggle.setChecked(True)
         path, playback = preview.toolpath, preview.playback
         self.assertTrue(bar.isVisible())
@@ -2499,7 +2726,7 @@ class TestQtFrontend(unittest.TestCase):
         window.toolpath_toggle.setChecked(False)
         self.assertFalse(bar.isVisible())
         self.assertIsNone(preview.toolpath_item)
-        self.assertEqual(self.tool_path_pixels(), (0, 0, 0))
+        self.assertEqual(self.tool_path_pixels(), plain)
         self.assertEqual(preview.legend_hits, [], "no key drawn: nothing of it left to click")
 
     def test_tool_path_colours_travel_and_legend_follow_the_bar(self):
@@ -2980,7 +3207,12 @@ class TestQtFrontend(unittest.TestCase):
         window.refresh_send()
 
         # Job controls are disabled while active
-        self.assertFalse(window.open_artwork_action.isEnabled())
+        self.assertFalse(window.open_artwork_button.isEnabled())
+        # File › Open… is Design's Open… too, so it stays enabled: over Send it says why nothing opens.
+        with mock.patch.object(window, "select_open") as chooser:
+            window.design.open_document()
+        chooser.assert_not_called()
+        self.assertIn("Wait for it to finish before opening a file", window.last_message)
         self.assertFalse(window.open_print_button.isEnabled())
         self.assertFalse(window.blade["holder"].holders.button(2).isEnabled())
         self.assertFalse(window.blade["force"].isEnabled())
@@ -3080,8 +3312,8 @@ class TestQtFrontend(unittest.TestCase):
         self.assertEqual(reopened, design.project)
 
         # Switching to Send applies the edited design and builds a verified job.
-        design.send_workspace.click()
-        self.assertEqual(window.workspaces.currentIndex(), 0)
+        window.open_send_workspace()
+        self.assertTrue(window.send_open)
         self.assertIsNotNone(window.job)
         self.assertFalse(window.job.blocked)
         self.assertEqual(len(window.job.paths), 2)
@@ -3092,25 +3324,24 @@ class TestQtFrontend(unittest.TestCase):
         window.show()
         self.app.processEvents()
         design_header = design.menu_bar.parentWidget().geometry()
-        design_btn = design.design_workspace.mapTo(window, QPoint())
-        send_btn = design.send_workspace.mapTo(window, QPoint())
-        design.send_workspace.click()
+        canvas_at, canvas_size = design.canvas.mapTo(window, QPoint()), design.canvas.size()
+        window.open_send_workspace()
         self.app.processEvents()
-        self.assertEqual(window.menu_bar.parentWidget().geometry(), design_header)
-        self.assertEqual(window.design_button.mapTo(window, QPoint()), design_btn)
-        self.assertEqual(window.send_workspace.mapTo(window, QPoint()), send_btn)
+        self.assertEqual(design.menu_bar.parentWidget().geometry(), design_header)
+        self.assertEqual((design.canvas.mapTo(window, QPoint()), design.canvas.size()), (canvas_at, canvas_size))
+        self.assertEqual((window.preview.mapTo(window, QPoint()), window.preview.size()), (canvas_at, canvas_size))
         window.open_design()
         design.select((0,))
         design.toggle_lock()
         design.select((0, 1))
         design.delete()
         self.assertEqual(design.project.shapes, ())
-        design.send_workspace.click()
-        self.assertEqual(window.workspaces.currentIndex(), 1, "removing the last cut path keeps Design open")
+        window.open_send_workspace()
+        self.assertFalse(window.send_open, "removing the last cut path keeps Design open")
         design.undo()
         self.assertEqual(len(design.project.shapes), 2)
-        design.send_workspace.click()
-        self.assertEqual(window.workspaces.currentIndex(), 0)
+        window.open_send_workspace()
+        self.assertTrue(window.send_open)
         self.assertEqual(len(window.job.paths), 2)
 
     def test_tested_preset_checkbox_in_cut_settings_and_send_confirmation(self):
@@ -3304,8 +3535,8 @@ class TestQtFrontend(unittest.TestCase):
         make_image(image)
         with mock.patch.object(QFileDialog, "getOpenFileName", return_value=(str(image), "")):
             design.place_sticker()
-        design.send_workspace.click()
-        self.assertIs(window.workspaces.currentWidget(), design)
+        window.open_send_workspace()
+        self.assertFalse(window.send_open)
         self.assertIn("Export Print & Cut", design.status.text())
 
 

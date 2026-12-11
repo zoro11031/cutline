@@ -620,9 +620,9 @@ SHARED_DESIGN_COMMANDS = frozenset((
     'Paste in Front', 'Pentagon', 'Place Image', 'Print Border', 'Redo',
     'Release Compound Path', 'Release Path', 'Rename', 'Replicate', 'Right', 'Right Triangle',
     'Rotate 90° Clockwise', 'Rotate 90° Counterclockwise', 'Rulers', 'Save', 'Save As', 'Save Selection',
-    'Select All', 'Send Backward', 'Send to Back', 'Show or Hide Panels', 'Simplify', 'Smart Snapping',
+    'Select All', 'Send', 'Send Backward', 'Send to Back', 'Show or Hide Panels', 'Simplify', 'Smart Snapping',
     'Snap to Grid', 'Space Horizontally', 'Space Vertically', 'Star', 'Subtract', 'Subtract All',
-    'Switch to Send', 'Text to Path', 'Tool Holder 1', 'Tool Holder 2', 'Trace', 'Trace and Bleed', 'Transform', 'Triangle', 'Undo',
+    'Text to Path', 'Tool Holder 1', 'Tool Holder 2', 'Trace', 'Trace and Bleed', 'Transform', 'Triangle', 'Undo',
     'Ungroup', 'Use Current Settings', 'Weld', 'Zoom In', 'Zoom Out',
 ))
 

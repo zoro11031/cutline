@@ -244,7 +244,7 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertEqual(design.project.registration, editor_model.Registration.from_marks(original.marks))
         self.assertIs(win.job, original)
         design.add_shape(None)
-        design.send_workspace.emit('clicked')
+        design.open_send()
         project = design.project
 
         def respond(response):
@@ -254,7 +254,7 @@ class TestDesignWorkspace(unittest.TestCase):
 
         respond('cancel')
         self.assertEqual(design.project, project)
-        self.assertIsNot(win.workspaces.get_visible_child(), design.view)
+        self.assertTrue(win.send_open, 'a cancelled blank start leaves Send on view')
         win.on_edit_template()
         self.assertEqual(design.project, project)
         with tempfile.TemporaryDirectory() as folder:
@@ -274,59 +274,306 @@ class TestDesignWorkspace(unittest.TestCase):
         window.on_edit_template(blank=True)
         design = window.design
         design.commit((editor_model.Shape("Rectangle", 30, 30),), (0,))
-        design.send_workspace.emit('clicked')
+        design.open_send()
         self.assertEqual(len(window.job.paths), 1)
         previous = window.reviewed_design
-        window.design_button.emit('clicked')
+        window.on_edit_template()
         design.commit((), ())
-        design.send_workspace.emit('clicked')
-        self.assertIs(window.workspaces.get_visible_child(), design.view)
+        design.open_send()
+        self.assertFalse(window.send_open)
         self.assertIn("No cut paths in this design", design.status.get_text())
         self.assertTrue(design.notice_bar.get_visible())
         self.assertIs(window.reviewed_design, previous)
         design.change_history(design.history.undo)
         self.assertFalse(design.notice_bar.get_visible())
-        design.send_workspace.emit('clicked')
+        design.open_send()
         self.assertEqual(len(window.job.paths), 1)
         self.assertIs(window.reviewed_design, previous)
 
     def test_workspace_switch_leaves_an_empty_design_open_without_reviewing_it(self):
         win = self.make_window()
         original_job = win.job
-        win.design_button.emit('clicked')
+        win.on_edit_template()
         self.assertIsNotNone(win.design)
         design = win.design
-        self.assertIs(win.workspaces.get_visible_child(), design.view)
+        self.assertFalse(win.send_open)
         design.commit((), ())
         self.assertFalse(design.review.get_visible())
-        self.assertTrue(design.send_workspace.get_sensitive())
-        design.send_workspace.emit('clicked')
+        self.assertTrue(design.dock_top.page(design.SEND).get_sensitive())
+        design.open_send()
         self.assertEqual(win.stack.get_visible_child_name(), 'cut')
         self.assertIsNone(win.reviewed_design)
         self.assertEqual(win.job.paths, original_job.paths)
-        win.design_button.emit('clicked')
-        self.assertIs(win.workspaces.get_visible_child(), design.view)
+        win.on_edit_template()
+        self.assertFalse(win.send_open)
         self.assertFalse(design.project.shapes)
-        with mock.patch.object(design, 'confirm_discard', side_effect=lambda discard: discard()):
-            win.close_design()
-        self.assertEqual(win.workspaces.get_visible_child_name(), 'tools')
-        self.assertIsNone(win.design)
 
-    def test_workspace_switch_exposes_the_current_workspace_as_pressed(self):
+    @staticmethod
+    def settle(seconds=0.5):
+        """Run the main loop for a while, so what was shown or resized is laid out."""
+        import time
+        context = gui.GLib.MainContext.default()
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            while context.pending():
+                context.iteration(False)
+            time.sleep(0.01)
+
+    def test_send_is_a_tab_of_the_dock_beside_properties_and_layers(self):
         win = self.make_window()
-        self.assertIsInstance(win.send_workspace, gui.Gtk.ToggleButton)
-        self.assertTrue(win.send_workspace.get_active())
-        self.assertFalse(win.design_button.get_active())
-        win.send_workspace.emit('clicked')
-        self.assertTrue(win.send_workspace.get_active(), 'clicking the current workspace keeps it current')
-        win.design_button.emit('clicked')
         design = win.design
-        self.assertTrue(design.design_workspace.get_active())
-        self.assertFalse(design.send_workspace.get_active())
-        design.send_workspace.emit('clicked')
-        self.assertFalse(win.design_button.get_active(), "Send's Design button must not stay pressed")
-        self.assertTrue(win.send_workspace.get_active())
-        self.assertFalse(design.send_workspace.get_active())
+        top = design.dock_top
+        self.assertEqual([top.tab_text(key) for key in top.keys], ['Properties', 'Layers', 'Send'])
+        self.assertIs(top.page(design.SEND), win.send_view)
+        self.assertEqual(top.current_key(), design.SEND, 'Cutline opens on Send')
+        self.assertTrue(win.preview.get_visible(), 'the preview lies over the canvas while Send is on view')
+        self.assertIs(win.preview.get_parent(), design.canvas_area)
+        self.assertFalse(design.dock_tabs.get_visible(), 'the panel tabs edit the design: Send has the whole dock')
+        # One window: Design fills it, under one header and one menu bar, with no Design | Send switch.
+        self.assertIs(win.toasts.get_child(), design.view)
+        self.assertEqual([w for w in self.descendants(win) if isinstance(w, gui.Gtk.PopoverMenuBar)], [design.menu_bar])
+        self.assertEqual(len([w for w in self.descendants(win) if isinstance(w, gui.Adw.HeaderBar)]), 1)
+        self.assertEqual([w for w in self.descendants(win) if isinstance(w, gui.Gtk.ToggleButton)
+                          and w.get_label() in ('Design', 'Send')], [])
+        win.open_send_workspace()
+        self.assertEqual(top.current_key(), design.SEND, 'choosing the current tab keeps it current')
+        # A click on another tab shows the design: the preview goes, the panel tabs come back.
+        top.select('layers')
+        self.assertFalse(win.send_open)
+        self.assertFalse(win.preview.get_visible())
+        self.assertTrue(design.dock_tabs.get_visible())
+        top.select('properties')
+        self.assertFalse(win.preview.get_visible())
+        # And a click on Send hands the design over, as the Send switch did.
+        with mock.patch.object(win, 'send_from_design', wraps=win.send_from_design) as handoff:
+            top.select(design.SEND)
+        handoff.assert_called_once_with()
+        self.assertTrue(win.send_open)
+        self.assertTrue(win.preview.get_visible())
+        # A panel's command is for the design: it leaves Send for its tab.
+        design.open_panel('transform')
+        self.assertFalse(win.send_open)
+        self.assertEqual(design.dock_tabs.current_key(), 'transform')
+        self.assertFalse(win.preview.get_visible())
+
+    def test_a_refused_tab_change_puts_the_tab_back(self):
+        win = self.make_window()
+        design = win.design
+        top = design.dock_top
+        # A cut is running: the design stays covered, and the toast says why.
+        win._sending = True
+        with mock.patch.object(win, 'toast') as toast:
+            top.select('properties')
+        self.assertEqual(top.current_key(), design.SEND)
+        self.assertTrue(win.preview.get_visible())
+        self.assertFalse(design.dock_tabs.get_visible())
+        toast.assert_called_once_with('Wait for the current job to finish before opening Design.')
+        win._sending = False
+        top.select('properties')
+        self.assertEqual(top.current_key(), 'properties')
+        # A design with nothing to cut, after one was sent: Send stays closed, on the tab it was chosen from.
+        design.commit((editor_model.Shape('Rectangle', 30, 30),), (0,))
+        top.select(design.SEND)
+        self.assertTrue(win.send_open)
+        top.select('layers')
+        design.commit((), ())
+        top.select(design.SEND)
+        self.assertEqual(top.current_key(), 'layers')
+        self.assertFalse(win.preview.get_visible())
+        self.assertTrue(design.dock_tabs.get_visible())
+        self.assertIn('No cut paths in this design', design.status.get_text())
+
+    def test_an_edit_made_under_send_shows_the_design(self):
+        win = self.make_window()
+        design = win.design
+        win.on_edit_template()
+        design.commit((editor_model.Shape('Rectangle', 30, 30),), (0,))
+        win.open_send_workspace()
+        self.assertTrue(win.send_open)
+        design.change_history(design.history.undo)   # the toolbar's Undo, there while Send is on view
+        self.assertFalse(win.send_open, 'the change is shown, not made out of sight')
+        self.assertFalse(win.preview.get_visible())
+        win.open_send_workspace()
+        self.assertTrue(win.send_open)
+        # Choosing a tool is for the design too.
+        design.tool.set_selected(GTK_TOOL_NAMES.index('Rectangle'))
+        self.assertFalse(win.send_open)
+        # What Send itself changes leaves Send on view: a setting, or the untouched design it draws again.
+        win.open_send_workspace()
+        win.r_force.set_value(win.r_force.get_value() + 1)
+        self.assertTrue(win.send_open)
+
+    def test_the_untouched_design_follows_sends_layout(self):
+        from cutline import geometry
+        win = self.make_window()
+        design = win.design
+        self.assertEqual(len(design.project.shapes), len(win.job.grid.cards))
+        self.assertEqual((design.project.width, design.project.height),
+                         (win.job.grid.sheet_w_mm, win.job.grid.sheet_h_mm))
+        sheets = sorted(geometry.SHEETS)
+        first = win.r_sheet.get_selected()
+        other = 'A4' if sheets[first] != 'A4' else 'Letter'
+        win.r_sheet.set_selected(sheets.index(other))
+        self.assertEqual(win.job.grid.sheet_name, other)
+        self.assertTrue(win.send_open, 'drawing the design again leaves Send on view')
+        self.assertEqual((design.project.width, design.project.height),
+                         (win.job.grid.sheet_w_mm, win.job.grid.sheet_h_mm), "Design shows Send's sheet")
+        self.assertEqual(len(design.project.shapes), len(win.job.grid.cards))
+        self.assertFalse(design.history.past, 'nothing to undo: the design is still as Cutline drew it')
+        # A design someone has worked on is theirs: Send's layout no longer redraws it.
+        win.on_edit_template()
+        design.commit(design.project.shapes[:1], (0,))
+        edited = design.project
+        win.show_send()   # as the Cutter menu's commands do: nothing is handed over
+        win.r_sheet.set_selected(first)
+        self.assertNotEqual(win.job.grid.sheet_name, other)
+        self.assertEqual(design.project, edited)
+
+    def test_send_has_the_docks_width_and_height_and_moves_nothing(self):
+        win = self.make_window()
+        win.set_default_size(1270, 790)
+        win.present()
+        self.settle()
+        design = win.design
+        self.assertTrue(win.send_open)
+        # One column of titled sections, in task order.
+        self.assertEqual([section.heading.get_label() for section in win.stack.sections.values()],
+                         ['Layout', 'Printed Sheet', 'Cut Job'])
+        self.assertEqual(design.dock.get_width(), 300, "the dock's own width at this window size")
+        self.assertGreater(win.send_view.get_height(), design.dock.get_height() - 40, 'Send has the dock\'s whole height')
+        sideways = win.send_view.get_hadjustment()
+        self.assertLessEqual(sideways.get_upper(), sideways.get_page_size(), 'its settings fit the dock')
+
+        def places():
+            self.settle(0.3)
+            found = {}
+            for name, widget in (('header', design.menu_bar.get_ancestor(gui.Adw.HeaderBar)),
+                                 ('commands', design.commands), ('tools', design.tool), ('canvas', design.canvas),
+                                 ('dock', design.dock), ('status', design.status), ('zoom', design.zoom_readout)):
+                placed, box = widget.compute_bounds(win)
+                self.assertTrue(placed, name)
+                found[name] = (box.get_x(), box.get_y(), box.get_width(), box.get_height())
+            return found
+
+        sending = places()
+        placed, box = win.preview.compute_bounds(win)
+        self.assertEqual((box.get_x(), box.get_y(), box.get_width(), box.get_height()), sending['canvas'],
+                         'the preview covers the canvas, edge to edge')
+        width, height = design.canvas.get_width(), design.canvas.get_height()
+        page = design.canvas.viewport(width, height)
+        self.assertEqual(win.preview.camera(width, height, *win.preview.page_size()), page,
+                         "the sheet lies exactly on the design's page")
+        win.on_edit_template()
+        self.assertEqual(places(), sending, 'nothing moves or resizes between Send and Design')
+        self.assertEqual(design.canvas.viewport(width, height), page)
+        win.open_send_workspace()
+        self.assertEqual(places(), sending)
+
+    def test_the_preview_and_the_canvas_share_one_view(self):
+        import cairo
+        win = self.make_window()
+        win.set_default_size(1270, 790)
+        win.present()
+        self.settle()
+        design, preview = win.design, win.preview
+        canvas = design.canvas
+
+        def same_view():
+            width, height = canvas.get_width(), canvas.get_height()
+            return ((preview.get_width(), preview.get_height()) == (width, height)
+                    and preview.camera(width, height, *preview.page_size()) == canvas.viewport(width, height))
+
+        self.assertTrue(same_view())
+        # The window's zoom zooms the canvas: the preview over it follows.
+        design.menu_actions.activate_action('zoom-in', None)
+        design.menu_actions.activate_action('zoom-in', None)
+        self.assertTrue(same_view())
+        # Zooming and panning the preview itself moves the canvas under it, so Design opens where Send was left.
+        zoom = canvas.zoom
+        preview.zoom_by(1.25)
+        self.assertAlmostEqual(canvas.zoom, zoom * 1.25)
+        self.assertEqual(design.zoom_readout.get_label(), f'{preview.actual_percent()}%')
+        pan = canvas.pan
+        preview.begin_pan(None, 400, 300)
+        preview.pan_preview(None, 40, 25)
+        self.assertEqual(canvas.pan, (pan[0] + 40, pan[1] + 25))
+        self.assertTrue(same_view())
+        corner = canvas.viewport(canvas.get_width(), canvas.get_height())
+        win.on_edit_template()
+        self.assertEqual(canvas.viewport(canvas.get_width(), canvas.get_height()), corner)
+        # A resize keeps them together too.
+        win.open_send_workspace()
+        win.set_default_size(1100, 700)
+        self.settle()
+        self.assertTrue(same_view())
+        # The rulers Design shows are drawn over the preview, and its key keeps clear of them.
+        surface = cairo.ImageSurface(cairo.FORMAT_RGB24, 100, 100)
+        self.assertEqual(win.paint_preview_rulers(cairo.Context(surface), 100, 100), canvas.RULER_BAND)
+        design.show_rulers.set_active(False)
+        self.assertEqual(win.paint_preview_rulers(cairo.Context(surface), 100, 100), 0)
+
+    def test_a_send_sheet_larger_than_the_designs_page_is_all_in_reach(self):
+        """Send's job need not be the design: a design someone worked on keeps its page while Send
+        cuts a larger sheet. The one view the two share pans without bounds, so the sheet's far
+        corner is a drag away; Fit Preview fits all of it; and going between the tabs moves nothing."""
+        from cutline import geometry
+        win = self.make_window()
+        win.set_default_size(1270, 790)
+        win.present()
+        self.settle()
+        design, preview, canvas = win.design, win.preview, win.design.canvas
+        win.on_edit_template()
+        design.commit(design.project.shapes[:1], (0,))   # the design is its author's now
+        win.show_send()
+        self.settle()
+        width, height = canvas.get_width(), canvas.get_height()
+        page = canvas.viewport(width, height)
+        win.r_sheet.set_selected(sorted(geometry.SHEETS).index('A3'))
+        self.settle()
+        sheet = preview.page_size()
+        self.assertEqual(win.job.grid.sheet_name, 'A3')
+        self.assertGreater(sheet[0], design.project.width, "Send's sheet is larger than the design's page")
+        self.assertEqual(canvas.viewport(width, height), page, "the design's page stays where it was")
+
+        def corners():
+            x, y, scale = preview.camera(width, height, *sheet)
+            return (x, y), (x + sheet[0] * scale, y + sheet[1] * scale)
+
+        def on_view(point):
+            return 0 <= point[0] <= width and 0 <= point[1] <= height
+
+        # Zoomed in, the far corner is off the view; dragged to, it is on it.
+        preview.zoom_by(2.0)
+        _, far = corners()
+        self.assertFalse(on_view(far))
+        preview.begin_pan(None, 10, 10)
+        preview.pan_preview(None, width - 20 - far[0], height - 20 - far[1])
+        self.assertTrue(on_view(corners()[1]), corners())
+        # Fit Preview shows all of it.
+        win.fit_preview()
+        self.settle()
+        self.assertTrue(all(on_view(point) for point in corners()), (corners(), width, height))
+        # And the tabs still move nothing: the page is where it was, under the design and under Send.
+        at = canvas.viewport(width, height)
+        win.on_edit_template()
+        self.settle()
+        self.assertEqual(canvas.viewport(width, height), at)
+        win.show_send()
+        self.settle()
+        self.assertEqual(preview.camera(width, height, *sheet), at)
+
+    def test_file_open_says_why_it_waits_for_a_running_cut(self):
+        win = self.make_window()
+        design = win.design
+        win._sending = True
+        win.update_send_actions()
+        # File › Open… is Design's Open… too, so it stays enabled: over Send it says why nothing opens.
+        self.assertTrue(design.menu_actions.lookup_action('open').get_enabled())
+        self.assertFalse(win.open_artwork_button.get_sensitive())
+        with mock.patch.object(gui.Gtk, 'FileDialog') as chooser, mock.patch.object(win, 'toast') as toast:
+            design.view.activate_action('design.open', None)
+        chooser.assert_not_called()
+        toast.assert_called_once_with('The cutter is running this job. Wait for it to finish before opening a file.')
 
     @staticmethod
     def shortcuts(controller):
@@ -336,7 +583,7 @@ class TestDesignWorkspace(unittest.TestCase):
     def test_troubleshooting_opens_the_controls_its_advice_names(self):
         from cutline import desktop_help
         win = self.make_window()
-        self.assertIsNotNone(win.workspace_actions.lookup_action('troubleshoot-cut'))
+        self.assertIsNotNone(win.design.menu_actions.lookup_action('troubleshoot-cut'))
         dialog = win.troubleshoot_cut(desktop_help.REGISTRATION_PROBLEM)
         self.assertEqual(dialog.get_response_label('follow'), desktop_help.OPEN_SHEET)
         dialog.force_close()
@@ -348,40 +595,58 @@ class TestDesignWorkspace(unittest.TestCase):
         win.follow_troubleshooting(desktop_help.CUT_SETTINGS)
         self.assertEqual(win.stack.get_visible_child_name(), 'cut')
 
-    def test_send_workspace_has_keyboard_shortcuts(self):
+    def test_send_keeps_its_keyboard_shortcuts_in_the_one_window(self):
         win = self.make_window()
-        keys = self.shortcuts(win.send_shortcuts)
-        self.assertEqual(win.send_shortcuts.get_widget(), win.workspaces.get_child_by_name('tools'))
+        design = win.design
+        keys = {trigger: action.removeprefix('action(').removesuffix(')')
+                for trigger, action in self.shortcuts(design.shortcuts).items()}
+        self.assertEqual(design.shortcuts.get_widget(), design.view, 'the window\'s keys: Design fills it')
         for trigger, page in (('<Control>1', 'layout'), ('<Control>2', 'sheet'), ('<Control>3', 'cut')):
-            action = keys[trigger].removeprefix('action(').removesuffix(')')
-            win.workspaces.activate_action(action)
+            self.assertTrue(design.view.activate_action(keys[trigger], None), trigger)
             self.assertEqual(win.stack.get_visible_child_name(), page, trigger)
-        self.assertIn('open-any', keys['<Control>o'])
-        self.assertNotIn('<Shift><Control>o', keys, 'one Open… for every kind of file')
+        entries = {label: accel for label, accel, _action in self.menu_entries(design.menu_bar.get_menu_model())}
+        self.assertEqual([entries[label] for label in ('Layout', 'Sheet', 'Cut Job')],
+                         ['<Control>1', '<Control>2', '<Control>3'])
+        # One Open…: with Send on view it takes designs, cut files, and print files alike.
+        self.assertEqual(keys['<Control>o'], 'design.open')
+        self.assertNotIn('<Shift><Control>o', [key for key, action in keys.items() if action.startswith('workspace.')])
+        with mock.patch.object(gui.Gtk.FileDialog, 'open') as opened, mock.patch.object(design, 'file_dialog') as picker:
+            design.view.activate_action('design.open', None)
+        opened.assert_called_once()
+        picker.assert_not_called()
+        # The zoom keys are the canvas's, and the preview over it goes along.
+        zoom = design.canvas.zoom
+        design.view.activate_action(keys['<Control>equal|<Control>plus'], None)
+        self.assertAlmostEqual(design.canvas.zoom, zoom * 1.25)
+        self.assertEqual(win.preview.actual_percent(), int(design.zoom_readout.get_label().rstrip('%')))
+        design.view.activate_action(keys['<Control>minus'], None)
+        self.assertAlmostEqual(design.canvas.zoom, zoom)
         # Silhouette Studio's Show Design key (Ctrl+F1 is its Design Page Settings, Page Setup in Design).
-        self.assertIn('show-design', keys['<Control><Alt>d'])
+        design.view.activate_action(keys['<Control><Alt>d'], None)
+        self.assertFalse(win.send_open)
+        # With the design on view, Open… opens a design.
+        with mock.patch.object(gui.Gtk.FileDialog, 'open') as opened, mock.patch.object(design, 'file_dialog') as picker:
+            design.view.activate_action('design.open', None)
+        picker.assert_called_once()
+        opened.assert_not_called()
+        design.view.activate_action(keys['<Control>F2|<Control>l'], None)
+        self.assertTrue(win.send_open)
         self.assertIn('preferences', keys['<Control>k'])
         self.assertIn('setup-guide', keys['F1'])
-        levels = []
-        win.preview.connect('zoom-changed', lambda _preview, value: levels.append(value))
-        for trigger in ('<Control>equal|<Control>plus', '<Control>minus', '<Control>0'):
-            win.workspaces.activate_action(keys[trigger].removeprefix('action(').removesuffix(')'))
-        self.assertEqual(len(levels), 3)
-        # Nothing that moves the cutter is one keystroke away: these are all of them.
-        self.assertEqual(sorted(a.removeprefix('action(workspace.').removesuffix(')') for a in keys.values()),
-                         ['cut', 'fit-preview', 'layout', 'open-any', 'preferences',
-                          'setup-guide', 'sheet', 'show-design', 'zoom-in', 'zoom-out'])
+        # Nothing that moves the cutter is one keystroke away: these are all the keys Send adds.
+        self.assertEqual(sorted(action for action in keys.values() if action.startswith('workspace.')),
+                         ['workspace.cut', 'workspace.layout', 'workspace.sheet'])
 
-    def test_one_cutter_menu_in_both_workspaces_and_no_settings_menu(self):
+    def test_one_cutter_menu_in_the_one_menu_bar_and_no_settings_menu(self):
         win = self.make_window()
 
         def titles(bar):
             model = bar.get_menu_model()
             return [model.get_item_attribute_value(i, 'label').get_string() for i in range(model.get_n_items())]
 
-        send_bar = next(w for w in self.descendants(win) if isinstance(w, gui.Gtk.PopoverMenuBar))
-        self.assertEqual(titles(send_bar), ['_File', '_Edit', '_Cutter', '_View', '_Window', '_Help'])
-        win.on_edit_template()
+        bars = [w for w in self.descendants(win) if isinstance(w, gui.Gtk.PopoverMenuBar)]
+        self.assertEqual(bars, [win.design.menu_bar], "Design's menu bar is the window's")
+        self.assertIs(win.menu_bar, win.design.menu_bar)
         design_titles = titles(win.design.menu_bar)
         self.assertEqual(design_titles, ['_File', '_Edit', '_Object', 'T_ype', '_Select', 'Effec_t', '_Cutter', '_View',
                                          '_Window', '_Help'])
@@ -390,9 +655,16 @@ class TestDesignWorkspace(unittest.TestCase):
         labels = [win.cutter_menu_model.get_item_attribute_value(i, 'label').get_string()
                   for i in range(win.cutter_menu_model.get_n_items())]
         self.assertIn('Calibrate Cutter…', labels)
-        self.assertNotIn('cutter', ''.join(self.shortcuts(win.send_shortcuts).values()))
-        win.workspaces.activate_action('workspace.cutter-dial-in', None)
-        self.assertEqual(win.workspaces.get_visible_child_name(), 'tools')
+        self.assertNotIn('cutter', ''.join(self.shortcuts(win.design.shortcuts).values()))
+        # Each Cutter command puts Send on view, where what it does shows: one that has no part of
+        # Send of its own to open, and the material test, which has.
+        win.on_edit_template()
+        with mock.patch.object(gui.threading, 'Thread'):
+            self.assertTrue(win.design.view.activate_action('workspace.cutter-scan', None))
+        self.assertTrue(win.send_open)
+        win.on_edit_template()
+        self.assertTrue(win.design.view.activate_action('workspace.cutter-dial-in', None))
+        self.assertTrue(win.send_open)
         self.assertTrue(win.tuning)
 
     @staticmethod
@@ -458,7 +730,7 @@ class TestDesignWorkspace(unittest.TestCase):
             'Select All': '<Control>a', 'Deselect': '<Control><Shift>a', 'Weld': '<Control><Shift>w',
             'Simplify': '<Control>j', 'Paper Grid': '<Control>apostrophe', 'Snap to Grid': '<Control><Shift>apostrophe',
             'Guides': '<Control>semicolon', 'Print Border': '<Control><Shift>p', 'Cut Border': '<Control><Shift>l',
-            'Page Focus': None, 'Grid Settings…': '<Control>F4', 'Switch to Send': '<Control>F2', 'Setup Guide': 'F1',
+            'Page Focus': None, 'Grid Settings…': '<Control>F4', 'Send': '<Control>F2', 'Setup Guide': 'F1',
         }
         for label, accel in expected.items():
             with self.subTest(label=label):
@@ -484,7 +756,7 @@ class TestDesignWorkspace(unittest.TestCase):
     def test_preferences_round_trip_with_the_menus(self):
         self.addCleanup(gui.apply_theme, 'System')
         win = self.make_window()
-        self.assertIn('preferences', self.shortcuts(win.send_shortcuts)['<Control>k'])
+        self.assertIn('preferences', self.shortcuts(win.design.shortcuts)['<Control>k'])
         win.on_edit_template()
         design = win.design
         design.menu_actions.activate_action('preferences', None)
@@ -735,8 +1007,8 @@ class TestDesignWorkspace(unittest.TestCase):
 
     def test_file_menu_changes_pages_only_after_opening_the_print_file(self):
         win = self.make_window()
-        win.send_workspace.emit('clicked')
-        action = win.workspace_actions.lookup_action('open-any')
+        win.open_send_workspace()
+        action = win.design.menu_actions.lookup_action('open')   # File › Open…, Send's while Send is on view
         with mock.patch.object(gui.Gtk, 'FileDialog') as chooser, \
              mock.patch.object(win, 'measure_sheet') as measure:
             action.activate(None)
@@ -900,7 +1172,7 @@ class TestDesignWorkspace(unittest.TestCase):
 
     def test_send_editors_update_the_job_from_the_same_controls(self):
         win = self.make_window()
-        win.send_workspace.emit('clicked')
+        win.open_send_workspace()
         self.assertEqual(win.stack.get_visible_child_name(), 'cut')
         self.assertEqual(win._text(win.r_preset), presets.STARTING_NAME)
         win.r_passes.set_value(3)
@@ -1083,9 +1355,9 @@ class TestDesignWorkspace(unittest.TestCase):
             editor_model.save_project(project, editor_model.Project(
                 200, 150, (editor_model.Shape('Ellipse', 10, 10, 20, 20),)))
             win.open_any_path(project)
-            self.assertEqual(win.workspaces.get_visible_child_name(), 'design')
+            self.assertFalse(win.send_open)
             self.assertEqual([s.kind for s in win.design.project.shapes], ['Ellipse'])
-            win.design.send_workspace.emit('clicked')
+            win.design.open_send()
             self.assertEqual(win.import_row.get_title(), 'Design: tag.scc-template')
             with mock.patch.object(win, 'measure_sheet'):
                 win.open_any_path(Path(folder, 'print.pdf'))
@@ -1096,7 +1368,7 @@ class TestDesignWorkspace(unittest.TestCase):
         win.use_generated.emit('clicked')
         self.assertEqual(win.import_row.get_title(), 'Card layout')
         win.edit_in_design()
-        self.assertEqual(win.workspaces.get_visible_child_name(), 'design')
+        self.assertFalse(win.send_open)
         self.assertTrue(win.design.project.shapes, "Send's cut paths, as a design")
 
     def test_a_pdf_imports_into_design_at_true_size(self):
@@ -2036,12 +2308,11 @@ class TestDesignWorkspace(unittest.TestCase):
                 # The export opens in Printed Sheet by itself.
                 self.assertEqual(win.pdf_path, target)
                 self.assertIn('opened it in Send', design.status.get_text())
-                design.send_workspace.emit('clicked')
+                design.open_send()
                 self.assertEqual(win.pdf_path, target, 'Send keeps the exported Print & Cut file')
                 win.on_edit_template()
-                self.assertEqual(win.workspaces.get_visible_child_name(), 'design',
-                                 "the design's own export does not lock it")
-                design.send_workspace.emit('clicked')
+                self.assertFalse(win.send_open, "the design's own export does not lock it")
+                design.open_send()
                 with mock.patch.object(gui.Gtk, 'FileDialog') as chooser:
                     win.on_pick_pdf()
                     handle = chooser.return_value
@@ -2055,7 +2326,7 @@ class TestDesignWorkspace(unittest.TestCase):
         win = self.make_window()
         win.set_default_size(940, 620)
         win.present()
-        win.send_workspace.emit('clicked')
+        win.open_send_workspace()
         pane = win.stack.get_visible_child()
         context = gui.GLib.MainContext.default()
         for _ in range(100):
@@ -2112,7 +2383,7 @@ class TestDesignWorkspace(unittest.TestCase):
             with mock.patch.object(design, 'file_dialog', side_effect=lambda _title, opened, **_: opened(path)):
                 design.open_project(None)
         self.assertEqual(design.project, reopened)
-        design.send_workspace.emit('clicked')
+        design.open_send()
         self.assertFalse(win.job.blocked)
         self.assertCountEqual(win.job.paths, reopened.artwork().paths)
         self.assertEqual(len(win.job.paths), 4)
@@ -2163,6 +2434,13 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertEqual(win.stack.get_visible_child_name(), "cut")
         self.assertTrue(win.send_advanced.get_expanded())
         image = cairo.ImageSurface(cairo.FORMAT_RGB24, 480, 320)
+        # Over the canvas the sheet lies on Design's cutting mat, whose rim carries the feed arrow.
+        self.assertTrue(win.design.show_mat.get_active())
+        with mock.patch.object(gui, "draw_feed_arrow", wraps=gui.draw_feed_arrow) as draw:
+            win.preview._draw(win.preview, cairo.Context(image), 480, 320)
+        draw.assert_not_called()
+        # With the mat hidden, the sheet has an arrow of its own, across its width.
+        win.design.show_mat.set_active(False)
         with mock.patch.object(gui, "draw_feed_arrow", wraps=gui.draw_feed_arrow) as draw:
             win.preview._draw(win.preview, cairo.Context(image), 480, 320)
         self.assertEqual(draw.call_args.args[1], win.job.grid.sheet_w_mm)
@@ -2216,7 +2494,7 @@ class TestDesignWorkspace(unittest.TestCase):
             self.assertIsNone(win.imported)
             self.assertIsNone(win.job)
             self.assertEqual(win.sheet_result.get_subtitle(), "Unreadable SVG")
-            win.send_workspace.emit("clicked")
+            win.open_send_workspace()
             self.assertEqual(win.stack.get_visible_child_name(), "cut")
             self.assertFalse(win.cut_button.get_visible())
             self.assertFalse(win.cut_button.get_sensitive())
@@ -2251,7 +2529,7 @@ class TestDesignWorkspace(unittest.TestCase):
         from cutline.editor_model import Shape
 
         win = self.make_window()
-        win.send_workspace.emit('clicked')
+        win.open_send_workspace()
         self.assertFalse(win.send_advanced.get_expanded())
         self.assertTrue(win.corner_button.get_visible())
         win.send_sliders['force'].set_value(28)
@@ -2276,7 +2554,7 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertTrue(design.page_advanced.get_expanded())
         design.menu_actions.lookup_action('print-border').activate(None)
         self.assertTrue(design.print_border.get_active())
-        design.send_workspace.emit('clicked')
+        design.open_send()
         self.assertFalse(win.job.blocked)
         self.assertEqual([(group.settings.holder, group.settings.force) for group in win.job.action_groups],
                          [(1, 28), (2, 12)])
@@ -2321,16 +2599,18 @@ class TestDesignWorkspace(unittest.TestCase):
 
     def test_material_guide_shows_fresh_spots_and_restores_the_cut_preview(self):
         win = self.make_window()
-        win.preview.fit()
+        # The preview's zoom is the canvas's: the footer's readout and Fit are its zoom strip.
+        readout = win.design.zoom_readout
+        win.design.fit(None)
         fitted = win.preview.actual_percent()
-        self.assertEqual(win.preview_zoom.get_text(), f'{fitted}%')
+        self.assertEqual(readout.get_text(), f'{fitted}%')
         win.preview.zoom_by(1.25)
-        zoomed = win.preview_zoom.get_text()
+        zoomed = readout.get_text()
         self.assertAlmostEqual(int(zoomed[:-1]), fitted * 1.25, delta=1)
         win.r_speed.set_value(18)
-        self.assertEqual(win.preview_zoom.get_text(), zoomed)
-        win.preview.fit()
-        self.assertEqual(win.preview_zoom.get_text(), f'{fitted}%')
+        self.assertEqual(readout.get_text(), zoomed)
+        win.design.fit(None)
+        self.assertEqual(readout.get_text(), f'{fitted}%')
 
         original = win.job
         win.open_material_guide()
@@ -2380,7 +2660,7 @@ class TestDesignWorkspace(unittest.TestCase):
         from cutline.editor_model import Shape
 
         win = self.make_window()
-        win.design_button.emit('clicked')
+        win.on_edit_template()
         design = win.design
         design.commit((Shape('Rectangle', x=35, y=43, width=20, height=30),), (0,))
         design.page.set_selected(design.page_sizes.index('Custom'))
@@ -2391,7 +2671,7 @@ class TestDesignWorkspace(unittest.TestCase):
         design.mark_length.set_value(9)
         self.assertEqual(design.mat_size, (304.8, 304.8))
         self.assertEqual(design.cut_border.x, 14)
-        design.send_workspace.emit('clicked')
+        design.open_send()
         self.assertEqual(win.stack.get_visible_child_name(), 'cut')
         self.assertEqual((win.job.grid.sheet_w_mm, win.job.grid.sheet_h_mm), (150, 180))
         self.assertEqual(win.job.mat, 'cameo-12x12')
@@ -2402,7 +2682,7 @@ class TestDesignWorkspace(unittest.TestCase):
         from cutline.editor_model import Shape
 
         win = self.make_window()
-        win.design_button.emit('clicked')
+        win.on_edit_template()
         design = win.design
         design.commit((Shape('Rectangle', x=60, y=60, width=20, height=30),), (0,))
         design.register.set_active(True)
@@ -2413,21 +2693,21 @@ class TestDesignWorkspace(unittest.TestCase):
         design.side_insets[0].set_value(6)
         design.side_insets[1].set_value(8)
         self.assertEqual(design.project.registration.insets_mm, (6, 8, 10, 10))
-        design.send_workspace.emit('clicked')
+        design.open_send()
         self.assertTrue(win.r_separate.get_active())
         self.assertFalse(win.r_inset.get_visible())
         self.assertEqual(win.job.marks.origin_mm, (6, 8))
         self.assertEqual(win.job.blocked, [])
-        win.design_button.emit('clicked')
+        win.on_edit_template()
         design.register.set_active(False)
-        design.send_workspace.emit('clicked')
+        design.open_send()
         self.assertFalse(win.r_separate.get_active(), "a design without marks clears Send's separate insets")
 
     def test_design_icon_palette_tracks_canvas_shortcuts_and_object_keys(self):
         from gi.repository import Gdk
 
         win = self.make_window()
-        win.design_button.emit('clicked')
+        win.on_edit_template()
         design = win.design
         palette = design.tool
         for button, name in ((design.save_button, 'Save'), (design.undo_button, 'Undo'),
@@ -2580,7 +2860,7 @@ class TestDesignWorkspace(unittest.TestCase):
 
         win = self.make_window()
         win.present()
-        win.design_button.emit('clicked')
+        win.on_edit_template()
         design = win.design
         shape = editor_model.Shape('Rounded rectangle', 50, 60, 20, 30, radius=3)
         design.commit((shape,), (0,))
@@ -2645,7 +2925,7 @@ class TestDesignWorkspace(unittest.TestCase):
         from cutline.design_tools import rotation_handle
 
         win = self.make_window()
-        win.design_button.emit('clicked')
+        win.on_edit_template()
         design = win.design
         shapes = (editor_model.Shape('Rectangle', 50, 60, 20, 20),
                   editor_model.Shape('Rectangle', 90, 80, 20, 20))
@@ -3001,7 +3281,7 @@ class TestDesignWorkspace(unittest.TestCase):
         from gi.repository import Gdk
 
         win = self.make_window()
-        win.design_button.emit('clicked')
+        win.on_edit_template()
         design = win.design
         design.commit((), ())
         gesture = mock.Mock()
@@ -3044,11 +3324,11 @@ class TestDesignWorkspace(unittest.TestCase):
         win.on_edit_template()
         design = win.design
         design.commit((replace(design.project.shapes[0], x=40),), (0,))
-        design.send_workspace.emit('clicked')
+        design.open_send()
         self.assertTrue(win.cut_button.get_sensitive())
         win.on_edit_template()
         design.commit((replace(design.project.shapes[0], x=45),), (0,))
-        win.leave_design()
+        win.show_send()
         self.assertEqual(win.stack.get_visible_child_name(), 'cut')
         self.assertEqual(win.review_send.get_label(), 'Review Design')
         self.assertFalse(win.cut_button.get_sensitive())
@@ -3057,7 +3337,7 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertIs(win.design, design)
         self.assertEqual(design.project.shapes[0].x, 45)
         self.assertTrue(design.dirty)
-        design.send_workspace.emit('clicked')
+        design.open_send()
         self.assertTrue(win.cut_button.get_sensitive())
 
     def test_switching_to_send_sends_the_edited_design_like_studio(self):
@@ -3065,14 +3345,14 @@ class TestDesignWorkspace(unittest.TestCase):
         generated = len(win.job.paths)
         win.on_edit_template()
         design = win.design
-        design.send_workspace.emit('clicked')
+        design.open_send()
         self.assertEqual(len(win.job.paths), generated, "a design only looked at leaves Send alone")
         win.on_edit_template()
         cut = editor_model.Shape("Rectangle", 30, 40)
         score = editor_model.Shape("Line", 80, 40, action="Score")
         design.commit((cut, score), (0, 1))
-        design.send_workspace.emit('clicked')
-        self.assertEqual(win.workspaces.get_visible_child_name(), 'tools')
+        design.open_send()
+        self.assertTrue(win.send_open)
         self.assertEqual(win.stack.get_visible_child_name(), 'cut')
         self.assertEqual(len(win.job.paths), 2)
         groups = [key for key, *_ in win._send_rows]
@@ -3083,13 +3363,13 @@ class TestDesignWorkspace(unittest.TestCase):
         win = self.make_window()
         win.on_edit_template()
         win.design.commit((editor_model.Shape("Rectangle", 30, 40),), (0,))
-        win.design.send_workspace.emit('clicked')
+        win.design.open_send()
         self.assertEqual(len(win.job.paths), 1)
         win.on_clear_artwork()
         generated = len(win.job.paths)
         self.assertGreater(generated, 1)
         win.on_edit_template()
-        win.design.send_workspace.emit('clicked')
+        win.design.open_send()
         self.assertEqual(len(win.job.paths), generated)
 
     def test_an_unusable_design_stays_in_design_with_the_reason(self):
@@ -3098,8 +3378,8 @@ class TestDesignWorkspace(unittest.TestCase):
         design = win.design
         with mock.patch.object(editor_model, "send_handoff",
                                return_value=("invalid", "Draw or resize the paths before sending.")):
-            design.send_workspace.emit('clicked')
-        self.assertIs(win.workspaces.get_visible_child(), design.view)
+            design.open_send()
+        self.assertFalse(win.send_open)
         self.assertIn("resize the paths", design.status.get_text())
 
     def test_send_refuses_a_design_edit_it_has_not_used(self):
@@ -3107,7 +3387,7 @@ class TestDesignWorkspace(unittest.TestCase):
         win.on_edit_template()
         design = win.design
         design.commit((editor_model.Shape("Rectangle", 30, 40),), (0,))
-        design.send_workspace.emit('clicked')
+        design.open_send()
         self.assertNotIn("has not used", win.send_status.get_label())
         design.commit((editor_model.Shape("Ellipse", 30, 40),), (0,))  # edited without switching
         win.update_send_actions()
@@ -3166,10 +3446,16 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertIsNone(win._sheet_token)
 
     def tool_path_pixels(self, preview):
-        """How many pixels of the preview carry the cut colour, the tool marker's, and the lifted marker's."""
+        """How many pixels of the preview carry the cut colour, the tool marker's, and the lifted marker's.
+        The sheet is drawn as the preview's own, not on the design's page: that page's border is the
+        accent blue, which the first pass's colour is counted near."""
         import cairo
         out = cairo.ImageSurface(cairo.FORMAT_RGB24, 640, 440)
-        preview._draw(preview, cairo.Context(out), 640, 440)
+        backdrop, preview.backdrop = preview.backdrop, None
+        try:
+            preview._draw(preview, cairo.Context(out), 640, 440)
+        finally:
+            preview.backdrop = backdrop
         data = bytes(out.get_data())
         cut = head = lifted = 0
         for blue, green, red in zip(data[0::4], data[1::4], data[2::4]):
@@ -3338,14 +3624,17 @@ class TestDesignWorkspace(unittest.TestCase):
         click(None)           # a tool marker's row names a shape: nothing to switch
         self.assertEqual(preview.toolpath_hidden, set())
         # A drag that starts on the key does not move the sheet; one that starts on the sheet does.
+        # The view is the canvas's under the preview: the drag pans the canvas.
+        canvas = win.design.canvas
+        start = canvas.pan
         left, top, right, bottom = next(hit[:4] for hit in preview.legend_hits if hit[4] == "pass2")
         preview.begin_pan(None, (left + right) / 2, (top + bottom) / 2)
         preview.pan_preview(None, 30, 12)
-        self.assertEqual(preview.pan, (0, 0))
+        self.assertEqual(canvas.pan, start)
         preview.begin_pan(None, 300, 40)
         preview.pan_preview(None, 30, 12)
-        self.assertEqual(preview.pan, (30, 12))
-        preview.fit()
+        self.assertEqual(canvas.pan, (start[0] + 30, start[1] + 12))
+        win.design.fit(None)
         # Another colour mode has other paths, all shown; travel keeps its setting.
         click("pass1")
         bar.travel.set_active(False)
@@ -3675,9 +3964,9 @@ class TestDesignWorkspace(unittest.TestCase):
         win = self.make_window()
         win.stack.set_visible_child_name("sheet")
         self.assertEqual(win.stack.get_visible_child_name(), "sheet")
-        win.design_button.emit('clicked')
+        win.on_edit_template()
         self.assertIsNotNone(win.design)
-        win.leave_design()
+        win.show_send()
         self.assertEqual(win.stack.get_visible_child_name(), "sheet")
 
         # Matched ZIP locked dialog
@@ -4394,24 +4683,24 @@ class TestDesignWorkspace(unittest.TestCase):
             reopened = editor_model.load_project(target)
         self.assertEqual(reopened, design.project)
 
-        design.send_workspace.emit('clicked')
-        self.assertEqual(win.workspaces.get_visible_child_name(), 'tools')
+        design.open_send()
+        self.assertTrue(win.send_open)
         self.assertIsNotNone(win.job)
         self.assertFalse(win.job.blocked)
         self.assertEqual(len(win.job.paths), 2)
 
-        win.design_button.emit('clicked')
+        win.on_edit_template()
         design.set_selection((0,))
         design.toggle_lock()
         design.set_selection((0, 1))
         design.delete_shape(None)
         self.assertEqual(design.project.shapes, ())
-        design.send_workspace.emit('clicked')
-        self.assertEqual(win.workspaces.get_visible_child_name(), 'design')
+        design.open_send()
+        self.assertFalse(win.send_open)
         design.change_history(design.history.undo)
         self.assertEqual(len(design.project.shapes), 2)
-        design.send_workspace.emit('clicked')
-        self.assertEqual(win.workspaces.get_visible_child_name(), 'tools')
+        design.open_send()
+        self.assertTrue(win.send_open)
         self.assertEqual(len(win.job.paths), 2)
 
     def test_every_panel_is_a_tab_or_a_section_and_its_command_selects_it(self):
@@ -4423,8 +4712,8 @@ class TestDesignWorkspace(unittest.TestCase):
         design.commit((editor_model.Shape('Rectangle', 20, 20, 60, 40),), (0,))
         titles = [title for _key, title, *_rest in design._panels]
         self.assertEqual(menu_inventory.missing(titles, menu_inventory.PANELS['gtk']), [])
-        # Properties | Layers on top; every former window is a tab in the strip below, in order.
-        self.assertEqual(design.dock_top.keys, ['properties', 'layers'])
+        # Properties | Layers | Send on top; every former window is a tab in the strip below, in order.
+        self.assertEqual(design.dock_top.keys, ['properties', 'layers', 'send'])
         self.assertEqual(design.dock_tabs.keys, ['page', 'transform', 'replicate', 'trace', 'nesting'])
         for key in design.dock_tabs.keys:
             self.assertEqual(design.dock_tabs.get_tab_label(design.panel_tabs[key]).get_tooltip_text(),
@@ -4795,7 +5084,7 @@ class TestDesignWorkspace(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(config, 'CONFIG_DIR', Path(folder)):
             win = self.make_window()
             win.present()
-            win.design_button.emit('clicked')
+            win.on_edit_template()
             design = win.design
             shapes = tuple(editor_model.Shape('Path', 10 + i * 20, 20, 63, 88,
                                               points=((0, 0), (1, 0), (1, 1), (0, 1))) for i in range(8))
@@ -5020,8 +5309,8 @@ class TestDesignWorkspace(unittest.TestCase):
             make_image(image)
             with mock.patch.object(design, "file_dialog", side_effect=lambda _t, opened, **_: opened(image)):
                 design.place_sticker()
-            win.send_from_design()
-            self.assertEqual(win.workspaces.get_visible_child_name(), "design")
+            self.assertFalse(win.send_from_design())
+            self.assertFalse(win.send_open)
             self.assertIn("Export Print & Cut", design.status.get_text())
 
 

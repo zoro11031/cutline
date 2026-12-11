@@ -51,8 +51,8 @@ from .desktop_help import (BLADE_VALUE_TEXT, CALIBRATE, CONTROL_HELP, CUT_PROBLE
                            TOOL_PATH_HELP)
 from .desktop_help import COLORBLIND_HELP, TEXT_SIZE_HELP, TEXT_SIZE_NAME  # noqa: E402
 from .editor_canvas import DesignCanvas, draw_feed_arrow, draw_icon  # noqa: E402
-from .gtk_controls import (choose_inkscape_page, disclosure, menu_item, protect_settings_wheel, save_file, workspace_header,  # noqa: E402
-                           workspace_tools, zoom_controls)
+from .gtk_controls import (choose_inkscape_page, disclosure, menu_item, protect_settings_wheel, save_file,  # noqa: E402
+                           wrapping_row)
 from .holder_settings import HolderSettings, KerfState, for_holder  # noqa: E402
 from . import kerf as kerf_mod  # noqa: E402
 from .desktop_help import KERF_FROM_BLADE_TEXT, KERF_HELP, KERF_JOIN_LABELS, KERF_NAMES  # noqa: E402
@@ -78,9 +78,6 @@ _CUT_SETTINGS_CSS = """
     padding: 2px 12px;
 }
 .scc-workspace entry, .scc-design entry, .scc-workspace spinbutton, .scc-design spinbutton { min-height: 24px; }
-.scc-segmented button { min-height: 20px; padding: 0 14px; }
-.scc-segmented button:first-child { border-radius: 999px 0 0 999px; }
-.scc-segmented button:last-child { border-radius: 0 999px 999px 0; }
 .scc-zoom-step { min-width: 20px; min-height: 20px; padding: 0; }
 .scc-tabs button { min-width: 0; padding: 6px 12px; }
 .scc-cut-settings row > box.header { min-height: 36px; padding: 4px 12px; }
@@ -408,8 +405,9 @@ class ControlPage(Gtk.ScrolledWindow):
                          vscrollbar_policy=Gtk.PolicyType.AUTOMATIC,
                          hexpand=True, vexpand=True)
         self.controls = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=20)
+        # 12 at the sides, as the dock's other panels have: the Send tab is a few hundred pixels wide.
         for side in ('top', 'bottom', 'start', 'end'):
-            getattr(self.controls, 'set_margin_' + side)(16)
+            getattr(self.controls, 'set_margin_' + side)(16 if side in ('top', 'bottom') else 12)
         self.set_child(self.controls)
 
     def add(self, group):
@@ -522,15 +520,39 @@ class Preview(Gtk.DrawingArea):
         scroll = Gtk.EventControllerScroll(flags=Gtk.EventControllerScrollFlags.VERTICAL)
         scroll.connect("scroll", self.scroll_zoom)
         self.add_controller(scroll)
+        # Set by lie_over: the design canvas this preview covers, and what it draws of that canvas.
+        self.canvas = None
+        self.backdrop = None     # draws the canvas's mat and page under the sheet; returns whether it drew a mat
+        self.rulers = None       # draws the canvas's rulers over this view; returns the width of their band
+        self.pointer = None
+        pointer = Gtk.EventControllerMotion()
+        pointer.connect("motion", lambda _motion, x, y: setattr(self, "pointer", (x, y)))
+        pointer.connect("leave", lambda *_: setattr(self, "pointer", None))
+        self.add_controller(pointer)
+
+    def lie_over(self, canvas, *, backdrop=None, rulers=None):
+        """Cover a design canvas without the page moving: this view takes the canvas's camera
+        (its zoom and pan), gives the canvas whatever is zoomed or panned here, and draws the same
+        pasteboard, mat and rulers. The canvas redraws this view whenever it redraws."""
+        self.canvas, self.backdrop, self.rulers = canvas, backdrop, rulers
+        self.set_content_width(0)
+        self.set_content_height(0)
+        self.set_focusable(True)   # so the canvas under it, whose keys edit the design, need not have focus
+        canvas.followers.append(self)
+
+    def camera(self, width, height, sheet_width, sheet_height):
+        """(x, y, scale): where the sheet's top-left corner is drawn, and pixels per millimetre.
+        Over a canvas, the canvas's own: the same millimetre at the same pixel as the design's page."""
+        if self.canvas is not None:
+            return self.canvas.viewport(width, height)
+        _, _, scale = self.viewport(width, height, sheet_width, sheet_height)
+        scale = max(0.01, scale * self.zoom)
+        return ((width - sheet_width * scale) / 2 + self.pan[0],
+                (height - sheet_height * scale) / 2 + self.pan[1], scale)
 
     def to_sheet_mm(self, px, py):
-        w = self.get_width()
-        h = self.get_height()
         sheet_w, sheet_h = self.page_size()
-        _, _, scale = self.viewport(w, h, sheet_w, sheet_h)
-        scale = max(0.01, scale * self.zoom)
-        dx = (w - sheet_w * scale) / 2 + self.pan[0]
-        dy = (h - sheet_h * scale) / 2 + self.pan[1]
+        dx, dy, scale = self.camera(self.get_width(), self.get_height(), sheet_w, sheet_h)
         return (px - dx) / scale, (py - dy) / scale
 
     @property
@@ -680,19 +702,22 @@ class Preview(Gtk.DrawingArea):
             cr.arc(x, y, 1.5 * pixel, 0, 2 * math.pi)
             cr.fill()
 
-    def draw_toolpath_legend(self, cr, height):
+    def draw_toolpath_legend(self, cr, height, band=0):
+        """The key, at the bottom left: `band` pixels right of the edge, and below the top by as
+        much, where rulers are drawn over this view."""
         rows = self.toolpath_legend()
         self.legend_hits = []
         if not rows:
             return
         dark = Adw.StyleManager.get_default().get_dark()
+        cr.translate(band, 0)
         cr.select_font_face("Sans")
         cr.set_font_size(12)
         line = 18
         width = 62 + max(cr.text_extents(label).x_advance for _color, label, _style, _key in rows)
         # Bottom left: the tool starts from the top-left mark, which a legend there would hide.
         # A key taller than the view keeps its top rows, where the paths are.
-        top = max(10, height - 20 - line * len(rows))
+        top = max(10 + band, height - 20 - line * len(rows))
         cr.rectangle(10, top, width, 10 + line * len(rows))
         cr.set_source_rgba(*((0.14, 0.15, 0.17) if dark else (0.97, 0.97, 0.98)), 0.88)
         cr.fill_preserve()
@@ -703,7 +728,7 @@ class Preview(Gtk.DrawingArea):
         text = (0.9, 0.91, 0.93) if dark else (0.13, 0.15, 0.18)
         for number, (color, label, style, key) in enumerate(rows):
             middle = top + 5 + line * number + line / 2
-            self.legend_hits.append((10, middle - line / 2, 10 + width, middle + line / 2, key))
+            self.legend_hits.append((band + 10, middle - line / 2, band + 10 + width, middle + line / 2, key))
             if key:
                 # Click to hide or show the row's strokes: an open eye while they show.
                 cr.save()
@@ -756,41 +781,57 @@ class Preview(Gtk.DrawingArea):
         return self.pdf_size_mm
 
     def actual_percent(self, *_args):
-        """100% is actual size: the preview draws in millimetres at 96 px per inch."""
+        """100% is actual size: the preview draws in millimetres at 96 px per inch. Over a
+        canvas, the canvas's zoom, as the window's zoom readout shows it."""
+        if self.canvas is not None:
+            _, _, scale = self.canvas.viewport(max(1, self.canvas.get_width()), max(1, self.canvas.get_height()))
+            return zoom_percent(scale)
         size = self.page_size()
         if not size:
             return 100
         sheet_w, sheet_h = size
         width, height = max(64, self.get_width()), max(64, self.get_height())
-        _, _, scale = self.viewport(width, height, sheet_w, sheet_h)
-        return zoom_percent(max(0.01, scale * self.zoom))
+        _, _, scale = self.camera(width, height, sheet_w, sheet_h)
+        return zoom_percent(scale)
 
     def fit(self):
-        self.zoom = 1.0
-        self.pan = (0, 0)
+        """Fit the sheet in the view. Over a canvas the view is the canvas's: a new sheet keeps it,
+        and the window's Fit Preview fits the canvas to the sheet."""
+        if self.canvas is None:
+            self.zoom = 1.0
+            self.pan = (0, 0)
         self.emit("zoom-changed", self.actual_percent())
         self.queue_draw()
 
-    def zoom_by(self, factor):
-        self.zoom = min(8.0, max(0.3, self.zoom * factor))
+    def zoom_by(self, factor, anchor=None):
+        if self.canvas is not None:
+            self.canvas.zoom_by(factor, anchor)   # one view: the canvas zooms, and redraws this
+        else:
+            self.zoom = min(8.0, max(0.3, self.zoom * factor))
         self.emit("zoom-changed", self.actual_percent())
         self.queue_draw()
 
     def scroll_zoom(self, controller, _dx, dy):
         if not dy or not controller.get_current_event_state() & Gdk.ModifierType.CONTROL_MASK:
             return False
-        self.zoom_by(1.25 if dy < 0 else 0.8)
+        self.zoom_by(1.25 if dy < 0 else 0.8, self.pointer)
         return True
 
     def begin_pan(self, _gesture, x, y):
-        self.pan_start = self.pan
+        self.pan_start = self.canvas.pan if self.canvas is not None else self.pan
         # A press on the key switches a row; dragging on from it does not move the sheet.
         self.pan_from_key = self.legend_key_at(x, y) is not None
 
     def pan_preview(self, _gesture, dx, dy):
         if self.pan_from_key:
             return
-        self.pan = self.pan_start[0] + dx, self.pan_start[1] + dy
+        pan = self.pan_start[0] + dx, self.pan_start[1] + dy
+        if self.canvas is not None:
+            # Panned here, panned there: the design is where the sheet was left.
+            self.canvas.pan = pan
+            self.canvas.queue_draw()
+        else:
+            self.pan = pan
         self.queue_draw()
 
     def set_sheet(self, report):
@@ -823,23 +864,30 @@ class Preview(Gtk.DrawingArea):
         return (width - sheet_width * scale) / 2, (height - sheet_height * scale) / 2, scale
 
     def apply_camera(self, cr, width, height, sheet_width, sheet_height):
-        _, _, scale = self.viewport(width, height, sheet_width, sheet_height)
-        scale = max(0.01, scale * self.zoom)
-        cr.translate((width - sheet_width * scale) / 2 + self.pan[0],
-                     (height - sheet_height * scale) / 2 + self.pan[1])
+        x, y, scale = self.camera(width, height, sheet_width, sheet_height)
+        cr.translate(x, y)
         cr.scale(scale, scale)
         return scale
+
+    def paper(self, cr, width, height, scale, border):
+        """The blank sheet and its feed arrow. Over a canvas the canvas draws it, on its mat when
+        it shows one; the mat has the feed arrow, so only a sheet without one gets its own."""
+        if self.backdrop is not None:
+            if not self.backdrop(cr, width, height, scale):
+                self.draw_orientation(cr, width, scale)
+            return
+        cr.set_source_rgb(1, 1, 1)
+        cr.rectangle(0, 0, width, height)
+        cr.fill_preserve()
+        cr.set_line_width(1 / scale)
+        cr.set_source_rgb(*border)
+        cr.stroke()
+        self.draw_orientation(cr, width, scale)
 
     def draw_trial(self, cr, width, height):
         sheet_w, sheet_h = self.page_size()
         scale = self.apply_camera(cr, width, height, sheet_w, sheet_h)
-        cr.set_source_rgb(1, 1, 1)
-        cr.rectangle(0, 0, sheet_w, sheet_h)
-        cr.fill_preserve()
-        cr.set_line_width(1 / scale)
-        cr.set_source_rgb(0.55, 0.62, 0.68)
-        cr.stroke()
-        self.draw_orientation(cr, sheet_w, scale)
+        self.paper(cr, sheet_w, sheet_h, scale, (0.55, 0.62, 0.68))
         marks = self.test_placement.marks
         if marks:
             DesignCanvas.draw_marks(cr, marks, scale)
@@ -907,8 +955,12 @@ class Preview(Gtk.DrawingArea):
         cr.save()
         self.draw_sheet(cr, width, height)
         cr.restore()
-        # In window pixels, over the sheet at any zoom.
-        self.draw_toolpath_legend(cr, height)
+        # In window pixels, over the sheet at any zoom: the rulers of a canvas this view lies over,
+        # and the key, clear of them.
+        cr.save()
+        band = self.rulers(cr, width, height) if self.rulers is not None else 0
+        cr.restore()
+        self.draw_toolpath_legend(cr, height, band or 0)
 
     def draw_sheet(self, cr, width, height):
         dark = Adw.StyleManager.get_default().get_dark()
@@ -937,21 +989,25 @@ class Preview(Gtk.DrawingArea):
         scale = self.apply_camera(cr, width, height, canvas_w, canvas_h)
         hair = 1.0 / scale
 
-        # the sheet
-        cr.set_source_rgb(1, 1, 1)
-        cr.rectangle(0, 0, W, H)
-        cr.fill()
+        # the sheet: over a canvas, on the canvas's mat and in its page's colours
+        mat = self.backdrop(cr, W, H, scale) if self.backdrop is not None else False
+        if self.backdrop is None:
+            cr.set_source_rgb(1, 1, 1)
+            cr.rectangle(0, 0, W, H)
+            cr.fill()
         if pdf is not None:
             cr.save()
             cr.scale(pdf_size[0] / pdf.get_width(), pdf_size[1] / pdf.get_height())
             cr.set_source_surface(pdf)
             cr.paint()
             cr.restore()
-        cr.set_source_rgb(0.6, 0.6, 0.62)
-        cr.set_line_width(hair)
-        cr.rectangle(0, 0, W, H)
-        cr.stroke()
-        self.draw_orientation(cr, W, scale)
+        if self.backdrop is None:
+            cr.set_source_rgb(0.6, 0.6, 0.62)
+            cr.set_line_width(hair)
+            cr.rectangle(0, 0, W, H)
+            cr.stroke()
+        if not mat:
+            self.draw_orientation(cr, W, scale)
         if j is None:
             return
 
@@ -1087,8 +1143,11 @@ class ToolPathBar(Gtk.Box):
         self.preview = preview
         self.timer = None
         self.last_tick = 0.0
+        # Two short rows: the bar sits in the Send tab, which is a few hundred pixels wide.
         row = Gtk.Box(spacing=8)
         self.append(row)
+        options = Gtk.Box(spacing=8)
+        self.append(options)
         self.play_button = Gtk.Button(label="Play", width_request=64)
         self.play_button.set_tooltip_text(TOOL_PATH_HELP["play"])
         self.play_button.connect("clicked", lambda _button: self.toggle_play())
@@ -1107,14 +1166,15 @@ class ToolPathBar(Gtk.Box):
         self.speed.set_tooltip_text(TOOL_PATH_HELP["speed"])
         self.speed.update_property([Gtk.AccessibleProperty.LABEL], ["Playback speed"])
         self.speed.connect("notify::selected", lambda *_: self.change_speed())
-        row.append(self.speed)
+        options.append(self.speed)
         self.colors = tuple(toolpath_preview.COLOR_MODES)
         self.color = Gtk.DropDown.new_from_strings(list(toolpath_preview.COLOR_MODES.values()))
         self.color.set_selected(self.colors.index(preview.toolpath_color))
         self.color.set_tooltip_text(TOOL_PATH_HELP["color"])
         self.color.update_property([Gtk.AccessibleProperty.LABEL], ["Color tool path by"])
         self.color.connect("notify::selected", lambda *_: self.change_style())
-        row.append(self.color)
+        self.color.set_hexpand(True)
+        options.append(self.color)
         self.travel = Gtk.CheckButton(label="Travel", active=preview.toolpath_travel)
         self.travel.set_tooltip_text(TOOL_PATH_HELP["travel"])
         self.travel_toggled_id = self.travel.connect("toggled", lambda _button: self.change_style())
@@ -1239,50 +1299,36 @@ class Window(Adw.ApplicationWindow):
 
         self.toasts = Adw.ToastOverlay()
         self.set_content(self.toasts)
-
-        outer = Adw.ToolbarView()
-        outer.add_css_class("scc-workspace")
-        self.workspaces = Gtk.Stack(hhomogeneous=False, vhomogeneous=False)
-        self.workspaces.add_named(outer, 'tools')
-        self.toasts.set_child(self.workspaces)
         self.connect('close-request', self.confirm_window_close)
+        self._switching = 0          # above zero while this window chooses the dock's tab itself
+        self._adopting = False       # true while Design is given Send's job as its document
+        self._followed = None        # what the untouched design was last drawn from
+        self._sent_project = None    # the design as it stood when Send was last put on view
+        self.design_follows = False  # whether the design is Send's job as Cutline drew it
 
-        header, self.design_button, self.send_workspace = workspace_header(
-            self.on_edit_template, self.open_send_workspace, active="Send")
-        # One column of sections in task order: what to cut, the printed
-        # sheet, then the cutter and how to cut. Showing a section scrolls to it.
+        # One window: Design fills it, and Send is a tab of Design's dock (build_design).
+        # Send, top to bottom: the preview's controls, what the checks found, the settings in
+        # task order (what to cut, the printed sheet, then the cutter and how to cut), the
+        # summary, and the actions. The preview itself lies over Design's canvas.
+        send = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0, css_classes=["scc-send-panel"])
+        # The tab never asks the dock for more room than the dock has: what does not fit scrolls
+        # instead of widening the dock (and moving the canvas) or lengthening Properties and
+        # Layers, which share the dock's tab strip and so its smallest size.
+        self.send_view = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.AUTOMATIC,
+                                            vscrollbar_policy=Gtk.PolicyType.AUTOMATIC, child=send)
+        self.send_view.update_property([Gtk.AccessibleProperty.LABEL], ["Send"])
+        # One column of sections. Showing a section scrolls to it.
         self.stack = SectionStack()
-        outer.add_top_bar(header)
 
-        self.banner = Adw.Banner(revealed=False)
-        outer.add_top_bar(self.banner)
-        self.bundle_banner = Adw.Banner(
-            title="The cut paths are locked to the printed sheet.",
-            button_label="Open Printed Sheet", revealed=False)
-        self.bundle_banner.connect("button-clicked",
-                                   lambda *_: self.stack.set_visible_child_name("sheet"))
-        outer.add_top_bar(self.bundle_banner)
-
-        split = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL,
-                          wide_handle=True, position=675,
-                          resize_start_child=True, resize_end_child=False,
-                          shrink_start_child=False, shrink_end_child=False)
-        self.split = split
-        settings = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-        settings.set_size_request(440, -1)
-        settings.append(self.stack)
-        split.set_end_child(settings)
-
-        right = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        right.set_size_request(320, -1)
-        right.set_margin_bottom(12)
-        right.set_margin_start(6)
-        right.set_margin_end(12)
         self.preview = Preview()
         self.preview.on_spot_clicked = self.on_preview_spot_clicked
-        preview_bar = workspace_tools(margin_start=12, margin_end=12, margin_bottom=8)
-        self.preview_title = Gtk.Label(label="Sheet preview", xalign=0, hexpand=True, css_classes=["heading"])
-        preview_bar.append(self.preview_title)
+        self.preview_bar = preview_bar = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6,
+                                                 margin_start=12, margin_end=12, margin_top=8, margin_bottom=6)
+        preview_controls = Gtk.Box(spacing=6)
+        preview_bar.append(preview_controls)
+        self.preview_title = Gtk.Label(label="Sheet preview", xalign=0, hexpand=True, css_classes=["heading"],
+                                       ellipsize=Pango.EllipsizeMode.END, width_chars=1)
+        preview_controls.append(self.preview_title)
         self.preview_mode = Gtk.DropDown.new_from_strings(PREVIEW_MODES)
         self.preview_mode.set_selected(PREVIEW_MODES.index("Overlay"))
         self.preview_mode.set_visible(False)
@@ -1295,51 +1341,42 @@ class Window(Adw.ApplicationWindow):
         self.toolpath_toggle = Gtk.ToggleButton(label="Tool Path")
         self.toolpath_toggle.set_tooltip_text(TOOL_PATH_HELP["view"])
         self.toolpath_toggle.connect("toggled", self.on_toolpath_view_changed)
-        preview_bar.append(self.toolpath_toggle)
-        preview_bar.append(self.preview_mode)
-        zoom, self.preview_zoom = zoom_controls(
-            self.preview.zoom_by, self.preview.fit,
-            center=lambda: (setattr(self.preview, "pan", (0, 0)), self.preview.queue_draw()))
-        self.preview.connect("zoom-changed", lambda _preview, value: self.preview_zoom.set_label(f"{value}%"))
-        self.preview.connect("resize", lambda *_: self.preview_zoom.set_label(f"{self.preview.actual_percent()}%"))
-        preview_bar.append(zoom)
-        outer.add_top_bar(preview_bar)
-        frame = Gtk.Frame()
-        frame.set_child(self.preview)
-        right.append(frame)
+        preview_controls.append(self.toolpath_toggle)
+        # The zoom is the canvas's, under the preview: the footer's strip zooms both.
         self.toolpath_bar = ToolPathBar(self.preview)
         self.toolpath_bar.set_visible(False)
-        right.append(self.toolpath_bar)
 
         self.colorblind_toggle = Gtk.CheckButton(label='Colorblind mode')
         self.colorblind_toggle.set_tooltip_text(COLORBLIND_HELP)
         self.colorblind_toggle.connect('toggled', self.on_colorblind_changed)
         self.colorblind_toggle.set_active(bool(config.load_settings().get('colorblind_mode', False)))
 
-        self.summary_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        self.summary_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6,
+                                    margin_start=12, margin_end=12, margin_top=8)
         self.summary_card.add_css_class('card')
         inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         for side in ('top', 'bottom', 'start', 'end'):
             getattr(inner, 'set_margin_' + side)(14)
         status = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         self.summary_icon = StatusIcon()
-        self.summary_title = Gtk.Label(label='Checking layout', xalign=0)
+        self.summary_title = Gtk.Label(label='Checking layout', xalign=0, wrap=True, hexpand=True)
         self.summary_title.add_css_class('heading')
         status.append(self.summary_icon)
         status.append(self.summary_title)
         inner.append(status)
-        self.summary_layout = Gtk.Label(xalign=0, wrap=True)
-        self.summary_material = Gtk.Label(xalign=0, wrap=True)
+        self.summary_layout = Gtk.Label(xalign=0, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR)
+        self.summary_material = Gtk.Label(xalign=0, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR)
         self.summary_material.add_css_class('dim-label')
-        self.summary_note = Gtk.Label(xalign=0, wrap=True)
+        self.summary_note = Gtk.Label(xalign=0, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR)
         self.summary_note.add_css_class('dim-label')
         inner.append(self.summary_layout)
         inner.append(self.summary_material)
         inner.append(self.summary_note)
         self.summary_card.append(inner)
-        right.append(self.summary_card)
 
-        self.preview_options = Gtk.MenuButton(label="Preview Options", halign=Gtk.Align.START)
+        # "Options", short enough for the dock: it keeps its old name for assistive technology.
+        self.preview_options = Gtk.MenuButton(label="Options", tooltip_text="Preview Options")
+        self.preview_options.update_property([Gtk.AccessibleProperty.LABEL], ["Preview Options"])
         popup = Gtk.Popover()
         options = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8,
                           margin_top=8, margin_bottom=8, margin_start=10, margin_end=10)
@@ -1348,21 +1385,31 @@ class Window(Adw.ApplicationWindow):
         options.append(self.colorblind_toggle)
         popup.set_child(options)
         self.preview_options.set_popover(popup)
-        right.append(self.preview_options)
-        self.checks = Gtk.Label(xalign=0, wrap=True, selectable=True)
+        preview_controls.append(self.preview_options)
+        # Offered only over a printed sheet, on a row of its own.
+        preview_bar.append(self.preview_mode)
+        preview_bar.append(self.toolpath_bar)
+        self.checks = Gtk.Label(xalign=0, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR, selectable=True)
         self.checks.add_css_class("monospace")
         self.checks.add_css_class("dim-label")
-        scroller = Gtk.ScrolledWindow(vexpand=False)
+        scroller = Gtk.ScrolledWindow(vexpand=False, hscrollbar_policy=Gtk.PolicyType.NEVER,
+                                      margin_start=12, margin_end=12, margin_top=8)
         scroller.set_size_request(-1, 190)
         scroller.set_child(self.checks)
         self.advanced_panel = scroller
         scroller.set_visible(False)
         self.advanced_toggle.connect('toggled',
             lambda toggle: self.advanced_panel.set_visible(toggle.get_active()))
-        right.append(scroller)
-        split.set_start_child(right)
 
-        outer.set_content(split)
+        self.banner = Adw.Banner(revealed=False)
+        self.bundle_banner = Adw.Banner(
+            title="The cut paths are locked to the printed sheet.",
+            button_label="Open Printed Sheet", revealed=False)
+        self.bundle_banner.connect("button-clicked",
+                                   lambda *_: self.stack.set_visible_child_name("sheet"))
+        for part in (preview_bar, self.banner, self.bundle_banner, Gtk.Separator(), self.stack,
+                     self.summary_card, scroller):
+            send.append(part)
 
         self._page_layout()
         self._page_sheet()
@@ -1370,13 +1417,13 @@ class Window(Adw.ApplicationWindow):
         self._load_materials()
         self.on_preset()
         self.add_control_help()
-        self.menu_bar = self.workspace_menu_bar()
-        header.pack_start(self.menu_bar)
-        outer.add_bottom_bar(self._send_bar())
-        protect_settings_wheel(outer)
+        send.append(self._send_bar())
+        protect_settings_wheel(send)
+        self.build_send_commands()
 
         self._suppress = False
         self.on_changed()
+        self.build_design()
         self.stack.connect("notify::visible-child-name", self.on_page_changed)
         GLib.idle_add(self.refresh_usb)
         GLib.idle_add(self.refresh_wireless)
@@ -1391,61 +1438,51 @@ class Window(Adw.ApplicationWindow):
             self.last_send_tab = page
         self.update_send_actions()
 
-    def workspace_menu_bar(self):
+    # The commands Send adds to Design's menus: (menu, label, action, callback name, key). Design's
+    # menu bar is the window's; Send's Open… is Design's File › Open… while Send is on view.
+    SEND_FILE_COMMANDS = (
+        (("Close Print File", "close-print", "close_printed_sheet", None),
+         ("Save Paired Cut File…", "paired-cut", "on_save_bundle_file", None),
+         ("Save Design and Material as .2mf…", "save-2mf", "on_save_package", None)),
+        # The same two choices as Send's "What to cut", by the same names.
+        (("Edit in Design", "design", "edit_in_design", None),
+         ("Use Card Layout", "reset-layout", "on_clear_artwork", None)),
+        (("Export Cut Templates…", "export-templates", "on_export", None),),
+    )
+    SEND_SECTIONS = (("Layout", "layout"), ("Sheet", "sheet"), ("Cut Job", "cut"))
+
+    def build_send_commands(self):
+        """Send's commands, as actions on the window, made before the first job is built: its
+        checks enable and disable them. The menus that show them are Design's (build_menus).
+        Nothing that moves the cutter gets a key: sending stays a deliberate click."""
         self.workspace_actions = Gio.SimpleActionGroup()
-        self.workspaces.insert_action_group("workspace", self.workspace_actions)
+        self.insert_action_group("workspace", self.workspace_actions)
 
-        # Shortcuts belong to the Send page, so Design's own keys (Ctrl+O
-        # opens a project there) never reach it. Nothing that moves the
-        # cutter gets one: sending stays a deliberate click.
-        self.send_shortcuts = Gtk.ShortcutController(scope=Gtk.ShortcutScope.MANAGED)
-        self.workspaces.get_child_by_name('tools').add_controller(self.send_shortcuts)
-
-        def command(menu, label, name, callback, shortcut=None):
+        def command(name, callback):
             action = Gio.SimpleAction.new(name, None)
             action.connect("activate", lambda *_: callback())
             self.workspace_actions.add_action(action)
-            menu.append_item(menu_item(label, f"workspace.{name}", shortcut))
-            if shortcut:
-                self.send_shortcuts.add_shortcut(Gtk.Shortcut.new(
-                    Gtk.ShortcutTrigger.parse_string(shortcut), Gtk.NamedAction.new(f"workspace.{name}")))
             return action
 
-        files = Gio.Menu()
-        # One Open…: designs go to Design, cut files to Send, PDFs and ZIPs to the printed sheet.
-        self.open_artwork_action = self.open_print_action = command(
-            files, "Open…", "open-any", self.on_open_any, "<Control>o")
-        self.close_print_action = command(files, "Close Print File", "close-print", self.close_printed_sheet)
-        self.paired_cut_action = command(files, "Save Paired Cut File…", "paired-cut", self.on_save_bundle_file)
-        command(files, "Save Design and Material as .2mf…", "save-2mf", self.on_save_package)
-        # The same two choices as Send's "What to cut", by the same names.
-        command(files, "Edit in Design", "design", lambda: self.edit_in_design())
-        self.reset_layout_action = command(files, "Use Card Layout", "reset-layout", self.on_clear_artwork)
-        command(files, "Export Cut Templates…", "export-templates", self.on_export)
+        for section in self.SEND_FILE_COMMANDS:
+            for _label, name, method, _key in section:
+                command(name, lambda method=method: getattr(self, method)())
+        self.close_print_action = self.workspace_actions.lookup_action("close-print")
+        self.paired_cut_action = self.workspace_actions.lookup_action("paired-cut")
+        self.reset_layout_action = self.workspace_actions.lookup_action("reset-layout")
+        for _label, name in self.SEND_SECTIONS:
+            command(name, lambda name=name: self.open_send_section(name))
+        command("cut-settings", self.open_cut_settings)
+        command("advanced-settings", self.open_send_advanced)
+        command("fit-preview", self.fit_preview)
 
-        edit = Gio.Menu()
-        command(edit, "Preferences…", "preferences", self.open_preferences, "<Control>k")
-
-        view = Gio.Menu()
-        pages = (("Layout", "layout"), ("Sheet", "sheet"), ("Cut Job", "cut"))
-        for number, (label, name) in enumerate(pages, 1):
-            command(view, label, name, lambda page=name: self.stack.set_visible_child_name(page), f"<Control>{number}")
-        command(view, "Zoom In", "zoom-in", lambda: self.preview.zoom_by(1.25), "<Control>equal|<Control>plus")
-        command(view, "Zoom Out", "zoom-out", lambda: self.preview.zoom_by(0.8), "<Control>minus")
-        command(view, "Fit Preview", "fit-preview", self.preview.fit, "<Control>0")
-        command(view, "Cut Settings", "cut-settings", self.open_cut_settings)
-        command(view, "Advanced Send Settings", "advanced-settings", self.open_send_advanced)
-
-        window = Gio.Menu()
-        # Silhouette Studio's keys: Ctrl+Alt+D shows Design, Ctrl+F2 (or Ctrl+L) Send.
-        command(window, "Design", "show-design", self.on_edit_template, "<Control><Alt>d")
-
-        # One Cutter menu, shared with Design, whose menu bar shows this same
-        # model. No shortcuts: nothing that moves the cutter is one keystroke away.
+        # One Cutter menu, in Design's menu bar. Each command puts Send on view first, where
+        # what it does shows. No keys: nothing that moves the cutter is one keystroke away.
         self.cutter_menu_model = cutter = Gio.Menu()
 
         def hardware(label, name, callback):
-            command(cutter, label, name, lambda: (self.show_send_workspace(), callback()))
+            command(name, lambda: (self.show_send(), callback()))
+            cutter.append_item(menu_item(label, f"workspace.{name}"))
 
         hardware("Refresh Cutters", "cutter-refresh", lambda: self._scan_bluetooth(None))
         hardware("Check Status", "cutter-status", self.on_refresh_status)
@@ -1453,26 +1490,90 @@ class Window(Adw.ApplicationWindow):
         hardware("Dial In a Material…", "cutter-dial-in", self.open_material_guide)
         hardware("Corner Test Cut…", "cutter-corner-test", lambda: self.on_cut(corner=True))
         hardware("Calibrate Cutter…", "cutter-calibration", self.open_machine_calibration)
-        help_menu = Gio.Menu()
-        command(help_menu, "Setup Guide", "setup-guide", self.show_setup_guide, "F1")
-        command(help_menu, "Troubleshoot a Cut…", "troubleshoot-cut", self.troubleshoot_cut)
-        command(help_menu, "Save Debug Log…", "save-debug-log", self.save_debug_log)
-        # The Craft apps' order, with Cutter in their Machine menu's place.
-        menus = Gio.Menu()
-        for label, menu in (("_File", files), ("_Edit", edit), ("_Cutter", cutter), ("_View", view),
-                            ("_Window", window), ("_Help", help_menu)):
-            menus.append_submenu(label, menu)
-        return Gtk.PopoverMenuBar.new_from_model(menus)
+
+    def build_menus(self):
+        """Send's commands in Design's menu bar, which is the window's. Edit › Preferences…,
+        Help and Window › Design are Design's own already."""
+        design = self.design
+        for section in self.SEND_FILE_COMMANDS:
+            items = Gio.Menu()
+            for label, name, _method, key in section:
+                items.append_item(menu_item(label, f"workspace.{name}", key))
+            design.file_menu.append_section(None, items)
+
+        self.send_menu = sections = Gio.Menu()
+        pages = Gio.Menu()
+        for number, (label, name) in enumerate(self.SEND_SECTIONS, 1):
+            key = f"<Control>{number}"
+            pages.append_item(menu_item(label, f"workspace.{name}", key))
+            design.shortcuts.add_shortcut(Gtk.Shortcut.new(
+                Gtk.ShortcutTrigger.parse_string(key), Gtk.NamedAction.new(f"workspace.{name}")))
+        sections.append_section(None, pages)
+        settings = Gio.Menu()
+        settings.append_item(menu_item("Cut Settings", "workspace.cut-settings"))
+        settings.append_item(menu_item("Advanced Send Settings", "workspace.advanced-settings"))
+        sections.append_section(None, settings)
+        fit = Gio.Menu()
+        fit.append_item(menu_item("Fit Preview", "workspace.fit-preview"))
+        sections.append_section(None, fit)
+        place = Gio.Menu()
+        place.append_submenu("Send", sections)
+        design.view_menu.append_section(None, place)
+
+    def build_design(self):
+        """Design, which fills the window, with Send as a tab of its dock and Send's preview over
+        its canvas. It opens on Send's first job, drawn as a design."""
+        from .editor import DesignWorkspace
+        from .editor_model import Project
+
+        plan = self.job
+        device = plan.device if plan else graphtec.device_by_name(self._text(self.r_cutter))
+        project = None
+        if plan is not None:
+            try:
+                project = self.job_project(plan)
+            except ValueError:
+                pass
+        # The design follows Send's job until someone works on it (follow_send): a blank page
+        # made because the saved layout does not build is drawn again once a layout does.
+        self.design_follows = True
+        if project is None:   # the saved layout no longer builds: a blank page of the default sheet
+            width, height = geometry.SHEETS[config.DEFAULT_SHEET].size(False)
+            project = Project(width, height, (), None, list(graphtec.MAT_OPTIONS)[self.r_mat.get_selected()])
+        self.design = design = DesignWorkspace(self, project, self.open_send_workspace, self.review_design,
+                                               cutter=device)
+        design.open_for_send = self.on_open_any
+        self.menu_bar = design.menu_bar
+        self.build_menus()
+        design.set_send(self.send_view)
+        design.cover_canvas(self.preview)
+        self.preview.lie_over(design.canvas, backdrop=design.canvas.draw_sheet, rulers=self.paint_preview_rulers)
+        self.toasts.set_child(design.view)
+        self.forget_sent_design()
+        self._followed = self.follow_key(plan)
+        # Cutline opens on Send, as it always has: the sheet, and what cuts it.
+        self.show_workspace(True)
+        design.on_send_toggled = self.choose_workspace
+        design.on_changed = self.design_edited
+        self.update_send_actions()
+
+    def paint_preview_rulers(self, cr, width, height):
+        """Design's rulers, on the preview that covers them. Returns the width of their band."""
+        design = self.design
+        if design is None or not design.show_rulers.get_active():
+            return 0
+        canvas = design.canvas
+        x, y, scale = canvas.viewport(width, height)
+        canvas.draw_rulers(cr, width, height, x, y, scale, Adw.StyleManager.get_default().get_dark(),
+                           getattr(design, 'unit', 'mm'), pointer=None)
+        return canvas.RULER_BAND
 
     def open_cut_settings(self):
         """Show the editable cut settings. An open material test stays open:
         only Exit Material Test closes one."""
+        self.show_send()
         self.stack.set_visible_child_name("cut")
         GLib.idle_add(self.scroll_send_to, self.cut_settings)
-
-    def show_send_workspace(self):
-        if self.workspaces.get_visible_child_name() != 'tools':
-            self.leave_design()
 
     def open_machine_calibration(self):
         self.update_machine_calibration()
@@ -1482,39 +1583,50 @@ class Window(Adw.ApplicationWindow):
         self.calibration_dialog.present(self)
 
     def open_send_advanced(self):
+        self.show_send()
         self.stack.set_visible_child_name("cut")
         self.send_advanced.set_expanded(True)
         GLib.idle_add(self.scroll_send_to, self.send_advanced)
 
+    def fit_preview(self):
+        """Fit the sheet Send previews, which is not always the design's page (a material test's is its own)."""
+        if self.open_send_workspace() and (size := self.preview.page_size()):
+            self.design.canvas.fit_rect(0, 0, *size)
+
+    def open_send_section(self, name):
+        """View › Send: open Send at one of its sections."""
+        if self.open_send_workspace():
+            self.stack.set_visible_child_name(name)
+
     def _send_bar(self):
-        bar = Gtk.ActionBar()
-        # A refusal has to be readable: wrap it instead of cutting it off at 68
-        # characters, and let it shrink so the actions keep their places.
-        self.send_status = Gtk.Label(xalign=0, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR,
-                                     max_width_chars=48, hexpand=True)
-        bar.pack_start(self.send_status)
+        """The foot of the Send tab: the status line over the actions."""
+        bar = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, css_classes=["scc-send-actions"],
+                      margin_start=12, margin_end=12, margin_top=8, margin_bottom=10)
+        # A refusal has to be readable: it wraps in the width the tab has, so it never widens the dock.
+        self.send_status = Gtk.Label(xalign=0, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR, hexpand=True)
+        bar.append(self.send_status)
         self.review_send = Gtk.Button(label="Review Cut Job")
         self.review_send.add_css_class("suggested-action")
         self.review_send.connect("clicked", self.on_review_send)
-        bar.pack_end(self.review_send)
         self.cut_button = Gtk.Button(label="Send to Cutter")
         self.cut_button.add_css_class("suggested-action")
         self.cut_button.connect("clicked", self.on_cut)
-        bar.pack_end(self.cut_button)
         self.cancel_cut = Gtk.Button(label="Cancel Cut")
         self.cancel_cut.add_css_class("destructive-action")
         self.cancel_cut.connect("clicked", lambda *_: self.cut_control.cancel())
-        bar.pack_end(self.cancel_cut)
         self.pause_cut = Gtk.Button(label="Pause Cut")
         self.pause_cut.add_css_class("flat")
         self.pause_cut.connect("clicked", lambda *_: self.cut_control.toggle_pause())
-        bar.pack_end(self.pause_cut)
         self.guide_send = Gtk.Button(label="Cut One Pass…", css_classes=["suggested-action"])
         self.guide_send.connect("clicked", self.on_guide_pass)
-        bar.pack_end(self.guide_send)
         self.back_to_send = Gtk.Button(label="Exit Material Test")
         self.back_to_send.connect("clicked", self.close_material_guide)
-        bar.pack_end(self.back_to_send)
+        # In the old bar's order, the primary last. At most two show at once: side by side, or
+        # one under the other where the tab is too narrow for both.
+        self.send_actions = wrapping_row(self.back_to_send, self.guide_send, self.pause_cut, self.cancel_cut,
+                                         self.cut_button, self.review_send)
+        self.send_actions.set_halign(Gtk.Align.END)
+        bar.append(self.send_actions)
         return bar
 
     def send_review_destination(self):
@@ -1550,9 +1662,15 @@ class Window(Adw.ApplicationWindow):
                 self.cut_button.grab_focus()
 
     def open_send_workspace(self, *_args):
-        """The Send workspace toggle. An open material test stays open:
-        only Exit Material Test closes one."""
-        self.stack.set_visible_child_name("cut")
+        """Choose the Send tab, as a click on it does: the design is handed
+        over first, and a design that cannot be sent keeps the window on
+        Design. An open material test stays open: only Exit Material Test
+        closes one. Returns whether Send is on view."""
+        if self.send_open:
+            self.stack.set_visible_child_name("cut")
+        else:
+            self.design.show_send(True)
+        return self.send_open
 
     def update_send_actions(self):
         if not hasattr(self, "send_status"):
@@ -1580,8 +1698,7 @@ class Window(Adw.ApplicationWindow):
             row.set_sensitive(editable)
         for control in (self.open_artwork_button, self.open_print_button):
             control.set_sensitive(editable)
-        self.open_artwork_action.set_enabled(editable)
-        self.open_print_action.set_enabled(editable)
+        # File › Open… stays enabled, as it is Design's Open… too: on_open_any says why nothing opens.
         self.close_print_action.set_enabled(editable and self.pdf_path is not None)
         self.update_sheet_controls()
         self.update_machine_calibration()
@@ -1671,7 +1788,7 @@ class Window(Adw.ApplicationWindow):
             control.status_text if control is not None else
             "Sending to the cutter…" if self._sending else
             "Checking cutter status…" if self._checking_status else
-            "The design has edits Send has not used. Open Design, then switch to Send." if destination == "design" else
+            "The design has edits Send has not used. Open Design, then choose the Send tab." if destination == "design" else
             "Choose another sheet or reopen the Print & Cut file in Sheet." if self.bundle_row_error else
             "Save the legacy cut file from Sheet." if self.pdf_bundle and self.imported is None else
             pdf_refusal if pdf_refusal else
@@ -1773,6 +1890,7 @@ class Window(Adw.ApplicationWindow):
     def follow_troubleshooting(self, action):
         if action == OPEN_SHEET:
             self.close_material_guide()
+            self.show_send()   # Help › Troubleshoot can be opened over the design
             self.stack.set_visible_child_name("sheet")
         elif action == DIAL_IN:
             self.open_material_guide()
@@ -1788,6 +1906,8 @@ class Window(Adw.ApplicationWindow):
             except (ValueError, KeyError):
                 pass
         self.material_guide.set_label("Resume Material Test")
+        if self.design is not None:
+            self.show_send()   # the test sheet shows in the preview, over the canvas
         self.stack.set_visible_child_name("cut")
         self.tuning = True
         self.start_guide_slots()
@@ -1934,10 +2054,8 @@ class Window(Adw.ApplicationWindow):
         self.use_generated.connect("clicked", self.on_clear_artwork)
         actions = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6,
                           margin_top=6, margin_bottom=6, margin_start=12, margin_end=12)
-        pair = Gtk.Box(spacing=6, homogeneous=True)
-        pair.append(open_btn)
-        pair.append(draw_btn)
-        actions.append(pair)
+        # Side by side, or one under the other where the Send tab is too narrow for both.
+        actions.append(wrapping_row(open_btn, draw_btn, fill=True))
         actions.append(self.use_generated)
         gsrc.add(self.import_row)
         gsrc.add(Adw.PreferencesRow(child=actions, activatable=False, selectable=False))
@@ -2188,17 +2306,16 @@ class Window(Adw.ApplicationWindow):
         self.r_auto.connect("notify::active", self.on_changed)
 
         self.send_cutter_group = g2 = Adw.PreferencesGroup(title="Cutter")
-        cutter_actions = Gtk.Box(spacing=6)
         self.refresh_cutters_button = scan = Gtk.Button(label="Refresh Cutters")
         scan.connect("clicked", self._scan_bluetooth)
-        cutter_actions.append(scan)
         self.check_cutter_status = Gtk.Button(label="Check Status", valign=Gtk.Align.CENTER)
         self.check_cutter_status.connect("clicked", self.on_refresh_status)
-        cutter_actions.append(self.check_cutter_status)
         self.calibrate_button = Gtk.Button(label="Calibrate…", valign=Gtk.Align.CENTER,
                                            tooltip_text="Fix cuts that land off the print.")
         self.calibrate_button.connect("clicked", lambda *_: self.open_machine_calibration())
-        cutter_actions.append(self.calibrate_button)
+        # Beside the title, wrapping onto more lines in the Send tab's width.
+        cutter_actions = wrapping_row(scan, self.check_cutter_status, self.calibrate_button)
+        cutter_actions.set_halign(Gtk.Align.END)
         g2.set_header_suffix(cutter_actions)
         self.r_send_cutter = _combo("Cutter model", list(cutters.MODELS.values()))
         self.r_send_cutter.connect("notify::selected", self.on_send_cutter)
@@ -2431,7 +2548,8 @@ class Window(Adw.ApplicationWindow):
         for field, title, low, high, value in (
                 ("force", "Force", 1, 40, 30), ("speed", "Speed", 1, 30, 3),
                 ("passes", "Passes", 1, graphtec.MAX_PASSES, 3), ("depth", "Blade Depth", -1, 10, 7)):
-            row, precision, slider = self._slider_row(field, title, low, high, value, self.on_changed)
+            row, precision, slider = self._slider_row(field, title, low, high, value, self.on_changed,
+                                                      inline=field == "passes")
             group.add(row)
             setattr(self, f"r_{field}", precision)
             self.send_sliders[field] = slider
@@ -2454,9 +2572,10 @@ class Window(Adw.ApplicationWindow):
         self.save_preset_btn.connect("clicked", self.on_save_blade_preset)
         self.save_new_preset_btn = Gtk.Button(label="Save as New…")
         self.save_new_preset_btn.connect("clicked", self.on_save_new_preset)
-        saving = Gtk.Box(spacing=8, homogeneous=True, margin_top=6, margin_bottom=6, margin_start=12, margin_end=12)
-        saving.append(self.save_preset_btn)
-        saving.append(self.save_new_preset_btn)
+        # Side by side, or one under the other where the Send tab is too narrow for both.
+        saving = wrapping_row(self.save_preset_btn, self.save_new_preset_btn, spacing=8, fill=True)
+        for side in ('top', 'bottom', 'start', 'end'):
+            getattr(saving, 'set_margin_' + side)(6 if side in ('top', 'bottom') else 12)
         self.preset_actions = Adw.PreferencesRow(child=saving, activatable=False, selectable=False)
         group.add(self.preset_actions)
         return group
@@ -2464,6 +2583,8 @@ class Window(Adw.ApplicationWindow):
     def material_library_group(self):
         library = Adw.PreferencesGroup(title="Material library")
         self.delete_preset_btn = Gtk.Button(label="Delete Preset")
+        # It names the material, whatever its length: the label shortens instead of widening the tab.
+        self.delete_preset_btn.get_child().set_ellipsize(Pango.EllipsizeMode.MIDDLE)
         self.delete_preset_btn.connect("clicked", self.on_delete_selected_preset)
         self.import_csv_btn = Gtk.Button(label="Import CSV…")
         self.import_csv_btn.connect("clicked", self.on_choose_material_csv)
@@ -2473,9 +2594,10 @@ class Window(Adw.ApplicationWindow):
         self.restore_materials_btn.connect("clicked", self.on_restore_default_materials)
         for buttons in ((self.delete_preset_btn,), (self.import_csv_btn, self.import_folder_btn),
                         (self.restore_materials_btn,)):
-            row = Gtk.Box(spacing=8, homogeneous=True, margin_top=6, margin_bottom=6, margin_start=12, margin_end=12)
-            for button in buttons:
-                row.append(button)
+            # Side by side, or one under the other where the Send tab is too narrow for both.
+            row = wrapping_row(*buttons, spacing=8, fill=True)
+            for side in ('top', 'bottom', 'start', 'end'):
+                getattr(row, 'set_margin_' + side)(6 if side in ('top', 'bottom') else 12)
             library.add(Adw.PreferencesRow(child=row, activatable=False, selectable=False))
         return library
 
@@ -2837,17 +2959,26 @@ class Window(Adw.ApplicationWindow):
             self.toast(f"Could not save Weed Settings visibility. {exc}")
 
     @staticmethod
-    def _slider_row(field, title, low, high, value, changed):
-        """A cut setting as a slider with its exact value beside it."""
-        row = Adw.ActionRow(title=title)
+    def _slider_row(field, title, low, high, value, changed, *, inline=False):
+        """A cut setting as a slider with its exact value beside it, under the setting's name:
+        the Send tab is too narrow for all three on one line, so the row wraps as Qt's form
+        wraps a long row. `inline` keeps the name beside the value (Passes, whose slider is hidden)."""
         pieces = Gtk.Box(spacing=8, valign=Gtk.Align.CENTER)
+        if inline:
+            row = Adw.ActionRow(title=title)
+            row.add_suffix(pieces)
+        else:
+            row = Adw.PreferencesRow(title=title, activatable=False, selectable=False)
+            body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2,
+                           margin_top=8, margin_bottom=8, margin_start=12, margin_end=12)
+            body.append(Gtk.Label(label=title, xalign=0, wrap=True))
+            body.append(pieces)
+            row.set_child(body)
         adjustment = Gtk.Adjustment(lower=low, upper=high, value=value, step_increment=1, page_increment=10)
-        # A fixed width, not hexpand: a stretching slider squeezes the title
-        # until it wraps ("Accelerati-on") and starts each slider at a
-        # different x. Fixed, every suffix is the same width and they align.
-        # 96 px leaves "Acceleration" one line in the 1024 px window.
+        # Under its name the slider takes what the value leaves, so every slider starts at
+        # the same x and, with one width for every value box, ends at the same x too.
         slider = Gtk.Scale(orientation=Gtk.Orientation.HORIZONTAL, adjustment=adjustment,
-                           draw_value=False, width_request=96)
+                           draw_value=False, hexpand=True)
         slider.update_property([Gtk.AccessibleProperty.LABEL], [title])
         # One width for every value box, so the sliders line up even when a
         # box reads "Same as Speed".
@@ -2859,7 +2990,6 @@ class Window(Adw.ApplicationWindow):
         precision.connect("value-changed", changed)
         pieces.append(slider)
         pieces.append(precision)
-        row.add_suffix(pieces)
         return row, precision, slider
 
     def _stage_expander(self):
@@ -3166,6 +3296,7 @@ class Window(Adw.ApplicationWindow):
         else:
             self.banner.set_revealed(False)
 
+        self.follow_send()
         self.update_send_actions()
         self._building = False
 
@@ -3241,6 +3372,8 @@ class Window(Adw.ApplicationWindow):
         """Send's one Open…: a design opens in Design, a cut file in Send, and
         a PDF or Print & Cut ZIP as the printed sheet."""
         if self._job_locked or self._sending:
+            # File › Open… stays enabled, as it is Design's Open… too: say why nothing opens.
+            self.toast("The cutter is running this job. Wait for it to finish before opening a file.")
             return
         dialog = Gtk.FileDialog(title="Open")
         chooser = Gtk.FileFilter()
@@ -3268,7 +3401,7 @@ class Window(Adw.ApplicationWindow):
         target = sources.open_target(path)
         if target == "design":
             self.on_edit_template()
-            if self.design is not None and self.workspaces.get_visible_child_name() == 'design':
+            if not self.send_open:
                 self.design.open_path(path)
         elif target == "print":
             self.open_print_path(path)
@@ -3361,15 +3494,59 @@ class Window(Adw.ApplicationWindow):
 
         save_file(self, "Save Design and Material", getattr(self, "package_name", "design") + ".2mf", chosen)
 
-    def on_edit_template(self, *_args, blank=False, replace_design=False):
+    @property
+    def send_open(self):
+        """Whether the Send tab, and with it the preview over the canvas, is on view."""
+        return self.design is not None and self.design.sending()
+
+    def show_workspace(self, send):
+        """Put Send or the design on view: the dock's tab, and the preview over
+        the canvas. Nothing is checked or handed over here."""
+        on = bool(send)
+        self._switching += 1
+        try:
+            self.design.show_send(on)
+        finally:
+            self._switching -= 1
+        if on:
+            self._sent_project = self.design.project
+            self.preview.set_visible(True)
+            self.preview.queue_draw()   # on the mat and under the rulers the design shows now
+            self.preview.grab_focus()   # not the canvas under it: its keys edit the design
+        else:
+            self.toolpath_bar.pause()
+            self.preview.set_visible(False)
+            self.design.canvas.grab_focus()
+
+    def choose_workspace(self, sending):
+        """The dock's Send tab was chosen, or left for Properties or Layers.
+        Either can be refused, and then the tab goes back."""
+        if self._switching:
+            return
+        if sending:
+            if not self.send_from_design():
+                self.show_workspace(False)
+        else:
+            self.show_workspace(not self.may_open_design())
+
+    def design_edited(self):
+        """The design changed while Send covers it (Undo, a toolbar command, a
+        file opened): show it, so the change is seen. Send takes the design
+        again when its tab is next chosen."""
+        if (self.send_open and not self._adopting and self.design.project != self._sent_project
+                and self.may_open_design(quiet=True)):
+            self.show_workspace(False)
+
+    def may_open_design(self, *, replacing=False, quiet=False):
+        """Whether the design can be shown now. Says why not, unless `quiet`."""
         exported = self.exported_design
-        if (self.pdf_bundle and exported is not None and self.pdf_path == exported[0] and self.design is not None
-                and not (blank or replace_design)):
+        if self.pdf_bundle and exported is not None and self.pdf_path == exported[0] and not replacing:
             # The bundle is this design's own export: go back to the design.
             # Send says to export again if it changes.
-            self.workspaces.set_visible_child_name('design')
-            return
+            return True
         if self.pdf_bundle:
+            if quiet:
+                return False
             dialog = Adw.AlertDialog(
                 heading="Matched Cut Paths Locked",
                 body="Matched cut paths are locked to the printed sheet. To edit cut paths or clear the match, open Printed Sheet.")
@@ -3381,64 +3558,121 @@ class Window(Adw.ApplicationWindow):
 
             def response(_dialog, resp):
                 if resp == "sheet":
+                    self.show_send()
                     self.stack.set_visible_child_name("sheet")
 
             dialog.connect("response", response)
             dialog.present(self)
-            return
+            return False
         if self._sending:
-            self.toast('Wait for the current job to finish before opening Design.')
-            return
-        if self.design is not None and not (blank or replace_design):
-            self.workspaces.set_visible_child(self.design.view)
-            return
-        if self.job is None:
-            self.toast('Select a sheet before opening Design.')
-            return
-        from .editor import DesignWorkspace
+            if not quiet:
+                self.toast('Wait for the current job to finish before opening Design.')
+            return False
+        return True
+
+    def job_project(self, plan, *, blank=False):
+        """Send's job as a design: its sheet, mat and marks, and its cut paths as shapes."""
         from .editor_model import Project, Registration, card_shapes, editable_import
 
+        shapes = () if blank else (self.template_shapes or (
+            editable_import(self.imported)[0] if self.imported else card_shapes(plan.paths, len(plan.grid.cards))))
+        registration = Registration.from_marks(plan.marks) if plan.registration else None
+        return Project(plan.grid.sheet_w_mm, plan.grid.sheet_h_mm, shapes, registration, plan.mat)
+
+    def give_design(self, project, plan, *, follows=True):
+        """Make a project drawn from Send's job the design's document. The design then counts
+        as seen: only later edits replace Send's artwork. `follows`: Send's job may draw it
+        again while nobody works on it (a blank page started from Send does not)."""
+        self._adopting = True
         try:
-            shapes = () if blank else (self.template_shapes or (
-                editable_import(self.imported)[0] if self.imported else card_shapes(self.job.paths, len(self.job.grid.cards))))
+            self.design.replace_document(project)
+        finally:
+            self._adopting = False
+        self.design.cutter = plan.device
+        self.design.menu_actions.lookup_action('holder-2').set_enabled(plan.device.two_tools)
+        self.forget_sent_design()
+        self.design_follows = follows
+        self._followed = self.follow_key(plan)
+        self._sent_project = self.design.project
+
+    def follow_key(self, plan):
+        """What job_project draws a design from. The same key draws the same design."""
+        if plan is None:
+            return None
+        from .editor_model import Registration
+
+        registration = Registration.from_marks(plan.marks) if plan.registration else None
+        return (self.imported if self.imported is not None else plan.paths, self.template_shapes,
+                plan.grid.sheet_w_mm, plan.grid.sheet_h_mm, registration, plan.mat)
+
+    def design_untouched(self):
+        """Whether the design is still Send's job as Cutline drew it: never
+        edited, opened from a file, started as a new document or saved."""
+        design = self.design
+        return (design is not None and self.design_follows and self.reviewed_design is None
+                and design.project_path is None and design.source_name is None
+                and design.project == self.design_origin and design.project == design.saved)
+
+    def follow_send(self):
+        """Draw the untouched design again from Send's job when the job's cut
+        paths, sheet, marks or mat change, so Design shows what Send will cut, as
+        opening Design from Send used to make it. A design someone has worked
+        on is theirs, and stays."""
+        plan = self.job
+        if plan is None or not self.design_untouched():
+            return
+        key = self.follow_key(plan)
+        if key == self._followed:
+            return
+        try:
+            project = self.job_project(plan)
+        except ValueError:
+            return
+        if project == self.design.project:
+            self._followed = key
+        else:
+            self.give_design(project, plan)
+
+    def on_edit_template(self, *_args, blank=False, replace_design=False):
+        """Show the design. `replace_design` first makes Send's cut paths the
+        design; `blank` an empty page of Send's sheet, and then asks for the
+        new document."""
+        replacing = blank or replace_design
+        if not self.may_open_design(replacing=replacing):
+            return
+        if not replacing:
+            self.show_workspace(False)
+            return
+        plan = self.job
+        if plan is None:
+            self.toast('Select a sheet before opening Design.')
+            return
+        try:
+            project = self.job_project(plan, blank=blank)
         except ValueError as error:
             self.toast(str(error))
             return
-        grid = self.job.grid
-        registration = Registration.from_marks(self.job.marks) if self.job.registration else None
-        project = Project(grid.sheet_w_mm, grid.sheet_h_mm, shapes, registration, self.job.mat)
-        device = self.job.device
 
         def open_document():
-            if self.design is not None:
-                self.design.replace_document(project)
-                self.design.cutter = device
-                self.design.menu_actions.lookup_action('holder-2').set_enabled(device.two_tools)
-            else:
-                self.design = DesignWorkspace(self, project, self.send_from_design, self.review_design, cutter=device)
-                self.workspaces.add_named(self.design.view, 'design')
-            self.forget_sent_design()
-            self.workspaces.set_visible_child(self.design.view)
+            self.give_design(project, plan, follows=not blank)
+            self.show_workspace(False)
             if blank:
                 # A blank start: New Document chooses the page, as in the Craft apps.
                 self.design.new_document()
 
-        if self.design is None:
-            open_document()
-        else:
-            self.design.confirm_discard(open_document)
+        self.design.confirm_discard(open_document)
 
     def send_from_design(self, *_args):
-        """Hand off the current design or explain why it cannot be sent."""
+        """Hand off the current design or explain why it cannot be sent.
+        Returns whether Send is on view."""
         from .editor_model import send_handoff
 
         verdict, detail = send_handoff(self.design.project, self.design_origin, self.reviewed_design)
         if verdict == "invalid":
             self.design.show_message(detail, level='warning')
-            return
+            return False
         if verdict == "apply":
-            self.review_design(self.design.project, detail)
-            return
+            return self.review_design(self.design.project, detail)
         if verdict == "stickers":
             exported = self.exported_design
             if exported is None or self.pdf_bundle is None or self.pdf_path != exported[0]:
@@ -3446,16 +3680,17 @@ class Window(Adw.ApplicationWindow):
                        "Click Export Print & Cut… below, and print the exported PDF at 100%.")
                 self.design.show_message(msg, level='warning')
                 self.toast(msg)
-                return
+                return False
             if self.design.project != exported[1]:
                 msg = ("The design changed after its Print & Cut export. "
                        "Click Export Print & Cut… below, and print the new file, before cutting.")
                 self.design.show_message(msg, level='warning')
                 self.toast(msg)
-                return
+                return False
         if verdict != "keep":
             self.forget_sent_design()
-        self.leave_design()
+        self.show_send()
+        return True
 
     def forget_sent_design(self):
         """Send has artwork of its own now: the design as it stands counts as
@@ -3463,23 +3698,17 @@ class Window(Adw.ApplicationWindow):
         self.reviewed_design = None
         self.design_origin = self.design.project if getattr(self, "design", None) is not None else None
 
-    def leave_design(self, *_args):
-        self.workspaces.set_visible_child_name('tools')
+    def show_send(self, *_args):
+        """Put Send on view as it stands, at the section it was left on. The
+        design is not handed over: this is the end of a handoff, and what the
+        Cutter menu's commands do first."""
+        self.show_workspace(True)
         target = getattr(self, "last_send_tab", "cut")
         if target in ("layout", "sheet", "cut"):
             self.stack.set_visible_child_name(target)
         else:
             self.stack.set_visible_child_name("cut")
         self.update_send_actions()
-
-    def close_design(self, *_args):
-        def discard():
-            self.workspaces.set_visible_child_name('tools')
-            self.workspaces.remove(self.design.view)
-            self.design = None
-            self.update_send_actions()
-
-        self.design.confirm_discard(discard)
 
     def confirm_window_close(self, *_args):
         if self._sending and not self._close_confirmed:
@@ -3515,11 +3744,12 @@ class Window(Adw.ApplicationWindow):
         return True
 
     def review_design(self, project, action):
+        """Make a design Send's job, and show Send. Returns whether it did."""
         from .editor_model import ALL_ACTIONS, send_defaults, send_overrides
         artwork = project.artwork(action)
         if not artwork.paths or any(path.length_mm() <= 0 for path in artwork.paths):
             self.design.show_message('Draw or resize the paths before reviewing.', level='warning')
-            return
+            return False
         self.tuning = False
         group_defaults = send_defaults(project, artwork)
         self.template_shapes = project.shapes
@@ -3548,8 +3778,9 @@ class Window(Adw.ApplicationWindow):
         self.set_artwork(artwork, design_name, group_defaults, kind=sources.DESIGN,
                          group_overrides=send_overrides(project, artwork))
         self.reviewed_design = project
-        self.leave_design()
+        self.show_send()
         self.stack.set_visible_child_name("cut")
+        return True
 
     def set_artwork(self, artwork, name, group_defaults=None, *, kind=None, group_overrides=None):
         self.forget_sent_design()
@@ -4014,6 +4245,10 @@ class Window(Adw.ApplicationWindow):
         )
         action = presets.removal_action(name, cutter) if preset else ""
         self.delete_preset_btn.set_label(f"Revert ‘{name}’ to Default" if action == "restore" else f"Delete ‘{name}’")
+        # It names the material, whatever its length: the label shortens instead of widening the
+        # tab, and the tooltip has it whole.
+        self.delete_preset_btn.get_child().set_ellipsize(Pango.EllipsizeMode.MIDDLE)
+        self.delete_preset_btn.set_tooltip_text(self.delete_preset_btn.get_label())
         self.delete_preset_btn.set_sensitive(bool(action) and not (self._job_locked or self._sending))
         self.delete_preset_btn.set_tooltip_text(None if action else "Built-in presets cannot be deleted.")
         self.save_preset_btn.set_tooltip_text(f"Save the current values to ‘{name}’.")
@@ -4130,7 +4365,9 @@ class Window(Adw.ApplicationWindow):
 
     @staticmethod
     def guide_buttons(group, *actions):
-        row = Gtk.Box(spacing=6, homogeneous=True, margin_top=6)
+        # Side by side, or one under another where the Send tab is too narrow for them.
+        row = wrapping_row(fill=True)
+        row.set_margin_top(6)
         buttons = []
         for label, handler in actions:
             button = Gtk.Button(label=label)
@@ -5465,7 +5702,7 @@ class Window(Adw.ApplicationWindow):
 
     def on_cut(self, *_a, scan_only=False, corner=False):
         if design_review_pending(self):
-            self.toast('The design has edits Send has not used. Open Design, then switch to Send.')
+            self.toast('The design has edits Send has not used. Open Design, then choose the Send tab.')
             return
         pdf_path = getattr(self, "pdf_path", None)
         pdf_bundle = getattr(self, "pdf_bundle", None)
@@ -5553,7 +5790,7 @@ class Window(Adw.ApplicationWindow):
             self._on_select_material_preset()
             self._update_summary_note(j)
         if design_review_pending(self):
-            self.toast('The design has edits Send has not used. Open Design, then switch to Send.')
+            self.toast('The design has edits Send has not used. Open Design, then choose the Send tab.')
             return
         pdf_path = getattr(self, "pdf_path", None)
         pdf_bundle = getattr(self, "pdf_bundle", None)

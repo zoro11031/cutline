@@ -131,8 +131,19 @@ class SheetView(QGraphicsView):
         changed = bounds != self.page_bounds
         self.page_bounds = bounds
         if changed:
-            self.setSceneRect(bounds.adjusted(-1, -1, 1, 1))
+            self.setSceneRect(self.scroll_bounds())
         return changed
+
+    def scroll_bounds(self):
+        """What the view can scroll over: the page's bounds, and a little more."""
+        return self.page_bounds.adjusted(-1, -1, 1, 1)
+
+    def adopt_view(self, other):
+        """Show what another view of the same size shows: its zoom, and the same millimetre at each pixel."""
+        self.setTransform(other.transform())
+        self.horizontalScrollBar().setValue(other.horizontalScrollBar().value())
+        self.verticalScrollBar().setValue(other.verticalScrollBar().value())
+        self.fitted, self.fit_scale = other.fitted, other.fit_scale
 
     def zoom_by(self, factor, *, mouse=False):
         scale = self.transform().m11() * factor
@@ -339,6 +350,83 @@ class Preview(SheetView):
         self.pdf = QImage()
         self.mode = "Overlay"
         self.colorblind = False
+        # Set by lie_over: the design canvas this preview covers, and what it draws of that canvas.
+        self.canvas = None
+        self.backdrop = None      # draws the canvas's mat under the sheet; returns whether it drew one
+        self.rulers = None        # paints the canvas's rulers over this view
+        self._following = False
+
+    def lie_over(self, canvas, *, backdrop=None, rulers=None):
+        """Cover a design canvas without the page moving: this view keeps the canvas's zoom and
+        scroll, gives the canvas whatever is zoomed or panned here, and draws the same mat and rulers."""
+        self.canvas, self.backdrop, self.rulers = canvas, backdrop, rulers
+        self.setMinimumSize(0, 0)
+        self.setViewportUpdateMode(self.ViewportUpdateMode.FullViewportUpdate)
+        canvas.zoom_changed.connect(lambda _percent: self.follow_canvas())
+        self.zoom_changed.connect(lambda _percent: self.lead_canvas())
+        for own, theirs in ((self.horizontalScrollBar(), canvas.horizontalScrollBar()),
+                            (self.verticalScrollBar(), canvas.verticalScrollBar())):
+            theirs.valueChanged.connect(lambda _value: self.follow_canvas())
+            theirs.rangeChanged.connect(lambda _low, _high: self.follow_canvas())
+            own.valueChanged.connect(lambda _value: self.lead_canvas())
+
+    def follow_canvas(self):
+        """Take the canvas's view. A hidden preview takes it when it is next shown."""
+        if self.canvas is None or self._following or not self.isVisible():
+            return
+        self._following = True
+        try:
+            self.setSceneRect(self.canvas.sceneRect())
+            self.adopt_view(self.canvas)
+        finally:
+            self._following = False
+        self.viewport().update()   # the rulers are painted in window pixels
+
+    def lead_canvas(self):
+        """Zoomed or panned here: the canvas goes along, so the design is where the sheet was left."""
+        if self.canvas is None or self._following or not self.isVisible():
+            return
+        self._following = True
+        try:
+            self.canvas.adopt_view(self)
+            self.canvas.fitted = False
+            self.canvas.zoom_changed.emit(self.canvas.actual_percent())
+        finally:
+            self._following = False
+        self.viewport().update()
+
+    def set_page_bounds(self, bounds):
+        if self.canvas is None:
+            return super().set_page_bounds(bounds)
+        # Over a canvas the scene is the canvas's, so both scroll alike. The canvas makes room for
+        # this sheet (without the margin render_sheet gave it) where it is larger than the design's page.
+        changed = bounds != self.page_bounds
+        self.page_bounds = bounds
+        self.canvas.set_cover(bounds.adjusted(12, 12, -12, -12))
+        return changed
+
+    def fit(self):
+        if self.canvas is None:
+            super().fit()
+        else:
+            self.follow_canvas()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.follow_canvas()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.follow_canvas()
+
+    def paper(self, scene, page):
+        """The blank sheet. Over a canvas, the canvas draws it, on its mat when it shows one; the
+        mat has the feed arrow, so only a sheet without one gets its own."""
+        if self.backdrop is None:
+            draw_paper(scene, page)
+        elif self.backdrop(scene, page):
+            return
+        draw_feed_arrow(scene, page.width(), self.palette().windowText().color())
 
     @property
     def toolpath_travel(self):
@@ -398,7 +486,8 @@ class Preview(SheetView):
     def set_toolpath_view(self, on):
         self.toolpath_view = bool(on)
         # The legend is drawn in window pixels, which a scrolled partial repaint would smear.
-        self.setViewportUpdateMode(self.ViewportUpdateMode.FullViewportUpdate if on
+        # So are the rulers of a canvas this view lies over.
+        self.setViewportUpdateMode(self.ViewportUpdateMode.FullViewportUpdate if on or self.canvas is not None
                                    else self.ViewportUpdateMode.MinimalViewportUpdate)
         self.load_toolpath()
         self.render_sheet()
@@ -423,7 +512,15 @@ class Preview(SheetView):
                    if self.job.blocked else ())
         return blocked + self.toolpath_item.legend
 
+    def drawBackground(self, painter, exposed):
+        if self.canvas is None:
+            super().drawBackground(painter, exposed)
+        else:
+            self.canvas.drawBackground(painter, exposed)   # the pasteboard, as the canvas under this view paints it
+
     def drawForeground(self, painter, _exposed):
+        # The rulers of the canvas under this view, and how wide a band they take on the left.
+        band = (self.rulers(painter) or 0) if self.rulers is not None else 0
         rows = self.toolpath_legend()
         self.legend_hits = []
         if not rows:
@@ -436,7 +533,7 @@ class Preview(SheetView):
         # Bottom left: the tool starts from the top-left mark, which a legend there would hide.
         height = 10 + line * len(rows)
         # A key taller than the view keeps its top rows, where the paths are.
-        box = QRectF(10, max(10, self.viewport().height() - 10 - height), width, height)
+        box = QRectF(10 + band, max(10 + band, self.viewport().height() - 10 - height), width, height)
         surface = self.palette().window().color()
         surface.setAlpha(225)
         painter.setPen(QPen(self.palette().mid().color(), 1))
@@ -511,8 +608,7 @@ class Preview(SheetView):
         if image:
             bounds = page.united(QRectF(0, 0, *self.pdf_size))
         refit = self.set_page_bounds(bounds.adjusted(-12, -12, 12, 12))
-        draw_paper(scene, page)
-        draw_feed_arrow(scene, width, self.palette().windowText().color())
+        self.paper(scene, page)
         if image:
             item = scene.addPixmap(QPixmap.fromImage(self.pdf))
             item.setTransform(item.transform().scale(self.pdf_size[0] / self.pdf.width(),
@@ -526,8 +622,7 @@ class Preview(SheetView):
         placement = self.test_placement
         page = QRectF(0, 0, placement.width, placement.height)
         refit = self.set_page_bounds(page.adjusted(-12, -12, 12, 12))
-        draw_paper(scene, page)
-        draw_feed_arrow(scene, page.width(), self.palette().windowText().color())
+        self.paper(scene, page)
         if placement.marks:
             draw_marks(scene, placement.marks)
         active = self.trial.sheet.cells[0] if self.trial else None
@@ -633,11 +728,15 @@ class ToolPathBar(QWidget):
         super().__init__()
         self.preview = preview
         rows = QVBoxLayout(self)
-        rows.setContentsMargins(12, 0, 12, 0)
+        rows.setContentsMargins(0, 0, 0, 0)
         rows.setSpacing(4)
+        # Two short rows: the bar sits in the Send tab, which is a few hundred pixels wide.
         row = QHBoxLayout()
         row.setSpacing(8)
         rows.addLayout(row)
+        options = QHBoxLayout()
+        options.setSpacing(8)
+        rows.addLayout(options)
         self.play_button = button("Play", self.toggle_play)
         self.play_button.setMinimumWidth(64)
         self.play_button.setToolTip(TOOL_PATH_HELP["play"])
@@ -651,16 +750,20 @@ class ToolPathBar(QWidget):
         row.addWidget(self.position, 1)
         self.speed = QComboBox()
         set_choices(self.speed, toolpath_preview.PLAYBACK_SPEEDS, 1.0)
+        self.speed.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.speed.setMinimumContentsLength(3)
         self.speed.setAccessibleName("Playback speed")
         self.speed.setToolTip(TOOL_PATH_HELP["speed"])
         self.speed.currentIndexChanged.connect(self.change_speed)
-        row.addWidget(self.speed)
+        options.addWidget(self.speed)
         self.color = QComboBox()
         set_choices(self.color, toolpath_preview.COLOR_MODES, preview.toolpath_color)
+        self.color.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.color.setMinimumContentsLength(8)
         self.color.setAccessibleName("Color tool path by")
         self.color.setToolTip(TOOL_PATH_HELP["color"])
         self.color.currentIndexChanged.connect(self.change_style)
-        row.addWidget(self.color)
+        options.addWidget(self.color, 1)
         self.travel = QCheckBox("Travel")
         self.travel.setChecked(preview.toolpath_travel)
         self.travel.setToolTip(TOOL_PATH_HELP["travel"])
@@ -668,6 +771,7 @@ class ToolPathBar(QWidget):
         row.addWidget(self.travel)
         self.status = styled_label(role="body")
         self.status.setAccessibleName("Tool path progress")
+        self.status.setWordWrap(True)
         rows.addWidget(self.status)
         self.timer = QTimer(self)
         self.timer.setInterval(33)

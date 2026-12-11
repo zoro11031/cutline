@@ -107,7 +107,7 @@ reconnect the cutter:
 sh install-cutline.sh --udev
 ```
 
-Open Cutline, create or open a design, then switch to **Send** and pick your
+Open Cutline, create or open a design, then choose the **Send** tab and pick your
 material. For Print & Cut, print at **Actual size (100%)** and choose
 **Test Registration** before cutting.
 

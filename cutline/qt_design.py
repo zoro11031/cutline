@@ -478,6 +478,7 @@ class Canvas(SheetView):
     def __init__(self, design):
         super().__init__()
         self.design = design
+        self.cover = QRectF()   # the sheet of a view lying over this canvas: see set_cover
         self.setDragMode(self.DragMode.NoDrag)
         self.setViewportUpdateMode(self.ViewportUpdateMode.FullViewportUpdate)
         self.setAccessibleName("Design canvas")
@@ -592,17 +593,20 @@ class Canvas(SheetView):
 
     RULER_BAND = 24
 
-    def paint_rulers(self, painter):
-        """Edge rulers in the project's selected measurement units (mm or in)."""
+    def paint_rulers(self, painter, on=None):
+        """Edge rulers in the project's selected measurement units (mm or in), painted on this
+        canvas or on `on`, a view lying over it (Send's preview)."""
+        on = on or self
+        pointer = self.pointer if on is self else None
         painter.save()
         painter.resetTransform()
-        view = self.viewport().rect()
+        view = on.viewport().rect()
         band = self.RULER_BAND
-        window = self.palette().window().color()
+        window = on.palette().window().color()
         dark = window.lightnessF() <= 0.5
         background = window.lighter(108) if dark else window.lighter(103)
         page_band = window.lighter(124) if dark else window.darker(104)
-        ink = self.palette().windowText().color()
+        ink = on.palette().windowText().color()
         major_ink = QColor(ink)
         major_ink.setAlphaF(0.76)
         half_ink = QColor(ink)
@@ -619,16 +623,16 @@ class Canvas(SheetView):
 
         # Highlight the physical page span along both rulers so (0, 0) reads immediately.
         project = self.design.project
-        px0 = max(band, round(self.mapFromScene(QPointF(0, 0)).x()))
-        px1 = min(view.width(), round(self.mapFromScene(QPointF(project.width, 0)).x()))
+        px0 = max(band, round(on.mapFromScene(QPointF(0, 0)).x()))
+        px1 = min(view.width(), round(on.mapFromScene(QPointF(project.width, 0)).x()))
         if px1 > px0:
             painter.fillRect(px0, 0, px1 - px0, band, page_band)
-        py0 = max(band, round(self.mapFromScene(QPointF(0, 0)).y()))
-        py1 = min(view.height(), round(self.mapFromScene(QPointF(0, project.height)).y()))
+        py0 = max(band, round(on.mapFromScene(QPointF(0, 0)).y()))
+        py1 = min(view.height(), round(on.mapFromScene(QPointF(0, project.height)).y()))
         if py1 > py0:
             painter.fillRect(0, py0, band, py1 - py0, page_band)
 
-        scale = self.transform().m11()
+        scale = on.transform().m11()
         unit = self.design.unit
         unit_mm = 25.4 if unit == "in" else 1.0
         px_per_unit = scale * unit_mm
@@ -641,10 +645,10 @@ class Canvas(SheetView):
         step = next((s for s in steps if s * px_per_unit >= 7), steps[-1])
         label_every = next((s for s in labels if s * px_per_unit >= 48 and abs((s / step) - round(s / step)) < 1e-6),
                            labels[-1])
-        left = self.mapToScene(band, 0).x() / unit_mm
-        top = self.mapToScene(0, band).y() / unit_mm
-        right = self.mapToScene(view.width(), view.height()).x() / unit_mm
-        bottom = self.mapToScene(view.width(), view.height()).y() / unit_mm
+        left = on.mapToScene(band, 0).x() / unit_mm
+        top = on.mapToScene(0, band).y() / unit_mm
+        right = on.mapToScene(view.width(), view.height()).x() / unit_mm
+        bottom = on.mapToScene(view.width(), view.height()).y() / unit_mm
 
         font = painter.font()
         font.setPointSizeF(max(8.0, font.pointSizeF() * 0.82))
@@ -655,7 +659,7 @@ class Canvas(SheetView):
         ratio = max(1, round(label_every / step))
         for idx in range(start_x, end_x + 1):
             value = idx * step
-            x = round(self.mapFromScene(QPointF(value * unit_mm, 0)).x())
+            x = round(on.mapFromScene(QPointF(value * unit_mm, 0)).x())
             if x < band:
                 continue
             major = idx % ratio == 0
@@ -670,7 +674,7 @@ class Canvas(SheetView):
         end_y = int(math.ceil(bottom / step))
         for idx in range(start_y, end_y + 1):
             value = idx * step
-            y = round(self.mapFromScene(QPointF(0, value * unit_mm)).y())
+            y = round(on.mapFromScene(QPointF(0, value * unit_mm)).y())
             if y < band:
                 continue
             major = idx % ratio == 0
@@ -685,9 +689,9 @@ class Canvas(SheetView):
                 painter.drawText(0, 0, f"{value:g}")
                 painter.restore()
 
-        if self.pointer is not None:
-            painter.setPen(accent_color(self.palette()))
-            at = self.mapFromScene(self.pointer)
+        if pointer is not None:
+            painter.setPen(accent_color(on.palette()))
+            at = on.mapFromScene(pointer)
             if at.x() >= band:
                 painter.drawLine(round(at.x()), 0, round(at.x()), band)
             if at.y() >= band:
@@ -802,6 +806,24 @@ class Canvas(SheetView):
         self.centerOn(QRectF(0, 0, project.width, project.height).center())
         self.fitted = False
 
+    def fit_rect(self, target):
+        """Fit a rectangle of the page's millimetres in the view."""
+        self._fit_target(QRectF(target), mark_fitted=False)
+
+    def set_cover(self, sheet):
+        """The sheet a view lying over this canvas shows (Send's preview). Where it is larger than
+        the design's page and mat, the view scrolls over all of it, so its far edge can be reached.
+        A sheet inside them, as the design's own is, changes nothing."""
+        if sheet != self.cover:
+            self.cover = QRectF(sheet)
+            self.setSceneRect(self.scroll_bounds())
+
+    def scroll_bounds(self):
+        bounds = super().scroll_bounds()
+        if self.cover.isEmpty():
+            return bounds
+        return bounds.united(self.cover.adjusted(-12, -16, 12, 12))   # the page's own margins, as redraw gives them
+
     def fit_page(self):
         project = self.design.project
         page = QRectF(0, 0, project.width, project.height)
@@ -823,6 +845,28 @@ class Canvas(SheetView):
         margin = max(4.0, box.width() * 0.08, box.height() * 0.08)
         self._fit_target(box.adjusted(-margin, -margin, margin, margin), mark_fitted=False)
 
+    def draw_sheet(self, scene, page):
+        """The blank page, on the cutting mat when the mat is shown. Send's preview draws its sheet
+        with this too, so what lies under a cut preview is what lies under the design. Returns
+        whether the mat, which carries the feed arrow, was drawn."""
+        editor = self.design
+        mat = editor.mat_bounds()
+        mat_visible = editor.show_mat.isChecked() and mat is not None
+        colors = appearance.canvas_colors(self.palette().window().color().lightnessF() <= 0.5)
+        if mat_visible:
+            # The mat as the Craft apps draw it: a rounded light-grey board, its feed arrow in the top rim.
+            board = QPainterPath()
+            radius = appearance.METRICS["mat_radius"]
+            board.addRoundedRect(mat.adjusted(-8, -13, 8, 8), radius, radius)
+            scene.addPath(board, QPen(Qt.PenStyle.NoPen), QBrush(QColor(colors["mat"])))
+            scene.addRect(mat, pen(colors["mat_edge"]))
+            if editor.show_mat_grid.isChecked():
+                self.grid(scene, mat, 25.4, colors["mat_grid"])
+            draw_feed_arrow(scene, mat.width(), "#535e68")
+        draw_paper(scene, page, shadow=not mat_visible, border=colors["page_border"],
+                   reveal=editor.reveal_mat.value() if mat_visible and hasattr(editor, "reveal_mat") else 0)
+        return mat_visible
+
     def redraw(self):
         editor, scene = self.design, self.scene()
         project = editor.project
@@ -833,20 +877,7 @@ class Canvas(SheetView):
         bounds = sizes.adjusted(-11, -15, 11, 11)
         refit = self.set_page_bounds(bounds)
         scene.clear()
-        if mat_visible:
-            colors = appearance.canvas_colors(self.palette().window().color().lightnessF() <= 0.5)
-            # The mat as the Craft apps draw it: a rounded light-grey board, its feed arrow in the top rim.
-            board = QPainterPath()
-            radius = appearance.METRICS["mat_radius"]
-            board.addRoundedRect(mat.adjusted(-8, -13, 8, 8), radius, radius)
-            scene.addPath(board, QPen(Qt.PenStyle.NoPen), QBrush(QColor(colors["mat"])))
-            scene.addRect(mat, pen(colors["mat_edge"]))
-            if editor.show_mat_grid.isChecked():
-                self.grid(scene, mat, 25.4, colors["mat_grid"])
-            draw_feed_arrow(scene, mat.width(), "#535e68")
-        draw_paper(scene, page, shadow=not mat_visible,
-                   border=appearance.canvas_colors(self.palette().window().color().lightnessF() <= 0.5)["page_border"],
-                   reveal=editor.reveal_mat.value() if mat_visible and hasattr(editor, "reveal_mat") else 0)
+        self.draw_sheet(scene, page)
         if editor.print_border.isChecked():
             margin = editor.print_margin.value()
             print_area = page.adjusted(margin, margin, -margin, -margin)
@@ -1723,11 +1754,14 @@ class Design(QWidget):
         self.save_state = styled_label("", role="saveBadge")
         self.save_state.hide()
         title_row.addWidget(self.save_state)
-        header, self.menu_bar, self.design_workspace, self.send_workspace = workspace_header(
-            self, lambda: self.canvas.setFocus(), open_send, active="Design", document=document)
+        # Send is a tab of the dock, beside Properties and Layers: `open_send` chooses it.
+        self.open_send = open_send
+        self.on_changed = None   # set by the window: called after the document is shown again
+        self.open_for_send = None   # set by the window: Send's Open…, which File › Open… is while Send is on view
+        header, self.menu_bar = workspace_header(self, document)
         body.addWidget(header)
         new = self.command("New", self.new_project, QKeySequence.StandardKey.New)
-        open_file = self.command("Open…", self.open_project, QKeySequence.StandardKey.Open)
+        open_file = self.command("Open…", self.open_document, QKeySequence.StandardKey.Open)
         self.save_action = self.command("Save", self.save, QKeySequence.StandardKey.Save, tip="Save (Ctrl+S)")
         save_as = self.command("Save As…", lambda: self.save(as_new=True), QKeySequence.StandardKey.SaveAs)
         import_art = self.command("Import…", self.import_art, "Ctrl+Shift+O", tip="Import… (Ctrl+Shift+O)")
@@ -1841,13 +1875,13 @@ class Design(QWidget):
         footer.addWidget(self.zoom)
         self.trace_next_button = button("Trace and Bleed…", self.trace_next_sticker, primary=True)
         footer.addWidget(self.trace_next_button)
-        # As in Silhouette Studio, the Send switch sends the design; only a
+        # As in Silhouette Studio, choosing Send sends the design; only a
         # sticker sheet has a step of its own, its Print & Cut export.
         self.review_button = button("Export Print && Cut…", self.export_stickers, primary=True)
         footer.addWidget(self.review_button)
         # A design with nothing to print goes straight to Send for review.
-        self.cut_button = button("Review in Send", lambda: self.send_workspace.click(), primary=True)
-        self.cut_button.setToolTip("Open this design in Send to choose material and cut settings. (Ctrl+F2)")
+        self.cut_button = button("Review in Send", lambda: self.open_send(), primary=True)
+        self.cut_button.setToolTip("Open this design in the Send tab to choose material and cut settings. (Ctrl+F2)")
         footer.addWidget(self.cut_button)
         body.addWidget(footer_bar)
 
@@ -2362,8 +2396,27 @@ class Design(QWidget):
         notice.addWidget(self.dismiss_notice_button, 0, Qt.AlignmentFlag.AlignTop)
         self.notice_bar.hide()
         layout.addWidget(self.notice_bar)
-        layout.addWidget(self.canvas, 1)
+        # The canvas has a cell to itself, so a widget laid over it takes exactly its place.
+        self.canvas_area = QWidget()
+        cell = QGridLayout(self.canvas_area)
+        cell.setContentsMargins(0, 0, 0, 0)
+        cell.setSpacing(0)
+        cell.addWidget(self.canvas, 0, 0)
+        layout.addWidget(self.canvas_area, 1)
         return frame
+
+    def cover_canvas(self, widget):
+        """Lay a widget over the canvas, edge to edge: Send's preview. It starts hidden; showing and
+        hiding it moves nothing, the canvas under it included."""
+        widget.hide()
+        widget.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
+        self.canvas_area.layout().addWidget(widget, 0, 0)
+
+    def show_design(self):
+        """Leave the Send tab for the design, if Send is on view."""
+        self.dock.show_send(False)
+        if not self.dock.sending():
+            self.canvas.setFocus()
 
     def command(self, label, callback, shortcut=None, *, tip=""):
         action = QAction(label, self)
@@ -3593,7 +3646,7 @@ class Design(QWidget):
         # Cutter (their Machine; the main window adds it before View), View,
         # Window, Help. Keys follow Silhouette Studio where it has one, else
         # Illustrator.
-        files = self.menu_bar.addMenu("&File")
+        self.file_menu = files = self.menu_bar.addMenu("&File")
         files.addActions((new, open_file))
         self.recent_menu = files.addMenu("Open Recent")
         self.recent_menu.aboutToShow.connect(self.fill_recent_menu)
@@ -3727,8 +3780,11 @@ class Design(QWidget):
         command(view, "Grid Settings…", lambda: self.dock.open("grid"), "Ctrl+F4")
 
         self.window_menu = window = self.menu_bar.addMenu("&Window")
+        # Silhouette Studio's keys: Ctrl+Alt+D shows Design, Ctrl+F2 (or Ctrl+L) Send.
         window.addAction(self.command("Show or Hide Panels", self.toggle_panels, "F9"))
-        window.addAction(keyed(self.command("Switch to Send", self.send_workspace.click), "Ctrl+F2", "Ctrl+L"))
+        window.addSeparator()
+        window.addAction(keyed(self.command("Design", self.show_design), "Ctrl+Alt+D"))
+        window.addAction(keyed(self.command("Send", lambda: self.open_send()), "Ctrl+F2", "Ctrl+L"))
 
     def show_document(self):
         self.open_page_setup()
@@ -4311,6 +4367,8 @@ class Design(QWidget):
         self.loading = prev
         self.select(selection)
         self.load_layer_options()
+        if self.on_changed is not None:
+            self.on_changed()
 
     def sync_page(self):
         prev, self.loading = self.loading, True
@@ -4944,6 +5002,8 @@ class Design(QWidget):
         self.tool_hint.setToolTip(f"{tool.tooltip}\n{hint}" if hint != tool.hint else tool.tooltip)
 
     def change_tool(self):
+        if not self._restoring_ui and self.dock.sending():
+            self.dock.show_send(False)   # a tool is for the design, which Send's preview covers
         self.canvas.setFocus()
         self.canvas.cancel()
         self.canvas.polygon.clear()
@@ -5036,6 +5096,14 @@ class Design(QWidget):
         except importer.InkscapePageRequired as error:
             page, ok = QInputDialog.getInt(self, "Choose a Page", f"{error.kind} page", 1, 1, error.count)
             return importer.load(path, page=page) if ok else None
+
+    def open_document(self):
+        """File › Open…: a design to edit. While Send is on view it is Send's Open…, which also
+        takes a cut file for Send and a printed sheet."""
+        if self.dock.sending() and self.open_for_send is not None:
+            self.open_for_send()
+        else:
+            self.open_project()
 
     def open_project(self):
         self.finish_text()

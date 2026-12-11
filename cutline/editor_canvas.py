@@ -127,6 +127,8 @@ class DesignCanvas(Gtk.DrawingArea):
         self.zoom = 1.0
         self.pan = (0.0, 0.0)
         self.pointer = None
+        # Views that lie over this canvas with its camera (Send's preview): redrawn with it.
+        self.followers = []
         self.set_draw_func(self.draw)
         move = Gtk.GestureDrag(button=1)
         self.connect('resize', self.show_zoom)
@@ -161,6 +163,17 @@ class DesignCanvas(Gtk.DrawingArea):
         self.add_controller(scroll)
 
     RULER_BAND = 24
+
+    def queue_draw(self):
+        """Redraw, and with the canvas whatever lies over it: every change of zoom, pan, page or
+        mat comes through here, so a view sharing this camera never shows another."""
+        super().queue_draw()
+        for follower in self.followers:
+            follower.queue_draw()
+
+    def fit_rect(self, x, y, width, height):
+        """Fit a rectangle of the page's millimetres in the view: Send's Fit Preview."""
+        self._fit_box(x, y, width, height, pad_ratio=0.05)
 
     def track_pointer(self, _motion, x, y):
         self.pointer = (x, y)
@@ -262,6 +275,27 @@ class DesignCanvas(Gtk.DrawingArea):
         return (band + (width - band - w * scale) / 2 + self.pan[0],
                 band + (height - band - h * scale) / 2 + self.pan[1], scale)
 
+    def draw_sheet(self, cr, width, height, scale):
+        """The blank page, `width` × `height` mm at the origin of `cr`, on the cutting mat when
+        the mat is shown. Send's preview draws its sheet with this too, so what lies under a cut
+        preview is what lies under the design. Returns whether the mat, which carries the feed
+        arrow, was drawn."""
+        editor = self.editor
+        dark = Adw.StyleManager.get_default().get_dark()
+        mat = editor.mat_size if editor.show_mat.get_active() else None
+        if mat:
+            self.draw_mat(cr, *mat, scale, editor.show_mat_grid.get_active())
+        # Studio's Reveal Cutting Mat: the mat shows through the paper.
+        reveal = editor.reveal_mat.get_value() / 100 if mat and hasattr(editor, 'reveal_mat') else 0
+        cr.set_source_rgba(1, 1, 1, 1 - reveal)
+        cr.rectangle(0, 0, width, height)
+        cr.fill_preserve()
+        # The page's thin accent border, as the Craft apps draw it.
+        cr.set_source_rgb(*appearance.rgb(appearance.canvas_colors(dark)['page_border']))
+        cr.set_line_width(1.2 / scale)
+        cr.stroke()
+        return bool(mat)
+
     def draw(self, _area, cr, width, height):
         dark = Adw.StyleManager.get_default().get_dark()
         # The pasteboard follows the theme; the page, design and cut lines do not.
@@ -275,18 +309,7 @@ class DesignCanvas(Gtk.DrawingArea):
         cr.translate(x, y)
         cr.scale(scale, scale)
 
-        mat = editor.mat_size if editor.show_mat.get_active() else None
-        if mat:
-            self.draw_mat(cr, *mat, scale, editor.show_mat_grid.get_active())
-        # Studio's Reveal Cutting Mat: the mat shows through the paper.
-        reveal = editor.reveal_mat.get_value() / 100 if mat and hasattr(editor, 'reveal_mat') else 0
-        cr.set_source_rgba(1, 1, 1, 1 - reveal)
-        cr.rectangle(0, 0, w, h)
-        cr.fill_preserve()
-        # The page's thin accent border, as the Craft apps draw it.
-        cr.set_source_rgb(*appearance.rgb(appearance.canvas_colors(dark)['page_border']))
-        cr.set_line_width(1.2 / scale)
-        cr.stroke()
+        self.draw_sheet(cr, w, h, scale)
         if editor.print_border.get_active():
             margin = editor.print_margin.get_value()
             if 2 * margin < min(w, h):
@@ -539,8 +562,11 @@ class DesignCanvas(Gtk.DrawingArea):
             _grid(cr, width, height, max(25.4, 4/scale))
         draw_feed_arrow(cr, width, (0.32, 0.37, 0.41))
 
-    def draw_rulers(self, cr, view_w, view_h, origin_x, origin_y, scale, dark, unit='mm'):
+    def draw_rulers(self, cr, view_w, view_h, origin_x, origin_y, scale, dark, unit='mm', *, pointer=True):
+        """The edge rulers, on this canvas or on a view lying over it (Send's preview), which
+        passes `pointer=None`: the pointer's tick is this canvas's own."""
         band = self.RULER_BAND
+        pointer = self.pointer if pointer is True else pointer
         bg = (0.17, 0.19, 0.22) if dark else (0.94, 0.95, 0.97)
         page_bg = (0.21, 0.24, 0.28) if dark else (0.89, 0.91, 0.94)
         major_ink = (0.86, 0.88, 0.92, 0.76) if dark else (0.14, 0.16, 0.20, 0.76)
@@ -623,8 +649,8 @@ class DesignCanvas(Gtk.DrawingArea):
                 cr.show_text(f'{value:g}')
                 cr.restore()
 
-        if self.pointer is not None:
-            px, py = self.pointer
+        if pointer is not None:
+            px, py = pointer
             cr.set_source_rgb(0.30, 0.39, 0.68)
             if px >= band:
                 cr.move_to(round(px) + 0.5, 0)
