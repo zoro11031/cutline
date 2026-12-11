@@ -15,14 +15,14 @@ class TestDesktopHelp(unittest.TestCase):
         self.assertEqual(tuple(desktop_help.ANCHOR_LABELS), regmarks.ANCHORS)
         self.assertEqual(tuple(desktop_help.KERF_JOIN_LABELS), kerf.JOINS)
 
-    def test_a_glossary_search_keeps_matching_terms_in_their_sections(self):
-        self.assertEqual(desktop_help.glossary_sections(""), desktop_help.GLOSSARY)
-        found = desktop_help.glossary_sections("corner join")
-        self.assertEqual([(section, [term for term, _ in entries]) for section, entries in found],
-                         [("Blade", ["Kerf corner join"])])
-        self.assertEqual(desktop_help.glossary_sections("KERF CORNER JOIN"), found, "any case")
-        self.assertEqual(desktop_help.glossary_sections("no such term"), ())
-
+    def test_a_glossary_search_keeps_matching_terms_in_their_place(self):
+        self.assertEqual(desktop_help.glossary_tree(""), desktop_help.GLOSSARY)
+        found = desktop_help.glossary_tree("corner join")
+        groups = [group for node in found for group in desktop_help.glossary_groups(node)]
+        self.assertEqual([(path, [term for term, _ in terms]) for path, terms in groups],
+                         [(("Send", "More Cut Options", "Blade"), ["Kerf corner join"])])
+        self.assertEqual(desktop_help.glossary_tree("KERF CORNER JOIN"), found, "any case")
+        self.assertEqual(desktop_help.glossary_tree("no such term"), ())
 
 if __name__ == "__main__":
     unittest.main()
