@@ -12,7 +12,7 @@ from __future__ import annotations
 import math
 from pathlib import Path
 
-from . import editor_model, files, studio3_document
+from . import editor_model, files, regmarks, studio3_document
 from .studio3 import Studio3Error
 from .studio3_paths import Outline, Vertex
 
@@ -125,6 +125,20 @@ def mat_name(project):
     return name
 
 
+def studio3_marks(project):
+    """(marks for studio3_document.write_document, or None; a note, or "") for the design's registration marks.
+    Studio stores its default three-mark pattern with an inset per side, an arm length and a thickness."""
+    registration = project.registration
+    if registration is None:
+        return None, ""
+    if registration.pattern != regmarks.THREE or not registration.card_maker_shape:
+        return None, ("Registration marks are not saved: Studio's file holds only the three-mark pattern with "
+                      "a 5 mm square. Turn them on in Studio's Page Setup.")
+    marks = registration.on_page(project.width, project.height)
+    insets = marks.insets_mm or (marks.inset_mm,) * 4
+    return (*insets, marks.length_mm, marks.thickness_mm), ""
+
+
 def document(project):
     """(bytes of a .studio3 document, notes on what it leaves out). Raises ExportError when it cannot be written."""
     shapes, styles, cut_by_color = [], [], {}
@@ -143,14 +157,13 @@ def document(project):
         styles.append(studio3_document.Style(line, max(0.0, shape.line_width_mm), _rgba(shape.fill, None), cut))
     if not shapes:
         raise ExportError("Nothing to save: the design has no visible objects on a layer that cuts.")
+    marks, mark_note = studio3_marks(project)
     try:
         data = studio3_document.write_document(shapes, page_mm=(project.width, project.height),
-                                               mat=mat_name(project), styles=styles)
+                                               mat=mat_name(project), styles=styles, marks=marks)
     except Studio3Error as error:
         raise ExportError(str(error)) from error
-    notes = []
-    if project.registration is not None:
-        notes.append("Registration marks are not saved; turn them on in Studio's Page Setup.")
+    notes = [mark_note] if mark_note else []
     if any(shape.kind in ("Text", "Sticker") or shape.gradient or shape.pattern for _, shape in chosen):
         notes.append("Text is saved as outlines, and images and pattern or gradient fills are left out.")
     if project.layers or any(shape.layer.strip() for _, shape in chosen):

@@ -201,6 +201,12 @@ The same values repeat in the page-setup copies. Card Maker's templates carry ma
 mm, thickness 0.991 mm, and arm lengths that match Cutline's Card Maker layout table (8.026 mm Letter, 9.398
 mm A4). Cutline reads these for Send and for Design's Page Setup, and refuses Inverted marks and other kinds.
 
+Copies 1 and 2 hold the same values. Copy 3, which holds the mat, adds the mat's extra width to the right inset
+and its extra height to the bottom one: 15.875 mm insets on a landscape Letter page on the 12x12 mat are stored
+there as 15.875, 15.875, 41.275 and 104.775 mm, in all ten saves. The writer turns the marks on in all three
+copies the same way (2026-12-11), from Page Setup's three-mark pattern, and leaves the kind and the field at
++0x25 as the template has them. Studio has not yet opened a document with marks Cutline wrote.
+
 ## Placed images (Studio 5.0.556.1, 2026-12-10)
 
 Read from saves of a merged 200 x 100 PNG, then moved, resized, flipped, and saved beside a rectangle.
@@ -223,5 +229,6 @@ turned and flipped as saved, and leaves out a slanted one (axes not at right ang
 - The cutter preview (section 0x28) and the PNG thumbnail match Studio's placement and
   style but not its pixels.
 - Every shape takes the template's layer and its material, action and tool settings; line color,
-  width, fill and cut on/off come from its Style. Text, images and registration marks are not written.
+  width, fill and cut on/off come from its Style. Text and images are not written; registration marks are
+  written only in the three-mark pattern with Card Maker's 5 mm square.
 - Only Studio 5.0.414 was studied, and no written document has been cut on a cutter.

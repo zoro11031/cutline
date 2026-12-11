@@ -87,11 +87,52 @@ class TestStyles(unittest.TestCase):
         self.assertEqual(len(written), 1)
 
     def test_notes_say_what_is_left_out(self):
-        reg = em.Registration(10, 20, 1, "three")
+        reg = em.Registration(10, 20, 1, "four")
         _, notes = export.document(project(em.Shape("Rectangle", 20, 20, 30, 30, layer="Die"),
                                            registration=reg, layers=(em.Layer("Die"),)))
-        self.assertTrue(any("Registration marks" in note for note in notes))
+        self.assertTrue(any("Registration marks are not saved" in note for note in notes))
         self.assertTrue(any("Layers" in note for note in notes))
+
+
+class TestRegistrationMarks(unittest.TestCase):
+    """Studio's Print & Cut marks, written where Studio 5.0.556.1 saves them (2026-12-10)."""
+
+    def test_the_marks_are_written_and_read_back_with_each_side_s_inset(self):
+        from cutline import studio3_paths
+        reg = em.Registration(10, 18, 0.75, "three", insets_mm=(12.0, 9.5, 10.0, 11.0))
+        data, notes = export.document(project(em.Shape("Rectangle", 40, 40, 30, 30), registration=reg))
+        self.assertFalse([note for note in notes if "Registration" in note])
+        read = studio3_paths.load_registration(data)
+        self.assertEqual((read.insets_mm, read.length_mm, read.thickness_mm, read.inverted),
+                         ((12.0, 9.5, 10.0, 11.0), 18.0, 0.75, False))
+        drawing = importer.load_studio3("written.studio3", data=data)
+        self.assertEqual(em.document_registration(drawing)[0].insets_mm, (12.0, 9.5, 10.0, 11.0))
+
+    def test_the_mat_copy_adds_the_mat_s_margin_to_the_right_and_bottom_insets(self):
+        import struct
+        reg = em.Registration(10, 20, 0.5, "three")
+        letter = project(em.Shape("Rectangle", 40, 40, 30, 30), registration=reg)
+        data, _ = export.document(letter)
+        copies = studio3_document._page_copies(bytearray(data))
+        insets = [struct.unpack_from("<4f", data, n - 0x31 + studio3_document.REG_FROM_SIZE["insets"])
+                  for n in copies]
+        mat_w, mat_h = studio3_document.MATS[export.mat_name(letter)]
+        self.assertEqual(insets[0], insets[1])
+        self.assertEqual([round(v, 3) for v in insets[2]],
+                         [10.0, 10.0, round(10 + mat_w - letter.width, 3), round(10 + mat_h - letter.height, 3)])
+
+    def test_without_marks_they_stay_off(self):
+        from cutline import studio3_paths
+        data, _ = export.document(project(em.Shape("Rectangle", 40, 40, 30, 30)))
+        self.assertIsNone(studio3_paths.load_registration(data))
+
+    def test_marks_studio_cannot_hold_are_left_off_with_a_note(self):
+        from cutline import studio3_paths
+        for reg in (em.Registration(10, 20, 0.5, "four"), em.Registration(10, 20, 0.5, "three", square_mm=6.0)):
+            with self.subTest(reg=reg):
+                data, notes = export.document(project(em.Shape("Rectangle", 40, 40, 30, 30), registration=reg))
+                self.assertIsNone(studio3_paths.load_registration(data))
+                self.assertTrue(any("Registration marks are not saved" in note for note in notes))
 
 
 class TestMats(unittest.TestCase):
