@@ -50,19 +50,37 @@ KERF_JOIN_LABELS = {"miter": "Miter", "round": "Round", "bevel": "Bevel"}
 
 
 
-def glossary_sections(query=""):
-    """The glossary's sections, each with the terms whose name or text contains `query`
-    (any case); sections with no such term are left out. An empty query keeps everything."""
+def glossary_is_group(node):
+    """True for a group of settings, whose children are (term, text) pairs; False for a chapter."""
+    return isinstance(node[1][0][1], str)
+
+
+def glossary_tree(query=""):
+    """The glossary with only the terms whose name or text contains every word of `query`
+    (any case). Chapters and groups left with no term are dropped. An empty query keeps all."""
     words = query.casefold().split()
     if not words:
         return GLOSSARY
-    found = []
-    for section, entries in GLOSSARY:
-        kept = tuple((term, text) for term, text in entries
-                     if all(word in f"{term} {text}".casefold() for word in words))
-        if kept:
-            found.append((section, kept))
-    return tuple(found)
+
+    def keep(node):
+        title, children = node
+        if glossary_is_group(node):
+            kept = tuple((term, text) for term, text in children
+                         if all(word in f"{term} {text}".casefold() for word in words))
+        else:
+            kept = tuple(child for child in map(keep, children) if child)
+        return (title, kept) if kept else None
+
+    return tuple(node for node in map(keep, GLOSSARY) if node)
+
+
+def glossary_groups(node, path=()):
+    """Every group of settings at or under `node`, as (path of titles, terms), in order."""
+    path = (*path, node[0])
+    if glossary_is_group(node):
+        return ((path, node[1]),)
+    return tuple(group for child in node[1] for group in glossary_groups(child, path))
+
 
 WEED_VISIBILITY_HELP = "Auto shows them only for artwork and designs."
 CONNECTION_HELP = "Automatic finds USB and Bluetooth cutters."
@@ -252,288 +270,401 @@ MACHINE_CALIBRATION = {
 
 
 GLOSSARY_TITLE = "Glossary"
-# Help > Glossary: every setting in Send and Design, grouped by what it acts on (the blade, the
-# material, the page, an object, the view), not by the panel it sits in. Terms use the names the
-# controls show; a term is named once within its section.
+# Help > Glossary, set out like a manual: the Send and Design tabs, then the pages, panels and
+# windows in each, then the groups of settings as they appear there. A node is (title, children);
+# a group's children are (term, text) pairs. Terms use the names the controls show.
 GLOSSARY = (
-    ("Blade", (
-        ("Tool Holder", "Chooses which of the cutter's two slots these settings are for. Holder 1 is on the left."),
-        ("Blade", "Shows the tool in that holder. Cutline detects it when the cutter connects. If the "
-                  "detection is wrong, choose the tool here."),
-        ("Blade depth", "Sets how far the tip of an AutoBlade sticks out, from 1 to 10. Manual leaves the "
-                        "depth that was set by hand on the blade."),
-        ("Tool Offset", "Sets how far the blade tip sits behind the center of the holder. The cutter uses it to "
-                        "steer the blade around corners. Use 0.9 mm for a standard blade and 0 for a pen."),
-        ("Kerf", KERF_HELP["kerf"]),
-        ("Blade kerf", KERF_HELP["blade_kerf"]),
-        ("Kerf corner join", KERF_HELP["kerf_join"]),
-        ("Kerf corner limit", KERF_HELP["kerf_limit"]),
+    ("Send", (
+        ("Card Layout", (
+            ("Media and Cards", (
+                ("Layout preset", "A saved set of the sheet, orientation, card size and mark settings. Custom "
+                                  "keeps the values as they are."),
+                ("Sheet", "Sets the paper size."),
+                ("Orientation", "Sets portrait or landscape. Best fit chooses the one that holds more cards."),
+                ("Card size", "Sets the size of each card on the sheet."),
+            )),
+            ("Cut Layout", (
+                ("Layout engine", "Sets how cards are placed. Silhouette Card Maker places them as Card Maker "
+                                  "does, so the cuts match its PDFs. Centered grid centers the cards on the sheet."),
+                ("Cut mode", "Sets the cut around each card. Rounded and Square cut each card on its own. "
+                             "Cross-cuts cuts straight lines across the whole sheet between rows and columns."),
+                ("Corner radius", "Sets how round each card's corners are cut when Cut mode is Rounded."),
+                ("Line color", "Cuts only the paths of one color from an opened cut file. All colors cuts every "
+                               "path."),
+            )),
+            ("Registration Marks", (
+                ("Pattern", "Sets how many marks are printed: three, or four."),
+                ("Inset", "Sets how far the marks sit from the edge of the sheet."),
+                ("Separate insets", "Sets a different inset for each side of the sheet: Left, Top, Right and "
+                                    "Bottom."),
+                ("Arm length", "Sets the length of each arm of the L-shaped marks. Auto fits the marks around "
+                               "the cards."),
+                ("Thickness", "Sets the width of the printed mark lines."),
+                ("Bleed", "Sets how far the artwork extends past each card edge."),
+                ("Skip slots", "Leaves the listed card slots uncut. Slots are numbered from 0 at the top left, "
+                               "separated by commas."),
+            )),
+        )),
+        ("Printed Sheet", (
+            ("Print File", (
+                ("PDF page", "Sets which page of the printed PDF the cut is matched to."),
+                ("Measurement resolution", "Sets the resolution, in pixels per inch, at which Check PDF Marks "
+                                           "reads the PDF. A higher value measures more finely and takes longer."),
+            )),
+        )),
+        ("Cut Job", (
+            ("Cutter", (
+                ("Cutter model", "Sets the cutter model. Auto Detect uses the model the connected cutter "
+                                 "reports."),
+                ("Selected cutter", "Chooses which connected cutter receives the job."),
+            )),
+            ("Send By", (
+                ("Mode", "Sets how the job is split into groups that each get their own settings. Standard "
+                         "cuts everything with the current settings. Line groups paths by line color, Fill by "
+                         "fill color, and Layer by layer."),
+                ("Send this group", "Includes the group in the job. Turn it off to leave the group uncut."),
+                ("Preset", "Sets the material settings the group is cut with."),
+                ("Tool holder", "Sets which holder cuts the group. Use preset takes the holder from the preset."),
+                ("Send order", "Sets when the group is cut. Group 1 is cut first."),
+            )),
+            ("Cut Settings", (
+                ("Tool Holder", "Chooses which of the cutter's two slots these settings are for. Holder 1 is on "
+                                "the left."),
+                ("Blade", "Shows the tool in that holder. Cutline detects it when the cutter connects. If the "
+                          "detection is wrong, choose the tool here."),
+                ("Material", "A saved set of Force, Speed, Passes and the other cut settings for one kind of "
+                             "paper, card or vinyl."),
+                ("Tested on this stock", "Marks the material as tested on this cutter. This stops the warning "
+                                         "about an untested material."),
+                ("Force", "Sets how hard the blade presses. With too little force the shape stays attached. "
+                          "With too much, the blade scores the mat and can tear coated stock."),
+                ("Speed", "Sets how fast the blade moves. A slower speed cuts thick or delicate stock more "
+                          "cleanly."),
+                ("Passes", "Sets how many times the blade goes over every cut. Thick card often needs 2 to 4 "
+                           "passes."),
+                ("Lighter first passes", "Cuts the first passes with less force and speed than the rest. This "
+                                         "scores a coating or laminate before the blade cuts through it."),
+                ("Light passes", "Sets how many of the passes are cut lighter."),
+                ("Light force", "Sets the force of the lighter passes. Same as Force uses Force."),
+                ("Light speed", "Sets the speed of the lighter passes. Same as Speed uses Speed."),
+                ("Blade depth", "Sets how far the tip of an AutoBlade sticks out, from 1 to 10. Manual leaves "
+                                "the depth that was set by hand on the blade."),
+                ("Line Segment Overcut", "Lifts the blade at sharp corners and lowers it again facing the new "
+                                         "direction, so the blade does not twist in the material. This makes "
+                                         "cleaner corners on thick card."),
+                ("Track Enhancing", "Rolls the sheet back and forth before the cut so the rollers grip it. "
+                                    "This stops the sheet from slipping between passes."),
+            )),
+            ("Registration", (
+                ("Scan for printed marks", "The cutter reads the marks printed on the sheet and lines up the "
+                                           "cuts with the print."),
+                ("Find marks automatically", "The cutter looks for the first mark by itself. Turn it off to "
+                                             "move the blade over the first mark yourself before the scan."),
+            )),
+        )),
+        ("More Cut Options", (
+            ("Blade", (
+                ("Acceleration", "Sets how quickly the cutter speeds up and slows down. A lower value is gentler "
+                                 "on delicate or loosely held material. Auto uses the value saved with the "
+                                 "material."),
+                ("Tool Offset", "Sets how far the blade tip sits behind the center of the holder. The cutter "
+                                "uses it to steer the blade around corners. Use 0.9 mm for a standard blade and "
+                                "0 for a pen."),
+                ("Kerf", KERF_HELP["kerf"]),
+                ("Blade kerf", KERF_HELP["blade_kerf"]),
+                ("Kerf corner join", KERF_HELP["kerf_join"]),
+                ("Kerf corner limit", KERF_HELP["kerf_limit"]),
+            )),
+            ("Overcut", (
+                ("Software Overcut", "Starts the cut of each closed shape 0.1 mm early and ends it 0.1 mm late. "
+                                     "The shape then comes free at the point where its cut begins and ends."),
+                ("Point Overcut", "Makes the cutter run each straight cut a little past its corners."),
+                ("Start Point Overcut", "Sets how far before its corner each straight cut starts."),
+                ("End Point Overcut", "Sets how far past its corner each straight cut ends."),
+                ("Seam Overcut", "Keeps cutting along the outline of each closed shape for this distance past "
+                                 "where the cut started, so that part is cut twice. Use it when shapes stay "
+                                 "attached at one spot."),
+            )),
+            ("Cut Order", (
+                ("Cut Order Sorting", "Sets the order in which shapes are cut. No Sort cuts them in the order "
+                                      "they were drawn. Maximize Speed shortens the travel between shapes. "
+                                      "Minimize Roller Movement works down the sheet, so the sheet moves in one "
+                                      "direction."),
+                ("Sort Interior Contours First", "Cuts holes and inner shapes before the outline around them, so "
+                                                 "the piece is still held while its inside is cut."),
+                ("Delicate Media Path", "Also changes the direction of every second closed cut, which keeps "
+                                        "thin material from shifting."),
+                ("Pass order", "Applies when there is more than one pass. Repeat the sheet cuts every shape "
+                               "once and then starts again. Finish each path cuts all the passes of one shape "
+                               "before the next."),
+                ("Alternate pass direction", "Cuts every second pass in the opposite direction."),
+            )),
+            ("Feed and Mat", (
+                ("Cutting mat", "Sets the mat the sheet is on. Automatic chooses a mat from the page size. "
+                                "Choose No cutting mat for backed material that goes into the cutter without a "
+                                "mat."),
+                ("After cutting", "Sets where the sheet goes when the cut is done. Feed the sheet out moves it "
+                                  "out by the Feed Distance past the last cut. Return to start moves it back to "
+                                  "where it began."),
+                ("Feed Distance", "Sets how far past the last cut the sheet is fed out."),
+            )),
+            ("Weed Settings", (
+                ("Weeding", "Weeding is peeling the waste away after you cut vinyl or stickers. These settings "
+                            "add cuts in the waste to make that easier."),
+                ("Show Weed Settings", "Sets when Weed Border Padding and Weed Lines appear. Auto shows them for "
+                                       "imported artwork and designs. Always and Never override that."),
+                ("Weed Border Padding", "Cuts a rectangle this far around the whole design, so the waste comes "
+                                        "away in one piece. A value of 0 cuts no rectangle."),
+                ("Weed Lines", "Cuts straight lines through the waste between shapes, so the waste peels off "
+                               "in strips."),
+            )),
+            ("Connection", (
+                ("Connection method", "Sets how Cutline reaches the cutter. Automatic finds USB and Bluetooth "
+                                      "cutters. A Bluetooth method connects to the cutter named in Bluetooth "
+                                      "identifier."),
+                ("Bluetooth identifier", "The address or name of the Bluetooth cutter to connect to."),
+                ("Channel", "The Bluetooth Classic channel. Cutters usually use channel 1."),
+            )),
+        )),
+        ("Dial In a Material", (
+            ("Test Spot", (
+                ("Test shape", "Sets the shape that is cut. Changing it after a cut moves to a fresh spot."),
+                ("Sample size", "Sets the size of the test shape."),
+                ("Test spot", "Chooses the spot on the sheet to cut. You can also click a spot in the preview."),
+                ("Cut Settings A and B", "Two sets of Force, Speed and Blade depth to compare on one spot."),
+                ("Cut with", "Sets whether the next pass uses Cut Settings A or B."),
+                ("Passes to cut", "Sets how many passes are cut on the spot in one run."),
+            )),
+            ("Test Options", (
+                ("Use Registration Marks", "Prints marks on the test sheet and scans them, so each test lands "
+                                           "on its printed spot."),
+                ("Optional symptom", "Describe what the test cut looks like to get advice on what to change."),
+            )),
+            ("Test-Cut Matrix", (
+                ("Force values", "The forces the matrix tries, separated by commas. Every force is cut at every "
+                                 "pass count."),
+                ("Pass counts", "The pass counts the matrix tries, separated by commas."),
+            )),
+        )),
+        ("Tool Path", (
+            ("Playback", (
+                ("Tool Path", TOOL_PATH_HELP["view"]),
+                ("Play", TOOL_PATH_HELP["play"]),
+                ("Playback speed", TOOL_PATH_HELP["speed"]),
+                ("Color tool path by", TOOL_PATH_HELP["color"]),
+                ("Travel", TOOL_PATH_HELP["travel"]),
+            )),
+        )),
+        ("Calibrate Cutter", (
+            ("Offset", (
+                ("X and Y", "How far to move the cuts onto the printed crosses. A positive X moves cuts right "
+                            "and a positive Y moves them down."),
+                ("Set exact total instead of adding", "Off adds the entered values to what the cutter already "
+                                                      "has. On replaces the stored values."),
+            )),
+            ("Distance", (
+                ("A to B and 1 to 2", "The measured distances between the cut slits. Both should be 200 mm. "
+                                      "Saving them corrects the cutter's distance scale."),
+            )),
+            ("Software Offset", (
+                ("Software offset", MACHINE_CALIBRATION["software_offset_hint"]),
+            )),
+        )),
     )),
-    ("Material", (
-        ("Material", "A saved set of Force, Speed, Passes and the other cut settings for one kind of paper, "
-                     "card or vinyl."),
-        ("Tested on this stock", "Marks the material as tested on this cutter. This stops the warning about an "
-                                 "untested material."),
-        ("Force", "Sets how hard the blade presses. With too little force the shape stays attached. With too "
-                  "much, the blade scores the mat and can tear coated stock."),
-        ("Speed", "Sets how fast the blade moves. A slower speed cuts thick or delicate stock more cleanly."),
-        ("Acceleration", "Sets how quickly the cutter speeds up and slows down. A lower value is gentler on "
-                         "delicate or loosely held material. Auto uses the value saved with the material."),
-        ("Passes", "Sets how many times the blade goes over every cut. Thick card often needs 2 to 4 passes."),
-        ("Lighter first passes", "Cuts the first passes with less force and speed than the rest. This scores "
-                                 "a coating or laminate before the blade cuts through it."),
-        ("Light passes", "Sets how many of the passes are cut lighter."),
-        ("Light force", "Sets the force of the lighter passes. Same as Force uses Force."),
-        ("Light speed", "Sets the speed of the lighter passes. Same as Speed uses Speed."),
-    )),
-    ("Overcut", (
-        ("Line Segment Overcut", "Lifts the blade at sharp corners and lowers it again facing the new direction, "
-                                 "so the blade does not twist in the material. This makes cleaner corners on "
-                                 "thick card."),
-        ("Point Overcut", "Makes the cutter run each straight cut a little past its corners."),
-        ("Start Point Overcut", "Sets how far before its corner each straight cut starts."),
-        ("End Point Overcut", "Sets how far past its corner each straight cut ends."),
-        ("Software Overcut", "Starts the cut of each closed shape 0.1 mm early and ends it 0.1 mm late. The shape "
-                             "then comes free at the point where its cut begins and ends."),
-        ("Seam Overcut", "Keeps cutting along the outline of each closed shape for this distance past where the "
-                         "cut started, so that part is cut twice. Use it when shapes stay attached at one spot."),
-    )),
-    ("Cut Order", (
-        ("Cut Order Sorting", "Sets the order in which shapes are cut. No Sort cuts them in the order they were "
-                              "drawn. Maximize Speed shortens the travel between shapes. Minimize Roller "
-                              "Movement works down the sheet, so the sheet moves in one direction."),
-        ("Sort Interior Contours First", "Cuts holes and inner shapes before the outline around them, so the "
-                                         "piece is still held while its inside is cut."),
-        ("Delicate Media Path", "Also changes the direction of every second closed cut, which keeps thin "
-                                "material from shifting."),
-        ("Pass order", "Applies when there is more than one pass. Repeat the sheet cuts every shape once and "
-                       "then starts again. Finish each path cuts all the passes of one shape before the next."),
-        ("Alternate pass direction", "Cuts every second pass in the opposite direction."),
-    )),
-    ("Page and Mat", (
-        ("Sheet", "Sets the paper size. Design names it Size. Custom uses the Width and Height below it."),
-        ("Orientation", "Sets portrait or landscape. Best fit chooses the one that holds more cards."),
-        ("Width and Height", "Set the size of a custom page."),
-        ("Rotate objects with page", DESIGN_HELP["rotate_objects"]),
-        ("Cutting mat", "Sets the mat the sheet is on. Automatic chooses a mat from the page size. Choose No "
-                        "cutting mat for backed material that goes into the cutter without a mat."),
-        ("Reveal cutting mat", "Makes the page partly see-through in Design, so the mat shows under it."),
-        ("Print margin", "Sets the margin your printer cannot print in. Print border shows it on the page."),
-        ("Track Enhancing", "Rolls the sheet back and forth before the cut so the rollers grip it. This stops "
-                            "the sheet from slipping between passes."),
-        ("After cutting", "Sets where the sheet goes when the cut is done. Feed the sheet out moves it out by the "
-                          "Feed Distance past the last cut. Return to start moves it back to where it began."),
-        ("Feed Distance", "Sets how far past the last cut the sheet is fed out."),
-    )),
-    ("Registration Marks", (
-        ("Add registration marks", "Prints marks at the corners of the sheet, which the cutter scans to line up "
-                                   "the cuts with the print."),
-        ("Scan for printed marks", "The cutter reads the marks printed on the sheet and lines up the cuts with "
-                                   "the print."),
-        ("Find marks automatically", "The cutter looks for the first mark by itself. Turn it off to move the "
-                                     "blade over the first mark yourself before the scan."),
-        ("Pattern", "Sets how many marks are printed: three, or four."),
-        ("Inset", "Sets how far the marks sit from the edge of the sheet."),
-        ("Separate insets", "Sets a different inset for each side of the sheet: Left, Top, Right and Bottom."),
-        ("Length", "Sets the length of each arm of the L-shaped marks. Send names it Arm length. Auto fits the "
-                   "marks around the cards."),
-        ("Thickness", "Sets the width of the printed mark lines."),
-        ("Square", PAGE_HELP["mark_square_mm"]),
-        ("L marks at the inset", PAGE_HELP["mark_anchor"]),
-        ("PDF page", "Sets which page of the printed PDF the cut is matched to."),
-        ("Measurement resolution", "Sets the resolution, in pixels per inch, at which Check PDF Marks reads the "
-                                   "PDF. A higher value measures more finely and takes longer."),
-    )),
-    ("Weeding", (
-        ("Weeding", "Weeding is peeling the waste away after you cut vinyl or stickers. These settings add cuts "
-                    "in the waste to make that easier."),
-        ("Show Weed Settings", "Sets when Weed Border Padding and Weed Lines appear. Auto shows them for imported "
-                               "artwork and designs. Always and Never override that."),
-        ("Weed Border Padding", "Cuts a rectangle this far around the whole design, so the waste comes away in "
-                                "one piece. A value of 0 cuts no rectangle."),
-        ("Weed Lines", "Cuts straight lines through the waste between shapes, so the waste peels off in strips."),
-    )),
-    ("Card Layout", (
-        ("Layout preset", "A saved set of the sheet, orientation, card size and mark settings. Custom keeps the "
-                          "values as they are."),
-        ("Card size", "Sets the size of each card on the sheet."),
-        ("Layout engine", "Sets how cards are placed. Silhouette Card Maker places them as Card Maker does, so "
-                          "the cuts match its PDFs. Centered grid centers the cards on the sheet."),
-        ("Cut mode", "Sets the cut around each card. Rounded and Square cut each card on its own. Cross-cuts cuts "
-                     "straight lines across the whole sheet between rows and columns."),
-        ("Corner radius", "Sets how round each card's corners are cut when Cut mode is Rounded."),
-        ("Line color", "Cuts only the paths of one color from an opened cut file. All colors cuts every path."),
-        ("Bleed", "Sets how far the artwork extends past each card edge."),
-        ("Skip slots", "Leaves the listed card slots uncut. Slots are numbered from 0 at the top left, separated "
-                       "by commas."),
-    )),
-    ("Cutter and Connection", (
-        ("Cutter model", "Sets the cutter model. Auto Detect uses the model the connected cutter reports."),
-        ("Selected cutter", "Chooses which connected cutter receives the job."),
-        ("Connection method", "Sets how Cutline reaches the cutter. Automatic finds USB and Bluetooth cutters. A "
-                              "Bluetooth method connects to the cutter named in Bluetooth identifier."),
-        ("Bluetooth identifier", "The address or name of the Bluetooth cutter to connect to."),
-        ("Channel", "The Bluetooth Classic channel. Cutters usually use channel 1."),
-    )),
-    ("Cut Groups", (
-        ("Mode", "Sets how the job is split into groups that each get their own settings. Standard cuts "
-                 "everything with the current settings. Line groups paths by line color, Fill by fill color, and "
-                 "Layer by layer."),
-        ("Send this group", "Includes the group in the job. Turn it off to leave the group uncut."),
-        ("Preset", "Sets the material settings the group is cut with."),
-        ("Tool holder", "Sets which holder cuts the group. Use preset takes the holder from the preset."),
-        ("Send order", "Sets when the group is cut. Group 1 is cut first."),
-    )),
-    ("Layers", (
-        ("Name", "The layer's name, shown in the Layers panel and as its cut group in Send."),
-        ("Layer color", "The color the layer is marked with in the Layers panel."),
-        ("Layer material", "Sets the material the layer's objects are cut with. Send's current settings uses "
-                           "whatever Cut Settings shows when the job is sent."),
-        ("Layer tool holder", "Sets which holder cuts the layer. The material's uses the holder saved with the "
-                              "material."),
-        ("Cut this layer", "Includes the layer's objects in the cut."),
-        ("Lock this layer", "Stops the layer's objects from being changed."),
-        ("Cut Edge", LAYER_HELP["cut_edge"]),
-        ("Pause after cutting", LAYER_HELP["pause_after"]),
-        ("Layer overrides", "Force, Speed, Blade depth and Passes. A ticked value is used for this layer in "
-                            "place of the material's."),
-    )),
-    ("Objects", (
-        ("Action", "Sets what the cutter does with the object. Cut cuts through. Score is sent as its own group, "
-                   "so it can use lighter settings that mark the material without cutting through. None leaves "
-                   "the object out of the cut."),
-        ("Layer", DESIGN_HELP["object_layer"]),
-        ("Line color", "Sets the color of the object's outline. Send can group cuts by line color."),
-        ("Line style", "Sets a solid or dashed outline. Dashed styles cut as separate dashes."),
-        ("Line width", "Sets how thick the outline prints. Hairline is the thinnest line."),
-        ("Fill color", "Sets the color inside the object. Fills print on the Print & Cut sheet."),
-        ("Fill type", "Sets a solid color, a gradient from the fill color to the End color, or a tiled pattern "
-                      "image."),
-        ("End color", "Sets the color a gradient ends at."),
-        ("Angle", "Sets the direction of a gradient, in degrees."),
-        ("Tile width", "Sets the width of one tile of a pattern fill."),
-        ("Shadow", "Adds a copy of the object in one color, offset and printed under it. A shadow is never cut."),
-        ("X offset and Y offset", "Set how far the shadow sits from the object."),
-        ("Shadow color", "Sets the color of the shadow."),
-        ("Opacity", "Sets how solid the shadow is. 100 % hides what is under it."),
-        ("Corner radius", "Sets how round a rectangle's corners are."),
-    )),
-    ("Text", (
-        ("Font", "Sets the typeface. Bold and Italic use that font's bold and italic styles."),
-        ("Justification", "Lines up the lines of text on the left, the center or the right."),
-        ("Size", "Sets the text height in points. 72 pt is about 25 mm."),
-        ("Character spacing", "Sets the space between letters, as a percentage of the normal spacing."),
-        ("Line spacing", "Sets the space between lines, as a percentage of the normal spacing."),
-        ("Box width", "Wraps the text onto a new line at this width. No wrap keeps each line as typed."),
-        ("Text to Path", "Sets the text along a line or shape. Select the text and the line, then choose Text "
-                         "to Path."),
-        ("Offset", "Moves text on a path off the line. A positive value lifts it above the line and a negative "
-                   "value drops it below."),
-        ("Start", "Sets how far along the path the text begins."),
-    )),
-    ("Images and Tracing", (
-        ("Brightness, Contrast, Saturation and Hue", "Change how a placed image looks and prints. The original "
-                                                     "image is kept, and tracing reads the original."),
-        ("Threshold", "Sets which parts of the image are traced. Pixels darker than this level are traced, so a "
-                      "higher value takes in lighter areas."),
-        ("High pass filter", "Traces the edges in the image, where the shade changes, in place of its dark areas."),
-        ("Scale (smoothing)", "Blurs the image before tracing. A higher value gives smoother outlines with less "
-                              "detail."),
-        ("Show trace preview", "Shows on the image the area that will be traced."),
-        ("Trace area", "Select Trace Area traces only the part of the image you drag over. Whole Image traces "
-                       "all of it."),
-        ("Trace from", "In Trace and Bleed, sets what marks the edge of a sticker: the image's transparency, its "
-                       "dark artwork, or its light artwork. Automatic chooses one."),
-        ("Include interior holes", "In Trace and Bleed, also cuts the holes inside the traced shape."),
-        ("Print bleed", "In Trace and Bleed, extends the printed image this far past the cut line, so a slightly "
-                        "shifted cut leaves no white edge."),
-    )),
-    ("Transform", (
-        ("Position", "Sets X and Y, the top left of the selection, measured from the top left of the page."),
-        ("Dimensions", "Sets W and H, the width and height of the selection."),
-        ("Lock aspect ratio", "Keeps width and height in proportion when either one changes."),
-        ("Rotation", "Sets the angle of the selection, in degrees."),
-        ("Reference point", "Sets the point of the selection that rotation turns about."),
-        ("Center of rotation", "Shows a crosshair you can drag. Rotations turn about it."),
-        ("Step", "Sets how far the arrow buttons move the selection."),
-        ("Move By", "Moves the selection by the X and Y distances entered."),
-        ("Rotate By", "Turns the selection by the angle entered."),
-        ("Scale", "Resizes the selection by the percentage entered. 100 % keeps its size."),
-        ("Shear", "Slants the selection by the Horizontal and Vertical angles."),
-    )),
-    ("Replicate", (
-        ("Method", "Sets how copies are placed: from a preset, in a grid, in a direction, or along a path."),
-        ("Preset", "A ready-made arrangement of copies, such as a row, a column or a page full."),
-        ("Spacing", "Sets the space a preset leaves between copies."),
-        ("Columns and Rows", "Set how many copies a grid has across and down."),
-        ("Column spacing and Row spacing", "Set the space between the copies of a grid."),
-        ("Copies", "Sets how many copies are made in a direction or along a path."),
-        ("Distance", "Sets the space between copies made in a direction."),
-        ("Direction", "Sets the direction copies are made in. 0° is to the right and 90° is down."),
-        ("Turn to follow the path", "Turns each copy placed on a path to match the path's direction there."),
-        ("Show preview", "Draws the result as a dashed outline before it is applied."),
-    )),
-    ("Offset and Nesting", (
-        ("Distance", "Sets how far an offset outline sits from the shape. A positive value draws it outside "
-                     "the shape and a negative value draws it inside."),
-        ("Corners", "Sets how an offset outline turns a corner. Corner keeps it sharp and Round rounds it."),
-        ("Nest in", "Sets where Nest packs the selection. Cut area uses the area the cutter can reach. Selected "
-                    "border uses the front-most selected shape."),
-        ("Rotations", "Sets the angles Nest may turn shapes by to fit them. None keeps them as they are."),
-        ("Padding", "Sets the space Nest leaves between shapes."),
-    )),
-    ("Drawing Tools", (
-        ("Action for new objects", "Sets the Action that new objects get: Cut, Score or None."),
-        ("Radius", "Sets the corner radius of new rectangles."),
-        ("Sides", "Sets how many sides a new polygon has."),
-        ("Eraser size", "Sets the width of the eraser."),
-        ("Scale Selection to Length", "Resizes the selection so the distance measured with the Measure tool "
-                                      "becomes the length you enter."),
-    )),
-    ("Grid and View", (
-        ("Paper Grid", "Shows a grid on the page."),
-        ("Grid spacing", "Sets the distance between the main grid lines."),
-        ("Divisions", "Sets how many parts each grid square is split into by fainter lines."),
-        ("Style", "Sets a square or isometric grid."),
-        ("Grid color", "Sets the color of the grid lines."),
-        ("Snap to grid", "Moves objects and points to the nearest grid line as you drag them."),
-        ("Smart snapping", "Lines up moving shapes with the edges and centers of nearby shapes."),
-        ("Mat Grid", "Shows the grid printed on the cutting mat."),
-        ("Rulers", "Shows rulers. Drag from a ruler to add a guide, and drag a guide back onto it to remove it."),
-        ("Guides", "Shows the guides on the page."),
-        ("Crosshairs", "Shows lines through the pointer across the whole page."),
-        ("Cutting Mat", "Shows the cutting mat around the page."),
-        ("Page Focus", "Hides the cutting mat and fits the view to the page."),
-        ("Print border", "Shows the print margin, the area your printer cannot reach."),
-        ("Cut border", "Shows the area the cutter can reach."),
-    )),
-    ("Tool Path", (
-        ("Tool Path", TOOL_PATH_HELP["view"]),
-        ("Play", TOOL_PATH_HELP["play"]),
-        ("Playback speed", TOOL_PATH_HELP["speed"]),
-        ("Color tool path by", TOOL_PATH_HELP["color"]),
-        ("Travel", TOOL_PATH_HELP["travel"]),
-    )),
-    ("Test Cuts", (
-        ("Test shape", "Sets the shape Dial In a Material cuts. Changing it after a cut moves to a fresh spot."),
-        ("Sample size", "Sets the size of the test shape."),
-        ("Test spot", "Chooses the spot on the sheet to cut. You can also click a spot in the preview."),
-        ("Cut Settings A and B", "Two sets of Force, Speed and Blade depth to compare on one spot."),
-        ("Cut with", "Sets whether the next pass uses Cut Settings A or B."),
-        ("Passes to cut", "Sets how many passes are cut on the spot in one run."),
-        ("Use Registration Marks", "Prints marks on the test sheet and scans them, so each test lands on its "
-                                   "printed spot."),
-        ("Optional symptom", "Describe what the test cut looks like to get advice on what to change."),
-        ("Force values", "The forces the Test-Cut Matrix tries, separated by commas. Every force is cut at every pass count."),
-        ("Pass counts", "The pass counts the Test-Cut Matrix tries, separated by commas."),
-    )),
-    ("Calibration", (
-        ("X and Y", "In Calibrate Cutter, how far to move the cuts onto the printed crosses. A positive X moves "
-                    "cuts right and a positive Y moves them down."),
-        ("Set exact total instead of adding", "Off adds the entered values to what the cutter already has. On "
-                                              "replaces the stored values."),
-        ("A to B and 1 to 2", "The measured distances between the cut slits. Both should be 200 mm. Saving them "
-                              "corrects the cutter's distance scale."),
-        ("Software offset", MACHINE_CALIBRATION["software_offset_hint"]),
+    ("Design", (
+        ("Page Setup", (
+            ("Media", (
+                ("Size", "Sets the paper size. Custom uses the Width and Height below it."),
+                ("Orientation", "Sets portrait or landscape."),
+                ("Rotate objects with page", DESIGN_HELP["rotate_objects"]),
+                ("Width and Height", "Set the size of a custom page."),
+                ("Cutting mat", "Sets the mat the page is shown on and cut from."),
+                ("Reveal cutting mat", "Makes the page partly see-through, so the mat shows under it."),
+            )),
+            ("Print", (
+                ("Print margin", "Sets the margin your printer cannot print in. Print border shows it on the "
+                                 "page."),
+            )),
+            ("Registration Marks", (
+                ("Add registration marks", "Prints marks at the corners of the sheet, which the cutter scans "
+                                           "to line up the cuts with the print."),
+                ("Pattern", "Sets how many marks are printed: three, or four."),
+                ("Inset", "Sets how far the marks sit from the edge of the sheet."),
+                ("Separate insets", "Sets a different inset for each side of the sheet: Left, Top, Right and "
+                                    "Bottom."),
+                ("Length", "Sets the length of each arm of the L-shaped marks."),
+                ("Thickness", "Sets the width of the printed mark lines."),
+                ("Square", PAGE_HELP["mark_square_mm"]),
+                ("L marks at the inset", PAGE_HELP["mark_anchor"]),
+            )),
+        )),
+        ("Layers", (
+            ("Layer Options", (
+                ("Name", "The layer's name, shown in the Layers panel and as its cut group in Send."),
+                ("Color", "The color the layer is marked with in the Layers panel."),
+                ("Material", "Sets the material the layer's objects are cut with. Send's current settings uses "
+                             "whatever Cut Settings shows when the job is sent."),
+                ("Tool Holder", "Sets which holder cuts the layer. The material's uses the holder saved with "
+                                "the material."),
+                ("Cut this layer", "Includes the layer's objects in the cut."),
+                ("Lock this layer", "Stops the layer's objects from being changed."),
+                ("Cut Edge", LAYER_HELP["cut_edge"]),
+                ("Pause after cutting", LAYER_HELP["pause_after"]),
+                ("Force, Speed, Blade depth and Passes", "A ticked value is used for this layer in place of "
+                                                         "the material's."),
+            )),
+        )),
+        ("Properties", (
+            ("Cutting", (
+                ("Action", "Sets what the cutter does with the object. Cut cuts through. Score is sent as its "
+                           "own group, so it can use lighter settings that mark the material without cutting "
+                           "through. None leaves the object out of the cut."),
+                ("Layer", DESIGN_HELP["object_layer"]),
+            )),
+            ("Line", (
+                ("Line color", "Sets the color of the object's outline. Send can group cuts by line color."),
+                ("Style", "Sets a solid or dashed outline. Dashed styles cut as separate dashes."),
+                ("Width", "Sets how thick the outline prints. Hairline is the thinnest line."),
+            )),
+            ("Fill", (
+                ("Fill color", "Sets the color inside the object. Fills print on the Print & Cut sheet."),
+                ("Fill type", "Sets a solid color, a gradient from the fill color to the End color, or a tiled "
+                              "pattern image."),
+                ("End color", "Sets the color a gradient ends at."),
+                ("Angle", "Sets the direction of a gradient, in degrees."),
+                ("Tile width", "Sets the width of one tile of a pattern fill."),
+            )),
+            ("Shadow", (
+                ("Shadow", "Adds a copy of the object in one color, offset and printed under it. A shadow is "
+                           "never cut."),
+                ("X offset and Y offset", "Set how far the shadow sits from the object."),
+                ("Color", "Sets the color of the shadow."),
+                ("Opacity", "Sets how solid the shadow is. 100 % hides what is under it."),
+            )),
+        )),
+        ("Text", (
+            ("Text Style", (
+                ("Font", "Sets the typeface. Bold and Italic use that font's bold and italic styles."),
+                ("Justification", "Lines up the lines of text on the left, the center or the right."),
+                ("Size", "Sets the text height in points. 72 pt is about 25 mm."),
+                ("Character spacing", "Sets the space between letters, as a percentage of the normal spacing."),
+                ("Line spacing", "Sets the space between lines, as a percentage of the normal spacing."),
+                ("Box width", "Wraps the text onto a new line at this width. No wrap keeps each line as typed."),
+            )),
+            ("Text to Path", (
+                ("Text to Path", "Sets the text along a line or shape. Select the text and the line, then "
+                                 "choose Text to Path."),
+                ("Offset", "Moves the text off the line. A positive value lifts it above the line and a "
+                           "negative value drops it below."),
+                ("Start", "Sets how far along the path the text begins."),
+            )),
+        )),
+        ("Images", (
+            ("Image Effects", (
+                ("Brightness, Contrast, Saturation and Hue", "Change how a placed image looks and prints. The "
+                                                             "original image is kept, and tracing reads the "
+                                                             "original."),
+            )),
+            ("Trace", (
+                ("Trace area", "Select Trace Area traces only the part of the image you drag over. Whole Image "
+                               "traces all of it."),
+                ("Threshold", "Sets which parts of the image are traced. Pixels darker than this level are "
+                              "traced, so a higher value takes in lighter areas."),
+                ("High pass filter", "Traces the edges in the image, where the shade changes, in place of its "
+                                     "dark areas."),
+                ("Scale (smoothing)", "Blurs the image before tracing. A higher value gives smoother outlines "
+                                      "with less detail."),
+                ("Show trace preview", "Shows on the image the area that will be traced."),
+            )),
+            ("Trace and Bleed", (
+                ("Trace from", "Sets what marks the edge of a sticker: the image's transparency, its dark "
+                               "artwork, or its light artwork. Automatic chooses one."),
+                ("Threshold", "Sets which parts of the image are traced. Pixels darker than this level are "
+                              "traced."),
+                ("Include interior holes", "Also cuts the holes inside the traced shape."),
+                ("Print bleed", "Extends the printed image this far past the cut line, so a slightly shifted "
+                                "cut leaves no white edge."),
+            )),
+        )),
+        ("Transform", (
+            ("Transform", (
+                ("Position", "Sets X and Y, the top left of the selection, measured from the top left of the "
+                             "page."),
+                ("Dimensions", "Sets W and H, the width and height of the selection."),
+                ("Corner radius", "Sets how round a rectangle's corners are."),
+                ("Lock aspect ratio", "Keeps width and height in proportion when either one changes."),
+                ("Rotation", "Sets the angle of the selection, in degrees."),
+                ("Reference point", "Sets the point of the selection that rotation turns about."),
+            )),
+            ("Advanced Transform", (
+                ("Step", "Sets how far the arrow buttons move the selection."),
+                ("Move By", "Moves the selection by the X and Y distances entered."),
+                ("Rotate By", "Turns the selection by the angle entered."),
+                ("Center of rotation", "Shows a crosshair you can drag. Rotations turn about it."),
+                ("Scale", "Resizes the selection by the percentage entered. 100 % keeps its size."),
+                ("Shear", "Slants the selection by the Horizontal and Vertical angles."),
+            )),
+        )),
+        ("Replicate, Offset and Nesting", (
+            ("Replicate", (
+                ("Method", "Sets how copies are placed: from a preset, in a grid, in a direction, or along a "
+                           "path."),
+                ("Preset", "A ready-made arrangement of copies, such as a row, a column or a page full."),
+                ("Spacing", "Sets the space a preset leaves between copies."),
+                ("Columns and Rows", "Set how many copies a grid has across and down."),
+                ("Column spacing and Row spacing", "Set the space between the copies of a grid."),
+                ("Copies", "Sets how many copies are made in a direction or along a path."),
+                ("Distance", "Sets the space between copies made in a direction."),
+                ("Direction", "Sets the direction copies are made in. 0° is to the right and 90° is down."),
+                ("Turn to follow the path", "Turns each copy placed on a path to match the path's direction "
+                                            "there."),
+                ("Show preview", "Draws the result as a dashed outline before it is applied."),
+            )),
+            ("Offset", (
+                ("Distance", "Sets how far the offset outline sits from the shape. A positive value draws it "
+                             "outside the shape and a negative value draws it inside."),
+                ("Corners", "Sets how the offset outline turns a corner. Corner keeps it sharp and Round "
+                            "rounds it."),
+            )),
+            ("Nesting", (
+                ("Nest in", "Sets where Nest packs the selection. Cut area uses the area the cutter can reach. "
+                            "Selected border uses the front-most selected shape."),
+                ("Rotations", "Sets the angles Nest may turn shapes by to fit them. None keeps them as they "
+                              "are."),
+                ("Padding", "Sets the space Nest leaves between shapes."),
+            )),
+        )),
+        ("Drawing Tools", (
+            ("Tool Options", (
+                ("Action", "Sets the Action that new objects get: Cut, Score or None."),
+                ("Radius", "Sets the corner radius of new rectangles."),
+                ("Sides", "Sets how many sides a new polygon has."),
+                ("Size", "Sets the width of the eraser."),
+                ("Scale Selection to Length", "Resizes the selection so the distance measured with the Measure "
+                                              "tool becomes the length you enter."),
+            )),
+        )),
+        ("Grid and View", (
+            ("Grid", (
+                ("Show grid", "Shows a grid on the page."),
+                ("Spacing", "Sets the distance between the main grid lines."),
+                ("Divisions", "Sets how many parts each grid square is split into by fainter lines."),
+                ("Style", "Sets a square or isometric grid."),
+                ("Color", "Sets the color of the grid lines."),
+                ("Snap to grid", "Moves objects and points to the nearest grid line as you drag them."),
+                ("Smart snapping", "Lines up moving shapes with the edges and centers of nearby shapes."),
+            )),
+            ("View", (
+                ("Mat Grid", "Shows the grid printed on the cutting mat."),
+                ("Rulers", "Shows rulers. Drag from a ruler to add a guide, and drag a guide back onto it to "
+                           "remove it."),
+                ("Guides", "Shows the guides on the page."),
+                ("Crosshairs", "Shows lines through the pointer across the whole page."),
+                ("Cutting mat", "Shows the cutting mat around the page."),
+                ("Page Focus", "Hides the cutting mat and fits the view to the page."),
+                ("Print border", "Shows the print margin, the area your printer cannot reach."),
+                ("Cut border", "Shows the area the cutter can reach."),
+            )),
+        )),
     )),
 )

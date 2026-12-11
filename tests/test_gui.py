@@ -1024,17 +1024,15 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertNotIn('What do these settings do?', labels, 'the glossary is only in the Help menu')
         glossary = win.show_glossary()
         self.assertIs(win.show_glossary(), glossary, 'one window, kept')
-        names = lambda: [row.get_child().get_label() for row in self.descendants(glossary.sections)
-                         if isinstance(row, gui.Gtk.ListBoxRow)]
-        self.assertEqual(names(), [section for section, _ in desktop_help.GLOSSARY])
-        glossary.sections.select_row(glossary.sections.get_row_at_index(names().index('Blade')))
-        self.assertEqual([section for section, _ in glossary.shown()], ['Blade'])
-        glossary.search.set_text('kerf')
-        glossary.show_matches('kerf')
-        self.assertEqual(names(), ['All matches', 'Blade'])
-        self.assertEqual([section for section, _ in glossary.shown()], ['Blade'])
+        self.assertEqual([titles[0] for titles in glossary.titles.values() if len(titles) == 1], ['Send', 'Design'])
+        glossary.select('Send', 'More Cut Options', 'Blade')
+        blade = ('Send', 'More Cut Options', 'Blade')
+        self.assertEqual([titles for titles, _ in glossary.shown()], [blade])
+        glossary.show_matches('corner join')
+        self.assertEqual([(titles, [term for term, _ in terms]) for titles, terms in glossary.shown()],
+                         [(blade, ['Kerf corner join'])])
         glossary.show_matches('no such term')
-        self.assertEqual((names(), glossary.shown()), ([], ()))
+        self.assertEqual((glossary.model.get_n_items(), glossary.shown()), (0, ()))
         glossary.dialog.force_close()
 
     def test_design_keeps_the_help_menu(self):

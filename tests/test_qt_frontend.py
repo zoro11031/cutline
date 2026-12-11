@@ -951,15 +951,16 @@ class TestQtFrontend(unittest.TestCase):
                          "the glossary is only in the Help menu")
         glossary = window.show_glossary()
         self.assertIs(window.show_glossary(), glossary, "one window, kept")
-        names = lambda: [glossary.sections.item(i).text() for i in range(glossary.sections.count())]
-        self.assertEqual(names(), [section for section, _ in desktop_help.GLOSSARY])
-        glossary.sections.setCurrentRow(names().index("Blade"))
-        self.assertEqual([section for section, _ in glossary.shown()], ["Blade"])
-        glossary.search.setText("kerf")
-        self.assertEqual(names(), ["All matches", "Blade"])
-        self.assertEqual([section for section, _ in glossary.shown()], ["Blade"])
+        tops = [glossary.contents.topLevelItem(i).text(0) for i in range(glossary.contents.topLevelItemCount())]
+        self.assertEqual(tops, ["Send", "Design"])
+        glossary.select("Send", "More Cut Options", "Blade")
+        blade = ("Send", "More Cut Options", "Blade")
+        self.assertEqual([titles for titles, _ in glossary.shown()], [blade])
+        glossary.search.setText("corner join")
+        self.assertEqual([(titles, [term for term, _ in terms]) for titles, terms in glossary.shown()],
+                         [(blade, ["Kerf corner join"])])
         glossary.search.setText("no such term")
-        self.assertEqual((names(), glossary.shown()), ([], ()))
+        self.assertEqual((glossary.contents.topLevelItemCount(), glossary.shown()), (0, ()))
         glossary.close()
 
     def test_design_keeps_the_help_menu(self):
