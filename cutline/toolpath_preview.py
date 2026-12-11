@@ -5,7 +5,12 @@ from, so the picture is of what the cutter is told: every cut in the order it
 is made, the tool-up travel between cuts, and the holder, force and speed
 each cut is made with.
 
-Playback follows distance. What a speed setting is in millimetres per second
+Point Overcut is the one thing drawn that is not a move in the stream: the
+stream carries it as a setting (FF) and the cutter makes the extra cuts itself.
+The view draws them from that setting, at the corners it takes the cutter to mean
+(ToolPath.overcuts).
+
+Playback follows distance. What a speed setting is in millimeters per second
 is disputed (docs/how-it-works.md, Materials and presets), so every move plays
 at one rate and the preview gives no time.
 """
@@ -25,6 +30,15 @@ PLAYBACK_MM_PER_S = 100.0
 PLAYBACK_SPEEDS = {0.25: "0.25×", 0.5: "0.5×", 1.0: "1×", 2.0: "2×", 4.0: "4×", 8.0: "8×", 16.0: "16×"}
 
 TRAVEL_COLOR = "#75808c"
+# Point Overcut's start and end extensions: a color no cut, travel or tool marker has. They are
+# tenths of a millimeter long, a pixel or two at the zoom the sheet opens at, so each corner they are
+# made at is ringed too, OVERCUT_RING_PX across the screen whatever the zoom.
+OVERCUT_COLOR = "#0b7285"
+OVERCUT_RING_PX = 4.0
+# The cutter overcuts "straight corners", not curves, and nothing in the stream says which
+# vertices it takes for corners. A curve arrives as short chords that turn a few degrees each,
+# so the view takes a turn of at least this much for a corner. It is this program's reading.
+OVERCUT_CORNER_DEGREES = 30.0
 PENDING_COLOR = "#bcc4cc"
 # The tool marker: a crosshair while the blade is down, a triangle pointing up while the tool is lifted.
 HEAD_COLOR = "#d6336c"
@@ -61,6 +75,8 @@ class Block:
     force: int | None
     speed: int | None
     depth: int | None = None
+    # Point Overcut's (start, end) extensions in mm; (0, 0) when it is off.
+    overcut_mm: tuple[float, float] = (0.0, 0.0)
 
     @property
     def label(self):
@@ -68,12 +84,14 @@ class Block:
         for name, value in (("force", self.force), ("speed", self.speed), ("depth", self.depth)):
             if value is not None:
                 parts.append(f"{name} {value}")
+        if any(self.overcut_mm):
+            parts.append("corner overcut {:g}+{:g} mm".format(*self.overcut_mm))
         return ", ".join(parts)
 
 
 @dataclasses.dataclass(frozen=True)
 class Move:
-    """One straight move in sheet millimetres."""
+    """One straight move in sheet millimeters."""
 
     start: tuple[float, float]
     end: tuple[float, float]
@@ -148,6 +166,51 @@ class ToolPath:
     def begins(self):
         return [move.begins_mm for move in self.moves]
 
+    @functools.cached_property
+    def overcuts(self):
+        """Point Overcut as the cutter is set to make it: (from, to, tool movement at
+        the corner) for each extension, in the order the tool reaches the corners.
+
+        At a corner the blade cuts on past it by the end extension, lifts, and comes down
+        again short of it by the start extension, on the line of the next segment. None of
+        that is a move in the stream, so these are worked out from the setting each cut is
+        made with, at every vertex where the cut turns OVERCUT_CORNER_DEGREES or more. The
+        corner a closed cut starts and ends on is one of them, reached as the cut closes.
+        A corner cut again on a later pass is listed once, and a cut that turns straight back on
+        itself, as a second pass of an open cut does at its end, is not a corner. Each extension
+        runs from its corner, so a drawing can mark the corner at its first point."""
+        limit = math.cos(math.radians(OVERCUT_CORNER_DEGREES))
+        joints, first = [], {}
+        for index, move in enumerate(self.moves):
+            if not move.cut:
+                continue
+            first.setdefault(move.path, move)
+            following = self.moves[index + 1] if index + 1 < len(self.moves) else None
+            if following is not None and following.cut and following.path == move.path:
+                joints.append((move, following, following.begins_mm))
+            elif move.end == first[move.path].start and move is not first[move.path]:
+                joints.append((move, first[move.path], move.ends_mm))       # the seam of a closed cut
+        out, seen = [], set()
+        for before, after, at in joints:
+            start_mm, end_mm = self.blocks[after.block].overcut_mm
+            if not (start_mm or end_mm) or not (before.length_mm and after.length_mm):
+                continue
+            ax, ay = ((b - a) / before.length_mm for a, b in zip(before.start, before.end))
+            bx, by = ((b - a) / after.length_mm for a, b in zip(after.start, after.end))
+            turn = ax * bx + ay * by
+            if turn > limit or turn < -1 + 1e-9:
+                continue            # not a corner: the cut runs on, bends as a curve does, or turns back
+            x, y = after.start
+            for extension in (((x, y), (x + ax * end_mm, y + ay * end_mm)) if end_mm else None,
+                              ((x, y), (x - bx * start_mm, y - by * start_mm)) if start_mm else None):
+                if extension is None:
+                    continue
+                key = tuple(round(value, 3) for point in extension for value in point)
+                if key not in seen:
+                    seen.add(key)
+                    out.append((*extension, at))
+        return tuple(out)
+
     def bounds(self):
         """(left, top, right, bottom) of everything the tool visits."""
         xs = [self.start[0]] + [move.end[0] for move in self.moves]
@@ -203,8 +266,12 @@ class ToolPath:
             runs[-1][0].append(move.end)
             runs[-1][1].append(move.ends_mm)
             previous = move
-        return tuple(Stroke(tuple(points), tuple(marks), cut, color, first, key)
-                     for points, marks, cut, color, first, key in runs)
+        # The corner extensions come last, so they are drawn over the cuts they belong to;
+        # each appears when the tool reaches its corner.
+        return (tuple(Stroke(tuple(points), tuple(marks), cut, color, first, key)
+                      for points, marks, cut, color, first, key in runs)
+                + tuple(Stroke((start, end), (at, at), True, OVERCUT_COLOR, False, "overcut")
+                        for start, end, at in self.overcuts))
 
     def legend(self, color_by="order"):
         """What the colors and the tool marker's two shapes mean: (color, label, style, key) rows.
@@ -226,6 +293,9 @@ class ToolPath:
             rows = [(_ramp(0), "The only cut", False, "cuts")]
         else:
             rows = [(_ramp(0), f"Cuts, first to last ({self.cuts})", RAMP, "cuts")]
+        if self.overcuts:
+            # Said in the row: these are not moves the job sends.
+            rows.append((OVERCUT_COLOR, "Point Overcut, made by the cutter (from the setting)", False, "overcut"))
         if self.travel_mm:
             rows.append((TRAVEL_COLOR, "Travel, tool up", True, "travel"))
         rows += [(HEAD_COLOR, "Tool, blade down", MARKER_DOWN, None), (LIFTED_HEAD_COLOR, "Tool, lifted", MARKER_UP, None)]
@@ -305,6 +375,11 @@ def decode(stream: bytes, origin_mm=(0.0, 0.0)) -> ToolPath:
             values = command[len(prefix):].split(",")
             holder = int(values[1]) if len(values) > 1 else 1
             tools.setdefault(holder, {})[prefix] = int(values[0])
+        elif command.startswith("FF"):
+            # Point Overcut: start and end extension in tenths of a millimeter, then the holder.
+            values = command[2:].split(",")
+            if len(values) == 3:
+                tools.setdefault(int(values[2]), {})["FF"] = (int(values[0]), int(values[1]))
         elif command.startswith(("M", "D")):
             y, x = (int(value) for value in command[1:].split(","))
             if command.startswith("M"):
@@ -315,7 +390,8 @@ def decode(stream: bytes, origin_mm=(0.0, 0.0)) -> ToolPath:
                 cutting = True
                 cuts += 1
                 tool = tools.get(selected, {})
-                state = Block(selected, tool.get("FX"), tool.get("!"), tool.get("TF"))
+                state = Block(selected, tool.get("FX"), tool.get("!"), tool.get("TF"),
+                              tuple(tenths / 10 for tenths in tool.get("FF", (0, 0))))
                 # One block for each tool state, however often the stream comes back to it.
                 if state not in blocks:
                     blocks.append(state)

@@ -56,6 +56,7 @@ def draw_marks(scene, marks, *, ink=True, outline=False):
             scene.addRect(rect(marks.square), no_pen, QBrush(Qt.GlobalColor.black))
         for ell in marks.ells:
             stroke = pen("#101217", ell.thickness)
+            stroke.setCapStyle(Qt.PenCapStyle.FlatCap)     # butt ends, as printed; Qt's default squares them off
             for arm in ell.arms():
                 scene.addLine(*arm, stroke)
 
@@ -271,6 +272,12 @@ class ToolPathItem(QGraphicsItem):
                 painter.setPen(Qt.PenStyle.NoPen)
                 painter.setBrush(QColor(stroke.color))
                 painter.drawEllipse(QPointF(*stroke.points[0]), 3 * pixel, 3 * pixel)
+            elif stroke.key == "overcut":
+                # The corner it is made at, ringed so it shows at any zoom.
+                ring = toolpath_preview.OVERCUT_RING_PX * pixel
+                painter.setPen(_screen_pen(stroke.color, 1.5))
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.drawEllipse(QPointF(*stroke.points[0]), ring, ring)
         if position < self.path.total_mm:
             (x, y), cutting = self.path.tool(position)
             draw_tool_marker(painter, x, y, pixel, cutting)

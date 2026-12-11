@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" version="1.1" width="200.000mm" height="180.000mm" viewBox="0 0 200 180">
+  <g data-layer="Vinyl" style="display:inline" class="stencilcraft-cut" data-kind="cut">
+    <path d="M10,10 L50,10 L50,40 L10,40 Z" fill="none" stroke="#c0392b" stroke-width="0.3" class="stencilcraft-cut" data-kind="cut"/>
+    <path d="M75.375644347,5.009618943 L99.624355653,19.009618943 C102.494111394,20.666473193 103.477362325,24.336015625 101.820508076,27.205771366 L92.820508076,42.794228634 C91.163653826,45.663984375 87.494111394,46.647235306 84.624355653,44.990381057 L60.375644347,30.990381057 C57.505888606,29.333526807 56.522637675,25.663984375 58.179491924,22.794228634 L67.179491924,7.205771366 C68.836346174,4.336015625 72.505888606,3.352764694 75.375644347,5.009618943 Z" fill="none" stroke="#c0392b" stroke-width="0.3" class="stencilcraft-cut" data-kind="cut"/>
+    <path d="M111.50768448,33.550503583 C114.34107212,41.335172143 127.15585455,43.817702044 140.13030215,39.095389312 C153.10474975,34.373076579 161.325703159,24.234164977 158.49231552,16.449496417 C155.65892788,8.664827857 142.84414545,6.182297956 129.86969785,10.904610688 C116.89525025,15.626923421 108.674296841,25.765835023 111.50768448,33.550503583 Z" fill="none" stroke="#c0392b" stroke-width="0.3" class="stencilcraft-cut" data-kind="cut"/>
+    <path d="M76.969568666,83.018411267 C76.969568666,83.018411267 102.328855955,46.331812239 108.882285677,60.511112606 C121.647372481,51.508193141 125.265859981,95.959363522 125.265859981,95.959363522 Z" fill="none" stroke="#c0392b" stroke-width="0.3" class="stencilcraft-cut" data-kind="cut"/>
+    <path d="M10,100 L60,100 L60,150 L10,150 Z M20,110 L50,110 L50,140 L20,140 Z" fill="none" stroke="#c0392b" stroke-width="0.3" class="stencilcraft-cut" data-kind="cut"/>
+  </g>
+  <g data-layer="Folds score" style="display:inline" class="stencilcraft-cut" data-kind="score">
+    <path d="M10,60 L70,80" fill="none" stroke="#c0392b" stroke-width="0.2" class="stencilcraft-cut" data-kind="score"/>
+  </g>
+</svg>

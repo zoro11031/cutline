@@ -10,6 +10,11 @@ A design made in Cutline's Design travels as its project, `design.cutline.json`,
 with its layers and every material they name. Beside a Studio3 design the
 package stays version 1, which older releases open, ignoring the project; a
 project alone makes it version 2, which they refuse by version.
+
+A StencilCraft design travels byte for byte as `design.stencilcraft`, alone:
+that is version 3, which releases before it refuse by version rather than
+misread. Its layers' materials, holders and overrides are the ones Cutline
+wrote into the document's own "cutline" member (cutline/stencilcraft.py).
 """
 
 from __future__ import annotations
@@ -27,8 +32,11 @@ from .graphtec import CutSettings
 FORMAT = "cutline-2mf"
 VERSION = 1
 PROJECT_VERSION = 2   # a package whose design is a Cutline project and no Studio3 document
+STENCILCRAFT_VERSION = 3   # a package whose design is a StencilCraft document, and nothing else
+VERSIONS = (VERSION, PROJECT_VERSION, STENCILCRAFT_VERSION)
 DESIGN = "design.studio3"
 PROJECT = "design.cutline.json"
+STENCILCRAFT = "design.stencilcraft"
 MANIFEST = "manifest.json"
 # A .2mf is opened from anywhere, so the whole package is read within this size
 # and material count.
@@ -61,15 +69,60 @@ class Package:
     cutter: str = ""         # the cutter its materials were saved for; "" in packages from before it was recorded
     # Send's groups as saved: (mode, ((key, material, holder, on, order), ...)), or None
     send: tuple | None = None
+    stencilcraft: bytes | None = None   # a StencilCraft document, byte for byte
+
+    @property
+    def design(self):
+        """The design document as packed: Studio3 or StencilCraft bytes, or None."""
+        return self.studio3 if self.studio3 is not None else self.stencilcraft
+
+
+def is_stencilcraft(data) -> bool:
+    """Whether design bytes are a StencilCraft document (JSON) rather than Studio3."""
+    return isinstance(data, (bytes, bytearray)) and data.lstrip()[:1] == b"{"
+
+
+def _stencilcraft_project(data):
+    """A StencilCraft document's layers, with what Cutline wrote about them."""
+    from . import stencilcraft
+    from .importer import ImportError_
+    try:
+        project = stencilcraft.layer_project(None, data=bytes(data))
+    except ValueError as exc:   # ImportError_ is a ValueError
+        raise TwoMFError(f"{STENCILCRAFT} is not a usable StencilCraft design: {exc}") from exc
+    from . import editor_model
+    # Layers with no settings of their own send as one job, as the document itself does.
+    return project if any(editor_model._configured(layer) for layer in project.layers) else None
+
+
+def design_parts(path, package=None):
+    """What Send keeps to save a design again as a .2mf: its document bytes and,
+    where it has layers with settings, its project."""
+    path = Path(path)
+    if package is not None:
+        return package.design, package.project
+    suffix = path.suffix.lower()
+    if suffix == ".studio3":
+        return path.read_bytes(), None
+    if suffix == ".stencilcraft":
+        data = path.read_bytes()
+        return data, _stencilcraft_project(data)
+    return None, None
+
 
 
 def write(path, studio3: bytes | None, materials, selected: str, project=None, *, cutter="", send=None) -> None:
     """Write a .2mf holding this Studio3 document and/or Cutline project, and these presets. A material named
     twice is packed once, as first given (Send's edited copy goes first). `cutter` names the model the materials
-    are for; `send` is Send's groups, (mode, rows) as Package.send."""
+    are for; `send` is Send's groups, (mode, rows) as Package.send. Design bytes that are a StencilCraft
+    document are packed alone, byte for byte, as version 3; their layers come from the document."""
     from . import editor_model, studio3_paths
     from .studio3 import Studio3Error
-    if studio3 is None and project is None:
+    stencilcraft = None
+    if is_stencilcraft(studio3):
+        stencilcraft, studio3 = bytes(studio3), None
+        project = _stencilcraft_project(stencilcraft)
+    if studio3 is None and project is None and stencilcraft is None:
         raise TwoMFError("A .2mf needs a design.")
     if studio3 is not None:
         try:
@@ -89,11 +142,14 @@ def write(path, studio3: bytes | None, materials, selected: str, project=None, *
     if missing:
         raise TwoMFError(f"The package lacks the material {missing[0]!r} a layer cuts with.")
     names = [f"materials/{number:02d}.json" for number in range(1, len(materials) + 1)]
-    manifest = {"format": FORMAT, "version": VERSION if studio3 is not None else PROJECT_VERSION,
+    manifest = {"format": FORMAT, "version": (STENCILCRAFT_VERSION if stencilcraft is not None else
+                                              VERSION if studio3 is not None else PROJECT_VERSION),
                 "materials": names, "selected": selected}
-    if studio3 is not None:
+    if stencilcraft is not None:
+        manifest["stencilcraft"] = STENCILCRAFT
+    elif studio3 is not None:
         manifest["design"] = DESIGN
-    if project is not None:
+    if project is not None and stencilcraft is None:
         manifest["project"] = PROJECT
     if cutter:
         manifest["cutter"] = cutter
@@ -104,9 +160,11 @@ def write(path, studio3: bytes | None, materials, selected: str, project=None, *
     with files.replacing(path) as temp:
         with zipfile.ZipFile(temp, "w", zipfile.ZIP_DEFLATED) as archive:
             archive.writestr(MANIFEST, json.dumps(manifest, indent=2) + "\n")
-            if studio3 is not None:
+            if stencilcraft is not None:
+                archive.writestr(STENCILCRAFT, stencilcraft)
+            elif studio3 is not None:
                 archive.writestr(DESIGN, studio3)
-            if project is not None:
+            if project is not None and stencilcraft is None:
                 archive.writestr(PROJECT, json.dumps(editor_model.project_document(project)) + "\n")
             for name, preset in zip(names, materials):
                 archive.writestr(name, json.dumps(dataclasses.asdict(preset), indent=2) + "\n")
@@ -193,22 +251,46 @@ def read(path) -> Package:
             if not isinstance(manifest, dict) or manifest.get("format") != FORMAT:
                 raise TwoMFError("This is not a Cutline .2mf package.")
             version = manifest.get("version")
-            if type(version) is not int or version not in (VERSION, PROJECT_VERSION):
-                raise TwoMFError(f"This .2mf is version {version}; "
-                                 f"this Cutline reads versions {VERSION} and {PROJECT_VERSION}. Update Cutline.")
+            if type(version) is not int or version not in VERSIONS:
+                raise TwoMFError(f"This .2mf is version {version}; this Cutline reads versions "
+                                 f"{', '.join(map(str, VERSIONS))}. Update Cutline.")
+            stencilcraft_name = manifest.get("stencilcraft")
+            if version == STENCILCRAFT_VERSION:
+                # A StencilCraft design comes alone, under exactly its own name.
+                if "design" in manifest or "project" in manifest:
+                    raise TwoMFError("The package holds a StencilCraft design and another design; it is not usable.")
+                if stencilcraft_name != STENCILCRAFT:
+                    raise TwoMFError(f"The package's StencilCraft design must be {STENCILCRAFT}.")
+                limit = _stencilcraft_limit()
+                if sizes.get(STENCILCRAFT, 0) > limit:
+                    raise TwoMFError(f"{STENCILCRAFT} is larger than the {limit // (1024 * 1024)} MiB a "
+                                     "StencilCraft document may be.")
+            elif stencilcraft_name is not None:
+                raise TwoMFError(f"A version {version} package cannot hold a StencilCraft design.")
             names = manifest.get("materials")
             design_name = manifest.get("design", DESIGN if version == VERSION else None)
             project_name = manifest.get("project")
             if (not isinstance(names, list) or not 0 < len(names) <= MAX_MATERIALS
                     or not all(isinstance(n, str) for n in names) or len(set(names)) != len(names)
                     or not all(isinstance(n, (str, type(None))) for n in (design_name, project_name))
-                    or (version == VERSION and not design_name) or (version == PROJECT_VERSION and not project_name)):
+                    or (version == VERSION and not design_name) or (version == PROJECT_VERSION and not project_name)
+                    or (version == STENCILCRAFT_VERSION and not stencilcraft_name)):
                 raise TwoMFError("The package's list of materials is not usable.")
-            parts = [name for name in (MANIFEST, design_name, project_name, *names) if name]
+            parts = [name for name in (MANIFEST, design_name, project_name, stencilcraft_name, *names) if name]
             if sum(sizes.get(name, 0) for name in parts) > MAX_BYTES:
                 raise TwoMFError("The package is too large.")
             design = member(design_name) if design_name else None
             project = _project(member(project_name)) if project_name else None
+            stencilcraft = None
+            if stencilcraft_name:
+                if stencilcraft_name not in sizes:
+                    raise TwoMFError(f"The package has no {stencilcraft_name}.")
+                # Read no further than the cap, whatever the member's header claims.
+                with archive.open(stencilcraft_name) as stream:
+                    stencilcraft = stream.read(_stencilcraft_limit() + 1)
+                if len(stencilcraft) > _stencilcraft_limit():
+                    raise TwoMFError(f"{STENCILCRAFT} is larger than a StencilCraft document may be.")
+                project = _stencilcraft_project(stencilcraft)
             materials = []
             for name in names:
                 try:
@@ -238,7 +320,12 @@ def read(path) -> Package:
                      - {preset.name for preset in materials})
     if missing:
         raise TwoMFError(f"The package lacks the material {missing[0]!r} a layer cuts with.")
-    return Package(design, tuple(materials), selected, project, cutter, send)
+    return Package(design, tuple(materials), selected, project, cutter, send, stencilcraft)
+
+
+def _stencilcraft_limit():
+    from . import stencilcraft
+    return stencilcraft.MAX_BYTES
 
 
 def layer_materials(project, cutter=presets.DEFAULT_CUTTER):
@@ -400,8 +487,9 @@ def open_cut_file(path, cutter, page=None) -> OpenedCutFile:
     suffix = path.suffix.lower()
     package = read(path) if suffix == ".2mf" else None
     if package is None:
-        design = path.read_bytes() if suffix == ".studio3" else None
-        return OpenedCutFile(importer.load(path, page=page), design)
+        artwork = importer.load(path, page=page)
+        design, project = design_parts(path)
+        return OpenedCutFile(artwork, design, project=project)
     names = install_all(package, cutter, path.stem)
-    return OpenedCutFile(importer.package_artwork(path, package), package.studio3, package, names,
+    return OpenedCutFile(importer.package_artwork(path, package), package.design, package, names,
                          names[package.selected], project_for(package, names))

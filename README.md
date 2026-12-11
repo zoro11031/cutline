@@ -13,6 +13,12 @@ own projects. It's a hobby project, and I'm sharing it so others can use it too.
   text.
 - Open a design you already have, including SVG, DXF, and Silhouette Studio
   files.
+- Open a StencilCraft design (`.stencilcraft`) and cut it, or open, import or
+  drop it in Design and save it back: the board size, curves, layers, placed
+  images, text and kerf come across. Kerf is a cut setting: each blade has its
+  own, a tool holder can override it, and a document whose kerf applies to
+  output sets that override
+  ([what is read and written](docs/stencilcraft-format.md)).
 - Save a design with its materials and cut settings as one `.2mf` file, and
   export a design as a Silhouette Studio `.studio3`. Opening a `.2mf` adds
   its materials and brings back how each layer or color cuts.
@@ -45,6 +51,8 @@ own projects. It's a hobby project, and I'm sharing it so others can use it too.
   scrubber to any point in it.
 - Color the cuts by order, by pass, or by tool and settings, and click a
   path's box in the key to hide it or show it again.
+- With Point Overcut on, its start and end extensions are drawn at each
+  corner, as Cutline reads the setting (not yet measured on a cutter).
 
 ![The Tool Path view part-way through an eight-card sheet](screenshots/tool-path.png)
 

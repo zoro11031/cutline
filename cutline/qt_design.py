@@ -14,7 +14,7 @@ from PySide6.QtGui import (QAction, QBrush, QColor, QFont, QIcon, QImage, QKeySe
                            QPixmap, QPolygonF, QTransform)
 from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
                                QFileDialog, QFormLayout, QFrame, QGridLayout, QHBoxLayout, QInputDialog, QLabel, QLayout, QLineEdit, QListWidget,
-                               QListWidgetItem, QMenu, QMessageBox, QPlainTextEdit, QSizePolicy, QSpinBox, QSplitter,
+                               QListWidgetItem, QMenu, QMessageBox, QPlainTextEdit, QScrollArea, QSizePolicy, QSpinBox, QSplitter,
                                QStackedWidget, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QToolButton, QVBoxLayout, QWidget)
 
 from . import (config, design_text, design_tools, editor_model as model, geometry, graphtec, importer, path_edit, perforation, pixscan, presets, regmarks,
@@ -28,6 +28,7 @@ from .design_tools import (ALIGNMENT_ROWS, CLICK_PATH_TOOLS, COMMAND_ICONS, DRAW
                            scale_from_corner, segment_measurement, stretch_factor)
 from .qt_canvas import (SheetView, ZoomControls, draw_contours, draw_feed_arrow, draw_guides, draw_marks, draw_paper,
                         draw_path, pen, rect)
+from . import qt_regmarks, qt_stencilcraft
 from .qt_controls import (ColorSwatch, DesignIconButton, DockPanel, Inspector, OriginGrid, Tasks, ToggleSwitch,
                           ToolStrip, UI_TOKENS, accent_color, align_form_labels, bar, button, design_divider, design_icon,
                           footer_bar_widget, icon_outline, rail_scroll, ribbon_button, set_choices, styled_label,
@@ -35,7 +36,8 @@ from .qt_controls import (ColorSwatch, DesignIconButton, DockPanel, Inspector, O
 
 FILL_KINDS = {"color": "Color", "gradient": "Gradient", "pattern": "Pattern"}
 DESIGN_FILTER = ("Designs (*.scc-template *.2mf *.2MF);;"
-                 "Artwork (*.svg *.SVG *.dxf *.DXF *.studio3 *.STUDIO3 *.pdf *.PDF *.ai *.AI *.eps *.EPS)")
+                 "Artwork (*.svg *.SVG *.dxf *.DXF *.studio3 *.STUDIO3 *.pdf *.PDF *.ai *.AI *.eps *.EPS "
+                 "*.stencilcraft *.STENCILCRAFT)")
 ACTION_LABELS = {"Cut": "Cut", "Score": "Score", "None": "None (not cut)"}
 # One clipboard for every Design document, so an outline traced on one page
 # can be pasted into a new one, as in Studio's template workflow.
@@ -349,9 +351,34 @@ class CommandStrip(QFrame):
         return super().event(event)
 
 
+class StatusLine(QLabel):
+    """The status bar's one line: text that does not fit ends in an ellipsis,
+    with the whole text in the tooltip."""
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+
+    def setText(self, text):
+        super().setText(text)
+        self.setToolTip(text if self.fontMetrics().horizontalAdvance(text) > self.width() else "")
+
+    def shown_text(self):
+        return self.fontMetrics().elidedText(self.text(), Qt.TextElideMode.ElideRight, max(0, self.width()))
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.setToolTip(self.text() if self.shown_text() != self.text() else "")
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setPen(self.palette().windowText().color())
+        painter.drawText(self.rect(), int(self.alignment()), self.shown_text())
+
+
 class ElidedLabel(QLabel):
     """A label that elides in the middle. With ``center_on`` set, the text is
-    centerd on that widget (the header) rather than on the label, and moves
+    centered on that widget (the header) rather than on the label, and moves
     only as far as the label's own space allows."""
 
     center_on = None
@@ -360,7 +387,7 @@ class ElidedLabel(QLabel):
         return self.fontMetrics().elidedText(self.text(), Qt.TextElideMode.ElideMiddle, self.width())
 
     def text_rect(self):
-        """Where centerd text is drawn, in the label's coordinates."""
+        """Where centered text is drawn, in the label's coordinates."""
         width = self.fontMetrics().horizontalAdvance(self.shown_text())
         center = self.mapFrom(self.center_on, QPoint(self.center_on.width() // 2, 0)).x()
         left = max(0, min(self.width() - width, center - width // 2))
@@ -1812,8 +1839,8 @@ class Design(QWidget):
         footer.setSpacing(8)
         footer_column.addLayout(footer)
         footer.addWidget(self.tool_hint, 1)
-        self.status = styled_label(role="body")
-        self.status.setWordWrap(True)
+        self.status = StatusLine()
+        self.status.setProperty("role", "body")
         self.status.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         footer.addWidget(self.status, 1)
         # View state people change while working: labeled, in the status
@@ -2406,9 +2433,15 @@ class Design(QWidget):
         notice.setSpacing(8)
         self.notice_label = styled_label(role="body")
         self.notice_label.setWordWrap(True)
+        self.notice_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        # About three lines show; a longer notice scrolls inside itself.
+        self.notice_text = QScrollArea(widgetResizable=True, frameShape=QFrame.Shape.NoFrame)
+        self.notice_text.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.notice_text.setWidget(self.notice_label)
+        self.notice_text.setStyleSheet("QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; }")
         self.dismiss_notice_button = button("Dismiss", self.clear_notice, role="compactTool")
         self.dismiss_notice_button.setAccessibleName("Dismiss notice")
-        notice.addWidget(self.notice_label, 1)
+        notice.addWidget(self.notice_text, 1)
         notice.addWidget(self.dismiss_notice_button)
         self.notice_bar.hide()
         layout.addWidget(self.notice_bar)
@@ -2509,15 +2542,16 @@ class Design(QWidget):
         self.register = marks.check("Add registration marks", changed=self.change_marks)
         self.pattern = marks.choice("Pattern", {regmarks.THREE: "Type 1 (3 marks)", regmarks.FOUR: "4 marks"},
                                     changed=self.change_marks)
-        self.inset = marks.number("Inset (mm)", 10, 2, 40, 0.1, 3, self.change_marks)
+        self.inset = marks.number("Inset (mm)", 10, regmarks.INSET.low, regmarks.INSET.high, 0.1, 3, self.change_marks)
         self.separate_insets = marks.check("Separate insets", changed=self.change_marks)
         self.separate_insets.setToolTip(CONTROL_HELP["separate_insets"])
-        self.side_insets = tuple(marks.number(f"{side.title()} (mm)", 10, 2, 40, 0.1, 3, self.change_marks)
+        self.side_insets = tuple(marks.number(f"{side.title()} (mm)", 10, regmarks.INSET.low, regmarks.INSET.high, 0.1, 3, self.change_marks)
                                  for side in regmarks.INSET_SIDES)
         self.length = marks.number("Length (mm)", 20, regmarks.MIN_LENGTH_MM,
                                    regmarks.MAX_LENGTH_MM, 0.1, 4, self.change_marks)
         self.thickness = marks.number("Thickness (mm)", 1, regmarks.MIN_THICKNESS_MM,
                                       regmarks.MAX_THICKNESS_MM, 0.05, 3, self.change_marks)
+        self.mark_shape = qt_regmarks.MarkShape(self, marks)
 
     POINTS_PER_MM = 72 / 25.4  # Studio sizes text in points: 72 pt is about an inch
 
@@ -3932,15 +3966,24 @@ class Design(QWidget):
             self.begin_text()
 
     def message(self, text, *, level="info"):
-        self.status.setText(text)
+        self.status.setText(design_tools.status_line(text))
         if not text:
             self.notice_bar.hide()
             return
         self.notice_label.setText(text)
+        self.fit_notice()
         self.notice_bar.setProperty("level", level)
         self.notice_bar.style().unpolish(self.notice_bar)
         self.notice_bar.style().polish(self.notice_bar)
         self.notice_bar.show()
+
+    def fit_notice(self):
+        """The notice as tall as its text, up to three lines; the rest scrolls."""
+        width = max(100, self.notice_text.viewport().width())
+        needed = self.notice_label.heightForWidth(width)
+        limit = 3 * self.notice_label.fontMetrics().lineSpacing() + 2
+        self.notice_text.setFixedHeight(min(needed if needed > 0 else limit, limit))
+        self.notice_text.verticalScrollBar().setValue(0)
 
     def clear_notice(self):
         self.notice_bar.hide()
@@ -4472,6 +4515,7 @@ class Design(QWidget):
         self.marks_form.setRowVisible(self.inset, shown and not separate)
         for field in self.side_insets:
             self.marks_form.setRowVisible(field, shown and separate)
+        self.mark_shape.sync(reg, shown)
         self.loading = prev
 
     def refresh_selection(self):
@@ -4741,6 +4785,7 @@ class Design(QWidget):
             insets = tuple(field.value() for field in self.side_insets) if self.separate_insets.isChecked() else None
             self.last_marks = setup = model.Registration(self.inset.value(), self.length.value(),
                                                          self.thickness.value(), self.pattern.currentData(), insets)
+            self.last_marks = setup = self.mark_shape.apply(setup)
         self.change_project(registration=setup)
 
     def change_project(self, **updates):
@@ -5065,7 +5110,6 @@ class Design(QWidget):
         )
         self.tool_hint.setText(hint)
         self.tool_hint.setVisible(True)
-        self.status.setToolTip(hint)
         self.tool_hint.setToolTip(f"{tool.tooltip}\n{hint}" if hint != tool.hint else tool.tooltip)
 
     def change_tool(self):
@@ -5185,9 +5229,8 @@ class Design(QWidget):
                 package_note = twomf.cutter_note(package, self.device.name)
             if package is not None and package.project is not None:
                 project, details = twomf.project_for(package, names), ""
-            elif native:
-                project = model.load_project(path, legacy_registration=self.project.registration)
-                details = ""
+            elif native or path.suffix.casefold() == ".stencilcraft":
+                project, details = model.open_design(path, legacy_registration=self.project.registration)
             else:
                 drawing = self.load_vector(path)
                 if drawing is None:
@@ -5204,6 +5247,7 @@ class Design(QWidget):
             return
         if self.may_replace():
             self.replace_document(project, path if native else None, path.name)
+            qt_stencilcraft.opened(self, path)
             config.remember_design(path)
             notice = " ".join(filter(None, (design_text.unavailable_fonts(project) or details, package_note)))
             if notice:
@@ -5220,6 +5264,8 @@ class Design(QWidget):
 
     def import_art_path(self, path):
         self.finish_text()
+        if qt_stencilcraft.import_design(self, path):
+            return
         try:
             drawing = self.load_vector(path)
             if drawing is not None:
@@ -5328,22 +5374,23 @@ class Design(QWidget):
         if path is None or as_new:
             default = str(path) if path else str(
                 config.design_folder() / Path(self.source or "design").with_suffix(".scc-template").name)
-            value, _ = QFileDialog.getSaveFileName(self, "Save Design", default, "Design projects (*.scc-template)")
+            value, _ = QFileDialog.getSaveFileName(self, "Save Design", default, "Design projects (*.scc-template);;"
+                                                   "StencilCraft documents (*.stencilcraft)")
             if not value:
                 return False
             path = Path(value)
-            if path.suffix.casefold() != ".scc-template":
+            if path.suffix.casefold() not in (".scc-template", ".stencilcraft"):
                 path = path.with_name(path.name + ".scc-template")
                 if path.exists():
                     self.message(f"Choose the full name {path.name} to confirm replacement.", level="warning")
                     return False
         try:
-            model.save_project(path, self.project)
+            notes = qt_stencilcraft.save_design(self, path)
         except (OSError, ValueError) as error:
             self.message(str(error), level="warning")
             return False
         self.path, self.saved = path, self.project
         config.remember_design(path)
         self.refresh_status()
-        self.message(f"Saved {path.name}.")
+        self.message(" ".join([f"Saved {path.name}.", *(notes or ())]))
         return True

@@ -52,8 +52,8 @@ Knife, Eraser, and Eyedropper tools.
 |---|---|---|
 | Home screen and Starter / Guide mode | Setup Guide and Dial In a Material exist; no Home screen, Starter mode, or step-by-step Send Guide mode | ❌ |
 | Multiple document tabs | One project per window | ❌ |
-| Merge file, Open Recent, and Save Selection | File → Import… merges SVG, DXF, `.studio3`, PDF, Ai, EPS, or an image onto the page; File → Open Recent lists the last 10 designs opened or saved; Save Selection writes the selected objects to a new design | ✅ |
-| Drag-and-drop files onto the canvas | Both Design canvases take dropped files: SVG, DXF, and Studio3 are imported, images are placed, and a design project dropped on its own opens | ✅ |
+| Merge file, Open Recent, and Save Selection | File → Import… merges SVG, DXF, `.studio3`, `.stencilcraft`, PDF, Ai, EPS, or an image onto the page; File → Open Recent lists the last 10 designs opened or saved; Save Selection writes the selected objects to a new design | ✅ |
+| Drag-and-drop files onto the canvas | Both Design canvases take dropped files: SVG, DXF, Studio3, and StencilCraft are imported, images are placed, and a design project dropped on its own opens | ✅ |
 | Reveal Cutting Mat transparency and Rotate View | Both have a Reveal cutting mat slider in Page Setup and separate paper and mat grid toggles; no Rotate View | 🟡 |
 | Preferences (units, defaults, theme, language) | Display units (mm / in) in both frontends and system light/dark themes; no Preferences dialog, default style overrides, or localization | 🟡 |
 
@@ -138,7 +138,7 @@ either frontend is partial.
 
 | Silhouette Studio | Cutline | |
 |---|---|---|
-| Registration marks: pattern, length, thickness, inset | Studio's three- and four-mark patterns with Card Maker's geometry; inset, arm length, and thickness in Page Setup, with arm length searched for a clear fit | ✅ |
+| Registration marks: pattern, length, thickness, inset | Studio's three- and four-mark patterns with Card Maker's geometry; inset, arm length, and thickness in Page Setup, with arm length searched for a clear fit. The values Card Maker uses are cut-tested; the wider mark values StencilCraft's sheet needs are under Only in Cutline | ✅ |
 | Separate registration-mark insets (More settings) | Left, top, right and bottom insets in Page Setup, Send's Registration Marks, Print & Cut bundles and `cutline cut --mark-insets`; the marks and the verifier follow each side, but no sheet with separate insets has been scanned or cut | 🟡 |
 | Scan the marks on the cutter | Studio's captured sequence; found the marks from Linux | ✅ |
 | Print from Studio | Export a printable SVG or a matched Print & Cut ZIP; no direct printing | 🟡 |
@@ -151,7 +151,7 @@ either frontend is partial.
 |---|---|---|
 | Material list | Studio's own table, bundled, or imported from an installation | ✅ |
 | Custom materials | Save, update and delete presets | ✅ |
-| Material settings kept with the document | A `.2mf` carries the design (Studio3, a Cutline design with its layers, or both) with every material it cuts with and the cutter they were saved for: File → Save Design and Material as .2mf… in both frontends, or `cutline pack`. Opening it, in Send or in Design, adds the materials without changing saved ones; Both desktops and the CLI restore saved cut groups. A packaged Cutline project also supplies its page size, mat and registration settings. No physical cut from one yet | 🟡 |
+| Material settings kept with the document | A `.2mf` carries the design (a Studio3 or StencilCraft document, a Cutline design with its layers, or a Studio3 document and a Cutline design together) with every material it cuts with and the cutter they were saved for: File → Save Design and Material as .2mf… in both frontends, or `cutline pack`. Opening it, in Send or in Design, adds the materials without changing saved ones; Both desktops and the CLI restore saved cut groups. A packaged Cutline project also supplies its page size, mat and registration settings. No physical cut from one yet | 🟡 |
 | Force, speed, passes, blade depth | All, used on real cuts | ✅ |
 | Cut style per object: Cut, Cut Edge, Perforate Edge, No Cut | Cut, Score, and None per object; Cut Edge per layer in Layer Options (the outline of the layer's overlapping objects, holes kept, as Studio cuts it); perforation through the dashed line styles. Cut Edge and perforations cut on a Cameo 4, 2026-12-10 | ✅ |
 | Send by line color, fill color, or layer (order, auto-weld, pauses) | Send by line or fill color; layers from SVG and CLI; per-group order and holder; a design's layers carry their material, holder, cut order and force/speed/depth/passes overrides into Send, and a hidden or no-cut layer sends nothing (saved in the project; set in either Design's Layers panel; a layer's Score lines send as their own group when it also has Cut lines); Pause after cutting per layer stops the job until Resume, sending nothing, as Studio does (cut on a Cameo 4, 2026-12-10); no per-group auto-weld or pause between tools | 🟡 |
@@ -159,7 +159,7 @@ either frontend is partial.
 | Blade type (AutoBlade, ratchet, deep-cut, Kraft, Rotary) | Per-holder picker that follows the connected cutter; only the AutoBlade has cut, and Kraft or Rotary in holder 2 is unconfirmed | 🟡 |
 | Cutting mat size and cutting without a mat | Every Cameo and Portrait mat plus No cutting mat, from inkscape-silhouette's mat commands; no-mat cutting not yet tried on a cutter | 🟡 |
 | Tool detection | Reads both holders, over USB and Bluetooth | ✅ |
-| Line segment overcut | Line Segment Overcut in Cut Settings sends `FE1`, as Studio's checkbox was captured doing, and is off by default as in Studio; Point Overcut in Advanced Options sends Start and End Point Overcut as `FF`, which Studio always sends as `FF1,1`. What `FF` does on its own is unmeasured | 🟡 |
+| Line segment overcut | Line Segment Overcut in Cut Settings sends `FE1`, as Studio's checkbox was captured doing, and is off by default as in Studio; Point Overcut in Advanced Options sends Start and End Point Overcut as `FF`, which Studio always sends as `FF1,1`. What `FF` does on its own is unmeasured. The Tool Path view draws Point Overcut's start and end extensions and rings each corner, from the `FF` values; that drawing is Cutline's reading, not measured on a cutter | 🟡 |
 | Software Overcut (Preferences, Advanced) | Software Overcut in Send's advanced options and `cutline cut --software-overcut`: 0.1 mm straight past the start and end of each closed contour, as captured from Studio; on by default, as in Studio (since 2026-12-10). A preset saved before the option existed gets a notice in the job warnings until it is saved again or the option is turned off. Cut on a Cameo 4, 2026-12-10 | ✅ |
 | Track Enhancing | Track Enhancing, tested on a Cameo 4 | ✅ |
 | Cut order and interior first | Path order, pass order, interior first, delicate media | ✅ |
@@ -203,4 +203,13 @@ Not counted above, since Studio has no equivalent:
   and keep what worked.
 - Help → Troubleshoot a Cut, linked to the controls each fix needs.
 - A command line for every action, including a dry run that needs no cutter.
+- StencilCraft documents (`.stencilcraft`) open, import and drop in Design,
+  open in Send, and save from Design and `cutline export`, with their board
+  size, curves, layers, placed images, text and kerf; a `.2mf` can carry one
+  ([details](stencilcraft-format.md)). Kerf is a cut setting in Send, per blade
+  with an override per tool holder (2026-12-10).
+- StencilCraft's print-and-cut marks (2026-12-10): a document set up for print
+  and cut opens on StencilCraft's printed sheet with its marks in Page Setup,
+  and Send registers against them. Partial: never cut-tested; checked only by
+  decoding the stream and comparing with StencilCraft's own output.
 - Two windows, Qt and GTK, over one engine.

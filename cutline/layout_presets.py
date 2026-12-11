@@ -117,7 +117,9 @@ def available():
     data = json.loads(source.read_text(encoding='utf-8'))
     result = dict(BUILTIN)
     for row in data['templates']:
-        paths = tuple(template.CutPath(tuple(map(tuple, ring)), True, label='Cut|#ff0000')
+        # A published card layout is cut where its sheet prints the cards: no kerf moves it,
+        # as none moves the generated layout.
+        paths = tuple(template.CutPath(tuple(map(tuple, ring)), True, label='Cut|#ff0000', kerf=False)
                       for ring in row['paths'])
         name = f"SCM {row['sheet']} · {row['card']} ({len(paths)})"
         if row['inset'] < 10:

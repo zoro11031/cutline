@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" version="1.1" width="200.000mm" height="200.000mm" viewBox="0 0 200 200">
+  <g data-layer="c" style="display:inline" class="stencilcraft-cut" data-kind="cut">
+    <path d="M9.5,9.5 L60.5,9.5 L60.5,60.5 L9.5,60.5 Z" fill="none" stroke="#c0392b" stroke-width="0.3" class="stencilcraft-cut" data-kind="cut"/>
+    <path d="M79.5,9.5 L140.5,9.5 L140.5,70.5 L79.5,70.5 Z M95.5,54.5 L95.5,25.5 L124.5,25.5 L124.5,54.5 Z" fill="none" stroke="#c0392b" stroke-width="0.3" class="stencilcraft-cut" data-kind="cut"/>
+  </g>
+</svg>

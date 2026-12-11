@@ -66,6 +66,29 @@ printed. Printed-sheet presets pin it: 8.0264 mm on Letter. Rounding that to
 8 mm once selected a different registration sequence from the one Studio was
 captured sending (2026-11-18).
 
+**Mark limits** live in one place, `regmarks.py`, which Page Setup and Send in
+both windows, the command line, the job builder, the print export and the
+project reader all read. Until 2026-12-10 they were Card Maker's: inset 2 to
+40 mm, a fixed 5 mm square, lines 0.5 to 1.0 mm, arms 5 to 20 mm, L marks
+placed by their center lines. They now also take an inset of 0, lines up to
+1.5 mm, a 6 mm square and L marks placed by their outer edge, which is
+StencilCraft's print-and-cut sheet ([StencilCraft](stencilcraft-format.md)).
+Those values are **never cut-tested** (2026-12-10; checked only by decoding
+the stream and comparing with StencilCraft's own output). They are allowed,
+and every place a job is described (the command line summary, Send in both
+windows, Page Setup) warns: the sensor may not find the marks, run Test
+Registration on scrap first. The command line's `--mark-inset` and
+`--mark-insets` go further, to the 86.36 mm the job builder takes, as they did
+before 2026-12-10; past 40 mm they carry the same warning, and a dry run with a
+warning ends by saying so, not with "everything checks out". The warning also says what the cutter is not
+told: no command carries the square's size, models other than the Cameo 4
+are sent the reference 20 mm arm and 0.5 mm line, and the inset is told only
+as where to start searching. An L placed by its outer edge is measured, in
+`TB123`, to its center lines, as every sheet Cutline has cut is; whether the
+cutter expects that or the outer edge (0.75 mm apart for a 1.5 mm line) is
+the open question a test cut must answer. Values inside the old limits build
+byte for byte the same streams as before (checked on twelve jobs, 2026-12-10).
+
 **Cards near a mark.** Every full Letter and A4 layout puts three cards within
 about 1.2 mm of a mark (measured 2026-11-07). Only the one by the bottom-left
 mark needs covering: the Card Maker guide covers that card alone, and in use
@@ -187,6 +210,22 @@ pass, a tool and its settings, the cuts, or the travel. The key also shows
 the tool marker's two shapes: a pink crosshair while the blade is down and a
 violet triangle pointing up while the tool travels lifted. The view draws
 the stream, so a calibration offset moves the picture as it moves the blade.
+
+Point Overcut is the one thing in the view that is not a move in the
+stream (2026-12-10). The stream carries it as a setting (`FF start,end,holder`,
+in tenths of a millimeter) and the cutter makes the extra cuts itself. The view
+draws them as Cutline reads the setting: at a corner the blade runs on past it
+by the end extension, lifts, and comes down short of it by the start extension
+on the line of the next segment. It draws both extensions at every vertex where
+a cut turns 30° or more, the corner a closed cut starts and ends on included,
+but not where a cut turns straight back on itself (a second pass of an open
+cut), each as the tool reaches its corner. They are tenths of a millimeter
+long, so each corner is also ringed, the same size at any zoom. The key has a
+row for them that says so, and its eye hides them. Neither the placement nor
+which vertices the cutter takes for corners is documented or measured on a
+cutter: curves arrive as chords a few degrees apart, so 30°
+(`toolpath_preview.OVERCUT_CORNER_DEGREES`) and the placement are Cutline's
+reading.
 Playback is by distance, 100 mm of tool movement a second at 1× for every
 move. The speed scale is disputed (see Materials and presets), so the view
 gives distances and no time. What the cutter does between commands, such as
@@ -268,6 +307,12 @@ design by layer and restores color groups as saved, and says so when the
 materials were saved for another cutter. `cutline cut --from FILE.2mf`
 uses the package's material and layers unless `--preset`, `--send-by` or
 `--group` is given (2026-12-08).
+
+A StencilCraft document travels byte for byte as `design.stencilcraft`,
+alone, as `version: 3`, which releases before it refuse by version
+(2026-12-09). Its layers' materials, holders and overrides are the ones
+Cutline wrote into the document. See [StencilCraft
+documents](stencilcraft-format.md).
 
 **PixScan photos** are straightened using the mat's bar pattern, whose
 geometry was read out of Studio (2026-11-20). The fit is refused if it is

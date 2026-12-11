@@ -244,23 +244,23 @@ def export(path, project, *, cutter):
     registration = project.registration or editor_model.Registration.from_marks(regmarks.marks(project.width, project.height))
     drawing = project.artwork()
     plan = job.build(cutter=cutter, imported=drawing, use_document_page=True, registration=True, mat=project.mat,
-                     pattern=registration.pattern, mark_inset_mm=registration.inset_mm,
-                     mark_insets_mm=registration.insets_mm,
-                     mark_length_mm=registration.length_mm, mark_thickness_mm=registration.thickness_mm,
-                     offset_mm=(0, 0))
+                     offset_mm=(0, 0), **registration.job_options())
     if plan.blocked:
         raise ValueError("Fix these cut checks before exporting.\n" + "\n".join(plan.blocked[:4]))
     marks = plan.marks
     orientation = "portrait" if project.width <= project.height else "landscape"
     size = dict(width=project.width, height=project.height, orientation=orientation)
-    # Version 2 carries separate insets: a release that reads only `inset` must refuse it, not mis-cut.
-    manifest = {"format": bundle.STICKER_FORMAT, "version": 2 if marks.insets_mm else 1,
+    # Version 2 carries separate insets, version 3 the square's size and the L placement: a
+    # release that reads only `inset` must refuse them, not mis-cut.
+    shaped = not registration.card_maker_shape
+    manifest = {"format": bundle.STICKER_FORMAT, "version": 3 if shaped else 2 if marks.insets_mm else 1,
                 "units": "mm", "origin": "top left",
                 "pdf": "print.pdf", "pdfPage": size, "mat": size, "cuttingMat": project.mat,
                 "registration": dict(inset=marks.inset_mm, armLength=marks.length_mm,
                                      thickness=marks.thickness_mm, pattern=3 if marks.square else 4,
                                      **({"insets": dict(zip(regmarks.INSET_SIDES, marks.insets_mm))}
-                                        if marks.insets_mm else {})),
+                                        if marks.insets_mm else {}),
+                                     **({"square": marks.square_mm, "anchor": marks.anchor} if shaped else {})),
                 "sheets": [dict(sheet=1, frontPage=1, backPage=None, cards=len(drawing.paths), svg="sheet-1.svg")]}
 
     def print_images():

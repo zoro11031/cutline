@@ -1,0 +1,42 @@
+dry run: encoded 37 commands (~295 bytes) for Silhouette CAMEO 4 [silhouette-cameo4]
+media: Vinyl Sticker (ID 102), force: Some(10), speed: Some(5), mat: 12x24, holder: 1, tool: (as loaded), passes: 1
+order: roller, interior first: on, closed overcut: 0 mm, mirror: off, weld: off
+cut area: 75.0 x 50.0 mm — use --bbox for a preview rectangle
+program:
+TG2
+FN0
+TB50,0
+\0,0
+Z60000,6096
+J1
+FX10,1
+TJ0
+!5,1
+FC0,1,1
+FE0,1
+FF1,0,1
+FF1,1,1
+FX10,1
+TJ3
+FC18,1,1
+TB50,0
+TB99
+TB52,2
+TB51,400
+TB53,10
+TB54,0,0
+TB55,1
+TB123,3480,2480,0,0
+M200,200
+D200,1200
+D1200,1200
+D1200,200
+D200,200
+D200,200
+M400,1400
+D400,1700
+D1200,1700
+D1200,1400
+D400,1400
+M1200,0
+SO0

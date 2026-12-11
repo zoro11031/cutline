@@ -1,0 +1,124 @@
+{
+  "board": {
+    "height_mm": 150.0,
+    "width_mm": 100.0
+  },
+  "board-setup": {
+    "registration_marks": true
+  },
+  "images": [],
+  "kerf": {
+    "apply_to_exports": false,
+    "width_mm": 0.0
+  },
+  "layers": [
+    {
+      "members": [
+        1,
+        2
+      ],
+      "name": "cut contour",
+      "visible": true
+    }
+  ],
+  "meta": {
+    "notes": "A Letter page with registration marks and a cut-contour layer.",
+    "title": "Print & Cut project"
+  },
+  "next-shape-id": 3,
+  "operations": [
+    {
+      "id": 1,
+      "kind": "cut",
+      "members": [
+        1,
+        2
+      ],
+      "name": "cut contour",
+      "settings": {
+        "deboss": false,
+        "focus_mm": 0.0,
+        "kerf_mm": 0.0,
+        "passes": 1,
+        "power": 0.0,
+        "punch_diameter_mm": null,
+        "speed_mm_per_min": 0.0,
+        "tabs": [],
+        "tip": null
+      },
+      "visible": true
+    }
+  ],
+  "shapes": [
+    {
+      "id": 1,
+      "path": [
+        {
+          "MoveTo": {
+            "x": 10.0,
+            "y": 10.0
+          }
+        },
+        {
+          "LineTo": {
+            "x": 60.0,
+            "y": 10.0
+          }
+        },
+        {
+          "LineTo": {
+            "x": 60.0,
+            "y": 60.0
+          }
+        },
+        {
+          "LineTo": {
+            "x": 10.0,
+            "y": 60.0
+          }
+        },
+        {
+          "LineTo": {
+            "x": 10.0,
+            "y": 10.0
+          }
+        },
+        "ClosePath"
+      ]
+    },
+    {
+      "id": 2,
+      "path": [
+        {
+          "MoveTo": {
+            "x": 70.0,
+            "y": 20.0
+          }
+        },
+        {
+          "LineTo": {
+            "x": 85.0,
+            "y": 20.0
+          }
+        },
+        {
+          "LineTo": {
+            "x": 85.0,
+            "y": 60.0
+          }
+        },
+        {
+          "LineTo": {
+            "x": 70.0,
+            "y": 60.0
+          }
+        },
+        "ClosePath"
+      ]
+    }
+  ],
+  "stencilcraft": {
+    "name": "stencilcraft",
+    "version": 2
+  }
+}

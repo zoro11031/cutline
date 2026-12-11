@@ -268,6 +268,28 @@ def _along_path(text):
     return _with_canvas(work)
 
 
+def anchor(spec):
+    """Where StencilCraft anchors this text, from the top-left of its outline's box: the first
+    line's baseline at its alignment point (x, y), and the outline's width and height."""
+    if spec.path:
+        raise ValueError("Text on a path has no line to anchor.")
+
+    def work(lib, cr, stack):
+        layout = _layout(spec, spec.value, stack, lib, cr)
+        rings = _rings(lib, cr, layout)
+        if not rings:
+            raise ValueError("This text contains no vector outlines.")
+        logical = _PangoRectangle()
+        lib.pango_layout_get_extents(layout, None, byref(logical))
+        width = logical.width / 1024 / SCALE
+        baseline = lib.pango_layout_get_baseline(layout) / 1024 / SCALE
+        xs = [x for ring in rings for x, _ in ring]
+        ys = [y for ring in rings for _, y in ring]
+        point = {"left": 0.0, "center": width / 2, "right": width}[spec.align]
+        return point - min(xs), baseline - min(ys), max(xs) - min(xs), max(ys) - min(ys)
+    return _with_canvas(work)
+
+
 def shape(spec, x, y, original=None):
     if not editor_model.valid_text(spec):
         raise ValueError("Enter text (up to 2,048 characters), a font, a size from 1 to 100 mm, and spacing "

@@ -24,15 +24,16 @@ from . import calibration as machine_calibration
 from .desktop_help import (BLADE_VALUE_TEXT, CALIBRATE, CONTROL_HELP, CUT_PROBLEMS, CUT_SETTINGS, DIAL_IN, MACHINE_CALIBRATION, QUIT_BUSY,
                            OPEN_SHEET, REGISTRATION_PROBLEM, TOOL_PATH_HELP, AFTER_CUTTING, GROUP_HELP,
                            SETTINGS_GUIDE, SETTINGS_GUIDE_TITLE, WEED_VISIBILITY_HELP, CONNECTION_HELP)
-from .holder_settings import HolderSettings, for_holder
-from . import tooling
+from .holder_settings import HolderSettings, KerfState, for_holder
+from . import kerf as kerf_mod, tooling
+from .desktop_help import KERF_FROM_BLADE_TEXT, KERF_HELP, KERF_JOIN_LABELS, KERF_NAMES
 from .qt_canvas import PREVIEW_MODES, Preview, ToolPathBar, ZoomControls
 from .qt_controls import (AdaptiveActions, Form, Note, Page, add_hint, SectionColumn, SettingsWheel, Tasks, align_form_labels, bar, scroll,
                           button, describe, design_divider, footer_bar_widget, set_choices, styled_label, themed_icon,
                           workspace_header, workspace_layout, workspace_style, workspace_tools)
 
 APP_ID = "io.github.zoro11031.Cutline"
-ARTWORK_FILTER = "Cut templates (*.svg *.SVG *.dxf *.DXF *.studio3 *.STUDIO3 *.2mf *.2MF)"
+ARTWORK_FILTER = "Cut templates (*.svg *.SVG *.dxf *.DXF *.studio3 *.STUDIO3 *.2mf *.2MF *.stencilcraft *.STENCILCRAFT)"
 from . import cutters
 from . import send_sections
 
@@ -65,6 +66,8 @@ BLADE_CHOICES = (
     ("path_order", "Cut Order Sorting", toolpath.PATH_ORDERS),
     ("pass_order", "Pass order", toolpath.PASS_ORDERS),
 )
+# The Kerf field's lowest value, shown as "Blade's kerf": no override for this tool holder.
+KERF_FROM_BLADE = -0.05
 QUICK_NUMBERS = {"force", "speed", "passes", "depth"}
 INSET_KEYS = tuple(f"mark_{side}_inset_mm" for side in regmarks.INSET_SIDES)
 # In Cut Settings itself, with Line Segment Overcut and Track Enhancing, as in Studio's Modify Settings.
@@ -145,6 +148,9 @@ class Window(QMainWindow):
         self.tuning = False
         self.last_send_tab = "Send"
         self.holder_state = HolderSettings()
+        self.kerf_state = KerfState()
+        self.blade_kerf_table = config.blade_kerf()      # each blade's kerf, edited in Advanced Options
+        self.kerf_built = {}                             # the holders' kerf the last job was built with
         self.guide = starting_guide.Guide(config.CONFIG_DIR / "material-test.json")
         self.group_rows = {}
         self.group_choices = {}
@@ -663,10 +669,10 @@ class Window(QMainWindow):
         self.choose(format_options, "color", "Line color", {"": "All colors"})
         self.marks_form = marks = advanced.group("Registration Marks")
         self.choose(marks, "pattern", "Pattern", {regmarks.THREE: "Type 1 (3 marks)", regmarks.FOUR: "4 marks"})
-        self.number(marks, "mark_inset_mm", "Inset (mm)", 10, 2, 40, 0.1, 2)
+        self.number(marks, "mark_inset_mm", "Inset (mm)", 10, regmarks.INSET.low, regmarks.INSET.high, 0.1, 2)
         self.check(marks, "separate_insets", "Separate insets")
         for side in regmarks.INSET_SIDES:
-            self.number(marks, f"mark_{side}_inset_mm", f"{side.title()} (mm)", 10, 2, 40, 0.1, 2)
+            self.number(marks, f"mark_{side}_inset_mm", f"{side.title()} (mm)", 10, regmarks.INSET.low, regmarks.INSET.high, 0.1, 2)
         self.number(marks, "mark_length_mm", "Arm length (mm)", 0, 0, regmarks.MAX_LENGTH_MM, 0.1, 4)
         self.controls["mark_length_mm"].setSpecialValueText("Auto")
         self.number(marks, "mark_thickness_mm", "Thickness (mm)", 1, regmarks.MIN_THICKNESS_MM, regmarks.MAX_THICKNESS_MM, 0.05, 2)
@@ -726,6 +732,23 @@ class Window(QMainWindow):
             _, label, low, high, step, decimals = next(row for row in BLADE_NUMBERS if row[0] == key)
             self.blade[key] = blade.number(label, low, low, high, step, decimals, self.rebuild,
                                            special_text=BLADE_VALUE_TEXT.get(key, ""))
+        # Each blade's own kerf, kept in the settings file. A tool holder cuts with its
+        # blade's unless Kerf in Cut Settings overrides it.
+        blade_kerf = advanced.group(KERF_NAMES["blade_kerf"])
+        self.blade_kerf_fields = {}
+        for key, name in tooling.BLADE_TYPES.items():
+            field = blade_kerf.number(f"{name} (mm)", self.blade_kerf_table.get(key, 0.0), 0, kerf_mod.MAX_WIDTH_MM,
+                                      0.05, 2, lambda key=key: self.change_blade_kerf(key))
+            field.setAccessibleName(f"{name} kerf (mm)")
+            field.setToolTip(KERF_HELP["blade_kerf"])
+            self.blade_kerf_fields[key] = field
+        self.kerf_join = blade_kerf.choice(KERF_NAMES["kerf_join"], KERF_JOIN_LABELS, self.kerf_state.join,
+                                           self.change_kerf_corners)
+        self.kerf_limit = blade_kerf.number(KERF_NAMES["kerf_limit"], self.kerf_state.limit, 1, 100, 0.5, 2,
+                                            self.change_kerf_corners)
+        self.kerf_join.setToolTip(KERF_HELP["kerf_join"])
+        self.kerf_limit.setToolTip(KERF_HELP["kerf_limit"])
+        self.kerf_corner_form = blade_kerf
         self.overcut_form = overcut = advanced.group("Overcut")
         overcut.note(GROUP_HELP["Overcut"])
         self.blade["software_overcut"] = overcut.check("Software Overcut", changed=self.rebuild)
@@ -795,6 +818,12 @@ class Window(QMainWindow):
         self.blade["holder"] = settings.holders(self.rebuild)
         self.tool_picker = settings.choice("Blade", (), changed=self.change_tool_selection)
         self.tool_picker.setToolTip("Choose the blade installed in this holder if detection is wrong.")
+        # The lowest value is "Blade's kerf": this holder cuts with the kerf saved for its blade.
+        self.kerf_field = settings.number(KERF_NAMES["kerf"], KERF_FROM_BLADE, KERF_FROM_BLADE, kerf_mod.MAX_WIDTH_MM,
+                                          0.05, 2, self.change_kerf, special_text=KERF_FROM_BLADE_TEXT)
+        self.kerf_field.setAccessibleName(KERF_NAMES["kerf"])
+        self.kerf_field.setToolTip(KERF_HELP["kerf"])
+        self.kerf_note = settings.note()
         self.choose(settings, "preset", "Material", sorted(presets.all_presets()), config.DEFAULT_PRESET,
                     self.load_preset)
         # One place to choose a material: where it comes from sits under the
@@ -1320,6 +1349,56 @@ class Window(QMainWindow):
         if self.settings.get("last_preset") != selected.name:
             self.settings["last_preset"] = selected.name
             self.save_settings("last_preset", selected.name)
+
+    def kerf_holder(self):
+        device = graphtec.device_by_name(self.choice("cutter"))
+        return self.blade["holder"].value() if device.two_tools else 1
+
+    def sync_kerf(self):
+        """Show the selected tool holder's kerf: its override or "Blade's kerf", and where it comes from."""
+        if not hasattr(self, "kerf_field"):
+            return
+        holder = self.kerf_holder()
+        override = self.kerf_state.override[holder]
+        for field, value in ((self.kerf_field, KERF_FROM_BLADE if override is None else override),
+                             (self.kerf_limit, self.kerf_state.limit)):
+            blocked = field.blockSignals(True)
+            field.setValue(value)
+            field.blockSignals(blocked)
+        blocked = self.kerf_join.blockSignals(True)
+        self.kerf_join.setCurrentIndex(self.kerf_join.findData(self.kerf_state.join))
+        self.kerf_join.blockSignals(blocked)
+        self.kerf_corner_form.setRowVisible(self.kerf_limit, self.kerf_state.join == "miter")
+        self.kerf_note.setText(self.kerf_state.note(holder, self.blade_kerf_table, self.tool_selection,
+                                                    self.detected_tools))
+        self.kerf_note.setVisible(bool(self.kerf_note.text()))
+
+    def change_kerf(self):
+        if self.loading:
+            return
+        value = self.kerf_field.value()
+        self.kerf_state.set(self.kerf_holder(), None if value < 0 else round(value, 3))
+        self.sync_kerf()
+        self.rebuild()
+
+    def change_blade_kerf(self, key):
+        if self.loading:
+            return
+        width = round(self.blade_kerf_fields[key].value(), 3)
+        try:
+            config.save_blade_kerf(key, width)
+        except (OSError, ValueError) as error:
+            self.message(f"The {tooling.BLADE_TYPES[key]}'s kerf was not saved: {error}")
+        self.blade_kerf_table = {name: value for name, value in {**self.blade_kerf_table, key: width}.items() if value}
+        self.sync_kerf()
+        self.rebuild()
+
+    def change_kerf_corners(self):
+        if self.loading:
+            return
+        self.kerf_state.join, self.kerf_state.limit = self.kerf_join.currentData(), float(self.kerf_limit.value())
+        self.sync_kerf()
+        self.rebuild()
 
     def current_holder_profile(self):
         preset = presets.get(self.choice("preset"), self.choice("cutter"))
@@ -1913,6 +1992,11 @@ class Window(QMainWindow):
         self.group_overrides = group_overrides or {}
         self.source_kind = kind or (sources.CARD if drawing is None else sources.CUT_FILE)
         self.source_name = label
+        # A document that says its kerf applies to output sets the tool holders' override.
+        kerf_message = self.kerf_state.take(drawing.kerf if drawing is not None else None, label)
+        self.sync_kerf()
+        if kerf_message:
+            self.message(kerf_message)
         self.clear_scan_result()
         self.group_choices.clear()
         if group_defaults:
@@ -2034,6 +2118,8 @@ class Window(QMainWindow):
                        send_mode=mode, assignments=self.group_assignments() if mode != "simple" else ())
         if holder_profiles and mode != "simple":
             options["holder_profiles"] = self.holder_state.profiles(*self.current_holder_profile())
+        self.kerf_built = options["holder_kerf"] = self.kerf_state.settings(
+            self.blade_kerf_table, self.tool_selection, self.detected_tools)
         if options["end_position"] != "below":
             options["end_feed_mm"] = 0
         if artwork:
@@ -2048,6 +2134,8 @@ class Window(QMainWindow):
         active = self.settings_locked()
         self.detected.setEnabled(not active and not self.checking_status)
         self.tool_picker.setEnabled(not active and not self.checking_status and bool(self.connection()[1]))
+        for field in (self.kerf_field, self.kerf_join, self.kerf_limit, *self.blade_kerf_fields.values()):
+            field.setEnabled(not active)
         device = graphtec.device_by_name(self.choice("cutter"))
         holders = self.blade["holder"].holders
         holders.button(1).setEnabled(not active and device.two_tools)
@@ -3036,6 +3124,7 @@ class Window(QMainWindow):
             tab.setText(label.replace(" · ", "\n", 1))
             tab.setAccessibleName(label)
             tab.setToolTip(f"{label} (manually selected)" if self.tool_selection.selected(slot) else label)
+        self.sync_kerf()
         return changed
 
     def change_tool_selection(self):
@@ -3053,6 +3142,10 @@ class Window(QMainWindow):
         self.tools_connection = self.connection()
         self.update_holder_labels()
         self.correct_detected_depth()
+        # A blade just reported can bring its own kerf: the job is rebuilt for it, so what
+        # was checked is what the blade will cut.
+        if self.kerf_state.settings(self.blade_kerf_table, self.tool_selection, self.detected_tools) != self.kerf_built:
+            self.rebuild()
 
     def correct_detected_depth(self):
         if self.active_job is not None or self.busy or self.tool_selection.selected(1):

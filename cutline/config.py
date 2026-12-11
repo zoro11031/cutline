@@ -163,6 +163,38 @@ def save_cut_offset(dx: float, dy: float) -> pathlib.Path:
         return save_settings(data)
 
 
+# The kerf each kind of blade cuts with, in mm, by its key in tooling.BLADE_TYPES. A blade
+# not listed has none. Send's cut settings read it, and a tool holder can override it.
+MAX_BLADE_KERF_MM = 10.0        # kerf.MAX_WIDTH_MM
+
+
+def _blade_kerf_mm(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value) if math.isfinite(value) and 0 <= value <= MAX_BLADE_KERF_MM else None
+
+
+def blade_kerf() -> dict[str, float]:
+    raw = load_settings().get("blade_kerf_mm")
+    if not isinstance(raw, dict):
+        return {}
+    return {key: _blade_kerf_mm(value) for key, value in raw.items()
+            if isinstance(key, str) and _blade_kerf_mm(value)}
+
+
+def save_blade_kerf(blade: str, width_mm: float) -> pathlib.Path:
+    width = _blade_kerf_mm(width_mm)
+    if not isinstance(blade, str) or not blade or width is None:
+        raise ValueError(f"A blade's kerf must be from 0 to {MAX_BLADE_KERF_MM:g} mm.")
+    with _SETTINGS_LOCK:
+        data = load_settings()
+        table = {key: value for key, value in blade_kerf().items() if key != blade}
+        if width:
+            table[blade] = round(width, 3)
+        data["blade_kerf_mm"] = table
+        return save_settings(data)
+
+
 def template_dir() -> pathlib.Path:
     TEMPLATE_DIR.mkdir(parents=True, exist_ok=True)
     return TEMPLATE_DIR

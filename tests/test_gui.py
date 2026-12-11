@@ -1629,6 +1629,22 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertTrue(all(shape in design.project.shapes for shape in moved), 'Nest placed what it previewed')
         design.panel_windows['nesting'].close()
 
+    def test_undo_and_redo_follow_shift_whatever_caps_lock_does(self):
+        from gi.repository import Gdk
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        before = design.project.shapes
+        design.commit(before + (editor_model.Shape('Rectangle', 20, 20, 30, 30),), (len(before),))
+        after = design.project.shapes
+        ctrl, shift = Gdk.ModifierType.CONTROL_MASK, Gdk.ModifierType.SHIFT_MASK
+        for undo_key in (Gdk.KEY_z, Gdk.KEY_Z):     # Caps Lock gives Z with no Shift
+            with self.subTest(key=undo_key):
+                self.assertTrue(design.canvas_key(None, undo_key, 0, ctrl))
+                self.assertEqual(design.project.shapes, before)
+                self.assertTrue(design.canvas_key(None, undo_key, 0, ctrl | shift))
+                self.assertEqual(design.project.shapes, after)
+
     def test_path_operations_join_the_toolbar_for_two_or_more_shapes(self):
         win = self.make_window()
         win.on_edit_template()
@@ -4636,8 +4652,9 @@ class TestOpenDialogs(unittest.TestCase):
         filters = dialog.return_value.set_filters.call_args.args[0]
         self.assertEqual(filters.get_n_items(), 1)
         filt = filters.get_item(0)
-        self.assertEqual(filt.get_name(), 'Cut templates (SVG, DXF, Studio3, 2MF)')
-        for name, accepted in (('tokens.svg', True), ('TOKENS.SVG', True), ('pack.2MF', True), ('notes.txt', False)):
+        self.assertEqual(filt.get_name(), 'Cut templates (SVG, DXF, Studio3, 2MF, StencilCraft)')
+        for name, accepted in (('tokens.svg', True), ('TOKENS.SVG', True), ('pack.2MF', True),
+                               ('rosette.StencilCraft', True), ('notes.txt', False)):
             entry = gui.Gio.FileInfo()
             entry.set_display_name(name)
             self.assertEqual(filt.match(entry), accepted)

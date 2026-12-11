@@ -20,7 +20,7 @@ import unittest
 from unittest import mock
 
 from cutline import (actions, presets, ble, calibration, config, corner_test, design_tools, importer, materials, pixscan, cutters, editor_model, graphtec, job, regmarks, rfcomm, sheet,
-                         starting_guide, sticker_print, testcut, tooling, transport, twomf, studio3_export, verify)
+                         starting_guide, stencilcraft, sticker_print, testcut, tooling, transport, twomf, studio3_export, verify)
 
 
 def _run(class_paths):
@@ -50,6 +50,10 @@ def refuse_depth(codes):
 
 def refuse_sticker_ink(*args):
     raise ValueError("registration marks")
+
+
+def spend_past_the_cap(budget, count):
+    raise importer.ImportError_("StencilCraft document flattens to more than 0 points.")
 
 
 CASES = (
@@ -126,6 +130,16 @@ CASES = (
     (regmarks, "off_sheet", lambda *a, **k: ["x"],
      "off_sheet reports everything off the sheet",
      ["tests.test_regmarks.TestClearance"]),
+    (regmarks, "untested_warning", lambda *a, **k: "",
+     "the never-cut-tested mark warning never fires",
+     ["tests.test_guards.TestUntestedMarkGeometry"]),
+    (regmarks, "untested_warning", lambda *a, **k: "Registration marks Cutline has never cut-tested: x",
+     "the never-cut-tested mark warning fires for every sheet",
+     ["tests.test_guards.TestUntestedMarkGeometry"]),
+    (regmarks.Limit, "allows", lambda *a: True, "every mark value is within the limits",
+     ["tests.test_guards.TestMarkLimitRefusal"]),
+    (regmarks.Limit, "allows", lambda *a: False, "no mark value is within the limits",
+     ["tests.test_guards.TestMarkLimitRefusal"]),
     (regmarks, "collisions", lambda *a, **k: [],
      "collisions never reports a collision",
      ["tests.test_regmarks.TestClearance"]),
@@ -135,6 +149,18 @@ CASES = (
     (regmarks, "mask_hints", lambda *a, **k: [],
      "mask_hints never warns about a crowded card",
      ["tests.test_guards.TestMaskHintsFire"]),
+    (stencilcraft, "_finite", lambda value: True, "every StencilCraft number taken as a finite float",
+     ["tests.test_guards.TestStencilCraftHostileInput"]),
+    (stencilcraft, "_finite", lambda value: False, "no StencilCraft number taken as a finite float",
+     ["tests.test_guards.TestStencilCraftHostileInput"]),
+    (stencilcraft, "_spend", lambda budget, count: None, "StencilCraft flattening never reaches the point cap",
+     ["tests.test_guards.TestStencilCraftHostileInput"]),
+    (stencilcraft, "_spend", spend_past_the_cap, "StencilCraft flattening always past the point cap",
+     ["tests.test_guards.TestStencilCraftHostileInput"]),
+    (stencilcraft, "_override_pairs", lambda value: value, "StencilCraft layer overrides taken unchecked",
+     ["tests.test_guards.TestStencilCraftHostileInput"]),
+    (stencilcraft, "_override_pairs", lambda value: None, "StencilCraft layer overrides never used",
+     ["tests.test_guards.TestStencilCraftHostileInput"]),
 )
 
 CASES += tuple(
@@ -354,6 +380,21 @@ CASES += (
     (transport, "_parse_usbprint_vid_pid", lambda _path: (0x0B4D, 0x112F),
      "Windows usbprint parser matches every path as Cameo 3",
      ["tests.test_transport.TestWinUsbPrintTransport"]),
+)
+
+CASES += (
+    (editor_model, "unsaveable", lambda *a: "", "every project written, whether it opens again or not",
+     ["tests.test_guards.TestUnopenableProjectGuard"]),
+    (editor_model, "unsaveable", lambda *a: "refused", "every project refused",
+     ["tests.test_guards.TestUnopenableProjectGuard"]),
+    (stencilcraft, "_not_written", lambda *a: [], "nothing ever named as left out of a StencilCraft save",
+     ["tests.test_guards.TestStencilCraftSaveNotes"]),
+    (stencilcraft, "_not_written", lambda *a: ["Something is not written."],
+     "every StencilCraft save names something left out", ["tests.test_guards.TestStencilCraftSaveNotes"]),
+    (stencilcraft, "_hidden_count", lambda *a: 0, "hidden contours never counted",
+     ["tests.test_guards.TestHiddenContoursAreCounted"]),
+    (stencilcraft, "_hidden_count", lambda *a: 1, "every shape counted as hiding a contour",
+     ["tests.test_guards.TestHiddenContoursAreCounted"]),
 )
 
 try:

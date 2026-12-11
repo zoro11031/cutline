@@ -23,7 +23,7 @@ import pathlib
 import sys
 
 from . import (actions, bluetooth, config, debug_log, geometry, graphtec, job as job_mod, layout_presets,
-               linux_usb, presets, regmarks, template, testcut, toolpath, transport, verify)
+               linux_usb, presets, regmarks, template, testcut, tooling, toolpath, transport, verify)
 
 try:
     from rich.console import Console
@@ -107,6 +107,30 @@ def show_checks(j):
         say("Use Cutline's Test Registration to check the printed marks without cutting.", style="dim")
 
 
+def _mark_mm(limit):
+    """An argparse type: millimeters inside one of regmarks' mark limits."""
+    def parse(text):
+        try:
+            value = float(text)
+        except ValueError:
+            raise argparse.ArgumentTypeError(f"{text!r} is not a number of millimeters") from None
+        if not limit.allows(value):
+            raise argparse.ArgumentTypeError(f"set the {limit.name} from {limit.range_text()}")
+        return value
+    return parse
+
+
+# The command line takes every inset job.build takes, up to regmarks.MAX_INSET_MM, as it
+# did before Page Setup's INSET limit existed; past INSET's tested range the job warns
+# that the marks were never cut-tested, as any other new mark value does.
+CLI_INSET = regmarks.Limit(regmarks.INSET.name, regmarks.INSET.low, regmarks.MAX_INSET_MM, regmarks.INSET.previous)
+
+# --apply-kerf given without a width: the document's own. Not a number, so no width
+# typed on the command line can be taken for it, and not a string, which argparse would
+# run through type=float.
+DOCUMENT_KERF = object()
+
+
 def common_layout_args(p, bundles=False):
     p.add_argument('--layout-preset', choices=tuple(layout_presets.available()),
                    help='apply a complete printed-sheet layout; overrides layout '
@@ -128,21 +152,42 @@ def common_layout_args(p, bundles=False):
     p.add_argument("--pattern", default=None,
                    choices=regmarks.PATTERNS,
                    help="three = every Cameo; four = Cameo 5 Alpha")
-    p.add_argument("--mark-inset", type=float, default=None, metavar="MM",
+    p.add_argument("--mark-inset", type=_mark_mm(CLI_INSET), default=None, metavar="MM",
                    help="distance from the paper edge to the marks "
-                        "(10 = standard, 3.5 = borderless)")
-    p.add_argument("--mark-insets", type=float, nargs=4, default=None,
+                        f"(10 = standard, 3.5 = borderless; {CLI_INSET.range_text()}, "
+                        f"never cut-tested outside {CLI_INSET.previous_text()})")
+    p.add_argument("--mark-insets", type=_mark_mm(CLI_INSET), nargs=4, default=None,
                    metavar=("LEFT", "TOP", "RIGHT", "BOTTOM"),
                    help="Studio's separate insets, in mm; replaces --mark-inset")
-    p.add_argument("--mark-length", type=float, default=None, metavar="MM")
-    p.add_argument("--mark-thickness", type=float, default=None, metavar="MM")
+    p.add_argument("--mark-length", type=_mark_mm(regmarks.LENGTH), default=None, metavar="MM",
+                   help=f"arm length, {regmarks.LENGTH.range_text()} (default: the longest that clears)")
+    p.add_argument("--mark-thickness", type=_mark_mm(regmarks.THICKNESS), default=None, metavar="MM",
+                   help=f"line thickness, {regmarks.THICKNESS.range_text()}; "
+                        f"never cut-tested outside {regmarks.THICKNESS.previous_text()}")
+    p.add_argument("--mark-square", type=_mark_mm(regmarks.SQUARE), default=None, metavar="MM",
+                   help=f"the top-left square's side, {regmarks.SQUARE.range_text()} "
+                        f"(default {regmarks.SQUARE_MM:g}; StencilCraft prints 6, never cut-tested)")
+    p.add_argument("--mark-anchor", choices=regmarks.ANCHORS, default=None,
+                   help="where each L mark's inset point is: its center lines (Card Maker, the default) "
+                        "or its outer edge (StencilCraft; never cut-tested)")
     p.add_argument("--bleed", type=float, default=0.0, metavar="MM",
                    help="bleed around each card, for the collision check")
     p.add_argument("--from", dest="source", metavar="FILE",
-                   help="use paths from " + ("an SVG, DXF, Studio3 or matched print bundle ZIP"
-                                             if bundles else "an SVG, DXF or Studio3 template"))
+                   help="use paths from " + ("an SVG, DXF, Studio3, StencilCraft or matched print bundle ZIP"
+                                             if bundles else "an SVG, DXF, Studio3 or StencilCraft file"))
     p.add_argument("--svg-page", type=int, metavar="N",
                    help="select a page in an Inkscape SVG (starting at 1)")
+    p.add_argument("--kerf", action="append", default=[], metavar="[HOLDER:]MM",
+                   help="compensate cut shapes for this kerf, over whatever the blade or the document says: "
+                        "for both tool holders, or for one as in 2:0.3. 0 is no compensation")
+    p.add_argument("--blade", action="append", default=[], metavar="[HOLDER:]BLADE",
+                   help="the blade in a tool holder, to cut with the kerf saved for it: "
+                        + ", ".join(tooling.BLADE_TYPES))
+    p.add_argument("--apply-kerf", nargs="?", type=float, const=DOCUMENT_KERF, default=None, metavar="MM",
+                   help="--kerf MM for both holders; with no width, a StencilCraft document's own kerf "
+                        "even when the document does not say it applies")
+    p.add_argument("--kerf-join", choices=("miter", "round", "bevel"), help="corner join for the kerf")
+    p.add_argument("--kerf-limit", type=float, metavar="N", help="miter corner limit for the kerf (default 4)")
     p.add_argument("--color", dest="color", metavar="COLOR",
                    help="cut only the paths with this stroke color, the "
                         "way Studio selects by line color (e.g. red, "
@@ -227,6 +272,94 @@ def advanced_settings(args):
     return options
 
 
+def _per_holder(values, flag, convert):
+    """--kerf and --blade values as {holder: value}: "2:0.3" is holder 2's, "0.3" both holders'."""
+    out = {}
+    for value in values:
+        slot, colon, rest = value.partition(":")
+        holders = (1, 2)
+        if colon:
+            if slot not in ("1", "2"):
+                fail(f"{flag} {value}: the tool holder is 1 or 2.")
+            holders = (int(slot),)
+        else:
+            rest = value
+        try:
+            converted = convert(rest)
+        except ValueError:
+            fail(f"{flag} {value}: {rest!r} is not usable here.")
+        for holder in holders:
+            out[holder] = converted
+    return out
+
+
+def _blade(value):
+    if value not in tooling.BLADE_TYPES:
+        raise ValueError(value)
+    return value
+
+
+def holder_kerf(args, source, imported):
+    """The kerf each tool holder cuts with, for job.build, and what to say about it. For
+    each holder, the first of: --kerf (or --apply-kerf MM); the document's own kerf, when
+    the document says it applies or --apply-kerf asks; the kerf saved for the --blade in
+    that holder."""
+    from . import kerf as kerf_mod
+    typed = _per_holder(getattr(args, "kerf", ()), "--kerf", float)
+    blades = _per_holder(getattr(args, "blade", ()), "--blade", _blade)
+    asked = getattr(args, "apply_kerf", None)
+    join, limit = getattr(args, "kerf_join", None), getattr(args, "kerf_limit", None)
+    document = imported.kerf if imported is not None else None
+    document_note = "the document's"
+    if asked is DOCUMENT_KERF:
+        from . import importer, stencilcraft, twomf
+        try:
+            if str(source).lower().endswith(".2mf"):
+                package = twomf.read(source)
+                if package.stencilcraft is None:
+                    fail("--apply-kerf with no width is for StencilCraft documents and .2mf packages holding one.")
+                doc = stencilcraft.read(source, package.stencilcraft)
+            elif str(source).lower().endswith(".stencilcraft"):
+                doc = stencilcraft.read(source)
+            else:
+                fail("--apply-kerf with no width is for StencilCraft documents and .2mf packages holding one.")
+        except (importer.ImportError_, OSError) as exc:
+            fail(str(exc))
+        if doc.kerf_mm <= 0:
+            fail("The document has no kerf width; give one, as in --apply-kerf 0.2.")
+        document = (doc.kerf_mm, doc.extension["kerf"].get("join", kerf_mod.DEFAULT_JOIN),
+                    doc.extension["kerf"].get("limit", kerf_mod.DEFAULT_LIMIT))
+        document_note = "the document's, as --apply-kerf asks"
+    elif asked is not None:
+        typed = {1: asked, 2: asked, **typed}
+    table = config.blade_kerf() if blades else {}
+    out = {}
+    for holder in (1, 2):
+        if holder in typed:
+            width, source_note, corner = typed[holder], "from --kerf", (kerf_mod.DEFAULT_JOIN, kerf_mod.DEFAULT_LIMIT)
+        elif document is not None:
+            width, source_note, corner = document[0], document_note, document[1:]
+        elif holder in blades:
+            width, corner = table.get(blades[holder], 0.0), (kerf_mod.DEFAULT_JOIN, kerf_mod.DEFAULT_LIMIT)
+            source_note = f"the {tooling.BLADE_TYPES[blades[holder]]}'s"
+        else:
+            continue
+        try:
+            width, used_join, used_limit = kerf_mod.check(width, join or corner[0],
+                                                          corner[1] if limit is None else limit)
+        except ValueError as exc:
+            fail(str(exc))
+        out[holder] = kerf_mod.Setting(width, used_join, used_limit, source_note)
+    if not out and (join or limit is not None):
+        fail("--kerf-join and --kerf-limit go with a kerf: --kerf, --blade, or a document's own.")
+    notes = []
+    zeroed = [holder for holder in (1, 2) if holder in typed and not out[holder].width_mm]
+    if document is not None and zeroed:
+        notes.append(f"The document's kerf of {document[0]:g} mm is not applied"
+                     + (f" on Tool Holder {zeroed[0]}" if len(zeroed) == 1 else "") + ": a kerf of 0 was asked for.")
+    return out, notes
+
+
 def build_from_args(args, matched=None, bundle_row=None) -> job_mod.Job:
     project = None
     imported = matched.artwork(bundle_row) if matched else None
@@ -308,6 +441,7 @@ def build_from_args(args, matched=None, bundle_row=None) -> job_mod.Job:
         mode=args.mode, radius_mm=args.radius,
         mark_inset_mm=args.mark_inset, mark_insets_mm=args.mark_insets, mark_length_mm=args.mark_length,
         mark_thickness_mm=args.mark_thickness, pattern=args.pattern or regmarks.THREE,
+        mark_square_mm=getattr(args, "mark_square", None), mark_anchor=getattr(args, "mark_anchor", None),
         passes=getattr(args, "passes", None),
         force=getattr(args, "force", None),
         speed=getattr(args, "speed", None),
@@ -328,7 +462,7 @@ def build_from_args(args, matched=None, bundle_row=None) -> job_mod.Job:
             if args.mark_insets is None and args.mark_inset is None:
                 options["mark_insets_mm"] = marks.insets_mm
             options["pattern"] = args.pattern or marks.pattern
-    if imported and (imported.studio3_page or imported.use_document_page):
+    if imported and (imported.studio3_page or imported.use_document_page or imported.sheet_marks is not None):
         if args.sheet is None and args.portrait is None:
             options["use_document_page"] = True
         elif (paper := geometry.match_sheet(imported.page_size_mm)) is not None:
@@ -339,15 +473,34 @@ def build_from_args(args, matched=None, bundle_row=None) -> job_mod.Job:
     if getattr(args, "depth", None) is not None:
         options["depth"] = None if args.depth == -1 else args.depth
     selected = getattr(args, 'layout_preset', None)
+    overridden = []
     if selected:
         preset = layout_presets.available()[selected]
-        # A preset's printed marks win over --mark-inset and --mark-insets alike.
-        options.update(preset.options(), use_document_page=False, mark_insets_mm=None)
+        typed = {flag: options[key] for flag, key in MARK_OPTIONS}
+        # A preset's printed marks win over every mark option: --mark-inset and --mark-insets,
+        # and --mark-square and --mark-anchor, which a preset leaves at Card Maker's.
+        options.update({"mark_square_mm": None, "mark_anchor": None, **preset.options()},
+                       use_document_page=False, mark_insets_mm=None)
+        overridden = [flag for flag, key in MARK_OPTIONS if typed[flag] is not None and options[key] != typed[flag]]
         if isinstance(preset, layout_presets.PublishedTemplate) and imported is None:
             options.update(imported=preset.artwork(), use_document_page=True)
     if matched:
-        options.update(matched.layout, engine='scm', mode=template.ROUNDED, bleed_mm=0)
-    return job_mod.build(**options)
+        # The same for a matched bundle: a layout without a square or anchor printed Card Maker's.
+        options.update({"mark_square_mm": None, "mark_anchor": None, **matched.layout},
+                       engine='scm', mode=template.ROUNDED, bleed_mm=0)
+    options["holder_kerf"], kerf_notes = holder_kerf(args, source, options.get("imported"))
+    built = job_mod.build(**options)
+    built.warnings.extend(kerf_notes)
+    if overridden:
+        built.warnings.append(f"--layout-preset {selected} cuts against the marks its sheet prints, so "
+                              f"{', '.join(overridden)} {'was' if len(overridden) == 1 else 'were'} not used.")
+    return built
+
+
+# The mark options a --layout-preset sets for itself, as (option, job.build keyword).
+MARK_OPTIONS = (("--mark-inset", "mark_inset_mm"), ("--mark-insets", "mark_insets_mm"),
+                ("--mark-length", "mark_length_mm"), ("--mark-thickness", "mark_thickness_mm"),
+                ("--mark-square", "mark_square_mm"), ("--mark-anchor", "mark_anchor"))
 
 
 # --------------------------------------------------------------------------
@@ -1209,7 +1362,13 @@ def _cut(args, link, options):
             style="bold green")
 
     if args.dry_run:
-        say("\nDry run: everything checks out, nothing sent.", style="bold")
+        if j.warnings:
+            # Never the all-clear when a warning stands (such as marks never cut-tested).
+            count = len(j.warnings)
+            say(f"\nDry run: the checks pass with {count} warning{'s' if count > 1 else ''} above; read "
+                f"{'them' if count > 1 else 'it'} before cutting. Nothing sent.", style="bold yellow")
+        else:
+            say("\nDry run: everything checks out, nothing sent.", style="bold")
         return 0
 
     known_tested = config.tested_presets()
@@ -1275,6 +1434,9 @@ def cmd_pack(args):
     try:
         if args.design.lower().endswith(".studio3"):
             studio3, project = pathlib.Path(args.design).read_bytes(), None
+        elif args.design.lower().endswith(".stencilcraft"):
+            # Packed byte for byte; the layers Cutline wrote into it bring their materials.
+            studio3, project = twomf.design_parts(pathlib.Path(args.design))
         else:   # a Cutline design: its layers and the materials they cut with travel too
             from . import editor_model
             studio3, project = None, editor_model.load_project(pathlib.Path(args.design))
@@ -1303,6 +1465,37 @@ def cmd_export_studio3(args):
     say(f"Wrote {args.output}.")
     for note in notes:
         say(f"  {note}", style="dim")
+    return 0
+
+
+def cmd_export(args):
+    """Write a design as a StencilCraft document, with its kerf set as asked."""
+    import dataclasses
+    from . import editor_model
+    source, output = pathlib.Path(args.design), pathlib.Path(args.output)
+    if output.suffix.lower() != ".stencilcraft":
+        fail("Name the output file .stencilcraft.")
+    if source.suffix.lower() not in (".scc-template", ".stencilcraft"):
+        fail("Export a Cutline design (.scc-template) or a StencilCraft document.")
+    try:
+        project, notes = editor_model.open_design(source)
+        kerf = project.kerf or editor_model.Kerf()
+        changes = {key: value for key, value in (("width_mm", args.kerf), ("join", args.kerf_join),
+                                                 ("limit", args.kerf_limit), ("apply", args.kerf_apply))
+                   if value is not None}
+        if changes:
+            kerf = dataclasses.replace(kerf, **changes)
+            if problem := kerf.problem():
+                fail(problem)
+            project = dataclasses.replace(project, kerf=kerf)
+        written = editor_model.save_design(output, project)
+    except (OSError, ValueError) as exc:
+        fail(str(exc))
+    say(f"Wrote {output}" + (f" with {project.kerf.describe()}"
+                             + (", applied when cut" if project.kerf.apply else ", not applied")
+                             if project.kerf else "") + ".")
+    for note in [*filter(None, notes.split("\n")), *(written or ())]:
+        warn(note)
     return 0
 
 
@@ -1448,7 +1641,7 @@ def main(argv=None):
     pps.set_defaults(func=cmd_print_settings)
 
     im = sub.add_parser("import",
-                        help="read an SVG, DXF or Studio3 template and report what is in it")
+                        help="read an SVG, DXF, Studio3 or StencilCraft file and report what is in it")
     im.add_argument("file")
     im.add_argument("--svg-page", type=int, metavar="N",
                     help="select a page in an Inkscape SVG (starting at 1)")
@@ -1567,13 +1760,24 @@ def main(argv=None):
     es.set_defaults(func=cmd_export_studio3)
 
     pk = sub.add_parser("pack", help="save a design and its materials as one .2mf file")
-    pk.add_argument("design", help="the .studio3 design, or a Cutline design whose layers carry their materials")
+    pk.add_argument("design", help="the .studio3 or .stencilcraft design, or a Cutline design whose layers carry "
+                                   "their materials")
     pk.add_argument("output", help="the .2mf file to write")
     pk.add_argument("--material", action="append", default=[],
                     help="a material to include; repeat for more. The first is selected when the file is opened. "
                          "A Cutline design's layer materials are added")
     pk.add_argument("--cutter", help="cutter whose materials to look in (default: Cameo 4)")
     pk.set_defaults(func=cmd_pack)
+
+    ex = sub.add_parser("export", help="write a design as a StencilCraft document (.stencilcraft)")
+    ex.add_argument("design", help="a Cutline design (.scc-template) or a StencilCraft document")
+    ex.add_argument("output", help="the .stencilcraft file to write")
+    ex.add_argument("--kerf", type=float, metavar="MM", help="set the kerf width kept with the design")
+    ex.add_argument("--kerf-join", choices=("miter", "round", "bevel"), help="set the kerf's corner join")
+    ex.add_argument("--kerf-limit", type=float, metavar="N", help="set the kerf's miter corner limit")
+    ex.add_argument("--kerf-apply", action=argparse.BooleanOptionalAction, default=None,
+                    help="whether cuts are compensated for the kerf")
+    ex.set_defaults(func=cmd_export)
 
     ma = sub.add_parser("materials",
                         help="Silhouette's own material settings, read from "

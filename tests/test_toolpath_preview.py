@@ -2,7 +2,8 @@
 import math
 import unittest
 
-from cutline import graphtec, job, toolpath, toolpath_preview as preview
+from cutline import graphtec, importer, job, template, toolpath, toolpath_preview as preview
+from tests.exact_cuts import without_software_overcut
 
 
 def cuts_of(path):
@@ -302,6 +303,129 @@ class TestPlayback(unittest.TestCase):
         playback.play()
         self.assertFalse(playback.playing)
         self.assertEqual(playback.fraction, 1.0)
+
+
+
+class TestPointOvercut(unittest.TestCase):
+    """Point Overcut is a setting the cutter acts on (FF): the stream has no move for
+    it, so the view draws its two extensions from the setting, at each corner of a cut."""
+
+    def setUp(self):
+        super().setUp()
+        without_software_overcut(self)
+
+    OVERCUT = dict(sharpen_corners=True, corner_start_mm=0.3, corner_end_mm=0.5)
+
+    def path(self, *shapes, cutter="Silhouette Cameo 4", passes=None, **blade):
+        art = importer.Imported(tuple(shapes), 215.9, 279.4, "test", "millimeters", [],
+                                page_size_mm=(215.9, 279.4), use_document_page=True)
+        built = job.build(imported=art, registration=False, cutter=cutter, passes=passes, blade_options=blade)
+        self.assertFalse(built.blocked, built.blocked)
+        return preview.from_job(built), built
+
+    @staticmethod
+    def square(x0=30, y0=30, x1=80, y1=80):
+        return template.CutPath(((x0, y0), (x1, y0), (x1, y1), (x0, y1)), True)
+
+    def rounded(self, extensions):
+        return [(tuple(round(v, 2) for v in start), tuple(round(v, 2) for v in end)) for start, end, _at in extensions]
+
+    def test_each_corner_gets_an_end_extension_past_it_and_a_start_extension_before_it(self):
+        path, built = self.path(self.square(), **self.OVERCUT)
+        # The stream carries the setting, in tenths of a millimeter, and no move for it.
+        self.assertIn("FF3,5,1", [c for c in preview.verify.decode(built.stream).commands if c.startswith("FF")])
+        self.assertEqual(sum(move.cut for move in path.moves), 4)
+        # Cut clockwise from (30, 30). At (80, 30) the blade runs on 0.5 mm along the first
+        # side, then comes down 0.3 mm short of the corner on the line of the second.
+        self.assertEqual(self.rounded(path.overcuts)[:2], [((80.0, 30.0), (80.5, 30.0)), ((80.0, 30.0), (80.0, 29.7))])
+        # Four corners, the one the cut starts and ends on among them.
+        self.assertEqual(len(path.overcuts), 8)
+        self.assertEqual(self.rounded(path.overcuts)[-2:], [((30.0, 30.0), (30.0, 29.5)), ((30.0, 30.0), (29.7, 30.0))])
+        # Each runs from its corner, which is where a drawing rings it.
+        self.assertEqual({start for start, _end in self.rounded(path.overcuts)},
+                         {(30.0, 30.0), (80.0, 30.0), (80.0, 80.0), (30.0, 80.0)})
+        # Each is reached when the tool reaches its corner, in order.
+        reached = [at for _start, _end, at in path.overcuts]
+        self.assertEqual(reached, sorted(reached))
+        origin_to_start = math.dist((0, 0), (30, 30))
+        self.assertAlmostEqual(reached[0], origin_to_start + 50, delta=0.1)
+        self.assertAlmostEqual(reached[-1], origin_to_start + 200, delta=0.1)
+
+    def test_nothing_is_drawn_when_the_setting_is_off_or_an_extension_is_zero(self):
+        path, _built = self.path(self.square())
+        self.assertEqual(path.overcuts, ())
+        self.assertNotIn("overcut", [row[3] for row in path.legend()])
+        self.assertNotIn("overcut", {stroke.key for stroke in path.strokes()})
+        self.assertNotIn("overcut", path.blocks[0].label)
+        ends_only, _built = self.path(self.square(), sharpen_corners=True, corner_start_mm=0, corner_end_mm=0.5)
+        self.assertEqual(len(ends_only.overcuts), 4)
+        self.assertEqual({round(math.dist(start, end), 2) for start, end, _at in ends_only.overcuts}, {0.5})
+
+    def test_a_curve_s_chords_are_not_corners_and_a_shallow_bend_is_not_one(self):
+        # A circle arrives as chords a few degrees apart; a bend of 20 degrees is under the 30 the view takes for a corner.
+        circle = template.CutPath(tuple((60 + 20 * math.cos(math.radians(a)), 60 + 20 * math.sin(math.radians(a)))
+                                        for a in range(0, 360, 5)), True)
+        path, _built = self.path(circle, **self.OVERCUT)
+        self.assertEqual(path.overcuts, ())
+        bend = math.radians(20)
+        shallow = template.CutPath(((30, 120), (60, 120), (60 + 30 * math.cos(bend), 120 + 30 * math.sin(bend))), False)
+        sharp = template.CutPath(((30, 160), (60, 160), (60 + 30 * math.cos(2 * bend), 160 + 30 * math.sin(2 * bend))), False)
+        path, _built = self.path(shallow, sharp, **self.OVERCUT)
+        self.assertEqual(self.rounded(path.overcuts)[0], ((60.0, 160.0), (60.5, 160.0)))
+        self.assertEqual(len(path.overcuts), 2)
+        self.assertEqual(preview.OVERCUT_CORNER_DEGREES, 30.0)
+
+    def test_an_open_cut_s_ends_are_not_corners_and_a_second_pass_adds_none(self):
+        angle = template.CutPath(((30, 30), (80, 30), (80, 80)), False)
+        path, _built = self.path(angle, **self.OVERCUT)
+        self.assertEqual(len(path.overcuts), 2)
+        once, _built = self.path(self.square(), **self.OVERCUT)
+        twice, _built = self.path(self.square(), passes=2, **self.OVERCUT)
+        self.assertGreater(sum(move.cut for move in twice.moves), sum(move.cut for move in once.moves))
+        self.assertEqual(self.rounded(twice.overcuts), self.rounded(once.overcuts))
+
+    def test_a_cut_that_turns_straight_back_has_no_corner_where_it_turns(self):
+        # Two passes along an open cut, the second coming back: the far end is a turn of 180 degrees, not a corner.
+        angle = template.CutPath(((30, 30), (80, 30), (80, 80)), False)
+        path, _built = self.path(angle, passes=2, alternate_direction=True, pass_order="path", **self.OVERCUT)
+        corners = {start for start, _end in self.rounded(path.overcuts)}
+        self.assertEqual(corners, {(80.0, 30.0)})
+        self.assertGreater(len(path.overcuts), 2, "the corner is reached from both sides")
+
+    def test_the_extensions_are_strokes_of_their_own_row_drawn_as_the_tool_reaches_them(self):
+        path, _built = self.path(self.square(), **self.OVERCUT)
+        strokes = path.strokes()
+        ticks = [stroke for stroke in strokes if stroke.key == "overcut"]
+        self.assertEqual(len(ticks), 8)
+        self.assertEqual(strokes[-8:], tuple(ticks), "after the cuts, so over them")
+        self.assertEqual({(stroke.cut, stroke.starts_cut, stroke.color) for stroke in ticks},
+                         {(True, False, preview.OVERCUT_COLOR)})
+        # The key has a row for them that says whose doing they are, and it switches them off alone.
+        rows = {row[3]: row for row in path.legend()}
+        self.assertEqual(rows["overcut"][:3], (preview.OVERCUT_COLOR,
+                                               "Point Overcut, made by the cutter (from the setting)", False))
+        shown = len(preview.frame(strokes, path.total_mm))
+        self.assertEqual(shown - len(preview.frame(strokes, path.total_mm, hidden={"overcut"})), 8)
+        # Before the tool reaches the first corner none is drawn; just past it, that corner's two.
+        first = ticks[0].begins_mm
+        drawn = lambda position: [strokes[index].key for index, _points in preview.frame(strokes, position)].count("overcut")
+        self.assertEqual((drawn(first - 1), drawn(first + 0.01)), (0, 2))
+        # The cuts themselves are the stream's, as without the setting.
+        plain, _built = self.path(self.square())
+        self.assertEqual([stroke.points for stroke in strokes if stroke.key != "overcut"],
+                         [stroke.points for stroke in plain.strokes()])
+        self.assertIn("corner overcut 0.3+0.5 mm", path.blocks[0].label)
+
+    def test_a_cutter_that_has_no_such_setting_draws_none(self):
+        path, built = self.path(self.square(), cutter="Silhouette Cameo 2", **self.OVERCUT)
+        # An older cutter is sent the setting only cleared, with the cut window.
+        self.assertEqual([c for c in preview.verify.decode(built.stream).commands if c.startswith("FF")], ["FF0,0,0"])
+        self.assertEqual(path.overcuts, ())
+
+    def test_the_help_says_the_extensions_are_drawn_from_the_setting(self):
+        from cutline import desktop_help
+        self.assertIn("Point Overcut", desktop_help.TOOL_PATH_HELP["view"])
+        self.assertIn(f"{preview.OVERCUT_CORNER_DEGREES:g}°", desktop_help.TOOL_PATH_HELP["view"])
 
 
 if __name__ == "__main__":

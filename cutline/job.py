@@ -215,6 +215,8 @@ def build(sheet: str = config.DEFAULT_SHEET,
           mark_length_mm: float | None = None,
           mark_thickness_mm: float | None = None,
           pattern: str = regmarks.THREE,
+          mark_square_mm: float | None = None,
+          mark_anchor: str | None = None,
           passes: int | None = None,
           force: int | None = None,
           speed: int | None = None,
@@ -230,8 +232,11 @@ def build(sheet: str = config.DEFAULT_SHEET,
           weed_border_mm: float = 0.0, weed_lines: str = "none",
           send_mode: str = "simple", assignments: tuple[actions.Assignment, ...] = (),
           use_document_page: bool = False, holder_profiles=None, manual_depth: bool = False, *,
-          mark_insets_mm: tuple[float, float, float, float] | None = None) -> Job:
-    """Build and check a job.  Raises only on things that cannot be reported."""
+          mark_insets_mm: tuple[float, float, float, float] | None = None, holder_kerf=None) -> Job:
+    """Build and check a job.  Raises only on things that cannot be reported.
+
+    `holder_kerf` maps a tool holder to the kerf (kerf.Setting) its cuts are compensated
+    for: imported and Design paths only, never the generated card layout."""
     device = graphtec.device_by_name(cutter)
     preset = presets.get(preset_name, cutter)
     requested = dataclasses.replace(preset.cut_settings(), **(blade_options or {}))
@@ -247,15 +252,20 @@ def build(sheet: str = config.DEFAULT_SHEET,
         requested.depth = None
     if requested.passes < 1:
         raise ValueError("Set at least one cutting pass.")
+    # The square and the L anchor are new settings (2026-12-10); left unset
+    # they are Card Maker's, so every earlier job builds exactly as before.
+    shape = dict(square_mm=regmarks.SQUARE_MM if mark_square_mm is None else mark_square_mm,
+                 anchor=regmarks.CENTER if mark_anchor is None else mark_anchor)
     if mark_insets_mm is not None:
         sides = tuple(mark_insets_mm)
         if len(sides) != 4 or not all(
-                isinstance(side, (int, float)) and 0 < side <= regmarks.MAX_INSET_MM for side in sides):
-            raise ValueError(f"Set each separate inset between 0 and {regmarks.MAX_INSET_MM:g} mm.")
+                isinstance(side, (int, float)) and 0 <= side <= regmarks.MAX_INSET_MM for side in sides):
+            raise ValueError(f"Set each separate inset from 0 to {regmarks.MAX_INSET_MM:g} mm.")
         # The layout clears the largest inset; the marks then sit at each side's own.
         mark_insets_mm, mark_inset_mm = (sides[0], sides[1], sides[2], sides[3]), max(sides)
 
     groups = ()
+    kerf_notes = []
     if send_mode not in actions.SEND_MODES:
         raise ValueError(f"Unknown send mode {send_mode!r}.")
     if send_mode == "simple":
@@ -268,8 +278,21 @@ def build(sheet: str = config.DEFAULT_SHEET,
         candidates = tuple(path for index, path in enumerate(imported.paths) if index not in skipped)
         groups = actions.resolve(candidates, send_mode, assignments, preset, requested, device,
                                  holder_profiles, manual_depth=manual_depth)
+        # Each group is cut by one holder, so it takes that holder's kerf.
+        # A path left out of the job is still part of its object: its hole stays a hole.
+        left_out = tuple(path for index, path in enumerate(imported.paths) if index in skipped)
+        groups = tuple(dataclasses.replace(group, paths=_with_kerf(
+            group.paths, holder_kerf, group.settings.holder, kerf_notes, left_out)[0]) for group in groups)
         imported = dataclasses.replace(imported, paths=tuple(path for group in groups for path in group.paths))
         skip = ()
+    if send_mode == "simple" and imported is not None:
+        moved, origins = _with_kerf(imported.paths, holder_kerf, requested.holder, kerf_notes)
+        # A contour can come back as several: a skipped slot stays skipped, whatever it became.
+        skip = tuple(index for index, origin in enumerate(origins) if origin in set(skip))
+        imported = dataclasses.replace(imported, paths=moved)
+    elif imported is None and any(setting.width_mm > 0 for setting in (holder_kerf or {}).values()):
+        kerf_notes.append("Kerf compensation is not applied to the generated card layout: "
+                          "it is cut to the card size as set.")
 
     # 1. the grid
     if use_document_page and imported is not None and imported.page_size_mm:
@@ -317,14 +340,17 @@ def build(sheet: str = config.DEFAULT_SHEET,
         length = layout_presets.borderless_arm_mm(sheet)
 
     # 2. the marks
+    sheet_note = ""
     if use_document_page and imported is not None:
         grid = _grid_from_paths(imported, grid)
     mk = regmarks.for_grid(grid, inset_mm=inset, length_mm=length,
-                           thickness_mm=thickness, pattern=pattern, insets_mm=mark_insets_mm)
+                           thickness_mm=thickness, pattern=pattern, insets_mm=mark_insets_mm, **shape)
     if mark_insets_mm and (mk.reg_width_mm <= 0 or mk.reg_length_mm <= 0):
         raise ValueError("The separate insets leave no room between the marks on this page.")
-    collisions = regmarks.collisions(grid, mk, bleed_mm=bleed_mm)
-    off = regmarks.off_sheet(grid, mk)
+    # A mark's corner zone is kept clear for the sensor. A job that does not scan the marks
+    # has nothing to keep clear, so a shape there does not stop it.
+    collisions = regmarks.collisions(grid, mk, bleed_mm=bleed_mm) if registration else []
+    off = regmarks.off_sheet(grid, mk, marks=registration)
 
     # 3. the paths, minus any slot deliberately left empty
     #
@@ -338,8 +364,20 @@ def build(sheet: str = config.DEFAULT_SHEET,
         if not use_document_page:
             grid = _grid_from_paths(imported, grid)
             mk = regmarks.for_grid(grid, inset_mm=inset, length_mm=length,
-                                   thickness_mm=thickness, pattern=pattern, insets_mm=mark_insets_mm)
+                                   thickness_mm=thickness, pattern=pattern, insets_mm=mark_insets_mm, **shape)
         inkscape_marks = imported.inkscape_marks if registration else None
+        # Marks a file or a design printed itself (a StencilCraft print-and-cut
+        # sheet, or a Design page with marks Send has no setting for) are where
+        # the cutter must look, whatever Send's mark settings say.
+        sheet_marks = imported.sheet_marks if registration and not inkscape_marks else None
+        if sheet_marks is not None:
+            asked = (pattern, mark_inset_mm, mark_length_mm, mark_thickness_mm, mark_square_mm, mark_anchor)
+            mk = sheet_marks
+            if any(want is not None and want != got for want, got in zip(asked, (
+                    mk.pattern, mk.inset_mm, mk.length_mm, mk.thickness_mm, mk.square_mm, mk.anchor))):
+                sheet_note = (f"The marks are the ones {pathlib.Path(imported.source).name or 'the file'} "
+                              f"prints ({mk.describe()}); "
+                              "the mark settings chosen for this job are not used.")
         if inkscape_marks:
             mk = regmarks.marks(grid.sheet_w_mm, grid.sheet_h_mm,
                                 inkscape_marks.inset_mm, inkscape_marks.length_mm,
@@ -350,8 +388,8 @@ def build(sheet: str = config.DEFAULT_SHEET,
             mk = dataclasses.replace(mk, thickness_mm=thickness,
                                      ells=tuple(dataclasses.replace(ell, thickness=thickness)
                                                 for ell in mk.ells))
-        collisions = regmarks.collisions(grid, mk, bleed_mm=bleed_mm)
-        off = regmarks.off_sheet(grid, mk)
+        collisions = regmarks.collisions(grid, mk, bleed_mm=bleed_mm) if registration else []
+        off = regmarks.off_sheet(grid, mk, marks=registration)
         off += imported_mode_errors(imported, mode)
         if registration:
             off += imported_page_errors(imported, grid)
@@ -379,7 +417,7 @@ def build(sheet: str = config.DEFAULT_SHEET,
         weed_grid = dataclasses.replace(grid, cards=tuple(geometry.Rect.around(p.points) for p in weed))
         if registration:
             collisions += regmarks.collisions(weed_grid, mk, bleed_mm=0.0)
-        off += regmarks.off_sheet(weed_grid, mk)
+        off += regmarks.off_sheet(weed_grid, mk, marks=registration)
     paths += weed
     if groups and weed:
         blade_indices = [i for i, group in enumerate(groups) if group.settings.blade_diameter_mm > 0]
@@ -465,6 +503,17 @@ def build(sheet: str = config.DEFAULT_SHEET,
         warnings.append(
             f"Mark arms are {mk.length_mm:g} mm but this layout only has "
             f"{grid.max_mark_length_mm:g} mm of clearance.")
+    if sheet_note:
+        warnings.append(sheet_note)
+    warnings.extend(kerf_notes)
+    if registration and not (imported is not None and imported.inkscape_marks):
+        # Not a refusal: the marks may well scan. But nobody has cut them with
+        # Cutline, and the operator should know before using good material.
+        told = graphtec.registration_preamble(device, (mk.length_mm, mk.thickness_mm))[3:5]
+        untested = regmarks.untested_warning(mk, shape_sent=told == (
+            f"TB51,{graphtec.su(mk.length_mm)}", f"TB53,{graphtec.su(mk.thickness_mm)}"))
+        if untested:
+            warnings.append(untested)
 
     return Job(grid=grid, marks=mk, paths=paths, settings=cut, device=device,
                preset=preset, mode=mode, stream=stream, rows=rows, ok=ok,
@@ -473,6 +522,25 @@ def build(sheet: str = config.DEFAULT_SHEET,
                liveness_failures=liveness, steps=steps, registration=registration,
                auto_search=auto_search, mat=mat, end_position=end_position, end_feed_mm=end_feed_mm,
                send_mode=send_mode, action_groups=groups)
+
+
+def _with_kerf(paths, holder_kerf, holder, notes, context=()):
+    """`paths` compensated for the kerf `holder` cuts with, and the index each result
+    came from. Says what it did in `notes`. `context` is kerf.compensate_paths's."""
+    setting = (holder_kerf or {}).get(holder)
+    if setting is None or not setting.width_mm:
+        if setting is not None and setting.note and paths and setting.note not in notes:
+            notes.append(setting.note)
+        return tuple(paths), tuple(range(len(paths)))
+    from . import kerf
+    try:
+        moved, origins, objects = kerf.compensate_paths(paths, setting, context)
+    except OSError as error:        # the offset machinery's library is missing
+        raise ValueError(f"Kerf compensation is unavailable: {error}.") from error
+    if objects:
+        notes.append(f"Kerf compensation applied to {objects} object(s) on Tool Holder {holder}: "
+                     f"{setting.describe()}; each cut outline moves {setting.width_mm / 2:g} mm.")
+    return moved, origins
 
 
 def cutting_mat_errors(device, mat: str, sheet_w: float, sheet_h: float) -> list[str]:
