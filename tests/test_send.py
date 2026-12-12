@@ -14,7 +14,7 @@ except ImportError:
 
 class TestRegistrationOnly(unittest.TestCase):
     def test_four_card_scan_is_the_two_captured_studio_writes(self):
-        capture = Path(__file__).resolve().parents[1] / "docs/cameo4-studio-registration-2026-11-17.tsv"
+        capture = Path(__file__).resolve().parent / "fixtures/usb/cameo4-studio-registration-2026-11-17.tsv"
         packets = [line.split() for line in capture.read_text().splitlines()[1:]]
         writes = [bytes.fromhex(data) for _, endpoint, data in packets
                   if endpoint == "0x01" and bytes.fromhex(data).startswith((b"TG1", b"TB52"))]

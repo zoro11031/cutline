@@ -126,7 +126,7 @@ earlier sequence in several ways at once, including registering *before*
 sending blade settings. With it, a registration run from Linux found the marks
 on a printed sheet in 14.5 s. Which change made the difference is not known.
 The capture is kept as
-[`cameo4-studio-registration-2026-11-17.tsv`](cameo4-studio-registration-2026-11-17.tsv),
+[`tests/fixtures/usb/cameo4-studio-registration-2026-11-17.tsv`](../tests/fixtures/usb/cameo4-studio-registration-2026-11-17.tsv),
 and a test compares Cutline's setup against it. Studio's own scan failed twice
 on that sheet before succeeding, with an identical command each time.
 
