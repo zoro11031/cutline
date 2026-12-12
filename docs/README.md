@@ -1,18 +1,18 @@
 # Cutline documentation
 
-How Cutline works, and how what it knows about Silhouette's cutters and
-Silhouette Studio was worked out. To install and use Cutline, start with the
-[README](../README.md).
+To install Cutline and learn to use it, read the [manual](manual.md). The
+other pages record how Cutline works and how what it knows about Silhouette's
+cutters and Silhouette Studio was worked out.
 
 | Page | What it covers |
 |---|---|
-| [How Cutline works](how-it-works.md) | Layouts and marks, the cut stream, verification, files, materials, connecting to a cutter. |
+| [Manual](manual.md) | Installing, Design, Send, materials, calibration, troubleshooting, the command line, and files. |
+| [How Cutline works](how-it-works.md) | Layouts and marks, the cut stream, verification, materials, connecting to a cutter. |
+| [File formats](file-formats.md) | SVG, DXF, PixScan photos, `.2mf` packages, Silhouette Studio `.studio3` documents and StencilCraft documents: what is read and written, and how each part was established. |
 | [How Silhouette Studio was studied](studying-studio.md) | The rules, the sources, the Windows guest, and what Studio itself does. |
-| [Writing `.studio3` documents](studio3-format.md) | The document layout the writer relies on, how each part was established in Studio, and the cut-order rules. |
-| [StencilCraft documents](stencilcraft-format.md) | What Cutline reads from and writes to a `.stencilcraft` file, StencilCraft's kerf, StencilCraft designs in a `.2mf`, what is left out and why, and the oracle checks. |
 | [Status and open questions](status.md) | What is verified, what is untested, and the experiments still to run. |
 | [Silhouette Studio parity](studio-parity.md) | Studio's features beside Cutline's, each marked working, partial or missing. |
-| [Windows packaging](windows-packaging.md) | Offline installer, locked dependencies, and upgrade compatibility. |
+| [Packaging](packaging.md) | Building the RPM, Arch, AppImage, Flatpak and Windows packages, and checking them. |
 
 Every finding is dated (all in 2026) and says how it was established. A claim
 about bytes is verified by decoding the bytes; a claim about what a cutter

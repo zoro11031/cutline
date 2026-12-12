@@ -182,7 +182,7 @@ class TestOpeningAndSending(unittest.TestCase):
 
     def test_the_differences_from_stencilcraft_s_own_dry_run(self):
         """Command by command, against StencilCraft's cut --regmarks 124,174,0,0 dry run.
-        docs/stencilcraft-format.md says why each of Cutline's is the one it sends."""
+        docs/file-formats.md says why each of Cutline's is the one it sends."""
         theirs = oracle_program()
         ours = cutline_commands(job.build(imported=stencilcraft.load(DOC), use_document_page=True, cutter=CAMEO_4))
         self.assertEqual(registration_commands(theirs),

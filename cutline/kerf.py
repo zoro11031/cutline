@@ -8,7 +8,7 @@ contours stay as drawn, a hole too small to survive the move stays on its drawn
 line, and corners that open up are joined miter (limited to `limit` times the
 distance, beveled past it), round, or bevel. Source: StencilCraft's
 crates/kerf (commit 274cccb8572be54529b23f58beaa56059e720b23); see
-docs/stencilcraft-format.md.
+docs/file-formats.md.
 
 The offset itself is Cutline's Offset machinery (GEOS buffers, in
 vector_regions), applied to one contour at a time so each moves to its own side.

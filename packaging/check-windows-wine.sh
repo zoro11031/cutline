@@ -1,7 +1,7 @@
 #!/bin/sh
 # Smoke-check a Windows installer under Wine, in a fresh prefix: silent install, `cut --dry-run`, Qt startup with
 # the right version and the updater's install check, then a silent uninstall. Wine is not Windows: this catches a
-# broken payload before the real-Windows check that decides a release (docs/windows-packaging.md).
+# broken payload before the real-Windows check that decides a release (docs/packaging.md).
 #
 #   packaging/check-windows-wine.sh out/packages/Cutline-<version>-Windows-x86_64-Setup.exe
 set -eu
