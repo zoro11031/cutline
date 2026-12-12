@@ -290,7 +290,7 @@ class TestDesignCutsWhatTheFileCuts(Scratch):
         """Design cuts the same paths as the file route, but not in the same order when an
         open contour is drawn between closed ones: Design keeps a shape's closed contours as
         one object, so a hole stays a hole under the kerf, and cuts the open contour after
-        them; the file route cuts them as drawn. docs/stencilcraft-format.md says so."""
+        them; the file route cuts them as drawn. docs/file-formats.md says so."""
         line = (((10.0, 90.0), (20.0, 90.0)), False)
         target, ident = self.frame([M(20, 20), L(80, 20), L(80, 80), L(20, 80), "ClosePath", M(10, 90), L(20, 90),
                                     M(35, 35), L(65, 35), L(65, 65), L(35, 65), "ClosePath"], kerf_mm=1.0)

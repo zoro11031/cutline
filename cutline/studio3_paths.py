@@ -29,7 +29,7 @@ class Outline:
     fill: str = ""     # "#rrggbb", or "" for none
 
 
-# Style offsets from a shape's properties block, as studio3_document writes them (docs/studio3-format.md).
+# Style offsets from a shape's properties block, as studio3_document writes them (docs/file-formats.md).
 LINE_RGBA, FILL = 0x12, 0x6C
 
 

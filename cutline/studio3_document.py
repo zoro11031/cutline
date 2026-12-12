@@ -4,7 +4,7 @@ paths, cubic Beziers, compound paths, a page size and the 12x12 or 12x24 mat.
 A shape is a sequence of `studio3_paths.Outline` subpaths (several make a compound path) in
 page millimeters, y down, with handles as offsets from their vertex, the same form
 `studio3_paths.load_vectors` reads. The writer reshapes one document Silhouette Studio saved
-(assets/studio3/one-polygon.studio3) and rewrites only decoded parts; docs/studio3-format.md
+(assets/studio3/one-polygon.studio3) and rewrites only decoded parts; docs/file-formats.md
 describes them. Sections Studio derives from geometry come from studio3_derived.
 """
 from __future__ import annotations

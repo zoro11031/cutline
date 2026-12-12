@@ -4,7 +4,7 @@ Cutline design, and written back from a Cutline design.
 StencilCraft (github.com/storytold/stencilcraft) saves plain JSON. The field
 names, units and meaning used here come from the format's definition in
 craft-libs (craft-stencilcraft-format and craft-stencilcraft-document), as
-checked on 2026-12-09; docs/stencilcraft-format.md says what is read, what is
+checked on 2026-12-09; docs/file-formats.md says what is read, what is
 written, what is left out, and why, and records the oracle checks against
 StencilCraft's own command-line tool.
 

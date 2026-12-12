@@ -206,7 +206,7 @@ Not counted above, since Studio has no equivalent:
 - StencilCraft documents (`.stencilcraft`) open, import and drop in Design,
   open in Send, and save from Design and `cutline export`, with their board
   size, curves, layers, placed images, text and kerf; a `.2mf` can carry one
-  ([details](stencilcraft-format.md)). Kerf is a cut setting in Send, per blade
+  ([details](file-formats.md#stencilcraft-documents)). Kerf is a cut setting in Send, per blade
   with an override per tool holder (2026-12-10).
 - StencilCraft's print-and-cut marks (2026-12-10): a document set up for print
   and cut opens on StencilCraft's printed sheet with its marks in Page Setup,

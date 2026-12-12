@@ -16,7 +16,7 @@ own projects. It's a hobby project, and I'm sharing it so others can use it too.
 - Open SVG, DXF, PDF, Ai, EPS, image, and Silhouette Studio `.studio3` files.
 - Open, edit, and save StencilCraft `.stencilcraft` designs, including their
   board size, layers, placed images, text, and kerf
-  ([what is read and written](docs/stencilcraft-format.md)).
+  ([what is read and written](docs/file-formats.md#stencilcraft-documents)).
 - Save a design with its materials and cut settings as one `.2mf` file.
   Opening it adds the materials and restores how each layer or color cuts.
 - Export a design as a Silhouette Studio `.studio3` file.
@@ -106,6 +106,9 @@ Flatpak shows a one-line command to copy into a terminal. You can also run
 Open Cutline, create or open a design, then switch to **Send** and pick your
 material. For Print & Cut, print at **Actual size (100%)** and choose
 **Test Registration** before cutting.
+
+The [manual](docs/manual.md) covers every part of Cutline in detail, and
+[docs/](docs/README.md) has how it works and what has been tested.
 
 ## Cutter support
 

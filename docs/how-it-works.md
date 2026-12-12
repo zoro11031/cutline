@@ -72,7 +72,7 @@ project reader all read. Until 2026-12-10 they were Card Maker's: inset 2 to
 40 mm, a fixed 5 mm square, lines 0.5 to 1.0 mm, arms 5 to 20 mm, L marks
 placed by their center lines. They now also take an inset of 0, lines up to
 1.5 mm, a 6 mm square and L marks placed by their outer edge, which is
-StencilCraft's print-and-cut sheet ([StencilCraft](stencilcraft-format.md)).
+StencilCraft's print-and-cut sheet ([StencilCraft documents](file-formats.md#stencilcraft-documents)).
 Those values are **never cut-tested** (2026-12-10; checked only by decoding
 the stream and comparing with StencilCraft's own output). They are allowed,
 and every place a job is described (the command line summary, Send in both
@@ -188,7 +188,7 @@ inward, with Miter, Round or Bevel corners. Score lines, open lines and the
 generated card layout are never moved. Only imported files and Design's
 objects are. The verifier checks the moved paths like any others. No
 compensated cut has been measured on a cutter yet. How the offset follows
-StencilCraft's own kerf is in [StencilCraft documents](stencilcraft-format.md#kerf).
+StencilCraft's own kerf is in [File formats](file-formats.md#kerf).
 
 ## Verification
 
@@ -250,87 +250,9 @@ each other is not a scale check, because both are built from the same numbers.
 
 ## Files
 
-**SVG import** always reports the scale it used, because an import at the
-wrong size looks fine and cuts wrong. It follows the SVG coordinate rules
-(bare numbers are pixels even on a millimeter page; `viewBox` honors
-`preserveAspectRatio`), flattens curves after all transforms, and refuses a
-registered job whose SVG declares a different page size. Imported outlines
-render pixel-identical to the originals. Inkscape Silhouette's registration
-marks are recognized by their shape.
-
-**DXF export** writes rounded cards as closed polylines with bulge corners and
-explicit millimeter units. Studio 5.0.556.1 opened one about 2.84% too large
-(2026-11-08). The cause wasn't isolated, so the writer is not compensated;
-Export Studio3 File (below) is the way to hand Studio a design without DXF.
-
-**`.studio3`** is Studio's native document, and the only format the free
-edition opens with page and marks intact. It is a plain container, neither
-compressed nor encrypted. Page size, registration marks and card outlines were
-decoded by comparing 32 Card Maker templates (2026-11-15). A few header fields
-remain unidentified. Cutline rewrites coordinates in place without changing
-the file's length, so undecoded fields stay valid; the card count cannot
-change. That rewriter and the path-block encoder are kept for their tests; no
-command uses them, and whether Studio opens a rewritten file has not been checked.
-
-`studio3_document.py` writes complete documents (any shapes on or right of and
-below the page origin, page size and mat) from one Studio-saved template;
-Studio 5.0.414 opened and re-saved them unchanged (2026-12-03). See [Writing
-`.studio3` documents](studio3-format.md). Design's File → Export Studio3 File…
-and `cutline export-studio3 DESIGN OUT.studio3` use it through
-`studio3_export.py`: Paths keep their Bézier curves and ellipses become four
-curves, exactly through rotation and flips; other objects go as the outlines
-Cutline cuts. Line color, width and fill carry over, Cut and None become cut
-on or off per line color, hidden objects and layers stay out, and a no-cut
-layer's objects go uncut. Score, a line color both cut and not cut, objects
-above or left of the page, and mats other than the CAMEO 12×12 and 12×24 are
-refused by name. Registration marks, text as text, images, fills other than a
-plain color, and layers are not written yet; the export says which it left
-out.
-
-**`.2mf`** is Cutline's own package, named after the 3MF projects that
-carry a slicer's print settings. It is a ZIP holding the design, each
-material as the preset JSON Cutline saves (`materials/NN.json`), and
-`manifest.json`: `format: cutline-2mf`, the member list, the material to
-select, the cutter the materials were saved for, and, when Send cut by
-line or fill color, each group's material, holder, order and on/off
-switch. The design is `design.studio3`, a Cutline design
-(`design.cutline.json`, with its layers), or both. With a Studio3 document
-the manifest is `version: 1`, which older releases open, reading only the
-Studio3; a design alone is `version: 2`, which they refuse by version.
-
-File → Save Design and Material as .2mf… is offered while Send holds a
-design from Design or a Studio3 or `.2mf` file. It packs what Send shows:
-the selected material with Send's edits, every saved material a group
-uses, and a design's layers with the material, holder, order and on/off
-switch their Send group has. A design also gets a Studio3 document beside
-it when Export Studio3 File can write one, so the package stays version 1.
-`cutline pack DESIGN OUT.2mf --material NAME` writes one from the command
-line, from a Studio3 file or a Cutline design.
-
-Opening a package (Send's Open…, or Design's Open and drag and drop for a
-package holding a design) adds its materials to the local presets. Every
-value is checked first, against the widest range any cutter takes; a
-material that matches one already here by name and settings is reused, and
-any other is saved as derived, renamed "Name (file)" if the name is taken,
-so opening a package never changes a saved material and a cut measured
-elsewhere does not count as measured here. Factory links are dropped for
-the same reason. Send then selects the named material, sends a layered
-design by layer and restores color groups as saved, and says so when the
-materials were saved for another cutter. `cutline cut --from FILE.2mf`
-uses the package's material and layers unless `--preset`, `--send-by` or
-`--group` is given (2026-12-08).
-
-A StencilCraft document travels byte for byte as `design.stencilcraft`,
-alone, as `version: 3`, which releases before it refuse by version
-(2026-12-09). Its layers' materials, holders and overrides are the ones
-Cutline wrote into the document. See [StencilCraft
-documents](stencilcraft-format.md).
-
-**PixScan photos** are straightened using the mat's bar pattern, whose
-geometry was read out of Studio (2026-11-20). The fit is refused if it is
-worse than 0.5 mm RMS. On synthetic photos items land within 0.5 mm, but no
-real photograph has been tried, and which physical mat each pattern belongs to
-is unknown.
+What Cutline reads and writes (SVG, DXF, PixScan photos, `.2mf` packages,
+Silhouette Studio and StencilCraft documents) is in
+[File formats](file-formats.md).
 
 ## Materials and presets
 

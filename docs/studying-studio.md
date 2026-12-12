@@ -78,7 +78,7 @@ initialization.
 **Files.** Material settings live in a plain CSV, alongside a second, encoded
 materials resource that Studio was seen opening. Its free edition refuses SVG.
 A Cutline DXF imported about 2.84% too large (2026-11-08). See
-[Files](how-it-works.md#files) and [Materials](how-it-works.md#materials-and-presets).
+[Files](file-formats.md) and [Materials](how-it-works.md#materials-and-presets).
 
 **PixScan** (read from the code, 2026-11-20; nothing run). The four mats'
 bar patterns were decoded from Studio's specification code and cross-checked
