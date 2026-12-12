@@ -89,33 +89,26 @@ own projects. It's a hobby project, and I'm sharing it so others can use it too.
 
 ## Getting started
 
-Download the AppImage, Flatpak, or experimental Windows installer from
-[GitHub Releases](https://github.com/zoro11031/cutline/releases). The Windows
-installer needs Windows 10 version 1903 or later, or Windows 11. RPM and Arch
-packages can be built from the recipes in `packaging/`.
+1. Download Cutline from
+   [GitHub Releases](https://github.com/zoro11031/cutline/releases): the
+   AppImage or Flatpak for Linux, or the installer for Windows 10 (version
+   1903 or later) or 11. The Windows version is experimental.
+2. On Linux, choose **Help → USB Access…** so Cutline can use the cutter over
+   USB, then unplug the cutter and plug it in again.
+3. Follow [Cut a sheet of cards](docs/manual.md#6-cut-a-sheet-of-cards) in
+   the manual.
 
-On Windows, run the first update-enabled Setup over your existing installation.
-For later updates, choose **Help → Check for Updates…** in Cutline. Download
-the update, then choose **Quit and Run Setup** when you are ready to install.
-
-If Cutline can't access your cutter over USB on Linux, choose **Help → USB
-Access…**. The AppImage installs the USB permission rule directly; the
-Flatpak shows a one-line command to copy into a terminal. You can also run
-`cutline setup-usb`.
-
-Open Cutline, create or open a design, then switch to **Send** and pick your
-material. For Print & Cut, print at **Actual size (100%)** and choose
-**Test Registration** before cutting.
-
-The [manual](docs/manual.md) covers every part of Cutline in detail, and
-[docs/](docs/README.md) has how it works and what has been tested.
+The [manual](docs/manual.md) covers the common tasks step by step, and the
+[reference](docs/reference.md) lists every menu and setting. Inside Cutline,
+**Help → Setup Guide** walks through a first cut.
 
 ## Cutter support
 
 I've only tested Cutline with my Cameo 4, over USB and Bluetooth. Design,
-Print & Cut registration, and multi-pass cutting work on it. Other cutter
-models are untested, and some Silhouette Studio features, such as text warp,
-rhinestones, and emboss, are missing. The
+Print & Cut registration, and multi-pass cutting work on it. One Cameo 3
+owner has reported a registered cut. Other models are untested. Some
+Silhouette Studio features, such as text warp, rhinestones, and emboss, are
+missing. The
 [Silhouette Studio parity chart](docs/studio-parity.md) (75.0%) lists each
 feature.
 
