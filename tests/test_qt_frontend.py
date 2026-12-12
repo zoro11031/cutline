@@ -217,6 +217,9 @@ class TestQtFrontend(unittest.TestCase):
                 window.cut_calibration_squares()
                 window.cut_distance_lines()
             self.assertEqual(send.call_count, 2)
+            # Both keep the link until the cutter has finished: let go behind the last write,
+            # a Bluetooth LE link dropped the job's tail (Cameo 5 Alpha: A and B cut, 1 and 2 never).
+            self.assertEqual([call.kwargs.get("wait_done") for call in send.call_args_list], [True, True])
             self.assertEqual(confirm.call_args.kwargs.get("confirm_label"), "Cut")
             self.assertTrue(confirm.call_args.kwargs.get("destructive"))
             self.assertIn("Force", confirm.call_args.args[1])
@@ -324,6 +327,43 @@ class TestQtFrontend(unittest.TestCase):
             window.find_cutters()                            # Refresh Cutters
             run.call_args.args[0]()
             self.assertEqual(choices.call_args, mock.call(search=True))
+
+    def test_the_refresh_timer_reads_a_verified_cutter_again_only_on_a_held_link(self):
+        # LE has no held link: each read is a new session, and the window is busy, refusing to cut, while it lasts.
+        device = qt_gui.graphtec.device_by_name("Silhouette Cameo 4")
+
+        def answers(work, done):
+            done((device, "Silhouette Cameo 4 · ready", ()), None)
+
+        for endpoint, label, again in (
+                (("ble", "C0:00:00:00:00:01"), "CAMEO 5 ALPHA · Bluetooth LE · C0:00:00:00:00:01", False),
+                (("bluetooth", "AA:BB:CC:00:11:22"), "CAMEO 4-1234 · Bluetooth Classic · AA:BB:CC:00:11:22", True)):
+            with self.subTest(mode=endpoint[0]), \
+                 mock.patch.object(transport, "usb_endpoints", return_value=[]), \
+                 mock.patch.object(cutters, "unpaired", return_value=False):
+                window = qt_gui.Window()                                      # its own: the first cutter stays preferred
+                self.addCleanup(window.deleteLater)
+                window._wireless_done({}, None)
+                window._wireless_done({endpoint: label}, None)
+                with mock.patch.object(window.tasks, "run", side_effect=answers):
+                    window.detected.setCurrentIndex(window.detected.findData(endpoint))
+                self.assertEqual(window.verified_wireless, (*endpoint, None))
+                with mock.patch.object(window, "check_device") as check:
+                    window._wireless_done({endpoint: label}, None)          # the 30 s timer
+                self.assertEqual(check.call_count, 1 if again else 0)
+                window.verified_wireless = None                               # one that has not answered is read
+                with mock.patch.object(window, "check_device") as check:
+                    window._wireless_done({endpoint: label}, None)
+                self.assertEqual(check.call_count, 1)
+
+    def test_a_test_cut_keeps_the_link_until_the_cutter_has_finished(self):
+        window = self.window
+        with mock.patch.object(window, "connection", return_value=("auto", (1, 2), None)), \
+             mock.patch.object(window, "confirm", return_value=True), \
+             mock.patch.object(window, "send_steps") as send:
+            window.confirm_test_cut()
+        self.assertEqual(send.call_count, 1, window.last_message)
+        self.assertIs(send.call_args.kwargs.get("wait_done"), True)
 
     def test_choosing_a_cutter_reads_its_status_and_pairs_an_unpaired_one(self):
         # As in Studio: selecting a cutter reads it, and pairs one the search found.

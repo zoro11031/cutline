@@ -4989,7 +4989,9 @@ class Window(Adw.ApplicationWindow):
                             state = cutter.status()
                             if state != "ready":
                                 raise transport.TransportError(f"The cutter is not ready ({state}).")
-                        sent = cutter.run(plan.steps)
+                        # Keep the link until the cutter has finished: a link closed behind the
+                        # last write can drop what the cutter has not taken yet.
+                        sent = cutter.run(plan.steps, wait_done=True) if cutter.can_read else cutter.run(plan.steps)
                     GLib.idle_add(self.toast, f"{success}: {sent:,} bytes")
                 except Exception as exc:          # noqa: BLE001
                     GLib.idle_add(self.toast, f"Send failed: {exc}")
@@ -5218,7 +5220,7 @@ class Window(Adw.ApplicationWindow):
                         state = tr.status()
                         if state != "ready":
                             raise transport.TransportError(f"The cutter is not ready ({state}).")
-                    sent = tr.run(ts.steps)
+                    sent = tr.run(ts.steps, wait_done=True) if tr.can_read else tr.run(ts.steps)
                 GLib.idle_add(self.toast, f"Test cut sent: {sent:,} bytes")
             except Exception as exc:              # noqa: BLE001
                 _log.exception("Send failed: %s", exc)
@@ -5286,7 +5288,9 @@ class Window(Adw.ApplicationWindow):
         if self._sending or self._wireless_scanning or self._checking_status:
             return False
         if self._connection_mode() != "auto":
-            if not search and self._connection() == self.verified_wireless:
+            connection = self._connection()
+            if (not search and connection == self.verified_wireless
+                    and cutters.refresh_reads(connection, self.verified_wireless)):
                 self.on_refresh_status()
             return False
         self._wireless_scanning = True
@@ -5326,7 +5330,8 @@ class Window(Adw.ApplicationWindow):
                 self.preferred_endpoint = auto
                 self.on_refresh_status(pending="Connecting…", endpoint=auto)
                 return False
-        if cutters.wireless_endpoint(self._automatic_endpoint()):
+        if (cutters.wireless_endpoint(self._automatic_endpoint())
+                and cutters.refresh_reads(self._connection(), self.verified_wireless)):
             self.on_refresh_status()
         return False
 

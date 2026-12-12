@@ -175,6 +175,42 @@ class TestDesignWorkspace(unittest.TestCase):
                 self.assertEqual(thread.call_count, 1)   # the status read, which pairs first
                 win._checking_status = False
 
+    def test_the_refresh_timer_reads_a_verified_cutter_again_only_on_a_held_link(self):
+        # LE has no held link: each read is a new session, and the window is busy, refusing to cut, while it lasts.
+        for endpoint, label, again in (
+                (("ble", "C0:00:00:00:00:01"), "CAMEO 5 ALPHA · Bluetooth LE · C0:00:00:00:00:01", False),
+                (("bluetooth", "AA:BB:CC:00:11:22"), "CAMEO 4-1234 · Bluetooth Classic · AA:BB:CC:00:11:22", True)):
+            # Its own window: the first cutter stays preferred in a shared one. Made before the
+            # patches below, so make_window's USB cutter is not the one this test's list holds.
+            win = self.make_window()
+            cutter = mock.MagicMock()
+            cutter.status_and_tools.return_value = ("ready", None)
+            cutter.firmware_version.return_value = "1.20"
+            cutter.device = graphtec.device_by_name("Silhouette Cameo 4")
+            link = mock.MagicMock()
+            link.__enter__.return_value = cutter
+            with self.subTest(mode=endpoint[0]), \
+                 mock.patch.object(gui.transport, "usb_endpoints", return_value=[]), \
+                 mock.patch.object(cutters, "unpaired", return_value=False), \
+                 mock.patch.object(cutters, "open_link", return_value=link), \
+                 mock.patch.object(gui.GLib, "idle_add", side_effect=lambda f, *a: f(*a)), \
+                 mock.patch.object(gui.threading, "Thread") as thread:
+                win._wireless_done({})
+                win._wireless_done({endpoint: label})
+                win.r_bluetooth.set_selected(1)
+                thread.call_args.kwargs["target"]()              # the first read, which it answers
+                self.assertEqual(win._connection(), endpoint)
+                self.assertEqual(win.verified_wireless, endpoint)
+                thread.reset_mock()
+                win._wireless_done({endpoint: label})            # the 30 s timer
+                self.assertEqual(thread.call_count, 1 if again else 0)
+                win._checking_status = False
+                win.verified_wireless = None                     # one that has not answered is read
+                thread.reset_mock()
+                win._wireless_done({endpoint: label})
+                self.assertEqual(thread.call_count, 1)
+                win._checking_status = False
+
     def test_a_listed_cutter_that_does_not_answer_is_not_shown_as_available(self):
         # A discovered cutter may stop responding before it is selected.
         win = self.make_window()
@@ -5454,8 +5490,12 @@ class TestMachineCalibrationGtk(unittest.TestCase):
             win.store_machine_calibration("reset")
             self.assertEqual(cutter.stored, MachineCalibration())
             self.assertEqual(toast.call_args.args[0], gui.MACHINE_CALIBRATION["reset_done"])
-            win.cut_calibration_squares()
-            win.cut_distance_lines()
+            with mock.patch.object(cutter, "run", wraps=cutter.run) as run:
+                win.cut_calibration_squares()
+                win.cut_distance_lines()
+            # Both keep the link until the cutter has finished: let go behind the last write,
+            # a Bluetooth LE link dropped the job's tail (Cameo 5 Alpha: A and B cut, 1 and 2 never).
+            self.assertEqual([call.kwargs for call in run.call_args_list], [{"wait_done": True}] * 2)
             self.assertEqual(confirmed[-2][1], "Cut")
             self.assertTrue(confirmed[-2][3])
             self.assertIn("Force", confirmed[-2][2])
@@ -5466,6 +5506,32 @@ class TestMachineCalibrationGtk(unittest.TestCase):
             win.cut_calibration_squares()
             self.assertEqual(len(confirmed), count_before)
             self.assertIn("can't store a calibration", toast.call_args.args[0])
+
+    def test_a_test_cut_keeps_the_link_until_the_cutter_has_finished(self):
+        win = self.make_window()
+        cutter = mock.MagicMock(can_read=True)
+        cutter.status.return_value = "ready"
+        cutter.run.return_value = 12
+        link = mock.MagicMock()
+        link.__enter__.return_value = cutter
+        samples = mock.Mock(steps=("steps",), device=gui.graphtec.device_by_name("Silhouette Cameo 4"))
+
+        class Now:
+            def __init__(self, target, daemon=None):
+                self.target = target
+
+            def start(self):
+                self.target()
+
+        with mock.patch.object(gui.threading, "Thread", Now), \
+             mock.patch.object(gui.GLib, "idle_add", lambda fn, *a: fn(*a)), \
+             mock.patch.object(gui.cutters, "open_link", return_value=link), \
+             mock.patch.object(gui.cutters, "usb_refusal", return_value=""), \
+             mock.patch.object(win, "wireless_ready", return_value=True), \
+             mock.patch.object(win, "toast") as toast:
+            win._test_cut_response(None, "cut", samples, ("auto", (1, 2)))
+        cutter.run.assert_called_once_with(samples.steps, wait_done=True)
+        self.assertEqual(toast.call_args.args[0], "Test cut sent: 12 bytes")
 
     def test_software_offset_warning_and_clear(self):
         win = self.make_window()

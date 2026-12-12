@@ -107,10 +107,23 @@ HELD_MODES = frozenset({"bluetooth"})
 # Release the cutter after a while unused, so Studio or a terminal command
 # can reach it; the next action reopens.
 IDLE_CLOSE_S = 300
+
 _held_lock = threading.Lock()   # guards _held and its timer
 _use_lock = threading.RLock()   # one action on the link at a time
 _held = None                    # (key, link)
 _idle_timer = None
+
+
+def refresh_reads(connection, verified):
+    """Whether the periodic wireless refresh reads this cutter's status again.
+
+    A cutter that has not answered yet is read. One that has is read again only
+    on a held link, where the read is a few bytes on the open connection. LE has
+    no held link: each read is a new session, and for as long as it lasts the
+    window is busy and refuses to cut (Cameo 5 Alpha, Windows, 2026-12-12:
+    every 30 s). Check Status and every send still read it.
+    """
+    return connection != verified or connection[0] in HELD_MODES
 
 
 def _answers(link):
