@@ -477,14 +477,15 @@ class TestDesignWorkspace(unittest.TestCase):
         design.set_sidebar_visible(False)
         self.assertFalse(design.dock.get_visible())
 
-    def test_a_short_send_tab_keeps_the_verdict_and_gives_its_lines_to_the_settings(self):
+    def test_a_short_send_tab_keeps_the_verdict_and_the_note_and_gives_the_rest_to_the_settings(self):
         win = self.make_window()
         win.set_default_size(1270, 790)
         win.present()
         self.settle()
         self.assertGreaterEqual(win.send_view.get_height(), win.SHORT_SEND_TAB)
         self.assertTrue(all(line.get_visible() for line in win.summary_lines), 'a tall tab shows the whole summary')
-        # The smallest window Cutline is usable in: the summary is pinned under the settings.
+        self.assertEqual(win.summary_hidden, '')
+        # A short window: the summary is pinned under the settings.
         short = self.make_window()
         short.set_default_size(830, 590)
         short.present()
@@ -492,14 +493,27 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertLess(short.send_view.get_height(), short.SHORT_SEND_TAB)
         self.assertEqual(short.summary_icon.state, 'ok')
         self.assertTrue(short.summary_title.get_visible(), 'the verdict stays in sight')
-        self.assertFalse(any(line.get_visible() for line in short.summary_lines))
-        self.assertGreaterEqual(short.stack.get_height(), 150, 'the settings have room to scroll in')
+        # What the user has to do before cutting stays on view: here, which card to cover for the scan.
+        self.assertIn('with a sticky note during the scan', short.summary_note.get_label())
+        self.assertTrue(short.summary_note.get_visible())
+        self.assertFalse(short.summary_layout.get_visible())
+        self.assertFalse(short.summary_material.get_visible())
+        self.assertGreaterEqual(short.stack.get_height(), 120, 'the settings have room to scroll in')
+        # The lines left out are the tooltip's and the card's description.
+        self.assertEqual(short.summary_hidden,
+                         f'{short.summary_layout.get_label()}\n{short.summary_material.get_label()}')
         tooltip = mock.Mock()
         self.assertTrue(short.summary_tooltip(short.summary_card, 0, 0, False, tooltip))
-        self.assertIn(short.summary_layout.get_label(), tooltip.set_text.call_args.args[0])
-        # A problem keeps its lines: they say what to change.
+        tooltip.set_text.assert_called_once_with(short.summary_hidden)
+        # A note that arrives later shows; one that goes takes its line with it.
+        short.summary_note.set_label('')
+        self.assertFalse(short.summary_note.get_visible())
+        short.summary_note.set_label('The sheet is wider than this cutter can cut.')
+        self.assertTrue(short.summary_note.get_visible())
+        # A problem keeps every line: they say what to change.
         short.summary_icon.set_state('problem')
         self.assertTrue(all(line.get_visible() for line in short.summary_lines))
+        self.assertEqual(short.summary_hidden, '')
         self.assertFalse(short.summary_tooltip(short.summary_card, 0, 0, False, tooltip))
 
     def test_send_has_the_docks_width_and_height_and_moves_nothing(self):

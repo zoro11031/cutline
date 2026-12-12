@@ -1379,7 +1379,10 @@ class Window(Adw.ApplicationWindow):
         self.summary_inner = inner
         self.summary_lines = (self.summary_layout, self.summary_material, self.summary_note)
         self.summary_short = False
+        self.summary_hidden = ''   # the lines a short tab leaves out, for the tooltip and assistive technology
         self.summary_icon.on_state = self.fit_summary
+        for line in self.summary_lines:
+            line.connect('notify::label', self.fit_summary)
         self.summary_card.set_has_tooltip(True)
         self.summary_card.connect('query-tooltip', self.summary_tooltip)
 
@@ -1614,25 +1617,29 @@ class Window(Adw.ApplicationWindow):
 
     def fit_summary(self, *_args):
         """In a short window the summary, pinned under the settings, left them a few lines to
-        scroll in. A layout that checks out then keeps its verdict line and gives the rest to
-        the settings: the lines are in the card's tooltip and in Job details. A problem keeps
-        its lines, which say what to change."""
+        scroll in. A layout that checks out then keeps its verdict and its note -- what to cover
+        for the scan, a warning: what the user has to act on -- and the two lines that describe
+        the job give way to the settings. Those are in the card's tooltip, its accessible
+        description and Job details. A problem keeps every line."""
         height = self.send_view.get_vadjustment().get_page_size()
         short = 0 < height < self.SHORT_SEND_TAB and self.summary_icon.state == 'ok'
-        if short == self.summary_short:
-            return
         self.summary_short = short
-        for line in self.summary_lines:
+        for line in (self.summary_layout, self.summary_material):
             line.set_visible(not short)
+        self.summary_note.set_visible(not short or bool(self.summary_note.get_label()))
         for side in ('top', 'bottom'):
             getattr(self.summary_inner, 'set_margin_' + side)(8 if short else 14)
+        described = (self.summary_layout.get_label(), self.summary_material.get_label()) if short else ()
+        hidden = '\n'.join(text for text in described if text)
+        if hidden != self.summary_hidden:
+            self.summary_hidden = hidden
+            self.summary_card.update_property([Gtk.AccessibleProperty.DESCRIPTION], [hidden])
 
     def summary_tooltip(self, _card, _x, _y, _keyboard, tooltip):
         """The lines a short tab leaves out of the summary."""
-        lines = [line.get_label() for line in self.summary_lines if line.get_label()]
-        if not self.summary_short or not lines:
+        if not self.summary_hidden:
             return False
-        tooltip.set_text('\n'.join(lines))
+        tooltip.set_text(self.summary_hidden)
         return True
 
     def _send_bar(self):
