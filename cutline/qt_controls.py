@@ -921,11 +921,6 @@ def workspace_layout(parent):
     return layout
 
 
-def workspace_tools(parent):
-    surface, layout = bar(parent, (12, 6, 12, 6), name="workspaceTools")
-    return surface, layout
-
-
 def workspace_header(parent, document=None):
     """The window's one header: the menu bar, then the document's name."""
     header, top = bar(parent, (8, 6, 12, 6))
@@ -2138,6 +2133,7 @@ class Inspector(QFrame):
         self.pages.setWidget(content)
         self.top.add(self.PROPERTIES, "Properties", self.pages)
         self._sending = False
+        self._design_tab = self.PROPERTIES
         self.top.currentChanged.connect(self._top_changed)
         self.bottom.currentChanged.connect(self._tab_changed)
 
@@ -2155,15 +2151,17 @@ class Inspector(QFrame):
         return self.top.current_key() == self.SEND
 
     def show_send(self, on=True):
-        """Choose the Send tab, or go back to Properties from it."""
+        """Choose the Send tab, or go back from it to the tab it was chosen from."""
         if on and not self._sidebar_open:
             self._sidebar_open = True
             self.sidebar_toggled.emit(True)
         if on != self.sending():
-            self.top.select(self.SEND if on else self.PROPERTIES)
+            self.top.select(self.SEND if on else self._design_tab)
 
     def _top_changed(self, key):
         sending = key == self.SEND
+        if not sending:
+            self._design_tab = key   # the tab Send goes back to when it is left
         self.bottom.setVisible(not sending)
         if sending != self._sending:
             self._sending = sending

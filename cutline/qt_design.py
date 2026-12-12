@@ -1758,6 +1758,7 @@ class Design(QWidget):
         self.open_send = open_send
         self.on_changed = None   # set by the window: called after the document is shown again
         self.open_for_send = None   # set by the window: Send's Open…, which File › Open… is while Send is on view
+        self.keep_dock = lambda: False   # set by the window: whether a cut is running, whose Pause and Cancel are in the dock
         header, self.menu_bar = workspace_header(self, document)
         body.addWidget(header)
         new = self.command("New", self.new_project, QKeySequence.StandardKey.New)
@@ -1960,6 +1961,9 @@ class Design(QWidget):
 
     def set_sidebar_visible(self, visible, *, persist=True):
         visible = bool(visible)
+        if not visible and self.keep_dock():
+            self.message("The cutter is running: Pause Cut and Cancel Cut are in the Send tab, so the dock stays open.")
+            return
         if not visible and self.sidebar.isVisible():
             sizes = self.panes.sizes()
             if len(sizes) == 2 and sizes[1] >= 220:
@@ -5175,7 +5179,9 @@ class Design(QWidget):
         if drop.notice:
             self.message(drop.notice, level="warning")
 
-    def replace_document(self, project, path=None, source=None):
+    def replace_document(self, project, path=None, source=None, *, keep_view=False):
+        """`keep_view`: the page is the one on view already (Send drew its job again), so the
+        zoom and position stay where they are."""
         self.finish_text()
         self.canvas.cancel()
         self.canvas.polygon.clear()
@@ -5191,7 +5197,8 @@ class Design(QWidget):
         self.media.setCurrentIndex(0)
         self.loading = prev
         self.refresh((0,) if project.shapes else ())
-        self.canvas.fit()
+        if not keep_view:
+            self.canvas.fit()
 
     def new_project(self):
         """File > New: the New Document dialog chooses the page."""

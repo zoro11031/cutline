@@ -1725,6 +1725,63 @@ class TestQtFrontend(unittest.TestCase):
         window.open_send_workspace()
         self.assertEqual(places(), sending)
 
+    def test_a_blank_page_started_from_send_is_not_drawn_over(self):
+        window = self.window
+        window.open_design(blank=True)
+        design = window.design
+        self.assertEqual(design.project.shapes, ())
+        window.show_send()
+        window.select("layout_preset", "mtg-cameo-a4")
+        self.assertEqual(window.job.grid.sheet_name, "A4")
+        self.assertEqual(design.project.shapes, (), "a page someone started is theirs, though nothing is on it yet")
+
+    def test_a_send_setting_that_redraws_the_design_keeps_the_view(self):
+        from PySide6.QtCore import QPointF
+
+        window = self.window
+        window.resize(1280, 800)
+        window.show()
+        self.app.processEvents()
+        design, preview = window.design, window.preview
+        canvas = design.canvas
+        preview.zoom_by(2.0)
+        self.app.processEvents()
+        view = canvas.transform().m11(), canvas.mapFromScene(QPointF(0, 0))
+        shapes = design.project.shapes
+        window.controls["radius_mm"].setValue(window.controls["radius_mm"].value() + 1)
+        self.app.processEvents()
+        self.assertNotEqual(design.project.shapes, shapes, "the untouched design is drawn again from Send's job")
+        self.assertEqual((canvas.transform().m11(), canvas.mapFromScene(QPointF(0, 0))), view,
+                         "on the same page, so the zoom and position stay")
+        self.assertEqual(preview.transform(), canvas.transform())
+
+    def test_the_dock_stays_open_while_a_cut_runs(self):
+        window = self.window
+        window.show()
+        self.app.processEvents()
+        design = window.design
+        design.toggle_panels()
+        self.assertTrue(design.sidebar_holder.isHidden(), "with no cut running, the panels hide")
+        window.active_job = object()
+        window.update_enabled_fields()
+        self.assertFalse(design.sidebar_holder.isHidden(), "a cut brings back the dock: its Pause and Cancel are there")
+        design.set_sidebar_visible(False)
+        self.assertFalse(design.sidebar_holder.isHidden())
+        self.assertIn("Pause Cut and Cancel Cut are in the Send tab", design.status.text())
+        window.active_job = None
+        window.update_enabled_fields()
+        design.set_sidebar_visible(False)
+        self.assertTrue(design.sidebar_holder.isHidden())
+
+    def test_leaving_send_goes_back_to_the_tab_it_was_chosen_from(self):
+        window = self.window
+        dock = window.design.dock
+        dock.top.select(dock.LAYERS)
+        dock.top.select(dock.SEND)
+        self.assertTrue(window.send_open)
+        window.open_design()
+        self.assertEqual(dock.top.current_key(), dock.LAYERS)
+
     def test_the_preview_title_gives_way_with_an_ellipsis_in_a_narrow_dock(self):
         window = self.window
         window.resize(1800, 900)

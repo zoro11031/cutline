@@ -1543,6 +1543,7 @@ class Window(Adw.ApplicationWindow):
         self.design = design = DesignWorkspace(self, project, self.open_send_workspace, self.review_design,
                                                cutter=device)
         design.open_for_send = self.on_open_any
+        design.keep_dock = lambda: self._sending
         self.menu_bar = design.menu_bar
         self.build_menus()
         design.set_send(self.send_view)
@@ -3579,13 +3580,14 @@ class Window(Adw.ApplicationWindow):
         registration = Registration.from_marks(plan.marks) if plan.registration else None
         return Project(plan.grid.sheet_w_mm, plan.grid.sheet_h_mm, shapes, registration, plan.mat)
 
-    def give_design(self, project, plan, *, follows=True):
+    def give_design(self, project, plan, *, follows=True, keep_view=False):
         """Make a project drawn from Send's job the design's document. The design then counts
         as seen: only later edits replace Send's artwork. `follows`: Send's job may draw it
-        again while nobody works on it (a blank page started from Send does not)."""
+        again while nobody works on it (a blank page started from Send does not). `keep_view`:
+        leave the zoom and position as they are."""
         self._adopting = True
         try:
-            self.design.replace_document(project)
+            self.design.replace_document(project, keep_view=keep_view)
         finally:
             self._adopting = False
         self.design.cutter = plan.device
@@ -3631,7 +3633,10 @@ class Window(Adw.ApplicationWindow):
         if project == self.design.project:
             self._followed = key
         else:
-            self.give_design(project, plan)
+            # The same page drawn again (a corner radius, a card count) leaves the view where it is.
+            now = self.design.project
+            same_page = (project.width, project.height, project.mat) == (now.width, now.height, now.mat)
+            self.give_design(project, plan, keep_view=same_page)
 
     def on_edit_template(self, *_args, blank=False, replace_design=False):
         """Show the design. `replace_design` first makes Send's cut paths the
@@ -3868,6 +3873,8 @@ class Window(Adw.ApplicationWindow):
 
     def lock_job_controls(self, locked):
         """A sent job owns its settings: show them, and refuse edits until it ends."""
+        if locked and self.design is not None and not self.design.dock.get_visible():
+            self.design.set_sidebar_visible(True, persist=False)   # Pause Cut and Cancel Cut are in it
         if locked and not self._job_locked:
             self._job_control_states = {widget: widget.get_sensitive() for widget in self.job_controls()}
             for widget in self._job_control_states:

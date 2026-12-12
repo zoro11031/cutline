@@ -140,6 +140,7 @@ class Window(QMainWindow):
         self._switching = 0          # above zero while this window is choosing the dock's tab itself
         self._adopting = False       # true while Design is being given Send's job as its document
         self._followed = None        # what the untouched design was last drawn from
+        self.design_follows = True   # whether Send's job may draw the design again (not a blank page started from Send)
         self._sent_project = None    # the design as it stood when Send was last put on view
 
         # One window: Design fills it, and Send is a tab of Design's dock. The style sheet is on
@@ -347,6 +348,7 @@ class Window(QMainWindow):
         design.on_exported = self.open_exported_bundle
         # One Open…: with Send on view, designs go to Design, cut files to Send, PDFs and ZIPs to the printed sheet.
         design.open_for_send = self.open_any
+        design.keep_dock = self.settings_locked
         self.menu_bar = design.menu_bar
         self.build_menus()
         design.dock.set_send(self.send_view)
@@ -1989,6 +1991,8 @@ class Window(QMainWindow):
 
     def update_enabled_fields(self):
         active = self.settings_locked()
+        if active and self.design is not None and self.design.sidebar_holder.isHidden():
+            self.design.set_sidebar_visible(True, persist=False)   # Pause Cut and Cancel Cut are in it
         self.detected.setEnabled(not active and not self.checking_status)
         self.tool_picker.setEnabled(not active and not self.checking_status and bool(self.connection()[1]))
         for field in (self.kerf_field, self.kerf_join, self.kerf_limit, *self.blade_kerf_fields.values()):
@@ -3806,17 +3810,21 @@ class Window(QMainWindow):
         registration = editor_model.Registration.from_marks(plan.marks) if plan.registration else None
         return editor_model.Project(plan.grid.sheet_w_mm, plan.grid.sheet_h_mm, shapes, registration, plan.mat)
 
-    def give_design(self, project, plan):
+    def give_design(self, project, plan, *, follows=True, keep_view=False):
         """Make a project drawn from Send's job the design's document. The
-        design then counts as seen: only later edits replace Send's artwork."""
+        design then counts as seen: only later edits replace Send's artwork.
+        `follows`: Send's job may draw it again while nobody works on it (a
+        blank page started from Send does not). `keep_view`: leave the zoom
+        and position as they are."""
         self._adopting = True
         try:
-            self.design.replace_document(project)
+            self.design.replace_document(project, keep_view=keep_view)
         finally:
             self._adopting = False
         self.design.device = plan.device
         self.design.second_holder_action.setEnabled(plan.device.two_tools)
         self.forget_sent_design()
+        self.design_follows = follows
         self._followed = self.follow_key(plan)
         self._sent_project = self.design.project
 
@@ -3832,7 +3840,7 @@ class Window(QMainWindow):
         """Whether the design is still Send's job as Cutline drew it: never
         edited, opened from a file, started as a new document or saved."""
         design = self.design
-        return (design is not None and self.reviewed_design is None and design.path is None
+        return (design is not None and self.design_follows and self.reviewed_design is None and design.path is None
                 and design.source is None and design.project == self.design_origin
                 and design.project == design.saved)
 
@@ -3854,7 +3862,10 @@ class Window(QMainWindow):
         if project == self.design.project:
             self._followed = key
         else:
-            self.give_design(project, plan)
+            # The same page drawn again (a corner radius, a card count) leaves the view where it is.
+            now = self.design.project
+            same_page = (project.width, project.height, project.mat) == (now.width, now.height, now.mat)
+            self.give_design(project, plan, keep_view=same_page)
 
     def open_design(self, *, blank=False, replace_design=False):
         """Show the design. `replace_design` first makes Send's cut paths the
@@ -3875,7 +3886,7 @@ class Window(QMainWindow):
                 return
             if not self.design.may_replace():
                 return
-            self.give_design(project, plan)
+            self.give_design(project, plan, follows=not blank)
         self.show_workspace(False)
         if blank:
             # A blank start: New Document chooses the page, as in the Craft apps.

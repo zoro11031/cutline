@@ -252,6 +252,7 @@ class DesignWorkspace:
         self.on_changed = None        # set by the window: called after the document is shown again
         self.on_send_toggled = None   # set by the window: the Send tab was chosen (True) or left (False)
         self.open_for_send = None     # set by the window: Send's Open…, which File › Open… is while Send is on view
+        self.keep_dock = lambda: False   # set by the window: whether a cut is running, whose Pause and Cancel are in the dock
         header = workspace_header()
         self.view.add_top_bar(header)
         self.shortcuts = shortcuts = Gtk.ShortcutController(scope=Gtk.ShortcutScope.MANAGED)
@@ -534,6 +535,9 @@ class DesignWorkspace:
             self._persist_ui(properties_ratio=self.dock.get_position() / height, sidebar_split_user=True)
 
     def set_sidebar_visible(self, visible, *, persist=True):
+        if not visible and self.keep_dock():
+            self.show_message('The cutter is running: Pause Cut and Cancel Cut are in the Send tab, so the dock stays open.')
+            return
         self._sidebar_open = bool(visible)
         self.dock.set_visible(self._sidebar_open)
         if persist:
@@ -4241,7 +4245,9 @@ class DesignWorkspace:
 
         self.file_dialog('Save Selection', write, save_name='selection.scc-template')
 
-    def replace_document(self, project, path=None, source=None):
+    def replace_document(self, project, path=None, source=None, *, keep_view=False):
+        """`keep_view`: the page is the one on view already (Send drew its job again), so the
+        zoom and position stay where they are."""
         self.cancel_drag()
         self.measurement = None
         self.rotation_centre = None
@@ -4255,7 +4261,8 @@ class DesignWorkspace:
         self.custom_page = False
         if project.registration is not None:
             self.last_registration = project.registration
-        self.fit(None)
+        if not keep_view:
+            self.fit(None)
         self.refresh_objects((0,) if project.shapes else ())
 
     def new_project(self, _button):

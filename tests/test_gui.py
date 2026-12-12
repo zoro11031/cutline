@@ -429,6 +429,54 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertNotEqual(win.job.grid.sheet_name, other)
         self.assertEqual(design.project, edited)
 
+    def test_a_blank_page_started_from_send_is_not_drawn_over(self):
+        from cutline import geometry
+        win = self.make_window()
+        win.on_edit_template(blank=True)
+        design = win.design
+        self.assertEqual(design.project.shapes, ())
+        win.show_send()
+        sheets = sorted(geometry.SHEETS)
+        other = 'A4' if sheets[win.r_sheet.get_selected()] != 'A4' else 'Letter'
+        win.r_sheet.set_selected(sheets.index(other))
+        self.assertEqual(win.job.grid.sheet_name, other)
+        self.assertEqual(design.project.shapes, (), 'a page someone started is theirs, though nothing is on it yet')
+
+    def test_a_send_setting_that_redraws_the_design_keeps_the_view(self):
+        win = self.make_window()
+        win.set_default_size(1270, 790)
+        win.present()
+        self.settle()
+        design = win.design
+        canvas = design.canvas
+        win.preview.zoom_by(2.0)
+        self.settle(0.2)
+        view = canvas.viewport(canvas.get_width(), canvas.get_height())
+        shapes = design.project.shapes
+        win.r_radius.set_value(win.r_radius.get_value() + 1)
+        self.settle(0.6)
+        self.assertNotEqual(design.project.shapes, shapes, "the untouched design is drawn again from Send's job")
+        self.assertEqual(canvas.viewport(canvas.get_width(), canvas.get_height()), view,
+                         'on the same page, so the zoom and position stay')
+
+    def test_the_dock_stays_open_while_a_cut_runs(self):
+        win = self.make_window()
+        win.present()
+        self.settle()
+        design = win.design
+        design.toggle_panels()
+        self.assertFalse(design.dock.get_visible(), 'with no cut running, the panels hide')
+        win._sending = True
+        win.lock_job_controls(True)
+        self.assertTrue(design.dock.get_visible(), 'a cut brings back the dock: its Pause and Cancel are there')
+        design.set_sidebar_visible(False)
+        self.assertTrue(design.dock.get_visible())
+        self.assertIn('Pause Cut and Cancel Cut are in the Send tab', design.notice_label.get_text())
+        win._sending = False
+        win.lock_job_controls(False)
+        design.set_sidebar_visible(False)
+        self.assertFalse(design.dock.get_visible())
+
     def test_send_has_the_docks_width_and_height_and_moves_nothing(self):
         win = self.make_window()
         win.set_default_size(1270, 790)
