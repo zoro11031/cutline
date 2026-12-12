@@ -314,11 +314,14 @@ class StatusIcon(Gtk.DrawingArea):
     def __init__(self, state='ok'):
         super().__init__(content_width=16, content_height=16, valign=Gtk.Align.CENTER)
         self.state = state
+        self.on_state = None   # called after the state is set
         self.set_draw_func(self._draw)
 
     def set_state(self, state):
         self.state = state
         self.queue_draw()
+        if self.on_state is not None:
+            self.on_state()
 
     def _draw(self, _area, cr, width, height):
         color = self.get_color()
@@ -1373,6 +1376,12 @@ class Window(Adw.ApplicationWindow):
         inner.append(self.summary_material)
         inner.append(self.summary_note)
         self.summary_card.append(inner)
+        self.summary_inner = inner
+        self.summary_lines = (self.summary_layout, self.summary_material, self.summary_note)
+        self.summary_short = False
+        self.summary_icon.on_state = self.fit_summary
+        self.summary_card.set_has_tooltip(True)
+        self.summary_card.connect('query-tooltip', self.summary_tooltip)
 
         # "Options", short enough for the dock: it keeps its old name for assistive technology.
         self.preview_options = Gtk.MenuButton(label="Options", tooltip_text="Preview Options")
@@ -1418,6 +1427,8 @@ class Window(Adw.ApplicationWindow):
         self.on_preset()
         self.add_control_help()
         send.append(self._send_bar())
+        # The tab's height, as the dock gives it: a short one keeps less of the summary.
+        self.send_view.get_vadjustment().connect('changed', self.fit_summary)
         protect_settings_wheel(send)
         self.build_send_commands()
 
@@ -1598,6 +1609,31 @@ class Window(Adw.ApplicationWindow):
         """View › Send: open Send at one of its sections."""
         if self.open_send_workspace():
             self.stack.set_visible_child_name(name)
+
+    SHORT_SEND_TAB = 520   # px: under this height the settings would have only a few lines to scroll in
+
+    def fit_summary(self, *_args):
+        """In a short window the summary, pinned under the settings, left them a few lines to
+        scroll in. A layout that checks out then keeps its verdict line and gives the rest to
+        the settings: the lines are in the card's tooltip and in Job details. A problem keeps
+        its lines, which say what to change."""
+        height = self.send_view.get_vadjustment().get_page_size()
+        short = 0 < height < self.SHORT_SEND_TAB and self.summary_icon.state == 'ok'
+        if short == self.summary_short:
+            return
+        self.summary_short = short
+        for line in self.summary_lines:
+            line.set_visible(not short)
+        for side in ('top', 'bottom'):
+            getattr(self.summary_inner, 'set_margin_' + side)(8 if short else 14)
+
+    def summary_tooltip(self, _card, _x, _y, _keyboard, tooltip):
+        """The lines a short tab leaves out of the summary."""
+        lines = [line.get_label() for line in self.summary_lines if line.get_label()]
+        if not self.summary_short or not lines:
+            return False
+        tooltip.set_text('\n'.join(lines))
+        return True
 
     def _send_bar(self):
         """The foot of the Send tab: the status line over the actions."""

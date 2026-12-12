@@ -477,6 +477,31 @@ class TestDesignWorkspace(unittest.TestCase):
         design.set_sidebar_visible(False)
         self.assertFalse(design.dock.get_visible())
 
+    def test_a_short_send_tab_keeps_the_verdict_and_gives_its_lines_to_the_settings(self):
+        win = self.make_window()
+        win.set_default_size(1270, 790)
+        win.present()
+        self.settle()
+        self.assertGreaterEqual(win.send_view.get_height(), win.SHORT_SEND_TAB)
+        self.assertTrue(all(line.get_visible() for line in win.summary_lines), 'a tall tab shows the whole summary')
+        # The smallest window Cutline is usable in: the summary is pinned under the settings.
+        short = self.make_window()
+        short.set_default_size(830, 590)
+        short.present()
+        self.settle()
+        self.assertLess(short.send_view.get_height(), short.SHORT_SEND_TAB)
+        self.assertEqual(short.summary_icon.state, 'ok')
+        self.assertTrue(short.summary_title.get_visible(), 'the verdict stays in sight')
+        self.assertFalse(any(line.get_visible() for line in short.summary_lines))
+        self.assertGreaterEqual(short.stack.get_height(), 150, 'the settings have room to scroll in')
+        tooltip = mock.Mock()
+        self.assertTrue(short.summary_tooltip(short.summary_card, 0, 0, False, tooltip))
+        self.assertIn(short.summary_layout.get_label(), tooltip.set_text.call_args.args[0])
+        # A problem keeps its lines: they say what to change.
+        short.summary_icon.set_state('problem')
+        self.assertTrue(all(line.get_visible() for line in short.summary_lines))
+        self.assertFalse(short.summary_tooltip(short.summary_card, 0, 0, False, tooltip))
+
     def test_send_has_the_docks_width_and_height_and_moves_nothing(self):
         win = self.make_window()
         win.set_default_size(1270, 790)
