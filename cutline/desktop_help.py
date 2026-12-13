@@ -1,7 +1,8 @@
 """Help shared by the native desktop frontends."""
 
 BLADE_VALUE_TEXT = {"depth": "Manual", "acceleration": "Auto", "light_passes": "Off",
-                    "light_force": "Same as Force", "light_speed": "Same as Speed"}
+                    "light_force": "Same as Force", "light_speed": "Same as Speed",
+                    "light_depth": "Same as Depth"}
 
 # One line under each group of More Cut Options, saying what the group is for.
 GROUP_HELP = {
@@ -128,6 +129,7 @@ CONTROL_HELP = {
     "light_passes": "How many of the passes are cut lighter first.",
     "light_force": "Force for the lighter passes.",
     "light_speed": "Speed for the lighter passes.",
+    "light_depth": "AutoBlade depth for the lighter passes. Used only when Blade depth is set.",
     "registration": "Use printed marks to line up the cut.",
     "auto_search": "Let the cutter find the first mark on its own.",
     "mark_inset_mm": "Distance from the paper edge to the marks.",
@@ -372,11 +374,14 @@ GLOSSARY = (
                           "cleanly."),
                 ("Passes", "Sets how many times the blade goes over every cut. Thick card often needs 2 to 4 "
                            "passes."),
-                ("Lighter first passes", "Cuts the first passes with less force and speed than the rest. This "
+                ("Lighter first passes", "Cuts the first passes with less force, speed or blade depth than the rest. This "
                                          "scores a coating or laminate before the blade cuts through it."),
                 ("Light passes", "Sets how many of the passes are cut lighter."),
                 ("Light force", "Sets the force of the lighter passes. Same as Force uses Force."),
                 ("Light speed", "Sets the speed of the lighter passes. Same as Speed uses Speed."),
+                ("Light blade depth", "Sets the AutoBlade depth of the lighter passes. Same as Depth uses Blade "
+                                      "depth. It is sent only when Blade depth is set, so that the full passes "
+                                      "set their own depth after it."),
                 ("Kerf", KERF_HELP["kerf"]),
                 ("Blade depth", "Sets how far the tip of an AutoBlade sticks out, from 1 to 10. Manual leaves "
                                 "the depth that was set by hand on the blade."),

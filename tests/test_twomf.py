@@ -124,7 +124,7 @@ class TestTwoMF(unittest.TestCase):
         }
         for field, value in (("note", ["x"]), ("description", 3), ("force", "9"), ("force", True),
                              ("depth", 1.5), ("blade_diameter_mm", float("nan")), ("lift_head", 1),
-                             ("path_order", 2)):
+                             ("path_order", 2), ("light_depth", 11), ("light_depth", 1.5)):
             where = "top" if field in ("note", "description") else "settings"
             def change(members, field=field, value=value, where=where):
                 raw = dataclasses.asdict(VINYL)

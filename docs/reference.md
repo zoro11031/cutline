@@ -464,7 +464,10 @@ cut. Group 1 is cut first.
   **Light passes** sets how many, and **Light force** and **Light speed** set
   them (Same as Force and Same as Speed use the full values). The line under
   them spells out each pass, for example "Pass 1 at force 15, speed 25; pass 2
-  at force 25, speed 25." Passes stays the total.
+  at force 25, speed 25." Passes stays the total. With an AutoBlade,
+  **Light blade depth** also gives the light passes a depth of their own (Same
+  as Depth uses Blade depth). It is sent only when Blade depth is set, so that
+  the full passes set their own depth after it.
 - **Blade depth** sets how far an AutoBlade's tip sticks out, from 1 to 10.
   **Manual** leaves the depth set by hand. It is turned off when holder 1
   holds another tool.
@@ -617,7 +620,8 @@ Common `cut` options:
   print ZIP. Without it, `cut` uses the card layout. `--color` cuts one line
   color.
 - Settings: `--preset NAME`, `--force`, `--speed`, `--passes`, `--depth`,
-  `--holder`, `--light-passes`, `--light-force`, `--light-speed`, and the More
+  `--holder`, `--light-passes`, `--light-force`, `--light-speed`, `--light-depth`,
+  and the More
   Cut Options settings under their own names.
 - Groups: `--send-by simple|line|fill|layer` and `--group GROUP=PRESET`, with
   `GROUP=2:PRESET` for holder 2 and `@force=7,speed=3` to override values.

@@ -379,7 +379,7 @@ class Guide:
     def _pass_settings(device, options, shape, passes=1):
         # Staging belongs to the cut job, never to a test batch.
         blade = dict(options["blade_options"], track_enhancing=False, light_passes=0, light_force=None,
-                     light_speed=None)
+                     light_speed=None, light_depth=None)
         if not blade.get("blade_diameter_mm"):
             raise ValueError("Choose a blade setting for the material test.")
         settings = graphtec.CutSettings(force=options["force"], speed=options["speed"],
@@ -585,8 +585,8 @@ class Guide:
         """The settings this spot was cut with, as one job's settings.
 
         Passes at one setting give that setting and the pass count. A run of
-        passes then a run at other force and speed is what staged passes
-        send, so it comes back as light passes. Anything else has no single
+        passes then a run at other force, speed or depth is what staged
+        passes send, so it comes back as light passes. Anything else has no single
         set of settings that would repeat it, and gives None."""
         if not (self.trial and not self.interrupted and 1 <= self.completed <= MAX_JOB_PASSES):
             return None
@@ -594,17 +594,22 @@ class Guide:
         runs = pass_runs(self.pass_log)
         if len(self.pass_log) != self.completed or len(runs) == 1:
             return base
-        if len(runs) == 2 and runs[0][0].depth == runs[1][0].depth:
-            (light, count), _full = runs
-            return replace(base, light_passes=count, light_force=light.force, light_speed=light.speed)
+        if len(runs) == 2:
+            (light, count), (full, _count) = runs
+            staged = replace(base, light_passes=count, light_force=light.force, light_speed=light.speed)
+            if light.depth == full.depth:
+                return staged
+            # A light depth is sent only before a depth of the full passes' own.
+            if light.depth is not None and full.depth is not None:
+                return replace(staged, light_depth=light.depth)
         return None
 
     @property
     def mixed_reason(self):
         """Why Use Tested Settings is unavailable for a spot that was cut."""
         if self.tested_settings is None and self.trial and not self.interrupted and self.completed:
-            return ("These passes used more than two settings, or changed depth. To reuse them, "
-                    "cut one setting, or a light setting then a full one.")
+            return ("These passes used more than two settings, or a blade depth for only some of them. "
+                    "To reuse them, cut one setting, or a light setting then a full one.")
         return ""
 
     def status(self):

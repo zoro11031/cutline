@@ -491,7 +491,23 @@ class TestPassLog(unittest.TestCase):
         self.guide.next_spot()
         self.cut(1, force=10, depth=7)
         self.cut(1, force=20, depth=8)
-        self.assertIsNone(self.guide.tested_settings, "depth changed between the runs")
+        settings = self.guide.tested_settings
+        self.assertEqual((settings.light_passes, settings.light_force, settings.light_depth, settings.depth),
+                         (1, 10, 7, 8), "a light pass at a depth of its own")
+
+    def test_light_passes_at_another_depth_come_back_with_a_light_blade_depth(self):
+        self.cut(2, depth=3)
+        self.cut(1, force=25, speed=8, depth=7)
+        settings = self.guide.tested_settings
+        self.assertEqual((settings.passes, settings.force, settings.speed, settings.depth), (3, 25, 8, 7))
+        self.assertEqual((settings.light_passes, settings.light_force, settings.light_speed, settings.light_depth),
+                         (2, 10, 3, 3))
+        self.assertEqual(self.guide.mixed_reason, "")
+        same_depth = starting_guide.Guide()
+        self.guide = same_depth
+        self.cut(2, depth=7)
+        self.cut(1, force=25, speed=8, depth=7)
+        self.assertIsNone(self.guide.tested_settings.light_depth, "the same depth needs no light one")
 
     def test_the_log_follows_its_spot_and_survives_reopening(self):
         with tempfile.TemporaryDirectory() as folder:

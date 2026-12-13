@@ -264,6 +264,22 @@ class TestStagedPasses(unittest.TestCase):
         self.assertIn("Set Passes above 2", note(2, 2, 20, 5, 10, 3))
         self.assertTrue(note(1, 2, 20, 5, None, None).startswith("The light passes match Force and Speed."))
 
+    def test_stage_note_names_the_depth_only_when_the_light_passes_have_their_own(self):
+        note = actions.stage_note
+        self.assertEqual(note(1, 2, 20, 5, 10, 3, depth=6, light_depth=2),
+                         "Pass 1 at force 10, speed 3, depth 2; pass 2 at force 20, speed 5, depth 6.")
+        self.assertEqual(note(1, 2, 20, 5, None, None, depth=6, light_depth=2),
+                         "Pass 1 at force 20, speed 5, depth 2; pass 2 at force 20, speed 5, depth 6.")
+        same = "Pass 1 at force 10, speed 3; pass 2 at force 20, speed 5."
+        self.assertEqual(note(1, 2, 20, 5, 10, 3, depth=6), same)
+        self.assertEqual(note(1, 2, 20, 5, 10, 3, depth=6, light_depth=6), same)
+        self.assertEqual(note(1, 2, 20, 5, 10, 3, depth=None, light_depth=2), same,
+                         "no depth is sent for the full passes, so none is sent for the light ones")
+        self.assertTrue(note(1, 2, 20, 5, None, None, depth=6, light_depth=6)
+                        .startswith("The light passes match Force, Speed and Blade depth."))
+        self.assertTrue(note(1, 2, 20, 5, None, None, depth=None, light_depth=2)
+                        .startswith("The light passes match Force and Speed."))
+
     """The first passes at a lighter force and speed, the rest at full, in one job."""
 
     def staged(self, **kwargs):
@@ -289,6 +305,44 @@ class TestStagedPasses(unittest.TestCase):
     def test_unset_light_values_keep_the_full_ones(self):
         checked = self.staged(blade_options=dict(light_passes=1, light_force=12))
         self.assertEqual([(g.settings.force, g.settings.speed) for g in checked.action_groups], [(12, 5), (20, 5)])
+
+    def test_a_light_blade_depth_is_sent_for_the_light_passes_and_the_full_depth_after_them(self):
+        checked = self.staged(depth=6, blade_options=dict(light_passes=2, light_force=10, light_speed=3, light_depth=2))
+        self.assertEqual(checked.blocked, [])
+        self.assertEqual([(g.settings.passes, g.settings.depth) for g in checked.action_groups], [(2, 2), (6, 6)])
+        self.assertIn(b"TF2,1", checked.stream)
+        self.assertEqual(checked.stream.count(b"TF6,1"), 1, "the full depth is set once, for the full passes")
+        self.assertLess(checked.stream.rindex(b"TF2,1"), checked.stream.index(b"TF6,1"),
+                        "and nothing sets the light depth again after it")
+        unset = self.staged(depth=6, blade_options=dict(light_passes=2, light_force=10))
+        self.assertEqual([g.settings.depth for g in unset.action_groups], [6, 6], "unset, it is Blade depth")
+
+    def test_a_light_blade_depth_is_not_sent_without_a_depth_for_the_full_passes(self):
+        """The full passes would send no depth after it, and the blade would stay at the light one."""
+        checked = self.staged(depth=None, blade_options=dict(light_passes=2, light_force=10, light_depth=2))
+        self.assertEqual(checked.blocked, [])
+        self.assertEqual([g.settings.depth for g in checked.action_groups], [None, None])
+        self.assertNotIn(b"TF", checked.stream)
+        self.assertTrue(any("light blade depth" in warning for warning in checked.warnings), checked.warnings)
+        cameo = graphtec.device_by_name("Silhouette Cameo 4")
+        clamped = graphtec.CutSettings(depth=6, light_passes=1, light_depth=14).clamped(cameo)
+        self.assertEqual(clamped.light_depth, 10)
+        self.assertIsNone(graphtec.CutSettings(depth=None, light_passes=1, light_depth=3).clamped(cameo).light_depth)
+        self.assertIsNone(graphtec.CutSettings(depth=6, holder=2, light_passes=1, light_depth=3).clamped(cameo).light_depth,
+                          "holder 2 has no AutoBlade")
+        self.assertIsNone(graphtec.CutSettings(depth=6, light_passes=1, light_depth=-1).clamped(cameo).light_depth,
+                          "a negative one is unset, not depth 0")
+        unstaged = self.staged(depth=6, blade_options=dict(light_passes=0, light_depth=2))
+        self.assertEqual(unstaged.action_groups, ())
+        self.assertNotIn(b"TF2,1", unstaged.stream, "a light depth left behind is not sent by a job with no light passes")
+        self.assertIn(b"TF6,1", unstaged.stream)
+
+    def test_deeper_light_passes_are_allowed_with_a_warning(self):
+        checked = self.staged(depth=4, blade_options=dict(light_passes=2, light_force=10, light_depth=8))
+        self.assertEqual(checked.blocked, [])
+        self.assertTrue(any("not lighter" in warning for warning in checked.warnings), checked.warnings)
+        shallower = self.staged(depth=8, blade_options=dict(light_passes=2, light_force=10, light_depth=4))
+        self.assertFalse(any("not lighter" in warning for warning in shallower.warnings), shallower.warnings)
 
     def test_a_corrupted_light_stage_is_refused(self):
         checked = self.staged()
@@ -330,7 +384,7 @@ class TestStagedPasses(unittest.TestCase):
         self.assertEqual([group.settings.passes for group in checked.action_groups], [1, 2])
 
     def test_presets_remember_staged_passes(self):
-        settings = graphtec.CutSettings(passes=6, light_passes=2, light_force=8, light_speed=2)
+        settings = graphtec.CutSettings(passes=6, depth=6, light_passes=2, light_force=8, light_speed=2, light_depth=3)
         preset = presets.Preset("Staged", "", "measured", __import__("dataclasses").asdict(settings))
         self.assertEqual(preset.cut_settings(), settings)
         self.assertEqual(presets.Preset("Old", "", "measured", dict(force=20)).cut_settings().light_passes, 0)

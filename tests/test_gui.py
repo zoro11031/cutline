@@ -4767,6 +4767,42 @@ class TestDesignWorkspace(unittest.TestCase):
             self.assertEqual(open_transport.call_count, 0)
             self.assertIn('connection changed', warning.call_args.args[0])
 
+    def test_a_light_blade_depth_is_offered_only_with_a_blade_depth(self):
+        """The light passes can have a depth of their own. It is sent only before a depth of the full
+        passes' own: without one the blade would stay at the light depth for the full passes."""
+        win = self.make_window()
+        win.r_passes.set_value(1)
+        win.r_stage.set_enable_expansion(True)
+        win.r_force.set_value(20)
+        win.r_speed.set_value(5)
+        win.r_depth.set_value(6)
+        light = win.stage_fields["light_depth"]
+        self.assertTrue(light.get_sensitive())
+        self.assertIsNone(win._blade_options()["light_depth"], "Same as Depth until it is set")
+        light.set_value(2)
+        self.assertEqual(win._blade_options()["light_depth"], 2)
+        self.assertEqual(win.stage_note.get_label(),
+                         "Pass 1 at force 20, speed 5, depth 2; pass 2 at force 20, speed 5, depth 6.")
+        self.assertEqual([(g.settings.passes, g.settings.depth) for g in win.job.action_groups], [(1, 2), (1, 6)])
+        # It comes back from the settings it was saved in.
+        _preset, settings = win.current_holder_profile()
+        light.set_value(-1)
+        win._load_blade_settings(settings)
+        self.assertEqual(light.get_value(), 2)
+        # Blade depth on Manual: no depth is sent for the full passes, so none for the light ones.
+        win.r_depth.set_value(-1)
+        self.assertFalse(light.get_sensitive())
+        self.assertTrue(win.stage_note.get_label().startswith("The light passes match Force and Speed."))
+        self.assertEqual([g.settings.depth for g in win.job.action_groups], [None, None])
+        self.assertIsNone(win._blade_options()["light_depth"], "greyed, it is kept in the slider and not asked for")
+        self.assertEqual(light.get_value(), 2)
+        self.assertFalse(any("light blade depth" in warning for warning in win.job.warnings), win.job.warnings)
+        # A material test starts B from the light pass settings, the depth among them.
+        win.r_depth.set_value(6)
+        win.open_material_guide()
+        self.assertEqual(win.guide_fields["A"]["depth"].get_value(), 6)
+        self.assertEqual(win.guide_fields["B"]["depth"].get_value(), 2)
+
     def test_staged_passes_open_from_a_switch_under_passes(self):
         win = self.make_window()
         self.assertFalse(win.r_stage.get_enable_expansion())

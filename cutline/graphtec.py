@@ -495,13 +495,15 @@ class CutSettings:
     interior_first: bool = False
     delicate_media: bool = False
     track_enhancing: bool = False
-    # Staged passes: the first `light_passes` of `passes` at a lighter force
-    # and speed (None keeps the full value), the rest at `force`/`speed`.
+    # Staged passes: the first `light_passes` of `passes` at a lighter force,
+    # speed and AutoBlade depth (None keeps the full value), the rest at
+    # `force`/`speed`/`depth`.
     # No command of its own: job.build sends the stages as two setting
     # blocks through plan_matrix, exactly as a grouped Send does.
     light_passes: int = 0
     light_force: int | None = None
     light_speed: int | None = None
+    light_depth: int | None = None      # AutoBlade only, and only when `depth` is set
 
     @property
     def custom_toolpath(self) -> bool:
@@ -525,6 +527,12 @@ class CutSettings:
             out.light_force = max(1, min(out.light_force, device.max_pressure))
         if out.light_speed is not None:
             out.light_speed = max(1, min(out.light_speed, device.max_speed))
+        # A light depth is sent only where the full passes send a depth after it. Without one the
+        # blade would stay at the light depth for the full passes.
+        if out.depth is None or (out.light_depth is not None and out.light_depth < 0):
+            out.light_depth = None
+        elif out.light_depth is not None:
+            out.light_depth = max(0, min(out.light_depth, 10))
         if (self.path_order not in toolpath.PATH_ORDERS
                 or self.pass_order not in toolpath.PASS_ORDERS):
             raise ValueError("Unknown path or pass order.")
@@ -559,6 +567,9 @@ class CutSettings:
         if self.light_passes and self.light_speed is not None and self.light_speed > device.max_speed:
             out.append(f"light speed {self.light_speed} is above the {device.name} "
                        f"maximum of {device.max_speed}; it will be clamped")
+        if self.light_passes and self.light_depth is not None and (
+                self.depth is None or not device.autoblade or self.holder != 1 or self.blade_diameter_mm <= 0):
+            out.append("light blade depth needs an AutoBlade depth for the full passes; it will not be sent")
         if self.sharpen_corners and (not device.cameo3_on or not self.blade_diameter_mm):
             out.append("Point Overcut requires a blade on a cutter that accepts corner extensions.")
         return out

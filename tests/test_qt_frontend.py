@@ -2022,6 +2022,46 @@ class TestQtFrontend(unittest.TestCase):
         self.assertEqual(window.guide_fields["B"]["speed"].value(), 12)
         window.back_to_send.click()
 
+    def test_a_light_blade_depth_is_offered_only_with_a_blade_depth(self):
+        """The light passes can have a depth of their own. It is sent only before a depth of the full
+        passes' own: without one the blade would stay at the light depth for the full passes."""
+        window = self.window
+        blade = window.blade
+        window.tabs.setCurrentIndex(window.tab("Send"))
+        for key, value in (("passes", 2), ("force", 20), ("speed", 5), ("depth", 6)):
+            blade[key].setValue(value)
+        window.stage_toggle.setChecked(True)
+        light = blade["light_depth"]
+        self.assertTrue(light.isVisibleTo(window))
+        self.assertTrue(light.isEnabled())
+        self.assertEqual(light.specialValueText(), "Same as Depth")
+        self.assertIsNone(window.blade_values()["light_depth"])
+        light.setValue(2)
+        self.assertEqual(window.blade_values()["light_depth"], 2)
+        self.assertEqual(window.stage_note.text(),
+                         "Pass 1 at force 20, speed 5, depth 2; pass 2 at force 20, speed 5, depth 6.")
+        self.assertEqual(window.job.blocked, [])
+        self.assertEqual([(g.settings.passes, g.settings.depth) for g in window.job.action_groups], [(1, 2), (1, 6)])
+        # Unchecking Lighter first passes and checking it again brings the light depth back.
+        window.stage_toggle.setChecked(False)
+        light.setValue(-1)
+        window.stage_toggle.setChecked(True)
+        self.assertEqual(light.value(), 2)
+        # Blade depth on Manual: no depth is sent for the full passes, so none for the light ones.
+        blade["depth"].setValue(-1)
+        self.assertFalse(light.isEnabled())
+        self.assertFalse(light.slider.isEnabled())
+        self.assertEqual([g.settings.depth for g in window.job.action_groups], [None, None])
+        self.assertIsNone(window.blade_values()["light_depth"], "greyed, it is kept in the slider and not asked for")
+        self.assertEqual(light.value(), 2)
+        self.assertFalse(any("light blade depth" in warning for warning in window.job.warnings), window.job.warnings)
+        # A material test starts B from the light pass settings, the depth among them.
+        blade["depth"].setValue(6)
+        window.open_material_guide()
+        self.assertEqual(window.guide_fields["A"]["depth"].value(), 6)
+        self.assertEqual(window.guide_fields["B"]["depth"].value(), 2)
+        window.back_to_send.click()
+
     def test_staged_passes_open_from_a_box_under_passes(self):
         window = self.window
         blade = window.blade

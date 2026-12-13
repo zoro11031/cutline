@@ -54,13 +54,14 @@ BLADE_NUMBERS = (
     ("corner_start_mm", "Start Point Overcut (mm)", 0, 0.9, 0.1, 1),
     ("corner_end_mm", "End Point Overcut (mm)", 0, 0.9, 0.1, 1),
     ("overcut_mm", "Seam Overcut (mm)", 0, 1000, 0.1, 2),
-    # In the same order as Force, Speed and Passes above them.
+    # In the same order as Force, Speed, Passes and Blade depth above them.
     ("light_force", "Light force", -1, 40, 1, 0),
     ("light_speed", "Light speed", -1, 30, 1, 0),
     ("light_passes", "Light passes", 0, graphtec.MAX_LIGHT_PASSES, 1, 0),
+    ("light_depth", "Light blade depth", -1, 10, 1, 0),
 )
 # Staged passes: the first passes lighter, the rest at full settings.
-STAGE_NUMBERS = ("light_force", "light_speed", "light_passes")
+STAGE_NUMBERS = ("light_force", "light_speed", "light_passes", "light_depth")
 BLADE_SWITCHES = (
     ("lift_head", "Line Segment Overcut"), ("sharpen_corners", "Point Overcut"), ("track_enhancing", "Track Enhancing"),
     ("interior_first", "Sort Interior Contours First"), ("delicate_media", "Delicate Media Path"),
@@ -1600,6 +1601,7 @@ class Window(QMainWindow):
                 settings.light_passes,
                 -1 if settings.light_force is None else settings.light_force,
                 -1 if settings.light_speed is None else settings.light_speed,
+                -1 if settings.light_depth is None else settings.light_depth,
             )
         with self.editing():
             for key, *_ in BLADE_NUMBERS:
@@ -2271,10 +2273,19 @@ class Window(QMainWindow):
         values = {key: self.blade[key].value() for key, *_ in BLADE_NUMBERS}
         values.update({key: self.blade[key].isChecked() for key, _ in BLADE_SWITCHES})
         values.update({key: self.blade[key].currentData() for key, _, _ in BLADE_CHOICES})
-        for name in ("depth", "acceleration", "light_force", "light_speed"):
+        for name in ("depth", "acceleration", "light_force", "light_speed", "light_depth"):
             if values[name] < 0:
                 values[name] = None
+        if not self.sends_blade_depth():
+            values["light_depth"] = None   # the cutter would not be sent it: the slider keeps it, greyed
         return values
+
+    def sends_blade_depth(self):
+        """Whether the full passes send a blade depth: an AutoBlade in holder 1, with Blade depth off Manual.
+        Asked of the cutter and the values, not of a control's state, which a running job changes."""
+        device = graphtec.device_by_name(self.choice("cutter"))
+        return (device.autoblade and self.blade["holder"].value() == 1 and not self.tool_selection.manual_depth
+                and self.blade["depth"].value() >= 0)
 
     def job_options(self, *, holder_profiles=True):
         mode = self.choice("send_mode") if self.artwork else "simple"
@@ -2501,9 +2512,9 @@ class Window(QMainWindow):
                 for key in self.GUIDE_SLOT_KEYS}
         light = dict(main)
         if self.blade["light_passes"].value() > 0:
-            for key, stage_key in (("force", "light_force"), ("speed", "light_speed")):
+            for key, stage_key in (("force", "light_force"), ("speed", "light_speed"), ("depth", "light_depth")):
                 value = self.blade[stage_key].value()
-                if value >= 0:
+                if value >= 0 and main[key] is not None:   # a light depth only with a Blade depth
                     light[key] = value
         self._show_guide_slot_values("A", main)
         self._show_guide_slot_values("B", light)
@@ -2558,10 +2569,11 @@ class Window(QMainWindow):
             if on:
                 saved = self._saved_stages.get(holder)
                 if saved is not None:
-                    light_passes, light_force, light_speed = saved
+                    light_passes, light_force, light_speed, light_depth = saved
                     self.blade["light_passes"].setValue(max(1, light_passes))
                     self.blade["light_force"].setValue(light_force)
                     self.blade["light_speed"].setValue(light_speed)
+                    self.blade["light_depth"].setValue(light_depth)
                 else:
                     self.blade["light_passes"].setValue(max(1, self.blade["light_passes"].value()))
                 if self.blade["passes"].value() <= self.blade["light_passes"].value():
@@ -2572,6 +2584,7 @@ class Window(QMainWindow):
                         self.blade["light_passes"].value(),
                         self.blade["light_force"].value(),
                         self.blade["light_speed"].value(),
+                        self.blade["light_depth"].value(),
                     )
                 self.blade["light_passes"].setValue(0)
         self.update_stages()
@@ -2584,8 +2597,15 @@ class Window(QMainWindow):
         count = self.blade["light_passes"].value()
         light_force = self.blade["light_force"].value()
         light_speed = self.blade["light_speed"].value()
+        light_depth = self.blade["light_depth"].value()
         if count > 0 and not self.loading:
-            self._saved_stages[self.blade["holder"].value()] = (count, light_force, light_speed)
+            self._saved_stages[self.blade["holder"].value()] = (count, light_force, light_speed, light_depth)
+        depth = self.blade["depth"].value() if self.sends_blade_depth() else None
+        # A light depth is sent only before a depth of the full passes' own, so it is offered only then,
+        # and never while a sent job owns the settings.
+        offered = depth is not None and not self.settings_locked()
+        self.blade["light_depth"].setEnabled(offered)
+        self.blade["light_depth"].slider.setEnabled(offered)
         blocked = self.stage_toggle.blockSignals(True)
         self.stage_toggle.setChecked(count > 0)
         self.stage_toggle.blockSignals(blocked)
@@ -2606,7 +2626,9 @@ class Window(QMainWindow):
         total, force, speed = (self.blade[key].value() for key in ("passes", "force", "speed"))
         self.stage_note.setText(actions.stage_note(count, total, force, speed,
                                                    None if light_force < 0 else light_force,
-                                                   None if light_speed < 0 else light_speed))
+                                                   None if light_speed < 0 else light_speed,
+                                                   depth=depth,
+                                                   light_depth=None if light_depth < 0 else light_depth))
         if rebuild:
             self.rebuild()
 

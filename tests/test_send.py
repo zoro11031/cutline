@@ -417,6 +417,25 @@ class TestCliCheckedPlan(unittest.TestCase):
         self.assertEqual(writes(cli._plan(j)), j.stream)
 
 
+class TestCliLightDepth(unittest.TestCase):
+    def test_the_command_line_takes_a_light_depth_and_passes_it_on(self):
+        with mock.patch.object(cli, "say") as say, mock.patch.object(cli, "warn"):
+            code = cli.main(["cut", "--dry-run", "--passes", "2", "--depth", "6",
+                             "--light-passes", "1", "--light-depth", "2"])
+        lines = [str(call.args[0]) for call in say.call_args_list if call.args]
+        self.assertFalse(code, lines)
+        light = [line for line in lines if "light passes" in line]
+        full = [line for line in lines if "full passes" in line]
+        self.assertEqual((len(light), len(full)), (1, 1), lines)
+        self.assertIn("AutoBlade 2", light[0])
+        self.assertIn("AutoBlade 6", full[0])
+        import contextlib
+        import io
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as refused:
+            cli.main(["cut", "--dry-run", "--passes", "2", "--depth", "6", "--light-passes", "1", "--light-depth", "11"])
+        self.assertEqual(refused.exception.code, 2)
+
+
 @unittest.skipUnless(gui is not None, 'PyGObject is not installed')
 class TestGuiCheckedPlan(unittest.TestCase):
     def send(self, checked, scan_only=False):

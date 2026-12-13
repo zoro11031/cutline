@@ -63,24 +63,34 @@ def light_pass_problem(key: str, settings: CutSettings) -> str | None:
 
 
 def stage_note(count: int, total: int, force: int, speed: int,
-               light_force: int | None, light_speed: int | None) -> str:
+               light_force: int | None, light_speed: int | None,
+               depth: int | None = None, light_depth: int | None = None) -> str:
     """What staged passes will do, in pass numbers, for the note under the
-    light pass settings. None for a light value means the same as full."""
+    light pass settings. None for a light value means the same as full.
+    `depth` is the blade depth the full passes send, None where none is sent;
+    a light depth counts only when there is one."""
     light_force = force if light_force is None else light_force
     light_speed = speed if light_speed is None else light_speed
+    light_depth = depth if depth is None or light_depth is None else light_depth
     if not count:
         return "Every pass uses Force and Speed."
     if count >= total:
         return f"Set Passes above {count} so at least one full pass follows the light ones."
-    if (light_force, light_speed) == (force, speed):
-        return "The light passes match Force and Speed. Lower Light force or Light speed to make them lighter."
+    if (light_force, light_speed, light_depth) == (force, speed, depth):
+        if depth is None:
+            return "The light passes match Force and Speed. Lower Light force or Light speed to make them lighter."
+        return ("The light passes match Force, Speed and Blade depth. Lower Light force, Light speed or "
+                "Light blade depth to make them lighter.")
 
     def span(first, last, capital):
         word = "Pass" if first == last else "Passes"
         word = word if capital else word.lower()
         return f"{word} {first}" if first == last else f"{word} {first}–{last}"
-    return (f"{span(1, count, True)} at force {light_force}, speed {light_speed}; "
-            f"{span(count + 1, total, False)} at force {force}, speed {speed}.")
+    # The depth is named only when the two stages differ in it.
+    light_at, full_at = f"force {light_force}, speed {light_speed}", f"force {force}, speed {speed}"
+    if light_depth != depth:
+        light_at, full_at = f"{light_at}, depth {light_depth}", f"{full_at}, depth {depth}"
+    return f"{span(1, count, True)} at {light_at}; {span(count + 1, total, False)} at {full_at}."
 
 
 def stage_passes(groups, *, device=None) -> tuple[CutGroup, ...]:
@@ -103,14 +113,17 @@ def stage_passes(groups, *, device=None) -> tuple[CutGroup, ...]:
             raise ValueError(problem)
         light = dataclasses.replace(s, passes=count, light_passes=0,
                                     force=s.force if s.light_force is None else s.light_force,
-                                    speed=s.speed if s.light_speed is None else s.light_speed)
+                                    speed=s.speed if s.light_speed is None else s.light_speed,
+                                    # Only before a depth of the full passes' own: see CutSettings.clamped.
+                                    depth=s.depth if s.light_depth is None or s.depth is None else s.light_depth)
         full = dataclasses.replace(s, passes=s.passes - count, light_passes=0)
         warnings = group.warnings
         if device is not None:
             warnings += tuple(w for w in light.warnings(device) if w not in warnings)
             light = light.clamped(device)
             full = full.clamped(device)
-        if light.force > full.force or light.speed > full.speed:
+        deeper = light.depth is not None and full.depth is not None and light.depth > full.depth
+        if light.force > full.force or light.speed > full.speed or deeper:
             warnings += ("the light passes are not lighter than the full passes",)
         staged.append(CutGroup(f"{group.key} · light passes", group.preset, light, group.paths, warnings))
         staged.append(CutGroup(f"{group.key} · full passes", group.preset, full, group.paths,

@@ -2308,9 +2308,9 @@ class Window(Adw.ApplicationWindow):
         main = self._blade_slot_values()
         light = dict(main)
         if self._light_passes() > 0:
-            for key, stage_key in (("force", "light_force"), ("speed", "light_speed")):
+            for key, stage_key in (("force", "light_force"), ("speed", "light_speed"), ("depth", "light_depth")):
                 value = int(self.stage_fields[stage_key].get_value())
-                if value >= 0:
+                if value >= 0 and main[key] is not None:   # a light depth only with a Blade depth
                     light[key] = value
         self._show_guide_slot_values("A", main)
         self._show_guide_slot_values("B", light)
@@ -2915,7 +2915,7 @@ class Window(Adw.ApplicationWindow):
                 slider.set_visible(False)
                 group.add(self._stage_expander())
         # The staging note spells out the full passes too, so it follows them.
-        for field in (self.r_force, self.r_speed, self.r_passes):
+        for field in (self.r_force, self.r_speed, self.r_passes, self.r_depth):
             field.connect("value-changed", self._refresh_stage_note)
         # As in Studio's Modify Settings: Line Segment Overcut beside the blade values.
         self.r_lift = Gtk.CheckButton(label="Line Segment Overcut")
@@ -3303,6 +3303,7 @@ class Window(Adw.ApplicationWindow):
         self.r_holder.set_sensitive(device.two_tools)
         self.r_depth.set_sensitive(device.autoblade and (not device.two_tools or self.r_holder.get_value() == 1)
                                    and not self.tool_selection.manual_depth)
+        self._refresh_stage_note()   # Light blade depth is offered only with a Blade depth
         self.r_acceleration.set_sensitive(device.detects_tools)
         self.r_lift.set_sensitive(device.cameo3_on)
         corner_capable = device.cameo3_on and self.r_diameter.get_value() > 0
@@ -3400,10 +3401,11 @@ class Window(Adw.ApplicationWindow):
         self.r_stage.set_tooltip_text("Cut the first passes lighter, then finish at Force and Speed. "
                                       "Useful when a full first pass lifts a laminated edge.")
         self.stage_fields = {}
-        # In the same order as Force, Speed and Passes above them.
+        # In the same order as Force, Speed, Passes and Blade depth above them.
         for field, title, low, high in (("light_force", "Light force", -1, 40),
                                         ("light_speed", "Light speed", -1, 30),
-                                        ("light_passes", "Light passes", 1, graphtec.MAX_LIGHT_PASSES)):
+                                        ("light_passes", "Light passes", 1, graphtec.MAX_LIGHT_PASSES),
+                                        ("light_depth", "Light blade depth", -1, 10)):
             row, precision, _ = self._slider_row(field, title, low, high, 1 if low > 0 else -1,
                                                  self.on_stage_changed)
             precision.set_tooltip_text(CONTROL_HELP[field])
@@ -3431,13 +3433,28 @@ class Window(Adw.ApplicationWindow):
     def _refresh_stage_note(self, *_args):
         count = self._light_passes()
         total, force, speed = (int(field.get_value()) for field in (self.r_passes, self.r_force, self.r_speed))
-        light_force, light_speed = (int(self.stage_fields[key].get_value()) for key in ("light_force", "light_speed"))
+        light_force, light_speed, light_depth = (int(self.stage_fields[key].get_value())
+                                                 for key in ("light_force", "light_speed", "light_depth"))
+        depth = int(self.r_depth.get_value()) if self._sends_blade_depth() else None
+        # A light depth is sent only before a depth of the full passes' own, so it is offered only then.
+        # A running job has locked the settings and gives them back as they were (lock_job_controls).
+        if not getattr(self, "_job_locked", False):
+            self.stage_fields["light_depth"].set_sensitive(depth is not None)
         self.stage_note.set_label(actions.stage_note(count, total, force, speed,
                                                      None if light_force < 0 else light_force,
-                                                     None if light_speed < 0 else light_speed))
+                                                     None if light_speed < 0 else light_speed,
+                                                     depth=depth,
+                                                     light_depth=None if light_depth < 0 else light_depth))
 
     def _light_passes(self):
         return int(self.stage_fields["light_passes"].get_value()) if self.r_stage.get_enable_expansion() else 0
+
+    def _sends_blade_depth(self):
+        """Whether the full passes send a blade depth: an AutoBlade in holder 1, with Blade depth off Manual.
+        Asked of the cutter and the values, not of a control's state, which a running job changes."""
+        device = graphtec.device_by_name(self._text(self.r_cutter))
+        return (device.autoblade and (not device.two_tools or self.r_holder.get_value() == 1)
+                and not self.tool_selection.manual_depth and self.r_depth.get_value() >= 0)
 
     def _blade_options(self):
         acceleration = int(self.r_acceleration.get_value())
@@ -3458,9 +3475,12 @@ class Window(Adw.ApplicationWindow):
                     **self._stage_options())
 
     def _stage_options(self):
-        force, speed = (int(self.stage_fields[key].get_value()) for key in ("light_force", "light_speed"))
+        force, speed, depth = (int(self.stage_fields[key].get_value())
+                               for key in ("light_force", "light_speed", "light_depth"))
+        # A light depth the cutter would not be sent is not asked for: the slider keeps it, greyed.
         return dict(light_passes=self._light_passes(), light_force=force if force >= 0 else None,
-                    light_speed=speed if speed >= 0 else None)
+                    light_speed=speed if speed >= 0 else None,
+                    light_depth=depth if depth >= 0 and self._sends_blade_depth() else None)
 
     def current_holder_profile(self):
         preset = presets.get(self._text(self.r_preset), self._text(self.r_cutter))
@@ -3498,6 +3518,7 @@ class Window(Adw.ApplicationWindow):
             self.stage_fields["light_passes"].set_value(settings.light_passes)
         self.stage_fields["light_force"].set_value(-1 if settings.light_force is None else settings.light_force)
         self.stage_fields["light_speed"].set_value(-1 if settings.light_speed is None else settings.light_speed)
+        self.stage_fields["light_depth"].set_value(-1 if settings.light_depth is None else settings.light_depth)
         self.r_force.set_value(settings.force)
         self.r_speed.set_value(settings.speed)
         self.r_passes.set_value(settings.passes)

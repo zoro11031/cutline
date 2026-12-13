@@ -49,7 +49,7 @@ _PRESSURE = max(device.max_pressure for device in graphtec.DEVICES)
 _SPEED = max(device.max_speed for device in graphtec.DEVICES)
 _SETTING_RANGES = {"force": (1, _PRESSURE), "light_force": (1, _PRESSURE), "speed": (1, _SPEED),
                    "light_speed": (1, _SPEED), "passes": (1, graphtec.MAX_PASSES),
-                   "light_passes": (0, graphtec.MAX_PASSES), "depth": (0, 10), "acceleration": (0, 3),
+                   "light_passes": (0, graphtec.MAX_PASSES), "depth": (0, 10), "light_depth": (0, 10), "acceleration": (0, 3),
                    "holder": (1, 2), "blade_diameter_mm": (0, 10), "corner_start_mm": (0, 10),
                    "corner_end_mm": (0, 10), "overcut_mm": (0, 10)}
 _SETTING_CHOICES = {"path_order": set(toolpath.PATH_ORDERS), "pass_order": set(toolpath.PASS_ORDERS)}

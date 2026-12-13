@@ -252,9 +252,12 @@ def advanced_cut_args(p):
     p.add_argument("--software-overcut", action=argparse.BooleanOptionalAction, default=None,
                    help="start and end each closed cut 0.1 mm past its starting point (on by default)")
     p.add_argument("--light-passes", type=int, metavar="N",
-                   help="cut the first N of --passes at --light-force/--light-speed, the rest at full settings")
+                   help="cut the first N of --passes at --light-force/--light-speed/--light-depth, the rest at full settings")
     p.add_argument("--light-force", type=int, metavar="F", help="force for the light first passes")
     p.add_argument("--light-speed", type=int, metavar="S", help="speed for the light first passes")
+    p.add_argument("--light-depth", type=int, choices=range(0, 11), metavar="D",
+                   help="AutoBlade depth 0–10 for the light first passes; sent only when the full passes have a depth, "
+                        "from --depth or the preset")
 
 
 def advanced_settings(args):
@@ -262,7 +265,7 @@ def advanced_settings(args):
                ("holder", "acceleration", "blade_diameter_mm", "lift_head",
                 "sharpen_corners", "corner_start_mm", "corner_end_mm", "path_order",
                 "pass_order", "alternate_direction", "overcut_mm", "software_overcut", "interior_first",
-                "delicate_media", "track_enhancing", "light_passes", "light_force", "light_speed")
+                "delicate_media", "track_enhancing", "light_passes", "light_force", "light_speed", "light_depth")
                if getattr(args, key, None) is not None}
     if options.get("acceleration") == -1:
         options["acceleration"] = None
