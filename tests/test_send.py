@@ -427,6 +427,8 @@ class TestGuiCheckedPlan(unittest.TestCase):
             lock_job_controls=mock.Mock(), active_job=None,
             _connection=lambda: ("auto", (1, 2)), selected_cutter=lambda: gui.cutters.AUTO, guide=mock.Mock(),
             verified_wireless=None)
+        # The window queues its callbacks through its own _idle; here they go to the stand-in for idle_add.
+        window._idle = lambda callback, *args: gui.GLib.idle_add(callback, *args)
         window.wireless_ready = lambda: gui.Window.wireless_ready(window)
         window.r_auto.get_active.return_value = True
         transport = mock.MagicMock()

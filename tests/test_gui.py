@@ -183,6 +183,155 @@ class TestDesignWorkspace(unittest.TestCase):
         gc.collect()
         self.assertEqual(freed, ["the row's box"], watch)
 
+    def test_a_destroyed_window_is_freed(self):
+        """GTK 4's destroy frees nothing while Python still refers to the window, and every signal
+        handler does. Each test here builds a window, so each one kept 29 MB for the rest of the
+        run, and CI's runner killed the job for memory (cutline#77)."""
+        import gc
+        import weakref
+        from gi.repository import GLib
+
+        win = self.make_window()
+        win.on_edit_template()
+        self.assertIsNotNone(win.design.objects.get_row_at_index(0))
+        win.design.refresh_objects()   # drops the list's rows and builds them again: the old ones must go too
+        alive = {'window': weakref.ref(win), 'workspace': weakref.ref(win.design),
+                 'canvas': weakref.ref(win.design.canvas), 'preview': weakref.ref(win.preview)}
+        del win
+        # Destroys the window, and stops the mocks: the offline one raises a single exception
+        # object, whose traceback keeps every frame it passed through, the window's among them.
+        self.doCleanups()
+        context = GLib.MainContext.default()
+        for _ in range(200):
+            if not context.pending():
+                break
+            context.iteration(False)
+        gc.collect()
+        self.assertEqual([name for name, ref in alive.items() if ref() is not None], [])
+
+    def test_the_teardown_never_asks_an_unshown_dialogs_child_for_its_parent(self):
+        """Until an Adw.Dialog is presented, the container its child sits in is kept by one floating
+        reference. PyGObject takes that reference for the wrapper it makes, so the teardown's walk up
+        from a held widget, asking each for its parent, freed the container under the dialog: three
+        criticals a window, from the dialog's dispose reading freed memory (cutline#77)."""
+        import weakref
+        from gi.repository import Gdk
+        from cutline import gtk_release
+
+        if not gui.Gtk.init_check() or Gdk.Display.get_default() is None:
+            self.skipTest('a display is required to create GTK widgets')
+        gui.Adw.init()
+        asked = []
+
+        class Child(gui.Gtk.Box):
+            def get_parent(self):
+                asked.append(self)
+                return super().get_parent()
+
+        dialog, child, inner = gui.Adw.Dialog(), Child(), gui.Gtk.Label()
+        child.append(inner)
+        dialog.set_child(child)
+        contents = gtk_release._dialog_contents([inner, dialog])
+        self.assertEqual(len(contents), 1)
+        self.assertIs(contents[0], child)
+        self.assertIs(gtk_release._top(inner, contents), child)
+        self.assertIs(gtk_release._top(child, contents), child)
+        window = gui.Gtk.Window()
+        self.addCleanup(window.destroy)
+        roots = gtk_release._roots(window, [inner, child, dialog], contents)
+        self.assertEqual(len(roots), 3)   # the window, the dialog's child, the dialog: nothing above the child
+        self.assertIs(roots[0], window)
+        self.assertIs(roots[1], child)
+        self.assertIs(roots[2], dialog)
+        self.assertEqual(gtk_release._sweep([weakref.ref(child)], weakref.WeakSet(), contents), 0)
+        self.assertEqual(asked, [])
+
+    def test_a_stand_in_for_idle_add_leaves_no_source_id_to_remove(self):
+        """The window kept whatever GLib.idle_add returned as the id of a source to withdraw when it
+        is destroyed. Under a test's stand-in that was a MagicMock, which int() reads as 1, so destroy
+        removed GLib source 1, not the window's, and no later window in the process was laid out."""
+        win = self.make_window()
+        before = set(win._queued)
+        ran = []
+        with mock.patch.object(gui.GLib, "idle_add", side_effect=lambda fn, *a: fn(*a)):   # runs it at once
+            win._idle(ran.append, 'at once')
+        with mock.patch.object(gui.GLib, "idle_add"):                                      # runs nothing
+            win._idle(ran.append, 'never')
+        # A real id, for a callback that has already run: it is finished, so there is nothing to withdraw.
+        with mock.patch.object(gui.GLib, "idle_add", side_effect=lambda fn, *a: (fn(*a), 7)[1]):
+            win._idle(ran.append, 'at once, with an id')
+        self.assertEqual(ran, ['at once', 'at once, with an id'])
+        self.assertEqual(win._queued, before)
+
+    def test_a_forced_dispose_is_never_used_on_a_libadwaita_class_or_one_built_on_it(self):
+        """A forced dispose is followed by the real one, and libadwaita's widgets are not all built for
+        two. A class defined in Python on one of them has a type name of its own, which does not say
+        what it is built on."""
+        from gi.repository import Gdk
+        from cutline import gtk_release
+
+        if not gui.Gtk.init_check() or Gdk.Display.get_default() is None:
+            self.skipTest('a display is required to create GTK widgets')
+        gui.Adw.init()
+
+        class OnLibadwaita(gui.Adw.Bin):
+            pass
+
+        class OnGtk(gui.Gtk.Box):
+            pass
+
+        self.assertTrue(gtk_release._forced(gui.Gtk.Box()))
+        self.assertTrue(gtk_release._forced(OnGtk()))
+        self.assertFalse(gtk_release._forced(gui.Adw.Bin()))
+        self.assertFalse(gtk_release._forced(OnLibadwaita()))
+        self.assertFalse(gtk_release._forced(gui.Gtk.ListView()))
+
+    def test_a_destroyed_window_withdraws_what_it_had_queued(self):
+        """A queued callback holds its window. destroy() withdraws the ones that have not run, and
+        one asked for afterwards is not queued at all."""
+        from gi.repository import GLib
+
+        win = self.make_window()
+        ran = []
+        source_id = win._idle(ran.append, 'queued')
+        self.assertIn(source_id, win._queued)
+        context = GLib.MainContext.default()
+        self.assertIsNotNone(context.find_source_by_id(source_id))
+        win.destroy()
+        self.assertIsNone(context.find_source_by_id(source_id))
+        self.assertEqual(win._idle(ran.append, 'after'), 0)
+        for _ in range(200):
+            if not context.pending():
+                break
+            context.iteration(False)
+        self.assertEqual(ran, [])
+
+    def test_a_helper_objects_widgets_go_with_the_window(self):
+        """The Library is a plain object the workspace keeps, with widgets of its own. Left out of the
+        teardown, its widgets outlived the window, and its search box, which waits before it reports,
+        fired into a workspace whose widgets were gone."""
+        import gc
+        import weakref
+        from gi.repository import GLib
+
+        win = self.make_window()
+        win.on_edit_template()
+        win.design.menu_actions.activate_action('library', None)
+        library = win.design.library_dialog
+        library.search.set_text('tag')   # starts the wait before "search-changed"
+        alive = {'library': weakref.ref(library), 'dialog': weakref.ref(library.dialog),
+                 'search': weakref.ref(library.search), 'entries': weakref.ref(library.entries)}
+        with mock.patch.object(type(library), 'refresh') as refresh:
+            del win, library
+            self.doCleanups()
+            context = GLib.MainContext.default()
+            deadline = GLib.get_monotonic_time() + 400_000   # GTK's search delay is 150 ms
+            while GLib.get_monotonic_time() < deadline:
+                context.iteration(False)
+            gc.collect()
+            self.assertEqual(refresh.call_count, 0)
+        self.assertEqual([name for name, ref in alive.items() if ref() is not None], [])
+
     def test_scan_start_offset_is_kept_for_the_cutter_and_moves_the_next_jobs_scan(self):
         from cutline import config
         win = self.make_window()

@@ -46,6 +46,7 @@ from . import (actions, appearance, bluetooth, bundle, config, confirmation, cor
 _log = debug_log.get_logger("gtk")
 from . import calibration as machine_calibration  # noqa: E402
 from . import send_sections  # noqa: E402
+from . import gtk_release  # noqa: E402
 from .design_tools import COMMAND_ICONS, zoom_percent  # noqa: E402
 from .desktop_help import (BLADE_VALUE_TEXT, CALIBRATE, CONTROL_HELP, CUT_PROBLEMS, CUT_SETTINGS,  # noqa: E402
                            DIAL_IN, MACHINE_CALIBRATION, OPEN_SHEET, QUIT_BUSY, REGISTRATION_PROBLEM,
@@ -1316,6 +1317,8 @@ class Window(Adw.ApplicationWindow):
     def __init__(self, app):
         super().__init__(application=app, title="Cutline",
                          default_width=1120, default_height=760)
+        self._released = False
+        self._queued = set()   # ids of idle callbacks asked for and not yet run
         self.job = None
         self.sheet_report = None
         self.pdf_path = None
@@ -1504,8 +1507,8 @@ class Window(Adw.ApplicationWindow):
         self.on_changed()
         self.build_design()
         self.stack.connect("notify::visible-child-name", self.on_page_changed)
-        GLib.idle_add(self.refresh_usb)
-        GLib.idle_add(self.refresh_wireless)
+        self._idle(self.refresh_usb)
+        self._idle(self.refresh_wireless)
         # Every 3 minutes: often enough to keep a held Bluetooth link open (it closes after 5 idle minutes).
         self._timers = [GLib.timeout_add_seconds(180, lambda: (self.refresh_wireless(), True)[1]),
                         GLib.timeout_add_seconds(2, lambda: (self.refresh_usb(), True)[1])]
@@ -1721,7 +1724,7 @@ class Window(Adw.ApplicationWindow):
         only Exit Material Test closes one."""
         self.show_send()
         self.stack.set_visible_child_name("cut")
-        GLib.idle_add(self.scroll_send_to, self.cut_settings)
+        self._idle(self.scroll_send_to, self.cut_settings)
 
     def open_machine_calibration(self):
         self.update_machine_calibration()
@@ -1734,7 +1737,7 @@ class Window(Adw.ApplicationWindow):
         self.show_send()
         self.stack.set_visible_child_name("cut")
         self.send_advanced.set_expanded(True)
-        GLib.idle_add(self.scroll_send_to, self.send_advanced)
+        self._idle(self.scroll_send_to, self.send_advanced)
 
     def fit_preview(self):
         """Fit the sheet Send previews, which is not always the design's page (a material test's is its own)."""
@@ -2090,7 +2093,7 @@ class Window(Adw.ApplicationWindow):
                 result = linux_usb.install_udev_rules(method="pkexec")
             except Exception as exc:                  # noqa: BLE001
                 result = linux_usb.InstallResult("error", str(exc))
-            GLib.idle_add(done, result)
+            self._idle(done, result)
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -4133,6 +4136,53 @@ class Window(Adw.ApplicationWindow):
             self.stack.set_visible_child_name("cut")
         self.update_send_actions()
 
+    def _idle(self, callback, *args):
+        """GLib.idle_add for the window's own callbacks, most of them a worker thread's report. A
+        queued callback holds its window, so destroy() withdraws the ones that have not run, and one
+        asked for after it is not queued at all."""
+        if self._released:
+            return 0
+
+        def run():
+            again = False
+            try:
+                again = False if self._released else callback(*args)
+            finally:   # a callback that raises is not called again either
+                if not again:
+                    queued['done'] = True
+                    self._queued.discard(queued.get('id'))
+            return again
+
+        # A worker thread asks, the main loop runs: the callback can have run, and finished, before its
+        # id is known here. Only a real source id is kept: a test's stand-in for idle_add runs the
+        # callback at once and returns whatever that returned.
+        queued = {}
+        source_id = GLib.idle_add(run)
+        if type(source_id) is int and 'done' not in queued:
+            queued['id'] = source_id
+            self._queued.add(source_id)
+        return source_id
+
+    def destroy(self):
+        """Destroy the window and free it. GTK 4's destroy alone frees nothing while Python still
+        refers to the window, and every handler does: see gtk_release. Closing the window from the
+        desktop does not come through here; that ends the process, which frees it another way."""
+        if self._released:
+            return
+        self._released = True
+        # What a signal sets off while the widgets go must not be read as the user's doing.
+        self._suppress = True
+        design = getattr(self, 'design', None)   # None in a window whose construction stopped part-way
+        if design is not None:
+            design.loading = True
+        context = GLib.MainContext.default()
+        for source_id in tuple(self._queued):
+            # An id whose callback ran in the instant before it was noted here finds nothing.
+            if (source := context.find_source_by_id(source_id)) is not None:
+                source.destroy()
+        self._queued.clear()
+        gtk_release.release(self, *(() if design is None else (design,)))
+
     def confirm_window_close(self, *_args):
         if self._sending and not self._close_confirmed:
             title, body, label = QUIT_BUSY
@@ -4565,9 +4615,9 @@ class Window(Adw.ApplicationWindow):
                 png = io.BytesIO()
                 image.save(png, format='PNG')
             except Exception as exc:              # noqa: BLE001
-                GLib.idle_add(self._sheet_failed, str(exc), token)
+                self._idle(self._sheet_failed, str(exc), token)
                 return
-            GLib.idle_add(self._sheet_done, report, problems, png.getvalue(), token)
+            self._idle(self._sheet_done, report, problems, png.getvalue(), token)
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -5396,11 +5446,11 @@ class Window(Adw.ApplicationWindow):
                         # behind the last write, a Cameo 5 Alpha on Bluetooth LE was reported to stop
                         # after the first two of four lines; why it stops is not known.
                         sent = transport.run_when_ready(cutter, plan.steps, wait_done=True)
-                    GLib.idle_add(self.toast, f"{success}: {sent:,} bytes")
+                    self._idle(self.toast, f"{success}: {sent:,} bytes")
                 except Exception as exc:          # noqa: BLE001
-                    GLib.idle_add(self.toast, f"Send failed: {exc}")
+                    self._idle(self.toast, f"Send failed: {exc}")
                 finally:
-                    GLib.idle_add(self._send_done)
+                    self._idle(self._send_done)
 
             threading.Thread(target=work, daemon=True).start()
 
@@ -5503,9 +5553,9 @@ class Window(Adw.ApplicationWindow):
                             current, kind, absolute=absolute, **(readings or {})),
                         current=current)
             except Exception as exc:              # noqa: BLE001
-                GLib.idle_add(done, None, str(exc))
+                self._idle(done, None, str(exc))
             else:
-                GLib.idle_add(done, stored, None)
+                self._idle(done, stored, None)
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -5583,9 +5633,9 @@ class Window(Adw.ApplicationWindow):
                 with cutters.open_link(trial.connection, trial.sheet.device) as cutter:
                     starting_guide.run_pass(cutter, trial)
             except Exception as error:
-                GLib.idle_add(done, error)
+                self._idle(done, error)
             else:
-                GLib.idle_add(done)
+                self._idle(done)
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -5643,12 +5693,12 @@ class Window(Adw.ApplicationWindow):
             try:
                 with cutters.open_link(connection, ts.device) as tr:
                     sent = transport.run_when_ready(tr, ts.steps, wait_done=True)
-                GLib.idle_add(self.toast, f"Test cut sent: {sent:,} bytes")
+                self._idle(self.toast, f"Test cut sent: {sent:,} bytes")
             except Exception as exc:              # noqa: BLE001
                 _log.exception("Send failed: %s", exc)
-                GLib.idle_add(self.toast, f"Send failed: {exc}")
+                self._idle(self.toast, f"Send failed: {exc}")
             finally:
-                GLib.idle_add(self._send_done)
+                self._idle(self._send_done)
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -5725,7 +5775,7 @@ class Window(Adw.ApplicationWindow):
             except (transport.TransportError, OSError, RuntimeError):
                 choices = {}
             finally:
-                GLib.idle_add(self._wireless_done, choices)
+                self._idle(self._wireless_done, choices)
 
         threading.Thread(target=work, daemon=True).start()
         return False
@@ -5802,7 +5852,7 @@ class Window(Adw.ApplicationWindow):
         self._usb_devices = {}
         self.r_bluetooth.set_visible(True)
         if mode == "auto":
-            GLib.idle_add(self.refresh_usb)
+            self._idle(self.refresh_usb)
         self.r_bluetooth_id.set_visible(mode != "auto")
         self.r_bluetooth_channel.set_visible(mode == "bluetooth")
         self.on_connection_target_changed()
@@ -5857,7 +5907,7 @@ class Window(Adw.ApplicationWindow):
             except Exception as exc:  # the Scan button must come back whatever fails
                 _log.exception("Bluetooth scan failed")
                 devices, error = [], f"Bluetooth scan failed: {exc}"
-            GLib.idle_add(update, devices, error)
+            self._idle(update, devices, error)
 
         button.set_sensitive(False)
         self._manual_scanning = True
@@ -6078,7 +6128,7 @@ class Window(Adw.ApplicationWindow):
                     codes = cutter.tool_codes()
             except Exception:                     # noqa: BLE001
                 codes = None
-            GLib.idle_add(done, codes)
+            self._idle(done, codes)
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -6173,7 +6223,7 @@ class Window(Adw.ApplicationWindow):
                 device = None
                 usb_blocked = isinstance(exc, transport.UsbPermissionError)
                 text = cutters.status_failure_text(exc)
-            GLib.idle_add(done, text, device, codes, cal, usb_blocked)
+            self._idle(done, text, device, codes, cal, usb_blocked)
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -6281,7 +6331,7 @@ class Window(Adw.ApplicationWindow):
         self.active_job = checked
         self.lock_job_controls(True)
         self.guide.moved()
-        control = self.cut_control = (transport.CutControl(lambda: GLib.idle_add(self.update_send_actions))
+        control = self.cut_control = (transport.CutControl(lambda: self._idle(self.update_send_actions))
                                       if not scan_only and corner is None else None)
         self._sending = True
         self.cut_button.set_sensitive(False)
@@ -6300,21 +6350,21 @@ class Window(Adw.ApplicationWindow):
                     transport.run_when_ready(t, steps, control=control, wait_done=bool(corner))
                 message = ("Corner test sent." if corner else "Registration scan passed. No cut paths were sent."
                            if scan_only else "Cut sent.")
-                GLib.idle_add(self._set_usb_access_needed, False)
-                GLib.idle_add(self.toast, message)
+                self._idle(self._set_usb_access_needed, False)
+                self._idle(self.toast, message)
             except transport.UsbPermissionError as exc:
-                GLib.idle_add(self.connection_status.set_subtitle, linux_usb.BLOCKED_STATUS_TEXT)
-                GLib.idle_add(self._set_usb_access_needed, True)
-                GLib.idle_add(self.toast, str(exc))
+                self._idle(self.connection_status.set_subtitle, linux_usb.BLOCKED_STATUS_TEXT)
+                self._idle(self._set_usb_access_needed, True)
+                self._idle(self.toast, str(exc))
             except transport.RegistrationFailed as exc:
-                GLib.idle_add(self.show_registration_failure, str(exc), j, matched, row, report,
+                self._idle(self.show_registration_failure, str(exc), j, matched, row, report,
                               mode, time.monotonic() - started)
             except transport.CutCanceled as exc:
-                GLib.idle_add(self.toast, str(exc))
+                self._idle(self.toast, str(exc))
             except Exception as exc:              # noqa: BLE001
                 _log.exception("Send failed: %s", exc)
-                GLib.idle_add(self.toast, f"Send failed: {exc}")
-            GLib.idle_add(self._send_done)
+                self._idle(self.toast, f"Send failed: {exc}")
+            self._idle(self._send_done)
 
         threading.Thread(target=work, daemon=True).start()
 
