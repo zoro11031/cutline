@@ -221,10 +221,11 @@ class TestQtFrontend(unittest.TestCase):
             self.assertIn("across -0.25 %", window.machine_distance_preview.text())
             window.machine_across.setValue(201)
             # Studio ruler (absolute) mode prefills the stored offset and writes directly. The
-            # switch is the offset's alone: the distance fields are left as they are.
+            # switch is the offset's alone: a distance typed and not saved is left as it is.
+            window.machine_across.setValue(203)
             window.machine_absolute.setChecked(True)
             self.assertAlmostEqual(window.machine_y.value(), -0.3, places=2)
-            self.assertAlmostEqual(window.machine_across.value(), 201.0, places=1)
+            self.assertAlmostEqual(window.machine_across.value(), 203.0, places=1)
             window.machine_x.setValue(0.25)
             window.store_machine_calibration("offset")
             self.assertEqual(cutter.stored.offset_x, 5)
@@ -234,14 +235,14 @@ class TestQtFrontend(unittest.TestCase):
             self.assertEqual(confirm.call_args.kwargs.get("confirm_label"), "Save Offset")
             self.assertEqual(cutter.stored, MachineCalibration(5, 0, -50, 0))
             window.machine_absolute.setChecked(False)
-            self.assertAlmostEqual(window.machine_across.value(), 201.0, places=1)
+            self.assertAlmostEqual(window.machine_across.value(), 203.0, places=1)
             # Reported 2026-12-13: with 200 mm in both fields Save Distance refused, although the
             # cutter held a distance adjustment. 200 mm is the default and is stored as that, with
             # the usual question, whichever way the offset's switch is set. The offset is kept.
             window.machine_across.setValue(200)
             window.store_machine_calibration("distance")
             self.assertEqual(confirm.call_args.kwargs.get("confirm_label"), "Save Distance")
-            self.assertIn("Previous distance: across -0.50 %", confirm.call_args.args[1])
+            self.assertIn("It holds A–B 201.0 mm, 1–2 200.0 mm now. This replaces both.", confirm.call_args.args[1])
             self.assertEqual(cutter.stored, MachineCalibration(5, 0, 0, 0))
             window.machine_along.setValue(198.5)
             window.store_machine_calibration("distance")
@@ -249,6 +250,10 @@ class TestQtFrontend(unittest.TestCase):
             window.store_machine_calibration("reset")
             self.assertEqual(cutter.stored, MachineCalibration())
             self.assertEqual((window.machine_across.value(), window.machine_along.value()), (200, 200))
+            # Readings typed for one cutter are not carried to the next one chosen.
+            window.machine_across.setValue(203)
+            window.reset_machine_calibration_status()
+            self.assertEqual(window.machine_across.value(), 200)
             with mock.patch.object(window, "send_steps") as send:
                 window.cut_calibration_squares()
                 window.cut_distance_lines()

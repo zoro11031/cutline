@@ -4839,6 +4839,9 @@ class Window(Adw.ApplicationWindow):
         self._machine_cal_connection = None
         if hasattr(self, "machine_status"):
             self.machine_status.set_subtitle(self.format_machine_status())
+        if hasattr(self, "r_machine_across"):   # readings typed for one cutter are not another's
+            self.r_machine_across.set_value(200)
+            self.r_machine_along.set_value(200)
 
     def sync_machine_inputs(self, stored=None):
         # The offset readings follow the exact-total switch. The distances are not touched here:

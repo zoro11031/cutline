@@ -1528,6 +1528,9 @@ class Window(QMainWindow):
         self._machine_cal_connection = None
         if hasattr(self, "machine_status"):
             self.machine_status.setText(self.format_machine_status())
+        if hasattr(self, "machine_across"):     # readings typed for one cutter are not another's
+            self.machine_across.setValue(200)
+            self.machine_along.setValue(200)
 
     def save_calibration_sheet(self):
         try:

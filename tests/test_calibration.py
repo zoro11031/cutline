@@ -170,6 +170,11 @@ class TestMeasuringWithACorrectionInPlace(unittest.TestCase):
         self.assertIsNone(calibration.zero_offer("offset", None))                                 # not read yet
         self.assertIsNone(calibration.zero_offer("reset", stored))
         # The distances have no offer: the windows store them as exact readings, so 200 mm is the way back.
+        # The question says what that replaces, in the rulers' own millimetres, or that it is not known.
+        question = calibration.store_preview("distance", dict(across=200.0, along=200.0), current=stored, absolute=True)
+        self.assertIn("It holds A–B 201.0 mm, 1–2 200.0 mm now. This replaces both.", question)
+        self.assertIn("has not been read. This replaces both.",
+                      calibration.store_preview("distance", dict(across=200.0, along=200.0), absolute=True))
         self.assertIsNone(calibration.zero_offer("distance", stored))
         self.assertEqual(calibration.target_for(stored, "distance", absolute=True, across=200, along=200),
                          MachineCalibration(10, 0, 0, 0))

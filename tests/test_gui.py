@@ -5497,10 +5497,11 @@ class TestMachineCalibrationGtk(unittest.TestCase):
             self.assertIn("along +0.50 %", win.machine_distance_preview.get_subtitle())
             win.r_machine_along.set_value(198.5)
             # Studio ruler (absolute) mode prefills the stored offset and writes directly. The
-            # switch is the offset's alone: the distance fields are left as they are.
+            # switch is the offset's alone: a distance typed and not saved is left as it is.
+            win.r_machine_along.set_value(197)
             win.r_machine_absolute.set_active(True)
             self.assertAlmostEqual(win.r_machine_y.get_value(), -0.3, places=2)
-            self.assertAlmostEqual(win.r_machine_along.get_value(), 198.5, places=1)
+            self.assertAlmostEqual(win.r_machine_along.get_value(), 197, places=1)
             win.r_machine_x.set_value(0.25)
             win.store_machine_calibration("offset")
             self.assertEqual(cutter.stored.offset_x, 5)
@@ -5513,11 +5514,11 @@ class TestMachineCalibrationGtk(unittest.TestCase):
             # cutter held a distance adjustment. 200 mm is the default and is stored as that, with
             # the usual question, whichever way the offset's switch is set. The offset is kept.
             win.r_machine_absolute.set_active(False)
-            self.assertAlmostEqual(win.r_machine_along.get_value(), 198.5, places=1)
+            self.assertAlmostEqual(win.r_machine_along.get_value(), 197, places=1)
             win.r_machine_along.set_value(200)
             win.store_machine_calibration("distance")
             self.assertEqual(confirmed[-1][1::2], ("Save Distance", False))
-            self.assertIn("along +0.76 %", confirmed[-1][2])
+            self.assertIn("It holds A–B 200.0 mm, 1–2 198.5 mm now. This replaces both.", confirmed[-1][2])
             self.assertEqual(cutter.stored, MachineCalibration(5, 0, 0, 0))
             asked = len(confirmed)
             win.store_machine_calibration("distance")
@@ -5530,6 +5531,10 @@ class TestMachineCalibrationGtk(unittest.TestCase):
             self.assertEqual(cutter.stored, MachineCalibration())
             self.assertEqual(toast.call_args.args[0], gui.MACHINE_CALIBRATION["reset_done"])
             self.assertEqual((win.r_machine_across.get_value(), win.r_machine_along.get_value()), (200, 200))
+            # Readings typed for one cutter are not carried to the next one chosen.
+            win.r_machine_across.set_value(203)
+            win.reset_machine_calibration_status()
+            self.assertEqual(win.r_machine_across.get_value(), 200)
             with mock.patch.object(cutter, "run", wraps=cutter.run) as run:
                 win.cut_calibration_squares()
                 win.cut_distance_lines()

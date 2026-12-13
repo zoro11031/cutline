@@ -208,7 +208,7 @@ MACHINE_CALIBRATION = {
     "lines_title": "Cut the distance lines?",
     "lines_prompt": "Load a plain sheet in the mat's top-left corner. No marks are read.\n"
                     "Cuts two pairs of slits 200 mm apart: A and B across, 1 and 2 along.",
-    "lines_hint": "Measure A to B and 1 to 2 and enter what you measure. 200 mm is no adjustment.",
+    "lines_hint": "Measured with no adjustment stored. 200 mm means none: saving it removes one.",
     "offset_title": "Save offset to the cutter?",
     "offset_prompt": "The cutter uses it for every cut, in any program.",
     "distance_title": "Save distances to the cutter?",

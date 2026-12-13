@@ -324,11 +324,13 @@ def store_preview(kind: str, readings: dict, current: MachineCalibration | None 
             if errors:
                 raise ValueError(errors[0])
             tx, ty = target.stretch_percent
-            lines = [f"Set distance adjustment directly from A–B {across:.1f} mm ({tx:+.2f} %), "
+            lines = [f"Set the cutter's distances to A–B {across:.1f} mm ({tx:+.2f} %), "
                      f"1–2 {along:.1f} mm ({ty:+.2f} %)."]
+            # Both are written, so a reading left at 200 mm takes that one's adjustment out.
             if current is not None:
-                cx, cy = current.stretch_percent
-                lines.append(f"Previous distance: across {cx:+.2f} %, along {cy:+.2f} %.")
+                lines.append(f"It holds {current.describe_rulers()} now. This replaces both.")
+            else:
+                lines.append("What it holds now has not been read. This replaces both.")
         else:
             lines = [f"Measured A–B (across) {across:.1f} mm, 1–2 (along) {along:.1f} mm."]
             if current is not None:
