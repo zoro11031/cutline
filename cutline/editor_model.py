@@ -29,6 +29,14 @@ ALIGNMENTS = ("Align Left", "Center Horizontally", "Align Right",
               "Align Top", "Center Vertically", "Align Bottom",
               "Space Horizontally", "Space Vertically")
 CENTER_ON_PAGE = "Center on Page"
+ALIGN_TO = ("Selection", "Page")
+"""What Align and Space measure against, as VectorCraft's Align To: the box round the selection, or the
+page (its artboard)."""
+REFERENCE_POINTS = ("Top left", "Top", "Top right", "Left", "Center", "Right",
+                    "Bottom left", "Bottom", "Bottom right")
+"""The nine points of a selection's box, row by row from the top left, as VectorCraft's reference point
+locator numbers them. X and Y are where the chosen one is; a typed size keeps it where it is."""
+CENTER_REFERENCE = REFERENCE_POINTS.index("Center")
 SHAPE_LIMIT = 1000
 _COLOR = re.compile(r"#[0-9a-fA-F]{6}")
 MULTI_CONTOUR_KINDS = ("Compound", "Text", "Sticker")
@@ -416,17 +424,50 @@ def scale_selection(shapes, indices, anchor, factor):
     return tuple(result)
 
 
-def edit_selection_bounds(shapes, selection, field, value):
-    """Move the selection or scale it proportionally about its top-left."""
-    area = bounds(shapes[i] for i in selection)
+def reference_point(shapes, indices, reference=0):
+    """Where the chosen one of the nine REFERENCE_POINTS of the selection's box is on the page. One
+    object's box is its own, turned with it, so the point stays on the object as it rotates; several
+    objects share the upright box round them all."""
+    fx, fy = (reference % 3) / 2, (reference // 3) / 2
+    if len(indices) == 1:
+        shape = shapes[indices[0]]
+        left, top = min(shape.x, shape.x + shape.width), min(shape.y, shape.y + shape.height)
+        point = (left + abs(shape.width) * fx, top + abs(shape.height) * fy)
+        center = (shape.x + shape.width / 2, shape.y + shape.height / 2)
+        return rotate_point(point, center, shape.rotation) if shape.rotation else point
+    area = bounds(shapes[i] for i in indices)
+    return area.x + area.w * fx, area.y + area.h * fy
+
+
+def place_reference(shapes, indices, reference, x=None, y=None):
+    """Move the selection so its reference point is at x, at y, or both."""
+    if not indices:
+        return shapes
+    px, py = reference_point(shapes, indices, reference)
+    return move(shapes, indices, 0 if x is None else x - px, 0 if y is None else y - py)
+
+
+def keep_reference(before, after, indices, reference):
+    """`after`, moved so the selection's reference point is where it was in `before`: a size or an
+    angle typed for an object changes it about the chosen point, not about its top left."""
+    if not indices:
+        return after
+    (bx, by), (ax, ay) = reference_point(before, indices, reference), reference_point(after, indices, reference)
+    return move(after, indices, bx - ax, by - ay)
+
+
+def edit_selection_bounds(shapes, selection, field, value, reference=0):
+    """Several objects as one box: X and Y put its reference point there, a size scales it
+    proportionally with that point staying where it is."""
     if field == "x":
-        return move(shapes, selection, value - area.x, 0)
+        return place_reference(shapes, selection, reference, x=value)
     if field == "y":
-        return move(shapes, selection, 0, value - area.y)
+        return place_reference(shapes, selection, reference, y=value)
+    area = bounds(shapes[i] for i in selection)
     current = area.w if field == "width" else area.h
     if current <= 0:
         raise ValueError("The selection has no size in that direction to scale.")
-    return scale_selection(shapes, selection, (area.x, area.y), value / current)
+    return scale_selection(shapes, selection, reference_point(shapes, selection, reference), value / current)
 
 
 def matching_color(shapes, indices, field, hidden=frozenset()):
@@ -635,12 +676,28 @@ def selected_units(shapes, indices):
     return {unit[0]: unit for unit in units.values()}
 
 
-def align(shapes, indices, operation):
+def align_target(shapes, indices, align_to):
+    """What an alignment measures against: one object alone can only align to the page, so it does,
+    whatever is chosen (VectorCraft and Illustrator do the same)."""
+    return "Page" if len(selected_units(shapes, indices)) == 1 else align_to
+
+
+def alignment_needs(operation, target):
+    """How many objects (a group is one) the operation needs before it can move anything."""
+    if target == "Page":
+        return 2 if operation.startswith("Space ") else 1
+    return 3 if operation.startswith("Space ") else 2
+
+
+def align(shapes, indices, operation, page=None):
+    """Align or space the selection's objects, a group moving as one. They meet the edges and middle of
+    the box round them all, or of the page when `page` is its (width, height). Spacing leaves equal
+    gaps between the outer two where they are, or with `page` between the page's own edges."""
     units = selected_units(shapes, indices)
-    if len(units) < 2:
+    if len(units) < alignment_needs(operation, "Page" if page else "Selection"):
         return shapes
     boxes = {i: bounds(shapes[index] for index in unit) for i, unit in units.items()}
-    selection = bounds(shapes[i] for i in indices)
+    selection = geometry.Rect(0, 0, *page) if page else bounds(shapes[i] for i in indices)
     option = ALIGNMENTS.index(operation)
     horizontal = option < 3 or option == 6
     axis = "x" if horizontal else "y"
@@ -653,8 +710,11 @@ def align(shapes, indices, operation):
         targets = {i: origin + (extent - lengths[i]) * anchor for i in units}
     else:
         ordered = sorted(units, key=lambda i: (starts[i], i))
-        extent = starts[ordered[-1]] + lengths[ordered[-1]] - starts[ordered[0]]
-        position = starts[ordered[0]]
+        if page:
+            position = origin
+        else:
+            extent = starts[ordered[-1]] + lengths[ordered[-1]] - starts[ordered[0]]
+            position = starts[ordered[0]]
         gap = (extent - sum(lengths.values())) / (len(ordered) - 1)
         targets = {}
         for i in ordered:

@@ -432,6 +432,78 @@ class TestEditorModel(unittest.TestCase):
         self.assertAlmostEqual(box.y + box.h / 2, 50)
         self.assertEqual(editor_model.center_on_page(shapes, (), 200, 100), shapes)
 
+    def test_align_to_page_meets_the_page_and_one_object_alone_always_does(self):
+        shapes = (editor_model.Shape('Rectangle', 30, 40, 20, 10), editor_model.Shape('Rectangle', 90, 70, 10, 30))
+        page = (200, 100)
+        left = editor_model.align(shapes, (0, 1), 'Align Left', page)
+        self.assertEqual([s.x for s in left], [0, 0], "each object meets the page's edge, not the other's")
+        self.assertEqual([s.y for s in left], [40, 70])
+        self.assertEqual([s.x for s in editor_model.align(shapes, (0, 1), 'Align Right', page)], [180, 190])
+        self.assertEqual([s.y for s in editor_model.align(shapes, (0, 1), 'Center Vertically', page)], [45, 35])
+        self.assertEqual([s.y for s in editor_model.align(shapes, (0, 1), 'Align Bottom', page)], [90, 70])
+        self.assertEqual(editor_model.align(shapes, (0,), 'Center Horizontally', page)[0].x, 90,
+                         'one object is enough against the page')
+        self.assertEqual(editor_model.align(shapes, (0,), 'Center Horizontally'), shapes,
+                         'and moves nowhere against itself')
+        self.assertEqual(editor_model.align_target(shapes, (0,), 'Selection'), 'Page')
+        self.assertEqual(editor_model.align_target(shapes, (0, 1), 'Selection'), 'Selection')
+        self.assertEqual(editor_model.align_target(shapes, (0, 1), 'Page'), 'Page')
+        grouped = editor_model.group_selection(shapes, (0, 1))
+        self.assertEqual(editor_model.align_target(grouped, (0, 1), 'Selection'), 'Page', 'a group is one object')
+        moved = editor_model.align(grouped, (0, 1), 'Align Left', page)
+        self.assertEqual([s.x for s in moved], [0, 60], 'and moves to the page as one')
+
+    def test_spacing_to_the_page_runs_from_edge_to_edge(self):
+        shapes = tuple(editor_model.Shape('Rectangle', x, 10, 20, 10) for x in (30, 60, 150))
+        spaced = editor_model.align(shapes, (0, 1, 2), 'Space Horizontally', (200, 100))
+        self.assertEqual([s.x for s in spaced], [0, 90, 180], 'the outer two meet the page, the gaps are equal')
+        two = editor_model.align(shapes, (0, 2), 'Space Horizontally', (200, 100))
+        self.assertEqual([s.x for s in two], [0, 60, 180], 'two are enough against the page')
+        self.assertEqual(editor_model.align(shapes, (0, 2), 'Space Horizontally'), shapes, 'three against each other')
+        self.assertEqual(editor_model.align(shapes, (0,), 'Space Horizontally', (200, 100)), shapes)
+        self.assertEqual([editor_model.alignment_needs(operation, target)
+                          for target in editor_model.ALIGN_TO for operation in ('Align Left', 'Space Vertically')],
+                         [2, 3, 1, 2])
+
+    def test_x_and_y_are_the_reference_point_and_a_size_keeps_it_in_place(self):
+        names = editor_model.REFERENCE_POINTS
+        center, top_left, bottom_right = names.index('Center'), names.index('Top left'), names.index('Bottom right')
+        self.assertEqual((len(names), editor_model.CENTER_REFERENCE), (9, 4))
+        shapes = (editor_model.Shape('Rectangle', 30, 40, 20, 10), editor_model.Shape('Rectangle', 90, 70, 10, 30))
+        self.assertEqual(editor_model.reference_point(shapes, (0,), center), (40, 45))
+        self.assertEqual(editor_model.reference_point(shapes, (0,), top_left), (30, 40))
+        self.assertEqual(editor_model.reference_point(shapes, (0,), names.index('Right')), (50, 45))
+        self.assertEqual(editor_model.reference_point(shapes, (0, 1), bottom_right), (100, 100))
+        placed = editor_model.place_reference(shapes, (0,), center, x=0, y=0)
+        self.assertEqual((placed[0].x, placed[0].y), (-10, -5), 'X 0, Y 0 puts the middle at the page corner')
+        self.assertEqual(placed[1], shapes[1])
+        self.assertEqual(editor_model.place_reference(shapes, (0,), top_left, x=0)[0].x, 0)
+        self.assertEqual(editor_model.place_reference(shapes, (0,), top_left, x=0)[0].y, 40, 'only X was given')
+        # One object's box turns with it: the point stays on the object.
+        turned = (replace(shapes[0], rotation=90),)
+        corner = editor_model.reference_point(turned, (0,), top_left)
+        expected = turned[0].orienter()(30, 40)
+        self.assertAlmostEqual(corner[0], expected[0])
+        self.assertAlmostEqual(corner[1], expected[1])
+        self.assertEqual(editor_model.reference_point(turned, (0,), center), (40, 45), 'the middle does not turn')
+        # A size typed for one object grows it away from the chosen point.
+        wider = (replace(shapes[0], width=40), shapes[1])
+        kept = editor_model.keep_reference(shapes, wider, (0,), center)
+        self.assertEqual((kept[0].x, kept[0].width), (20, 40), 'from the middle it grows both ways')
+        kept = editor_model.keep_reference(shapes, wider, (0,), names.index('Right'))
+        self.assertEqual(kept[0].x, 10, 'from the right edge it grows to the left')
+        self.assertEqual(editor_model.keep_reference(shapes, wider, (0,), top_left), wider)
+        # Several objects are one upright box.
+        both = editor_model.edit_selection_bounds(shapes, (0, 1), 'x', 100, center)
+        self.assertEqual([s.x for s in both], [65, 125], 'the middle of the box round both goes to X 100')
+        scaled = editor_model.edit_selection_bounds(shapes, (0, 1), 'width', 140, bottom_right)
+        box = editor_model.bounds(scaled)
+        self.assertAlmostEqual(box.w, 140)
+        self.assertAlmostEqual(box.x + box.w, 100, msg='the bottom right corner stays')
+        self.assertAlmostEqual(box.y + box.h, 100)
+        self.assertEqual(editor_model.edit_selection_bounds(shapes, (0, 1), 'x', 10),
+                         editor_model.move(shapes, (0, 1), -20, 0), 'with no point named it is the top left')
+
     def test_an_import_of_several_objects_is_one_new_group(self):
         design = editor_model.group_selection((editor_model.Shape('Rectangle', 10, 10, 20, 10),
                                                editor_model.Shape('Rectangle', 50, 30, 10, 10)), (0, 1))
