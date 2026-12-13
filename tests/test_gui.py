@@ -1727,6 +1727,142 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertAlmostEqual(box.y + box.h / 2, 50)
         self.assertEqual(design.project.shapes[1].x - design.project.shapes[0].x, 40)
 
+    def test_one_object_aligns_to_the_page_and_align_to_shows_page(self):
+        """VectorCraft: a lone object always aligns to the artboard, so one is enough to align."""
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        shapes = (editor_model.Shape('Rectangle', 10, 10, 20, 10), editor_model.Shape('Rectangle', 50, 30, 10, 10))
+        design.history = editor_model.History(editor_model.Project(200, 100, shapes))
+        design.set_selection(())
+        self.assertFalse(design.alignment_buttons['Align Left'].get_sensitive())
+        self.assertEqual(design.alignment_buttons['Align Left'].get_tooltip_text(), 'Align Left\nSelect an object to align.')
+        design.set_selection((0,))
+        self.assertTrue(design.alignment_buttons['Align Left'].get_sensitive(), 'one object is enough')
+        self.assertTrue(design.ribbon_align_buttons['Align Left'].get_sensitive())
+        self.assertTrue(design.align_button.get_visible() and design.selection_tools.get_visible())
+        self.assertFalse(design.alignment_buttons['Space Horizontally'].get_sensitive())
+        self.assertEqual(design.alignment_buttons['Space Horizontally'].get_tooltip_text(),
+                         'Space Horizontally\nSelect three objects to space.')
+        self.assertEqual(editor_model.ALIGN_TO[design.align_to_choice.get_selected()], 'Page')
+        self.assertTrue(design.menu_actions.get_action_state('align-to-page').get_boolean())
+        self.assertEqual(design.align_to, 'Selection', 'what is shown is not what was chosen')
+        depth = len(design.history.past)
+        design.menu_actions.activate_action(f"align-{editor_model.ALIGNMENTS.index('Align Left')}", None)
+        self.assertEqual(design.project.shapes[0].x, 0, 'it meets the page edge')
+        self.assertEqual(design.project.shapes[1:], shapes[1:])
+        self.assertEqual(len(design.history.past), depth + 1, 'one undo step')
+        design.menu_actions.activate_action('undo', None)
+        self.assertEqual(design.project.shapes, shapes)
+
+    def test_align_to_page_meets_the_page_from_the_menu_and_the_choice(self):
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        shapes = (editor_model.Shape('Rectangle', 10, 10, 20, 10), editor_model.Shape('Rectangle', 50, 30, 10, 10))
+        design.history = editor_model.History(editor_model.Project(200, 100, shapes))
+        labels = [label for label, _accel, _action in self.menu_entries(design.menu_bar.get_menu_model())]
+        self.assertIn('Align to Selection', labels)
+        self.assertIn('Align to Page', labels)
+        design.set_selection((0, 1))
+        left, right = (f'align-{editor_model.ALIGNMENTS.index(name)}' for name in ('Align Left', 'Align Right'))
+        self.assertEqual(editor_model.ALIGN_TO[design.align_to_choice.get_selected()], 'Selection')
+        self.assertFalse(design.alignment_buttons['Space Horizontally'].get_sensitive())
+        design.menu_actions.activate_action(left, None)
+        self.assertEqual([s.x for s in design.project.shapes], [10, 10], 'they meet the selection edge')
+        design.menu_actions.activate_action('undo', None)
+
+        design.menu_actions.activate_action('align-to-page', None)
+        self.assertEqual(design.align_to, 'Page')
+        self.assertEqual(editor_model.ALIGN_TO[design.align_to_choice.get_selected()], 'Page')
+        self.assertTrue(design.menu_actions.get_action_state('align-to-page').get_boolean())
+        self.assertFalse(design.menu_actions.get_action_state('align-to-selection').get_boolean())
+        self.assertTrue(design.alignment_buttons['Space Horizontally'].get_sensitive(), 'two space on the page')
+        design.menu_actions.activate_action(left, None)
+        self.assertEqual([s.x for s in design.project.shapes], [0, 0], 'each meets the page edge')
+        design.menu_actions.activate_action('undo', None)
+        self.assertEqual(design.project.shapes, shapes)
+
+        design.align_to_choice.set_selected(editor_model.ALIGN_TO.index('Selection'))
+        self.assertEqual(design.align_to, 'Selection')
+        self.assertFalse(design.alignment_buttons['Space Horizontally'].get_sensitive())
+        self.assertTrue(design.menu_actions.get_action_state('align-to-selection').get_boolean())
+        design.align_to_choice.set_selected(editor_model.ALIGN_TO.index('Page'))
+        self.assertEqual(design.align_to, 'Page')
+        design.menu_actions.activate_action(right, None)
+        self.assertEqual([s.x + s.width for s in design.project.shapes], [200, 200])
+
+        # With one object the choice shows Page; choosing Selection there is still remembered.
+        design.set_selection((0,))
+        design.menu_actions.activate_action('align-to-selection', None)
+        self.assertEqual(design.align_to, 'Selection')
+        self.assertEqual(editor_model.ALIGN_TO[design.align_to_choice.get_selected()], 'Page')
+
+    def test_reference_point_sets_what_x_and_y_show_and_what_a_typed_size_keeps(self):
+        """VectorCraft's reference point locator, which is the Reference point grid: X and Y are the chosen
+        point of the box, the centre at first; choosing another moves nothing and still sets the rotation
+        centre; a typed width leaves the point where it is."""
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        shapes = (editor_model.Shape('Rectangle', 30, 40, 20, 10), editor_model.Shape('Rectangle', 80, 60, 10, 20))
+        design.history = editor_model.History(editor_model.Project(200, 100, shapes))
+        names = editor_model.REFERENCE_POINTS
+        active = [point for point, cell in design.origin_cells.items() if cell.has_css_class('active')]
+        self.assertEqual(active, [(0.5, 0.5)], 'the centre cell is chosen at first')
+        self.assertEqual(design.reference, names.index('Center'))
+        fields = design.fields
+        design.set_selection((0,))
+        self.assertEqual((fields['x'].get_value(), fields['y'].get_value()), (40, 45), 'the middle of the box')
+
+        design.origin_cells[(0.0, 0.0)].emit('clicked')
+        self.assertEqual(design.reference, names.index('Top left'))
+        self.assertEqual((fields['x'].get_value(), fields['y'].get_value()), (30, 40))
+        self.assertEqual(design.project.shapes, shapes, 'choosing a point moves nothing')
+        self.assertEqual(design.rotation_center, (30, 40), 'the cell still sets what rotation turns about')
+
+        design.rotation_center = None
+        design.set_reference(names.index('Center'))
+        self.assertTrue(design.origin_cells[(0.5, 0.5)].has_css_class('active'))
+        self.assertFalse(design.origin_cells[(0.0, 0.0)].has_css_class('active'))
+        self.assertIsNone(design.rotation_center, 'set_reference leaves the rotation centre alone')
+        depth = len(design.history.past)
+        fields['x'].set_value(0)
+        self.assertEqual(design.project.shapes[0].x, -10, 'its middle is at X 0')
+        self.assertEqual(len(design.history.past), depth + 1, 'one undo step')
+        design.menu_actions.activate_action('undo', None)
+        fields['width'].set_value(40)
+        self.assertEqual((design.project.shapes[0].x, design.project.shapes[0].width), (20, 40))
+        self.assertEqual(len(design.history.past), depth + 1, 'one undo step')
+        design.menu_actions.activate_action('undo', None)
+        design.set_reference(names.index('Right'))
+        self.assertTrue(design.origin_cells[(1.0, 0.5)].has_css_class('active'))
+        fields['width'].set_value(40)
+        self.assertEqual((design.project.shapes[0].x, design.project.shapes[0].width), (10, 40), 'the right edge stays')
+        design.menu_actions.activate_action('undo', None)
+
+        design.set_reference(names.index('Center'))
+        design.set_selection((0, 1))
+        self.assertEqual((fields['x'].get_value(), fields['y'].get_value()), (60, 60), 'the middle of the box round both')
+        fields['x'].set_value(100)
+        self.assertEqual([s.x for s in design.project.shapes], [70, 120])
+
+    def test_a_refused_field_edit_is_refused_once(self):
+        """The refresh puts the shown value back inside the field's own handler, and GTK runs the handler
+        again with it once that returns: that is not a second edit to refuse."""
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        shapes = (editor_model.Shape('Rectangle', 30, 40, 20, 10, locked=True),)
+        design.history = editor_model.History(editor_model.Project(200, 100, shapes))
+        design.set_selection((0,))
+        shown = design.fields['x'].get_value()
+        with mock.patch.object(design, 'show_message', wraps=design.show_message) as message:
+            design.fields['x'].set_value(shown + 12)
+        self.assertEqual(design.project.shapes, shapes)
+        self.assertEqual(design.fields['x'].get_value(), shown, 'the field shows where it still is')
+        self.assertEqual(message.call_count, 1, message.call_args_list)
+
     def test_a_pdf_imports_into_design_at_true_size(self):
         try:
             import cairo  # noqa: F401
@@ -3348,6 +3484,7 @@ class TestDesignWorkspace(unittest.TestCase):
         shapes = (editor_model.Shape('Rectangle', 20, 20, 25, 15),
                   editor_model.Shape('Ellipse', 70, 35, 20, 10))
         design.commit(shapes, (0,))
+        design.set_reference(editor_model.REFERENCE_POINTS.index('Top left'))   # X is then the object's own x
         entry, _ = design.context_fields['x']
         entry.set_text('28')
         entry.emit('activate')
@@ -3370,6 +3507,7 @@ class TestDesignWorkspace(unittest.TestCase):
         shapes = (editor_model.Shape('Rectangle', 20, 20, 60, 40),
                   editor_model.Shape('Ellipse', 100, 30, 40, 40))
         design.commit(shapes, (0, 1))
+        design.set_reference(editor_model.REFERENCE_POINTS.index('Top left'))   # the box's top left moves and stays
         fields = design.fields
         self.assertEqual([fields[k].get_value() for k in ('x', 'y', 'width', 'height')], [20, 20, 120, 50])
         fields['x'].set_value(30)
@@ -5100,7 +5238,7 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertTrue(design.project.shapes[2].locked)
         self.assertEqual(design.lock_button.get_label(), 'Unlock')
         before_x = design.project.shapes[2].x
-        design.fields['x'].set_value(before_x + 12)
+        design.fields['x'].set_value(design.fields['x'].get_value() + 12)   # X is the reference point, not .x
         design.transform_objects('right')
         design.canvas_key(None, Gdk.KEY_Right, 0, Gdk.ModifierType(0))
         design.delete_shape(None)
@@ -5115,7 +5253,7 @@ class TestDesignWorkspace(unittest.TestCase):
 
         design.toggle_lock()
         self.assertFalse(design.project.shapes[2].locked)
-        design.fields['x'].set_value(before_x + 12)
+        design.fields['x'].set_value(design.fields['x'].get_value() + 12)   # X is the reference point, not .x
         self.assertEqual(design.project.shapes[2].x, before_x + 12)
 
     def test_gtk_drawing_constraints_transform_origin_and_cut_sample_tools(self):
