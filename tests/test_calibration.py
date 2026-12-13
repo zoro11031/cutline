@@ -289,9 +289,16 @@ class TestSheets(unittest.TestCase):
                 home = graphtec.frame(graphtec.return_to_start_commands(plan.device))
                 self.assertTrue(plan.stream.endswith(home), plan.stream[-40:])
                 self.assertNotIn(b"SO0", plan.stream)
-        # Feed asked for by name is still Feed: the command line can.
-        fed = calibration.build_distance_job(215.9, 279.4, end_position="below")[1]
-        self.assertTrue(fed.stream.endswith(graphtec.frame("SO0")), fed.stream[-40:])
+        # Feed asked for is still Feed, by name or by a feed distance, which means nothing else. The
+        # command line can ask; a distance with Return to Origin named is refused as it is for any job.
+        for asked in ({"end_position": "below"}, {"end_feed_mm": 5.0}, {"end_position": None, "end_feed_mm": 5.0}):
+            with self.subTest(asked=asked):
+                for fed in (calibration.build_calibration_job(215.9, 279.4, **asked),
+                            calibration.build_distance_job(215.9, 279.4, **asked)[1]):
+                    self.assertEqual(fed.blocked, [])
+                    self.assertTrue(fed.stream.endswith(graphtec.frame("SO0")), fed.stream[-40:])
+        with self.assertRaisesRegex(ValueError, "Select Feed"):
+            calibration.build_distance_job(215.9, 279.4, end_position="start", end_feed_mm=5.0)
 
     def test_the_printed_sheet_carries_the_jobs_own_marks_and_every_cross(self):
         plan = calibration.build_calibration_job(215.9, 279.4)
@@ -467,9 +474,15 @@ class TestCli(unittest.TestCase):
                 with self.subTest(step=step):
                     self.assertEqual(self.run_cli(step, "--dry-run", "--dump", str(dump))[0], 0)
                     self.assertTrue(dump.read_bytes().endswith(home), dump.read_bytes()[-40:])
-                    self.assertEqual(self.run_cli(step, "--end-position", "below", "--feed-mm", "5",
-                                                  "--dry-run", "--dump", str(dump))[0], 0)
-                    self.assertTrue(dump.read_bytes().endswith(graphtec.frame("SO0")), dump.read_bytes()[-40:])
+                    # A feed distance is a request to feed, with or without Feed named, as it was before
+                    # these cuts returned the sheet.
+                    for feed in (("--end-position", "below"), ("--feed-mm", "5"),
+                                 ("--end-position", "below", "--feed-mm", "5")):
+                        dump.unlink()
+                        self.assertEqual(self.run_cli(step, *feed, "--dry-run", "--dump", str(dump))[0], 0, feed)
+                        self.assertTrue(dump.read_bytes().endswith(graphtec.frame("SO0")), (feed, dump.read_bytes()[-40:]))
+            # The sheet to print is the same sheet whatever the cut will do afterwards.
+            self.assertEqual(self.run_cli("sheet", "--feed-mm", "5", "--out", str(Path(folder) / "cal.pdf"))[0], 0)
 
     def test_reset_and_refusals(self):
         cutter = SimulatedCutter(stored=MachineCalibration(10, -6, -50, 76))

@@ -203,11 +203,13 @@ MACHINE_CALIBRATION = {
     "sheet_saved": "Saved. Print it at 100 %, not fit to page.",
     "map_saved": "Saved. Use it to check the slits; don't cut it.",
     "squares_title": "Cut the calibration squares?",
-    "squares_prompt": "Load the printed sheet face up. The cutter reads the marks, then cuts 8 squares.",
+    "squares_prompt": "Load the printed sheet face up. The cutter reads the marks, then cuts 8 squares.\n"
+                      "It ends with Return to Origin, whatever Feed Options says.",
     "squares_hint": "+ moves cuts right (X) and down (Y); − moves them left and up. Average the crosses.",
     "lines_title": "Cut the distance lines?",
     "lines_prompt": "Load a plain sheet in the mat's top-left corner. No marks are read.\n"
-                    "Cuts two pairs of slits 200 mm apart: A and B across, 1 and 2 along.",
+                    "Cuts two pairs of slits 200 mm apart: A and B across, 1 and 2 along.\n"
+                    "It ends with Return to Origin, whatever Feed Options says.",
     "lines_hint": "Enter what you measure with no adjustment stored. 200 mm means none: saving it removes one.",
     "offset_title": "Save offset to the cutter?",
     "offset_prompt": "The cutter uses it for every cut, in any program.",

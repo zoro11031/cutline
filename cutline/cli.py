@@ -203,7 +203,7 @@ def common_layout_args(p, bundles=False):
                         "for more than one")
 
 
-def common_cut_args(p):
+def common_cut_args(p, **media):
     p.add_argument("--cutter", help="cutter model (Bluetooth detects it for live jobs; otherwise defaults to Cameo 4)")
     p.add_argument("--preset", help=f"material (default: a .2mf's own material, else {config.DEFAULT_PRESET})")
     p.add_argument("--force", type=int, default=None)
@@ -212,14 +212,13 @@ def common_cut_args(p):
 
     p.add_argument("--depth", type=int, choices=range(-1, 11), help="AutoBlade depth 0–10; -1 leaves it unset")
     advanced_cut_args(p)
-    media_handling_args(p)
+    media_handling_args(p, **media)
 
 
-def media_handling_args(p):
+def media_handling_args(p, end_position="below", end_help="feed past the cut or return to origin"):
     p.add_argument("--mat", choices=graphtec.MAT_OPTIONS, default="auto",
                    help="select the physical cutting mat or use --mat none")
-    p.add_argument("--end-position", choices=graphtec.END_POSITIONS, default="below",
-                   help="feed past the cut or return to origin")
+    p.add_argument("--end-position", choices=graphtec.END_POSITIONS, default=end_position, help=end_help)
     p.add_argument("--feed-mm", type=float, default=0.0, metavar="MM",
                    help="additional distance past the cut in Feed mode")
 
@@ -1631,10 +1630,10 @@ def main(argv=None):
 
     def sheet_args(mp, separation=False):
         mp.add_argument("--sheet", default=config.DEFAULT_SHEET, choices=sorted(geometry.SHEETS))
-        common_cut_args(mp)
-        # A calibration sheet comes back to where it was loaded; --end-position below still feeds.
-        from .calibration import END_POSITION
-        mp.set_defaults(end_position=END_POSITION)
+        # Not given, calibration.py chooses: Return to Origin, or Feed when --feed-mm asks for a distance.
+        common_cut_args(mp, end_position=None, end_help=(
+            "return to origin (start, the default for calibration) or feed past the cut (below); "
+            "--feed-mm alone feeds"))
         if separation:
             mp.add_argument("--separation", type=float, default=200.0, metavar="MM",
                            help="distance between the test lines (Studio uses 200 mm)")
