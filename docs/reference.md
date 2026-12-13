@@ -122,8 +122,12 @@ designs, so an outline can be copied from one design into another.
   the Transform panel.
 - **Arrange**: Bring to Front, Bring Forward, Send Backward, Send to Back.
 - **Align**: left, center, right, top, middle, bottom, and even spacing across
-  or down. **Center on Page** moves what is selected, one object or several as
-  one block, to the middle of the page.
+  or down. **Align to Selection** and **Align to Page** choose what they
+  measure against: the box round the selected objects, or the page. One object
+  alone always aligns to the page. Against the page, an edge or the middle
+  needs one object and spacing needs two, which go to the page's two edges.
+  **Center on Page** moves what is selected, one object or several as one
+  block, to the middle of the page.
 - **Replicate…** and **Nest…** (below).
 - **Add Shape**, **Basic Shapes** (triangle, right triangle, diamond, pentagon,
   hexagon, octagon, star, heart, arrow, double arrow, cross) and **Add or Edit
@@ -131,9 +135,13 @@ designs, so an outline can be copied from one design into another.
 - **Rename…**, **Lock / Unlock**, and **Tool Holder**, which sets whether the
   selected objects cut with the current settings, holder 1 or holder 2.
 
-The **Transform** panel sets position (X and Y of the top left, from the top
-left of the page), width and height, corner radius, rotation and the point it
-turns about. **Advanced Transform** moves, rotates, scales and shears by
+The **Transform** panel sets position, width and height, corner radius,
+rotation and the point it turns about. X and Y are measured from the top left
+of the page to the **reference point**: one of nine points of the selection's
+box, chosen on the small grid beside X and Y, the center unless another is
+picked. A typed width, height or angle leaves that point where it is, so with
+the center chosen an object grows equally to both sides. The choice lasts
+while the window is open. **Advanced Transform** moves, rotates, scales and shears by
 entered amounts.
 
 ### Properties

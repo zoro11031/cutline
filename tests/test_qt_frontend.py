@@ -4805,20 +4805,27 @@ class TestQtDesignEditor(unittest.TestCase):
             fields[field].setValue(value)
             return design.project.shapes
 
-        self.assertEqual([button.toolTip() for button in design.reference_buttons], list(names))
-        self.assertEqual([button.accessibleName() for button in design.reference_buttons], list(names))
-        self.assertEqual([button.isChecked() for button in design.reference_buttons].index(True), names.index("Center"))
+        # The Transform panel's Reference point grid, which already chose what rotations turn about,
+        # is the one control: there is no second grid.
+        grid = design.origin_grid
+        self.assertEqual((design.reference, grid._active), (names.index("Center"), (0.5, 0.5)))
+        self.assertEqual(len(design.findChildren(type(grid))), 1)
         design.select((0,))
         self.assertEqual((fields["x"].value(), fields["y"].value()), (40, 45), "the middle of the box")
-        design.reference_buttons[names.index("Top left")].click()
-        self.assertEqual(design.reference, 0)
+        grid.buttons[(0.0, 0.0)].click()
+        self.assertEqual(design.reference, names.index("Top left"))
         self.assertEqual((fields["x"].value(), fields["y"].value()), (30, 40))
         self.assertEqual(design.project.shapes, shapes, "choosing a point moves nothing")
         self.assertEqual(len(design.history.past), 0)
         self.assertEqual(design.context_fields["x"].value(), 30, "the toolbar's fields follow")
+        self.assertEqual(design.canvas.rotation_center, (30, 40), "and rotations turn about it, as before")
+        grid.buttons[(1.0, 0.5)].click()
+        self.assertEqual((design.reference, fields["x"].value(), fields["y"].value()), (names.index("Right"), 50, 45))
 
         design.set_reference(names.index("Center"))
-        self.assertTrue(design.reference_buttons[names.index("Center")].isChecked())
+        self.assertEqual(grid._active, (0.5, 0.5), "the grid shows a point chosen elsewhere")
+        self.assertTrue(grid.buttons[(0.5, 0.5)].isChecked())
+        self.assertEqual(design.canvas.rotation_center, (50, 45), "which leaves the center of rotation alone")
         self.assertEqual((typed("x", 0)[0].x, typed("y", 0)[0].y), (-10, -5), "X 0, Y 0 puts the middle on the corner")
         design.undo()
         design.undo()

@@ -12,7 +12,7 @@ from pathlib import Path
 from PySide6.QtCore import QEvent, QSignalBlocker, QPoint, QPointF, QRect, QRectF, QSize, Qt, Signal, QTimer
 from PySide6.QtGui import (QAction, QActionGroup, QBrush, QColor, QFont, QIcon, QImage, QKeySequence, QLinearGradient, QPainter, QPainterPath, QPen,
                            QPixmap, QPolygonF, QTransform)
-from PySide6.QtWidgets import (QPushButton, QAbstractButton, QAbstractItemView, QApplication, QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
+from PySide6.QtWidgets import (QPushButton, QAbstractButton, QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
                                QFileDialog, QFormLayout, QFrame, QGridLayout, QHBoxLayout, QInputDialog, QLabel, QLayout, QLineEdit, QListWidget,
                                QListWidgetItem, QMenu, QMessageBox, QPlainTextEdit, QSizePolicy, QSpinBox, QSplitter,
                                QStackedWidget, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QToolButton, QVBoxLayout, QWidget)
@@ -1753,7 +1753,8 @@ class Design(QWidget):
     def __init__(self, project, device, open_send, review):
         super().__init__()
         self.history = model.History(project)
-        # Align To and the reference point are kept while the window is open, as VectorCraft keeps them.
+        # Align To and the reference point (the Transform panel's grid) are kept while the window is
+        # open, as VectorCraft keeps them.
         self.align_to = model.ALIGN_TO[0]
         self.align_to_actions = []
         self.reference = model.CENTER_REFERENCE
@@ -2974,30 +2975,26 @@ class Design(QWidget):
             self.fields[field] = spin
             return spin
 
-        def _pair_grid(section_title, first_spec, second_spec, leading=None):
+        def _pair_grid(section_title, first_spec, second_spec):
             panel.section(section_title)
             holder = QWidget()
             grid = QGridLayout(holder)
             grid.setContentsMargins(0, 0, 0, 0)
             grid.setHorizontalSpacing(8)
             grid.setVerticalSpacing(6)
-            first = 0
-            if leading is not None:
-                grid.addWidget(leading, 0, 0, Qt.AlignmentFlag.AlignVCenter)
-                first = 1
             for col_idx, (field, short, name) in enumerate((first_spec, second_spec)):
                 lbl = styled_label(short, role="fieldLabel")
                 lbl.setMinimumWidth(14)
                 spin = _make_spin(field, name)
                 lbl.setBuddy(spin)
-                grid.addWidget(lbl, 0, first + col_idx * 2)
-                grid.addWidget(spin, 0, first + col_idx * 2 + 1)
-                grid.setColumnStretch(first + col_idx * 2, 0)
-                grid.setColumnStretch(first + col_idx * 2 + 1, 1)
+                grid.addWidget(lbl, 0, col_idx * 2)
+                grid.addWidget(spin, 0, col_idx * 2 + 1)
+                grid.setColumnStretch(col_idx * 2, 0)
+                grid.setColumnStretch(col_idx * 2 + 1, 1)
             panel.layout_.addWidget(holder)
             return holder
 
-        _pair_grid("Position", ("x", "X", "X (mm)"), ("y", "Y", "Y (mm)"), self.reference_locator())
+        _pair_grid("Position", ("x", "X", "X (mm)"), ("y", "Y", "Y (mm)"))
         _pair_grid("Dimensions", ("width", "W", "Width (mm)"), ("height", "H", "Height (mm)"))
 
         # Corner radius immediately accessible in Dimensions when a rounded rectangle is selected
@@ -3148,8 +3145,12 @@ class Design(QWidget):
         self.shear_buttons = presets
 
     def set_rotation_origin(self, x, y, menu=None):
+        """A pick on the Reference point grid: rotations turn about that point of the selection, and
+        (as in VectorCraft, where it is one control) X and Y are measured to it from now on."""
         if menu is not None:
             menu.close()
+        self.reference = round(y * 2) * 3 + round(x * 2)
+        self.refresh_selection()
         shapes = [self.project.shapes[i] for i in self.selection()]
         if shapes:
             box = model.bounds(shapes)
@@ -3187,36 +3188,11 @@ class Design(QWidget):
         self.align_to = choice
         self.refresh_selection()
 
-    def reference_locator(self):
-        """VectorCraft's reference point locator: the nine points of the selection's box. X and Y are
-        where the chosen one is, and a typed size or angle leaves it there."""
-        holder = QWidget()
-        holder.setAccessibleName("Reference point")
-        holder.setStyleSheet(
-            "QToolButton { border: 1px solid palette(mid); border-radius: 0; background: palette(base);"
-            " padding: 0; margin: 0; }"
-            "QToolButton:checked { background: palette(text); border-color: palette(text); }")
-        grid = QGridLayout(holder)
-        grid.setContentsMargins(0, 0, 0, 0)
-        grid.setSpacing(3)
-        self.reference_group = QButtonGroup(holder)
-        self.reference_buttons = []
-        for index, name in enumerate(model.REFERENCE_POINTS):
-            button = QToolButton(checkable=True)
-            button.setFixedSize(9, 9)
-            button.setToolTip(name)
-            button.setAccessibleName(name)
-            button.setChecked(index == self.reference)
-            self.reference_group.addButton(button, index)
-            self.reference_buttons.append(button)
-            grid.addWidget(button, index // 3, index % 3)
-        self.reference_group.idClicked.connect(self.set_reference)
-        holder.setFixedSize(holder.sizeHint())
-        return holder
-
     def set_reference(self, index):
+        """Choose the reference point: X and Y are where it is, and a typed size or angle leaves it
+        there. The Reference point grid shows it; the center of rotation is not touched."""
         self.reference = index
-        self.reference_buttons[index].setChecked(True)
+        self.origin_grid.select((index % 3) / 2, (index // 3) / 2)
         self.refresh_selection()
 
     def replicate_panel(self, panel):

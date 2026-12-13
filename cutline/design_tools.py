@@ -640,7 +640,8 @@ def basic_shape(name, page_width, page_height, size=40.0):
 # it, so a command added to one window and not the other fails a test.
 SHARED_DESIGN_COMMANDS = frozenset((
     'Import PixScan Photo',
-    'Add Shape', 'Add or Edit Text', 'Align Bottom', 'Align Left', 'Align Right', 'Align Top', 'Arrow',
+    'Add Shape', 'Add or Edit Text', 'Align Bottom', 'Align Left', 'Align Right', 'Align Top',
+    'Align to Page', 'Align to Selection', 'Arrow',
     'Bring Forward', 'Bring to Front', 'Center Horizontally', 'Center Vertically', 'Center on Page',
     'Clear Recent',
     'Convert to Path', 'Copy', 'Crop', 'Cross', 'Crosshairs', 'Cut', 'Cut Border', 'Cutting Mat', 'Delete',
