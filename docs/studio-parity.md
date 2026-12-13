@@ -91,7 +91,7 @@ either frontend is partial.
 
 | Silhouette Studio | Cutline | |
 |---|---|---|
-| Page Setup: size, mat, registration marks | Page Setup is a tab of the dock in both frontends, reached from File → Page Setup… (Ctrl+F1) and the toolbar's Page Setup button; a blank design opens New Document, which sets up the same page; a Rotate objects with page tick box turns the design when the orientation differs from the one Page Setup opened with, ticked before or after the change (unticking turns it back) | ✅ |
+| Page Setup: size, mat, registration marks | Page Setup is a tab of the dock in both frontends, reached from File → Page Setup… (Ctrl+F1); a blank design opens New Document, which sets up the same page; a Rotate objects with page tick box turns the design when the orientation differs from the one Page Setup opened with, ticked before or after the change (unticking turns it back) | ✅ |
 | Transform: move, rotate, scale, shear, mirror | Both edit numeric selection bounds, flips, and 9-point transform origin, and have Move By, Rotate By, Scale, Shear, and a draggable Center of Rotation (O) | ✅ |
 | Align and distribute | Arrange section of Properties (Qt) and Align and Space in Transform (GTK) | ✅ |
 | Arrange (front and back) | Object → Arrange | ✅ |

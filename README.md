@@ -72,8 +72,8 @@ own projects. It's a hobby project, and I'm sharing it so others can use it too.
 - The right dock is laid out as the Craft apps lay theirs out: Properties and
   Layers as tabs on top, and under them a tab for each panel (Page Setup,
   Transform, Replicate, Offset, Trace, Nest and the rest). A panel's command
-  in the menus selects its tab, and the Page Setup button in the toolbar
-  (Ctrl+F1) does too. Section headings inside a panel fold away.
+  in the menus selects its tab (File → Page Setup… is Ctrl+F1). The toolbar
+  has Save, Import and New Design. Section headings inside a panel fold away.
 - The Layers panel lists each layer with its objects under it. A new design
   starts with Layer 1. Drag objects onto another layer to move them, or drag
   a layer to change the cut order.

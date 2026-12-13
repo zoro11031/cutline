@@ -2117,19 +2117,20 @@ class Design(QWidget):
         row.setSpacing(4)
         btn_sz, ico_sz = UI_TOKENS["toolbar_btn"], UI_TOKENS["toolbar_icon"]
 
-        # Save and Import only: New and Open live in the File menu (Ctrl+N, Ctrl+O).
+        # Save, Import and New. Open lives in the File menu (Ctrl+O), and Page Setup is a dock tab
+        # reached from File > Page Setup… (Ctrl+F1).
         self.save_button = DesignIconButton(COMMAND_ICONS["save"], action=self.save_action, size=btn_sz, icon_size=ico_sz)
         row.addWidget(self.save_button)
         self.import_button = DesignIconButton(COMMAND_ICONS["import"], size=btn_sz, icon_size=ico_sz)
         self.import_button.setToolTip("Import… (Ctrl+Shift+O)\nAdd artwork or an image to the page.")
         self.import_button.clicked.connect(lambda _checked=False: self.import_art())
         row.addWidget(self.import_button)
-        # Page Setup with the document actions, as the Craft apps keep document setup.
-        self.page_setup_button = DesignIconButton(COMMAND_ICONS["page_setup"], size=btn_sz, icon_size=ico_sz)
-        self.page_setup_button.setAccessibleName("Page Setup…")
-        self.page_setup_button.setToolTip("Page Setup… (Ctrl+F1)\nSet the page size, the cutting mat and registration marks.")
-        self.page_setup_button.clicked.connect(lambda _checked=False: self.open_page_setup())
-        row.addWidget(self.page_setup_button)
+        # A page with a folded corner reads as "new page", so that is what the button beside Import does.
+        self.new_button = DesignIconButton(COMMAND_ICONS["new"], size=btn_sz, icon_size=ico_sz)
+        self.new_button.setAccessibleName("New Design")
+        self.new_button.setToolTip("New Design (Ctrl+N)\nStart a blank design.")
+        self.new_button.clicked.connect(lambda _checked=False: self.new_project())
+        row.addWidget(self.new_button)
 
         row.addWidget(design_divider(vertical=True))
 

@@ -266,15 +266,16 @@ class DesignWorkspace:
         self.tools_bar = toolbar = workspace_tools(margin_start=8, margin_end=8, margin_top=4, margin_bottom=4)
         self.commands.append(toolbar)
         doc_tools = Gtk.Box(spacing=4)
-        # Save and Import only: New and Open live in the File menu (Ctrl+N, Ctrl+O).
+        # Save, Import and New. Open lives in the File menu (Ctrl+O), and Page Setup is a dock tab
+        # reached from File > Page Setup… (Ctrl+F1).
         self.save_button = self.icon_button(doc_tools, 'save', self.save)
         self.save_button.set_tooltip_text('Save (Ctrl+S)\nSave the design.')
         self.import_button = self.icon_button(doc_tools, 'import', lambda *_: self.import_vector(None))
         self.import_button.set_tooltip_text('Import… (Ctrl+Shift+O)\nAdd artwork or an image to the page.')
-        # Page Setup with the document actions, as the Craft apps keep document setup.
-        self.page_setup_button = self.icon_button(doc_tools, 'page_setup', lambda *_: self.open_page_setup())
-        self.page_setup_button.set_tooltip_text('Page Setup… (Ctrl+F1)\nSet the page size, the cutting mat and registration marks.')
-        self.page_setup_button.update_property([Gtk.AccessibleProperty.LABEL], ['Page Setup…'])
+        # A page with a folded corner reads as "new page", so that is what the button beside Import does.
+        self.new_button = self.icon_button(doc_tools, 'new', lambda *_: self.new_project(None))
+        self.new_button.set_tooltip_text('New Design (Ctrl+N)\nStart a blank design.')
+        self.new_button.update_property([Gtk.AccessibleProperty.LABEL], ['New Design'])
         toolbar.append(doc_tools)
         toolbar.append(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL, margin_top=6, margin_bottom=6))
         edit_tools = Gtk.Box(spacing=4)

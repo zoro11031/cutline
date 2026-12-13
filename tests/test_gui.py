@@ -5234,20 +5234,20 @@ class TestDesignWorkspace(unittest.TestCase):
                 else:
                     self.assertEqual(design.dock_top.current_key(), 'properties', "a section's command shows Properties")
                     self.assertTrue(design.panel_sections[key].get_visible())
-        # The page command and the toolbar button select the tab even with the dock hidden.
+        # The page command selects the tab even with the dock hidden.
         design.toggle_panels()
         self.assertFalse(design.dock.get_visible())
-        design.page_setup_button.emit('clicked')
+        design.open_page_setup()
         self.assertTrue(design.dock.get_visible())
         self.assertEqual(design.dock_tabs.current_key(), 'page')
 
-    def test_the_toolbar_has_a_page_setup_button_that_selects_the_page_setup_tab(self):
+    def test_the_toolbar_button_beside_import_starts_a_new_design_and_page_setup_stays_in_the_file_menu(self):
         from cutline import icons
         from cutline.design_tools import COMMAND_ICONS
         win = self.make_window()
         win.on_edit_template()
         design = win.design
-        button = design.page_setup_button
+        button = design.new_button
         doc_tools = design.save_button.get_parent()
         self.assertIs(button.get_parent(), doc_tools)
         row = []
@@ -5258,15 +5258,22 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertEqual(row, [design.save_button, design.import_button, button],
                          'with the document actions: after Save and Import, before Undo')
         self.assertEqual(design.tools_bar.get_first_child(), doc_tools)
-        self.assertIn('Page Setup…', button.get_tooltip_text())
-        self.assertIn('Ctrl+F1', button.get_tooltip_text())
+        self.assertEqual(button.get_tooltip_text(), 'New Design (Ctrl+N)\nStart a blank design.')
         design.set_selection(())
         self.assertEqual(design.selected_indices(), ())
         self.assertTrue(button.get_sensitive(), 'always enabled, selection or not')
-        self.assertEqual(COMMAND_ICONS['page_setup'].strokes, icons.ICONS['page_setup'].strokes)
+        self.assertEqual(COMMAND_ICONS['new'].strokes, icons.ICONS['new'].strokes)
+        # It does what File > New does: the New Document dialog chooses the page.
+        with mock.patch.object(design, 'new_project') as new_project:
+            button.emit('clicked')
+        new_project.assert_called_once_with(None)
+        # No toolbar button is left that looks like a new page and opens Page Setup instead.
+        self.assertFalse(hasattr(design, 'page_setup_button'))
+        self.assertFalse([child for child in row if 'Page Setup' in (child.get_tooltip_text() or '')])
+        # Page Setup is still a command: File > Page Setup… (Ctrl+F1) selects its tab.
         design.open_panel('transform')
         self.assertNotEqual(design.dock_tabs.current_key(), 'page')
-        button.emit('clicked')
+        design.menu_actions.activate_action('page-options', None)
         self.assertEqual(design.dock_tabs.current_key(), 'page')
         self.assertIn('page', design.shown_panels())
 

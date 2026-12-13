@@ -4882,7 +4882,7 @@ class TestQtDesignEditor(unittest.TestCase):
         if design.adaptive_selection.overflow.isVisible():
             self.assertTrue(design.adaptive_selection.overflow.hasFocus())
         self.assertEqual(design.document_title.accessibleName(), title)
-        self.assertTrue(design.import_button.isVisible() and design.page_setup_button.isVisible())
+        self.assertTrue(design.import_button.isVisible() and design.new_button.isVisible())
         design.dock.top.select("layers")
         self.app.processEvents()
         self.assertTrue(design.objects.isVisible() and design.add_shape_button.isVisible())
@@ -5009,32 +5009,42 @@ class TestQtDesignEditor(unittest.TestCase):
                 else:
                     self.assertEqual(dock.top.current_key(), "properties", "a section's command shows Properties")
                     self.assertTrue(dock.panels[key].isVisibleTo(design))
-        # The page command and the toolbar button select the tab even with the dock hidden.
+        # The page command selects the tab even with the dock hidden.
         design.toggle_panels()
         self.assertFalse(design.sidebar.isVisible())
-        design.page_setup_button.click()
+        design.open_page_setup()
         self.assertTrue(design.sidebar.isVisible())
         self.assertEqual(dock.bottom.current_key(), "page")
 
-    def test_the_toolbar_has_a_page_setup_button_that_selects_the_page_setup_tab(self):
+    def test_the_toolbar_button_beside_import_starts_a_new_design_and_page_setup_stays_in_the_file_menu(self):
         design = self.editor()
         design.resize(1100, 720)
         design.show()
-        button = design.page_setup_button
+        button = design.new_button
         self.assertIs(button.parentWidget(), design.tools_bar)
         row = [child for child in design.tools_bar.findChildren(qt_controls.DesignIconButton)
                if child.parentWidget() is design.tools_bar]
         order = [row.index(widget) for widget in (design.save_button, design.import_button, button, design.undo_button)]
         self.assertEqual(order, sorted(order), "with the document actions: after Save and Import, before Undo")
-        self.assertEqual(button.accessibleName(), "Page Setup…")
-        self.assertIn("Page Setup…", button.toolTip())
-        self.assertIn("Ctrl+F1", button.toolTip())
+        self.assertEqual(button.accessibleName(), "New Design")
+        self.assertEqual(button.toolTip(), "New Design (Ctrl+N)\nStart a blank design.")
         self.assertTrue(button.isEnabled(), "always enabled, selection or not")
         self.assertEqual(design.selection(), ())
-        self.assertEqual(design_tools.COMMAND_ICONS["page_setup"].strokes, icons.ICONS["page_setup"].strokes)
+        self.assertEqual(design_tools.COMMAND_ICONS["new"].strokes, icons.ICONS["new"].strokes)
+        self.assertEqual(button.tool, design_tools.COMMAND_ICONS["new"])
+        # It does what File > New does: the New Document dialog chooses the page.
+        self.assertIsNone(getattr(design, "new_document_dialog", None))
+        button.click()
+        self.app.processEvents()
+        self.assertTrue(design.new_document_dialog.isVisible())
+        design.new_document_dialog.reject()
+        # No toolbar button is left that looks like a new page and opens Page Setup instead.
+        self.assertFalse(hasattr(design, "page_setup_button"))
+        self.assertFalse([child for child in row if "Page Setup" in child.toolTip()])
+        # Page Setup is still a command: File > Page Setup… selects its tab.
         design.dock.open("grid")
         self.assertNotEqual(design.dock.bottom.current_key(), "page")
-        button.click()
+        self.design_menu_actions(design)["Page Setup"].trigger()
         self.app.processEvents()
         self.assertEqual(design.dock.bottom.current_key(), "page")
         self.assertTrue(design.dock.panels["page"].isVisibleTo(design))
@@ -5374,7 +5384,7 @@ class TestQtDesignEditor(unittest.TestCase):
         self.assertFalse(design.fields["x"].isVisibleTo(design))
         self.assertTrue(design.tools_bar.isVisibleTo(design))
         self.assertTrue(design.import_button.isVisibleTo(design))
-        self.assertTrue(design.page_setup_button.isVisibleTo(design))
+        self.assertTrue(design.new_button.isVisibleTo(design))
         self.assertTrue(design.add_shape_button.isVisibleTo(design.dock.top.page("layers")), "in the Layers tab")
         self.assertTrue(design.undo_button.isVisibleTo(design))
         self.assertFalse(design.selection_tools.isVisibleTo(design))
