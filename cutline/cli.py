@@ -1132,7 +1132,7 @@ def _calibrate_write(args):
             # Adding 0 mm, or the distance that was cut, cannot take a stored value out again.
             if args.cal_action != "reset" and not absolute and calibration.target_for(
                     current, args.cal_action, absolute=True, **readings) != current:
-                say("These values are added to what is stored. To store them as they are, add --absolute.")
+                say("These are applied on top of what is stored. To replace what is stored, add --absolute.")
             return 0
         if args.dry_run:
             say(f"\nDry run: would send {', '.join(target.commands())}.", style="bold")
@@ -1735,8 +1735,7 @@ def main(argv=None):
     c.add_argument("--no-registration", action="store_true",
                    help="cut without registering. Only for a blank sheet.")
     c.add_argument("--wait-done", action="store_true",
-                   help="wait for the cutter to report ready after sending. Already the case on a "
-                        "connection that can read; with this, one that cannot is refused")
+                   help="kept for scripts: a cut already waits for the cutter to report ready")
     c.add_argument("-y", "--yes", action="store_true")
     c.set_defaults(func=cmd_cut)
 
