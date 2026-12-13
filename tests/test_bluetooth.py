@@ -494,6 +494,23 @@ class TestBluetoothCli(unittest.TestCase):
         self.assertEqual(cutter.run.call_count, 1)
         self.assertEqual(cutter.__exit__.call_count, 1)
 
+    def test_a_cut_and_a_test_cut_keep_a_readable_link_until_the_cutter_has_finished(self):
+        # Let go behind the last write, a Cameo 5 Alpha on Bluetooth LE stopped part-way through a job.
+        model = graphtec.device_by_name("Silhouette Cameo 4 Plus")
+        for command in (["cut"], ["testcut", "--cutter", model.name]):
+            for can_read in (True, False):
+                with self.subTest(command=command[0], can_read=can_read):
+                    cutter = mock.MagicMock(device=model, identifier="local-id", can_read=can_read)
+                    cutter.__enter__.return_value = cutter
+                    cutter.status.return_value = "ready"
+                    cutter.run.return_value = 99
+                    with mock.patch.object(transport, "open_transport", return_value=cutter), \
+                         mock.patch.object(cli, "say"):
+                        self.assertEqual(
+                            cli.main([*command, "--transport", "ble", "--bluetooth-id", "local-id", "-y"]), 0)
+                    self.assertEqual(cutter.run.call_count, 1)
+                    self.assertIs(cutter.run.call_args.kwargs.get("wait_done"), can_read)
+
     def test_explicit_classic_channel_is_forwarded_and_validated(self):
         args = ["status", "--transport", "bluetooth", "--bluetooth-channel"]
         with mock.patch.object(rfcomm, "discover", return_value=[("address", "Cameo 4")]) as discover, \

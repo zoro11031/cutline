@@ -408,6 +408,32 @@ class TestCli(unittest.TestCase):
         self.assertEqual(cutter.commands(), [b"FB76,-50\x03"])
         self.assertIn("read back", out)
 
+    def test_values_that_add_nothing_say_how_to_store_them_outright(self):
+        # Reported 2026-12-13 for the windows: the default values could not take a stored value out.
+        cutter = SimulatedCutter(stored=MachineCalibration(10, 0, -50, 0))
+        for args in (("offset", "--x", "0", "--y", "0"), ("distance", "--across", "200", "--along", "200")):
+            with self.subTest(args=args):
+                code, out = self.run_cli(*args, "-y", cutter=cutter)
+                self.assertEqual(code, 0)
+                self.assertIn("Nothing to change.", out)
+                self.assertIn("add --absolute", out)
+                self.assertEqual(cutter.commands(), [])
+        self.assertEqual(self.run_cli("offset", "--x", "0", "--y", "0", "--absolute", "-y", cutter=cutter)[0], 0)
+        self.assertEqual(cutter.stored, MachineCalibration(0, 0, -50, 0))
+        # Nothing stored for that pair, or already outright: nothing more to say.
+        for args in (("offset", "--x", "0"), ("distance", "--across", "201", "--absolute")):
+            with self.subTest(args=args):
+                out = self.run_cli(*args, "-y", cutter=cutter)[1]
+                self.assertIn("Nothing to change.", out)
+                self.assertNotIn("--absolute", out)
+
+    def test_the_test_lines_keep_the_link_until_the_cutter_has_finished(self):
+        cutter = SimulatedCutter()
+        with mock.patch.object(cutter, "run", return_value=99) as run:      # it stores values, it does not cut
+            self.assertEqual(self.run_cli("distance-cut", "--sheet", "A4", "-y", cutter=cutter)[0], 0)
+        self.assertEqual(run.call_count, 1)
+        self.assertIs(run.call_args.kwargs.get("wait_done"), True)
+
     def test_reset_and_refusals(self):
         cutter = SimulatedCutter(stored=MachineCalibration(10, -6, -50, 76))
         self.assertEqual(self.run_cli("reset", "-y", cutter=cutter)[0], 0)
