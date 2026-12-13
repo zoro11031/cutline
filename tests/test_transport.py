@@ -102,6 +102,25 @@ class TestPathBatches(unittest.TestCase):
             self.cutter.run([graphtec.Step("write", park)], wait_done=True)
         self.assertEqual(events, [park, "status"])
 
+    def test_wait_done_waits_after_each_short_path_write_before_the_next(self):
+        # A test sheet is a dozen short groups. Waited for only at the end, that one wait had to
+        # cover the whole sheet's cutting inside PATH_READY_TIMEOUT.
+        events = []
+        self.cutter.can_read = True
+        setup, park = graphtec.frame("FX10"), graphtec.frame("SO0")
+        paths = graphtec.frame("M0,0") + graphtec.frame("D10,10")
+        steps = [graphtec.Step("write", setup), graphtec.Step("write", paths, pace=True),
+                 graphtec.Step("write", setup), graphtec.Step("write", paths, pace=True),
+                 graphtec.Step("write", park)]
+        self.cutter.write.side_effect = lambda data: events.append(data) or len(data)
+        self.cutter.status.side_effect = lambda: events.append("status") or "ready"
+        self.assertEqual(self.cutter.run(steps, wait_done=True), 2 * len(setup + paths) + len(park))
+        self.assertEqual(events, [setup, paths, "status", setup, paths, "status", park, "status"])
+        events.clear()
+        self.cutter.can_read = False
+        self.cutter.run(steps)                               # sent without waiting, nothing is read
+        self.assertEqual(events, [setup, paths, setup, paths, park])
+
     def test_paused_path_batches_resume_without_replay_or_cancel_without_more_writes(self):
         for resume in (True, False):
             with self.subTest(resume=resume):

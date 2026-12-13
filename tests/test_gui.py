@@ -205,6 +205,10 @@ class TestDesignWorkspace(unittest.TestCase):
                 win._wireless_done({endpoint: label})            # the 30 s timer
                 self.assertEqual(thread.call_count, 1 if again else 0)
                 win._checking_status = False
+                thread.reset_mock()                              # found again under another name: not a new choice
+                win._wireless_done({endpoint: "Unknown Silhouette cutter" + label[label.index(" · "):]})
+                self.assertEqual(thread.call_count, 1 if again else 0)
+                win._checking_status = False
                 win.verified_wireless = None                     # one that has not answered is read
                 thread.reset_mock()
                 win._wireless_done({endpoint: label})
@@ -5493,8 +5497,8 @@ class TestMachineCalibrationGtk(unittest.TestCase):
             with mock.patch.object(cutter, "run", wraps=cutter.run) as run:
                 win.cut_calibration_squares()
                 win.cut_distance_lines()
-            # Both keep the link until the cutter has finished: let go behind the last write,
-            # a Bluetooth LE link dropped the job's tail (Cameo 5 Alpha: A and B cut, 1 and 2 never).
+            # Both keep the link until the cutter has finished. Let go behind the last write, a Cameo 5
+            # Alpha on Bluetooth LE was reported to cut A and B and never 1 and 2; why is not known.
             self.assertEqual([call.kwargs for call in run.call_args_list], [{"wait_done": True}] * 2)
             self.assertEqual(confirmed[-2][1], "Cut")
             self.assertTrue(confirmed[-2][3])

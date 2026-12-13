@@ -4989,8 +4989,9 @@ class Window(Adw.ApplicationWindow):
                             state = cutter.status()
                             if state != "ready":
                                 raise transport.TransportError(f"The cutter is not ready ({state}).")
-                        # Keep the link until the cutter has finished: a link closed behind the
-                        # last write can drop what the cutter has not taken yet.
+                        # Keep the link until the cutter has finished, as a normal cut does. Let go
+                        # behind the last write, a Cameo 5 Alpha on Bluetooth LE was reported to stop
+                        # after the first two of four lines; why it stops is not known.
                         sent = cutter.run(plan.steps, wait_done=True) if cutter.can_read else cutter.run(plan.steps)
                     GLib.idle_add(self.toast, f"{success}: {sent:,} bytes")
                 except Exception as exc:          # noqa: BLE001
@@ -5314,7 +5315,10 @@ class Window(Adw.ApplicationWindow):
         last_label = self._wireless_choices.get(selected)
         self._wireless_choices = dict(choices)
         if last_label and cutters.wireless_endpoint(selected):
-            self._wireless_choices.setdefault(selected, last_label)
+            # The selected cutter keeps the label it was chosen under, found again or not. A scan
+            # can name it differently (an advertisement without its name), and a changed label
+            # rebuilds the list, which reads the cutter's status as if it had just been chosen.
+            self._wireless_choices[selected] = last_label
         self.refresh_usb()
         self._update_scan_ui()
         startup = self._startup_wireless_autoconnect

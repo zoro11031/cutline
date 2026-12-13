@@ -178,7 +178,10 @@ class Transport:
                 )
                 sent += self._write_paths(step.data, control) if step.pace else self.write(step.data)
                 paced_wait = step.pace and (control is not None or len(step.data) > PATH_BATCH_BYTES)
-                if step.wait_ready and not paced_wait:
+                # A caller that waits for the end waits after each short path write too, as the
+                # long ones already do. The last wait is then one write's movement, never the whole
+                # job's against PATH_READY_TIMEOUT: a test sheet is a dozen groups, none of them paced.
+                if (step.wait_ready or (wait_done and step.pace)) and not paced_wait:
                     self._wait_until_ready()
             elif step.kind == "expect":
                 _log.debug(

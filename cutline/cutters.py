@@ -101,8 +101,9 @@ def open_link(connection, device=None):
 # 5.0.556.1 does (captured 2026-11-21: one link, status polled about 1 Hz).
 # Measured the same day on a Cameo 4: an idle link answered status in ~20 ms
 # after 60 s, while a new session took 3-55 s whenever the cutter stalled it.
-# LE is not held: no LE session to a Cameo has worked, so nothing is known
-# about how one behaves when kept.
+# LE is not held: nothing is known about how an LE session behaves when kept.
+# The one report of LE in use (Cameo 5 Alpha, Windows, 2026-12-12) is of
+# sessions opened per action.
 HELD_MODES = frozenset({"bluetooth"})
 # Release the cutter after a while unused, so Studio or a terminal command
 # can reach it; the next action reopens.
@@ -120,8 +121,13 @@ def refresh_reads(connection, verified):
     A cutter that has not answered yet is read. One that has is read again only
     on a held link, where the read is a few bytes on the open connection. LE has
     no held link: each read is a new session, and for as long as it lasts the
-    window is busy and refuses to cut (Cameo 5 Alpha, Windows, 2026-12-12:
-    every 30 s). Check Status and every send still read it.
+    window is busy and refuses to cut. Read from the code, not measured: the
+    report it answers is "Connection is busy" about every 30 s with no job
+    running (Cameo 5 Alpha, Bluetooth LE, Windows, 2026-12-12).
+
+    So a verified LE cutter is not noticed going away by the timer, nor by Scan
+    or Refresh Cutters, which end in the same refresh. Check Status and choosing
+    the cutter read it, and every send reads its status first.
     """
     return connection != verified or connection[0] in HELD_MODES
 

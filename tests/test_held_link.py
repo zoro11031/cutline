@@ -185,5 +185,17 @@ class TestHeldLink(unittest.TestCase):
         self.assertEqual(opener.call_count, 2)
 
 
+
+class TestRefreshReads(unittest.TestCase):
+    def test_a_verified_cutter_is_read_again_only_on_a_held_link(self):
+        # LE has no held link: each read is a new session, and the window is busy while it lasts.
+        le = ("ble", "C0:00:00:00:00:01", None)
+        self.assertFalse(cutters.refresh_reads(le, le))
+        self.assertTrue(cutters.refresh_reads(LINK, LINK))
+        for connection in (le, LINK):                        # one that has not answered is read
+            self.assertTrue(cutters.refresh_reads(connection, None))
+            self.assertTrue(cutters.refresh_reads(connection, ("ble", "C0:00:00:00:00:02", None)))
+
+
 if __name__ == "__main__":
     unittest.main()

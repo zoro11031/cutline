@@ -2917,7 +2917,10 @@ class Window(QMainWindow):
         last_label = self.wireless_choices.get(selected)
         self.wireless_choices = dict(value) if not error else {}
         if last_label and cutters.wireless_endpoint(selected):
-            self.wireless_choices.setdefault(selected, last_label)
+            # The selected cutter keeps the label it was chosen under, found again or not. A scan
+            # can name it differently (an advertisement without its name), and a changed label
+            # rebuilds the list, which reads the cutter's status as if it had just been chosen.
+            self.wireless_choices[selected] = last_label
         self.refresh_usb()
         self._update_scan_ui()
         startup = self._startup_wireless_autoconnect

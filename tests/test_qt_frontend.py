@@ -217,8 +217,8 @@ class TestQtFrontend(unittest.TestCase):
                 window.cut_calibration_squares()
                 window.cut_distance_lines()
             self.assertEqual(send.call_count, 2)
-            # Both keep the link until the cutter has finished: let go behind the last write,
-            # a Bluetooth LE link dropped the job's tail (Cameo 5 Alpha: A and B cut, 1 and 2 never).
+            # Both keep the link until the cutter has finished. Let go behind the last write, a Cameo 5
+            # Alpha on Bluetooth LE was reported to cut A and B and never 1 and 2; why is not known.
             self.assertEqual([call.kwargs.get("wait_done") for call in send.call_args_list], [True, True])
             self.assertEqual(confirm.call_args.kwargs.get("confirm_label"), "Cut")
             self.assertTrue(confirm.call_args.kwargs.get("destructive"))
@@ -350,6 +350,9 @@ class TestQtFrontend(unittest.TestCase):
                 self.assertEqual(window.verified_wireless, (*endpoint, None))
                 with mock.patch.object(window, "check_device") as check:
                     window._wireless_done({endpoint: label}, None)          # the 30 s timer
+                self.assertEqual(check.call_count, 1 if again else 0)
+                with mock.patch.object(window, "check_device") as check:      # found again under another name: not a new choice
+                    window._wireless_done({endpoint: "Unknown Silhouette cutter" + label[label.index(" · "):]}, None)
                 self.assertEqual(check.call_count, 1 if again else 0)
                 window.verified_wireless = None                               # one that has not answered is read
                 with mock.patch.object(window, "check_device") as check:
