@@ -208,7 +208,7 @@ MACHINE_CALIBRATION = {
     "lines_title": "Cut the distance lines?",
     "lines_prompt": "Load a plain sheet in the mat's top-left corner. No marks are read.\n"
                     "Cuts two pairs of slits 200 mm apart: A and B across, 1 and 2 along.",
-    "lines_hint": "Measured with no adjustment stored. 200 mm means none: saving it removes one.",
+    "lines_hint": "Enter what you measure with no adjustment stored. 200 mm means none: saving it removes one.",
     "offset_title": "Save offset to the cutter?",
     "offset_prompt": "The cutter uses it for every cut, in any program.",
     "distance_title": "Save distances to the cutter?",
@@ -218,6 +218,7 @@ MACHINE_CALIBRATION = {
     "nothing_measured": "Enter a change first.",
     "distance_unchanged": "The cutter already has these distances.",
     "refine_title": "Still off? Add an adjusted measurement",
+    "refine_confirm": "Add to the cutter's distances?",
     "refine_hint": "Measured with the adjustment already stored. The difference from 200 mm is added to it.",
     "stored": "Saved to the cutter. Cut again to check.",
     "reset_done": "Calibration reset.",

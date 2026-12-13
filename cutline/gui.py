@@ -4913,8 +4913,8 @@ class Window(Adw.ApplicationWindow):
                                              else self.format_machine_status(known))
         self.update_machine_distance_preview()
 
-    def _machine_confirm(self, kind, then, label, *, body=None, destructive=False):
-        dialog = Adw.AlertDialog(heading=MACHINE_CALIBRATION[f"{kind}_title"],
+    def _machine_confirm(self, kind, then, label, *, body=None, destructive=False, heading=None):
+        dialog = Adw.AlertDialog(heading=heading or MACHINE_CALIBRATION[f"{kind}_title"],
                                  body=MACHINE_CALIBRATION[f"{kind}_prompt"] if body is None else body)
         dialog.add_response("cancel", "Cancel")
         dialog.add_response("ok", label)
@@ -5064,7 +5064,8 @@ class Window(Adw.ApplicationWindow):
                  else "Add to Distance" if refine else "Save Distance")
         self._machine_confirm(
             kind, lambda: self.run_machine_calibration(kind, readings, absolute=absolute),
-            label, body=body, destructive=kind == "reset")
+            label, body=body, destructive=kind == "reset",
+            heading=MACHINE_CALIBRATION["refine_confirm"] if refine else None)
 
     def run_machine_calibration(self, kind, readings=None, *, absolute=False):
         if not self.machine_ready():
@@ -5093,16 +5094,14 @@ class Window(Adw.ApplicationWindow):
             elif kind == "offset":
                 self.r_machine_x.set_value(0)
                 self.r_machine_y.set_value(0)
-            if kind == "reset":             # saved distances stay as typed: they are what is stored
-                self.r_machine_across.set_value(200)
-                self.r_machine_along.set_value(200)
-            elif kind == "distance" and not absolute:
-                # Added once, so not again; and the readings above now say what the cutter holds,
-                # where an older one saved from there would undo this.
-                self.r_machine_refine_across.set_value(200)
-                self.r_machine_refine_along.set_value(200)
-                self.r_machine_across.set_value(round(machine_calibration.measured_distance(stored.stretch_x), 1))
-                self.r_machine_along.set_value(round(machine_calibration.measured_distance(stored.stretch_y), 1))
+            # Saved exact readings stay as typed: they are what is stored. A reset, or a measurement
+            # added, leaves them saying something the cutter no longer holds, so they go back to
+            # 200 mm (0.1 mm is too coarse to show what it holds: saved again it would change it).
+            # The adjusted measurement goes back too: it is added once.
+            if kind == "reset" or (kind == "distance" and not absolute):
+                for field in (self.r_machine_across, self.r_machine_along,
+                              self.r_machine_refine_across, self.r_machine_refine_along):
+                    field.set_value(200)
             self.update_machine_distance_preview()
             self.update_send_actions()
             key = "read" if kind is None else "reset_done" if kind == "reset" else "stored"

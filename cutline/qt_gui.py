@@ -1678,7 +1678,7 @@ class Window(QMainWindow):
             return
         label = ("Reset" if destructive else "Save Offset" if kind == "offset"
                  else "Add to Distance" if refine else "Save Distance")
-        if not self.confirm(MACHINE_CALIBRATION[f"{kind}_title"], prompt,
+        if not self.confirm(MACHINE_CALIBRATION["refine_confirm" if refine else f"{kind}_title"], prompt,
                             confirm_label=label, destructive=destructive):
             return
         self.run_machine_calibration(kind, readings, absolute=absolute)
@@ -1726,16 +1726,14 @@ class Window(QMainWindow):
             elif kind == "offset":
                 self.machine_x.setValue(0)
                 self.machine_y.setValue(0)
-            if kind == "reset":             # saved distances stay as typed: they are what is stored
-                self.machine_across.setValue(200)
-                self.machine_along.setValue(200)
-            elif kind == "distance" and not absolute:
-                # Added once, so not again; and the readings above now say what the cutter holds,
-                # where an older one saved from there would undo this.
-                self.machine_refine_across.setValue(200)
-                self.machine_refine_along.setValue(200)
-                self.machine_across.setValue(round(machine_calibration.measured_distance(stored.stretch_x), 1))
-                self.machine_along.setValue(round(machine_calibration.measured_distance(stored.stretch_y), 1))
+            # Saved exact readings stay as typed: they are what is stored. A reset, or a measurement
+            # added, leaves them saying something the cutter no longer holds, so they go back to
+            # 200 mm (0.1 mm is too coarse to show what it holds: saved again it would change it).
+            # The adjusted measurement goes back too: it is added once.
+            if kind == "reset" or (kind == "distance" and not absolute):
+                for field in (self.machine_across, self.machine_along,
+                              self.machine_refine_across, self.machine_refine_along):
+                    field.setValue(200)
             self.update_machine_distance_preview()
             self.refresh_send()
             key = "read" if kind is None else "reset_done" if kind == "reset" else "stored"

@@ -5462,10 +5462,12 @@ class TestMachineCalibrationGtk(unittest.TestCase):
 
         confirmed = []
 
-        def confirm(kind, then, label, *, body=None, destructive=False):
+        def confirm(kind, then, label, *, body=None, destructive=False, heading=None):
             confirmed.append((kind, label, body, destructive))
+            headings.append(heading)
             then()
 
+        headings = []
         with mock.patch.object(gui.threading, "Thread", Now), \
              mock.patch.object(gui.GLib, "idle_add", lambda fn, *a: fn(*a)), \
              mock.patch.object(gui.cutters, "open_link", return_value=nullcontext(cutter)), \
@@ -5530,6 +5532,9 @@ class TestMachineCalibrationGtk(unittest.TestCase):
             # Lines cut again with that adjustment stored are measured through it. The adjusted
             # measurement is added to it, once: its fields go back to 200 mm, which adds nothing,
             # and the readings above now say what the cutter holds.
+            # It is added whichever way the offset's switch is set.
+            self.assertEqual(len(win.machine_buttons), 7)       # its button is busy and idle with the rest
+            win.r_machine_absolute.set_active(True)
             asked = len(confirmed)
             win.store_machine_calibration("distance", refine=True)
             self.assertEqual(len(confirmed), asked)
@@ -5538,16 +5543,21 @@ class TestMachineCalibrationGtk(unittest.TestCase):
             self.assertIn("across -0.75 %", win.machine_refine_preview.get_subtitle())
             win.store_machine_calibration("distance", refine=True)
             self.assertEqual(confirmed[-1][1::2], ("Add to Distance", False))
+            self.assertEqual(headings[-1], gui.MACHINE_CALIBRATION["refine_confirm"])
             self.assertIn("across -0.50 % → -0.75 %", confirmed[-1][2])
             self.assertEqual(cutter.stored, MachineCalibration(5, 0, -75, 0))
-            self.assertEqual((win.r_machine_refine_across.get_value(), win.r_machine_refine_along.get_value()),
-                             (200, 200))
-            self.assertAlmostEqual(win.r_machine_across.get_value(), 201.5, places=1)
+            # Every distance field is back at 200 mm: the exact 201 is no longer what is stored.
+            fields = (win.r_machine_across, win.r_machine_along,
+                      win.r_machine_refine_across, win.r_machine_refine_along)
+            self.assertEqual([field.get_value() for field in fields], [200] * 4)
             self.assertIn("across -0.75 %", win.machine_refine_preview.get_subtitle())      # 200 mm on top of it
+            win.r_machine_absolute.set_active(False)
+            for field in fields:
+                field.set_value(197)
             win.store_machine_calibration("reset")
             self.assertEqual(cutter.stored, MachineCalibration())
             self.assertEqual(toast.call_args.args[0], gui.MACHINE_CALIBRATION["reset_done"])
-            self.assertEqual((win.r_machine_across.get_value(), win.r_machine_along.get_value()), (200, 200))
+            self.assertEqual([field.get_value() for field in fields], [200] * 4)
             # Readings typed for one cutter are not carried to the next one chosen.
             win.r_machine_across.set_value(203)
             win.r_machine_refine_across.set_value(203)

@@ -340,6 +340,8 @@ def store_preview(kind: str, readings: dict, current: MachineCalibration | None 
                     raise ValueError(errors[0])
                 (cx, cy), (tx, ty) = current.stretch_percent, target.stretch_percent
                 lines.append(f"Stored distance: across {cx:+.2f} % → {tx:+.2f} %, along {cy:+.2f} % → {ty:+.2f} %.")
+            else:
+                lines.append("What the cutter holds now has not been read. This is added to it.")
         lines.append("The cutter adjusts scale for every cut, in every program.")
         return "\n".join(lines)
     raise ValueError(f"Unknown calibration step {kind!r}.")

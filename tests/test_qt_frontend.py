@@ -165,8 +165,10 @@ class TestQtFrontend(unittest.TestCase):
         device = qt_gui.graphtec.device_by_name("Silhouette Cameo 4")
         cutter = SimulatedCutter(stored=MachineCalibration(10, -6, 0, 0))
         busy_states = []
+        refine_busy = []
 
         def run_now(work, done):
+            refine_busy.append(window.machine_refine.isEnabled())
             busy_states.append((window.machine_read.isEnabled(), window.machine_offset.isEnabled(),
                                 window.machine_status.text()))
             try:
@@ -186,6 +188,7 @@ class TestQtFrontend(unittest.TestCase):
              mock.patch.object(window, "confirm", return_value=True) as confirm:
             window.read_machine_calibration()
             self.assertEqual(busy_states[-1][:2], (False, False))
+            self.assertEqual((refine_busy[-1], window.machine_refine.isEnabled()), (False, True))
             self.assertIn("Reading", busy_states[-1][2])
             self.assertTrue(window.machine_read.isEnabled())
             self.assertIn("X +0.50 mm, Y -0.30 mm", window.machine_status.text())
@@ -250,21 +253,30 @@ class TestQtFrontend(unittest.TestCase):
             # Lines cut again with that adjustment stored are measured through it. The adjusted
             # measurement is added to it, once: its fields go back to 200 mm, which adds nothing,
             # and the readings above now say what the cutter holds.
+            # It is added whichever way the offset's switch is set.
+            window.machine_absolute.setChecked(True)
             asked = confirm.call_count
             window.store_machine_calibration("distance", refine=True)
             self.assertEqual(confirm.call_count, asked)
+            self.assertEqual(window.machine_feedback.text(), qt_gui.MACHINE_CALIBRATION["nothing_measured"])
             window.machine_refine_along.setValue(199.5)
             self.assertIn("along +1.01 %", window.machine_refine_preview.text())
             window.store_machine_calibration("distance", refine=True)
+            self.assertEqual(confirm.call_args.args[0], qt_gui.MACHINE_CALIBRATION["refine_confirm"])
             self.assertEqual(confirm.call_args.kwargs.get("confirm_label"), "Add to Distance")
             self.assertIn("along +0.76 % → +1.01 %", confirm.call_args.args[1])
             self.assertEqual(cutter.stored, MachineCalibration(5, 0, 0, 101))
-            self.assertEqual((window.machine_refine_across.value(), window.machine_refine_along.value()), (200, 200))
-            self.assertAlmostEqual(window.machine_along.value(), 198.0, places=1)
+            # Every distance field is back at 200 mm: the exact 198.5 is no longer what is stored.
+            fields = (window.machine_across, window.machine_along,
+                      window.machine_refine_across, window.machine_refine_along)
+            self.assertEqual([field.value() for field in fields], [200] * 4)
             self.assertIn("along +1.01 %", window.machine_refine_preview.text())     # 200 mm on top of it
+            window.machine_absolute.setChecked(False)
+            for field in fields:
+                field.setValue(197)
             window.store_machine_calibration("reset")
             self.assertEqual(cutter.stored, MachineCalibration())
-            self.assertEqual((window.machine_across.value(), window.machine_along.value()), (200, 200))
+            self.assertEqual([field.value() for field in fields], [200] * 4)
             # Readings typed for one cutter are not carried to the next one chosen.
             window.machine_across.setValue(203)
             window.machine_refine_across.setValue(203)
