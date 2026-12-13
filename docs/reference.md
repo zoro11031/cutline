@@ -476,8 +476,9 @@ will not scan.
 where the cutter starts looking for the first mark, in millimeters. Raise the
 first when the cutter starts too far left and passes the first mark by, for
 example with a mat Cutline has no setting for. A value below 0 moves the start left or up.
-The two values are saved for this cutter: every cut, Test Registration, test
-cut and calibration cut that scans marks starts there. The scan cannot start
+The two values are saved with Cutline's settings, one pair for whichever
+cutter is selected, not one per cutter or per mat: every cut, Test
+Registration, test cut and calibration cut that scans marks starts there. The scan cannot start
 off the top or the left edge of the mat, and the job says so when a value has
 no effect. Both show only while the two switches above are on. Nothing about
 them has been run on a cutter yet; try Test Registration on scrap first.

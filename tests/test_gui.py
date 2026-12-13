@@ -115,6 +115,11 @@ class TestDesignWorkspace(unittest.TestCase):
         toast.assert_called_once_with("Scan start offset was not saved: disk full")
         self.assertEqual((right.get_value(), down.get_value()), (12.5, 0))
         self.assertIn(b"TB123,3918,5188,118,368\x03", win.job.stream)
+        # A sent job owns its scan start: it cannot change under it.
+        win.lock_job_controls(True)
+        self.assertFalse(right.get_sensitive() or down.get_sensitive())
+        win.lock_job_controls(False)
+        self.assertTrue(right.get_sensitive() and down.get_sensitive())
 
     def test_linux_usb_permission_error_offers_inline_setup_and_flatpak_dialog(self):
         from cutline import linux_usb

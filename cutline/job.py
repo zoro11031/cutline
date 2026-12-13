@@ -479,12 +479,14 @@ def build(sheet: str = config.DEFAULT_SHEET,
         # on a sheet whose marks sit 10 mm in it already starts at that corner.
         base = job.scan_base_mm()
         start = graphtec.scan_start_mm(base, job.scan_offset_mm)
-        moved = (round(start[1] - base[1], 3), round(start[0] - base[0], 3))
+        moved = (start[1] - base[1], start[0] - base[0])
         asked = graphtec.scan_offset_text(job.scan_offset_mm)
-        if moved == job.scan_offset_mm:
+        # Compared as distances, not digit for digit: an offset typed to any number of decimals is still itself.
+        if all(math.isclose(got, want, abs_tol=1e-9) for got, want in zip(moved, job.scan_offset_mm)):
             warnings.append(f"The mark scan starts {asked} of its usual place (Scan start offset).")
-        elif any(moved):
-            warnings.append(f"The mark scan starts {graphtec.scan_offset_text(moved)} of its usual place, not the "
+        elif any(abs(distance) > 1e-9 for distance in moved):
+            reached = tuple(round(distance, 6) for distance in moved)
+            warnings.append(f"The mark scan starts {graphtec.scan_offset_text(reached)} of its usual place, not the "
                             f"{asked} set in Scan start offset: it cannot start off the edge of the mat.")
         else:
             warnings.append(f"Scan start offset ({asked}) does not move the mark scan: it already starts at "

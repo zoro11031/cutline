@@ -2614,7 +2614,7 @@ class Window(Adw.ApplicationWindow):
         self.r_auto = _switch("Find marks automatically", True)
         g.add(self.r_register)
         g.add(self.r_auto)
-        # Where the scan starts, kept for this cutter in the settings file: every job reads it there.
+        # Where the scan starts, kept in the settings file (one pair, whichever cutter): every job reads it there.
         scan_right, scan_down = config.scan_offset()
         self.r_scan_right = _spin(SCAN_OFFSET_NAMES["right"], *graphtec.SCAN_OFFSET_MM, scan_right, 0.5, 2)
         self.r_scan_down = _spin(SCAN_OFFSET_NAMES["down"], *graphtec.SCAN_OFFSET_MM, scan_down, 0.5, 2)
@@ -4758,7 +4758,7 @@ class Window(Adw.ApplicationWindow):
         dialog.present(self)
 
     def on_scan_offset_changed(self, *_a):
-        """Keep Scan start right and down for this cutter. The next job reads them from the settings file."""
+        """Keep Scan start offset right and down. The next job reads them from the settings file."""
         asked = round(self.r_scan_right.get_value(), 3), round(self.r_scan_down.get_value(), 3)
         # A spin row can announce one change twice: the second time there is nothing left to keep.
         if self._suppress or asked == config.scan_offset():

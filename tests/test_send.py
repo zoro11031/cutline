@@ -2,6 +2,7 @@
 import contextlib
 import io
 from pathlib import Path
+import tempfile
 import types
 import unittest
 from unittest import mock
@@ -12,6 +13,16 @@ try:
     from cutline import gui
 except ImportError:
     gui = None
+
+
+def setUpModule():
+    # Every registered job reads the saved Scan start offset. These tests are about what a job sends,
+    # so none of them may depend on what this machine has saved.
+    folder = tempfile.TemporaryDirectory()
+    unittest.addModuleCleanup(folder.cleanup)
+    patcher = mock.patch.object(config, "CONFIG_DIR", Path(folder.name))
+    patcher.start()
+    unittest.addModuleCleanup(patcher.stop)
 
 
 class TestRegistrationOnly(unittest.TestCase):
@@ -154,6 +165,9 @@ class TestRegistrationOnly(unittest.TestCase):
         self.assertIn(b"TB123,3918,5188,240,0\x03", part.stream)
         self.assertIn("The mark scan starts 12 mm down of its usual place, not the 5 mm left and 12 mm down set in "
                       "Scan start offset: it cannot start off the edge of the mat.", part.warnings)
+        # An offset typed to more decimals than the settings file keeps is still the offset that was applied.
+        fine = job.build(scan_offset_mm=(12.3456, 0), **options)
+        self.assertIn("The mark scan starts 12.3456 mm right of its usual place (Scan start offset).", fine.warnings)
         self.assertFalse([line for line in part.warnings + stopped.warnings if "(Scan start offset)" in line])
 
     def test_a_stream_that_leaves_the_scan_start_offset_out_is_caught_by_the_job_that_built_it(self):

@@ -941,7 +941,7 @@ class Window(QMainWindow):
         self.registration_form = registration
         self.check(registration, "registration", "Scan for printed marks", True)
         self.check(registration, "auto_search", "Find marks automatically", True)
-        # Where the scan starts, kept for this cutter in the settings file: every job reads it there,
+        # Where the scan starts, kept in the settings file (one pair, whichever cutter): every job reads it there,
         # so these two are not among the controls a job's options are gathered from.
         self.scan_offset_fields = {}
         for key, saved in zip(("right", "down"), config.scan_offset()):

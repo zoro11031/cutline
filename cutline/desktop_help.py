@@ -40,7 +40,7 @@ KERF_HELP = {
 }
 
 # Where the mark scan starts, for a sheet that does not lie where the cutter starts looking. One
-# saved pair for this cutter, set under Registration in Send in both frontends.
+# saved pair, used with whichever cutter is selected, set under Registration in Send in both frontends.
 SCAN_OFFSET_NAMES = {"right": "Scan start offset right (mm)", "down": "Scan start offset down (mm)"}
 SCAN_OFFSET_HELP = {
     "right": "Starts the mark scan this far to the right. Raise it when the cutter starts too far left and "
@@ -394,8 +394,9 @@ GLOSSARY = (
                 ("Scan start offset right", "Moves the place where the cutter starts looking for the first "
                                             "mark, to the right. Raise it when the cutter starts too far left "
                                             "and misses the mark, for example with a mat Cutline has no setting "
-                                            "for. Below 0 moves the start left. It is saved for this cutter, and "
-                                            "every cut, test and calibration that scans marks uses it."),
+                                            "for. Below 0 moves the start left. It is saved with Cutline's settings, and "
+                                            "every cut, test and calibration that scans marks uses it, on "
+                                            "whichever cutter is selected."),
                 ("Scan start offset down", "The same, down the sheet. Below 0 moves the start up. The scan "
                                            "cannot start off the top or the left edge of the mat."),
             )),
