@@ -77,6 +77,12 @@ means the bytes are checked but no cutter has done it yet. Details are in
 - Registered Print & Cut over USB: a user reported on 2026-12-10 that Cutline
   scanned the marks and cut a printed sheet. The Cutline version, firmware and
   cut settings were not reported, and the accuracy of the cut was not measured.
+- **Scan start offset on a Cameo 5 Alpha** (2026-12-13, operator's report): with
+  an electrostatic mat and the Cameo 12 x 12 in mat selected, the scan started
+  too far left and never found the first mark. With Scan start offset right
+  set to 7 mm, in the 0.6.0 Windows build from `3041501`, it worked. One value,
+  one cutter, one mat: the firmware, what was cut after the scan and its
+  accuracy were not reported, and Scan start offset down was not used.
 
 ## Untested
 
@@ -119,12 +125,13 @@ bytes are checked, but no cutter has done them yet:
   `TB124` (their last two arguments, down then right), and the verifier checks
   that start. Method: streams built, decoded and verified offline for the
   Cameo 4's captured Letter scan and for the Cameo 5 Alpha's three-mark and
-  four-mark scans. Open: whether a cutter starts its search where those
-  arguments say (the argument order is inkscape-silhouette's, and Studio's one
-  captured scan sent 5.9, 5.9); whether moving it is what a sheet on an
-  electrostatic mat needs; and what Studio sends to set that mat up, which has
-  not been captured, so Cutline still sets up the mats it knows. Try Test
-  Registration on scrap first.
+  four-mark scans. One run on a cutter is under Verified: 7 mm right on a
+  Cameo 5 Alpha. Open: Scan start offset down, values below 0, and any other
+  cutter, the Cameo 4's captured Letter scan included (the argument order is
+  inkscape-silhouette's, and Studio's one captured scan sent 5.9, 5.9); and
+  what Studio sends to set an electrostatic mat up, which has not been
+  captured, so Cutline still sets up the mats it knows. Try Test Registration
+  on scrap first.
 - **Separate registration-mark insets** (2026-12-08): the marks, the scan window
   and the verifier follow each side's inset in decoded jobs and proofs, but no
   sheet with separate insets has been printed, scanned or cut.

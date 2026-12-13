@@ -480,8 +480,9 @@ The two values are saved with Cutline's settings, one pair for whichever
 cutter is selected, not one per cutter or per mat: every cut, Test
 Registration, test cut and calibration cut that scans marks starts there. The scan cannot start
 off the top or the left edge of the mat, and the job says so when a value has
-no effect. Both show only while the two switches above are on. Nothing about
-them has been run on a cutter yet; try Test Registration on scrap first.
+no effect. Both show only while the two switches above are on. They have been
+run once on a cutter (7 mm right, on a Cameo 5 Alpha with an electrostatic
+mat); try Test Registration on scrap first.
 
 ### More Cut Options
 
