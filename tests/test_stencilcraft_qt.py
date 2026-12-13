@@ -67,6 +67,49 @@ class TestQtStencilCraft(unittest.TestCase):
         design.message("One line.")
         self.assertEqual(design.status.text(), "One line.")
 
+    def test_import_notes_fill_a_three_line_notice_and_the_status_bar_stays_one_line(self):
+        self.shown()
+        design = self.design
+        footer = design.status.parentWidget()
+        footer_height = footer.height()
+        _project, notes = editor_model.open_design(PRINT_CUT)
+        lines = [line for line in notes.splitlines() if line.strip()]
+        self.assertGreaterEqual(len(lines), 3)
+        self.open(PRINT_CUT)
+        self.app.processEvents()
+        # The status bar only counts the notes, on one line; the bar does not grow.
+        self.assertEqual(design.status.text(), f"{len(lines)} import notes")
+        self.assertEqual(footer.height(), footer_height)
+        self.assertLessEqual(design.status.height(), design.status.fontMetrics().height() + 2)
+        # The notice has every note, shows about three lines of them and scrolls for the rest.
+        self.assertEqual(design.notice_label.text(), notes)
+        spacing = design.notice_label.fontMetrics().lineSpacing()
+        self.assertTrue(design.notice_bar.isVisible())
+        self.assertGreater(design.notice_text.height(), 2 * spacing)
+        self.assertLessEqual(design.notice_text.height(), 3 * spacing + 2)
+        self.assertTrue(design.notice_text.scrolls())
+        bar = design.notice_text.verticalScrollBar()
+        self.assertGreater(bar.maximum(), 0)
+        bar.setValue(bar.maximum())     # the last note can be scrolled to
+        self.assertEqual(bar.value(), bar.maximum())
+        # A long one-line message is cut short in the status bar, never wrapped.
+        design.message("A message far longer than the status bar has room for. " * 20)
+        self.app.processEvents()
+        self.assertEqual(footer.height(), footer_height)
+        self.assertTrue(design.status.shown_text().endswith("…"))
+        self.assertEqual(bar.value(), 0, "a new message shows from its start")
+        design.dismiss_notice_button.click()
+        self.assertFalse(design.notice_bar.isVisible())
+        dismissed = design.status.text()
+        design.refresh_status()
+        self.assertEqual(dismissed, design.status.text(), "Dismiss puts back the document's own line")
+        self.assertNotIn("note", dismissed)
+        # The count goes with Dismiss too.
+        design.message(notes, kind="import")
+        self.assertEqual(design.status.text(), f"{len(lines)} import notes")
+        design.dismiss_notice_button.click()
+        self.assertEqual(design.status.text(), dismissed)
+
     def test_open_a_stencilcraft_document_in_design(self):
         self.open(FEATURES)
         project = self.design.project
