@@ -641,7 +641,8 @@ def basic_shape(name, page_width, page_height, size=40.0):
 SHARED_DESIGN_COMMANDS = frozenset((
     'Import PixScan Photo',
     'Add Shape', 'Add or Edit Text', 'Align Bottom', 'Align Left', 'Align Right', 'Align Top', 'Arrow',
-    'Bring Forward', 'Bring to Front', 'Center Horizontally', 'Center Vertically', 'Clear Recent',
+    'Bring Forward', 'Bring to Front', 'Center Horizontally', 'Center Vertically', 'Center on Page',
+    'Clear Recent',
     'Convert to Path', 'Copy', 'Crop', 'Cross', 'Crosshairs', 'Cut', 'Cut Border', 'Cutting Mat', 'Delete',
     'Deselect', 'Diamond', 'Divide', 'Double Arrow', 'Duplicate', 'Export Print & Cut',
     'Fill Color', 'Fit All', 'Fit to Mat', 'Fit to Page', 'Fit to Selection', 'Flip Horizontally',

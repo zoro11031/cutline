@@ -1709,7 +1709,10 @@ class TestDesignWorkspace(unittest.TestCase):
         design.history = editor_model.History(editor_model.Project(200, 100, shapes))
         labels = [label for label, _accel, _action in self.menu_entries(design.menu_bar.get_menu_model())]
         self.assertIn('Center on Page', labels)
+        design.set_selection(())
+        self.assertFalse(design.menu_actions.lookup_action('center-on-page').get_enabled(), 'nothing to center')
         design.set_selection((0,))
+        self.assertTrue(design.menu_actions.lookup_action('center-on-page').get_enabled(), 'one object is enough')
         design.menu_actions.activate_action('center-on-page', None)
         box = editor_model.bounds(design.project.shapes[:1])
         self.assertAlmostEqual(box.x + box.w / 2, 100, msg='one object alone can be centered')

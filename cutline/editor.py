@@ -1843,7 +1843,10 @@ class DesignWorkspace:
         if self.refuse_locked(indices):
             return
         project = self.project
-        self.commit(editor_model.center_on_page(project.shapes, indices, project.width, project.height), indices)
+        try:
+            self.commit(editor_model.center_on_page(project.shapes, indices, project.width, project.height), indices)
+        except ValueError as error:   # an object with no outline has no bounds to center
+            self.show_message(str(error), level="warning")
 
     def select_color(self, field):
         self.set_selection(editor_model.matching_color(self.project.shapes, self.selected_indices(), field,
@@ -3315,6 +3318,7 @@ class DesignWorkspace:
             ribbon_align = self.ribbon_align_buttons[option]
             ribbon_align.set_sensitive(sensitive)
             ribbon_align.set_tooltip_text(tip)
+        self.menu_actions.lookup_action('center-on-page').set_enabled(bool(indices))
         self.forward.set_sensitive(bool(indices) and indices[-1] + 1 < len(shapes))
         self.backward.set_sensitive(bool(indices) and indices[0] > 0)
         self.loading = False

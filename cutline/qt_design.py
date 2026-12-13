@@ -4023,7 +4023,12 @@ class Design(QWidget):
         if self.refuse_locked(selection):
             return
         project = self.project
-        self.commit_shapes(model.center_on_page(project.shapes, selection, project.width, project.height), selection)
+        try:
+            shapes = model.center_on_page(project.shapes, selection, project.width, project.height)
+        except ValueError as error:   # an object with no outline has no bounds to center
+            self.message(str(error))
+            return
+        self.commit_shapes(shapes, selection)
 
     def select_color(self, field):
         self.select(model.matching_color(self.project.shapes, self.selection(), field, model.hidden_layers(self.project)))

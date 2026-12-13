@@ -4727,6 +4727,11 @@ class TestQtDesignEditor(unittest.TestCase):
         actions[0].trigger()
         self.assertEqual(design.project.shapes, shapes)
         self.assertIn("Select an object", design.status.text())
+        locked = (replace(shapes[0], locked=True), *shapes[1:])
+        design.commit_shapes(locked, (0,))
+        actions[0].trigger()
+        self.assertEqual(design.project.shapes, locked, "a locked object stays where it is")
+        self.assertIn("Unlock", design.status.text())
 
     def test_a_pdf_imports_into_design_at_true_size(self):
         try:

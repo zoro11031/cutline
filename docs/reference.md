@@ -280,8 +280,9 @@ Backup…** adds the designs from one.
 **File → Open…** (Ctrl+O) opens a Cutline design (`.scc-template`), a `.2mf`
 package, or artwork: SVG, DXF, Silhouette Studio `.studio3`, PDF, Ai, EPS or
 StencilCraft `.stencilcraft`. **File → Import…** adds the same files to the
-open design, and a drawing that brings several objects arrives as one group
-(Ungroup releases it). Files can also be dropped on the canvas. A PDF with several pages
+open design. A vector drawing that brings several objects arrives as one group,
+whatever layers they are on, and Ungroup releases it; a StencilCraft document
+keeps its own grouping. Files can also be dropped on the canvas. A PDF with several pages
 asks which page to use. **Open Recent** lists the last 10 designs.
 
 When Cutline imports an SVG it reports the scale it used. Check it: a file
