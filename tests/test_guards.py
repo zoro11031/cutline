@@ -14,12 +14,16 @@ These tests use fake transports to exercise failure paths without USB.
 """
 
 import dataclasses
+import pathlib
+import shutil
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
 from cutline import (calibration, cutters, editor_model, geometry, graphtec, job as job_mod, regmarks,
                          template, transport)
+from cutline import importer
 from cutline.graphtec import CutSettings, Step
 
 
@@ -31,15 +35,15 @@ class TestSeparateInsetGuard(unittest.TestCase):
                 job_mod.build(sheet="Letter", portrait=False, mark_insets_mm=insets)
         self.assertEqual(job_mod.build(sheet="Letter", portrait=False, mark_insets_mm=(10,) * 4).blocked, [])
         # A side at the paper edge passes this guard since 2026-12-10 (StencilCraft prints there),
-        # with the never-cut-tested warning. With Card Maker's marks, placed by their centre
+        # with the never-cut-tested warning. With Card Maker's marks, placed by their center
         # lines, half the line then lies off the paper, so the off-sheet check blocks the job;
         # with the Ls placed by their outer edge, as StencilCraft places them, it builds.
         edge = job_mod.build(sheet="Letter", portrait=False, mark_insets_mm=(10, 0, 10, 10))
-        self.assertTrue(any("never cut-tested" in w for w in edge.warnings))
+        self.assertTrue(any("have not been tested on a cutter" in w for w in edge.warnings))
         self.assertTrue(edge.blocked and all("falls off" in reason for reason in edge.blocked), edge.blocked)
         outer = job_mod.build(sheet="Letter", portrait=False, mark_insets_mm=(10, 0, 10, 10), mark_anchor=regmarks.OUTER)
         self.assertEqual(outer.blocked, [])
-        self.assertTrue(any("never cut-tested" in w for w in outer.warnings))
+        self.assertTrue(any("have not been tested on a cutter" in w for w in outer.warnings))
 
     def test_separate_insets_that_meet_across_the_page_are_refused(self):
         page = editor_model.Project(120, 120, (editor_model.Shape("Rectangle", 50, 50, 10, 10),))
@@ -497,7 +501,7 @@ class TestUntestedMarkGeometry(unittest.TestCase):
     """Marks outside what Cutline sent before 2026-12-10 are allowed, with a warning
     wherever the job is described, and never a refusal by themselves."""
 
-    WARNING = "never been cut-tested"
+    WARNING = "have not been tested on a cutter"
 
     def warned(self, plan):
         return any(self.WARNING in w for w in plan.warnings)
@@ -507,14 +511,14 @@ class TestUntestedMarkGeometry(unittest.TestCase):
         borderless = layout_presets.available()["scm-letter-standard-borderless"].options()
         for options in ({}, dict(sheet="A4"), borderless, dict(mark_inset_mm=3.5, portrait=True),
                         dict(mark_inset_mm=2.0, mark_thickness_mm=1.0), dict(mark_insets_mm=(10, 12, 10, 12)),
-                        dict(mark_thickness_mm=0.5, mark_length_mm=8), dict(mark_square_mm=5.0, mark_anchor="centre")):
+                        dict(mark_thickness_mm=0.5, mark_length_mm=8), dict(mark_square_mm=5.0, mark_anchor="center")):
             with self.subTest(options=options):
                 self.assertFalse(self.warned(job_mod.build(**options)))
 
     def test_each_new_value_warns(self):
         for options, phrase in ((dict(mark_inset_mm=0.0), "inset 0 mm"), (dict(mark_inset_mm=1.9), "inset 1.9 mm"),
-                                (dict(mark_thickness_mm=1.5), "line 1.5 mm"), (dict(mark_thickness_mm=1.05), "line 1.05 mm"),
-                                (dict(mark_square_mm=6.0), "square 6 mm"),
+                                (dict(mark_thickness_mm=1.5), "1.5 mm lines"), (dict(mark_thickness_mm=1.05), "1.05 mm lines"),
+                                (dict(mark_square_mm=6.0), "6 mm square"),
                                 (dict(mark_anchor=regmarks.OUTER), "outer edge"),
                                 (dict(mark_insets_mm=(10, 1, 10, 10)), "inset 1 mm")):
             with self.subTest(options=options):
@@ -522,14 +526,13 @@ class TestUntestedMarkGeometry(unittest.TestCase):
                 warning = next(w for w in plan.warnings if self.WARNING in w)
                 self.assertIn(phrase, warning)
                 self.assertIn("Test Registration", warning)
-                self.assertIn("square's size", warning)
 
-    def test_it_says_what_this_cutter_is_told(self):
+    def test_a_cutter_not_told_the_marks_shape_says_so(self):
         options = dict(mark_thickness_mm=1.5, mark_length_mm=8)
         cameo4 = next(w for w in job_mod.build(**options).warnings if self.WARNING in w)
-        self.assertIn("is told the 8 mm arm and 1.5 mm line", cameo4)
+        self.assertNotIn("scans for", cameo4, "a Cameo 4 is told the arm and line")
         cameo3 = next(w for w in job_mod.build(cutter="Silhouette Cameo 3", **options).warnings if self.WARNING in w)
-        self.assertIn("reference 20 mm arm and 0.5 mm line", cameo3)
+        self.assertIn("scans for 20 mm arms and 0.5 mm lines", cameo3)
 
     def test_it_never_blocks_a_job_by_itself(self):
         from pathlib import Path
@@ -540,8 +543,6 @@ class TestUntestedMarkGeometry(unittest.TestCase):
         self.assertEqual(plan.blocked, [])
 
     def test_unregistered_jobs_do_not_warn(self):
-        """PASSES ON BASE: the half that must stay quiet, and the base never warns. It fails
-        when the warning is given with registration off."""
         self.assertFalse(self.warned(job_mod.build(mark_thickness_mm=1.5, registration=False)))
 
     def test_the_command_line_summary_shows_it(self):
@@ -604,7 +605,7 @@ class TestMarkLimitRefusal(unittest.TestCase):
                                        "--mark-length", "8"]), 0)
         said = "\n".join(str(call.args[0]) for call in say.call_args_list if call.args)
         self.assertIn("inset 45 mm", said)
-        self.assertIn("never been cut-tested", said)
+        self.assertIn("have not been tested on a cutter", said)
 
 
 class TestDryRunEndsOnItsWarnings(unittest.TestCase):
@@ -666,12 +667,13 @@ class TestApplyKerfWidth(unittest.TestCase):
         code, said = self.said("--apply-kerf", "-1")
         self.assertEqual(code, 1)
         self.assertIn("kerf width must be from 0 to 10 mm", said)
-        self.assertNotIn("Kerf compensation applied", said)
+        self.assertNotIn("compensated for kerf", said)
 
     def test_a_zero_width_says_it_was_asked_for(self):
         _code, said = self.said("--apply-kerf", "0")
         self.assertIn("The document's kerf of 0.2 mm is not applied: a kerf of 0 was asked for.", said)
         self.assertNotIn("Kerf compensation applied", said)
+        self.assertNotIn("compensated for kerf", said)
 
 
 class TestStencilCraftSaveNotes(unittest.TestCase):
@@ -692,7 +694,8 @@ class TestStencilCraftSaveNotes(unittest.TestCase):
                 (dict(mat=next(iter(graphtec.MATS))), "cutting mat")):
             with self.subTest(phrase):
                 notes = self.notes(dataclasses.replace(plain, **change))
-                self.assertTrue(any(phrase in note and "not written" in note for note in notes), notes)
+                self.assertTrue(any(phrase in note and ("not saved" in note or "saved as solid" in note) for note in notes),
+                        notes)
 
     def test_a_design_stencilcraft_holds_whole_saves_without_a_note(self):
         """PASSES ON BASE: the half that must stay quiet; the base says nothing either way. It
@@ -748,7 +751,7 @@ class TestUnopenableProjectGuard(unittest.TestCase):
         features = Path(__file__).resolve().parent / "fixtures" / "stencilcraft" / "oracle" / "features.stencilcraft"
         with mock.patch.object(editor_model, "MAX_EXTRA_CHARS", 64):
             _project, notes = stencilcraft.to_project(features)
-        self.assertIn("saved as a .stencilcraft document, not as a Cutline project", notes)
+        self.assertIn("too large to save as a Cutline design", notes)
         _project, notes = stencilcraft.to_project(features)
         self.assertNotIn("not as a Cutline project", notes)
 
@@ -771,8 +774,8 @@ class TestHiddenContoursAreCounted(unittest.TestCase):
 
     def test_a_hidden_contour_is_counted_where_it_is_left_out(self):
         warnings, notes = self.opened([1, 9])         # 9 names no contour, so it removes nothing
-        self.assertIn("1 contour StencilCraft hides (hidden_contours) left out.", warnings)
-        self.assertIn("1 contour StencilCraft hides (hidden_contours) left out of Design", notes)
+        self.assertIn("1 hidden contour not cut.", warnings)
+        self.assertIn("1 hidden contour left out.", notes)
 
     def test_nothing_hidden_nothing_counted(self):
         """PASSES ON BASE: the half that must stay quiet. It fails when the count is given for
@@ -826,7 +829,7 @@ class TestVerifierLiveness(unittest.TestCase):
 
         A mock returning no rows would look like a run where none of the
         checks exist, and every probe would be skipped as inapplicable
-        rather than reported - which is the correct behaviour for an
+        rather than reported - which is the correct behavior for an
         unregistered job and the wrong answer here.
         """
         _, rows = self.verify.expectations_met(
@@ -877,7 +880,7 @@ class TestVerifierLiveness(unittest.TestCase):
                               f"{label!r} was rejected by {failed} instead")
 
     def test_a_probe_caught_by_the_wrong_check_is_reported(self):
-        # Synthesise the shape: rejected, but never by the named check.
+        # Synthesize the shape: rejected, but never by the named check.
         import unittest.mock as mock
         Row = self.verify.Row
         # Every real check present and passing, plus one unrelated failure:
@@ -893,7 +896,7 @@ class TestVerifierLiveness(unittest.TestCase):
     def test_the_position_probe_keeps_the_card_closed_and_its_size(self):
         # If it did not, it would be caught by closure or size instead.
         broken = self.verify._corrupt_position(self.job.stream)
-        d = self.verify.decode(broken)
+        d = self.verify.decode(broken).trimmed()   # Software Overcut's leads off, as the verifier judges it
         self.assertEqual(len(d.closed_paths), len(d.paths))
         for box in d.path_bboxes():
             self.assertAlmostEqual(box.w, 63.0, delta=0.1)
@@ -901,8 +904,8 @@ class TestVerifierLiveness(unittest.TestCase):
 
     def test_the_size_probe_keeps_the_card_closed_and_its_origin(self):
         broken = self.verify._corrupt_size(self.job.stream)
-        clean = self.verify.decode(self.job.stream).path_bboxes()[0]
-        d = self.verify.decode(broken)
+        clean = self.verify.decode(self.job.stream).trimmed().path_bboxes()[0]
+        d = self.verify.decode(broken).trimmed()
         self.assertEqual(len(d.closed_paths), len(d.paths))
         grown = d.path_bboxes()[0]
         self.assertAlmostEqual(grown.x, clean.x, delta=0.01)
@@ -1054,6 +1057,27 @@ class TestLockedObjectGuard(unittest.TestCase):
         self.assertEqual(out, shapes)
 
 
+class TestLayerDropGuard(unittest.TestCase):
+    """Objects dragged in the Layers panel never land on a hidden or locked layer."""
+
+    def test_drop_onto_hidden_or_locked_layer_fires_and_open_layer_passes(self):
+        from cutline import editor_model
+        from dataclasses import replace
+        shapes = (editor_model.Shape("Rectangle", 10, 10, 40, 30, layer="Open"),
+                  editor_model.Shape("Ellipse", 70, 10, 30, 30, layer="Shut"))
+        project = editor_model.Project(279.4, 215.9, shapes, layers=(
+            editor_model.Layer("Open"), editor_model.Layer("Shut", locked=True), editor_model.Layer("Off", visible=False)))
+        for target in ("Shut", "Off"):
+            with self.subTest(target=target), self.assertRaisesRegex(ValueError, "locked|hidden"):
+                editor_model.drop_objects(project, (0,), target)
+        moved, _ = editor_model.drop_objects(project, (1,), "Open")
+        self.assertEqual(moved.shapes[0].layer, "Open")
+        self.assertEqual(moved.shapes[1].layer, "Open")
+        unlocked = replace(project, layers=(editor_model.Layer("Open"), editor_model.Layer("Shut"),
+                                            editor_model.Layer("Off", visible=False)))
+        self.assertEqual(editor_model.drop_objects(unlocked, (0,), "Shut")[0].shapes[1].layer, "Shut")
+
+
 class TestStencilCraftImportGuards(unittest.TestCase):
     """Firing cases for the StencilCraft reader's refusals: a newer format and an oversized file."""
 
@@ -1070,7 +1094,7 @@ class TestStencilCraftImportGuards(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             newer = pathlib.Path(folder, "newer.stencilcraft")
             newer.write_text(json.dumps(doc))
-            with self.assertRaisesRegex(importer.ImportError_, "format version 3, newer than the version 2"):
+            with self.assertRaisesRegex(importer.ImportError_, "newer format, version 3"):
                 importer.load(newer)
         with mock.patch.object(stencilcraft, "MAX_BYTES", starter.stat().st_size - 1), \
                 self.assertRaisesRegex(importer.ImportError_, "size limit"):
@@ -1132,7 +1156,7 @@ class TestStencilCraftHostileInput(unittest.TestCase):
             with self.subTest(overrides=overrides):
                 project, notes = stencilcraft.to_project(target)
                 self.assertEqual(project.layers[0].overrides, used)
-                self.assertEqual("were not valid and not used" in notes, not used)
+                self.assertEqual("are not valid and were not used" in notes, not used)
                 self.assertEqual(stencilcraft.layer_project(target).layers[0].overrides, used)
 
     def test_a_text_whose_text_is_not_a_string_opens_as_its_outline_with_a_note(self):
@@ -1167,14 +1191,16 @@ class TestStencilCraftHostileInput(unittest.TestCase):
             return [{"MoveTo": {"x": x0, "y": y0}}, {"LineTo": {"x": x1, "y": y0}}, {"LineTo": {"x": x1, "y": y1}},
                     {"LineTo": {"x": x0, "y": y1}}, "ClosePath"]
         # A 50 mm ring with a hole and an open line: 0.08 mm high, its closed contours cannot be one
-        # compound path (Design's 0.1 mm), and a kerf would grow the hole; 8 mm high, they can.
-        for high, named in ((0.08, True), (8.0, False)):
+        # compound path (Design's 0.1 mm), and the document's kerf would grow the hole; 8 mm high,
+        # they can. Without a kerf that applies, there is nothing to say.
+        for high, applies, named in ((0.08, True, True), (8.0, True, False), (0.08, False, False)):
             doc = self.fresh()
+            doc["kerf"] = {"width_mm": 0.2, "apply_to_exports": applies}
             doc["shapes"][0]["path"] = (ring(10, 10, 60, 10 + high) + ring(20, 10 + high / 4, 40, 10 + high * 3 / 4)
                                         + [{"MoveTo": {"x": 10, "y": 30}}, {"LineTo": {"x": 20, "y": 30}}])
-            with self.subTest(high=high):
+            with self.subTest(high=high, applies=applies):
                 _project, notes = stencilcraft.to_project(self.write(doc))
-                self.assertEqual("too small for one compound path" in notes, named)
+                self.assertEqual("holes under 0.1 mm across" in notes, named)
 
     def test_cutline_s_list_of_operations_it_hid_is_used_only_where_it_checks_out(self):
         from cutline import stencilcraft
@@ -1267,13 +1293,13 @@ class TestPhase1SafetyGuards(unittest.TestCase):
         self.assertTrue(any("mark" in b.lower() for b in j_hit.blocked), j_hit.blocked)
 
         # Grouped send: pen + blade attaches weed border to blade group; pen-only refuses.
-        two_colour = importer.load_svg(StringIO(
+        two_color = importer.load_svg(StringIO(
             '<svg xmlns="http://www.w3.org/2000/svg" width="279.4mm" height="215.9mm" '
             'viewBox="0 0 279.4 215.9">'
             '<rect x="50" y="50" width="30" height="30" stroke="#0000ff" fill="none"/>'
             '<rect x="100" y="50" width="30" height="30" stroke="#ff0000" fill="none"/></svg>'))
         j_ok = job_mod.build(
-            preset_name="Plain paper test", imported=two_colour, weed_border_mm=3.0,
+            preset_name="Plain paper test", imported=two_color, weed_border_mm=3.0,
             send_mode="line",
             assignments=(
                 actions.Assignment("#ff0000", "Plain paper test", holder=1),
@@ -1285,7 +1311,7 @@ class TestPhase1SafetyGuards(unittest.TestCase):
 
         with self.assertRaisesRegex(ValueError, "cutting blade"):
             job_mod.build(
-                preset_name="Plain paper test", imported=two_colour, weed_border_mm=3.0,
+                preset_name="Plain paper test", imported=two_color, weed_border_mm=3.0,
                 send_mode="line",
                 assignments=(
                     actions.Assignment("#0000ff", "Silhouette Sketch Pen", holder=2),
@@ -1552,8 +1578,6 @@ class TestPhase2SecurityAndStabilityGuards(unittest.TestCase):
                 sheet.render("sample.pdf")
 
     def test_sheet_ink_blobs_has_no_pillow_deprecation_warning(self):
-        """PASSES ON BASE: the old Image.getdata() call warns only in Pillow releases newer than the
-        one CI installs. It guards upstream's replacement (3c3d40d) against those."""
         import warnings
         from PIL import Image
         from cutline import geometry, sheet
@@ -1605,8 +1629,6 @@ class TestPhase2SecurityAndStabilityGuards(unittest.TestCase):
             self.assertEqual(len(library.list_entries(lib_dir)), 2)
 
     def test_config_atomic_utf8_and_concurrent_saves(self):
-        """PASSES ON BASE: the pre-merge config writes in place with no temp file, so ten concurrent
-        saves leave nothing this can catch. It guards upstream's locked, atomic save (3c3d40d)."""
         import pathlib
         import tempfile
         import threading
@@ -1634,7 +1656,7 @@ class TestPhase2SecurityAndStabilityGuards(unittest.TestCase):
                 loaded = config.load_settings()
                 self.assertIn("cut_offset_mm", loaded)
 
-    def test_qt_update_checked_ignores_cancelled_dialog(self):
+    def test_qt_update_checked_ignores_canceled_dialog(self):
         try:
             from PySide6.QtWidgets import QApplication, QMainWindow
             from cutline import qt_update, windows_update
@@ -1646,7 +1668,7 @@ class TestPhase2SecurityAndStabilityGuards(unittest.TestCase):
         parent.tasks = type("_Tasks", (), {"run": staticmethod(lambda *a: None)})()
         dlg = qt_update.UpdateDialog(parent)
         dlg.status.setText("Checking…")
-        dlg.cancelled.set()
+        dlg.canceled.set()
         release = windows_update.Update("9.9.9", "Cutline-9.9.9-Setup.exe", 1024, "0" * 64)
         dlg.checked(release, None)
         self.assertIsNone(dlg.update_release)
@@ -1654,3 +1676,266 @@ class TestPhase2SecurityAndStabilityGuards(unittest.TestCase):
         dlg.close()
         parent.close()
         app.processEvents()
+
+
+class TestPackageMaterialProvenance(unittest.TestCase):
+    """A .2mf material claiming "measured" must not arrive measured: that origin
+    silences the untested-material warning, and the cut was not checked here."""
+
+    def setUp(self):
+        import shutil
+        import tempfile
+        from pathlib import Path
+        from cutline import presets
+        self.folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.folder)
+        patcher = mock.patch.object(presets, "user_dir", return_value=self.folder / "presets")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.studio3 = (Path(__file__).parent / "fixtures" / "studio3" / "letter-catan-v2.studio3").read_bytes()
+        self.claimed = presets.Preset("Glossy vinyl", "Settings you saved.", "measured",
+                                      dict(force=9, speed=5, passes=1, depth=1, blade_diameter_mm=0.9),
+                                      "Clean cut checked.")
+
+    def install(self, material):
+        from cutline import twomf
+        path = self.folder / "deck.2mf"
+        twomf.write(path, self.studio3, (material,), material.name)
+        return twomf.install(twomf.read(path), source="deck")
+
+    def test_a_measured_claim_from_a_package_is_saved_as_derived(self):
+        from cutline import presets
+        saved = presets.get(self.install(self.claimed))
+        self.assertEqual(saved.origin, "derived")
+        self.assertTrue(saved.note.startswith("Added from a .2mf package. Not cut on this machine."))
+        self.assertEqual(saved.cut_settings(), self.claimed.cut_settings())
+
+    def test_a_matching_material_measured_here_is_reused_and_stays_measured(self):
+        from cutline import presets
+        presets.save(self.claimed)
+        name = self.install(self.claimed)
+        self.assertEqual(name, "Glossy vinyl")
+        self.assertEqual(presets.get(name).origin, "measured")
+
+
+class TestStudio3ExportRefusals(unittest.TestCase):
+    """What a .studio3 cannot hold yet is refused by name, never written approximately; what it can hold goes."""
+
+    def project(self, *shapes, **changes):
+        return editor_model.Project(279.4, 215.9, shapes, **changes)
+
+    def test_score_is_refused(self):
+        from cutline import studio3_export
+        with self.assertRaisesRegex(studio3_export.ExportError, "Score"):
+            studio3_export.document(self.project(editor_model.Shape("Rectangle", 20, 20, 30, 30, action="Score")))
+
+    def test_a_line_color_both_cut_and_not_cut_is_refused(self):
+        from cutline import studio3_export
+        with self.assertRaisesRegex(studio3_export.ExportError, "#ff0000 are cut and not cut"):
+            studio3_export.document(self.project(
+                editor_model.Shape("Rectangle", 20, 20, 30, 30, stroke="#ff0000"),
+                editor_model.Shape("Rectangle", 80, 20, 30, 30, stroke="#ff0000", action="None")))
+
+    def test_an_object_above_or_left_of_the_page_is_refused(self):
+        from cutline import studio3_export
+        with self.assertRaisesRegex(studio3_export.ExportError, "above or left of the page"):
+            studio3_export.document(self.project(editor_model.Shape("Rectangle", -5, 20, 30, 30)))
+
+    def test_a_mat_studio_files_cannot_hold_is_refused(self):
+        from cutline import studio3_export
+        with self.assertRaisesRegex(studio3_export.ExportError, "cannot be saved in a .studio3"):
+            studio3_export.document(self.project(editor_model.Shape("Rectangle", 20, 20, 30, 30),
+                                                 mat="cameo-plus-15x15"))
+
+    def test_a_plain_design_is_written(self):
+        from cutline import studio3_export
+        data, _ = studio3_export.document(self.project(
+            editor_model.Shape("Rectangle", 20, 20, 30, 30, stroke="#ff0000"),
+            editor_model.Shape("Rectangle", 80, 20, 30, 30, stroke="#0000ff", action="None")))
+        self.assertTrue(data.startswith(b"silhouette05;"))
+
+
+class TestPackageMaterialRanges(unittest.TestCase):
+    """A .2mf material with a value no cutter takes is refused on open, naming the field; one in range opens."""
+
+    def setUp(self):
+        import shutil
+        import tempfile
+        from pathlib import Path
+        self.folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.folder)
+        self.studio3 = (Path(__file__).parent / "fixtures" / "studio3" / "letter-catan-v2.studio3").read_bytes()
+
+    def package(self, **settings):
+        from cutline import presets, twomf
+        path = self.folder / "deck.2mf"
+        material = presets.Preset("Packed", "", "derived", dict(dict(force=9, speed=5, passes=1), **settings))
+        twomf.write(path, self.studio3, (material,), material.name)
+        return twomf.read(path)
+
+    def test_force_beyond_every_cutter_is_refused(self):
+        from cutline import twomf
+        with self.assertRaisesRegex(twomf.TwoMFError, "unusable value for force: 99"):
+            self.package(force=99)
+
+    def test_an_unknown_path_order_is_refused(self):
+        from cutline import twomf
+        with self.assertRaisesRegex(twomf.TwoMFError, "unusable value for path_order"):
+            self.package(path_order="sideways")
+
+    def test_values_a_cutter_takes_open(self):
+        self.assertEqual(self.package(force=40, speed=30, passes=50).materials[0].settings["force"], 40)
+
+
+class TestUnknownNamesInTheCli(unittest.TestCase):
+    """An unknown card, cutter or preset is a typing mistake, not a crash."""
+
+    def run_cli(self, *argv):
+        import contextlib
+        import io
+        import tempfile
+        from cutline import cli
+        printed = io.StringIO()
+        with tempfile.TemporaryDirectory() as out, contextlib.redirect_stderr(printed), \
+                mock.patch.object(cli, "_console", None):
+            argv = [a.replace("{out}", out) for a in argv]
+            with self.assertRaises(SystemExit) as ctx:
+                cli.main(list(argv))
+        return ctx.exception.code, printed.getvalue()
+
+    def test_unknown_names_end_in_a_message(self):
+        cases = (
+            (("template", "--card", "foo", "--out", "{out}"), "unknown card size 'foo'"),
+            (("cut", "--dry-run", "--preset", "nosuch"), "unknown preset 'nosuch'"),
+            (("testcut", "--dry-run", "--cutter", "nosuch"), "unknown cutter 'nosuch'"),
+            (("testcut", "--dry-run", "--preset", "nosuch"), "unknown preset 'nosuch'"),
+        )
+        for argv, message in cases:
+            with self.subTest(argv=argv):
+                code, printed = self.run_cli(*argv)
+                self.assertEqual(code, 1)
+                self.assertIn(f"x {message}", printed)
+
+    def test_the_lookup_error_reads_without_quotes(self):
+        with self.assertRaises(ValueError) as ctx:
+            graphtec.device_by_name("nosuch")
+        self.assertIsInstance(ctx.exception, KeyError)
+        self.assertTrue(str(ctx.exception).startswith("unknown cutter 'nosuch'"))
+
+
+class TestSkippedPresetIsLogged(unittest.TestCase):
+    def test_an_unreadable_preset_file_is_logged(self):
+        import pathlib
+        import tempfile
+        from cutline import presets
+        with tempfile.TemporaryDirectory() as folder:
+            folder = pathlib.Path(folder)
+            (folder / "broken.json").write_text("{not json")
+            (folder / "list.json").write_text("[1]")
+            with self.assertLogs("cutline.presets", "WARNING") as logged:
+                self.assertEqual(list(presets._read_presets(folder)), [])
+        self.assertEqual(len(logged.records), 2)
+
+
+class TestRunWhenReady(unittest.TestCase):
+    def link(self, state, can_read=True):
+        return mock.Mock(can_read=can_read, **{"status.return_value": state, "run.return_value": 7})
+
+    def test_a_cutter_that_is_not_ready_is_refused_before_anything_is_sent(self):
+        for state, words in (("unloaded", "no media is loaded"), ("moving", "busy"), ("paused", r"not ready \(paused\)")):
+            with self.subTest(state=state):
+                link = self.link(state)
+                with self.assertRaisesRegex(transport.TransportError, words):
+                    transport.run_when_ready(link, ())
+                link.run.assert_not_called()
+
+    def test_a_ready_or_write_only_cutter_runs(self):
+        self.assertEqual(transport.run_when_ready(self.link("ready"), (), wait_done=True), 7)
+        write_only = self.link("unknown", can_read=False)
+        transport.run_when_ready(write_only, (), wait_done=True)
+        write_only.status.assert_not_called()
+        write_only.run.assert_called_once_with(())
+
+
+class TestLayerPauseNeedsControl(unittest.TestCase):
+    """A planned pause can only be honored by a sender that can stop and resume."""
+
+    def steps(self):
+        return (graphtec.Step("write", b"A\x03"), graphtec.Step("pause", note="Paused after cut group 1."),
+                graphtec.Step("write", b"B\x03"))
+
+    def test_a_job_with_a_pause_and_no_control_is_refused_before_any_write(self):
+        fake = FakeTransport()
+        with self.assertRaisesRegex(transport.TransportError, "pauses after a layer"):
+            fake.run(self.steps())
+        self.assertFalse(fake.written)
+
+    def test_a_job_without_a_pause_runs_without_control(self):
+        fake = FakeTransport()
+        fake.run((graphtec.Step("write", b"A\x03"),))
+        self.assertTrue(fake.written)
+
+
+class TestStudio3MarkRefusals(unittest.TestCase):
+    """Registration marks Cutline cannot reproduce are refused by name, never cut against default marks."""
+
+    SAVE = pathlib.Path(__file__).parent / "fixtures" / "studio3" / "studio5-registration" / \
+        "separate-insets-with-rectangle.studio3"
+
+    def patched(self, offset, value):
+        from cutline import studio3_paths
+        data = bytearray(self.SAVE.read_bytes())
+        data[studio3_paths._page_block(bytes(data))[0] + offset] = value
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder)
+        path = pathlib.Path(folder, "patched.studio3")
+        path.write_bytes(bytes(data))
+        return importer.load(path)
+
+    def test_inverted_marks_block_a_registered_job(self):
+        from cutline import studio3_paths
+        art = self.patched(studio3_paths.PAGE_INVERTED, 1)
+        blocked = job_mod.build(imported=art, sheet="letter", portrait=False, use_document_page=True).blocked
+        self.assertTrue(any("set to Inverted" in reason for reason in blocked))
+
+    def test_an_unseen_mark_kind_blocks_a_registered_job(self):
+        from cutline import studio3_paths
+        art = self.patched(studio3_paths.REG_KIND, 2)
+        blocked = job_mod.build(imported=art, sheet="letter", portrait=False, use_document_page=True).blocked
+        self.assertTrue(any("can't be read" in reason for reason in blocked))
+
+    def test_default_marks_are_not_blocked(self):
+        art = importer.load(self.SAVE)
+        self.assertFalse(job_mod.build(imported=art, sheet="letter", portrait=False, use_document_page=True).blocked)
+
+
+class TestSoftwareOvercutNoticeForOlderPresets(unittest.TestCase):
+    """A preset saved before Software Overcut existed now cuts with it on; the job says so."""
+
+    def setUp(self):
+        from cutline import presets
+        self.presets = presets
+        self.folder = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.folder)
+        patcher = mock.patch.object(presets, "user_dir", return_value=self.folder / "presets")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        presets.save(presets.Preset("Old card", "Settings you saved.", "derived",
+                                    dict(force=20, speed=3, passes=1, depth=3, blade_diameter_mm=0.9)))
+
+    def notices(self, **options):
+        built = job_mod.build(sheet="Letter", portrait=False, preset_name="Old card", **options)
+        return [w for w in built.warnings if "Software Overcut is now on" in w]
+
+    def test_an_older_preset_with_software_overcut_on_is_reported(self):
+        self.assertEqual(len(self.notices()), 1)
+
+    def test_turning_it_off_or_saving_the_choice_silences_the_notice(self):
+        self.assertEqual(self.notices(blade_options={"software_overcut": False}), [])
+        self.presets.save_blade_settings("Old card", force=20, speed=3, depth=3, passes=1,
+                                         blade_options={"software_overcut": True})
+        self.assertFalse(self.presets.predates_software_overcut("Old card"))
+        self.assertEqual(self.notices(), [])
+
+    def test_bundled_presets_are_not_reported(self):
+        self.assertFalse(self.presets.predates_software_overcut(self.presets.STARTING_NAME))

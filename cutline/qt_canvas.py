@@ -117,7 +117,7 @@ class SheetView(QGraphicsView):
         self.setAccessibleName("Sheet preview")
 
     def actual_percent(self):
-        """100% is actual size: scene units are millimetres."""
+        """100% is actual size: scene units are millimeters."""
         return zoom_percent(self.transform().m11(), self.logicalDpiX())
 
     def fit(self):
@@ -257,7 +257,7 @@ def _screen_pen(color, width, dashed=False):
 
 def draw_tool_marker(painter, x, y, pixel, cutting, width=2):
     """The tool at (x, y): a crosshair in a circle while the blade is down, a triangle pointing up while it is lifted.
-    Shape as well as colour, so it reads without colour vision. The sheet and the legend draw the same one."""
+    Shape as well as color, so it reads without color vision. The sheet and the legend draw the same one."""
     painter.setBrush(QColor(255, 255, 255, 190))
     if cutting:
         painter.setPen(_screen_pen(toolpath_preview.HEAD_COLOR, width))
@@ -493,7 +493,7 @@ class Preview(SheetView):
         self.render_sheet()
 
     def set_toolpath_style(self, color_by, travel):
-        # Another colour mode has other paths: they all start shown. Travel keeps its setting.
+        # Another color mode has other paths: they all start shown. Travel keeps its setting.
         kept = self.toolpath_hidden - {"travel"} if color_by == self.toolpath_color else set()
         self.toolpath_color, self.toolpath_hidden = color_by, kept | (set() if travel else {"travel"})
         self.render_sheet()
@@ -504,10 +504,10 @@ class Preview(SheetView):
             self.toolpath_item.update()
 
     def toolpath_legend(self):
-        """What the colours mean, and that a blocked job is blocked: (colour, label, style, key) rows."""
+        """What the colors mean, and that a blocked job is blocked: (color, label, style, key) rows."""
         if self.toolpath_item is None:
             return ()
-        # The cut colours say nothing of the checks, so the legend does.
+        # The cut colors say nothing of the checks, so the legend does.
         blocked = ((("#b55713" if self.colorblind else "#ae3332", toolpath_preview.BLOCKED_LABEL, self.colorblind, None),)
                    if self.job.blocked else ())
         return blocked + self.toolpath_item.legend
@@ -720,7 +720,7 @@ class Preview(SheetView):
 
 
 class ToolPathBar(QWidget):
-    """Play, scrub and colour the Tool Path view of a Preview."""
+    """Play, scrub and color the Tool Path view of a Preview."""
 
     STEPS = 1000
 

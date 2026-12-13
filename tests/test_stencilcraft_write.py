@@ -19,6 +19,7 @@ from unittest import mock
 
 from cutline import actions, cli, editor_model, importer, job, presets, stencilcraft, twomf
 from cutline.importer import ImportError_, parse_path_d
+from tests.exact_cuts import without_software_overcut
 
 FIXTURES = pathlib.Path(__file__).resolve().parent / "fixtures" / "stencilcraft"
 ORACLE = FIXTURES / "oracle"
@@ -118,7 +119,7 @@ class TestWriting(Scratch):
         doc, _ = self.written(editor_model.Project(100, 100, (S("Ellipse", 10, 20, 60, 40),)))
         path = doc["shapes"][0]["path"]
         ends = [path[0]["MoveTo"]] + [e["CurveTo"][2] for e in path[1:5]]
-        # Centre (40,40), radii 30 and 20.
+        # Center (40,40), radii 30 and 20.
         self.assertEqual([(p["x"], p["y"]) for p in ends], [(70, 40), (40, 60), (10, 40), (40, 20), (70, 40)])
         for x, y in contours(path)[0][0]:
             # The four-cubic circle is within 0.03 % of the radius.
@@ -135,7 +136,7 @@ class TestWriting(Scratch):
             {"CurveTo": [{"x": 30.0, "y": -10.0}, {"x": 40.0, "y": 20.0}, {"x": 40.0, "y": 20.0}]}])
         turned = dataclasses.replace(shape, rotation=90)
         doc, _ = self.written(editor_model.Project(100, 100, (turned,)))
-        # A quarter turn about the centre (20,10): (x, y) -> (30 - y, x - 10).
+        # A quarter turn about the center (20,10): (x, y) -> (30 - y, x - 10).
         self.assertEqual(doc["shapes"][0]["path"][0], {"MoveTo": {"x": 10.0, "y": -10.0}})
         self.assertEqual(doc["shapes"][0]["path"][1]["CurveTo"][1], {"x": 40.0, "y": 0.0})
 
@@ -250,6 +251,7 @@ class TestRoundTrip(Scratch):
 
 class TestPackage(Scratch):
     def setUp(self):
+        without_software_overcut(self)
         super().setUp()
         patcher = mock.patch.object(presets, "user_dir", return_value=self.folder / "presets")
         patcher.start()

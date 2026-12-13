@@ -35,6 +35,32 @@ for family in FAMILIES:
 SCAN_LABEL = "Scan for Cutters"
 SCANNING_TEXT = "Scanning for cutters…"
 NOT_DETECTED_TEXT = "Cutter did not respond. Turn it on, then scan for cutters again."
+
+
+def read_status(cutter, *, firmware=False):
+    """(device, status line, tool codes, stored calibration or None) from an
+    open link. The status line names the cutter and its state, and the
+    firmware version when *firmware* is true."""
+    from . import calibration
+    status, codes = cutter.status_and_tools()
+    text = f"{cutter.device.name} · {status}" + (f" · {cutter.firmware_version()}" if firmware else "")
+    cal = None
+    if cutter.can_read and cutter.device is not None and calibration.can_calibrate(cutter.device):
+        try:
+            cal = calibration.read(cutter)
+        except (transport.TransportError, ValueError):
+            cal = None
+    return cutter.device, text, codes, cal
+
+
+def status_failure_text(error):
+    """The status line when reading the cutter failed."""
+    from . import linux_usb
+    if isinstance(error, transport.UsbPermissionError):
+        return linux_usb.BLOCKED_STATUS_TEXT
+    if isinstance(error, transport.NotFound):
+        return NOT_DETECTED_TEXT
+    return f"Could not read cutter status. {error}"
 # On Linux a scan also finds and pairs Bluetooth cutters; elsewhere they are
 # paired in the system's settings first.
 NO_CUTTER_TEXT = ("No cutter found. Turn the cutter on and connect it by USB, or turn on its "
@@ -148,8 +174,8 @@ def _drop_held():
     if _held is not None:
         try:
             _held[1].close()
-        except Exception:
-            pass
+        except Exception as exc:
+            _log.warning("closing the held link failed: %s", exc)
         _held = None
 
 
@@ -276,12 +302,11 @@ def wireless_choices(search=False):
         records = ble.discover()
     except transport.TransportError:
         records = ()
-    paired = {record.identifier: record for record in rfcomm.paired_candidates()
-              if record.catalog_name}
+    paired_records, connected_records = rfcomm.paired_by_connection()
+    paired = {record.identifier: record for record in paired_records if record.catalog_name}
     name_key = lambda name: (name or "").strip().casefold()
     le_names = {name_key(name) for _, name in records}
-    connected = {record.identifier: record for record in rfcomm.paired_candidates(connected=True)
-                 if record.catalog_name}
+    connected = {record.identifier: record for record in connected_records if record.catalog_name}
     known_names = {name_key(record.name) for record in paired.values()}
     le_cutters = {name_key(name) for _, name in records
                   if bluetooth.advertised_model(name or "") is not None}

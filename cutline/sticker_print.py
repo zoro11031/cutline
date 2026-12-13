@@ -7,10 +7,10 @@ from pathlib import Path
 import tempfile
 import zipfile
 
-from . import bundle, editor_model, job, regmarks, sticker_assets, sticker_pdf, template, vector_regions
+from . import bundle, editor_model, geometry, job, regmarks, sticker_assets, sticker_pdf, template, vector_regions
 
 _DPI = 300
-_SCALE = _DPI / 25.4
+_SCALE = _DPI / geometry.MM_PER_INCH
 _BLEED_SAMPLES = sorted(((x, y) for y in range(-3, 4) for x in range(-3, 4)),
                         key=lambda offset: offset[0] ** 2 + offset[1] ** 2)
 
@@ -66,12 +66,12 @@ def _extend_color(image, cut, outer):
                              if 0 <= x + dx < width and 0 <= y + dy < height), key=lambda pixel: pixel[3])
             if color[3]:
                 pending.append((x, y, color))
-    neighbours = ((-1, 0), (0, -1), (1, 0), (0, 1), (-1, -1), (1, -1), (1, 1), (-1, 1))
+    neighbors = ((-1, 0), (0, -1), (1, 0), (0, 1), (-1, -1), (1, -1), (1, 1), (-1, 1))
     for x, y, color in pending:
         original[x, y] = color
     while pending:
         x, y, color = pending.popleft()
-        for dx, dy in neighbours:
+        for dx, dy in neighbors:
             a, b = x + dx, y + dy
             if 0 <= a < width and 0 <= b < height and fringe[a, b]:
                 original[a, b] = color
@@ -120,7 +120,7 @@ def stamp(shape):
 
 def prints(shape):
     """What the print sheet carries, as Studio prints it: placed images, and
-    closed shapes with a fill colour."""
+    closed shapes with a fill color."""
     if not shape.visible:
         return False
     if shape.sticker:
@@ -131,8 +131,8 @@ def prints(shape):
 
 def fill_paint(shape, size, origin):
     """The fill as an RGB image of `size` pixels whose top-left is at `origin`
-    (mm): a plain colour, Studio's linear gradient from the fill colour to
-    the end colour at an angle (0° runs left to right), or a pattern tiled
+    (mm): a plain color, Studio's linear gradient from the fill color to
+    the end color at an angle (0° runs left to right), or a pattern tiled
     from the shape's top-left corner."""
     Image = sticker_assets.pillow()
     if shape.pattern:
@@ -149,8 +149,8 @@ def fill_paint(shape, size, origin):
     start = tuple(int(shape.fill[i:i + 2], 16) for i in (1, 3, 5))
     if not shape.gradient:
         return Image.new("RGBA", size, (*start, 255))
-    colour, angle = shape.gradient
-    end = tuple(int(colour[i:i + 2], 16) for i in (1, 3, 5))
+    color, angle = shape.gradient
+    end = tuple(int(color[i:i + 2], 16) for i in (1, 3, 5))
     cos, sin = math.cos(math.radians(angle)), math.sin(math.radians(angle))
     corners = [x * cos + y * sin for x in (0, size[0]) for y in (0, size[1])]
     low, span = min(corners), max(max(corners) - min(corners), 1e-9)
@@ -189,10 +189,10 @@ def stamp_fill(shape):
 
 def stamp_shadow(placed, shadow):
     """Studio's Shadow for a printed object: its coverage in the shadow's
-    colour and opacity, offset under it."""
+    color and opacity, offset under it."""
     pixels, x, y, scale = placed
-    dx, dy, colour, opacity = shadow
-    rgb = tuple(int(colour[i:i + 2], 16) for i in (1, 3, 5))
+    dx, dy, color, opacity = shadow
+    rgb = tuple(int(color[i:i + 2], 16) for i in (1, 3, 5))
     Image = sticker_assets.pillow()
     shade = Image.new("RGBA", pixels.size, (*rgb, 0))
     shade.putalpha(pixels.getchannel("A").point(lambda value: round(value * opacity / 100)))
@@ -226,10 +226,13 @@ def export_readiness(project):
     printed = tuple(shape for shape in shapes if prints(shape))
     if not printed:
         return printed, None, "Place an image or fill a shape before exporting Print & Cut."
+    # A layer set not to cut still prints; the cut checks look only at what will cut.
+    cutting = editor_model.live_shapes(shapes, project.layers)
+    cutting_ids = {id(shape) for shape in cutting}
     for index, shape in enumerate(project.shapes):
-        if shape in shapes and shape.visible and shape.sticker and shape.action == "Cut" and not shape.contours:
+        if id(shape) in cutting_ids and shape.visible and shape.sticker and shape.action == "Cut" and not shape.contours:
             return printed, index, f"Trace {shape.sticker.name} or set its action to None to print it without cutting."
-    if not any(shape.visible and shape.action == "Cut" and shape.paths() for shape in shapes):
+    if not any(shape.visible and shape.action == "Cut" and shape.paths() for shape in cutting):
         return printed, None, "Set a traced image or a shape to Cut before exporting Print & Cut."
     return printed, None, ""
 

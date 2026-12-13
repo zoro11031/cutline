@@ -14,20 +14,29 @@ own projects. It's a hobby project, and I'm sharing it so others can use it too.
 - Start a design from New Document: a sheet, a cutting mat, one of Cutline's
   card layouts or a Print & Cut page, with the sizes you created before kept
   under Recent.
-- Open a design you already have, including SVG, DXF, and Silhouette Studio
-  files.
-- Open a StencilCraft design (`.stencilcraft`) and cut it, or open, import or
-  drop it in Design and save it back: the board size, curves, layers, placed
-  images, text and kerf come across. Kerf is a cut setting: each blade has its
-  own, a tool holder can override it, and a document whose kerf applies to
-  output sets that override
-  ([what is read and written](docs/stencilcraft-format.md)).
-- Save a Studio3 or StencilCraft design, or a Cutline design with its layers, with its materials and cut settings as one `.2mf`
-  file. Opening it in Cutline adds the material and selects it.
+- Trace images, offset, weld, subtract, and nest shapes, and draw dashed
+  lines that cut as perforations.
+- Open SVG, DXF, PDF, Ai, EPS, image, and Silhouette Studio `.studio3` files.
+- Open, edit, and save StencilCraft `.stencilcraft` designs, including their
+  board size, layers, placed images, text, and kerf
+  ([what is read and written](docs/file-formats.md#stencilcraft-documents)).
+  Kerf is a cut setting: each blade has its own, a tool holder can override
+  it, and a document whose kerf applies to output sets that override.
+- Save a design with its materials and cut settings as one `.2mf` file.
+  Opening it adds the materials and restores how each layer or color cuts.
+- Export a design as a Silhouette Studio `.studio3` file.
 
 ![Eight-card sheet with one card selected in Design](screenshots/design-workspace.png)
 
-## Cut settings
+## Features
+
+### Print & Cut
+
+- Open the printed PDF in Send to check that its registration marks match
+  the layout before you cut.
+- Overlay shows the cut lines on top of the printed artwork.
+
+![A printed sheet checked against its registration marks](screenshots/sheet-alignment.png)
 
 ### Dial In a Material
 
@@ -48,14 +57,13 @@ own projects. It's a hobby project, and I'm sharing it so others can use it too.
 ### Tool path preview
 
 - Choose **Tool Path** above the sheet to see the cut as the cutter will make
-  it, like the preview in a 3D-printing slicer: every cut in order, and the
-  travel between cuts.
+  it: every cut in order, and the travel between cuts.
 - Press **Play** to watch a simulated cut at 0.25× to 16×, or drag the
   scrubber to any point in it.
 - Color the cuts by order, by pass, or by tool and settings, and click a
-  path's eye in the key to hide it or show it again.
-- With Line Segment Overcut on, its start and end extensions are drawn at each
-  corner, as Cutline reads the setting (not yet measured on a cutter).
+  path's box in the key to hide it or show it again.
+- With Point Overcut on, the start and end extensions are drawn at each
+  corner. This drawing has not been checked against a physical cut.
 
 ![The Tool Path view part-way through an eight-card sheet](screenshots/tool-path.png)
 
@@ -66,33 +74,42 @@ own projects. It's a hobby project, and I'm sharing it so others can use it too.
   Transform, Replicate, Offset, Trace, Nest and the rest). A panel's command
   in the menus selects its tab, and the Page Setup button in the toolbar
   (Ctrl+F1) does too. Section headings inside a panel fold away.
-- The Layers panel works like Adobe's: every object sits in a layer (a new
-  design starts with Layer 1), and you drag objects into another layer or drag
+- The Layers panel lists each layer with its objects under it. A new design
+  starts with Layer 1. Drag objects onto another layer to move them, or drag
   a layer to change the cut order.
-- Double-click a layer for Layer Options: its material, tool holder, and
-  force, speed, blade depth, or passes without changing the material.
-- Hide or lock a layer without changing the objects in it.
+- Double-click a layer for Layer Options: its name, color, material, tool
+  holder, and force, speed, blade depth, or passes without changing the
+  material.
+- Hide or lock a layer without changing the objects in it. A hidden or locked
+  layer does not accept new or moved objects.
 
 ![Layers in Design, each with the material it cuts with](screenshots/design-layers.png)
 
 ### Machine calibration
 
 - If cuts land in the same wrong place on every sheet, or come out slightly
-  too big or small, calibrate the cutter as Silhouette Studio does: Cutter →
-  Calibrate Cutter…, the Calibrate… button in Send, or `cutline calibrate`.
+  too big or small, calibrate the cutter: Cutter → Calibrate Cutter…, the
+  Calibrate… button in Send, or `cutline calibrate`.
 - Print the calibration sheet, cut it, and enter how far to move the cuts
   (`+` right/down, `-` left/up). Cut the distance lines and enter the
-  distances you measure. The cutter keeps both corrections, so other programs
-  use them too.
-- Works with the Cameo 4 and Cameo 5 families, including the 5 Alpha.
+  distances you measure. The cutter stores both corrections, so Silhouette
+  Studio and other programs use them too.
+- Offered for the Cameo 4 and Cameo 5 families, including the 5 Alpha. Only
+  the X offset has been confirmed on paper, on a Cameo 4.
 
 ## Getting started
 
-Download the Windows installer (Windows 10 version 1903 or later, or Windows 11)
-from [GitHub Releases](https://github.com/CircuitBoardGames/cutline/releases).
-It is not code-signed, so Windows SmartScreen may say "Windows protected your
-PC": choose **More info**, then **Run anyway**. The Linux AppImage and Flatpak
-are on [upstream's releases](https://github.com/zoro11031/cutline/releases).
+1. Download the Windows installer (Windows 10 version 1903 or later, or
+   Windows 11) from
+   [GitHub Releases](https://github.com/CircuitBoardGames/cutline/releases).
+   It is not code-signed, so Windows SmartScreen may say "Windows protected
+   your PC": choose **More info**, then **Run anyway**. The Linux AppImage and
+   Flatpak are on
+   [upstream's releases](https://github.com/zoro11031/cutline/releases).
+2. On Linux, choose **Help → USB Access…** so Cutline can use the cutter over
+   USB, then unplug the cutter and plug it in again.
+3. Follow [Cut a sheet of cards](docs/manual.md#6-cut-a-sheet-of-cards) in
+   the manual.
 
 On Windows, run the first update-enabled Setup over your existing installation.
 Setup over an upstream installation keeps its settings, and from then on
@@ -100,27 +117,19 @@ updates come from this fork's releases.
 For later updates, choose **Help → Check for Updates…** in Cutline. Download
 the update, then choose **Quit and Run Setup** when you are ready to install.
 
-If Cutline can't access your cutter over USB on Linux, run this once and
-reconnect the cutter:
-
-```sh
-sh install-cutline.sh --udev
-```
-
-Open Cutline, create or open a design, then choose the **Send** tab and pick your
-material. For Print & Cut, print at **Actual size (100%)** and choose
-**Test Registration** before cutting.
+The [manual](docs/manual.md) covers the common tasks step by step, and the
+[reference](docs/reference.md) lists every menu and setting. Inside Cutline,
+**Help → Setup Guide** walks through a first cut.
 
 ## Cutter support
 
-I've only tested Cutline with my Cameo 4 over USB and Bluetooth.
-Your mileage may vary with other cutters.
-
-Cutline already handles everyday design, Print & Cut registration, and
-multi-pass cutting on a Cameo 4 over USB and Bluetooth, though some
-Silhouette Studio effects and other cutter models are still missing or
-untested. See the [Silhouette Studio parity chart](docs/studio-parity.md)
-(74.5% parity) for the full breakdown.
+I've only tested Cutline with my Cameo 4, over USB and Bluetooth. Design,
+Print & Cut registration, and multi-pass cutting work on it. One Cameo 3
+owner has reported a registered cut. Other models are untested. Some
+Silhouette Studio features, such as text warp, rhinestones, and emboss, are
+missing. The
+[Silhouette Studio parity chart](docs/studio-parity.md) (75.5%) lists each
+feature.
 
 ## Thanks
 

@@ -2,7 +2,6 @@
 
 import argparse
 import json
-import math
 import tempfile
 import unittest
 from pathlib import Path
@@ -19,6 +18,20 @@ class TestConfig(unittest.TestCase):
         self.patch = mock.patch.object(config, 'CONFIG_DIR', self.config_dir)
         self.patch.start()
         self.addCleanup(self.patch.stop)
+
+    def test_a_damaged_settings_file_is_set_aside_before_a_save_replaces_it(self):
+        damaged = '{"cut_offset_mm": [1.5, -0.5], "tested_presets": ['
+        config.settings_path().write_text(damaged)
+        self.assertEqual(config.load_settings(), {})
+        config.remember_save_folder(self.config_dir)
+        kept = config.settings_path().with_name("settings.json.bad")
+        self.assertEqual(kept.read_text(), damaged)
+        self.assertIn("last_save_folder", json.loads(config.settings_path().read_text()))
+
+    def test_settings_that_are_not_an_object_are_set_aside(self):
+        config.settings_path().write_text("[1, 2]")
+        self.assertEqual(config.load_settings(), {})
+        self.assertTrue(config.settings_path().with_name("settings.json.bad").is_file())
 
     def test_recent_designs_are_newest_first_unique_and_still_on_disk(self):
         files = [self.config_dir / f'design{n}.scc-template' for n in range(12)]
@@ -227,25 +240,25 @@ class TestBladePresets(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "already exists"):
             presets.save_tested_settings(name.upper(), tested, "Silhouette Cameo 4")
 
-    def test_is_deletable_and_delete_preset(self):
+    def test_removal_action_and_delete_preset(self):
         name = presets.STARTING_NAME
-        self.assertFalse(presets.is_deletable(name))
+        self.assertFalse(presets.removal_action(name))
         self.assertFalse(presets.delete_preset(name))
 
         custom = presets.save_blade_settings(name, force=20, speed=10, passes=1, depth=2,
                                              new_name="Deletable Custom")
-        self.assertTrue(presets.is_deletable("Deletable Custom"))
+        self.assertTrue(presets.removal_action("Deletable Custom"))
         self.assertEqual(presets.removal_action("Deletable Custom"), "delete")
         self.assertTrue(presets.delete_preset("Deletable Custom"))
         self.assertFalse(custom.exists())
-        self.assertFalse(presets.is_deletable("Deletable Custom"))
+        self.assertFalse(presets.removal_action("Deletable Custom"))
 
         override = presets.save_blade_settings(name, force=29, speed=12, passes=2, depth=4)
-        self.assertTrue(presets.is_deletable(name))
+        self.assertTrue(presets.removal_action(name))
         self.assertEqual(presets.removal_action(name), "restore")
         self.assertTrue(presets.delete_preset(name))
         self.assertFalse(override.exists())
-        self.assertFalse(presets.is_deletable(name))
+        self.assertFalse(presets.removal_action(name))
 
     def test_factory_and_same_named_personal_preset_are_updated_and_removed_independently(self):
         factory = presets.Preset("Sample", "", "silhouette", {"force": 12}, factory_id="sample")
@@ -320,7 +333,7 @@ class TestOldFoldersMoveForward(unittest.TestCase):
 
 
 class TestEarlierEngineName(unittest.TestCase):
-    def test_a_saved_proxypress_engine_reads_back_as_the_centred_grid(self):
+    def test_a_saved_proxypress_engine_reads_back_as_the_centered_grid(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(config, "CONFIG_DIR", Path(tmp)):
             config.save_settings({"engine": "proxypress", "sheet": "A4"})
             self.assertEqual(config.load_settings(), {"engine": "centered", "sheet": "A4"})

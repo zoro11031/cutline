@@ -2,7 +2,7 @@
 
 How Cutline compares with Silhouette Studio 5.0.556.1 and the Silhouette Studio
 5.0 User's Manual (`SS-UM-101`, 1st edition, 2024-12-01), feature by feature,
-as of 2026-12-06. Rows the manual does not describe, such as text warp,
+as of 2026-12-10. Rows the manual does not describe, such as text warp,
 firmware updates, and cutting without a mat, come from Studio itself.
 
 | Mark | Meaning |
@@ -18,7 +18,7 @@ verified commands (such as path ordering, weed paths, test cuts, action
 filtering, and end position) count as working; options whose protocol
 commands are not yet confirmed on hardware stay partial.
 
-**Parity: 74.5%** (60 ✅, 26 🟡, 12 ❌ across 98 features; 3 ➖ not counted; ✅ counts 1, 🟡 counts ½).
+**Parity: 75.5%** (63 ✅, 25 🟡, 12 ❌ across 100 features; 3 ➖ not counted; ✅ counts 1, 🟡 counts ½).
 
 ## Design walkthrough
 
@@ -83,9 +83,9 @@ either frontend is partial.
 | Measure | Both measure and scale to a known length | ✅ |
 | Pan and zoom | Both have Hand and Zoom tools, fit-to-selection, and temporary Space-drag panning | ✅ |
 | Undo, redo, cut, copy, paste, paste in front, duplicate | Both | ✅ |
-| Select All and Select Same | Both, Select Same by line or fill colour | ✅ |
+| Select All and Select Same | Both, Select Same by line or fill color | ✅ |
 | Basic shapes library (hearts, stars, arrows…) | Object → Basic Shapes in both places a triangle, right triangle, diamond, pentagon, hexagon, octagon, star, heart, arrow, double arrow, or cross as an editable path; Add Shape places the drawing tools' shapes | ✅ |
-| Line styles and perforated cuts (dashed/dotted, caps, print lines) | Both show solid, dashed, and dotted strokes and widths on canvas; cuts are always continuous with no dashed perforation or Print Lines toggle | 🟡 |
+| Line styles and perforated cuts (dashed/dotted, caps, print lines) | Both have Studio's five dashed styles (1, 2.5 and 5 mm dashes, 3 mm with 1 mm gaps, and dash dot), drawn and cut as separate dashes with Studio's lengths (perforations cut on a Cameo 4, 2026-12-10); no corner or cap styles or Print Lines toggle | 🟡 |
 
 ## Design: panels
 
@@ -96,21 +96,21 @@ either frontend is partial.
 | Align and distribute | Arrange section of Properties (Qt) and Align and Space in Transform (GTK) | ✅ |
 | Arrange (front and back) | Object → Arrange | ✅ |
 | Group and ungroup | Both | ✅ |
-| Replicate | Both have rows and columns, Studio's presets (duplicate, mirror, row/column of 3 or 4, rotated copies), Fill Page, copies in a direction, and copies along a path | ✅ |
-| Modify: weld, subtract, intersect, divide, crop | Both expose path operations, including Subtract All and Detach Lines | ✅ |
+| Replicate | Both have rows and columns, Studio's presets (duplicate, mirror, row/column of 3 or 4, rotated copies), Fill Page, copies in a direction, and copies along a path; both show one method at a time and draw the copies dashed before they are made | ✅ |
+| Modify: weld, subtract, intersect, divide, crop | Both expose path operations, including Subtract All and Detach Lines; Weld, Subtract and Intersect join the tool options bar while two or more shapes are selected | ✅ |
 | Compound paths | Make and release compound paths | ✅ |
-| Offset and internal offset | Both have Apply Offset and Internal Offset with Corner or Round joins; open lines in a mixed selection are skipped | ✅ |
+| Offset and internal offset | Both have Apply Offset and Internal Offset with Corner or Round joins; open lines in a mixed selection are skipped; both draw the offset dashed before it is applied | ✅ |
 | Trace: threshold, high pass, outer edge, detach | Both have Effect → Trace…: threshold, high pass, smoothing, a dragged trace area, the yellow preview, Trace, Trace Outer Edge, Trace and Detach, and Trace and Bleed | ✅ |
-| Nesting (Designer / Business) | Both nest to the cut area or a selected border with padding and None, 180° (Studio's Maintain Grain), 90°, or 45° rotations; groups and texts stay whole (Maintain Groups, Whole Words); no non-destructive Media Layout preview or Interlock Shapes | 🟡 |
+| Nesting (Designer / Business) | Both nest to the cut area or a selected border with padding and None, 180° (Studio's Maintain Grain), 90°, or 45° rotations; groups and texts stay whole (Maintain Groups, Whole Words); both draw the nested positions dashed before Nest is applied; no non-destructive Media Layout preview or Interlock Shapes | 🟡 |
 | Text Style: fonts, size, bold, italic, underline, spacing, justification | Both set font, size, bold, italic, alignment, character and line spacing, and box width (Qt in the Text section of Properties, GTK in the text dialog); no underline, mixed inline styles, or draggable wrap box | 🟡 |
 | Text on a path | Both have Text to Path (offset and start) and Release Path; Qt also adjusts offset and start live in Text Style | ✅ |
 | Text warp | — | ❌ |
-| Line and fill colour | Cut and Fill in Properties; fills print on the Print & Cut sheet with placed images, in stacking order | ✅ |
-| Pattern and gradient fills | Cut and Fill in both: a linear gradient from the fill colour to an end colour at an angle, or a pattern tiled from an image at a chosen width; shown on the canvas and printed on the Print & Cut sheet | ✅ |
-| Shadow: offset, colour, transparency (Designer edition) | Cut and Fill in both: X and Y offset, colour, and opacity; shown under filled shapes and images and printed on the Print & Cut sheet; never cut | ✅ |
+| Line and fill color | Cut and Fill in Properties; fills print on the Print & Cut sheet with placed images, in stacking order | ✅ |
+| Pattern and gradient fills | Cut and Fill in both: a linear gradient from the fill color to an end color at an angle, or a pattern tiled from an image at a chosen width; shown on the canvas and printed on the Print & Cut sheet | ✅ |
+| Shadow: offset, color, transparency (Designer edition) | Cut and Fill in both: X and Y offset, color, and opacity; shown under filled shapes and images and printed on the Print & Cut sheet; never cut | ✅ |
 | Grid and snap | Both have square and isometric grids with divisions and color, rulers, crosshairs, guides dragged from the rulers (and back to remove), grid snapping, and smart snapping | ✅ |
-| Layers | Objects supports custom names, locking, visibility, collapsible groups, drag reordering, and context menus. Both Designs' Layers panels nest objects in their layers as Illustrator's does: every object is in a layer (Layer 1 from the start), objects drag between layers and layers drag to reorder, a double-click opens Layer Options, and deleting a layer deletes its objects. No sublayers. | 🟡 |
-| Image effects (brightness, colour) | The Image section of Properties in both: brightness, contrast, saturation, and hue on a placed image, kept as settings (the original is untouched), shown on the canvas and printed; tracing reads the original | ✅ |
+| Layers | Objects supports custom names, locking, visibility, collapsible groups, drag reordering, and context menus. Both Designs' Layers panels nest objects in their layers as Illustrator's does: every object is in a layer (Layer 1 from the start), objects drag between layers and layers drag to reorder, a double-click opens Layer Options, and deleting a layer deletes its objects. Properties has a Layer picker, and a hidden or locked layer takes no new, moved or dropped objects. No sublayers. | 🟡 |
+| Image effects (brightness, color) | The Image section of Properties in both: brightness, contrast, saturation, and hue on a placed image, kept as settings (the original is untouched), shown on the canvas and printed; tracing reads the original | ✅ |
 | Sketch fills and edges | — | ❌ |
 | Rhinestones (single, multi-pattern, custom library, counts) | — | ❌ |
 | Stipple (edge, fill patterns, Stipple Trace, Stipple Tool) | — | ❌ |
@@ -121,8 +121,8 @@ either frontend is partial.
 
 | Silhouette Studio | Cutline | |
 |---|---|---|
-| Open `.studio3` | Paths, compound paths, curves and page size; not registration, colours, images or effects | 🟡 |
-| Save `.studio3` | Complete documents: any shapes, curves, compound paths, page size, 12×12 or 12×24 mat; line colour, width and fill per shape; cut on/off per line colour (Send's "Cut by Line Color" table); Studio 5.0.414 opens and re-saves them and keeps the cut settings. No layers or material settings yet (a `.2mf` carries the material alongside) | 🟡 |
+| Open `.studio3` | Paths, compound paths, curves, page size, line and fill colors, registration marks (inset per side, length, thickness; Send registers with them and Design's Page Setup takes them), and placed images (opened in Design as placed images, turned and flipped as saved); Inverted marks, slanted images, text as text and effects are not read | 🟡 |
+| Save `.studio3` | Design's Export Studio3 File… and `cutline export-studio3`: shapes with their curves, compound paths, page size, 12×12 or 12×24 mat; line color, width and fill; cut on/off per line color (Send's "Cut by Line Color" table); registration marks in the three-mark pattern, with an inset per side, arm length and thickness, written where Studio 5.0.556.1 saves them. The writer's files open and re-save in Studio 5.0.414; an exported design has not been opened there yet, and no written marks have been read by Studio. Score, the four-mark pattern, text as text, images and layers are not written | 🟡 |
 | Import SVG (Designer edition) | SVG import with Inkscape layers and marks in Send. Both Design frontends let you pick an Inkscape page to open or import. | ✅ |
 | Import DXF | DXF import | ✅ |
 | Export DXF | DXF export with true arcs (Studio opens it 2.84% too large) | ✅ |
@@ -140,7 +140,8 @@ either frontend is partial.
 
 | Silhouette Studio | Cutline | |
 |---|---|---|
-| Registration marks: pattern, length, thickness, inset | Studio's three- and four-mark patterns with Card Maker's geometry; inset, arm length, and thickness in Page Setup, with arm length searched for a clear fit; Separate insets sets left, top, right and bottom like Studio's More settings, in Page Setup, Send's Registration Marks and `cutline cut --mark-insets`. The values Card Maker uses are cut-tested; the wider ones added on 2026-12-10 for StencilCraft's sheet (inset from 0 mm, lines to 1.5 mm, a 6 mm square, L marks placed by their outer edge) are partial, never cut-tested, and warn (see Only in Cutline), so the row is partial | 🟡 |
+| Registration marks: pattern, length, thickness, inset | Studio's three- and four-mark patterns with Card Maker's geometry; inset, arm length, and thickness in Page Setup, with arm length searched for a clear fit. The values Card Maker uses are cut-tested; the wider mark values StencilCraft's sheet needs are under Only in Cutline | ✅ |
+| Separate registration-mark insets (More settings) | Left, top, right and bottom insets in Page Setup, Send's Registration Marks, Print & Cut bundles and `cutline cut --mark-insets`; the marks and the verifier follow each side, but no sheet with separate insets has been scanned or cut | 🟡 |
 | Scan the marks on the cutter | Studio's captured sequence; found the marks from Linux | ✅ |
 | Print from Studio | Export a printable SVG or a matched Print & Cut ZIP; no direct printing | 🟡 |
 | Print bleed and print border | Both have Trace and Bleed, print margin and border; Qt shows trace prerequisites before export | ✅ |
@@ -152,22 +153,23 @@ either frontend is partial.
 |---|---|---|
 | Material list | Studio's own table, bundled, or imported from an installation | ✅ |
 | Custom materials | Save, update and delete presets | ✅ |
-| Material settings kept with the document | A `.2mf` carries a Studio3 or StencilCraft design with its material and cut settings: File → Save Design and Material as .2mf… in both frontends, or `cutline pack`; opening it adds the material without changing saved ones and selects it, and `cutline cut --from` uses it. A design from Design carries its layers, each with its material, holder, cut order and overrides, and opens sending by layer; line- and fill-colour groups still carry one material; no physical cut from one yet | 🟡 |
+| Material settings kept with the document | A `.2mf` carries the design (a Studio3 or StencilCraft document, a Cutline design with its layers, or a Studio3 document and a Cutline design together) with every material it cuts with and the cutter they were saved for: File → Save Design and Material as .2mf… in both frontends, or `cutline pack`. Opening it, in Send or in Design, adds the materials without changing saved ones; Both desktops and the CLI restore saved cut groups. A packaged Cutline project also supplies its page size, mat and registration settings. No physical cut from one yet | 🟡 |
 | Force, speed, passes, blade depth | All, used on real cuts | ✅ |
-| Cut style per object: Cut, Cut Edge, Perforate Edge, No Cut | Cut, Score, None (removing all cut paths blocks Send handoff); no automatic Cut Edge outer-contour suppression or Perforate Edge | 🟡 |
-| Send by line colour, fill colour, or layer (order, auto-weld, pauses) | Send by line or fill colour; layers from SVG and CLI; per-group order and holder; a design's layers carry their material, holder, cut order and force/speed/depth/passes overrides into Send, and a hidden or no-cut layer sends nothing (saved in the project; set in either Design's Layers list); no per-group auto-weld or scheduled tool-change pauses | 🟡 |
+| Cut style per object: Cut, Cut Edge, Perforate Edge, No Cut | Cut, Score, and None per object; Cut Edge per layer in Layer Options (the outline of the layer's overlapping objects, holes kept, as Studio cuts it); perforation through the dashed line styles. Cut Edge and perforations cut on a Cameo 4, 2026-12-10 | ✅ |
+| Send by line color, fill color, or layer (order, auto-weld, pauses) | Send by line or fill color; layers from SVG and CLI; per-group order and holder; a design's layers carry their material, holder, cut order and force/speed/depth/passes overrides into Send, and a hidden or no-cut layer sends nothing (saved in the project; set in either Design's Layers panel; a layer's Score lines send as their own group when it also has Cut lines); Pause after cutting per layer stops the job until Resume, sending nothing, as Studio does (cut on a Cameo 4, 2026-12-10); no per-group auto-weld or pause between tools | 🟡 |
 | Two tool holders | Tool Holder 1 and 2 per object, used on registered cuts | ✅ |
 | Blade type (AutoBlade, ratchet, deep-cut, Kraft, Rotary) | Per-holder picker that follows the connected cutter; only the AutoBlade has cut, and Kraft or Rotary in holder 2 is unconfirmed | 🟡 |
 | Cutting mat size and cutting without a mat | Every Cameo and Portrait mat plus No cutting mat, from inkscape-silhouette's mat commands; no-mat cutting not yet tried on a cutter | 🟡 |
 | Tool detection | Reads both holders, over USB and Bluetooth | ✅ |
-| Line segment overcut | Line Segment Overcut; the Tool Path view draws its extensions and rings each corner, from the setting, where Cutline reads the cutter to make them (not measured on a cutter) | 🟡 |
+| Line segment overcut | Line Segment Overcut in Cut Settings sends `FE1`, as Studio's checkbox was captured doing, and is off by default as in Studio; Point Overcut in Advanced Options sends Start and End Point Overcut as `FF`, which Studio always sends as `FF1,1`. What `FF` does on its own is unmeasured. The Tool Path view draws Point Overcut's start and end extensions and rings each corner, from the `FF` values; that drawing is Cutline's reading, not measured on a cutter | 🟡 |
+| Software Overcut (Preferences, Advanced) | Software Overcut in Send's advanced options and `cutline cut --software-overcut`: 0.1 mm straight past the start and end of each closed contour, as captured from Studio; on by default, as in Studio (since 2026-12-10). A preset saved before the option existed gets a notice in the job warnings until it is saved again or the option is turned off. Cut on a Cameo 4, 2026-12-10 | ✅ |
 | Track Enhancing | Track Enhancing, tested on a Cameo 4 | ✅ |
 | Cut order and interior first | Path order, pass order, interior first, delicate media | ✅ |
 | Intelligent Path Technology (anti-shift sequencing) | Delicate Media Path, interior contours first, and minimize roller movement; no Studio IPT sequencing | 🟡 |
 | Weed lines and border (Business edition) | Weed Lines and Weed Border | ✅ |
 | Test cut | Corner Test Cut, Test-Cut Matrix, Dial In a Material | ✅ |
 | Pause and cancel | Pause Cut and Cancel Cut, tested on a Cameo 4 | ✅ |
-| Feed and end position | Feed Options and end position | ✅ |
+| Feed and end position | After cutting (feed the sheet out by a distance, or return to start) in More Cut Options | ✅ |
 | Sketch pen and pen styles | The pen as a tool; no sketch fills | 🟡 |
 
 ## The cutter
@@ -177,15 +179,15 @@ either frontend is partial.
 | Connect over USB | PyUSB or the kernel's printer driver | ✅ |
 | Connect over Bluetooth | Bluetooth Classic, link held open as in Studio | ✅ |
 | Find and pair a new cutter | Scan for Cutters shows available devices; pairs on Linux, system settings elsewhere | ✅ |
-| Cutter status and firmware version | Check Status verifies a Bluetooth selection while layout editing stays available | ✅ |
-| Cut over USB | Registered Print & Cut sheets cut; placement slightly off-centre | ✅ |
+| Cutter status and firmware version | Status is read when a cutter is chosen, and Cutter → Check Status verifies a Bluetooth selection while layout editing stays available | ✅ |
+| Cut over USB | Registered Print & Cut sheets cut; placement slightly off-center | ✅ |
 | Cut over Bluetooth | Tested on a Cameo 4 | ✅ |
 | Firmware updates | Out of scope: the update protocol is undocumented and a bad write could brick the cutter; use Studio | ➖ |
 | Several cutters at once and machine naming (Business edition) | One at a time; no custom machine names | ❌ |
 | Media Layout View and Matrix Copy (Business edition) | — | ❌ |
 | Tiling a large design (Business edition) | — | ❌ |
-| Other cutters (Portrait, Curio) | Portrait 1–4 and every Cameo are known; only a Cameo 4 has been tried; no Curio | 🟡 |
-| Windows and macOS | Linux; a Windows installer (unsigned); no macOS package | 🟡 |
+| Other cutters (Portrait, Curio) | Portrait 1–4 and every Cameo are known; a Cameo 4 and a Cameo 3 have cut registered Print & Cut sheets over USB (the Cameo 3 by a user report, 2026-12-10); no Portrait tried yet; no Curio | 🟡 |
+| Windows and macOS | Linux; a Windows installer for Windows 10 version 1903 or later (unsigned); no macOS package | 🟡 |
 | Help | Setup Guide and Troubleshoot a Cut | ✅ |
 
 ## Only in Cutline
@@ -197,6 +199,8 @@ Not counted above, since Studio has no equivalent:
 - Silhouette Card Maker's layouts reproduced exactly, with cards near a mark
   flagged for masking.
 - A printed PDF's marks are measured against the template before cutting.
+- Tool Path plays the decoded stream back on the sheet: cut order, passes,
+  tool settings, and the travel between cuts.
 - Dial In a Material: repeat a pass on the same spot, compare two settings,
   and keep what worked.
 - Help → Troubleshoot a Cut, linked to the controls each fix needs.
@@ -204,7 +208,7 @@ Not counted above, since Studio has no equivalent:
 - StencilCraft documents (`.stencilcraft`) open, import and drop in Design,
   open in Send, and save from Design and `cutline export`, with their board
   size, curves, layers, placed images, text and kerf; a `.2mf` can carry one
-  ([details](stencilcraft-format.md)). Kerf is a cut setting in Send, per blade
+  ([details](file-formats.md#stencilcraft-documents)). Kerf is a cut setting in Send, per blade
   with an override per tool holder (2026-12-10).
 - StencilCraft's print-and-cut marks (2026-12-10): a document set up for print
   and cut opens on StencilCraft's printed sheet with its marks in Page Setup,

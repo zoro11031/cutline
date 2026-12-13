@@ -267,8 +267,22 @@ class TestBasicShapes(unittest.TestCase):
         self.assertGreater(len(basic_shape("Heart", 200, 100).points), 60)
 
 
+class RulerScaleTests(unittest.TestCase):
+    def test_ticks_and_labels_widen_as_the_view_zooms_out(self):
+        self.assertEqual(design_tools.ruler_scale("mm", 10), (1.0, 1, 5))
+        self.assertEqual(design_tools.ruler_scale("mm", 1), (1.0, 10, 50))
+        unit_mm, step, label = design_tools.ruler_scale("in", 4)
+        self.assertEqual((unit_mm, step, label), (25.4, 0.125, 0.5))
+        self.assertEqual(design_tools.ruler_scale("mm", 0.001)[1:], (200, 500), "the widest steps cap the search")
+
+
 class TestStatusLine(unittest.TestCase):
     """Design's one-line status bar while the notice over the canvas shows a message."""
+
+    def test_one_line_shows_as_itself_and_several_as_a_count(self):
+        self.assertEqual(design_tools.status_line("Saved."), "Saved.")
+        self.assertEqual(design_tools.status_line("First.\n\nSecond.\nThird."), "3 notes")
+        self.assertEqual(design_tools.status_line(""), "")
 
     def test_notes_are_counted_and_a_one_line_message_is_itself(self):
         notes = "First note.\n\nSecond note.\nThird note.\nFourth note."

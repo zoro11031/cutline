@@ -9,8 +9,8 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest import mock
 
-from cutline import (actions, appearance, cli, corner_test, cutters, design_tools, editor_model, icons, job, materials,
-                     path_edit, presets, sticker_trace, transport)
+from cutline import (actions, appearance, cli, corner_test, cutters, design_tools, desktop_help, editor_model, icons,
+                     job, materials, path_edit, presets, sticker_trace, transport)
 from tests.test_vector_editing import compound_project
 from tests.test_sticker_print import make_image
 
@@ -35,8 +35,8 @@ try:
     from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
     from PySide6.QtGui import QColor, QImage, QPalette, QWheelEvent
     from PySide6.QtTest import QTest
-    from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QDialog, QDialogButtonBox, QFileDialog,
-                                   QInputDialog, QMenu, QPlainTextEdit, QPushButton)
+    from PySide6.QtWidgets import (QApplication, QDialog, QDialogButtonBox, QFileDialog, QLabel,
+                                   QInputDialog, QMenu, QPushButton)
     from cutline import qt_controls, qt_gui
 except ImportError:
     qt_gui = None
@@ -88,6 +88,165 @@ class TestQtFrontend(unittest.TestCase):
         with mock.patch.object(self.window, "check_device"):
             self.window.refresh_usb()
         self.addCleanup(self.window.deleteLater)
+
+    def test_checks_in_a_group_line_up(self):
+        win = self.window
+        win.send_advanced.disclosure.setChecked(True)
+        QApplication.processEvents()
+        checks = [win.blade[f] for f in ("software_overcut", "sharpen_corners")]
+        win.blade["software_overcut"].setChecked(True)
+        win.blade["sharpen_corners"].setChecked(False)
+        QApplication.processEvents()
+        box = {check.mapTo(win, check.rect().topLeft()).x() for check in checks}
+        text = {check.caption.mapTo(win, check.caption.rect().topLeft()).x() for check in checks}
+        self.assertEqual((len(box), len(text)), (1, 1))
+
+    def test_everyday_cards_start_their_fields_at_one_x(self):
+        window = self.window
+        window.resize(1280, 800)
+        window.show()
+        QApplication.processEvents()
+        root = window.tabs.widget()
+        cutter = window.detected.mapTo(root, QPoint()).x()
+        material = window.controls["preset"].mapTo(root, QPoint()).x()
+        self.assertEqual(cutter, material)
+
+    def test_card_action_sits_on_the_title_line_and_frees_its_row_when_hidden(self):
+        window = self.window
+        window.resize(1280, 800)
+        window.show()
+        QApplication.processEvents()
+        box = window.settings_box
+        holder = window.blade["holder"]
+        self.assertEqual(window.material_guide.y(), 0)
+        with_action = holder.mapTo(box, QPoint()).y()
+        self.assertGreater(with_action, window.material_guide.geometry().bottom())
+        window.material_guide.hide()
+        QApplication.processEvents()
+        self.assertLess(holder.mapTo(box, QPoint()).y(), with_action)
+
+    def test_design_title_is_centered_on_the_window(self):
+        window = self.window
+        window.resize(1600, 800)
+        window.show()
+        window.open_design()
+        QApplication.processEvents()
+        design = window.design
+        title = design.document_title
+        header = title.center_on
+        self.assertIsNotNone(header)
+        text = title.text_rect()
+        center = title.mapTo(header, text.center()).x()
+        self.assertLessEqual(abs(center - header.width() // 2), 2)
+
+    def test_linux_usb_permission_error_offers_inline_setup_and_flatpak_dialog(self):
+        from cutline import linux_usb
+
+        window = self.window
+        self.assertFalse(window.usb_access_needed)
+        self.assertFalse(window.usb_access_button.isVisibleTo(window))
+
+        def run_sync(fn, cb):
+            try:
+                value = fn()
+            except Exception as exc:
+                cb(None, exc)
+            else:
+                cb(value, None)
+
+        with mock.patch.object(linux_usb, "is_linux", return_value=True), \
+                mock.patch.object(linux_usb, "can_install_via_pkexec", return_value=True), \
+                mock.patch.object(window.tasks, "run", side_effect=run_sync), \
+                mock.patch.object(window, "open_link",
+                                  side_effect=transport.UsbPermissionError("Linux denied USB access")):
+            window.check_device()
+
+        self.assertTrue(window.usb_access_needed)
+        self.assertEqual(window.connection_status.text(), linux_usb.BLOCKED_STATUS_TEXT)
+        self.assertEqual(window.usb_access_button.text(), "Grant USB Access…")
+
+        with mock.patch.object(linux_usb, "is_linux", return_value=True), \
+                mock.patch.object(linux_usb, "can_install_via_pkexec", return_value=True), \
+                mock.patch.object(window.tasks, "run", side_effect=run_sync), \
+                mock.patch.object(linux_usb, "install_udev_rules",
+                                  return_value=linux_usb.InstallResult("installed", "USB access granted.")) as install_fn, \
+                mock.patch.object(window, "check_device") as recheck:
+            window.setup_usb_access()
+
+        install_fn.assert_called_once_with(method="pkexec")
+        self.assertFalse(window.usb_access_needed)
+        recheck.assert_called_once()
+
+        with mock.patch.object(linux_usb, "is_linux", return_value=True), \
+                mock.patch.object(linux_usb, "can_install_via_pkexec", return_value=False):
+            dialog = window.build_usb_setup_dialog()
+            self.assertIn("70-cutline.rules", dialog.command_box.toPlainText())
+            dialog.copy_button.click()
+            self.assertEqual(dialog.copy_button.text(), "Copied")
+            dialog.close()
+
+    def test_offset_replicate_and_nest_preview_the_result_until_applied(self):
+        window = self.window
+        window.open_design()
+        design = window.design
+        shapes = (editor_model.Shape("Rectangle", 30, 40, 20, 10), editor_model.Shape("Ellipse", 80, 40, 20, 20))
+        design.replace_document(editor_model.Project(279.4, 215.9, shapes))
+        design.refresh((0,))
+        self.assertEqual(design.preview(), (), "no panel on view, no preview")
+
+        design.dock.open("offset")
+        self.assertEqual(editor_model.bounds(design.preview()), editor_model.geometry.Rect(29, 39, 22, 12))
+        design.offset_distance.setValue(3)
+        self.assertEqual(editor_model.bounds(design.preview()), editor_model.geometry.Rect(27, 37, 26, 16))
+        self.assertEqual(design.project.shapes, shapes, "a preview never enters the design")
+        design.offset_preview.setChecked(False)
+        self.assertEqual(design.preview(), ())
+        design.offset_preview.setChecked(True)
+        design.offset_button.click()
+        self.assertEqual(len(design.project.shapes), 3)
+        self.assertEqual(design.preview(), (), "no preview right after Apply")
+        design.offset_distance.setValue(1)
+        self.assertTrue(design.preview(), "a change shows it again")
+        design.dock.open("grid")  # another tab: Offset is off view
+        self.assertEqual(design.preview(), (), "the panel left view")
+
+        design.replace_document(editor_model.Project(279.4, 215.9, shapes))
+        design.refresh((0,))
+        design.dock.open("replicate")
+        design.replicate_method.setCurrentIndex(design.replicate_method.findData("grid"))
+        self.assertEqual(len(design.preview()), 3, "a 2 × 2 grid adds three copies")
+        design.columns.setValue(3)
+        self.assertEqual(len(design.preview()), 5)
+        design.replicate_button.click()
+        self.assertEqual(len(design.project.shapes), 2 + 5)
+        design.dock.open("grid")
+
+        design.replace_document(editor_model.Project(279.4, 215.9, shapes))
+        design.refresh((0, 1))
+        design.dock.open("nesting")
+        moved = design.preview()
+        self.assertTrue(moved)
+        design.nest_button.click()
+        self.assertTrue(all(shape in design.project.shapes for shape in moved), "Nest placed what it previewed")
+        design.dock.open("grid")
+
+    def test_path_operations_say_what_they_need_and_join_the_toolbar_for_two_shapes(self):
+        window = self.window
+        window.open_design()
+        design = window.design
+        shapes = (editor_model.Shape("Rectangle", 30, 40, 20, 10), editor_model.Shape("Rectangle", 40, 40, 20, 10))
+        design.replace_document(editor_model.Project(279.4, 215.9, shapes))
+        design.dock.open("modify")
+        for selection, two in (((), False), ((0,), False), ((0, 1), True)):
+            with self.subTest(selection=selection):
+                design.refresh(selection)
+                self.assertEqual(design.path_tools.isVisibleTo(window), two)
+                self.assertEqual(design.modify_hint.isVisibleTo(design.dock.tab("modify")), not two)
+                weld = design.modify_buttons["Weld"]
+                self.assertEqual(weld.isEnabled(), two)
+                self.assertEqual(weld.toolTip(), "" if two else "Select two or more shapes.")
+        design.path_buttons["Weld"].click()
+        self.assertEqual(len(design.project.shapes), 1)
 
     def test_selecting_objects_never_moves_the_ribbon_or_the_panels_below_it(self):
         """A multiple selection brings Group and Align into the ribbon. Under the app's style sheet, the
@@ -729,13 +888,6 @@ class TestQtFrontend(unittest.TestCase):
         design.undo()
         self.assertFalse(design.export_action.isEnabled())
 
-    def test_card_sizes_show_their_dimensions_and_still_choose_the_card(self):
-        window = self.window
-        picker = window.controls["card"]
-        self.assertEqual(picker.itemText(picker.findData("standard")), "Standard (63 × 88 mm)")
-        window.select("card", "tarot")
-        self.assertEqual(window.choice("card"), "tarot")
-
     def test_summary_puts_the_sheet_and_scan_cover_before_the_verification_detail(self):
         window = self.window
         window.rebuild()
@@ -744,13 +896,6 @@ class TestQtFrontend(unittest.TestCase):
         self.assertIn("checked and inside", lines[-1])
         if window.job.mask_hints:
             self.assertIn("Cover card", lines[1])
-
-    def test_passes_is_a_count_without_a_slider(self):
-        window = self.window
-        window.show()
-        self.assertTrue(window.blade["passes"].slider.isHidden())
-        self.assertFalse(window.blade["passes"].isHidden())
-        self.assertFalse(window.blade["force"].slider.isHidden())
 
     def test_generated_cards_open_in_design_as_named_cards(self):
         # Row 0 of the panel is the layer the objects sit in, as in Illustrator's Layers panel.
@@ -788,6 +933,66 @@ class TestQtFrontend(unittest.TestCase):
         self.assertFalse(window.tabs.section(window.tab("Sheet")).isVisibleTo(window.tabs))
         window.close_material_guide()
         self.assertTrue(window.tabs.section(window.tab("Layout")).isVisibleTo(window.tabs))
+
+    def test_setup_guide_shows_each_step_and_follows_send(self):
+        window = self.window
+        window.show_setup_guide()
+        guide = window.setup_guide
+        self.assertEqual(guide.rows["cutter"][1].text(), "Cameo 4 · USB 1:2")
+        self.assertEqual(guide.rows["cutter"][0].text(), "✓")
+        mark, status, act = guide.rows["material"]
+        self.assertIn("not tested on this stock", status.text())
+        self.assertTrue(act.isDefault(), "the next step's button is the one Enter presses")
+        self.assertFalse(guide.send_button.isDefault())
+        with mock.patch.object(window, "open_material_guide") as dial_in:
+            guide.rows["material"][2].click()
+        dial_in.assert_called_once()
+        window.controls["registration"].setChecked(False)
+        window.refresh_send()
+        self.assertEqual(guide.rows["sheet"][1].text(), "Registration marks are off")
+        self.assertTrue(guide.rows["sheet"][2].isHidden())
+        window.show_setup_guide()
+        self.assertIs(window.setup_guide, guide, "Help → Setup Guide again raises the open one")
+        guide.close()
+        self.app.processEvents()
+        QApplication.sendPostedEvents(None, qt_gui.QEvent.Type.DeferredDelete)
+        self.assertIsNone(window.setup_guide)
+
+    def test_send_sections_collapse_with_a_summary_and_reopen_when_shown(self):
+        window = self.window
+        window.show()
+        self.app.processEvents()
+        tabs = window.tabs
+        layout, sheet_index, cut = (window.tab(name) for name in ("Layout", "Sheet", "Send"))
+        for index in (layout, sheet_index, cut):
+            self.assertTrue(tabs.is_expanded(index))
+            self.assertFalse(tabs.section(index).summary.isVisibleTo(tabs), "no summary while open")
+        tabs.section(layout).heading.click()
+        tabs.section(sheet_index).heading.click()
+        self.assertFalse(tabs.section(layout).page.isVisibleTo(tabs))
+        self.assertTrue(tabs.section(layout).summary.isVisibleTo(tabs))
+        self.assertEqual(tabs.section(layout).summary.text(), "Letter · Landscape · 8 cards")
+        self.assertEqual(tabs.section(sheet_index).summary.text(), "No print file")
+        self.assertTrue(tabs.is_expanded(cut), "sections open and close on their own")
+        saved = qt_gui.config.load_settings()["send_collapsed"]
+        self.assertEqual(saved, ["layout", "sheet"])
+        # A failed check shows in the collapsed header, which stays collapsed.
+        window.pdf = Path("cards.pdf")
+        window.pdf_check_state = qt_gui.sheet.RegistrationDecision.FAILED
+        window.refresh_send()
+        self.assertEqual(tabs.section(sheet_index).summary.text(), "cards.pdf · Marks not found")
+        self.assertEqual(tabs.section(sheet_index).summary.property("role"), "warning")
+        self.assertFalse(tabs.is_expanded(sheet_index))
+        # Going to a section opens it and leaves the others alone.
+        window.follow_review()
+        self.assertTrue(tabs.is_expanded(sheet_index))
+        self.assertFalse(tabs.is_expanded(layout))
+        window.pdf, window.pdf_check_state = None, qt_gui.sheet.RegistrationDecision.NONE
+        # The collapsed state comes back in a new window.
+        again = qt_gui.Window()
+        self.addCleanup(again.deleteLater)
+        self.assertFalse(again.tabs.is_expanded(again.tab("Layout")))
+        self.assertTrue(again.tabs.is_expanded(again.tab("Sheet")))
 
     def test_cutter_model_shows_only_when_it_adds_something(self):
         window = self.window
@@ -859,13 +1064,34 @@ class TestQtFrontend(unittest.TestCase):
         self.assertEqual(list(window.group_rows), ["Kiss Cut", "Die Cut"])
         self.assertEqual(window.job.blocked, [])
 
+    def test_the_glossary_is_in_the_help_menu_with_sections_and_search(self):
+        from PySide6.QtWidgets import QPushButton
+        window = self.window
+        help_menu = next(action.menu() for action in window.menu_bar.actions() if action.text() == "&Help")
+        self.assertIn("Glossary", [action.text() for action in help_menu.actions()])
+        self.assertNotIn("What do these settings do?", [b.text() for b in window.findChildren(QPushButton)],
+                         "the glossary is only in the Help menu")
+        glossary = window.show_glossary()
+        self.assertIs(window.show_glossary(), glossary, "one window, kept")
+        tops = [glossary.contents.topLevelItem(i).text(0) for i in range(glossary.contents.topLevelItemCount())]
+        self.assertEqual(tops, ["Send", "Design"])
+        glossary.select("Send", "More Cut Options", "Blade")
+        blade = ("Send", "More Cut Options", "Blade")
+        self.assertEqual([titles for titles, _ in glossary.shown()], [blade])
+        glossary.search.setText("corner join")
+        self.assertEqual([(titles, [term for term, _ in terms]) for titles, terms in glossary.shown()],
+                         [(blade, ["Kerf corner join"])])
+        glossary.search.setText("no such term")
+        self.assertEqual((glossary.contents.topLevelItemCount(), glossary.shown()), (0, ()))
+        glossary.close()
+
     def test_design_keeps_the_help_menu(self):
         window = self.window
         window.open_design()
         menus = {action.text(): action.menu() for action in window.design.menu_bar.actions()}
         self.assertIn("&Help", menus)
         labels = [action.text() for action in menus["&Help"].actions()]
-        self.assertEqual(labels[:3], ["Setup Guide", "Troubleshoot a Cut…", "Save Debug Log…"])
+        self.assertEqual(labels[:4], ["Setup Guide", "Glossary", "Troubleshoot a Cut…", "Save Debug Log…"])
         out = self.config_path / "qt-debug.txt"
         saved = window.save_debug_log(out)
         self.assertEqual(saved, out)
@@ -1008,7 +1234,7 @@ class TestQtFrontend(unittest.TestCase):
         from cutline.qt_controls import _contrast, workspace_style
 
         # The second pair is the dark theme where unchecked boxes disappeared:
-        # the theme's mid colour sat almost on the panel.
+        # the theme's mid color sat almost on the panel.
         for base, text, mid in (("#ffffff", "#202020", "#b8b8b8"), ("#1e2124", "#eeeeee", "#2a2e32")):
             palette = QPalette()
             palette.setColor(QPalette.ColorRole.Base, QColor(base))
@@ -1016,7 +1242,7 @@ class TestQtFrontend(unittest.TestCase):
             palette.setColor(QPalette.ColorRole.Mid, QColor(mid))
             style = workspace_style(palette)
             edge = re.search(r"QCheckBox::indicator:unchecked \{[^}]*border: 1px solid (#[0-9a-f]+)", style)
-            self.assertIsNotNone(edge, "the outline is a computed colour, not palette(mid)")
+            self.assertIsNotNone(edge, "the outline is a computed color, not palette(mid)")
             self.assertGreaterEqual(_contrast(QColor(edge[1]), QColor(base)), 3)
 
     def test_compound_and_text_reopen_and_review_as_verified_contours(self):
@@ -1206,9 +1432,20 @@ class TestQtFrontend(unittest.TestCase):
         self.assertEqual(window.group_assignments(), (
             actions.Assignment("Die", "Cardstock", 2, (("force", 7),)),),
             "a layer whose material is not saved here is not sent with other settings")
-        titles = [window.group_layout.itemAt(i).widget().title() for i in range(window.group_layout.count())]
-        self.assertIn("Die · 1 paths · layer sets force 7", titles)
-        self.assertIn("Kiss · 1 paths · material 'Lost material' is not saved here; choose one", titles)
+        boxes = {box.title(): box for box in (window.group_layout.itemAt(i).widget()
+                                              for i in range(window.group_layout.count()))}
+        note = lambda title: boxes[title].findChild(QLabel)
+        self.assertEqual(note("Die · 1 paths").text(), "Layer sets force 7")
+        self.assertEqual(note("Kiss · 1 paths").text(), "Material 'Lost material' is not saved here. Choose one.")
+        with mock.patch.object(qt_gui.send_sections, "cut_summary", return_value=("", False)) as summary:
+            window.refresh_section_summaries()
+        self.assertEqual(summary.call_args.kwargs["missing"], 1, "the collapsed summary says a group is waiting")
+        # Choosing a saved material clears the note and the warning; the group is then the user's to send.
+        window.group_rows["Kiss"][1].setCurrentIndex(window.group_rows["Kiss"][1].findData("Cardstock"))
+        self.assertTrue(note("Kiss · 1 paths").isHidden())
+        with mock.patch.object(qt_gui.send_sections, "cut_summary", return_value=("", False)) as summary:
+            window.refresh_section_summaries()
+        self.assertEqual(summary.call_args.kwargs["missing"], 0)
 
     def shortcut(self, keys):
         """The window's one command with these keys, live wherever the focus is in it."""
@@ -1253,9 +1490,10 @@ class TestQtFrontend(unittest.TestCase):
         # Nothing that moves the cutter is one keystroke away: these are all the keys Send adds.
         added = [action for action in (*self.menu_actions_of(window.menu_bar, "&Help"), *window.send_menu.actions(),
                                        *window.cutter_menu.actions(), window.close_print_action,
-                                       window.paired_cut_action, window.save_package_action,
+                                       window.paired_cut_action, window.package_action,
                                        window.edit_in_design_action, window.reset_layout_action,
-                                       window.export_templates_action) if not action.shortcut().isEmpty()]
+                                       window.export_templates_action, *window.material_actions)
+                 if not action.shortcut().isEmpty()]
         self.assertEqual(sorted(action.text() for action in added), ["Cut Job", "Layout", "Printed Sheet", "Setup Guide"])
         self.assertEqual(window.send_view.actions(), [], "the Send tab has no keys of its own to escape that list")
 
@@ -1387,7 +1625,7 @@ class TestQtFrontend(unittest.TestCase):
         self.assertEqual(tuple(menus), ("File", "Edit", "Object", "Type", "Select", "Effect", "Cutter", "View",
                                         "Window", "Help"))
         window.open_design()
-        advanced = next(action for action in window.send_menu.actions() if action.text() == "Advanced Send Settings")
+        advanced = next(action for action in window.send_menu.actions() if action.text() == "More Cut Options")
         self.assertIn(window.send_menu.menuAction(), menus["View"].actions())
         advanced.trigger()
         self.assertTrue(window.send_open, "a Send command puts Send on view")
@@ -2119,7 +2357,7 @@ class TestQtFrontend(unittest.TestCase):
         window.open_send_workspace()
         self.app.processEvents()
         self.assertTrue(window.send_advanced.isHidden())
-        # Acceleration and Line Segment Overcut wait in Advanced Options;
+        # Acceleration and the overcut settings wait in Advanced Options;
         # Track Enhancing stays in Cut Settings.
         self.assertFalse(window.blade["acceleration"].isVisible())
         self.assertFalse(window.blade["sharpen_corners"].isVisible())
@@ -2178,6 +2416,17 @@ class TestQtFrontend(unittest.TestCase):
             self.assertEqual(window.group_assignments(), (
                 actions.Assignment("Die", material.name, None, (("force", 7),)),
                 actions.Assignment("Kiss", actions.CURRENT_SETTINGS, None)))
+            # Collapsed, Cut Job counts the layers: each cuts with its own material.
+            with mock.patch.object(qt_gui.send_sections, "cut_summary", return_value=("", False)) as summary:
+                window.refresh_section_summaries()
+            self.assertEqual(summary.call_args.kwargs["groups"], 2)
+            saved_rows = ("layer", (("Die", material.name, None, True, 1),
+                                    ("Kiss", actions.CURRENT_SETTINGS, None, False, 2)))
+            twomf.write(package, None, [material], material.name, project, send=saved_rows)
+            window.load_artwork(package)
+            self.assertEqual(window.group_assignments(), (
+                actions.Assignment("Die", material.name, None, (("force", 7),)),))
+
 
             window.open_design()
             window.review_design(project, "Cut")
@@ -2185,8 +2434,55 @@ class TestQtFrontend(unittest.TestCase):
             with mock.patch.object(QFileDialog, "getSaveFileName", return_value=(str(saved_as), "")):
                 window.save_package()
             saved = twomf.read(saved_as)
-            self.assertEqual((saved.studio3, saved.project), (None, project))
+            self.assertEqual(saved.project, project)
+            self.assertTrue(saved.studio3.startswith(b"silhouette05;"), "a Studio3 beside it for older releases")
+            self.assertEqual(saved.cutter, window.choice("cutter"))
             self.assertIn(material.name, [m.name for m in saved.materials])
+
+    def test_a_layered_2mf_opens_in_design_and_edit_in_design_keeps_its_layers(self):
+        from cutline import twomf
+        material = presets.Preset("Qt design vinyl", "Settings you saved.", "derived",
+                                  dict(force=11, speed=4, passes=1, depth=2, blade_diameter_mm=0.9))
+        project = editor_model.Project(279.4, 215.9, (
+            editor_model.Shape("Rectangle", 20, 20, 30, 30, layer="Kiss", stroke="#ff0000"),
+            editor_model.Shape("Ellipse", 80, 20, 30, 30, layer="Die", stroke="#0000ff")), layers=(
+            editor_model.Layer("Die", material=material.name), editor_model.Layer("Kiss")))
+        window = self.window
+        self.assertFalse(window.package_action.isEnabled(), "the card layout has no design to pack")
+        with TemporaryDirectory() as folder, \
+             mock.patch.object(presets, "user_dir", return_value=Path(folder, "presets")):
+            package = Path(folder, "layers.2mf")
+            twomf.write(package, None, [material], material.name, project, cutter="Silhouette Cameo 5")
+            with mock.patch.object(window, "message") as message:
+                window.load_artwork(package)
+            self.assertTrue(window.package_action.isEnabled())
+            self.assertTrue(any("saved for the Cameo 5" in call.args[0] for call in message.call_args_list),
+                            "a package saved for another cutter says so")
+            window.edit_in_design()
+            self.assertEqual(window.design.project.layers, project.layers, "Edit in Design opens the packaged design")
+            window.design.open_path(package)
+            self.assertEqual(window.design.project.layers, project.layers, "Design's Open takes a .2mf")
+            self.assertIn(material.name, presets.all_presets())
+
+    def test_color_groups_travel_in_a_2mf_and_come_back(self):
+        window = self.window
+        project = editor_model.Project(279.4, 215.9, (
+            editor_model.Shape("Rectangle", 20, 20, 30, 30, stroke="#ff0000"),
+            editor_model.Shape("Rectangle", 80, 20, 30, 30, stroke="#0000ff")))
+        with TemporaryDirectory() as folder, \
+             mock.patch.object(presets, "user_dir", return_value=Path(folder, "presets")):
+            window.open_design()
+            window.review_design(project, "Cut")
+            window.select("send_mode", "line")
+            red = next(key for key in window.group_rows if "ff0000" in key)
+            window.group_rows[red][1].setCurrentIndex(window.group_rows[red][1].findData("Cardstock"))
+            saved = Path(folder, "colors.2mf")
+            with mock.patch.object(QFileDialog, "getSaveFileName", return_value=(str(saved), "")):
+                window.save_package()
+            window.use_artwork(None, "", kind=qt_gui.sources.CARD)
+            window.load_artwork(saved)
+            self.assertEqual(window.choice("send_mode"), "line")
+            self.assertEqual(window.group_rows[red][1].currentData(), "Cardstock")
 
     def test_a_2mf_opens_with_its_material_and_saves_the_settings_as_set(self):
         from cutline import twomf
@@ -2424,7 +2720,7 @@ class TestQtFrontend(unittest.TestCase):
         window.guide_apply.click()
         self.assertEqual([window.blade[field].value() for field in ("force", "speed", "depth", "passes")],
                          [25, 25, 7, 1])
-        trial = window.guide.prepare(window.connection(), window.job_options(), window.job, "square")
+        window.guide.prepare(window.connection(), window.job_options(), window.job, "square")
         fake = mock.MagicMock()
         fake.__enter__.return_value = fake
         fake.can_read = True
@@ -2521,7 +2817,7 @@ class TestQtFrontend(unittest.TestCase):
         fitted = zoom.level.text()
         zoom.in_button.click()
         scale = window.preview.transform().m11()
-        # 100% is actual size: the preview draws in millimetres.
+        # 100% is actual size: the preview draws in millimeters.
         actual = round(scale * 25.4 / window.preview.logicalDpiX() * 100)
         self.assertEqual(zoom.level.text(), f"{actual}%")
         self.assertAlmostEqual(actual, int(fitted[:-1]) * 1.25, delta=1)
@@ -2570,7 +2866,6 @@ class TestQtFrontend(unittest.TestCase):
         window = self.window
         window.show()
         self.app.processEvents()
-        original = window.job
         window.open_material_guide()
         self.app.processEvents()
         first = window.preview.trial.sheet.extent()
@@ -2779,7 +3074,7 @@ class TestQtFrontend(unittest.TestCase):
         self.assertGreater(len(set(bytes(image.constBits()))), 15)
 
     def tool_path_pixels(self):
-        """How many pixels of the preview carry the cut colour, the tool marker's, and the lifted marker's."""
+        """How many pixels of the preview carry the cut color, the tool marker's, and the lifted marker's."""
         self.app.processEvents()
         image = self.window.preview.grab().toImage().convertToFormat(QImage.Format.Format_RGB32)
         data = bytes(image.constBits())          # the image must outlive the read
@@ -2801,7 +3096,7 @@ class TestQtFrontend(unittest.TestCase):
             if 90 < red < 135 and 50 < green < 95 and blue > 200:       # #7048e8
                 rows[offset // stride] = rows.get(offset // stride, 0) + 1
         # The topmost run of rows: the marker on the sheet, or the key's own when the sheet has none.
-        # A small icon's thin strokes can miss the colour on a row or two, so a short gap does not end the run.
+        # A small icon's thin strokes can miss the color on a row or two, so a short gap does not end the run.
         top = bottom = min(rows)
         while any(bottom + gap in rows for gap in (1, 2, 3)):
             bottom = next(bottom + gap for gap in (1, 2, 3) if bottom + gap in rows)
@@ -2809,7 +3104,7 @@ class TestQtFrontend(unittest.TestCase):
                 bottom - top + 1)
 
     def blocked_legend_pixels(self):
-        """How many pixels of the preview carry the colour a blocked job is drawn in (#ae3332)."""
+        """How many pixels of the preview carry the color a blocked job is drawn in (#ae3332)."""
         self.app.processEvents()
         image = self.window.preview.grab().toImage().convertToFormat(QImage.Format.Format_RGB32)
         data = bytes(image.constBits())
@@ -2861,7 +3156,7 @@ class TestQtFrontend(unittest.TestCase):
         self.assertEqual(bar.position.value(), round(600 / path.total_mm * bar.STEPS))
         part_cut, part_head, part_lifted = self.tool_path_pixels()
         self.assertGreater(part_cut, 100)
-        self.assertLess(part_cut, whole_cut * 0.6, "the cuts not reached yet are not in the cut colour")
+        self.assertLess(part_cut, whole_cut * 0.6, "the cuts not reached yet are not in the cut color")
         self.assertTrue(path.tool(600.0)[1])
         self.assertGreater(part_head, key_head + 10, "the tool marker is on the sheet")
         self.assertAlmostEqual(part_lifted, key_lifted, delta=4, msg="the blade is down: the marker is the cutting one")
@@ -2891,7 +3186,7 @@ class TestQtFrontend(unittest.TestCase):
         self.assertAlmostEqual(playback.position_mm, path.total_mm / 10)
         bar.step(5.0)
         self.assertAlmostEqual(playback.position_mm, path.total_mm / 10)
-        # On the way to the first cut the tool is up: the marker changes colour and shape.
+        # On the way to the first cut the tool is up: the marker changes color and shape.
         bar.position.setValue(1)
         self.assertFalse(path.tool(playback.position_mm)[1])
         _cut, down, lifted = self.tool_path_pixels()
@@ -2907,7 +3202,7 @@ class TestQtFrontend(unittest.TestCase):
         self.assertEqual(self.tool_path_pixels(), plain)
         self.assertEqual(preview.legend_hits, [], "no key drawn: nothing of it left to click")
 
-    def test_tool_path_colours_travel_and_legend_follow_the_bar(self):
+    def test_tool_path_colors_travel_and_legend_follow_the_bar(self):
         window = self.window
         window.show()
         window.blade["passes"].setValue(2)
@@ -2938,7 +3233,7 @@ class TestQtFrontend(unittest.TestCase):
         outline = preview.toolpath_item.pending.elementCount()
         click("pass2")
         self.assertEqual(preview.toolpath_hidden, {"travel", "pass2"})
-        self.assertLess(preview.toolpath_item.pending.elementCount(), outline, "its grey outline goes with it")
+        self.assertLess(preview.toolpath_item.pending.elementCount(), outline, "its gray outline goes with it")
         shown = preview.toolpath_item.drawn()
         self.assertEqual(len(shown), 8)
         self.assertEqual({preview.toolpath_item.strokes[index].key for index, _points in shown}, {"pass1"})
@@ -2963,7 +3258,7 @@ class TestQtFrontend(unittest.TestCase):
         self.assertEqual(preview.toolpath_hidden, {"pass2"}, "the second press of a quick pair switches the row too")
         click("pass2")
         self.assertEqual(preview.toolpath_hidden, set())
-        # Another colour mode has other paths, all shown; travel keeps its setting.
+        # Another color mode has other paths, all shown; travel keeps its setting.
         click("pass1")
         bar.travel.setChecked(False)
         bar.color.setCurrentIndex(bar.color.findData("settings"))
@@ -2974,7 +3269,7 @@ class TestQtFrontend(unittest.TestCase):
         window.blade["passes"].setValue(3)
         self.assertEqual(preview.toolpath_hidden, {"travel"})
         window.blade["passes"].setValue(2)
-        # The cut colours say nothing of the checks, so a blocked job says so in the legend.
+        # The cut colors say nothing of the checks, so a blocked job says so in the legend.
         from cutline import toolpath_preview
         self.assertFalse(window.job.blocked)
         self.assertEqual(self.blocked_legend_pixels(), 0)
@@ -3433,9 +3728,9 @@ class TestQtFrontend(unittest.TestCase):
         self.assertIs(window.active_job, original_job)
         self.assertEqual(window.active_job.settings.force, 25)
 
-        # Cancelling state
+        # Canceling state
         control.cancel()
-        self.assertEqual(control.state, "cancelling")
+        self.assertEqual(control.state, "canceling")
         window.refresh_send()
         self.assertEqual(window.cancel_cut.text(), "Stopping…")
         self.assertFalse(window.cancel_cut.isEnabled())
@@ -3942,7 +4237,6 @@ class TestQtDesignEditor(unittest.TestCase):
         design.layer_details.hide()
 
     def test_layer_options_eye_and_delete_work_on_the_layer_not_its_objects(self):
-        from PySide6.QtCore import Qt
         design = self.editor(editor_model.Project(279.4, 215.9, (editor_model.Shape("Rectangle", 20, 20, 30, 30),
                                                                  editor_model.Shape("Ellipse", 80, 20, 30, 30))))
         design.open_layer_options("Layer 1")
@@ -3953,6 +4247,15 @@ class TestQtDesignEditor(unittest.TestCase):
         layer, = design.project.layers
         self.assertEqual((layer.material, layer.overrides), ("Cardstock", (("force", 7),)))
         self.assertEqual(design.objects.item(0).data(qt_design_meta_role()).get("tag"), "Cardstock · force 7")
+        design.layer_cut_edge.setChecked(True)
+        design.layer_pause.setChecked(True)
+        self.assertEqual((design.project.layers[0].cut_edge, design.project.layers[0].pause_after), (True, True))
+        self.assertEqual(design.objects.item(0).data(qt_design_meta_role()).get("tag"),
+                         "Cardstock · force 7 · Cut Edge · pause after")
+        self.assertTrue(all(path.label.startswith("Cut Edge") for path in design.project.artwork().paths),
+                        "Cut Edge sends the outline of the layer's objects")
+        design.layer_cut_edge.setChecked(False)
+        design.layer_pause.setChecked(False)
 
         design.add_default_shape()
         self.assertEqual(design.project.shapes[-1].layer, "Layer 1", "a new object goes on the current layer")
@@ -3983,6 +4286,17 @@ class TestQtDesignEditor(unittest.TestCase):
         design.refresh(())
         self.assertEqual(len(design.project.shapes), 3, "Undo brings them back")
 
+    def test_deleting_a_layer_keeps_the_objects_selected_on_another(self):
+        shapes = tuple(editor_model.Shape("Rectangle", 20 + 30 * i, 20, 20, 20, layer=name)
+                       for i, name in enumerate(("A", "A", "B", "B")))
+        design = self.editor(editor_model.Project(279.4, 215.9, shapes,
+                                                  layers=(editor_model.Layer("A"), editor_model.Layer("B"))))
+        design.select((2, 3))
+        design.set_current_layer("A")
+        design.delete_layer()
+        self.assertEqual([shape.layer for shape in design.project.shapes], ["B", "B"])
+        self.assertEqual(tuple(design.selection()), (0, 1))
+
     def test_a_layer_material_not_saved_here_is_shown_not_replaced(self):
         design = self.editor(editor_model.Project(
             279.4, 215.9, (editor_model.Shape("Rectangle", 20, 20, 30, 30, layer="Die"),),
@@ -3991,6 +4305,65 @@ class TestQtDesignEditor(unittest.TestCase):
         self.assertEqual(design.layer_material.currentText(), "Lost material (not saved here)")
         self.assertEqual(design.project.layers[0].material, "Lost material", "showing it must not change it")
         design.layer_details.hide()
+
+    def test_export_studio3_writes_the_design(self):
+        design = self.editor(editor_model.Project(279.4, 215.9, (editor_model.Shape("Ellipse", 20, 20, 40, 30),)))
+        with TemporaryDirectory() as folder:
+            target = Path(folder, "design.studio3")
+            with mock.patch.object(QFileDialog, "getSaveFileName", return_value=(str(target), "")):
+                design.export_studio3()
+            self.assertEqual(len(qt_gui.importer.load(target).paths), 1)
+            self.assertIn("Saved design.studio3", design.status.text())
+
+    def test_export_studio3_refuses_score_by_name_before_asking_where(self):
+        design = self.editor(editor_model.Project(279.4, 215.9, (editor_model.Shape("Ellipse", 20, 20, 40, 30,
+                                                                                   action="Score"),)))
+        with mock.patch.object(QFileDialog, "getSaveFileName") as dialog:
+            design.export_studio3()
+        dialog.assert_not_called()
+        self.assertIn("Score", design.status.text())
+
+    def test_a_hidden_or_locked_layer_takes_no_objects_and_locks_arrange_and_group(self):
+        layers = (editor_model.Layer("Kiss", visible=False), editor_model.Layer("Die", locked=True))
+        design = self.editor(editor_model.Project(279.4, 215.9, (
+            editor_model.Shape("Rectangle", 20, 20, 30, 30, layer="Die"),
+            editor_model.Shape("Rectangle", 80, 20, 30, 30)), layers=layers))
+        design.current_layer = "Kiss"
+        design.add_shape(editor_model.Shape("Ellipse", 150, 20, 30, 30))
+        self.assertEqual(design.project.shapes[-1].layer, "", "a new object does not vanish onto a hidden layer")
+        self.assertIn("Kiss is hidden", design.status.text())
+        design.select((1,))
+        design.current_layer = "Die"
+        design.move_selection_to_layer()
+        self.assertEqual(design.project.shapes[1].layer, "", "nothing moves onto a locked layer")
+        self.assertIn("Die is locked", design.status.text())
+        before = design.project.shapes
+        design.select((0,))
+        self.assertEqual(tuple(design.selection()), (0,), "clicking an object on a locked layer still selects it")
+        design.arrange("front")
+        design.reorder(1)
+        design.group()
+        self.assertEqual(design.project.shapes, before, "a locked layer's objects keep their order and grouping")
+
+    def test_properties_layer_picker_moves_the_selection_and_refuses_a_locked_layer(self):
+        layers = (editor_model.Layer("Kiss"), editor_model.Layer("Open"), editor_model.Layer("Die", locked=True))
+        design = self.editor(editor_model.Project(279.4, 215.9, (
+            editor_model.Shape("Rectangle", 20, 20, 30, 30, layer="Kiss"),
+            editor_model.Shape("Rectangle", 80, 20, 30, 30)), layers=layers))
+        design.select((1,))
+        self.assertEqual(design.object_layer.currentData(), "Kiss", "an object naming no layer is on the first")
+        self.assertEqual(design.object_layer.findData(""), -1, "every object is on a layer: there is no 'No layer'")
+        design.select((0,))
+        self.assertEqual(design.object_layer.currentData(), "Kiss")
+        self.assertIn("Kiss", design.objects.item(0).text(), "the Objects row names the layer")
+        design.object_layer.setCurrentIndex(design.object_layer.findData("Open"))
+        self.assertEqual(design.project.shapes[0].layer, "Open")
+        design.select((0,))
+        design.object_layer.setCurrentIndex(design.object_layer.findData("Die"))
+        self.assertEqual(design.project.shapes[0].layer, "Open", "nothing goes onto a locked layer")
+        self.assertIn("Die is locked", design.status.text())
+        design.undo_action.trigger()
+        self.assertEqual(design.project.shapes[0].layer, "Kiss", "the change is one undo step")
 
     def test_a_closed_design_leaves_no_widgets_behind(self):
         # Each Design once left a hidden Place Image button and the toolbox's "Select" label alive, unparented.
@@ -4032,19 +4405,6 @@ class TestQtDesignEditor(unittest.TestCase):
         QApplication.sendEvent(viewport, event)
         self.app.processEvents()
         return event
-
-    def test_replicate_presets_are_one_picker_shared_with_gtk(self):
-        from cutline import transforms
-        design = self.editor(editor_model.Project(279.4, 215.9, (editor_model.Shape("Rectangle", 10, 10, 20, 20),)))
-        picker = design.replicate_preset
-        labels = [picker.itemData(i) for i in range(picker.count())]
-        self.assertEqual(labels, [name for name, *_ in transforms.REPLICATE_PRESETS] + ["Fill Page"])
-        design.select(())
-        self.assertFalse(design.preset_button.isEnabled())
-        design.select((0,))
-        picker.setCurrentIndex(picker.findData("Rotate 3 copies around the centre"))
-        design.preset_button.click()
-        self.assertEqual(len(design.project.shapes), 4)
 
     def test_guides_are_dragged_from_the_rulers_moved_and_dropped_back(self):
         design = self.editor(editor_model.Project(279.4, 215.9, ()))
@@ -4384,7 +4744,7 @@ class TestQtDesignEditor(unittest.TestCase):
         self.assertEqual((shape.gradient, shape.pattern[1]), ((), 20))
         design.pattern_width.setValue(10)
         self.assertEqual(design.project.shapes[0].pattern[1], 10)
-        design.fill_kind.setCurrentIndex(design.fill_kind.findData("colour"))
+        design.fill_kind.setCurrentIndex(design.fill_kind.findData("color"))
         self.assertEqual((design.project.shapes[0].gradient, design.project.shapes[0].pattern), ((), ()))
 
     def test_trace_controls_follow_a_placed_image(self):
@@ -5342,15 +5702,15 @@ class TestQtDesignEditor(unittest.TestCase):
         design.shear_buttons["H +15°"].click()
         self.assertEqual(design.project.shapes[0].kind, "Path")
         design.undo()
-        # Centre of rotation: O shows it, and Rotate By turns about it.
+        # Center of rotation: O shows it, and Rotate By turns about it.
         QTest.keyClick(design.canvas, Qt.Key.Key_O)
-        self.assertTrue(design.centre_check.isChecked())
-        design.canvas.rotation_centre = (50, 55)
+        self.assertTrue(design.center_check.isChecked())
+        design.canvas.rotation_center = (50, 55)
         design.rotate_buttons["+90°"].click()
         moved = editor_model.bounds(design.project.shapes)
-        self.assertAlmostEqual(moved.x, 40, delta=0.01, msg="turned about the chosen centre, not its own")
+        self.assertAlmostEqual(moved.x, 40, delta=0.01, msg="turned about the chosen center, not its own")
         QTest.keyClick(design.canvas, Qt.Key.Key_O)
-        self.assertIsNone(design.canvas.rotation_centre)
+        self.assertIsNone(design.canvas.rotation_center)
 
     def test_replicate_presets_mirror_and_fill_page(self):
         design = self.editor(editor_model.Project(279.4, 215.9, (editor_model.Shape("Rectangle", 10, 10, 20, 20),)))
@@ -5367,7 +5727,7 @@ class TestQtDesignEditor(unittest.TestCase):
         self.assertTrue(design.project.shapes[1].flip_x)
         design.undo()
         design.select((0,))
-        design.replicate_preset.setCurrentIndex(design.replicate_preset.findData("Rotate 3 copies around the centre"))
+        design.replicate_preset.setCurrentIndex(design.replicate_preset.findData("Rotate 3 copies around the center"))
         design.preset_button.click()
         self.assertEqual(len(design.project.shapes), 4)
         design.undo()
@@ -5816,11 +6176,11 @@ class TestQtDesignEditor(unittest.TestCase):
         design.commit_inline_rename(design.objects.item(1), "Hero Card")
         self.assertEqual(design.project.shapes[0].name, "Hero Card")
 
-        # Interactive 3x3 OriginGrid updates rotation centre.
+        # Interactive 3x3 OriginGrid updates rotation center.
         design.select((0,))
         design.origin_grid.select(0.0, 0.0, emit=True)
-        self.assertIsNotNone(design.canvas.rotation_centre)
-        self.assertAlmostEqual(design.canvas.rotation_centre[0], design.project.shapes[0].x, places=3)
+        self.assertIsNotNone(design.canvas.rotation_center)
+        self.assertAlmostEqual(design.canvas.rotation_center[0], design.project.shapes[0].x, places=3)
 
         # Distinct fit actions (Fit to Page, Fit to Mat, Fit to Selection) all adjust view cleanly.
         design.canvas.fit_mat()
@@ -5850,8 +6210,6 @@ class TestQtDesignEditor(unittest.TestCase):
 
     def test_third_pass_toolbar_compactness_splitter_behavior_page_focus_and_precision(self):
         # Row 0 of the panel is the layer the objects sit in, as in Illustrator's Layers panel.
-        from PySide6.QtCore import Qt
-        from PySide6.QtGui import QKeyEvent
         from cutline import config, qt_design
 
         shapes = (

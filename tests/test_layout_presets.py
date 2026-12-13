@@ -7,7 +7,7 @@ from cutline import cli, config, importer, job, layout_presets
 
 
 class TestCardSheetPreset(unittest.TestCase):
-    def test_letter_matches_centred_card_sheet_coordinates_and_auto_arm(self):
+    def test_letter_matches_centered_card_sheet_coordinates_and_auto_arm(self):
         options = layout_presets.BUILTIN['mtg-cameo-letter'].options()
         j = job.build(**options, offset_mm=(0, 0))
         self.assertEqual((j.grid.cols, j.grid.rows), (4, 2))
@@ -20,7 +20,7 @@ class TestCardSheetPreset(unittest.TestCase):
         self.assertEqual(j.grid.card.radius_mm, 3.2)
         self.assertFalse(j.blocked)
 
-    def test_a4_matches_centred_card_sheet_coordinates_and_auto_arm(self):
+    def test_a4_matches_centered_card_sheet_coordinates_and_auto_arm(self):
         j = job.build(**layout_presets.BUILTIN['mtg-cameo-a4'].options(), offset_mm=(0, 0))
         self.assertEqual((j.grid.sheet_w_mm, j.grid.sheet_h_mm), (297, 210))
         self.assertAlmostEqual(j.grid.cards[0].x, 20.625)
@@ -62,7 +62,7 @@ class TestCardSheetPreset(unittest.TestCase):
         options = checked.call_args.kwargs
         self.assertEqual((options['mark_square_mm'], options['mark_anchor']), (None, None))
         made = job.build(**options)
-        self.assertEqual((made.marks.square.w, made.marks.anchor), (5.0, 'centre'))
+        self.assertEqual((made.marks.square.w, made.marks.anchor), (5.0, 'center'))
 
 
 class TestStandardPortraitPreset(unittest.TestCase):

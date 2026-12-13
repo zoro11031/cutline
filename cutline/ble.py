@@ -6,7 +6,7 @@ import threading
 
 from . import debug_log, graphtec
 from .bluetooth import Candidate, confirm_firmware, select_candidate
-from .transport import MAX_REPLY_BYTES, Transport, TransportError
+from .transport import MAX_REPLY_BYTES, Transport, TransportError, take_reply
 
 _log = debug_log.get_logger("ble")
 
@@ -244,11 +244,9 @@ class BleTransport(Transport):
             if self._overflowed:
                 self._overflowed = False
                 raise TransportError("Bluetooth LE cutter sent an oversized reply without ETX.")
-            end = self._buffer.find(graphtec.CMD_ETX) + 1
-            if end:
-                result = bytes(self._buffer[:end])
-                del self._buffer[:end]
-                return result
+            reply = take_reply(self._buffer)
+            if reply:
+                return reply
             self._ready.clear()
             await self._ready.wait()
         raise TransportError("Bluetooth LE cutter disconnected.")
@@ -257,7 +255,12 @@ class BleTransport(Transport):
         try:
             return self._run(self._read(), timeout_ms / 1000, "reply")
         except TransportError:
-            self._buffer.clear()
+            # Notifications extend the buffer on the event loop, so clear it there.
+            runner = self._runner
+            if runner is not None and not runner.is_closed():
+                runner.call_soon_threadsafe(self._buffer.clear)
+            else:
+                self._buffer.clear()
             raise
 
     async def _shutdown(self):

@@ -1,8 +1,11 @@
-"""Cut order, pass direction and seam overlap in sheet millimetres."""
+"""Cut order, pass direction and seam overlap in sheet millimeters."""
 
 from __future__ import annotations
 
+import collections
+import dataclasses
 import math
+import threading
 from itertools import chain
 
 from .template import CutPath
@@ -81,6 +84,22 @@ def _lead(points, distance):
         if distance == 0:
             break
     return tuple(lead)
+
+
+SOFTWARE_OVERCUT_MM = 0.1   # Studio's 2 plotter units; see CutSettings.software_overcut
+
+
+def _extend(vertices, distance):
+    """The run with a straight lead-in before its first edge and a lead-out past its last edge."""
+    def step(a, b):
+        length = math.dist(a, b)
+        return ((b[0] - a[0]) / length * distance, (b[1] - a[1]) / length * distance) if length else None
+    first = next((d for a, b in zip(vertices, vertices[1:]) if (d := step(a, b))), None)
+    last = next((d for a, b in zip(vertices[-2::-1], vertices[::-1]) if (d := step(a, b))), None)
+    if first is None or last is None:
+        return vertices
+    start, end = vertices[0], vertices[-1]
+    return ((start[0] - first[0], start[1] - first[1]), *vertices, (end[0] + last[0], end[1] + last[1]))
 
 
 def _edges(points, closed):
@@ -298,7 +317,35 @@ def _alternate_winding(contours):
         yield i, points, closed
 
 
+_SCHEDULES: collections.OrderedDict = collections.OrderedDict()
+_SCHEDULES_LOCK = threading.Lock()
+
+
 def schedule(paths, settings, start=(0.0, 0.0)):
+    """Return (source index, pen-down vertices) in the order the cutter uses.
+
+    Building a job schedules the same paths many times (once for the stream,
+    then once for each verification and liveness probe), so recent results
+    are kept, keyed on the paths, every setting, and the start.
+    """
+    try:
+        key = (tuple(paths), dataclasses.astuple(settings), tuple(start))
+        hash(key)
+    except TypeError:
+        return _schedule(paths, settings, start)
+    with _SCHEDULES_LOCK:
+        if key in _SCHEDULES:
+            _SCHEDULES.move_to_end(key)
+            return _SCHEDULES[key]
+    result = _schedule(paths, settings, start)
+    with _SCHEDULES_LOCK:
+        _SCHEDULES[key] = result
+        while len(_SCHEDULES) > 16:
+            _SCHEDULES.popitem(last=False)
+    return result
+
+
+def _schedule(paths, settings, start):
     """Return (source index, pen-down vertices) in the order the cutter uses.
 
     The nearest-start strategy is based on inkscape-silhouette's
@@ -328,6 +375,8 @@ def schedule(paths, settings, start=(0.0, 0.0)):
             prefix = _lead(tuple(reversed(runs[0])), settings.overcut_mm)
             suffix = _lead(runs[-1], settings.overcut_mm)
             vertices = tuple(reversed(prefix[1:])) + vertices + suffix[1:]
+        if closed and settings.software_overcut:
+            vertices = _extend(vertices, SOFTWARE_OVERCUT_MM)
         return vertices
 
     if settings.pass_order == "path":

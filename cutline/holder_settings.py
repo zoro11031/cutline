@@ -19,6 +19,11 @@ class HolderSettings:
         self.active = holder
         return self.drafts.get(holder, (preset, for_holder(settings, holder)))
 
+    def forget(self, name):
+        """Drop unsaved holder edits made to a preset that was just removed."""
+        self.drafts = {slot: (preset, settings) for slot, (preset, settings) in self.drafts.items()
+                       if preset.name != name}
+
     def profiles(self, preset, settings):
         profiles = {slot: self.drafts.get(slot, (preset, for_holder(settings, slot))) for slot in (1, 2)}
         profiles[self.active] = preset, for_holder(settings, self.active)
@@ -60,8 +65,8 @@ class KerfState:
         replaced = sorted({f"{value:g} mm" for value in self.override.values() if value is not None and value != width})
         for holder in (1, 2):
             self.override[holder], self.from_document[holder] = float(width), name
-        return (f"{name} asks for a kerf of {width:g} mm: it is set as the kerf override of both tool holders"
-                + (f", in place of {' and '.join(replaced)}" if replaced else "") + ".")
+        return (f"Kerf set to {width:g} mm for both tool holders, from {name}."
+                + (f" It was {' and '.join(replaced)}." if replaced else ""))
 
     def set(self, holder, width_mm):
         self.override[holder], self.from_document[holder] = width_mm, ""
@@ -79,9 +84,9 @@ class KerfState:
                 source = f"the {blade}'s"
                 if width is None and table:
                     # Blades have a kerf saved and this holder's blade cannot be told: the job says so.
-                    out[holder] = kerf.Setting(note=f"No kerf compensation on Tool Holder {holder}: " + (
-                        f"{blade}." if blade else
-                        "its blade is not known. Choose the blade in Cut Settings, or set Kerf (mm)."))
+                    out[holder] = kerf.Setting(note=f"No kerf on Tool Holder {holder}: " + (
+                        "choose the Kraft blade's size in Blade." if blade == tooling.KRAFT_UNKNOWN else
+                        "its blade is not known. Choose the blade in Cut Settings, or set Kerf."))
             if width:
                 out[holder] = kerf.Setting(width, self.join, self.limit, source)
         return out
@@ -94,6 +99,8 @@ class KerfState:
             if self.from_document[holder]:
                 return f"From {self.from_document[holder]}."
             return "Set for this tool holder." if width else "No kerf compensation for this tool holder."
+        if not any(table.values()):
+            return ""   # no blade has a kerf: nothing is compensated, and nothing to say
         width, blade = tooling.blade_kerf(holder, table, selection, codes)
         if width is None:
             return f"{blade or 'Blade not known'}: no kerf is applied."

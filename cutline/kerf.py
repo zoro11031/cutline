@@ -1,14 +1,14 @@
 """Kerf compensation as StencilCraft defines it, for cut geometry.
 
-A blade or beam removes a strip of material `width` wide centred on the line it
+A blade or beam removes a strip of material `width` wide centered on the line it
 follows. To cut a part at its drawn size, StencilCraft moves each closed contour
 of a shape by half the width: outward when the contour is solid, inward when it
 is a hole (a contour inside an odd number of the shape's other contours). Open
 contours stay as drawn, a hole too small to survive the move stays on its drawn
 line, and corners that open up are joined miter (limited to `limit` times the
-distance, bevelled past it), round, or bevel. Source: StencilCraft's
+distance, beveled past it), round, or bevel. Source: StencilCraft's
 crates/kerf (commit 274cccb8572be54529b23f58beaa56059e720b23); see
-docs/stencilcraft-format.md.
+docs/file-formats.md.
 
 The offset itself is Cutline's Offset machinery (GEOS buffers, in
 vector_regions), applied to one contour at a time so each moves to its own side.

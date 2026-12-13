@@ -25,6 +25,7 @@ USB status and firmware queries have been exercised on a Cameo 4.
 from __future__ import annotations
 
 import ctypes
+import errno
 import os
 import re
 import struct
@@ -43,8 +44,45 @@ PATH_READY_TIMEOUT = 120
 MAX_REPLY_BYTES = 65536
 
 
+def take_reply(buffer: bytearray) -> bytes:
+    """Remove and return the first ETX-terminated reply in *buffer*, or b""."""
+    end = buffer.find(graphtec.CMD_ETX) + 1
+    if not end:
+        return b""
+    reply = bytes(buffer[:end])
+    del buffer[:end]
+    return reply
+
+
 class TransportError(RuntimeError):
     pass
+
+
+def not_ready_reason(state: str) -> str | None:
+    """What to tell the user when the cutter's status is not "ready"."""
+    if state == "ready":
+        return None
+    if state == "unloaded":
+        return "The cutter says no media is loaded. Load the mat and the sheet first."
+    if state == "moving":
+        return "The cutter is busy."
+    return f"The cutter is not ready ({state})."
+
+
+def run_when_ready(link, steps, *, control=None, wait_done: bool = False) -> int:
+    """Run *steps* after a link that reports status says it is ready.
+
+    A write-only link is not checked and does not wait. With *control*, the
+    run waits so it can pause and cancel."""
+    if link.can_read:
+        reason = not_ready_reason(link.status())
+        if reason:
+            raise TransportError(reason)
+    if control is not None:
+        return link.run(steps, wait_done=True, control=control)
+    if wait_done and link.can_read:
+        return link.run(steps, wait_done=True)
+    return link.run(steps)
 
 
 class RegistrationFailed(TransportError):
@@ -59,7 +97,11 @@ class NotFound(TransportError):
     pass
 
 
-class CutCancelled(TransportError):
+class UsbPermissionError(TransportError):
+    """Linux denied access to a detected USB cutter (missing udev rule)."""
+
+
+class CutCanceled(TransportError):
     pass
 
 
@@ -70,23 +112,32 @@ class CutControl:
         self._condition = threading.Condition()
         self._state = "running"
         self._on_change = on_change
+        self._reason = ""   # why a planned pause stopped the job, shown while paused
 
     @property
     def state(self):
         with self._condition:
             return self._state
 
+    def pause_here(self, reason):
+        """Stop at a planned pause: the job waits in checkpoint() until resumed."""
+        with self._condition:
+            if self._state in ("running", "pausing"):
+                self._reason = reason
+                self._set_state("paused")
+
     def toggle_pause(self):
         with self._condition:
             if self._state == "running":
                 self._set_state("pausing")
             elif self._state in ("pausing", "paused"):
+                self._reason = ""
                 self._set_state("running")
 
     def cancel(self):
         with self._condition:
             if self._state != "finishing":
-                self._set_state("cancelling")
+                self._set_state("canceling")
 
     def finishing(self):
         with self._condition:
@@ -96,9 +147,19 @@ class CutControl:
     def status_text(self):
         return {"running": "Sending to the cutter…",
                 "pausing": "Pausing after the current cutter operation…",
-                "paused": "Cut paused. Leave the mat loaded to resume.",
-                "cancelling": "Stopping after the current cutter operation…",
+                "paused": f"{self._reason or 'Cut paused.'} Leave the mat loaded to resume.",
+                "canceling": "Stopping after the current cutter operation…",
                 "finishing": "Waiting for the cutter to finish…"}[self.state]
+
+    @property
+    def buttons(self):
+        """(pause label, pause enabled, cancel label, cancel enabled) for the
+        Pause Cut and Cancel Cut buttons."""
+        state = self.state
+        pause = {"pausing": "Pausing…", "paused": "Resume Cut"}.get(state, "Pause Cut")
+        cancel = "Stopping…" if state == "canceling" else "Cancel Cut"
+        return (pause, state in ("running", "pausing", "paused"),
+                cancel, state in ("running", "pausing", "paused"))
 
     def _set_state(self, state):
         self._state = state
@@ -107,13 +168,22 @@ class CutControl:
 
     def checkpoint(self):
         with self._condition:
-            paused = self._state == "pausing"
-            if paused:
+            paused = self._state in ("pausing", "paused")
+            if self._state == "pausing":
                 self._set_state("paused")
             self._condition.wait_for(lambda: self._state != "paused")
-            if self._state == "cancelling":
-                raise CutCancelled("Cut cancelled. No more commands were sent.")
+            if self._state == "canceling":
+                raise CutCanceled("Cut canceled. No more commands were sent.")
             return paused
+
+
+def pause_refusal(steps, control) -> str:
+    """Why a job with a planned pause cannot run here, or "". Only a sender with Pause and Resume can wait at
+    a pause; any other would cut straight through it."""
+    if control is None and any(step.kind == "pause" for step in steps):
+        return ("This job pauses after a layer and can't be sent this way. "
+                "Turn off Pause after cutting for that layer.")
+    return ""
 
 
 def check_autoblade(codes):
@@ -153,6 +223,8 @@ class Transport:
         if (wait_done or control is not None) and not self.can_read:
             raise TransportError("Waiting for completion requires a readable cutter connection.")
         steps = tuple(steps)
+        if refusal := pause_refusal(steps, control):
+            raise TransportError(refusal)
         _log.info(
             "Starting job on %s via %s (%d step(s), wait_done=%s, controllable=%s)",
             self.device.name if self.device else "unknown cutter",
@@ -183,6 +255,12 @@ class Transport:
                 # job's against PATH_READY_TIMEOUT: a test sheet is a dozen groups, none of them paced.
                 if (step.wait_ready or (wait_done and step.pace)) and not paced_wait:
                     self._wait_until_ready()
+            elif step.kind == "pause":
+                # Let the cutter finish the group, then stop until Resume. checkpoint() before the next write
+                # waits, and confirms the cutter is still ready.
+                self._wait_until_ready()
+                log(step.note)
+                control.pause_here(step.note)
             elif step.kind == "expect":
                 _log.debug(
                     "Step %d/%d expect (%s, timeout=%dms): want %r",
@@ -383,13 +461,39 @@ def _usb_backends() -> list[tuple[str, object | None]]:
     return backends
 
 
+def _is_usb_permission_error(exc: BaseException) -> bool:
+    """Return True when a USB error on Linux indicates missing device permissions."""
+    if not sys.platform.startswith("linux"):
+        return False
+    if isinstance(exc, PermissionError):
+        return True
+    if getattr(exc, "errno", None) == errno.EACCES:
+        return True
+    # libusb LIBUSB_ERROR_ACCESS == -3
+    if getattr(exc, "backend_error_code", None) == -3:
+        return True
+    return "access denied" in str(exc).lower()
+
+
 def _claim_error_message(device: graphtec.Device, exc: BaseException) -> str:
+    if _is_usb_permission_error(exc):
+        return (
+            f"Linux denied USB access to the {device.name}. "
+            "Use Help → USB Access… or run 'cutline setup-usb'."
+        )
     detail = (
         "Windows USB requires either USB Printing Support or a libusb-compatible driver for the cutter."
         if sys.platform == "win32" else
-        "Check the udev rule in the README or whether usblp owns the interface."
+        "Check USB access (Help → USB Access… or 'cutline setup-usb') or whether usblp owns the interface."
     )
     return f"Could not claim the {device.name}: {exc}. {detail}"
+
+
+def _claim_error(device: graphtec.Device, exc: BaseException) -> TransportError:
+    message = _claim_error_message(device, exc)
+    if _is_usb_permission_error(exc):
+        return UsbPermissionError(message)
+    return TransportError(message)
 
 
 def _extract_bulk_endpoints(intf, util):
@@ -464,6 +568,9 @@ class PyUsbTransport(Transport):
         if len(failures) == 1:
             raise failures[0]
         if failures:
+            perm = next((exc for exc in failures if isinstance(exc, UsbPermissionError)), None)
+            if perm is not None:
+                raise perm
             raise TransportError("; ".join(str(exc) for exc in failures)) from failures[-1]
         raise NotFound(
             "No Silhouette cutter found on USB. Known ids: "
@@ -519,7 +626,7 @@ class PyUsbTransport(Transport):
                 _log.warning("pyusb[%s] set_configuration failed (%s): %s",
                              backend_name, type(exc).__name__, exc)
                 self.close()
-                raise TransportError(_claim_error_message(self.device, exc)) from exc
+                raise _claim_error(self.device, exc) from exc
 
         try:
             intf, self._out, self._in = _find_bulk_interface(cfg, self._util)
@@ -537,6 +644,8 @@ class PyUsbTransport(Transport):
             _log.warning("pyusb[%s] interface lookup failed (%s): %s",
                          backend_name, type(exc).__name__, exc)
             self.close()
+            if _is_usb_permission_error(exc):
+                raise _claim_error(self.device, exc) from exc
             raise TransportError(f"Could not open the cutter's USB interface: {exc}") from exc
         except TransportError:
             self.close()
@@ -552,7 +661,7 @@ class PyUsbTransport(Transport):
                 "pyusb[%s] claim_interface(%d) failed (%s): %s",
                 backend_name, self._interface_number, type(exc).__name__, exc,
             )
-            if cfg_was_active and not isinstance(exc, NotImplementedError):
+            if cfg_was_active and not isinstance(exc, NotImplementedError) and not _is_usb_permission_error(exc):
                 try:
                     self._dev.set_configuration()
                     cfg = _active_or_first_configuration(self._dev, usb_core)
@@ -565,12 +674,12 @@ class PyUsbTransport(Transport):
                         backend_name, type(retry_exc).__name__, retry_exc,
                     )
                     self.close()
-                    raise TransportError(_claim_error_message(self.device, retry_exc)) from retry_exc
+                    raise _claim_error(self.device, retry_exc) from retry_exc
             else:
                 _log.warning("pyusb[%s] claim_interface failed (%s): %s",
                              backend_name, type(exc).__name__, exc)
                 self.close()
-                raise TransportError(_claim_error_message(self.device, exc)) from exc
+                raise _claim_error(self.device, exc) from exc
 
         _log.info("pyusb[%s] opened %s on interface %d",
                   backend_name, self.device.name, self._interface_number)
@@ -607,10 +716,8 @@ class PyUsbTransport(Transport):
     def read(self, size: int = 64, timeout_ms: int = 10000) -> bytes:
         deadline = time.monotonic() + timeout_ms / 1000.0
         while True:
-            end = self._reply_buffer.find(graphtec.CMD_ETX) + 1
-            if end:
-                reply = bytes(self._reply_buffer[:end])
-                del self._reply_buffer[:end]
+            reply = take_reply(self._reply_buffer)
+            if reply:
                 return reply
             remaining = deadline - time.monotonic()
             if remaining <= 0:
@@ -635,12 +742,17 @@ class PyUsbTransport(Transport):
         dev = getattr(self, "_dev", None)
         if dev is None:
             return
+        errors = (NotImplementedError, self._usb.USBError)
         try:
-            self._util.dispose_resources(dev)
+            try:
+                self._util.dispose_resources(dev)
+            except errors as exc:
+                _log.warning("releasing the USB device failed: %s", exc)
             if self._detached_driver:
-                dev.attach_kernel_driver(getattr(self, "_interface_number", 0))
-        except (NotImplementedError, self._usb.USBError):
-            pass
+                try:
+                    dev.attach_kernel_driver(getattr(self, "_interface_number", 0))
+                except errors as exc:
+                    _log.warning("reattaching the printer driver failed: %s", exc)
         finally:
             self._detached_driver = False
             self._dev = None
@@ -662,12 +774,15 @@ class UsbLpTransport(Transport):
                       if node.startswith("/dev/usb/lp")
                       and (path is None or path == node)
                       and (device is None or device == known)]
+        denied_device = None
         for known, cand in candidates:
             if os.path.exists(cand):
                 try:
                     self._fd = os.open(cand, os.O_RDWR | os.O_NONBLOCK)
                 except OSError as exc:
                     _log.debug("usblp open %s failed: %s", cand, exc)
+                    if _is_usb_permission_error(exc):
+                        denied_device = (known, exc)
                     continue
                 if usb_endpoint is not None and not any(
                         entry == (known, cand, usb_endpoint) for entry in usb_endpoints()):
@@ -678,6 +793,8 @@ class UsbLpTransport(Transport):
                 self._reply_buffer = bytearray()
                 _log.info("usblp opened %s on %s", known.name, cand)
                 return
+        if denied_device is not None:
+            raise _claim_error(*denied_device) from denied_device[1]
         raise NotFound(
             "No writable /dev/usb/lp* device. Either the cutter is not "
             "attached or the usblp driver did not bind to it.")
@@ -704,10 +821,8 @@ class UsbLpTransport(Transport):
     def read(self, size: int = 64, timeout_ms: int = 10000) -> bytes:
         deadline = time.monotonic() + timeout_ms / 1000.0
         while True:
-            end = self._reply_buffer.find(graphtec.CMD_ETX) + 1
-            if end:
-                reply = bytes(self._reply_buffer[:end])
-                del self._reply_buffer[:end]
+            reply = take_reply(self._reply_buffer)
+            if reply:
                 return reply
             if time.monotonic() >= deadline:
                 break
@@ -1130,10 +1245,8 @@ class WinUsbPrintTransport(Transport):
                 if self._overflowed:
                     self._overflowed = False
                     raise TransportError("The cutter sent an oversized reply without ETX.")
-                end = self._reply_buffer.find(graphtec.CMD_ETX) + 1
-                if end:
-                    reply = bytes(self._reply_buffer[:end])
-                    del self._reply_buffer[:end]
+                reply = take_reply(self._reply_buffer)
+                if reply:
                     return reply
                 if self._read_error is not None:
                     raise TransportError(f"Windows USB read failed: {self._read_error}") from self._read_error
@@ -1206,6 +1319,8 @@ class FileTransport(Transport):
                 if step.note:
                     log(step.note)
                 sent += self.write(step.data)
+            elif step.kind == "pause":
+                log(f"{step.note} (dry run; the job would wait for Resume here)")
             elif step.kind == "expect":
                 log(f"{step.note or 'reply'}: not checked (dry run; the "
                     f"cutter would answer {step.expect!r})")
@@ -1327,6 +1442,7 @@ def open_transport(prefer: str = "auto", dump_to=None,
         return ClassicTransport(bluetooth_id, device, name=bluetooth_name,
                                 channel=bluetooth_channel, allow_unknown=allow_unknown_firmware)
     errors = []
+    permission_error: UsbPermissionError | None = None
     auto_order = ("pyusb", "usbprint") if sys.platform == "win32" else ("pyusb", "usblp")
     order = {"auto": auto_order,
              "pyusb": ("pyusb",), "usblp": ("usblp",), "usbprint": ("usbprint",)}.get(prefer)
@@ -1347,6 +1463,10 @@ def open_transport(prefer: str = "auto", dump_to=None,
             return UsbLpTransport(device=device)
         except TransportError as exc:
             _log.info("Transport %s unavailable: %s", kind, exc)
+            if isinstance(exc, UsbPermissionError) and permission_error is None:
+                permission_error = exc
             errors.append(f"{kind}: {exc}")
+    if permission_error is not None:
+        raise permission_error
     raise NotFound("No usable transport to the cutter.\n  "
                    + "\n  ".join(errors))

@@ -13,12 +13,13 @@
 # id, which GTK takes from the GApplication id. A .desktop file named
 # anything else is never consulted, however good the artwork is.
 #
-#   ./install.sh            install
-#   ./install.sh --uninstall   remove
+#   packaging/install.sh               install
+#   packaging/install.sh --uninstall   remove
 set -e
 
 APP_ID=io.github.zoro11031.Cutline
-HERE=$(cd "$(dirname "$0")" && pwd)
+# The checkout this script sits in, one folder up from packaging/.
+HERE=$(cd "$(dirname "$0")/.." && pwd)
 
 BIN="${HOME}/.local/bin"
 APPS="${HOME}/.local/share/applications"
@@ -26,7 +27,7 @@ ICONS="${HOME}/.local/share/icons/hicolor"
 
 # Sizes a taskbar or dock may ask for. SVG alone is enough for GNOME and
 # for KDE's launcher, but several panels and the window switcher look for a
-# raster first and fall back to a generic icon rather than rasterising.
+# raster first and fall back to a generic icon rather than rasterizing.
 PNG_SIZES="16 22 24 32 48 64 128 256"
 
 say() { printf '  %s\n' "$*"; }

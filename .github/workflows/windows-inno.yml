@@ -3,6 +3,8 @@ name: Windows Inno Setup preview
 on:
   workflow_dispatch:
   push:
+    # Branches only: path filters do not apply to tag pushes, which would run this Windows job on every release.
+    branches: ["**"]
     paths:
       - .github/workflows/windows-inno.yml
       - packaging/windows-installer.iss

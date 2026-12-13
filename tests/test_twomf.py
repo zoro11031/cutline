@@ -77,6 +77,12 @@ class TestTwoMF(unittest.TestCase):
         saved = presets.get(name)
         self.assertEqual((saved.factory_id, saved.factory_group, saved.factory_holder), ("", "", None))
 
+    def test_failed_save_keeps_existing_package(self):
+        original = self.write().read_bytes()
+        with mock.patch.object(twomf, "MAX_BYTES", 512), self.assertRaises(twomf.TwoMFError):
+            self.write()
+        self.assertEqual(self.package.read_bytes(), original)
+
     def test_write_refuses_a_bad_design_or_an_unknown_selection(self):
         with self.assertRaises(twomf.TwoMFError):
             twomf.write(self.package, b"not a studio3", (VINYL,), VINYL.name)
@@ -100,6 +106,9 @@ class TestTwoMF(unittest.TestCase):
 
         cases = {
             "not a zip": lambda members: None,
+            "invalid selection type": manifest(selected=[]),
+            "boolean version": manifest(version=True),
+            "empty design path": manifest(design=""),
             "other format": manifest(format="something-else"),
             "newer version": manifest(version=3),
             "project version, no project": manifest(version=2, design=None),
@@ -260,3 +269,63 @@ class TestLayeredPackage(unittest.TestCase):
         self.assertEqual(build.call_args.kwargs["assignments"], (
             actions.Assignment("Die", "Glossy vinyl", None, (("force", 7),)),
             actions.Assignment("Kiss", actions.CURRENT_SETTINGS, None)))
+
+
+class TestSendAndCutter(unittest.TestCase):
+    """A package carries Send's groups as they were and the cutter its materials were saved for."""
+
+    def setUp(self):
+        self.folder = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.folder))
+        patcher = mock.patch.object(presets, "user_dir", return_value=self.folder / "presets")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.package = self.folder / "deck.2mf"
+
+    def test_the_edited_material_wins_over_a_saved_copy_of_the_same_name(self):
+        presets.save(VINYL)
+        edited = dataclasses.replace(VINYL, settings={**VINYL.settings, "force": 12})
+        twomf.write(self.package, STUDIO3.read_bytes(), [edited, presets.get(VINYL.name)], VINYL.name)
+        self.assertEqual(twomf.read(self.package).materials[0].settings["force"], 12)
+
+    def test_send_groups_and_cutter_travel_and_come_back_under_installed_names(self):
+        send = ("line", (("#ff0000", VINYL.name, 2, True, 1), ("#0000ff", actions.CURRENT_SETTINGS, None, False, 2)))
+        twomf.write(self.package, STUDIO3.read_bytes(), [VINYL], VINYL.name,
+                    cutter="Silhouette Cameo 5", send=send)
+        package = twomf.read(self.package)
+        self.assertEqual((package.cutter, package.send), ("Silhouette Cameo 5", send))
+        mode, rows = twomf.send_rows(package, {VINYL.name: "Glossy vinyl (deck)"})
+        self.assertEqual(rows["#ff0000"], (True, "Glossy vinyl (deck)", 2, 1))
+        self.assertEqual(twomf.cutter_note(package, "Silhouette Cameo 5"), "")
+        self.assertIn("saved for the Cameo 5", twomf.cutter_note(package, "Silhouette Cameo 4"))
+
+    def test_cli_respects_saved_groups_before_layer_defaults(self):
+        send = ("layer", (("Die", VINYL.name, None, True, 1),
+                          ("Kiss", actions.CURRENT_SETTINGS, None, False, 2)))
+        twomf.write(self.package, None, [VINYL], VINYL.name, LAYERED, send=send)
+        with mock.patch.object(job, "build", wraps=job.build) as build, mock.patch.object(cli, "say"):
+            self.assertEqual(cli.main(["cut", "--from", str(self.package), "--dry-run"]), 0)
+        self.assertEqual(build.call_args.kwargs["assignments"], (
+            actions.Assignment("Die", VINYL.name, None, (("force", 7),)),))
+        self.assertTrue(build.call_args.kwargs["use_document_page"])
+
+    def test_from_send_gives_a_designs_layers_sends_settings(self):
+        rows = {"Die": (False, "Cardstock", 2, 2), "Kiss": (True, actions.CURRENT_SETTINGS, None, 1)}
+        studio3, materials, project, send = twomf.from_send(LAYERED, None, "layer", rows, VINYL,
+                                                            presets.DEFAULT_CUTTER)
+        self.assertIsNone(send)
+        self.assertEqual([layer.name for layer in project.layers][:2], ["Kiss", "Die"], "Send's order")
+        die = next(layer for layer in project.layers if layer.name == "Die")
+        self.assertEqual((die.cut, die.material, die.holder), (False, "Cardstock", 2))
+        self.assertEqual([m.name for m in materials][:2], [VINYL.name, "Cardstock"])
+        self.assertIsNone(studio3, "one black line both cut and not cut: Studio cannot hold it, so the project alone")
+        rows["Die"] = (True, "Cardstock", 2, 2)
+        studio3, *_ = twomf.from_send(LAYERED, None, "layer", rows, VINYL, presets.DEFAULT_CUTTER)
+        self.assertTrue(studio3.startswith(b"silhouette05;"), "a Studio3 beside the project when one can be written")
+
+    def test_from_send_keeps_color_groups_for_a_studio3(self):
+        rows = {"#ff0000": (True, "Cardstock", None, 1)}
+        _studio3, materials, project, send = twomf.from_send(None, STUDIO3.read_bytes(), "line", rows, VINYL,
+                                                             presets.DEFAULT_CUTTER)
+        self.assertEqual(send, ("line", (("#ff0000", "Cardstock", None, True, 1),)))
+        self.assertIn("Cardstock", [m.name for m in materials])

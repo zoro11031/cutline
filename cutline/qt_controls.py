@@ -211,6 +211,12 @@ QGroupBox[role="card"] QLabel[role="heading"] { font-weight: 650; }
 QGroupBox[role="card"] QLabel[role="warning"] { font-weight: 600; }
 QGroupBox[role="card"] QAbstractSpinBox, QGroupBox[role="card"] QComboBox,
 QGroupBox[role="card"] QLineEdit, QGroupBox[role="card"] QPushButton { min-height: @field_min; }
+QCheckBox::indicator {
+    /* One box in every state: the checked box is drawn by the platform style, and without a size of
+       its own it sits a few pixels off the unchecked one, and its label with it. */
+    width: 16px;
+    height: 16px;
+}
 QCheckBox::indicator:unchecked {
     width: 14px;
     height: 14px;
@@ -330,7 +336,19 @@ QTabBar[role="document"]::tab {
     background: @chrome;
 }
 QLabel[role="panelTitle"] { font-size: @panel_title_pt; font-weight: 650; padding: 2px 0; }
-QLabel[role="sendSection"] { font-size: @panel_title_pt; font-weight: 650; }
+QToolButton[role="sendSection"] {
+    font-size: @panel_title_pt;
+    font-weight: 650;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    padding: 3px 4px;
+    background: transparent;
+    text-align: left;
+}
+QToolButton[role="sendSection"]:hover, QToolButton[role="sendSection"]:focus {
+    border-color: @hairline;
+    background: @hover_surface;
+}
 QLabel[role="dockSection"] { font-size: @section_pt; font-weight: 600; padding-top: 3px; padding-bottom: 1px; color: @muted_text; }
 QWidget[role="dockBody"] QAbstractSpinBox, QWidget[role="dockBody"] QComboBox,
 QWidget[role="dockBody"] QLineEdit, QWidget[role="dockBody"] QPushButton,
@@ -564,7 +582,7 @@ def _legible(preferred, background):
 
 
 def _dimmest_legible(text, background, minimum=4.6):
-    """The colour nearest the background, on the line toward the text, that
+    """The color nearest the background, on the line toward the text, that
     still reads at the minimum contrast. Disabled controls stay legible but
     look clearly different from enabled ones; a fixed mix toward the text
     left them nearly identical on a high-contrast theme."""
@@ -584,7 +602,7 @@ def _control_edge(surface, text, *around, minimum=3):
     """An outline between the surface and its text, just far enough toward
     the text to reach the 3:1 that a control's boundary needs, against the
     surface and against anything `around` it (the panel a field sits on). A
-    theme's own `mid` colour falls well short of that in many dark palettes."""
+    theme's own `mid` color falls well short of that in many dark palettes."""
     for amount in (0.45, 0.55, 0.65, 0.8, 1.0):
         edge = QColor.fromRgbF(*(a + (b - a) * amount for a, b in zip(surface.getRgbF()[:3], text.getRgbF()[:3])))
         if all(_contrast(edge, behind) >= minimum for behind in (surface, *around)):
@@ -593,7 +611,7 @@ def _control_edge(surface, text, *around, minimum=3):
 
 
 def _card_surface(base, text):
-    """A card a step off the field colour, so fields drawn in `base` read as
+    """A card a step off the field color, so fields drawn in `base` read as
     fields inside it in light and dark themes alike."""
     step = 0.035 if base.lightnessF() > 0.5 else 0.07
     return QColor.fromRgbF(*(a + (b - a) * step for a, b in zip(base.getRgbF()[:3], text.getRgbF()[:3])))
@@ -628,7 +646,7 @@ class IndicatorStyle(QProxyStyle):
     Fusion outlines an indicator a step darker than the window behind it, which
     on the Dark theme's charcoal is next to invisible: a ticked box showed its
     tick and no box (the stylesheet draws only the unticked one, as styling the
-    ticked one would drop Fusion's tick). So Fusion is handed a window colour
+    ticked one would drop Fusion's tick). So Fusion is handed a window color
     whose darker step is an edge that reaches 3:1 against the real panel. Other
     styles draw their own indicators and are left alone."""
 
@@ -642,7 +660,7 @@ class IndicatorStyle(QProxyStyle):
             option = type(option)(option)
             palette = QPalette(option.palette)
             # A radio button's ring is antialiased, so its pixels fall short of
-            # the colour drawn: aim it higher.
+            # the color drawn: aim it higher.
             minimum = 4.5 if element == QStyle.PrimitiveElement.PE_IndicatorRadioButton else 3
             edge = _control_edge(palette.color(QPalette.ColorRole.Window), palette.color(QPalette.ColorRole.WindowText),
                                  minimum=minimum)
@@ -687,7 +705,7 @@ def apply_theme(app, name, text_size=appearance.DEFAULT_TEXT_SIZE):
 
 
 def destructive_color(palette):
-    """The theme's colour for warnings and destructive buttons."""
+    """The theme's color for warnings and destructive buttons."""
     window = palette.color(QPalette.ColorGroup.Active, QPalette.ColorRole.Window)
     return QColor("#e05c54") if window.lightnessF() <= 0.5 else QColor("#c0392b")
 
@@ -826,7 +844,7 @@ class Tasks(QObject):
 
 
 class PushButton(QPushButton):
-    """A push button with one of Cutline's icons, redrawn in the button's text colour
+    """A push button with one of Cutline's icons, redrawn in the button's text color
     whenever the theme changes."""
 
     def __init__(self, label, tool):
@@ -892,6 +910,11 @@ def button(label, callback, *, primary=False, role=None, icon=None, eliding=Fals
         widget.repaint_icon()
     widget.clicked.connect(lambda: callback())
     return widget
+
+
+def themed_icon(widget, name, fallback):
+    """The desktop theme's icon `name`, or the style's standard pixmap `fallback`."""
+    return QIcon.fromTheme(name, widget.style().standardIcon(fallback))
 
 
 def styled_label(text="", role="heading"):
@@ -962,9 +985,14 @@ def scroll(content):
 class SectionColumn(QScrollArea):
     """Send's settings as one scrolling column of titled sections, in task
     order, instead of tabs. It keeps the few QTabWidget methods the window
-    uses: choosing a "tab" scrolls its section to the top."""
+    uses: choosing a "tab" opens its section and scrolls it to the top.
+
+    Each title collapses its section. A collapsed section shows one line
+    saying what it is set to (see send_sections). Sections open and close
+    independently; nothing collapses on its own."""
 
     currentChanged = Signal(int)
+    collapsedChanged = Signal(int, bool)
 
     def __init__(self):
         super().__init__()
@@ -979,7 +1007,7 @@ class SectionColumn(QScrollArea):
         self.column.setSpacing(0)
         self.column.addStretch(1)
         self.setWidget(content)
-        self.sections, self.titles = [], []
+        self.sections, self.titles, self.keys = [], [], []
         self._current = 0
         self.verticalScrollBar().valueChanged.connect(self._sync_current_from_scroll)
 
@@ -1000,21 +1028,58 @@ class SectionColumn(QScrollArea):
             self._current = active
             self.currentChanged.emit(active)
 
-    def addTab(self, page, title):
-        heading = QLabel(title)
+    def addTab(self, page, title, key=None):
+        heading = QToolButton(text=title, checkable=True, checked=True, arrowType=Qt.ArrowType.DownArrow,
+                              toolButtonStyle=Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         heading.setProperty("role", "sendSection")
-        heading.setContentsMargins(9, 12, 9, 0)
+        heading.setAccessibleName(title)
+        heading.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        summary = Note("")
+        summary.setProperty("role", "body")
+        summary.setContentsMargins(26, 0, 9, 4)
+        summary.hide()
         holder = QWidget()
         layout = QVBoxLayout(holder)
-        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setContentsMargins(5, 8, 5, 0)
         layout.setSpacing(0)
         layout.addWidget(heading)
+        layout.addWidget(summary)
         layout.addWidget(page)
-        holder.heading = heading
+        holder.heading, holder.summary, holder.page = heading, summary, page
+        index = len(self.sections)
+        heading.toggled.connect(lambda shown, index=index: self._toggled(index, shown))
         self.column.insertWidget(self.column.count() - 1, holder)
         self.sections.append(holder)
         self.titles.append(title)
-        return len(self.sections) - 1
+        self.keys.append(key or title)
+        return index
+
+    def _toggled(self, index, shown):
+        section = self.sections[index]
+        section.heading.setArrowType(Qt.ArrowType.DownArrow if shown else Qt.ArrowType.RightArrow)
+        section.page.setVisible(shown)
+        section.summary.setVisible(not shown and bool(section.summary.text()))
+        self.collapsedChanged.emit(index, not shown)
+
+    def is_expanded(self, index):
+        return self.sections[index].heading.isChecked()
+
+    def set_expanded(self, index, shown):
+        self.sections[index].heading.setChecked(shown)
+
+    def collapsed_keys(self):
+        return {key for index, key in enumerate(self.keys) if not self.is_expanded(index)}
+
+    def set_summary(self, index, text, attention=False):
+        section = self.sections[index]
+        label = section.summary
+        role = "warning" if attention else "body"
+        if label.property("role") != role:
+            label.setProperty("role", role)
+            label.style().unpolish(label)
+            label.style().polish(label)
+        label.setText(text)
+        label.setVisible(not self.is_expanded(index) and bool(text))
 
     def count(self):
         return len(self.sections)
@@ -1038,11 +1103,93 @@ class SectionColumn(QScrollArea):
     def setCurrentIndex(self, index):
         if not 0 <= index < len(self.sections):
             return
+        self.set_expanded(index, True)
         self._current = index
         target = self.sections[index]
         QTimer.singleShot(0, self, lambda: self.verticalScrollBar().setValue(
             target.mapTo(QScrollArea.widget(self), QPoint()).y()))
         self.currentChanged.emit(index)
+
+
+def align_form_labels(root):
+    """Give every form label in one tier of ``root`` the same width, so the
+    fields of stacked cards start at one x. The everyday cards are one tier;
+    each Advanced Options section is its own, so its longer labels do not
+    push the everyday fields right."""
+    tiers = {}
+    for form in root.findChildren(QFormLayout):
+        tier = form.parentWidget()
+        while tier is not None and tier is not root and getattr(tier, "disclosure", None) is None:
+            tier = tier.parentWidget()
+        for row in range(form.rowCount()):
+            item = form.itemAt(row, QFormLayout.ItemRole.LabelRole)
+            label = item.widget() if item is not None else None
+            if isinstance(label, QLabel):
+                label.ensurePolished()  # the card stylesheet sets the label's font
+                label.setMinimumWidth(0)
+                tiers.setdefault(id(tier), []).append(label)
+    for labels in tiers.values():
+        width = max(label.sizeHint().width() for label in labels)
+        for label in labels:
+            label.setMinimumWidth(width)
+
+
+class ActionCard(QGroupBox):
+    """A card with one button on its title line, at the right, as GTK puts a
+    group's header suffix. The button sits over the frame line, so the first
+    row starts below it and no row of the card is spent on it."""
+
+    MARGIN = 12
+
+    def __init__(self, title, action):
+        super().__init__(title)
+        self.action = action
+        action.setParent(self)
+        action.installEventFilter(self)
+
+    def title_width(self):
+        return self.fontMetrics().horizontalAdvance(self.title()) + 36
+
+    def stacked(self):
+        """Whether the card is too narrow for its title and the button on one line (Send's tab of
+        the dock, say): the button then has a row of its own under the title, at the right."""
+        return self.width() < self.title_width() + self.action.sizeHint().width() + self.MARGIN
+
+    def content_top(self):
+        # The layout starts below the stylesheet's 10 px title margin.
+        if self.action.isHidden():
+            return 15
+        if self.stacked():
+            return 15 + self.action.sizeHint().height() + 4
+        return max(15, self.action.sizeHint().height() - 4)
+
+    def eventFilter(self, watched, event):
+        if watched is self.action and event.type() in (QEvent.Type.Show, QEvent.Type.Hide):
+            self._place()
+        return super().eventFilter(watched, event)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._place()
+
+    def _place(self):
+        hint = self.action.sizeHint()
+        top = 15 if self.stacked() else 0
+        self.action.setGeometry(self.width() - hint.width() - self.MARGIN, top, hint.width(), hint.height())
+        # The button's size is known only once the stylesheet has polished it.
+        layout = self.layout()
+        if layout is not None:
+            margins = layout.contentsMargins()
+            if margins.top() != self.content_top():
+                margins.setTop(self.content_top())
+                layout.setContentsMargins(margins)
+
+    def minimumSizeHint(self):
+        # Only room for the button: where the title and it do not fit on one line, it goes under the title.
+        hint = super().minimumSizeHint()
+        if not self.action.isHidden():
+            hint.setWidth(max(hint.width(), self.action.sizeHint().width() + 2 * self.MARGIN))
+        return hint
 
 
 class Page(QWidget):
@@ -1054,13 +1201,11 @@ class Page(QWidget):
         self.body.setSpacing(12)
 
     def group(self, title, *, action=None):
-        box = QGroupBox(title)
+        box = QGroupBox(title) if action is None else ActionCard(title, action)
         box.setProperty("role", "card")
         self.body.addWidget(box)
         form = Form(box)
-        form.setContentsMargins(12, 15, 12, 10)
-        if action is not None:
-            form.header_action(action)
+        form.setContentsMargins(12, 15 if action is None else box.content_top(), 12, 10)
         return form
 
     def section(self):
@@ -1130,7 +1275,7 @@ class Note(QLabel):
 
 
 class WarningNote(Note):
-    """A Note with the warning icon at its first line, in the theme's warning colour."""
+    """A Note with the warning icon at its first line, in the theme's warning color."""
 
     ICON = 14
 
@@ -1258,14 +1403,46 @@ class AdaptiveActions(QWidget):
 
     def event(self, event):
         if event.type() in (QEvent.Type.Resize, QEvent.Type.LayoutRequest):
-            needed = sum(item.minimumSizeHint().width() for item in self.buttons)
-            needed += self.row.spacing() * (len(self.buttons) - 1)
+            shown = [item for item in self.buttons if not item.isHidden()]
+            needed = sum(item.minimumSizeHint().width() for item in shown)
+            needed += self.row.spacing() * max(0, len(shown) - 1)
             direction = (QBoxLayout.Direction.TopToBottom if self.width() < needed
                          else QBoxLayout.Direction.LeftToRight)
             if self.row.direction() != direction:
                 self.row.setDirection(direction)
                 self.updateGeometry()
         return super().event(event)
+
+
+def add_hint(form, field, text):
+    """A dimmed line under a setting's row saying what it does; shown and hidden with the row."""
+    target = field if form.indexOf(field) >= 0 else field.parentWidget()
+    row, _role = form.getWidgetPosition(target)
+    hint = Note(text)
+    hint.setProperty("role", "caption")
+    form.insertRow(row + 1, hint)
+    field.hint = hint
+    return hint
+
+
+def describe(field, text):
+    """Give a setting its tooltip everywhere it can be pointed at: the control, its slider, the caption
+    beside a check, and the label of its form row."""
+    targets = [field, getattr(field, "slider", None), getattr(field, "caption", None)]
+    parent = field.parentWidget()
+    while parent is not None:
+        layout = parent.layout()
+        if isinstance(layout, QFormLayout):
+            for candidate in (field, field.parentWidget()):
+                label = layout.labelForField(candidate)
+                if label is not None:
+                    targets.append(label)
+                    break
+            break
+        parent = parent.parentWidget()
+    for target in targets:
+        if target is not None:
+            target.setToolTip(text)
 
 
 class CheckCaption(QLabel):
@@ -1299,15 +1476,6 @@ class Form(QFormLayout):
         self.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         self.setHorizontalSpacing(10)
         self.setVerticalSpacing(7)
-
-    def header_action(self, widget):
-        row = QWidget()
-        layout = QHBoxLayout(row)
-        layout.setContentsMargins(0, 0, 0, 4)
-        layout.addStretch(1)
-        layout.addWidget(widget)
-        self.addRow(row)
-        return widget
 
     def choice(self, label, choices, selected=None, changed=None):
         field = QComboBox()
@@ -1359,26 +1527,24 @@ class Form(QFormLayout):
         return field
 
     def check(self, label, value=False, changed=None):
-        """A checkbox whose label wraps: QCheckBox text never does, so a long
-        one is clipped at the widths the inspector has to work at."""
+        """A checkbox with its label as a separate wrapping caption: QCheckBox text never wraps, so a long
+        one is clipped at the widths the inspector has to work at. Every check is built this way, so their
+        boxes and labels line up."""
         field = QCheckBox(label)
         field.setChecked(value)
         if changed:
             field.toggled.connect(lambda: changed())
-        if len(label) > 14:
-            row = QWidget()
-            layout = QHBoxLayout(row)
-            layout.setContentsMargins(0, 0, 0, 0)
-            layout.setSpacing(6)
-            field.setText("")
-            field.setAccessibleName(label)
-            caption = CheckCaption(label, field)
-            layout.addWidget(field)
-            layout.addWidget(caption, 1)
-            field.caption = caption
-            self.addRow(row)
-            return field
-        self.addRow(field)
+        row = QWidget()
+        layout = QHBoxLayout(row)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(6)
+        field.setText("")
+        field.setAccessibleName(label)
+        caption = CheckCaption(label, field)
+        layout.addWidget(field)
+        layout.addWidget(caption, 1)
+        field.caption = caption
+        self.addRow(row)
         return field
 
     def holders(self, changed):
@@ -1930,9 +2096,6 @@ class OriginGrid(QWidget):
         if emit:
             self.picked.emit(x, y)
 
-    def active_origin(self):
-        return self._active
-
     def paintEvent(self, _event):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -2199,6 +2362,16 @@ class Inspector(QFrame):
         if self.bottom.keys:
             self.bottom.select(self.bottom.keys[0])
 
+    @staticmethod
+    def fit_window(dialog):
+        """Size a panel's own window to its content, up to the screen's free height (less
+        room for the title bar). Every panel here is a dock tab, so only a caller holding
+        a separate window (one not the design's) has a use for it."""
+        hint = dialog.sizeHint()
+        screen = dialog.screen() or QApplication.primaryScreen()
+        room = screen.availableGeometry().height() - 60 if screen is not None else hint.height()
+        dialog.resize(hint.width(), min(hint.height(), room))
+
     def set_context(self, keys):
         """Show the sections that apply now. A section opened by hand stays
         until the selection changes what applies."""
@@ -2275,14 +2448,14 @@ class Inspector(QFrame):
         return header + (page.sizeHint().height() if page is not None else 0) + 6
 
 
-# Studio's basic colour menu, a plain palette that reads on screen and in print.
+# Studio's basic color menu, a plain palette that reads on screen and in print.
 BASIC_COLORS = ("#000000", "#595959", "#a6a6a6", "#ffffff", "#d0202e", "#f26b1d", "#f7c600", "#3fa34d",
                 "#1f6f3a", "#1f8fd1", "#244b9a", "#6b3fa0", "#d23c8f", "#8b5a2b", "#00a99d", "#e0313f")
 
 
 class ColorSwatch(QToolButton):
-    """A colour well: the current colour (hatched when clear) with Studio's
-    basic colours, Clear, Pick from Canvas and More Colors in its menu."""
+    """A color well: the current color (hatched when clear) with Studio's
+    basic colors, Clear, Pick from Canvas and More Colors in its menu."""
 
     picked = Signal(str)
     pick_from_canvas = Signal()

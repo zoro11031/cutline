@@ -22,13 +22,11 @@ from __future__ import annotations
 import dataclasses
 import json
 import math
-import os
 from pathlib import Path
-import tempfile
 import zipfile
 import zlib
 
-from . import presets
+from . import files, graphtec, presets, toolpath
 from .graphtec import CutSettings
 
 FORMAT = "cutline-2mf"
@@ -46,6 +44,16 @@ MAX_BYTES = 64 * 1024 * 1024
 MAX_MATERIALS = 64
 _SETTING_TYPES = {field.name: set(field.type.replace(" ", "").split("|"))
                   for field in dataclasses.fields(CutSettings)}
+# What a packaged material may hold: the widest any cutter takes (Send clamps to the one in use).
+_PRESSURE = max(device.max_pressure for device in graphtec.DEVICES)
+_SPEED = max(device.max_speed for device in graphtec.DEVICES)
+_SETTING_RANGES = {"force": (1, _PRESSURE), "light_force": (1, _PRESSURE), "speed": (1, _SPEED),
+                   "light_speed": (1, _SPEED), "passes": (1, graphtec.MAX_PASSES),
+                   "light_passes": (0, graphtec.MAX_PASSES), "depth": (0, 10), "acceleration": (0, 3),
+                   "holder": (1, 2), "blade_diameter_mm": (0, 10), "corner_start_mm": (0, 10),
+                   "corner_end_mm": (0, 10), "overcut_mm": (0, 10)}
+_SETTING_CHOICES = {"path_order": set(toolpath.PATH_ORDERS), "pass_order": set(toolpath.PASS_ORDERS)}
+SEND_MODES = ("line", "fill", "layer")
 
 
 class TwoMFError(ValueError):
@@ -58,6 +66,9 @@ class Package:
     materials: tuple[presets.Preset, ...]
     selected: str
     project: object = None   # an editor_model.Project, with its layers, or None
+    cutter: str = ""         # the cutter its materials were saved for; "" in packages from before it was recorded
+    # Send's groups as saved: (mode, ((key, material, holder, on, order), ...)), or None
+    send: tuple | None = None
     stencilcraft: bytes | None = None   # a StencilCraft document, byte for byte
 
     @property
@@ -99,10 +110,12 @@ def design_parts(path, package=None):
     return None, None
 
 
-def write(path, studio3: bytes | None, materials, selected: str, project=None) -> None:
-    """Write a .2mf holding this Studio3 document and/or Cutline project, and these presets.
-    Design bytes that are a StencilCraft document are packed alone, byte for byte,
-    as version 3; their layers come from the document, not from `project`."""
+
+def write(path, studio3: bytes | None, materials, selected: str, project=None, *, cutter="", send=None) -> None:
+    """Write a .2mf holding this Studio3 document and/or Cutline project, and these presets. A material named
+    twice is packed once, as first given (Send's edited copy goes first). `cutter` names the model the materials
+    are for; `send` is Send's groups, (mode, rows) as Package.send. Design bytes that are a StencilCraft
+    document are packed alone, byte for byte, as version 3; their layers come from the document."""
     from . import editor_model, studio3_paths
     from .studio3 import Studio3Error
     stencilcraft = None
@@ -116,7 +129,12 @@ def write(path, studio3: bytes | None, materials, selected: str, project=None) -
             studio3_paths.load_vectors(studio3)
         except Studio3Error as exc:
             raise TwoMFError(f"The design is not a readable Studio3 document: {exc}") from exc
-    materials = list({preset.name: preset for preset in materials}.values())
+    first = {}
+    for preset in materials:
+        first.setdefault(preset.name, preset)
+    materials = list(first.values())
+    if send is not None:
+        send = _send(send)
     if selected not in {preset.name for preset in materials}:
         raise TwoMFError(f"The selected material {selected!r} is not in the package.")
     missing = sorted({layer.material for layer in getattr(project, "layers", ()) if layer.material}
@@ -133,11 +151,13 @@ def write(path, studio3: bytes | None, materials, selected: str, project=None) -
         manifest["design"] = DESIGN
     if project is not None and stencilcraft is None:
         manifest["project"] = PROJECT
+    if cutter:
+        manifest["cutter"] = cutter
+    if send is not None:
+        manifest["send"] = {"mode": send[0], "groups": [list(row) for row in send[1]]}
     path = Path(path)
     # Written beside the target and moved over it, so a failed save keeps the old file.
-    with tempfile.NamedTemporaryFile(dir=path.parent, suffix=".tmp", delete=False) as stream:
-        temp = Path(stream.name)
-    try:
+    with files.replacing(path) as temp:
         with zipfile.ZipFile(temp, "w", zipfile.ZIP_DEFLATED) as archive:
             archive.writestr(MANIFEST, json.dumps(manifest, indent=2) + "\n")
             if stencilcraft is not None:
@@ -148,9 +168,7 @@ def write(path, studio3: bytes | None, materials, selected: str, project=None) -
                 archive.writestr(PROJECT, json.dumps(editor_model.project_document(project)) + "\n")
             for name, preset in zip(names, materials):
                 archive.writestr(name, json.dumps(dataclasses.asdict(preset), indent=2) + "\n")
-        os.replace(temp, path)
-    finally:
-        temp.unlink(missing_ok=True)
+        read(temp)  # Apply the same format and size checks before replacing an existing file.
 
 
 def _fits(value, allowed) -> bool:
@@ -163,6 +181,38 @@ def _fits(value, allowed) -> bool:
     if isinstance(value, float):
         return "float" in allowed and math.isfinite(value)
     return isinstance(value, str) and "str" in allowed
+
+
+def _in_range(key, value) -> bool:
+    """A value any cutter could take, for the settings that have a range or a set of choices."""
+    if value is None or isinstance(value, bool):
+        return True
+    if key in _SETTING_RANGES:
+        low, high = _SETTING_RANGES[key]
+        return low <= value <= high
+    if key in _SETTING_CHOICES:
+        return value in _SETTING_CHOICES[key]
+    return True
+
+
+def _send(value):
+    """Send's groups as a package keeps them, every field checked: (mode, ((key, material, holder, on, order), ...))."""
+    try:
+        mode, rows = value
+        rows = tuple(tuple(row) for row in rows)
+    except (TypeError, ValueError):
+        raise TwoMFError("The package's Send groups are not usable.") from None
+    if mode not in SEND_MODES or len(rows) > 500:
+        raise TwoMFError("The package's Send groups are not usable.")
+    keys = set()
+    for row in rows:
+        if (len(row) != 5 or not isinstance(row[0], str) or not 0 < len(row[0]) <= 200 or row[0] in keys
+                or not isinstance(row[1], str) or len(row[1]) > 100
+                or not (row[2] is None or (type(row[2]) is int and row[2] in (1, 2)))
+                or type(row[3]) is not bool or type(row[4]) is not int or not 1 <= row[4] <= len(rows)):
+            raise TwoMFError("The package's Send groups are not usable.")
+        keys.add(row[0])
+    return mode, rows
 
 
 def _preset(raw, name) -> presets.Preset:
@@ -178,7 +228,7 @@ def _preset(raw, name) -> presets.Preset:
     for key, value in settings.items():
         if key not in _SETTING_TYPES:
             raise TwoMFError(f"{name} has an unknown cut setting {key!r}.")
-        if not _fits(value, _SETTING_TYPES[key]):
+        if not _fits(value, _SETTING_TYPES[key]) or not _in_range(key, value):
             raise TwoMFError(f"{name} has an unusable value for {key}: {value!r}.")
     return presets.Preset(raw["name"], settings=settings, **text)
 
@@ -201,7 +251,7 @@ def read(path) -> Package:
             if not isinstance(manifest, dict) or manifest.get("format") != FORMAT:
                 raise TwoMFError("This is not a Cutline .2mf package.")
             version = manifest.get("version")
-            if version not in VERSIONS:
+            if type(version) is not int or version not in VERSIONS:
                 raise TwoMFError(f"This .2mf is version {version}; this Cutline reads versions "
                                  f"{', '.join(map(str, VERSIONS))}. Update Cutline.")
             stencilcraft_name = manifest.get("stencilcraft")
@@ -223,7 +273,8 @@ def read(path) -> Package:
             if (not isinstance(names, list) or not 0 < len(names) <= MAX_MATERIALS
                     or not all(isinstance(n, str) for n in names) or len(set(names)) != len(names)
                     or not all(isinstance(n, (str, type(None))) for n in (design_name, project_name))
-                    or (design_name is None and project_name is None and stencilcraft_name is None)):
+                    or (version == VERSION and not design_name) or (version == PROJECT_VERSION and not project_name)
+                    or (version == STENCILCRAFT_VERSION and not stencilcraft_name)):
                 raise TwoMFError("The package's list of materials is not usable.")
             parts = [name for name in (MANIFEST, design_name, project_name, stencilcraft_name, *names) if name]
             if sum(sizes.get(name, 0) for name in parts) > MAX_BYTES:
@@ -253,13 +304,23 @@ def read(path) -> Package:
     except (zipfile.BadZipFile, OSError, EOFError, RuntimeError, zlib.error) as exc:
         raise TwoMFError(f"Could not read the .2mf package: {exc}") from exc
     selected = manifest.get("selected")
-    if selected not in {preset.name for preset in materials}:
+    if len({preset.name for preset in materials}) != len(materials):
+        raise TwoMFError("The package has duplicate material names.")
+    if not isinstance(selected, str) or selected not in {preset.name for preset in materials}:
         raise TwoMFError("The package does not say which of its materials to use.")
+    cutter = manifest.get("cutter", "")
+    if not isinstance(cutter, str) or len(cutter) > 100:
+        raise TwoMFError("The package names its cutter in a form Cutline cannot read.")
+    send = manifest.get("send")
+    if send is not None:
+        if not isinstance(send, dict):
+            raise TwoMFError("The package's Send groups are not usable.")
+        send = _send((send.get("mode"), send.get("groups")))
     missing = sorted({layer.material for layer in getattr(project, "layers", ()) if layer.material}
                      - {preset.name for preset in materials})
     if missing:
         raise TwoMFError(f"The package lacks the material {missing[0]!r} a layer cuts with.")
-    return Package(design, tuple(materials), selected, project, stencilcraft)
+    return Package(design, tuple(materials), selected, project, cutter, send, stencilcraft)
 
 
 def _stencilcraft_limit():
@@ -310,7 +371,9 @@ def install_all(package: Package, cutter=presets.DEFAULT_CUTTER, source="package
     A material already here with the same cut settings, under its name, its
     "Name · Personal" listing or an earlier "Name (…)" rename, is reused.
     Another one is saved as a personal preset, renamed when its name is taken,
-    so opening a package never changes a material already saved.
+    so opening a package never changes a material already saved. It is saved
+    as derived whatever the package says: a cut measured elsewhere was not
+    measured on this machine, and "measured" silences the untested warning.
     """
     installed = {}
     for preset in package.materials:
@@ -325,6 +388,108 @@ def install_all(package: Package, cutter=presets.DEFAULT_CUTTER, source="package
             while name.casefold() in taken:
                 number += 1
                 name = f"{preset.name} ({source}{'' if number == 2 else f' {number - 1}'})"
-            presets.save(dataclasses.replace(preset, name=name))
+            presets.save(_installed_copy(preset, name))
         installed[preset.name] = name
     return installed
+
+
+def _installed_copy(preset: presets.Preset, name: str) -> presets.Preset:
+    """The package's material as it is saved here: derived, whatever the package
+    claims, since a cut checked on another machine was not checked on this one."""
+    note = "Added from a .2mf package. Not cut on this machine."
+    return dataclasses.replace(preset, name=name, origin="derived",
+                               note=f"{note} {preset.note}" if preset.note else note)
+
+
+def cutter_note(package, cutter):
+    """What to tell the user when the package's materials were saved for another cutter, or ""."""
+    if package.cutter and package.cutter != cutter:
+        model = cutter.removeprefix("Silhouette ")
+        return (f"Its materials were saved for the {package.cutter.removeprefix('Silhouette ')}; "
+                f"check their settings on the {model}.")
+    return ""
+
+
+def send_rows(package, names):
+    """The package's Send groups as Send's rows {key: (on, material, holder, order)}, each material under the
+    name it was installed as; None when the package carries none. A material not saved here stays as named, so
+    Send holds that group off and says so."""
+    if package.send is None:
+        return None
+    mode, rows = package.send
+    return mode, {key: (on, names.get(material, material), holder, order) for key, material, holder, on, order in rows}
+
+
+def from_send(project, studio3, mode, rows, edited, cutter):
+    """What Save Design and Material packs, as Send shows it now: (studio3, materials, project, send).
+
+    `rows` are Send's groups {key: (on, material, holder, order)} for `mode`. A design's layers take their
+    group's material, holder, on/off and order; groups by line or fill color (or by layer in a Studio3
+    file) travel as `send`. `edited` is the selected material with Send's edits, packed first so it wins over
+    the saved copy of the same name. A design also gets a Studio3 document beside its project when one can be
+    written, so releases that read only Studio3 still open it."""
+    from . import actions, editor_model, studio3_export
+    rows = dict(rows or {})
+    labels = {actions.CURRENT_SETTINGS, *actions.HOLDER_SETTINGS.values()}
+    send = None
+    if (project is not None and mode == "layer" and project.layers
+            and rows.keys() <= {layer.name for layer in project.layers}
+            and all(row[1] not in actions.HOLDER_SETTINGS.values() for row in rows.values())):
+        by_name = rows
+        listed = editor_model.layer_list(project)
+        layers = []
+        for layer in listed:
+            if layer.name in by_name:
+                on, material, holder, _ = by_name[layer.name]
+                layer = dataclasses.replace(layer, cut=bool(on), holder=holder,
+                                            material="" if material in labels else material)
+            layers.append(layer)
+        order = {key: row[3] for key, row in by_name.items()}
+        layers.sort(key=lambda layer: order.get(layer.name, len(order) + 1))
+        project = dataclasses.replace(project, layers=tuple(layers))
+    elif mode in SEND_MODES and rows:
+        send = (mode, tuple((key, material, holder, bool(on), order)
+                            for key, (on, material, holder, order) in sorted(rows.items(), key=lambda kv: kv[1][3])))
+    if project is not None and studio3 is None:
+        try:
+            studio3, _ = studio3_export.document(project)
+        except studio3_export.ExportError:
+            studio3 = None   # the project alone: a version 2 package
+    named = [material for _key, (_on, material, _holder, _order) in sorted(rows.items(), key=lambda kv: kv[1][3])
+             if material not in labels and material != edited.name]
+    materials = [edited]
+    for name in dict.fromkeys(named):
+        try:
+            materials.append(presets.get(name, cutter))
+        except KeyError:
+            raise TwoMFError(f"A group cuts with {name!r}, which is not saved here. Choose a saved material for it.") \
+                from None
+    materials += layer_materials(project, cutter)
+    return studio3, materials, project, send
+
+
+@dataclasses.dataclass(frozen=True)
+class OpenedCutFile:
+    """A cut file as Send opens it. The package fields are None unless it is a .2mf."""
+    artwork: object
+    design: bytes | None
+    package: object = None
+    names: dict | None = None
+    material: str | None = None
+    project: object = None
+
+
+def open_cut_file(path, cutter, page=None) -> OpenedCutFile:
+    """Read a cut file for Send. A .2mf installs its materials for *cutter*;
+    a .studio3 keeps its bytes so it can be saved into a .2mf later."""
+    from . import importer
+    path = Path(path)
+    suffix = path.suffix.lower()
+    package = read(path) if suffix == ".2mf" else None
+    if package is None:
+        artwork = importer.load(path, page=page)
+        design, project = design_parts(path)
+        return OpenedCutFile(artwork, design, project=project)
+    names = install_all(package, cutter, path.stem)
+    return OpenedCutFile(importer.package_artwork(path, package), package.design, package, names,
+                         names[package.selected], project_for(package, names))

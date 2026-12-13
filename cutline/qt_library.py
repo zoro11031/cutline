@@ -173,7 +173,10 @@ class LibraryDialog(QDialog):
             self, "Empty Recycle Bin?", f"Delete {count} design{'s' if count != 1 else ''} for good?",
             QMessageBox.StandardButton.Discard | QMessageBox.StandardButton.Cancel, QMessageBox.StandardButton.Cancel)
         if answer == QMessageBox.StandardButton.Discard:
-            library.empty_recycle_bin(self.directory)
+            try:
+                library.empty_recycle_bin(self.directory)
+            except OSError as error:
+                self.design.message(str(error), level="warning")
             self.refresh()
 
     def save_selection(self):
@@ -192,7 +195,7 @@ class LibraryDialog(QDialog):
         category = chosen if chosen != ALL else "User Designs"
         try:
             library.save_to_library(name.strip(), project, category=category, directory=self.directory,
-                                    tags=[tag.strip() for tag in tags.split(",") if tag.strip()],
+                                    tags=library.parse_tags(tags),
                                     width=project.width, height=project.height)
         except (OSError, ValueError) as error:
             self.design.message(str(error), level="warning")

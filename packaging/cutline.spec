@@ -43,3 +43,4 @@ PYTHONPYCACHEPREFIX="%{_builddir}/cutline-pycache" python3 -c 'from cutline.job 
 %{_datadir}/icons/hicolor/scalable/apps/io.github.zoro11031.Cutline.svg
 %{_datadir}/doc/cutline/
 %{_datadir}/licenses/cutline/
+/usr/lib/udev/rules.d/70-cutline.rules

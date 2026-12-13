@@ -5,9 +5,8 @@ from itertools import count
 import json
 import math
 from pathlib import Path
-from tempfile import NamedTemporaryFile
 
-from . import geometry, graphtec, importer, job as cut_job, presets, regmarks, template, testcut, transport
+from . import files, geometry, graphtec, importer, job as cut_job, presets, regmarks, template, testcut, transport
 
 STARTING = presets.BUILTIN_BY_NAME[presets.STARTING_NAME].cut_settings()
 GUIDE_TEXT = "Load a scrap of the same material. Cut one pass, check it, and repeat until it separates."
@@ -471,7 +470,7 @@ class Guide:
         if marks:
             placement_size = (placement.width, placement.height)
             image = importer.Imported(sheet.paths, sheet.size_mm, sheet.size_mm, "Material test",
-                                      "millimetres", page_size_mm=placement_size, use_document_page=True)
+                                      "millimeters", page_size_mm=placement_size, use_document_page=True)
             cut = asdict(sheet.cells[0].settings)
             setting = {key: cut.pop(key) for key in ("force", "speed", "depth", "passes")}
             plan = cut_job.build(cutter=device.name, imported=image, use_document_page=True,
@@ -686,15 +685,7 @@ class Guide:
         if trial:
             data["trial"] = self._trial_document(trial)
         self.storage.parent.mkdir(parents=True, exist_ok=True)
-        temporary = None
-        try:
-            with NamedTemporaryFile(dir=self.storage.parent, mode="w", encoding="utf-8", delete=False) as output:
-                temporary = Path(output.name)
-                json.dump(data, output, allow_nan=False)
-            temporary.replace(self.storage)
-        finally:
-            if temporary is not None:
-                temporary.unlink(missing_ok=True)
+        files.write(self.storage, json.dumps(data, allow_nan=False))
 
     def restore(self):
         if self.storage is None:
@@ -766,9 +757,9 @@ class Guide:
 def run_pass(cutter, trial):
     if not cutter.can_read:
         raise transport.TransportError("A guided test needs a cutter connection that reports completion.")
-    state = cutter.status()
-    if state != "ready":
-        raise transport.TransportError(f"The cutter is not ready ({state}).")
+    reason = transport.not_ready_reason(cutter.status())
+    if reason:
+        raise transport.TransportError(reason)
     try:
         return cutter.run(trial.sheet.steps, wait_done=True)
     except transport.RegistrationFailed:

@@ -1,4 +1,4 @@
-"""Filled path operations in millimetres, using the GEOS C API."""
+"""Filled path operations in millimeters, using the GEOS C API."""
 
 from contextlib import ExitStack
 from ctypes import CDLL, POINTER, byref, c_byte, c_char_p, c_double, c_int, c_uint, c_void_p, cast
@@ -92,16 +92,17 @@ class _RegionContext:
             data = self.own("GEOSGeoJSONWriter_writeGeometry", "GEOSFree", self.writer, shape, -1, stack=stack)
             return json.loads(cast(data, c_char_p).value)
 
-    def region(self, paths, *, nonzero=False):
-        # Node intersections before polygonizing so nested, touching and crossed
-        # contours each contribute according to the same fill rule as the canvas.
-        rings = [_closed(points) for points in paths]
-        lines = self.read("MultiLineString", rings)
+    def filled_faces(self, rings, *, cuts=(), nonzero=False):
+        """The faces the closed *rings* fill, as GeoJSON, after noding them
+        with any extra *cuts* lines. Intersections are noded before
+        polygonizing so nested, touching and crossed contours each count by
+        the same fill rule as the canvas."""
+        lines = self.read("MultiLineString", [*rings, *cuts])
         noded = self.geom("GEOSUnaryUnion", lines)
         faces = self.geom("GEOSPolygonize", (c_void_p * 1)(noded), 1)
         bounds = [(min(x for x, _ in ring), min(y for _, y in ring),
                    max(x for x, _ in ring), max(y for _, y in ring)) for ring in rings]
-        polygons = []
+        filled = []
         for i in range(self.call("GEOSGetNumGeometries", faces)):
             face = self.call("GEOSGetGeometryN", faces, i)
             with ExitStack() as stack:
@@ -112,7 +113,12 @@ class _RegionContext:
             winding = sum(_winding(ring, x.value, y.value) for ring, (l, t, r, b) in zip(rings, bounds)
                           if l <= x.value <= r and t <= y.value <= b)
             if (winding != 0 if nonzero else winding % 2):
-                polygons.append(self.write(face)["coordinates"])
+                filled.append(self.write(face))
+        return filled
+
+    def region(self, paths, *, nonzero=False):
+        rings = [_closed(points) for points in paths]
+        polygons = [face["coordinates"] for face in self.filled_faces(rings, nonzero=nonzero)]
         # Polygonizer faces can touch along edges. Union them as a collection
         # of polygons so no invalid intermediate MultiPolygon is required.
         data = json.dumps({"type": "GeometryCollection", "geometries": [
@@ -139,14 +145,7 @@ def _winding(ring, x, y):
 
 
 def _contours(data):
-    kind = data["type"]
-    if kind == "GeometryCollection":
-        return tuple(ring for part in data["geometries"] for ring in _contours(part))
-    if kind == "MultiPolygon":
-        return tuple(tuple(map(tuple, ring[:-1])) for polygon in data["coordinates"] for ring in polygon if ring)
-    if kind == "Polygon":
-        return tuple(tuple(map(tuple, ring[:-1])) for ring in data["coordinates"] if ring)
-    return ()
+    return tuple(ring for polygon in _polygons(data) for ring in polygon)
 
 
 def outlines(paths, *, nonzero=True):
@@ -167,7 +166,7 @@ def modify(operation, shapes, *, distance=0, join="corner"):
             collection = context.geom("GEOSGeoJSONReader_readGeometry", context.reader, data)
             result = context.geom("GEOSUnaryUnion", collection)
         elif operation == "Offset":
-            # GEOS join styles: 1 round, 2 mitre. Studio's Offset offers Corner and Round.
+            # GEOS join styles: 1 round, 2 miter. Studio's Offset offers Corner and Round.
             result = context.geom("GEOSBufferWithStyle", regions[0], distance, 8, 1, 1 if join == "round" else 2, 5.0)
         else:
             function = {"Subtract": "GEOSDifference", "Intersect": "GEOSIntersection"}[operation]
@@ -182,7 +181,7 @@ def offset_contour(points, distance, join="miter", mitre_limit=4.0, quadrant_seg
     """One closed contour, taken as a solid, moved by `distance` (positive grows):
     every ring of the result, holes included. Joins are "miter", "round" or
     "bevel". GEOS cuts a miter longer than `mitre_limit` times the distance off at
-    that length; with `bevel_past_limit` such a corner is bevelled instead, as
+    that length; with `bevel_past_limit` such a corner is beveled instead, as
     StencilCraft's offsetter does."""
     style = {"round": 1, "miter": 2, "bevel": 3}[join]
     with ExitStack() as stack:
@@ -281,32 +280,9 @@ def slice_contours(paths, p1, p2):
     with ExitStack() as stack:
         context = _RegionContext(stack)
         rings = [_closed(points) for points in paths]
-        bounds = [(min(x for x, _ in ring), min(y for _, y in ring),
-                   max(x for x, _ in ring), max(y for _, y in ring)) for ring in rings]
-        all_lines = list(rings) + [[start, end]]
-        lines = context.read("MultiLineString", all_lines)
-        noded = context.geom("GEOSUnaryUnion", lines)
-        faces = context.geom("GEOSPolygonize", (c_void_p * 1)(noded), 1)
-        count = context.call("GEOSGetNumGeometries", faces)
-        pieces = []
-        for i in range(count):
-            face = context.call("GEOSGetGeometryN", faces, i)
-            with ExitStack() as s:
-                pt = context.geom("GEOSPointOnSurface", face, stack=s)
-                x, y = c_double(), c_double()
-                context.call("GEOSGeomGetX", pt, byref(x))
-                context.call("GEOSGeomGetY", pt, byref(y))
-            winding = sum(_winding(ring, x.value, y.value) for ring, (l, t, r, b) in zip(rings, bounds)
-                          if l <= x.value <= r and t <= y.value <= b)
-            if winding % 2 != 0:
-                geo = context.write(face)
-                if geo["type"] == "Polygon":
-                    piece_rings = tuple(tuple(map(tuple, r[:-1])) for r in geo["coordinates"] if r)
-                    if piece_rings:
-                        pieces.append(piece_rings)
-        if len(pieces) >= 2:
-            return tuple(pieces)
-        return ()
+        pieces = [polygon for face in context.filled_faces(rings, cuts=[[start, end]])
+                  if face["type"] == "Polygon" for polygon in _polygons(face) if polygon]
+        return tuple(pieces) if len(pieces) >= 2 else ()
 
 
 def _polygons(data):

@@ -17,8 +17,8 @@ So this renders the PDF and finds the marks optically, which is the same
 question the Cameo's sensor asks, and compares what is on the paper with
 what the template expects.
 
-Method, and its limits. The page is rasterised with `pdftoppm` at a known
-dpi, so pixel positions convert back to millimetres exactly. Around each
+Method, and its limits. The page is rasterized with `pdftoppm` at a known
+dpi, so pixel positions convert back to millimeters exactly. Around each
 *expected* mark a search window is opened - deliberately small, so card art
 cannot wander into it - and the dark pixels inside it are bounded. For the
 5 mm square that box is the mark. For an L the box is the two arms, and the
@@ -26,7 +26,7 @@ corner is whichever of its corners faces the paper edge, which is known
 from the mark's direction.
 
 What this cannot do is tell you the marks are *readable*: it measures ink
-position, not sensor behaviour, and a mark that is grey, or printed over a
+position, not sensor behavior, and a mark that is gray, or printed over a
 dark background, can be found here and missed by the machine. It answers
 "are the marks where the template thinks they are", which is the question
 that has no other answer.
@@ -40,7 +40,7 @@ import re
 import subprocess
 import tempfile
 
-from .geometry import Rect
+from .geometry import MM_PER_INCH, Rect
 from .regmarks import Marks
 
 # Enough to resolve a 0.5 mm line (about 4 px) without making a Letter page
@@ -52,7 +52,7 @@ DEFAULT_DPI = 200
 INK_THRESHOLD = 128
 
 # How far around an expected mark to look. Big enough to catch a sheet that
-# printed a few millimetres out, small enough that a card edge 1.2 mm from
+# printed a few millimeters out, small enough that a card edge 1.2 mm from
 # the mark zone cannot fall inside it on a correct sheet.
 SEARCH_MM = 6.0
 
@@ -88,7 +88,7 @@ class FoundMark:
         Position alone is not identification. A sheet printed with the
         registration option switched off still has card outlines near the
         corners, and taking the nearest ink as "the mark" reported them as
-        marks displaced by a few millimetres - a plausible-looking scaling
+        marks displaced by a few millimeters - a plausible-looking scaling
         diagnosis for a sheet that simply has no marks on it. The size of
         the ink is what tells a 5 mm square from the corner of a card.
         """
@@ -268,11 +268,11 @@ def page_size_mm(pdf, page: int | None = None) -> tuple[float, float, int]:
     if rot % 180 == 90:
         w, h = h, w
     # pdfinfo reports points.
-    return w * 25.4 / 72.0, h * 25.4 / 72.0, pages
+    return w * MM_PER_INCH / 72.0, h * MM_PER_INCH / 72.0, pages
 
 
-def render(pdf, page: int = 1, dpi: int = DEFAULT_DPI, colour: bool = False):
-    """Rasterise one page to a PIL image at a known dpi."""
+def render(pdf, page: int = 1, dpi: int = DEFAULT_DPI, color: bool = False):
+    """Rasterize one page to a PIL image at a known dpi."""
     try:
         from PIL import Image
     except ImportError as exc:                 # pragma: no cover
@@ -283,7 +283,7 @@ def render(pdf, page: int = 1, dpi: int = DEFAULT_DPI, colour: bool = False):
         try:
             out = subprocess.run(
                 ["pdftoppm", "-r", str(dpi), "-f", str(page), "-l", str(page)]
-                + ([] if colour else ['-gray']) + ["-png", "--", str(pdf), str(stem)],
+                + ([] if color else ['-gray']) + ["-png", "--", str(pdf), str(stem)],
                 capture_output=True, check=False, timeout=120)
         except FileNotFoundError:
             raise SheetError("Install Poppler (pdftoppm) to measure a printed sheet.") from None
@@ -297,7 +297,7 @@ def render(pdf, page: int = 1, dpi: int = DEFAULT_DPI, colour: bool = False):
         if not pngs:
             raise SheetError(f"pdftoppm produced nothing for page {page}")
         with Image.open(pngs[0]) as im:
-            return im.convert("RGB" if colour else "L").copy()
+            return im.convert("RGB" if color else "L").copy()
 
 
 # --------------------------------------------------------------------------
@@ -321,7 +321,7 @@ def ink_blobs(image, window: Rect, dpi: int,
     square at 200 dpi is about 25k pixels - so a plain breadth-first scan
     is cheap enough and avoids a dependency.
     """
-    px = dpi / 25.4
+    px = dpi / MM_PER_INCH
     left = max(0, int(window.x * px))
     top = max(0, int(window.y * px))
     right = min(image.width, int(round(window.x2 * px)))
@@ -377,7 +377,7 @@ def best_blob(blobs: list[Rect], size_mm: float,
     Matched on size rather than on proximity, because the nearest ink to a
     mark's expected position is a card edge on a sheet that has no marks at
     all - which is how "no registration marks" was first mis-reported as
-    "marks displaced by a few millimetres".
+    "marks displaced by a few millimeters".
     """
     scored = []
     for b in blobs:
@@ -395,7 +395,7 @@ def best_blob(blobs: list[Rect], size_mm: float,
 
 def mark_ink_matches(image, box: Rect, dpi: int, ell=None) -> bool:
     """Distinguish the filled square and oriented L from same-size artwork."""
-    pixels = dpi / 25.4
+    pixels = dpi / MM_PER_INCH
     crop = image.crop(tuple(round(mm * pixels) for mm in (box.x, box.y, box.x2, box.y2)))
     width, height = crop.size
 
@@ -421,10 +421,10 @@ def mark_ink_matches(image, box: Rect, dpi: int, ell=None) -> bool:
 
 def measure_preview(pdf, marks, page=1, dpi=DEFAULT_DPI, *, orient_scm=False):
     """Render an overlay in cutter coordinates and measure its registration marks."""
-    image = render(pdf, page=page, dpi=dpi, colour=True)
+    image = render(pdf, page=page, dpi=dpi, color=True)
     turn = 0
     if orient_scm:
-        nominal = tuple(edge * dpi / 25.4 for edge in (marks.sheet_w_mm, marks.sheet_h_mm))
+        nominal = tuple(edge * dpi / MM_PER_INCH for edge in (marks.sheet_w_mm, marks.sheet_h_mm))
 
         def matches(size):
             return all(abs(actual - expected) <= 1.5 for actual, expected in zip(size, nominal))
@@ -485,7 +485,7 @@ def measure(pdf, mk: Marks, page: int = 1, dpi: int = DEFAULT_DPI,
         x0 = min(cx, cx + ell.dx * ell.length)
         y0 = min(cy, cy + ell.dy * ell.length)
         window = Rect(x0, y0, ell.length, ell.length).grown(search_mm)
-        ell_shape = lambda box: mark_ink_matches(image, box, dpi, ell)
+        ell_shape = lambda box, ell=ell: mark_ink_matches(image, box, dpi, ell)
         box = best_blob(ink_blobs(image, window, dpi), ell.length,
                         SHAPE_TOLERANCE_MM, ell_shape)
         measured = None
@@ -493,7 +493,7 @@ def measure(pdf, mk: Marks, page: int = 1, dpi: int = DEFAULT_DPI,
             # The corner is the end of the box facing the paper edge, pulled
             # back in by half the line width.
             #
-            # An L's arms are strokes centred on their centre-lines, so the
+            # An L's arms are strokes centered on their center-lines, so the
             # ink reaches thickness/2 beyond the nominal corner on the
             # outside. Taking the raw ink edge reports every correct sheet
             # as displaced outward by exactly half a line width - 0.47 mm

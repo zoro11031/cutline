@@ -37,6 +37,24 @@ class TestBle(unittest.TestCase):
         with self.assertRaisesRegex(transport.TransportError, "timed out"):
             self.cutter.read(timeout_ms=10)
 
+    def test_a_timed_out_read_clears_the_buffer_on_the_event_loop(self):
+        cleared_on = []
+
+        class Recording(bytearray):
+            def clear(buffer):
+                cleared_on.append(threading.current_thread())
+                super().clear()
+
+        self.cutter._buffer = Recording(b"partial")
+        with self.assertRaises(transport.TransportError):
+            self.cutter.read(timeout_ms=10)
+        flushed = threading.Event()
+        self.cutter._runner.call_soon_threadsafe(flushed.set)
+        self.assertTrue(flushed.wait(1))
+        self.assertEqual(len(cleared_on), 1)
+        self.assertIsNot(cleared_on[0], threading.current_thread())
+        self.assertEqual(bytes(self.cutter._buffer), b"")
+
     def test_disconnected_reply_fails(self):
         self.cutter._client.is_connected = False
         with self.assertRaisesRegex(transport.TransportError, "disconnected"):

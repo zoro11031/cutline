@@ -1,8 +1,14 @@
 # Cutline contributor guide
 
 Cutline is an independent hobby project for design and Print & Cut on
-Silhouette cutters, mainly for cutting Magic proxies. See [README.md](README.md)
-for setup and [docs/](docs/README.md) for implementation and hardware findings.
+Silhouette cutters, and aims for parity with Silhouette Studio. See
+[README.md](README.md) for setup and [docs/](docs/README.md) for
+implementation and hardware findings.
+
+Keep every Studio setting and feature, whatever material it is for. Never
+remove or hide one because it does not matter for a particular use such as
+cutting cards; when a setting is unclear, explain it in its tooltip and in
+Help > Glossary.
 
 Commit Markdown only in `README.md`, `AGENTS.md`, and `docs/`. Keep local
 plans, raw captures, and research out of Git. Public files must be
@@ -54,10 +60,15 @@ Silhouette Card Maker is credited for its layouts and guides.
 
 ## Checks and commits
 
-- Run `./run-tests.sh`, `cutline cut --dry-run`, and `cutline status` before
+- Run `tools/run-tests.sh`, `cutline cut --dry-run`, and `cutline status` before
   committing code changes. The suite and assertion audit must run offline
   without a cutter or guest. Toolkit tests must skip cleanly if Qt or GTK
   is missing.
+- Write a test only for something that can break: a cut, a file, a crash,
+  or the interface itself (controls that overlap, misalign, get clipped, or
+  stop responding). Do not test which group a control sits in, its label,
+  its tooltip, or help text. Moving or renaming a control means fixing the
+  tests it breaks, not adding new ones.
 - For a new guard, test both answers in `tests/test_discrimination.py`. For
   a new refusal or warning, add a firing case in `tests/test_guards.py` and
   verify it fails when the guard is broken.
@@ -66,25 +77,28 @@ Silhouette Card Maker is credited for its layouts and guides.
   independent render check in `test_sheet`.
 - When windows change, regenerate and inspect screenshots with
   `python3 tools/capture_screenshots.py`.
-- Work on a branch, squash work in progress, fast-forward `main`, and delete
-  the branch. Commit as CircuitBoardGames or Claude. Use one commit per piece
-  of work.
+- Work on a branch. Commit as often as useful while working, then squash to
+  one commit per piece of work with a plain imperative subject (no `feat:`
+  prefixes). Commit as CircuitBoardGames or Claude. A branch lands through a
+  pull request on the forge.
+- Design specs and implementation plans go in `notes/`, which is git-ignored.
+  Put worktrees beside the checkout as `../cutline-<branch>`.
 
 ## Releases
 
 Build release packages in CI. Publish the AppImage, Flatpak, and Windows
-installer, plus `install-cutline.sh` for Linux USB permissions and
-`SHA256SUMS`. Keep the RPM and Arch recipes in the repo. Pin downloaded
-runtimes and dependencies by version and SHA-256.
+installer, plus `SHA256SUMS`. Keep the RPM and Arch recipes in the repo. Pin
+downloaded runtimes and dependencies by version and SHA-256.
 
 The AppImage bundles PySide6 and GTK. Auto mode prefers GTK on GNOME and Qt
 elsewhere. Use `gui --frontend qt` or `gui --frontend gtk` to override it.
-The Windows installer uses embedded Python and PySide6. In user docs, show
-`sh install-cutline.sh --udev` if Cutline needs Linux USB access, then tell
-users to reconnect the cutter.
+The Windows installer uses embedded Python and PySide6. On Linux, USB
+permission rules are generated from `cutline/linux_usb.py`: shipped inside
+RPM/Arch packages, installed in-app via `pkexec` (AppImage/native) or shown as
+a copyable terminal command (Flatpak), and available via `cutline setup-usb`.
 
-1. Bump the version in `cutline/__init__.py`, `packaging/cutline.spec`,
-   `packaging/aur/PKGBUILD`, and `packaging/install-cutline.sh`.
+1. Bump the version in `cutline/__init__.py`, `packaging/cutline.spec`, and
+   `packaging/aur/PKGBUILD`.
 2. Push `release/vX.Y.Z` and wait for every release-branch check to pass.
 3. Squash release work, fast-forward `main`, and push an annotated
    `vX.Y.Z` tag. Put a short, user-facing changelog in the tag body.

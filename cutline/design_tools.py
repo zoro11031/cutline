@@ -6,7 +6,7 @@ import math
 from pathlib import Path
 
 from .editor_model import ADD_SHAPE_TIP, ALIGNMENTS, KINDS, bounds, rotate_point
-from .geometry import Rect
+from .geometry import MM_PER_INCH, Rect
 from .icons import ICONS
 
 
@@ -243,7 +243,6 @@ WORKSPACE_TOOLS = tuple(tool for _title, group in WORKSPACE_TOOL_GROUPS for tool
 WORKSPACE_TOOL_NAMES = tuple(tool.name for tool in WORKSPACE_TOOLS)
 WORKSPACE_KEYS = {ord(tool.shortcut): index for index, tool in enumerate(WORKSPACE_TOOLS) if tool.shortcut}
 DRAWING_TOOLS = (*KINDS, "Regular Polygon", "Polygon", "Curve", "Arc", "Freehand", "Smooth Freehand", "Type")
-DRAG_SHAPE_TOOLS = (*KINDS, "Regular Polygon", "Arc")
 
 OBJECT_ICONS = {tool.name: tool for tool in TOOLS if tool.name in (*KINDS, "Polygon")}
 OBJECT_ICONS.update(Path=COMMAND_ICONS["path"], Compound=COMMAND_ICONS["group"],
@@ -318,6 +317,14 @@ class RotationHandle:
         return 15 * round(angle / 15) if snap else round(angle, 3)
 
 
+def turn_angle(center, start, end, *, snap=False):
+    """Degrees turned about *center* from *start* to *end*, rounded to
+    0.001 or snapped to 15."""
+    turn = math.degrees(math.atan2(end[1] - center[1], end[0] - center[0])
+                        - math.atan2(start[1] - center[1], start[0] - center[0]))
+    return 15 * round(turn / 15) if snap else round(turn, 3)
+
+
 def constrain_angle(start, end):
     """Snap a segment direction to the nearest 45° increment from `start`."""
     dx, dy = end[0] - start[0], end[1] - start[1]
@@ -374,7 +381,7 @@ def status_line(text, *, kind=""):
     """What Design's one-line status bar says while the notice over the canvas shows `text`
     in full. Notes (a message of several lines, or any message of a `kind` such as
     "import") are only counted there, as "4 import notes"; a one-line message is itself."""
-    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    lines = [line.strip() for line in str(text).splitlines() if line.strip()]
     if not lines:
         return ""
     if kind or len(lines) > 1:
@@ -384,6 +391,7 @@ def status_line(text, *, kind=""):
 
 
 PROJECT_SUFFIX = ".scc-template"
+PROJECT_SUFFIXES = (PROJECT_SUFFIX, ".2mf")   # opened (replacing the design), never imported
 ARTWORK_SUFFIXES = (".svg", ".dxf", ".studio3", ".pdf", ".ai", ".eps", ".stencilcraft")
 from .sticker_assets import SUFFIXES as IMAGE_SUFFIXES  # noqa: E402
 
@@ -406,14 +414,14 @@ class Drop:
         if not self.skipped:
             return ""
         names = ", ".join(path.name for path in self.skipped)
-        return (f"Skipped {names}. Drop SVG, DXF, Studio3, StencilCraft, PDF, Ai, or EPS artwork, a PNG, JPEG, WebP, BMP, TIFF, "
-                "or GIF image, or one design project.")
+        return (f"Skipped {names}. Drop SVG, DXF, Studio3, StencilCraft, PDF, Ai, or EPS artwork, a PNG, JPEG, "
+                "WebP, BMP, TIFF, or GIF image, or one design project or .2mf.")
 
 
 def drop_refusal(projects, others):
     """Opening a project replaces the design, so it must arrive on its own."""
     if projects > 1 or (projects and others):
-        return "Drop a design project on its own to open it."
+        return "Drop a design project or .2mf on its own to open it."
     return ""
 
 
@@ -421,7 +429,7 @@ def sort_drop(paths):
     projects, artwork, images, skipped = [], [], [], []
     for path in map(Path, paths):
         suffix = path.suffix.casefold()
-        if suffix == PROJECT_SUFFIX:
+        if suffix in PROJECT_SUFFIXES:
             projects.append(path)
         elif suffix in ARTWORK_SUFFIXES:
             artwork.append(path)
@@ -437,7 +445,7 @@ def sort_drop(paths):
 
 def zoom_percent(pixels_per_mm, dpi=96):
     """Zoom as print tools show it: 100% is actual size on a screen of this dpi."""
-    return max(1, round(pixels_per_mm * 25.4 / max(1, dpi) * 100))
+    return max(1, round(pixels_per_mm * MM_PER_INCH / max(1, dpi) * 100))
 
 
 GRID_STYLES = {"square": "Square", "isometric": "Isometric"}
@@ -464,7 +472,7 @@ def _clip(a, b, width, height):
 
 
 def grid_lines(width, height, spacing, divisions=1, style="square"):
-    """Studio's page grid as segments in page millimetres: (start, end, major).
+    """Studio's page grid as segments in page millimeters: (start, end, major).
 
     Square grids draw a major line every `spacing` and `divisions - 1` minor
     lines between. Isometric grids draw horizontals `spacing` × √3/2 apart
@@ -498,6 +506,29 @@ def grid_lines(width, height, spacing, divisions=1, style="square"):
         if y < height:
             lines.append(((0.0, y), (width, y), tick % divisions == 0))
     return lines
+
+
+def mm_per_unit(unit: str) -> float:
+    """Millimeters in one display unit: 25.4 for inches, otherwise 1."""
+    return MM_PER_INCH if unit == "in" else 1.0
+
+
+def ruler_scale(unit, pixels_per_mm):
+    """Ruler ticks for a zoom: (mm per unit, tick step, label step), in units.
+    Ticks sit at least 7 px apart and labels at least 48 px, on a multiple of
+    the tick step."""
+    unit_mm = mm_per_unit(unit)
+    px_per_unit = pixels_per_mm * unit_mm
+    if unit == "in":
+        steps = (0.125, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0)
+        labels = (0.5, 1.0, 2.0, 5.0, 10.0, 20.0)
+    else:
+        steps = (1, 2, 5, 10, 20, 50, 100, 200)
+        labels = (5, 10, 20, 50, 100, 200, 500)
+    step = next((s for s in steps if s * px_per_unit >= 7), steps[-1])
+    label_every = next((s for s in labels if s * px_per_unit >= 48 and abs((s / step) - round(s / step)) < 1e-6),
+                       labels[-1])
+    return unit_mm, step, label_every
 
 
 def guide_at(guides, point, tolerance):
@@ -590,7 +621,7 @@ BASIC_SHAPES = {
 
 
 def basic_shape(name, page_width, page_height, size=40.0):
-    """One of BASIC_SHAPES as an editable closed path at the centre of the page."""
+    """One of BASIC_SHAPES as an editable closed path at the center of the page."""
     from .editor_model import Shape
 
     outline, aspect = BASIC_SHAPES[name]
@@ -616,7 +647,7 @@ SHARED_DESIGN_COMMANDS = frozenset((
     'Fill Color', 'Fit All', 'Fit to Mat', 'Fit to Page', 'Fit to Selection', 'Flip Horizontally',
     'Flip Vertically', 'Grid Settings', 'Group', 'Guides', 'Heart', 'Hexagon', 'Image Effects', 'Import', 'Inches (in)',
     'Intersect', 'Left', 'Library', 'Line Color', 'Lock / Unlock', 'Make Compound Path', 'Mat Grid',
-    'Millimetres (mm)', 'Nest', 'New', 'Octagon', 'Offset', 'Open', 'Page Focus', 'Page Setup', 'Paper Grid', 'Paste',
+    'Millimeters (mm)', 'Nest', 'New', 'Octagon', 'Offset', 'Open', 'Page Focus', 'Page Setup', 'Paper Grid', 'Paste',
     'Paste in Front', 'Pentagon', 'Place Image', 'Print Border', 'Redo',
     'Release Compound Path', 'Release Path', 'Rename', 'Replicate', 'Right', 'Right Triangle',
     'Rotate 90° Clockwise', 'Rotate 90° Counterclockwise', 'Rulers', 'Save', 'Save As', 'Save Selection',
@@ -635,6 +666,26 @@ def menu_label(label):
 # Studio's Image Effects panel: (field on the sticker, label, lowest, highest).
 IMAGE_EFFECTS = (("brightness", "Brightness (%)", -100, 100), ("contrast", "Contrast (%)", -100, 100),
                  ("saturation", "Saturation (%)", -100, 100), ("hue", "Hue (°)", -180, 180))
+
+
+PREVIEW_LABEL = "Show preview"
+# The dashed outline of an operation's result before it is applied: the accent.
+PREVIEW_COLOR = "#4c64ad"
+PATH_OPERATION_HINT = "Select two or more shapes to combine them."
+# The path operations that work on one selected shape; the rest need two.
+SINGLE_SHAPE_OPERATIONS = ("Release Compound Path", "Detach Lines")
+# Shown on the tool options bar while two or more shapes are selected; the
+# rest of the path operations are in its More menu.
+TOOLBAR_PATH_OPERATIONS = ("Weld", "Subtract", "Intersect")
+
+
+def path_operation_need(operation):
+    """What a path operation needs selected, for its disabled tooltip."""
+    if operation == "Release Compound Path":
+        return "Select one compound path."
+    if operation == "Detach Lines":
+        return "Select one or more shapes."
+    return "Select two or more shapes."
 
 
 # Trace and Image Effects show one line until an image is selected.

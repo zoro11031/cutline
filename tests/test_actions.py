@@ -143,15 +143,29 @@ class TestGroupOverrides(unittest.TestCase):
     def test_a_group_takes_values_over_its_preset_after_an_at_sign(self):
         self.assertEqual(actions.parse_assignment("Die=2:Plain paper test@force=7, passes=2"),
                          actions.Assignment("Die", "Plain paper test", 2, (("force", 7), ("passes", 2))))
+        self.assertEqual(actions.parse_assignment("Die=vinyl@home"), actions.Assignment("Die", "vinyl@home"))
         self.assertEqual(actions.parse_assignment("Die=@depth=0"),
                          actions.Assignment("Die", actions.CURRENT_SETTINGS, None, (("depth", 0),)))
         self.assertEqual(actions.parse_assignment("red=Plain paper test"), actions.Assignment("red", "Plain paper test"))
         for value, message in (("Die=Cardstock@blade=3", "Set force, speed, depth, passes"),
-                               ("Die=Cardstock@force=40", "from 1 to 33"),
+                               ("Die=Cardstock@force=41", "from 1 to 40"),
                                ("Die=Cardstock@passes=two", "whole number"),
                                ("Die=Cardstock@force=5,force=6", "set twice")):
             with self.subTest(value), self.assertRaisesRegex(ValueError, message):
                 actions.parse_assignment(value)
+
+    def test_a_force_above_the_cutter_is_clamped_with_a_warning_and_kept_where_it_fits(self):
+        # A layer may ask for the highest force any cutter takes; Send clamps it to the cutter in use.
+        art = importer.load_svg(StringIO(ART))
+        preset = presets.get("Plain paper test")
+        for name, force, warned in (("Silhouette Cameo 4", 33, True), ("Silhouette Cameo 5 Alpha", 40, False)):
+            device = graphtec.device_by_name(name)
+            with self.subTest(name):
+                group, = actions.resolve(art.paths, "layer",
+                                         (actions.Assignment("Panels", overrides=(("force", 40),)),),
+                                         preset, preset.cut_settings(), device)
+                self.assertEqual(group.settings.force, force)
+                self.assertEqual(any("force" in warning.lower() for warning in group.warnings), warned)
 
     def test_cli_cut_applies_a_groups_values_over_its_preset(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -182,8 +196,9 @@ class TestGroupedSend(unittest.TestCase):
         path_steps = [step for step in checked.steps if step.pace]
         self.assertEqual(len(path_steps), 2)
         self.assertTrue(all(step.wait_ready for step in path_steps))
-        self.assertLess(checked.stream.index(b"M800,900\x03"),
-                        checked.stream.index(b"M800,1560\x03"))
+        # The pen's group first, then the blade's (whose closed path starts 0.1 mm early, Software Overcut).
+        self.assertEqual([path[0] for path in verify.decode(checked.stream).trimmed().paths],
+                         [(45.0, 40.0), (78.0, 40.0)])
         states = verify._observed_motion_settings(verify.decode(checked.stream).commands)
         self.assertEqual(states[0][:5], (2, 18, 10, None, 0))
         self.assertEqual(states[1][:5], (1, 15, 10, 2, 18))

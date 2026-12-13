@@ -22,7 +22,7 @@ DESIGN = (
     "Duplicate", "Delete",
     # View
     "Zoom In", "Zoom Out", "Fit to Page", "Fit to Mat", "Fit to Selection", "Fit All", "Left", "Right",
-    "Millimetres (mm)", "Inches (in)", "Rulers", "Paper Grid", "Guides", "Cutting Mat", "Mat Grid", "Cut Border",
+    "Millimeters (mm)", "Inches (in)", "Rulers", "Paper Grid", "Guides", "Cutting Mat", "Mat Grid", "Cut Border",
     "Print Border", "Crosshairs", "Page Focus", "Snap to Grid", "Smart Snapping", "Grid Settings",
     "Show or Hide Panels", "Send",
     # Object
@@ -43,7 +43,7 @@ DESIGN = (
 SEND = (
     "Open", "Close Print File", "Save Paired Cut File", "Save Design and Material as .2mf", "Edit in Design",
     "Use Card Layout", "Export Cut Templates",
-    "Design", "Layout", "Cut Job", "Cut Settings", "Advanced Send Settings", "Zoom In", "Zoom Out", "Fit Preview",
+    "Design", "Layout", "Cut Job", "Cut Settings", "More Cut Options", "Zoom In", "Zoom Out", "Fit Preview",
     *CUTTER, *HELP,
 )
 # The Send page Qt calls Printed Sheet and GTK calls Sheet.

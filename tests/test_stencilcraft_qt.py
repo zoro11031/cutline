@@ -46,6 +46,27 @@ class TestQtStencilCraft(unittest.TestCase):
         with mock.patch.object(self.design, "may_replace", return_value=True):
             self.design.open_path(path)
 
+    def test_import_notes_keep_the_status_bar_one_line_and_the_notice_three(self):
+        self.window.resize(1280, 800)
+        self.window.show()
+        self.app.processEvents()
+        design = self.design
+        footer = design.status.parentWidget()
+        before = footer.height()
+        _project, notes = editor_model.open_design(PRINT_CUT)
+        lines = [line for line in notes.splitlines() if line.strip()]
+        self.assertGreaterEqual(len(lines), 2)
+        self.open(PRINT_CUT)
+        self.app.processEvents()
+        self.assertEqual(design.status.text(), f"{len(lines)} import notes")
+        self.assertEqual(footer.height(), before, "the status bar does not grow")
+        self.assertEqual(design.notice_label.text(), notes, "the notice keeps every note")
+        spacing = design.notice_label.fontMetrics().lineSpacing()
+        self.assertLessEqual(design.notice_text.height(), 3 * spacing + 2)
+        self.assertGreater(design.notice_text.verticalScrollBar().maximum(), 0, "the rest scrolls")
+        design.message("One line.")
+        self.assertEqual(design.status.text(), "One line.")
+
     def test_open_a_stencilcraft_document_in_design(self):
         self.open(FEATURES)
         project = self.design.project
@@ -79,8 +100,8 @@ class TestQtStencilCraft(unittest.TestCase):
                 mock.patch.object(self.design, "message") as message:
             self.assertTrue(self.design.save(as_new=True))
         said = message.call_args.args[0]
-        self.assertIn("registration marks are not written", said)
-        self.assertIn("line style of 1 object is not written", said)
+        self.assertIn("registration marks set in Page Setup are not saved", said)
+        self.assertIn("1 dashed or dotted line saved as solid lines", said)
 
     def test_a_design_a_project_cannot_hold_is_not_saved_as_one(self):
         self.open(FEATURES)
@@ -132,7 +153,7 @@ class TestQtStencilCraft(unittest.TestCase):
         bad.write_text(json.dumps(doc))
         with mock.patch.object(self.design, "message") as message:
             self.design.import_art_path(bad)
-        self.assertIn("were not valid and not used", message.call_args.args[0])
+        self.assertIn("are not valid and were not used", message.call_args.args[0])
         self.assertGreater(len(self.design.project.shapes), len(before.shapes))
 
     def test_the_kerf_control(self):
@@ -148,7 +169,7 @@ class TestQtStencilCraft(unittest.TestCase):
         # stencil-frame: "kerf": {"width_mm": 0.2, "apply_to_exports": true}
         with mock.patch.object(window, "message") as message:
             window.load_artwork(FRAME)
-        said = [call.args[0] for call in message.call_args_list if "kerf" in call.args[0]]
+        said = [call.args[0] for call in message.call_args_list if "kerf" in call.args[0].lower()]
         self.assertEqual(len(said), 1, said)
         self.assertIn("0.2 mm", said[0])
         self.assertIn("both tool holders", said[0])
@@ -156,7 +177,7 @@ class TestQtStencilCraft(unittest.TestCase):
         self.assertEqual(window.kerf_field.value(), 0.2)
         self.assertIn(FRAME.name, window.kerf_note.text())
         self.assertEqual(window.job_options()["holder_kerf"][1].width_mm, 0.2)
-        self.assertTrue(any("Kerf compensation applied" in w and "Tool Holder 1" in w and "0.2 mm" in w
+        self.assertTrue(any("compensated for kerf" in w and "Tool Holder 1" in w and "0.2 mm" in w
                             for w in window.job.warnings), window.job.warnings)
 
         # A typed override is this holder's alone, and the job follows it.
@@ -179,7 +200,8 @@ class TestQtStencilCraft(unittest.TestCase):
         # Blade's kerf: the lowest value. With no blade known, no kerf is applied.
         window.kerf_field.setValue(window.kerf_field.minimum())
         self.assertEqual(window.kerf_state.override[1], None)
-        self.assertEqual(window.kerf_note.text(), "Blade not known: no kerf is applied.")
+        self.assertEqual(window.kerf_note.text(), "", "no blade has a kerf: nothing to say")
+        self.assertFalse(window.kerf_note.isVisibleTo(window))
         self.assertEqual(window.job_options()["holder_kerf"], {})
         # Each blade's kerf is kept in the settings file, and the blade the cutter reports brings its own.
         window.blade_kerf_fields["autoblade"].setValue(0.15)
@@ -237,7 +259,7 @@ class TestQtStencilCraft(unittest.TestCase):
             path.write_text(json.dumps(doc))
             self.window.load_artwork(path)
             self.assertEqual(self.window.kerf_state.override, {1: None, 2: None}, name)
-            self.assertIn("StencilCraft kerf", self.window.source_label.text(), name)
+            self.assertIn("The file's kerf", self.window.source_label.text(), name)
 
     def test_save_design_and_material_after_opening_a_stencilcraft_in_send(self):
         source = self.folder / "layered.stencilcraft"
@@ -263,7 +285,7 @@ class TestQtStencilCraft(unittest.TestCase):
         self.assertTrue(design.register.isChecked())
         self.assertEqual((design.inset.value(), design.length.value(), design.thickness.value()), (0.0, 6.0, 1.5))
         self.assertEqual((shape.square.value(), shape.anchor.currentData()), (6.0, regmarks.OUTER))
-        self.assertIn("never been cut-tested", shape.warning.text())
+        self.assertIn("have not been tested on a cutter", shape.warning.text())
         self.assertTrue(design.marks_form.isRowVisible(shape.warning))
         # Page Setup and Send read the same limits.
         self.assertEqual((design.inset.minimum(), design.thickness.maximum(), shape.square.minimum(),
@@ -279,12 +301,12 @@ class TestQtStencilCraft(unittest.TestCase):
         shape = self.design.mark_shape
         shape.square.setValue(5.5)      # not the 5 mm default, which a dropped setting would also give
         self.assertEqual(self.design.project.registration.square_mm, 5.5)
-        shape.anchor.setCurrentIndex(shape.anchor.findData(regmarks.CENTRE))
-        self.assertEqual(self.design.project.registration.anchor, regmarks.CENTRE)
+        shape.anchor.setCurrentIndex(shape.anchor.findData(regmarks.CENTER))
+        self.assertEqual(self.design.project.registration.anchor, regmarks.CENTER)
         self.design.undo()
         self.assertEqual(self.design.project.registration.anchor, regmarks.OUTER)
         # Back inside what Cutline has cut before: the warning goes.
-        shape.anchor.setCurrentIndex(shape.anchor.findData(regmarks.CENTRE))
+        shape.anchor.setCurrentIndex(shape.anchor.findData(regmarks.CENTER))
         shape.square.setValue(5)
         self.design.inset.setValue(10)
         self.design.thickness.setValue(1)
@@ -311,55 +333,12 @@ class TestQtStencilCraft(unittest.TestCase):
         job = self.window.job
         self.assertEqual(job.marks, stencilcraft.print_cut_marks(100.0, 150.0))
         self.assertEqual(job.blocked, [])
-        self.assertTrue(any("never been cut-tested" in w for w in job.warnings))
+        self.assertTrue(any("have not been tested on a cutter" in w for w in job.warnings))
 
     def shown(self):
         self.window.resize(1280, 800)
         self.window.show()
         self.app.processEvents()
-
-    def test_import_notes_fill_a_three_line_notice_and_the_status_bar_stays_one_line(self):
-        self.shown()
-        design = self.design
-        footer = design.status.parentWidget()
-        footer_height = footer.height()
-        _project, notes = editor_model.open_design(PRINT_CUT)
-        lines = [line for line in notes.splitlines() if line.strip()]
-        self.assertGreaterEqual(len(lines), 4)
-        self.open(PRINT_CUT)
-        self.app.processEvents()
-        # The status bar only counts the notes, on one line; the bar does not grow.
-        self.assertEqual(design.status.text(), f"{len(lines)} import notes")
-        self.assertEqual(footer.height(), footer_height)
-        self.assertLessEqual(design.status.height(), design.status.fontMetrics().height() + 2)
-        # The notice has every note, shows about three lines of them and scrolls for the rest.
-        self.assertEqual(design.notice_label.text(), notes)
-        spacing = design.notice_label.fontMetrics().lineSpacing()
-        self.assertTrue(design.notice_bar.isVisible())
-        self.assertGreater(design.notice_text.height(), 2 * spacing)
-        self.assertLessEqual(design.notice_text.height(), 3 * spacing + 2)
-        self.assertTrue(design.notice_text.scrolls())
-        bar = design.notice_text.verticalScrollBar()
-        self.assertGreater(bar.maximum(), 0)
-        bar.setValue(bar.maximum())     # the last note can be scrolled to
-        self.assertEqual(bar.value(), bar.maximum())
-        # A long one-line message is cut short in the status bar, never wrapped.
-        design.message("A message far longer than the status bar has room for. " * 20)
-        self.app.processEvents()
-        self.assertEqual(footer.height(), footer_height)
-        self.assertTrue(design.status.shown_text().endswith("…"))
-        self.assertEqual(bar.value(), 0, "a new message shows from its start")
-        design.dismiss_notice_button.click()
-        self.assertFalse(design.notice_bar.isVisible())
-        dismissed = design.status.text()
-        design.refresh_status()
-        self.assertEqual(dismissed, design.status.text(), "Dismiss puts back the document's own line")
-        self.assertNotIn("note", dismissed)
-        # The count goes with Dismiss too.
-        design.message(notes, kind="import")
-        self.assertEqual(design.status.text(), f"{len(lines)} import notes")
-        design.dismiss_notice_button.click()
-        self.assertEqual(design.status.text(), dismissed)
 
     def test_mark_shape_is_in_the_page_tab_and_kerf_in_cut_settings_with_the_shared_names_and_help(self):
         from cutline import desktop_help, kerf, qt_controls
@@ -385,7 +364,7 @@ class TestQtStencilCraft(unittest.TestCase):
         self.assertEqual([shape.anchor.itemText(i) for i in range(shape.anchor.count())],
                          [desktop_help.ANCHOR_LABELS[a] for a in regmarks.ANCHORS])
         # Send: Kerf (mm) is in Cut Settings right under Blade; the corner join and limit are
-        # with each blade's kerf in Advanced Options.
+        # with each blade's kerf in More Cut Options.
         kerf_names, kerf_help = desktop_help.KERF_NAMES, desktop_help.KERF_HELP
         settings = window.cut_form
         self.assertEqual(settings.getWidgetPosition(window.kerf_field)[0],

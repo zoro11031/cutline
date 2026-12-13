@@ -7,7 +7,7 @@ Silhouette Studio ships its material database as plain CSV at
 inside its install directory. That file is the vendor's published answer to
 "what force and speed does this material want", and it is the only source in
 this project that is neither recovered by packet capture nor extrapolated. A
-preset built from it is the one kind that can honestly be labelled
+preset built from it is the one kind that can honestly be labeled
 `origin: "silhouette"`.
 
 A complete snapshot from a named Studio release is bundled at
@@ -26,7 +26,7 @@ What the columns mean, and how they map onto what the machine is sent:
     (it says 25). Until a real cut settles it, the presets follow the vendor.
 
 `(blade_depth)`
-    Millimetres of blade extension, 0.1 to 0.9. The AutoBlade depth command
+    Millimeters of blade extension, 0.1 to 0.9. The AutoBlade depth command
     (`TF`) takes an index 0-10, and the mapping is depth_mm x 10: Coverstock's
     0.7 mm is the "depth 7" that the Card Maker guide recommends for
     cardstock. That correspondence is an inference, clearly, but it is an
@@ -50,14 +50,12 @@ from __future__ import annotations
 import csv
 import dataclasses
 import pathlib
-import os
-import tempfile
 
-from . import config
+from . import config, files
 from .graphtec import CutSettings, su_to_mm
 
 # A material heavier than anything else made of paper in the table; the
-# closest published analogue to 330 gsm black-core stock.
+# closest published analog to 330 gsm black-core stock.
 HEAVIEST_PAPER = "Coverstock"
 
 STUDIO_TITLES = {
@@ -94,12 +92,12 @@ class Material:
 
     @property
     def blade_diameter_mm(self) -> float:
-        """The `FC` value in millimetres: 0.9 for a blade, 0 for a pen."""
+        """The `FC` value in millimeters: 0.9 for a blade, 0 for a pen."""
         return su_to_mm(self.offset_su)
 
     @property
     def autoblade_depth(self) -> int | None:
-        """The AutoBlade `TF` index, 0-10, from the millimetre extension.
+        """The AutoBlade `TF` index, 0-10, from the millimeter extension.
 
         Pens (zero blade offset or pen tool type) never use AutoBlade depth.
         """
@@ -112,11 +110,13 @@ class Material:
             force=self.force, speed=self.speed, passes=self.passes,
             depth=self.autoblade_depth,
             blade_diameter_mm=self.blade_diameter_mm,
-            lift_head=bool(self.offset_su),
+            # Studio's Line Segment Overcut column is the head lift (FE) its checkbox sends; Point Overcut
+            # (FF) follows its Start and End Point Overcut lengths.
+            lift_head=bool(self.line_segment_overcut),
             holder=self.holder or 1,
             acceleration=self.acceleration,
             track_enhancing=self.track_enhancing or False,
-            sharpen_corners=self.line_segment_overcut or False,
+            sharpen_corners=bool(self.corner_start_mm or self.corner_end_mm) and bool(self.offset_su),
             **{key: value for key, value in (
                 ("corner_start_mm", self.corner_start_mm),
                 ("corner_end_mm", self.corner_end_mm)) if value is not None},
@@ -131,23 +131,12 @@ class Material:
 
 
 def find_condition_csv() -> pathlib.Path | None:
-    """Find the user's chosen CSV, repo copy, or a copy in the app configuration directory."""
-    snapshot = config.CONFIG_DIR / "studio-materials" / "condition.csv"
-    if snapshot.is_file():
-        return snapshot
-    repo_copy = pathlib.Path(__file__).parent / "assets" / "condition.csv"
-    if repo_copy.is_file():
-        return repo_copy
-    selected = config.load_settings().get("material_csv")
-    roots = [config.CONFIG_DIR, pathlib.Path("/Applications/Silhouette Studio.app/Contents")]
-    if os.environ.get("ProgramFiles"):
-        roots.append(pathlib.Path(os.environ["ProgramFiles"]) / "Silhouette America" / "Silhouette Studio")
-    wine = pathlib.Path(os.environ.get("WINEPREFIX", pathlib.Path.home() / ".wine"))
-    roots.append(wine / "drive_c/Program Files/Silhouette America/Silhouette Studio")
-    paths = [pathlib.Path(selected).expanduser()] if isinstance(selected, str) and selected else []
-    for root in roots:
-        paths.extend((root / "condition.csv", root / "Resources/Resources/SPEC_S/condition.csv"))
-    return next((path for path in paths if path.is_file()), None)
+    """The imported Studio snapshot if there is one, else the bundled copy."""
+    for path in (config.CONFIG_DIR / "studio-materials" / "condition.csv",
+                 pathlib.Path(__file__).parent / "assets" / "condition.csv"):
+        if path.is_file():
+            return path
+    return None
 
 
 def select_condition_csv(path):
@@ -159,18 +148,12 @@ def select_condition_csv(path):
     data = path.read_bytes()
     destination = config.CONFIG_DIR / "studio-materials" / "condition.csv"
     destination.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(dir=destination.parent, delete=False) as pending:
-        temporary = pathlib.Path(pending.name)
-        pending.write(data)
-    try:
+    with files.replacing(destination) as temporary:
+        temporary.write_bytes(data)
         rows = load(temporary)
         if not rows:
             raise ValueError(f"{path} contains no usable material settings.")
-        if not destination.is_file() or destination.read_bytes() != data:
-            temporary.replace(destination)
-        return rows
-    finally:
-        temporary.unlink(missing_ok=True)
+    return rows
 
 
 def _cell(row, idx, key):

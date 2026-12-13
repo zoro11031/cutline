@@ -1,4 +1,4 @@
-"""Sheet, card and grid geometry in millimetres.
+"""Sheet, card and grid geometry in millimeters.
 
 Everything here works in mm with the origin at the **top-left of the sheet**,
 x to the right and y down, which is the convention both the PDF and Silhouette
@@ -19,14 +19,14 @@ template can have to line up with:
     the test that matters most in this project.
 
 `centered_layout`
-    A grid centred on the whole sheet, the way most card-printing tools lay
+    A grid centered on the whole sheet, the way most card-printing tools lay
     out a page.  Use this when the sheet came out of such a tool, because
     then the cut has to match the print that exists, not the print we would
     have preferred.
 
-The two do not agree, and they are not meant to: SCM centres cards in a
+The two do not agree, and they are not meant to: SCM centers cards in a
 *usable area* inset from the paper edge and spaces them by a fixed 1.25 mm,
-while the centred grid sits on the *whole sheet* and takes bleed, gap
+while the centered grid sits on the *whole sheet* and takes bleed, gap
 and margin from the user.  `cutline` therefore always records which engine
 produced a template, and `verify.py` refuses to cut a template against a
 mismatched sheet.
@@ -43,7 +43,7 @@ import math
 
 MM_PER_INCH = 25.4
 
-# SCM works in integer pixels at 300 ppi; that quantisation is part of the
+# SCM works in integer pixels at 300 ppi; that quantization is part of the
 # algorithm's output, not an implementation detail, so it is reproduced.
 SCM_PPI = 300
 
@@ -106,7 +106,7 @@ SHEETS: dict[str, Sheet] = {
 
 
 def match_sheet(dimensions: tuple[float, float]) -> tuple[str, bool] | None:
-    """Recognize a named paper size and orientation from measured millimetres."""
+    """Recognize a named paper size and orientation from measured millimeters."""
     for paper in SHEETS.values():
         for portrait in (True, False):
             if all(abs(a - b) <= 0.1 for a, b in zip(dimensions, paper.size(portrait))):
@@ -146,10 +146,20 @@ def card_label(name: str) -> str:
 CARD_ALIASES = {"mtg": "standard", "euro_poker": "standard", "mini_euro": "euro_mini"}
 
 
+class UnknownName(KeyError, ValueError):
+    """A card, sheet, cutter or preset name that is not known.
+
+    It is a KeyError for lookups and a ValueError for callers that report bad
+    input, and it reads as its message without KeyError's quotes."""
+
+    def __str__(self) -> str:
+        return str(self.args[0]) if self.args else ""
+
+
 def card(name: str) -> Card:
     key = CARD_ALIASES.get(name.lower(), name.lower())
     if key not in CARDS:
-        raise KeyError(
+        raise UnknownName(
             f"unknown card size {name!r}; known: {', '.join(sorted(CARDS))}")
     return CARDS[key]
 
@@ -158,13 +168,21 @@ def sheet(name: str) -> Sheet:
     for key, value in SHEETS.items():
         if key.lower() == name.lower():
             return value
-    raise KeyError(
+    raise UnknownName(
         f"unknown sheet {name!r}; known: {', '.join(SHEETS)}")
 
 
 # --------------------------------------------------------------------------
 # A laid-out grid
 # --------------------------------------------------------------------------
+
+def cubic_point(p0, c1, c2, p3, t: float) -> tuple[float, float]:
+    """The point at *t* on the cubic Bezier from p0 to p3 with controls c1, c2."""
+    u = 1 - t
+    a, b, c, d = u * u * u, 3 * u * u * t, 3 * u * t * t, t * t * t
+    return (a * p0[0] + b * c1[0] + c * c2[0] + d * p3[0],
+            a * p0[1] + b * c1[1] + c * c2[1] + d * p3[1])
+
 
 @dataclasses.dataclass(frozen=True)
 class Rect:
@@ -190,9 +208,15 @@ class Rect:
         return (self.x < other.x2 - tol and other.x < self.x2 - tol
                 and self.y < other.y2 - tol and other.y < self.y2 - tol)
 
+    @classmethod
+    def around(cls, points) -> "Rect":
+        """The smallest rectangle holding every (x, y) in *points*."""
+        xs, ys = zip(*points)
+        return cls(min(xs), min(ys), max(xs) - min(xs), max(ys) - min(ys))
+
 
 # How each layout engine is named to a person, rather than by its id.
-ENGINE_NAMES = {"scm": "Card Maker layout", "centered": "centred grid", "imported": "from the file"}
+ENGINE_NAMES = {"scm": "Card Maker layout", "centered": "centered grid", "imported": "from the file"}
 
 
 @dataclasses.dataclass(frozen=True)
@@ -390,12 +414,12 @@ def _scm_layout_one(sh: Sheet, cd: Card, portrait: bool, inset_mm: float,
 
 
 # --------------------------------------------------------------------------
-# Engine 2: centred grid
+# Engine 2: centered grid
 # --------------------------------------------------------------------------
 
 @dataclasses.dataclass(frozen=True)
 class CenteredGridSettings:
-    """The centred-grid layout settings that move the cards.
+    """The centered-grid layout settings that move the cards.
 
     `rotation` "auto" picks whichever of upright or side-on fits more cards.
     """
@@ -416,7 +440,7 @@ class CenteredGridSettings:
 
 def centered_layout(sheet_name: str = "Letter", portrait: bool = False,
                     settings: CenteredGridSettings | None = None) -> Grid:
-    """A grid centred on the **whole sheet**, not on an inset usable area,
+    """A grid centered on the **whole sheet**, not on an inset usable area,
     with each card face `bleed` inside its slot.
     """
     s = settings or CenteredGridSettings()
@@ -462,6 +486,6 @@ def centered_layout(sheet_name: str = "Letter", portrait: bool = False,
         sheet_w_mm=W, sheet_h_mm=H, card=face,
         cols=g["cols"], rows=g["rows"], cards=cards,
         card_distance_mm=s.gap_mm + 2 * s.bleed_mm,
-        # A centred grid has no arm limit of its own; report the slack that exists.
+        # A centered grid has no arm limit of its own; report the slack that exists.
         max_mark_length_mm=round(max(0.0, min(x0, y0)), 2),
     )

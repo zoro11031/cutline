@@ -219,6 +219,34 @@ class TestEditorModel(unittest.TestCase):
                 result, _ = editor_model.offset_copies((shape,), (0,), distance, internal=True)
                 self.assertEqual(editor_model.bounds((result[1],)), editor_model.geometry.Rect(32, 42, 16, 6))
 
+    def test_preview_shapes_are_what_an_operation_adds_or_moves(self):
+        from cutline import transforms
+        shapes = (editor_model.Shape("Rectangle", 30, 40, 20, 10), editor_model.Shape("Ellipse", 80, 40, 20, 20))
+        cases = {
+            "offset adds": (editor_model.offset_copies(shapes, (0,), 2.0), 1),
+            "grid adds": (editor_model.replicate(shapes, (0,), 2, 2, 1, 1), 3),
+            "nest moves": (transforms.nest_selection(shapes, (0, 1), "cut", (0, 0, 200, 200)), None),
+        }
+        for name, (result, count) in cases.items():
+            with self.subTest(name):
+                after = editor_model.operation_shapes(result)
+                made = editor_model.preview_shapes(shapes, after)
+                self.assertTrue(made)
+                self.assertTrue(all(shape in after for shape in made))
+                if count is not None:
+                    self.assertEqual(made, after[len(shapes):])
+                    self.assertEqual(len(made), count)
+        self.assertEqual(editor_model.preview_shapes(shapes, shapes), (), "nothing changed, nothing to preview")
+        self.assertEqual(editor_model.preview_shapes(shapes, tuple(replace(s) for s in shapes)), (),
+                         "an equal copy is not a change")
+
+    def test_operation_shapes_reads_every_result_form(self):
+        shapes = (editor_model.Shape("Rectangle"),)
+        self.assertEqual(editor_model.operation_shapes(shapes), shapes)
+        self.assertEqual(editor_model.operation_shapes((shapes, (0,))), shapes)
+        self.assertEqual(editor_model.operation_shapes((shapes, (0,), ())), shapes)
+        self.assertEqual(editor_model.operation_shapes(()), ())
+
     def test_offset_copies_needs_a_closed_shape(self):
         with self.assertRaisesRegex(ValueError, "Select a closed shape"):
             editor_model.offset_copies((editor_model.Shape("Line"),), (0,), 2.0)
@@ -295,7 +323,7 @@ class TestEditorModel(unittest.TestCase):
         history.redo()
         self.assertEqual(history.current,project(60))
 
-    def test_import_preserves_millimetres_and_stops_on_partial_svg(self):
+    def test_import_preserves_millimeters_and_stops_on_partial_svg(self):
         with tempfile.TemporaryDirectory() as folder:
             target = pathlib.Path(folder) / 'drawing.svg'
 
@@ -554,22 +582,6 @@ class TestTemplateTracing(unittest.TestCase):
         self.assertEqual(editor_model.smooth_points(points[:2]), points[:2], "two points stay a line")
         opened = editor_model.smooth_points(points, closed=False)
         self.assertEqual((opened[0], opened[-1]), (points[0], points[-1]))
-
-    def test_a_point_is_added_on_the_nearest_edge_and_nowhere_else(self):
-        shape, (contour, vertex) = editor_model.insert_vertex(self.square, (4, 0.4), 1)
-        self.assertEqual((contour, vertex), (0, 1))
-        self.assertEqual(shape.paths()[0].points[1], (4, 0))
-        self.assertEqual(len(shape.paths()[0].points), 5)
-        # The closing edge counts too.
-        shape, (_contour, vertex) = editor_model.insert_vertex(self.square, (0.2, 6), 1)
-        self.assertEqual(vertex, 4)
-        self.assertEqual(shape.paths()[0].points[4], (0, 6))
-
-    def test_a_point_is_refused_away_from_the_outline_or_on_a_plain_shape(self):
-        with self.assertRaisesRegex(ValueError, "outline"):
-            editor_model.insert_vertex(self.square, (5, 5), 1)
-        with self.assertRaisesRegex(ValueError, "Convert"):
-            editor_model.insert_vertex(editor_model.Shape("Rectangle", 0, 0, 10, 10), (5, 0), 1)
 
     def test_paste_keeps_place_and_renumbers_groups(self):
         existing = (editor_model.Shape("Rectangle", group=1),)

@@ -57,7 +57,7 @@ CARD_STRIDE = 1233
 #: Card records are found by this tag; it appears once per card and nowhere else.
 CARD_TAG = b"Polygon"
 
-#: Page width then height, as float32 millimetres, in the document preamble.
+#: Page width then height, as float32 millimeters, in the document preamble.
 #: 0x47D is the long side: Card Maker lays its templates out with the long
 #: edge horizontal, and the card grid confirms it -- a legal template's cards
 #: run out to x = 337.8 mm, which only fits across the 355.6 mm side.
@@ -89,7 +89,7 @@ class Studio3Error(ValueError):
 
 @dataclasses.dataclass(frozen=True)
 class Card:
-    """One card outline: an axis-aligned rounded rectangle, in millimetres."""
+    """One card outline: an axis-aligned rounded rectangle, in millimeters."""
 
     x: float
     y: float
@@ -153,7 +153,7 @@ def _coordish(data: bytes, off: int) -> bool:
 
 
 def _reflect(pts, card):
-    """The same outline wound the other way: reflected about its own centre."""
+    """The same outline wound the other way: reflected about its own center."""
     span = 2 * card.y + card.h
     return [(x, span - y) for x, y in pts]
 
@@ -250,7 +250,7 @@ def check(data: bytes) -> None:
 
 
 def page_size(data: bytes) -> "tuple[float, float]":
-    """The page as (width, height) in millimetres."""
+    """The page as (width, height) in millimeters."""
     check(data)
     if len(data) < PAGE_H_OFF + 4:
         raise Studio3Error("truncated .studio3 header: page size is missing")
@@ -268,10 +268,10 @@ def find_cards(data: bytes):
     """Group the file's outlines into cards, in reading order.
 
     A card is stored once or twice depending on the template: some carry a
-    second copy with Y negated and shifted by a fraction of a millimetre.
+    second copy with Y negated and shifted by a fraction of a millimeter.
     Rather than assume which, outlines are grouped by where they actually are,
     and every outline of a card is rewritten when that card moves. Each one
-    remembers its own winding, sign and sub-millimetre offset, so a rewrite
+    remembers its own winding, sign and sub-millimeter offset, so a rewrite
     reproduces the file's own conventions instead of imposing one.
     """
     check(data)
@@ -340,7 +340,7 @@ def write_cards(data: bytes, cards, page=None) -> bytes:
         _put_f32(buf, PAGE_H_OFF, float(h))
     for (rep, outs), new in zip(groups, cards):
         for o in outs:
-            # Each copy keeps its own sub-millimetre offset from the card.
+            # Each copy keeps its own sub-millimeter offset from the card.
             moved = Card(new.x + (o.card.x - rep.x), new.y + (o.card.y - rep.y),
                          new.w, new.h, new.radius)
             _put_points(buf, o.offsets, _stored(moved, o))

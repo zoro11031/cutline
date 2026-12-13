@@ -7,12 +7,16 @@ from datetime import date
 from functools import lru_cache
 import hashlib
 import json
+import logging
 import pathlib
 import re
 import tempfile
 
-from . import graphtec
+from . import files, graphtec
+from .geometry import UnknownName
 from .graphtec import CutSettings
+
+_log = logging.getLogger("cutline.presets")
 
 
 @dataclasses.dataclass(frozen=True)
@@ -33,6 +37,13 @@ class Preset:
 
 
 STARTING_NAME = "Silhouette starting point"
+SAVED_NOTE = "Your saved settings. Not marked as tested yet."
+# Notes earlier versions wrote into saved presets, in today's wording.
+_NOTE_WORDING = {
+    "Saved without a recorded test. Never cut as part of this project’s verification.": SAVED_NOTE,
+    "Never cut in this project.": "Not tested yet. Try it on a scrap first.",
+}
+
 DEFAULT_CUTTER = "Silhouette Cameo 4"
 
 # Keep former names usable by existing projects and command lines.
@@ -42,25 +53,25 @@ _LEGACY: tuple[Preset, ...] = (
         description="Older settings for 310 gsm black-core stock.",
         origin="derived",
         settings=dict(force=35, speed=25, depth=7, passes=4,
-                      blade_diameter_mm=0.9, lift_head=True,
+                      blade_diameter_mm=0.9,
                       sharpen_corners=False, media=135, acceleration=1),
-        note="Never cut in this project.",
+        note="Not tested yet. Try it on a scrap first.",
     ),
     Preset(
         name="330 gsm black-core",
         description="Older settings for 330 gsm black-core stock.",
         origin="derived",
         settings=dict(force=35, speed=25, depth=7, passes=4,
-                      blade_diameter_mm=0.9, lift_head=True,
+                      blade_diameter_mm=0.9,
                       sharpen_corners=False, media=135, acceleration=1),
-        note="Never cut in this project.",
+        note="Not tested yet. Try it on a scrap first.",
     ),
     Preset(
         name="Coverstock (Silhouette)",
         description="Factory preset for heavy cardstock.",
         origin="silhouette",
         settings=dict(force=33, speed=1, depth=7, passes=2,
-                      blade_diameter_mm=0.9, lift_head=True, media=135,
+                      blade_diameter_mm=0.9, media=135,
                       acceleration=1),
         note="From Silhouette Studio.",
     ),
@@ -69,16 +80,16 @@ _LEGACY: tuple[Preset, ...] = (
         description="Older settings for 300 gsm cardstock.",
         origin="derived",
         settings=dict(force=32, speed=2, depth=6, passes=2,
-                      blade_diameter_mm=0.9, lift_head=True, media=135,
+                      blade_diameter_mm=0.9, media=135,
                       acceleration=1),
-        note="Based on Studio’s cardstock settings. Never cut.",
+        note="Based on Studio’s cardstock settings. Not tested yet.",
     ),
     Preset(
         name="Cardstock (Silhouette)",
         description="Factory preset for plain cardstock.",
         origin="silhouette",
         settings=dict(force=20, speed=4, depth=3, passes=1,
-                      blade_diameter_mm=0.9, lift_head=True, media=122,
+                      blade_diameter_mm=0.9, media=122,
                       acceleration=3),
         note="From Silhouette Studio.",
     ),
@@ -87,7 +98,7 @@ _LEGACY: tuple[Preset, ...] = (
         description="Settings for laminated cardstock.",
         origin="guide",
         settings=dict(force=33, speed=25, depth=7, passes=4,
-                      blade_diameter_mm=0.9, lift_head=True, media=135,
+                      blade_diameter_mm=0.9, media=135,
                       acceleration=3),
         note="From Alan Cha’s Silhouette Card Maker guide.",
     ),
@@ -96,7 +107,7 @@ _LEGACY: tuple[Preset, ...] = (
         description="One pass for a material test.",
         origin="guide",
         settings=dict(force=25, speed=25, depth=7, passes=1,
-                      blade_diameter_mm=0.9, lift_head=True, media=135,
+                      blade_diameter_mm=0.9, media=135,
                       acceleration=3),
         note="From the Silhouette Card Maker guide.",
     ),
@@ -105,7 +116,7 @@ _LEGACY: tuple[Preset, ...] = (
         description="One pass for a material test.",
         origin="guide",
         settings=dict(force=25, speed=25, depth=7, passes=1,
-                      blade_diameter_mm=0.9, lift_head=True, media=135,
+                      blade_diameter_mm=0.9, media=135,
                       acceleration=3),
         note="From the Silhouette Card Maker guide.",
     ),
@@ -114,15 +125,15 @@ _LEGACY: tuple[Preset, ...] = (
         description="Older settings for a deep-cut blade and heavy card.",
         origin="derived",
         settings=dict(force=30, speed=1, passes=2, blade_diameter_mm=2.0,
-                      lift_head=True, media=135, acceleration=1),
-        note="Never cut in this project.",
+                      media=135, acceleration=1),
+        note="Not tested yet. Try it on a scrap first.",
     ),
     Preset(
         name="Plain paper test",
         description="Cut a sample from ordinary paper.",
         origin="silhouette",
         settings=dict(force=15, speed=10, depth=2, passes=1,
-                      blade_diameter_mm=0.9, lift_head=True, media=132,
+                      blade_diameter_mm=0.9, media=132,
                       acceleration=3),
         note="Studio’s Print Paper preset.",
     ),
@@ -131,7 +142,7 @@ _LEGACY: tuple[Preset, ...] = (
         description="Draw the cut lines with a sketch pen.",
         origin="silhouette",
         settings=dict(force=18, speed=10, passes=1, blade_diameter_mm=0.0,
-                      lift_head=False, media=132, acceleration=3),
+                      media=132, acceleration=3),
         note="Studio’s Silhouette Sketch Pen preset.",
     ),
 )
@@ -200,23 +211,43 @@ def bundled_dir() -> pathlib.Path:
     return pathlib.Path(__file__).resolve().parent.parent / "profiles"
 
 
+_READ: dict = {}
+
+
 def _read_presets(folder: pathlib.Path):
-    for path in sorted(folder.glob("*.json")):
+    """(path, Preset) for each preset file in *folder*. A folder is read again
+    only when a file in it is added, removed or changed."""
+    paths = sorted(folder.glob("*.json"))
+    try:
+        stamp = tuple((path.name, path.stat().st_mtime_ns, path.stat().st_size) for path in paths)
+    except OSError:
+        stamp = None
+    cached = _READ.get(folder)
+    if stamp is not None and cached is not None and cached[0] == stamp:
+        return cached[1]
+    presets = tuple(_parse_presets(paths))
+    if stamp is not None:
+        _READ[folder] = (stamp, presets)
+    return presets
+
+
+def _parse_presets(paths):
+    for path in paths:
         try:
             raw = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+        except (OSError, ValueError) as exc:
+            _log.warning("skipped preset %s: %s", path, exc)
             continue
-        if not isinstance(raw, dict) or not isinstance(raw.get("settings", {}), dict):
-            continue
-        name = raw.get("name") or path.stem
-        if not isinstance(name, str):
+        name = (raw.get("name") or path.stem) if isinstance(raw, dict) else None
+        if not isinstance(name, str) or not isinstance(raw.get("settings", {}), dict):
+            _log.warning("skipped preset %s: not a preset file", path)
             continue
         yield path, Preset(
             name=name,
             description=raw.get("description", ""),
             origin=raw.get("origin", "derived"),
             settings=raw.get("settings", {}),
-            note=raw.get("note", ""),
+            note=_NOTE_WORDING.get(raw.get("note", ""), raw.get("note", "")),
             factory_id=raw.get("factory_id", ""),
             factory_group=raw.get("factory_group", ""),
             factory_holder=raw.get("factory_holder"),
@@ -232,12 +263,14 @@ def _catalog_entries(cutter, *, include_user=True):
     for folder, user in ((bundled_dir(), False), (user_dir(), True)):
         if user and not include_user:
             break
+        by_factory = {}
+        for label, (factory, _) in out.items():
+            by_factory.setdefault(factory.factory_id, label)
         for path, preset in _read_presets(folder):
             if preset.factory_id:
-                for label, (factory, _) in out.items():
-                    if factory.factory_id == preset.factory_id:
-                        out[label] = dataclasses.replace(preset, name=label), path if user else None
-                        break
+                label = by_factory.get(preset.factory_id)
+                if label is not None:
+                    out[label] = dataclasses.replace(preset, name=label), path if user else None
             else:
                 label = preset.name
                 if label in out and out[label][0].factory_id:
@@ -251,9 +284,24 @@ def all_presets(cutter=DEFAULT_CUTTER) -> dict[str, Preset]:
     return {name: preset for name, (preset, _) in _catalog_entries(cutter).items()}
 
 
+def predates_software_overcut(name: str, cutter=DEFAULT_CUTTER) -> bool:
+    """True for a preset you saved before Software Overcut existed.
+
+    Its file has no software_overcut entry, so it now gets the option's
+    default (on, as in Studio) instead of the uncut-over seams it was saved with.
+    """
+    entry = _catalog_entries(cutter).get(name)
+    return bool(entry and entry[1] is not None and "software_overcut" not in entry[0].settings)
+
+
+SOFTWARE_OVERCUT_NOTICE = (
+    "Software Overcut is now on for {name}. To cut as before, turn it off in More Cut Options "
+    "and update the preset.")
+
+
 def describe(preset: Preset, settings: CutSettings) -> str:
     depth = "Manual / off" if settings.depth is None else str(settings.depth)
-    summary = (f"Blade Depth {depth} · Force {settings.force} · Speed {settings.speed}"
+    summary = (f"Blade depth {depth} · Force {settings.force} · Speed {settings.speed}"
                f" · Passes {settings.passes}")
     return "\n".join(filter(None, (preset.note or preset.description, summary)))
 
@@ -306,7 +354,7 @@ def get(name: str, cutter=DEFAULT_CUTTER) -> Preset:
         for key, value in catalog.items():
             if key.lower() == want:
                 return value
-    raise KeyError(f"unknown preset {name!r}; known: "
+    raise UnknownName(f"unknown preset {name!r}; known: "
                    + ", ".join(sorted(presets)))
 
 
@@ -317,6 +365,8 @@ def save_blade_settings(name: str, *, force: int, speed: int, depth: int | None,
     preset = get(name, cutter)
     settings = dict(preset.settings, force=force, speed=speed, depth=depth, passes=passes)
     settings.update(blade_options or {})
+    # Record Software Overcut, so a preset saved now is never taken for one that predates it.
+    settings.setdefault("software_overcut", preset.cut_settings().software_overcut)
     if new_name is not None:
         new_name = new_name.strip()
         if not new_name:
@@ -325,7 +375,8 @@ def save_blade_settings(name: str, *, force: int, speed: int, depth: int | None,
             raise ValueError("A preset with that name already exists.")
         preset = dataclasses.replace(preset, name=new_name, factory_id="", factory_group="",
                                      factory_holder=None, factory_tool="", factory_action="")
-    elif CutSettings(**settings) == preset.cut_settings():
+    elif (CutSettings(**settings) == preset.cut_settings()
+          and not ("software_overcut" in settings and predates_software_overcut(name, cutter))):
         return None
     elif not preset.factory_id and preset.name.endswith(" · Personal"):
         entry = _catalog_entries(cutter).get(preset.name)
@@ -335,7 +386,7 @@ def save_blade_settings(name: str, *, force: int, speed: int, depth: int | None,
             preset = dataclasses.replace(preset, name=stored_name)
     return save(dataclasses.replace(
         preset, origin="derived", settings=settings, description="Settings you saved.",
-        note="Saved without a recorded test. Never cut as part of this project’s verification."))
+        note=SAVED_NOTE))
 
 
 def save_tested_settings(name, settings, cutter):
@@ -383,8 +434,22 @@ def removal_action(name: str, cutter=DEFAULT_CUTTER) -> str:
     return "restore" if name in _catalog_entries(cutter, include_user=False) else "delete"
 
 
-def is_deletable(name: str, cutter=DEFAULT_CUTTER) -> bool:
-    return bool(removal_action(name, cutter))
+@dataclasses.dataclass(frozen=True)
+class RemovalPrompt:
+    """The confirmation for removing a preset, and what to say once it is done."""
+    title: str
+    body: str
+    confirm: str
+    done: str
+
+
+def removal_prompt(name: str, action: str) -> RemovalPrompt:
+    """Wording for removal_action's "restore" or "delete", shared by both windows."""
+    if action == "restore":
+        return RemovalPrompt("Revert to Default",
+                             f"Remove your saved changes to ‘{name}’ and restore the original settings?",
+                             "Revert", f"Restored ‘{name}’.")
+    return RemovalPrompt("Delete Preset", f"Delete the saved preset ‘{name}’?", "Delete Preset", f"Deleted ‘{name}’.")
 
 
 def delete_preset(name: str, cutter=DEFAULT_CUTTER) -> bool:
@@ -412,15 +477,4 @@ def save(preset: Preset) -> pathlib.Path:
         if path.exists():
             suffix = hashlib.sha256(identity.encode()).hexdigest()[:12]
             path = folder / f"{slug}-{suffix}.json"
-    data = json.dumps(dataclasses.asdict(preset), indent=2) + "\n"
-    temp = None
-    try:
-        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=folder, suffix=".tmp",
-                                         delete=False) as stream:
-            temp = pathlib.Path(stream.name)
-            stream.write(data)
-        temp.replace(path)
-    finally:
-        if temp is not None:
-            temp.unlink(missing_ok=True)
-    return path
+    return files.write(path, json.dumps(dataclasses.asdict(preset), indent=2) + "\n")

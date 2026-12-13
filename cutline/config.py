@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import json
+import logging
 import math
 import os
 import pathlib
-import tempfile
 import threading
+
+from . import files, regmarks
 
 from .geometry import CenteredGridSettings
 from .presets import STARTING_NAME
@@ -66,16 +68,16 @@ DEFAULT_CARD = "standard"
 DEFAULT_PORTRAIT = False
 CARDS_PER_SHEET = 8
 DEFAULT_PRESET = STARTING_NAME
-DEFAULT_MARK_INSET_MM = 10.0
-DEFAULT_MARK_THICKNESS_MM = 1.0
+DEFAULT_MARK_INSET_MM = regmarks.DEFAULT_INSET_MM
+DEFAULT_MARK_THICKNESS_MM = regmarks.DEFAULT_THICKNESS_MM
 
-# The eight-up centred grid. These settings put eight on the paper and place
+# The eight-up centered grid. These settings put eight on the paper and place
 # every card within 0.07 mm of where Silhouette Card Maker would, which is
-# inside the quantisation difference between SCM's integer-pixel layout and
-# a centred grid computed in floats.
+# inside the quantization difference between SCM's integer-pixel layout and
+# a centered grid computed in floats.
 #
 # bleed 0.625 and gap 0 is the pair that matters: Card Maker spaces cards
-# 1.25 mm apart, and a centred grid expresses that as bleed on both sides.
+# 1.25 mm apart, and a centered grid expresses that as bleed on both sides.
 CARD_SHEET_8UP = CenteredGridSettings(
     card_w_mm=63.0, card_h_mm=88.0, bleed_mm=0.625, gap_mm=0.0,
     margin_mm=10.0, cols=4, rows=2, rotation="upright",
@@ -101,32 +103,34 @@ def load_settings() -> dict:
             return {}
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+        except (OSError, ValueError) as exc:
+            _set_aside(path, exc)
             return {}
         if not isinstance(data, dict):
+            _set_aside(path, "not a JSON object")
             return {}
-        if data.get("engine") == "proxypress":  # the centred grid's earlier name
+        if data.get("engine") == "proxypress":  # the centered grid's earlier name
             data["engine"] = "centered"
         return data
+
+
+def _set_aside(path: pathlib.Path, reason) -> None:
+    """Keep a settings file that cannot be read as settings.json.bad, so the
+    next save does not replace every setting with the one being saved."""
+    kept = path.with_name(path.name + ".bad")
+    try:
+        path.replace(kept)
+    except OSError as exc:
+        logging.getLogger("cutline.config").warning("could not set aside %s: %s", path, exc)
+        return
+    logging.getLogger("cutline.config").warning("%s could not be read (%s); kept as %s", path, reason, kept)
 
 
 def save_settings(data: dict) -> pathlib.Path:
     with _SETTINGS_LOCK:
         CONFIG_DIR.mkdir(parents=True, exist_ok=True)
         path = settings_path()
-        payload = json.dumps(data, indent=2) + "\n"
-        tmp = None
-        try:
-            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8",
-                                             dir=CONFIG_DIR, suffix=".tmp",
-                                             delete=False) as stream:
-                tmp = pathlib.Path(stream.name)
-                stream.write(payload)
-            tmp.replace(path)
-        finally:
-            if tmp is not None:
-                tmp.unlink(missing_ok=True)
-        return path
+        return files.write(path, json.dumps(data, indent=2) + "\n", private=True)
 
 
 # The standing blade-vs-sensor correction, in mm, measured once per machine

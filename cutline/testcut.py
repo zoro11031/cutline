@@ -23,7 +23,7 @@ Two deliberate choices:
   you are about to cut with, not an approximation of it.
 
 The settings that come out of this are the only ones in the project that may
-be labelled `origin: "measured"`.
+be labeled `origin: "measured"`.
 """
 
 from __future__ import annotations
@@ -345,7 +345,7 @@ def write_proof(path, sheet: TestSheet, sheet_w_mm: float,
     would try to cut. It exists so the sheet coming off the mat can be read.
     """
     def n(v):
-        return f"{v:.3f}".rstrip("0").rstrip(".") or "0"
+        return template.svg_number(v, 3)
 
     out = ['<?xml version="1.0" encoding="UTF-8"?>',
            f'<svg xmlns="http://www.w3.org/2000/svg" version="1.1" '
@@ -377,9 +377,4 @@ def write_proof(path, sheet: TestSheet, sheet_w_mm: float,
                    f'font-family="sans-serif" font-size="2.2" '
                    f'fill="#444444">F{s.force} S{s.speed} x{s.passes}'
                    f'{f" D{s.depth}" if s.depth is not None else ""}</text>')
-    out.append('</svg>')
-    text = "\n".join(out) + "\n"
-    if path is not None:
-        with open(path, "w", encoding="utf-8") as fh:
-            fh.write(text)
-    return text
+    return template.finish_svg(out, path)

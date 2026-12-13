@@ -34,8 +34,8 @@ and its updater reads them, so an installation never updates itself to an
 upstream build without this fork's changes. Upstream's GitHub Actions
 workflows do not run here. Each release is built and checked by hand:
 
-1. Set the version in `cutline/__init__.py`, `packaging/install-cutline.sh`,
-   `packaging/cutline.spec` and `packaging/aur/PKGBUILD`, then merge it.
+1. Set the version in `cutline/__init__.py`, `packaging/cutline.spec` and
+   `packaging/aur/PKGBUILD`, then merge it.
 2. Build with `python3 packaging/build-windows.py` on Linux. It needs pip,
    `makensis` (nsis), `rsvg-convert`, Pillow, `glib-compile-schemas` and
    `zstd`, and it downloads only files pinned in

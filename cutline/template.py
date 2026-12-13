@@ -6,14 +6,14 @@ That is handled differently per format:
 
 SVG
     `width`/`height` are given in explicit `mm` and the `viewBox` is the same
-    numbers unitless, so one user unit is exactly one millimetre.  Silhouette
-    Studio honours that; Inkscape honours that.  What neither honours is an
+    numbers unitless, so one user unit is exactly one millimeter.  Silhouette
+    Studio honors that; Inkscape honors that.  What neither honors is an
     SVG with a pixel `width` and a `viewBox` that disagrees, which is the
     usual cause of a template that cuts at 96/72 or 25.4/96 of the right size.
 
 DXF
     DXF carries no units of its own, so `$INSUNITS` and `$MEASUREMENT` are
-    written into the header and every coordinate is plain millimetres.
+    written into the header and every coordinate is plain millimeters.
 
 Rounded corners are emitted as **closed POLYLINE entities with bulge-encoded
 arcs** rather than as LINE + ARC pairs.  That is not a stylistic choice: SCM's
@@ -91,7 +91,7 @@ def _arc_segments(radius: float, sweep: float = math.pi / 2,
 
 def _quarter_arc(cx: float, cy: float, r: float, start: float,
                  tolerance: float) -> list[tuple[float, float]]:
-    """A 90 degree arc centred (cx, cy), from angle `start`, clockwise on
+    """A 90 degree arc centered (cx, cy), from angle `start`, clockwise on
     screen (y down).  Excludes the first point; the caller already has it."""
     n = _arc_segments(r, math.pi / 2, tolerance)
     out = []
@@ -205,9 +205,12 @@ def total_length_mm(paths) -> float:
 # SVG
 # --------------------------------------------------------------------------
 
-def _n(v: float) -> str:
+def svg_number(v: float, places: int = 4) -> str:
     """Format a coordinate: enough precision for 0.05 mm steps, no float dust."""
-    return f"{v:.4f}".rstrip("0").rstrip(".") or "0"
+    return f"{v:.{places}f}".rstrip("0").rstrip(".") or "0"
+
+
+_n = svg_number
 
 
 def _svg_rounded_path(rect: Rect, radius: float) -> str:
@@ -244,11 +247,11 @@ def write_svg(path, grid: Grid, paths, mode: str = ROUNDED,
         f'<svg xmlns="http://www.w3.org/2000/svg" version="1.1" '
         f'width="{_n(W)}mm" height="{_n(H)}mm" '
         f'viewBox="0 0 {_n(W)} {_n(H)}">')
-    # One user unit == one millimetre.  Anything that rewrites this header is
+    # One user unit == one millimeter.  Anything that rewrites this header is
     # rescaling the template.
     out.append(f'  <title>Cutline {grid.describe()}</title>')
     desc = [grid.describe(), f"mode {mode}", f"radius {radius:g} mm",
-            f"1 user unit = 1 mm"]
+            "1 user unit = 1 mm"]
     if mk is not None:
         desc.append(mk.describe())
     if note:
@@ -301,17 +304,21 @@ def write_svg(path, grid: Grid, paths, mode: str = ROUNDED,
             out.append(f'    <path d="'
                        f'{_svg_rounded_path(rect, radius if mode == ROUNDED else 0.0)}"/>')
     out.append('  </g>')
-    out.append('</svg>')
-    text = "\n".join(out) + "\n"
-    if path is not None:
-        with open(path, "w", encoding="utf-8") as fh:
-            fh.write(text)
-    return text
+    return finish_svg(out, path)
 
 
 # --------------------------------------------------------------------------
 # DXF
 # --------------------------------------------------------------------------
+
+def finish_svg(out: list[str], path=None) -> str:
+    """Close an SVG built as a list of lines, write it to *path* if given, and return the text."""
+    text = "\n".join([*out, "</svg>"]) + "\n"
+    if path is not None:
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(text)
+    return text
+
 
 def _dxf_pair(code: int, value) -> str:
     return f"{code:>3}\n{value}\n"
@@ -321,7 +328,7 @@ def write_dxf(path, grid: Grid, mode: str = ROUNDED,
               radius_mm: float | None = None,
               skip: "frozenset[int] | tuple[int, ...]" = (),
               paths=None) -> str:
-    """Write the cut template as DXF in millimetres.
+    """Write the cut template as DXF in millimeters.
 
     Rounded cards become closed POLYLINE entities whose corner vertices carry
     a bulge, which is what Silhouette Studio joins smoothly.  Y is flipped,

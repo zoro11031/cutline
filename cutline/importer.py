@@ -6,7 +6,7 @@ open a file, cut what is in it. That covers Card Maker's own `.dxf`
 templates, a sheet laid out by hand in Inkscape, a shape someone sent you,
 and the templates this project writes.
 
-Everything resolves to millimetres and then to flattened polylines, because
+Everything resolves to millimeters and then to flattened polylines, because
 that is what the machine takes. Curves are subdivided to
 `template.CHORD_TOLERANCE_MM`, which is half a Silhouette unit, so the
 flattening error is below the smallest step the cutter can make.
@@ -34,7 +34,7 @@ import math
 import re
 import xml.etree.ElementTree as ET
 
-from .geometry import Rect
+from .geometry import MM_PER_INCH, Rect, cubic_point
 from .template import CHORD_TOLERANCE_MM, CutPath
 
 SVG_NS = "http://www.w3.org/2000/svg"
@@ -48,6 +48,7 @@ INKSCAPE_MARK_IDS = ("regmark-tl", "regmark-tr", "regmark-bl", "regmark-br")
 
 MAX_SVG_BYTES = 50 * 1024 * 1024
 MAX_SVG_NODES = 100_000
+MAX_SVG_DEPTH = 200  # nested elements; deeper files would exhaust Python's recursion limit
 _UNSAFE_XML_DTD = re.compile(r"<!ENTITY\b|<!DOCTYPE\b[^>]*\[", re.IGNORECASE)
 
 
@@ -58,20 +59,21 @@ class InkscapeMarks:
     length_mm: float = 20.0
     thickness_mm: float = 0.3
     window_mm: tuple[float, float, float, float] | None = None
+    # Studio's separate insets (left, top, right, bottom), from a .studio3 document's Print & Cut settings.
+    insets_mm: tuple[float, float, float, float] | None = None
 
 # CSS px per inch, which is what an SVG user unit means when nothing else
 # says otherwise.
 CSS_DPI = 96.0
-MM_PER_IN = 25.4
 
 _UNITS_MM = {
     "mm": 1.0,
     "cm": 10.0,
-    "in": MM_PER_IN,
-    "pt": MM_PER_IN / 72.0,
-    "pc": MM_PER_IN / 6.0,
-    "px": MM_PER_IN / CSS_DPI,
-    "": MM_PER_IN / CSS_DPI,
+    "in": MM_PER_INCH,
+    "pt": MM_PER_INCH / 72.0,
+    "pc": MM_PER_INCH / 6.0,
+    "px": MM_PER_INCH / CSS_DPI,
+    "": MM_PER_INCH / CSS_DPI,
 }
 
 _NUM = re.compile(r"[-+]?(?:\d*\.\d+|\d+\.?)(?:[eE][-+]?\d+)?")
@@ -104,6 +106,8 @@ class Imported:
     inkscape_mark_error: str | None = None
     studio3_page: bool = False
     use_document_page: bool = False
+    # Raster images placed in a .studio3 document (studio3_paths.PlacedImage): never cut; Design shows them.
+    images: tuple = ()
     # Registration marks the document itself prints (regmarks.Marks): a
     # StencilCraft print-and-cut sheet, or a Design page whose marks Send
     # has no setting for. Registration uses them in place of Send's.
@@ -113,29 +117,29 @@ class Imported:
     # output. The paths are as drawn; Send takes this as its tool holders' kerf override.
     kerf: tuple[float, str, float] | None = None
 
-    def colours(self) -> dict[str, int]:
-        """Stroke colours present, and how many paths each has."""
+    def colors(self) -> dict[str, int]:
+        """Stroke colors present, and how many paths each has."""
         out: dict[str, int] = {}
         for p in self.paths:
             c = p.stroke
             out[c or "(none)"] = out.get(c or "(none)", 0) + 1
         return dict(sorted(out.items(), key=lambda kv: -kv[1]))
 
-    def only(self, colour: str) -> "Imported":
-        """The same drawing with only the paths of one stroke colour.
+    def only(self, color: str) -> "Imported":
+        """The same drawing with only the paths of one stroke color.
 
-        This is Studio's cut-by-colour, and it is what makes a file that
+        This is Studio's cut-by-color, and it is what makes a file that
         carries both cut lines and printed guides usable: cut the red,
         leave the black alone.
         """
-        want = normalise_colour(colour)
+        want = normalize_color(color)
         if want in ("(none)", "none", "transparent"):
             want = ""
         kept = tuple(p for p in self.paths if p.stroke == want)
         if not kept:
             raise ImportError_(
-                f"no paths with stroke {colour!r}; this file has "
-                + ", ".join(f"{c} ({n})" for c, n in self.colours().items()))
+                f"no paths with stroke {color!r}; this file has "
+                + ", ".join(f"{c} ({n})" for c, n in self.colors().items()))
         return dataclasses.replace(self, paths=kept)
 
     @property
@@ -158,7 +162,7 @@ class Imported:
 # --------------------------------------------------------------------------
 
 def length_mm(value: str | None, default: float | None = None) -> float | None:
-    """An SVG length to millimetres, or None if absent."""
+    """An SVG length to millimeters, or None if absent."""
     if value is None:
         return default
     value = value.strip()
@@ -194,7 +198,7 @@ def parse_transform(text: str | None):
     if not text:
         return IDENTITY
     out = IDENTITY
-    for name, args in re.findall(r"(\w+)\s*\(([^)]*)\)", text):
+    for name, args in _TRANSFORM_CALL.findall(text):
         nums = [float(n) for n in _NUM.findall(args)]
         if name == "translate":
             tx = nums[0] if nums else 0.0
@@ -224,6 +228,27 @@ def parse_transform(text: str | None):
     return out
 
 
+_TRANSFORM_CALL = re.compile(r"(\w+)\s*\(([^)]*)\)")
+_TRANSFORM_ARGS = {"translate": (1, 2), "scale": (1, 2), "rotate": (1, 3),
+                   "matrix": (6, 6), "skewX": (1, 1), "skewY": (1, 1)}
+
+
+def transform_is_read(text: str | None) -> bool:
+    """True when parse_transform reads all of *text*: known functions with
+    plain numbers in the counts SVG allows, and nothing left over."""
+    if not text:
+        return True
+    if _TRANSFORM_CALL.sub("", text).strip(" \t\r\n,"):
+        return False
+    for name, args in _TRANSFORM_CALL.findall(text):
+        if name not in _TRANSFORM_ARGS or _NUM.sub("", args).strip(" \t\r\n,"):
+            return False
+        low, high = _TRANSFORM_ARGS[name]
+        if not low <= len(_NUM.findall(args)) <= high:
+            return False
+    return True
+
+
 def apply(mat, x, y):
     a, b, c, d, e, f = mat
     return (a * x + c * y + e, b * x + d * y + f)
@@ -244,16 +269,7 @@ def _steps_for(points, tolerance):
 
 def _cubic(p0, p1, p2, p3, tolerance):
     n = _steps_for([p0, p1, p2, p3], tolerance)
-    out = []
-    for i in range(1, n + 1):
-        t = i / n
-        u = 1 - t
-        out.append((
-            u * u * u * p0[0] + 3 * u * u * t * p1[0]
-            + 3 * u * t * t * p2[0] + t * t * t * p3[0],
-            u * u * u * p0[1] + 3 * u * u * t * p1[1]
-            + 3 * u * t * t * p2[1] + t * t * t * p3[1]))
-    return out
+    return [cubic_point(p0, p1, p2, p3, i / n) for i in range(1, n + 1)]
 
 
 def _quadratic(p0, p1, p2, tolerance):
@@ -324,7 +340,6 @@ def _arc(p0, rx, ry, rotation, large, sweep, p1, tolerance):
 
 _PATH_SEP = re.compile(r"[\s,]*")
 _PATH_CMD = re.compile(r"[MmZzLlHhVvCcSsQqTtAa]")
-_PATH_NUM = re.compile(r"[-+]?(?:\d*\.\d+|\d+\.?)(?:[eE][-+]?\d+)?")
 
 
 def parse_path_d(d: str, tolerance: float = CHORD_TOLERANCE_MM):
@@ -360,7 +375,7 @@ def parse_path_d(d: str, tolerance: float = CHORD_TOLERANCE_MM):
         vals = []
         for _ in range(n):
             skip_sep()
-            m = _PATH_NUM.match(text, pos)
+            m = _NUM.match(text, pos)
             if not m:
                 raise ImportError_(f"malformed path data near offset {pos}")
             pos = m.end()
@@ -489,7 +504,7 @@ def _tag(el) -> str:
     return el.tag.split("}")[-1] if "}" in el.tag else el.tag
 
 
-# SVG 1.1 / CSS Color Module Level 3 named colours plus paint keywords.
+# SVG 1.1 / CSS Color Module Level 3 named colors plus paint keywords.
 _NAMED = {
     "aliceblue": "#f0f8ff", "antiquewhite": "#faebd7", "aqua": "#00ffff",
     "aquamarine": "#7fffd4", "azure": "#f0ffff", "beige": "#f5f5dc",
@@ -558,13 +573,13 @@ def _rgb_byte(token: str) -> int:
     return max(0, min(255, val))
 
 
-def normalise_colour(value: str | None) -> str:
+def normalize_color(value: str | None) -> str:
     """A stroke value to a comparable lower-case hex string.
 
-    Silhouette Studio selects what to cut by line colour, which is how a
+    Silhouette Studio selects what to cut by line color, which is how a
     single file carries both cut lines and print-only guides. Matching it
-    needs colours that compare equal regardless of spelling: `#F00`,
-    `#ff0000` and `red` are one colour.
+    needs colors that compare equal regardless of spelling: `#F00`,
+    `#ff0000` and `red` are one color.
     """
     if not value:
         return ""
@@ -868,7 +883,7 @@ def _read_svg_bytes(path) -> bytes:
 
 def load_svg(path, tolerance: float = CHORD_TOLERANCE_MM, *,
              page: int | None = None) -> Imported:
-    """Read an SVG into cut paths in millimetres."""
+    """Read an SVG into cut paths in millimeters."""
     raw = _read_svg_bytes(path)
     try:
         root = ET.fromstring(raw)
@@ -1025,10 +1040,23 @@ def load_svg(path, tolerance: float = CHORD_TOLERANCE_MM, *,
         return props
 
     visited = 0
+    depth = 0
+    unread_transforms: set[str] = set()
+    clipped = False
 
-    def walk(el, mat, stroke, fill="#000000", layer=(), visibility="visible",
-             in_marks=False, instance=(), color="#000000"):
-        nonlocal has_inkscape_marks, visited
+    def walk(*args, **kwargs):
+        nonlocal depth
+        depth += 1
+        try:
+            if depth > MAX_SVG_DEPTH:
+                raise ImportError_(f"SVG elements are nested more than {MAX_SVG_DEPTH} deep.")
+            walk_element(*args, **kwargs)
+        finally:
+            depth -= 1
+
+    def walk_element(el, mat, stroke, fill="#000000", layer=(), visibility="visible",
+                     in_marks=False, instance=(), color="#000000"):
+        nonlocal has_inkscape_marks, visited, clipped
         visited += 1
         if visited > MAX_SVG_NODES:
             raise ImportError_("SVG exceeds the maximum element expansion limit.")
@@ -1059,14 +1087,19 @@ def load_svg(path, tolerance: float = CHORD_TOLERANCE_MM, *,
 
         if name == "svg" and el is not root:
             raise ImportError_("nested SVG viewports are unsupported; flatten the drawing before cutting")
-        mat = _matmul(mat, parse_transform(el.get("transform")))
+        transform = el.get("transform")
+        if not transform_is_read(transform):
+            unread_transforms.add(transform.strip())
+        mat = _matmul(mat, parse_transform(transform))
+        if (el.get("clip-path") or el.get("mask")) and visibility == "visible":
+            clipped = True
         own_stroke = style.get("stroke")
         if own_stroke and own_stroke.lower() != "inherit":
-            stroke = normalise_colour(own_stroke)
+            stroke = normalize_color(own_stroke)
         own_fill = style.get("fill")
         if own_fill and own_fill.lower() != "inherit":
-            fill = normalise_colour(own_fill)
-        own_color = normalise_colour(style.get("color"))
+            fill = normalize_color(own_fill)
+        own_color = normalize_color(style.get("color"))
         if own_color and own_color not in ("inherit", "currentcolor"):
             color = own_color
         if not instance and el in captions:
@@ -1111,7 +1144,7 @@ def load_svg(path, tolerance: float = CHORD_TOLERANCE_MM, *,
                 seen_unsupported.add(name)
             return
         # Largest singular value bounds error after every parent transform,
-        # including unequal scales and shear. Flatten in final millimetres.
+        # including unequal scales and shear. Flatten in final millimeters.
         a, b, c, d = mat[:4]
         norm2 = a*a + b*b + c*c + d*d
         stretch = math.sqrt((norm2 + math.sqrt(max(0.0, norm2*norm2 - 4*(a*d-b*c)**2))) / 2)
@@ -1135,7 +1168,7 @@ def load_svg(path, tolerance: float = CHORD_TOLERANCE_MM, *,
                         raise ImportError_(f"A cut path crosses the edge of Inkscape page {page}. "
                                            "Split it at the page edge before importing.")
                     pts = tuple((min(w_mm, max(0, x)), min(h_mm, max(0, y))) for x, y in pts)
-                # The colour rides in the label so the whole pipeline can
+                # The color rides in the label so the whole pipeline can
                 # carry it without a second channel.
                 line_color = color if stroke == "currentcolor" else stroke
                 if line_color in ("none", "transparent"):
@@ -1168,12 +1201,22 @@ def load_svg(path, tolerance: float = CHORD_TOLERANCE_MM, *,
             f"ignored unsupported element(s): "
             f"{', '.join(sorted(seen_unsupported))}. Convert text to paths "
             f"and flatten clips before cutting.")
+    if clipped:
+        warnings.append(
+            "ignored clip-path or mask attribute(s); the full shapes will cut. "
+            "Flatten clips before cutting.")
+    if unread_transforms:
+        warnings.append(
+            "transform(s) not read, so those shapes may be the wrong size or "
+            "in the wrong place: " + "; ".join(sorted(unread_transforms)))
     if unsupported_css:
         warnings.append(
-            "the file uses CSS, which is not interpreted here; geometry is "
-            "read from attributes only")
+            "the file uses CSS that is not interpreted here; geometry is read "
+            "from attributes and simple style rules only")
     if not paths:
         raise ImportError_("no cuttable geometry found in this SVG")
+    if not all(math.isfinite(v) for path in paths for point in path.points for v in point):
+        raise ImportError_("the SVG has coordinates that are not finite numbers")
 
     return Imported(tuple(paths), w_mm or 0.0, h_mm or 0.0, str(path), note,
                     warnings, page_size_mm=page_size, inkscape_marks=inkscape_marks,
@@ -1205,7 +1248,7 @@ def _bulge_arc(p0, p1, bulge, tolerance):
     n = max(2, min(200, int(math.ceil(
         abs(theta) / (2 * math.acos(max(-1.0, min(1.0,
             1 - tolerance / radius))))))))
-    # Centre: perpendicular offset from the chord midpoint.
+    # Center: perpendicular offset from the chord midpoint.
     mx, my = (p0[0] + p1[0]) / 2, (p0[1] + p1[1]) / 2
     dx, dy = p1[0] - p0[0], p1[1] - p0[1]
     h = radius * math.cos(theta / 2)
@@ -1219,13 +1262,29 @@ def _bulge_arc(p0, p1, bulge, tolerance):
     return out
 
 
+# $INSUNITS length codes from the DXF header reference, in millimeters.
+_DXF_UNITS = {
+    1: ("inches", MM_PER_INCH), 2: ("feet", 304.8), 4: ("millimeters", 1.0),
+    5: ("centimeters", 10.0), 6: ("meters", 1000.0), 8: ("microinches", MM_PER_INCH / 1e6),
+    9: ("mils", MM_PER_INCH / 1000), 10: ("yards", 914.4), 13: ("microns", 0.001),
+    14: ("decimeters", 100.0),
+}
+
+
+def _dxf_number(code, value) -> float:
+    try:
+        return float(value)
+    except ValueError:
+        raise ImportError_(f"group {code} holds {value!r}, which is not a number") from None
+
+
 def load_dxf(path, tolerance: float = CHORD_TOLERANCE_MM) -> Imported:
     """Read a DXF into cut paths.
 
     Handles LINE, POLYLINE/VERTEX (with bulges), LWPOLYLINE, ARC and CIRCLE
     — which is what Silhouette Card Maker's templates and this project's own
-    exports contain. DXF has no reliable units, so `$INSUNITS` is honoured
-    when present and millimetres assumed otherwise; the assumption is
+    exports contain. DXF has no reliable units, so `$INSUNITS` is honored
+    when present and millimeters assumed otherwise; the assumption is
     reported rather than hidden.
     """
     text = _read_text(path)
@@ -1241,10 +1300,15 @@ def load_dxf(path, tolerance: float = CHORD_TOLERANCE_MM) -> Imported:
             except ValueError:
                 units = None
             break
-    scale, note = {1: (MM_PER_IN, "$INSUNITS says inches"),
-                   4: (1.0, "$INSUNITS says millimetres"),
-                   5: (10.0, "$INSUNITS says centimetres")}.get(
-        units, (1.0, "no $INSUNITS; millimetres assumed"))
+    if units is None:
+        scale, note = 1.0, "no $INSUNITS; millimeters assumed"
+    elif units in _DXF_UNITS:
+        name, scale = _DXF_UNITS[units]
+        note = f"$INSUNITS says {name}"
+    elif units == 0:
+        scale, note = 1.0, "$INSUNITS says unitless; millimeters assumed"
+    else:
+        scale, note = 1.0, f"unknown $INSUNITS {units}; millimeters assumed"
 
     # Walk the ENTITIES section.
     start = next(i for i, (c, v) in enumerate(pairs)
@@ -1253,6 +1317,7 @@ def load_dxf(path, tolerance: float = CHORD_TOLERANCE_MM) -> Imported:
     warnings: list[str] = []
     entity = None
     data: dict[int, list[str]] = {}
+    ordered: list[tuple[int, str]] = []
     verts: list[tuple[float, float, float]] = []
     poly_closed = False
     in_polyline = False
@@ -1262,13 +1327,16 @@ def load_dxf(path, tolerance: float = CHORD_TOLERANCE_MM) -> Imported:
         vals = data.get(code)
         if not vals or which >= len(vals):
             return default
+        return _dxf_number(code, vals[which])
+
+    def color_num(code, default):
         try:
-            return float(vals[which])
-        except ValueError:
+            return num(code, default)
+        except ImportError_:
             return default
 
     def finish():
-        nonlocal entity, data, verts, poly_closed, in_polyline
+        nonlocal entity, data, ordered, verts, poly_closed, in_polyline
         first = len(paths)
         if entity == "LINE":
             paths.append(CutPath(
@@ -1297,11 +1365,19 @@ def load_dxf(path, tolerance: float = CHORD_TOLERANCE_MM) -> Imported:
                      cy + r * math.sin(a0 + (a1 - a0) * i / n))
                     for i in range(n + 1)), False, "ARC"))
         elif entity == "LWPOLYLINE":
-            xs = [float(v) for v in data.get(10, [])]
-            ys = [float(v) for v in data.get(20, [])]
-            bulges = [float(v) for v in data.get(42, [])]
+            # Group 42 follows only the vertices that have a bulge, so
+            # pair each one with the vertex before it.
+            pts, bulges = [], []
+            for code, value in ordered:
+                if code == 10:
+                    pts.append([_dxf_number(code, value), 0.0])
+                    bulges.append(0.0)
+                elif code == 20 and pts:
+                    pts[-1][1] = _dxf_number(code, value)
+                elif code == 42 and pts:
+                    bulges[-1] = _dxf_number(code, value)
+            pts = [tuple(p) for p in pts]
             closed = int(num(70)) & 1 == 1
-            pts = list(zip(xs, ys))
             if len(pts) > 1:
                 paths.append(CutPath(
                     tuple(_expand_bulges(pts, bulges, closed, tolerance)),
@@ -1318,17 +1394,17 @@ def load_dxf(path, tolerance: float = CHORD_TOLERANCE_MM) -> Imported:
             seen_other.add(entity)
         if len(paths) > first:
             layer = data.get(8, ["0"])[0]
-            true_colour = num(420, -1)
-            aci_value = num(62, 256)
+            true_color = color_num(420, -1)
+            aci_value = color_num(62, 256)
             aci = int(aci_value) if math.isfinite(aci_value) else 256
             primary = {1: "#ff0000", 2: "#ffff00", 3: "#00ff00", 4: "#00ffff",
                        5: "#0000ff", 6: "#ff00ff"}
-            colour = (f"#{int(true_colour):06x}" if 0 <= true_colour <= 0xffffff
+            color = (f"#{int(true_color):06x}" if 0 <= true_color <= 0xffffff
                       else primary.get(aci, f"aci {aci}" if 0 < aci < 256 else ""))
             paths[first:] = [dataclasses.replace(
-                path, layer=(layer,), label=f"{path.label}|{colour}" if colour else path.label)
+                path, layer=(layer,), label=f"{path.label}|{color}" if color else path.label)
                 for path in paths[first:]]
-        entity, data, verts, poly_closed, in_polyline = None, {}, [], False, False
+        entity, data, ordered, verts, poly_closed, in_polyline = None, {}, [], [], False, False
 
     i = start
     while i < len(pairs):
@@ -1340,12 +1416,9 @@ def load_dxf(path, tolerance: float = CHORD_TOLERANCE_MM) -> Imported:
                 j = i + 1
                 while j < len(pairs) and pairs[j][0] != 0:
                     c, v = pairs[j]
-                    try:
-                        if c == 10: vx = float(v)
-                        elif c == 20: vy = float(v)
-                        elif c == 42: vb = float(v)
-                    except ValueError:
-                        pass
+                    if c == 10: vx = _dxf_number(c, v)
+                    elif c == 20: vy = _dxf_number(c, v)
+                    elif c == 42: vb = _dxf_number(c, v)
                     j += 1
                 verts.append((vx, vy, vb))
                 i = j
@@ -1359,11 +1432,12 @@ def load_dxf(path, tolerance: float = CHORD_TOLERANCE_MM) -> Imported:
             if value == "ENDSEC":
                 break
             entity = value
-            data = {}
+            data, ordered = {}, []
             if value == "POLYLINE":
                 in_polyline = True
         elif entity is not None:
             data.setdefault(code, []).append(value)
+            ordered.append((code, value))
             if code == 70 and entity == "POLYLINE":
                 try:
                     poly_closed = int(float(value)) & 1 == 1
@@ -1439,10 +1513,22 @@ def load_studio3(path, tolerance: float = CHORD_TOLERANCE_MM, data: bytes | None
     from pathlib import Path
     from . import studio3, studio3_paths
 
+    data = Path(path).read_bytes() if data is None else data
     try:
-        page, outlines = studio3_paths.load_vectors(Path(path).read_bytes() if data is None else data)
+        page, outlines = studio3_paths.load_vectors(data)
     except studio3.Studio3Error as exc:
         raise ImportError_(str(exc)) from exc
+    marks = mark_error = None
+    try:
+        registration = studio3_paths.load_registration(data)
+    except studio3.Studio3Error as exc:
+        registration, mark_error = None, str(exc)
+    if registration is not None and registration.inverted:
+        mark_error = ("This file's registration marks are set to Inverted. Set them to Default in "
+                      "Silhouette Studio's Print & Cut panel and save the file again.")
+    elif registration is not None:
+        marks = InkscapeMarks(max(registration.insets_mm), "three", registration.length_mm,
+                              registration.thickness_mm, insets_mm=registration.insets_mm)
 
     def control(vertex, handle):
         x, y = vertex.point
@@ -1462,15 +1548,18 @@ def load_studio3(path, tolerance: float = CHORD_TOLERANCE_MM, data: bytes | None
         if outline.closed:
             points.pop()
         if len(set(points)) >= 2:
+            name = outline.name.replace("|", "/") or f"Path {len(paths) + 1}"
             paths.append(CutPath(tuple(points), outline.closed,
-                                 outline.name.replace("|", "/") or f"Path {len(paths) + 1}"))
-    if not paths:
+                                 f"{name}|{outline.stroke}" if outline.stroke else name, fill=outline.fill))
+    images = studio3_paths.load_images(data)
+    if not paths and not images:
         raise ImportError_("The Studio3 document has no usable vector paths.")
     warnings = ["Studio3 imports stored outlines. Verify which lines should cut. "
-                "Layer visibility, colors, raster images, effects and registration settings "
-                "are not imported."]
+                "Line and fill colors, registration marks and placed images are read. Layer visibility "
+                "and effects are not imported."]
     return Imported(tuple(paths), *page, str(path), "Studio3 page coordinates in mm", warnings,
-                    page_size_mm=page, studio3_page=True, use_document_page=True)
+                    page_size_mm=page, studio3_page=True, use_document_page=True,
+                    inkscape_marks=marks, inkscape_mark_error=mark_error, images=images)
 
 
 def load(path, tolerance: float = CHORD_TOLERANCE_MM, *,
@@ -1501,20 +1590,24 @@ def load(path, tolerance: float = CHORD_TOLERANCE_MM, *,
             package = twomf.read(path)
         except twomf.TwoMFError as exc:
             raise ImportError_(str(exc)) from exc
-        if package.stencilcraft is not None:
-            from . import stencilcraft
-            return stencilcraft.load(path, tolerance, data=package.stencilcraft)
-        if package.project is not None:
-            # The Cutline project keeps the layers a Studio3 document cannot.
-            from . import editor_model
-            project = package.project
-            action = editor_model.send_action(editor_model.live_shapes(project.shapes, project.layers))
-            if action is None:
-                from pathlib import Path
-                raise ImportError_(f"{Path(path).name} has no objects to cut.")
-            return project.artwork(action)
-        return load_studio3(path, tolerance, package.studio3)
+        return package_artwork(path, package, tolerance)
     raise ImportError_(f"Unsupported cut file {path}. Expected SVG, DXF, Studio3, StencilCraft, 2MF, PDF, Ai, or EPS.")
+
+
+def package_artwork(path, package, tolerance=CHORD_TOLERANCE_MM):
+    if package.stencilcraft is not None:
+        from . import stencilcraft
+        return stencilcraft.load(path, tolerance, data=package.stencilcraft)
+    if package.project is not None:
+        # The Cutline project keeps the layers a Studio3 document cannot.
+        from . import editor_model
+        project = package.project
+        action = editor_model.send_action(editor_model.live_shapes(project.shapes, project.layers))
+        if action is None:
+            from pathlib import Path
+            raise ImportError_(f"{Path(path).name} has no objects to cut.")
+        return project.artwork(action)
+    return load_studio3(path, tolerance, package.studio3)
 
 
 def load_ai(path, tolerance: float = CHORD_TOLERANCE_MM, *, page: int | None = None) -> Imported:

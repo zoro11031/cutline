@@ -1,13 +1,12 @@
-"""Editable cutter shapes and versioned template projects in millimetres."""
+"""Editable cutter shapes and versioned template projects in millimeters."""
 
 from dataclasses import asdict, dataclass, replace
 import json
 import math
 import re
-import tempfile
 import zlib
 
-from . import actions, geometry, graphtec, importer, regmarks, template, toolpath, vector_regions
+from . import actions, files, geometry, graphtec, importer, perforation, regmarks, template, toolpath, vector_regions
 from .sticker_assets import Sticker
 
 
@@ -20,11 +19,12 @@ def shape_to_add(tool):
     return tool if tool in KINDS else "Rectangle"
 
 
-ADD_SHAPE_TIP = "Add the shape tool's shape, or a rectangle, at the centre of the page."
+ADD_SHAPE_TIP = "Add the shape tool's shape, or a rectangle, at the center of the page."
 ACTIONS = ("Cut", "Score", "None")
-LINE_STYLES = {"solid": "Solid", "dashed": "Dashed", "dotted": "Dotted"}
+# Every style but Solid cuts as a perforation (perforation.PATTERNS), as in Studio.
+LINE_STYLES = {"solid": "Solid", "dotted": "Dashed 1 mm", "dashed": "Dashed 2.5 mm", "dashed-5": "Dashed 5 mm",
+               "dashed-3-1": "Dashed 3 mm, 1 mm gap", "dash-dot": "Dash Dot"}
 ALL_ACTIONS = "All actions"
-REVIEW_ACTIONS = (*ACTIONS[:2], ALL_ACTIONS)
 ALIGNMENTS = ("Align Left", "Center Horizontally", "Align Right",
               "Align Top", "Center Vertically", "Align Bottom",
               "Space Horizontally", "Space Vertically")
@@ -109,7 +109,7 @@ class Shape:
     # Studio's Shadow: (x offset mm, y offset mm, "#rrggbb", opacity percent),
     # or () for none. Printed and shown under the object; never cut.
     shadow: tuple = ()
-    # Studio's gradient fill: ("#rrggbb" end colour, angle in degrees),
+    # Studio's gradient fill: ("#rrggbb" end color, angle in degrees),
     # blending from `fill`; or () for a plain fill.
     gradient: tuple = ()
     # Studio's pattern fill: (PNG as base64, tile width in mm), or ().
@@ -120,10 +120,17 @@ class Shape:
     extra: str = ""
 
     def paths(self):
-        if self.kind not in MULTI_CONTOUR_KINDS:
-            return (self.path(),)
-        return tuple(self._cut_path(tuple((self.x + x * self.width, self.y + y * self.height)
-                                          for x, y in ring), closed=True) for ring in self.contours)
+        """The cut paths on the page. A shape never changes, so they are
+        worked out once per shape and kept."""
+        cached = self.__dict__.get("_paths")
+        if cached is None:
+            if self.kind not in MULTI_CONTOUR_KINDS:
+                cached = (self.path(),)
+            else:
+                cached = tuple(self._cut_path(tuple((self.x + x * self.width, self.y + y * self.height)
+                                                    for x, y in ring), closed=True) for ring in self.contours)
+            object.__setattr__(self, "_paths", cached)
+        return cached
 
     def path(self):
         if self.kind in MULTI_CONTOUR_KINDS:
@@ -177,11 +184,7 @@ class Shape:
                 out.append(b)
                 continue
             steps = max(8, min(64, round((math.dist(a, c1) + math.dist(c1, c2) + math.dist(c2, b)) / 0.4)))
-            for step in range(1, steps + 1):
-                t = step / steps
-                u = 1 - t
-                out.append(tuple(u ** 3 * a[k] + 3 * u * u * t * c1[k] + 3 * u * t * t * c2[k] + t ** 3 * b[k]
-                                 for k in (0, 1)))
+            out.extend(geometry.cubic_point(a, c1, c2, b, step / steps) for step in range(1, steps + 1))
         if self.closed and len(out) > 1 and out[-1] == out[0]:
             out.pop()
         return tuple(out)
@@ -191,14 +194,19 @@ class Shape:
         x, y, w, h = self.x, self.y, self.width, self.height
         return self._cut_path(((x, y), (x + w, y), (x + w, y + h), (x, y + h)), True)
 
+    def orienter(self):
+        """A function that turns and flips a page point about the shape's
+        center, the inverse of local_point."""
+        cx, cy = self.x + self.width / 2, self.y + self.height / 2
+        r = math.radians(self.rotation)
+        c, s = math.cos(r), math.sin(r)
+        fx, fy = (-1 if self.flip_x else 1), (-1 if self.flip_y else 1)
+        return lambda x, y: (cx + c * fx * (x - cx) - s * fy * (y - cy), cy + s * fx * (x - cx) + c * fy * (y - cy))
+
     def _cut_path(self, points, closed):
         if self.rotation or self.flip_x or self.flip_y:
-            cx, cy = self.x + self.width/2, self.y + self.height/2
-            r = math.radians(self.rotation)
-            c, s = math.cos(r), math.sin(r)
-            fx, fy = (-1 if self.flip_x else 1), (-1 if self.flip_y else 1)
-            points = tuple((cx+c*fx*(x-cx)-s*fy*(y-cy), cy+s*fx*(x-cx)+c*fy*(y-cy))
-                           for x, y in points)
+            orient = self.orienter()
+            points = tuple(orient(x, y) for x, y in points)
         return template.CutPath(points, closed=closed,
                                 label=f"{self.kind}|{self.stroke}" if self.stroke else self.kind,
                                 fill=self.fill)
@@ -274,7 +282,17 @@ def rotate_page(project, clockwise):
         center = (project.height - y, x) if clockwise else (y, project.width - x)
         rotation = (shape.rotation + (90 if clockwise else -90)) % 360
         shapes.append(_place_center(shape, *center, rotation=rotation))
-    return replace(project, width=project.height, height=project.width, shapes=tuple(shapes))
+    # Guides and separate mark insets turn with the page: a point (x, y) goes to (H - y, x) clockwise and to
+    # (y, W - x) counter-clockwise, so a vertical guide becomes horizontal and the inset sides rotate one place.
+    w, h = project.width, project.height
+    guides = tuple(("h", pos) if orient == "v" else ("v", h - pos) for orient, pos in project.guides) if clockwise \
+        else tuple(("h", w - pos) if orient == "v" else ("v", pos) for orient, pos in project.guides)
+    registration = project.registration
+    if registration is not None and registration.insets_mm:
+        left, top, right, bottom = registration.insets_mm
+        sides = (bottom, left, top, right) if clockwise else (top, right, bottom, left)
+        registration = replace(registration, insets_mm=sides)
+    return replace(project, width=h, height=w, shapes=tuple(shapes), guides=guides, registration=registration)
 
 
 def page_orientation(project, portrait, rotate, origin_portrait, turned):
@@ -429,15 +447,9 @@ def convert_path(shape, simplify=False):
 def _simplify_path(path):
     points = path.points
     if len(points) > (3 if path.closed else 2):
-        if path.closed:
-            split = max(range(1, len(points)), key=lambda i: math.dist(points[0], points[i]))
-            first = _simplify_line(points[:split + 1], 0.1)
-            last = _simplify_line((*points[split:], points[0]), 0.1)
-            reduced = (*first[:-1], *last[:-1])
-            if len(reduced) >= 3:
-                points = reduced
-        else:
-            points = _simplify_line(points, 0.1)
+        reduced = simplified_points(points, 0.1, closed=path.closed)
+        if len(reduced) >= (3 if path.closed else 2):
+            points = reduced
     return replace(path, points=points)
 
 
@@ -711,12 +723,27 @@ def replicate(shapes, indices, columns, rows, gap_x, gap_y):
     return _copy_selection(shapes, indices, offsets)
 
 
+def operation_shapes(result):
+    """The shapes an operation returns, whether alone or as (shapes, made) or
+    (shapes, placed, left over)."""
+    if isinstance(result, tuple) and result and isinstance(result[0], (tuple, list)):
+        return tuple(result[0])
+    return tuple(result)
+
+
+def preview_shapes(before, after):
+    """The shapes an operation adds or moves: what the canvas draws as a
+    preview before the operation is applied."""
+    return tuple(shape for index, shape in enumerate(after)
+                 if index >= len(before) or (shape is not before[index] and shape != before[index]))
+
+
 SHADOW_DEFAULT = (1.5, 1.5, "#000000", 50)
 
 
 def valid_shadow(shadow):
     """A shadow as Studio's Shadow panel sets one: offsets within 50 mm, a
-    colour, and an opacity from 1 to 100 percent."""
+    color, and an opacity from 1 to 100 percent."""
     return (isinstance(shadow, (tuple, list)) and len(shadow) == 4
             and _number(shadow[0], -50, 50) and _number(shadow[1], -50, 50)
             and isinstance(shadow[2], str) and bool(_COLOR.fullmatch(shadow[2]))
@@ -724,7 +751,7 @@ def valid_shadow(shadow):
 
 
 def valid_gradient(gradient):
-    """A linear gradient: an end colour and an angle from -360° to 360°."""
+    """A linear gradient: an end color and an angle from -360° to 360°."""
     return (isinstance(gradient, (tuple, list)) and len(gradient) == 2 and isinstance(gradient[0], str)
             and bool(_COLOR.fullmatch(gradient[0])) and _number(gradient[1], -360, 360))
 
@@ -747,9 +774,13 @@ def pattern_image(encoded):
     return sticker_assets._image(encoded)
 
 
-# What a layer may change over its material, with the range each accepts:
-# the values Send's blade panel shows. Unknown fields are refused on load.
-LAYER_OVERRIDES = {"force": (1, 33), "speed": (1, 30), "depth": (0, 10), "passes": (1, graphtec.MAX_PASSES)}
+# What a layer may change over its material, with the range each accepts. Force
+# and speed go up to the highest any cutter takes, as Send's panel does for the
+# chosen model; Send then warns and clamps a value above the cutter in use.
+# Unknown fields are refused on load.
+LAYER_OVERRIDES = {"force": (1, max(device.max_pressure for device in graphtec.DEVICES)),
+                   "speed": (1, max(device.max_speed for device in graphtec.DEVICES)),
+                   "depth": (0, 10), "passes": (1, graphtec.MAX_PASSES)}
 
 
 @dataclass(frozen=True)
@@ -769,6 +800,11 @@ class Layer:
     holder: int | None = None
     overrides: tuple[tuple[str, int], ...] = ()
     color: str = ""   # "#rrggbb", or "" for the one layer_color gives it
+    # Studio's Cut Edge: the layer's solid Cut objects of one line color send as the outline of their union,
+    # holes kept (Studio 5.0.556.1 USB capture, 2026-12-10).
+    cut_edge: bool = False
+    # Studio's Pause: the job stops after this layer until the operator resumes it.
+    pause_after: bool = False
 
 
 # Illustrator's layer colors, in the order it gives them to new layers.
@@ -809,7 +845,8 @@ def layer_problem(layer) -> str | None:
     if not (isinstance(layer.name, str) and layer.name == layer.name.strip() and
             0 < len(layer.name) <= 100 and "\0" not in layer.name):
         return "A layer needs a name of 1 to 100 characters."
-    if not all(type(value) is bool for value in (layer.visible, layer.locked, layer.cut)):
+    if not all(type(value) is bool for value in (layer.visible, layer.locked, layer.cut, layer.cut_edge,
+                                                  layer.pause_after)):
         return f"Layer {layer.name!r} has an invalid setting."
     if not (isinstance(layer.material, str) and len(layer.material) <= 100 and "\0" not in layer.material):
         return f"Layer {layer.name!r} has an invalid material name."
@@ -818,6 +855,8 @@ def layer_problem(layer) -> str | None:
     if not (isinstance(layer.color, str) and (layer.color == "" or re.fullmatch(r"#[0-9a-f]{6}", layer.color))):
         return f"Layer {layer.name!r} has an invalid color."
     fields = [field for field, _ in layer.overrides]
+    if not all(isinstance(field, str) for field in fields):
+        return f"Layer {layer.name!r} has an invalid override name."
     if len(set(fields)) != len(fields):
         return f"Layer {layer.name!r} overrides a setting twice."
     for field, value in layer.overrides:
@@ -832,7 +871,7 @@ def layer_problem(layer) -> str | None:
 def stroke_color(value):
     if value == "":
         return value
-    canonical = importer.normalise_colour(value)
+    canonical = importer.normalize_color(value)
     if not isinstance(canonical, str) or not _COLOR.fullmatch(canonical):
         raise ValueError("Enter a color such as #336699 or leave it blank.")
     return canonical.lower()
@@ -844,25 +883,60 @@ def artwork(shapes, width, height, action="Cut", layers=(), *, kerf=None):
     along as the result's `kerf`: the job is compensated when it is built (job.build),
     with the kerf of the tool holder that cuts each object."""
     paths = []
-    cutting = {shape.layer.strip() for shape in shapes if shape.visible and shape.action == "Cut"}
+    # With layers listed, an object naming none is on the first (layer_of), so it sends with that layer, as the
+    # Layers panel shows it. Without, objects naming no layer are grouped by their action ("Cut", "Score"); when
+    # an object's layer has that name too, they are keyed apart so they never take that layer's place.
+    first = layers[0].name if layers else ""
+    named = {shape.layer.strip() for shape in shapes if shape.layer.strip()} | {layer.name for layer in layers}
+    unlayered = {}
+    for action_name in ACTIONS:
+        key = action_name
+        suffix = 1
+        while key in named:
+            key = f"{action_name} (no layer)" if suffix == 1 else f"{action_name} (no layer {suffix})"
+            suffix += 1
+        unlayered[action_name] = key
+    cutting = {shape.layer.strip() or first for shape in shapes if shape.visible and shape.action == "Cut"}
+    edged = {layer.name for layer in layers if layer.cut_edge}
+    edges = {}   # (layer tuple, stroke): the contours of each object to weld, in first-seen order
     for number, shape in enumerate(live_shapes(shapes, layers)):
         if not shape.visible or shape.action == "None":
             continue
         if action not in (shape.action, ALL_ACTIONS):
             continue
-        base_layer = shape.layer.strip() if shape.layer.strip() else shape.action
+        home = shape.layer.strip() or first
+        base_layer = home or unlayered[shape.action]
         # A layer's Score lines send as their own group, never with Cut lines on the same layer.
-        scored = (SCORE_GROUP,) if shape.action == "Score" and shape.layer.strip() in cutting - {""} else ()
+        scored = (SCORE_GROUP,) if shape.action == "Score" and home in cutting - {""} else ()
         layer_tuple = ((base_layer, *scored, actions.HOLDER_SETTINGS[shape.holder])
                        if shape.holder else (base_layer, *scored))
         moves = shape.action == "Cut" and kerf_applies(shape)
-        for path in shape.paths():
+        if home in edged and shape.action == "Cut" and perforation.pattern(shape.line_style) is None:
+            rings = [path.points for path in shape.paths() if path.closed]
+            if rings:
+                edges.setdefault((layer_tuple, shape.stroke), []).append(rings)
+            paths.extend(replace(path, layer=layer_tuple, shape=number, kerf=moves)
+                         for path in shape.paths() if not path.closed)
+            continue
+        for path in drawn_paths(shape):
             paths.append(replace(path, layer=layer_tuple, shape=number, kerf=moves))
+    for (layer_tuple, stroke), objects in edges.items():
+        # Welded outlines belong to no one object; the kerf takes them together.
+        label = f"Cut Edge|{stroke}" if stroke else "Cut Edge"
+        paths.extend(template.CutPath(ring, closed=True, label=label, layer=layer_tuple, kerf=True)
+                     for ring in vector_regions.modify("Weld", objects))
     asked = ((kerf.width_mm, kerf.join, kerf.limit)
              if kerf is not None and kerf.apply and kerf.width_mm > 0 and not kerf.problem() else None)
     return importer.Imported(tuple(paths), width, height,
-                             "Template editor", "editor coordinates in millimetres", [],
+                             "Template editor", "editor coordinates in millimeters", [],
                              page_size_mm=(width, height), use_document_page=True, kerf=asked)
+
+
+def drawn_paths(shape):
+    """The paths a shape cuts: its outline, or its dashes for a dashed line style."""
+    if perforation.pattern(shape.line_style) is None:
+        return shape.paths()
+    return tuple(perforation.perforate_all(shape.paths(), shape.line_style))
 
 
 def kerf_applies(shape):
@@ -934,7 +1008,13 @@ def layer_rows(project, collapsed_layers=(), collapsed_groups=()):
 def drop_objects(project, indices, layer_name, destination=None):
     """Objects dragged onto a layer, or between its objects: they join it, and
     with a destination they also move in the stacking order to before that
-    index (as reorder_objects). Returns (project, new indices)."""
+    index (as reorder_objects). Returns (project, new indices). Objects
+    joining a hidden or locked layer are refused with ValueError; reordering
+    within the layer they are on is not."""
+    layers = layer_list(project)
+    if any(layer_of(project, project.shapes[i], layers) != layer_name for i in indices) and \
+            (refusal := layer_refusal(project, layer_name)):
+        raise ValueError(refusal)
     shapes, selected = project.shapes, tuple(sorted(set(indices)))
     if destination is not None:
         shapes, selected = reorder_objects(shapes, selected, destination)
@@ -976,7 +1056,7 @@ def _with_layers(project, layers):
 
 
 def add_layer(project):
-    """A new layer at the end of the list; returns (project, its name)."""
+    """A new layer at the top of the list, so first in cut order; returns (project, its name)."""
     project = with_layers(project)
     names = {layer.name for layer in project.layers}
     name = next(f"Layer {number}" for number in range(1, len(names) + 2) if f"Layer {number}" not in names)
@@ -1018,6 +1098,21 @@ def remove_layer(project, name):
                    shapes=tuple(shape for shape in project.shapes if shape.layer.strip() != name))
 
 
+def kept_selection(old, new, indices):
+    """The selection after a layer edit took old to new: the same objects where
+    they survive (Delete Layer removes some), keeping only those still
+    selectable, since hiding or locking a layer lets go of its objects."""
+    if len(new.shapes) != len(old.shapes):
+        names = {layer.name for layer in layer_list(new)}
+        layers = layer_list(old)
+        survivors = [i for i, shape in enumerate(old.shapes) if layer_of(old, shape, layers) in names]
+        if len(survivors) != len(new.shapes):
+            return ()
+        place = {old_index: new_index for new_index, old_index in enumerate(survivors)}
+        indices = [place[i] for i in indices if i in place]
+    return tuple(i for i in indices if i < len(new.shapes) and selectable(new, new.shapes[i]))
+
+
 def move_layer(project, name, step):
     """Move a layer up (-1) or down (+1) the list, which is its cut order."""
     project = with_layers(project)
@@ -1038,6 +1133,16 @@ def move_to_layer(project, indices, name):
         replace(shape, layer=name) if i in chosen else shape for i, shape in enumerate(project.shapes)))
 
 
+def layer_refusal(project, name):
+    """Why objects cannot go onto this layer now (it is hidden or locked), or None."""
+    layer = next((layer for layer in project.layers if layer.name == name), None)
+    if layer is not None and layer.locked:
+        return f"{name} is locked. Unlock it to put objects on it."
+    if layer is not None and not layer.visible:
+        return f"{name} is hidden. Show it to put objects on it."
+    return None
+
+
 def hidden_layers(project):
     return frozenset(layer.name for layer in project.layers if not layer.visible)
 
@@ -1050,6 +1155,13 @@ def shown(project, shape) -> bool:
     """Drawn, hit and selectable on the canvas: the object's own eye and its
     layer's both open. A hidden layer leaves its objects' eyes as they were."""
     return shape.visible and _home(shape, project.layers) not in hidden_layers(project)
+
+
+def selectable(project, shape) -> bool:
+    """Taken by Select All and kept selected across layer edits: shown, and not on a locked layer. An object's
+    own lock still lets it be selected, as before layers."""
+    return shown(project, shape) and _home(shape, project.layers) not in {layer.name for layer in project.layers
+                                                                          if layer.locked}
 
 
 def locked(project, shape) -> bool:
@@ -1066,6 +1178,10 @@ def layer_summary(layer):
         parts.append(f"holder {layer.holder}")
     if layer.overrides:
         parts.append(actions.describe_overrides(layer.overrides))
+    if layer.cut_edge:
+        parts.append("Cut Edge")
+    if layer.pause_after:
+        parts.append("pause after")
     return " · ".join(parts)
 
 
@@ -1094,7 +1210,7 @@ class Registration:
     # The top-left square's side, and where each L's inset point is (regmarks.ANCHORS).
     # Card Maker's by default; StencilCraft's print-and-cut sheet uses 6 mm and OUTER.
     square_mm: float = regmarks.SQUARE_MM
-    anchor: str = regmarks.CENTRE
+    anchor: str = regmarks.CENTER
 
     @classmethod
     def from_marks(cls, marks):
@@ -1110,7 +1226,7 @@ class Registration:
     def card_maker_shape(self):
         """Whether the square and the L placement are Card Maker's: the marks every
         Send setting can describe."""
-        return self.square_mm == regmarks.SQUARE_MM and self.anchor == regmarks.CENTRE
+        return self.square_mm == regmarks.SQUARE_MM and self.anchor == regmarks.CENTER
 
     def job_options(self):
         """These marks as job.build's mark options."""
@@ -1152,7 +1268,8 @@ def send_defaults(project, drawing):
 
 def send_overrides(project, drawing):
     """The overrides each of Send's layer groups carries from its project layer."""
-    by_name = {layer.name: layer.overrides for layer in project.layers if layer.overrides}
+    by_name = {layer.name: layer.overrides + (((actions.PAUSE_AFTER, 1),) if layer.pause_after else ())
+               for layer in project.layers if layer.overrides or layer.pause_after}
     labels = set(actions.HOLDER_SETTINGS.values())
     return {key: by_name[name] for key in actions.group_paths(drawing.paths, "layer")
             if (name := _layer_of(key, labels)) in by_name and not key.endswith(f" / {SCORE_GROUP}")}
@@ -1218,6 +1335,43 @@ def send_action(shapes):
     if len(present) > 1:
         return ALL_ACTIONS
     return present.pop() if present else None
+
+
+def with_shapes(current, shapes, current_layer):
+    """(project, refusal): *current* holding *shapes*, with objects new since
+    *current* placed on *current_layer*. Refusal says why they were not, or is None.
+
+    This happens only once the project writes out its layers; until then an
+    object naming no layer is on Layer 1 already. A hidden or locked layer
+    refuses new objects, which would vanish or be stuck there."""
+    shapes = tuple(shapes)
+    project = replace(current, shapes=shapes)
+    existing = {id(shape) for shape in current.shapes}
+    fresh = [i for i, shape in enumerate(shapes) if id(shape) not in existing and not shape.layer]
+    if not (project.layers and current_layer and len(shapes) > len(current.shapes) and fresh
+            and current_layer in {layer.name for layer in project.layers}):
+        return project, None
+    refusal = layer_refusal(project, current_layer)
+    return (project, refusal) if refusal else (move_to_layer(project, fresh, current_layer), None)
+
+
+def toggle_locked(shapes, indices):
+    """Lock the shapes at *indices*, or unlock them when all are locked."""
+    lock = not all(shapes[i].locked for i in indices)
+    return tuple(replace(shape, locked=lock) if i in indices else shape for i, shape in enumerate(shapes))
+
+
+def sticker_send_refusal(project, exported, has_bundle, pdf):
+    """Why a sticker design cannot go to Send yet, or "". *exported* is the
+    (PDF, project) of its last Print & Cut export; *pdf* is the PDF open in
+    Printed Sheet."""
+    if exported is None or not has_bundle or pdf != exported[0]:
+        return ("Sticker sheets need a Print & Cut export first. "
+                "Click Export Print & Cut… below, and print the exported PDF at 100%.")
+    if project != exported[1]:
+        return ("The design changed after its Print & Cut export. "
+                "Click Export Print & Cut… below, and print the new file, before cutting.")
+    return ""
 
 
 def send_handoff(project, origin, applied):
@@ -1313,7 +1467,7 @@ def _registration_document(registration):
     # Card Maker's square and placement stay out, so files that use them are unchanged.
     if fields["square_mm"] == regmarks.SQUARE_MM:
         del fields["square_mm"]
-    if fields["anchor"] == regmarks.CENTRE:
+    if fields["anchor"] == regmarks.CENTER:
         del fields["anchor"]
     return fields
 
@@ -1359,8 +1513,11 @@ def project_document(project):
     if project.guides:
         document["guides"] = [list(g) for g in project.guides]
     if project.layers:
-        document["layers"] = [dict(asdict(layer), overrides=[list(pair) for pair in layer.overrides])
-                              for layer in project.layers]
+        # A layer's color, Cut Edge and pause are written only when set, so a design without them stays
+        # readable by versions that lacked them.
+        document["layers"] = [{key: value for key, value in dict(
+            asdict(layer), overrides=[list(pair) for pair in layer.overrides]).items()
+            if key not in ("color", "cut_edge", "pause_after") or value} for layer in project.layers]
     if project.kerf is not None:
         document["kerf"] = asdict(project.kerf)
     if project.extra:
@@ -1392,16 +1549,7 @@ def selection_project(project, indices):
 
 def save_project(path, project):
     document = project_document(project)
-    content = json.dumps(document, indent=2, allow_nan=False) + "\n"
-    temporary = None
-    try:
-        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False, encoding="utf-8", mode="w") as f:
-            temporary = type(path)(f.name)
-            f.write(content)
-        temporary.replace(path)
-    finally:
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)
+    files.write(path, json.dumps(document, indent=2, allow_nan=False) + "\n")
 
 
 def write_project(path, shapes, width, height):
@@ -1410,6 +1558,15 @@ def write_project(path, shapes, width, height):
 
 def _number(value, low=-SHAPE_LIMIT, high=SHAPE_LIMIT):
     return type(value) in (int, float) and low <= value <= high
+
+
+def document_registration(drawing):
+    """(Registration or None, a note or "") for a design opened from a file that stores Studio's Print & Cut
+    marks: a .studio3 document. Other files leave Page Setup as it was (None)."""
+    marks = drawing.inkscape_marks
+    if marks is not None and marks.insets_mm is not None:
+        return Registration(marks.inset_mm, marks.length_mm, marks.thickness_mm, marks.pattern, marks.insets_mm), ""
+    return None, drawing.inkscape_mark_error or ""
 
 
 def import_shapes(path):
@@ -1421,7 +1578,32 @@ def editable_import(drawing):
         "ignored ", "the file uses CSS", "Excluded Inkscape layers"))]
     if omissions:
         raise ValueError("\n".join(omissions))
-    return shapes_from_paths(drawing.paths), "\n".join([drawing.scale_note, *drawing.warnings])
+    images, skipped = image_shapes(drawing.images)
+    notes = [drawing.scale_note, *drawing.warnings]
+    if skipped:
+        notes.append(f"{skipped} slanted image(s) could not be placed.")
+    return images + shapes_from_paths(drawing.paths), "\n".join(notes)
+
+
+def image_shapes(images):
+    """(Sticker shapes, how many were skipped) for a .studio3 document's placed images. Studio keeps each as
+    a matrix over a -1..1 square: rotation, then the half width (negative when flipped) and half height
+    (Studio 5.0.556.1 saves, 2026-12-10). A slanted one has no Cutline equivalent and is skipped."""
+    from . import sticker_assets
+    shapes, skipped = [], 0
+    for image in images:
+        a, b, tx, c, d, ty = image.matrix
+        half_w, half_h = math.hypot(a, c), math.hypot(b, d)
+        if min(half_w, half_h) < 1e-6 or abs(a * b + c * d) > 1e-4 * half_w * half_h:
+            skipped += 1
+            continue
+        flip = a * d - b * c < 0
+        sign = -1 if flip else 1
+        rotation = round(math.degrees(math.atan2(sign * c, sign * a)), 6) % 360
+        sticker, _size = sticker_assets.load_bytes(image.data, image.name)
+        shapes.append(Shape("Sticker", tx - half_w, ty - half_h, 2 * half_w, 2 * half_h,
+                            rotation=rotation if rotation < 359.999999 else 0.0, flip_x=flip, sticker=sticker))
+    return tuple(shapes), skipped
 
 
 def shape_from_path(contour):
@@ -1431,7 +1613,7 @@ def shape_from_path(contour):
     if not all(_number(value) for value in (x, y, w, h)):
         raise ValueError("The vector positions are outside the design workspace's editable range.")
     points = tuple(((u-x)/(w or 1), (v-y)/(h or 1)) for u, v in contour.points)
-    layer = " / ".join(contour.layer).replace("\0", "").strip()[:100]
+    layer = " / ".join(contour.layer).replace("\0", "").strip()[:100].strip()
     return Shape("Path", x, y, w, h, points=points, closed=contour.closed,
                  stroke=contour.stroke if _COLOR.fullmatch(contour.stroke) else "",
                  fill=contour.fill if _COLOR.fullmatch(contour.fill) else "",
@@ -1487,33 +1669,6 @@ def move_vertex(shape, index, position):
     return styled_contours(paths, shape)
 
 
-def insert_vertex(shape, position, tolerance):
-    """Add a point to the outline edge nearest *position*, as Studio's edit
-    points do when a template outline needs more detail."""
-    if shape.kind not in POINT_EDIT_KINDS:
-        raise ValueError("Convert the object to a path before adding points.")
-    best = None
-    paths = list(shape.paths())
-    for contour, path in enumerate(paths):
-        points = path.points
-        count = len(points) if path.closed else len(points) - 1
-        for i in range(count):
-            a, b = points[i], points[(i + 1) % len(points)]
-            dx, dy = b[0] - a[0], b[1] - a[1]
-            length = dx * dx + dy * dy
-            t = 0 if not length else max(0, min(1, ((position[0] - a[0]) * dx + (position[1] - a[1]) * dy) / length))
-            near = (a[0] + t * dx, a[1] + t * dy)
-            distance = math.dist(near, position)
-            if 0 < t < 1 and (best is None or distance < best[0]):
-                best = (distance, contour, i + 1, near)
-    if best is None or best[0] > tolerance:
-        raise ValueError("Double-click on the outline to add a point.")
-    _distance, contour, vertex, near = best
-    path = paths[contour]
-    paths[contour] = replace(path, points=path.points[:vertex] + (near,) + path.points[vertex:])
-    return styled_contours(paths, shape), (contour, vertex)
-
-
 def smooth_points(points, *, closed=True, steps=10):
     """A Catmull-Rom curve through every placed point, flattened to a polyline.
 
@@ -1557,10 +1712,13 @@ def paste(shapes, clipboard, *, offset=False):
     return tuple(shapes) + tuple(pasted)
 
 
-def erase(shapes, indices, stroke, radius):
+def erase(shapes, indices, stroke, radius, layers=()):
     """Erase a brush stroke from the chosen shapes. A closed shape keeps its
-    style in every piece left; a piece with holes becomes a compound path."""
-    chosen = [i for i in indices if shapes[i].visible and not shapes[i].sticker and not shapes[i].locked]
+    style in every piece left; a piece with holes becomes a compound path.
+    Objects on a hidden or locked layer are left alone, as on the canvas."""
+    off = {layer.name for layer in layers if not layer.visible or layer.locked}
+    chosen = [i for i in indices if shapes[i].visible and not shapes[i].sticker and not shapes[i].locked
+              and shapes[i].layer.strip() not in off]
     inputs = [(all(path.closed for path in shapes[i].paths()), tuple(path.points for path in shapes[i].paths()))
               for i in chosen]
     results = dict(zip(chosen, vector_regions.erase(inputs, stroke, radius)))
@@ -1615,6 +1773,8 @@ def project_from_document(document, legacy_registration=None):
     if not legacy and document.get('registration') is not None:
         try:
             registration = Registration(**document['registration'])
+            registration = replace(registration, anchor=regmarks.ANCHOR_ALIASES.get(
+                registration.anchor, registration.anchor))
             insets = registration.insets_mm
             if insets is not None:
                 if (document['version'] < 11 or not isinstance(insets, list) or len(insets) != 4 or
@@ -1921,7 +2081,7 @@ _KIND_LABELS = {
 
 
 def _dimension_text(shape: Shape, *, unit: str = "mm", spaced: bool = False) -> str:
-    scale = 1 / 25.4 if unit == "in" else 1.0
+    scale = 1 / geometry.MM_PER_INCH if unit == "in" else 1.0
     digits = 2 if unit == "in" else 1
     w = abs(shape.width) * scale
     h = abs(shape.height) * scale
@@ -1951,17 +2111,28 @@ def object_display_name(shapes, index: int, *, unit: str = "mm") -> str:
     sequentially (for example, `Path 1 · 63 × 88` through `Path 8 · 63 × 88`) so
     identical shapes remain individually identifiable.
     """
-    shape = shapes[index]
-    if shape.name.strip():
-        return shape.name.strip()
-    label = _KIND_LABELS.get(shape.kind, shape.kind)
-    same_kind = [i for i, item in enumerate(shapes)
-                 if not item.name.strip() and _KIND_LABELS.get(item.kind, item.kind) == label]
-    dim = _dimension_text(shape, unit=unit, spaced=True)
-    if len(same_kind) > 1:
-        ordinal = same_kind.index(index) + 1
-        return f"{label} {ordinal} · {dim}"
-    return f"{label} · {dim}"
+    return object_display_names(shapes, unit=unit, only=index)[index]
+
+
+def object_display_names(shapes, *, unit: str = "mm", only=None) -> dict[int, str]:
+    """object_display_name for every shape, or for index *only*, in one pass."""
+    counts, ordinals = {}, {}
+    for i, item in enumerate(shapes):
+        if not item.name.strip():
+            label = _KIND_LABELS.get(item.kind, item.kind)
+            counts[label] = counts.get(label, 0) + 1
+            ordinals[i] = counts[label]
+    names = {}
+    for i, shape in enumerate(shapes):
+        if only is not None and i != only:
+            continue
+        if shape.name.strip():
+            names[i] = shape.name.strip()
+            continue
+        label = _KIND_LABELS.get(shape.kind, shape.kind)
+        dim = _dimension_text(shape, unit=unit, spaced=True)
+        names[i] = f"{label} {ordinals[i]} · {dim}" if counts[label] > 1 else f"{label} · {dim}"
+    return names
 
 
 def save_state_label(path, dirty: bool) -> str:
@@ -1975,7 +2146,7 @@ def document_summary(project: Project, cut_count: int, selected_count: int, *, u
     """Compact footer summary of page size, active cut paths, and selection."""
     paths = "1 path" if cut_count == 1 else f"{cut_count} paths"
     if unit == "in":
-        w, h = round(project.width / 25.4, 2), round(project.height / 25.4, 2)
+        w, h = round(project.width / geometry.MM_PER_INCH, 2), round(project.height / geometry.MM_PER_INCH, 2)
         size = f"{w:g} × {h:g} in"
     else:
         size = f"{project.width:g} × {project.height:g} mm"

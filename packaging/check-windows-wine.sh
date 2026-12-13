@@ -1,7 +1,7 @@
 #!/bin/sh
 # Smoke-check a Windows installer under Wine, in a fresh prefix: silent install, `cut --dry-run`, Qt startup with
 # the right version and the updater's install check, then a silent uninstall. Wine is not Windows: this catches a
-# broken payload before the real-Windows check that decides a release (docs/windows-packaging.md).
+# broken payload before the real-Windows check that decides a release (docs/packaging.md).
 #
 #   packaging/check-windows-wine.sh out/packages/Cutline-<version>-Windows-x86_64-Setup.exe
 set -eu
@@ -13,10 +13,10 @@ if [ -z "${DISPLAY:-}" ] && [ -z "${CUTLINE_WINE_XVFB:-}" ]; then
     CUTLINE_WINE_XVFB=1 exec xvfb-run -a "$0" "$@"
 fi
 
-# Always this prefix: the script deletes it first, so it must never be a path someone passes in.
-export WINEPREFIX="$HOME/.cache/cutline-wine-check" WINEDEBUG=-all
-export WINEDLLOVERRIDES="mscoree,mshtml="          # no Mono or Gecko prompts in a fresh prefix
-rm -rf "${WINEPREFIX:?}"
+WINEPREFIX=$(mktemp -d)
+export WINEPREFIX WINEDEBUG=-all
+export WINEDLLOVERRIDES="mscoree,mshtml="
+trap 'wineserver -k >/dev/null 2>&1 || true; rm -rf -- "$WINEPREFIX"' EXIT
 wineboot -i >/dev/null 2>&1
 local_app_data=$(wine cmd /c 'echo %LOCALAPPDATA%' 2>/dev/null | tr -d '\r')
 folder="$local_app_data\\Programs\\Cutline"

@@ -12,15 +12,18 @@ not: a test that reaches its end without evaluating a single assertion
 passes unconditionally, and the usual cause is a loop it was built around
 iterating zero times.
 
-This runs the suite with every `assert*` on `TestCase` counted per test and
-reports any that made none. It lives outside the suite on purpose: as a
-test it would discover itself, run the suite inside the suite, and recurse
-— which it did, and which is why this is a script.
+This runs the suite once, with every `assert*` on `TestCase` counted per
+test, and reports any test that made none. tools/run-tests.sh runs the suite
+through it, so the tests and the audit share one pass. It lives outside the
+suite on purpose: as a test it would discover itself, run the suite inside
+the suite, and recurse.
 
-    tools/audit_tests.py            report
+    tools/audit_tests.py              run the suite and audit it
+    tools/audit_tests.py -k PATTERN   only the tests matching PATTERN
     tools/audit_tests.py --self-test  prove the auditor can fail
 
-Exit codes: 0 clean, 1 silent tests found, 2 the audit did not run.
+Exit codes: 0 clean, 1 a test failed or asserted nothing, 2 the audit did
+not run.
 """
 
 from __future__ import annotations
@@ -86,15 +89,16 @@ def _result_class(counts, current):
     return Watch
 
 
-def audit(suite):
+def audit(suite, stream=None, verbosity=1):
+    """Run `suite`, counting assertions per test. Returns (counts, result)."""
     counts, current, undo = _instrument()
     try:
-        unittest.TextTestRunner(
-            stream=io.StringIO(),
+        result = unittest.TextTestRunner(
+            stream=stream or io.StringIO(), verbosity=verbosity,
             resultclass=_result_class(counts, current)).run(suite)
     finally:
         undo()
-    return counts
+    return counts, result
 
 
 def main(argv=None):
@@ -111,17 +115,22 @@ def main(argv=None):
             def test_asserts_something(self):
                 self.assertTrue(True)
 
-        counts = audit(unittest.TestLoader().loadTestsFromTestCase(Silent))
+        counts, _ = audit(unittest.TestLoader().loadTestsFromTestCase(Silent))
         silent = [t for t, n in counts.items() if n == 0]
         ok = len(silent) == 1 and silent[0].endswith("test_asserts_nothing")
         print("self-test:", "the auditor sees a silent test" if ok
               else f"BROKEN - counted {counts}")
         return 0 if ok else 2
 
-    suite = unittest.TestLoader().discover(str(ROOT / "tests"),
-                                           top_level_dir=str(ROOT))
-    counts = audit(suite)
-    if len(counts) < MINIMUM_EXPECTED:
+    loader = unittest.TestLoader()
+    patterns = [argv[i + 1] for i, arg in enumerate(argv[:-1]) if arg == "-k"]
+    if patterns:
+        loader.testNamePatterns = [p if "*" in p else f"*{p}*" for p in patterns]
+    suite = loader.discover(str(ROOT / "tests"), top_level_dir=str(ROOT))
+    counts, result = audit(suite, stream=sys.stderr, verbosity=2)
+    if not result.wasSuccessful():
+        return 1
+    if not patterns and len(counts) < MINIMUM_EXPECTED:
         print(f"only {len(counts)} tests discovered; the audit did not run",
               file=sys.stderr)
         return 2

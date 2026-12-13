@@ -3,6 +3,7 @@ import math
 import unittest
 
 from cutline import graphtec, importer, job, template, toolpath, toolpath_preview as preview
+from tests.exact_cuts import without_software_overcut
 
 
 def cuts_of(path):
@@ -64,7 +65,7 @@ class TestDecodedMoves(unittest.TestCase):
         self.assertGreater(path.travel_mm, 500)
 
     def test_without_registration_the_moves_are_in_sheet_coordinates(self):
-        built = job.build(registration=False, end_position="start")
+        built = job.build(registration=False, end_position="start", blade_options=dict(software_overcut=False))
         path = preview.from_job(built)
         self.assertEqual(path.start, (0.0, 0.0))
         self.assertEqual(path.moves[0].start, (0.0, 0.0))
@@ -84,13 +85,14 @@ class TestDecodedMoves(unittest.TestCase):
         self.assertEqual(path.blocks[0].holder, 1)
 
     def test_a_second_pass_over_a_stretch_is_counted(self):
-        sheet_order = preview.from_job(job.build(passes=2))
+        sheet_order = preview.from_job(job.build(passes=2, blade_options=dict(software_overcut=False)))
         self.assertEqual(sheet_order.cuts, 16)
         self.assertEqual(sheet_order.max_passes, 2)
         self.assertEqual({move.passes for move in sheet_order.moves if move.cut and move.path < 8}, {1})
         self.assertEqual({move.passes for move in sheet_order.moves if move.cut and move.path >= 8}, {2})
         # Finish each path: one cut per card, twice round it.
-        path_order = preview.from_job(job.build(passes=2, blade_options=dict(pass_order="path")))
+        path_order = preview.from_job(job.build(passes=2, blade_options=dict(pass_order="path",
+                                                                              software_overcut=False)))
         self.assertEqual(path_order.cuts, 8)
         first = [move.passes for move in path_order.moves if move.cut and move.path == 0]
         self.assertEqual(first, [1] * (len(first) // 2) + [2] * (len(first) // 2))
@@ -195,7 +197,7 @@ class TestFrames(unittest.TestCase):
         self.assertEqual([stroke.key for stroke in self.path.strokes("pass")],
                          ["travel", "pass1", "pass2", "pass3", "travel"])
 
-    def test_colour_modes_split_the_cut_where_the_colour_changes(self):
+    def test_color_modes_split_the_cut_where_the_color_changes(self):
         by_order = self.path.strokes("order")
         self.assertNotEqual(by_order[1].color, by_order[2].color)
         self.assertEqual(by_order[0].color, preview.TRAVEL_COLOR)
@@ -209,7 +211,7 @@ class TestFrames(unittest.TestCase):
         self.assertEqual(len(by_settings), 2)
         self.assertNotEqual(by_settings[0].color, by_settings[1].color)
 
-    def test_the_legend_names_what_each_colour_means(self):
+    def test_the_legend_names_what_each_color_means(self):
         def labels(color_by):
             return [label for _color, label, _style, _key in self.path.legend(color_by)]
         markers = ["Tool, blade down", "Tool, lifted"]
@@ -304,14 +306,18 @@ class TestPlayback(unittest.TestCase):
 
 
 
-class TestLineSegmentOvercut(unittest.TestCase):
-    """Line Segment Overcut is a setting the cutter acts on (FF): the stream has no move for
+class TestPointOvercut(unittest.TestCase):
+    """Point Overcut is a setting the cutter acts on (FF): the stream has no move for
     it, so the view draws its two extensions from the setting, at each corner of a cut."""
+
+    def setUp(self):
+        super().setUp()
+        without_software_overcut(self)
 
     OVERCUT = dict(sharpen_corners=True, corner_start_mm=0.3, corner_end_mm=0.5)
 
     def path(self, *shapes, cutter="Silhouette Cameo 4", passes=None, **blade):
-        art = importer.Imported(tuple(shapes), 215.9, 279.4, "test", "millimetres", [],
+        art = importer.Imported(tuple(shapes), 215.9, 279.4, "test", "millimeters", [],
                                 page_size_mm=(215.9, 279.4), use_document_page=True)
         built = job.build(imported=art, registration=False, cutter=cutter, passes=passes, blade_options=blade)
         self.assertFalse(built.blocked, built.blocked)
@@ -326,7 +332,7 @@ class TestLineSegmentOvercut(unittest.TestCase):
 
     def test_each_corner_gets_an_end_extension_past_it_and_a_start_extension_before_it(self):
         path, built = self.path(self.square(), **self.OVERCUT)
-        # The stream carries the setting, in tenths of a millimetre, and no move for it.
+        # The stream carries the setting, in tenths of a millimeter, and no move for it.
         self.assertIn("FF3,5,1", [c for c in preview.verify.decode(built.stream).commands if c.startswith("FF")])
         self.assertEqual(sum(move.cut for move in path.moves), 4)
         # Cut clockwise from (30, 30). At (80, 30) the blade runs on 0.5 mm along the first
@@ -394,10 +400,9 @@ class TestLineSegmentOvercut(unittest.TestCase):
         self.assertEqual(strokes[-8:], tuple(ticks), "after the cuts, so over them")
         self.assertEqual({(stroke.cut, stroke.starts_cut, stroke.color) for stroke in ticks},
                          {(True, False, preview.OVERCUT_COLOR)})
-        # The key has a row for them that says whose doing they are, and it switches them off alone.
+        # The key has a row for them, named as the setting is, and it switches them off alone.
         rows = {row[3]: row for row in path.legend()}
-        self.assertEqual(rows["overcut"][:3], (preview.OVERCUT_COLOR,
-                                               "Line Segment Overcut, made by the cutter (from the setting)", False))
+        self.assertEqual(rows["overcut"][:3], (preview.OVERCUT_COLOR, "Point Overcut", False))
         shown = len(preview.frame(strokes, path.total_mm))
         self.assertEqual(shown - len(preview.frame(strokes, path.total_mm, hidden={"overcut"})), 8)
         # Before the tool reaches the first corner none is drawn; just past it, that corner's two.
@@ -418,7 +423,7 @@ class TestLineSegmentOvercut(unittest.TestCase):
 
     def test_the_help_says_the_extensions_are_drawn_from_the_setting(self):
         from cutline import desktop_help
-        self.assertIn("Line Segment Overcut", desktop_help.TOOL_PATH_HELP["view"])
+        self.assertIn("Point Overcut", desktop_help.TOOL_PATH_HELP["view"])
         self.assertIn(f"{preview.OVERCUT_CORNER_DEGREES:g}°", desktop_help.TOOL_PATH_HELP["view"])
 
 

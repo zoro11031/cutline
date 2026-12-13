@@ -1,9 +1,9 @@
 import unittest
 
-from cutline import desktop_help
+from cutline import desktop_help, kerf, regmarks
 
 
-class TestCutProblems(unittest.TestCase):
+class TestDesktopHelp(unittest.TestCase):
     def test_every_problem_has_advice_and_a_known_action(self):
         self.assertTrue(desktop_help.CUT_PROBLEMS)
         for symptom, (advice, action) in desktop_help.CUT_PROBLEMS.items():
@@ -11,21 +11,18 @@ class TestCutProblems(unittest.TestCase):
             self.assertIn(action, (desktop_help.OPEN_SHEET, desktop_help.DIAL_IN,
                                    desktop_help.CUT_SETTINGS, desktop_help.CALIBRATE, None), symptom)
 
-    def test_front_and_back_offset_links_to_the_card_maker_guide(self):
-        advice, _action = desktop_help.CUT_PROBLEMS["Front and back are offset"]
-        self.assertIn("silhouette-card-maker/docs/offset", advice)
+    def test_the_choices_cover_what_the_settings_take(self):
+        self.assertEqual(tuple(desktop_help.ANCHOR_LABELS), regmarks.ANCHORS)
+        self.assertEqual(tuple(desktop_help.KERF_JOIN_LABELS), kerf.JOINS)
 
-    def test_track_enhancing_is_offered_as_a_step(self):
-        advice, action = desktop_help.CUT_PROBLEMS["Rollers shift, skew or mark the sheet"]
-        self.assertIn("Turn off Track Enhancing", advice)
-        self.assertEqual(action, desktop_help.CUT_SETTINGS)
-        mentions = [symptom for symptom, (text, _) in desktop_help.CUT_PROBLEMS.items()
-                    if desktop_help.TRACK_OFF in text]
-        self.assertIn(desktop_help.REGISTRATION_PROBLEM, mentions)
-
-    def test_the_registration_entry_is_about_registration(self):
-        self.assertIn("Registration", desktop_help.REGISTRATION_PROBLEM)
-
+    def test_a_glossary_search_keeps_matching_terms_in_their_place(self):
+        self.assertEqual(desktop_help.glossary_tree(""), desktop_help.GLOSSARY)
+        found = desktop_help.glossary_tree("corner join")
+        groups = [group for node in found for group in desktop_help.glossary_groups(node)]
+        self.assertEqual([(path, [term for term, _ in terms]) for path, terms in groups],
+                         [(("Send", "More Cut Options", "Blade"), ["Kerf corner join"])])
+        self.assertEqual(desktop_help.glossary_tree("KERF CORNER JOIN"), found, "any case")
+        self.assertEqual(desktop_help.glossary_tree("no such term"), ())
 
 class TestPageHelp(unittest.TestCase):
     """The Page tab's mark shape controls and Send's kerf controls: one name and one help text

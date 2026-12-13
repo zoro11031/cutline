@@ -5,12 +5,12 @@ from, so the picture is of what the cutter is told: every cut in the order it
 is made, the tool-up travel between cuts, and the holder, force and speed
 each cut is made with.
 
-Line Segment Overcut is the one thing drawn that is not a move in the stream: the
+Point Overcut is the one thing drawn that is not a move in the stream: the
 stream carries it as a setting (FF) and the cutter makes the extra cuts itself.
 The view draws them from that setting, at the corners it takes the cutter to mean
 (ToolPath.overcuts).
 
-Playback follows distance. What a speed setting is in millimetres per second
+Playback follows distance. What a speed setting is in millimeters per second
 is disputed (docs/how-it-works.md, Materials and presets), so every move plays
 at one rate and the preview gives no time.
 """
@@ -30,8 +30,8 @@ PLAYBACK_MM_PER_S = 100.0
 PLAYBACK_SPEEDS = {0.25: "0.25×", 0.5: "0.5×", 1.0: "1×", 2.0: "2×", 4.0: "4×", 8.0: "8×", 16.0: "16×"}
 
 TRAVEL_COLOR = "#75808c"
-# Line Segment Overcut's start and end extensions: a colour no cut, travel or tool marker has. They are
-# tenths of a millimetre long, a pixel or two at the zoom the sheet opens at, so each corner they are
+# Point Overcut's start and end extensions: a color no cut, travel or tool marker has. They are
+# tenths of a millimeter long, a pixel or two at the zoom the sheet opens at, so each corner they are
 # made at is ringed too, OVERCUT_RING_PX across the screen whatever the zoom.
 OVERCUT_COLOR = "#0b7285"
 OVERCUT_RING_PX = 4.0
@@ -45,18 +45,18 @@ HEAD_COLOR = "#d6336c"
 LIFTED_HEAD_COLOR = "#7048e8"
 # A legend row's third field is False for a line, True for a dashed line, or one of these for a tool marker.
 MARKER_DOWN, MARKER_UP = "down", "up"
-# ... or this, for the cut-order ramp from its first colour to its last.
+# ... or this, for the cut-order ramp from its first color to its last.
 RAMP = "ramp"
 BLOCKED_LABEL = "Blocked: this job will not be sent"
 # The cut-order ramp: matplotlib's viridis up to its green, without the yellow end that is lost on white paper.
 _ORDER_RAMP = ((68, 1, 84), (59, 82, 139), (33, 145, 140), (53, 183, 121))
-ORDER_STOPS = tuple("#%02x%02x%02x" % stop for stop in _ORDER_RAMP)      # the ramp's colours, evenly spaced
-# Okabe and Ito's palette for colour-blind readers, without yellow.
+ORDER_STOPS = tuple("#%02x%02x%02x" % stop for stop in _ORDER_RAMP)      # the ramp's colors, evenly spaced
+# Okabe and Ito's palette for color-blind readers, without yellow.
 _PALETTE = ("#0072b2", "#d55e00", "#009e73", "#cc79a7", "#e69f00", "#56b4e9")
 
 
 def rgb(color):
-    """A #rrggbb colour as three floats from 0 to 1."""
+    """A #rrggbb color as three floats from 0 to 1."""
     return tuple(int(color[i:i + 2], 16) / 255 for i in (1, 3, 5))
 
 
@@ -75,7 +75,7 @@ class Block:
     force: int | None
     speed: int | None
     depth: int | None = None
-    # Line Segment Overcut's (start, end) extensions in mm; (0, 0) when it is off.
+    # Point Overcut's (start, end) extensions in mm; (0, 0) when it is off.
     overcut_mm: tuple[float, float] = (0.0, 0.0)
 
     @property
@@ -91,7 +91,7 @@ class Block:
 
 @dataclasses.dataclass(frozen=True)
 class Move:
-    """One straight move in sheet millimetres."""
+    """One straight move in sheet millimeters."""
 
     start: tuple[float, float]
     end: tuple[float, float]
@@ -168,7 +168,7 @@ class ToolPath:
 
     @functools.cached_property
     def overcuts(self):
-        """Line Segment Overcut as the cutter is set to make it: (from, to, tool movement at
+        """Point Overcut as the cutter is set to make it: (from, to, tool movement at
         the corner) for each extension, in the order the tool reaches the corners.
 
         At a corner the blade cuts on past it by the end extension, lifts, and comes down
@@ -248,7 +248,7 @@ class ToolPath:
         if not move.cut:
             return "travel"
         if color_by == "pass":
-            # Passes past the palette share a colour with an earlier one, and its row.
+            # Passes past the palette share a color with an earlier one, and its row.
             return f"pass{(move.passes - 1) % len(_PALETTE) + 1}"
         if color_by == "settings":
             return f"block{move.block}"
@@ -256,7 +256,7 @@ class ToolPath:
 
     def strokes(self, color_by="order"):
         """The moves as polylines, in the order the tool makes them."""
-        runs = []                # [points, marks, cut, colour, starts a cut, key]
+        runs = []                # [points, marks, cut, color, starts a cut, key]
         previous = None
         for move in self.moves:
             color, key = self.color(move, color_by), self.key(move, color_by)
@@ -274,7 +274,7 @@ class ToolPath:
                         for start, end, at in self.overcuts))
 
     def legend(self, color_by="order"):
-        """What the colours and the tool marker's two shapes mean: (colour, label, style, key) rows.
+        """What the colors and the tool marker's two shapes mean: (color, label, style, key) rows.
 
         style is False for a line, True for a dashed one, RAMP, or a tool marker.
         A row with a key can be switched off: its strokes carry the same key.
@@ -282,7 +282,7 @@ class ToolPath:
         if not self.cuts:
             return ()
         if color_by == "pass":
-            # Passes past the palette share an earlier pass's colour and its row, so the row names them all.
+            # Passes past the palette share an earlier pass's color and its row, so the row names them all.
             shared = [range(n + 1, self.max_passes + 1, len(_PALETTE)) for n in range(min(self.max_passes, len(_PALETTE)))]
             rows = [(_PALETTE[n], ("Pass " if len(passes) == 1 else "Passes ") + ", ".join(map(str, passes)),
                      False, f"pass{n + 1}") for n, passes in enumerate(shared)]
@@ -295,7 +295,7 @@ class ToolPath:
             rows = [(_ramp(0), f"Cuts, first to last ({self.cuts})", RAMP, "cuts")]
         if self.overcuts:
             # Said in the row: these are not moves the job sends.
-            rows.append((OVERCUT_COLOR, "Line Segment Overcut, made by the cutter (from the setting)", False, "overcut"))
+            rows.append((OVERCUT_COLOR, "Point Overcut", False, "overcut"))
         if self.travel_mm:
             rows.append((TRAVEL_COLOR, "Travel, tool up", True, "travel"))
         rows += [(HEAD_COLOR, "Tool, blade down", MARKER_DOWN, None), (LIFTED_HEAD_COLOR, "Tool, lifted", MARKER_UP, None)]
@@ -376,7 +376,7 @@ def decode(stream: bytes, origin_mm=(0.0, 0.0)) -> ToolPath:
             holder = int(values[1]) if len(values) > 1 else 1
             tools.setdefault(holder, {})[prefix] = int(values[0])
         elif command.startswith("FF"):
-            # Line Segment Overcut: start and end extension in tenths of a millimetre, then the holder.
+            # Point Overcut: start and end extension in tenths of a millimeter, then the holder.
             values = command[2:].split(",")
             if len(values) == 3:
                 tools.setdefault(int(values[2]), {})["FF"] = (int(values[0]), int(values[1]))

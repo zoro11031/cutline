@@ -192,8 +192,8 @@ class TestImageEffects(unittest.TestCase):
         r, g, b, a = bright.shown_image().getpixel((0, 0))
         self.assertGreater(r, 100)
         self.assertEqual(a, 128, "transparency is kept")
-        grey = replace(sticker, saturation=-100).shown_image().getpixel((0, 0))
-        self.assertEqual(grey[0], grey[1])
+        gray = replace(sticker, saturation=-100).shown_image().getpixel((0, 0))
+        self.assertEqual(gray[0], gray[1])
         turned = replace(sticker, hue=180).shown_image().getpixel((0, 0))
         self.assertNotEqual(turned[:3], (100, 50, 200))
         self.assertEqual(sticker.shown_image().getpixel((0, 0)), (100, 50, 200, 128))
@@ -206,8 +206,8 @@ class TestImageEffects(unittest.TestCase):
         plain = editor_model.Shape("Sticker", 10, 10, 20, 10, sticker=sticker)
         bright = replace(plain, sticker=replace(sticker, brightness=60))
         printed = [sticker_print.stamp(shape)[0] for shape in (plain, bright)]
-        centre = tuple(size // 2 for size in printed[0].size)
-        self.assertGreater(printed[1].getpixel(centre)[0], printed[0].getpixel(centre)[0])
+        center = tuple(size // 2 for size in printed[0].size)
+        self.assertGreater(printed[1].getpixel(center)[0], printed[0].getpixel(center)[0])
         self.assertNotEqual(bright.sticker.png_bytes(), plain.sticker.png_bytes(), "the canvas shows the effect")
 
     def test_effects_save_as_version_8_and_older_files_stay_older(self):
@@ -228,7 +228,7 @@ class TestImageEffects(unittest.TestCase):
 class TestFilledShapesPrint(unittest.TestCase):
     """Studio prints a shape's fill: Print & Cut works for ordinary shapes too."""
 
-    def test_a_fill_stamps_its_colour_and_leaves_holes_empty(self):
+    def test_a_fill_stamps_its_color_and_leaves_holes_empty(self):
         ring = editor_model.compound_shape((((20, 20), (60, 20), (60, 60), (20, 60)),
                                             ((30, 30), (50, 30), (50, 50), (30, 50))))
         shape = replace(ring, fill="#d0202e")
@@ -291,7 +291,7 @@ class TestFilledShapesPrint(unittest.TestCase):
 
 
 class TestShadow(unittest.TestCase):
-    def test_a_shadow_prints_offset_under_its_object_in_its_colour(self):
+    def test_a_shadow_prints_offset_under_its_object_in_its_color(self):
         shape = editor_model.Shape("Rectangle", 50, 60, 40, 30, fill="#22aa66", shadow=(2.0, 3.0, "#000000", 50))
         written = []
 
@@ -307,8 +307,8 @@ class TestShadow(unittest.TestCase):
         (shade, sx, sy, _), (fill, fx, fy, _) = written
         self.assertAlmostEqual(sx - fx, 2.0)
         self.assertAlmostEqual(sy - fy, 3.0)
-        centre = (shade.width // 2, shade.height // 2)
-        self.assertEqual(shade.getpixel(centre), (0, 0, 0, 128))
+        center = (shade.width // 2, shade.height // 2)
+        self.assertEqual(shade.getpixel(center), (0, 0, 0, 128))
 
     def test_shadows_save_as_version_9_and_are_checked_on_load(self):
         shape = editor_model.Shape("Rectangle", 50, 60, 40, 30, shadow=editor_model.SHADOW_DEFAULT)
@@ -332,7 +332,7 @@ class TestGradientAndPatternFills(unittest.TestCase):
         image.save(data, "PNG")
         return base64.b64encode(data.getvalue()).decode("ascii")
 
-    def test_a_gradient_prints_from_the_fill_to_its_end_colour(self):
+    def test_a_gradient_prints_from_the_fill_to_its_end_color(self):
         shape = editor_model.Shape("Rectangle", 10, 10, 40, 20, fill="#000000", gradient=("#ffffff", 0))
         pixels, *_ = sticker_print.stamp_fill(shape)
         row = pixels.height // 2
@@ -343,7 +343,7 @@ class TestGradientAndPatternFills(unittest.TestCase):
 
     def test_a_pattern_prints_its_image_and_saves_as_version_10(self):
         shape = editor_model.Shape("Rectangle", 10, 10, 40, 20, pattern=(self.tile(), 5.0))
-        self.assertTrue(sticker_print.prints(shape), "a pattern prints without a fill colour")
+        self.assertTrue(sticker_print.prints(shape), "a pattern prints without a fill color")
         pixels, *_ = sticker_print.stamp_fill(shape)
         self.assertEqual(pixels.getpixel((pixels.width // 2, pixels.height // 2)), (200, 30, 40, 255))
         project = editor_model.Project(100, 100, (shape, editor_model.Shape("Ellipse", fill="#000000",

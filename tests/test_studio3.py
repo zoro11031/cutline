@@ -27,6 +27,17 @@ KNOWN = {
 
 
 class TestNativeImport(unittest.TestCase):
+    def test_line_and_fill_colors_come_from_a_studio_saved_document(self):
+        # Written with these styles, then opened and re-saved by Studio 5.0.414 (tests/test_studio3_document.py).
+        art = importer.load(FIXTURES / "studio5-style" / "two-styled-rects-resaved-by-studio.studio3")
+        self.assertEqual(sorted((path.stroke, path.fill) for path in art.paths),
+                         [("#1a66b2", "#00ff00"), ("#ff0000", "")])
+        self.assertEqual(art.colors(), {"#1a66b2": 1, "#ff0000": 1})
+
+    def test_a_record_without_the_style_marker_reads_no_color(self):
+        data = bytearray(256)
+        self.assertEqual(studio3_paths._style(bytes(data), 0, len(data)), ("", ""))
+
     def test_imports_card_maker_templates_in_native_page_coordinates(self):
         for name, spec in KNOWN.items():
             with self.subTest(template=name):
@@ -343,7 +354,7 @@ class TestArmLengthMatchesTheCardSheet(unittest.TestCase):
         pw, ph = studio3.page_size(data)
         inset, arm, half = 10.0, 20.0, 0.5
         arms = [
-            # (x0, y0, x1, y1) centre-lines of the four L arms
+            # (x0, y0, x1, y1) center-lines of the four L arms
             (pw - inset - arm, inset, pw - inset, inset),
             (pw - inset, inset, pw - inset, inset + arm),
             (inset, ph - inset, inset + arm, ph - inset),

@@ -133,9 +133,9 @@ class Job:
         s = self.settings
         tool = [f"holder {s.holder}"]
         if self.device.cameo3_on:
-            tool.append("head lift on" if s.lift_head or s.sharpen_corners else "head lift off")
+            tool.append("Line Segment Overcut on" if s.lift_head or s.sharpen_corners else "Line Segment Overcut off")
             if s.sharpen_corners:
-                tool.append(f"Line Segment Overcut {s.corner_start_mm:g}/{s.corner_end_mm:g} mm")
+                tool.append(f"Point Overcut {s.corner_start_mm:g}/{s.corner_end_mm:g} mm")
         if self.device.detects_tools:
             tool.append("automatic acceleration" if s.acceleration is None
                         else f"acceleration {s.acceleration}")
@@ -208,11 +208,10 @@ def build(sheet: str = config.DEFAULT_SHEET,
           portrait: bool | None = None,
           engine: str = "scm",
           preset_name: str = config.DEFAULT_PRESET,
-          cutter: str = "Silhouette Cameo 4",
+          cutter: str = presets.DEFAULT_CUTTER,
           mode: str = template.ROUNDED,
           radius_mm: float | None = None,
           mark_inset_mm: float | None = None,
-          mark_insets_mm: tuple[float, float, float, float] | None = None,
           mark_length_mm: float | None = None,
           mark_thickness_mm: float | None = None,
           pattern: str = regmarks.THREE,
@@ -232,8 +231,8 @@ def build(sheet: str = config.DEFAULT_SHEET,
           end_position: str = "below", end_feed_mm: float = 0.0,
           weed_border_mm: float = 0.0, weed_lines: str = "none",
           send_mode: str = "simple", assignments: tuple[actions.Assignment, ...] = (),
-          use_document_page: bool = False, holder_profiles=None, manual_depth: bool = False,
-          holder_kerf=None) -> Job:
+          use_document_page: bool = False, holder_profiles=None, manual_depth: bool = False, *,
+          mark_insets_mm: tuple[float, float, float, float] | None = None, holder_kerf=None) -> Job:
     """Build and check a job.  Raises only on things that cannot be reported.
 
     `holder_kerf` maps a tool holder to the kerf (kerf.Setting) its cuts are compensated
@@ -256,7 +255,7 @@ def build(sheet: str = config.DEFAULT_SHEET,
     # The square and the L anchor are new settings (2026-12-10); left unset
     # they are Card Maker's, so every earlier job builds exactly as before.
     shape = dict(square_mm=regmarks.SQUARE_MM if mark_square_mm is None else mark_square_mm,
-                 anchor=regmarks.CENTRE if mark_anchor is None else mark_anchor)
+                 anchor=regmarks.CENTER if mark_anchor is None else mark_anchor)
     if mark_insets_mm is not None:
         sides = tuple(mark_insets_mm)
         if len(sides) != 4 or not all(
@@ -292,8 +291,7 @@ def build(sheet: str = config.DEFAULT_SHEET,
         skip = tuple(index for index, origin in enumerate(origins) if origin in set(skip))
         imported = dataclasses.replace(imported, paths=moved)
     elif imported is None and any(setting.width_mm > 0 for setting in (holder_kerf or {}).values()):
-        kerf_notes.append("Kerf compensation is not applied to the generated card layout: "
-                          "it is cut to the card size as set.")
+        kerf_notes.append("Kerf is not applied to the card layout. Cards are cut at the card size.")
 
     # 1. the grid
     if use_document_page and imported is not None and imported.page_size_mm:
@@ -306,7 +304,7 @@ def build(sheet: str = config.DEFAULT_SHEET,
         thickness = config.DEFAULT_MARK_THICKNESS_MM if mark_thickness_mm is None else mark_thickness_mm
         length = mark_length_mm
     elif engine == "centered":
-        # A grid centred on the whole sheet, as card-printing tools draw it,
+        # A grid centered on the whole sheet, as card-printing tools draw it,
         # with the eight-up settings by default; `cutline print-settings`
         # lists them for typing into the software that prints the sheet.
         settings_pp = grid_settings or config.CARD_SHEET_8UP
@@ -330,14 +328,14 @@ def build(sheet: str = config.DEFAULT_SHEET,
 
     # Stock landscape jobs and bare cut files share the printed paper preset.
     if (length is None and not grid.portrait and card == "standard"
-            and inset == 10 and mark_insets_mm is None and grid_settings is None and pattern == regmarks.THREE):
+            and inset == config.DEFAULT_MARK_INSET_MM and mark_insets_mm is None and grid_settings is None and pattern == regmarks.THREE):
         layout_preset = layout_presets.BUILTIN.get(f"mtg-cameo-{sheet.lower()}")
         if layout_preset is not None:
             length = layout_preset.arm_mm
     # So do stock borderless portrait ones: Card Maker prints the arm its
-    # borderless template carries, not the quarter-millimetre search result.
+    # borderless template carries, not the quarter-millimeter search result.
     elif (length is None and engine == "scm" and grid.portrait and card == "standard"
-            and inset == regmarks.BORDERLESS_INSET_MM and pattern == regmarks.THREE):
+            and inset == regmarks.BORDERLESS_INSET_MM and mark_insets_mm is None and pattern == regmarks.THREE):
         length = layout_presets.borderless_arm_mm(sheet)
 
     # 2. the marks
@@ -382,8 +380,9 @@ def build(sheet: str = config.DEFAULT_SHEET,
         if inkscape_marks:
             mk = regmarks.marks(grid.sheet_w_mm, grid.sheet_h_mm,
                                 inkscape_marks.inset_mm, inkscape_marks.length_mm,
-                                pattern=inkscape_marks.pattern, window_mm=inkscape_marks.window_mm)
-            # The plugin prints thinner strokes than the SCM presets.
+                                pattern=inkscape_marks.pattern, window_mm=inkscape_marks.window_mm,
+                                insets_mm=inkscape_marks.insets_mm)
+            # The file's own stroke: the plugin prints thinner strokes than the SCM presets.
             thickness = inkscape_marks.thickness_mm
             mk = dataclasses.replace(mk, thickness_mm=thickness,
                                      ells=tuple(dataclasses.replace(ell, thickness=thickness)
@@ -395,12 +394,13 @@ def build(sheet: str = config.DEFAULT_SHEET,
             off += imported_page_errors(imported, grid)
             off += inkscape_registration_errors(imported, device)
     skip = tuple(sorted({i for i in skip if 0 <= i < grid.count}))
+    skipped = frozenset(skip)
     if radius_mm is not None and imported is None:
         grid = dataclasses.replace(
             grid, card=dataclasses.replace(grid.card, radius_mm=radius_mm))
     if imported is not None:
         paths = tuple(p for i, p in enumerate(imported.paths)
-                      if i not in set(skip))
+                      if i not in skipped)
     else:
         if mode == template.CROSS and skip:
             off.append("mode='cross' cannot skip individual slots; switch to rounded or square cuts.")
@@ -408,15 +408,12 @@ def build(sheet: str = config.DEFAULT_SHEET,
         if weed_border_mm or weed_lines != "none":
             raise ValueError("Open a cut template or send a Design to add a Weed Border.")
     if not paths:
-        off.append("No cut paths remain after skipping slots.")
+        off.append("This file has no cut lines. Its images print but are not cut."
+                   if imported is not None and not imported.paths and imported.images
+                   else "No cut paths remain after skipping slots.")
     weed = toolpath.weed_paths(paths, weed_border_mm, weed_lines) if paths else ()
     if weed:
-        weed_boxes = []
-        for p in weed:
-            xs = [x for x, _ in p.points]
-            ys = [y for _, y in p.points]
-            weed_boxes.append(geometry.Rect(min(xs), min(ys), max(xs) - min(xs), max(ys) - min(ys)))
-        weed_grid = dataclasses.replace(grid, cards=tuple(weed_boxes))
+        weed_grid = dataclasses.replace(grid, cards=tuple(geometry.Rect.around(p.points) for p in weed))
         if registration:
             collisions += regmarks.collisions(weed_grid, mk, bleed_mm=0.0)
         off += regmarks.off_sheet(weed_grid, mk, marks=registration)
@@ -429,9 +426,9 @@ def build(sheet: str = config.DEFAULT_SHEET,
         groups = (*groups[:target],
                   dataclasses.replace(groups[target], paths=groups[target].paths + weed),
                   *groups[target + 1:])
-    cut_cards = tuple(c for i, c in enumerate(grid.cards) if i not in set(skip))
+    cut_cards = tuple(c for i, c in enumerate(grid.cards) if i not in skipped)
     near = [h for h in regmarks.mask_hints(grid, mk)
-            if h["index"] not in set(skip)]
+            if h["index"] not in skipped]
     hints = [h for h in near if h["mark"] == "bottom-left"]
 
     off += cutting_mat_errors(device, mat, grid.sheet_w_mm, grid.sheet_h_mm)
@@ -456,6 +453,10 @@ def build(sheet: str = config.DEFAULT_SHEET,
     else:
         warnings = requested.warnings(device)
         cut = requested.clamped(device)
+    used = [(group.preset.name, group.settings) for group in groups] or [(preset.name, cut)]
+    for name in dict.fromkeys(name for name, s in used if s.software_overcut):
+        if presets.predates_software_overcut(name, cutter):
+            warnings.append(presets.SOFTWARE_OVERCUT_NOTICE.format(name=name))
 
     # No explicit offset means "use whatever this machine was calibrated to".
     offset = config.cut_offset() if offset_mm is None else offset_mm
@@ -468,7 +469,9 @@ def build(sheet: str = config.DEFAULT_SHEET,
         mark_shape_mm=(mk.length_mm, mk.thickness_mm),
         sheet_size_mm=(grid.sheet_w_mm, grid.sheet_h_mm),
         mat=mat, end_position=end_position, end_feed_mm=end_feed_mm)
-    steps = tuple(job.plan_matrix([(group.settings, group.paths) for group in groups], wait_between=True)
+    pauses = {index for index, group in enumerate(groups) if group.pause_after}
+    steps = tuple(job.plan_matrix([(group.settings, group.paths) for group in groups], wait_between=True,
+                                  pause_after=pauses)
                   if groups else job.plan(paths))
     stream = b''.join(step.data for step in steps if step.kind == 'write')
 
@@ -534,8 +537,8 @@ def _with_kerf(paths, holder_kerf, holder, notes, context=()):
     except OSError as error:        # the offset machinery's library is missing
         raise ValueError(f"Kerf compensation is unavailable: {error}.") from error
     if objects:
-        notes.append(f"Kerf compensation applied to {objects} object(s) on Tool Holder {holder}: "
-                     f"{setting.describe()}; each cut outline moves {setting.width_mm / 2:g} mm.")
+        notes.append(f"{objects} object{'' if objects == 1 else 's'} on Tool Holder {holder} compensated for "
+                     f"{setting.describe()}.")
     return moved, origins
 
 
@@ -589,12 +592,7 @@ def _grid_from_paths(imported, like: geometry.Grid) -> geometry.Grid:
     but it is the shape the rest of the pipeline checks against, so an
     imported file gets the same verification as a generated one.
     """
-    boxes = []
-    for p in imported.paths:
-        xs = [x for x, _ in p.points]
-        ys = [y for _, y in p.points]
-        boxes.append(geometry.Rect(min(xs), min(ys),
-                                   max(xs) - min(xs), max(ys) - min(ys)))
+    boxes = [geometry.Rect.around(p.points) for p in imported.paths]
     face = geometry.Card("imported", boxes[0].w if boxes else 0.0,
                          boxes[0].h if boxes else 0.0, 0.0)
     return dataclasses.replace(

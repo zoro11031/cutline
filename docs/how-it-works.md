@@ -18,9 +18,9 @@ downgraded to a warning to let a job through.
 
 The Qt and GTK windows are two front ends over one engine. Anything that
 decides what is sent (job building, verification, connections, tool labels)
-lives in shared modules, so behaviour that differs between the windows is a
+lives in shared modules, so behavior that differs between the windows is a
 bug. `cutline cut --dry-run` builds and verifies a real job without opening a
-connection, and `./run-tests.sh` runs entirely offline.
+connection, and `tools/run-tests.sh` runs entirely offline.
 
 | Area | Modules |
 |---|---|
@@ -58,7 +58,7 @@ not need that. Whether the Cameo finds marks 3.5 mm from the paper edge is
 untested; see [status](status.md).
 
 **Marks follow Card Maker's code, not its prose.** The specification puts the
-square's centre at the inset; the code, which its published templates were cut
+square's center at the inset; the code, which its published templates were cut
 against, puts the corner there. Cutline follows the code.
 
 **The arm length is part of the scan command**, so it has to match what was
@@ -70,9 +70,9 @@ captured sending (2026-11-18).
 both windows, the command line, the job builder, the print export and the
 project reader all read. Until 2026-12-10 they were Card Maker's: inset 2 to
 40 mm, a fixed 5 mm square, lines 0.5 to 1.0 mm, arms 5 to 20 mm, L marks
-placed by their centre lines. They now also take an inset of 0, lines up to
+placed by their center lines. They now also take an inset of 0, lines up to
 1.5 mm, a 6 mm square and L marks placed by their outer edge, which is
-StencilCraft's print-and-cut sheet ([StencilCraft](stencilcraft-format.md)).
+StencilCraft's print-and-cut sheet ([StencilCraft documents](file-formats.md#stencilcraft-documents)).
 Those values are **never cut-tested** (2026-12-10; checked only by decoding
 the stream and comparing with StencilCraft's own output). They are allowed,
 and every place a job is described (the command line summary, Send in both
@@ -84,7 +84,7 @@ warning ends by saying so, not with "everything checks out". The warning also sa
 told: no command carries the square's size, models other than the Cameo 4
 are sent the reference 20 mm arm and 0.5 mm line, and the inset is told only
 as where to start searching. An L placed by its outer edge is measured, in
-`TB123`, to its centre lines, as every sheet Cutline has cut is; whether the
+`TB123`, to its center lines, as every sheet Cutline has cut is; whether the
 cutter expects that or the outer edge (0.75 mm apart for a 1.5 mm line) is
 the open question a test cut must answer. Values inside the old limits build
 byte for byte the same streams as before (checked on twelve jobs, 2026-12-10).
@@ -115,7 +115,7 @@ Every command byte in `graphtec.py` comes either from
 (recovered from Studio's USB traffic) or from a capture of Studio made here,
 and each one cites its source. Values whose meaning is unknown (`TB99`,
 `TB55,1`, the force command sent twice) are sent exactly as Studio sends them
-and labelled unknown. Force and speed are unitless indices.
+and labeled unknown. Force and speed are unitless indices.
 
 The essentials: one unit is 0.05 mm; commands end with `ETX`; moves and draws
 take **y, x**; and after a successful scan, (0, 0) is the top-left mark.
@@ -126,15 +126,32 @@ earlier sequence in several ways at once, including registering *before*
 sending blade settings. With it, a registration run from Linux found the marks
 on a printed sheet in 14.5 s. Which change made the difference is not known.
 The capture is kept as
-[`cameo4-studio-registration-2026-11-17.tsv`](cameo4-studio-registration-2026-11-17.tsv),
+[`tests/fixtures/usb/cameo4-studio-registration-2026-11-17.tsv`](../tests/fixtures/usb/cameo4-studio-registration-2026-11-17.tsv),
 and a test compares Cutline's setup against it. Studio's own scan failed twice
 on that sheet before succeeding, with an identical command each time.
 
 **Tools.** Cutline reads which tool sits in each holder once per connection
-and on Check Status, never during a job. Blade Depth is an AutoBlade command,
+and on Check Status, never during a job. Blade depth is an AutoBlade command,
 so it is switched off when holder 1 reports another tool, and the transport
 refuses a job that still carries it. The Cameo 4's tool detection can flicker
 between readings; Studio's polling shows the same.
+
+**Cut options taken from Studio's stream** (captured 2026-12-10; see
+[How Studio was studied](studying-studio.md)). None of these adds a command
+byte. A dashed line style cuts as separate open dashes with Studio's lengths,
+the pattern running on around corners from the path's start. Cut Edge, a
+layer option, sends the outline of the union of the layer's solid Cut objects
+of each line color, holes included. Pause after cutting, also per layer, adds
+a pause step after the layer's group: the sender waits for the cutter to
+finish, then stops until Resume (Enter on the command line), and a sender
+without Pause and Resume refuses the job before writing anything. Software
+Overcut starts each closed contour 0.1 mm early along its first edge and ends
+it 0.1 mm late along its last. It is on by default, as in Studio. The verifier
+takes those two leads off before it checks that each contour closes and has
+the right size, so neither check is lost. A preset
+saved before the option existed has no setting for it, so it gets the default,
+and the job warns about it until the preset is saved again or the option is
+turned off.
 
 **Staged passes** ("Lighter first passes") split each group into a light run
 and a full run over the same paths, using no new command bytes (2026-11-20).
@@ -147,7 +164,7 @@ back with `TB71` or `FA` before Cutline reports success. A calibration sheet
 with eight crosses, saved as a one-page PDF at the paper's exact size by a
 standard-library writer, is scanned by its registration marks and cut with a
 square in each cross's corner. Each cross carries two rulers, ticked every
-0.5 mm within 3 mm of the centre and every 1 mm out to 5 mm: the X scale
+0.5 mm within 3 mm of the center and every 1 mm out to 5 mm: the X scale
 hangs below the horizontal arm, where the square's right edge meets it, and
 the Y scale points right of the vertical arm. Positive X moves cuts right and
 negative moves them left (confirmed on paper on a Cameo 4, 2026-12-04; Y and
@@ -165,6 +182,19 @@ Cutline's own offset is the older, separate correction: a fixed shift added
 to every job on this computer. The verifier subtracts it again before
 measuring, and tests check that it moves the whole sheet rather than growing
 across it.
+
+**Kerf** (2026-12-10) is a cut setting in Send: Kerf (mm) under Blade in Cut
+Settings, for each tool holder, and in More Cut Options a kerf saved for each
+kind of blade
+(`blade_kerf_mm` in the settings file). Every kerf is 0 until set, so a cut
+follows the drawn lines as Silhouette Studio's does: Studio's material
+settings (the bundled `condition.csv` snapshot) have no kerf field. When the job is built, each object's
+closed contours are offset by half the kerf, outlines outward and holes
+inward, with Miter, Round or Bevel corners. Score lines, open lines and the
+generated card layout are never moved. Only imported files and Design's
+objects are. The verifier checks the moved paths like any others. No
+compensated cut has been measured on a cutter yet. How the offset follows
+StencilCraft's own kerf is in [File formats](file-formats.md#kerf).
 
 ## Verification
 
@@ -191,24 +221,23 @@ Path in the sheet preview of either frontend reads the job's bytes into
 moves: each cut in the order it is made, the tool-up travel from the origin,
 between cuts and to the end position, and the holder, force and speed each
 cut is made with. Play runs the cut at 0.25× to 16×, and the scrubber goes to
-any point in it. Cuts are coloured by order, by pass (how many times the
-blade has been along that exact stretch) or by tool and settings. The key
-on the sheet names each path beside a box that hides it or shows it again:
-a pass, a tool and its settings, the cuts, or the travel. It shows the tool
-marker's two shapes too. The tool
-marker is a pink crosshair while the blade is down and a violet triangle
-pointing up while the tool travels lifted. It draws
+any point in it. Cuts are colored by order, by pass (how many times the
+blade has been along that exact stretch) or by tool and settings. The key on
+the sheet names each path beside a box that hides it or shows it again: a
+pass, a tool and its settings, the cuts, or the travel. The key also shows
+the tool marker's two shapes: a pink crosshair while the blade is down and a
+violet triangle pointing up while the tool travels lifted. The view draws
 the stream, so a calibration offset moves the picture as it moves the blade.
 
-Line Segment Overcut is the one thing in the view that is not a move in the
+Point Overcut is the one thing in the view that is not a move in the
 stream (2026-12-10). The stream carries it as a setting (`FF start,end,holder`,
-in tenths of a millimetre) and the cutter makes the extra cuts itself. The view
+in tenths of a millimeter) and the cutter makes the extra cuts itself. The view
 draws them as Cutline reads the setting: at a corner the blade runs on past it
 by the end extension, lifts, and comes down short of it by the start extension
 on the line of the next segment. It draws both extensions at every vertex where
 a cut turns 30° or more, the corner a closed cut starts and ends on included,
 but not where a cut turns straight back on itself (a second pass of an open
-cut), each as the tool reaches its corner. They are tenths of a millimetre
+cut), each as the tool reaches its corner. They are tenths of a millimeter
 long, so each corner is also ringed, the same size at any zoom. The key has a
 row for them that says so, and its eye hides them. Neither the placement nor
 which vertices the cutter takes for corners is documented or measured on a
@@ -216,9 +245,9 @@ cutter: curves arrive as chords a few degrees apart, so 30°
 (`toolpath_preview.OVERCUT_CORNER_DEGREES`) and the placement are Cutline's
 reading.
 Playback is by distance, 100 mm of tool movement a second at 1× for every
-move: with the speed scale disputed (see Materials and presets) it gives
-distances and no time. What the cutter does between commands, such as
-lifting at corners or slowing into a turn, is not in the stream and not
+move. The speed scale is disputed (see Materials and presets), so the view
+gives distances and no time. What the cutter does between commands, such as
+lifting at corners or slowing into a turn, is not in the stream and is not
 drawn.
 
 One check is independent of Cutline's own arithmetic: `rsvg-convert` renders
@@ -227,68 +256,9 @@ each other is not a scale check, because both are built from the same numbers.
 
 ## Files
 
-**SVG import** always reports the scale it used, because an import at the
-wrong size looks fine and cuts wrong. It follows the SVG coordinate rules
-(bare numbers are pixels even on a millimetre page; `viewBox` honours
-`preserveAspectRatio`), flattens curves after all transforms, and refuses a
-registered job whose SVG declares a different page size. Imported outlines
-render pixel-identical to the originals. Inkscape Silhouette's registration
-marks are recognised by their shape.
-
-**DXF export** writes rounded cards as closed polylines with bulge corners and
-explicit millimetre units. Studio 5.0.556.1 opened one about 2.84% too large
-(2026-11-08). The cause wasn't isolated, so the writer is not compensated,
-and a template-based `.studio3` rewrite is available in the format module.
-
-**`.studio3`** is Studio's native document, and the only format the free
-edition opens with page and marks intact. It is a plain container, neither
-compressed nor encrypted. Page size, registration marks and card outlines were
-decoded by comparing 32 Card Maker templates (2026-11-15). A few header fields
-remain unidentified. Cutline rewrites coordinates in place without changing
-the file's length, so undecoded fields stay valid; the card count cannot
-change. Whether Studio opens a rewritten file has not been checked. The path-block
-encoder supports open and closed compound outlines and relative Bézier handles.
-`studio3_document.py` writes complete documents (any shapes on or right of and below the page origin, page size and mat) from
-one Studio-saved template; Studio 5.0.414 opened and re-saved them unchanged
-(2026-12-03). See [Writing `.studio3` documents](studio3-format.md).
-
-**`.2mf`** is Cutline's own package, named after the 3MF projects that
-carry a slicer's print settings. It is a ZIP holding `design.studio3`, each
-material as the preset JSON Cutline saves (`materials/NN.json`), and
-`manifest.json` (`format: cutline-2mf`, `version: 1`, the member list and
-the material to select). Send's Open… imports the design, adds the materials
-to the local presets and selects the named one. A material that matches one
-already here by name and settings is reused; otherwise it is saved as a
-personal preset, renamed "Name (file)" if the name is taken, so opening a
-package never changes a saved material. Factory links are dropped for the
-same reason. File → Save Design and Material as .2mf… writes the open
-Studio3 design with the material as it is set in Send, edits included;
-`cutline pack DESIGN.studio3 OUT.2mf --material NAME` writes one from the
-command line, and `cutline cut --from FILE.2mf` uses its material unless
-`--preset` is given.
-
-A design made in Cutline's Design travels as its project,
-`design.cutline.json`, so its layers keep their material, tool holder, cut
-order and overrides; every material a layer names is packed with it, and a
-package that lacks one is refused. Save Design and Material writes one when
-Send holds a design sent from Design, and `cutline pack DESIGN OUT.2mf`
-takes a Cutline design file. With a Studio3 document beside it the manifest
-stays `version: 1` and older releases open the Studio3 design, ignoring the
-project; a project alone is `version: 2`, which they refuse by version
-(2026-12-07). A StencilCraft document travels byte for byte as
-`design.stencilcraft`, alone, as `version: 3`, which releases before it refuse
-by version (2026-12-09); its layers' materials, holders and overrides are the
-ones Cutline wrote into the document. See [StencilCraft
-documents](stencilcraft-format.md). Opening a layered package sends by layer, each layer with its
-material under the name it was installed as; `cutline cut --from` does the
-same unless `--send-by` or `--group` is given. Line- and fill-colour group
-settings and the cutter are not carried yet.
-
-**PixScan photos** are straightened using the mat's bar pattern, whose
-geometry was read out of Studio (2026-11-20). The fit is refused if it is
-worse than 0.5 mm RMS. On synthetic photos items land within 0.5 mm, but no
-real photograph has been tried, and which physical mat each pattern belongs to
-is unknown.
+What Cutline reads and writes (SVG, DXF, PixScan photos, `.2mf` packages,
+Silhouette Studio and StencilCraft documents) is in
+[File formats](file-formats.md).
 
 ## Materials and presets
 

@@ -22,8 +22,8 @@ import os
 import pathlib
 import sys
 
-from . import (actions, bluetooth, config, debug_log, geometry, graphtec, job as job_mod, layout_presets, presets, regmarks,
-               template, testcut, tooling, toolpath, transport, verify)
+from . import (actions, bluetooth, config, debug_log, geometry, graphtec, job as job_mod, layout_presets,
+               linux_usb, presets, regmarks, template, testcut, tooling, toolpath, transport, verify)
 
 try:
     from rich.console import Console
@@ -108,12 +108,12 @@ def show_checks(j):
 
 
 def _mark_mm(limit):
-    """An argparse type: millimetres inside one of regmarks' mark limits."""
+    """An argparse type: millimeters inside one of regmarks' mark limits."""
     def parse(text):
         try:
             value = float(text)
         except ValueError:
-            raise argparse.ArgumentTypeError(f"{text!r} is not a number of millimetres") from None
+            raise argparse.ArgumentTypeError(f"{text!r} is not a number of millimeters") from None
         if not limit.allows(value):
             raise argparse.ArgumentTypeError(f"set the {limit.name} from {limit.range_text()}")
         return value
@@ -143,33 +143,31 @@ def common_layout_args(p, bundles=False):
     orient.add_argument("--landscape", dest="portrait", action="store_false")
     p.add_argument("--engine", default="scm", choices=("scm", "centered"),
                    help="which layout to match: Silhouette Card Maker's, or "
-                        "a grid centred on the whole sheet")
+                        "a grid centered on the whole sheet")
     p.add_argument("--mode", default=template.ROUNDED, choices=template.MODES,
                    help="rounded corners, square corners, or straight "
                         "cross-cuts for a corner punch")
     p.add_argument("--radius", type=float, default=None,
                    metavar="MM", help="corner radius (default: per card size)")
-    p.add_argument("--pattern", default=regmarks.THREE,
+    p.add_argument("--pattern", default=None,
                    choices=regmarks.PATTERNS,
                    help="three = every Cameo; four = Cameo 5 Alpha")
     p.add_argument("--mark-inset", type=_mark_mm(CLI_INSET), default=None, metavar="MM",
                    help="distance from the paper edge to the marks "
-                        f"(10 = standard, 3.5 = borderless; {CLI_INSET.range_text()}, "
-                        f"never cut-tested outside {CLI_INSET.previous_text()})")
+                        f"(10 = standard, 3.5 = borderless; {CLI_INSET.range_text()})")
     p.add_argument("--mark-insets", type=_mark_mm(CLI_INSET), nargs=4, default=None,
                    metavar=("LEFT", "TOP", "RIGHT", "BOTTOM"),
                    help="Studio's separate insets, in mm; replaces --mark-inset")
     p.add_argument("--mark-length", type=_mark_mm(regmarks.LENGTH), default=None, metavar="MM",
                    help=f"arm length, {regmarks.LENGTH.range_text()} (default: the longest that clears)")
     p.add_argument("--mark-thickness", type=_mark_mm(regmarks.THICKNESS), default=None, metavar="MM",
-                   help=f"line thickness, {regmarks.THICKNESS.range_text()}; "
-                        f"never cut-tested outside {regmarks.THICKNESS.previous_text()}")
+                   help=f"line thickness, {regmarks.THICKNESS.range_text()}")
     p.add_argument("--mark-square", type=_mark_mm(regmarks.SQUARE), default=None, metavar="MM",
-                   help=f"the top-left square's side, {regmarks.SQUARE.range_text()} "
-                        f"(default {regmarks.SQUARE_MM:g}; StencilCraft prints 6, never cut-tested)")
+                   help=f"size of the top-left square mark, {regmarks.SQUARE.range_text()} "
+                        f"(default {regmarks.SQUARE_MM:g})")
     p.add_argument("--mark-anchor", choices=regmarks.ANCHORS, default=None,
-                   help="where each L mark's inset point is: its centre lines (Card Maker, the default) "
-                        "or its outer edge (StencilCraft; never cut-tested)")
+                   help="which part of each L mark sits at the inset: its center lines (the default) "
+                        "or its outer edge")
     p.add_argument("--bleed", type=float, default=0.0, metavar="MM",
                    help="bleed around each card, for the collision check")
     p.add_argument("--from", dest="source", metavar="FILE",
@@ -178,19 +176,19 @@ def common_layout_args(p, bundles=False):
     p.add_argument("--svg-page", type=int, metavar="N",
                    help="select a page in an Inkscape SVG (starting at 1)")
     p.add_argument("--kerf", action="append", default=[], metavar="[HOLDER:]MM",
-                   help="compensate cut shapes for this kerf, over whatever the blade or the document says: "
-                        "for both tool holders, or for one as in 2:0.3. 0 is no compensation")
+                   help="kerf to compensate cut shapes for, for both tool holders or for one as in 2:0.3; "
+                        "replaces the blade's and the document's. 0 is none")
     p.add_argument("--blade", action="append", default=[], metavar="[HOLDER:]BLADE",
-                   help="the blade in a tool holder, to cut with the kerf saved for it: "
+                   help="the blade in a tool holder, which brings the kerf saved for it: "
                         + ", ".join(tooling.BLADE_TYPES))
     p.add_argument("--apply-kerf", nargs="?", type=float, const=DOCUMENT_KERF, default=None, metavar="MM",
-                   help="--kerf MM for both holders; with no width, a StencilCraft document's own kerf "
-                        "even when the document does not say it applies")
+                   help="--kerf MM for both holders; with no width, a StencilCraft document's own kerf, "
+                        "even when the document does not apply it")
     p.add_argument("--kerf-join", choices=("miter", "round", "bevel"), help="corner join for the kerf")
     p.add_argument("--kerf-limit", type=float, metavar="N", help="miter corner limit for the kerf (default 4)")
-    p.add_argument("--color", "--colour", dest="colour", metavar="COLOUR",
-                   help="cut only the paths with this stroke colour, the "
-                        "way Studio selects by line colour (e.g. red, "
+    p.add_argument("--color", dest="color", metavar="COLOR",
+                   help="cut only the paths with this stroke color, the "
+                        "way Studio selects by line color (e.g. red, "
                         "#ff0000)")
     p.add_argument("--weed-border-mm", type=float, default=0.0, metavar="MM",
                    help="padding for a Weed Border around imported paths")
@@ -227,15 +225,17 @@ def advanced_cut_args(p):
     p.add_argument("--holder", type=int, choices=(1, 2))
     p.add_argument("--acceleration", type=int, choices=range(-1, 4), help="-1 uses the automatic TJ sequence")
     p.add_argument("--blade-diameter-mm", type=float, choices=[i / 20 for i in range(47)], metavar="MM")
-    p.add_argument("--lift-head", action=argparse.BooleanOptionalAction, default=None)
-    p.add_argument("--line-segment-overcut", "--sharpen-corners", dest="sharpen_corners",
+    p.add_argument("--line-segment-overcut", "--lift-head", dest="lift_head",
                    action=argparse.BooleanOptionalAction, default=None,
-                   help="lift and overcut sharp corners")
+                   help="lift the blade at sharp corners")
+    p.add_argument("--point-overcut", "--sharpen-corners", dest="sharpen_corners",
+                   action=argparse.BooleanOptionalAction, default=None,
+                   help="send Start and End Point Overcut to the cutter")
     p.add_argument("--track-enhancing", action=argparse.BooleanOptionalAction, default=None,
                    help="run the rollers before registration or cutting")
     for flag in ("--corner-start-mm", "--corner-end-mm"):
         p.add_argument(flag, type=float, choices=[i / 10 for i in range(10)], metavar="MM",
-                       help="line segment extension from 0 to 0.9 mm")
+                       help="point overcut from 0 to 0.9 mm")
 
     p.add_argument("--path-order", choices=toolpath.PATH_ORDERS,
                    help="no sort, maximize speed, or minimize roller movement")
@@ -249,6 +249,8 @@ def advanced_cut_args(p):
                    help="reverse the direction on every second pass")
     p.add_argument("--overcut-mm", type=float, metavar="MM",
                    help="seam overcut on closed contours")
+    p.add_argument("--software-overcut", action=argparse.BooleanOptionalAction, default=None,
+                   help="start and end each closed cut 0.1 mm past its starting point (on by default)")
     p.add_argument("--light-passes", type=int, metavar="N",
                    help="cut the first N of --passes at --light-force/--light-speed, the rest at full settings")
     p.add_argument("--light-force", type=int, metavar="F", help="force for the light first passes")
@@ -259,7 +261,7 @@ def advanced_settings(args):
     options = {key: getattr(args, key) for key in
                ("holder", "acceleration", "blade_diameter_mm", "lift_head",
                 "sharpen_corners", "corner_start_mm", "corner_end_mm", "path_order",
-                "pass_order", "alternate_direction", "overcut_mm", "interior_first",
+                "pass_order", "alternate_direction", "overcut_mm", "software_overcut", "interior_first",
                 "delicate_media", "track_enhancing", "light_passes", "light_force", "light_speed")
                if getattr(args, key, None) is not None}
     if options.get("acceleration") == -1:
@@ -356,9 +358,11 @@ def holder_kerf(args, source, imported):
 
 
 def build_from_args(args, matched=None, bundle_row=None) -> job_mod.Job:
+    project = None
     imported = matched.artwork(bundle_row) if matched else None
-    send_mode = getattr(args, "send_by", "simple")
-    if send_mode != "simple" and getattr(args, "colour", None):
+    explicit_mode = getattr(args, "send_by", None)
+    send_mode = explicit_mode or "simple"
+    if send_mode != "simple" and getattr(args, "color", None):
         fail("--color is available in Simple mode. Assign groups with --group in Line mode.")
     assignments = tuple(actions.parse_assignment(value) for value in getattr(args, "group", ()))
     source = getattr(args, "source", None)
@@ -367,38 +371,46 @@ def build_from_args(args, matched=None, bundle_row=None) -> job_mod.Job:
         fail("--svg-page requires --from an Inkscape SVG.")
     if source and matched is None:
         from . import importer
+        from . import twomf
         try:
-            imported = importer.load(source, page=svg_page)
-        except (importer.ImportError_, OSError) as exc:
+            package = twomf.read(source) if pathlib.Path(source).suffix.lower() == ".2mf" else None
+            imported = importer.package_artwork(source, package) if package else importer.load(source, page=svg_page)
+        except (importer.ImportError_, twomf.TwoMFError, OSError) as exc:
             fail(str(exc))
-        colour = getattr(args, "colour", None)
-        if colour:
+        color = getattr(args, "color", None)
+        if color:
             try:
-                imported = imported.only(colour)
+                imported = imported.only(color)
             except importer.ImportError_ as exc:
                 fail(str(exc))
         say(f"Imported {pathlib.Path(source).name}: {imported.describe()}",
             style="bold")
-        if colour:
-            say(f"  only stroke {colour}", style="dim")
+        if color:
+            say(f"  only stroke {color}", style="dim")
         for w in imported.warnings:
             warn(w)
-        if pathlib.Path(source).suffix.lower() == ".2mf":
-            from . import editor_model, twomf
+        if package:
+            from . import editor_model
             try:
-                package = twomf.read(source)
                 layered = package.project is not None and bool(package.project.layers)
                 # A --preset given for a package without layers leaves the local materials as they are.
                 names = (twomf.install_all(package, getattr(args, "cutter", None) or presets.DEFAULT_CUTTER,
                                            pathlib.Path(source).stem)
-                         if layered or not getattr(args, "preset", None) else {})
+                         if layered or package.send or not getattr(args, "preset", None) else {})
             except (twomf.TwoMFError, OSError) as exc:
                 fail(str(exc))
             if not getattr(args, "preset", None):
                 args.preset = names[package.selected]
                 say(f"  material from the package: {args.preset}", style="dim")
             project = twomf.project_for(package, names)
-            if project is not None and project.layers and send_mode == "simple" and not assignments:
+            use_saved = explicit_mode is None and not assignments and not color
+            if use_saved and (saved := twomf.send_rows(package, names)) is not None:
+                send_mode, rows = saved
+                overrides = editor_model.send_overrides(project, imported) if project and send_mode == "layer" else {}
+                assignments = tuple(actions.Assignment(key, preset, holder, overrides.get(key, ()))
+                                    for key, (on, preset, holder, _) in sorted(rows.items(), key=lambda kv: kv[1][3])
+                                    if on)
+            elif use_saved and project is not None and project.layers:
                 # The package's layers send as Design set them, unless --send-by or --group says otherwise.
                 defaults = editor_model.send_defaults(project, imported)
                 overrides = editor_model.send_overrides(project, imported)
@@ -422,10 +434,10 @@ def build_from_args(args, matched=None, bundle_row=None) -> job_mod.Job:
         portrait=config.DEFAULT_PORTRAIT if args.portrait is None else args.portrait,
         engine=args.engine,
         preset_name=getattr(args, "preset", None) or config.DEFAULT_PRESET,
-        cutter=getattr(args, "cutter", None) or "Silhouette Cameo 4",
+        cutter=getattr(args, "cutter", None) or presets.DEFAULT_CUTTER,
         mode=args.mode, radius_mm=args.radius,
         mark_inset_mm=args.mark_inset, mark_insets_mm=args.mark_insets, mark_length_mm=args.mark_length,
-        mark_thickness_mm=args.mark_thickness, pattern=args.pattern,
+        mark_thickness_mm=args.mark_thickness, pattern=args.pattern or regmarks.THREE,
         mark_square_mm=getattr(args, "mark_square", None), mark_anchor=getattr(args, "mark_anchor", None),
         passes=getattr(args, "passes", None),
         force=getattr(args, "force", None),
@@ -435,7 +447,19 @@ def build_from_args(args, matched=None, bundle_row=None) -> job_mod.Job:
         auto_search=not getattr(args, "manual_registration", False),
         skip=tuple(getattr(args, "skip", []) or ()),
     )
-    if imported and (imported.studio3_page or imported.sheet_marks is not None):
+    if project is not None:
+        if options["mat"] == "auto":
+            options["mat"] = project.mat
+        marks = project.registration
+        options["registration"] = options["registration"] and marks is not None
+        if marks is not None:
+            for key in ("inset_mm", "length_mm", "thickness_mm"):
+                if options["mark_" + key] is None:
+                    options["mark_" + key] = getattr(marks, key)
+            if args.mark_insets is None and args.mark_inset is None:
+                options["mark_insets_mm"] = marks.insets_mm
+            options["pattern"] = args.pattern or marks.pattern
+    if imported and (imported.studio3_page or imported.use_document_page or imported.sheet_marks is not None):
         if args.sheet is None and args.portrait is None:
             options["use_document_page"] = True
         elif (paper := geometry.match_sheet(imported.page_size_mm)) is not None:
@@ -630,9 +654,9 @@ def cmd_print_settings(args):
         f"landscape\n")
     say("  Layout")
     say(f"    Page size            {sheet_name}")
-    say(f"    Orientation          Landscape")
-    say(f"    Card size            MTG (63 x 88 mm)")
-    say(f"    Card rotation        Upright")
+    say("    Orientation          Landscape")
+    say("    Card size            MTG (63 x 88 mm)")
+    say("    Card rotation        Upright")
     say(f"    Bleed                {s.bleed_mm:g} mm")
     say(f"    Gap                  {s.gap_mm:g} mm")
     say(f"    Margin               {s.margin_mm:g} mm")
@@ -641,7 +665,7 @@ def cmd_print_settings(args):
     say(f"    Corner radius        {s.corner_radius_mm:g} mm")
     say("\n  Registration marks")
     m = config.CARD_SHEET_MARKS
-    say(f"      Registration marks   on")
+    say("      Registration marks   on")
     say(f"      Mark pattern         {m['regPattern']} marks")
     say(f"      Mark inset           {m['regInset']} mm")
     say(f"      Mark arm length      {m['regLen']} "
@@ -651,7 +675,7 @@ def cmd_print_settings(args):
         "measure a printed ruler and test alignment with a pen to check "
         "physical output.", style="dim")
 
-    say(f"\nThen cut with:", style="bold")
+    say("\nThen cut with:", style="bold")
     say(f"  cutline template --layout-preset {layout_slug}")
     say(f"  cutline check-sheet yoursheet.pdf --layout-preset {layout_slug}")
     say(f"  cutline cut --layout-preset {layout_slug}")
@@ -660,7 +684,7 @@ def cmd_print_settings(args):
     say(f"\nThese place every card within {worst:.3f} mm of where "
         f"Silhouette Card Maker\nwould put it, which is the rounding "
         f"difference between its integer-pixel\nlayout and a "
-        f"centred grid in floating point.", style="dim")
+        f"centered grid in floating point.", style="dim")
 
     mk = regmarks.for_grid(pp, inset_mm=m["regInset"],
                            length_mm=matched['mark_length_mm'],
@@ -696,9 +720,9 @@ def cmd_import(args):
     if group_mode := getattr(args, "list_groups", None):
         for key, paths in actions.group_paths(im.paths, group_mode).items():
             say(f"  {actions.SEND_MODES[group_mode]} group {key} ({len(paths)} paths)")
-    cols = im.colours()
+    cols = im.colors()
     if cols:
-        say("  colours:       "
+        say("  colors:       "
             + ", ".join(f"{c} ({n})" for c, n in cols.items()))
         if len(cols) > 1:
             say("                 cut one with --color "
@@ -713,11 +737,10 @@ def cmd_import(args):
     if args.verbose:
         say()
         for i, p in enumerate(im.paths):
-            xs = [x for x, _ in p.points]
-            ys = [y for _, y in p.points]
+            box = geometry.Rect.around(p.points)
             say(f"  {i:3}  {p.label:11} {len(p.points):4} pts  "
-                f"{max(xs) - min(xs):7.2f} x {max(ys) - min(ys):7.2f} mm  "
-                f"at ({min(xs):7.2f}, {min(ys):7.2f})"
+                f"{box.w:7.2f} x {box.h:7.2f} mm  "
+                f"at ({box.x:7.2f}, {box.y:7.2f})"
                 f"{'  closed' if p.closed else ''}")
     say("\nCut it with:  cutline cut --from "
         f"{pathlib.Path(args.file).name} --dry-run", style="dim")
@@ -773,7 +796,7 @@ def cmd_check_sheet(args):
     for pr in problems:
         say(f"  {pr}", style="bold red")
     say("\nThis measures where the ink is, not whether the sensor can read "
-        "it. A mark\nthat is grey, or printed over dark art, can pass here "
+        "it. A mark\nthat is gray, or printed over dark art, can pass here "
         "and still be missed.", style="dim")
     return 1
 
@@ -831,11 +854,11 @@ def cmd_testcut(args):
 
 
 def _testcut(args, link, options):
-    device = graphtec.device_by_name(args.cutter or "Silhouette Cameo 4")
-    base = dataclasses.replace(presets.get(args.preset or config.DEFAULT_PRESET, device.name).cut_settings(), **advanced_settings(args))
-    sheet = geometry.sheet(args.sheet)
-    w, h = sheet.size(portrait=not args.landscape)
     try:
+        device = graphtec.device_by_name(args.cutter or presets.DEFAULT_CUTTER)
+        preset = presets.get(args.preset or config.DEFAULT_PRESET, device.name)
+        base = dataclasses.replace(preset.cut_settings(), **advanced_settings(args))
+        w, h = geometry.sheet(args.sheet).size(portrait=not args.landscape)
         ts = testcut.build(
             device, base, forces=args.force, speeds=args.speed,
             passes=args.passes, depths=args.depth, size_mm=args.size,
@@ -868,7 +891,7 @@ def _testcut(args, link, options):
         proof = folder / "testcut-map.svg"
         testcut.write_proof(proof, ts, w, h)
         say(f"\nmap    {proof}", style="bold green")
-        say("The map is labelled, so it is not a cut file.", style="dim")
+        say("The map is labeled, so it is not a cut file.", style="dim")
 
     if args.dump:
         dump = pathlib.Path(args.dump)
@@ -889,10 +912,11 @@ def _testcut(args, link, options):
         if cutter.can_read:
             state = cutter.status()
             say(f"\nCutter reports: {state}")
-            if state != "ready":
-                fail(f"The cutter is not ready ({state}).")
+            reason = transport.not_ready_reason(state)
+            if reason:
+                fail(reason)
         if not args.yes and not ask_yes("\nCut the test sheet now?", "n"):
-            say("Cancelled.")
+            say("Canceled.")
             return 0
         try:
             # Keep the link until the cutter has finished, as the windows do: let go behind the
@@ -1000,7 +1024,7 @@ def _calibration_sheet_size(args):
 
 
 def _calibration_options(args):
-    options = dict(cutter=args.cutter or "Silhouette Cameo 4", preset_name=args.preset or config.DEFAULT_PRESET,
+    options = dict(cutter=args.cutter or presets.DEFAULT_CUTTER, preset_name=args.preset or config.DEFAULT_PRESET,
                    force=getattr(args, "force", None), speed=getattr(args, "speed", None),
                    passes=getattr(args, "passes", None), blade_options=advanced_settings(args),
                    mat=args.mat, end_position=args.end_position, end_feed_mm=args.feed_mm)
@@ -1056,11 +1080,11 @@ def _send_calibration_job(args, plan, prompt):
             if errors:
                 fail(errors[0])
             if cutter.can_read:
-                state = cutter.status()
-                if state != "ready":
-                    fail(f"The cutter is not ready ({state}).")
+                reason = transport.not_ready_reason(cutter.status())
+                if reason:
+                    fail(reason)
             if not args.yes and not ask_yes(f"\n{prompt}", "n"):
-                say("Cancelled.")
+                say("Canceled.")
                 return 0
             try:
                 sent = cutter.run(plan.steps, log=lambda m: say("  " + m), wait_done=cutter.can_read)
@@ -1137,7 +1161,7 @@ def _calibrate_write(args):
             say(f"\nDry run: would send {', '.join(target.commands())}.", style="bold")
             return 0
         if not args.yes and not ask_yes("\nStore this in the cutter?", "n"):
-            say("Cancelled.")
+            say("Canceled.")
             return 0
         try:
             got = calibration.write(cutter, target)
@@ -1159,7 +1183,7 @@ def cmd_materials(args):
         fail(str(exc))
     say("\nSilhouette's own material settings", style="bold")
     say("from Studio's condition.csv. Force and speed are machine indices; "
-        "depth is\nmillimetres of blade extension, which is the AutoBlade "
+        "depth is\nmillimeters of blade extension, which is the AutoBlade "
         "index divided by ten.", style="dim")
     say()
     say(f"  {'material':34} {'force':>5} {'speed':>5} {'pass':>4} "
@@ -1279,6 +1303,27 @@ def cmd_status(args):
 # cut
 # --------------------------------------------------------------------------
 
+def _resume_on_enter():
+    """Pause and Resume for a layer's Pause after cutting: Enter resumes, end of input cancels. The run
+    loop has already logged why it stopped."""
+    import threading
+
+    def changed():
+        if control.state == "paused":
+            threading.Thread(target=wait, daemon=True).start()
+
+    def wait():
+        try:
+            input("  Press Enter to resume. ")
+        except EOFError:
+            control.cancel()
+            return
+        control.toggle_pause()
+
+    control = transport.CutControl(changed)
+    return control
+
+
 def cmd_cut(args):
     with cut_connection(args) as (link, options):
         return _cut(args, link, options)
@@ -1353,24 +1398,20 @@ def _cut(args, link, options):
             except transport.TransportError as exc:
                 fail(str(exc))
             say(f"\nCutter reports: {state}")
-            if state == "unloaded":
-                fail("The cutter says no media is loaded. Load the mat and "
-                     "the sheet first.")
-            elif state == "moving":
-                fail("The cutter is busy.")
-            elif state != "ready":
-                fail(f"The cutter is not ready ({state}).")
+            reason = transport.not_ready_reason(state)
+            if reason:
+                fail(reason)
         if j.registration and not j.auto_search:
             say("\nPosition the cutter head over the first mark before starting the scan.")
         prompt = "Register and cut now?" if j.registration else "Cut now?"
         if not args.yes and not ask_yes(f"\n{prompt}", "n"):
-            say("Cancelled. Nothing cut.")
+            say("Canceled. Nothing cut.")
             return 0
         say("\nRunning...", style="bold")
+        plan = _plan(j)
         try:
-            sent = t.run(
-                _plan(j),
-                log=lambda m: say("  " + m), wait_done=args.wait_done or t.can_read)
+            sent = t.run(plan, log=lambda m: say("  " + m), wait_done=args.wait_done or t.can_read,
+                         control=_resume_on_enter() if any(step.kind == "pause" for step in plan) else None)
         except transport.RegistrationFailed as exc:
             notes = j.registration_notes(report, matched.near_marks(row) if matched else None)
             notes.append("Check that the printed front is at 100% scale and all marks are visible.")
@@ -1405,12 +1446,28 @@ def cmd_pack(args):
         chosen = [presets.get(name, cutter) for name in args.material] + twomf.layer_materials(project, cutter)
         if not chosen:
             fail("Name a material with --material, or give the design's layers materials.")
-        twomf.write(args.output, studio3, chosen, chosen[0].name, project)
+        twomf.write(args.output, studio3, chosen, chosen[0].name, project, cutter=cutter)
     except KeyError as exc:
         fail(exc.args[0])
     except (OSError, ValueError) as exc:
         fail(str(exc))
     say(f"Wrote {args.output} with {', '.join(dict.fromkeys(preset.name for preset in chosen))}.")
+    return 0
+
+
+def cmd_export_studio3(args):
+    from . import editor_model, studio3_export
+    if not args.output.lower().endswith(".studio3"):
+        fail("Name the output file .studio3.")
+    try:
+        project = editor_model.load_project(pathlib.Path(args.design))
+        data, notes = studio3_export.document(project)
+        studio3_export.save(args.output, data)
+    except (OSError, ValueError) as exc:
+        fail(str(exc))
+    say(f"Wrote {args.output}.")
+    for note in notes:
+        say(f"  {note}", style="dim")
     return 0
 
 
@@ -1493,6 +1550,29 @@ def cmd_debug_log(args):
     saved = debug_log.save_report(args.out, extra={"Frontend": "cli"})
     say(f"Debug log saved to {saved}", style="bold green")
     return 0
+
+
+def cmd_setup_usb(args):
+    if args.print_rules:
+        sys.stdout.write(linux_usb.udev_rules_text())
+        return 0
+    if args.print_command:
+        print(linux_usb.manual_setup_command())
+        return 0
+    method = "pkexec" if args.gui else "sudo"
+    if linux_usb.in_flatpak():
+        say(linux_usb.MANUAL_DIALOG_BODY, style="yellow")
+        print()
+        print(linux_usb.manual_setup_command())
+        return 1
+    result = linux_usb.install_udev_rules(method=method)
+    if result.status == "installed":
+        say(result.message, style="bold green")
+        return 0
+    if result.status == "canceled":
+        say(result.message, style="yellow")
+        return 1
+    fail(result.message)
 
 
 def cmd_gui(args):
@@ -1613,7 +1693,7 @@ def main(argv=None):
                     help="scan for marks first; off by default, because a "
                          "settings test should use a blank offcut")
     connection_args(tc)
-    tc.add_argument("--out", help="also write a labelled map SVG here")
+    tc.add_argument("--out", help="also write a labeled map SVG here")
     tc.add_argument("--dump", metavar="PATH")
     tc.add_argument("--dry-run", action="store_true")
     tc.add_argument("-y", "--yes", action="store_true")
@@ -1626,7 +1706,7 @@ def main(argv=None):
     cal.add_argument("--clear", action="store_true")
     cal.set_defaults(func=cmd_calibrate, cal_action=None)
     machine = cal.add_subparsers(dest="cal_action", metavar="STEP",
-                                 help="machine calibration stored in the cutter, as Studio does it")
+                                 help="calibration stored in the cutter")
 
     def sheet_args(mp, separation=False):
         mp.add_argument("--sheet", default=config.DEFAULT_SHEET, choices=sorted(geometry.SHEETS))
@@ -1660,7 +1740,7 @@ def main(argv=None):
     mp = machine.add_parser("distance-cut", help="cut Studio's A-B and 1-2 test lines")
     sheet_args(mp, separation=True)
     connection_args(mp)
-    mp.add_argument("--out", help="also write a labelled map SVG here")
+    mp.add_argument("--out", help="also write a labeled map SVG here")
     mp.add_argument("--dump", metavar="PATH")
     mp.add_argument("--dry-run", action="store_true")
     mp.add_argument("-y", "--yes", action="store_true")
@@ -1679,6 +1759,11 @@ def main(argv=None):
     link_args(mp)
     mp = machine.add_parser("reset", help="set the cutter's calibration back to zero")
     link_args(mp)
+
+    es = sub.add_parser("export-studio3", help="save a Cutline design as a Silhouette Studio .studio3 file")
+    es.add_argument("design", help="the Cutline design (.scc-template)")
+    es.add_argument("output", help="the .studio3 file to write")
+    es.set_defaults(func=cmd_export_studio3)
 
     pk = sub.add_parser("pack", help="save a design and its materials as one .2mf file")
     pk.add_argument("design", help="the .studio3 or .stencilcraft design, or a Cutline design whose layers carry "
@@ -1720,7 +1805,7 @@ def main(argv=None):
     c = sub.add_parser("cut", help="register and cut")
     common_layout_args(c, bundles=True)
     common_cut_args(c)
-    c.add_argument("--send-by", choices=actions.SEND_MODES, default="simple",
+    c.add_argument("--send-by", choices=actions.SEND_MODES, default=None,
                    help="send everything together or group by line color, fill color, or layer")
     c.add_argument("--group", action="append", default=[], metavar="GROUP=PRESET",
                    help="enable a group in send order. Use GROUP=2:PRESET for holder 2, and end with "
@@ -1751,6 +1836,12 @@ def main(argv=None):
     dl.add_argument("--out", metavar="PATH", help="write the report to this file")
     dl.add_argument("--stdout", action="store_true", help="print the report to standard output")
     dl.set_defaults(func=cmd_debug_log)
+
+    usb_setup = sub.add_parser("setup-usb", help="install Linux USB permission (udev) rules for Silhouette cutters")
+    usb_setup.add_argument("--print-rules", action="store_true", help="print the udev rules and exit")
+    usb_setup.add_argument("--print-command", action="store_true", help="print the manual setup command and exit")
+    usb_setup.add_argument("--gui", action="store_true", help="prompt for administrator permission via pkexec")
+    usb_setup.set_defaults(func=cmd_setup_usb)
 
     lib = sub.add_parser("library", help="offline design library")
     lib_subs = lib.add_subparsers(dest="lib_action")

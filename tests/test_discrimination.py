@@ -19,8 +19,8 @@ import io
 import unittest
 from unittest import mock
 
-from cutline import (actions, ble, calibration, config, corner_test, design_tools, importer, materials, pixscan, cutters, editor_model, graphtec, job, regmarks, rfcomm, sheet,
-                         starting_guide, stencilcraft, sticker_print, testcut, tooling, transport, verify)
+from cutline import (actions, presets, ble, calibration, config, corner_test, design_tools, importer, materials, pixscan, cutters, editor_model, graphtec, job, regmarks, rfcomm, sheet,
+                         starting_guide, stencilcraft, sticker_print, testcut, tooling, transport, twomf, studio3_export, verify)
 
 
 def _run(class_paths):
@@ -57,6 +57,10 @@ def spend_past_the_cap(budget, count):
 
 
 CASES = (
+    (presets, "predates_software_overcut", lambda *a, **k: False, "older presets never get the Software Overcut notice",
+     ["tests.test_guards.TestSoftwareOvercutNoticeForOlderPresets"]),
+    (presets, "predates_software_overcut", lambda *a, **k: True, "every preset gets the Software Overcut notice",
+     ["tests.test_guards.TestSoftwareOvercutNoticeForOlderPresets"]),
     (calibration, "value_errors", lambda *a: [], "machine calibration range always allows",
      ["tests.test_guards.TestMachineCalibrationGuards"]),
     (calibration, "value_errors", lambda *a: ["out of range"], "machine calibration range always refuses",
@@ -98,16 +102,20 @@ CASES = (
      ["tests.test_guards.TestInstalledTools"]),
     (graphtec.Device, "supports_holder", lambda *a: False, "every holder refused",
      ["tests.test_guards.TestInstalledTools"]),
+    (transport, "pause_refusal", lambda *a: "", "a planned pause always allowed without Resume",
+     ["tests.test_guards.TestLayerPauseNeedsControl"]),
+    (transport, "pause_refusal", lambda *a: "refused", "every job refused as if it paused",
+     ["tests.test_guards.TestLayerPauseNeedsControl"]),
     (transport, "check_autoblade", lambda codes: None, "depth always allowed",
      ["tests.test_guards.TestInstalledTools"]),
     (transport, "check_autoblade", refuse_depth, "depth always refused",
      ["tests.test_guards.TestInstalledTools"]),
     (job, "inkscape_registration_errors", lambda *a: [],
      "Inkscape registration always allows",
-     ["tests.test_inkscape_import.TestInkscapeImport"]),
+     ["tests.test_inkscape_import.TestInkscapeImport", "tests.test_guards.TestStudio3MarkRefusals"]),
     (job, "inkscape_registration_errors", lambda *a: ["blocked"],
      "Inkscape registration always refuses",
-     ["tests.test_inkscape_import.TestInkscapeImport"]),
+     ["tests.test_inkscape_import.TestInkscapeImport", "tests.test_guards.TestStudio3MarkRefusals"]),
     (job, "imported_page_errors", lambda *a: [],
      "SVG page guard always allows", ["tests.test_imported_page.ImportedPage"]),
     (job, "imported_page_errors", lambda *a: ["SVG page mismatch"],
@@ -123,10 +131,10 @@ CASES = (
      "off_sheet reports everything off the sheet",
      ["tests.test_regmarks.TestClearance"]),
     (regmarks, "untested_warning", lambda *a, **k: "",
-     "the never-cut-tested mark warning never fires",
+     "the untested-marks warning never fires",
      ["tests.test_guards.TestUntestedMarkGeometry"]),
-    (regmarks, "untested_warning", lambda *a, **k: "Registration marks Cutline has never cut-tested: x",
-     "the never-cut-tested mark warning fires for every sheet",
+    (regmarks, "untested_warning", lambda *a, **k: "These registration marks have not been tested on a cutter: x",
+     "the untested-marks warning fires for every sheet",
      ["tests.test_guards.TestUntestedMarkGeometry"]),
     (regmarks.Limit, "allows", lambda *a: True, "every mark value is within the limits",
      ["tests.test_guards.TestMarkLimitRefusal"]),
@@ -209,7 +217,7 @@ CASES += tuple(
      [f"tests.test_send.TestStudioMediaControls.{test}"])
     for label, test in (
         ("active cutter settings", "test_active_cutter_settings_detect_corrupted_wire_values"),
-        ("line segment overcut", "test_line_segment_overcut_uses_holder_and_disables_on_pen"),
+        ("point overcut", "test_line_segment_overcut_uses_holder_and_disables_on_pen"),
         ("track enhancing", "test_track_enhancing_has_one_waited_roller_step_before_registration"),
         ("feed position", "test_feed_distance_is_added_to_the_farthest_cut_and_verified"),
     )
@@ -243,7 +251,7 @@ CASES += tuple(
     (pixscan, "check_fit", stub, description,
      ["tests.test_pixscan.TestFitGuard",
       "tests.test_pixscan.TestStraightening.test_markers_no_perspective_explains_are_refused",
-      "tests.test_pixscan.TestStraightening.test_each_mat_is_recognised_and_straightened_to_true_size"])
+      "tests.test_pixscan.TestStraightening.test_each_mat_is_recognized_and_straightened_to_true_size"])
     for stub, description in ((lambda *a: None, "every PixScan fit accepted"),
                               (lambda *a: "refused", "every PixScan fit refused"))
 )
@@ -326,6 +334,10 @@ CASES += (
      ["tests.test_guards.TestLockedObjectGuard"]),
     (editor_model, "has_locked", lambda *_: True, "locked object guard always blocks edits",
      ["tests.test_guards.TestLockedObjectGuard"]),
+    (editor_model, "layer_refusal", lambda *_: None, "layer drop guard always allows",
+     ["tests.test_guards.TestLayerDropGuard"]),
+    (editor_model, "layer_refusal", lambda _project, name: f"{name} is locked.", "layer drop guard always refuses",
+     ["tests.test_guards.TestLayerDropGuard"]),
     (importer, "_UNSAFE_XML_DTD", type("_Never", (), {"search": staticmethod(lambda _s: None)})(),
      "SVG XML DTD guard never rejects",
      ["tests.test_guards.TestPhase2SecurityAndStabilityGuards.test_svg_entity_declarations_and_exponential_use_clones_are_refused"]),
@@ -338,6 +350,24 @@ CASES += (
     (materials.Material, "autoblade_depth", property(lambda self: None),
      "blade material never emits AutoBlade depth",
      ["tests.test_templates.TestPresets.test_the_vendor_presets_match_the_vendor_file"]),
+    (twomf, "_installed_copy", lambda preset, name: __import__("dataclasses").replace(preset, name=name),
+     "package material keeps the origin it claims",
+     ["tests.test_guards.TestPackageMaterialProvenance"]),
+    (twomf, "_installed_copy", lambda preset, name: (_ for _ in ()).throw(twomf.TwoMFError("refused")),
+     "package material is always refused",
+     ["tests.test_guards.TestPackageMaterialProvenance"]),
+    (studio3_export, "shape_problem", lambda *_: None, ".studio3 export never refuses an object",
+     ["tests.test_guards.TestStudio3ExportRefusals"]),
+    (studio3_export, "shape_problem", lambda *_: "refused", ".studio3 export refuses every object",
+     ["tests.test_guards.TestStudio3ExportRefusals"]),
+    (studio3_export, "mat_name", lambda _p: "12x12", ".studio3 export takes any mat",
+     ["tests.test_guards.TestStudio3ExportRefusals"]),
+    (studio3_export, "mat_name", lambda _p: (_ for _ in ()).throw(studio3_export.ExportError("no mat")),
+     ".studio3 export refuses every mat", ["tests.test_guards.TestStudio3ExportRefusals"]),
+    (twomf, "_in_range", lambda *_: True, ".2mf takes any material value",
+     ["tests.test_guards.TestPackageMaterialRanges"]),
+    (twomf, "_in_range", lambda *_: False, ".2mf refuses every material value",
+     ["tests.test_guards.TestPackageMaterialRanges"]),
     (ble, "_is_not_supported_error", lambda _exc: False,
      "BLE not-supported fallback never triggers",
      ["tests.test_ble.TestBle"]),

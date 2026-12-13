@@ -5,15 +5,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 import datetime
 import json
-import os
 from pathlib import Path
 import re
 import shutil
-import tempfile
 from typing import Sequence
 import zipfile
 
-from . import config, editor_model
+from . import config, editor_model, files
 
 MAX_IMPORT_ENTRIES = 1_000
 MAX_ENTRY_BYTES = 25 * 1024 * 1024
@@ -51,6 +49,11 @@ def _sanitize_name(name: str) -> str:
 def _slug(name: str) -> str:
     slug = re.sub(r'[^a-zA-Z0-9_\-]+', '-', name.lower().strip()).strip('-')
     return slug[:40] or "design"
+
+
+def parse_tags(text: str) -> list[str]:
+    """Tags typed as a comma-separated list."""
+    return [tag.strip() for tag in text.split(",") if tag.strip()]
 
 
 def save_to_library(
@@ -93,17 +96,7 @@ def save_to_library(
         **editor_model.project_document(project),
     }
 
-    content = json.dumps(data, indent=2, allow_nan=False) + "\n"
-    tmp_path = None
-    try:
-        with tempfile.NamedTemporaryFile(dir=folder, delete=False, mode="w", encoding="utf-8") as f:
-            tmp_path = Path(f.name)
-            f.write(content)
-        tmp_path.replace(target)
-    finally:
-        if tmp_path is not None:
-            tmp_path.unlink(missing_ok=True)
-    return target
+    return files.write(target, json.dumps(data, indent=2, allow_nan=False) + "\n")
 
 
 def list_entries(
@@ -146,7 +139,7 @@ def list_entries(
                 height=float(page[1]),
                 file_path=path,
             ))
-        except (OSError, ValueError, TypeError):
+        except (OSError, ValueError, TypeError, LookupError):
             continue
 
     return sorted(results, key=lambda e: (e.modified, e.name), reverse=True)
@@ -217,17 +210,9 @@ def export_library(
     folder = library_dir(directory)
     archive_path = Path(archive_path).resolve()
     archive_path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = None
-    try:
-        with tempfile.NamedTemporaryFile(dir=archive_path.parent, suffix=".tmp", delete=False) as tmp:
-            tmp_path = Path(tmp.name)
-        with zipfile.ZipFile(tmp_path, "w", zipfile.ZIP_DEFLATED) as zf:
-            for path in sorted(folder.glob("*.json")):
-                zf.write(path, arcname=path.name)
-        tmp_path.replace(archive_path)
-    finally:
-        if tmp_path is not None:
-            tmp_path.unlink(missing_ok=True)
+    with files.replacing(archive_path) as temporary, zipfile.ZipFile(temporary, "w", zipfile.ZIP_DEFLATED) as zf:
+        for path in sorted(folder.glob("*.json")):
+            zf.write(path, arcname=path.name)
     return archive_path
 
 
@@ -269,24 +254,32 @@ def import_library(
                         continue
                 except (json.JSONDecodeError, ValueError):
                     continue
-                tmp_p = None
+                target = _free_import_name(folder / safe_name, content)
+                if target is None:
+                    continue
                 try:
-                    with tempfile.NamedTemporaryFile(dir=folder, delete=False, mode="wb") as tmp:
-                        tmp_p = Path(tmp.name)
-                        tmp.write(content)
-                    editor_model.load_project(tmp_p)
-                    target = folder / safe_name
-                    tmp_p.replace(target)
-                    imported_count += 1
+                    with files.replacing(target) as temporary:
+                        temporary.write_bytes(content)
+                        editor_model.load_project(temporary)
                 except (OSError, ValueError):
                     continue
-                finally:
-                    if tmp_p is not None:
-                        tmp_p.unlink(missing_ok=True)
+                imported_count += 1
     except zipfile.BadZipFile as exc:
         raise ValueError("Not a valid library zip archive.") from exc
 
     return imported_count
+
+
+def _free_import_name(target: Path, content: bytes) -> Path | None:
+    """Where an imported design goes without replacing a local one: its own
+    name, or the name with a counter. None when an identical copy is there."""
+    candidate, counter = target, 1
+    while candidate.exists():
+        if candidate.read_bytes() == content:
+            return None
+        candidate = target.with_name(f"{target.stem}_{counter}{target.suffix}")
+        counter += 1
+    return candidate
 
 
 RECYCLE_BIN = "Recycle Bin"
@@ -340,10 +333,19 @@ def restore_entry(path: Path, directory: Path | None = None) -> Path:
 
 def empty_recycle_bin(directory: Path | None = None) -> int:
     """Delete everything in the Recycle Bin for good."""
-    removed = 0
+    removed, failed = 0, []
     for path in _bin(directory).glob("*.json"):
-        path.unlink()
+        try:
+            path.unlink()
+        except FileNotFoundError:
+            continue
+        except OSError as error:
+            failed.append(f"{path.stem} ({error.strerror or error})")
+            continue
         removed += 1
+    if failed:
+        raise OSError(f"Could not delete {len(failed)} design{'s' if len(failed) != 1 else ''}: "
+                      + ", ".join(failed))
     return removed
 
 

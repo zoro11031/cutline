@@ -1,5 +1,5 @@
 """Page Setup's mark shape in the GTK Design window: the top-left square's size, where
-each L mark's inset point is, and the warning for marks Cutline has never cut-tested.
+each L mark's inset point is, and the warning for marks not yet tested on a cutter.
 Kept apart from editor.py so that file only builds it and asks it to refresh.
 
 The limits are regmarks' (one definition for every window and the command line); the
@@ -16,22 +16,22 @@ from gi.repository import Gtk  # noqa: E402
 
 from . import regmarks  # noqa: E402
 from .design_tools import COMMAND_ICONS  # noqa: E402
-from .desktop_help import ANCHOR_LABELS as LABELS, PAGE_CONTROL_NAMES as NAMES, PAGE_HELP  # noqa: E402
+from .desktop_help import ANCHOR_LABELS as ANCHOR_NAMES, PAGE_CONTROL_NAMES, PAGE_HELP  # noqa: E402
 
-ANCHOR_LABELS = tuple(LABELS[anchor] for anchor in regmarks.ANCHORS)
+ANCHOR_LABELS = tuple(ANCHOR_NAMES[anchor] for anchor in regmarks.ANCHORS)
 
 
 class MarkShape:
     def __init__(self, design, inspector):
         from .editor import tool_image   # editor.py imports this module
         self.design = design
-        self.square = design.spin(inspector, NAMES["mark_square_mm"], regmarks.SQUARE.low, regmarks.SQUARE.high,
-                                  regmarks.SQUARE_MM, step=0.1, digits=2)
+        self.square = design.spin(inspector, PAGE_CONTROL_NAMES["mark_square_mm"], regmarks.SQUARE.low,
+                                  regmarks.SQUARE.high, regmarks.SQUARE_MM, step=0.1, digits=2)
         self.square.set_tooltip_text(PAGE_HELP["mark_square_mm"])
         row = Gtk.Box(spacing=6)
-        row.append(Gtk.Label(label=NAMES["mark_anchor"], xalign=0, hexpand=True, wrap=True))
+        row.append(Gtk.Label(label=PAGE_CONTROL_NAMES["mark_anchor"], xalign=0, hexpand=True, wrap=True))
         self.anchor = Gtk.DropDown.new_from_strings(ANCHOR_LABELS)
-        self.anchor.update_property([Gtk.AccessibleProperty.LABEL], [NAMES["mark_anchor"]])
+        self.anchor.update_property([Gtk.AccessibleProperty.LABEL], [PAGE_CONTROL_NAMES["mark_anchor"]])
         self.anchor.set_tooltip_text(PAGE_HELP["mark_anchor"])
         row.append(self.anchor)
         inspector.append(row)
@@ -56,8 +56,8 @@ class MarkShape:
                        anchor=regmarks.ANCHORS[self.anchor.get_selected()])
 
     def sync(self, registration):
-        """Show `registration`'s square and placement, and warn when the design's marks are
-        outside what Cutline has cut."""
+        """Show `registration`'s square and placement, and warn when the design's marks
+        have not been tested on a cutter."""
         active = self.design.register.get_active()
         self.square.set_value(registration.square_mm)
         self.anchor.set_selected(regmarks.ANCHORS.index(registration.anchor))

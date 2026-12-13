@@ -146,7 +146,7 @@ class TestPathBatches(unittest.TestCase):
                                              self.data + graphtec.frame("SO0"))
                         else:
                             control.cancel()
-                            with self.assertRaises(transport.CutCancelled):
+                            with self.assertRaises(transport.CutCanceled):
                                 future.result(timeout=2)
                             self.cutter.write.assert_called_once()
                     finally:
@@ -290,6 +290,18 @@ class TestPyUsbInitAndCameo3(unittest.TestCase):
         if set_cfg_side_effect is not None:
             dev.set_configuration.side_effect = set_cfg_side_effect
         return dev, cfg, out_ep, in_ep
+
+    def test_close_reattaches_the_printer_driver_after_a_failed_release(self):
+        dev, _cfg, _out, _in = self._fake_cameo3_device()
+        fake_usb, fake_core, fake_util = self._fake_usb_modules(dev)
+        fake_util.dispose_resources.side_effect = self.UsbError("busy")
+        cutter = transport.PyUsbTransport.__new__(transport.PyUsbTransport)
+        cutter._usb, cutter._util, cutter._dev = fake_core, fake_util, dev
+        cutter._detached_driver, cutter._interface_number = True, 0
+        with self.assertLogs("cutline.transport", "WARNING"):
+            cutter.close()
+        dev.attach_kernel_driver.assert_called_once_with(0)
+        self.assertIsNone(cutter._dev)
 
     def test_cameo3_reuses_active_configuration_without_redundant_set_configuration(self):
         dev, _cfg, _out, _in = self._fake_cameo3_device()
@@ -517,7 +529,7 @@ class TestWinUsbPrintTransport(unittest.TestCase):
             def __init__(self):
                 self._cond = threading.Condition()
                 self._chunks: list[bytes] = []
-                self._cancelled = False
+                self._canceled = False
                 self.read_calls = 0
                 self.cancel_calls = 0
                 self.closed = False
@@ -530,9 +542,9 @@ class TestWinUsbPrintTransport(unittest.TestCase):
             def read_blocking(self, size: int = 64) -> bytes:
                 with self._cond:
                     self.read_calls += 1
-                    while not self._chunks and not self._cancelled:
+                    while not self._chunks and not self._canceled:
                         self._cond.wait(timeout=1.0)
-                    if self._cancelled:
+                    if self._canceled:
                         return b""
                     return self._chunks.pop(0)
 
@@ -542,7 +554,7 @@ class TestWinUsbPrintTransport(unittest.TestCase):
             def cancel_io(self):
                 with self._cond:
                     self.cancel_calls += 1
-                    self._cancelled = True
+                    self._canceled = True
                     self._cond.notify_all()
 
             def close(self):
@@ -600,3 +612,19 @@ class TestWinUsbPrintTransport(unittest.TestCase):
                 self.assertEqual(cutter.status(), expected)
                 with self.assertRaisesRegex(transport.TransportError, "unknown:"):
                     cutter._wait_until_ready()
+
+
+class TestCutControlButtons(unittest.TestCase):
+    def test_labels_and_enabled_states_follow_the_cut(self):
+        control = transport.CutControl(lambda: None)
+        expected = {
+            "running": ("Pause Cut", True, "Cancel Cut", True),
+            "pausing": ("Pausing…", True, "Cancel Cut", True),
+            "paused": ("Resume Cut", True, "Cancel Cut", True),
+            "canceling": ("Pause Cut", False, "Stopping…", False),
+            "finishing": ("Pause Cut", False, "Cancel Cut", False),
+        }
+        for state, buttons in expected.items():
+            with self.subTest(state=state):
+                control._state = state
+                self.assertEqual(control.buttons, buttons)

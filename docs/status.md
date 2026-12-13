@@ -27,9 +27,16 @@ means the bytes are checked but no cutter has done it yet. Details are in
   14.51 s, using Studio's captured sequence (2026-11-17).
 - Cutting: Cutline has cut several registered Print & Cut sheets over USB,
   scanning the marks and cutting around the print (reported by the operator,
-  2026-11-24). The cuts landed slightly off-centre; the offset was seen, not
+  2026-11-24). The cuts landed slightly off-center; the offset was seen, not
   measured. Jobs using both tool holders register and cut as well (same
   report).
+- Perforated lines, Cut Edge, Pause after cutting, and Software Overcut
+  (Cameo 4, AutoBlade depth 3, force 20, plain paper, 2026-12-10, sent with
+  `cutline cut` from a packaged Design): the operator saw one outline for two
+  overlapping squares, separate 2.5 mm dashes and dash-dot cuts with uncut
+  gaps, a stop of about a minute after the first layer until Enter resumed
+  it, and a square with Software Overcut that dropped out cleanly. The same
+  job at Print Paper's depth 2 and force 15 cut nothing on this paper.
 - Track Enhancing, Pause Cut, and Cancel Cut: tested on the cutter and
   working (reported by the operator, 2026-11-25).
 - Bluetooth cutting: tested on a Cameo 4 and working (reported by the
@@ -65,14 +72,24 @@ means the bytes are checked but no cutter has done it yet. Details are in
   blades and 0 for the pen; depth × 10 as the AutoBlade index).
 - The PixScan mat geometry, cross-checked three ways.
 
+**On a Cameo 3**
+
+- Registered Print & Cut over USB: a user reported on 2026-12-10 that Cutline
+  scanned the marks and cut a printed sheet. The Cutline version, firmware and
+  cut settings were not reported, and the accuracy of the cut was not measured.
+
 ## Untested
 
 These are built from recovered protocol or community documentation, and the
 bytes are checked, but no cutter has done them yet:
 
+
 - **Cut placement** has not been measured. Registered cuts over USB landed
-  slightly off-centre, and how far, and whether calibration corrects it, is
+  slightly off-center, and how far, and whether calibration corrects it, is
   open.
+- **Software Overcut on registered card sheets**: on by default since
+  2026-12-10, as in Studio. It has been cut on a plain-paper square only.
+  The registered card sheets listed above were all cut without it.
 - **Every preset except Silhouette's own** has not been cut. The speed scale
   is disputed (Silhouette's table never exceeds 10; the Card Maker guide uses
   25 on a Cameo 5).
@@ -97,9 +114,25 @@ bytes are checked, but no cutter has done them yet:
   inkscape-silhouette's table, not replies seen here.
 - **DXF bulge corners** are SCM's finding, taken on trust.
 - **Rewritten `.studio3` files** have not been opened in Studio.
+- **Separate registration-mark insets** (2026-12-08): the marks, the scan window
+  and the verifier follow each side's inset in decoded jobs and proofs, but no
+  sheet with separate insets has been printed, scanned or cut.
 - **Written `.studio3` documents** open in Studio 5.0.414 and survive its re-save
-  (2026-12-03; with a line colour's cut switched off, 2026-12-05), but none has been
-  cut, and only that Studio version was used.
+  (2026-12-03; with a line color's cut switched off, 2026-12-05), but none has been
+  cut, and only that Studio version was used. Export Studio3 File from Design
+  (2026-12-08) goes through the same writer, but no exported design has been
+  opened in Studio yet.
+- **Registration marks in exported `.studio3` files** (2026-12-11): written
+  into all three page-setup copies at the offsets read from ten Studio
+  5.0.556.1 saves, and read back by Cutline's own reader. Studio has not yet
+  opened a file with marks Cutline wrote.
+- **Kerf** (2026-12-10): compensated outlines are checked in decoded jobs and,
+  for StencilCraft documents, against StencilCraft's own outlines (within
+  0.009 mm on straight-sided shapes). No compensated cut has been measured.
+- **Layers that cut with their own settings** (2026-12-09): Send groups, cut
+  order, materials and overrides per layer are checked in decoded jobs,
+  including Score lines sent as their own group and objects naming no layer
+  cutting with the first layer. No layered design has been cut.
 - **PixScan** has not seen a real photograph, and which mat each key
   describes is unknown.
 - **Bluetooth LE** has not carried a reply from a Cameo 4 on Linux.
@@ -117,10 +150,11 @@ bytes are checked, but no cutter has done them yet:
   `TG8`/`TG9`/`TG11`), Cameo 3 pen-mode `FC` parity, and updated `length_mm`
   specs for Portrait 3, Portrait 4, and Cameo Pro MK-II. Every model in
   `graphtec.DEVICES` builds and passes `verify.expectations_met` and
-  `verify.liveness_failures` offline; live hardware testing on Cameo 3 and
-  models other than Cameo 4 is still needed.
+  `verify.liveness_failures` offline. A Cameo 3 has since cut a registered
+  sheet over USB (see Verified); Bluetooth on a Cameo 3 and every other model
+  apart from the Cameo 4 are still untested.
 - **Cards near a mark**: the 5 mm masking threshold and the stricter
-  collision rule are judgement calls a cutter has not tested.
+  collision rule are judgment calls a cutter has not tested.
 - **StencilCraft's print-and-cut marks and the wider mark limits** (added
   2026-12-10, never cut-tested): inset from 0 mm, lines up to 1.5 mm, a 6 mm
   square and L marks placed by their outer edge, so that a StencilCraft sheet
@@ -128,7 +162,7 @@ bytes are checked, but no cutter has done them yet:
   command streams built, decoded and verified offline, and compared with
   StencilCraft's own `print-cut` sheet and `cut --regmarks` dry run (nightly,
   2026-12-10). Open: whether the sensor finds marks at the paper edge; whether
-  the mark distances in `TB123` are meant to the L's centre lines (Cutline,
+  the mark distances in `TB123` are meant to the L's center lines (Cutline,
   123.25 x 173.25 mm on a 124 x 174 mm sheet) or its outer edge (StencilCraft,
   124 x 174 mm); whether the 6 mm square matters, since no command tells the
   cutter its size; and on models other than the Cameo 4 the cutter is sent the
@@ -146,10 +180,10 @@ setting changed at a time and an unchanged repeat as a control.
 |---|---|
 | AutoBlade | Capture Studio at depths 1, 2, 7 and 10 with everything else fixed. Does Studio send only `TF`, or more? |
 | Registration | Do the replies ever carry coordinates? Is correction done in the cutter or in Studio? Why did identical searches fail twice and then succeed? |
-| Overcut | Toggle Studio's overcut alone on a square. Do not equate it with `FE`/`FF`/`FC` without a capture. |
+| Overcut | Captured 2026-12-10 (see [How Studio was studied](studying-studio.md)): Studio's Line Segment Overcut is `FE1`, and its Software Overcut is 0.1 mm of path geometry. Still open: what `FF` start and end values do on their own, cut on card with each changed alone. |
 | Second tool | Capture a compatible tool in each holder; holder selection (`J`) alone does not prove Kraft or Rotary support. |
 | DXF import | Repeat a known 100 mm square, one import preference at a time, to explain the 2.84%. |
-| `.studio3` | Controlled saves with one style setting changed (line colour, fill, cut action) to decode styling; probes for the partly-inside pre-cut rule, ties and nesting (the cut-order weights are measured, cutline#5); opening a file from the Card Maker rewriter. |
+| `.studio3` | Controlled saves with one style setting changed (line color, fill, cut action) to decode styling; probes for the partly-inside pre-cut rule, ties and nesting (the cut-order weights are measured, cutline#5); opening a file from the Card Maker rewriter. |
 | Material resource | How `SPEC_CUTTER/materials` is encoded, and whether Studio still reads `condition.csv`. |
 | PixScan | Which physical mat each key is, and where each frame sits on the cutting mat. |
 | Unknown queries | What `ESC 0x16`, `TI` and `TO` report. |

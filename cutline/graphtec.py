@@ -5,7 +5,7 @@ Every command byte in this file was read out of
 own traffic, and each one carries the reference it came from.  Nothing here is
 inferred from a plausible-looking pattern: where the meaning of a command is
 not known, that is said, and where a value is a magic constant copied verbatim
-it is labelled as one.  The citations are to `silhouette/Graphtec.py` in that
+it is labeled as one.  The citations are to `silhouette/Graphtec.py` in that
 project unless stated otherwise.
 
 Two things about this protocol catch people out:
@@ -33,6 +33,7 @@ import dataclasses
 import math
 
 from . import toolpath
+from .geometry import UnknownName
 
 # --------------------------------------------------------------------------
 # Framing (Graphtec.py 172-195)
@@ -40,7 +41,7 @@ from . import toolpath
 
 CMD_ETX = b"\x03"           # every command is terminated with this
 CMD_ESC = b"\x1b"
-ESC_EOT = b"\x04"           # escape: initialise the device
+ESC_EOT = b"\x04"           # escape: initialize the device
 ESC_ENQ = b"\x05"           # escape: return status
 ESC_NAK = b"\x15"           # escape: return tool setup (Cameo 4 and later)
 
@@ -75,7 +76,7 @@ SU_PER_MM = 20.0
 
 
 def su(mm: float) -> int:
-    """Millimetres to Silhouette units, rounded as the reference does."""
+    """Millimeters to Silhouette units, rounded as the reference does."""
     return int(round(mm * SU_PER_MM))
 
 
@@ -176,7 +177,7 @@ def device_by_name(name: str) -> Device:
     for d in DEVICES:
         if d.name.lower().replace("-", " ") == want:
             return d
-    raise KeyError(f"unknown cutter {name!r}; known: "
+    raise UnknownName(f"unknown cutter {name!r}; known: "
                    + ", ".join(d.name for d in DEVICES))
 
 
@@ -372,7 +373,6 @@ def registration_preamble(device: Device, mark_shape_mm: tuple[float, float] | N
             REGMARK_PREAMBLE[-1])
 
 
-
 # --------------------------------------------------------------------------
 # Media (Graphtec.py ~80-120)
 # --------------------------------------------------------------------------
@@ -409,7 +409,7 @@ MEDIA_BY_ID = {m.id: m for m in MEDIA}
 class Step:
     """One thing to do: write bytes, or read and check them."""
 
-    kind: str                   # "write" | "expect"
+    kind: str                   # "write" | "expect" | "pause" (wait for the operator; nothing is sent)
     data: bytes = b""
     expect: bytes = b""
     timeout_ms: int = 10000
@@ -438,7 +438,8 @@ class CutSettings:
     blade_diameter_mm: float = 0.9
     holder: int = 1
     passes: int = 1
-    lift_head: bool = True
+    # Studio's Line Segment Overcut checkbox (FE1), off by default as in Studio (USB capture, 2026-12-10).
+    lift_head: bool = False
     sharpen_corners: bool = False
     media: int | None = None            # advisory; no command carries it
 
@@ -449,6 +450,10 @@ class CutSettings:
     pass_order: str = "sheet"
     alternate_direction: bool = False
     overcut_mm: float = 0.0
+    # Studio's Software Overcut (Preferences > Advanced), on by default as in Studio: each closed contour starts
+    # SOFTWARE_OVERCUT_MM before its start point along its first edge and ends the same distance past it along
+    # its last. Studio 5.0.556.1 USB capture, 2026-12-10: 2 plotter units each way, none on open paths.
+    software_overcut: bool = True
     interior_first: bool = False
     delicate_media: bool = False
     track_enhancing: bool = False
@@ -463,7 +468,7 @@ class CutSettings:
     @property
     def custom_toolpath(self) -> bool:
         return (self.path_order != "design" or self.pass_order != "sheet"
-                or self.alternate_direction or self.overcut_mm != 0
+                or self.alternate_direction or self.overcut_mm != 0 or self.software_overcut
                 or self.interior_first or self.delicate_media)
 
     def clamped(self, device: Device) -> "CutSettings":
@@ -486,7 +491,7 @@ class CutSettings:
                 or self.pass_order not in toolpath.PASS_ORDERS):
             raise ValueError("Unknown path or pass order.")
         if not math.isfinite(self.overcut_mm) or self.overcut_mm < 0:
-            raise ValueError("Overcut must be a finite distance of zero or more millimetres.")
+            raise ValueError("Overcut must be a finite distance of zero or more millimeters.")
         if not device.cameo3_on or not self.blade_diameter_mm:
             out.sharpen_corners = False
         if out.sharpen_corners and not all(math.isfinite(v) and v >= 0
@@ -517,14 +522,14 @@ class CutSettings:
             out.append(f"light speed {self.light_speed} is above the {device.name} "
                        f"maximum of {device.max_speed}; it will be clamped")
         if self.sharpen_corners and (not device.cameo3_on or not self.blade_diameter_mm):
-            out.append("Line Segment Overcut requires a blade on a cutter that accepts corner extensions.")
+            out.append("Point Overcut requires a blade on a cutter that accepts corner extensions.")
         return out
 
 
 class CutJob:
     """Builds the full step list for one registered cut.
 
-    The caller supplies paths in **sheet millimetres, top-left origin**.  This
+    The caller supplies paths in **sheet millimeters, top-left origin**.  This
     class is the only place that knows about the mark origin shift, the (y, x)
     order or Silhouette units.
     """
@@ -683,7 +688,7 @@ class CutJob:
 
     # ---- assembly ----------------------------------------------------
     def _initial_steps(self) -> list[Step]:
-        steps = [Step("write", CMD_ESC + ESC_EOT, note="initialise the device")]
+        steps = [Step("write", CMD_ESC + ESC_EOT, note="initialize the device")]
         if not self.device.cameo3_on and not self.registration:
             # The reference setup selects portrait coordinates on legacy units.
             # This is also our wire orientation for landscape SVGs.
@@ -703,6 +708,11 @@ class CutJob:
             # two scan writes and its registered cut window.
             preamble = registration_preamble(self.device, self.mark_shape_mm)
             scan = auto_regmark_search_mm(self.reg_length_mm, self.reg_width_mm, 5.9, 5.9)
+            # Without Track Enhancing the stream starts at TG1 FN0, as in
+            # Studio's 2026-11-17 capture (FINDINGS, retired), with no ESC EOT
+            # before it. That capture listed the ETX-terminated commands, so
+            # it does not show whether Studio sent ESC EOT first. Registered
+            # cuts from this sequence worked on 2026-11-24 (docs/status.md).
             steps = []
             if track_enhancing:
                 tool = Tool(clamped.holder)
@@ -749,7 +759,7 @@ class CutJob:
                           note="park the head"))
         return steps
 
-    def plan_matrix(self, groups, *, wait_between: bool = False) -> list[Step]:
+    def plan_matrix(self, groups, *, wait_between: bool = False, pause_after=()) -> list[Step]:
         """One job that cuts each group of paths with its own settings.
 
         `groups` is a sequence of `(CutSettings, paths)`. The machine is set
@@ -761,6 +771,11 @@ class CutJob:
         Everything else is identical to `plan`, deliberately: a test sheet
         that reached the blade by a different route would not be testing the
         thing you are about to cut with.
+
+        `pause_after` holds the indices of groups the job stops after until
+        the operator resumes, as Studio's Pause does. Studio 5.0.556.1 sends
+        no command for it (USB capture, 2026-12-10), so neither does this: a
+        "pause" step only stops the sender. None follows the last group.
         """
         steps = self._registered_setup(
             groups[0][0] if groups else None,
@@ -768,7 +783,7 @@ class CutJob:
         )
         steps.extend(self._legacy_cut_window())
         all_paths = []
-        for settings, paths in groups:
+        for index, (settings, paths) in enumerate(groups):
             s = settings.clamped(self.device)
             steps.append(Step("write", frame(self._setup_commands(s)),
                               note=(f"force {s.force}, speed {s.speed}, "
@@ -779,6 +794,8 @@ class CutJob:
                               frame(self._path_commands(paths, s)),
                               note=f"{len(paths)} path(s)", pace=True, wait_ready=wait_between))
             all_paths.extend(paths)
+            if index in pause_after and index < len(groups) - 1:
+                steps.append(Step("pause", note=f"Paused after cut group {index + 1}. Resume to continue."))
         steps.append(Step("write", frame(self._trailer_commands(all_paths)),
                           note="park the head"))
         return steps
@@ -788,6 +805,3 @@ class CutJob:
         return b"".join(s.data for s in self.plan(paths)
                         if s.kind == "write")
 
-    def stream_matrix(self, groups) -> bytes:
-        return b"".join(s.data for s in self.plan_matrix(groups)
-                        if s.kind == "write")

@@ -183,9 +183,16 @@ class LibraryDialog:
         alert.set_response_appearance('discard', Adw.ResponseAppearance.DESTRUCTIVE)
         alert.set_default_response('cancel')
         alert.set_close_response('cancel')
-        alert.connect('response::discard', lambda *_: (library.empty_recycle_bin(self.directory), self.refresh()))
+        alert.connect('response::discard', lambda *_: self.empty_bin_now())
         self.empty_alert = alert
         alert.present(self.design.parent)
+
+    def empty_bin_now(self):
+        try:
+            library.empty_recycle_bin(self.directory)
+        except OSError as error:
+            self.design.show_message(str(error), level='warning')
+        self.refresh()
 
     def save_selection(self):
         try:
@@ -215,7 +222,7 @@ class LibraryDialog:
             chosen = self.category_names[self.category.get_selected()]
             try:
                 library.save_to_library(title, project, category=chosen if chosen != ALL else 'User Designs',
-                                        tags=[tag.strip() for tag in tags.get_text().split(',') if tag.strip()],
+                                        tags=library.parse_tags(tags.get_text()),
                                         directory=self.directory, width=project.width, height=project.height)
             except (OSError, ValueError) as error:
                 self.design.show_message(str(error), level='warning')

@@ -14,7 +14,7 @@ except ImportError:
 
 class TestRegistrationOnly(unittest.TestCase):
     def test_four_card_scan_is_the_two_captured_studio_writes(self):
-        capture = Path(__file__).resolve().parents[1] / "docs/cameo4-studio-registration-2026-11-17.tsv"
+        capture = Path(__file__).resolve().parent / "fixtures/usb/cameo4-studio-registration-2026-11-17.tsv"
         packets = [line.split() for line in capture.read_text().splitlines()[1:]]
         writes = [bytes.fromhex(data) for _, endpoint, data in packets
                   if endpoint == "0x01" and bytes.fromhex(data).startswith((b"TG1", b"TB52"))]
@@ -91,6 +91,12 @@ class TestSeparateInsets(unittest.TestCase):
         self.assertEqual(separate.marks.origin_mm, (8, 9))
         self.assertAlmostEqual(separate.marks.reg_width_mm, 279.4 - 8 - 10)
         self.assertEqual(separate.grid.cards, same.grid.cards, "cards are laid out for the largest inset")
+
+    def test_positional_registration_arguments_keep_their_meaning(self):
+        checked = job.build("Letter", "standard", False, "scm", "Silhouette starting point",
+                            "Silhouette Cameo 4", "rounded", None, 10, 8, 1, "three")
+        self.assertEqual((checked.marks.length_mm, checked.marks.thickness_mm), (8, 1))
+        self.assertFalse(checked.blocked)
 
     def test_the_cli_takes_four_separate_insets(self):
         with mock.patch.object(cli.job_mod, "build", wraps=cli.job_mod.build) as build, \
@@ -218,7 +224,7 @@ class TestStudioMediaControls(unittest.TestCase):
         ok, rows = verify.expectations_met(broken, checked.grid, checked.marks,
                                            checked.settings, checked.device)
         self.assertFalse(ok)
-        self.assertIn("line segment overcut", {row.label for row in rows if not row.ok})
+        self.assertIn("point overcut", {row.label for row in rows if not row.ok})
         pen = job.build(preset_name="Pen, no blade", blade_options={"sharpen_corners": True})
         self.assertEqual(pen.blocked, [])
         self.assertFalse(pen.settings.sharpen_corners)

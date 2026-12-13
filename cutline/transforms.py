@@ -7,6 +7,7 @@ Design can commit the result as one undoable step.
 
 from __future__ import annotations
 
+import bisect
 import math
 from dataclasses import replace
 
@@ -21,7 +22,7 @@ def _box(shapes, indices):
     return model.bounds(shapes[i] for i in indices)
 
 
-def _centre(shapes, indices):
+def _center(shapes, indices):
     box = _box(shapes, indices)
     return box.x + box.w / 2, box.y + box.h / 2
 
@@ -44,14 +45,14 @@ def move_to(shapes, indices, x, y):
     return model.move(shapes, indices, x - box.x, y - box.y)
 
 
-def rotate_by(shapes, indices, angle, centre=None):
-    """Turn the selection as one, about its centre or a chosen centre of rotation."""
+def rotate_by(shapes, indices, angle, center=None):
+    """Turn the selection as one, about its center or a chosen center of rotation."""
     _box(shapes, indices)
-    return model.rotate_selection(shapes, indices, angle, center=centre or _centre(shapes, indices))
+    return model.rotate_selection(shapes, indices, angle, center=center or _center(shapes, indices))
 
 
 def rotate_to(shapes, indices, angle):
-    """Studio's Rotate To: each object to an absolute angle about its own centre."""
+    """Studio's Rotate To: each object to an absolute angle about its own center."""
     _box(shapes, indices)
     out = shapes
     for i in indices:
@@ -62,7 +63,7 @@ def rotate_to(shapes, indices, angle):
 def scale_by(shapes, indices, percent):
     if not math.isfinite(percent) or percent <= 0:
         raise ValueError("Enter a scale above 0%.")
-    return model.scale_selection(shapes, indices, _centre(shapes, indices), percent / 100)
+    return model.scale_selection(shapes, indices, _center(shapes, indices), percent / 100)
 
 
 def _map_shape(shape, mapping):
@@ -80,14 +81,14 @@ def _map_shape(shape, mapping):
 
 
 def shear(shapes, indices, horizontal, vertical):
-    """Studio's Shear: slant by angles in degrees about the selection's centre."""
+    """Studio's Shear: slant by angles in degrees about the selection's center."""
     if not all(math.isfinite(v) and -89 < v < 89 for v in (horizontal, vertical)):
         raise ValueError("Enter shear angles between -89° and 89°.")
     if any(shapes[i].kind == "Sticker" for i in indices):
         raise ValueError("Images can be moved, scaled and rotated, but not sheared or distorted.")
     if not horizontal and not vertical:
         return shapes
-    cx, cy = _centre(shapes, indices)
+    cx, cy = _center(shapes, indices)
     th, tv = math.tan(math.radians(horizontal)), math.tan(math.radians(vertical))
 
     def slant(point):
@@ -128,20 +129,20 @@ def replicate_line(shapes, indices, count, axis, gap=0.0):
     box = _box(shapes, indices)
     step = (box.w + gap, 0) if axis == 0 else (0, box.h + gap)
     original = tuple(shapes[i] for i in sorted(indices))
-    copies = ()
+    copies = []
     for k in range(1, count):
-        copies += model.move(original, range(len(original)), step[0] * k, step[1] * k)
-    return _append(shapes, copies)
+        copies.extend(model.move(original, range(len(original)), step[0] * k, step[1] * k))
+    return _append(shapes, tuple(copies))
 
 
 def rotate_copies(shapes, indices, count):
-    """Studio's Rotate One/Two/Three/Five Copies: copies turned evenly about the centre."""
-    centre = _centre(shapes, indices)
+    """Studio's Rotate One/Two/Three/Five Copies: copies turned evenly about the center."""
+    center = _center(shapes, indices)
     original = tuple(shapes[i] for i in sorted(indices))
-    copies = ()
+    copies = []
     for k in range(1, count + 1):
-        copies += model.rotate_selection(original, range(len(original)), 360 * k / (count + 1), center=centre)
-    return _append(shapes, copies)
+        copies.extend(model.rotate_selection(original, range(len(original)), 360 * k / (count + 1), center=center))
+    return _append(shapes, tuple(copies))
 
 
 def replicate_direction(shapes, indices, copies, gap, angle):
@@ -153,10 +154,10 @@ def replicate_direction(shapes, indices, copies, gap, angle):
     ux, uy = math.cos(radians), math.sin(radians)
     extent = abs(box.w * ux) + abs(box.h * uy)
     original = tuple(shapes[i] for i in sorted(indices))
-    made = ()
+    made = []
     for k in range(1, copies + 1):
-        made += model.move(original, range(len(original)), ux * (extent + gap) * k, uy * (extent + gap) * k)
-    return _append(shapes, made)
+        made.extend(model.move(original, range(len(original)), ux * (extent + gap) * k, uy * (extent + gap) * k))
+    return _append(shapes, tuple(made))
 
 
 def fill_page(shapes, indices, area, gap=0.0):
@@ -170,12 +171,12 @@ def fill_page(shapes, indices, area, gap=0.0):
         raise ValueError("The selection is larger than the cutting area.")
     moved = model.move(shapes, indices, ax - box.x, ay - box.y)
     original = tuple(moved[i] for i in sorted(indices))
-    copies = ()
+    copies = []
     for row in range(rows):
         for column in range(columns):
             if row or column:
-                copies += model.move(original, range(len(original)), column * (box.w + gap), row * (box.h + gap))
-    return _append(moved, copies)
+                copies.extend(model.move(original, range(len(original)), column * (box.w + gap), row * (box.h + gap)))
+    return _append(moved, tuple(copies))
 
 
 def along_path(shapes, indices, path_index, count, *, rotate=True):
@@ -194,25 +195,25 @@ def along_path(shapes, indices, path_index, count, *, rotate=True):
     total = lengths[-1]
     if total <= 0:
         raise ValueError("The path has no length.")
-    centre = _centre(shapes, carried)
+    center = _center(shapes, carried)
     original = tuple(shapes[i] for i in sorted(carried))
-    made = ()
+    made = []
     spacing = total / count if line.closed else total / max(1, count - 1)
     for k in range(count):
         target = min(total, k * spacing)
-        segment = max(i for i, length in enumerate(lengths) if length <= target) if target < total else len(points) - 2
+        segment = bisect.bisect_right(lengths, target) - 1 if target < total else len(points) - 2
         segment = min(segment, len(points) - 2)
         a, b = points[segment], points[segment + 1]
         span = math.dist(a, b) or 1
         t = (target - lengths[segment]) / span
         at = (a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t)
-        placed = model.move(original, range(len(original)), at[0] - centre[0], at[1] - centre[1])
+        placed = model.move(original, range(len(original)), at[0] - center[0], at[1] - center[1])
         if rotate:
             angle = math.degrees(math.atan2(b[1] - a[1], b[0] - a[0]))
             if angle % 360:
                 placed = model.rotate_selection(placed, range(len(placed)), angle, center=at)
-        made += placed
-    return _append(shapes, made)
+        made.extend(placed)
+    return _append(shapes, tuple(made))
 
 
 # ---- Nesting ----------------------------------------------------------------------
@@ -272,7 +273,7 @@ REPLICATE_PRESETS = (
     ("Row of 4", replicate_line, (4, 0), True),
     ("Column of 3", replicate_line, (3, 1), True),
     ("Column of 4", replicate_line, (4, 1), True),
-    *((f"Rotate {count} {'copy' if count == 1 else 'copies'} around the centre", rotate_copies, (count,), False)
+    *((f"Rotate {count} {'copy' if count == 1 else 'copies'} around the center", rotate_copies, (count,), False)
       for count in (1, 2, 3, 5)),
 )
 

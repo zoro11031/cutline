@@ -7,7 +7,7 @@ placement rather than about parsing.
 
 The strongest check in the file is `test_svg_and_dxf_agree_exactly`: the
 same drawing written out in both formats, read back by two completely
-independent parsers, must land on the same millimetres.
+independent parsers, must land on the same millimeters.
 """
 
 import math
@@ -98,7 +98,7 @@ class TestSvgUnits(unittest.TestCase):
         self.assertAlmostEqual(x1 - x0, 100.0, places=3)   # 50 units x 2
         self.assertIn("2.0000 mm per unit", im.scale_note)
 
-    def test_a_one_to_one_viewbox_is_millimetres(self):
+    def test_a_one_to_one_viewbox_is_millimeters(self):
         im = load_text(svg('<rect x="10" y="10" width="63" height="88"/>',
                            w="100mm", h="100mm", viewbox="0 0 100 100"))
         x0, y0, x1, y1 = im.bounds
@@ -259,6 +259,38 @@ class TestSvgRefusals(unittest.TestCase):
             importer.load("/tmp/nothing.eps")
 
 
+class TestSvgInputThatIsNotRead(unittest.TestCase):
+    """Input the importer cannot follow is reported or refused, never dropped."""
+
+    def test_a_transform_that_is_not_read_is_reported(self):
+        for transform in ("matrix(2,0,0,2)", "scale(2", "scal(2)", "translate(10mm,0)"):
+            with self.subTest(transform=transform):
+                art = load_text(svg(f'<rect transform="{transform}" x="10" y="10" width="20" height="20"/>'))
+                self.assertTrue(any("transform" in w and transform in w for w in art.warnings), art.warnings)
+
+    def test_a_transform_that_is_read_is_not_reported(self):
+        art = load_text(svg('<rect transform="translate(5, 5) scale(2) rotate(10 1 1)" '
+                            'x="10" y="10" width="20" height="20"/>'))
+        self.assertFalse(any("transform" in w for w in art.warnings), art.warnings)
+
+    def test_a_clip_path_attribute_is_reported(self):
+        art = load_text(svg('<clipPath id="c"><rect width="10" height="10"/></clipPath>'
+                            '<rect clip-path="url(#c)" width="90" height="90"/>'))
+        self.assertTrue(any("clip-path" in w for w in art.warnings), art.warnings)
+
+    def test_deep_nesting_is_refused(self):
+        depth = importer.MAX_SVG_DEPTH + 10
+        body = "<g>" * depth + '<rect width="10" height="10"/>' + "</g>" * depth
+        with self.assertRaisesRegex(ImportError_, "nested"):
+            load_text(svg(body))
+
+    def test_coordinates_that_are_not_finite_are_refused(self):
+        for body in ('<rect transform="matrix(1e400 0 0 1 0 0)" width="10" height="10"/>',
+                     '<rect x="1e999" width="10" height="10"/>'):
+            with self.subTest(body=body), self.assertRaisesRegex(ImportError_, "finite"):
+                load_text(svg(body))
+
+
 class TestDxf(unittest.TestCase):
 
     def _dxf(self, entities, extra_header=""):
@@ -296,7 +328,44 @@ class TestDxf(unittest.TestCase):
         im = load_text(self._dxf(
             "  0\nLINE\n 10\n0.0\n 20\n0.0\n 11\n1.0\n 21\n0.0\n"),
             suffix=".dxf")
-        self.assertIn("millimetres assumed", im.scale_note)
+        self.assertIn("millimeters assumed", im.scale_note)
+
+    def test_an_lwpolyline_bulge_curves_the_segment_after_its_vertex(self):
+        # Group 42 is written only for a vertex that has a bulge, here the
+        # second one, so only the segment from (10, 0) to (10, 10) curves.
+        im = load_text(self._dxf(
+            "  0\nLWPOLYLINE\n 90\n3\n 70\n0\n"
+            " 10\n0.0\n 20\n0.0\n"
+            " 10\n10.0\n 20\n0.0\n 42\n1.0\n"
+            " 10\n10.0\n 20\n10.0\n"), suffix=".dxf")
+        top = max(y for _, y in im.paths[0].points)
+        points = [(x, top - y) for x, y in im.paths[0].points]
+        self.assertEqual(points[:2], [(0.0, 0.0), (10.0, 0.0)])
+        self.assertAlmostEqual(max(x for x, _ in points), 15.0, places=2)
+
+    def test_a_bad_number_in_a_polyline_is_refused(self):
+        for entities in (
+                "  0\nLWPOLYLINE\n 70\n0\n 10\nabc\n 20\n0.0\n 10\n5.0\n 20\n0.0\n",
+                "  0\nPOLYLINE\n 70\n0\n  0\nVERTEX\n 10\nabc\n 20\n0.0\n"
+                "  0\nVERTEX\n 10\n5.0\n 20\n0.0\n  0\nSEQEND\n",
+                "  0\nLINE\n 10\n0.0\n 20\nabc\n 11\n10.0\n 21\n0.0\n"):
+            with self.subTest(entities=entities[:20]), self.assertRaisesRegex(ImportError_, "abc"):
+                load_text(self._dxf(entities), suffix=".dxf")
+
+    def test_insunits_meters_and_feet_are_converted(self):
+        for code, mm in ((6, 1000.0), (2, 304.8)):
+            with self.subTest(code=code):
+                im = load_text(self._dxf(
+                    "  0\nLINE\n 10\n0.0\n 20\n0.0\n 11\n0.1\n 21\n0.0\n",
+                    extra_header=f"  9\n$INSUNITS\n 70\n{code}\n"), suffix=".dxf")
+                xs = [x for x, _ in im.paths[0].points]
+                self.assertAlmostEqual(max(xs) - min(xs), mm / 10, places=3)
+
+    def test_an_unknown_insunits_code_is_named(self):
+        im = load_text(self._dxf(
+            "  0\nLINE\n 10\n0.0\n 20\n0.0\n 11\n1.0\n 21\n0.0\n",
+            extra_header="  9\n$INSUNITS\n 70\n99\n"), suffix=".dxf")
+        self.assertIn("unknown $INSUNITS 99", im.scale_note)
 
     def test_a_file_with_no_entities_section_is_refused(self):
         with self.assertRaises(ImportError_):
@@ -329,12 +398,12 @@ class TestFlatteningIsFineEnough(unittest.TestCase):
     points, which is the error the blade actually follows.
     """
 
-    def _max_sag(self, points, centre, radius):
+    def _max_sag(self, points, center, radius):
         worst = 0.0
         pts = list(points) + [points[0]]
         for a, b in zip(pts, pts[1:]):
             mid = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
-            worst = max(worst, radius - math.dist(mid, centre))
+            worst = max(worst, radius - math.dist(mid, center))
         return worst
 
     def test_an_svg_circle_is_flattened_below_the_tolerance(self):
@@ -364,7 +433,7 @@ class TestFlatteningIsFineEnough(unittest.TestCase):
         card = im.paths[0]
         xs = [x for x, _ in card.points]
         ys = [y for _, y in card.points]
-        cx, cy = max(xs) - 3.0, min(ys) + 3.0        # a corner arc centre
+        cx, cy = max(xs) - 3.0, min(ys) + 3.0        # a corner arc center
         on_arc = [p for p in card.points
                   if p[0] > cx - 1e-9 and p[1] < cy + 1e-9]
         self.assertGreater(len(on_arc), 3, "corner is barely flattened")
@@ -388,8 +457,8 @@ class TestFlatteningIsFineEnough(unittest.TestCase):
                              f"chords sag {sag:.4f} mm")
 
 
-class TestCutByColour(unittest.TestCase):
-    """Studio's cut-by-line-colour, which is how one file carries both
+class TestCutByColor(unittest.TestCase):
+    """Studio's cut-by-line-color, which is how one file carries both
     cut lines and print-only guides."""
 
     SAMPLE = svg(
@@ -403,13 +472,13 @@ class TestCutByColour(unittest.TestCase):
     def setUp(self):
         self.im = load_text(self.SAMPLE)
 
-    def test_colours_are_counted(self):
-        self.assertEqual(self.im.colours(), {"#ff0000": 3, "#000000": 1})
+    def test_colors_are_counted(self):
+        self.assertEqual(self.im.colors(), {"#ff0000": 3, "#000000": 1})
 
     def test_a_group_stroke_is_inherited(self):
-        self.assertEqual(self.im.colours()["#ff0000"], 3)
+        self.assertEqual(self.im.colors()["#ff0000"], 3)
 
-    def test_spellings_of_one_colour_compare_equal(self):
+    def test_spellings_of_one_color_compare_equal(self):
         for spelling in ("red", "#f00", "#FF0000", "rgb(255,0,0)"):
             with self.subTest(spelling=spelling):
                 self.assertEqual(len(self.im.only(spelling).paths), 3)
@@ -418,10 +487,10 @@ class TestCutByColour(unittest.TestCase):
         # The fourth rect declares its stroke in `style`, not `stroke`.
         self.assertEqual(len(self.im.only("#ff0000").paths), 3)
 
-    def test_selecting_keeps_only_that_colour(self):
+    def test_selecting_keeps_only_that_color(self):
         self.assertEqual(len(self.im.only("black").paths), 1)
 
-    def test_an_absent_colour_is_refused_and_lists_what_is_there(self):
+    def test_an_absent_color_is_refused_and_lists_what_is_there(self):
         with self.assertRaises(ImportError_) as ctx:
             self.im.only("blue")
         self.assertIn("#ff0000", str(ctx.exception))
@@ -432,12 +501,12 @@ class TestCutByColour(unittest.TestCase):
             xs = [x for x, _ in p.points]
             self.assertAlmostEqual(max(xs) - min(xs), 20.0, places=3)
 
-    def test_normalisation(self):
-        self.assertEqual(importer.normalise_colour("#F00"), "#ff0000")
-        self.assertEqual(importer.normalise_colour("RED"), "#ff0000")
-        self.assertEqual(importer.normalise_colour("rgb(0, 128, 0)"),
+    def test_normalization(self):
+        self.assertEqual(importer.normalize_color("#F00"), "#ff0000")
+        self.assertEqual(importer.normalize_color("RED"), "#ff0000")
+        self.assertEqual(importer.normalize_color("rgb(0, 128, 0)"),
                          "#008000")
-        self.assertEqual(importer.normalise_colour(None), "")
+        self.assertEqual(importer.normalize_color(None), "")
 
 
 class TestFormatsAgree(unittest.TestCase):
@@ -459,7 +528,7 @@ class TestFormatsAgree(unittest.TestCase):
     computations is the tell that they are not separate.
 
     What it does establish is narrower and still worth having: the SVG
-    endpoint-to-centre arc conversion and the DXF bulge-to-centre
+    endpoint-to-center arc conversion and the DXF bulge-to-center
     conversion are genuinely different derivations, and they put the arc
     in the same place. Absolute scale is confirmed elsewhere, by a third
     party - `test_sheet.TestEndToEnd` renders a PDF with `rsvg-convert`
@@ -479,8 +548,8 @@ class TestFormatsAgree(unittest.TestCase):
     def test_the_two_arc_derivations_put_the_corner_in_the_same_place(self):
         """The part of the comparison that is a real cross-check.
 
-        SVG arcs arrive endpoint-parameterised and are converted to a
-        centre by the spec's implementation notes; DXF arcs arrive as a
+        SVG arcs arrive endpoint-parameterized and are converted to a
+        center by the spec's implementation notes; DXF arcs arrive as a
         bulge and are converted by a chord-perpendicular offset. Different
         derivations, and they have to agree.
         """
@@ -565,9 +634,8 @@ class TestPdfImport(unittest.TestCase):
             self.skipTest("Poppler's GLib bindings are needed to read a PDF")
 
     def make_pdf(self, folder, pages=1):
-        # Drawn with Cairo at exact millimetres: rsvg-convert's PDFs carry a
+        # Drawn with Cairo at exact millimeters: rsvg-convert's PDFs carry a
         # 0.998 scale in the page itself, which would hide an importer error.
-        import shutil
         try:
             import cairo
         except ImportError:
@@ -718,19 +786,19 @@ class TestRealWorldSvgSyntax(unittest.TestCase):
         self.assertEqual(drawing.page_size_mm, (210.0, 297.0))
         self.assertEqual(drawing.bounds, (20.0, 30.0, 70.0, 70.0))
 
-    def test_extended_colours_and_stroke_none_normalisation(self):
-        self.assertEqual(importer.normalise_colour("orange"), "#ffa500")
-        self.assertEqual(importer.normalise_colour("rebeccapurple"), "#663399")
-        self.assertEqual(importer.normalise_colour("rgb(100%, 0%, 0%)"), "#ff0000")
-        self.assertEqual(importer.normalise_colour("rgba(0, 128, 255, 0.5)"), "#0080ff")
-        self.assertEqual(importer.normalise_colour("rgba(255, 0, 0, 0)"), "transparent")
-        self.assertEqual(importer.normalise_colour("#ff0000ff"), "#ff0000")
-        self.assertEqual(importer.normalise_colour("#ff000000"), "transparent")
+    def test_extended_colors_and_stroke_none_normalization(self):
+        self.assertEqual(importer.normalize_color("orange"), "#ffa500")
+        self.assertEqual(importer.normalize_color("rebeccapurple"), "#663399")
+        self.assertEqual(importer.normalize_color("rgb(100%, 0%, 0%)"), "#ff0000")
+        self.assertEqual(importer.normalize_color("rgba(0, 128, 255, 0.5)"), "#0080ff")
+        self.assertEqual(importer.normalize_color("rgba(255, 0, 0, 0)"), "transparent")
+        self.assertEqual(importer.normalize_color("#ff0000ff"), "#ff0000")
+        self.assertEqual(importer.normalize_color("#ff000000"), "transparent")
         drawing = load_text(svg(
             '<rect x="10" y="10" width="10" height="10" fill="orange"/>'
             '<rect x="30" y="10" width="10" height="10" fill="purple" stroke="none"/>'
             '<rect x="50" y="10" width="10" height="10" stroke="rgb(100%, 0%, 0%)" fill="none"/>'))
-        self.assertEqual(drawing.colours(), {"(none)": 2, "#ff0000": 1})
+        self.assertEqual(drawing.colors(), {"(none)": 2, "#ff0000": 1})
         self.assertEqual(len(drawing.only("none").paths), 2)
         self.assertEqual(len(drawing.only("(none)").paths), 2)
         self.assertEqual(len(drawing.only("red").paths), 1)
@@ -756,7 +824,7 @@ class TestRealWorldSvgSyntax(unittest.TestCase):
         self.assertEqual(art.paths[2].stroke, "#00ff00")
 
     def test_unsupported_css_still_warns(self):
-        """PASSES ON BASE: pins existing behaviour. Before this merge every <style> rule warned; now that simple
+        """PASSES ON BASE: pins existing behavior. Before this merge every <style> rule warned; now that simple
         rules are applied, this keeps the rules the importer still cannot interpret warning as before."""
         for css in (
                 '@media print { .a { display: none; } }',

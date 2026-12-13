@@ -28,7 +28,7 @@ def main():
     # proprietary condition.csv or native Studio documents enter the archive.
     with tarfile.open(archive, 'w:gz') as tar:
         for entry in ('cutline', 'bin', 'share', 'docs', 'packaging',
-                      'tests', 'tools', 'run-tests.sh', 'README.md'):
+                      'tests', 'tools', 'README.md'):
             def clean(info):
                 if '__pycache__' in pathlib.PurePosixPath(info.name).parts or info.name.endswith('.pyc'):
                     return None

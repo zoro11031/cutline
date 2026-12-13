@@ -20,8 +20,6 @@ DETECTION_ERROR = 255
 MANUAL_DEPTH = -1
 
 
-SECOND_HOLDER_BLADES = {"rotary": "Rotary blade", "kraft-3mm": "Kraft blade (3 mm)"}
-
 #: Every blade the picker can name, whatever the cutter. A blade's kerf is kept under its key.
 BLADE_TYPES = {
     "autoblade": "AutoBlade",
@@ -39,6 +37,7 @@ BLADE_TYPES = {
 #: The blade a detected tool code names. 4, "Kraft blade", does not say 2 mm or 3 mm.
 DETECTED_BLADE = {1: "ratchet", AUTOBLADE: "autoblade", 3: "deep-cut", 5: "rotary"}
 KRAFT = 4
+KRAFT_UNKNOWN = "Kraft blade of unknown size"
 
 
 def tool_choices(device):
@@ -61,7 +60,7 @@ def blade_kerf(holder, table, selection=None, codes=()):
     if code == KRAFT:
         # The cutter cannot tell the two Kraft blades apart: their kerf is known only if it is the same.
         two, three = (float(table.get(key, 0.0)) for key in ("kraft-2mm", "kraft-3mm"))
-        return (two, "Kraft blade") if two == three else (None, "Kraft blade (choose 2 mm or 3 mm in Blade)")
+        return (two, "Kraft blade") if two == three else (None, KRAFT_UNKNOWN)
     return None, ""
 
 
@@ -143,4 +142,4 @@ def depth_correction(codes, depth, holder=1):
         return None, ""
     return MANUAL_DEPTH, (
         f"Holder {holder} reports {graphtec.tool_name(code)}, which has no automatic "
-        f"depth. Blade Depth is set to manual; set the blade's depth by hand.")
+        f"depth. Blade depth is set to manual; set the blade's depth by hand.")

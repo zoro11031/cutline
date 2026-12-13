@@ -86,7 +86,7 @@ class TestToolbar(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "on the outline"):
             path_edit.insert_point(path_edit.nodes(self.square), (20, 20), 1.0)
 
-    def test_deleting_a_point_joins_its_neighbours_down_to_the_minimum(self):
+    def test_deleting_a_point_joins_its_neighbors_down_to_the_minimum(self):
         nodes = path_edit.nodes(self.square)
         three = path_edit.delete_point(nodes, 2)
         self.assertEqual(three.points, ((0, 0), (40, 0), (0, 40)))

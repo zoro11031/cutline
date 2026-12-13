@@ -9,13 +9,13 @@ import cairo
 
 from gi.repository import Adw, Gdk, Gtk
 
-from . import appearance, editor_model, path_edit, sticker_print, sticker_trace
-from .design_tools import (HANDLE_ROTATE_MODES, HANDLE_SCALE_MODES, ROTATE_MODES, SCALE_MODES, TRANSFORM_MODES, TURN_RIGHT, grid_lines, radius_handle,
+from . import appearance, editor_model, path_edit, perforation, sticker_print, sticker_trace
+from .design_tools import (HANDLE_ROTATE_MODES, HANDLE_SCALE_MODES, PREVIEW_COLOR, TRANSFORM_MODES, TURN_RIGHT, grid_lines, radius_handle, ruler_scale,
                            rotation_handle, zoom_percent)
 
 
 def fill_source(shape):
-    """The fill as it prints: a colour, Studio's linear gradient (0° runs left
+    """The fill as it prints: a color, Studio's linear gradient (0° runs left
     to right), or a pattern tiled from the shape's top-left corner."""
     box = editor_model.bounds((shape,))
     if shape.pattern:
@@ -28,15 +28,15 @@ def fill_source(shape):
         source.set_matrix(matrix)
         return source
     if shape.gradient:
-        colour, angle = shape.gradient
+        color, angle = shape.gradient
         cos, sin = math.cos(math.radians(angle)), math.sin(math.radians(angle))
         corners = [x * cos + y * sin for x in (box.x, box.x2) for y in (box.y, box.y2)]
         offset = (max(corners) - min(corners)) / 2
-        centre_x, centre_y = box.x + box.w / 2, box.y + box.h / 2
-        source = cairo.LinearGradient(centre_x - cos * offset, centre_y - sin * offset,
-                                      centre_x + cos * offset, centre_y + sin * offset)
+        center_x, center_y = box.x + box.w / 2, box.y + box.h / 2
+        source = cairo.LinearGradient(center_x - cos * offset, center_y - sin * offset,
+                                      center_x + cos * offset, center_y + sin * offset)
         source.add_color_stop_rgb(0, *_rgb(shape.fill))
-        source.add_color_stop_rgb(1, *_rgb(colour))
+        source.add_color_stop_rgb(1, *_rgb(color))
         return source
     return cairo.SolidPattern(*_rgb(shape.fill))
 
@@ -76,7 +76,7 @@ def rounded_rectangle(cr, x, y, width, height, radius):
 
 
 def draw_icon(context, tool):
-    """Draw a Tool's icon in the context's colour, on the 24-unit grid: its strokes
+    """Draw a Tool's icon in the context's color, on the 24-unit grid: its strokes
     with a round pen of each stroke's width, then its solid parts."""
     context.set_line_cap(cairo.LINE_CAP_ROUND)
     context.set_line_join(cairo.LINE_JOIN_ROUND)
@@ -172,7 +172,7 @@ class DesignCanvas(Gtk.DrawingArea):
             follower.queue_draw()
 
     def fit_rect(self, x, y, width, height):
-        """Fit a rectangle of the page's millimetres in the view: Send's Fit Preview."""
+        """Fit a rectangle of the page's millimeters in the view: Send's Fit Preview."""
         self._fit_box(x, y, width, height, pad_ratio=0.05)
 
     def track_pointer(self, _motion, x, y):
@@ -260,7 +260,7 @@ class DesignCanvas(Gtk.DrawingArea):
                     self.pan[1] + min(height - 24, max(24, y)) - y)
 
     def show_zoom(self, *_args):
-        """100% is actual size: the canvas draws in millimetres at 96 px per inch."""
+        """100% is actual size: the canvas draws in millimeters at 96 px per inch."""
         _, _, scale = self.viewport(max(1, self.get_width()), max(1, self.get_height()))
         self.editor.zoom_readout.set_label(f'{zoom_percent(scale)}%')
 
@@ -380,6 +380,22 @@ class DesignCanvas(Gtk.DrawingArea):
                 if shape.shadow:
                     self.draw_shadow(cr, shape)
                 self.draw_shape(cr, shape, i in indices and colors[i], scale)
+        preview = editor.preview() if hasattr(editor, 'preview') else ()
+        if preview:
+            cr.save()
+            cr.set_source_rgb(*_rgb(PREVIEW_COLOR))
+            cr.set_line_width(1.5 / scale)
+            cr.set_dash([4 / scale, 3 / scale])
+            for shape in preview:
+                for path in shape.paths():
+                    if path.points:
+                        cr.move_to(*path.points[0])
+                        for point in path.points[1:]:
+                            cr.line_to(*point)
+                        if path.closed:
+                            cr.close_path()
+            cr.stroke()
+            cr.restore()
         traced = editor.traced_image() if hasattr(editor, 'trace_preview') else None
         if traced is not None and editor.trace_preview.get_active() and 'trace' in editor.shown_panels():
             try:
@@ -432,8 +448,8 @@ class DesignCanvas(Gtk.DrawingArea):
             elif editor_model.shown(project, shape) and shape.kind in editor_model.POINT_EDIT_KINDS:
                 for path in shape.paths():
                     self.draw_vertices(cr, path.points, scale)
-        if editor.rotation_centre:
-            rx, ry = editor.rotation_centre
+        if editor.rotation_center:
+            rx, ry = editor.rotation_center
             cr.save()
             cr.set_source_rgb(0.12, 0.54, 0.30)
             cr.set_line_width(1.4 / scale)
@@ -549,7 +565,7 @@ class DesignCanvas(Gtk.DrawingArea):
     def draw_mat(cr, width, height, scale, show_grid=True):
         pad = 15
         colors = appearance.canvas_colors(Adw.StyleManager.get_default().get_dark())
-        # The mat as the Craft apps draw it: a rounded light-grey board.
+        # The mat as the Craft apps draw it: a rounded light-gray board.
         cr.set_source_rgb(*appearance.rgb(colors['mat']))
         rounded_rectangle(cr, -pad, -pad, width + 2 * pad, height + 2 * pad, appearance.METRICS['mat_radius'])
         cr.fill()
@@ -594,17 +610,8 @@ class DesignCanvas(Gtk.DrawingArea):
             cr.rectangle(0, py0, band, py1 - py0)
             cr.fill()
 
-        unit_mm = 25.4 if unit == 'in' else 1.0
+        unit_mm, step, label_every = ruler_scale(unit, scale)
         px_per_unit = scale * unit_mm
-        if unit == 'in':
-            steps = (0.125, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0)
-            labels = (0.5, 1.0, 2.0, 5.0, 10.0, 20.0)
-        else:
-            steps = (1, 2, 5, 10, 20, 50, 100, 200)
-            labels = (5, 10, 20, 50, 100, 200, 500)
-        step = next((s for s in steps if s * px_per_unit >= 7), steps[-1])
-        label_every = next((s for s in labels if s * px_per_unit >= 48 and abs((s / step) - round(s / step)) < 1e-6),
-                           labels[-1])
         ratio = max(1, round(label_every / step))
         cr.set_font_size(10.0)
         cr.set_line_width(1.0)
@@ -741,10 +748,10 @@ class DesignCanvas(Gtk.DrawingArea):
     @staticmethod
     def draw_shadow(cr, shape):
         """Studio's Shadow, as it prints: the object's coverage, offset, in
-        the shadow colour and opacity. Only printed objects cast one."""
-        dx, dy, colour, opacity = shape.shadow
+        the shadow color and opacity. Only printed objects cast one."""
+        dx, dy, color, opacity = shape.shadow
         cr.save()
-        cr.set_source_rgba(*_rgb(colour), opacity / 100)
+        cr.set_source_rgba(*_rgb(color), opacity / 100)
         if shape.sticker:
             image = _sticker_surface(shape.sticker.png_bytes())
             (x, y), (rx, ry), _, (bx, by) = shape.frame().points
@@ -792,9 +799,10 @@ class DesignCanvas(Gtk.DrawingArea):
         cr.set_source_rgb(*color)
         line_width = shape.line_width_mm or (2 if selected else 1.25) / scale
         cr.set_line_width(line_width)
-        if shape.line_style == 'dotted':
-            cr.set_dash([line_width, 2 * line_width])
-        elif shape.line_style == 'dashed' or shape.action == 'Score':
+        dashes = perforation.pattern(shape.line_style)
+        if dashes:
+            cr.set_dash(list(dashes))   # millimeters, as cut
+        elif shape.action == 'Score':
             cr.set_dash([3 * line_width, 2 * line_width])
         cr.stroke()
         cr.set_dash([])

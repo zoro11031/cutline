@@ -9,7 +9,7 @@ import pathlib
 import tempfile
 import zipfile
 
-from . import geometry, graphtec, importer, regmarks, sheet
+from . import files, geometry, graphtec, importer, regmarks, sheet
 
 STICKER_FORMAT = 'scc-sticker-print'
 # The format id card print bundles carry in registration.json. It is part of
@@ -91,7 +91,7 @@ class Bundle:
         return regmarks.marks(*self.mat_size, opts['mark_inset_mm'], opts['mark_length_mm'],
                               opts['mark_thickness_mm'], opts['pattern'], insets_mm=opts['mark_insets_mm'],
                               square_mm=opts.get('mark_square_mm', regmarks.SQUARE_MM),
-                              anchor=opts.get('mark_anchor', regmarks.CENTRE))
+                              anchor=opts.get('mark_anchor', regmarks.CENTER))
 
     def mat_placement(self):
         orientation = 'portrait' if self.layout['portrait'] else 'landscape'
@@ -132,25 +132,19 @@ class Bundle:
         target = pathlib.Path(path)
         if target.resolve() == self.path.resolve():
             raise BundleError("Choose a destination separate from the source file.")
-        temporary = None
         limit = MAX_PDF_BYTES if name.lower().endswith('.pdf') else MAX_CUT_FILE_BYTES
         try:
             with zipfile.ZipFile(self.path) as archive:
                 info = archive.getinfo(name)
                 if info.file_size > limit:
                     raise BundleError(f'{name} exceeds the {limit // (1024 * 1024)} MiB size limit.')
-                with archive.open(info) as source, \
-                     tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as destination:
-                    temporary = pathlib.Path(destination.name)
+                with archive.open(info) as source, files.replacing(target) as temporary, \
+                        open(temporary, 'wb') as destination:
                     _copy_limited(source, destination, limit, name)
-            temporary.replace(target)
         except BundleError:
             raise
         except (OSError, KeyError, zipfile.BadZipFile) as exc:
             raise BundleError(f'Could not save {name}: {exc}') from exc
-        finally:
-            if temporary is not None:
-                temporary.unlink(missing_ok=True)
         return target
 
     def check_current(self):
@@ -174,12 +168,12 @@ class Bundle:
                     pdf = pathlib.Path(tmp) / 'sheet.pdf'
                     with pdf.open('wb') as dst:
                         _copy_limited(src, dst, MAX_PDF_BYTES, self.pdf)
-                    image = sheet.render(pdf, row['frontPage'], dpi, colour=True)
+                    image = sheet.render(pdf, row['frontPage'], dpi, color=True)
                     turn = (270 if self.layout['portrait'] else 90) if self.turned else 0
                     if turn:
                         image = image.rotate(turn, expand=True)
                     size = (marks.sheet_w_mm, marks.sheet_h_mm)
-                    if any(abs(px - mm*dpi/25.4) > 1.5 for px, mm in zip(image.size, size)):
+                    if any(abs(px - mm * dpi / geometry.MM_PER_INCH) > 1.5 for px, mm in zip(image.size, size)):
                         raise BundleError('The PDF front page size does not match the cutter sheet.')
                     report = sheet.measure(pdf, marks, page=row['frontPage'], dpi=dpi,
                                            image=image, swap_page_axes=self.turned,
@@ -255,7 +249,7 @@ def load(path):
                 raise BundleError('The registration settings are outside the cutter range.')
         shape = {}
         if shaped:
-            square, anchor = float(reg.get('square', regmarks.SQUARE_MM)), reg.get('anchor', regmarks.CENTRE)
+            square, anchor = float(reg.get('square', regmarks.SQUARE_MM)), regmarks.ANCHOR_ALIASES.get(reg.get('anchor'), reg.get('anchor', regmarks.CENTER))
             if not regmarks.SQUARE.allows(square) or anchor not in regmarks.ANCHORS:
                 raise BundleError('The registration settings are outside the cutter range.')
             shape = dict(mark_square_mm=square, mark_anchor=anchor)

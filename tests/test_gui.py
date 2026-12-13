@@ -7,7 +7,7 @@ from pathlib import Path
 import unittest
 import types
 from unittest import mock
-from cutline import config, corner_test, cutters, editor_model, graphtec, importer, job, presets, starting_guide
+from cutline import desktop_help, config, corner_test, cutters, editor_model, graphtec, importer, job, linux_usb, presets, starting_guide
 from cutline.design_tools import GTK_TOOL_NAMES
 from tests.test_vector_editing import compound_project
 from tests.test_sticker_print import make_image
@@ -85,6 +85,52 @@ class TestDesignWorkspace(unittest.TestCase):
         with mock.patch.object(win, "on_refresh_status"):
             win.refresh_usb()
         return win
+
+    def test_linux_usb_permission_error_offers_inline_setup_and_flatpak_dialog(self):
+        from cutline import linux_usb
+
+        win = self.make_window()
+        self.assertFalse(win._usb_access_needed)
+        self.assertFalse(win.usb_access_button.get_visible())
+
+        class Immediate:
+            def __init__(self, target=None, daemon=False, **_kwargs):
+                self._target = target
+
+            def start(self):
+                self._target()
+
+        with mock.patch.object(linux_usb, "is_linux", return_value=True), \
+                mock.patch.object(linux_usb, "can_install_via_pkexec", return_value=True), \
+                mock.patch.object(gui.threading, "Thread", Immediate), \
+                mock.patch.object(gui.GLib, "idle_add", side_effect=lambda fn, *a: fn(*a)), \
+                mock.patch.object(gui.cutters, "open_link",
+                                  side_effect=gui.transport.UsbPermissionError("Linux denied USB access")):
+            win.on_refresh_status()
+
+        self.assertTrue(win._usb_access_needed)
+        self.assertTrue(win.usb_access_button.get_visible())
+        self.assertEqual(win.connection_status.get_subtitle(), linux_usb.BLOCKED_STATUS_TEXT)
+        self.assertEqual(win.usb_access_button.get_label(), "Grant USB Access…")
+
+        with mock.patch.object(linux_usb, "is_linux", return_value=True), \
+                mock.patch.object(linux_usb, "can_install_via_pkexec", return_value=True), \
+                mock.patch.object(gui.threading, "Thread", Immediate), \
+                mock.patch.object(gui.GLib, "idle_add", side_effect=lambda fn, *a: fn(*a)), \
+                mock.patch.object(linux_usb, "install_udev_rules",
+                                  return_value=linux_usb.InstallResult("installed", "USB access granted.")) as install_fn, \
+                mock.patch.object(win, "on_refresh_status") as recheck:
+            win.setup_usb_access()
+
+        install_fn.assert_called_once_with(method="pkexec")
+        self.assertFalse(win._usb_access_needed)
+        self.assertFalse(win.usb_access_button.get_visible())
+        recheck.assert_called_once()
+
+        with mock.patch.object(linux_usb, "is_linux", return_value=True), \
+                mock.patch.object(linux_usb, "can_install_via_pkexec", return_value=False):
+            dialog = win.build_usb_setup_dialog()
+            self.assertIn("70-cutline.rules", dialog.command_text)
 
     def test_multiple_usb_cutters_require_an_endpoint_choice(self):
         win = self.make_window()
@@ -1202,6 +1248,55 @@ class TestDesignWorkspace(unittest.TestCase):
             self.assertEqual(win._text(win.r_preset), presets.STARTING_NAME)
             self.assertFalse(win.delete_preset_btn.get_sensitive())
 
+    def test_a_layered_2mf_opens_in_design_and_edit_in_design_keeps_its_layers(self):
+        from cutline import twomf
+        win = self.make_window()
+        material = presets.Preset('GTK design vinyl', 'Settings you saved.', 'derived',
+                                  dict(force=11, speed=4, passes=1, depth=2, blade_diameter_mm=0.9))
+        project = editor_model.Project(279.4, 215.9, (
+            editor_model.Shape('Rectangle', 20, 20, 30, 30, layer='Kiss', stroke='#ff0000'),
+            editor_model.Shape('Ellipse', 80, 20, 30, 30, layer='Die', stroke='#0000ff')), layers=(
+            editor_model.Layer('Die', material=material.name), editor_model.Layer('Kiss')))
+        self.assertFalse(win.package_action.get_enabled(), 'the card layout has no design to pack')
+        with tempfile.TemporaryDirectory() as folder, \
+             mock.patch.object(presets, 'user_dir', return_value=Path(folder, 'presets')):
+            package = Path(folder, 'layers.2mf')
+            twomf.write(package, None, [material], material.name, project, cutter='Silhouette Cameo 5')
+            with mock.patch.object(win, 'toast') as toast:
+                win.open_any_path(package)
+            self.assertTrue(win.package_action.get_enabled())
+            self.assertTrue(any('saved for the Cameo 5' in call.args[0] for call in toast.call_args_list))
+            win.edit_in_design()
+            self.assertEqual(win.design.project.layers, project.layers, 'Edit in Design opens the packaged design')
+            win.design.confirm_discard = lambda then: then()
+            win.design.open_path(package)
+            self.assertEqual(win.design.project.layers, project.layers, "Design's Open takes a .2mf")
+
+    def test_color_groups_travel_in_a_2mf_and_come_back(self):
+        from cutline import actions
+        win = self.make_window()
+        project = editor_model.Project(279.4, 215.9, (
+            editor_model.Shape('Rectangle', 20, 20, 30, 30, stroke='#ff0000'),
+            editor_model.Shape('Rectangle', 80, 20, 30, 30, stroke='#0000ff')))
+        with tempfile.TemporaryDirectory() as folder, \
+             mock.patch.object(presets, 'user_dir', return_value=Path(folder, 'presets')):
+            win.on_edit_template()
+            win.review_design(project, 'Cut')
+            win.r_send_mode.set_selected(list(actions.SEND_MODES).index('line'))
+            win._refresh_send_groups()
+            rows = {key: preset for key, _row, _on, preset, *_ in win._send_rows}
+            red = next(key for key in rows if 'ff0000' in key)
+            names = [rows[red].get_model().get_string(i) for i in range(rows[red].get_model().get_n_items())]
+            rows[red].set_selected(names.index('Cardstock'))
+            saved = Path(folder, 'colors.2mf')
+            with mock.patch.object(gui, 'save_file', lambda parent, title, name, chosen: chosen(str(saved))):
+                win.on_save_package()
+            win.forget_sent_design()
+            win.open_any_path(saved)
+            self.assertEqual(win._active_send_mode(), 'line')
+            rows = {key: preset for key, _row, _on, preset, *_ in win._send_rows}
+            self.assertEqual(win._text(rows[red]), 'Cardstock')
+
     def test_a_layered_2mf_sends_by_its_layers_and_a_design_saves_as_one(self):
         from cutline import actions, editor_model, twomf
         win = self.make_window()
@@ -1220,6 +1315,17 @@ class TestDesignWorkspace(unittest.TestCase):
             self.assertEqual(win._group_assignments(), (
                 actions.Assignment('Die', material.name, None, (('force', 7),)),
                 actions.Assignment('Kiss', actions.CURRENT_SETTINGS, None)))
+            # Collapsed, Cut Job counts the layers: each cuts with its own material.
+            with mock.patch.object(gui.send_sections, 'cut_summary', return_value=('', False)) as summary:
+                win.refresh_section_summaries()
+            self.assertEqual(summary.call_args.kwargs['groups'], 2)
+            saved_rows = ("layer", (("Die", material.name, None, True, 1),
+                                    ("Kiss", actions.CURRENT_SETTINGS, None, False, 2)))
+            twomf.write(package, None, [material], material.name, project, send=saved_rows)
+            win.open_any_path(package)
+            self.assertEqual(win._group_assignments(), (
+                actions.Assignment("Die", material.name, None, (("force", 7),)),))
+
 
             win.on_edit_template()
             win.review_design(project, 'Cut')
@@ -1227,7 +1333,9 @@ class TestDesignWorkspace(unittest.TestCase):
             with mock.patch.object(gui, 'save_file', lambda parent, title, name, chosen: chosen(str(saved_as))):
                 win.on_save_package()
             saved = twomf.read(saved_as)
-            self.assertEqual((saved.studio3, saved.project), (None, project))
+            self.assertEqual(saved.project, project)
+            self.assertTrue(saved.studio3.startswith(b'silhouette05;'), 'a Studio3 beside it for older releases')
+            self.assertEqual(saved.cutter, win._text(win.r_cutter))
             self.assertIn(material.name, [m.name for m in saved.materials])
 
     def test_a_2mf_opens_with_its_material_and_saves_the_settings_as_set(self):
@@ -1340,17 +1448,59 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertEqual(win.r_layout_preset.get_selected(), 0)
         self.assertTrue(win.r_card.get_sensitive())
 
-    def test_card_sizes_show_their_dimensions_and_still_choose_the_card(self):
-        win = self.make_window()
-        labels = [win.r_card.get_model().get_string(i) for i in range(win.r_card.get_model().get_n_items())]
-        self.assertIn('Standard (63 × 88 mm)', labels)
-        win.r_card.set_selected(labels.index('Tarot (70 × 120 mm)'))
-        self.assertEqual(win.options()['card'], 'tarot')
-
     def test_generated_cards_open_in_design_as_named_cards(self):
         win = self.make_window()
         win.on_edit_template()
         self.assertEqual([shape.name for shape in win.design.project.shapes][:2], ['Card 1', 'Card 2'])
+
+    def test_setup_guide_shows_each_step_and_follows_send(self):
+        win = self.make_window()
+        with mock.patch.object(gui.Adw.Dialog, 'present'):
+            win.show_setup_guide()
+        guide = win.setup_guide
+        self.assertEqual(guide.rows['cutter'][0].get_subtitle(), 'Cameo 4 · USB 1:2')
+        row, mark, act = guide.rows['material']
+        self.assertIn('not tested on this stock', row.get_subtitle())
+        self.assertTrue(act.has_css_class('suggested-action'), 'the next step is the highlighted button')
+        self.assertFalse(guide.send_button.has_css_class('suggested-action'))
+        with mock.patch.object(win, 'open_material_guide') as dial_in:
+            guide.rows['material'][2].emit('clicked')
+        dial_in.assert_called_once()
+        win.r_register.set_active(False)
+        win.update_send_actions()
+        self.assertEqual(guide.rows['sheet'][0].get_subtitle(), 'Registration marks are off')
+        self.assertFalse(guide.rows['sheet'][2].get_visible())
+
+    def test_send_sections_collapse_with_a_summary_and_reopen_when_shown(self):
+        from cutline import config, sheet as sheet_mod
+        win = self.make_window()
+        stack = win.stack
+        for name in ('layout', 'sheet', 'cut'):
+            self.assertTrue(stack.is_expanded(name))
+            self.assertFalse(stack.sections[name].summary.get_visible(), 'no summary while open')
+        stack.set_expanded('layout', False)
+        stack.set_expanded('sheet', False)
+        win.update_send_actions()
+        self.assertTrue(stack.sections['layout'].summary.get_visible())
+        self.assertRegex(stack.sections['layout'].summary.get_label(), r'^Letter · (Landscape|Portrait) · \d+ cards$')
+        self.assertEqual(stack.sections['sheet'].summary.get_label(), 'No print file')
+        self.assertTrue(stack.is_expanded('cut'), 'sections open and close on their own')
+        self.assertEqual(config.load_settings()['send_collapsed'], ['layout', 'sheet'])
+        win.pdf_path = Path('cards.pdf')
+        win.pdf_check_state = sheet_mod.RegistrationDecision.FAILED
+        win.update_send_actions()
+        summary = stack.sections['sheet'].summary
+        self.assertEqual(summary.get_label(), 'cards.pdf · Marks not found')
+        self.assertTrue(summary.has_css_class('warning'))
+        self.assertFalse(stack.is_expanded('sheet'))
+        # Going to a section opens it and leaves the others alone.
+        stack.set_visible_child_name('sheet')
+        self.assertTrue(stack.is_expanded('sheet'))
+        self.assertFalse(stack.is_expanded('layout'))
+        win.pdf_path, win.pdf_check_state = None, sheet_mod.RegistrationDecision.NONE
+        again = self.make_window()
+        self.assertFalse(again.stack.is_expanded('layout'))
+        self.assertTrue(again.stack.is_expanded('sheet'))
 
     def test_send_is_one_column_with_send_to_cutter_from_any_section(self):
         win = self.make_window()
@@ -1437,15 +1587,6 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertEqual((photo.kind, photo.width, photo.height, photo.action), ('Sticker', 275, 215, 'None'))
         self.assertEqual(design.selected_indices(), (0,))
         self.assertIn('not known yet', design.notice_label.get_text())
-
-    def test_rare_cut_settings_wait_in_advanced_but_track_enhancing_does_not(self):
-        win = self.make_window()
-        # A collapsed Gtk.Expander detaches its child, so compare against the child itself.
-        advanced = win.send_advanced.get_child()
-        self.assertTrue(win.r_acceleration.is_ancestor(advanced))
-        self.assertTrue(win.r_corners.is_ancestor(advanced))
-        self.assertFalse(win.r_track.is_ancestor(advanced))
-        self.assertTrue(win.r_track.is_ancestor(win.cut_settings))
 
     def test_a_busy_cutter_never_traps_the_window(self):
         win = self.make_window()
@@ -1591,11 +1732,22 @@ class TestDesignWorkspace(unittest.TestCase):
         design.fill_kind.set_selected(0)
         self.assertEqual((design.project.shapes[0].gradient, design.project.shapes[0].pattern), ((), ()))
 
-    def test_passes_is_a_count_without_a_slider(self):
+    def test_the_glossary_is_in_the_help_menu_with_sections_and_search(self):
         win = self.make_window()
-        self.assertFalse(win.send_sliders['passes'].get_visible())
-        self.assertTrue(win.r_passes.get_visible())
-        self.assertTrue(win.send_sliders['force'].get_visible())
+        labels = [button.get_label() for button in self.descendants(win) if isinstance(button, gui.Gtk.Button)]
+        self.assertNotIn('What do these settings do?', labels, 'the glossary is only in the Help menu')
+        glossary = win.show_glossary()
+        self.assertIs(win.show_glossary(), glossary, 'one window, kept')
+        self.assertEqual([titles[0] for titles in glossary.titles.values() if len(titles) == 1], ['Send', 'Design'])
+        glossary.select('Send', 'More Cut Options', 'Blade')
+        blade = ('Send', 'More Cut Options', 'Blade')
+        self.assertEqual([titles for titles, _ in glossary.shown()], [blade])
+        glossary.show_matches('corner join')
+        self.assertEqual([(titles, [term for term, _ in terms]) for titles, terms in glossary.shown()],
+                         [(blade, ['Kerf corner join'])])
+        glossary.show_matches('no such term')
+        self.assertEqual((glossary.model.get_n_items(), glossary.shown()), (0, ()))
+        glossary.dialog.force_close()
 
     def test_design_keeps_the_help_menu(self):
         win = self.make_window()
@@ -1605,10 +1757,17 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertEqual(titles[-1], '_Help')
         help_menu = model.get_item_link(model.get_n_items() - 1, 'submenu')
         labels = [help_menu.get_item_attribute_value(i, 'label').get_string() for i in range(help_menu.get_n_items())]
-        self.assertEqual(labels, ['Setup Guide', 'Troubleshoot a Cut…', 'Save Debug Log…'])
+        # Send's Save Cutter Commands… joins it: one menu bar, so one Help menu.
+        expected = ['Setup Guide', 'Glossary', 'Troubleshoot a Cut…', 'Save Debug Log…', 'Save Cutter Commands…']
+        if linux_usb.is_linux():
+            expected.append('USB Access…')
+        self.assertEqual(labels, expected)
         with mock.patch.object(win, 'show_setup_guide') as guide:
             win.design.menu_actions.activate_action('setup-guide', None)
         guide.assert_called_once()
+        with mock.patch.object(win, 'show_glossary') as glossary:
+            win.design.menu_actions.activate_action('glossary', None)
+        glossary.assert_called_once()
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp) / 'gtk-debug.txt'
             saved = win.save_debug_log(out)
@@ -1650,14 +1809,14 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertEqual(design.selected_indices(), (0,))
 
         design.change_history(design.history.undo)
-        design.centre_check.set_active(True)
-        self.assertEqual(design.rotation_centre, (40, 45))
-        design.rotation_centre = (30, 40)
+        design.center_check.set_active(True)
+        self.assertEqual(design.rotation_center, (40, 45))
+        design.rotation_center = (30, 40)
         controls['buttons']['+90°'].emit('clicked')
         self.assertEqual(design.project.shapes, transforms.rotate_by(shapes, (0,), 90, (30, 40)))
         design.refresh_objects(())
-        self.assertIsNone(design.rotation_centre)
-        self.assertFalse(design.centre_check.get_active())
+        self.assertIsNone(design.rotation_center)
+        self.assertFalse(design.center_check.get_active())
 
         locked = (editor_model.Shape('Rectangle', 30, 40, 20, 10, locked=True),)
         design.history = editor_model.History(editor_model.Project(215.9, 279.4, locked))
@@ -1806,6 +1965,27 @@ class TestDesignWorkspace(unittest.TestCase):
         design.trace_styles['Trace'].emit('clicked')
         self.assertGreater(len(design.project.shapes), before)
         self.assertIsNone(design.trace_area)
+
+    def test_export_studio3_writes_the_design_and_refuses_score_by_name(self):
+        from cutline import importer
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        design.history = editor_model.History(editor_model.Project(279.4, 215.9, (
+            editor_model.Shape('Ellipse', 20, 20, 40, 30),)))
+        actions = design.menu_actions
+        with tempfile.TemporaryDirectory() as folder:
+            target = Path(folder, 'design.studio3')
+            with mock.patch.object(design, 'file_dialog', side_effect=lambda _title, write, **_: write(target)):
+                actions.activate_action('export-studio3', None)
+            self.assertEqual(len(importer.load(target).paths), 1)
+        design.history = editor_model.History(editor_model.Project(279.4, 215.9, (
+            editor_model.Shape('Ellipse', 20, 20, 40, 30, action='Score'),)))
+        with mock.patch.object(design, 'file_dialog') as dialog, \
+                mock.patch.object(design, 'show_message') as message:
+            actions.activate_action('export-studio3', None)
+        dialog.assert_not_called()
+        self.assertIn('Score', message.call_args.args[0])
 
     def test_open_recent_and_save_selection(self):
         win = self.make_window()
@@ -2112,6 +2292,82 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertEqual(len(design.project.shapes), 4)
         self.assertIn('closed shape', design.notice_label.get_text())
 
+    def test_offset_replicate_and_nest_preview_the_result_until_applied(self):
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        shapes = (editor_model.Shape('Rectangle', 30, 40, 20, 10), editor_model.Shape('Ellipse', 80, 40, 20, 20))
+        design.history = editor_model.History(editor_model.Project(215.9, 279.4, shapes))
+        design.refresh_objects((0,))
+        self.assertEqual(design.preview(), (), 'no window, no preview')
+
+        design.offset_selection()
+        amount, corners = design.offset_fields
+        first = design.preview()
+        self.assertEqual(editor_model.bounds(first), editor_model.geometry.Rect(29, 39, 22, 12))
+        amount.set_value(3)
+        self.assertEqual(editor_model.bounds(design.preview()), editor_model.geometry.Rect(27, 37, 26, 16))
+        self.assertEqual(design.project.shapes, shapes, 'a preview never enters the design')
+        design.offset_preview.set_active(False)
+        self.assertEqual(design.preview(), ())
+        design.offset_preview.set_active(True)
+        design.offset_dialog.emit('response::offset', 'offset')
+        design.offset_dialog.emit('closed')
+        self.assertEqual(len(design.project.shapes), 3)
+        self.assertEqual(design.preview(), (), 'the dialog closed')
+
+        design.history = editor_model.History(editor_model.Project(215.9, 279.4, shapes))
+        design.refresh_objects((0,))
+        design.open_panel('replicate')
+        design.replicate_method.set_selected(design.replicate_methods.index('grid'))
+        self.assertEqual(len(design.preview()), 3, 'a 2 × 2 grid adds three copies')
+        design.columns.set_value(3)
+        self.assertEqual(len(design.preview()), 5)
+        design.replicate_button.emit('clicked')
+        self.assertEqual(len(design.project.shapes), 2 + 5)
+        self.assertEqual(design.preview(), (), 'no preview right after Apply')
+        design.rows.set_value(1)
+        self.assertEqual(len(design.preview()), 2 * len(design.selected_indices()), 'a change shows it again')
+        design.open_panel('transform')   # another tab: Replicate is off view
+
+        design.history = editor_model.History(editor_model.Project(215.9, 279.4, shapes))
+        design.refresh_objects((0, 1))
+        design.open_panel('nesting')
+        moved = design.preview()
+        self.assertTrue(moved)
+        design.nest_button.emit('clicked')
+        self.assertTrue(all(shape in design.project.shapes for shape in moved), 'Nest placed what it previewed')
+        design.open_panel('transform')   # another tab: Nest is off view
+
+    def test_undo_and_redo_follow_shift_whatever_caps_lock_does(self):
+        from gi.repository import Gdk
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        before = design.project.shapes
+        design.commit(before + (editor_model.Shape('Rectangle', 20, 20, 30, 30),), (len(before),))
+        after = design.project.shapes
+        ctrl, shift = Gdk.ModifierType.CONTROL_MASK, Gdk.ModifierType.SHIFT_MASK
+        for undo_key in (Gdk.KEY_z, Gdk.KEY_Z):     # Caps Lock gives Z with no Shift
+            with self.subTest(key=undo_key):
+                self.assertTrue(design.canvas_key(None, undo_key, 0, ctrl))
+                self.assertEqual(design.project.shapes, before)
+                self.assertTrue(design.canvas_key(None, undo_key, 0, ctrl | shift))
+                self.assertEqual(design.project.shapes, after)
+
+    def test_path_operations_join_the_toolbar_for_two_or_more_shapes(self):
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        shapes = (editor_model.Shape('Rectangle', 30, 40, 20, 10), editor_model.Shape('Rectangle', 40, 40, 20, 10))
+        design.history = editor_model.History(editor_model.Project(215.9, 279.4, shapes))
+        for selection, shown in (((), False), ((0,), False), ((0, 1), True)):
+            with self.subTest(selection=selection):
+                design.refresh_objects(selection)
+                self.assertEqual(design.path_tools.get_visible(), shown)
+        design.path_buttons['Weld'].emit('clicked')
+        self.assertEqual(len(design.project.shapes), 1)
+
     @staticmethod
     def descendants(widget):
         yield widget
@@ -2202,9 +2458,72 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertEqual(win._group_assignments(), (
             actions.Assignment('Die', 'Cardstock', 2, (('force', 7),)),),
             'a layer whose material is not saved here is not sent with other settings')
-        rows = {key: row for key, row, *_ in win._send_rows}
-        self.assertIn('layer sets force 7', rows['Die'].get_subtitle())
-        self.assertIn("material 'Lost material' is not saved here", rows['Kiss'].get_subtitle())
+        rows = {key: (row, preset) for key, row, _enabled, preset, *_ in win._send_rows}
+        self.assertEqual(rows['Die'][0].get_subtitle(), '1 path · Layer sets force 7')
+        self.assertEqual(rows['Kiss'][0].get_subtitle(), "1 path · Material 'Lost material' is not saved here. Choose one.")
+        with mock.patch.object(gui.send_sections, 'cut_summary', return_value=('', False)) as summary:
+            win.refresh_section_summaries()
+        self.assertEqual(summary.call_args.kwargs['missing'], 1, 'the collapsed summary says a group is waiting')
+        # Choosing a saved material clears the note and the warning; the group is then the user's to send.
+        rows['Kiss'][1].set_selected(2)
+        self.assertEqual(rows['Kiss'][0].get_subtitle(), '1 path')
+        with mock.patch.object(gui.send_sections, 'cut_summary', return_value=('', False)) as summary:
+            win.refresh_section_summaries()
+        self.assertEqual(summary.call_args.kwargs['missing'], 0)
+
+    def test_a_hidden_or_locked_layer_takes_no_objects_and_locks_reorder_and_group(self):
+        from cutline import editor_model
+
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        layers = (editor_model.Layer('Kiss', visible=False), editor_model.Layer('Die', locked=True))
+        design.history = editor_model.History(editor_model.Project(279.4, 215.9, (
+            editor_model.Shape('Rectangle', 20, 20, 30, 30, layer='Die'),
+            editor_model.Shape('Rectangle', 80, 20, 30, 30)), layers=layers))
+        design.refresh_objects()
+        design.current_layer = 'Kiss'
+        with mock.patch.object(design, 'show_message') as message:
+            design.add_shape(None)
+        self.assertEqual(design.project.shapes[-1].layer, '', 'a new object does not vanish onto a hidden layer')
+        self.assertIn('Kiss is hidden', message.call_args.args[0])
+        design.set_selection((1,))
+        design.current_layer = 'Die'
+        with mock.patch.object(design, 'show_message') as message:
+            design.move_selection_to_layer()
+        self.assertEqual(design.project.shapes[1].layer, '', 'nothing moves onto a locked layer')
+        self.assertIn('Die is locked', message.call_args.args[0])
+        before = design.project.shapes
+        design.set_selection((0,))
+        self.assertEqual(tuple(design.selected_indices()), (0,))
+        design.reorder(1)
+        design.group_selected()
+        self.assertEqual(design.project.shapes, before, "a locked layer's objects keep their order and grouping")
+
+    def test_properties_layer_picker_moves_the_selection_and_refuses_a_locked_layer(self):
+        from cutline import editor_model
+
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        layers = (editor_model.Layer('Kiss'), editor_model.Layer('Open'), editor_model.Layer('Die', locked=True))
+        design.history = editor_model.History(editor_model.Project(279.4, 215.9, (
+            editor_model.Shape('Rectangle', 20, 20, 30, 30, layer='Kiss'),
+            editor_model.Shape('Rectangle', 80, 20, 30, 30)), layers=layers))
+        design.refresh_objects()
+        design.set_selection((1,))
+        self.assertEqual(design.object_layers[design.object_layer.get_selected()], 'Kiss',
+                         'an object naming no layer is on the first')
+        self.assertNotIn('', design.object_layers, "every object is on a layer: there is no 'No layer'")
+        design.set_selection((0,))
+        self.assertEqual(design.object_layers[design.object_layer.get_selected()], 'Kiss')
+        design.object_layer.set_selected(design.object_layers.index('Open'))
+        self.assertEqual(design.project.shapes[0].layer, 'Open')
+        design.set_selection((0,))
+        with mock.patch.object(design, 'show_message') as message:
+            design.object_layer.set_selected(design.object_layers.index('Die'))
+        self.assertEqual(design.project.shapes[0].layer, 'Open', 'nothing goes onto a locked layer')
+        self.assertIn('Die is locked', message.call_args.args[0])
 
     def test_layers_panel_nests_objects_and_drags_them_between_layers(self):
         from cutline import editor_model
@@ -2267,6 +2586,12 @@ class TestDesignWorkspace(unittest.TestCase):
         layer_row = design.objects.get_row_at_index(0).get_child()
         summary = layer_row.get_last_child().get_prev_sibling().get_label()
         self.assertEqual(summary, 'Cardstock · force 7')
+        design.layer_cut_edge.set_active(True)
+        design.layer_pause.set_active(True)
+        layer, = design.project.layers
+        self.assertEqual((layer.cut_edge, layer.pause_after), (True, True))
+        design.layer_cut_edge.set_active(False)
+        design.layer_pause.set_active(False)
 
         design.add_shape(None)
         self.assertEqual(design.project.shapes[-1].layer, 'Layer 1', 'a new object goes on the current layer')
@@ -2296,6 +2621,22 @@ class TestDesignWorkspace(unittest.TestCase):
         design.change_history(design.history.undo)
         self.assertEqual(len(design.project.shapes), 2, 'Undo brings them back')
         design.layer_details.set_visible(False)
+
+    def test_deleting_a_layer_keeps_the_objects_selected_on_another(self):
+        from cutline import editor_model
+
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        design.history = editor_model.History(editor_model.Project(279.4, 215.9, tuple(
+            editor_model.Shape('Rectangle', 20 + 30 * i, 20, 20, 20, layer=name)
+            for i, name in enumerate(('A', 'A', 'B', 'B'))), layers=(editor_model.Layer('A'), editor_model.Layer('B'))))
+        design.refresh_objects()
+        design.set_selection((2, 3))
+        design.set_current_layer('A')
+        design.delete_layer()
+        self.assertEqual([shape.layer for shape in design.project.shapes], ['B', 'B'])
+        self.assertEqual(tuple(design.selected_indices()), (0, 1))
 
     def test_layers_are_color_coded_and_their_objects_indent_under_them(self):
         from cutline import editor_model
@@ -2739,7 +3080,6 @@ class TestDesignWorkspace(unittest.TestCase):
         win.design.fit(None)
         self.assertEqual(readout.get_text(), f'{fitted}%')
 
-        original = win.job
         win.open_material_guide()
         first = win.preview.trial.sheet.extent()
         self.assertEqual(win.preview_title.get_text(), 'Material test sheet')
@@ -3552,7 +3892,7 @@ class TestDesignWorkspace(unittest.TestCase):
             x, y, scale = canvas.viewport(700, 450)
             self.assertAlmostEqual(x + location[0] * scale, anchor[0])
             self.assertAlmostEqual(y + location[1] * scale, anchor[1])
-            # 100% is actual size: millimetres at 96 px per inch.
+            # 100% is actual size: millimeters at 96 px per inch.
             self.assertEqual(design.zoom_readout.get_label(), f'{round(scale * 25.4 / 96 * 100)}%')
             design.fit(None)
             _, _, fitted = canvas.viewport(700, 450)
@@ -3573,9 +3913,9 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertIsNone(win._sheet_token)
 
     def tool_path_pixels(self, preview):
-        """How many pixels of the preview carry the cut colour, the tool marker's, and the lifted marker's.
+        """How many pixels of the preview carry the cut color, the tool marker's, and the lifted marker's.
         The sheet is drawn as the preview's own, not on the design's page: that page's border is the
-        accent blue, which the first pass's colour is counted near."""
+        accent blue, which the first pass's color is counted near."""
         import cairo
         out = cairo.ImageSurface(cairo.FORMAT_RGB24, 640, 440)
         backdrop, preview.backdrop = preview.backdrop, None
@@ -3603,7 +3943,7 @@ class TestDesignWorkspace(unittest.TestCase):
             if 90 < red < 135 and 50 < green < 95 and blue > 200:       # #7048e8
                 rows[offset // stride] = rows.get(offset // stride, 0) + 1
         # The topmost run of rows: the marker on the sheet, or the key's own when the sheet has none.
-        # A small icon's thin strokes can miss the colour on a row or two, so a short gap does not end the run.
+        # A small icon's thin strokes can miss the color on a row or two, so a short gap does not end the run.
         top = bottom = min(rows)
         while any(bottom + gap in rows for gap in (1, 2, 3)):
             bottom = next(bottom + gap for gap in (1, 2, 3) if bottom + gap in rows)
@@ -3611,7 +3951,7 @@ class TestDesignWorkspace(unittest.TestCase):
                 bottom - top + 1)
 
     def blocked_legend_pixels(self, preview):
-        """How many pixels of the preview carry the colour a blocked job is drawn in (#d93326)."""
+        """How many pixels of the preview carry the color a blocked job is drawn in (#d93326)."""
         import cairo
         out = cairo.ImageSurface(cairo.FORMAT_RGB24, 640, 440)
         preview._draw(preview, cairo.Context(out), 640, 440)
@@ -3661,7 +4001,7 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertEqual(bar.position.get_value(), round(600 / path.total_mm * bar.STEPS))
         part_cut, part_head, part_lifted = self.tool_path_pixels(preview)
         self.assertGreater(part_cut, 100)
-        self.assertLess(part_cut, whole_cut * 0.6, "the cuts not reached yet are not in the cut colour")
+        self.assertLess(part_cut, whole_cut * 0.6, "the cuts not reached yet are not in the cut color")
         self.assertTrue(path.tool(600.0)[1])
         self.assertGreater(part_head, key_head + 10, "the tool marker is on the sheet")
         self.assertAlmostEqual(part_lifted, key_lifted, delta=4, msg="the blade is down: the marker is the cutting one")
@@ -3695,7 +4035,7 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertAlmostEqual(playback.position_mm, path.total_mm / 10)
         bar.step(5.0)
         self.assertAlmostEqual(playback.position_mm, path.total_mm / 10)
-        # On the way to the first cut the tool is up: the marker changes colour and shape.
+        # On the way to the first cut the tool is up: the marker changes color and shape.
         bar.position.set_value(1)
         self.assertFalse(path.tool(playback.position_mm)[1])
         _cut, down, lifted = self.tool_path_pixels(preview)
@@ -3711,7 +4051,7 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertEqual(self.tool_path_pixels(preview), (0, 0, 0))
         self.assertEqual(preview.legend_hits, [], "no key drawn: nothing of it left to click")
 
-    def test_tool_path_colours_travel_and_legend_follow_the_bar(self):
+    def test_tool_path_colors_travel_and_legend_follow_the_bar(self):
         win = self.make_window()
         win.r_passes.set_value(2)
         win.toolpath_toggle.set_active(True)
@@ -3762,7 +4102,7 @@ class TestDesignWorkspace(unittest.TestCase):
         preview.pan_preview(None, 30, 12)
         self.assertEqual(canvas.pan, (start[0] + 30, start[1] + 12))
         win.design.fit(None)
-        # Another colour mode has other paths, all shown; travel keeps its setting.
+        # Another color mode has other paths, all shown; travel keeps its setting.
         click("pass1")
         bar.travel.set_active(False)
         bar.color.set_selected(bar.colors.index("settings"))
@@ -3773,7 +4113,7 @@ class TestDesignWorkspace(unittest.TestCase):
         win.r_passes.set_value(3)
         self.assertEqual(preview.toolpath_hidden, {"travel"})
         win.r_passes.set_value(2)
-        # The cut colours say nothing of the checks, so a blocked job says so in the legend.
+        # The cut colors say nothing of the checks, so a blocked job says so in the legend.
         from cutline import toolpath_preview
         self.assertFalse(win.job.blocked)
         self.assertEqual(self.blocked_legend_pixels(preview), 0)
@@ -4602,9 +4942,9 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertIs(win.active_job, original_job)
         self.assertEqual(win.active_job.settings.force, 25)
 
-        # Cancelling state
+        # Canceling state
         control.cancel()
-        self.assertEqual(control.state, "cancelling")
+        self.assertEqual(control.state, "canceling")
         win.update_send_actions()
         self.assertEqual(win.cancel_cut.get_label(), "Stopping…")
         self.assertFalse(win.cancel_cut.get_sensitive())
@@ -4744,7 +5084,7 @@ class TestDesignWorkspace(unittest.TestCase):
             # Transform origin rotates square around top-left corner.
             design.set_selection((1,))
             design.set_rotation_origin(0, 0)
-            self.assertEqual(design.rotation_centre, (square.x, square.y))
+            self.assertEqual(design.rotation_center, (square.x, square.y))
             design.transform_objects('right')
             rotated = design.project.shapes[1]
             self.assertEqual(rotated.rotation, 90)
@@ -5237,10 +5577,10 @@ class TestDesignWorkspace(unittest.TestCase):
             self.assertEqual(design.dock_tabs.current_key(), 'replicate')
             self.assertEqual(design.shown_panels(), ['line', 'replicate'])
 
-            # Interactive 3x3 Origin Grid updates rotation centre.
+            # Interactive 3x3 Origin Grid updates rotation center.
             design.origin_cells[(0.0, 0.0)].emit('clicked')
-            self.assertIsNotNone(design.rotation_centre)
-            self.assertAlmostEqual(design.rotation_centre[0], design.project.shapes[0].x, places=3)
+            self.assertIsNotNone(design.rotation_center)
+            self.assertAlmostEqual(design.rotation_center[0], design.project.shapes[0].x, places=3)
 
             # Inline rename + direct lock toggle.
             design.commit_inline_name(0, 'Card One')
@@ -5728,9 +6068,11 @@ class TestOpenDialogs(unittest.TestCase):
                 window._text.return_value = mode
                 window.imported = imported
                 gui.Window._update_weed_controls(window)
-                window.weed_group.set_visible.assert_called_with(visible)
+                # The group stays, so Show Weed Settings can be changed back; its values come and go.
+                window.r_weed_border.set_visible.assert_called_with(visible)
+                window.r_weed_lines.set_visible.assert_called_with(visible)
                 window.r_weed_border.set_sensitive.assert_called_with(imported is not None)
-        self.assertEqual(window.weed_group.set_visible.call_count, 4)
+        self.assertEqual(window.weed_group.set_visible.call_count, 0)
         self.assertEqual(window.r_weed_border.set_value.call_count, 0)
 
     def test_colorblind_preference_preserves_calibration(self):

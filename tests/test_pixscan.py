@@ -89,13 +89,13 @@ class TestRecoveredGeometry(unittest.TestCase):
 
 
 def _edge_of(line):
-    (x1, y1), (x2, y2) = line.start, line.end
+    (x1, y1), (x2, _y2) = line.start, line.end
     return pixscan.Edge("x", x1, (), ()) if x1 == x2 else pixscan.Edge("y", y1, (), ())
 
 
 @unittest.skipIf(Image is None, "Install Pillow to straighten PixScan photos")
 class TestStraightening(unittest.TestCase):
-    def test_each_mat_is_recognised_and_straightened_to_true_size(self):
+    def test_each_mat_is_recognized_and_straightened_to_true_size(self):
         for key, mat in pixscan.MATS.items():
             with self.subTest(mat=key):
                 scan = pixscan.scan(photograph(mat), pixels_per_mm=4)
