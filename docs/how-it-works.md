@@ -152,8 +152,13 @@ hangs below the horizontal arm, where the square's right edge meets it, and
 the Y scale points right of the vertical arm. Positive X moves cuts right and
 negative moves them left (confirmed on paper on a Cameo 4, 2026-12-04; Y and
 distance stretch are not yet confirmed on paper). The distance lines are cut
-200 mm apart across and along the mat on an unregistered sheet. Additional
-shifts entered with a correction already stored are added to it. Both sheets go
+200 mm apart across and along the mat on an unregistered sheet. An offset
+entered with one already stored is added to it, or replaces it with the
+exact-total switch. In the windows the two distances are ruler readings as
+Studio's are, 200 mm meaning no adjustment, and replace what is stored; lines
+cut again with an adjustment stored are measured through it, so that adjusted
+measurement has its own section and is added. On the command line
+`calibrate distance` adds unless `--absolute` is given. Both sheets go
 through the usual job checks and are cut with no Cutline offset applied.
 
 Cutline's own offset is the older, separate correction: a fixed shift added

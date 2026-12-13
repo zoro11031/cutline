@@ -247,13 +247,29 @@ class TestQtFrontend(unittest.TestCase):
             window.machine_along.setValue(198.5)
             window.store_machine_calibration("distance")
             self.assertEqual(cutter.stored, MachineCalibration(5, 0, 0, 76))
+            # Lines cut again with that adjustment stored are measured through it. The adjusted
+            # measurement is added to it, once: its fields go back to 200 mm, which adds nothing,
+            # and the readings above now say what the cutter holds.
+            asked = confirm.call_count
+            window.store_machine_calibration("distance", refine=True)
+            self.assertEqual(confirm.call_count, asked)
+            window.machine_refine_along.setValue(199.5)
+            self.assertIn("along +1.01 %", window.machine_refine_preview.text())
+            window.store_machine_calibration("distance", refine=True)
+            self.assertEqual(confirm.call_args.kwargs.get("confirm_label"), "Add to Distance")
+            self.assertIn("along +0.76 % → +1.01 %", confirm.call_args.args[1])
+            self.assertEqual(cutter.stored, MachineCalibration(5, 0, 0, 101))
+            self.assertEqual((window.machine_refine_across.value(), window.machine_refine_along.value()), (200, 200))
+            self.assertAlmostEqual(window.machine_along.value(), 198.0, places=1)
+            self.assertIn("along +1.01 %", window.machine_refine_preview.text())     # 200 mm on top of it
             window.store_machine_calibration("reset")
             self.assertEqual(cutter.stored, MachineCalibration())
             self.assertEqual((window.machine_across.value(), window.machine_along.value()), (200, 200))
             # Readings typed for one cutter are not carried to the next one chosen.
             window.machine_across.setValue(203)
+            window.machine_refine_across.setValue(203)
             window.reset_machine_calibration_status()
-            self.assertEqual(window.machine_across.value(), 200)
+            self.assertEqual((window.machine_across.value(), window.machine_refine_across.value()), (200, 200))
             with mock.patch.object(window, "send_steps") as send:
                 window.cut_calibration_squares()
                 window.cut_distance_lines()

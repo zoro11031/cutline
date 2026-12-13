@@ -217,6 +217,8 @@ MACHINE_CALIBRATION = {
     "reset_prompt": "Sets offset and distance back to zero.",
     "nothing_measured": "Enter a change first.",
     "distance_unchanged": "The cutter already has these distances.",
+    "refine_title": "Still off? Add an adjusted measurement",
+    "refine_hint": "Measured with the adjustment already stored. The difference from 200 mm is added to it.",
     "stored": "Saved to the cutter. Cut again to check.",
     "reset_done": "Calibration reset.",
     "read": "Read from the cutter.",

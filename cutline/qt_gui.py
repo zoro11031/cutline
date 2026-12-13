@@ -511,6 +511,17 @@ class Window(QMainWindow):
         self.machine_distance_preview = distance.note()
         self.machine_distance = distance.push("Save Distance",
                                               lambda *_: self.store_machine_calibration("distance"))
+        # Lines cut again with an adjustment stored are measured through it, so that measurement
+        # is not a ruler reading: it is added to what is stored. This was Save Distance's default.
+        refine = disclosure(MACHINE_CALIBRATION["refine_title"])
+        self.machine_refine_across = refine.number("A to B (mm)", 200, 196, 204, 0.1, 1,
+                                                   self.update_machine_distance_preview)
+        self.machine_refine_along = refine.number("1 to 2 (mm)", 200, 196, 204, 0.1, 1,
+                                                  self.update_machine_distance_preview)
+        refine.note(MACHINE_CALIBRATION["refine_hint"])
+        self.machine_refine_preview = refine.note()
+        self.machine_refine = refine.push(
+            "Add to Distance", lambda *_: self.store_machine_calibration("distance", refine=True))
         self.machine_feedback = styled_label("", "caption")
         self.machine_feedback.setWordWrap(True)
         self.machine_feedback.hide()
@@ -1528,9 +1539,10 @@ class Window(QMainWindow):
         self._machine_cal_connection = None
         if hasattr(self, "machine_status"):
             self.machine_status.setText(self.format_machine_status())
-        if hasattr(self, "machine_across"):     # readings typed for one cutter are not another's
-            self.machine_across.setValue(200)
-            self.machine_along.setValue(200)
+        if hasattr(self, "machine_refine_across"):  # readings typed for one cutter are not another's
+            for field in (self.machine_across, self.machine_along,
+                          self.machine_refine_across, self.machine_refine_along):
+                field.setValue(200)
 
     def save_calibration_sheet(self):
         try:
@@ -1624,20 +1636,26 @@ class Window(QMainWindow):
         known = self._machine_cal if self._machine_cal_connection == self.connection() else None
         self.machine_distance_preview.setText(machine_calibration.distance_readout(
             self.machine_across.value(), self.machine_along.value(), current=known, absolute=True))
+        if hasattr(self, "machine_refine_preview"):
+            self.machine_refine_preview.setText(machine_calibration.distance_readout(
+                self.machine_refine_across.value(), self.machine_refine_along.value(), current=known))
 
     def read_machine_calibration(self):
         self.run_machine_calibration(None)
 
-    def store_machine_calibration(self, kind):
+    def store_machine_calibration(self, kind, *, refine=False):
         reason = self.machine_calibration_reason()
         if reason:
             self.calibration_message(reason)
             return
         destructive = kind == "reset"
         # The distances are stored as the readings they are, as Studio's rulers are: 200 mm is the
-        # default, whatever the cutter holds. Only the offset has an adding mode.
-        absolute = kind == "distance" or self.machine_absolute.isChecked()
+        # default, whatever the cutter holds. The offset has an adding mode, and so has the
+        # adjusted measurement (`refine`), which has its own two fields.
+        absolute = not refine if kind == "distance" else self.machine_absolute.isChecked()
         readings = self.machine_readings()
+        if refine:
+            readings.update(across=self.machine_refine_across.value(), along=self.machine_refine_along.value())
         if kind == "offset":
             readings.update(across=None, along=None)
         elif kind == "distance":
@@ -1647,8 +1665,8 @@ class Window(QMainWindow):
             # Readings that add nothing cannot take a stored value out again: offer that instead.
             offer = None if absolute else machine_calibration.zero_offer(kind, known)
             if offer is None:
-                self.calibration_message(
-                    MACHINE_CALIBRATION["distance_unchanged" if kind == "distance" else "nothing_measured"])
+                self.calibration_message(MACHINE_CALIBRATION[
+                    "distance_unchanged" if kind == "distance" and absolute else "nothing_measured"])
             elif self.confirm(MACHINE_CALIBRATION[f"{kind}_title"], offer[1],
                               confirm_label="Set to Zero", destructive=True):
                 self.run_machine_calibration(kind, offer[0], absolute=True)
@@ -1658,7 +1676,8 @@ class Window(QMainWindow):
         except ValueError as error:
             self.calibration_message(str(error))
             return
-        label = "Reset" if destructive else ("Save Distance" if kind == "distance" else "Save Offset")
+        label = ("Reset" if destructive else "Save Offset" if kind == "offset"
+                 else "Add to Distance" if refine else "Save Distance")
         if not self.confirm(MACHINE_CALIBRATION[f"{kind}_title"], prompt,
                             confirm_label=label, destructive=destructive):
             return
@@ -1710,6 +1729,14 @@ class Window(QMainWindow):
             if kind == "reset":             # saved distances stay as typed: they are what is stored
                 self.machine_across.setValue(200)
                 self.machine_along.setValue(200)
+            elif kind == "distance" and not absolute:
+                # Added once, so not again; and the readings above now say what the cutter holds,
+                # where an older one saved from there would undo this.
+                self.machine_refine_across.setValue(200)
+                self.machine_refine_along.setValue(200)
+                self.machine_across.setValue(round(machine_calibration.measured_distance(stored.stretch_x), 1))
+                self.machine_along.setValue(round(machine_calibration.measured_distance(stored.stretch_y), 1))
+            self.update_machine_distance_preview()
             self.refresh_send()
             key = "read" if kind is None else "reset_done" if kind == "reset" else "stored"
             self.calibration_message(MACHINE_CALIBRATION[key])
@@ -2509,7 +2536,7 @@ class Window(QMainWindow):
             not cutters.wireless_refusal(connection, self.verified_wireless)))
         machine_reason = self.machine_calibration_reason(connection)
         for name in ("machine_read", "machine_squares", "machine_offset", "machine_lines",
-                     "machine_distance", "machine_reset"):
+                     "machine_distance", "machine_refine", "machine_reset"):
             if hasattr(self, name):
                 widget = getattr(self, name)
                 widget.setEnabled(not machine_reason)
