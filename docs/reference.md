@@ -83,7 +83,7 @@ Hold Space with any tool to drag the page.
 
 | Tool | Key | Use |
 |---|---|---|
-| Select | V | Click to select, Shift-click to add. Drag from an empty spot to select everything the box touches: the objects inside it and the ones whose outline it crosses. Drag an object to move it, a corner to scale, the top grip to rotate. |
+| Select | V | Click to select, Shift-click to add. Drag from an empty spot to select everything the box touches: the objects inside it and the ones whose outline it crosses. A locked object, or one on a locked layer, is left out; click it to select it. Drag an object to move it, a corner to scale, the top grip to rotate. |
 | Point Edit | A | Drag a point or its handles. Click the outline to add a point. [ and ] choose the previous or next point. |
 | Type | T | Click to place text, or click text to edit it. |
 | Line | L | Drag to draw a line. Shift keeps it to 45° steps. |

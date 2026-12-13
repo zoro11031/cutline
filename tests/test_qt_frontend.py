@@ -4687,6 +4687,22 @@ class TestQtDesignEditor(unittest.TestCase):
         self.drag(design.canvas, (55, 70), (140, 90))
         self.assertEqual(sorted(design.selection()), [], "a box that touches nothing selects nothing")
 
+        # A locked object and one on a locked layer are passed over, or one crossed edge of a locked
+        # background would make the whole selection immovable. A click still selects one.
+        locked = self.editor(editor_model.Project(279.4, 215.9, (
+            editor_model.Shape("Rectangle", 20, 20, 30, 30),
+            editor_model.Shape("Rectangle", 60, 20, 30, 30, locked=True),
+            editor_model.Shape("Rectangle", 100, 20, 30, 30, layer="Back")),
+            layers=(editor_model.Layer("Art"), editor_model.Layer("Back", locked=True))))
+        locked.resize(900, 640)
+        locked.show()
+        self.app.processEvents()
+        locked.select(())
+        self.drag(locked.canvas, (10, 10), (140, 60))
+        self.assertEqual(sorted(locked.selection()), [0])
+        self.click(locked.canvas, (75, 35))
+        self.assertEqual(sorted(locked.selection()), [1], "a click still selects a locked object")
+
     def test_a_drawing_of_several_objects_imports_as_one_group(self):
         own = editor_model.group_selection((editor_model.Shape("Rectangle", 120, 20, 30, 30),
                                             editor_model.Shape("Rectangle", 160, 20, 30, 30)), (0, 1))

@@ -4230,8 +4230,10 @@ class DesignWorkspace:
             selected = set(self.drag.indices)
             for i, shape in enumerate(self.project.shapes):
                 # What the box touches, as in VectorCraft: an object it holds, and one whose outline it
-                # only crosses. (It used to need the object whole.)
-                if (editor_model.shown(self.project, shape)
+                # only crosses. (It used to need the object whole.) A locked object, or one on a locked
+                # layer, is passed over: a box that crossed a locked background would take it along, and
+                # nothing in a selection that holds one can be moved. A click still selects it.
+                if (editor_model.shown(self.project, shape) and not editor_model.locked(self.project, shape)
                         and editor_model.touched(shape, region.x, region.y, region.x2, region.y2)):
                     selected.update(editor_model.group_members(self.project.shapes, i))
             indices = tuple(sorted(selected))

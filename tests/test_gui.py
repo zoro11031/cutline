@@ -1826,6 +1826,15 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertEqual(box((90, 90), (190, 140)), (0, 1), 'both whole, as before')
         self.assertEqual(box((140, 135), (225, 160), selected=(0,)), (), 'a box that touches nothing selects nothing')
 
+        # A locked object and one on a locked layer are passed over, or one crossed edge of a locked
+        # background would make the whole selection immovable.
+        design.history = editor_model.History(editor_model.Project(279.4, 215.9, (
+            editor_model.Shape('Rectangle', 100, 100, 30, 30),
+            editor_model.Shape('Rectangle', 140, 100, 30, 30, locked=True),
+            editor_model.Shape('Rectangle', 180, 100, 30, 30, layer='Back')),
+            layers=(editor_model.Layer('Art'), editor_model.Layer('Back', locked=True))))
+        self.assertEqual(box((90, 90), (220, 140)), (0,))
+
     def test_the_toolbar_and_compact_align_menus_offer_center_on_page_and_align_to(self):
         """Reviews of PR 74 (L1) and of b2e5722 (M1): one object could reach Center on Page, and anything
         could reach Align To, only through Object > Align and the Transform panel."""

@@ -1530,7 +1530,10 @@ class Canvas(SheetView):
             region = self.marquee
             selected = set(self.active)
             for index, shape in enumerate(editor.project.shapes):
-                if not model.shown(editor.project, shape):
+                # A locked object, or one on a locked layer, is passed over: a box that crossed a locked
+                # background would take it along, and nothing in a selection that holds one can be moved.
+                # A click still selects it.
+                if not model.shown(editor.project, shape) or model.locked(editor.project, shape):
                     continue
                 # What the box touches, as in VectorCraft: an object it holds, and one whose outline it
                 # only crosses. (It used to need the object whole.)
