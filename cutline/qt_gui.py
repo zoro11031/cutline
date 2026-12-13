@@ -12,13 +12,13 @@ import zipfile
 
 from PySide6.QtCore import QEvent, QPoint, Qt, QTimer
 from PySide6.QtGui import QIcon, QKeySequence
-from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFileDialog, QGroupBox, QHBoxLayout, QInputDialog, QLabel,
-                               QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QPushButton,
+from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QGroupBox, QHBoxLayout, QInputDialog, QLabel,
+                               QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QPushButton,
                                QSizePolicy, QSplitter, QStackedWidget, QStyle, QToolButton, QVBoxLayout,
                                QWidget)
 
 from . import (actions, bluetooth, bundle, config, confirmation, corner_test, debug_log, editor_model, geometry, graphtec, importer, job,
-               layout_presets, linux_usb, materials, presets, regmarks, sheet, sources, starting_guide, template, testcut, toolpath,
+               layout_presets, linux_usb, materials, preset_files, presets, regmarks, sheet, sources, starting_guide, template, testcut, toolpath,
                transport, twomf)
 from . import calibration as machine_calibration
 from .desktop_help import (BLADE_VALUE_TEXT, CALIBRATE, CONTROL_HELP, CUT_PROBLEMS, CUT_SETTINGS, DIAL_IN, MACHINE_CALIBRATION, QUIT_BUSY,
@@ -73,6 +73,34 @@ INSET_KEYS = tuple(f"mark_{side}_inset_mm" for side in regmarks.INSET_SIDES)
 # In Cut Settings itself, with Line Segment Overcut and Track Enhancing, as in Studio's Modify Settings.
 # Acceleration and the other overcuts sit in More Cut Options with the settings people rarely change.
 EVERYDAY_NUMBERS = QUICK_NUMBERS
+
+
+def choose_presets(parent, names):
+    """A checklist of *names*, all checked; the checked names, or None when canceled."""
+    dialog = QDialog(parent)
+    dialog.setWindowTitle("Export Presets")
+    layout = QVBoxLayout(dialog)
+    layout.addWidget(QLabel("Presets to export"))
+    checklist = QListWidget()
+    for name in names:
+        item = QListWidgetItem(name)
+        item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+        item.setCheckState(Qt.CheckState.Checked)
+        checklist.addItem(item)
+    layout.addWidget(checklist)
+    buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
+    export = buttons.addButton("Export", QDialogButtonBox.ButtonRole.AcceptRole)
+    buttons.accepted.connect(dialog.accept)
+    buttons.rejected.connect(dialog.reject)
+    layout.addWidget(buttons)
+
+    def checked():
+        return [checklist.item(row).text() for row in range(checklist.count())
+                if checklist.item(row).checkState() == Qt.CheckState.Checked]
+
+    checklist.itemChanged.connect(lambda _item: export.setEnabled(bool(checked())))
+    dialog.resize(360, 420)
+    return checked() if dialog.exec() == QDialog.DialogCode.Accepted else None
 
 
 def _show_row(form, field, visible):
@@ -411,6 +439,8 @@ class Window(QMainWindow):
         command(files, "Import Materials…", self.choose_material_csv)
         command(files, "Import Materials from Folder…", lambda: self.choose_material_csv(folder=True))
         command(files, "Restore Default Materials…", self.restore_materials)
+        command(files, "Export Presets…", self.export_presets)
+        command(files, "Import Presets…", self.import_presets)
 
         view = self.menu_bar.addMenu("&View")
         # The same keys switch workspace in Design: Ctrl+F1 Design, Ctrl+F2 Send.
@@ -1545,6 +1575,47 @@ class Window(QMainWindow):
             self.load_preset()
         else:
             self.rebuild()
+
+    def export_presets(self):
+        cutter = self.choice("cutter")
+        saved = sorted(preset_files.exportable(cutter))
+        if not saved:
+            self.message("There are no saved presets to export. Save a preset first.")
+            return
+        names = choose_presets(self, saved)
+        if not names:
+            return
+        path = self.choose_output("Export Presets", "cutline-presets.json", "Cutline presets (*.json)")
+        if path is None:
+            return
+        if path.suffix.lower() != preset_files.SUFFIX:
+            path = path.with_name(path.name + preset_files.SUFFIX)
+            if path.exists():
+                self.message(f"{path.name} already exists. Choose it in the dialog to replace it.")
+                return
+        try:
+            written = preset_files.export(path, names, cutter)
+        except (OSError, ValueError) as error:
+            self.message(str(error))
+            return
+        self.message(f"Exported {len(written)} preset{'' if len(written) == 1 else 's'} to {path.name}.")
+
+    def import_presets(self):
+        if self.settings_locked():
+            self.message("The cutter is running this job. Wait for it to finish before changing settings.")
+            return
+        path = self.select_open("Import Presets", "Cutline presets (*.json);;All files (*)")
+        if path is None:
+            return
+        cutter = self.choice("cutter")
+        try:
+            result = preset_files.import_file(path, cutter)
+        except (OSError, ValueError) as error:
+            self.message(str(error))
+            return
+        self.refresh_preset_choices(self.choice("preset"))
+        self.load_materials()
+        self.message(result.summary(cutter))
 
     def restore_materials(self):
         if self.settings_locked():

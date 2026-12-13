@@ -215,7 +215,7 @@ def _send(value):
     return mode, rows
 
 
-def _preset(raw, name) -> presets.Preset:
+def material(raw, name) -> presets.Preset:
     """A material from the package, every field checked. Factory links are not
     read: they would replace the factory row they point at."""
     if not isinstance(raw, dict) or not isinstance(raw.get("name"), str) or not raw["name"].strip():
@@ -297,7 +297,7 @@ def read(path) -> Package:
                     raw = json.loads(member(name))
                 except ValueError as exc:
                     raise TwoMFError(f"{name} is not valid JSON: {exc}") from exc
-                materials.append(_preset(raw, name))
+                materials.append(material(raw, name))
     except TwoMFError:
         raise
     # RuntimeError covers encrypted members, unknown compression and nesting too deep.
@@ -366,17 +366,26 @@ def project_for(package: Package, names):
 
 def install_all(package: Package, cutter=presets.DEFAULT_CUTTER, source="package") -> dict[str, str]:
     """Add the package's materials to the local presets; return each one's
-    name here, by its name in the package.
+    name here, by its name in the package (see install_materials)."""
+    return install_materials(package.materials, cutter, source, PACKAGE_NOTE)
+
+
+PACKAGE_NOTE = "Added from a .2mf package. Not cut on this machine."
+
+
+def install_materials(materials, cutter=presets.DEFAULT_CUTTER, source="package",
+                      note=PACKAGE_NOTE) -> dict[str, str]:
+    """Add materials to the local presets; return each one's name here, by its given name.
 
     A material already here with the same cut settings, under its name, its
     "Name · Personal" listing or an earlier "Name (…)" rename, is reused.
     Another one is saved as a personal preset, renamed when its name is taken,
-    so opening a package never changes a material already saved. It is saved
-    as derived whatever the package says: a cut measured elsewhere was not
-    measured on this machine, and "measured" silences the untested warning.
+    so adding materials never changes one already saved. It is saved as
+    derived whatever it claims: a cut measured elsewhere was not measured on
+    this machine, and "measured" silences the untested warning.
     """
     installed = {}
-    for preset in package.materials:
+    for preset in materials:
         catalog = presets.all_presets(cutter)
         base = preset.name.casefold()
         name = next((label for label, item in catalog.items()
@@ -388,15 +397,14 @@ def install_all(package: Package, cutter=presets.DEFAULT_CUTTER, source="package
             while name.casefold() in taken:
                 number += 1
                 name = f"{preset.name} ({source}{'' if number == 2 else f' {number - 1}'})"
-            presets.save(_installed_copy(preset, name))
+            presets.save(_installed_copy(preset, name, note))
         installed[preset.name] = name
     return installed
 
 
-def _installed_copy(preset: presets.Preset, name: str) -> presets.Preset:
-    """The package's material as it is saved here: derived, whatever the package
-    claims, since a cut checked on another machine was not checked on this one."""
-    note = "Added from a .2mf package. Not cut on this machine."
+def _installed_copy(preset: presets.Preset, name: str, note: str = PACKAGE_NOTE) -> presets.Preset:
+    """The material as it is saved here: derived, whatever it claims, since a
+    cut checked on another machine was not checked on this one."""
     return dataclasses.replace(preset, name=name, origin="derived",
                                note=f"{note} {preset.note}" if preset.note else note)
 

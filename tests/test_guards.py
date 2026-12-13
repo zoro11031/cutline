@@ -1717,6 +1717,74 @@ class TestPackageMaterialProvenance(unittest.TestCase):
         self.assertEqual(presets.get(name).origin, "measured")
 
 
+class TestPresetFileImport(unittest.TestCase):
+    """Importing a presets file adds materials without changing saved ones,
+    saves them as derived, and refuses a file that is not a presets file."""
+
+    def setUp(self):
+        import shutil
+        import tempfile
+        from pathlib import Path
+        from cutline import presets
+        self.folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.folder)
+        self.user = self.folder / "presets"
+        patcher = mock.patch.object(presets, "user_dir", side_effect=lambda: self.user)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.claimed = presets.Preset("Glossy vinyl", "Settings you saved.", "measured",
+                                      dict(force=9, speed=5, passes=1, depth=1, blade_diameter_mm=0.9),
+                                      "Clean cut checked.")
+
+    def exported(self, *materials, names=None):
+        from cutline import preset_files, presets
+        for material in materials:
+            presets.save(material)
+        path = self.folder / "out.json"
+        preset_files.export(path, names)
+        return path
+
+    def test_round_trip_saves_settings_as_derived(self):
+        from cutline import preset_files, presets
+        path = self.exported(self.claimed)
+        self.user = self.folder / "elsewhere"
+        result = preset_files.import_file(path)
+        self.assertEqual(result.added, ("Glossy vinyl",))
+        saved = presets.get("Glossy vinyl")
+        self.assertEqual(saved.origin, "derived")
+        self.assertTrue(saved.note.startswith(preset_files.IMPORT_NOTE))
+        self.assertEqual(saved.cut_settings(), self.claimed.cut_settings())
+
+    def test_only_the_chosen_presets_are_exported(self):
+        import dataclasses
+        from cutline import preset_files
+        other = dataclasses.replace(self.claimed, name="Kraft", settings=dict(force=20, speed=3))
+        path = self.exported(self.claimed, other, names=["Kraft"])
+        materials, _ = preset_files.read(path)
+        self.assertEqual([m.name for m in materials], ["Kraft"])
+
+    def test_a_different_material_under_a_saved_name_is_renamed(self):
+        import dataclasses
+        from cutline import preset_files, presets
+        path = self.exported(self.claimed)
+        presets.save(dataclasses.replace(self.claimed, settings=dict(force=30, speed=5)))
+        result = preset_files.import_file(path)
+        self.assertEqual(result.names["Glossy vinyl"], "Glossy vinyl (imported)")
+        self.assertEqual(presets.get("Glossy vinyl").settings["force"], 30)
+
+    def test_a_file_that_is_not_a_presets_file_is_refused(self):
+        import json
+        from cutline import preset_files
+        path = self.folder / "bad.json"
+        for document in ({"format": "other"}, {"format": preset_files.FORMAT, "version": 99, "materials": []},
+                         {"format": preset_files.FORMAT, "version": 1,
+                          "materials": [{"name": "X", "settings": {"force": 9999}}]}):
+            path.write_text(json.dumps(document))
+            with self.assertRaises(preset_files.PresetFileError):
+                preset_files.import_file(path)
+        self.assertFalse(self.user.exists())
+
+
 class TestStudio3ExportRefusals(unittest.TestCase):
     """What a .studio3 cannot hold yet is refused by name, never written approximately; what it can hold goes."""
 

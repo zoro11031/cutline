@@ -385,6 +385,9 @@ The cutter keeps these values itself, so Silhouette Studio uses them too.
 
 To move a design to another computer together with the materials it cuts
 with, open it in Send and choose **File → Save Design and Material as .2mf…**.
+To move presets on their own, choose **File → Export Presets…**, check the
+ones to take, and open the file on the other computer with **File → Import
+Presets…**. Imported presets count as untested until you mark them tested.
 
 ## 12. What has been tested
 

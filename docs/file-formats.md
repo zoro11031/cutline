@@ -77,6 +77,23 @@ alone, as `version: 3`, which releases before it refuse by version
 (2026-12-09). Its layers' materials, holders and overrides are the ones
 Cutline wrote into the document. See [StencilCraft documents](#stencilcraft-documents) below.
 
+## Presets files
+
+A presets file is JSON: `format: cutline-presets`, `version: 1`, the
+cutter the presets were saved for, and `materials`, a list of presets in
+the form Cutline saves them, without factory links. File → Export Presets…
+lists the presets saved on this machine (personal presets and saved changes
+to built-in or factory ones), all checked; it writes the checked ones.
+`cutline presets --export FILE [NAME ...]` does the same, writing all saved
+presets when no name is given.
+
+File → Import Presets… and `cutline presets --import FILE` add the presets
+under the same rules as opening a `.2mf`: every value is checked against
+the widest range any cutter takes, a preset matching a saved one by name and
+settings is reused, any other is saved as derived and renamed "Name
+(imported)" if the name is taken, and no saved preset is changed. Tested
+marks are not exported (2026-12-12).
+
 ## Silhouette Studio documents
 
 **`.studio3`** is Studio's native document, and the only format the free

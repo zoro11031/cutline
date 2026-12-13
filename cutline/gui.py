@@ -40,7 +40,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango  # noqa: E402
 
-from . import (actions, bluetooth, bundle, config, confirmation, corner_test, debug_log, geometry, graphtec, job as job_mod, layout_presets, linux_usb, presets, regmarks, sources,
+from . import (actions, bluetooth, bundle, config, confirmation, corner_test, debug_log, geometry, graphtec, job as job_mod, layout_presets, linux_usb, preset_files, presets, regmarks, sources,
                sheet as sheet_mod, starting_guide, template, testcut, toolpath, toolpath_preview, tooling, transport, twomf)  # noqa: E402
 
 _log = debug_log.get_logger("gtk")
@@ -1328,6 +1328,8 @@ class Window(Adw.ApplicationWindow):
         command(files, "Import Materials from Folder…", "import-materials-folder",
                 lambda: self.on_choose_material_csv(folder=True))
         command(files, "Restore Default Materials…", "restore-materials", self.on_restore_default_materials)
+        command(files, "Export Presets…", "export-presets", self.on_export_presets)
+        command(files, "Import Presets…", "import-presets", self.on_import_presets)
 
         view = Gio.Menu()
         # The same keys switch workspace in Design: Ctrl+F1 Design, Ctrl+F2 Send.
@@ -4186,6 +4188,85 @@ class Window(Adw.ApplicationWindow):
     def _load_materials(self):
         self._materials = presets.all_presets(self._text(self.r_cutter))
         self._on_select_material_preset()
+
+    def on_export_presets(self, *_args):
+        cutter = self._text(self.r_cutter)
+        saved = sorted(preset_files.exportable(cutter))
+        if not saved:
+            self.toast("There are no saved presets to export. Save a preset first.")
+            return
+        dialog = Adw.AlertDialog(heading="Export Presets", body="Presets to export")
+        checks = []
+        listing = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        for name in saved:
+            check = Gtk.CheckButton(label=name, active=True)
+            listing.append(check)
+            checks.append(check)
+        scroller = Gtk.ScrolledWindow(child=listing, min_content_height=min(320, 32 * len(saved)),
+                                      hscrollbar_policy=Gtk.PolicyType.NEVER)
+        dialog.set_extra_child(scroller)
+        dialog.add_response("cancel", "Cancel")
+        dialog.add_response("export", "Export")
+        dialog.set_response_appearance("export", Adw.ResponseAppearance.SUGGESTED)
+        dialog.set_close_response("cancel")
+        dialog.set_default_response("export")
+
+        def checked():
+            return [check.get_label() for check in checks if check.get_active()]
+
+        for check in checks:
+            check.connect("toggled", lambda *_: dialog.set_response_enabled("export", bool(checked())))
+
+        def chosen(path, names):
+            path = pathlib.Path(path)
+            if path.suffix.lower() != preset_files.SUFFIX:
+                path = path.with_name(path.name + preset_files.SUFFIX)
+                if path.exists():
+                    self.toast(f"{path.name} already exists. Choose it in the dialog to replace it.")
+                    return
+            try:
+                written = preset_files.export(path, names, cutter)
+            except (OSError, ValueError) as error:
+                self.toast(str(error))
+                return
+            self.toast(f"Exported {len(written)} preset{'' if len(written) == 1 else 's'} to {path.name}.")
+
+        def respond(_dialog, response):
+            if response == "export" and (names := checked()):
+                save_file(self, "Export Presets", "cutline-presets.json", lambda path: chosen(path, names))
+
+        dialog.connect("response", respond)
+        dialog.present(self)
+
+    def on_import_presets(self, *_args):
+        if self._job_locked or self._sending:
+            return
+        dialog = Gtk.FileDialog(title="Import Presets")
+        filt = Gtk.FileFilter()
+        filt.set_name("Cutline presets")
+        filt.add_suffix("json")
+        filters = Gio.ListStore.new(Gtk.FileFilter)
+        filters.append(filt)
+        dialog.set_filters(filters)
+
+        def done(chooser, result):
+            try:
+                path = chooser.open_finish(result).get_path()
+            except GLib.Error:
+                return
+            if path is None:
+                return
+            cutter = self._text(self.r_cutter)
+            try:
+                imported = preset_files.import_file(path, cutter)
+            except (OSError, ValueError) as error:
+                self.toast(str(error))
+                return
+            self.refresh_preset_choices()
+            self._load_materials()
+            self.toast(imported.summary(cutter))
+
+        dialog.open(self, None, done)
 
     def on_restore_default_materials(self, *_args):
         if self._job_locked or self._sending:
