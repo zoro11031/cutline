@@ -2126,10 +2126,10 @@ class Design(QWidget):
         self.import_button.clicked.connect(lambda _checked=False: self.import_art())
         row.addWidget(self.import_button)
         # A page with a folded corner reads as "new page", so that is what the button beside Import does.
-        self.new_button = DesignIconButton(COMMAND_ICONS["new"], size=btn_sz, icon_size=ico_sz)
+        # Bound to File > New's own action, as Save is to its: what disables one disables the other.
+        self.new_button = DesignIconButton(COMMAND_ICONS["new"], action=new, size=btn_sz, icon_size=ico_sz)
         self.new_button.setAccessibleName("New Design")
         self.new_button.setToolTip("New Design (Ctrl+N)\nStart a blank design.")
-        self.new_button.clicked.connect(lambda _checked=False: self.new_project())
         row.addWidget(self.new_button)
 
         row.addWidget(design_divider(vertical=True))

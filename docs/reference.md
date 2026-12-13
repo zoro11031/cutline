@@ -21,7 +21,7 @@ the same names, arranged for GNOME.
 
 Cutline has two workspaces. The buttons at the top right switch between them.
 
-- **Design** (Ctrl+F1) is for drawing and editing: shapes, text, images,
+- **Design** (Ctrl+Alt+D) is for drawing and editing: shapes, text, images,
   layers, and the page with its registration marks.
 - **Send** (Ctrl+F2) is for cutting: the card layout or opened cut file, the
   printed sheet, the cutter, and the cut settings.

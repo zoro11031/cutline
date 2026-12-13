@@ -5234,10 +5234,10 @@ class TestDesignWorkspace(unittest.TestCase):
                 else:
                     self.assertEqual(design.dock_top.current_key(), 'properties', "a section's command shows Properties")
                     self.assertTrue(design.panel_sections[key].get_visible())
-        # The page command selects the tab even with the dock hidden.
+        # The page command, from the File menu, selects the tab even with the dock hidden.
         design.toggle_panels()
         self.assertFalse(design.dock.get_visible())
-        design.open_page_setup()
+        design.menu_actions.activate_action('page-options', None)
         self.assertTrue(design.dock.get_visible())
         self.assertEqual(design.dock_tabs.current_key(), 'page')
 

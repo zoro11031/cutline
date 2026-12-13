@@ -5009,10 +5009,10 @@ class TestQtDesignEditor(unittest.TestCase):
                 else:
                     self.assertEqual(dock.top.current_key(), "properties", "a section's command shows Properties")
                     self.assertTrue(dock.panels[key].isVisibleTo(design))
-        # The page command selects the tab even with the dock hidden.
+        # The page command, from the File menu, selects the tab even with the dock hidden.
         design.toggle_panels()
         self.assertFalse(design.sidebar.isVisible())
-        design.open_page_setup()
+        self.design_menu_actions(design)["Page Setup"].trigger()
         self.assertTrue(design.sidebar.isVisible())
         self.assertEqual(dock.bottom.current_key(), "page")
 
@@ -5041,6 +5041,7 @@ class TestQtDesignEditor(unittest.TestCase):
         self.app.processEvents()
         self.assertTrue(design.new_document_dialog.isVisible())
         design.new_document_dialog.reject()
+        self.assertIs(button.defaultAction(), self.design_menu_actions(design)["New"], "File > New's own action")
         # No toolbar button is left that looks like a new page and opens Page Setup instead.
         self.assertFalse(hasattr(design, "page_setup_button"))
         self.assertFalse([child for child in row if "Page Setup" in child.toolTip()])
