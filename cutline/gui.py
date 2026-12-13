@@ -1519,8 +1519,12 @@ class Window(Adw.ApplicationWindow):
         if window is not self:
             return
         app.disconnect(self._removed)
+        context = GLib.MainContext.default()
         while self._timers:
-            GLib.source_remove(self._timers.pop())
+            # A timer whose callback raised has ended by itself, and removing it by id again is a GLib warning.
+            source = context.find_source_by_id(self._timers.pop())
+            if source is not None:
+                source.destroy()
         if self.design is not None:
             self.design.destroy_windows()
 

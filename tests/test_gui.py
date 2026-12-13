@@ -114,6 +114,39 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertEqual([source for source in started if context.find_source_by_id(source) is not None], [],
                          'a timer of a destroyed window is still running')
 
+    def test_a_destroyed_window_leaves_another_windows_timers_and_layer_options_alone(self):
+        """The application says "window-removed" to every window it has. Each acts on its own
+        removal only, and stops listening once it has (review r1: neither was tested)."""
+        from gi.repository import GLib
+
+        started = []
+        add = GLib.timeout_add_seconds
+
+        def recording(*args, **kwargs):
+            started.append(add(*args, **kwargs))
+            return started[-1]
+
+        with mock.patch.object(gui.GLib, 'timeout_add_seconds', recording):
+            win = self.make_window()
+            kept = list(started)
+            other = gui.Window(win.get_application())
+            self.addCleanup(other.destroy)
+        context = GLib.MainContext.default()
+        toplevels = gui.Gtk.Window.get_toplevels()
+
+        def listed(window):
+            return any(toplevels.get_item(i) == window for i in range(toplevels.get_n_items()))
+
+        self.assertTrue(kept and len(started) > len(kept))
+        other.destroy()
+        self.assertEqual([source for source in kept if context.find_source_by_id(source) is None], [],
+                         'destroying one window stopped another window\'s timer')
+        self.assertTrue(listed(win.design.layer_details))
+        self.assertEqual([source for source in started[len(kept):] if context.find_source_by_id(source) is not None], [])
+        application = win.get_application()
+        self.assertFalse(application.handler_is_connected(other._removed), 'the application still calls a destroyed window')
+        self.assertTrue(application.handler_is_connected(win._removed))
+
     def test_layer_options_is_destroyed_with_its_window(self):
         """Layer Options is a window of its own, and GTK keeps every toplevel until it is destroyed.
         Hiding it did not do that, and neither did destroying the window it belongs to (cutline#77)."""
