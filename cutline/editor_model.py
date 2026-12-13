@@ -28,6 +28,7 @@ ALL_ACTIONS = "All actions"
 ALIGNMENTS = ("Align Left", "Center Horizontally", "Align Right",
               "Align Top", "Center Vertically", "Align Bottom",
               "Space Horizontally", "Space Vertically")
+CENTER_ON_PAGE = "Center on Page"
 SHAPE_LIMIT = 1000
 _COLOR = re.compile(r"#[0-9a-fA-F]{6}")
 MULTI_CONTOUR_KINDS = ("Compound", "Text", "Sticker")
@@ -669,6 +670,14 @@ def align(shapes, indices, operation):
     return tuple(result)
 
 
+def center_on_page(shapes, indices, width, height):
+    """The selection, moved as one block so the middle of its bounds is the middle of the page."""
+    if not indices:
+        return shapes
+    box = bounds(shapes[i] for i in indices)
+    return move(shapes, indices, width / 2 - (box.x + box.w / 2), height / 2 - (box.y + box.h / 2))
+
+
 def group_members(shapes, index):
     group = shapes[index].group
     return tuple(i for i, shape in enumerate(shapes) if shape.group == group) if group else (index,)
@@ -688,6 +697,15 @@ def group_selection(shapes, indices, *, release=False):
 
 def _next_group(shapes):
     return max((shape.group or 0 for shape in shapes), default=0) + 1
+
+
+def import_as_group(shapes, imported):
+    """A drawing that brings several objects into a design arrives as one group, so it moves and scales as it
+    was drawn; Ungroup releases it. `shapes` is the design it joins."""
+    if len(imported) < 2:
+        return imported
+    group = _next_group(shapes)
+    return tuple(replace(shape, group=group) for shape in imported)
 
 
 def _copy_selection(shapes, indices, offsets):

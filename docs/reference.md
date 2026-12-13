@@ -83,7 +83,7 @@ Hold Space with any tool to drag the page.
 
 | Tool | Key | Use |
 |---|---|---|
-| Select | V | Click to select, Shift-click to add. Drag to move, a corner to scale, the top grip to rotate. |
+| Select | V | Click to select, Shift-click to add. Drag from an empty spot to select everything the box encloses. Drag an object to move it, a corner to scale, the top grip to rotate. |
 | Point Edit | A | Drag a point or its handles. Click the outline to add a point. [ and ] choose the previous or next point. |
 | Type | T | Click to place text, or click text to edit it. |
 | Line | L | Drag to draw a line. Shift keeps it to 45° steps. |
@@ -122,7 +122,8 @@ designs, so an outline can be copied from one design into another.
   the Transform panel.
 - **Arrange**: Bring to Front, Bring Forward, Send Backward, Send to Back.
 - **Align**: left, center, right, top, middle, bottom, and even spacing across
-  or down.
+  or down. **Center on Page** moves what is selected, one object or several as
+  one block, to the middle of the page.
 - **Replicate…** and **Nest…** (below).
 - **Add Shape**, **Basic Shapes** (triangle, right triangle, diamond, pentagon,
   hexagon, octagon, star, heart, arrow, double arrow, cross) and **Add or Edit
@@ -279,7 +280,8 @@ Backup…** adds the designs from one.
 **File → Open…** (Ctrl+O) opens a Cutline design (`.scc-template`), a `.2mf`
 package, or artwork: SVG, DXF, Silhouette Studio `.studio3`, PDF, Ai, EPS or
 StencilCraft `.stencilcraft`. **File → Import…** adds the same files to the
-open design. Files can also be dropped on the canvas. A PDF with several pages
+open design, and a drawing that brings several objects arrives as one group
+(Ungroup releases it). Files can also be dropped on the canvas. A PDF with several pages
 asks which page to use. **Open Recent** lists the last 10 designs.
 
 When Cutline imports an SVG it reports the scale it used. Check it: a file

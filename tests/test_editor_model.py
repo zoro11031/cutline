@@ -416,6 +416,31 @@ class TestEditorModel(unittest.TestCase):
         self.assertEqual(built.blocked, [])
 
 
+    def test_center_on_page_moves_the_selection_as_one_block(self):
+        shapes = (editor_model.Shape('Rectangle', 10, 10, 20, 10), editor_model.Shape('Rectangle', 50, 30, 10, 10),
+                  editor_model.Shape('Ellipse', 150, 150, 10, 10))
+        centered = editor_model.center_on_page(shapes, (0, 1), 200, 100)
+        box = editor_model.bounds(centered[:2])
+        self.assertAlmostEqual(box.x + box.w / 2, 100)
+        self.assertAlmostEqual(box.y + box.h / 2, 50)
+        self.assertEqual((centered[1].x - centered[0].x, centered[1].y - centered[0].y), (40, 20),
+                         'the selection keeps its own arrangement')
+        self.assertEqual(centered[2], shapes[2], 'what is not selected stays')
+        turned = (replace(shapes[0], rotation=30),)
+        box = editor_model.bounds(editor_model.center_on_page(turned, (0,), 200, 100))
+        self.assertAlmostEqual(box.x + box.w / 2, 100, msg='the middle is that of the turned outline')
+        self.assertAlmostEqual(box.y + box.h / 2, 50)
+        self.assertEqual(editor_model.center_on_page(shapes, (), 200, 100), shapes)
+
+    def test_an_import_of_several_objects_is_one_new_group(self):
+        design = editor_model.group_selection((editor_model.Shape('Rectangle', 10, 10, 20, 10),
+                                               editor_model.Shape('Rectangle', 50, 30, 10, 10)), (0, 1))
+        drawing = (editor_model.Shape('Line', 10, 40, 30, 0), editor_model.Shape('Line', 10, 0, 0, 30))
+        grouped = editor_model.import_as_group(design, drawing)
+        self.assertEqual([shape.group for shape in grouped], [2, 2], "one group, and not the design's own")
+        self.assertEqual([replace(shape, group=None) for shape in grouped], list(drawing), 'nothing else changes')
+        self.assertEqual(editor_model.import_as_group(design, drawing[:1]), drawing[:1], 'one object needs no group')
+
     def test_grouped_objects_align_together_and_copies_remain_separate_groups(self):
         objects = tuple(editor_model.Shape('Rectangle', x=x, y=y, width=10, height=15)
                         for x, y in ((20, 35), (40, 60), (70, 30)))

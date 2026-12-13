@@ -32,6 +32,12 @@ def cairo_pdf(path):
     return path
 
 
+TWO_LINE_DXF = "\n".join((
+    "0", "SECTION", "2", "ENTITIES",
+    "0", "LINE", "8", "0", "10", "10", "20", "10", "11", "40", "21", "10",
+    "0", "LINE", "8", "0", "10", "10", "20", "20", "11", "10", "21", "50",
+    "0", "ENDSEC", "0", "EOF", ""))
+"""Two loose LINE entities, one horizontal and one vertical: what a CAD drawing is made of."""
 DROP_SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="80mm" viewBox="0 0 100 80"><rect x="10" y="10" width="30" height="20" fill="none" stroke="red"/></svg>'
 
 try:
@@ -1673,6 +1679,50 @@ class TestDesignWorkspace(unittest.TestCase):
         win.edit_in_design()
         self.assertFalse(win.send_open)
         self.assertTrue(win.design.project.shapes, "Send's cut paths, as a design")
+
+    def test_a_drawing_of_several_objects_imports_as_one_group(self):
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        own = editor_model.group_selection((editor_model.Shape('Rectangle', 120, 20, 30, 30),
+                                            editor_model.Shape('Rectangle', 160, 20, 30, 30)), (0, 1))
+        design.history = editor_model.History(editor_model.Project(279.4, 215.9, own))
+        with tempfile.TemporaryDirectory() as folder:
+            dxf, svg = Path(folder, 'lines.dxf'), Path(folder, 'one.svg')
+            dxf.write_text(TWO_LINE_DXF)
+            svg.write_text(DROP_SVG)
+            design.import_art_path(dxf)
+            self.assertEqual(sorted(design.selected_indices()), [2, 3], 'the import is selected')
+            design.import_art_path(svg)
+        shapes = design.project.shapes
+        self.assertEqual(len(shapes), 5)
+        self.assertEqual([shape.group for shape in shapes[:2]], [1, 1], "the design's own group is untouched")
+        self.assertEqual([shape.group for shape in shapes[2:4]], [2, 2], "the DXF's two lines arrive as one group")
+        self.assertIsNone(shapes[4].group, 'a drawing of one object needs no group')
+
+    def test_center_on_page_is_in_the_align_menu_and_centers_what_is_selected(self):
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        shapes = (editor_model.Shape('Rectangle', 10, 10, 20, 10), editor_model.Shape('Rectangle', 50, 30, 10, 10),
+                  editor_model.Shape('Ellipse', 150, 150, 10, 10))
+        design.history = editor_model.History(editor_model.Project(200, 100, shapes))
+        labels = [label for label, _accel, _action in self.menu_entries(design.menu_bar.get_menu_model())]
+        self.assertIn('Center on Page', labels)
+        design.set_selection((0,))
+        design.menu_actions.activate_action('center-on-page', None)
+        box = editor_model.bounds(design.project.shapes[:1])
+        self.assertAlmostEqual(box.x + box.w / 2, 100, msg='one object alone can be centered')
+        self.assertAlmostEqual(box.y + box.h / 2, 50)
+        self.assertEqual(design.project.shapes[1:], shapes[1:], 'nothing else moves')
+        design.menu_actions.activate_action('undo', None)
+        self.assertEqual(design.project.shapes, shapes, 'one undo step')
+        design.set_selection((0, 1))
+        design.menu_actions.activate_action('center-on-page', None)
+        box = editor_model.bounds(design.project.shapes[:2])
+        self.assertAlmostEqual(box.x + box.w / 2, 100, msg='several are centered as one block')
+        self.assertAlmostEqual(box.y + box.h / 2, 50)
+        self.assertEqual(design.project.shapes[1].x - design.project.shapes[0].x, 40)
 
     def test_a_pdf_imports_into_design_at_true_size(self):
         try:

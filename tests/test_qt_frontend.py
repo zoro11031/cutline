@@ -31,6 +31,13 @@ def cairo_pdf(path):
 
 DROP_SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="80mm" viewBox="0 0 100 80"><rect x="10" y="10" width="30" height="20" fill="none" stroke="red"/></svg>'
 
+TWO_LINE_DXF = "\n".join((
+    "0", "SECTION", "2", "ENTITIES",
+    "0", "LINE", "8", "0", "10", "10", "20", "10", "11", "40", "21", "10",
+    "0", "LINE", "8", "0", "10", "10", "20", "20", "11", "10", "21", "50",
+    "0", "ENDSEC", "0", "EOF", ""))
+"""Two loose LINE entities, one horizontal and one vertical: what a CAD drawing is made of."""
+
 try:
     from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
     from PySide6.QtGui import QColor, QImage, QPalette, QWheelEvent
@@ -4652,6 +4659,74 @@ class TestQtDesignEditor(unittest.TestCase):
         for action in design.menu_bar.actions():
             walk(action.menu())
         self.assertEqual(SHARED_DESIGN_COMMANDS - labels, set(), "GTK has these and Qt does not")
+
+    def test_the_selection_box_picks_up_straight_lines_with_the_shapes_it_encloses(self):
+        # QRectF.contains() is False for a box of no width or height, so a dragged selection box left every
+        # straight horizontal or vertical line behind: a DXF of loose lines could not be picked up at all.
+        design = self.editor(editor_model.Project(279.4, 215.9, (
+            editor_model.Shape("Rectangle", 20, 20, 30, 30), editor_model.Shape("Line", 70, 35, 30, 0),
+            editor_model.Shape("Line", 115, 20, 0, 30), editor_model.Shape("Rectangle", 150, 20, 30, 30))))
+        design.resize(900, 640)
+        design.show()
+        self.app.processEvents()
+        self.drag(design.canvas, (10, 10), (130, 60))
+        self.assertEqual(sorted(design.selection()), [0, 1, 2],
+                         "the box holds the rectangle and both lines; the far rectangle is outside it")
+        design.select(())
+        self.drag(design.canvas, (60, 10), (130, 60))
+        self.assertEqual(sorted(design.selection()), [1, 2], "two lines alone are picked up too")
+        design.select(())
+        self.drag(design.canvas, (10, 10), (85, 60))
+        self.assertEqual(sorted(design.selection()), [0], "a line the box only crosses is still left out")
+
+    def test_a_drawing_of_several_objects_imports_as_one_group(self):
+        own = editor_model.group_selection((editor_model.Shape("Rectangle", 120, 20, 30, 30),
+                                            editor_model.Shape("Rectangle", 160, 20, 30, 30)), (0, 1))
+        design = self.editor(editor_model.Project(279.4, 215.9, own))
+        with TemporaryDirectory() as folder:
+            dxf, svg = Path(folder, "lines.dxf"), Path(folder, "one.svg")
+            dxf.write_text(TWO_LINE_DXF)
+            svg.write_text(DROP_SVG)
+            design.import_art_path(dxf)
+            self.assertEqual(sorted(design.selection()), [2, 3], "the import is selected")
+            design.import_art_path(svg)
+        shapes = design.project.shapes
+        self.assertEqual(len(shapes), 5, design.notice_label.text())
+        self.assertEqual([shape.group for shape in shapes[:2]], [1, 1], "the design's own group is untouched")
+        self.assertEqual([shape.group for shape in shapes[2:4]], [2, 2], "the DXF's two lines arrive as one group")
+        self.assertIsNone(shapes[4].group, "a drawing of one object needs no group")
+        design.select((2,))
+        design.group(release=True)
+        self.assertEqual([shape.group for shape in design.project.shapes[2:4]], [None, None], "Ungroup releases it")
+
+    def test_center_on_page_is_in_both_align_menus_and_centers_what_is_selected(self):
+        from PySide6.QtWidgets import QMenu
+        shapes = (editor_model.Shape("Rectangle", 10, 10, 20, 10), editor_model.Shape("Rectangle", 50, 30, 10, 10),
+                  editor_model.Shape("Ellipse", 150, 150, 10, 10))
+        design = self.editor(editor_model.Project(200, 100, shapes))
+        actions = [action for menu in design.findChildren(QMenu) for action in menu.actions()
+                   if action.text() == "Center on Page"]
+        self.assertEqual(len(actions), 2, "Object > Align and the toolbar's Align menu")
+        for action in actions:
+            design.select((0,))
+            action.trigger()
+            box = editor_model.bounds(design.project.shapes[:1])
+            self.assertAlmostEqual(box.x + box.w / 2, 100, msg="one object alone can be centered")
+            self.assertAlmostEqual(box.y + box.h / 2, 50)
+            self.assertEqual(design.project.shapes[1:], shapes[1:], "nothing else moves")
+            design.undo()
+            self.assertEqual(design.project.shapes, shapes, "one undo step")
+        design.select((0, 1))
+        actions[0].trigger()
+        box = editor_model.bounds(design.project.shapes[:2])
+        self.assertAlmostEqual(box.x + box.w / 2, 100, msg="several are centered as one block")
+        self.assertAlmostEqual(box.y + box.h / 2, 50)
+        self.assertEqual(design.project.shapes[1].x - design.project.shapes[0].x, 40)
+        design.undo()
+        design.select(())
+        actions[0].trigger()
+        self.assertEqual(design.project.shapes, shapes)
+        self.assertIn("Select an object", design.status.text())
 
     def test_a_pdf_imports_into_design_at_true_size(self):
         try:

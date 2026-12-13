@@ -1631,6 +1631,7 @@ class DesignWorkspace:
         objects.append_submenu('Align', align)
         for index, label in enumerate(ALIGNMENTS):
             command(align, label, f'align-{index}', lambda option=label: self.align_objects(option))
+        command(align, editor_model.CENTER_ON_PAGE, 'center-on-page', self.center_on_page)
         # Studio's Modify: the weld family; compound paths, Simplify and
         # Convert to Path sit beside it in the Object menu.
         modify = Gio.Menu()
@@ -1833,6 +1834,16 @@ class DesignWorkspace:
             self.commit(editor_model.align(self.project.shapes, indices, option), indices)
         except ValueError as error:
             self.show_message(str(error), level="warning")
+
+    def center_on_page(self):
+        indices = self.selected_indices()
+        if not indices:
+            self.show_message('Select an object to center on the page.')
+            return
+        if self.refuse_locked(indices):
+            return
+        project = self.project
+        self.commit(editor_model.center_on_page(project.shapes, indices, project.width, project.height), indices)
 
     def select_color(self, field):
         self.set_selection(editor_model.matching_color(self.project.shapes, self.selected_indices(), field,
@@ -4593,6 +4604,7 @@ class DesignWorkspace:
 
         def opened(drawing):
             shapes, details = editor_model.editable_import(drawing)
+            shapes = editor_model.import_as_group(self.project.shapes, shapes)
             start = len(self.project.shapes)
             self.commit(self.project.shapes + shapes, range(start, start + len(shapes)))
             self.show_message(details, kind='import')

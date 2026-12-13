@@ -1515,9 +1515,16 @@ class Canvas(SheetView):
             self.viewport().update()
             return
         if self.marquee is not None:
+            region = self.marquee
             selected = set(self.active)
             for index, shape in enumerate(editor.project.shapes):
-                if model.shown(editor.project, shape) and self.marquee.contains(rect(model.bounds((shape,)))):
+                if not model.shown(editor.project, shape):
+                    continue
+                # Edge by edge: QRectF.contains() refuses a box of no width or height, which is what a
+                # straight horizontal or vertical line has.
+                box = model.bounds((shape,))
+                if (region.left() <= box.x <= box.x2 <= region.right()
+                        and region.top() <= box.y <= box.y2 <= region.bottom()):
                     selected.update(model.group_members(editor.project.shapes, index))
             editor.select(selected)
         if self.edit == "knife" and self.knife:
@@ -2225,6 +2232,8 @@ class Design(QWidget):
             action.setIcon(design_icon(action.data(), align_menu.palette().text().color(), size=16))
             for action in self.ribbon_align_actions.values()
         ])
+        align_menu.addSeparator()
+        align_menu.addAction(model.CENTER_ON_PAGE, self.center_on_page)
         self.align_button = DesignIconButton(COMMAND_ICONS["align"], size=30, icon_size=17)
         self.align_button.setToolTip("Align or space selected objects")
         self.align_button.setMenu(align_menu)
@@ -3873,6 +3882,8 @@ class Design(QWidget):
         align = objects.addMenu("Align")
         for choice in model.ALIGNMENTS:
             command(align, choice, lambda option=choice: self.align_objects(option))
+        align.addSeparator()
+        command(align, model.CENTER_ON_PAGE, self.center_on_page)
         objects.addSeparator()
         # Studio's Modify: the weld family; compound paths, Simplify and
         # Convert to Path sit beside it.
@@ -4003,6 +4014,16 @@ class Design(QWidget):
             self.message(str(error))
             return
         self.commit_shapes(shapes, selection)
+
+    def center_on_page(self):
+        selection = self.selection()
+        if not selection:
+            self.message("Select an object to center on the page.")
+            return
+        if self.refuse_locked(selection):
+            return
+        project = self.project
+        self.commit_shapes(model.center_on_page(project.shapes, selection, project.width, project.height), selection)
 
     def select_color(self, field):
         self.select(model.matching_color(self.project.shapes, self.selection(), field, model.hidden_layers(self.project)))
@@ -5371,6 +5392,7 @@ class Design(QWidget):
             drawing = self.load_vector(path)
             if drawing is not None:
                 shapes, details = model.editable_import(drawing)
+                shapes = model.import_as_group(self.project.shapes, shapes)
                 start = len(self.project.shapes)
                 self.commit_shapes(self.project.shapes + shapes, range(start, start + len(shapes)))
                 self.message(details, kind="import")
