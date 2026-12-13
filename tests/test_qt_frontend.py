@@ -209,7 +209,19 @@ class TestQtFrontend(unittest.TestCase):
             self.assertIn("-0.50 %", window.machine_distance_preview.text())
             window.store_machine_calibration("distance")
             self.assertEqual((cutter.stored.stretch_x, cutter.stored.stretch_y), (-50, 0))
-            # Studio ruler (absolute) mode prefills stored values and writes directly.
+            # The distances are exact readings. What was saved stays in the fields, and saving it
+            # again asks nothing: it is not added a second time.
+            self.assertAlmostEqual(window.machine_across.value(), 201.0, places=1)
+            asked = confirm.call_count
+            window.store_machine_calibration("distance")
+            self.assertEqual(confirm.call_count, asked)
+            self.assertEqual(cutter.stored.stretch_x, -50)
+            # The live readout is the reading's own scale, not that on top of the stored -0.50 %.
+            window.machine_across.setValue(200.5)
+            self.assertIn("across -0.25 %", window.machine_distance_preview.text())
+            window.machine_across.setValue(201)
+            # Studio ruler (absolute) mode prefills the stored offset and writes directly. The
+            # switch is the offset's alone: the distance fields are left as they are.
             window.machine_absolute.setChecked(True)
             self.assertAlmostEqual(window.machine_y.value(), -0.3, places=2)
             self.assertAlmostEqual(window.machine_across.value(), 201.0, places=1)
@@ -222,14 +234,21 @@ class TestQtFrontend(unittest.TestCase):
             self.assertEqual(confirm.call_args.kwargs.get("confirm_label"), "Save Offset")
             self.assertEqual(cutter.stored, MachineCalibration(5, 0, -50, 0))
             window.machine_absolute.setChecked(False)
+            self.assertAlmostEqual(window.machine_across.value(), 201.0, places=1)
             # Reported 2026-12-13: with 200 mm in both fields Save Distance refused, although the
-            # cutter held a distance adjustment. Accepting the offer zeroes that pair and no other.
+            # cutter held a distance adjustment. 200 mm is the default and is stored as that, with
+            # the usual question, whichever way the offset's switch is set. The offset is kept.
+            window.machine_across.setValue(200)
             window.store_machine_calibration("distance")
-            self.assertEqual(confirm.call_args.kwargs.get("confirm_label"), "Set to Zero")
-            self.assertIn("across -0.50 %", confirm.call_args.args[1])
+            self.assertEqual(confirm.call_args.kwargs.get("confirm_label"), "Save Distance")
+            self.assertIn("Previous distance: across -0.50 %", confirm.call_args.args[1])
             self.assertEqual(cutter.stored, MachineCalibration(5, 0, 0, 0))
+            window.machine_along.setValue(198.5)
+            window.store_machine_calibration("distance")
+            self.assertEqual(cutter.stored, MachineCalibration(5, 0, 0, 76))
             window.store_machine_calibration("reset")
             self.assertEqual(cutter.stored, MachineCalibration())
+            self.assertEqual((window.machine_across.value(), window.machine_along.value()), (200, 200))
             with mock.patch.object(window, "send_steps") as send:
                 window.cut_calibration_squares()
                 window.cut_distance_lines()

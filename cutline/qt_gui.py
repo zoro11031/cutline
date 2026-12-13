@@ -1600,19 +1600,15 @@ class Window(QMainWindow):
                     across=self.machine_across.value(), along=self.machine_along.value())
 
     def sync_machine_inputs(self, stored=None):
+        # The offset readings follow the exact-total switch. The distances are not touched here:
+        # they are always exact readings, and start at 200 mm, which is no adjustment.
         if self.machine_absolute.isChecked() and stored is not None:
             ox, oy = stored.offset_mm
-            across = round(machine_calibration.measured_distance(stored.stretch_x), 1)
-            along = round(machine_calibration.measured_distance(stored.stretch_y), 1)
             self.machine_x.setValue(ox)
             self.machine_y.setValue(oy)
-            self.machine_across.setValue(across)
-            self.machine_along.setValue(along)
         elif not self.machine_absolute.isChecked():
             self.machine_x.setValue(0)
             self.machine_y.setValue(0)
-            self.machine_across.setValue(200)
-            self.machine_along.setValue(200)
         self.update_machine_distance_preview()
 
     def on_machine_mode_changed(self):
@@ -1624,8 +1620,7 @@ class Window(QMainWindow):
             return
         known = self._machine_cal if self._machine_cal_connection == self.connection() else None
         self.machine_distance_preview.setText(machine_calibration.distance_readout(
-            self.machine_across.value(), self.machine_along.value(),
-            current=known, absolute=self.machine_absolute.isChecked()))
+            self.machine_across.value(), self.machine_along.value(), current=known, absolute=True))
 
     def read_machine_calibration(self):
         self.run_machine_calibration(None)
@@ -1636,7 +1631,9 @@ class Window(QMainWindow):
             self.calibration_message(reason)
             return
         destructive = kind == "reset"
-        absolute = self.machine_absolute.isChecked()
+        # The distances are stored as the readings they are, as Studio's rulers are: 200 mm is the
+        # default, whatever the cutter holds. Only the offset has an adding mode.
+        absolute = kind == "distance" or self.machine_absolute.isChecked()
         readings = self.machine_readings()
         if kind == "offset":
             readings.update(across=None, along=None)
@@ -1647,7 +1644,8 @@ class Window(QMainWindow):
             # Readings that add nothing cannot take a stored value out again: offer that instead.
             offer = None if absolute else machine_calibration.zero_offer(kind, known)
             if offer is None:
-                self.calibration_message(MACHINE_CALIBRATION["nothing_measured"])
+                self.calibration_message(
+                    MACHINE_CALIBRATION["distance_unchanged" if kind == "distance" else "nothing_measured"])
             elif self.confirm(MACHINE_CALIBRATION[f"{kind}_title"], offer[1],
                               confirm_label="Set to Zero", destructive=True):
                 self.run_machine_calibration(kind, offer[0], absolute=True)
@@ -1706,7 +1704,7 @@ class Window(QMainWindow):
             elif kind == "offset":
                 self.machine_x.setValue(0)
                 self.machine_y.setValue(0)
-            elif kind == "distance":
+            if kind == "reset":             # saved distances stay as typed: they are what is stored
                 self.machine_across.setValue(200)
                 self.machine_along.setValue(200)
             self.refresh_send()

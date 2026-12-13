@@ -156,23 +156,23 @@ class TestMeasuringWithACorrectionInPlace(unittest.TestCase):
         self.assertIn("-0.50 %", calibration.distance_readout(201.0, 200.0, absolute=True))
         self.assertIn("A–B 201.0 mm", stored.describe_rulers())
 
-    def test_readings_that_add_nothing_offer_one_pair_back_to_zero(self):
-        # Reported 2026-12-13: with 0 mm or 200 mm in the fields Save refused, although the cutter
-        # held a value for that pair, and Reset takes both pairs.
+    def test_offset_readings_that_add_nothing_offer_the_offset_back_to_zero(self):
+        # Reported 2026-12-13: with 0 mm in the fields Save Offset refused, although the cutter
+        # held an offset, and Reset takes the distances too.
         stored = MachineCalibration(10, 0, -50, 0)
-        for kind, kept, zeroed in (("offset", "distance adjustment is kept", MachineCalibration(0, 0, -50, 0)),
-                                   ("distance", "offset is kept", MachineCalibration(10, 0, 0, 0))):
-            with self.subTest(kind=kind):
-                readings, question = calibration.zero_offer(kind, stored)
-                self.assertTrue(calibration.nothing_measured(kind, **readings))     # as an addition, nothing
-                self.assertIn(kept, question)
-                self.assertEqual(calibration.target_for(stored, kind, absolute=True, **readings), zeroed)
-        self.assertIn("X +0.50 mm, Y +0.00 mm", calibration.zero_offer("offset", stored)[1])
-        self.assertIn("across -0.50 %, along +0.00 %", calibration.zero_offer("distance", stored)[1])
+        readings, question = calibration.zero_offer("offset", stored)
+        self.assertTrue(calibration.nothing_measured("offset", **readings))     # as an addition, nothing
+        self.assertIn("distance adjustment is kept", question)
+        self.assertIn("X +0.50 mm, Y +0.00 mm", question)
+        self.assertEqual(calibration.target_for(stored, "offset", absolute=True, **readings),
+                         MachineCalibration(0, 0, -50, 0))
         self.assertIsNone(calibration.zero_offer("offset", MachineCalibration(0, 0, -50, 76)))    # already zero
-        self.assertIsNone(calibration.zero_offer("distance", MachineCalibration(10, -6, 0, 0)))
         self.assertIsNone(calibration.zero_offer("offset", None))                                 # not read yet
         self.assertIsNone(calibration.zero_offer("reset", stored))
+        # The distances have no offer: the windows store them as exact readings, so 200 mm is the way back.
+        self.assertIsNone(calibration.zero_offer("distance", stored))
+        self.assertEqual(calibration.target_for(stored, "distance", absolute=True, across=200, along=200),
+                         MachineCalibration(10, 0, 0, 0))
         # As exact totals the same readings are a change, so that mode never needed the offer.
         self.assertFalse(calibration.nothing_measured("offset", x=0, y=0, absolute=True, current=stored))
         self.assertFalse(calibration.nothing_measured("distance", across=200, along=200, absolute=True,

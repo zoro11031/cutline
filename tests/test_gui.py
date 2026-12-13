@@ -5484,7 +5484,20 @@ class TestMachineCalibrationGtk(unittest.TestCase):
             win.r_machine_along.set_value(198.5)
             win.store_machine_calibration("distance")
             self.assertEqual(cutter.stored.stretch_y, 76)
-            # Studio ruler (absolute) mode prefills from stored values and writes directly.
+            # The distances are exact readings. What was saved stays in the fields, and saving it
+            # again asks nothing: it is not added a second time.
+            self.assertAlmostEqual(win.r_machine_along.get_value(), 198.5, places=1)
+            asked = len(confirmed)
+            win.store_machine_calibration("distance")
+            self.assertEqual(len(confirmed), asked)
+            self.assertEqual(toast.call_args.args[0], gui.MACHINE_CALIBRATION["distance_unchanged"])
+            self.assertEqual(cutter.stored.stretch_y, 76)
+            # The live readout is the reading's own scale, not that on top of the stored +0.76 %.
+            win.r_machine_along.set_value(199)
+            self.assertIn("along +0.50 %", win.machine_distance_preview.get_subtitle())
+            win.r_machine_along.set_value(198.5)
+            # Studio ruler (absolute) mode prefills the stored offset and writes directly. The
+            # switch is the offset's alone: the distance fields are left as they are.
             win.r_machine_absolute.set_active(True)
             self.assertAlmostEqual(win.r_machine_y.get_value(), -0.3, places=2)
             self.assertAlmostEqual(win.r_machine_along.get_value(), 198.5, places=1)
@@ -5497,20 +5510,26 @@ class TestMachineCalibrationGtk(unittest.TestCase):
             self.assertEqual(confirmed[-1][1::2], ("Save Offset", False))
             self.assertEqual(cutter.stored, MachineCalibration(5, 0, 0, 76))
             # Reported 2026-12-13: with 200 mm in both fields Save Distance refused, although the
-            # cutter held a distance adjustment. The offer zeroes that pair and no other; with the
-            # pair at zero there is nothing to offer.
+            # cutter held a distance adjustment. 200 mm is the default and is stored as that, with
+            # the usual question, whichever way the offset's switch is set. The offset is kept.
             win.r_machine_absolute.set_active(False)
+            self.assertAlmostEqual(win.r_machine_along.get_value(), 198.5, places=1)
+            win.r_machine_along.set_value(200)
             win.store_machine_calibration("distance")
-            self.assertEqual(confirmed[-1][1::2], ("Set to Zero", True))
+            self.assertEqual(confirmed[-1][1::2], ("Save Distance", False))
             self.assertIn("along +0.76 %", confirmed[-1][2])
             self.assertEqual(cutter.stored, MachineCalibration(5, 0, 0, 0))
             asked = len(confirmed)
             win.store_machine_calibration("distance")
             self.assertEqual(len(confirmed), asked)
-            self.assertEqual(toast.call_args.args[0], gui.MACHINE_CALIBRATION["nothing_measured"])
+            self.assertEqual(toast.call_args.args[0], gui.MACHINE_CALIBRATION["distance_unchanged"])
+            win.r_machine_across.set_value(201)
+            win.store_machine_calibration("distance")
+            self.assertEqual(cutter.stored, MachineCalibration(5, 0, -50, 0))
             win.store_machine_calibration("reset")
             self.assertEqual(cutter.stored, MachineCalibration())
             self.assertEqual(toast.call_args.args[0], gui.MACHINE_CALIBRATION["reset_done"])
+            self.assertEqual((win.r_machine_across.get_value(), win.r_machine_along.get_value()), (200, 200))
             with mock.patch.object(cutter, "run", wraps=cutter.run) as run:
                 win.cut_calibration_squares()
                 win.cut_distance_lines()

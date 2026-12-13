@@ -4841,19 +4841,15 @@ class Window(Adw.ApplicationWindow):
             self.machine_status.set_subtitle(self.format_machine_status())
 
     def sync_machine_inputs(self, stored=None):
+        # The offset readings follow the exact-total switch. The distances are not touched here:
+        # they are always exact readings, and start at 200 mm, which is no adjustment.
         if self.r_machine_absolute.get_active() and stored is not None:
             ox, oy = stored.offset_mm
-            across = round(machine_calibration.measured_distance(stored.stretch_x), 1)
-            along = round(machine_calibration.measured_distance(stored.stretch_y), 1)
             self.r_machine_x.set_value(ox)
             self.r_machine_y.set_value(oy)
-            self.r_machine_across.set_value(across)
-            self.r_machine_along.set_value(along)
         elif not self.r_machine_absolute.get_active():
             self.r_machine_x.set_value(0)
             self.r_machine_y.set_value(0)
-            self.r_machine_across.set_value(200)
-            self.r_machine_along.set_value(200)
         self.update_machine_distance_preview()
 
     def on_machine_mode_changed(self, *_args):
@@ -4865,8 +4861,7 @@ class Window(Adw.ApplicationWindow):
             return
         known = self._machine_cal if self._machine_cal_connection == self._connection() else None
         readout = machine_calibration.distance_readout(
-            self.r_machine_across.get_value(), self.r_machine_along.get_value(),
-            current=known, absolute=self.r_machine_absolute.get_active())
+            self.r_machine_across.get_value(), self.r_machine_along.get_value(), current=known, absolute=True)
         self.machine_distance_preview.set_subtitle(readout)
 
     def update_machine_calibration(self):
@@ -5011,7 +5006,9 @@ class Window(Adw.ApplicationWindow):
         if not self.machine_ready():
             self.toast(self.machine_calibration_reason() or "Connect an available cutter first.")
             return
-        absolute = self.r_machine_absolute.get_active()
+        # The distances are stored as the readings they are, as Studio's rulers are: 200 mm is the
+        # default, whatever the cutter holds. Only the offset has an adding mode.
+        absolute = kind == "distance" or self.r_machine_absolute.get_active()
         readings = dict(x=self.r_machine_x.get_value(), y=self.r_machine_y.get_value(),
                         across=self.r_machine_across.get_value(), along=self.r_machine_along.get_value())
         if kind == "offset":
@@ -5023,7 +5020,7 @@ class Window(Adw.ApplicationWindow):
             # Readings that add nothing cannot take a stored value out again: offer that instead.
             offer = None if absolute else machine_calibration.zero_offer(kind, known)
             if offer is None:
-                self.toast(MACHINE_CALIBRATION["nothing_measured"])
+                self.toast(MACHINE_CALIBRATION["distance_unchanged" if kind == "distance" else "nothing_measured"])
             else:
                 self._machine_confirm(
                     kind, lambda: self.run_machine_calibration(kind, offer[0], absolute=True),
@@ -5066,7 +5063,7 @@ class Window(Adw.ApplicationWindow):
             elif kind == "offset":
                 self.r_machine_x.set_value(0)
                 self.r_machine_y.set_value(0)
-            elif kind == "distance":
+            if kind == "reset":             # saved distances stay as typed: they are what is stored
                 self.r_machine_across.set_value(200)
                 self.r_machine_along.set_value(200)
             self.update_send_actions()

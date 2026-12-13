@@ -234,15 +234,15 @@ def nothing_measured(kind: str, *, x=None, y=None, across=None, along=None,
     return False
 
 
-def zero_offer(kind: str, current: MachineCalibration | None,
-               separation: float = SEPARATION_MM) -> tuple[dict, str] | None:
-    """For readings that add nothing: the way back to zero for this one pair, or None.
+def zero_offer(kind: str, current: MachineCalibration | None) -> tuple[dict, str] | None:
+    """For offset readings that add nothing: the way back to zero for the offset, or None.
 
-    Adding 0 mm, or measuring the distance that was cut, leaves what the cutter has stored as it
-    is. Refusing them left no way to take one stored pair out again short of resetting both or
-    finding the exact-total switch, which sits with the offset readings only. So Save offers it:
-    the readings that put this pair at zero, to be stored as an exact total, and the question to
-    ask first. None when the pair is already zero, or when what is stored is not known.
+    Adding 0 mm leaves the offset the cutter has stored as it is. Refusing it left no way to take
+    the offset out again short of resetting the distances too, or finding the exact-total switch.
+    So Save offers it: the readings that put the offset at zero, to be stored as an exact total,
+    and the question to ask first. None when the offset is already zero, or when what is stored
+    is not known. Never for the distances: the windows store those as exact readings, so 200 mm
+    is itself the way back.
     """
     if current is None:
         return None
@@ -251,12 +251,6 @@ def zero_offer(kind: str, current: MachineCalibration | None,
         return (dict(x=0.0, y=0.0, across=None, along=None),
                 f"These readings add nothing to the cutter's offset, which is X {ox:+.2f} mm, Y {oy:+.2f} mm.\n"
                 "Set it back to X +0.00 mm, Y +0.00 mm instead? The distance adjustment is kept.")
-    if kind == "distance" and (current.stretch_x or current.stretch_y):
-        sx, sy = current.stretch_percent
-        return (dict(x=None, y=None, across=separation, along=separation),
-                f"{separation:g} mm is the distance that was cut, so these readings change nothing. The cutter's "
-                f"distance adjustment is across {sx:+.2f} %, along {sy:+.2f} % ({current.describe_rulers()}).\n"
-                "Set it back to zero instead? The offset is kept.")
     return None
 
 
