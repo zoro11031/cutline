@@ -3039,8 +3039,13 @@ class DesignWorkspace:
                            Gdk.ContentProvider.new_for_value(index))
             box.add_controller(source)
             target = Gtk.DropTarget.new(GObject.TYPE_INT, Gdk.DragAction.MOVE)
-            target.connect('drop', lambda action, value, _x, y, widget=box:
-                           bool(action.get_current_drop().get_drag()) and self.drop_objects(widget, value, y))
+            # The handler asks the controller for its row. Holding the box here, as a default argument,
+            # made a ring that runs through GTK, which Python cannot collect: the box owns this
+            # controller, the controller owns the handler, and the handler owned the box. Every row
+            # the list dropped stayed alive for good, and the workspace with it (cutline#77).
+            target.connect('drop', lambda action, value, _x, y:
+                           bool(action.get_current_drop().get_drag())
+                           and self.drop_objects(action.get_widget(), value, y))
             box.add_controller(target)
             list_row = Gtk.ListBoxRow(child=box)
             list_row._object_entry = ('shape', i)

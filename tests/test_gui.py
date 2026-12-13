@@ -92,6 +92,27 @@ class TestDesignWorkspace(unittest.TestCase):
             win.refresh_usb()
         return win
 
+    def test_a_row_the_objects_list_drops_is_freed(self):
+        """Every refresh of the Objects list drops its rows and builds new ones. An object's row
+        stayed alive for good: its drop handler held the row's own box, a ring through GTK that
+        Python cannot collect, and through the handler the whole workspace (cutline#77)."""
+        import gc
+
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        design.history = editor_model.History(editor_model.Project(
+            215.9, 279.4, (editor_model.Shape('Rectangle', 20, 20, 30, 30),)))
+        design.refresh_objects()
+        row = design.objects.get_row_at_index(1)   # row 0 is Layer 1
+        self.assertEqual(row._object_entry, ('shape', 0))
+        freed = []
+        watch = row.get_child().weak_ref(freed.append, "the row's box")
+        del row
+        design.refresh_objects()
+        gc.collect()
+        self.assertEqual(freed, ["the row's box"], watch)
+
     def test_scan_start_offset_is_kept_for_the_cutter_and_moves_the_next_jobs_scan(self):
         from cutline import config
         win = self.make_window()
