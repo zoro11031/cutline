@@ -190,10 +190,16 @@ class TestQtFrontend(unittest.TestCase):
             self.assertTrue(window.machine_read.isEnabled())
             self.assertIn("X +0.50 mm, Y -0.30 mm", window.machine_status.text())
             self.assertIn("A–B 200.0 mm", window.machine_status.text())
-            with mock.patch.object(window, "confirm") as untouched:
-                window.store_machine_calibration("offset")
+            # Readings that add nothing: no question for a pair the cutter has at zero. For a pair it
+            # has a value for, an offer to set that one back to zero, and declining it stores nothing.
+            with mock.patch.object(window, "confirm", return_value=False) as untouched:
                 window.store_machine_calibration("distance")
-            self.assertEqual(untouched.call_count, 0)
+                self.assertEqual(untouched.call_count, 0)
+                window.store_machine_calibration("offset")
+            self.assertEqual(untouched.call_count, 1)
+            self.assertEqual(untouched.call_args.kwargs.get("confirm_label"), "Set to Zero")
+            self.assertIn("X +0.50 mm, Y -0.30 mm", untouched.call_args.args[1])
+            self.assertEqual(cutter.stored, MachineCalibration(10, -6, 0, 0))
             window.machine_x.setValue(-0.5)
             window.store_machine_calibration("offset")
             self.assertEqual((cutter.stored.offset_x, cutter.stored.offset_y), (0, -6))
@@ -210,7 +216,18 @@ class TestQtFrontend(unittest.TestCase):
             window.machine_x.setValue(0.25)
             window.store_machine_calibration("offset")
             self.assertEqual(cutter.stored.offset_x, 5)
+            # As an exact total the default value is a change: it is stored, with the usual question.
+            window.machine_y.setValue(0)
+            window.store_machine_calibration("offset")
+            self.assertEqual(confirm.call_args.kwargs.get("confirm_label"), "Save Offset")
+            self.assertEqual(cutter.stored, MachineCalibration(5, 0, -50, 0))
             window.machine_absolute.setChecked(False)
+            # Reported 2026-12-13: with 200 mm in both fields Save Distance refused, although the
+            # cutter held a distance adjustment. Accepting the offer zeroes that pair and no other.
+            window.store_machine_calibration("distance")
+            self.assertEqual(confirm.call_args.kwargs.get("confirm_label"), "Set to Zero")
+            self.assertIn("across -0.50 %", confirm.call_args.args[1])
+            self.assertEqual(cutter.stored, MachineCalibration(5, 0, 0, 0))
             window.store_machine_calibration("reset")
             self.assertEqual(cutter.stored, MachineCalibration())
             with mock.patch.object(window, "send_steps") as send:

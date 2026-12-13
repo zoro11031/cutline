@@ -234,6 +234,32 @@ def nothing_measured(kind: str, *, x=None, y=None, across=None, along=None,
     return False
 
 
+def zero_offer(kind: str, current: MachineCalibration | None,
+               separation: float = SEPARATION_MM) -> tuple[dict, str] | None:
+    """For readings that add nothing: the way back to zero for this one pair, or None.
+
+    Adding 0 mm, or measuring the distance that was cut, leaves what the cutter has stored as it
+    is. Refusing them left no way to take one stored pair out again short of resetting both or
+    finding the exact-total switch, which sits with the offset readings only. So Save offers it:
+    the readings that put this pair at zero, to be stored as an exact total, and the question to
+    ask first. None when the pair is already zero, or when what is stored is not known.
+    """
+    if current is None:
+        return None
+    if kind == "offset" and (current.offset_x or current.offset_y):
+        ox, oy = current.offset_mm
+        return (dict(x=0.0, y=0.0, across=None, along=None),
+                f"These readings add nothing to the cutter's offset, which is X {ox:+.2f} mm, Y {oy:+.2f} mm.\n"
+                "Set it back to X +0.00 mm, Y +0.00 mm instead? The distance adjustment is kept.")
+    if kind == "distance" and (current.stretch_x or current.stretch_y):
+        sx, sy = current.stretch_percent
+        return (dict(x=None, y=None, across=separation, along=separation),
+                f"{separation:g} mm is the distance that was cut, so these readings change nothing. The cutter's "
+                f"distance adjustment is across {sx:+.2f} %, along {sy:+.2f} % ({current.describe_rulers()}).\n"
+                "Set it back to zero instead? The offset is kept.")
+    return None
+
+
 def cut_summary(plan) -> str:
     """Summary of the active sheet and blade settings for cut confirmations."""
     s = plan.settings

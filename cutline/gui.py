@@ -5020,7 +5020,14 @@ class Window(Adw.ApplicationWindow):
             readings.update(x=None, y=None)
         known = self._machine_cal if self._machine_cal_connection == self._connection() else None
         if machine_calibration.nothing_measured(kind, absolute=absolute, current=known, **readings):
-            self.toast(MACHINE_CALIBRATION["nothing_measured"])
+            # Readings that add nothing cannot take a stored value out again: offer that instead.
+            offer = None if absolute else machine_calibration.zero_offer(kind, known)
+            if offer is None:
+                self.toast(MACHINE_CALIBRATION["nothing_measured"])
+            else:
+                self._machine_confirm(
+                    kind, lambda: self.run_machine_calibration(kind, offer[0], absolute=True),
+                    "Set to Zero", body=offer[1], destructive=True)
             return
         try:
             body = machine_calibration.store_preview(kind, readings, current=known, absolute=absolute)

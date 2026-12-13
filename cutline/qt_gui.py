@@ -1644,7 +1644,13 @@ class Window(QMainWindow):
             readings.update(x=None, y=None)
         known = self._machine_cal if self._machine_cal_connection == self.connection() else None
         if machine_calibration.nothing_measured(kind, absolute=absolute, current=known, **readings):
-            self.calibration_message(MACHINE_CALIBRATION["nothing_measured"])
+            # Readings that add nothing cannot take a stored value out again: offer that instead.
+            offer = None if absolute else machine_calibration.zero_offer(kind, known)
+            if offer is None:
+                self.calibration_message(MACHINE_CALIBRATION["nothing_measured"])
+            elif self.confirm(MACHINE_CALIBRATION[f"{kind}_title"], offer[1],
+                              confirm_label="Set to Zero", destructive=True):
+                self.run_machine_calibration(kind, offer[0], absolute=True)
             return
         try:
             prompt = machine_calibration.store_preview(kind, readings, current=known, absolute=absolute)

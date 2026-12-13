@@ -156,6 +156,28 @@ class TestMeasuringWithACorrectionInPlace(unittest.TestCase):
         self.assertIn("-0.50 %", calibration.distance_readout(201.0, 200.0, absolute=True))
         self.assertIn("A–B 201.0 mm", stored.describe_rulers())
 
+    def test_readings_that_add_nothing_offer_one_pair_back_to_zero(self):
+        # Reported 2026-12-13: with 0 mm or 200 mm in the fields Save refused, although the cutter
+        # held a value for that pair, and Reset takes both pairs.
+        stored = MachineCalibration(10, 0, -50, 0)
+        for kind, kept, zeroed in (("offset", "distance adjustment is kept", MachineCalibration(0, 0, -50, 0)),
+                                   ("distance", "offset is kept", MachineCalibration(10, 0, 0, 0))):
+            with self.subTest(kind=kind):
+                readings, question = calibration.zero_offer(kind, stored)
+                self.assertTrue(calibration.nothing_measured(kind, **readings))     # as an addition, nothing
+                self.assertIn(kept, question)
+                self.assertEqual(calibration.target_for(stored, kind, absolute=True, **readings), zeroed)
+        self.assertIn("X +0.50 mm, Y +0.00 mm", calibration.zero_offer("offset", stored)[1])
+        self.assertIn("across -0.50 %, along +0.00 %", calibration.zero_offer("distance", stored)[1])
+        self.assertIsNone(calibration.zero_offer("offset", MachineCalibration(0, 0, -50, 76)))    # already zero
+        self.assertIsNone(calibration.zero_offer("distance", MachineCalibration(10, -6, 0, 0)))
+        self.assertIsNone(calibration.zero_offer("offset", None))                                 # not read yet
+        self.assertIsNone(calibration.zero_offer("reset", stored))
+        # As exact totals the same readings are a change, so that mode never needed the offer.
+        self.assertFalse(calibration.nothing_measured("offset", x=0, y=0, absolute=True, current=stored))
+        self.assertFalse(calibration.nothing_measured("distance", across=200, along=200, absolute=True,
+                                                      current=stored))
+
 
 class TestWritingToTheCutter(unittest.TestCase):
     def test_only_changed_values_are_written_and_then_read_back(self):

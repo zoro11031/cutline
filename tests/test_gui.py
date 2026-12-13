@@ -5491,6 +5491,23 @@ class TestMachineCalibrationGtk(unittest.TestCase):
             win.r_machine_x.set_value(0.25)
             win.store_machine_calibration("offset")
             self.assertEqual(cutter.stored.offset_x, 5)
+            # As an exact total the default value is a change: it is stored, with the usual question.
+            win.r_machine_y.set_value(0)
+            win.store_machine_calibration("offset")
+            self.assertEqual(confirmed[-1][1::2], ("Save Offset", False))
+            self.assertEqual(cutter.stored, MachineCalibration(5, 0, 0, 76))
+            # Reported 2026-12-13: with 200 mm in both fields Save Distance refused, although the
+            # cutter held a distance adjustment. The offer zeroes that pair and no other; with the
+            # pair at zero there is nothing to offer.
+            win.r_machine_absolute.set_active(False)
+            win.store_machine_calibration("distance")
+            self.assertEqual(confirmed[-1][1::2], ("Set to Zero", True))
+            self.assertIn("along +0.76 %", confirmed[-1][2])
+            self.assertEqual(cutter.stored, MachineCalibration(5, 0, 0, 0))
+            asked = len(confirmed)
+            win.store_machine_calibration("distance")
+            self.assertEqual(len(confirmed), asked)
+            self.assertEqual(toast.call_args.args[0], gui.MACHINE_CALIBRATION["nothing_measured"])
             win.store_machine_calibration("reset")
             self.assertEqual(cutter.stored, MachineCalibration())
             self.assertEqual(toast.call_args.args[0], gui.MACHINE_CALIBRATION["reset_done"])
