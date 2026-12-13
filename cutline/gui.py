@@ -1507,10 +1507,22 @@ class Window(Adw.ApplicationWindow):
         GLib.idle_add(self.refresh_usb)
         GLib.idle_add(self.refresh_wireless)
         # Every 3 minutes: often enough to keep a held Bluetooth link open (it closes after 5 idle minutes).
-        wireless_timer = GLib.timeout_add_seconds(180, lambda: (self.refresh_wireless(), True)[1])
-        self.connect("destroy", lambda *_: GLib.source_remove(wireless_timer))
-        timer = GLib.timeout_add_seconds(2, lambda: (self.refresh_usb(), True)[1])
-        self.connect("destroy", lambda *_: GLib.source_remove(timer))
+        self._timers = [GLib.timeout_add_seconds(180, lambda: (self.refresh_wireless(), True)[1]),
+                        GLib.timeout_add_seconds(2, lambda: (self.refresh_usb(), True)[1])]
+        # GTK 4 emits a window's "destroy" only once nothing refers to the window, and each timer
+        # refers to it, so a handler of "destroy" that removed them never ran. The application
+        # says when a window is destroyed, by the user closing it or by destroy() (cutline#77).
+        self._removed = app.connect("window-removed", self._window_removed)
+
+    def _window_removed(self, app, window):
+        """This window was destroyed: stop what it started that GTK does not stop for it."""
+        if window is not self:
+            return
+        app.disconnect(self._removed)
+        while self._timers:
+            GLib.source_remove(self._timers.pop())
+        if self.design is not None:
+            self.design.destroy_windows()
 
     def on_page_changed(self, stack, _param):
         page = stack.get_visible_child_name()

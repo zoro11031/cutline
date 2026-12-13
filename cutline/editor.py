@@ -998,6 +998,12 @@ class DesignWorkspace:
     LAYER_OVERRIDE_LABELS = {'force': 'Force', 'speed': 'Speed', 'depth': 'Blade depth', 'passes': 'Passes'}
     LAYER_HOLDERS = (None, 1, 2)
 
+    def destroy_windows(self):
+        """Destroy the windows this workspace opened beside its own. GTK keeps a
+        toplevel until it is destroyed, whoever else lets go of it, so Layer
+        Options outlived the window it belongs to (cutline#77)."""
+        self.layer_details.destroy()
+
     def layer_options_window(self):
         """Illustrator's Layer Options for the current layer, in a window of its
         own: its name, the material it cuts with, tool holder, cut on/off, lock

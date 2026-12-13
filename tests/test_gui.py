@@ -92,6 +92,43 @@ class TestDesignWorkspace(unittest.TestCase):
             win.refresh_usb()
         return win
 
+    def test_a_destroyed_window_takes_its_timers_with_it(self):
+        """The USB and wireless timers each refer to the window. They were removed in handlers of
+        its "destroy" signal, which GTK 4 emits only once nothing refers to the window, so they
+        ran on, and held it, for the rest of the process (cutline#77)."""
+        from gi.repository import GLib
+
+        started = []
+        add = GLib.timeout_add_seconds
+
+        def recording(*args, **kwargs):
+            started.append(add(*args, **kwargs))
+            return started[-1]
+
+        with mock.patch.object(gui.GLib, 'timeout_add_seconds', recording):
+            win = self.make_window()
+        context = GLib.MainContext.default()
+        self.assertTrue(started, 'the window starts its USB and wireless timers')
+        self.assertEqual([source for source in started if context.find_source_by_id(source) is None], [])
+        win.destroy()
+        self.assertEqual([source for source in started if context.find_source_by_id(source) is not None], [],
+                         'a timer of a destroyed window is still running')
+
+    def test_layer_options_is_destroyed_with_its_window(self):
+        """Layer Options is a window of its own, and GTK keeps every toplevel until it is destroyed.
+        Hiding it did not do that, and neither did destroying the window it belongs to (cutline#77)."""
+        win = self.make_window()
+        win.on_edit_template()
+        options = win.design.layer_details
+        toplevels = gui.Gtk.Window.get_toplevels()
+
+        def listed():
+            return any(toplevels.get_item(i) == options for i in range(toplevels.get_n_items()))
+
+        self.assertTrue(listed())
+        win.destroy()
+        self.assertFalse(listed(), 'Layer Options is still one of GTK\'s toplevels')
+
     def test_a_row_the_objects_list_drops_is_freed(self):
         """Every refresh of the Objects list drops its rows and builds new ones. An object's row
         stayed alive for good: its drop handler held the row's own box, a ring through GTK that
