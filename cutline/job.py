@@ -235,7 +235,7 @@ def build(sheet: str = config.DEFAULT_SHEET,
           send_mode: str = "simple", assignments: tuple[actions.Assignment, ...] = (),
           use_document_page: bool = False, holder_profiles=None, manual_depth: bool = False, *,
           mark_insets_mm: tuple[float, float, float, float] | None = None, holder_kerf=None,
-          scan_offset_mm: tuple[float, float] = (0.0, 0.0)) -> Job:
+          scan_offset_mm: tuple[float, float] | None = None) -> Job:
     """Build and check a job.  Raises only on things that cannot be reported.
 
     `holder_kerf` maps a tool holder to the kerf (kerf.Setting) its cuts are compensated
@@ -463,6 +463,8 @@ def build(sheet: str = config.DEFAULT_SHEET,
 
     # No explicit offset means "use whatever this machine was calibrated to".
     offset = config.cut_offset() if offset_mm is None else offset_mm
+    # Likewise where the mark scan starts: the saved Scan start offset, unless this job names one.
+    scan_offset = config.scan_offset() if scan_offset_mm is None else scan_offset_mm
     window = regmarks.scan_window(mk)
     job = graphtec.CutJob(
         device, cut, origin_mm=mk.origin_mm,
@@ -471,7 +473,22 @@ def build(sheet: str = config.DEFAULT_SHEET,
         quad=window["quad"], offset_mm=offset,
         mark_shape_mm=(mk.length_mm, mk.thickness_mm),
         sheet_size_mm=(grid.sheet_w_mm, grid.sheet_h_mm),
-        mat=mat, end_position=end_position, end_feed_mm=end_feed_mm, scan_offset_mm=scan_offset_mm)
+        mat=mat, end_position=end_position, end_feed_mm=end_feed_mm, scan_offset_mm=scan_offset)
+    if registration and auto_search and any(job.scan_offset_mm):
+        # Say where the scan really starts: it cannot start off the top or the left edge of the mat, and
+        # on a sheet whose marks sit 10 mm in it already starts at that corner.
+        base = job.scan_base_mm()
+        start = graphtec.scan_start_mm(base, job.scan_offset_mm)
+        moved = (round(start[1] - base[1], 3), round(start[0] - base[0], 3))
+        asked = graphtec.scan_offset_text(job.scan_offset_mm)
+        if moved == job.scan_offset_mm:
+            warnings.append(f"The mark scan starts {asked} of its usual place (Scan start offset).")
+        elif any(moved):
+            warnings.append(f"The mark scan starts {graphtec.scan_offset_text(moved)} of its usual place, not the "
+                            f"{asked} set in Scan start offset: it cannot start off the edge of the mat.")
+        else:
+            warnings.append(f"Scan start offset ({asked}) does not move the mark scan: it already starts at "
+                            "the edge of the mat.")
     pauses = {index for index, group in enumerate(groups) if group.pause_after}
     steps = tuple(job.plan_matrix([(group.settings, group.paths) for group in groups], wait_between=True,
                                   pause_after=pauses)

@@ -445,6 +445,7 @@ def build_from_args(args, matched=None, bundle_row=None) -> job_mod.Job:
         bleed_mm=args.bleed,
         registration=not getattr(args, "no_registration", False),
         auto_search=not getattr(args, "manual_registration", False),
+        scan_offset_mm=tuple(args.scan_offset) if getattr(args, "scan_offset", None) else None,
         skip=tuple(getattr(args, "skip", []) or ()),
     )
     if project is not None:
@@ -1819,6 +1820,10 @@ def main(argv=None):
     c.add_argument("--manual-registration", action="store_true",
                    help="park the head on the first mark yourself (TB23) "
                         "instead of an automatic search")
+    c.add_argument("--scan-offset", type=float, nargs=2, default=None, metavar=("RIGHT", "DOWN"),
+                   help="start the mark scan this many mm right and down of its usual place, for this cut "
+                        f"({graphtec.SCAN_OFFSET_MM.low:g} to {graphtec.SCAN_OFFSET_MM.high:g}; "
+                        "default: the Scan start offset saved in Send)")
     c.add_argument("--no-registration", action="store_true",
                    help="cut without registering. Only for a blank sheet.")
     c.add_argument("--wait-done", action="store_true",

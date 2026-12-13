@@ -291,6 +291,23 @@ class _Span(typing.NamedTuple):
 SCAN_OFFSET_MM = _Span(-50.0, 100.0)
 
 
+def scan_offset_allowed(scan_offset_mm) -> bool:
+    try:
+        right, down = scan_offset_mm
+    except (TypeError, ValueError):
+        return False
+    return all(isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+               and SCAN_OFFSET_MM.low <= value <= SCAN_OFFSET_MM.high for value in (right, down))
+
+
+def scan_offset_text(scan_offset_mm: tuple[float, float]) -> str:
+    """'12.5 mm right and 3 mm up', or '' for no offset."""
+    right, down = scan_offset_mm
+    parts = [f"{abs(value):g} mm {positive if value > 0 else negative}"
+             for value, positive, negative in ((right, "right", "left"), (down, "down", "up")) if value]
+    return " and ".join(parts)
+
+
 def scan_start_mm(base_mm: tuple[float, float], scan_offset_mm: tuple[float, float]) -> tuple[float, float]:
     """The (down, right) search start sent in TB123/TB124: `base_mm` moved by the operator's
     (right, down) offset, never off the top or the left edge."""
@@ -567,8 +584,7 @@ class CutJob:
                  scan_offset_mm: tuple[float, float] = (0.0, 0.0)):
         self.device = device
         self.settings = settings.clamped(device)
-        if not all(isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
-                   and SCAN_OFFSET_MM.low <= value <= SCAN_OFFSET_MM.high for value in scan_offset_mm):
+        if not scan_offset_allowed(scan_offset_mm):
             raise ValueError(f"Set each scan start offset from {SCAN_OFFSET_MM.low:g} to "
                              f"{SCAN_OFFSET_MM.high:g} mm.")
         self.scan_offset_mm = (float(scan_offset_mm[0]), float(scan_offset_mm[1]))
@@ -601,6 +617,15 @@ class CutJob:
             self.registration and self.auto_search and not self.quad and self.search_mm is None
             and self.mat in ("auto", "cameo-12x12")
             and captured_letter_scan(device, reg_length_mm, reg_width_mm, origin_mm, mark_shape_mm))
+
+    def scan_base_mm(self) -> tuple[float, float]:
+        """The (down, right) start of the mark scan before the operator's offset: Studio's captured
+        point, or 10 mm back from the first mark and no further than the top and left edges."""
+        if self.uses_captured_letter_scan:
+            return 5.9, 5.9
+        ox, oy = self.origin_mm
+        margin = 10.0 if self.search_mm is None else self.search_mm
+        return max(oy - margin, 0.0), max(ox - margin, 0.0)
 
     # ---- pieces ------------------------------------------------------
     def _setup_commands(self, settings: CutSettings | None = None) -> list[str]:
@@ -661,9 +686,8 @@ class CutJob:
         if self.auto_search:
             fn = (auto_quad_regmark_search_mm if self.quad
                   else auto_regmark_search_mm)
-            margin = 10.0 if self.search_mm is None else self.search_mm
-            cmd = fn(self.reg_length_mm, self.reg_width_mm, *scan_start_mm(
-                (max(oy - margin, 0.0), max(ox - margin, 0.0)), self.scan_offset_mm))
+            cmd = fn(self.reg_length_mm, self.reg_width_mm,
+                     *scan_start_mm(self.scan_base_mm(), self.scan_offset_mm))
             steps.append(Step("write", frame(cmd),
                               note=f"scan for marks: {cmd}"))
         else:
@@ -735,7 +759,7 @@ class CutJob:
             # two scan writes and its registered cut window.
             preamble = registration_preamble(self.device, self.mark_shape_mm)
             scan = auto_regmark_search_mm(self.reg_length_mm, self.reg_width_mm,
-                                          *scan_start_mm((5.9, 5.9), self.scan_offset_mm))
+                                          *scan_start_mm(self.scan_base_mm(), self.scan_offset_mm))
             # Without Track Enhancing the stream starts at TG1 FN0, as in
             # Studio's 2026-11-17 capture (FINDINGS, retired), with no ESC EOT
             # before it. That capture listed the ETX-terminated commands, so

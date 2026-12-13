@@ -163,6 +163,28 @@ def save_cut_offset(dx: float, dy: float) -> pathlib.Path:
         return save_settings(data)
 
 
+# How far the start of the registration-mark scan is moved, in mm: (right, down). It belongs to how
+# a sheet sits in this cutter (an electrostatic mat holds it further in from the left than the mat
+# Cutline sets up), not to a design, so it is kept here and every registered job starts its scan there.
+def scan_offset() -> tuple[float, float]:
+    from . import graphtec
+    stored = load_settings().get("scan_offset_mm")
+    if not isinstance(stored, (list, tuple)) or len(stored) != 2 or not graphtec.scan_offset_allowed(stored):
+        return 0.0, 0.0
+    return float(stored[0]), float(stored[1])
+
+
+def save_scan_offset(right: float, down: float) -> pathlib.Path:
+    from . import graphtec
+    if not graphtec.scan_offset_allowed((right, down)):
+        raise ValueError(f"Set each scan start offset from {graphtec.SCAN_OFFSET_MM.low:g} to "
+                         f"{graphtec.SCAN_OFFSET_MM.high:g} mm.")
+    with _SETTINGS_LOCK:
+        data = load_settings()
+        data["scan_offset_mm"] = [round(float(right), 3), round(float(down), 3)]
+        return save_settings(data)
+
+
 # The kerf each kind of blade cuts with, in mm, by its key in tooling.BLADE_TYPES. A blade
 # not listed has none. Send's cut settings read it, and a tool holder can override it.
 MAX_BLADE_KERF_MM = 10.0        # kerf.MAX_WIDTH_MM

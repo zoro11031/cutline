@@ -32,7 +32,7 @@ import dataclasses
 import itertools
 import math
 
-from . import graphtec, template, toolpath, verify
+from . import config, graphtec, template, toolpath, verify
 from .geometry import Rect
 from .graphtec import CutSettings
 from .job import cutting_mat_errors
@@ -182,6 +182,16 @@ def _check_geometry(stream, groups, device, origin, limit):
         raise ValueError("A test cut path is outside the cut window. Check the mat and calibration.")
 
 
+def _check_scan_start(stream, job, origin, scan_offset_mm):
+    """Read back where the mark scan starts: where this sheet's marks put it, moved by the offset."""
+    right, down = scan_offset_mm
+    base = (5.9, 5.9) if job.uses_captured_letter_scan else (max(origin[1] - 10, 0), max(origin[0] - 10, 0))
+    wanted = (graphtec.su(max(base[0] + down, 0)), graphtec.su(max(base[1] + right, 0)))
+    args = verify.decode(stream).scan_args_mm or ()
+    if len(args) != 4 or tuple(graphtec.su(value) for value in args[2:]) != wanted:
+        raise ValueError("The test cut stream does not start its mark scan where Scan start offset puts it.")
+
+
 def _parse_list(value, cast=int) -> list:
     """"25,29,33" or [25, 29, 33] or 25 -> [25, 29, 33]."""
     if value is None:
@@ -238,7 +248,7 @@ def build(device: graphtec.Device, base: CutSettings, forces=None,
           offset_mm: tuple[float, float] = (0.0, 0.0),
           shape: str = "square", mat: str = "auto", end_position: str = "below",
           end_feed_mm: float = 0.0, spot: int | None = None, from_bottom: bool = False,
-          spot_rect: Rect | None = None) -> TestSheet:
+          spot_rect: Rect | None = None, scan_offset_mm: tuple[float, float] | None = None) -> TestSheet:
     """Lay out the test squares and build the job.
 
     An explicit spot places one settings combination at a numbered cell.
@@ -326,12 +336,15 @@ def build(device: graphtec.Device, base: CutSettings, forces=None,
         device, base, origin_mm=origin, reg_width_mm=width, reg_length_mm=height,
         registration=registration, offset_mm=offset_mm, mark_shape_mm=mark_shape,
         sheet_size_mm=(sheet_w_mm, sheet_h_mm), mat=mat, end_position=end_position,
-        end_feed_mm=end_feed_mm)
+        end_feed_mm=end_feed_mm,
+        scan_offset_mm=config.scan_offset() if scan_offset_mm is None else scan_offset_mm)
     groups = [(c.settings, _cell_paths(c.rect, shape)) for c in cells]
     steps = job.plan_matrix(groups)
     stream = b"".join(s.data for s in steps if s.kind == "write")
     plot_origin = tuple(axis - offset for axis, offset in zip(origin, offset_mm))
     _check_geometry(stream, groups, device, plot_origin, (width, height))
+    if mk is not None:
+        _check_scan_start(stream, job, origin, job.scan_offset_mm)
 
     return TestSheet(cells=tuple(cells), device=device, size_mm=size_mm,
                      registration=registration, stream=stream, steps=steps, shape=shape)

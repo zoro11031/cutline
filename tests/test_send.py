@@ -1,4 +1,6 @@
 """The actual transport plan must be the stream that was verified."""
+import contextlib
+import io
 from pathlib import Path
 import types
 import unittest
@@ -110,8 +112,67 @@ class TestRegistrationOnly(unittest.TestCase):
         # Nothing is said where no scan start is sent: the head is parked by hand, or there is no scan.
         for quiet in (given, manual, unregistered):
             self.assertFalse([line for line in quiet.warnings if "Scan start offset" in line])
-        self.assertIn(b",58,368\x03", corner.job.stream)
-        self.assertIn(b",58,368\x03", squares.stream)
+        # The corner test is cut into the same sheet, so its scan is the standing job's.
+        self.assertIn(b"TB123,3918,5188,58,368\x03", corner.job.stream)
+        # The test squares' marks give a start of 0, 0: 12.5 mm right of it, and no further up than the edge.
+        self.assertIn(b"TB123,5188,3918,0,250\x03", squares.stream)
+        self.assertIn(b"TB123,5188,3918,0,0\x03",
+                      testcut.build(standing.device, standing.settings, registration=True,
+                                    scan_offset_mm=(0, 0)).stream)
+
+    def test_a_scan_start_offset_moves_the_scan_of_a_cameo_5_alpha_with_three_marks_and_with_four(self):
+        for pattern, command in (("three", b"TB123"), ("four", b"TB124")):
+            with self.subTest(pattern=pattern):
+                options = dict(cutter="Silhouette Cameo 5 Alpha", pattern=pattern, offset_mm=(0, 0))
+                plain = job.build(scan_offset_mm=(0, 0), **options)
+                moved = job.build(scan_offset_mm=(12.5, 3), **options)
+                self.assertEqual((plain.blocked, moved.blocked), ([], []))
+                # Its marks sit 10 mm in, so its scan starts at the corner of the mat: 0, 0.
+                self.assertIn(command + b",3918,5188,0,0\x03", plain.stream)
+                self.assertIn(command + b",3918,5188,60,250\x03", moved.stream)
+                self.assertEqual(moved.stream.replace(command + b",3918,5188,60,250", command + b",3918,5188,0,0"),
+                                 plain.stream)
+                self.assertIn("The mark scan starts 12.5 mm right and 3 mm down of its usual place "
+                              "(Scan start offset).", moved.warnings)
+                ok, rows = verify.expectations_met(plain.stream, moved.grid, moved.marks, moved.settings,
+                                                   moved.device, scan_offset_mm=(12.5, 3))
+                self.assertFalse(ok)
+                self.assertEqual({row.label for row in rows if not row.ok}, {"scan search start"})
+
+    def test_a_scan_start_offset_that_the_edge_of_the_mat_stops_says_where_the_scan_really_starts(self):
+        options = dict(cutter="Silhouette Cameo 5 Alpha", offset_mm=(0, 0))
+        # From the corner of the mat there is no further left or up to go.
+        stopped = job.build(scan_offset_mm=(-5, -5), **options)
+        self.assertEqual(stopped.stream, job.build(scan_offset_mm=(0, 0), **options).stream)
+        self.assertIn("Scan start offset (5 mm left and 5 mm up) does not move the mark scan: it already starts at "
+                      "the edge of the mat.", stopped.warnings)
+        part = job.build(scan_offset_mm=(-5, 12), **options)
+        self.assertIn(b"TB123,3918,5188,240,0\x03", part.stream)
+        self.assertIn("The mark scan starts 12 mm down of its usual place, not the 5 mm left and 12 mm down set in "
+                      "Scan start offset: it cannot start off the edge of the mat.", part.warnings)
+        self.assertFalse([line for line in part.warnings + stopped.warnings if "(Scan start offset)" in line])
+
+    def test_cut_takes_a_scan_start_offset_for_one_cut_and_refuses_one_out_of_range(self):
+        def cut(*offset):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+                try:
+                    code = cli.main(["cut", "--dry-run", "--cutter", "Silhouette Cameo 5 Alpha", *offset])
+                except SystemExit as stop:
+                    code = stop.code
+            return code, out.getvalue()
+
+        with mock.patch.object(config, "scan_offset", return_value=(20.0, 0.0)):
+            saved = cut()
+            for_this_cut = cut("--scan-offset", "12.5", "3")
+            none_for_this_cut = cut("--scan-offset", "0", "0")
+            too_far = cut("--scan-offset", "500", "0")
+        self.assertEqual((saved[0], for_this_cut[0], none_for_this_cut[0], too_far[0]), (0, 0, 0, 1))
+        self.assertIn("The mark scan starts 20 mm right of its usual place (Scan start offset).", saved[1])
+        self.assertIn("The mark scan starts 12.5 mm right and 3 mm down of its usual place (Scan start offset).",
+                      for_this_cut[1])
+        self.assertNotIn("Scan start offset", none_for_this_cut[1])
+        self.assertIn("Set each scan start offset from -50 to 100 mm.", too_far[1])
 
     def test_a_scan_start_offset_that_is_not_a_distance_is_refused(self):
         device, settings = graphtec.device_by_name("Silhouette Cameo 4"), graphtec.CutSettings()
