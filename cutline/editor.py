@@ -4229,10 +4229,11 @@ class DesignWorkspace:
             region = self.marquee
             selected = set(self.drag.indices)
             for i, shape in enumerate(self.project.shapes):
-                if editor_model.shown(self.project, shape):
-                    box = editor_model.bounds((shape,))
-                    if region.x <= box.x <= box.x2 <= region.x2 and region.y <= box.y <= box.y2 <= region.y2:
-                        selected.update(editor_model.group_members(self.project.shapes, i))
+                # What the box touches, as in VectorCraft: an object it holds, and one whose outline it
+                # only crosses. (It used to need the object whole.)
+                if (editor_model.shown(self.project, shape)
+                        and editor_model.touched(shape, region.x, region.y, region.x2, region.y2)):
+                    selected.update(editor_model.group_members(self.project.shapes, i))
             indices = tuple(sorted(selected))
         if self.draft is not None:
             if self.drawing:

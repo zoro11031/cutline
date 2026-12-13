@@ -4661,9 +4661,10 @@ class TestQtDesignEditor(unittest.TestCase):
             walk(action.menu())
         self.assertEqual(SHARED_DESIGN_COMMANDS - labels, set(), "GTK has these and Qt does not")
 
-    def test_the_selection_box_picks_up_straight_lines_with_the_shapes_it_encloses(self):
+    def test_the_selection_box_picks_up_what_it_touches_straight_lines_too(self):
         # QRectF.contains() is False for a box of no width or height, so a dragged selection box left every
         # straight horizontal or vertical line behind: a DXF of loose lines could not be picked up at all.
+        # And the box picks up what it TOUCHES, VectorCraft's rule: it used to need each object whole.
         design = self.editor(editor_model.Project(279.4, 215.9, (
             editor_model.Shape("Rectangle", 20, 20, 30, 30), editor_model.Shape("Line", 70, 35, 30, 0),
             editor_model.Shape("Line", 115, 20, 0, 30), editor_model.Shape("Rectangle", 150, 20, 30, 30))))
@@ -4678,7 +4679,13 @@ class TestQtDesignEditor(unittest.TestCase):
         self.assertEqual(sorted(design.selection()), [1, 2], "two lines alone are picked up too")
         design.select(())
         self.drag(design.canvas, (10, 10), (85, 60))
-        self.assertEqual(sorted(design.selection()), [0], "a line the box only crosses is still left out")
+        self.assertEqual(sorted(design.selection()), [0, 1], "a line the box only crosses is picked up too")
+        design.select(())
+        self.drag(design.canvas, (10, 10), (25, 25))
+        self.assertEqual(sorted(design.selection()), [0], "and so is a shape whose corner is all the box reaches")
+        design.select((0,))
+        self.drag(design.canvas, (55, 70), (140, 90))
+        self.assertEqual(sorted(design.selection()), [], "a box that touches nothing selects nothing")
 
     def test_a_drawing_of_several_objects_imports_as_one_group(self):
         own = editor_model.group_selection((editor_model.Shape("Rectangle", 120, 20, 30, 30),

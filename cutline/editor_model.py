@@ -242,6 +242,37 @@ def hit(shape, point, tolerance):
     return False
 
 
+def touched(shape, left, top, right, bottom):
+    """Whether a selection box touches the object: a point of its outline is inside the box, or a
+    segment of it crosses the box. VectorCraft's rule, and its default. A box that holds the object
+    whole touches it; a box drawn wholly inside a shape, reaching none of its outline, does not, and
+    neither does one that only overlaps the empty corner of its bounds."""
+    for path in _selection_paths(shape):
+        points = tuple(path.points)
+        if any(left <= x <= right and top <= y <= bottom for x, y in points):
+            return True
+        if any(_meets_box(a, b, left, top, right, bottom) for a, b in toolpath._edges(points, path.closed)):
+            return True
+    return False
+
+
+def _meets_box(a, b, left, top, right, bottom):
+    """Liang-Barsky: is any part of the segment a-b inside the box?"""
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    enter, leave = 0.0, 1.0
+    for step, room in ((-dx, a[0] - left), (dx, right - a[0]), (-dy, a[1] - top), (dy, bottom - a[1])):
+        if step == 0:
+            if room < 0:
+                return False
+        elif step < 0:
+            enter = max(enter, room / step)
+        else:
+            leave = min(leave, room / step)
+        if enter > leave:
+            return False
+    return True
+
+
 def _selection_paths(shape):
     return (shape.frame(),) if shape.sticker else shape.paths()
 

@@ -1798,6 +1798,34 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertEqual(design.align_to, 'Selection')
         self.assertEqual(editor_model.ALIGN_TO[design.align_to_choice.get_selected()], 'Page')
 
+    def test_the_selection_box_picks_up_what_it_touches(self):
+        """VectorCraft's rule, and its default: a dragged box selects the objects it holds and the ones
+        whose outline it only crosses. It used to need each object whole."""
+        from gi.repository import Gdk
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        shapes = (editor_model.Shape('Rectangle', 100, 100, 30, 30), editor_model.Shape('Line', 150, 115, 30, 0),
+                  editor_model.Shape('Rectangle', 230, 100, 30, 30))
+        design.history = editor_model.History(editor_model.Project(279.4, 215.9, shapes))
+        gesture = mock.Mock()
+        gesture.get_current_event_state.return_value = Gdk.ModifierType(0)
+
+        def box(start, end, selected=()):
+            design.refresh_objects(selected)
+            dx, dy = end[0] - start[0], end[1] - start[1]
+            with mock.patch.object(design.canvas, 'viewport', return_value=(0, 0, 1)):
+                design.drag_begin(gesture, *start)
+                self.assertEqual(design.drag.mode, 'marquee')
+                design.drag_update(gesture, dx, dy)
+                design.drag_end(gesture, dx, dy)
+            return design.selected_indices()
+
+        self.assertEqual(box((90, 90), (165, 140)), (0, 1), 'the rectangle it holds and the line it crosses')
+        self.assertEqual(box((90, 90), (105, 105)), (0,), 'a corner is all the box reaches')
+        self.assertEqual(box((90, 90), (190, 140)), (0, 1), 'both whole, as before')
+        self.assertEqual(box((140, 135), (225, 160), selected=(0,)), (), 'a box that touches nothing selects nothing')
+
     def test_the_toolbar_and_compact_align_menus_offer_center_on_page_and_align_to(self):
         """Reviews of PR 74 (L1) and of b2e5722 (M1): one object could reach Center on Page, and anything
         could reach Align To, only through Object > Align and the Transform panel."""

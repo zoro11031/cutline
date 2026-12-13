@@ -1532,11 +1532,9 @@ class Canvas(SheetView):
             for index, shape in enumerate(editor.project.shapes):
                 if not model.shown(editor.project, shape):
                     continue
-                # Edge by edge: QRectF.contains() refuses a box of no width or height, which is what a
-                # straight horizontal or vertical line has.
-                box = model.bounds((shape,))
-                if (region.left() <= box.x <= box.x2 <= region.right()
-                        and region.top() <= box.y <= box.y2 <= region.bottom()):
+                # What the box touches, as in VectorCraft: an object it holds, and one whose outline it
+                # only crosses. (It used to need the object whole.)
+                if model.touched(shape, region.left(), region.top(), region.right(), region.bottom()):
                     selected.update(model.group_members(editor.project.shapes, index))
             editor.select(selected)
         if self.edit == "knife" and self.knife:

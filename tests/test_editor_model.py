@@ -386,6 +386,22 @@ class TestEditorModel(unittest.TestCase):
                          (20, 67), (80, 72), (95, 67), (155, 72)])
         self.assertEqual([s.kind for s in result[2:]], ['Rectangle', 'Ellipse'] * 3)
 
+    def test_a_selection_box_touches_an_outline_it_holds_or_crosses(self):
+        touched = editor_model.touched
+        rect, line = editor_model.Shape("Rectangle", 20, 20, 30, 30), editor_model.Shape("Line", 70, 35, 30, 0)
+        self.assertTrue(touched(rect, 10, 10, 60, 60), "held whole")
+        self.assertTrue(touched(rect, 10, 10, 25, 25), "one corner inside the box")
+        self.assertTrue(touched(rect, 30, 10, 40, 25), "an edge crosses the box, no corner in it")
+        self.assertTrue(touched(rect, 30, 10, 40, 60), "the box runs right through it")
+        self.assertFalse(touched(rect, 25, 25, 45, 45), "drawn inside it, reaching none of its outline")
+        self.assertFalse(touched(rect, 55, 10, 65, 60), "beside it")
+        self.assertTrue(touched(line, 80, 30, 85, 40), "a straight line crossed")
+        self.assertTrue(touched(line, 60, 35, 110, 35), "a box of no height along it")
+        self.assertFalse(touched(line, 80, 36, 85, 40), "just under the line")
+        ellipse = editor_model.Shape("Ellipse", 100, 100, 40, 40)
+        self.assertFalse(touched(ellipse, 100, 100, 104, 104), "the empty corner of its bounds is not its outline")
+        self.assertTrue(touched(ellipse, 100, 100, 108, 108))
+
     def test_open_line_hit_uses_segments_and_vertex_edit_keeps_style_and_action(self):
         line = editor_model.Shape('Line', x=20, y=20, width=30, height=30,
                                   action='Score', stroke='#ff0000')
