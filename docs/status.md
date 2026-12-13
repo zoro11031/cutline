@@ -77,7 +77,10 @@ means the bytes are checked but no cutter has done it yet. Details are in
 - Registered Print & Cut over USB: a user reported on 2026-12-10 that Cutline
   scanned the marks and cut a printed sheet. The Cutline version, firmware and
   cut settings were not reported, and the accuracy of the cut was not measured.
-- **Scan start offset on a Cameo 5 Alpha** (2026-12-13, operator's report): with
+
+**On a Cameo 5 Alpha**
+
+- Scan start offset (2026-12-13, operator's report): with
   an electrostatic mat and the Cameo 12 x 12 in mat selected, the scan started
   too far left and never found the first mark. With Scan start offset right
   set to 7 mm, in the 0.6.0 Windows build from `3041501`, it worked. One value,
