@@ -99,6 +99,7 @@ class TestSvgUnits(unittest.TestCase):
         self.assertIn("2.0000 mm per unit", im.scale_note)
 
     def test_a_one_to_one_viewbox_is_millimeters(self):
+        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline 1aa9c0c; the fork already behaved this way."""
         im = load_text(svg('<rect x="10" y="10" width="63" height="88"/>',
                            w="100mm", h="100mm", viewbox="0 0 100 100"))
         x0, y0, x1, y1 = im.bounds
@@ -269,6 +270,7 @@ class TestSvgInputThatIsNotRead(unittest.TestCase):
                 self.assertTrue(any("transform" in w and transform in w for w in art.warnings), art.warnings)
 
     def test_a_transform_that_is_read_is_not_reported(self):
+        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline 1aa9c0c; the fork already behaved this way."""
         art = load_text(svg('<rect transform="translate(5, 5) scale(2) rotate(10 1 1)" '
                             'x="10" y="10" width="20" height="20"/>'))
         self.assertFalse(any("transform" in w for w in art.warnings), art.warnings)
@@ -479,23 +481,28 @@ class TestCutByColor(unittest.TestCase):
         self.assertEqual(self.im.colors()["#ff0000"], 3)
 
     def test_spellings_of_one_color_compare_equal(self):
+        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline 1aa9c0c; the fork already behaved this way."""
         for spelling in ("red", "#f00", "#FF0000", "rgb(255,0,0)"):
             with self.subTest(spelling=spelling):
                 self.assertEqual(len(self.im.only(spelling).paths), 3)
 
     def test_a_style_attribute_stroke_is_read(self):
         # The fourth rect declares its stroke in `style`, not `stroke`.
+        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline 1aa9c0c; the fork already behaved this way."""
         self.assertEqual(len(self.im.only("#ff0000").paths), 3)
 
     def test_selecting_keeps_only_that_color(self):
+        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline 1aa9c0c; the fork already behaved this way."""
         self.assertEqual(len(self.im.only("black").paths), 1)
 
     def test_an_absent_color_is_refused_and_lists_what_is_there(self):
+        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline 1aa9c0c; the fork already behaved this way."""
         with self.assertRaises(ImportError_) as ctx:
             self.im.only("blue")
         self.assertIn("#ff0000", str(ctx.exception))
 
     def test_selection_does_not_disturb_the_geometry(self):
+        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline 1aa9c0c; the fork already behaved this way."""
         red = self.im.only("red")
         for p in red.paths:
             xs = [x for x, _ in p.points]

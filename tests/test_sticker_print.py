@@ -229,6 +229,7 @@ class TestFilledShapesPrint(unittest.TestCase):
     """Studio prints a shape's fill: Print & Cut works for ordinary shapes too."""
 
     def test_a_fill_stamps_its_color_and_leaves_holes_empty(self):
+        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline 1aa9c0c; the fork already behaved this way."""
         ring = editor_model.compound_shape((((20, 20), (60, 20), (60, 60), (20, 60)),
                                             ((30, 30), (50, 30), (50, 50), (30, 50))))
         shape = replace(ring, fill="#d0202e")
@@ -292,6 +293,7 @@ class TestFilledShapesPrint(unittest.TestCase):
 
 class TestShadow(unittest.TestCase):
     def test_a_shadow_prints_offset_under_its_object_in_its_color(self):
+        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline 1aa9c0c; the fork already behaved this way."""
         shape = editor_model.Shape("Rectangle", 50, 60, 40, 30, fill="#22aa66", shadow=(2.0, 3.0, "#000000", 50))
         written = []
 
@@ -333,6 +335,7 @@ class TestGradientAndPatternFills(unittest.TestCase):
         return base64.b64encode(data.getvalue()).decode("ascii")
 
     def test_a_gradient_prints_from_the_fill_to_its_end_color(self):
+        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline 1aa9c0c; the fork already behaved this way."""
         shape = editor_model.Shape("Rectangle", 10, 10, 40, 20, fill="#000000", gradient=("#ffffff", 0))
         pixels, *_ = sticker_print.stamp_fill(shape)
         row = pixels.height // 2

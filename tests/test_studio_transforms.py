@@ -35,6 +35,7 @@ class TestTransformPanel(unittest.TestCase):
         self.assertAlmostEqual(absolute[0].rotation, 45)
 
     def test_scale_by_percent_about_the_center(self):
+        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline 1aa9c0c; the fork already behaved this way."""
         scaled = transforms.scale_by((SQUARE,), (0,), 50)[0]
         self.assertEqual(box(scaled), (15, 15, 10, 10))
         with self.assertRaisesRegex(ValueError, "above 0%"):

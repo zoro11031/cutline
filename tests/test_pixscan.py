@@ -96,6 +96,7 @@ def _edge_of(line):
 @unittest.skipIf(Image is None, "Install Pillow to straighten PixScan photos")
 class TestStraightening(unittest.TestCase):
     def test_each_mat_is_recognized_and_straightened_to_true_size(self):
+        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline 1aa9c0c; the fork already behaved this way."""
         for key, mat in pixscan.MATS.items():
             with self.subTest(mat=key):
                 scan = pixscan.scan(photograph(mat), pixels_per_mm=4)

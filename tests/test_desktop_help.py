@@ -5,6 +5,7 @@ from cutline import desktop_help, kerf, regmarks
 
 class TestDesktopHelp(unittest.TestCase):
     def test_every_problem_has_advice_and_a_known_action(self):
+        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline 1aa9c0c; the fork already behaved this way."""
         self.assertTrue(desktop_help.CUT_PROBLEMS)
         for symptom, (advice, action) in desktop_help.CUT_PROBLEMS.items():
             self.assertTrue(symptom and advice.strip(), symptom)
@@ -12,6 +13,7 @@ class TestDesktopHelp(unittest.TestCase):
                                    desktop_help.CUT_SETTINGS, desktop_help.CALIBRATE, None), symptom)
 
     def test_the_choices_cover_what_the_settings_take(self):
+        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline 1aa9c0c; the fork already behaved this way."""
         self.assertEqual(tuple(desktop_help.ANCHOR_LABELS), regmarks.ANCHORS)
         self.assertEqual(tuple(desktop_help.KERF_JOIN_LABELS), kerf.JOINS)
 

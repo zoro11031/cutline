@@ -1711,6 +1711,7 @@ class TestPackageMaterialProvenance(unittest.TestCase):
         self.assertEqual(saved.cut_settings(), self.claimed.cut_settings())
 
     def test_a_matching_material_measured_here_is_reused_and_stays_measured(self):
+        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline 1aa9c0c; the fork already behaved this way."""
         from cutline import presets
         presets.save(self.claimed)
         name = self.install(self.claimed)
@@ -1784,6 +1785,7 @@ class TestPackageMaterialRanges(unittest.TestCase):
             self.package(path_order="sideways")
 
     def test_values_a_cutter_takes_open(self):
+        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline 1aa9c0c; the fork already behaved this way."""
         self.assertEqual(self.package(force=40, speed=30, passes=50).materials[0].settings["force"], 40)
 
 
@@ -1871,6 +1873,7 @@ class TestLayerPauseNeedsControl(unittest.TestCase):
         self.assertFalse(fake.written)
 
     def test_a_job_without_a_pause_runs_without_control(self):
+        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline 1aa9c0c; the fork already behaved this way."""
         fake = FakeTransport()
         fake.run((graphtec.Step("write", b"A\x03"),))
         self.assertTrue(fake.written)

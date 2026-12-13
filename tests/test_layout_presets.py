@@ -8,6 +8,7 @@ from cutline import cli, config, importer, job, layout_presets
 
 class TestCardSheetPreset(unittest.TestCase):
     def test_letter_matches_centered_card_sheet_coordinates_and_auto_arm(self):
+        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline 1aa9c0c; the fork already behaved this way."""
         options = layout_presets.BUILTIN['mtg-cameo-letter'].options()
         j = job.build(**options, offset_mm=(0, 0))
         self.assertEqual((j.grid.cols, j.grid.rows), (4, 2))
@@ -21,6 +22,7 @@ class TestCardSheetPreset(unittest.TestCase):
         self.assertFalse(j.blocked)
 
     def test_a4_matches_centered_card_sheet_coordinates_and_auto_arm(self):
+        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline 1aa9c0c; the fork already behaved this way."""
         j = job.build(**layout_presets.BUILTIN['mtg-cameo-a4'].options(), offset_mm=(0, 0))
         self.assertEqual((j.grid.sheet_w_mm, j.grid.sheet_h_mm), (297, 210))
         self.assertAlmostEqual(j.grid.cards[0].x, 20.625)

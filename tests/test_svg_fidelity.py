@@ -28,6 +28,7 @@ class SvgFidelity(unittest.TestCase):
                 load_text(svg(body, w='200mm', extra=extra))
 
     def test_group_scale_preserves_curve_tolerance_in_millimeters(self):
+        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline 1aa9c0c; the fork already behaved this way."""
         import math
         from cutline.template import CHORD_TOLERANCE_MM
         path = load_text(svg('<g transform="scale(20)"><circle cx="2" cy="2" r="1"/></g>')).paths[0]

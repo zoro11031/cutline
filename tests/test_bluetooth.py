@@ -419,6 +419,7 @@ class TestPairing(unittest.TestCase):
     def test_colored_bluetoothctl_lines_are_read(self):
         # bluetoothctl 5.88 colors devices it is not connected to, even into
         # a pipe; a colored line would not parse as "Device <address>".
+        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline 1aa9c0c; the fork already behaved this way."""
         self.bluez.side_effect = None
         colored = mock.Mock(stdout="\x1b[1;30mDevice AA:BB:CC:55:55:55 CAMEO 4-5555\x1b[0m\n", stderr="")
         with mock.patch.object(rfcomm, "_run", self.real_run), mock.patch.object(rfcomm, "_call", self.real_call), \

@@ -386,6 +386,7 @@ class CutTest(unittest.TestCase):
         self.assertEqual(read_document(d), read_document(write_document(self.shapes, styles=STYLES)))
 
     def test_shapes_sharing_a_line_color_must_agree_on_cut(self):
+        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline 1aa9c0c; the fork already behaved this way."""
         red = W.Style(line_rgba=(1, 0, 0, 1))
         with self.assertRaises(Studio3Error):
             write_document(self.shapes, styles=[red, dataclasses.replace(red, cut=False)])

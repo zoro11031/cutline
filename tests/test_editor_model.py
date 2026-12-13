@@ -324,6 +324,7 @@ class TestEditorModel(unittest.TestCase):
         self.assertEqual(history.current,project(60))
 
     def test_import_preserves_millimeters_and_stops_on_partial_svg(self):
+        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline 1aa9c0c; the fork already behaved this way."""
         with tempfile.TemporaryDirectory() as folder:
             target = pathlib.Path(folder) / 'drawing.svg'
 

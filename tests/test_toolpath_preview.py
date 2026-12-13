@@ -198,6 +198,7 @@ class TestFrames(unittest.TestCase):
                          ["travel", "pass1", "pass2", "pass3", "travel"])
 
     def test_color_modes_split_the_cut_where_the_color_changes(self):
+        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline 1aa9c0c; the fork already behaved this way."""
         by_order = self.path.strokes("order")
         self.assertNotEqual(by_order[1].color, by_order[2].color)
         self.assertEqual(by_order[0].color, preview.TRAVEL_COLOR)
@@ -212,6 +213,7 @@ class TestFrames(unittest.TestCase):
         self.assertNotEqual(by_settings[0].color, by_settings[1].color)
 
     def test_the_legend_names_what_each_color_means(self):
+        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline 1aa9c0c; the fork already behaved this way."""
         def labels(color_by):
             return [label for _color, label, _style, _key in self.path.legend(color_by)]
         markers = ["Tool, blade down", "Tool, lifted"]

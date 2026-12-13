@@ -127,6 +127,7 @@ class TestRules(unittest.TestCase):
         # Past the corner limit the corner is beveled, the same outline as bevel joins draw;
         # within the limit it keeps its whole miter. No oracle covers a hole's reflex corner:
         # this is the rule StencilCraft's kerf documents (see the module docstring), not its output.
+        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline 1aa9c0c; the fork already behaved this way."""
         star = [(40 * (1 if k % 2 == 0 else 0.3) * math.cos(math.pi / 2 + k * math.pi / 5),
                  40 * (1 if k % 2 == 0 else 0.3) * math.sin(math.pi / 2 + k * math.pi / 5)) for k in range(10)]
         tooth = [(-20, -20), (20, -20), (20, 20), (-20, 20), (-20, 0.8), (5, 0), (-20, -0.8)]
