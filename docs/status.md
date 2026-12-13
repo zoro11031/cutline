@@ -114,6 +114,17 @@ bytes are checked, but no cutter has done them yet:
   inkscape-silhouette's table, not replies seen here.
 - **DXF bulge corners** are SCM's finding, taken on trust.
 - **Rewritten `.studio3` files** have not been opened in Studio.
+- **Scan start offset** (2026-12-13): Scan start offset right and down in
+  Send, and `cut --scan-offset`, are added to the search start sent in `TB123` and
+  `TB124` (their last two arguments, down then right), and the verifier checks
+  that start. Method: streams built, decoded and verified offline for the
+  Cameo 4's captured Letter scan and for the Cameo 5 Alpha's three-mark and
+  four-mark scans. Open: whether a cutter starts its search where those
+  arguments say (the argument order is inkscape-silhouette's, and Studio's one
+  captured scan sent 5.9, 5.9); whether moving it is what a sheet on an
+  electrostatic mat needs; and what Studio sends to set that mat up, which has
+  not been captured, so Cutline still sets up the mats it knows. Try Test
+  Registration on scrap first.
 - **Separate registration-mark insets** (2026-12-08): the marks, the scan window
   and the verifier follow each side's inset in decoded jobs and proofs, but no
   sheet with separate insets has been printed, scanned or cut.

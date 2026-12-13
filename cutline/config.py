@@ -164,8 +164,9 @@ def save_cut_offset(dx: float, dy: float) -> pathlib.Path:
 
 
 # How far the start of the registration-mark scan is moved, in mm: (right, down). It belongs to how
-# a sheet sits in this cutter (an electrostatic mat holds it further in from the left than the mat
-# Cutline sets up), not to a design, so it is kept here and every registered job starts its scan there.
+# a sheet sits in this cutter (on a mat Cutline has no setup for, the scan can start too far to one
+# side and miss the first mark), not to a design, so it is kept here and every registered job starts
+# its scan there.
 def scan_offset() -> tuple[float, float]:
     from . import graphtec
     stored = load_settings().get("scan_offset_mm")

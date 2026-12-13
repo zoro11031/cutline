@@ -39,6 +39,16 @@ KERF_HELP = {
                   "beveled instead.",
 }
 
+# Where the mark scan starts, for a sheet that does not lie where the cutter starts looking. One
+# saved pair for this cutter, set under Registration in Send in both frontends.
+SCAN_OFFSET_NAMES = {"right": "Scan start offset right (mm)", "down": "Scan start offset down (mm)"}
+SCAN_OFFSET_HELP = {
+    "right": "Starts the mark scan this far to the right. Raise it when the cutter starts too far left and "
+             "misses the first mark. Below 0 starts it further left.",
+    "down": "Starts the mark scan this far down the sheet. Below 0 starts it further up.",
+}
+SCAN_OFFSET_NOT_SAVED = "Scan start offset was not saved"
+
 # The names those controls have in both frontends, which the glossary uses too.
 PAGE_CONTROL_NAMES = {
     "mark_square_mm": "Square (mm)",
@@ -381,6 +391,13 @@ GLOSSARY = (
                                            "cuts with the print."),
                 ("Find marks automatically", "The cutter looks for the first mark by itself. Turn it off to "
                                              "move the blade over the first mark yourself before the scan."),
+                ("Scan start offset right", "Moves the place where the cutter starts looking for the first "
+                                            "mark, to the right. Raise it when the cutter starts too far left "
+                                            "and misses the mark, for example with a mat Cutline has no setting "
+                                            "for. Below 0 moves the start left. It is saved for this cutter, and "
+                                            "every cut, test and calibration that scans marks uses it."),
+                ("Scan start offset down", "The same, down the sheet. Below 0 moves the start up. The scan "
+                                           "cannot start off the top or the left edge of the mat."),
             )),
         )),
         ("More Cut Options", (

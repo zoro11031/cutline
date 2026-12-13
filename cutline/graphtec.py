@@ -284,9 +284,9 @@ class _Span(typing.NamedTuple):
 
 
 # How far the operator may move the start of the mark scan, in millimeters: right across the
-# sheet and down its length. A sheet does not always sit where the cutter starts looking: on an
-# electrostatic mat it lies further in from the left than on the 12 x 12 in mat Cutline sets up,
-# and the sensor then passes the first mark by. Only the search start moves; once the marks are
+# sheet and down its length. A sheet does not always sit where the cutter starts looking. The
+# report this answers: a Cameo 5 Alpha with an electrostatic mat, set up as the 12 x 12 in mat,
+# started too far left and never found the first mark. Only the search start moves; once the marks are
 # found every cut coordinate is measured from them, so nothing else is told to the cutter.
 SCAN_OFFSET_MM = _Span(-50.0, 100.0)
 

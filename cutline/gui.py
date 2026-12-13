@@ -57,6 +57,7 @@ from .gtk_controls import (choose_inkscape_page, disclosure, menu_item, protect_
 from .holder_settings import HolderSettings, KerfState, for_holder  # noqa: E402
 from . import kerf as kerf_mod  # noqa: E402
 from .desktop_help import KERF_FROM_BLADE_TEXT, KERF_HELP, KERF_JOIN_LABELS, KERF_NAMES  # noqa: E402
+from .desktop_help import SCAN_OFFSET_HELP, SCAN_OFFSET_NAMES, SCAN_OFFSET_NOT_SAVED  # noqa: E402
 
 # The Kerf row's lowest value, shown as "Blade's kerf": no override for this tool holder.
 KERF_FROM_BLADE = -0.05
@@ -2613,6 +2614,14 @@ class Window(Adw.ApplicationWindow):
         self.r_auto = _switch("Find marks automatically", True)
         g.add(self.r_register)
         g.add(self.r_auto)
+        # Where the scan starts, kept for this cutter in the settings file: every job reads it there.
+        scan_right, scan_down = config.scan_offset()
+        self.r_scan_right = _spin(SCAN_OFFSET_NAMES["right"], *graphtec.SCAN_OFFSET_MM, scan_right, 0.5, 2)
+        self.r_scan_down = _spin(SCAN_OFFSET_NAMES["down"], *graphtec.SCAN_OFFSET_MM, scan_down, 0.5, 2)
+        for key, row in (("right", self.r_scan_right), ("down", self.r_scan_down)):
+            row.set_tooltip_text(SCAN_OFFSET_HELP[key])
+            row.connect("notify::value", self.on_scan_offset_changed)
+            g.add(row)
         self.scan_button = Gtk.Button(label="Test Registration")
         self.scan_button.set_valign(Gtk.Align.CENTER)
         self.scan_button.set_tooltip_text("Scan the marks without cutting.")
@@ -3284,6 +3293,8 @@ class Window(Adw.ApplicationWindow):
             extension.set_visible(corner_capable and self.r_corners.get_active())
         self.r_feed.set_visible(self.r_end_position.get_selected() == 0)
         self.r_auto.set_visible(self.r_register.get_active())
+        for row in (self.r_scan_right, self.r_scan_down):
+            row.set_visible(self.r_register.get_active() and self.r_auto.get_active())
         self._update_weed_controls()
         self._refresh_send_groups()
         self.job = None
@@ -4745,6 +4756,25 @@ class Window(Adw.ApplicationWindow):
 
         dialog.connect("response", restore)
         dialog.present(self)
+
+    def on_scan_offset_changed(self, *_a):
+        """Keep Scan start right and down for this cutter. The next job reads them from the settings file."""
+        asked = round(self.r_scan_right.get_value(), 3), round(self.r_scan_down.get_value(), 3)
+        # A spin row can announce one change twice: the second time there is nothing left to keep.
+        if self._suppress or asked == config.scan_offset():
+            return
+        try:
+            config.save_scan_offset(*asked)
+        except (OSError, ValueError) as error:
+            # The job is built from what is saved, so the rows go back to showing that.
+            self.toast(f"{SCAN_OFFSET_NOT_SAVED}: {error}")
+            was, self._suppress = self._suppress, True
+            try:
+                for row, value in zip((self.r_scan_right, self.r_scan_down), config.scan_offset()):
+                    row.set_value(value)
+            finally:
+                self._suppress = was
+        self.on_changed()
 
     # ---- calibration and test cuts -----------------------------------
     def on_save_calibration(self, *_a):

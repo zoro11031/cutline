@@ -24,6 +24,7 @@ from .desktop_help import (BLADE_VALUE_TEXT, CALIBRATE, CONTROL_HELP, CUT_PROBLE
                            OPEN_SHEET, REGISTRATION_PROBLEM, TOOL_PATH_HELP, AFTER_CUTTING, GROUP_HELP,
                            GLOSSARY_TITLE, WEED_VISIBILITY_HELP, CONNECTION_HELP)
 from .desktop_help import COLORBLIND_HELP, TEXT_SIZE_HELP, TEXT_SIZE_NAME
+from .desktop_help import SCAN_OFFSET_HELP, SCAN_OFFSET_NAMES, SCAN_OFFSET_NOT_SAVED
 from .design_tools import COMMAND_ICONS
 from .holder_settings import HolderSettings, KerfState, for_holder
 from . import kerf as kerf_mod, tooling
@@ -940,6 +941,14 @@ class Window(QMainWindow):
         self.registration_form = registration
         self.check(registration, "registration", "Scan for printed marks", True)
         self.check(registration, "auto_search", "Find marks automatically", True)
+        # Where the scan starts, kept for this cutter in the settings file: every job reads it there,
+        # so these two are not among the controls a job's options are gathered from.
+        self.scan_offset_fields = {}
+        for key, saved in zip(("right", "down"), config.scan_offset()):
+            field = registration.number(SCAN_OFFSET_NAMES[key], saved, *graphtec.SCAN_OFFSET_MM, 0.5, 2,
+                                        self.change_scan_offset)
+            describe(field, SCAN_OFFSET_HELP[key])
+            self.scan_offset_fields[key] = field
         self.scan_button = button("Test Registration", lambda: self.confirm_send(scan_only=True), role="secondary")
         self.corner_button = button("Corner Test Cut…", self.confirm_corner_test, role="secondary")
         self.scan_button.setToolTip("Scan the printed marks without cutting.")
@@ -1538,6 +1547,20 @@ class Window(QMainWindow):
             self.message(f"The {tooling.BLADE_TYPES[key]}'s kerf was not saved: {error}")
         self.blade_kerf_table = {name: value for name, value in {**self.blade_kerf_table, key: width}.items() if value}
         self.sync_kerf()
+        self.rebuild()
+
+    def change_scan_offset(self):
+        if self.loading:
+            return
+        right, down = (round(self.scan_offset_fields[key].value(), 3) for key in ("right", "down"))
+        try:
+            config.save_scan_offset(right, down)
+        except (OSError, ValueError) as error:
+            # The job is built from what is saved, so the fields go back to showing that.
+            self.message(f"{SCAN_OFFSET_NOT_SAVED}: {error}")
+            with self.editing():
+                for field, value in zip(self.scan_offset_fields.values(), config.scan_offset()):
+                    field.setValue(value)
         self.rebuild()
 
     def change_kerf_corners(self):
@@ -2307,7 +2330,8 @@ class Window(QMainWindow):
             self.design.set_sidebar_visible(True, persist=False)   # Pause Cut and Cancel Cut are in it
         self.detected.setEnabled(not active and not self.checking_status)
         self.tool_picker.setEnabled(not active and not self.checking_status and bool(self.connection()[1]))
-        for field in (self.kerf_field, self.kerf_join, self.kerf_limit, *self.blade_kerf_fields.values()):
+        for field in (self.kerf_field, self.kerf_join, self.kerf_limit, *self.blade_kerf_fields.values(),
+                      *self.scan_offset_fields.values()):
             field.setEnabled(not active)
         device = graphtec.device_by_name(self.choice("cutter"))
         holders = self.blade["holder"].holders
@@ -2385,6 +2409,9 @@ class Window(QMainWindow):
             self.artwork is not None and self.choice("send_mode") == "simple" and self.bundle is None)
         _show_row(self.media_form, self.controls["end_feed_mm"], self.choice("end_position") == "below")
         _show_row(self.registration_form, self.controls["auto_search"], self.controls["registration"].isChecked())
+        for field in self.scan_offset_fields.values():
+            _show_row(self.registration_form, field, self.controls["registration"].isChecked()
+                      and self.controls["auto_search"].isChecked())
         separate = self.controls["separate_insets"].isChecked()
         self.marks_form.setRowVisible(self.controls["mark_inset_mm"], not separate)
         for key in INSET_KEYS:

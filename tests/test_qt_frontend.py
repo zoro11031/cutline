@@ -101,6 +101,43 @@ class TestQtFrontend(unittest.TestCase):
         text = {check.caption.mapTo(win, check.caption.rect().topLeft()).x() for check in checks}
         self.assertEqual((len(box), len(text)), (1, 1))
 
+    def test_scan_start_offset_is_kept_for_the_cutter_and_moves_the_next_jobs_scan(self):
+        window = self.window
+        right, down = (window.scan_offset_fields[key] for key in ("right", "down"))
+        form = window.registration_form
+        self.assertEqual((right.value(), down.value()), (0, 0))
+        self.assertEqual((right.minimum(), right.maximum()), tuple(qt_gui.graphtec.SCAN_OFFSET_MM))
+        self.assertIn(b"TB123,3918,5188,118,118\x03", window.job.stream)
+        right.setValue(12.5)
+        self.assertEqual(qt_gui.config.scan_offset(), (12.5, 0.0))
+        self.assertIn(b"TB123,3918,5188,118,368\x03", window.job.stream)
+        self.assertIn("The mark scan starts 12.5 mm right of its usual place (Scan start offset).",
+                      window.job.warnings)
+        self.assertNotIn("scan_offset_mm", window.job_options(), "every job reads the saved one itself")
+        # They belong to the cutter's own search: there is none to move when the marks are not
+        # scanned, or when the blade is put over the first mark by hand.
+        self.assertTrue(form.isRowVisible(right) and form.isRowVisible(down))
+        window.controls["auto_search"].setChecked(False)
+        self.assertFalse(form.isRowVisible(right) or form.isRowVisible(down))
+        window.controls["auto_search"].setChecked(True)
+        self.assertTrue(form.isRowVisible(right) and form.isRowVisible(down))
+        window.controls["registration"].setChecked(False)
+        self.assertFalse(form.isRowVisible(right) or form.isRowVisible(down))
+        window.controls["registration"].setChecked(True)
+        # A save that fails says so, and the fields go back to what the next job will scan from.
+        with mock.patch.object(qt_gui.config, "save_scan_offset", side_effect=OSError("disk full")):
+            down.setValue(4)
+        self.assertEqual(window.last_message, "Scan start offset was not saved: disk full")
+        self.assertEqual((right.value(), down.value()), (12.5, 0))
+        self.assertIn(b"TB123,3918,5188,118,368\x03", window.job.stream)
+        # A sent job owns its scan start: it cannot change under it.
+        window.active_job = object()
+        window.update_enabled_fields()
+        self.assertFalse(right.isEnabled() or down.isEnabled())
+        window.active_job = None
+        window.update_enabled_fields()
+        self.assertTrue(right.isEnabled() and down.isEnabled())
+
     def test_everyday_cards_start_their_fields_at_one_x(self):
         window = self.window
         window.resize(1280, 800)

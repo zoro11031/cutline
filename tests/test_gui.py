@@ -86,6 +86,36 @@ class TestDesignWorkspace(unittest.TestCase):
             win.refresh_usb()
         return win
 
+    def test_scan_start_offset_is_kept_for_the_cutter_and_moves_the_next_jobs_scan(self):
+        from cutline import config
+        win = self.make_window()
+        right, down = win.r_scan_right, win.r_scan_down
+        self.assertEqual((right.get_value(), down.get_value()), (0, 0))
+        limits = right.get_adjustment()
+        self.assertEqual((limits.get_lower(), limits.get_upper()), tuple(graphtec.SCAN_OFFSET_MM))
+        self.assertIn(b"TB123,3918,5188,118,118\x03", win.job.stream)
+        right.set_value(12.5)
+        self.assertEqual(config.scan_offset(), (12.5, 0.0))
+        self.assertIn(b"TB123,3918,5188,118,368\x03", win.job.stream)
+        self.assertIn("The mark scan starts 12.5 mm right of its usual place (Scan start offset).", win.job.warnings)
+        # They belong to the cutter's own search: there is none to move when the marks are not
+        # scanned, or when the blade is put over the first mark by hand.
+        self.assertTrue(right.get_visible() and down.get_visible())
+        win.r_auto.set_active(False)
+        self.assertFalse(right.get_visible() or down.get_visible())
+        win.r_auto.set_active(True)
+        self.assertTrue(right.get_visible() and down.get_visible())
+        win.r_register.set_active(False)
+        self.assertFalse(right.get_visible() or down.get_visible())
+        win.r_register.set_active(True)
+        # A save that fails says so, and the rows go back to what the next job will scan from.
+        with mock.patch.object(config, "save_scan_offset", side_effect=OSError("disk full")), \
+                mock.patch.object(win, "toast") as toast:
+            down.set_value(4)
+        toast.assert_called_once_with("Scan start offset was not saved: disk full")
+        self.assertEqual((right.get_value(), down.get_value()), (12.5, 0))
+        self.assertIn(b"TB123,3918,5188,118,368\x03", win.job.stream)
+
     def test_linux_usb_permission_error_offers_inline_setup_and_flatpak_dialog(self):
         from cutline import linux_usb
 

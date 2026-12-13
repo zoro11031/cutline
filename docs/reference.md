@@ -472,6 +472,16 @@ first mark itself; turn it off to move the blade over the first mark by hand
 before the scan. **Troubleshoot Registration…** opens the steps for marks that
 will not scan.
 
+**Scan start offset right** and **Scan start offset down** move the place
+where the cutter starts looking for the first mark, in millimeters. Raise the
+first when the cutter starts too far left and passes the first mark by, for
+example with a mat Cutline has no setting for. A value below 0 moves the start left or up.
+The two values are saved for this cutter: every cut, Test Registration, test
+cut and calibration cut that scans marks starts there. The scan cannot start
+off the top or the left edge of the mat, and the job says so when a value has
+no effect. Both show only while the two switches above are on. Nothing about
+them has been run on a cutter yet; try Test Registration on scrap first.
+
 ### More Cut Options
 
 These are the settings Silhouette Studio keeps in its advanced panels. Each
@@ -585,7 +595,9 @@ Common `cut` options:
   `--skip N` to leave card N uncut.
 - Marks: `--pattern three|four`, `--mark-inset MM` or `--mark-insets LEFT TOP
   RIGHT BOTTOM`, `--mark-length`, `--mark-thickness`,
-  `--manual-registration`, `--no-registration` (blank sheets only).
+  `--manual-registration`, `--no-registration` (blank sheets only),
+  `--scan-offset RIGHT DOWN` to start this cut's mark scan that many mm from
+  its usual place (default: the Scan start offset saved in Send).
 - Source: `--from FILE` cuts an SVG, DXF, Studio3, StencilCraft, `.2mf` or
   print ZIP. Without it, `cut` uses the card layout. `--color` cuts one line
   color.
