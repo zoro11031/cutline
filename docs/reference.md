@@ -138,8 +138,10 @@ designs, so an outline can be copied from one design into another.
 The **Transform** panel sets position, width and height, corner radius,
 rotation and the point it turns about. X and Y are measured from the top left
 of the page to the **reference point**: one of nine points of the selection's
-box, chosen on the small grid beside X and Y, the center unless another is
-picked. A typed width, height or angle leaves that point where it is, so with
+box, chosen on the **Reference point** grid beside Rotation, the center unless
+another is picked. One object's box is its own and turns with it, so a corner
+stays on the object's corner when it is rotated; several objects share the
+upright box round them. Rotation turns about the same point. A typed width, height or angle leaves that point where it is, so with
 the center chosen an object grows equally to both sides. The choice lasts
 while the window is open. **Advanced Transform** moves, rotates, scales and shears by
 entered amounts.

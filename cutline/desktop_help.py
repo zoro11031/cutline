@@ -626,13 +626,18 @@ GLOSSARY = (
         )),
         ("Transform", (
             ("Transform", (
-                ("Position", "Sets X and Y, the top left of the selection, measured from the top left of the "
-                             "page."),
+                ("Position", "Sets X and Y: where the reference point of the selection is, measured from the "
+                             "top left of the page. The reference point is the center unless another is picked."),
                 ("Dimensions", "Sets W and H, the width and height of the selection."),
                 ("Corner radius", "Sets how round a rectangle's corners are."),
                 ("Lock aspect ratio", "Keeps width and height in proportion when either one changes."),
                 ("Rotation", "Sets the angle of the selection, in degrees."),
-                ("Reference point", "Sets the point of the selection that rotation turns about."),
+                ("Reference point", "Sets the point of the selection that X and Y measure to, that a typed "
+                                    "width, height or angle leaves in place, and that rotation turns about. "
+                                    "One object's points are those of its own box, which turns with it."),
+                ("Align To", "Sets what Align and Space measure against: the selection or the page. One "
+                             "object alone always aligns to the page."),
+                ("Center on Page", "Moves the selection, as one block, to the middle of the page."),
             )),
             ("Advanced Transform", (
                 ("Step", "Sets how far the arrow buttons move the selection."),

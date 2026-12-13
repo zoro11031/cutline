@@ -1798,6 +1798,68 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertEqual(design.align_to, 'Selection')
         self.assertEqual(editor_model.ALIGN_TO[design.align_to_choice.get_selected()], 'Page')
 
+    def test_the_toolbar_and_compact_align_menus_offer_center_on_page_and_align_to(self):
+        """Reviews of PR 74 (L1) and of b2e5722 (M1): one object could reach Center on Page, and anything
+        could reach Align To, only through Object > Align and the Transform panel."""
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        shapes = (editor_model.Shape('Rectangle', 10, 10, 20, 10), editor_model.Shape('Rectangle', 50, 30, 10, 10))
+        design.history = editor_model.History(editor_model.Project(200, 100, shapes))
+
+        def actions(menu):
+            found = []
+            for i in range(menu.get_n_items()):
+                section = menu.get_item_link(i, 'section')
+                found += actions(section) if section is not None else [
+                    menu.get_item_attribute_value(i, 'action').get_string()]
+            return found
+
+        def shown():
+            return [choice for choice, (item, _handler) in design.ribbon_align_to.items() if item.get_active()]
+
+        design.set_selection(())
+        self.assertFalse(design.ribbon_center_on_page.get_sensitive())
+        design.set_selection((0,))
+        compact = design.compact_selection
+        align = next(compact.get_item_link(i, 'submenu') for i in range(compact.get_n_items())
+                     if compact.get_item_attribute_value(i, 'label').get_string() == 'Align')
+        self.assertEqual(actions(align)[len(editor_model.ALIGNMENTS):],
+                         ['design.center-on-page', 'design.align-to-selection', 'design.align-to-page'])
+        self.assertEqual(shown(), ['Page'], 'one object alone aligns to the page')
+        self.assertTrue(design.ribbon_center_on_page.get_sensitive())
+        design.ribbon_center_on_page.emit('clicked')
+        self.assertEqual((design.project.shapes[0].x, design.project.shapes[0].y), (90, 45))
+        self.assertEqual(design.project.shapes[1], shapes[1])
+
+        design.set_selection((0, 1))
+        self.assertEqual(shown(), ['Selection'])
+        design.ribbon_align_to['Page'][0].set_active(True)
+        self.assertEqual(design.align_to, 'Page')
+        self.assertEqual(editor_model.ALIGN_TO[design.align_to_choice.get_selected()], 'Page')
+        self.assertTrue(design.menu_actions.get_action_state('align-to-page').get_boolean())
+        design.menu_actions.activate_action('align-to-selection', None)
+        self.assertEqual((design.align_to, shown()), ('Selection', ['Selection']))
+
+    def test_a_turned_object_turns_about_the_point_x_and_y_show(self):
+        """One control (review of b2e5722, M2): the cell picked on the Reference point grid is the point X
+        and Y show AND the point rotation turns about, for a turned object too. Its box turns with it
+        (VectorCraft), so Top left is the object's own corner, not a corner of the upright box round it."""
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        turned = replace(editor_model.Shape('Rectangle', 20, 30, 40, 20), rotation=45)
+        design.history = editor_model.History(editor_model.Project(200, 100, (turned,)))
+        design.set_selection((0,))
+        design.origin_cells[(0.0, 0.0)].emit('clicked')
+        corner = editor_model.reference_point(design.project.shapes, (0,), editor_model.REFERENCE_POINTS.index('Top left'))
+        upright = editor_model.bounds(design.project.shapes)
+        self.assertGreater(abs(corner[0] - upright.x), 5, 'the two readings differ for this object')
+        for shown, center, expected in zip((design.fields['x'].get_value(), design.fields['y'].get_value()),
+                                           design.rotation_center, corner):
+            self.assertAlmostEqual(shown, expected, delta=0.01)
+            self.assertAlmostEqual(center, expected)
+
     def test_reference_point_sets_what_x_and_y_show_and_what_a_typed_size_keeps(self):
         """VectorCraft's reference point locator, which is the Reference point grid: X and Y are the chosen
         point of the box, the centre at first; choosing another moves nothing and still sets the rotation

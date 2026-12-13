@@ -3151,11 +3151,12 @@ class Design(QWidget):
             menu.close()
         self.reference = round(y * 2) * 3 + round(x * 2)
         self.refresh_selection()
-        shapes = [self.project.shapes[i] for i in self.selection()]
-        if shapes:
-            box = model.bounds(shapes)
+        indices = self.selection()
+        if indices:
             self.center_check.setChecked(True)
-            self.canvas.rotation_center = (box.x + box.w * x, box.y + box.h * y)
+            # The same point X and Y show: one turned object's box turns with it, so its corner is the
+            # object's corner, not a corner of the upright box round it.
+            self.canvas.rotation_center = model.reference_point(self.project.shapes, indices, self.reference)
             self.canvas.redraw()
 
     def align_panel(self, panel):
@@ -4866,8 +4867,11 @@ class Design(QWidget):
         for option, command in self.alignment_buttons.items():
             needs = model.alignment_needs(option, target)
             enabled = units >= needs
+            # What would make it work: two or three objects to space, as Align To's own choice says. One
+            # object alone measures against the page, and a second one ends that.
+            wanted = model.alignment_needs(option, self.align_to)
             need = ("Select an object to align." if not option.startswith("Space ")
-                    else f"Select {'three' if needs == 3 else 'two'} objects to space.")
+                    else f"Select {'three' if wanted == 3 else 'two'} objects to space.")
             tip = option if enabled else f"{option}\n{need}"
             command.setEnabled(enabled)
             command.setToolTip(tip)

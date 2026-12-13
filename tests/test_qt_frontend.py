@@ -4756,7 +4756,8 @@ class TestQtDesignEditor(unittest.TestCase):
         self.assertIn("align", design.dock.shown(), "and so does the Arrange section")
         self.assertTrue(left.isEnabled())
         self.assertFalse(space.isEnabled())
-        self.assertIn("Select two objects to space", space.toolTip())
+        self.assertIn("Select three objects to space", space.toolTip(),
+                      "what Align To's own choice needs: a second object ends aligning to the page")
         left.click()
         self.assertEqual(design.project.shapes[0].x, 0, "the page's left edge")
         self.assertEqual(design.project.shapes[1], shapes[1])
@@ -4791,6 +4792,25 @@ class TestQtDesignEditor(unittest.TestCase):
                          "what one object shows is not what is chosen")
         design.select((0, 1))
         self.assertEqual(design.align_to_choice.currentData(), "Selection")
+
+    def test_a_turned_object_turns_about_the_point_x_and_y_show(self):
+        # One control (review of b2e5722, M2): the cell picked on the Reference point grid is the point X
+        # and Y show AND the point rotation turns about, for a turned object too. Its box turns with it
+        # (VectorCraft), so Top left is the object's own corner, not a corner of the upright box round it.
+        turned = replace(editor_model.Shape("Rectangle", 20, 30, 40, 20), rotation=45)
+        design = self.editor(editor_model.Project(200, 100, (turned,)))
+        design.resize(1100, 700)
+        design.show()
+        self.app.processEvents()
+        design.select((0,))
+        design.origin_grid.buttons[(0.0, 0.0)].click()
+        corner = editor_model.reference_point(design.project.shapes, (0,), editor_model.REFERENCE_POINTS.index("Top left"))
+        upright = editor_model.bounds(design.project.shapes)
+        self.assertGreater(abs(corner[0] - upright.x), 5, "the two readings differ for this object")
+        for shown, center, expected in zip((design.fields["x"].value(), design.fields["y"].value()),
+                                           design.canvas.rotation_center, corner):
+            self.assertAlmostEqual(shown, expected, delta=0.01)
+            self.assertAlmostEqual(center, expected)
 
     def test_x_and_y_are_the_reference_point_and_a_typed_size_keeps_it_in_place(self):
         names = editor_model.REFERENCE_POINTS
@@ -5066,10 +5086,10 @@ class TestQtDesignEditor(unittest.TestCase):
         self.assertFalse(hasattr(design, "objects_disclosure"))
         self.assertEqual(design.sidebar_holder.height(), design.panes.height())
 
-    def test_the_selection_toolbar_never_shows_its_buttons_and_its_menu_together(self):
+    def test_one_object_has_a_selection_toolbar_shown_as_buttons_or_as_its_menu(self):
         # One object has a selection toolbar now (Align), so the toolbar is on view while a design opens.
-        # Squeezed by a long title, it switched to its menu and back inside the window's own show, and Qt
-        # went on showing the menu button it had been told to hide, beside the buttons.
+        # This is NOT the regression test for AdaptiveCommands.settle(): it passes without it (review of
+        # b2e5722, M4). test_design_ribbon_fits_and_preserves_selection_during_resize is, and fails there.
         from PySide6.QtGui import QFont
 
         design = self.editor()
@@ -5089,6 +5109,8 @@ class TestQtDesignEditor(unittest.TestCase):
         self.assertNotEqual(adaptive.inline.isVisible(), adaptive.overflow.isVisible(), "one or the other")
 
     def test_design_ribbon_fits_and_preserves_selection_during_resize(self):
+        # Also the regression test for AdaptiveCommands.settle(): without it the menu button Qt went on
+        # showing beside the buttons never takes the focus, and the hasFocus() assertion below fails.
         from PySide6.QtGui import QFont
 
         shapes = (editor_model.Shape("Rectangle", 20, 20, 20, 10, group=1),

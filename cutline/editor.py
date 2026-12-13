@@ -320,6 +320,29 @@ class DesignWorkspace:
                 item.add_css_class('flat')
                 align_list.append(item)
                 self.ribbon_align_buttons[icon.name] = item
+        # What Object > Align has and the eight alignments are not: Center on Page and Align To.
+        align_list.append(Gtk.Separator())
+
+        def run_center(_btn):
+            align_popover.popdown()
+            self.center_on_page()
+
+        self.ribbon_center_on_page = Gtk.Button(label=editor_model.CENTER_ON_PAGE, css_classes=['flat'])
+        self.ribbon_center_on_page.connect('clicked', run_center)
+        align_list.append(self.ribbon_center_on_page)
+        align_list.append(Gtk.Separator())
+        self.ribbon_align_to = {}
+        first = None
+        for choice in editor_model.ALIGN_TO:
+            item = Gtk.CheckButton(label=f'Align to {choice}')
+            if first is None:
+                first = item
+            else:
+                item.set_group(first)
+            handler = item.connect('toggled',
+                                   lambda button, picked=choice: button.get_active() and self.set_align_to(picked))
+            self.ribbon_align_to[choice] = (item, handler)
+            align_list.append(item)
         align_popover.set_child(align_list)
         self.align_button.set_popover(align_popover)
         selection_inline.append(self.align_button)
@@ -1578,8 +1601,9 @@ class DesignWorkspace:
         self.reference = round(y * 2) * 3 + round(x * 2)
         selection = self.selected_indices()
         if selection:
-            box = editor_model.bounds(self.project.shapes[i] for i in selection)
-            self.rotation_center = (box.x + box.w * x, box.y + box.h * y)
+            # The same point X and Y show: one turned object's box turns with it, so its corner is the
+            # object's corner, not a corner of the upright box round it.
+            self.rotation_center = editor_model.reference_point(self.project.shapes, selection, self.reference)
             self.canvas.queue_draw()
         self.select_shape()
 
@@ -3352,6 +3376,13 @@ class DesignWorkspace:
             align = Gio.Menu()
             for index, label in enumerate(ALIGNMENTS):
                 align.append(label, f'design.align-{index}')
+            on_page = Gio.Menu()
+            on_page.append(editor_model.CENTER_ON_PAGE, 'design.center-on-page')
+            align.append_section(None, on_page)
+            align_to = Gio.Menu()
+            for choice in editor_model.ALIGN_TO:
+                align_to.append(f'Align to {choice}', f'design.align-to-{choice.lower()}')
+            align.append_section(None, align_to)
             self.compact_selection.append_submenu('Align', align)
         self.trace_button.set_visible(can_trace)
         self.edit_text_ribbon_button.set_visible(bool(obj and obj.text))
@@ -3359,6 +3390,7 @@ class DesignWorkspace:
             command.set_sensitive(bool(indices))
         self.refresh_alignment()
         self.menu_actions.lookup_action('center-on-page').set_enabled(bool(indices))
+        self.ribbon_center_on_page.set_sensitive(bool(indices))
         self.forward.set_sensitive(bool(indices) and indices[-1] + 1 < len(shapes))
         self.backward.set_sensitive(bool(indices) and indices[0] > 0)
         self.loading = False
@@ -3463,6 +3495,9 @@ class DesignWorkspace:
         for choice in editor_model.ALIGN_TO:
             self.menu_actions.lookup_action(f'align-to-{choice.lower()}').set_state(
                 GLib.Variant.new_boolean(choice == target))
+            item, handler = self.ribbon_align_to[choice]
+            with item.handler_block(handler):
+                item.set_active(choice == target)
 
     def change_toggle(self, toggle, field):
         self.change_properties(**{field: toggle.get_active()})
