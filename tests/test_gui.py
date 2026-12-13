@@ -5563,9 +5563,18 @@ class TestMachineCalibrationGtk(unittest.TestCase):
             win.r_machine_refine_across.set_value(203)
             win.reset_machine_calibration_status()
             self.assertEqual((win.r_machine_across.get_value(), win.r_machine_refine_across.get_value()), (200, 200))
+            # Send's Feed Options are for Send's cuts. Left at Feed with a distance, they do not park a
+            # calibration sheet below its last cut: it comes back to where it was loaded.
+            win.r_end_position.set_selected(list(graphtec.END_POSITIONS).index("below"))
+            win.r_feed.set_value(12)
             with mock.patch.object(cutter, "run", wraps=cutter.run) as run:
                 win.cut_calibration_squares()
                 win.cut_distance_lines()
+            home = graphtec.frame(graphtec.return_to_start_commands(cutter.device))
+            for call in run.call_args_list:
+                sent = b"".join(step.data for step in call.args[0] if step.kind == "write")
+                self.assertTrue(sent.endswith(home), sent[-40:])
+            self.assertEqual(win.options()["end_feed_mm"], 12)
             # Both keep the link until the cutter has finished. Let go behind the last write, a Cameo 5
             # Alpha on Bluetooth LE was reported to cut A and B and never 1 and 2; why is not known.
             self.assertEqual([call.kwargs for call in run.call_args_list], [{"wait_done": True}] * 2)

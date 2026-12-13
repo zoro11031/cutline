@@ -282,10 +282,19 @@ class TestQtFrontend(unittest.TestCase):
             window.machine_refine_across.setValue(203)
             window.reset_machine_calibration_status()
             self.assertEqual((window.machine_across.value(), window.machine_refine_across.value()), (200, 200))
+            # Send's Feed Options are for Send's cuts. Left at Feed with a distance, they do not park a
+            # calibration sheet below its last cut: it comes back to where it was loaded.
+            window.select("end_position", "below")
+            window.controls["end_feed_mm"].setValue(12)
             with mock.patch.object(window, "send_steps") as send:
                 window.cut_calibration_squares()
                 window.cut_distance_lines()
             self.assertEqual(send.call_count, 2)
+            home = qt_gui.graphtec.frame(qt_gui.graphtec.return_to_start_commands(device))
+            for call in send.call_args_list:
+                sent = b"".join(step.data for step in call.args[2] if step.kind == "write")
+                self.assertTrue(sent.endswith(home), sent[-40:])
+            self.assertEqual(window.job_options()["end_feed_mm"], 12)
             # Both keep the link until the cutter has finished. Let go behind the last write, a Cameo 5
             # Alpha on Bluetooth LE was reported to cut A and B and never 1 and 2; why is not known.
             self.assertEqual([call.kwargs.get("wait_done") for call in send.call_args_list], [True, True])

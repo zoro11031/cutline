@@ -275,6 +275,24 @@ class TestSheets(unittest.TestCase):
         self.assertAlmostEqual(two[0][1] - one[0][1], 200.0, places=2)
         self.assertAlmostEqual(lines.paths()[1].points[0][0] - lines.paths()[0].points[0][0], 200.0)
 
+    def test_a_calibration_cut_hands_the_sheet_back_where_it_was_loaded(self):
+        # Reported on a Cameo 5 Alpha: after the cut the sheet stayed fed through, parked below the last
+        # line, and had to be driven out with the cutter's arrow key. That is Send's Feed, the default.
+        send = {"cutter": "Silhouette Cameo 4", "mat": "auto", "end_position": "below", "end_feed_mm": 12.0}
+        from_a_window = calibration.job_options(send)
+        self.assertEqual(from_a_window["cutter"], "Silhouette Cameo 4")
+        plans = {"squares": calibration.build_calibration_job(215.9, 279.4, **from_a_window),
+                 "lines": calibration.build_distance_job(215.9, 279.4, **from_a_window)[1]}
+        for name, plan in plans.items():
+            with self.subTest(cut=name):
+                self.assertEqual(plan.blocked, [])
+                home = graphtec.frame(graphtec.return_to_start_commands(plan.device))
+                self.assertTrue(plan.stream.endswith(home), plan.stream[-40:])
+                self.assertNotIn(b"SO0", plan.stream)
+        # Feed asked for by name is still Feed: the command line can.
+        fed = calibration.build_distance_job(215.9, 279.4, end_position="below")[1]
+        self.assertTrue(fed.stream.endswith(graphtec.frame("SO0")), fed.stream[-40:])
+
     def test_the_printed_sheet_carries_the_jobs_own_marks_and_every_cross(self):
         plan = calibration.build_calibration_job(215.9, 279.4)
         svg = calibration.calibration_sheet_svg(plan)
@@ -440,6 +458,18 @@ class TestCli(unittest.TestCase):
             self.assertEqual(self.run_cli("distance-cut", "--sheet", "A4", "-y", cutter=cutter)[0], 0)
         self.assertEqual(run.call_count, 1)
         self.assertIs(run.call_args.kwargs.get("wait_done"), True)
+
+    def test_both_cuts_return_the_sheet_unless_feed_is_asked_for(self):
+        home = graphtec.frame(graphtec.return_to_start_commands(graphtec.device_by_name("Silhouette Cameo 4")))
+        with tempfile.TemporaryDirectory() as folder:
+            dump = Path(folder) / "job.bin"
+            for step in ("cut", "distance-cut"):
+                with self.subTest(step=step):
+                    self.assertEqual(self.run_cli(step, "--dry-run", "--dump", str(dump))[0], 0)
+                    self.assertTrue(dump.read_bytes().endswith(home), dump.read_bytes()[-40:])
+                    self.assertEqual(self.run_cli(step, "--end-position", "below", "--feed-mm", "5",
+                                                  "--dry-run", "--dump", str(dump))[0], 0)
+                    self.assertTrue(dump.read_bytes().endswith(graphtec.frame("SO0")), dump.read_bytes()[-40:])
 
     def test_reset_and_refusals(self):
         cutter = SimulatedCutter(stored=MachineCalibration(10, -6, -50, 76))

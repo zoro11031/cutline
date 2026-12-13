@@ -1632,6 +1632,9 @@ def main(argv=None):
     def sheet_args(mp, separation=False):
         mp.add_argument("--sheet", default=config.DEFAULT_SHEET, choices=sorted(geometry.SHEETS))
         common_cut_args(mp)
+        # A calibration sheet comes back to where it was loaded; --end-position below still feeds.
+        from .calibration import END_POSITION
+        mp.set_defaults(end_position=END_POSITION)
         if separation:
             mp.add_argument("--separation", type=float, default=200.0, metavar="MM",
                            help="distance between the test lines (Studio uses 200 mm)")

@@ -88,7 +88,11 @@ bytes are checked, but no cutter has done them yet:
   2026-12-04 (`-0.50 mm` shifted cuts further left), but Y offset, the
   calibration squares sheet, and Distance Adjustment (`FB`) have not been
   tested on paper yet. Studio's own calibration cut and test-line job were not
-  captured; Cutline cuts its own sheets instead.
+  captured; Cutline cuts its own sheets instead. Both calibration cuts end
+  with Return to Origin whatever Send's Feed Options say (2026-12-13,
+  stream-verified only). With Feed, a Cameo 5 Alpha over Bluetooth LE was
+  reported to leave the sheet fed through after the distance lines, parked
+  below line 2; Return to Origin has not been run on that cutter yet.
 - **Tool codes other than 0, 1, 2, 4 and 255** are names from
   inkscape-silhouette's table, not replies seen here.
 - **DXF bulge corners** are SCM's finding, taken on trust.

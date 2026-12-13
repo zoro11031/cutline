@@ -354,7 +354,7 @@ def job_options(options: dict) -> dict:
     cuts default to a single-pass plain-paper preset rather than inheriting
     multi-pass heavy cardstock settings from Cut Settings.
     """
-    keys = ("cutter", "mat", "end_position", "end_feed_mm", "manual_depth")
+    keys = ("cutter", "mat", "manual_depth")    # not Send's Feed Options: see END_POSITION
     out = {key: options[key] for key in keys if key in options}
     out["preset_name"] = "Plain paper test"
     out["passes"] = 1
@@ -523,12 +523,19 @@ def _imported(paths, width, height, source):
                              page_size_mm=(width, height), use_document_page=True)
 
 
+# Where a calibration cut leaves the sheet unless the caller says otherwise: back where it was loaded.
+# Feed parks below the last cut and makes that the origin; on the distance sheet that is most of the
+# page down, and the sheet has to be driven out with the cutter's arrow key.
+END_POSITION = "start"
+
+
 def build_calibration_job(width: float, height: float, **options):
     """The registered calibration cut, through the normal job checks.
 
     No standing offset is applied: the sheet measures the machine itself.
     """
     from . import job
+    options.setdefault("end_position", END_POSITION)
     return job.build(imported=_imported(calibration_paths(width, height), width, height,
                                         "Calibration sheet"),
                      use_document_page=True, registration=True, offset_mm=(0.0, 0.0), **options)
@@ -537,6 +544,7 @@ def build_calibration_job(width: float, height: float, **options):
 def build_distance_job(width: float, height: float, separation: float = SEPARATION_MM, **options):
     """The unregistered A–B and 1–2 test lines, through the normal job checks."""
     from . import job
+    options.setdefault("end_position", END_POSITION)
     lines = distance_lines(width, height, separation)
     return lines, job.build(imported=_imported(lines.paths(), width, height, "Distance test lines"),
                             use_document_page=True, registration=False, offset_mm=(0.0, 0.0),
