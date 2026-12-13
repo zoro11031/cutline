@@ -10,9 +10,9 @@ from math import dist
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QSignalBlocker, QPoint, QPointF, QRect, QRectF, QSize, Qt, Signal, QTimer
-from PySide6.QtGui import (QAction, QBrush, QColor, QFont, QIcon, QImage, QKeySequence, QLinearGradient, QPainter, QPainterPath, QPen,
+from PySide6.QtGui import (QAction, QActionGroup, QBrush, QColor, QFont, QIcon, QImage, QKeySequence, QLinearGradient, QPainter, QPainterPath, QPen,
                            QPixmap, QPolygonF, QTransform)
-from PySide6.QtWidgets import (QPushButton, QAbstractButton, QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
+from PySide6.QtWidgets import (QPushButton, QAbstractButton, QAbstractItemView, QApplication, QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
                                QFileDialog, QFormLayout, QFrame, QGridLayout, QHBoxLayout, QInputDialog, QLabel, QLayout, QLineEdit, QListWidget,
                                QListWidgetItem, QMenu, QMessageBox, QPlainTextEdit, QSizePolicy, QSpinBox, QSplitter,
                                QStackedWidget, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QToolButton, QVBoxLayout, QWidget)
@@ -395,13 +395,25 @@ class AdaptiveCommands(QWidget):
     def minimumSizeHint(self):
         return self.overflow.minimumSizeHint()
 
+    def settle(self):
+        """Hide again a part that Qt went on showing. A switch made while the window is still being
+        shown (a toolbar that is on view as a design opens, in a narrow window) hides a part inside its
+        parent's own show, and Qt shows it anyway: it is then hidden by its flag and visible on screen,
+        beside the part that replaced it."""
+        for part in (self.inline, self.overflow):
+            if part.isHidden() and part.isVisible():
+                part.show()
+                part.hide()
+
     def event(self, event):
         if event.type() in (QEvent.Type.Resize, QEvent.Type.LayoutRequest):
+            self.settle()
             inline = self.width() >= self.inline.layout().sizeHint().width()
             focus = QApplication.focusWidget()
             if inline != self.overflow.isHidden():
                 self.inline.setVisible(inline)
                 self.overflow.setVisible(not inline)
+                QTimer.singleShot(0, self, self.settle)
                 if focus and self.isAncestorOf(focus) and not focus.isVisible():
                     target = next((child for child in self.inline.findChildren(QAbstractButton)
                                    if child.isVisible() and child.isEnabled()), None) if inline else self.overflow
@@ -1741,6 +1753,10 @@ class Design(QWidget):
     def __init__(self, project, device, open_send, review):
         super().__init__()
         self.history = model.History(project)
+        # Align To and the reference point are kept while the window is open, as VectorCraft keeps them.
+        self.align_to = model.ALIGN_TO[0]
+        self.align_to_actions = []
+        self.reference = model.CENTER_REFERENCE
         self.saved = project
         self.path = None
         self.source = None
@@ -2234,6 +2250,8 @@ class Design(QWidget):
         ])
         align_menu.addSeparator()
         align_menu.addAction(model.CENTER_ON_PAGE, self.center_on_page)
+        align_menu.addSeparator()
+        self.add_align_to_actions(align_menu)
         self.align_button = DesignIconButton(COMMAND_ICONS["align"], size=30, icon_size=17)
         self.align_button.setToolTip("Align or space selected objects")
         self.align_button.setMenu(align_menu)
@@ -2956,26 +2974,30 @@ class Design(QWidget):
             self.fields[field] = spin
             return spin
 
-        def _pair_grid(section_title, first_spec, second_spec):
+        def _pair_grid(section_title, first_spec, second_spec, leading=None):
             panel.section(section_title)
             holder = QWidget()
             grid = QGridLayout(holder)
             grid.setContentsMargins(0, 0, 0, 0)
             grid.setHorizontalSpacing(8)
             grid.setVerticalSpacing(6)
+            first = 0
+            if leading is not None:
+                grid.addWidget(leading, 0, 0, Qt.AlignmentFlag.AlignVCenter)
+                first = 1
             for col_idx, (field, short, name) in enumerate((first_spec, second_spec)):
                 lbl = styled_label(short, role="fieldLabel")
                 lbl.setMinimumWidth(14)
                 spin = _make_spin(field, name)
                 lbl.setBuddy(spin)
-                grid.addWidget(lbl, 0, col_idx * 2)
-                grid.addWidget(spin, 0, col_idx * 2 + 1)
-                grid.setColumnStretch(col_idx * 2, 0)
-                grid.setColumnStretch(col_idx * 2 + 1, 1)
+                grid.addWidget(lbl, 0, first + col_idx * 2)
+                grid.addWidget(spin, 0, first + col_idx * 2 + 1)
+                grid.setColumnStretch(first + col_idx * 2, 0)
+                grid.setColumnStretch(first + col_idx * 2 + 1, 1)
             panel.layout_.addWidget(holder)
             return holder
 
-        _pair_grid("Position", ("x", "X", "X (mm)"), ("y", "Y", "Y (mm)"))
+        _pair_grid("Position", ("x", "X", "X (mm)"), ("y", "Y", "Y (mm)"), self.reference_locator())
         _pair_grid("Dimensions", ("width", "W", "Width (mm)"), ("height", "H", "Height (mm)"))
 
         # Corner radius immediately accessible in Dimensions when a rounded rectangle is selected
@@ -3142,6 +3164,60 @@ class Design(QWidget):
                        for icon in icons}
             self.alignment_buttons.update(buttons)
             panel.row(*buttons.values())
+        self.align_to_choice = panel.form().choice(
+            "Align To", {choice: choice for choice in model.ALIGN_TO}, self.align_to,
+            lambda: self.set_align_to(self.align_to_choice.currentData()))
+        self.align_to_choice.setToolTip("What Align and Space measure against. One object alone aligns to the page.")
+
+    def add_align_to_actions(self, menu):
+        """Align To in a menu, as VectorCraft's Object > Align has it."""
+        group = QActionGroup(menu)
+        for choice in model.ALIGN_TO:
+            action = menu.addAction(f"Align to {choice}")
+            action.setCheckable(True)
+            action.setChecked(choice == self.align_to)
+            action.setData(choice)
+            action.triggered.connect(lambda _checked=False, choice=choice: self.set_align_to(choice))
+            group.addAction(action)
+            self.align_to_actions.append(action)
+
+    def set_align_to(self, choice):
+        if self.loading or choice not in model.ALIGN_TO:
+            return
+        self.align_to = choice
+        self.refresh_selection()
+
+    def reference_locator(self):
+        """VectorCraft's reference point locator: the nine points of the selection's box. X and Y are
+        where the chosen one is, and a typed size or angle leaves it there."""
+        holder = QWidget()
+        holder.setAccessibleName("Reference point")
+        holder.setStyleSheet(
+            "QToolButton { border: 1px solid palette(mid); border-radius: 0; background: palette(base);"
+            " padding: 0; margin: 0; }"
+            "QToolButton:checked { background: palette(text); border-color: palette(text); }")
+        grid = QGridLayout(holder)
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setSpacing(3)
+        self.reference_group = QButtonGroup(holder)
+        self.reference_buttons = []
+        for index, name in enumerate(model.REFERENCE_POINTS):
+            button = QToolButton(checkable=True)
+            button.setFixedSize(9, 9)
+            button.setToolTip(name)
+            button.setAccessibleName(name)
+            button.setChecked(index == self.reference)
+            self.reference_group.addButton(button, index)
+            self.reference_buttons.append(button)
+            grid.addWidget(button, index // 3, index % 3)
+        self.reference_group.idClicked.connect(self.set_reference)
+        holder.setFixedSize(holder.sizeHint())
+        return holder
+
+    def set_reference(self, index):
+        self.reference = index
+        self.reference_buttons[index].setChecked(True)
+        self.refresh_selection()
 
     def replicate_panel(self, panel):
         # One method at a time: a choice at the top shows only its settings.
@@ -3884,6 +3960,8 @@ class Design(QWidget):
             command(align, choice, lambda option=choice: self.align_objects(option))
         align.addSeparator()
         command(align, model.CENTER_ON_PAGE, self.center_on_page)
+        align.addSeparator()
+        self.add_align_to_actions(align)
         objects.addSeparator()
         # Studio's Modify: the weld family; compound paths, Simplify and
         # Convert to Path sit beside it.
@@ -4008,8 +4086,11 @@ class Design(QWidget):
         selection = self.selection()
         if self.refuse_locked(selection):
             return
+        project = self.project
+        page = (project.width, project.height) if model.align_target(
+            project.shapes, selection, self.align_to) == "Page" else None
         try:
-            shapes = model.align(self.project.shapes, selection, option)
+            shapes = model.align(project.shapes, selection, option, page)
         except ValueError as error:
             self.message(str(error))
             return
@@ -4659,7 +4740,7 @@ class Design(QWidget):
             (["line"] if indices else [])
             + (["text"] if is_text or tool_name == "Type" else [])
             + (["effects"] if shape is not None and shape.sticker else [])
-            + (["align"] if len(indices) >= 2 else []))
+            + (["align"] if indices else []))
         if is_text and self.text_box is None:
             self.show_text_settings(shape.text)
         texts = [i for i in indices if shapes[i].text]
@@ -4716,6 +4797,8 @@ class Design(QWidget):
                 elif key in ("x", "y"):
                     field.setRange(self._to_unit(-1000), self._to_unit(1000))
                 raw_val = values[key] if area else getattr(shape, key)
+                if key in ("x", "y"):
+                    raw_val = model.reference_point(shapes, indices, self.reference)[key == "y"]
                 field.setValue(raw_val if key == "rotation" else self._to_unit(raw_val))
         if values is None:
             for field in self.fields.values():
@@ -4784,25 +4867,32 @@ class Design(QWidget):
         self.measured()
         self.group_button.setEnabled(units > 1)
         any_grouped = any(shapes[i].group for i in indices)
-        show_selection_bar = units > 1 or any_grouped or can_trace or is_text or len(indices) >= 2
+        show_selection_bar = bool(indices)   # one object has Align too: it aligns to the page
         self.selection_divider.setVisible(True)
         self.selection_tools.setVisible(show_selection_bar)
         self.group_ribbon_button.setVisible(units > 1)
         self.ungroup_ribbon_button.setVisible(any_grouped)
-        self.align_button.setVisible(units >= 2)
+        self.align_button.setVisible(units >= 1)
         self.compact_group.setVisible(units > 1)
         self.compact_ungroup.setVisible(any_grouped)
-        self.compact_align.setVisible(units >= 2)
-        self.adaptive_selection.setVisible(units > 1 or any_grouped)
+        self.compact_align.setVisible(units >= 1)
+        self.adaptive_selection.setVisible(units >= 1)
         self.adaptive_selection.updateGeometry()
         self.trace_ribbon_button.setVisible(can_trace)
         self.edit_text_ribbon_button.setVisible(is_text)
         for command in self.transform_buttons.values():
             command.setEnabled(bool(indices))
+        target = model.align_target(shapes, indices, self.align_to)
+        with QSignalBlocker(self.align_to_choice):
+            self.align_to_choice.setCurrentIndex(self.align_to_choice.findData(target))
+        for action in self.align_to_actions:
+            action.setChecked(action.data() == target)
         for option, command in self.alignment_buttons.items():
-            space = option.startswith("Space ")
-            enabled = units >= (3 if space else 2)
-            tip = f"{option}\nSelect three objects to space." if space and units < 3 else option
+            needs = model.alignment_needs(option, target)
+            enabled = units >= needs
+            need = ("Select an object to align." if not option.startswith("Space ")
+                    else f"Select {'three' if needs == 3 else 'two'} objects to space.")
+            tip = option if enabled else f"{option}\n{need}"
             command.setEnabled(enabled)
             command.setToolTip(tip)
             ribbon_action = self.ribbon_align_actions[option]
@@ -4936,8 +5026,12 @@ class Design(QWidget):
             return
         if len(selection) != 1:
             return
+        shapes = self.project.shapes
+        if field in ("x", "y"):
+            self.commit_shapes(model.place_reference(shapes, selection, self.reference, **{field: value}), selection)
+            return
         updates = {field: value}
-        shape = self.project.shapes[selection[0]]
+        shape = shapes[selection[0]]
         if field in ("width", "height") and self.lock_ratio.isChecked() and value > 0 and min(
                 shape.width, shape.height) > 0:
             other = "width" if field == "height" else "height"
@@ -4945,16 +5039,22 @@ class Design(QWidget):
             low_mm = self._from_unit(self.fields[other].minimum())
             value = max(low_mm / ratio, min(value, 1000 / ratio))
             updates = {field: value, other: value * ratio}
-        self.change_selected(**updates)
+        if field == "radius":
+            self.change_selected(**updates)
+            return
+        # A size or an angle changes about the reference point, which stays where it is.
+        changed = tuple(replace(item, **updates) if index == selection[0] else item
+                        for index, item in enumerate(shapes))
+        self.commit_shapes(model.keep_reference(shapes, changed, selection, self.reference), selection)
 
     def change_selection_box(self, selection, field, value):
-        """Several objects edit as one box: X and Y move it, a size scales it
-        proportionally from its top-left corner."""
+        """Several objects edit as one box: X and Y put its reference point there, a size scales it
+        proportionally with that point staying where it is."""
         shapes = self.project.shapes
         if field not in ("x", "y", "width", "height"):
             return
         try:
-            updated = model.edit_selection_bounds(shapes, selection, field, value)
+            updated = model.edit_selection_bounds(shapes, selection, field, value, self.reference)
         except ValueError as error:
             self.message(str(error))
             self.refresh_selection()

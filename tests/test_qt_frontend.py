@@ -906,6 +906,7 @@ class TestQtFrontend(unittest.TestCase):
         self.assertEqual(shape.kind, "Ellipse")
         self.assertEqual(design.selection(), (0,))
         self.assertTrue(design.context_fields["x"].hasFocus())
+        design.set_reference(editor_model.REFERENCE_POINTS.index("Top left"))   # X is the left edge for this test
         design.context_fields["x"].setValue(42)
         self.assertEqual(design.project.shapes[0].x, 42)
         design.undo()
@@ -4733,6 +4734,124 @@ class TestQtDesignEditor(unittest.TestCase):
         self.assertEqual(design.project.shapes, locked, "a locked object stays where it is")
         self.assertIn("Unlock", design.status.text())
 
+    def test_one_object_aligns_to_the_page_and_align_to_chooses_what_several_meet(self):
+        shapes = (editor_model.Shape("Rectangle", 30, 40, 20, 10), editor_model.Shape("Rectangle", 90, 70, 10, 30))
+        design = self.editor(editor_model.Project(200, 100, shapes))
+        design.resize(1100, 700)
+        design.show()
+        self.app.processEvents()
+        left, space = design.alignment_buttons["Align Left"], design.alignment_buttons["Space Horizontally"]
+        self.assertEqual(sorted(action.text() for action in design.align_to_actions),
+                         ["Align to Page", "Align to Page", "Align to Selection", "Align to Selection"],
+                         "Object > Align and the toolbar's Align menu")
+        design.select(())
+        self.assertFalse(left.isEnabled())
+        self.assertIn("Select an object to align", left.toolTip())
+
+        design.select((0,))
+        self.assertEqual(design.align_to, "Selection")
+        self.assertEqual(design.align_to_choice.currentData(), "Page", "one object alone aligns to the page")
+        self.assertEqual([action.data() for action in design.align_to_actions if action.isChecked()], ["Page", "Page"])
+        self.assertTrue(design.align_button.isVisibleTo(design), "the toolbar offers Align for one object")
+        self.assertIn("align", design.dock.shown(), "and so does the Arrange section")
+        self.assertTrue(left.isEnabled())
+        self.assertFalse(space.isEnabled())
+        self.assertIn("Select two objects to space", space.toolTip())
+        left.click()
+        self.assertEqual(design.project.shapes[0].x, 0, "the page's left edge")
+        self.assertEqual(design.project.shapes[1], shapes[1])
+        design.undo()
+        self.assertEqual(design.project.shapes, shapes, "one undo step")
+        design.alignment_buttons["Center Vertically"].click()
+        self.assertEqual(design.project.shapes[0].y, 45)
+        design.undo()
+
+        design.select((0, 1))
+        self.assertEqual(design.align_to_choice.currentData(), "Selection")
+        self.assertIn("Select three objects to space", space.toolTip())
+        left.click()
+        self.assertEqual([shape.x for shape in design.project.shapes], [30, 30], "they meet each other")
+        design.undo()
+        next(action for action in design.align_to_actions if action.data() == "Page").trigger()
+        self.assertEqual(design.align_to, "Page")
+        self.assertEqual(design.align_to_choice.currentData(), "Page")
+        self.assertTrue(space.isEnabled(), "two are enough between the page's edges")
+        left.click()
+        self.assertEqual([shape.x for shape in design.project.shapes], [0, 0], "each meets the page")
+        design.undo()
+        space.click()
+        self.assertEqual([shape.x for shape in design.project.shapes], [0, 190])
+        design.undo()
+        design.align_to_choice.setCurrentIndex(design.align_to_choice.findData("Selection"))
+        self.assertEqual(design.align_to, "Selection")
+        self.assertEqual([action.data() for action in design.align_to_actions if action.isChecked()],
+                         ["Selection", "Selection"])
+        design.select((1,))
+        self.assertEqual((design.align_to, design.align_to_choice.currentData()), ("Selection", "Page"),
+                         "what one object shows is not what is chosen")
+        design.select((0, 1))
+        self.assertEqual(design.align_to_choice.currentData(), "Selection")
+
+    def test_x_and_y_are_the_reference_point_and_a_typed_size_keeps_it_in_place(self):
+        names = editor_model.REFERENCE_POINTS
+        shapes = (editor_model.Shape("Rectangle", 30, 40, 20, 10), editor_model.Shape("Rectangle", 90, 70, 10, 30))
+        design = self.editor(editor_model.Project(200, 100, shapes))
+        design.resize(1100, 700)
+        design.show()
+        self.app.processEvents()
+        fields = design.fields
+
+        def typed(field, value):
+            fields[field].setValue(value)
+            return design.project.shapes
+
+        self.assertEqual([button.toolTip() for button in design.reference_buttons], list(names))
+        self.assertEqual([button.accessibleName() for button in design.reference_buttons], list(names))
+        self.assertEqual([button.isChecked() for button in design.reference_buttons].index(True), names.index("Center"))
+        design.select((0,))
+        self.assertEqual((fields["x"].value(), fields["y"].value()), (40, 45), "the middle of the box")
+        design.reference_buttons[names.index("Top left")].click()
+        self.assertEqual(design.reference, 0)
+        self.assertEqual((fields["x"].value(), fields["y"].value()), (30, 40))
+        self.assertEqual(design.project.shapes, shapes, "choosing a point moves nothing")
+        self.assertEqual(len(design.history.past), 0)
+        self.assertEqual(design.context_fields["x"].value(), 30, "the toolbar's fields follow")
+
+        design.set_reference(names.index("Center"))
+        self.assertTrue(design.reference_buttons[names.index("Center")].isChecked())
+        self.assertEqual((typed("x", 0)[0].x, typed("y", 0)[0].y), (-10, -5), "X 0, Y 0 puts the middle on the corner")
+        design.undo()
+        design.undo()
+        self.assertEqual(design.project.shapes, shapes, "one undo step a value")
+        wide = typed("width", 40)[0]
+        self.assertEqual((wide.x, wide.width, wide.y), (20, 40, 40), "from the middle it grows both ways")
+        self.assertEqual(fields["x"].value(), 40, "and X does not change")
+        design.undo()
+        design.set_reference(names.index("Right"))
+        self.assertEqual(typed("width", 40)[0].x, 10, "from the right edge it grows to the left")
+        design.undo()
+        design.set_reference(names.index("Bottom"))
+        self.assertEqual(typed("height", 30)[0].y, 20, "from the bottom edge it grows upward")
+        design.undo()
+        design.set_reference(names.index("Top left"))
+        turned = typed("rotation", 90)[0]
+        corner = editor_model.reference_point((turned,), (0,), 0)
+        self.assertAlmostEqual(corner[0], 30, msg="a typed angle turns the object about the chosen point")
+        self.assertAlmostEqual(corner[1], 40)
+        design.undo()
+
+        design.set_reference(names.index("Center"))
+        design.select((0, 1))
+        self.assertEqual((fields["x"].value(), fields["y"].value()), (65, 70), "several: the box round them all")
+        self.assertEqual([shape.x for shape in typed("x", 100)], [65, 125])
+        design.undo()
+        design.set_reference(names.index("Bottom right"))
+        typed("width", 140)
+        box = editor_model.bounds(design.project.shapes)
+        self.assertAlmostEqual(box.w, 140)
+        self.assertAlmostEqual(box.x + box.w, 100, msg="the bottom right corner stays")
+        self.assertAlmostEqual(box.y + box.h, 100)
+
     def test_a_pdf_imports_into_design_at_true_size(self):
         try:
             import cairo  # noqa: F401
@@ -4923,6 +5042,7 @@ class TestQtDesignEditor(unittest.TestCase):
         design.show()
         self.app.processEvents()
         self.assertGreater(design.context_fields["x"].lineEdit().width(), 10)
+        design.set_reference(editor_model.REFERENCE_POINTS.index("Top left"))   # X is the left edge for this test
         design.context_fields["x"].setValue(28)
         self.assertEqual(design.project.shapes[0].x, 28)
         self.assertEqual(design.fields["x"].value(), 28)
@@ -4938,6 +5058,28 @@ class TestQtDesignEditor(unittest.TestCase):
         self.assertFalse(hasattr(design.dock, "disclosure"))
         self.assertFalse(hasattr(design, "objects_disclosure"))
         self.assertEqual(design.sidebar_holder.height(), design.panes.height())
+
+    def test_the_selection_toolbar_never_shows_its_buttons_and_its_menu_together(self):
+        # One object has a selection toolbar now (Align), so the toolbar is on view while a design opens.
+        # Squeezed by a long title, it switched to its menu and back inside the window's own show, and Qt
+        # went on showing the menu button it had been told to hide, beside the buttons.
+        from PySide6.QtGui import QFont
+
+        design = self.editor()
+        design.setFont(QFont(design.font().family(), 14))
+        design.replace_document(editor_model.Project(216, 279, (
+            editor_model.Shape("Rectangle", 20, 20, 20, 10), editor_model.Shape("Ellipse", 80, 40, 20, 15))),
+            source="A long file name " * 20 + ".scc-template")
+        design.resize(1280, 800)
+        design.show()
+        self.app.processEvents()
+        adaptive = design.adaptive_selection
+        self.assertEqual(design.selection(), (0,), "a design opens with its first object selected")
+        self.assertTrue(adaptive.isVisibleTo(design))
+        self.assertNotEqual(adaptive.inline.isVisible(), adaptive.overflow.isVisible(), "one or the other")
+        design.select((0, 1))
+        self.app.processEvents()
+        self.assertNotEqual(adaptive.inline.isVisible(), adaptive.overflow.isVisible(), "one or the other")
 
     def test_design_ribbon_fits_and_preserves_selection_during_resize(self):
         from PySide6.QtGui import QFont
@@ -4998,7 +5140,7 @@ class TestQtDesignEditor(unittest.TestCase):
         dock.top.select("properties")
         # Sections follow the selection, all visible together.
         design.select((0,))
-        self.assertEqual(dock.shown(), ["line", "page"])
+        self.assertEqual(dock.shown(), ["line", "align", "page"], "one object has Arrange too: it aligns to the page")
         self.assertFalse(dock.empty.isVisibleTo(design))
         design.select((0, 1))
         self.assertEqual(dock.shown(), ["line", "align", "page"])
@@ -5021,13 +5163,16 @@ class TestQtDesignEditor(unittest.TestCase):
         design.select((2,))
         self.assertTrue(design.action.isEnabled())
         self.assertTrue(design.fields["radius"].isEnabled())
-        self.assertFalse(design.alignment_buttons["Align Left"].isEnabled(), "align needs two objects")
+        self.assertTrue(design.alignment_buttons["Align Left"].isEnabled(), "one object aligns to the page")
         design.select((0,))
         self.assertFalse(design.fields["radius"].isEnabled(), "only rounded rectangles have a radius")
 
         # Several objects edit as one box instead of showing stale values.
         design.select((0, 1))
         self.assertTrue(design.alignment_buttons["Align Left"].isEnabled())
+        self.assertEqual([design.fields[key].value() for key in ("x", "y", "width", "height")], [80, 45, 120, 50],
+                         "X and Y are the middle of the box round both")
+        design.set_reference(editor_model.REFERENCE_POINTS.index("Top left"))
         self.assertEqual([design.fields[key].value() for key in ("x", "y", "width", "height")], [20, 20, 120, 50])
         self.assertFalse(design.fields["rotation"].isEnabled())
         design.fields["x"].setValue(30)
@@ -5556,7 +5701,7 @@ class TestQtDesignEditor(unittest.TestCase):
         self.app.processEvents()
         canvas = design.canvas
         design.select((0,))
-        self.assertFalse(design.alignment_buttons["Align Left"].isEnabled())
+        self.assertTrue(design.alignment_buttons["Align Left"].isEnabled(), "one object aligns to the page")
         design.select((0, 1))
         self.assertTrue(design.alignment_buttons["Align Left"].isEnabled())
         self.assertFalse(design.alignment_buttons["Space Horizontally"].isEnabled())
@@ -6266,6 +6411,7 @@ class TestQtDesignEditor(unittest.TestCase):
         # Unlocking restores editing and supports Undo.
         design.toggle_lock()
         self.assertFalse(design.project.shapes[2].locked)
+        design.set_reference(editor_model.REFERENCE_POINTS.index("Top left"))   # X is the left edge for this test
         design.fields["x"].setValue(before_x + 10)
         self.assertEqual(design.project.shapes[2].x, before_x + 10)
         design.undo()
