@@ -5024,8 +5024,11 @@ class TestQtDesignEditor(unittest.TestCase):
         self.assertIs(button.parentWidget(), design.tools_bar)
         row = [child for child in design.tools_bar.findChildren(qt_controls.DesignIconButton)
                if child.parentWidget() is design.tools_bar]
-        order = [row.index(widget) for widget in (design.save_button, design.import_button, button, design.undo_button)]
-        self.assertEqual(order, sorted(order), "with the document actions: after Save and Import, before Undo")
+        # Where each button is drawn, not the order they were made in: that order survives a misplaced button.
+        self.app.processEvents()
+        order = [widget.mapTo(design.tools_bar, QPoint()).x()
+                 for widget in (design.save_button, design.import_button, button, design.undo_button)]
+        self.assertEqual(order, sorted(set(order)), "with the document actions: after Save and Import, before Undo")
         self.assertEqual(button.accessibleName(), "New Design")
         self.assertEqual(button.toolTip(), "New Design (Ctrl+N)\nStart a blank design.")
         self.assertTrue(button.isEnabled(), "always enabled, selection or not")
