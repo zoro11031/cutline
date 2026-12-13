@@ -128,6 +128,23 @@ class TestConfig(unittest.TestCase):
                 (self.config_dir / 'settings.json').write_text(json.dumps({"cut_offset_mm": malformed}))
                 self.assertEqual(config.cut_offset(), (0.0, 0.0))
 
+    def test_scan_offset_starts_at_zero_keeps_a_saved_one_and_refuses_nonsense(self):
+        from cutline import graphtec
+        self.assertEqual(config.scan_offset(), (0.0, 0.0))
+        config.save_scan_offset(12.5, -3)
+        self.assertEqual(config.scan_offset(), (12.5, -3.0))
+        self.assertEqual(config.load_settings()["scan_offset_mm"], [12.5, -3.0])
+        for bad in ((float("nan"), 0), (graphtec.SCAN_OFFSET_MM.high + 1, 0), (0, graphtec.SCAN_OFFSET_MM.low - 1),
+                    ("far", 0)):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                config.save_scan_offset(*bad)
+        self.assertEqual(config.scan_offset(), (12.5, -3.0), "a refused save changes nothing")
+        # A value nobody could have saved here reads as no offset: the scan starts where it always did.
+        for stored in ([500, 0], "right", [1], [float("inf"), 0], [True, 0], None):
+            with self.subTest(stored=stored):
+                (self.config_dir / 'settings.json').write_text(json.dumps({"scan_offset_mm": stored}))
+                self.assertEqual(config.scan_offset(), (0.0, 0.0))
+
     def test_cut_offset_rejects_non_finite(self):
         for bad in (float('nan'), float('inf'), float('-inf'), 'nan', 'inf', '-inf'):
             with self.subTest(bad=bad):

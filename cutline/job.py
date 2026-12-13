@@ -58,6 +58,8 @@ class Job:
     steps: tuple = ()
     registration: bool = True
     auto_search: bool = True
+    # How far the operator moved the start of the mark scan: (right, down) in mm.
+    scan_offset_mm: tuple[float, float] = (0.0, 0.0)
     mat: str = "auto"
     end_position: str = "below"
     end_feed_mm: float = 0.0
@@ -232,7 +234,8 @@ def build(sheet: str = config.DEFAULT_SHEET,
           weed_border_mm: float = 0.0, weed_lines: str = "none",
           send_mode: str = "simple", assignments: tuple[actions.Assignment, ...] = (),
           use_document_page: bool = False, holder_profiles=None, manual_depth: bool = False, *,
-          mark_insets_mm: tuple[float, float, float, float] | None = None, holder_kerf=None) -> Job:
+          mark_insets_mm: tuple[float, float, float, float] | None = None, holder_kerf=None,
+          scan_offset_mm: tuple[float, float] = (0.0, 0.0)) -> Job:
     """Build and check a job.  Raises only on things that cannot be reported.
 
     `holder_kerf` maps a tool holder to the kerf (kerf.Setting) its cuts are compensated
@@ -468,7 +471,7 @@ def build(sheet: str = config.DEFAULT_SHEET,
         quad=window["quad"], offset_mm=offset,
         mark_shape_mm=(mk.length_mm, mk.thickness_mm),
         sheet_size_mm=(grid.sheet_w_mm, grid.sheet_h_mm),
-        mat=mat, end_position=end_position, end_feed_mm=end_feed_mm)
+        mat=mat, end_position=end_position, end_feed_mm=end_feed_mm, scan_offset_mm=scan_offset_mm)
     pauses = {index for index, group in enumerate(groups) if group.pause_after}
     steps = tuple(job.plan_matrix([(group.settings, group.paths) for group in groups], wait_between=True,
                                   pause_after=pauses)
@@ -479,7 +482,7 @@ def build(sheet: str = config.DEFAULT_SHEET,
     verify_mode = mode if imported is None else "rounded"
     check_options = dict(cards=cut_cards, offset_mm=offset, registration=registration,
                          auto_search=auto_search, mat=mat, end_position=end_position,
-                         end_feed_mm=end_feed_mm)
+                         end_feed_mm=end_feed_mm, scan_offset_mm=job.scan_offset_mm)
     if groups:
         check_options["action_groups"] = groups
     if imported is not None:
@@ -520,7 +523,7 @@ def build(sheet: str = config.DEFAULT_SHEET,
                skip=skip, mask_hints=hints, near_marks=near, offset_mm=offset,
                liveness_failures=liveness, steps=steps, registration=registration,
                auto_search=auto_search, mat=mat, end_position=end_position, end_feed_mm=end_feed_mm,
-               send_mode=send_mode, action_groups=groups)
+               send_mode=send_mode, action_groups=groups, scan_offset_mm=job.scan_offset_mm)
 
 
 def _with_kerf(paths, holder_kerf, holder, notes, context=()):

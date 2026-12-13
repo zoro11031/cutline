@@ -4,7 +4,7 @@ import types
 import unittest
 from unittest import mock
 
-from cutline import cli, graphtec, job, verify
+from cutline import cli, config, corner_test, graphtec, job, testcut, verify
 
 try:
     from cutline import gui
@@ -60,6 +60,65 @@ class TestRegistrationOnly(unittest.TestCase):
             broken, checked.grid, checked.marks, checked.settings, checked.device)
         self.assertFalse(ok)
         self.assertIn("scan search start", {row.label for row in rows if not row.ok})
+
+    def test_a_scan_start_offset_moves_where_the_scan_starts_and_nothing_else(self):
+        plain = job.build(offset_mm=(0, 0), blade_options={"track_enhancing": False})
+        moved = job.build(offset_mm=(0, 0), blade_options={"track_enhancing": False},
+                          scan_offset_mm=(12.5, 3))
+        self.assertEqual(moved.blocked, [])
+        self.assertEqual(moved.scan_offset_mm, (12.5, 3))
+        # 12.5 mm to the right and 3 mm down the sheet from Studio's 5.9, 5.9: the command is (down, right).
+        self.assertIn(b"TB123,3918,5188,178,368\x03", moved.stream)
+        self.assertEqual(moved.stream.replace(b"TB123,3918,5188,178,368", b"TB123,3918,5188,118,118"),
+                         plain.stream)
+        # The check knows the offset: a stream that scans from the old place is refused.
+        ok, rows = verify.expectations_met(
+            plain.stream, moved.grid, moved.marks, moved.settings, moved.device, scan_offset_mm=(12.5, 3))
+        self.assertFalse(ok)
+        self.assertEqual({row.label for row in rows if not row.ok},
+                         {"registration mat setup", "scan search start"})
+
+    def test_a_scan_start_offset_is_added_to_the_start_the_marks_give_and_stops_at_the_edge(self):
+        args = dict(origin_mm=(15, 19), reg_width_mm=245, reg_length_mm=169, mark_shape_mm=(5, 0.5))
+        device, settings = graphtec.device_by_name("Silhouette Cameo 4"), graphtec.CutSettings()
+        plain = graphtec.CutJob(device, settings, **args)
+        self.assertIn(graphtec.frame("TB123,3380,4900,180,100"), plain.stream([]))
+        right = graphtec.CutJob(device, settings, scan_offset_mm=(4, 0), **args)
+        self.assertIn(graphtec.frame("TB123,3380,4900,180,180"), right.stream([]))
+        # A start that would be off the left or the top of the mat stops at 0.
+        back = graphtec.CutJob(device, settings, scan_offset_mm=(-20, -20), **args)
+        self.assertIn(graphtec.frame("TB123,3380,4900,0,0"), back.stream([]))
+        # The head is parked on the mark by hand: there is no start to move.
+        manual = graphtec.CutJob(device, settings, auto_search=False, scan_offset_mm=(4, 6), **args)
+        self.assertEqual(manual.stream([]), graphtec.CutJob(device, settings, auto_search=False, **args).stream([]))
+
+    def test_the_saved_scan_start_offset_is_every_registered_jobs_and_one_given_for_a_job_wins(self):
+        options = dict(offset_mm=(0, 0), blade_options={"track_enhancing": False})
+        with mock.patch.object(config, "scan_offset", return_value=(12.5, -3.0)):
+            standing = job.build(**options)
+            given = job.build(scan_offset_mm=(0, 0), **options)
+            manual = job.build(auto_search=False, **options)
+            unregistered = job.build(registration=False, **options)
+            corner = corner_test.build(standing)
+            squares = testcut.build(standing.device, standing.settings, registration=True)
+        self.assertEqual(standing.blocked, [])
+        self.assertEqual(standing.scan_offset_mm, (12.5, -3.0))
+        self.assertIn(b"TB123,3918,5188,58,368\x03", standing.stream)
+        self.assertIn("The mark scan starts 12.5 mm right and 3 mm up of its usual place (Scan start offset).",
+                      standing.warnings)
+        self.assertIn(b"TB123,3918,5188,118,118\x03", given.stream)
+        # Nothing is said where no scan start is sent: the head is parked by hand, or there is no scan.
+        for quiet in (given, manual, unregistered):
+            self.assertFalse([line for line in quiet.warnings if "Scan start offset" in line])
+        self.assertIn(b",58,368\x03", corner.job.stream)
+        self.assertIn(b",58,368\x03", squares.stream)
+
+    def test_a_scan_start_offset_that_is_not_a_distance_is_refused(self):
+        device, settings = graphtec.device_by_name("Silhouette Cameo 4"), graphtec.CutSettings()
+        for bad in ((float("nan"), 0), (0, float("inf")), (graphtec.SCAN_OFFSET_MM.high + 1, 0),
+                    (0, graphtec.SCAN_OFFSET_MM.low - 1)):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                graphtec.CutJob(device, settings, scan_offset_mm=bad)
 
     def test_legacy_force_and_full_sheet_window_work_without_registration(self):
         checked = job.build(cutter="Silhouette Cameo 2", registration=False, force=33,

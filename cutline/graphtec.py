@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import dataclasses
 import math
+import typing
 
 from . import toolpath
 from .geometry import UnknownName
@@ -275,6 +276,26 @@ def auto_quad_regmark_search_mm(length_mm: float, width_mm: float,
 def manual_regmark_mm(length_mm: float, width_mm: float) -> str:
     """TB23: the operator has already parked the head on the first mark."""
     return f"TB23,{su(length_mm)},{su(width_mm)}"
+
+
+class _Span(typing.NamedTuple):
+    low: float
+    high: float
+
+
+# How far the operator may move the start of the mark scan, in millimeters: right across the
+# sheet and down its length. A sheet does not always sit where the cutter starts looking: on an
+# electrostatic mat it lies further in from the left than on the 12 x 12 in mat Cutline sets up,
+# and the sensor then passes the first mark by. Only the search start moves; once the marks are
+# found every cut coordinate is measured from them, so nothing else is told to the cutter.
+SCAN_OFFSET_MM = _Span(-50.0, 100.0)
+
+
+def scan_start_mm(base_mm: tuple[float, float], scan_offset_mm: tuple[float, float]) -> tuple[float, float]:
+    """The (down, right) search start sent in TB123/TB124: `base_mm` moved by the operator's
+    (right, down) offset, never off the top or the left edge."""
+    right, down = scan_offset_mm
+    return max(base_mm[0] + down, 0.0), max(base_mm[1] + right, 0.0)
 
 
 # The reference registration preamble (Graphtec.py 1549-1555). Use the
@@ -542,9 +563,15 @@ class CutJob:
                  offset_mm: tuple[float, float] = (0.0, 0.0),
                  mark_shape_mm: tuple[float, float] | None = None,
                  sheet_size_mm: tuple[float, float] | None = None,
-                 mat: str = "auto", end_position: str = "below", end_feed_mm: float = 0.0):
+                 mat: str = "auto", end_position: str = "below", end_feed_mm: float = 0.0,
+                 scan_offset_mm: tuple[float, float] = (0.0, 0.0)):
         self.device = device
         self.settings = settings.clamped(device)
+        if not all(isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+                   and SCAN_OFFSET_MM.low <= value <= SCAN_OFFSET_MM.high for value in scan_offset_mm):
+            raise ValueError(f"Set each scan start offset from {SCAN_OFFSET_MM.low:g} to "
+                             f"{SCAN_OFFSET_MM.high:g} mm.")
+        self.scan_offset_mm = (float(scan_offset_mm[0]), float(scan_offset_mm[1]))
         self.origin_mm = origin_mm
         # A standing correction applied to every cut coordinate, for the
         # fixed error between where the sensor says the mark is and where
@@ -635,8 +662,8 @@ class CutJob:
             fn = (auto_quad_regmark_search_mm if self.quad
                   else auto_regmark_search_mm)
             margin = 10.0 if self.search_mm is None else self.search_mm
-            cmd = fn(self.reg_length_mm, self.reg_width_mm, max(oy - margin, 0.0),
-                     max(ox - margin, 0.0))
+            cmd = fn(self.reg_length_mm, self.reg_width_mm, *scan_start_mm(
+                (max(oy - margin, 0.0), max(ox - margin, 0.0)), self.scan_offset_mm))
             steps.append(Step("write", frame(cmd),
                               note=f"scan for marks: {cmd}"))
         else:
@@ -707,7 +734,8 @@ class CutJob:
             # pressure for the rollers, wait, then use the Studio trace's
             # two scan writes and its registered cut window.
             preamble = registration_preamble(self.device, self.mark_shape_mm)
-            scan = auto_regmark_search_mm(self.reg_length_mm, self.reg_width_mm, 5.9, 5.9)
+            scan = auto_regmark_search_mm(self.reg_length_mm, self.reg_width_mm,
+                                          *scan_start_mm((5.9, 5.9), self.scan_offset_mm))
             # Without Track Enhancing the stream starts at TG1 FN0, as in
             # Studio's 2026-11-17 capture (FINDINGS, retired), with no ESC EOT
             # before it. That capture listed the ETX-terminated commands, so

@@ -706,7 +706,8 @@ def expectations_met(stream: bytes, grid: Grid, mk, settings, device,
                      registration: bool = True, expected_paths=None,
                      auto_search: bool = True, source_paths=None,
                      mat: str = "auto", end_position: str = "below",
-                    end_feed_mm: float = 0.0, action_groups=()
+                    end_feed_mm: float = 0.0, action_groups=(),
+                     scan_offset_mm: tuple[float, float] = (0.0, 0.0)
                      ) -> tuple[bool, list[Row]]:
     """Check a stream against the grid, marks and blade settings.
 
@@ -792,6 +793,11 @@ def expectations_met(stream: bytes, grid: Grid, mk, settings, device,
                     and mat in ("auto", "cameo-12x12") and graphtec.captured_letter_scan(
                 device, mk.reg_length_mm, mk.reg_width_mm, mk.origin_mm,
                 (mk.length_mm, mk.thickness_mm)))
+        # Where the scan must start: Studio's captured 5.9, 5.9 or 10 mm back from the first mark, then
+        # moved by the operator's (right, down) offset and stopped at the top and left edges.
+        scan_right, scan_down = scan_offset_mm
+        start = (5.9, 5.9) if captured else (max(mk.origin_mm[1] - 10, 0), max(mk.origin_mm[0] - 10, 0))
+        want_start = (graphtec.su(max(start[0] + scan_down, 0)), graphtec.su(max(start[1] + scan_right, 0)))
         if captured:
             roller_setup = ()
             if s.track_enhancing:
@@ -799,7 +805,7 @@ def expectations_met(stream: bytes, grid: Grid, mk, settings, device,
                 roller_setup = (*mat_setup, tool.select(), tool.pressure(s.force), "FY0")
             mat_setup = (*roller_setup, "TG1", "FN0", "TB50,0", "TB99", "TB52,2",
                          f"TB51,{graphtec.su(mk.length_mm)}", "TB53,20", "TB55,1",
-                         "TB123,3918,5188,118,118", "TB99", r"\0,0", "Z3918,5188")
+                         f"TB123,3918,5188,{want_start[0]},{want_start[1]}", "TB99", r"\0,0", "Z3918,5188")
             mat_commands = d.commands
         if mat_setup:
             found = tuple(mat_commands[:len(mat_setup)])
@@ -829,9 +835,6 @@ def expectations_met(stream: bytes, grid: Grid, mk, settings, device,
             row("scan window", "length, width and search point" if auto_search
                 else "length and width", args or "missing", False)
         if auto_search:
-            x, y = mk.origin_mm
-            start = (5.9, 5.9) if captured else (max(y - 10, 0), max(x - 10, 0))
-            want_start = tuple(graphtec.su(value) for value in start)
             got_start = tuple(graphtec.su(value) for value in args[2:])
             row("scan search start", want_start, got_start or "missing",
                 got_start == want_start)
