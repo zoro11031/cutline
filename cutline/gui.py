@@ -165,6 +165,23 @@ _CUT_SETTINGS_CSS = """
     border-color: @error_color;
     background: alpha(@error_color, 0.12);
 }
+.scc-send-steps {
+    border-bottom: 1px solid alpha(currentColor, 0.14);
+}
+.scc-send-step {
+    border-radius: 0;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    padding: 6px 8px;
+    background: transparent;
+}
+.scc-send-step:hover {
+    background: alpha(currentColor, 0.05);
+}
+.scc-send-step:checked {
+    border-bottom: 2px solid @cutline_accent;
+    background: alpha(@cutline_accent, 0.08);
+}
 """
 
 
@@ -275,91 +292,101 @@ class ControlPage(Gtk.ScrolledWindow):
         self.controls.append(group)
 
 
-class SectionStack(Gtk.ScrolledWindow):
-    """Send's settings as one scrolling column of titled sections, in task
-    order, instead of a switcher of pages. It keeps the Gtk.Stack calls the
-    window uses: showing a "page" opens its section and scrolls it to the top.
-
-    Each title collapses its section. A collapsed section shows one line
-    saying what it is set to (see send_sections). Sections open and close
-    independently; nothing collapses on its own."""
+class SectionStack(Gtk.Box):
+    """Send's settings as a segmented 3-step inspector (Layout | Printed Sheet | Cut Job)
+    with live 1-line summaries always visible in the top step strip."""
 
     __gsignals__ = {"collapsed-changed": (GObject.SignalFlags.RUN_LAST, None, (str, bool))}
 
     visible_child_name = GObject.Property(type=str, default="", nick="visible-child-name")
 
     def __init__(self):
-        super().__init__(hscrollbar_policy=Gtk.PolicyType.NEVER,
-                         vscrollbar_policy=Gtk.PolicyType.AUTOMATIC, hexpand=True, vexpand=True)
-        self.column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
-        self.set_child(self.column)
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=0, hexpand=True, vexpand=True)
+        self.step_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, homogeneous=True,
+                                css_classes=["scc-send-steps"])
+        self.append(self.step_bar)
+        self.pages = Gtk.Stack(transition_type=Gtk.StackTransitionType.NONE, hexpand=True, vexpand=True)
+        self.append(self.pages)
         self.sections = {}
+        self._page_widgets = {}
+        self._first_tab = None
 
     def add_titled(self, page, name, title):
-        # The page stops scrolling on its own and takes its natural height.
-        page.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.NEVER)
-        page.set_propagate_natural_height(True)
-        page.set_vexpand(False)
-        heading = Gtk.Label(label=title, xalign=0, css_classes=['title-3'])
-        section = Gtk.Expander(expanded=True, label_widget=heading, child=page)
-        section.update_property([Gtk.AccessibleProperty.LABEL], [title])
-        # Under the title, lined up with it, while the section is collapsed.
-        summary = Gtk.Label(xalign=0, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR,
-                            css_classes=['dim-label'], visible=False, margin_start=16)
-        holder = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2,
-                         margin_start=12, margin_end=12, margin_top=12)
-        holder.append(section)
-        holder.append(summary)
-        section.heading, section.summary, section.holder = heading, summary, holder
-        section.connect("notify::expanded", self._toggled, name)
-        self.column.append(holder)
-        self.sections[name] = section
+        page.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        page.set_vexpand(True)
+        self.pages.add_named(page, name)
+        tab = Gtk.ToggleButton(css_classes=["flat", "scc-send-step"])
+        tab.update_property([Gtk.AccessibleProperty.LABEL], [title])
+        if self._first_tab is None:
+            self._first_tab = tab
+        else:
+            tab.set_group(self._first_tab)
+        inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+        heading = Gtk.Label(label=title, xalign=0, css_classes=["heading"])
+        summary = Gtk.Label(xalign=0, ellipsize=Pango.EllipsizeMode.END, css_classes=["caption", "dim-label"])
+        inner.append(heading)
+        inner.append(summary)
+        tab.set_child(inner)
+        tab.heading, tab.summary, tab.holder, tab.page = heading, summary, tab, page
+        tab.connect("toggled", self._on_tab_toggled, name)
+        self.step_bar.append(tab)
+        self.sections[name] = tab
+        self._page_widgets[name] = page
         if not self.visible_child_name:
+            self.set_visible_child_name(name)
+
+    def _on_tab_toggled(self, tab, name):
+        if tab.get_active() and self.visible_child_name != name:
+            self.pages.set_visible_child_name(name)
             self.visible_child_name = name
 
-    def _toggled(self, section, _param, name):
-        section.summary.set_visible(not section.get_expanded() and bool(section.summary.get_label()))
-        self.emit("collapsed-changed", name, not section.get_expanded())
+    def set_step_bar_visible(self, visible):
+        self.step_bar.set_visible(visible)
 
     def is_expanded(self, name):
-        return self.sections[name].get_expanded()
+        return self.visible_child_name == name
 
     def set_expanded(self, name, shown):
-        self.sections[name].set_expanded(shown)
+        if shown and name in self.sections:
+            self.set_visible_child_name(name)
 
     def collapsed_names(self):
-        return {name for name, section in self.sections.items() if not section.get_expanded()}
+        return {name for name in self.sections if name != self.visible_child_name}
 
     def set_summary(self, name, text, attention=False):
-        summary = self.sections[name].summary
+        tab = self.sections.get(name)
+        if tab is None:
+            return
+        summary = tab.summary
         summary.set_label(text)
+        tab.set_tooltip_text(f"{tab.heading.get_label()}: {text}" if text else tab.heading.get_label())
         for css, wanted in (("warning", attention), ("dim-label", not attention)):
             (summary.add_css_class if wanted else summary.remove_css_class)(css)
-        summary.set_visible(not self.is_expanded(name) and bool(text))
 
     def get_visible_child_name(self):
         return self.visible_child_name
 
     def get_child_by_name(self, name):
-        """The whole section: its title, its summary and its page."""
-        section = self.sections.get(name)
-        return section.holder if section is not None else None
+        return self._page_widgets.get(name)
 
     def get_visible_child(self):
-        """The column itself: one scrolling pane holds every section."""
-        return self
+        return self._page_widgets.get(self.visible_child_name)
 
     def set_visible_child_name(self, name):
         if name not in self.sections:
             return
-        self.sections[name].set_expanded(True)
+        self.pages.set_visible_child_name(name)
         self.visible_child_name = name
-        GLib.idle_add(self.scroll_to, self.sections[name])
+        if not self.sections[name].get_active():
+            self.sections[name].set_active(True)
 
     def scroll_to(self, widget, margin=0):
-        placed, bounds = widget.compute_bounds(self.column)
+        page = self.get_visible_child()
+        if page is None:
+            return GLib.SOURCE_REMOVE
+        placed, bounds = widget.compute_bounds(page.controls)
         if placed:
-            self.get_vadjustment().set_value(max(0, bounds.get_y() - margin))
+            page.get_vadjustment().set_value(max(0, bounds.get_y() - margin))
         return GLib.SOURCE_REMOVE
 
 
@@ -1132,8 +1159,10 @@ class Window(Adw.ApplicationWindow):
         self.last_send_tab = "cut"
         self.holder_state = HolderSettings()
         self.kerf_state = KerfState()
+        self.kerf_state.join, self.kerf_state.limit = config.kerf_corners()
         self.blade_kerf_table = config.blade_kerf()      # each blade's kerf, edited in More Cut Options
         self.kerf_built = {}                             # the holders' kerf the last job was built with
+        self.design_mark_shape = None                    # (square_mm, anchor) from Design Page Setup or .2mf
         self.guide = starting_guide.Guide(config.CONFIG_DIR / "material-test.json")
         self._suppress = True        # don't rebuild while constructing rows
 
@@ -1180,7 +1209,7 @@ class Window(Adw.ApplicationWindow):
         right.set_margin_end(12)
         self.preview = Preview()
         self.preview.on_spot_clicked = self.on_preview_spot_clicked
-        preview_bar = workspace_tools(margin_start=12, margin_end=12, margin_bottom=8)
+        preview_bar = workspace_tools(margin_top=6, margin_start=6, margin_end=6, margin_bottom=2)
         self.preview_title = Gtk.Label(label="Sheet preview", xalign=0, hexpand=True, css_classes=["heading"])
         preview_bar.append(self.preview_title)
         self.preview_mode = Gtk.DropDown.new_from_strings(PREVIEW_MODES)
@@ -1201,7 +1230,7 @@ class Window(Adw.ApplicationWindow):
         self.preview.connect("zoom-changed", lambda _preview, value: self.preview_zoom.set_label(f"{value}%"))
         self.preview.connect("resize", lambda *_: self.preview_zoom.set_label(f"{self.preview.actual_percent()}%"))
         preview_bar.append(zoom)
-        outer.add_top_bar(preview_bar)
+        right.append(preview_bar)
         frame = Gtk.Frame()
         frame.set_child(self.preview)
         right.append(frame)
@@ -1268,6 +1297,7 @@ class Window(Adw.ApplicationWindow):
         self._page_sheet()
         self._page_cut()
         self.restore_collapsed_sections()
+        self.stack.set_visible_child_name("cut")
         self._load_materials()
         self.on_preset()
         self.add_control_help()
@@ -1334,7 +1364,7 @@ class Window(Adw.ApplicationWindow):
         view = Gio.Menu()
         # The same keys switch workspace in Design: Ctrl+F1 Design, Ctrl+F2 Send.
         command(view, "Design", "show-design", self.on_edit_template, "<Control>F1")
-        pages = (("Layout", "layout"), ("Sheet", "sheet"), ("Cut Job", "cut"))
+        pages = (("Layout", "layout"), ("Printed Sheet", "sheet"), ("Cut Job", "cut"))
         for number, (label, name) in enumerate(pages, 1):
             command(view, label, name, lambda page=name: self.stack.set_visible_child_name(page), f"<Control>{number}")
         command(view, "Zoom In", "zoom-in", lambda: self.preview.zoom_by(1.25), "<Control>equal|<Control>plus")
@@ -1563,6 +1593,7 @@ class Window(Adw.ApplicationWindow):
         for field in ("force", "speed", "passes", "depth"):
             self.send_rows[field].set_visible(not self.tuning)
         self.r_stage.set_visible(not self.tuning)
+        self.stack.set_step_bar_visible(not self.tuning)
         if self.tuning:
             self.send_cutter_group.set_visible(not bool(self._connection()[1]))
             self.send_modes.set_visible(False)
@@ -1771,17 +1802,19 @@ class Window(Adw.ApplicationWindow):
         body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18, margin_top=6, margin_bottom=18,
                        margin_start=18, margin_end=18)
         body.append(group)
+        titles = {"source": "What to cut", "cutter": "Cutter", "material": "Material",
+                  "sheet": "Printed sheet", "marks": "Registration marks"}
         dialog.rows = {}
-        for step in self.setup_steps():
-            row = Adw.ActionRow(title=step.title)
+        for key, heading_text in titles.items():
+            row = Adw.ActionRow(title=heading_text)
             row.set_use_markup(False)
             mark = Gtk.Image()
             row.add_prefix(mark)
             act = Gtk.Button(valign=Gtk.Align.CENTER)
-            act.connect("clicked", lambda _b, key=step.key: actions[key]())
+            act.connect("clicked", lambda _b, key=key: actions[key]())
             row.add_suffix(act)
             group.add(row)
-            dialog.rows[step.key] = (row, mark, act)
+            dialog.rows[key] = (row, mark, act)
         footer = Gtk.Box(spacing=12, halign=Gtk.Align.END)
         close = Gtk.Button(label="Close")
         close.connect("clicked", lambda *_: dialog.close())
@@ -1808,11 +1841,15 @@ class Window(Adw.ApplicationWindow):
         if dialog is None:
             return
         steps = self.setup_steps()
+        by_key = {step.key: step for step in steps}
         upcoming = send_sections.next_step(steps)
         icons = {send_sections.DONE: ("object-select-symbolic", "Done"),
                  send_sections.ATTENTION: ("dialog-warning-symbolic", "Check this")}
-        for step in steps:
-            row, mark, act = dialog.rows[step.key]
+        for key, (row, mark, act) in dialog.rows.items():
+            step = by_key.get(key)
+            row.set_visible(step is not None)
+            if step is None:
+                continue
             row.set_subtitle(step.status)
             icon, label = icons.get(step.state, (None, ""))
             mark.set_from_icon_name(icon)
@@ -1872,6 +1909,8 @@ class Window(Adw.ApplicationWindow):
         return dialog
 
     def follow_troubleshooting(self, action):
+        if self.workspaces.get_visible_child_name() == "design" and action in (OPEN_SHEET, DIAL_IN, CUT_SETTINGS):
+            self.leave_design()
         if action == OPEN_SHEET:
             self.close_material_guide()
             self.stack.set_visible_child_name("sheet")
@@ -2017,6 +2056,7 @@ class Window(Adw.ApplicationWindow):
         # What Send will cut, said once, with the ways to change it beside it.
         gsrc = Adw.PreferencesGroup(title="What to cut")
         self.source_kind, self.source_name = sources.CARD, ""
+        self.design_mark_shape = None
         self.import_row = Adw.ActionRow(
             title=sources.headline(sources.CARD),
             subtitle="Using the sheet and card settings below")
@@ -2080,14 +2120,14 @@ class Window(Adw.ApplicationWindow):
         self.r_pattern = _combo(
             "Pattern", ["Type 1 (3 marks)", "4 marks"],
             subtitle="Four marks are for Cameo 5 Alpha.")
-        self.r_inset = _spin("Inset (mm)", regmarks.INSET.low, regmarks.INSET.high, 10.0, 0.5, 1)
+        self.r_inset = _spin("Inset (mm)", regmarks.INSET.low, regmarks.INSET.high, 10.0, 0.5, 2)
         self.r_separate = _switch("Separate insets", False)
-        self.r_side_insets = tuple(_spin(f"{side.title()} (mm)", regmarks.INSET.low, regmarks.INSET.high, 10.0, 0.5, 1)
+        self.r_side_insets = tuple(_spin(f"{side.title()} (mm)", regmarks.INSET.low, regmarks.INSET.high, 10.0, 0.5, 2)
                                    for side in regmarks.INSET_SIDES)
         self.r_separate.connect("notify::active", lambda *_: self._show_insets())
-        self.r_length = _spin("Arm length (mm)", 0, regmarks.LENGTH.high, 0.0, 0.5, 1)
+        self.r_length = _spin("Arm length (mm)", 0, regmarks.LENGTH.high, 0.0, 0.1, 4)
         _special_value(self.r_length, 0, "Auto")
-        self.r_thickness = _spin("Line thickness (mm)", regmarks.THICKNESS.low, regmarks.THICKNESS.high, 1.0, 0.1, 1)
+        self.r_thickness = _spin("Thickness (mm)", regmarks.THICKNESS.low, regmarks.THICKNESS.high, 1.0, 0.05, 2)
         self.r_bleed = _spin("Bleed (mm)", 0, 5, 0.0, 0.25, 2)
         self.r_skip = Adw.EntryRow(title="Skip slots")
         self.r_skip.set_tooltip_text("Enter card numbers to skip, such as 0, 3. The first card is 0.")
@@ -2149,7 +2189,7 @@ class Window(Adw.ApplicationWindow):
         g.add(self.bundle_export)
 
         self.r_sheet_page = _spin("PDF page", 1, 99, 1)
-        self.r_sheet_dpi = _combo("Preview resolution (dpi)", ["150", "200", "300"], 1)
+        self.r_sheet_dpi = _combo("Measurement resolution", ["150", "200", "300"], 1)
         g.add(self.r_sheet_page)
         self.sheet_page_changed_id = self.r_sheet_page.connect('notify::value', self.on_sheet_number_changed)
         self.r_sheet_dpi.connect('notify::selected', self.on_pdf_page_changed)
@@ -2449,30 +2489,31 @@ class Window(Adw.ApplicationWindow):
 
         self.build_machine_calibration()
 
-        gcal = Adw.PreferencesGroup(
-            title="Cutline Offset",
-            description=MACHINE_CALIBRATION["software_offset_hint"])
+        # For cutters that cannot store a calibration: collapsed inside Calibrate Cutter, matching Qt.
+        sw_group = Adw.PreferencesGroup()
+        sw_row = Adw.ExpanderRow(title="Cutter can't store a calibration? Set an offset",
+                                 subtitle=MACHINE_CALIBRATION["software_offset_hint"])
         dx, dy = config.cut_offset()
         self.r_cal_x = _spin("X (mm)", -5, 5, dx, 0.05, 2, subtitle="+ moves cuts right, − moves left.")
         self.r_cal_y = _spin("Y (mm)", -5, 5, dy, 0.05, 2, subtitle="+ moves cuts down, − moves up.")
-        gcal.add(self.r_cal_x)
-        gcal.add(self.r_cal_y)
+        sw_row.add_row(self.r_cal_x)
+        sw_row.add_row(self.r_cal_y)
         save_cal = Adw.ActionRow(title="Save the offset")
-        cal_btn = Gtk.Button(label="Save Offset")
+        cal_btn = Gtk.Button(label="Save Software Offset")
         cal_btn.set_valign(Gtk.Align.CENTER)
         cal_btn.connect("clicked", self.on_save_calibration)
         save_cal.add_suffix(cal_btn)
-        gcal.add(save_cal)
-        # For cutters that cannot store a calibration: in Calibrate Cutter, after its own steps.
-        gcal.set_title("Cutter can't store a calibration? Set an offset")
-        self.calibration_box.append(gcal)
+        sw_row.add_row(save_cal)
+        sw_group.add(sw_row)
+        self.calibration_box.append(sw_group)
+        protect_settings_wheel(sw_group)
         for r in (self.r_cal_x, self.r_cal_y):
             r.connect("notify::value", self.on_changed)
 
         gtest = Adw.PreferencesGroup(
             title="Test-Cut Matrix",
             description="Try several settings on one blank sheet.")
-        self.r_test_shape = _combo("Test shape", list(testcut.TEST_SHAPES.values()))
+        self.r_test_shape = _combo("Shape", list(testcut.TEST_SHAPES.values()))
         gtest.add(self.r_test_shape)
         self.r_test_force = Adw.EntryRow(title="Force values")
         self.r_test_force.set_text("25,29,33")
@@ -2483,25 +2524,13 @@ class Window(Adw.ApplicationWindow):
         test_row = Adw.ActionRow(
             title="Cut a test sheet",
             subtitle="Registration off; put a blank offcut on the mat")
-        test_btn = Gtk.Button(label="Test cut")
-        test_btn.add_css_class("destructive-action")
+        test_btn = Gtk.Button(label="Test Cut…")
         test_btn.set_valign(Gtk.Align.CENTER)
         test_btn.connect("clicked", self.on_test_cut)
         test_row.add_suffix(test_btn)
         gtest.add(test_row)
         extras.append(gtest)   # a material test, so it sits with Dial In a Material
 
-        g3 = Adw.PreferencesGroup(title="Export")
-        dump = Adw.ActionRow(
-            title="Save the raw stream",
-            subtitle="Save the cutter commands for troubleshooting.")
-        dump_btn = Gtk.Button(label="Save as...")
-        dump_btn.set_valign(Gtk.Align.CENTER)
-        dump_btn.connect("clicked", self.on_dump)
-        dump.add_suffix(dump_btn)
-        g3.add(dump)
-
-        advanced.append(g3)
         self.stack.add_titled(page, "cut", "Cut Job")
 
     def cut_settings_group(self):
@@ -2519,7 +2548,8 @@ class Window(Adw.ApplicationWindow):
         self.tool_picker_choices = ("",)
         self.tool_picker_id = self.r_tool_selection.connect("notify::selected", self.on_tool_selection)
         group.add(self.r_tool_selection)
-        names = sorted(presets.all_presets())
+        names = sorted(presets.all_presets(),
+                       key=lambda name: (name != presets.STARTING_NAME, name.lower()))
         # Open on the material used last, when it still exists.
         last = config.load_settings().get("last_preset")
         chosen = last if isinstance(last, str) and last in names else config.DEFAULT_PRESET
@@ -2570,7 +2600,11 @@ class Window(Adw.ApplicationWindow):
         self.save_preset_btn.connect("clicked", self.on_save_blade_preset)
         self.save_new_preset_btn = Gtk.Button(label="Save as New…")
         self.save_new_preset_btn.connect("clicked", self.on_save_new_preset)
-        saving = Gtk.Box(spacing=8, homogeneous=True, margin_top=6, margin_bottom=6, margin_start=12, margin_end=12)
+        if hasattr(Adw, "WrapBox"):
+            saving = Adw.WrapBox(child_spacing=8, line_spacing=6, margin_top=6, margin_bottom=6,
+                                 margin_start=12, margin_end=12)
+        else:
+            saving = Gtk.Box(spacing=8, margin_top=6, margin_bottom=6, margin_start=12, margin_end=12)
         saving.append(self.save_preset_btn)
         saving.append(self.save_new_preset_btn)
         # Beside the other material actions, shown only for a material that can be deleted or reverted.
@@ -2603,7 +2637,8 @@ class Window(Adw.ApplicationWindow):
         row = Gtk.Box(css_classes=["linked", "holder-tabs"], homogeneous=True)
         buttons = {}
         for slot in (1, 2):
-            tab = Gtk.ToggleButton(label=f"Tool Holder {slot}", active=slot == int(self.r_holder.get_value()))
+            tab = Gtk.ToggleButton(label=f"Tool Holder {slot}", active=slot == int(self.r_holder.get_value()),
+                                   tooltip_text=CONTROL_HELP["holder"])
             if slot == 2:
                 tab.set_group(buttons[1])
             tab.connect("toggled", lambda widget, number=slot: self.r_holder.set_value(number)
@@ -2676,6 +2711,7 @@ class Window(Adw.ApplicationWindow):
         self.forget_sent_design()
         self.template_shapes = ()
         self.source_kind, self.source_name = sources.CARD, ""
+        self.design_mark_shape = None
         self.import_row.set_title(sources.headline(sources.CARD))
         self.import_row.set_subtitle('Using the sheet and card settings below')
         self.r_color.set_model(Gtk.StringList.new(['All colors']))
@@ -2757,6 +2793,8 @@ class Window(Adw.ApplicationWindow):
             self.blade_kerf_table, self.tool_selection, self.detected_tools)
         if options["sheet"] == "Document Size":
             options.update(sheet=config.DEFAULT_SHEET, use_document_page=True)
+        if self.design_mark_shape is not None:
+            options["mark_square_mm"], options["mark_anchor"] = self.design_mark_shape
         if self.pdf_bundle:
             options.update(self.pdf_bundle.layout, engine='scm', mode=template.ROUNDED,
                            bleed_mm=0, registration=True, skip=(), imported=self.imported)
@@ -3148,7 +3186,8 @@ class Window(Adw.ApplicationWindow):
 
     def refresh_preset_choices(self, name=None):
         name = name or self._text(self.r_preset)
-        names = sorted(presets.all_presets(self._text(self.r_cutter)))
+        names = sorted(presets.all_presets(self._text(self.r_cutter)),
+                       key=lambda name: (name != presets.STARTING_NAME, name.lower()))
         if name not in names:
             name = config.DEFAULT_PRESET
         with self.r_preset.handler_block(self.preset_changed_id):
@@ -3630,6 +3669,7 @@ class Window(Adw.ApplicationWindow):
         self.r_mat.set_selected(list(graphtec.MAT_OPTIONS).index(project.mat))
         self.r_register.set_active(project.registration is not None)
         self.r_separate.set_active(False)
+        self.design_mark_shape = None
         if (marks := project.registration) is not None:
             self.r_pattern.set_selected(regmarks.PATTERNS.index(marks.pattern))
             self.r_inset.set_value(marks.inset_mm)
@@ -3638,6 +3678,7 @@ class Window(Adw.ApplicationWindow):
                 row.set_value(value)
             self.r_length.set_value(marks.length_mm)
             self.r_thickness.set_value(marks.thickness_mm)
+            self.design_mark_shape = (marks.square_mm, marks.anchor)
 
     def review_design(self, project, action):
         from .editor_model import ALL_ACTIONS, send_defaults, send_overrides
@@ -3717,6 +3758,7 @@ class Window(Adw.ApplicationWindow):
         self.r_color.set_selected(0)
         self._suppress = was
         self.source_kind, self.source_name = sources.CARD, ""
+        self.design_mark_shape = None
         self.import_row.set_title(sources.headline(sources.CARD))
         self.import_row.set_subtitle(
             "Using the sheet and card settings below")
@@ -4411,7 +4453,7 @@ class Window(Adw.ApplicationWindow):
             if busy:
                 status = "Waiting for the cutter to finish…"
             elif not connected:
-                status = "Exit Material Test and select a cutter."
+                status = "Select a cutter above to run a test pass."
             self.send_status.set_label(status)
             self.send_status.set_tooltip_text(status)
             self.send_status.remove_css_class("warning")
@@ -4631,8 +4673,8 @@ class Window(Adw.ApplicationWindow):
         status_group = Adw.PreferencesGroup()
         self.machine_status, read = action(status_group, "In the cutter", MACHINE_CALIBRATION["status"],
                                            "Read", self.read_machine_calibration)
-        # Back to no correction at all: offset and distance to zero.
-        reset = Gtk.Button(label="Reset…", valign=Gtk.Align.CENTER, css_classes=["destructive-action"],
+        # Back to no correction at all: offset and distance to zero (still asks for confirmation).
+        reset = Gtk.Button(label="Reset…", valign=Gtk.Align.CENTER,
                            tooltip_text="Set the cutter's offset and distance back to zero.")
         reset.connect("clicked", lambda *_: self.store_machine_calibration("reset"))
         self.machine_status.add_suffix(reset)
@@ -4643,7 +4685,7 @@ class Window(Adw.ApplicationWindow):
 
         offset_group = Adw.PreferencesGroup()
         self.machine_sheet_row, _sheet = action(
-            offset_group, "1  Print the calibration sheet", "At 100 %, not fit to page.",
+            offset_group, "1  Print the calibration sheet", "At 100%, not fit to page.",
             "Save Sheet…", self.save_calibration_sheet)
         _, squares = action(offset_group, "2  Cut the squares", "Put the printed sheet on the mat.",
                             "Cut Squares…", self.cut_calibration_squares)
@@ -4657,10 +4699,10 @@ class Window(Adw.ApplicationWindow):
         offset_group.add(self.r_machine_y)
         self.r_machine_absolute = Adw.SwitchRow(
             title="Set exact total instead of adding",
-            subtitle="Off: added to what the cutter already has.")
+            subtitle="Off: added to what the cutter already has. On: replaces stored offset and distance.")
         self.r_machine_absolute.connect("notify::active", self.on_machine_mode_changed)
         offset_group.add(self.r_machine_absolute)
-        offset = Gtk.Button(label="Save Offset", halign=Gtk.Align.END, margin_top=8,
+        offset = Gtk.Button(label="Save Hardware Offset", halign=Gtk.Align.END, margin_top=8,
                             css_classes=["suggested-action"])
         offset.connect("clicked", lambda *_: self.store_machine_calibration("offset"))
         box.append(offset_group)
@@ -4697,6 +4739,7 @@ class Window(Adw.ApplicationWindow):
         distance_row.add_row(self.machine_distance_preview)
 
         box.append(more_group)
+        protect_settings_wheel(view)
         self.calibration_box = box
         self.machine_buttons = [read, squares, offset, lines, distance, reset]
 
@@ -5457,6 +5500,10 @@ class Window(Adw.ApplicationWindow):
             return
         self.kerf_state.join = list(KERF_JOIN_LABELS)[self.r_kerf_join.get_selected()]
         self.kerf_state.limit = float(self.r_kerf_limit.get_value())
+        try:
+            config.save_kerf_corners(self.kerf_state.join, self.kerf_state.limit)
+        except (OSError, ValueError):
+            pass
         self.on_changed()
 
     def on_tool_selection(self, *_args):

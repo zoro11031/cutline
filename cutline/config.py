@@ -195,6 +195,31 @@ def save_blade_kerf(blade: str, width_mm: float) -> pathlib.Path:
         return save_settings(data)
 
 
+def kerf_corners() -> tuple[str, float]:
+    from . import kerf
+    raw = load_settings()
+    join = raw.get("kerf_join")
+    if join not in kerf.JOINS:
+        join = kerf.DEFAULT_JOIN
+    limit = raw.get("kerf_limit")
+    if isinstance(limit, bool) or not isinstance(limit, (int, float)) or not math.isfinite(limit) or not (1.0 <= limit <= 100.0):
+        limit = kerf.DEFAULT_LIMIT
+    return join, float(limit)
+
+
+def save_kerf_corners(join: str, limit: float) -> pathlib.Path:
+    from . import kerf
+    if join not in kerf.JOINS:
+        raise ValueError(f"Unknown kerf corner style: {join!r}")
+    if isinstance(limit, bool) or not isinstance(limit, (int, float)) or not math.isfinite(limit) or not (1.0 <= limit <= 100.0):
+        raise ValueError(f"Kerf miter limit must be from 1 to 100, got {limit!r}")
+    with _SETTINGS_LOCK:
+        data = load_settings()
+        data["kerf_join"] = join
+        data["kerf_limit"] = round(float(limit), 2)
+        return save_settings(data)
+
+
 def template_dir() -> pathlib.Path:
     TEMPLATE_DIR.mkdir(parents=True, exist_ok=True)
     return TEMPLATE_DIR

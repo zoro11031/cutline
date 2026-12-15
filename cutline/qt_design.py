@@ -447,7 +447,7 @@ class TextBox(QPlainTextEdit):
         self.setAccessibleName("Text")
         self.setFrameShape(QFrame.Shape.NoFrame)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.setStyleSheet("QPlainTextEdit { background: rgba(255, 255, 255, 215); "
+        self.setStyleSheet("QPlainTextEdit { background: rgba(255, 255, 255, 232); color: #1b1f26; "
                            "border: 1px dashed #2e9b4f; border-radius: 2px; }")
 
     def keyPressEvent(self, event):
@@ -1117,7 +1117,14 @@ class Canvas(SheetView):
                 editor.message("No object there; the color is unchanged.")
             else:
                 source = editor.project.shapes[index]
-                editor.change_selected(**{channel: getattr(source, channel)})
+                if callable(channel):
+                    picked = source.fill or source.stroke
+                    if picked:
+                        channel(picked)
+                    else:
+                        editor.message("That object has no color; unchanged.")
+                else:
+                    editor.change_selected(**{channel: getattr(source, channel)})
             event.accept()
             return
         if event.button() == Qt.MouseButton.MiddleButton or (
@@ -1761,7 +1768,9 @@ class Design(QWidget):
         save_as = self.command("Save As…", lambda: self.save(as_new=True), QKeySequence.StandardKey.SaveAs)
         import_art = self.command("Import…", self.import_art, "Ctrl+I", tip="Import… (Ctrl+I)")
         self.undo_action = self.command("Undo", self.undo, QKeySequence.StandardKey.Undo, tip="Undo (Ctrl+Z)")
-        self.redo_action = self.command("Redo", self.redo, QKeySequence.StandardKey.Redo, tip="Redo (Ctrl+Y)")
+        redo_key = QKeySequence(QKeySequence.StandardKey.Redo).toString(QKeySequence.SequenceFormat.NativeText)
+        self.redo_action = self.command("Redo", self.redo, QKeySequence.StandardKey.Redo,
+                                        tip=f"Redo ({redo_key})" if redo_key else "Redo")
 
         self.tool = ToolStrip(changed=self.change_tool)
         # Studio's basic shapes, where people look for shapes: under the shape tools.
@@ -1818,6 +1827,8 @@ class Design(QWidget):
         panes.setStretchFactor(0, 1)
         panes.setStretchFactor(1, 0)
         panes.setSizes([900, self._saved_sidebar_width])
+        self.panel_rail = self.dock.build_panel_rail(design_tools.PANEL_ICONS, design_tools.PANEL_ORDER)
+        workspace.addWidget(self.panel_rail)
         body.addLayout(workspace, 1)
 
         self.panes.splitterMoved.connect(self._on_panes_resized)
@@ -1992,6 +2003,10 @@ class Design(QWidget):
                 with QSignalBlocker(action):
                     action.setChecked(key == unit)
         self._update_context_field_widths()
+        if hasattr(self, "fields"):
+            for key, label in (("x", "X"), ("y", "Y"), ("width", "Width"), ("height", "Height"), ("radius", "Corner radius")):
+                if key in self.fields:
+                    self.fields[key].setToolTip(f"{label} ({unit})")
         if hasattr(self, "objects"):
             self.refresh(self.selection())
         if persist:
@@ -2031,9 +2046,19 @@ class Design(QWidget):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self._update_context_field_widths()
+        self._update_footer_compact()
         if hasattr(self, "panes") and self.sidebar.isVisible():
             self._apply_sidebar_width()
             self._apply_default_sidebar_split()
+
+    def _update_footer_compact(self):
+        if not hasattr(self, "tool_hint") or not hasattr(self, "status"):
+            return
+        point_edit = WORKSPACE_TOOLS[self.tool.currentIndex()].name == "Point Edit"
+        compact = self.width() > 0 and self.width() < 1040 and not point_edit
+        self.tool_hint.setVisible(not compact)
+        align = Qt.AlignmentFlag.AlignLeft if compact else Qt.AlignmentFlag.AlignRight
+        self.status.setAlignment(align | Qt.AlignmentFlag.AlignVCenter)
 
     @staticmethod
     def icon_button(icon, callback, *, size=32, icon_size=18):
@@ -2106,6 +2131,11 @@ class Design(QWidget):
         self.import_button.clicked.connect(lambda _checked=False: self.import_art())
         row.addWidget(self.import_button)
 
+        self.add_shape_button = DesignIconButton(COMMAND_ICONS["plus"], size=btn_sz, icon_size=ico_sz)
+        self.add_shape_button.setToolTip(model.ADD_SHAPE_TIP)
+        self.add_shape_button.clicked.connect(lambda _checked=False: self.add_default_shape())
+        row.addWidget(self.add_shape_button)
+
         row.addWidget(design_divider(vertical=True))
 
         # Global Edit actions: Undo / Redo | Duplicate / Delete
@@ -2143,7 +2173,7 @@ class Design(QWidget):
             self.path_buttons[name] = widget
             row.addWidget(widget)
         more = QMenu(parent)
-        for name in model.PATH_OPERATIONS:
+        for name in (*model.PATH_OPERATIONS, "Detach Lines"):
             if name not in design_tools.TOOLBAR_PATH_OPERATIONS:
                 more.addAction(name, lambda name=name: self.modify_shapes(name))
         more_button = QToolButton(text="More", popupMode=QToolButton.ToolButtonPopupMode.InstantPopup)
@@ -2153,7 +2183,7 @@ class Design(QWidget):
         more_button.setMenu(more)
         row.addWidget(more_button)
         compact = QMenu(parent)
-        for name in model.PATH_OPERATIONS:
+        for name in (*model.PATH_OPERATIONS, "Detach Lines"):
             compact.addAction(name, lambda name=name: self.modify_shapes(name))
         overflow = QToolButton(text="Path", popupMode=QToolButton.ToolButtonPopupMode.InstantPopup)
         overflow.setProperty("role", "compactMenu")
@@ -2348,8 +2378,11 @@ class Design(QWidget):
         self.context_fields = {}
         self.context_field_labels = {}
         for field, prefix, name in TRANSFORM_FIELDS:
-            if field in ("width", "rotation"):
+            if field == "width":
                 fields.addWidget(design_divider(vertical=True))
+            elif field == "rotation":
+                self.context_rotation_divider = design_divider(vertical=True)
+                fields.addWidget(self.context_rotation_divider)
             rotation = field == "rotation"
             lbl = styled_label("↻" if rotation else prefix, role="fieldLabel")
             spin = QDoubleSpinBox(decimals=3, minimum=-360 if rotation else -1000, maximum=360 if rotation else 1000,
@@ -2404,6 +2437,8 @@ class Design(QWidget):
                 spin.setVisible(enabled)
             if key in self.context_field_labels:
                 self.context_field_labels[key].setVisible(enabled)
+            if key == "rotation" and hasattr(self, "context_rotation_divider"):
+                self.context_rotation_divider.setVisible(enabled)
         if hasattr(self, "context_lock_ratio"):
             with QSignalBlocker(self.context_lock_ratio):
                 self.context_lock_ratio.setEnabled(self.lock_ratio.isEnabled())
@@ -2535,22 +2570,22 @@ class Design(QWidget):
         self.reveal_mat.setToolTip("Studio's Reveal Cutting Mat: let the mat show through the paper to "
                                    "see where the media sits on it.")
         printing = panel.form("Print")
-        self.print_margin = printing.number("Print margin (mm)", 5, 0, 25, 0.5, 1, self.canvas.redraw)
+        self.print_margin = printing.number("Print margin (mm)", 5, 0, 25, 0.5, 2, self.canvas.redraw)
         self.print_margin.setToolTip("Set the margin you use on your printer. View → Show → Print Border shows it.")
         marks = panel.form("Registration marks")
         self.marks_form = marks
         self.register = marks.check("Add registration marks", changed=self.change_marks)
         self.pattern = marks.choice("Pattern", {regmarks.THREE: "Type 1 (3 marks)", regmarks.FOUR: "4 marks"},
                                     changed=self.change_marks)
-        self.inset = marks.number("Inset (mm)", 10, regmarks.INSET.low, regmarks.INSET.high, 0.1, 3, self.change_marks)
+        self.inset = marks.number("Inset (mm)", 10, regmarks.INSET.low, regmarks.INSET.high, 0.1, 2, self.change_marks)
         self.separate_insets = marks.check("Separate insets", changed=self.change_marks)
         self.separate_insets.setToolTip(CONTROL_HELP["separate_insets"])
-        self.side_insets = tuple(marks.number(f"{side.title()} (mm)", 10, regmarks.INSET.low, regmarks.INSET.high, 0.1, 3, self.change_marks)
+        self.side_insets = tuple(marks.number(f"{side.title()} (mm)", 10, regmarks.INSET.low, regmarks.INSET.high, 0.1, 2, self.change_marks)
                                  for side in regmarks.INSET_SIDES)
         self.length = marks.number("Length (mm)", 20, regmarks.MIN_LENGTH_MM,
                                    regmarks.MAX_LENGTH_MM, 0.1, 4, self.change_marks)
         self.thickness = marks.number("Thickness (mm)", 1, regmarks.MIN_THICKNESS_MM,
-                                      regmarks.MAX_THICKNESS_MM, 0.05, 3, self.change_marks)
+                                      regmarks.MAX_THICKNESS_MM, 0.05, 2, self.change_marks)
         self.mark_shape = qt_regmarks.MarkShape(self, marks)
 
     POINTS_PER_MM = 72 / 25.4  # Studio sizes text in points: 72 pt is about an inch
@@ -2749,10 +2784,15 @@ class Design(QWidget):
 
     def style_panel(self, panel):
         cutting = panel.form()
+        self.style_cutting_form = cutting
         self.action = cutting.choice("Action", ACTION_LABELS, changed=self.change_action)
         self.action.setToolTip("Cut through, score, or leave the object out of the cut.")
         self.object_layer = cutting.choice("Layer", {}, changed=self.change_object_layer)
         self.object_layer.setToolTip(DESIGN_HELP["object_layer"])
+        self.prop_radius = cutting.number("Corner radius", 3, 0, 50, 0.5, 2,
+                                          lambda: self.fields["radius"].setValue(self.prop_radius.value()))
+        self.prop_radius.setToolTip("Corner radius of the selected rounded rectangle.")
+        cutting.setRowVisible(self.prop_radius, False)
         line = panel.form("Line")
         self.line_color = self.color_field(line, "Line color", "stroke")
         self.line_style = line.choice("Style", model.LINE_STYLES,
@@ -2770,6 +2810,8 @@ class Design(QWidget):
         self.gradient_end = ColorSwatch("Gradient end color")
         self.gradient_end.set_color("#ffffff")
         self.gradient_end.picked.connect(lambda _value: self.change_gradient())
+        self.gradient_end.pick_from_canvas.connect(
+            lambda: self.canvas.sample_color(self.gradient_end.choose))
         fill.addRow("End color", self.gradient_end)
         self.gradient_angle = fill.number("Angle (°)", 0, -360, 360, 15, 0, self.change_gradient)
         self.pattern_button = button("Choose Pattern Image…", self.choose_pattern)
@@ -2786,6 +2828,8 @@ class Design(QWidget):
         self.shadow_color = ColorSwatch("Shadow color")
         self.shadow_color.set_color("#000000")
         self.shadow_color.picked.connect(lambda _value: self.change_shadow())
+        self.shadow_color.pick_from_canvas.connect(
+            lambda: self.canvas.sample_color(self.shadow_color.choose))
         shadow.addRow("Color", self.shadow_color)
         self.shadow_opacity = shadow.number("Opacity (%)", 50, 1, 100, 5, 0, self.change_shadow)
 
@@ -2985,6 +3029,7 @@ class Design(QWidget):
         ref_lbl.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         ref_col.addWidget(ref_lbl)
         self.origin_grid = OriginGrid()
+        self.origin_grid.setToolTip("Rotation center: sets the point of the selection that rotation turns about.")
         self.origin_grid.picked.connect(self.set_rotation_origin)
         ref_col.addWidget(self.origin_grid, 0, Qt.AlignmentFlag.AlignLeft)
         ref_col.addStretch(1)
@@ -3272,10 +3317,9 @@ class Design(QWidget):
         self.grid_divisions = form.number("Divisions", 1, 1, 10, 1, 0, self.canvas.redraw)
         self.grid_style = form.choice("Style", {"square": "Square", "isometric": "Isometric"},
                                       changed=self.canvas.redraw)
-        self.grid_color = ColorSwatch("Grid color")
+        self.grid_color = ColorSwatch("Grid color", allow_pick=False)
         self.grid_color.set_color("#dce1e5")
         self.grid_color.picked.connect(lambda _value: self.canvas.redraw())
-        self.grid_color.pick_from_canvas.connect(lambda: self.message("Pick a grid color from the menu."))
         form.addRow("Color", self.grid_color)
         # Spacing matters while the grid shows or snapping uses it; style and
         # color only while it shows.
@@ -3352,12 +3396,11 @@ class Design(QWidget):
         return self.canvas.last_selected if self.canvas.last_selected in selection else selection[-1]
 
     def preview_state(self):
-        """What the open Offset, Replicate or Nest window would run now, or None."""
-        key = self.dock.current_key()
+        """What the active Offset, Replicate or Nest panel would run now, or None."""
+        key = self.dock.active_tool_panel()
         check = {"offset": "offset_preview", "replicate": "replicate_preview", "nesting": "nest_preview"}.get(key)
-        window = self.dock.window(key) if check else None
         selection = tuple(self.selection())
-        if not (window and window.isVisible() and getattr(self, check).isChecked() and selection):
+        if not (check and getattr(self, check).isChecked() and selection):
             return None
         call = self.operation_call(key)
         return None if call is None else (key, call, selection)
@@ -3463,11 +3506,6 @@ class Design(QWidget):
         self.new_layer_button = ribbon_button(COMMAND_ICONS["new_layer"], lambda: self.change_layers(self.new_layer),
                                               tip="New Layer: added on top; new objects go on it")
         header.addWidget(self.new_layer_button)
-
-        self.add_shape_button = DesignIconButton(COMMAND_ICONS["plus"], size=28, icon_size=16)
-        self.add_shape_button.setToolTip(model.ADD_SHAPE_TIP)
-        self.add_shape_button.clicked.connect(lambda _checked=False: self.add_default_shape())
-        header.addWidget(self.add_shape_button)
 
         options = DesignIconButton(COMMAND_ICONS["more"], size=28, icon_size=16)
         menu = QMenu(options)
@@ -3593,6 +3631,7 @@ class Design(QWidget):
             use.setToolTip(f"Set {label.lower()} for this layer instead of the material's")
             value = QSpinBox()
             value.setRange(low, high)
+            value.setKeyboardTracking(False)
             value.setAccessibleName(f"Layer {label.lower()}")
             use.toggled.connect(lambda _on: self.edit_layer(overrides=self.layer_override_values()))
             value.valueChanged.connect(lambda _v: self.edit_layer(overrides=self.layer_override_values()))
@@ -3690,6 +3729,25 @@ class Design(QWidget):
         pixmap.fill(QColor(color))
         return QIcon(pixmap)
 
+    def refresh_layer_materials(self):
+        """Reload available material presets for the current cutter when they changed."""
+        names = tuple(sorted(presets.all_presets(self.device.name),
+                             key=lambda name: (name != presets.STARTING_NAME, name.lower())))
+        if getattr(self, "_layer_material_names", None) != names:
+            self._layer_material_names = names
+            self.layer_material.clear()
+            self.layer_material.addItem("Send's current settings", "")
+            for name in names:
+                self.layer_material.addItem(name, name)
+        wanted_holders = (None, 1, 2) if self.device.two_tools else (None, 1)
+        if getattr(self, "_layer_holder_choices", None) != wanted_holders:
+            self._layer_holder_choices = wanted_holders
+            self.layer_holder.clear()
+            self.layer_holder.addItem("The material's", None)
+            self.layer_holder.addItem("1", 1)
+            if self.device.two_tools:
+                self.layer_holder.addItem("2", 2)
+
     def load_layer_options(self):
         """Fill Layer Options from the current layer."""
         current = next((layer for layer in model.layer_list(self.project) if layer.name == self.current_layer), None)
@@ -3698,16 +3756,19 @@ class Design(QWidget):
             return
         prev, self.loading = self.loading, True
         try:
+            self.refresh_layer_materials()
             self.layer_details.setWindowTitle(f"Layer Options — {current.name}")
             self.layer_name.setText(current.name)
             color = model.layer_color(current)
             if self.layer_color.findData(color) < 0:   # from a file: show it as it is
                 self.layer_color.addItem(self.swatch_icon(color), f"Custom ({color})", color)
             self.layer_color.setCurrentIndex(self.layer_color.findData(color))
-            if self.layer_material.findData(current.material) < 0:  # from a file: show it, never a stand-in
+            if current.material and self.layer_material.findData(current.material) < 0:
                 self.layer_material.addItem(f"{current.material} (not saved here)", current.material)
-            self.layer_material.setCurrentIndex(self.layer_material.findData(current.material))
-            self.layer_holder.setCurrentIndex(self.layer_holder.findData(current.holder))
+            self.layer_material.setCurrentIndex(max(0, self.layer_material.findData(current.material)))
+            if current.holder is not None and self.layer_holder.findData(current.holder) < 0:
+                self.layer_holder.addItem(f"{current.holder} (not on this cutter)", current.holder)
+            self.layer_holder.setCurrentIndex(max(0, self.layer_holder.findData(current.holder)))
             self.layer_cut.setChecked(current.cut)
             self.layer_lock.setChecked(current.locked)
             self.layer_cut_edge.setChecked(current.cut_edge)
@@ -3737,6 +3798,8 @@ class Design(QWidget):
                 if canvas:
                     action.setShortcutContext(Qt.ShortcutContext.WidgetShortcut)
                     self.canvas.addAction(action)
+                    # Also allow object shortcuts while focused on the Layers list (not while inline-renaming).
+                    self.objects.addAction(action)
             return action
 
         new, open_file, save, save_as, import_art = file_actions
@@ -3854,6 +3917,8 @@ class Design(QWidget):
             command(paths, operation, lambda name=operation: self.modify_shapes(name))
             if operation in ("Crop",):
                 paths.addSeparator()
+        command(paths, "Detach Lines", lambda: self.modify_shapes("Detach Lines"))
+        command(paths, "Path Operations…", lambda: self.dock.open("modify"))
         paths.addSeparator()
         command(paths, "Offset…", lambda: self.dock.open("offset"))
         command(paths, "Simplify", lambda: self.convert_selection(True), "Ctrl+J")
@@ -3875,7 +3940,7 @@ class Design(QWidget):
 
     def toggle_panels(self):
         show = self.tool_scroll.isHidden()
-        for panel in (self.tool_scroll, self.tool, self.commands):
+        for panel in (self.tool_scroll, self.tool, self.commands, self.panel_rail):
             panel.setVisible(show)
         self.set_sidebar_visible(show, persist=False)
         self.canvas.setFocus()
@@ -3976,6 +4041,14 @@ class Design(QWidget):
         self.notice_bar.style().unpolish(self.notice_bar)
         self.notice_bar.style().polish(self.notice_bar)
         self.notice_bar.show()
+        if not hasattr(self, "_notice_timer"):
+            self._notice_timer = QTimer(self)
+            self._notice_timer.setSingleShot(True)
+            self._notice_timer.timeout.connect(self.notice_bar.hide)
+        if level == "warning":
+            self._notice_timer.stop()
+        else:
+            self._notice_timer.start(4500)
 
     def fit_notice(self):
         """The notice as tall as its text, up to three lines; the rest scrolls."""
@@ -4609,6 +4682,11 @@ class Design(QWidget):
         was_radius = self._radius_holder.isVisible()
         self.fields["radius"].setEnabled(radius)
         self._radius_holder.setVisible(radius)
+        if hasattr(self, "prop_radius"):
+            self.style_cutting_form.setRowVisible(self.prop_radius, radius)
+            with QSignalBlocker(self.prop_radius):
+                self.prop_radius.setRange(self.fields["radius"].minimum(), self.fields["radius"].maximum())
+                self.prop_radius.setValue(self.fields["radius"].value())
         if radius != was_radius:
             self._apply_default_sidebar_split()
         self.lock_ratio.setEnabled(shape is not None and min(shape.width, shape.height) > 0)
@@ -4670,7 +4748,11 @@ class Design(QWidget):
         self.group_button.setEnabled(units > 1)
         any_grouped = any(shapes[i].group for i in indices)
         show_selection_bar = units > 1 or any_grouped or can_trace or is_text or len(indices) >= 2
-        self.selection_divider.setVisible(True)
+        has_options = (show_selection_bar or self.context_transform.isVisible()
+                       or self.context_text.isVisible() or self.draw_options.isVisible()
+                       or self.eraser_options.isVisible() or self.adaptive_points.isVisible()
+                       or self.measure_options.isVisible())
+        self.selection_divider.setVisible(has_options)
         self.selection_tools.setVisible(show_selection_bar)
         self.group_ribbon_button.setVisible(units > 1)
         self.ungroup_ribbon_button.setVisible(any_grouped)
@@ -5109,8 +5191,8 @@ class Design(QWidget):
             node_selected=self.canvas.node_point is not None and bool(self.canvas.edited_nodes()),
         )
         self.tool_hint.setText(hint)
-        self.tool_hint.setVisible(True)
         self.tool_hint.setToolTip(f"{tool.tooltip}\n{hint}" if hint != tool.hint else tool.tooltip)
+        self._update_footer_compact()
 
     def change_tool(self):
         self.canvas.setFocus()

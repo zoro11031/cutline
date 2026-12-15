@@ -41,15 +41,17 @@ class LibraryDialog:
             filters.append(widget)
         body.append(filters)
 
-        self.entries = Gtk.ListBox(selection_mode=Gtk.SelectionMode.SINGLE)
+        self.entries = Gtk.ListBox(selection_mode=Gtk.SelectionMode.SINGLE, activate_on_single_click=False)
         self.entries.update_property([Gtk.AccessibleProperty.LABEL], ['Designs'])
         self.entries.connect('row-selected', lambda *_: self.update_buttons())
-        self.entries.connect('row-activated', lambda *_: self.insert())
+        self.entries.connect('row-activated', lambda *_: None if self.recycled.get_active() else self.insert())
         scroll = Gtk.ScrolledWindow(vexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER)
         scroll.set_child(self.entries)
         body.append(scroll)
         self.empty = Gtk.Label(xalign=0, wrap=True, css_classes=['dim-label'])
         body.append(self.empty)
+        self.feedback = Gtk.Label(xalign=0, wrap=True, visible=False, css_classes=['dim-label'])
+        body.append(self.feedback)
 
         actions = Gtk.Box(spacing=6)
         self.insert_button = self.button(actions, 'Insert', self.insert, 'Add the design to the page.')
@@ -124,6 +126,13 @@ class LibraryDialog:
         self.empty_bin_button.set_sensitive(bool(self.shown))
         self.save_button.set_sensitive(bool(self.design.selected_indices()) and not in_bin)
 
+    def report(self, text, *, level='info'):
+        self.feedback.set_text(text)
+        self.feedback.set_visible(bool(text))
+        for css, wanted in (('warning', level == 'warning'), ('dim-label', level != 'warning')):
+            (self.feedback.add_css_class if wanted else self.feedback.remove_css_class)(css)
+        self.design.show_message(text, level=level)
+
     def load(self):
         entry = self.selected()
         if entry is None:
@@ -131,16 +140,18 @@ class LibraryDialog:
         try:
             return library.load_entry(entry.file_path, self.directory)
         except (OSError, ValueError) as error:
-            self.design.show_message(str(error), level='warning')
+            self.report(str(error), level='warning')
             return None
 
     def insert(self):
+        if self.recycled.get_active():
+            return
         project = self.load()
         if project is None:
             return
         shapes = self.design.project.shapes
         self.design.commit(shapes + project.shapes, range(len(shapes), len(shapes) + len(project.shapes)))
-        self.design.show_message(f'Inserted {self.selected().name}.')
+        self.report(f'Inserted {self.selected().name}.')
 
     def open(self):
         project, entry = self.load(), self.selected()
@@ -159,9 +170,9 @@ class LibraryDialog:
             try:
                 library.recycle_entry(entry.file_path, self.directory)
             except (OSError, ValueError) as error:
-                self.design.show_message(str(error), level='warning')
+                self.report(str(error), level='warning')
                 return
-            self.design.show_message(f'Moved {entry.name} to the Recycle Bin.')
+            self.report(f'Moved {entry.name} to the Recycle Bin.')
             self.refresh()
 
     def restore(self):
@@ -170,7 +181,7 @@ class LibraryDialog:
             try:
                 library.restore_entry(entry.file_path, self.directory)
             except (OSError, ValueError) as error:
-                self.design.show_message(str(error), level='warning')
+                self.report(str(error), level='warning')
                 return
             self.refresh()
 
@@ -191,14 +202,14 @@ class LibraryDialog:
         try:
             library.empty_recycle_bin(self.directory)
         except OSError as error:
-            self.design.show_message(str(error), level='warning')
+            self.report(str(error), level='warning')
         self.refresh()
 
     def save_selection(self):
         try:
             project = model.selection_project(self.design.project, self.design.selected_indices())
         except ValueError as error:
-            self.design.show_message(str(error), level='warning')
+            self.report(str(error), level='warning')
             return
         alert = Adw.AlertDialog(heading='Save to Library')
         fields = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
@@ -225,7 +236,7 @@ class LibraryDialog:
                                         tags=library.parse_tags(tags.get_text()),
                                         directory=self.directory, width=project.width, height=project.height)
             except (OSError, ValueError) as error:
-                self.design.show_message(str(error), level='warning')
+                self.report(str(error), level='warning')
                 return
             self.recycled.set_active(False)
             self.refresh()
@@ -239,9 +250,9 @@ class LibraryDialog:
             try:
                 library.export_library(path, self.directory)
             except (OSError, ValueError) as error:
-                self.design.show_message(str(error), level='warning')
+                self.report(str(error), level='warning')
                 return
-            self.design.show_message(f'Saved the library to {path.name}.')
+            self.report(f'Saved the library to {path.name}.')
 
         self.design.file_dialog('Back Up Library', write, save_name='cutline-library.zip')
 
@@ -250,9 +261,9 @@ class LibraryDialog:
             try:
                 count = library.import_library(path, self.directory)
             except (OSError, ValueError, zipfile.BadZipFile) as error:
-                self.design.show_message(str(error), level='warning')
+                self.report(str(error), level='warning')
                 return
-            self.design.show_message(f"Added {count} design{'s' if count != 1 else ''} to the library.")
+            self.report(f"Added {count} design{'s' if count != 1 else ''} to the library.")
             self.refresh()
 
         self.design.file_dialog('Restore Library Backup', read, filters=('*.zip', '*.ZIP'))

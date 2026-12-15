@@ -28,9 +28,10 @@ from .holder_settings import HolderSettings, KerfState, for_holder
 from . import kerf as kerf_mod, tooling
 from .desktop_help import KERF_FROM_BLADE_TEXT, KERF_HELP, KERF_JOIN_LABELS, KERF_NAMES
 from .qt_canvas import PREVIEW_MODES, Preview, ToolPathBar, ZoomControls
-from .qt_controls import (AdaptiveActions, Form, Page, add_hint, SectionColumn, SettingsWheel, Tasks, align_form_labels, bar,
-                          button, describe, design_divider, footer_bar_widget, set_choices, styled_label, themed_icon,
-                          workspace_header, workspace_layout, workspace_style, workspace_tools)
+from .qt_controls import (AdaptiveActions, Form, Page, add_hint, SectionColumn, SettingsWheel, Tasks, ToastBanner,
+                          align_form_labels, bar, button, describe, design_divider, footer_bar_widget, set_choices,
+                          styled_label, themed_icon, workspace_header, workspace_layout, workspace_style,
+                          workspace_tools)
 
 APP_ID = "io.github.zoro11031.Cutline"
 ARTWORK_FILTER = "Cut templates (*.svg *.SVG *.dxf *.DXF *.studio3 *.STUDIO3 *.2mf *.2MF *.stencilcraft *.STENCILCRAFT)"
@@ -177,8 +178,10 @@ class Window(QMainWindow):
         self.last_send_tab = "Send"
         self.holder_state = HolderSettings()
         self.kerf_state = KerfState()
+        self.kerf_state.join, self.kerf_state.limit = config.kerf_corners()
         self.blade_kerf_table = config.blade_kerf()      # each blade's kerf, edited in More Cut Options
         self.kerf_built = {}                             # the holders' kerf the last job was built with
+        self.design_mark_shape = None                    # (square_mm, anchor) from Design Page Setup or .2mf
         self.guide = starting_guide.Guide(config.CONFIG_DIR / "material-test.json")
         self.group_rows = {}
         self.group_choices = {}
@@ -191,7 +194,9 @@ class Window(QMainWindow):
 
         self.workspaces = Workspaces()
         self.setCentralWidget(self.workspaces)
-        self.workspaces.setStyleSheet(workspace_style(self.palette()))
+        self.setStyleSheet(workspace_style(self.palette()))
+        self.toast = ToastBanner(self.workspaces)
+        self.last_message = ""
         self.send_view = setup = QWidget()
         setup.setObjectName("workspace")
         self.workspaces.addWidget(setup)
@@ -212,8 +217,9 @@ class Window(QMainWindow):
         preview_panel = QWidget()
         right = QVBoxLayout(preview_panel)
         right.setContentsMargins(0, 0, 0, 0)
-        right.setSpacing(7)
-        self.preview_bar, preview_controls = workspace_tools(setup)
+        right.setSpacing(0)
+        self.preview_bar, preview_controls = workspace_tools(preview_panel)
+        self.preview_bar.setFixedHeight(46)
         self.preview_title = styled_label("Sheet preview")
         preview_controls.addWidget(self.preview_title)
         preview_controls.addStretch(1)
@@ -235,7 +241,7 @@ class Window(QMainWindow):
         preview_controls.addWidget(self.preview_mode)
         self.preview_zoom = ZoomControls(self.preview)
         preview_controls.addWidget(self.preview_zoom)
-        content.addWidget(self.preview_bar)
+        right.addWidget(self.preview_bar)
         content.addWidget(split, 1)
         self.preview.colorblind = bool(self.settings.get("colorblind_mode"))
         right.addWidget(self.preview, 1)
@@ -269,7 +275,7 @@ class Window(QMainWindow):
         self.summary.setWordWrap(True)
         summary_text.addWidget(self.summary)
         summary_row.addLayout(summary_text, 1)
-        preview_options = button("Preview Options", lambda: None)
+        preview_options = button("Preview Options", lambda: None, role="secondary")
         preview_menu = QMenu(preview_options)
         preview_options.setMenu(preview_menu)
         self.colorblind = preview_menu.addAction("Colorblind mode")
@@ -325,6 +331,7 @@ class Window(QMainWindow):
             self.load_materials()
         self.restore_collapsed_sections()
         self.build_workspace_menus()
+        self.tabs.setCurrentIndex(self.tab("Send"))
         for field, description in CONTROL_HELP.items():
             describe(self.blade.get(field) or self.controls.get(field), description)
         # In More Cut Options every setting also shows what it does, under its row.
@@ -499,10 +506,10 @@ class Window(QMainWindow):
         self.machine_status = styled_label(MACHINE_CALIBRATION["status"], "body")
         self.machine_status.setWordWrap(True)
         status.addWidget(self.machine_status, 1)
-        self.machine_read = button("Read", self.read_machine_calibration)
-        # Back to no correction at all: offset and distance to zero.
+        self.machine_read = button("Read", self.read_machine_calibration, role="secondary")
+        # Back to no correction at all: offset and distance to zero (still asks for confirmation).
         self.machine_reset = button("Reset…", lambda *_: self.store_machine_calibration("reset"),
-                                    role="destructive")
+                                    role="secondary")
         self.machine_reset.setToolTip("Set the cutter's offset and distance back to zero.")
         status.addWidget(self.machine_read)
         status.addWidget(self.machine_reset)
@@ -512,15 +519,15 @@ class Window(QMainWindow):
         offset_box.setContentsMargins(0, 0, 0, 0)
         self.machine_offset_warning = styled_label("", "warning")
         self.machine_offset_warning.setWordWrap(True)
-        self.machine_clear_offset = button("Clear", self.clear_software_offset)
+        self.machine_clear_offset = button("Clear", self.clear_software_offset, role="secondary")
         offset_box.addWidget(self.machine_offset_warning, 1)
         offset_box.addWidget(self.machine_clear_offset)
         outer.addWidget(self.machine_offset_box)
         outer.addWidget(design_divider())
 
-        self.machine_sheet = button("Save Sheet…", self.save_calibration_sheet)
-        self.machine_squares = button("Cut Squares…", self.cut_calibration_squares)
-        step(1, "Print the calibration sheet at 100 %.", self.machine_sheet)
+        self.machine_sheet = button("Save Sheet…", self.save_calibration_sheet, role="secondary")
+        self.machine_squares = button("Cut Squares…", self.cut_calibration_squares, role="secondary")
+        step(1, "Print the calibration sheet at 100%.", self.machine_sheet)
         step(2, "Put it on the mat and cut the squares.", self.machine_squares)
         step(3, "Enter how far to move the cut onto the cross.")
         readings = QWidget()
@@ -533,9 +540,13 @@ class Window(QMainWindow):
         form.note(MACHINE_CALIBRATION["squares_hint"])
         self.machine_absolute = form.check("Set exact total instead of adding", False, self.on_machine_mode_changed)
         self.machine_absolute.setToolTip("Off: added to what the cutter already has. "
-                                         "On: replaces the stored value directly.")
-        self.machine_offset = form.push("Save Offset",
-                                        lambda *_: self.store_machine_calibration("offset"))
+                                         "On: replaces the stored offset and distance values directly.")
+        self.machine_offset = button("Save Hardware Offset",
+                                     lambda *_: self.store_machine_calibration("offset"), primary=True)
+        offset_row = QHBoxLayout()
+        offset_row.addStretch(1)
+        offset_row.addWidget(self.machine_offset)
+        form.addRow(offset_row)
         outer.addWidget(readings)
 
         def disclosure(title):
@@ -565,8 +576,12 @@ class Window(QMainWindow):
                                              self.update_machine_distance_preview)
         distance.note(MACHINE_CALIBRATION["lines_hint"])
         self.machine_distance_preview = distance.note()
-        self.machine_distance = distance.push("Save Distance",
-                                              lambda *_: self.store_machine_calibration("distance"))
+        self.machine_distance = button("Save Distance",
+                                       lambda *_: self.store_machine_calibration("distance"), role="secondary")
+        dist_row = QHBoxLayout()
+        dist_row.addStretch(1)
+        dist_row.addWidget(self.machine_distance)
+        distance.addRow(dist_row)
         # For cutters that cannot store a calibration: a shift Cutline adds to every job on this computer.
         offset = disclosure("Cutter can't store a calibration? Set an offset")
         offset.note(MACHINE_CALIBRATION["software_offset_hint"])
@@ -575,7 +590,11 @@ class Window(QMainWindow):
         self.cal_y = offset.number("Y (mm)", dy, -5, 5, 0.05, 2, self.rebuild)
         self.cal_x.setToolTip("+ moves cuts right, − moves left.")
         self.cal_y.setToolTip("+ moves cuts down, − moves up.")
-        offset.push("Save Offset", self.save_calibration)
+        sw_save = button("Save Software Offset", self.save_calibration, role="secondary")
+        sw_row = QHBoxLayout()
+        sw_row.addStretch(1)
+        sw_row.addWidget(sw_save)
+        offset.addRow(sw_row)
         self.machine_feedback = styled_label("", "caption")
         self.machine_feedback.setWordWrap(True)
         self.machine_feedback.hide()
@@ -1145,35 +1164,31 @@ class Window(QMainWindow):
         actions = {"source": lambda: self.open_any(), "cutter": lambda: self.find_cutters(),
                    "material": lambda: self.open_material_guide(), "sheet": lambda: self.open_sheet(),
                    "marks": lambda: self.scan_button.click()}
+        titles = {"source": "What to cut", "cutter": "Cutter", "material": "Material",
+                  "sheet": "Printed sheet", "marks": "Registration marks"}
         dialog.rows = {}
-        # The dialog is a window of its own, outside the workspace stylesheet: weight and color are set here.
-        bold = dialog.font()
-        bold.setBold(True)
-        muted = dialog.palette()
-        muted.setColor(muted.ColorRole.WindowText, muted.color(muted.ColorRole.PlaceholderText))
-        for row, step in enumerate(self.setup_steps()):
+        dialog.row_widgets = {}
+        for row, (key, heading_text) in enumerate(titles.items()):
             mark = styled_label("", "heading")
-            mark.setFixedWidth(16)
-            mark.setFont(bold)
-            title = styled_label(step.title, "heading")
-            title.setFont(bold)
+            mark.setFixedWidth(18)
+            title = styled_label(heading_text, "heading")
             status = styled_label("", "caption")
-            status.setPalette(muted)
             status.setWordWrap(True)
             text = QVBoxLayout()
             text.setSpacing(2)
             text.addWidget(title)
             text.addWidget(status)
-            act = button(step.action or "", actions[step.key])
+            act = button("", actions[key], role="secondary")
             grid.addWidget(mark, row, 0, Qt.AlignmentFlag.AlignTop)
             grid.addLayout(text, row, 1)
             grid.addWidget(act, row, 2, Qt.AlignmentFlag.AlignTop)
-            dialog.rows[step.key] = (mark, status, act)
+            dialog.rows[key] = (mark, status, act)
+            dialog.row_widgets[key] = (mark, title, status, act)
         footer = QHBoxLayout()
         footer.addStretch(1)
-        footer.addWidget(button("Close", dialog.close))
+        footer.addWidget(button("Close", dialog.close, role="secondary"))
         dialog.send_button = button("Go to Send", lambda: (self.leave_design() if self.workspaces.currentWidget()
-                                                           is self.design else None, dialog.close()))
+                                                           is self.design else None, dialog.close()), role="secondary")
         footer.addWidget(dialog.send_button)
         layout.addLayout(footer)
         self.refresh_setup_guide()
@@ -1186,12 +1201,26 @@ class Window(QMainWindow):
             return
 
         def emphasize(widget, on):
-            widget.setDefault(on)   # the platform's default-button look; Enter presses it
+            widget.setDefault(on)
+            role = "primary" if on else "secondary"
+            if widget.property("role") != role:
+                widget.setProperty("role", role)
+                widget.style().unpolish(widget)
+                widget.style().polish(widget)
+
         steps = self.setup_steps()
+        by_key = {step.key: step for step in steps}
         upcoming = send_sections.next_step(steps)
         marks = {send_sections.DONE: "✓", send_sections.ATTENTION: "!", send_sections.TODO: "", send_sections.OFF: ""}
-        for step in steps:
-            mark, status, act = dialog.rows[step.key]
+        for key, (mark, title, status, act) in dialog.row_widgets.items():
+            step = by_key.get(key)
+            visible = step is not None
+            mark.setVisible(visible)
+            title.setVisible(visible)
+            status.setVisible(visible)
+            if not visible:
+                act.setVisible(False)
+                continue
             mark.setText(marks[step.state])
             mark.setAccessibleName({"done": "Done", "attention": "Check this"}.get(step.state, ""))
             status.setText(step.status)
@@ -1256,6 +1285,8 @@ class Window(QMainWindow):
             self.follow_troubleshooting(chosen_action[0])
 
     def follow_troubleshooting(self, action):
+        if self.workspaces.currentWidget() is self.design and action in (OPEN_SHEET, DIAL_IN, CUT_SETTINGS):
+            self.leave_design()
         if action == OPEN_SHEET:
             self.tabs.setCurrentIndex(self.tab("Sheet"))
         elif action == DIAL_IN:
@@ -1309,11 +1340,13 @@ class Window(QMainWindow):
         self.toolpath_bar.setVisible(on and not self.tuning)
 
     def message(self, text):
-        self.statusBar().showMessage(text, 9000)
+        self.last_message = text or ""
+        self.toast.show_message(self.last_message)
 
     def save_settings(self, key, value):
         settings = config.load_settings()
         settings[key] = value
+        self.settings = settings
         try:
             config.save_settings(settings)
         except OSError as error:
@@ -1397,6 +1430,10 @@ class Window(QMainWindow):
         if self.loading:
             return
         self.kerf_state.join, self.kerf_state.limit = self.kerf_join.currentData(), float(self.kerf_limit.value())
+        try:
+            config.save_kerf_corners(self.kerf_state.join, self.kerf_state.limit)
+        except (OSError, ValueError):
+            pass
         self.sync_kerf()
         self.rebuild()
 
@@ -1883,6 +1920,7 @@ class Window(QMainWindow):
         settings = profile.options()
         self.clear_bundle()
         self.project_shapes = None
+        self.design_mark_shape = None
         self.forget_sent_design()
         with self.editing():
             for key in ("sheet", "card", "engine", "portrait", "mode", "pattern"):
@@ -1954,6 +1992,7 @@ class Window(QMainWindow):
             opened.artwork, opened.design, opened.package, opened.names, opened.material, opened.project)
         self.clear_bundle()
         self.project_shapes = None
+        self.design_mark_shape = None
         self.forget_sent_design()
         with self.editing():
             self.select("layout_preset", "")
@@ -2022,6 +2061,7 @@ class Window(QMainWindow):
             return
         self.clear_bundle()
         self.project_shapes = None
+        self.design_mark_shape = None
         self.forget_sent_design()
         with self.editing():
             self.select("layout_preset", "")
@@ -2166,6 +2206,8 @@ class Window(QMainWindow):
         if artwork:
             options["weed_border_mm"] = self.controls["weed_border_mm"].value()
             options["weed_lines"] = self.choice("weed_lines") if options["weed_border_mm"] else "none"
+        if self.design_mark_shape is not None:
+            options["mark_square_mm"], options["mark_anchor"] = self.design_mark_shape
         if self.bundle:
             options.update(self.bundle.layout, engine="scm", mode=template.ROUNDED, bleed_mm=0, registration=True,
                            skip=(), imported=self.artwork)
@@ -2593,7 +2635,7 @@ class Window(QMainWindow):
         return not self.tuning and self.artwork is not None and self.choice("send_mode") != "simple"
 
     def refresh_send(self):
-        if self.loading or "Send" not in self.pages:
+        if self.loading or "Send" not in self.pages or not hasattr(self, "open_artwork_action"):
             return
         target = self.review_tab()
         self.cutter_box.setVisible(not self.tuning or not bool(self.connection()[1]))
@@ -2602,14 +2644,17 @@ class Window(QMainWindow):
         # repeats what Selected cutter already says.
         self.cutter_form.setRowVisible(self.cutter_model, not (
             self.cutter_model.currentData() == cutters.AUTO and bool(self.detected.currentData())))
-        # A material test uses its own blank sheet: the layout and printed
-        # sheet sections don't apply while it runs.
+        # A material test uses its own blank sheet: hide the step switcher so
+        # the whole inspector focuses on Dial In a Material.
+        self.tabs.set_step_bar_visible(not self.tuning)
         for name in ("Layout", "Sheet"):
             self.tabs.section(self.tab(name)).setVisible(not self.tuning)
         self.group_mode_box.setVisible(self.shows_send_modes())
         self.group_box.setVisible(self.shows_cut_groups())
         self.registration_box.setVisible(not self.tuning)
         self.send_advanced.disclosure.setVisible(not self.tuning)
+        if hasattr(self.send_advanced, "disclosure_holder"):
+            self.send_advanced.disclosure_holder.setVisible(not self.tuning)
         self.send_advanced.setVisible(not self.tuning and self.send_advanced.disclosure.isChecked())
         self.settings_box.setVisible(True)
         self.tested_preset_row.setVisible(not self.tuning)
@@ -2664,7 +2709,8 @@ class Window(QMainWindow):
             if hasattr(self, name):
                 widget = getattr(self, name)
                 widget.setEnabled(not machine_reason)
-                widget.setToolTip(machine_reason)
+                default_tip = "Set the cutter's offset and distance back to zero." if name == "machine_reset" else ""
+                widget.setToolTip(machine_reason or default_tip)
         if hasattr(self, "machine_sheet"):
             self.machine_sheet.setText("Save Sheet…")
         if hasattr(self, "machine_offset_box"):
@@ -2694,7 +2740,7 @@ class Window(QMainWindow):
         elif not self.tuning:
             display_job = self.active_job or self.job
             is_send_page = self.tabs.currentIndex() == self.tab("Send")
-            if reason == "Connect a cutter." and not is_send_page:
+            if reason == "Select a cutter." and not is_send_page:
                 self.footer_status.setProperty("role", "body")
                 self.footer_status.style().unpolish(self.footer_status)
                 self.footer_status.style().polish(self.footer_status)
@@ -2822,6 +2868,8 @@ class Window(QMainWindow):
         self.sheet_form.setRowVisible(self.sheet_page_number, loaded)
         self.sheet_result_box.setVisible(loaded)
         self.sheet_advanced.disclosure.setVisible(loaded)
+        if hasattr(self.sheet_advanced, "disclosure_holder"):
+            self.sheet_advanced.disclosure_holder.setVisible(loaded)
         self.sheet_advanced.setVisible(loaded and self.sheet_advanced.disclosure.isChecked())
         self.sheet_page_label.setText("Matched sheet" if self.bundle else "PDF page")
         self.sheet_page_number.setEnabled(editable and loaded and (not self.bundle or len(self.bundle.rows) > 1))
@@ -3521,7 +3569,7 @@ class Window(QMainWindow):
         if self.tuning:
             self.sync_guide_slot()
         for field in (self.guide_apply, self.guide_next, self.guide_reset, self.guide_slot_choice,
-                      self.guide_batch_passes):
+                      self.guide_batch_passes, self.guide_spot_selector):
             field.setEnabled(not self.settings_locked())
         max_batch = max(1, state.remaining_passes)
         if state.batch_passes > max_batch:
@@ -3574,13 +3622,17 @@ class Window(QMainWindow):
             if self.settings_locked():
                 status = "Waiting for the cutter to finish…"
             elif not connected:
-                status = "Exit Material Test and select a cutter."
+                status = "Select a cutter above to run a test pass."
+            if self.footer_status.property("role") != "body":
+                self.footer_status.setProperty("role", "body")
+                self.footer_status.style().unpolish(self.footer_status)
+                self.footer_status.style().polish(self.footer_status)
             self.footer_status.setText(status)
         status = state.summary(differ)
         if self.settings_locked():
             status += "\nWaiting for the cutter to finish…"
         elif not connected:
-            status += "\nGo back to Send and select a cutter to run a test pass."
+            status += "\nSelect a cutter above to run a test pass."
         if state.resume_error:
             status += "\n" + state.resume_error
         self.guide_status.setText(status)
@@ -3995,6 +4047,9 @@ class Window(QMainWindow):
         self.design_origin = self.design.project if self.design is not None else None
 
     def leave_design(self):
+        if self.design is not None:
+            self.design.dock.close_windows()
+            self.design.layer_details.hide()
         self.workspaces.setCurrentIndex(0)
         target = getattr(self, "last_send_tab", "Send")
         idx = self.tab(target) if target in self.pages else self.tab("Send")
@@ -4005,6 +4060,7 @@ class Window(QMainWindow):
         self.select("mat", project.mat)
         self.controls["registration"].setChecked(project.registration is not None)
         self.controls["separate_insets"].setChecked(False)
+        self.design_mark_shape = None
         if project.registration:
             marks = project.registration
             self.select("pattern", marks.pattern)
@@ -4013,6 +4069,7 @@ class Window(QMainWindow):
             self.controls["separate_insets"].setChecked(marks.insets_mm is not None)
             for key, value in zip(INSET_KEYS, marks.insets_mm or ()):
                 self.controls[key].setValue(value)
+            self.design_mark_shape = (marks.square_mm, marks.anchor)
 
     def review_design(self, project, action):
         artwork = project.artwork(action)
@@ -4039,9 +4096,9 @@ class Window(QMainWindow):
     def changeEvent(self, event):
         super().changeEvent(event)
         if event.type() in (QEvent.Type.PaletteChange, QEvent.Type.ApplicationFontChange) and hasattr(self, "preview"):
-            self.workspaces.setStyleSheet("")
+            self.setStyleSheet("")
             self.workspaces.setPalette(self.palette())
-            self.workspaces.setStyleSheet(workspace_style(self.palette()))
+            self.setStyleSheet(workspace_style(self.palette()))
             align_form_labels(self.tabs)
             self.preview.render_sheet()
             if self.design is not None:

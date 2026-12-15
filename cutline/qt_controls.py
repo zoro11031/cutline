@@ -177,7 +177,38 @@ QGroupBox[role="card"] QLabel { font-weight: normal; }
 QGroupBox[role="card"] QLabel[role="heading"] { font-weight: 650; }
 QGroupBox[role="card"] QLabel[role="warning"] { font-weight: 600; }
 QGroupBox[role="card"] QAbstractSpinBox, QGroupBox[role="card"] QComboBox,
-QGroupBox[role="card"] QLineEdit, QGroupBox[role="card"] QPushButton { min-height: 28px; }
+QGroupBox[role="card"] QLineEdit, QGroupBox[role="card"] QPushButton,
+QFrame[role="sectionBlock"] QAbstractSpinBox, QFrame[role="sectionBlock"] QComboBox,
+QFrame[role="sectionBlock"] QLineEdit, QFrame[role="sectionBlock"] QPushButton { min-height: 28px; }
+QFrame[role="sectionBlock"] {
+    background: transparent;
+    border: 0;
+    border-bottom: 1px solid @hairline;
+    border-radius: 0;
+}
+QFrame#sendStepBar {
+    background: @toolbar;
+    border: 0;
+    border-bottom: 1px solid @hairline;
+}
+QPushButton[role="sendStepTab"] {
+    background: transparent;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    border-radius: 0;
+    padding: 6px 8px;
+    text-align: left;
+}
+QPushButton[role="sendStepTab"]:hover {
+    background: @hover_surface;
+}
+QPushButton[role="sendStepTab"][active="true"] {
+    background: @chrome;
+    border-bottom: 2px solid @accent;
+}
+QPushButton[role="sendStepTab"]:focus {
+    background: @hover_surface;
+}
 QCheckBox::indicator {
     /* One box in every state: the checked box is drawn by the platform style, and without a size of
        its own it sits a few pixels off the unchecked one, and its label with it. */
@@ -507,6 +538,11 @@ QSplitter::handle { background: @hairline; }
 QSplitter::handle:horizontal { width: 1px; }
 QSplitter::handle:vertical { height: 1px; }
 QSplitter::handle:hover { background: @accent; }
+QFrame#toastBanner {
+    background: @chrome;
+    border: 1px solid @check_edge;
+    border-radius: 6px;
+}
 """
 
 
@@ -803,102 +839,132 @@ def scroll(content):
     return area
 
 
-class SectionColumn(QScrollArea):
-    """Send's settings as one scrolling column of titled sections, in task
-    order, instead of tabs. It keeps the few QTabWidget methods the window
-    uses: choosing a "tab" opens its section and scrolls it to the top.
+class _SendStepButton(QPushButton):
+    """One tab in Send's 3-step segmented bar: title + live 1-line summary."""
 
-    Each title collapses its section. A collapsed section shows one line
-    saying what it is set to (see send_sections). Sections open and close
-    independently; nothing collapses on its own."""
+    def __init__(self, title):
+        super().__init__()
+        self.setCheckable(True)
+        self.setProperty("role", "sendStepTab")
+        self.setProperty("active", False)
+        self.setAccessibleName(title)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        box = QVBoxLayout(self)
+        box.setContentsMargins(6, 5, 6, 5)
+        box.setSpacing(1)
+        self.title_label = styled_label(title, role="heading")
+        self.title_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.summary_label = QLabel("")
+        self.summary_label.setProperty("role", "caption")
+        self.summary_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.summary_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        box.addWidget(self.title_label)
+        box.addWidget(self.summary_label)
+        self._summary_text = ""
+        # Compatibility attributes for callers/tests inspecting a section header.
+        self.heading = self
+        self.summary = self.summary_label
+        self.page = None
+
+    def sizeHint(self):
+        fm = self.fontMetrics()
+        h = fm.height() * 2 + 16
+        return QSize(max(96, fm.horizontalAdvance(self.title_label.text()) + 20), h)
+
+    def minimumSizeHint(self):
+        return QSize(84, self.sizeHint().height())
+
+    def set_summary_text(self, text, attention=False):
+        self._summary_text = text or ""
+        role = "warning" if attention else "caption"
+        if self.summary_label.property("role") != role:
+            self.summary_label.setProperty("role", role)
+            self.summary_label.style().unpolish(self.summary_label)
+            self.summary_label.style().polish(self.summary_label)
+        self._update_elided()
+        self.setToolTip(f"{self.title_label.text()}: {self._summary_text}" if self._summary_text else self.title_label.text())
+        self.setAccessibleDescription(self._summary_text)
+
+    def _update_elided(self):
+        avail = max(40, self.width() - 14)
+        elided = self.summary_label.fontMetrics().elidedText(self._summary_text, Qt.TextElideMode.ElideRight, avail)
+        self.summary_label.setText(elided)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._update_elided()
+
+
+class SectionColumn(QWidget):
+    """Send's settings as a segmented 3-step inspector (Layout | Printed Sheet | Cut Job)
+    with live 1-line summaries always visible in the top step strip."""
 
     currentChanged = Signal(int)
     collapsedChanged = Signal(int, bool)
 
     def __init__(self):
         super().__init__()
-        self.setFrameShape(QFrame.Shape.NoFrame)
-        self.setProperty("role", "settings")
-        self.setWidgetResizable(True)
-        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        content = QWidget()
-        content.setProperty("role", "settingsPage")
-        self.column = QVBoxLayout(content)
-        self.column.setContentsMargins(0, 0, 0, 0)
-        self.column.setSpacing(0)
-        self.column.addStretch(1)
-        self.setWidget(content)
-        self.sections, self.titles, self.keys = [], [], []
+        self.setProperty("role", "settingsPage")
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        self.step_bar = QFrame()
+        self.step_bar.setObjectName("sendStepBar")
+        self.step_bar.setFixedHeight(46)
+        self.step_row = QHBoxLayout(self.step_bar)
+        self.step_row.setContentsMargins(0, 0, 0, 0)
+        self.step_row.setSpacing(0)
+        outer.addWidget(self.step_bar)
+        from PySide6.QtWidgets import QStackedWidget
+        self.stack = QStackedWidget()
+        outer.addWidget(self.stack, 1)
+        self.sections, self.titles, self.keys, self._scrolls = [], [], [], []
         self._current = 0
-        self.verticalScrollBar().valueChanged.connect(self._sync_current_from_scroll)
-
-    def _sync_current_from_scroll(self, value):
-        if not self.sections:
-            return
-        content = QScrollArea.widget(self)
-        if content is None:
-            return
-        active = 0
-        for index, section in enumerate(self.sections):
-            top = section.mapTo(content, QPoint()).y()
-            if top <= value + 24:
-                active = index
-        if active != self._current:
-            self._current = active
-            self.currentChanged.emit(active)
 
     def addTab(self, page, title, key=None):
-        heading = QToolButton(text=title, checkable=True, checked=True, arrowType=Qt.ArrowType.DownArrow,
-                              toolButtonStyle=Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-        heading.setProperty("role", "sendSection")
-        heading.setAccessibleName(title)
-        heading.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        summary = Note("")
-        summary.setProperty("role", "body")
-        summary.setContentsMargins(26, 0, 9, 4)
-        summary.hide()
-        holder = QWidget()
-        layout = QVBoxLayout(holder)
-        layout.setContentsMargins(5, 8, 5, 0)
-        layout.setSpacing(0)
-        layout.addWidget(heading)
-        layout.addWidget(summary)
-        layout.addWidget(page)
-        holder.heading, holder.summary, holder.page = heading, summary, page
         index = len(self.sections)
-        heading.toggled.connect(lambda shown, index=index: self._toggled(index, shown))
-        self.column.insertWidget(self.column.count() - 1, holder)
-        self.sections.append(holder)
+        btn = _SendStepButton(title)
+        btn.page = page
+        btn.clicked.connect(lambda _checked=False, idx=index: self.setCurrentIndex(idx))
+        self.step_row.addWidget(btn, 1)
+        area = scroll(page)
+        self.stack.addWidget(area)
+        self.sections.append(btn)
+        self._scrolls.append(area)
         self.titles.append(title)
         self.keys.append(key or title)
+        if index == 0:
+            self._apply_active(0)
         return index
 
-    def _toggled(self, index, shown):
-        section = self.sections[index]
-        section.heading.setArrowType(Qt.ArrowType.DownArrow if shown else Qt.ArrowType.RightArrow)
-        section.page.setVisible(shown)
-        section.summary.setVisible(not shown and bool(section.summary.text()))
-        self.collapsedChanged.emit(index, not shown)
+    def _apply_active(self, index):
+        self._current = index
+        self.stack.setCurrentIndex(index)
+        for i, btn in enumerate(self.sections):
+            active = i == index
+            btn.setChecked(active)
+            if btn.property("active") != active:
+                btn.setProperty("active", active)
+                btn.style().unpolish(btn)
+                btn.style().polish(btn)
+
+    def set_step_bar_visible(self, visible):
+        self.step_bar.setVisible(visible)
 
     def is_expanded(self, index):
-        return self.sections[index].heading.isChecked()
+        return 0 <= index < len(self.sections) and index == self._current
 
     def set_expanded(self, index, shown):
-        self.sections[index].heading.setChecked(shown)
+        if shown and 0 <= index < len(self.sections):
+            self.setCurrentIndex(index)
 
     def collapsed_keys(self):
-        return {key for index, key in enumerate(self.keys) if not self.is_expanded(index)}
+        return {key for index, key in enumerate(self.keys) if index != self._current}
 
     def set_summary(self, index, text, attention=False):
-        section = self.sections[index]
-        label = section.summary
-        role = "warning" if attention else "body"
-        if label.property("role") != role:
-            label.setProperty("role", role)
-            label.style().unpolish(label)
-            label.style().polish(label)
-        label.setText(text)
-        label.setVisible(not self.is_expanded(index) and bool(text))
+        if 0 <= index < len(self.sections):
+            self.sections[index].set_summary_text(text, attention)
 
     def count(self):
         return len(self.sections)
@@ -906,12 +972,14 @@ class SectionColumn(QScrollArea):
     def tabText(self, index):
         return self.titles[index]
 
-    def widget(self, _index=None):
-        """The scroll area itself: callers scroll it or map into its content."""
-        return self if _index is None or 0 <= _index < len(self.sections) else None
+    def widget(self, index=None):
+        """The scroll area for the requested (or active) step."""
+        if index is None:
+            return self.currentWidget()
+        return self._scrolls[index] if 0 <= index < len(self._scrolls) else None
 
     def currentWidget(self):
-        return self
+        return self._scrolls[self._current] if self._scrolls else None
 
     def section(self, index):
         return self.sections[index]
@@ -922,12 +990,14 @@ class SectionColumn(QScrollArea):
     def setCurrentIndex(self, index):
         if not 0 <= index < len(self.sections):
             return
-        self.set_expanded(index, True)
-        self._current = index
-        target = self.sections[index]
-        QTimer.singleShot(0, self, lambda: self.verticalScrollBar().setValue(
-            target.mapTo(QScrollArea.widget(self), QPoint()).y()))
-        self.currentChanged.emit(index)
+        changed = index != self._current
+        self._apply_active(index)
+        if changed:
+            self.currentChanged.emit(index)
+
+    def verticalScrollBar(self):
+        area = self.currentWidget()
+        return area.verticalScrollBar() if area is not None else None
 
 
 def align_form_labels(root):
@@ -953,50 +1023,25 @@ def align_form_labels(root):
             label.setMinimumWidth(width)
 
 
-class ActionCard(QGroupBox):
-    """A card with one button on its title line, at the right, as GTK puts a
-    group's header suffix. The button sits over the frame line, so the first
-    row starts below it and no row of the card is spent on it."""
+class SectionBlock(QFrame):
+    """Flat typographic settings group with a crisp hairline separator and an
+    optional inline header action button (never overlapping a box border)."""
 
-    MARGIN = 12
+    def __init__(self, title, action=None):
+        super().__init__()
+        self.setProperty("role", "sectionBlock")
+        self._title = title
+        self.action = action
+
+    def title(self):
+        return self._title
+
+
+class ActionCard(SectionBlock):
+    """Compatibility alias for a SectionBlock with an inline header action."""
 
     def __init__(self, title, action):
-        super().__init__(title)
-        self.action = action
-        action.setParent(self)
-        action.installEventFilter(self)
-
-    def content_top(self):
-        # The layout starts below the stylesheet's 10 px title margin.
-        if self.action.isHidden():
-            return 15
-        return max(15, self.action.sizeHint().height() - 4)
-
-    def eventFilter(self, watched, event):
-        if watched is self.action and event.type() in (QEvent.Type.Show, QEvent.Type.Hide):
-            self._place()
-        return super().eventFilter(watched, event)
-
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        self._place()
-
-    def _place(self):
-        hint = self.action.sizeHint()
-        self.action.setGeometry(self.width() - hint.width() - self.MARGIN, 0, hint.width(), hint.height())
-        # The button's size is known only once the stylesheet has polished it.
-        layout = self.layout()
-        if layout is not None:
-            margins = layout.contentsMargins()
-            if margins.top() != self.content_top():
-                margins.setTop(self.content_top())
-                layout.setContentsMargins(margins)
-
-    def minimumSizeHint(self):
-        hint = super().minimumSizeHint()
-        title = self.fontMetrics().horizontalAdvance(self.title()) + 36
-        hint.setWidth(max(hint.width(), title + self.action.sizeHint().width() + self.MARGIN))
-        return hint
+        super().__init__(title, action)
 
 
 class Page(QWidget):
@@ -1004,15 +1049,23 @@ class Page(QWidget):
         super().__init__()
         self.setProperty("role", "settingsPage")
         self.body = QVBoxLayout(self)
-        self.body.setContentsMargins(6, 9, 9, 12)
-        self.body.setSpacing(12)
+        self.body.setContentsMargins(0, 4, 0, 12)
+        self.body.setSpacing(0)
 
     def group(self, title, *, action=None):
-        box = QGroupBox(title) if action is None else ActionCard(title, action)
-        box.setProperty("role", "card")
+        box = SectionBlock(title, action) if action is None else ActionCard(title, action)
         self.body.addWidget(box)
         form = Form(box)
-        form.setContentsMargins(12, 15 if action is None else box.content_top(), 12, 10)
+        form.setContentsMargins(14, 10, 14, 12)
+        header = QWidget()
+        row = QHBoxLayout(header)
+        row.setContentsMargins(0, 0, 0, 4)
+        row.setSpacing(8)
+        heading = styled_label(title, role="heading")
+        row.addWidget(heading, 1)
+        if action is not None:
+            row.addWidget(action)
+        form.addRow(header)
         return form
 
     def section(self):
@@ -1025,9 +1078,15 @@ class Page(QWidget):
         toggle = QToolButton(text=title, checkable=True, arrowType=Qt.ArrowType.RightArrow,
                              toolButtonStyle=Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         toggle.setProperty("role", "disclosure")
-        self.body.addWidget(toggle, alignment=Qt.AlignmentFlag.AlignLeft)
+        holder = QWidget()
+        holder_row = QHBoxLayout(holder)
+        holder_row.setContentsMargins(10, 8, 10, 4)
+        holder_row.addWidget(toggle, 0, Qt.AlignmentFlag.AlignLeft)
+        holder_row.addStretch(1)
+        self.body.addWidget(holder)
         section = self.section()
         section.disclosure = toggle
+        section.disclosure_holder = holder
         section.hide()
         toggle.toggled.connect(section.setVisible)
         toggle.toggled.connect(lambda shown: toggle.setArrowType(
@@ -1039,7 +1098,8 @@ class Page(QWidget):
         return scroll(self)
 
     def finish_section(self):
-        """The page as one section of a SectionColumn: no scroll of its own."""
+        """Add trailing stretch so controls stay top-aligned inside a step scroll area."""
+        self.body.addStretch(1)
         return self
 
 
@@ -1205,6 +1265,7 @@ class Form(QFormLayout):
             content.setSpacing(9)
             track = QSlider(Qt.Orientation.Horizontal)
             track.setProperty("role", "cutSlider")
+            track.setMinimumWidth(84)
             track.setAccessibleName(label)
             field.setAccessibleName(f"{label} value")
             track.setRange(minimum, maximum)
@@ -1608,9 +1669,16 @@ class ToggleSwitch(QCheckBox):
             bg = accent
             knob = QColor("white")
         else:
-            bg = _mix(window, text, 0.24 if dark else 0.22)
-            knob = _mix(window, text, 0.85) if dark else QColor("white")
-        painter.setPen(QPen(accent, 1.5) if self.hasFocus() else Qt.PenStyle.NoPen)
+            bg = _mix(window, text, 0.28 if dark else 0.26)
+            knob = _mix(window, text, 0.88) if dark else QColor("white")
+        edge = _control_edge(window, text)
+        if self.hasFocus():
+            pen = QPen(accent, 1.5)
+        elif not self.isChecked():
+            pen = QPen(edge, 1.0)
+        else:
+            pen = Qt.PenStyle.NoPen
+        painter.setPen(pen)
         painter.setBrush(bg)
         painter.drawRoundedRect(track, radius, radius)
         knob_d = track.height() - 4
@@ -1732,12 +1800,30 @@ class FittedScrollArea(QScrollArea):
         return QSize(content.width() + self.verticalScrollBar().sizeHint().width(), content.height())
 
 
-class Inspector(QFrame):
-    """Design's Properties: every section that applies to the selection,
-    stacked and visible together. Page settings and one-shot operations
-    (Replicate, Offset, Trace, …) open as small windows from the menus.
+class _DockedPanelPage(QScrollArea):
+    """Scrollable docked panel container inside Design's right inspector.
+    Exposes reject()/close() to return cleanly to Properties."""
 
-    Keeps the old dock's calls: open(key), panels, shown(), current_key()."""
+    def __init__(self, panel, on_close):
+        super().__init__()
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        self.setWidgetResizable(True)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setWidget(panel)
+        self._on_close = on_close
+
+    def reject(self):
+        self._on_close()
+
+    def close(self):
+        self._on_close()
+        return True
+
+
+class Inspector(QFrame):
+    """Design's unified right inspector: contextual Properties by default, or
+    any tool panel (Page Setup, Transform, Offset, Replicate, Path Operations,
+    Trace, Nest, Grid and Guides) docked in place without blocking the canvas."""
 
     changed = Signal()
     sidebar_toggled = Signal(bool)
@@ -1747,19 +1833,36 @@ class Inspector(QFrame):
         self.setObjectName("designDock")
         self.window_parent = window
         self.panels, self._titles, self._sections, self._dialogs = {}, {}, {}, {}
-        self._context, self._pinned, self._current_key = frozenset(), None, None
+        self._rail_buttons = {}
+        self._context, self._pinned, self._current_key = frozenset(), None, "properties"
+        self._active_mode = "properties"
         self._sidebar_open = True
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
         header_frame = QFrame()
         header = QHBoxLayout(header_frame)
-        header.setContentsMargins(12, 8, 8, 8)
+        header.setContentsMargins(12, 6, 8, 6)
+        header.setSpacing(6)
         self.heading = styled_label("Properties", role="panelTitle")
         header.addWidget(self.heading, 1)
+        self.back_button = QToolButton()
+        self.back_button.setText("×")
+        self.back_button.setAccessibleName("Back to Properties")
+        self.back_button.setToolTip("Back to Properties")
+        self.back_button.setProperty("role", "toolbarToggle")
+        self.back_button.setFixedSize(26, 26)
+        self.back_button.clicked.connect(lambda: self.open("properties"))
+        self.back_button.hide()
+        header.addWidget(self.back_button)
         self._header_frame = header_frame
         layout.addWidget(header_frame)
         layout.addWidget(design_divider())
+
+        from PySide6.QtWidgets import QStackedWidget
+        self.stack = QStackedWidget()
+        layout.addWidget(self.stack, 1)
+
         self.pages = QScrollArea()
         self.pages.setFrameShape(QFrame.Shape.NoFrame)
         self.pages.setWidgetResizable(True)
@@ -1778,27 +1881,55 @@ class Inspector(QFrame):
         self.column.addWidget(self.empty)
         self.column.addStretch(1)
         self.pages.setWidget(content)
-        layout.addWidget(self.pages, 1)
+        self.stack.addWidget(self.pages)
+
+    def build_panel_rail(self, icons, order):
+        """Slim vertical icon strip on the right edge for 1-click docked panel access."""
+        rail = QFrame()
+        rail.setObjectName("designPanelRail")
+        rail.setFixedWidth(UI_TOKENS["panel_rail_width"])
+        col = QVBoxLayout(rail)
+        col.setContentsMargins(4, 4, 4, 4)
+        col.setSpacing(2)
+        self._rail_buttons.clear()
+        for idx, key in enumerate(order):
+            if idx == 1:
+                col.addWidget(design_divider())
+            icon = icons[key]
+            btn = DesignIconButton(icon, checkable=True, size=30,
+                                   icon_size=17, role="panelTab")
+            btn.setToolTip(f"{icon.name}\n{icon.hint}" if icon.hint else icon.name)
+            btn.setAccessibleName(icon.name)
+            btn.clicked.connect(lambda _checked=False, k=key: self._on_rail_clicked(k))
+            col.addWidget(btn, 0, Qt.AlignmentFlag.AlignHCenter)
+            self._rail_buttons[key] = btn
+        col.addStretch(1)
+        self._sync_rail()
+        return rail
+
+    def _on_rail_clicked(self, key):
+        if self._sidebar_open and self._active_mode == key:
+            if key != "properties":
+                self.open("properties")
+            else:
+                self._sidebar_open = False
+                self.sidebar_toggled.emit(False)
+                self._sync_rail()
+        else:
+            self.open(key)
+
+    def _sync_rail(self):
+        for key, btn in self._rail_buttons.items():
+            btn.setChecked(self._sidebar_open and self._active_mode == key)
 
     def add(self, key, title, _icon=None, *, window=False):
         panel = DockPanel(title)
         self.panels[key] = panel
         self._titles[key] = title
         if window:
-            dialog = QDialog(self.window_parent)
-            dialog.setWindowTitle(title)
-            box = QVBoxLayout(dialog)
-            box.setContentsMargins(0, 6, 0, 8)
-            # A window taller than the screen scrolls; fit_window sizes it to its content.
-            area = FittedScrollArea()
-            area.setWidget(panel)
-            box.addWidget(area, 1)
-            close = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
-            close.setContentsMargins(12, 0, 12, 0)
-            close.rejected.connect(dialog.reject)
-            box.addWidget(close)
-            dialog.finished.connect(lambda *_: self.changed.emit())
-            self._dialogs[key] = dialog
+            page = _DockedPanelPage(panel, lambda: self.open("properties"))
+            self.stack.addWidget(page)
+            self._dialogs[key] = page
         else:
             section = QWidget()
             column = QVBoxLayout(section)
@@ -1815,18 +1946,13 @@ class Inspector(QFrame):
         return panel
 
     def finish(self):
-        """Called once every panel is built: windows size to their contents."""
-        for dialog in self._dialogs.values():
-            self.fit_window(dialog)
+        """Called once every panel is built."""
+        self._sync_rail()
 
     @staticmethod
-    def fit_window(dialog):
-        """Size a panel's window to its content, up to the screen's free height (less room
-        for the title bar); a taller panel scrolls."""
-        hint = dialog.sizeHint()
-        screen = dialog.screen() or QApplication.primaryScreen()
-        room = screen.availableGeometry().height() - 60 if screen is not None else hint.height()
-        dialog.resize(hint.width(), min(hint.height(), room))
+    def fit_window(_dialog):
+        """No-op for docked panels: sizing is handled by the sidebar splitter."""
+        return
 
     def set_context(self, keys):
         """Show the sections that apply now. A section opened by hand stays
@@ -1846,56 +1972,142 @@ class Inspector(QFrame):
         self.empty.setVisible(not shown)
 
     def open(self, key):
-        if key not in self.panels:
-            return
-        self._current_key = key
-        if key in self._dialogs:
-            dialog = self._dialogs[key]
-            if not dialog.isVisible():
-                self.fit_window(dialog)
-            dialog.show()
-            dialog.raise_()
-            dialog.activateWindow()
-        else:
-            self._pinned = key
-            self._update()
+        if key == "properties":
+            self._active_mode = "properties"
+            self._current_key = "properties"
+            self.stack.setCurrentWidget(self.pages)
+            self.heading.setText("Properties")
+            self.back_button.hide()
             if not self._sidebar_open:
                 self._sidebar_open = True
                 self.sidebar_toggled.emit(True)
+            self._sync_rail()
+            self.changed.emit()
+            return
+        if key not in self.panels:
+            return
+        self._current_key = key
+        if not self._sidebar_open:
+            self._sidebar_open = True
+            self.sidebar_toggled.emit(True)
+        if key in self._dialogs:
+            self._active_mode = key
+            self.stack.setCurrentWidget(self._dialogs[key])
+            self.heading.setText(self._titles[key])
+            self.back_button.show()
+        else:
+            self._active_mode = "properties"
+            self.stack.setCurrentWidget(self.pages)
+            self.heading.setText("Properties")
+            self.back_button.hide()
+            self._pinned = key
+            self._update()
             section = self._sections[key]
             QTimer.singleShot(0, self, lambda: self.pages.ensureWidgetVisible(section, 0, 0))
+        self._sync_rail()
         self.changed.emit()
 
     def window(self, key):
         return self._dialogs.get(key)
 
     def close_windows(self):
-        for dialog in self._dialogs.values():
-            dialog.hide()
+        if self._active_mode != "properties":
+            self.open("properties")
 
     def set_sidebar_open(self, open_):
         self._sidebar_open = bool(open_)
+        self._sync_rail()
 
     def current_key(self):
         return self._current_key
 
+    def active_tool_panel(self):
+        if not self._sidebar_open:
+            return None
+        return self._active_mode if self._active_mode in self._dialogs else None
+
     def current_title(self):
-        return self._titles.get(self._current_key, "")
+        return "Properties" if self._active_mode == "properties" else self._titles.get(self._active_mode, "")
 
     def shown(self):
+        if self._active_mode in self._dialogs:
+            return [self._active_mode]
         return [key for key in self.panels
-                if (key in self._sections and self._sections[key].isVisibleTo(self))
-                or (key in self._dialogs and self._dialogs[key].isVisible())]
+                if key in self._sections and self._sections[key].isVisibleTo(self)]
 
     def preferred_content_height(self):
         header = max(40, self._header_frame.sizeHint().height()) + 2
-        self.pages.widget().layout().activate()
-        return header + self.pages.widget().sizeHint().height() + 6
+        current = self.stack.currentWidget()
+        inner = current.widget() if isinstance(current, QScrollArea) else current
+        if inner is not None and inner.layout() is not None:
+            inner.layout().activate()
+            return header + inner.sizeHint().height() + 6
+        return header + 240
 
 
 # Studio's basic color menu, a plain palette that reads on screen and in print.
 BASIC_COLORS = ("#000000", "#595959", "#a6a6a6", "#ffffff", "#d0202e", "#f26b1d", "#f7c600", "#3fa34d",
                 "#1f6f3a", "#1f8fd1", "#244b9a", "#6b3fa0", "#d23c8f", "#8b5a2b", "#00a99d", "#e0313f")
+
+
+class ToastBanner(QFrame):
+    """Floating notification banner at the bottom center of a workspace,
+    matching GTK's Adw.ToastOverlay without creating a native QStatusBar."""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setObjectName("toastBanner")
+        row = QHBoxLayout(self)
+        row.setContentsMargins(12, 6, 8, 6)
+        row.setSpacing(8)
+        self.label = styled_label("", role="body")
+        self.label.setWordWrap(True)
+        row.addWidget(self.label, 1)
+        close = QToolButton()
+        close.setText("×")
+        close.setAccessibleName("Dismiss message")
+        close.setProperty("role", "toolbarToggle")
+        close.setFixedSize(22, 22)
+        close.clicked.connect(self.hide)
+        row.addWidget(close)
+        self._timer = QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.timeout.connect(self.hide)
+        self._message = ""
+        self.hide()
+        parent.installEventFilter(self)
+
+    def current_message(self):
+        return self._message if self.isVisible() else ""
+
+    def show_message(self, text, timeout_ms=7000):
+        self._message = text or ""
+        if not self._message:
+            self.hide()
+            return
+        self.label.setText(self._message)
+        self._reposition()
+        self.show()
+        self.raise_()
+        self._timer.start(timeout_ms)
+
+    def _reposition(self):
+        parent = self.parentWidget()
+        if parent is None:
+            return
+        max_w = max(240, min(560, parent.width() - 48))
+        self.label.setMaximumWidth(max_w - 50)
+        self.adjustSize()
+        w = min(max_w, max(180, self.sizeHint().width()))
+        h = self.sizeHint().height()
+        x = max(12, (parent.width() - w) // 2)
+        y = max(12, parent.height() - h - 54)
+        self.setGeometry(x, y, w, h)
+
+    def eventFilter(self, watched, event):
+        if watched is self.parentWidget() and event.type() == QEvent.Type.Resize and self.isVisible():
+            self._reposition()
+        return super().eventFilter(watched, event)
 
 
 class ColorSwatch(QToolButton):
@@ -1905,7 +2117,7 @@ class ColorSwatch(QToolButton):
     picked = Signal(str)
     pick_from_canvas = Signal()
 
-    def __init__(self, label):
+    def __init__(self, label, *, allow_pick=True):
         super().__init__()
         self.label = label
         self.color, self.mixed = "", False
@@ -1915,30 +2127,34 @@ class ColorSwatch(QToolButton):
         self.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         menu = QMenu(self)
         grid_holder = QWidget()
-        grid = QHBoxLayout(grid_holder)
+        grid = QVBoxLayout(grid_holder)
         grid.setContentsMargins(6, 6, 6, 6)
-        grid.setSpacing(3)
-        columns = [QVBoxLayout() for _ in range(8)]
-        for column in columns:
-            column.setSpacing(3)
-            grid.addLayout(column)
+        grid.setSpacing(4)
+        # Clear + all 16 basic colors in two clean rows (Clear + 8, then 8).
+        rows = [QHBoxLayout() for _ in range(2)]
+        for row_layout in rows:
+            row_layout.setSpacing(3)
+            grid.addLayout(row_layout)
         self.swatches = {}
-        for i, value in enumerate(("", *BASIC_COLORS[:15])):
+        border_color = _control_edge(self.palette().window().color(), self.palette().windowText().color()).name()
+        for i, value in enumerate(("", *BASIC_COLORS)):
             swatch = QToolButton()
             swatch.setFixedSize(20, 20)
             swatch.setAccessibleName(value or "Clear")
             swatch.setToolTip(value or "Clear")
-            swatch.setStyleSheet(f"background: {value}; border: 1px solid palette(mid);" if value else
+            swatch.setStyleSheet(f"background: {value}; border: 1px solid {border_color};" if value else
                                  "background: qlineargradient(x1:0, y1:1, x2:1, y2:0, stop:0.45 white, "
-                                 "stop:0.5 #d0202e, stop:0.55 white); border: 1px solid palette(mid);")
+                                 f"stop:0.5 #d0202e, stop:0.55 white); border: 1px solid {border_color};")
             swatch.clicked.connect(lambda _checked=False, value=value: (menu.close(), self.choose(value)))
             self.swatches[value] = swatch
-            columns[i % 8].addWidget(swatch)
+            rows[0 if i < 9 else 1].addWidget(swatch)
+        rows[1].addStretch(1)
         holder = QWidgetAction(menu)
         holder.setDefaultWidget(grid_holder)
         menu.addAction(holder)
         menu.addSeparator()
-        menu.addAction("Pick from Canvas", self.pick_from_canvas.emit)
+        if allow_pick:
+            menu.addAction("Pick from Canvas", self.pick_from_canvas.emit)
         menu.addAction("More Colors…", self.more)
         self.setMenu(menu)
 
@@ -1962,9 +2178,11 @@ class ColorSwatch(QToolButton):
         super().paintEvent(event)
         painter = QPainter(self)
         well = QRectF(5, 5, self.width() - 18, self.height() - 10)
-        painter.setPen(QPen(self.palette().mid().color(), 1))
+        pal = self.palette()
+        edge = _control_edge(pal.window().color(), pal.windowText().color())
+        painter.setPen(QPen(edge, 1))
         if self.mixed:
-            painter.setBrush(self.palette().base())
+            painter.setBrush(pal.base())
             painter.drawRect(well)
             painter.drawText(well, Qt.AlignmentFlag.AlignCenter, "…")
         elif self.color:

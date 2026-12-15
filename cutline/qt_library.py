@@ -41,11 +41,15 @@ class LibraryDialog(QDialog):
         self.entries = QListWidget()
         self.entries.setAccessibleName("Designs")
         self.entries.itemSelectionChanged.connect(self.update_buttons)
-        self.entries.itemDoubleClicked.connect(lambda _item: self.insert())
+        self.entries.itemDoubleClicked.connect(lambda _item: None if self.recycled.isChecked() else self.insert())
         layout.addWidget(self.entries, 1)
         self.empty = QLabel()
         self.empty.setWordWrap(True)
         layout.addWidget(self.empty)
+        self.feedback = QLabel()
+        self.feedback.setWordWrap(True)
+        self.feedback.hide()
+        layout.addWidget(self.feedback)
 
         actions = QHBoxLayout()
         self.insert_button = self.button(actions, "Insert", self.insert, "Add the design to the page.")
@@ -122,6 +126,14 @@ class LibraryDialog(QDialog):
         self.empty_bin_button.setEnabled(self.entries.count() > 0)
         self.save_button.setEnabled(bool(self.design.selection()) and not in_bin)
 
+    def report(self, text, *, level="info"):
+        self.feedback.setProperty("role", "warning" if level == "warning" else "caption")
+        self.feedback.style().unpolish(self.feedback)
+        self.feedback.style().polish(self.feedback)
+        self.feedback.setText(text)
+        self.feedback.setVisible(bool(text))
+        self.design.message(text, level=level)
+
     def load(self):
         entry = self.selected()
         if entry is None:
@@ -129,16 +141,18 @@ class LibraryDialog(QDialog):
         try:
             return library.load_entry(entry.file_path, self.directory)
         except (OSError, ValueError) as error:
-            self.design.message(str(error), level="warning")
+            self.report(str(error), level="warning")
             return None
 
     def insert(self):
+        if self.recycled.isChecked():
+            return
         project = self.load()
         if project is None:
             return
         shapes = self.design.project.shapes
         self.design.commit_shapes(shapes + project.shapes, range(len(shapes), len(shapes) + len(project.shapes)))
-        self.design.message(f"Inserted {self.selected().name}.")
+        self.report(f"Inserted {self.selected().name}.")
 
     def open(self):
         project = self.load()
@@ -152,9 +166,9 @@ class LibraryDialog(QDialog):
             try:
                 library.recycle_entry(entry.file_path, self.directory)
             except (OSError, ValueError) as error:
-                self.design.message(str(error), level="warning")
+                self.report(str(error), level="warning")
                 return
-            self.design.message(f"Moved {entry.name} to the Recycle Bin.")
+            self.report(f"Moved {entry.name} to the Recycle Bin.")
             self.refresh()
 
     def restore(self):
@@ -163,7 +177,7 @@ class LibraryDialog(QDialog):
             try:
                 library.restore_entry(entry.file_path, self.directory)
             except (OSError, ValueError) as error:
-                self.design.message(str(error), level="warning")
+                self.report(str(error), level="warning")
                 return
             self.refresh()
 
@@ -176,14 +190,14 @@ class LibraryDialog(QDialog):
             try:
                 library.empty_recycle_bin(self.directory)
             except OSError as error:
-                self.design.message(str(error), level="warning")
+                self.report(str(error), level="warning")
             self.refresh()
 
     def save_selection(self):
         try:
             project = model.selection_project(self.design.project, self.design.selection())
         except ValueError as error:
-            self.design.message(str(error), level="warning")
+            self.report(str(error), level="warning")
             return
         name, ok = QInputDialog.getText(self, "Save to Library", "Name")
         if not ok or not name.strip():
@@ -198,7 +212,7 @@ class LibraryDialog(QDialog):
                                     tags=library.parse_tags(tags),
                                     width=project.width, height=project.height)
         except (OSError, ValueError) as error:
-            self.design.message(str(error), level="warning")
+            self.report(str(error), level="warning")
             return
         self.recycled.setChecked(False)
         self.refresh()
@@ -211,9 +225,9 @@ class LibraryDialog(QDialog):
             try:
                 library.export_library(Path(value), self.directory)
             except (OSError, ValueError) as error:
-                self.design.message(str(error), level="warning")
+                self.report(str(error), level="warning")
                 return
-            self.design.message(f"Saved the library to {Path(value).name}.")
+            self.report(f"Saved the library to {Path(value).name}.")
 
     def import_archive(self):
         value, _ = QFileDialog.getOpenFileName(self, "Restore Library Backup", "", "Zip archives (*.zip)")
@@ -222,7 +236,7 @@ class LibraryDialog(QDialog):
         try:
             count = library.import_library(Path(value), self.directory)
         except (OSError, ValueError, zipfile.BadZipFile) as error:
-            self.design.message(str(error), level="warning")
+            self.report(str(error), level="warning")
             return
-        self.design.message(f"Added {count} design{'s' if count != 1 else ''} to the library.")
+        self.report(f"Added {count} design{'s' if count != 1 else ''} to the library.")
         self.refresh()

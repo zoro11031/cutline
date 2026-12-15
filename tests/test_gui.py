@@ -758,35 +758,29 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertFalse(guide.rows['sheet'][2].get_visible())
 
     def test_send_sections_collapse_with_a_summary_and_reopen_when_shown(self):
-        from cutline import config, sheet as sheet_mod
+        from cutline import sheet as sheet_mod
         win = self.make_window()
         stack = win.stack
-        for name in ('layout', 'sheet', 'cut'):
-            self.assertTrue(stack.is_expanded(name))
-            self.assertFalse(stack.sections[name].summary.get_visible(), 'no summary while open')
-        stack.set_expanded('layout', False)
-        stack.set_expanded('sheet', False)
-        win.update_send_actions()
-        self.assertTrue(stack.sections['layout'].summary.get_visible())
+        self.assertEqual(stack.get_visible_child_name(), 'cut')
+        self.assertTrue(stack.is_expanded('cut'))
         self.assertRegex(stack.sections['layout'].summary.get_label(), r'^Letter · (Landscape|Portrait) · \d+ cards$')
         self.assertEqual(stack.sections['sheet'].summary.get_label(), 'No print file')
-        self.assertTrue(stack.is_expanded('cut'), 'sections open and close on their own')
-        self.assertEqual(config.load_settings()['send_collapsed'], ['layout', 'sheet'])
+        # Switching to Layout shows Layout and hides Cut Job.
+        stack.set_visible_child_name('layout')
+        self.assertTrue(stack.is_expanded('layout'))
+        self.assertFalse(stack.is_expanded('cut'))
+        # A failed check flags the Printed Sheet step tab in warning style.
         win.pdf_path = Path('cards.pdf')
         win.pdf_check_state = sheet_mod.RegistrationDecision.FAILED
         win.update_send_actions()
         summary = stack.sections['sheet'].summary
         self.assertEqual(summary.get_label(), 'cards.pdf · Marks not found')
         self.assertTrue(summary.has_css_class('warning'))
-        self.assertFalse(stack.is_expanded('sheet'))
-        # Going to a section opens it and leaves the others alone.
+        # Switching to Sheet activates it cleanly.
         stack.set_visible_child_name('sheet')
         self.assertTrue(stack.is_expanded('sheet'))
         self.assertFalse(stack.is_expanded('layout'))
         win.pdf_path, win.pdf_check_state = None, sheet_mod.RegistrationDecision.NONE
-        again = self.make_window()
-        self.assertFalse(again.stack.is_expanded('layout'))
-        self.assertTrue(again.stack.is_expanded('sheet'))
 
     def test_send_is_one_column_with_send_to_cutter_from_any_section(self):
         win = self.make_window()
@@ -1553,29 +1547,27 @@ class TestDesignWorkspace(unittest.TestCase):
         design.history = editor_model.History(editor_model.Project(215.9, 279.4, shapes))
         design.refresh_objects((0, 1))
         design.offset_selection()
-        dialog = design.offset_dialog
-        self.assertEqual([dialog.get_response_label(r) for r in ('cancel', 'internal', 'offset')],
-                         ['Cancel', 'Internal Offset', 'Apply Offset'])
-        dialog.emit('response::internal', 'internal')
+        self.assertEqual(design.shown_panels(), ['offset'])
+        design.offset_internal_button.emit('clicked')
         self.assertEqual(len(design.project.shapes), 3)
         self.assertEqual(editor_model.bounds(design.project.shapes[2:]), editor_model.geometry.Rect(31, 41, 18, 8))
         self.assertEqual(design.selected_indices(), (2,))
 
         design.refresh_objects((0,))
         design.offset_selection()
-        corners = next(child for child in self.descendants(design.offset_dialog.get_extra_child())
-                       if isinstance(child, gui.Gtk.DropDown))
+        _amount, corners = design.offset_fields
         corners.set_selected(1)
-        design.offset_dialog.emit('response::offset', 'offset')
+        design.offset_apply_button.emit('clicked')
         rounded = design.project.shapes[3]
         self.assertEqual(editor_model.bounds((rounded,)), editor_model.geometry.Rect(29, 39, 22, 12))
         self.assertGreater(sum(len(path.points) for path in rounded.paths()), 8, 'round corners add points')
 
         design.refresh_objects((1,))
         design.offset_selection()
-        design.offset_dialog.emit('response::offset', 'offset')
+        design.offset_apply_button.emit('clicked')
         self.assertEqual(len(design.project.shapes), 4)
         self.assertIn('closed shape', design.notice_label.get_text())
+        design.panel_windows['offset'].close()
 
     def test_offset_replicate_and_nest_preview_the_result_until_applied(self):
         win = self.make_window()
@@ -1596,10 +1588,10 @@ class TestDesignWorkspace(unittest.TestCase):
         design.offset_preview.set_active(False)
         self.assertEqual(design.preview(), ())
         design.offset_preview.set_active(True)
-        design.offset_dialog.emit('response::offset', 'offset')
-        design.offset_dialog.emit('closed')
+        design.offset_apply_button.emit('clicked')
+        design.panel_windows['offset'].close()
         self.assertEqual(len(design.project.shapes), 3)
-        self.assertEqual(design.preview(), (), 'the dialog closed')
+        self.assertEqual(design.preview(), (), 'the panel closed')
 
         design.history = editor_model.History(editor_model.Project(215.9, 279.4, shapes))
         design.refresh_objects((0,))
@@ -2267,7 +2259,7 @@ class TestDesignWorkspace(unittest.TestCase):
         design.set_selection((1,))
         design.menu_actions.lookup_action('holder-2').activate(None)
         design.menu_actions.lookup_action('grid-options').activate(None)
-        self.assertTrue(design.page_advanced.get_expanded())
+        self.assertEqual(design.shown_panels(), ['grid'])
         design.menu_actions.lookup_action('print-border').activate(None)
         self.assertTrue(design.print_border.get_active())
         design.send_workspace.emit('clicked')
@@ -3656,8 +3648,10 @@ class TestDesignWorkspace(unittest.TestCase):
             win.r_corner_end.set_value(0.7)
             win.r_lift.set_active(False)
             win.save_preset_btn.emit("clicked")
-            win.r_preset.set_selected(0)
-            names = sorted(presets.all_presets())
+            model = win.r_preset.get_model()
+            names = [model.get_string(i) for i in range(model.get_n_items())]
+            other = next(i for i, name in enumerate(names) if name != config.DEFAULT_PRESET)
+            win.r_preset.set_selected(other)
             win.r_preset.set_selected(names.index(config.DEFAULT_PRESET))
             self.assertEqual((win.r_force.get_value(), win.r_speed.get_value(),
                               win.r_depth.get_value(), win.r_passes.get_value()),
@@ -4348,15 +4342,17 @@ class TestDesignWorkspace(unittest.TestCase):
             self.assertTrue(row_labels[0].startswith('Path 1 · 63 × 88'))
             self.assertTrue(row_labels[7].startswith('Path 8 · 63 × 88'))
 
-            # Properties follows the selection; one-shot operations open as windows.
+            # Properties follows the selection; tool panels dock into the right inspector.
             design.set_selection(())
             self.assertEqual(design.shown_panels(), [])
             self.assertTrue(design.properties_empty.get_visible())
             design.set_selection((0,))
             self.assertEqual(design.shown_panels(), ['line'])
-            with mock.patch.object(gui.Adw.Dialog, 'present') as present:
-                design.open_panel('replicate')
-            present.assert_called_once()
+            design.open_panel('replicate')
+            self.assertEqual(design.shown_panels(), ['replicate'])
+            self.assertEqual(design.panel_heading.get_text(), 'Replicate')
+            design.panel_windows['replicate'].close()
+            self.assertEqual(design.shown_panels(), ['line'])
 
             # Interactive 3x3 Origin Grid updates rotation center.
             design.origin_cells[(0.0, 0.0)].emit('clicked')
