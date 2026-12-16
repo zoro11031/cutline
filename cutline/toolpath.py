@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import array
 import collections
+import ctypes
 import dataclasses
 import math
 import threading
 from itertools import chain
 
+from . import _native
 from .template import CutPath
 
 PATH_ORDERS = {
@@ -225,6 +228,142 @@ class _EdgeIndex:
 
 _last_depths = (None, None)
 
+_NATIVE_ORDER_MODES = {"design": 0, "nearest": 1, "rollers": 2}
+_NATIVE_FLAG_INTERIOR_FIRST = 1
+_NATIVE_INT_LIMIT = 1 << 25
+_UINT32_CODE = "I" if array.array("I").itemsize == 4 else "L"
+_NATIVE_LOCK = threading.Lock()
+_native_bound_lib = None
+_native_order_fn = None
+_native_depths_fn = None
+
+_py_edges = _edges
+_py_intersects = _intersects
+
+
+def _native_functions():
+    global _native_bound_lib, _native_order_fn, _native_depths_fn
+    lib = _native.load()
+    if lib is None:
+        return None, None
+    with _NATIVE_LOCK:
+        if lib is not _native_bound_lib:
+            try:
+                order_fn = lib.cutline_core_order_paths
+                order_fn.argtypes = [
+                    ctypes.POINTER(ctypes.c_double),
+                    ctypes.POINTER(ctypes.c_uint32),
+                    ctypes.POINTER(ctypes.c_uint8),
+                    ctypes.c_size_t,
+                    ctypes.c_uint32,
+                    ctypes.c_uint32,
+                    ctypes.c_double,
+                    ctypes.c_double,
+                    ctypes.POINTER(ctypes.c_uint32),
+                ]
+                order_fn.restype = ctypes.c_int
+
+                depths_fn = lib.cutline_core_interior_depths
+                depths_fn.argtypes = [
+                    ctypes.POINTER(ctypes.c_double),
+                    ctypes.POINTER(ctypes.c_uint32),
+                    ctypes.POINTER(ctypes.c_uint8),
+                    ctypes.c_size_t,
+                    ctypes.POINTER(ctypes.c_uint32),
+                ]
+                depths_fn.restype = ctypes.c_int
+            except AttributeError:
+                order_fn = None
+                depths_fn = None
+            _native_bound_lib = lib
+            _native_order_fn = order_fn
+            _native_depths_fn = depths_fn
+        return _native_order_fn, _native_depths_fn
+
+
+def _native_coord_ok(value):
+    t = type(value)
+    if t is float:
+        return math.isfinite(value)
+    if t is int:
+        return -_NATIVE_INT_LIMIT <= value <= _NATIVE_INT_LIMIT
+    return False
+
+
+def _pack_native_contours(contours):
+    coords = array.array("d")
+    offsets = array.array(_UINT32_CODE, (0,))
+    closed = bytearray(len(contours))
+    total = 0
+    for idx, (_, points, is_closed) in enumerate(contours):
+        if not points:
+            return None
+        for point in points:
+            if len(point) != 2:
+                return None
+            x, y = point
+            if not (_native_coord_ok(x) and _native_coord_ok(y)):
+                return None
+            coords.append(x)
+            coords.append(y)
+        total += len(points)
+        if total > 0xFFFFFFFF:
+            return None
+        offsets.append(total)
+        closed[idx] = 1 if is_closed else 0
+    return coords, offsets, closed
+
+
+def _native_interior_depths(contours):
+    _, depths_fn = _native_functions()
+    if depths_fn is None:
+        return None
+    count = len(contours)
+    if count == 0:
+        return {}
+    packed = _pack_native_contours(contours)
+    if packed is None:
+        return None
+    coords, offsets, closed = packed
+    c_coords = (ctypes.c_double * len(coords)).from_buffer(coords)
+    c_offsets = (ctypes.c_uint32 * len(offsets)).from_buffer(offsets)
+    c_closed = (ctypes.c_uint8 * count).from_buffer(closed)
+    out = array.array(_UINT32_CODE, (0,)) * count
+    c_out = (ctypes.c_uint32 * count).from_buffer(out)
+    if depths_fn(c_coords, c_offsets, c_closed, count, c_out) != 0:
+        return None
+    return {contours[i][0]: int(out[i]) for i in range(count)}
+
+
+def _native_order_paths(contours, settings, start):
+    order_fn, _ = _native_functions()
+    if order_fn is None:
+        return None
+    mode = _NATIVE_ORDER_MODES.get(settings.path_order)
+    if mode is None or len(start) != 2:
+        return None
+    sx, sy = start
+    if not (_native_coord_ok(sx) and _native_coord_ok(sy)):
+        return None
+    count = len(contours)
+    if count == 0:
+        return list(contours)
+    packed = _pack_native_contours(contours)
+    if packed is None:
+        return None
+    coords, offsets, closed = packed
+    c_coords = (ctypes.c_double * len(coords)).from_buffer(coords)
+    c_offsets = (ctypes.c_uint32 * len(offsets)).from_buffer(offsets)
+    c_closed = (ctypes.c_uint8 * count).from_buffer(closed)
+    out = array.array(_UINT32_CODE, (0,)) * count
+    c_out = (ctypes.c_uint32 * count).from_buffer(out)
+    flags = (_NATIVE_FLAG_INTERIOR_FIRST
+             if settings.interior_first or settings.delicate_media else 0)
+    if order_fn(c_coords, c_offsets, c_closed, count, mode, flags,
+                float(sx), float(sy), c_out) != 0:
+        return None
+    return [contours[i] for i in out]
+
 
 def _interior_depths(contours):
     """Count strict parents. A path touching or crossing a border is separate.
@@ -244,6 +383,12 @@ def _interior_depths(contours):
     last = _last_depths         # read once: another thread's build may replace it
     if floats and last[0] == key:
         return dict(last[1])
+    if _intersects is _py_intersects and _edges is _py_edges:
+        native_depths = _native_interior_depths(contours)
+        if native_depths is not None:
+            if floats:
+                _last_depths = (key, dict(native_depths))
+            return native_depths
     prepared = []
     for i, points, closed in contours:
         xs, ys = zip(*points)
@@ -285,7 +430,17 @@ def _interior_depths(contours):
     return depths
 
 
+_py_interior_depths = _interior_depths
+
+
 def _ordered(contours, settings, start):
+    if (contours
+            and _interior_depths is _py_interior_depths
+            and _intersects is _py_intersects
+            and _edges is _py_edges):
+        native_ordered = _native_order_paths(contours, settings, start)
+        if native_ordered is not None:
+            return native_ordered
     depths = (_interior_depths(contours)
               if settings.interior_first or settings.delicate_media else {})
     if settings.path_order == "rollers":

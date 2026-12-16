@@ -15,10 +15,12 @@ worth running before every job.
 
 from __future__ import annotations
 
+import ctypes
 import dataclasses
 import math
+import struct
 
-from . import graphtec, toolpath
+from . import _native, graphtec, toolpath
 from .geometry import Grid, Rect
 
 # A decoded card must measure its nominal size to within this.  One
@@ -102,8 +104,163 @@ def _trim_software_overcut(path):
     return path
 
 
-def decode(stream: bytes) -> Decoded:
-    """Pull a stream apart into the settings and the geometry it carries."""
+_NATIVE_HEADER = struct.Struct("<12Iqd")
+_NATIVE_FLAG_PREAMBLE = 1 << 0
+_NATIVE_FLAG_DEPTH = 1 << 1
+_NATIVE_FLAG_BLADE_DIAMETER = 1 << 2
+_NATIVE_FLAG_MARK_TYPE = 1 << 3
+_NATIVE_FLAG_SCAN_COMMAND = 1 << 4
+_NATIVE_SCAN_COMMANDS = (None, "TB123", "TB124", "TB23")
+_NATIVE_MARK_TYPES = {b"0": "original/SD", b"2": "Cameo/Portrait"}
+
+_native_lib_cache: ctypes.CDLL | None = None
+_native_decode_fn = None
+_native_free_fn = None
+
+
+def _native_decoder():
+    global _native_lib_cache, _native_decode_fn, _native_free_fn
+    lib = _native.load()
+    if lib is None:
+        return None, None
+    if lib is not _native_lib_cache:
+        try:
+            decode_fn = lib.cutline_core_decode_gpgl
+            free_fn = lib.cutline_core_free_buffer
+        except AttributeError:
+            return None, None
+        decode_fn.argtypes = [
+            ctypes.c_char_p,
+            ctypes.c_size_t,
+            ctypes.POINTER(ctypes.c_void_p),
+            ctypes.POINTER(ctypes.c_size_t),
+        ]
+        decode_fn.restype = ctypes.c_int32
+        _native_lib_cache = lib
+        _native_decode_fn = decode_fn
+        _native_free_fn = free_fn
+    return _native_decode_fn, _native_free_fn
+
+
+def _decode_native(stream: bytes) -> Decoded | None:
+    decode_fn, free_fn = _native_decoder()
+    if decode_fn is None:
+        return None
+
+    raw_bytes = stream if isinstance(stream, bytes) else bytes(stream)
+    out_ptr = ctypes.c_void_p()
+    out_len = ctypes.c_size_t()
+    rc = decode_fn(raw_bytes, len(raw_bytes), ctypes.byref(out_ptr), ctypes.byref(out_len))
+    if rc != 0 or not out_ptr.value:
+        return None
+
+    try:
+        buf_len = out_len.value
+        mv = memoryview((ctypes.c_ubyte * buf_len).from_address(out_ptr.value))
+        (
+            body_offset,
+            flags,
+            scan_cmd_code,
+            mark_start,
+            mark_len,
+            n_forces,
+            n_speeds,
+            n_holders,
+            n_accel,
+            n_scan_args,
+            n_paths,
+            n_points,
+            depth_val,
+            diam_val,
+        ) = _NATIVE_HEADER.unpack_from(mv, 0)
+
+        offset = _NATIVE_HEADER.size
+        if n_forces:
+            forces = list(struct.unpack_from(f"<{n_forces}q", mv, offset))
+            offset += n_forces * 8
+        else:
+            forces = []
+
+        if n_speeds:
+            speeds = list(struct.unpack_from(f"<{n_speeds}q", mv, offset))
+            offset += n_speeds * 8
+        else:
+            speeds = []
+
+        if n_holders:
+            holders = list(struct.unpack_from(f"<{n_holders}q", mv, offset))
+            offset += n_holders * 8
+        else:
+            holders = []
+
+        if n_accel:
+            acceleration = list(struct.unpack_from(f"<{n_accel}q", mv, offset))
+            offset += n_accel * 8
+        else:
+            acceleration = []
+
+        if flags & _NATIVE_FLAG_SCAN_COMMAND:
+            scan_command = _NATIVE_SCAN_COMMANDS[scan_cmd_code]
+            scan_args_mm: tuple[float, ...] | None = (
+                struct.unpack_from(f"<{n_scan_args}d", mv, offset) if n_scan_args else ()
+            )
+            offset += n_scan_args * 8
+        else:
+            scan_command = None
+            scan_args_mm = None
+
+        if n_points:
+            coords = struct.unpack_from(f"<{n_points * 2}d", mv, offset)
+            offset += n_points * 16
+            it = iter(coords)
+            flat_pts = list(zip(it, it))
+        else:
+            flat_pts = []
+
+        if n_paths:
+            path_lengths = struct.unpack_from(f"<{n_paths}I", mv, offset)
+            paths: list[list[tuple[float, float]]] = []
+            idx = 0
+            for plen in path_lengths:
+                nxt = idx + plen
+                paths.append(flat_pts[idx:nxt])
+                idx = nxt
+        else:
+            paths = []
+    finally:
+        free_fn(out_ptr, out_len)
+
+    if flags & _NATIVE_FLAG_MARK_TYPE:
+        raw_mark = raw_bytes[mark_start:mark_start + mark_len]
+        mark_type = _NATIVE_MARK_TYPES.get(raw_mark)
+        if mark_type is None:
+            mark_type = raw_mark.decode("latin-1")
+    else:
+        mark_type = None
+
+    commands = [c for c in raw_bytes[body_offset:].decode("latin-1").split("\x03") if c]
+
+    return Decoded(
+        commands=commands,
+        force=forces[-1] if forces else None,
+        speed=speeds[-1] if speeds else None,
+        forces=forces,
+        speeds=speeds,
+        holders=holders,
+        depth=depth_val if (flags & _NATIVE_FLAG_DEPTH) else None,
+        holder=holders[-1] if holders else None,
+        blade_diameter_mm=diam_val if (flags & _NATIVE_FLAG_BLADE_DIAMETER) else None,
+        acceleration=acceleration,
+        preamble_present=bool(flags & _NATIVE_FLAG_PREAMBLE),
+        mark_type=mark_type,
+        scan_command=scan_command,
+        scan_args_mm=scan_args_mm,
+        paths=paths,
+    )
+
+
+def _decode_python(stream: bytes) -> Decoded:
+    """Pure-Python GP-GL decoder fallback."""
     d = Decoded()
     # Strip the leading escape sequences; they carry no ETX.
     body = stream
@@ -166,6 +323,14 @@ def decode(stream: bytes) -> Decoded:
     if len(current) > 1:
         d.paths.append(current)
     return d
+
+
+def decode(stream: bytes) -> Decoded:
+    """Pull a stream apart into the settings and the geometry it carries."""
+    decoded = _decode_native(stream)
+    if decoded is not None:
+        return decoded
+    return _decode_python(stream)
 
 
 # --------------------------------------------------------------------------

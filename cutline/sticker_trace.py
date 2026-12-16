@@ -1,8 +1,185 @@
 """Trace sticker contours in the image's local coordinates."""
 
+import ctypes
 from dataclasses import replace
+import struct
 
-from . import editor_model as model, sticker_assets
+from . import _native, editor_model as model, sticker_assets
+
+_SOURCE_MODES = {
+    "Automatic": 0,
+    "Transparency": 1,
+    "Dark artwork": 2,
+    "Light artwork": 3,
+}
+_configured_libs: set[int] = set()
+
+
+def _native_trace_lib():
+    lib = _native.load()
+    if lib is None:
+        return None
+    lib_id = id(lib)
+    if lib_id not in _configured_libs:
+        try:
+            outline_fn = lib.cutline_trace_outline_mask
+            outline_fn.argtypes = [
+                ctypes.c_char_p,
+                ctypes.c_uint32,
+                ctypes.c_uint32,
+                ctypes.c_uint8,
+                ctypes.POINTER(ctypes.c_void_p),
+                ctypes.POINTER(ctypes.c_size_t),
+            ]
+            outline_fn.restype = ctypes.c_int32
+
+            rgba_fn = lib.cutline_trace_rgba
+            rgba_fn.argtypes = [
+                ctypes.c_char_p,
+                ctypes.c_uint32,
+                ctypes.c_uint32,
+                ctypes.c_uint8,
+                ctypes.c_int32,
+                ctypes.c_uint8,
+                ctypes.POINTER(ctypes.c_void_p),
+                ctypes.POINTER(ctypes.c_size_t),
+            ]
+            rgba_fn.restype = ctypes.c_int32
+
+            panel_fn = lib.cutline_trace_panel_mask
+            panel_fn.argtypes = [
+                ctypes.c_char_p,
+                ctypes.c_uint32,
+                ctypes.c_uint32,
+                ctypes.c_int32,
+                ctypes.c_uint8,
+                ctypes.c_double,
+                ctypes.c_uint8,
+                ctypes.c_int32,
+                ctypes.c_int32,
+                ctypes.c_int32,
+                ctypes.c_int32,
+                ctypes.POINTER(ctypes.c_void_p),
+                ctypes.POINTER(ctypes.c_size_t),
+            ]
+            panel_fn.restype = ctypes.c_int32
+        except AttributeError:
+            return None
+        _configured_libs.add(lib_id)
+    return lib
+
+
+def _unpack_contours(raw: bytes):
+    mv = memoryview(raw)
+    ring_count = struct.unpack_from("=Q", mv, 0)[0]
+    if ring_count == 0:
+        return ()
+    offsets_end = 8 + (ring_count + 1) * 8
+    offsets = mv[8:offsets_end].cast("Q")
+    coords = mv[offsets_end:].cast("d")
+    rings = []
+    for i in range(ring_count):
+        start = offsets[i] * 2
+        end = offsets[i + 1] * 2
+        pts = coords[start:end]
+        rings.append(tuple((pts[j], pts[j + 1]) for j in range(0, len(pts), 2)))
+    return tuple(rings)
+
+
+def _native_outline_mask(mask, keep_holes):
+    lib = _native_trace_lib()
+    if lib is None:
+        return None
+    if mask.mode != "L":
+        mask = mask.convert("L")
+    width, height = mask.size
+    buf = mask.tobytes()
+    out_ptr = ctypes.c_void_p()
+    out_len = ctypes.c_size_t()
+    rc = lib.cutline_trace_outline_mask(
+        buf, width, height, 1 if keep_holes else 0, ctypes.byref(out_ptr), ctypes.byref(out_len)
+    )
+    if rc != 0:
+        return None
+    try:
+        raw = ctypes.string_at(out_ptr.value, out_len.value) if out_ptr.value else b""
+    finally:
+        if out_ptr.value:
+            lib.cutline_core_free_buffer(out_ptr, out_len.value)
+    return _unpack_contours(raw)
+
+
+def _native_trace_rgba(image, source, threshold, keep_holes):
+    mode = _SOURCE_MODES.get(source)
+    if mode is None or not isinstance(threshold, int):
+        return None
+    lib = _native_trace_lib()
+    if lib is None:
+        return None
+    if image.mode != "RGBA":
+        image = image.convert("RGBA")
+    width, height = image.size
+    buf = image.tobytes()
+    out_ptr = ctypes.c_void_p()
+    out_len = ctypes.c_size_t()
+    rc = lib.cutline_trace_rgba(
+        buf,
+        width,
+        height,
+        mode,
+        threshold,
+        1 if keep_holes else 0,
+        ctypes.byref(out_ptr),
+        ctypes.byref(out_len),
+    )
+    if rc != 0:
+        return None
+    try:
+        raw = ctypes.string_at(out_ptr.value, out_len.value) if out_ptr.value else b""
+    finally:
+        if out_ptr.value:
+            lib.cutline_core_free_buffer(out_ptr, out_len.value)
+    return _unpack_contours(raw)
+
+
+def _native_trace_panel_mask(image, threshold, high_pass, smoothing, box):
+    if not isinstance(threshold, int):
+        return None
+    lib = _native_trace_lib()
+    if lib is None:
+        return None
+    if image.mode != "RGBA":
+        image = image.convert("RGBA")
+    width, height = image.size
+    buf = image.tobytes()
+    has_area = 1 if box is not None else 0
+    box_left, box_top, box_right, box_bottom = box if box is not None else (0, 0, 0, 0)
+    out_ptr = ctypes.c_void_p()
+    out_len = ctypes.c_size_t()
+    rc = lib.cutline_trace_panel_mask(
+        buf,
+        width,
+        height,
+        threshold,
+        1 if high_pass else 0,
+        float(smoothing),
+        has_area,
+        box_left,
+        box_top,
+        box_right,
+        box_bottom,
+        ctypes.byref(out_ptr),
+        ctypes.byref(out_len),
+    )
+    if rc != 0:
+        return None
+    try:
+        raw = ctypes.string_at(out_ptr.value, out_len.value) if out_ptr.value else b""
+    finally:
+        if out_ptr.value:
+            lib.cutline_core_free_buffer(out_ptr, out_len.value)
+    Image = sticker_assets.pillow()
+    return Image.frombytes("L", (width, height), raw)
 
 
 def place(path, page_width, page_height):
@@ -20,15 +197,17 @@ def trace(shape, *, source, threshold, keep_holes, bleed_mm):
     original = shape.sticker.image()
     image = original.copy()
     image.thumbnail((1000, 1000), Image.Resampling.LANCZOS)
-    alpha = image.getchannel("A")
-    if source == "Transparency" or (source == "Automatic" and alpha.getextrema()[0] < 255):
-        coverage = alpha
-    else:
-        background = 0 if source == "Light artwork" else 255
-        gray = Image.composite(ImageOps.grayscale(image), Image.new("L", image.size, background), alpha)
-        coverage = gray if source == "Light artwork" else ImageOps.invert(gray)
-    mask = coverage.point([0 if value < threshold else 255 for value in range(256)])
-    rings = _outline(mask, keep_holes)
+    rings = _native_trace_rgba(image, source, threshold, keep_holes)
+    if rings is None:
+        alpha = image.getchannel("A")
+        if source == "Transparency" or (source == "Automatic" and alpha.getextrema()[0] < 255):
+            coverage = alpha
+        else:
+            background = 0 if source == "Light artwork" else 255
+            gray = Image.composite(ImageOps.grayscale(image), Image.new("L", image.size, background), alpha)
+            coverage = gray if source == "Light artwork" else ImageOps.invert(gray)
+        mask = coverage.point([0 if value < threshold else 255 for value in range(256)])
+        rings = _outline(mask, keep_holes)
     if not rings:
         raise ValueError("No artwork matches this threshold. Adjust it or choose a different background.")
     settings = replace(shape.sticker, trace_source=source, threshold=threshold,
@@ -46,6 +225,9 @@ _SEGMENTS = (
 
 
 def _outline(mask, keep_holes):
+    native = _native_outline_mask(mask, keep_holes)
+    if native is not None:
+        return native
     Image = sticker_assets.pillow()
     width, height = mask.size
     crop = mask.getbbox()
@@ -100,6 +282,16 @@ def trace_mask(shape, *, area=None, threshold=128, high_pass=False, smoothing=0.
     Image = sticker_assets.pillow()
     image = shape.sticker.image().copy()
     image.thumbnail((1000, 1000), Image.Resampling.LANCZOS)
+    box = None
+    if area is not None:
+        left, top, right, bottom = area
+        box = (round(left * image.width), round(top * image.height), round(right * image.width),
+               round(bottom * image.height))
+        if box[2] - box[0] < 2 or box[3] - box[1] < 2:
+            raise ValueError("Drag a larger trace area over the image.")
+    native = _native_trace_panel_mask(image, threshold, high_pass, smoothing, box)
+    if native is not None:
+        return native
     alpha = image.getchannel("A")
     gray = Image.composite(ImageOps.grayscale(image), Image.new("L", image.size, 255), alpha)
     if smoothing > 0:
@@ -110,12 +302,7 @@ def trace_mask(shape, *, area=None, threshold=128, high_pass=False, smoothing=0.
     else:
         coverage = ImageOps.invert(gray)
     mask = coverage.point([0 if value < 256 - threshold else 255 for value in range(256)])
-    if area is not None:
-        left, top, right, bottom = area
-        box = (round(left * mask.width), round(top * mask.height), round(right * mask.width),
-               round(bottom * mask.height))
-        if box[2] - box[0] < 2 or box[3] - box[1] < 2:
-            raise ValueError("Drag a larger trace area over the image.")
+    if box is not None:
         keep = Image.new("L", mask.size, 0)
         keep.paste(mask.crop(box), box[:2])
         mask = keep
