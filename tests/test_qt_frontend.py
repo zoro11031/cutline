@@ -1272,7 +1272,7 @@ class TestQtFrontend(unittest.TestCase):
         self.assertIs(window.workspaces.currentWidget(), window.design)
         # Nothing that moves the cutter is one keystroke away: these are all of them.
         self.assertEqual(sorted(action.text() for action in window.send_view.actions()),
-                         ["Cut Job", "Design", "Fit Preview", "Layout",
+                         ["Command Palette…", "Cut Job", "Design", "Fit Preview", "Layout",
                           "Open…", "Printed Sheet", "Zoom In", "Zoom Out"])
 
     def test_troubleshooting_opens_the_controls_its_advice_names(self):
@@ -1560,7 +1560,9 @@ class TestQtFrontend(unittest.TestCase):
         )
 
         # Switching to an unstaged preset resets the remembered staging so it starts fresh.
-        window.select("preset", "300 gsm cardstock")
+        other = next(name for name in sorted(presets.all_presets())
+                     if name != presets.STARTING_NAME and not presets.get(name).cut_settings().light_passes)
+        window.select("preset", other)
         self.assertFalse(window.stage_toggle.isChecked())
         window.stage_toggle.setChecked(True)
         self.assertEqual(
@@ -3342,6 +3344,35 @@ class TestQtFrontend(unittest.TestCase):
         design.send_workspace.click()
         self.assertIs(window.workspaces.currentWidget(), design)
         self.assertIn("Export Print & Cut", design.status.text())
+
+    def test_favorite_material_pins_preset_with_star_prefix_and_keeps_underlying_name(self):
+        window = self.window
+        combo = window.controls["preset"]
+        names = [combo.itemData(i) for i in range(combo.count())]
+        target = next(name for name in reversed(names) if name != presets.STARTING_NAME)
+        window.select("preset", target)
+        self.assertFalse(window.favorite_preset_btn.isChecked())
+
+        window.favorite_preset_btn.click()
+        self.assertTrue(window.favorite_preset_btn.isChecked())
+        self.assertEqual(window.choice("preset"), target)
+        self.assertIn(target, qt_gui.config.favorite_presets())
+        self.assertEqual(combo.itemData(0), presets.STARTING_NAME)
+        self.assertEqual(combo.itemData(1), target)
+        self.assertEqual(combo.itemText(1), f"★ {target}")
+
+        window.favorite_preset_btn.click()
+        self.assertFalse(window.favorite_preset_btn.isChecked())
+        self.assertNotIn(target, qt_gui.config.favorite_presets())
+        self.assertEqual(window.choice("preset"), target)
+        self.assertEqual(combo.currentText(), target)
+
+    def test_send_displays_live_cut_travel_and_duration_estimate(self):
+        window = self.window
+        window.rebuild()
+        estimate = qt_gui.config.format_cut_estimate(window.job, include_paths=True)
+        self.assertTrue(estimate)
+        self.assertIn(estimate, window.summary.text())
 
 
 def model_layer_of(project, shape):

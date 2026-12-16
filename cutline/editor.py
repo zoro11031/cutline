@@ -553,6 +553,9 @@ class DesignWorkspace:
         for widget in (self.trace_next, self.review, self.cut_button):
             widget.add_css_class('suggested-action')
         self.view.add_bottom_bar(footer)
+        self.canvas.connect('resize', self._update_footer_compact)
+        if self.parent is not None:
+            self.parent.connect('notify::default-width', self._update_footer_compact)
         self.menu_bar = self.build_design_menus(shortcuts)
         header.pack_start(self.menu_bar)
         protect_settings_wheel(self.view)
@@ -1905,6 +1908,7 @@ class DesignWorkspace:
         command(images, 'Trace and Bleed…', 'trace-sticker', self.trace_sticker)
         command(images, 'Image Effects', 'image-effects', lambda: self.open_panel('effects'))
         help_menu = Gio.Menu()
+        command(help_menu, 'Command Palette…', 'command-palette', self.open_command_palette, '<Control>k')
         help_items = [
             ('Setup Guide', 'setup-guide', 'show_setup_guide'),
             (GLOSSARY_TITLE, 'glossary', 'show_glossary'),
@@ -1941,6 +1945,62 @@ class DesignWorkspace:
             return GLib.SOURCE_REMOVE
 
         GLib.idle_add(reveal)
+
+    def palette_commands(self):
+        from .command_palette import PaletteCommand
+
+        cmds = [
+            PaletteCommand('Open Properties', 'Panel', lambda: self.open_panel('properties'), '', 'cut fill line'),
+            PaletteCommand('Open Page Setup', 'Panel', self.open_page_setup, '', 'media mat registration marks'),
+            PaletteCommand('Open Transform', 'Panel', lambda: self.open_panel('transform'), '', 'scale rotate shear move'),
+            PaletteCommand('Open Offset', 'Panel', lambda: self.open_panel('offset'), '', 'outline inset contour'),
+            PaletteCommand('Open Replicate', 'Panel', lambda: self.open_panel('replicate'), '', 'grid copy mirror fill'),
+            PaletteCommand('Open Path Operations', 'Panel', lambda: self.open_panel('modify'), '', 'weld subtract boolean'),
+            PaletteCommand('Open Trace', 'Panel', lambda: self.open_panel('trace'), '', 'image sticker vectorize'),
+            PaletteCommand('Open Nest', 'Panel', lambda: self.open_panel('nesting'), '', 'pack layout arrange'),
+            PaletteCommand('Open Grid and Guides', 'Panel', lambda: self.open_panel('grid'), '', 'snap rulers'),
+            PaletteCommand('Review in Send', 'Workspace', lambda: self.send_workspace.emit('clicked'), 'Ctrl+F2', 'cut send'),
+            PaletteCommand('New Design', 'File', lambda: self.new_project(None), 'Ctrl+N', 'blank'),
+            PaletteCommand('Open…', 'File', lambda: self.open(None), 'Ctrl+O', 'load project'),
+            PaletteCommand('Save', 'File', lambda: self.save(None), 'Ctrl+S', 'write'),
+            PaletteCommand('Import…', 'File', lambda: self.import_vector(None), 'Ctrl+I', 'svg dxf pdf studio3'),
+            PaletteCommand('Library…', 'File', self.open_library, 'Ctrl+L', 'saved shapes'),
+            PaletteCommand('Export Print & Cut…', 'File', self.export_stickers, '', 'pdf zip sticker'),
+            PaletteCommand('Export Studio3 File…', 'File', self.export_studio3, '', 'silhouette'),
+            PaletteCommand('Place Image…', 'Image', self.place_sticker, '', 'png jpg photo'),
+            PaletteCommand('Trace and Bleed…', 'Image', self.trace_sticker, '', 'sticker outline'),
+            PaletteCommand('Add or Edit Text…', 'Object', self.text_dialog, '', 'type font'),
+            PaletteCommand('Group', 'Object', self.group_selected, 'Ctrl+G', ''),
+            PaletteCommand('Ungroup', 'Object', lambda: self.group_selected(release=True), 'Ctrl+Shift+G', ''),
+            PaletteCommand('Duplicate', 'Edit', lambda: self.duplicate_shape(None), 'Ctrl+D', 'copy'),
+            PaletteCommand('Convert to Path', 'Path', lambda: self.convert_selection(False), '', 'outline'),
+            PaletteCommand('Simplify', 'Path', lambda: self.convert_selection(True), 'Ctrl+J', 'reduce points'),
+            PaletteCommand('Fit to Page', 'View', self.canvas.fit_page, 'Ctrl+0', 'zoom'),
+            PaletteCommand('Fit to Mat', 'View', self.canvas.fit_mat, 'Ctrl+Alt+0', 'zoom'),
+            PaletteCommand('Fit to Selection', 'View', self.canvas.fit_selection, 'Ctrl+Shift+0', 'zoom'),
+            PaletteCommand('Page Focus', 'View', self.toggle_page_focus, 'Ctrl+Shift+P', 'mat'),
+            PaletteCommand('Show or Hide Panels', 'View', self.toggle_panels, 'F9', 'fullscreen'),
+            PaletteCommand('Switch Units to Millimeters (mm)', 'View', lambda: self.set_unit('mm'), '', 'metric'),
+            PaletteCommand('Switch Units to Inches (in)', 'View', lambda: self.set_unit('in'), '', 'imperial'),
+        ]
+        for op in (*editor_model.PATH_OPERATIONS, 'Detach Lines'):
+            cmds.append(PaletteCommand(op, 'Path', lambda name=op: self.modify_shapes(name), '', 'boolean modify'))
+        for shape_name in design_tools.BASIC_SHAPES:
+            cmds.append(PaletteCommand(
+                f'Add {shape_name}', 'Shape',
+                lambda n=shape_name: self.commit(
+                    self.project.shapes + (design_tools.basic_shape(n, self.project.width, self.project.height),),
+                    (len(self.project.shapes),),
+                ),
+                '', 'basic shape insert',
+            ))
+        return cmds
+
+    def open_command_palette(self):
+        from .gtk_controls import show_command_palette
+
+        self.command_palette_parts = show_command_palette(self.parent, self.palette_commands())
+        return self.command_palette_parts
 
     def toggle_panels(self):
         show = not self.tool.get_visible()
@@ -3273,7 +3333,7 @@ class DesignWorkspace:
         )
         self.tool_hint.set_label(hint)
         point_edit = self.active_tool == 'Point Edit'
-        self.tool_hint.set_visible(True)
+        self._update_footer_compact()
         self.point_menu.set_visible(point_edit)
         chosen = point_edit and obj is not None and self.active_node(obj) is not None
         for index, action in enumerate(path_edit.POINT_ACTIONS):
@@ -3282,6 +3342,15 @@ class DesignWorkspace:
             self.menu_actions.lookup_action(f'point-action-{index}').set_enabled(enabled)
         self.status.set_tooltip_text(hint)
         self.tool_hint.set_tooltip_text(f'{tool.tooltip}\n{hint}' if hint != tool.hint else tool.tooltip)
+
+    def _update_footer_compact(self, *_args):
+        if not hasattr(self, 'tool_hint') or not hasattr(self, 'status'):
+            return
+        width = (self.parent.get_width() if self.parent is not None else 0) or self.view.get_width()
+        point_edit = self.active_tool == 'Point Edit'
+        compact = 0 < width < 1040 and not point_edit
+        self.tool_hint.set_visible(not compact)
+        self.status.set_xalign(0 if compact else 1)
 
     def selection_presentation(self, picker, *_args):
         focused = self.parent.get_focus()
@@ -3453,7 +3522,7 @@ class DesignWorkspace:
         self.menu_actions.lookup_action('toggle-lock').set_enabled(bool(indices))
         for btn in (self.duplicate, self.remove, self.duplicate_ribbon_button, self.delete_ribbon_button):
             btn.set_sensitive(bool(indices))
-        for name in ('cut', 'copy', 'duplicate', 'delete'):
+        for name in ('cut', 'copy', 'duplicate', 'delete', 'front', 'back', 'convert', 'detach-lines'):
             self.menu_actions.lookup_action(name).set_enabled(bool(indices))
         for name in ('paste', 'paste-front'):
             self.menu_actions.lookup_action(name).set_enabled(bool(self.clipboard))
@@ -3464,7 +3533,10 @@ class DesignWorkspace:
         can_group = (len(indices) >= 2 and
                      (shapes[indices[0]].group is None or len({shapes[i].group for i in indices}) > 1))
         self.group_button.set_sensitive(can_group)
-        self.ungroup_button.set_sensitive(any(shapes[i].group is not None for i in indices))
+        self.menu_actions.lookup_action('group').set_enabled(can_group)
+        can_ungroup = any(shapes[i].group is not None for i in indices)
+        self.ungroup_button.set_sensitive(can_ungroup)
+        self.menu_actions.lookup_action('ungroup').set_enabled(can_ungroup)
         units = len(editor_model.selected_units(shapes, indices))
         any_grouped = any(shapes[i].group is not None for i in indices)
         show_selection_bar = units > 1 or any_grouped or can_trace or bool(obj and obj.text) or len(indices) >= 2
@@ -3500,8 +3572,12 @@ class DesignWorkspace:
             ribbon_align = self.ribbon_align_buttons[option]
             ribbon_align.set_sensitive(sensitive)
             ribbon_align.set_tooltip_text(tip)
-        self.forward.set_sensitive(bool(indices) and indices[-1] + 1 < len(shapes))
-        self.backward.set_sensitive(bool(indices) and indices[0] > 0)
+        can_forward = bool(indices) and indices[-1] + 1 < len(shapes)
+        can_backward = bool(indices) and indices[0] > 0
+        self.forward.set_sensitive(can_forward)
+        self.backward.set_sensitive(can_backward)
+        self.menu_actions.lookup_action('forward').set_enabled(can_forward)
+        self.menu_actions.lookup_action('backward').set_enabled(can_backward)
         self.loading = False
         self.refresh_measurement()
         self.refresh_context_fields()
@@ -3856,8 +3932,39 @@ class DesignWorkspace:
         if key == Gdk.KEY_space:
             self.release_pan()
 
+    def shape_at(self, x, y, scale):
+        for index in reversed(range(len(self.project.shapes))):
+            shape = self.project.shapes[index]
+            if editor_model.shown(self.project, shape) and editor_model.hit(shape, (x, y), 5 / scale):
+                return index
+        return None
+
     def pick_polygon_point(self, gesture, presses, x, y):
-        if self.space_pan or self.active_tool not in ('Polygon', 'Curve'):
+        if self.space_pan:
+            return
+        if self.active_tool == 'Select':
+            if presses == 2:
+                left, top, scale = self.canvas.viewport(self.canvas.get_width(), self.canvas.get_height())
+                index = self.shape_at((x - left) / scale, (y - top) / scale, scale)
+                if index is not None:
+                    shape = self.project.shapes[index]
+                    if shape.text:
+                        self.cancel_drag()
+                        self.set_selection((index,))
+                        self.text_dialog()
+                    elif path_edit.editable(shape) or shape.kind in editor_model.POINT_EDIT_KINDS:
+                        self.cancel_drag()
+                        self.set_selection((index,))
+                        self.tool.set_selected(self.tools.index('Point Edit'))
+            return
+        if self.active_tool == 'Point Edit':
+            if presses == 2:
+                left, top, scale = self.canvas.viewport(self.canvas.get_width(), self.canvas.get_height())
+                if self.shape_at((x - left) / scale, (y - top) / scale, scale) is None:
+                    self.cancel_drag()
+                    self.tool.set_selected(self.tools.index('Select'))
+            return
+        if self.active_tool not in ('Polygon', 'Curve'):
             return
         self.canvas.grab_focus()
         left, top, scale = self.canvas.viewport(self.canvas.get_width(), self.canvas.get_height())
@@ -4340,31 +4447,83 @@ class DesignWorkspace:
             return self.selected_node[1]
         return None
 
-    def point_context(self, _gesture, _count, x, y):
-        if self.active_tool != 'Point Edit':
-            return
+    def build_canvas_context_menu(self):
+        menu = Gio.Menu()
+        clipboard_section = Gio.Menu()
+        for label, action in (
+                ('Cut', 'cut'),
+                ('Copy', 'copy'),
+                ('Paste', 'paste'),
+                ('Paste in Front', 'paste-front'),
+                ('Duplicate', 'duplicate'),
+                ('Delete', 'delete'),
+        ):
+            clipboard_section.append(label, f'design.{action}')
+        menu.append_section(None, clipboard_section)
+
+        object_section = Gio.Menu()
+        object_section.append('Group', 'design.group')
+        object_section.append('Ungroup', 'design.ungroup')
+        arrange = Gio.Menu()
+        for label, action in (
+                ('Bring to Front', 'front'),
+                ('Bring Forward', 'forward'),
+                ('Send Backward', 'backward'),
+                ('Send to Back', 'back'),
+        ):
+            arrange.append(label, f'design.{action}')
+        object_section.append_submenu('Arrange', arrange)
+        object_section.append('Lock / Unlock', 'design.toggle-lock')
+        object_section.append('Convert to Path', 'design.convert')
+        object_section.append('Detach Lines', 'design.detach-lines')
         indices = self.selected_indices()
-        if len(indices) != 1:
-            return
-        shape = self.project.shapes[indices[0]]
-        if not path_edit.editable(shape):
-            return
+        if len(indices) == 1 and self.project.shapes[indices[0]].text:
+            object_section.append('Edit Text…', 'design.text')
+        menu.append_section(None, object_section)
+        return menu
+
+    def open_canvas_context(self, x, y):
         left, top, scale = self.canvas.viewport(self.canvas.get_width(), self.canvas.get_height())
-        point = ((x - left) / scale, (y - top) / scale)
-        outline = path_edit.nodes(shape)
-        distance, _, index, _ = path_edit.nearest_node(outline, point, handle_indices=())
-        if distance > 7 / scale:
-            return
-        self.selected_node = (shape, index)
-        self.refresh_tool_hint()
-        self.canvas.queue_draw()
+        hit_index = self.shape_at((x - left) / scale, (y - top) / scale, scale)
+        if hit_index is not None and hit_index not in self.selected_indices():
+            self.set_selection(tuple(sorted(editor_model.group_members(self.project.shapes, hit_index))))
+        previous = getattr(self, '_canvas_context_menu', None)
+        if previous is not None and previous.get_parent() is self.canvas:
+            previous.popdown()
         anchor = Gdk.Rectangle()
         anchor.x, anchor.y, anchor.width, anchor.height = int(x), int(y), 1, 1
-        menu = Gtk.PopoverMenu.new_from_model(self.point_menu_items)
+        menu = Gtk.PopoverMenu.new_from_model(self.build_canvas_context_menu())
         menu.set_parent(self.canvas)
         menu.set_pointing_to(anchor)
+        menu.set_has_arrow(False)
         menu.connect('closed', lambda widget: widget.unparent())
+        self._canvas_context_menu = menu
         menu.popup()
+        return menu
+
+    def point_context(self, _gesture, _count, x, y):
+        if self.active_tool == 'Point Edit':
+            indices = self.selected_indices()
+            if len(indices) == 1:
+                shape = self.project.shapes[indices[0]]
+                if path_edit.editable(shape):
+                    left, top, scale = self.canvas.viewport(self.canvas.get_width(), self.canvas.get_height())
+                    point = ((x - left) / scale, (y - top) / scale)
+                    outline = path_edit.nodes(shape)
+                    distance, _, index, _ = path_edit.nearest_node(outline, point, handle_indices=())
+                    if distance <= 7 / scale:
+                        self.selected_node = (shape, index)
+                        self.refresh_tool_hint()
+                        self.canvas.queue_draw()
+                        anchor = Gdk.Rectangle()
+                        anchor.x, anchor.y, anchor.width, anchor.height = int(x), int(y), 1, 1
+                        menu = Gtk.PopoverMenu.new_from_model(self.point_menu_items)
+                        menu.set_parent(self.canvas)
+                        menu.set_pointing_to(anchor)
+                        menu.connect('closed', lambda widget: widget.unparent())
+                        menu.popup()
+                        return
+        self.open_canvas_context(x, y)
 
     def point_action(self, action):
         if self.active_tool != 'Point Edit' or self.drag is not None:

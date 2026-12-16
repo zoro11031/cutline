@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QApplication,
                                QListWidgetItem, QMenu, QMessageBox, QPlainTextEdit, QScrollArea, QSizePolicy, QSpinBox, QSplitter,
                                QStackedWidget, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QToolButton, QVBoxLayout, QWidget)
 
-from . import (config, design_text, design_tools, editor_model as model, geometry, graphtec, importer, path_edit, perforation, pixscan, presets, regmarks,
+from . import (canvas_hud, config, design_text, design_tools, editor_model as model, geometry, graphtec, importer, path_edit, perforation, pixscan, presets, regmarks,
                transforms,
                sticker_assets,
                sticker_print, sticker_trace, twomf)
@@ -550,6 +550,7 @@ class Canvas(SheetView):
         self.rotation_center = None  # Studio's center of rotation (O), in page mm
         self.guide_drag = None       # (guide index or None for a new one, "h" or "v")
         self.guide_preview = None    # (orient, position) while a guide is dragged
+        self.snap_guides = ((), ())  # (vertical, horizontal) smart-snap alignment segments
         self.last_selected = None
         self.trace_area = None       # (left, top, right, bottom) in 0..1 of the selected image
         self.tracing_area = False
@@ -576,35 +577,117 @@ class Canvas(SheetView):
         tool = self.design.tool.currentData()
         if tool == "Point Edit":
             self.paint_nodes(painter)
+        elif tool == "Select" and self.edit != "marquee":
+            handle = self.rotation_handle()
+            if handle is not None:
+                scale = self.transform().m11()
+                outline = (model.selection_color(self.design.project, self.design.selection())
+                           or accent_color(self.palette()).name())
+                painter.save()
+                painter.setPen(pen(outline, 1.3 / scale, dashed=True))
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.drawRect(rect(handle.box))
+                half = 3.5 / scale
+                painter.setPen(pen(outline, 1.3 / scale))
+                painter.setBrush(QColor("white"))
+                for x, y in (*handle.corners(), *handle.sides()):
+                    painter.drawRect(QRectF(x - half, y - half, 2 * half, 2 * half))
+                self.paint_rotation(painter, self.rotation or handle, scale, outline)
+                radius = self.radius_handle()
+                if radius:
+                    painter.setPen(pen("#be1e2d", 1.2 / scale))
+                    painter.setBrush(QColor("#e0313f"))
+                    painter.drawEllipse(QPointF(*radius), 3.2 / scale, 3.2 / scale)
+                painter.restore()
+        self.paint_hud(painter)
+
+    def paint_snap_guides(self, painter):
+        """Crisp alignment guide lines shown while smart snapping locks a move."""
+        vertical, horizontal = self.snap_guides
+        if not vertical and not horizontal:
             return
-        if tool != "Select" or self.edit == "marquee":
-            return
-        handle = self.rotation_handle()
-        if handle is None:
-            return
-        scale = self.transform().m11()
-        outline = (model.selection_color(self.design.project, self.design.selection())
-                   or accent_color(self.palette()).name())
+        scale = max(0.02, self.transform().m11())
+        overshoot = 4.0 / scale
         painter.save()
-        painter.setPen(pen(outline, 1.3 / scale, dashed=True))
-        painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.drawRect(rect(handle.box))
-        half = 3.5 / scale
-        painter.setPen(pen(outline, 1.3 / scale))
-        painter.setBrush(QColor("white"))
-        for x, y in (*handle.corners(), *handle.sides()):
-            painter.drawRect(QRectF(x - half, y - half, 2 * half, 2 * half))
-        self.paint_rotation(painter, self.rotation or handle, scale, outline)
-        radius = self.radius_handle()
-        if radius:
-            painter.setPen(pen("#be1e2d", 1.2 / scale))
-            painter.setBrush(QColor("#e0313f"))
-            painter.drawEllipse(QPointF(*radius), 3.2 / scale, 3.2 / scale)
+        guide_pen = pen("#d63384", 1.15 / scale, dashed=True)
+        guide_pen.setDashPattern([4.0, 2.5])
+        painter.setPen(guide_pen)
+        for x, y1, y2 in vertical:
+            painter.drawLine(QPointF(x, y1 - overshoot), QPointF(x, y2 + overshoot))
+        for y, x1, x2 in horizontal:
+            painter.drawLine(QPointF(x1 - overshoot, y), QPointF(x2 + overshoot, y))
+        painter.restore()
+
+    def hud_text_and_anchor(self):
+        """Return (label, scene_anchor) for the live drag HUD, or None when idle."""
+        if not self.dragging or self.draft is None:
+            return None
+        unit = self.design.unit
+        base = self.design.history.current.shapes
+        if self.edit == "move" and self.active:
+            dx = self.draft[self.active[0]].x - base[self.active[0]].x
+            dy = self.draft[self.active[0]].y - base[self.active[0]].y
+            text = canvas_hud.format_delta(dx, dy, unit)
+            box = model.bounds(self.draft[i] for i in self.active)
+            fallback = QPointF(box.x2, box.y)
+        elif self.edit in ("scale", "stretch") and self.active:
+            box = model.bounds(self.draft[i] for i in self.active)
+            text = canvas_hud.format_size(box.w, box.h, unit)
+            fallback = QPointF(box.x2, box.y)
+        elif self.edit == "rotate":
+            text = canvas_hud.format_angle(self.angle)
+            fallback = QPointF(*self.rotation.center) if self.rotation else QPointF(0, 0)
+        elif self.edit == "radius" and self.active:
+            shape = self.draft[self.active[0]]
+            text = canvas_hud.format_radius(shape.radius, unit)
+            fallback = QPointF(shape.x + shape.radius, shape.y)
+        elif self.edit == "draw" and len(self.draft) > len(base):
+            box = model.bounds((self.draft[-1],))
+            text = canvas_hud.format_size(box.w, box.h, unit)
+            fallback = QPointF(box.x2, box.y)
+        else:
+            return None
+        return text, (self.pointer if self.pointer is not None else fallback)
+
+    def paint_hud(self, painter):
+        """Draw the high-contrast rounded precision HUD pill during interactive drags."""
+        hud = self.hud_text_and_anchor()
+        if hud is None:
+            return
+        text, scene_anchor = hud
+        painter.save()
+        painter.resetTransform()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        font = QFont(painter.font())
+        font.setPointSizeF(max(9.0, font.pointSizeF() * 0.92))
+        font.setWeight(QFont.Weight.DemiBold)
+        painter.setFont(font)
+        metrics = painter.fontMetrics()
+        pad_x, pad_y = 9, 4
+        pill_w = metrics.horizontalAdvance(text) + 2 * pad_x
+        pill_h = metrics.height() + 2 * pad_y
+        view = self.viewport().rect()
+        anchor = self.mapFromScene(scene_anchor)
+        band = self.RULER_BAND if self.design.rulers.isChecked() else 0
+        px, py = canvas_hud.hud_position(anchor.x(), anchor.y(), pill_w, pill_h,
+                                         view.width(), view.height(),
+                                         inset_left=band, inset_top=band)
+        dark = self.palette().window().color().lightnessF() <= 0.5
+        bg = QColor(34, 40, 49, 240) if dark else QColor(28, 33, 40, 236)
+        border = QColor(255, 255, 255, 78) if dark else QColor(255, 255, 255, 38)
+        ink = QColor(245, 247, 250)
+        pill = QRectF(px, py, pill_w, pill_h)
+        painter.setPen(QPen(border, 1.0))
+        painter.setBrush(bg)
+        painter.drawRoundedRect(pill, 6.0, 6.0)
+        painter.setPen(ink)
+        painter.drawText(pill, Qt.AlignmentFlag.AlignCenter, text)
         painter.restore()
 
     def paint_guides(self, painter):
-        """Center of rotation, crosshairs and edge rulers, over everything else."""
+        """Center of rotation, crosshairs, smart-snap guides and edge rulers."""
         scale = self.transform().m11()
+        self.paint_snap_guides(painter)
         if self.guide_preview is not None:
             orient, position = self.guide_preview
             project = self.design.project
@@ -1315,6 +1398,7 @@ class Canvas(SheetView):
     def update_drag(self, point, *, snap=False, alt=False):
         base = self.design.history.current.shapes
         delta = point - self.start
+        self.snap_guides = ((), ())
         if self.edit == "center":
             self.rotation_center = self.point(point)
             self.viewport().update()
@@ -1360,8 +1444,18 @@ class Canvas(SheetView):
             dx, dy = x - anchor.x, y - anchor.y
             if self.design.smart_snap.isChecked():
                 project = self.design.project
-                dx, dy = model.snap_move(base, self.active, dx, dy, project.width, project.height, self.px(6),
-                                         hidden=model.hidden_layers(project))
+                hidden = model.hidden_layers(project)
+                moving = model.bounds(base[i] for i in self.active)
+                shifted = geometry.Rect(moving.x + dx, moving.y + dy, moving.w, moving.h)
+                others = [model.bounds((shape,)) for i, shape in enumerate(base)
+                          if shape.visible and shape.layer.strip() not in hidden and i not in self.active]
+                snapped = canvas_hud.smart_snap_guides(
+                    shifted, others, self.px(6),
+                    page_size=(project.width, project.height),
+                )
+                dx += snapped.dx
+                dy += snapped.dy
+                self.snap_guides = (snapped.vertical, snapped.horizontal)
             self.draft = model.move(base, self.active, dx, dy)
         elif self.edit == "marquee":
             self.marquee = QRectF(self.start, point).normalized()
@@ -1599,6 +1693,7 @@ class Canvas(SheetView):
         self.rotation, self.angle = None, 0
         self.scale_anchor = None
         self.start = self.edit = self.anchor = self.marquee = self.draft = self.knife = None
+        self.snap_guides = ((), ())
         self.node_drag = None
         self.dragging = False
         self.freehand.clear()
@@ -3838,6 +3933,8 @@ class Design(QWidget):
         edit.addSeparator()
         self.duplicate_action = command(edit, "Duplicate", self.duplicate, "Ctrl+D", canvas=True)
         self.delete_action = command(edit, "Delete", self.delete, "Delete", canvas=True)
+        edit.addSeparator()
+        command(edit, "Command Palette…", self.open_command_palette, "Ctrl+K")
 
         view = self.menu_bar.addMenu("&View")
         zoom = view.addMenu("Zoom")
@@ -5217,6 +5314,64 @@ class Design(QWidget):
         if not self.loading:
             self.refresh_selection()  # the Text section follows the Text tool
         self.canvas.redraw()
+
+    def palette_commands(self):
+        from .command_palette import PaletteCommand
+
+        cmds = [
+            PaletteCommand("Open Properties", "Panel", lambda: self.dock.open("properties"), "", "cut fill line"),
+            PaletteCommand("Open Page Setup", "Panel", self.open_page_setup, "", "media mat registration marks"),
+            PaletteCommand("Open Transform", "Panel", lambda: self.dock.open("transform"), "", "scale rotate shear move"),
+            PaletteCommand("Open Offset", "Panel", lambda: self.dock.open("offset"), "", "outline inset contour"),
+            PaletteCommand("Open Replicate", "Panel", lambda: self.dock.open("replicate"), "", "grid copy mirror fill"),
+            PaletteCommand("Open Path Operations", "Panel", lambda: self.dock.open("modify"), "", "weld subtract boolean"),
+            PaletteCommand("Open Trace", "Panel", lambda: self.dock.open("trace"), "", "image sticker vectorize"),
+            PaletteCommand("Open Nest", "Panel", lambda: self.dock.open("nesting"), "", "pack layout arrange"),
+            PaletteCommand("Open Grid and Guides", "Panel", lambda: self.dock.open("grid"), "", "snap rulers"),
+            PaletteCommand("Review in Send", "Workspace", self.review_all, "Ctrl+F2", "cut send"),
+            PaletteCommand("New Design", "File", self.new_document, "Ctrl+N", "blank"),
+            PaletteCommand("Open…", "File", self.open_file, "Ctrl+O", "load project"),
+            PaletteCommand("Save", "File", self.save, "Ctrl+S", "write"),
+            PaletteCommand("Import…", "File", self.import_artwork, "Ctrl+I", "svg dxf pdf studio3"),
+            PaletteCommand("Library…", "File", self.open_library, "Ctrl+L", "saved shapes"),
+            PaletteCommand("Export Print & Cut…", "File", self.export_stickers, "", "pdf zip sticker"),
+            PaletteCommand("Export Studio3 File…", "File", self.export_studio3, "", "silhouette"),
+            PaletteCommand("Place Image…", "Image", self.place_sticker, "", "png jpg photo"),
+            PaletteCommand("Trace and Bleed…", "Image", self.trace_sticker, "", "sticker outline"),
+            PaletteCommand("Add or Edit Text…", "Object", self.text_dialog, "", "type font"),
+            PaletteCommand("Group", "Object", self.group, "Ctrl+G", ""),
+            PaletteCommand("Ungroup", "Object", lambda: self.group(release=True), "Ctrl+Shift+G", ""),
+            PaletteCommand("Duplicate", "Edit", self.duplicate, "Ctrl+D", "copy"),
+            PaletteCommand("Convert to Path", "Path", lambda: self.convert_selection(False), "", "outline"),
+            PaletteCommand("Simplify", "Path", lambda: self.convert_selection(True), "Ctrl+J", "reduce points"),
+            PaletteCommand("Fit to Page", "View", self.canvas.fit_page, "Ctrl+0", "zoom"),
+            PaletteCommand("Fit to Mat", "View", self.canvas.fit_mat, "Ctrl+Alt+0", "zoom"),
+            PaletteCommand("Fit to Selection", "View", self.canvas.fit_selection, "Ctrl+Shift+0", "zoom"),
+            PaletteCommand("Page Focus", "View", self.toggle_page_focus, "Ctrl+Shift+P", "mat"),
+            PaletteCommand("Show or Hide Panels", "View", self.toggle_panels, "F9", "fullscreen"),
+            PaletteCommand("Switch Units to Millimeters (mm)", "View", lambda: self.set_unit("mm"), "", "metric"),
+            PaletteCommand("Switch Units to Inches (in)", "View", lambda: self.set_unit("in"), "", "imperial"),
+        ]
+        for op in (*model.PATH_OPERATIONS, "Detach Lines"):
+            cmds.append(PaletteCommand(op, "Path", lambda name=op: self.modify_shapes(name), "", "boolean modify"))
+        for shape_name in design_tools.BASIC_SHAPES:
+            cmds.append(PaletteCommand(
+                f"Add {shape_name}", "Shape",
+                lambda n=shape_name: self.commit_shapes(
+                    (*self.project.shapes, design_tools.basic_shape(n, self.project.width, self.project.height)),
+                    (len(self.project.shapes),),
+                ),
+                "", "basic shape insert",
+            ))
+        return cmds
+
+    def open_command_palette(self):
+        from .qt_controls import CommandPaletteDialog
+
+        dialog = CommandPaletteDialog(self, self.palette_commands())
+        self.command_palette_dialog = dialog
+        dialog.exec()
+        return dialog
 
     def undo(self):
         self.finish_text()

@@ -409,7 +409,7 @@ class Window(QMainWindow):
             file_error=bool(self.bundle) and bool(self.bundle_row_error))
         cutter = self.controls["cutter"].currentText() if self.detected.currentData() else ""
         grouped = self.artwork is not None and getattr(self, "rendered_group_mode", "simple") != "simple"
-        cut = send_sections.cut_summary(cutter, material=self.controls["preset"].currentText(),
+        cut = send_sections.cut_summary(cutter, material=self.choice("preset") or self.controls["preset"].currentText(),
                                         passes=self.blade["passes"].value(),
                                         groups=len(self.group_assignments()) if grouped else None,
                                         missing=len(self.group_missing) if grouped else 0)
@@ -466,6 +466,8 @@ class Window(QMainWindow):
         self.cutter_menu = self.menu_bar.addMenu("&Cutter")
         self.fill_cutter_menu(self.cutter_menu)
         help_menu = self.menu_bar.addMenu("&Help")
+        command(help_menu, "Command Palette…", self.open_command_palette, "Ctrl+K")
+        help_menu.addSeparator()
         command(help_menu, "Setup Guide", self.show_setup_guide)
         command(help_menu, GLOSSARY_TITLE, self.show_glossary)
         command(help_menu, "Troubleshoot a Cut…", self.troubleshoot_cut)
@@ -475,6 +477,51 @@ class Window(QMainWindow):
             command(help_menu, "USB Access…", self.setup_usb_access)
         if self.can_update_windows:
             command(help_menu, "Check for Updates…", self.check_for_updates)
+
+    def palette_commands(self):
+        from .command_palette import PaletteCommand
+
+        cmds = [
+            PaletteCommand("Switch to Design", "Workspace", self.open_design, "Ctrl+F1", "editor draw"),
+            PaletteCommand("Open Layout", "Send", lambda: self.tabs.setCurrentIndex(self.tab("Layout")), "Ctrl+1", "sheet card"),
+            PaletteCommand("Open Printed Sheet", "Send", lambda: self.tabs.setCurrentIndex(self.tab("Sheet")), "Ctrl+2", "pdf marks"),
+            PaletteCommand("Open Cut Job", "Send", lambda: self.tabs.setCurrentIndex(self.tab("Send")), "Ctrl+3", "material force speed"),
+            PaletteCommand("Open File…", "File", self.open_any, "Ctrl+O", "svg dxf pdf zip 2mf"),
+            PaletteCommand("Open Print File…", "File", self.choose_pdf, "Ctrl+Shift+O", "pdf sheet"),
+            PaletteCommand("Check PDF Marks", "Printed Sheet", self.check_pdf, "", "registration align"),
+            PaletteCommand("Toggle Tool Path", "View", lambda: self.tool_path_button.click(), "", "preview animation"),
+            PaletteCommand("Dial In a Material…", "Cutter", self.open_material_guide, "", "test pass stock"),
+            PaletteCommand("Calibrate Cutter…", "Cutter", self.open_machine_calibration, "", "offset distance"),
+            PaletteCommand("Refresh Cutters", "Cutter", self.refresh_cutters, "", "usb bluetooth"),
+            PaletteCommand("Check Cutter Status", "Cutter", self.check_status, "", "connection"),
+            PaletteCommand("Test Registration", "Cutter", self.test_marks, "", "scan marks"),
+            PaletteCommand("Corner Test Cut…", "Cutter", lambda: self.send(corner=True), "", "test"),
+            PaletteCommand("Send to Cutter", "Cutter", self.send, "", "cut job"),
+            PaletteCommand("Setup Guide", "Help", self.show_setup_guide, "", "getting started"),
+            PaletteCommand(GLOSSARY_TITLE, "Help", self.show_glossary, "", "terms settings"),
+            PaletteCommand("Troubleshoot a Cut…", "Help", self.troubleshoot_cut, "", "problem fix"),
+        ]
+        preset_combo = self.controls.get("preset")
+        if preset_combo is not None:
+            for i in range(preset_combo.count()):
+                name = preset_combo.itemData(i)
+                if name:
+                    cmds.append(PaletteCommand(
+                        f"Material: {name}", "Material",
+                        lambda n=name: (self.tabs.setCurrentIndex(self.tab("Send")), self.select("preset", n)),
+                        "", "preset stock",
+                    ))
+        return cmds
+
+    def open_command_palette(self):
+        if self.design is not None and self.workspaces.currentWidget() is self.design:
+            return self.design.open_command_palette()
+        from .qt_controls import CommandPaletteDialog
+
+        dialog = CommandPaletteDialog(self, self.palette_commands())
+        self.command_palette_dialog = dialog
+        dialog.exec()
+        return dialog
 
     def build_calibration_dialog(self):
         """Calibrate Cutter: Studio's offset and distance calibration, stored
@@ -871,8 +918,27 @@ class Window(QMainWindow):
         self.blade["holder"] = settings.holders(self.rebuild)
         self.tool_picker = settings.choice("Blade", (), changed=self.change_tool_selection)
         self.tool_picker.setToolTip("Choose the blade installed in this holder if detection is wrong.")
-        self.choose(settings, "preset", "Material", sorted(presets.all_presets()), config.DEFAULT_PRESET,
-                    self.load_preset)
+        preset_combo = QComboBox()
+        preset_combo.setMinimumContentsLength(11)
+        preset_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        set_choices(preset_combo, dict(config.ordered_preset_choices(presets.all_presets())), config.DEFAULT_PRESET)
+        preset_combo.currentIndexChanged.connect(lambda: self.load_preset())
+        self.controls["preset"] = preset_combo
+        self.favorite_preset_btn = QToolButton()
+        self.favorite_preset_btn.setCheckable(True)
+        self.favorite_preset_btn.setProperty("role", "panelAction")
+        self.favorite_preset_btn.setFixedSize(28, 28)
+        self.favorite_preset_btn.setAccessibleName("Favorite material")
+        self.favorite_preset_btn.setToolTip("Pin this material near the top of the list")
+        self.favorite_preset_btn.setText("☆")
+        self.favorite_preset_btn.toggled.connect(self.toggle_preset_favorite)
+        material_row = QWidget()
+        material_layout = QHBoxLayout(material_row)
+        material_layout.setContentsMargins(0, 0, 0, 0)
+        material_layout.setSpacing(6)
+        material_layout.addWidget(preset_combo, 1)
+        material_layout.addWidget(self.favorite_preset_btn)
+        settings.addRow("Material", material_row)
         # One place to choose a material: where it comes from sits under the
         # choice, and saving the tuned values sits after the values.
         self.material_note = settings.note()
@@ -1131,7 +1197,7 @@ class Window(QMainWindow):
         layout, _ = send_sections.layout_summary(
             self.source_kind, self.source_name, sheet_name=getattr(grid, "sheet_name", ""),
             portrait=getattr(grid, "portrait", None), cards=getattr(grid, "count", 0) if grid is not None else 0)
-        name = self.controls["preset"].currentText()
+        name = self.choice("preset") or self.controls["preset"].currentText()
         preset = getattr(self, "materials", {}).get(name)
         tested = preset is not None and (preset.origin == "measured" or config.is_preset_tested(preset))
         return send_sections.setup_steps(
@@ -1486,6 +1552,10 @@ class Window(QMainWindow):
         measured = preset is not None and preset.origin == "measured"
         with self.editing():
             self.tested_preset_check.setChecked(config.is_preset_tested(preset))
+            is_fav = bool(name and name in config.favorite_presets())
+            self.favorite_preset_btn.setChecked(is_fav)
+            self.favorite_preset_btn.setText("★" if is_fav else "☆")
+        self.favorite_preset_btn.setEnabled(preset is not None and not self.settings_locked())
         self.tested_preset_check.setEnabled(preset is not None and not measured and not self.settings_locked())
         tip = ("Saved from Dial In a Material." if measured
                else "Stops the untested-material warning for this material.")
@@ -1507,6 +1577,16 @@ class Window(QMainWindow):
         if preset is None or preset.origin == "measured":
             return
         config.set_preset_tested(preset.name, self.tested_preset_check.isChecked())
+        self.update_material_details()
+
+    def toggle_preset_favorite(self):
+        if self.loading or self.settings_locked():
+            return
+        name = self.choice("preset")
+        if not name:
+            return
+        config.set_preset_favorite(name, self.favorite_preset_btn.isChecked())
+        self.refresh_preset_choices(name)
         self.update_material_details()
 
     def material_buttons(self):
@@ -1541,6 +1621,7 @@ class Window(QMainWindow):
             return
         if not restore:
             config.set_preset_tested(name, False)
+            config.set_preset_favorite(name, False)
         self.holder_state.forget(name)
         self.refresh_preset_choices()
         self.load_materials()
@@ -1579,8 +1660,8 @@ class Window(QMainWindow):
 
     def refresh_preset_choices(self, selected=None):
         catalog = presets.all_presets(self.choice("cutter"))
-        names = (presets.STARTING_NAME, *sorted(set(catalog) - {presets.STARTING_NAME}))
-        set_choices(self.controls["preset"], names, selected)
+        choices = dict(config.ordered_preset_choices(catalog))
+        set_choices(self.controls["preset"], choices, selected)
         if self.group_rows:
             self.change_group_mode()
 
@@ -2242,6 +2323,7 @@ class Window(QMainWindow):
             for c in self.material_buttons():
                 c.setEnabled(False)
             self.tested_preset_check.setEnabled(False)
+            self.favorite_preset_btn.setEnabled(False)
             return
         for c in self.blade.values():
             c.setEnabled(True)
@@ -2523,6 +2605,9 @@ class Window(QMainWindow):
                 passes = "pass" if current.settings.passes == 1 else "passes"
                 caption = f"{len(current.action_groups)} Send groups" if current.action_groups else (
                     f"{current.preset.name} · {current.settings.passes} {passes}")
+                estimate = config.format_cut_estimate(current, include_paths=True)
+                if estimate:
+                    caption = f"{caption} · {estimate}"
                 orientation = "portrait" if current.grid.portrait else "landscape"
                 ver_text = confirmation.verification_statement(current)
                 # What to do comes first; the verification detail last.
@@ -2749,8 +2834,14 @@ class Window(QMainWindow):
                 self.footer_status.setProperty("role", "warning" if reason else "body")
                 self.footer_status.style().unpolish(self.footer_status)
                 self.footer_status.style().polish(self.footer_status)
-                self.footer_status.setText((f"⚠ {reason}" if reason else "") or (
-                    send_sections.footer_summary(display_job)))
+                if reason:
+                    status_text = f"⚠ {reason}"
+                else:
+                    status_text = send_sections.footer_summary(display_job)
+                    estimate = config.format_cut_estimate(display_job)
+                    if estimate:
+                        status_text = f"{status_text} · {estimate}"
+                self.footer_status.setText(status_text)
 
     def confirm(self, title, prompt, *, confirm_label="Continue", destructive=False, details=None,
                 checkbox_label=None, on_checked=None):

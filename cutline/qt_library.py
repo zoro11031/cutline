@@ -7,7 +7,8 @@ from __future__ import annotations
 from pathlib import Path
 import zipfile
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt
+from PySide6.QtGui import QBrush, QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFileDialog, QHBoxLayout, QInputDialog, QLabel,
                                QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPushButton, QVBoxLayout)
 
@@ -15,6 +16,91 @@ from . import config, editor_model as model, library
 
 ALL = library.ALL_CATEGORIES
 describe = library.describe
+THUMBNAIL_SIZE = library.THUMBNAIL_SIZE
+
+
+def _valid_color(value: str) -> QColor | None:
+    if not value:
+        return None
+    color = QColor(value)
+    return color if color.isValid() else None
+
+
+def render_thumbnail_pixmap(data: library.ThumbnailData, size: int = THUMBNAIL_SIZE) -> QPixmap:
+    """Render normalized thumbnail geometry onto a subtle paper card QPixmap."""
+    pixmap = QPixmap(size, size)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+
+    card = QRectF(1.5, 1.5, size - 3.0, size - 3.0)
+    card_path = QPainterPath()
+    card_path.addRoundedRect(card, 5.0, 5.0)
+    painter.fillPath(card_path, QColor("#fafaf9"))
+    painter.setPen(QPen(QColor("#d6d3d1"), 1.0))
+    painter.drawPath(card_path)
+    painter.setClipPath(card_path)
+
+    if data.is_empty:
+        margin = max(8.0, size * 0.23)
+        box = QRectF(margin, margin, size - 2.0 * margin, size - 2.0 * margin)
+        painter.setPen(QPen(QColor("#cbd5e1"), 1.25, Qt.PenStyle.DashLine))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawRoundedRect(box, 3.0, 3.0)
+    else:
+        pad = 6.0
+        inner = max(1.0, size - 2.0 * pad)
+        for sticker in data.stickers:
+            sticker_pixmap = QPixmap()
+            if not (sticker_pixmap.loadFromData(sticker.png_bytes, "PNG") and not sticker_pixmap.isNull()):
+                continue
+            x = pad + sticker.x * inner
+            y = pad + sticker.y * inner
+            w = sticker.width * inner
+            h = sticker.height * inner
+            painter.save()
+            painter.translate(x + w / 2.0, y + h / 2.0)
+            if sticker.rotation:
+                painter.rotate(sticker.rotation)
+            if sticker.flip_x or sticker.flip_y:
+                painter.scale(-1.0 if sticker.flip_x else 1.0, -1.0 if sticker.flip_y else 1.0)
+            painter.drawPixmap(QRectF(-w / 2.0, -h / 2.0, w, h), sticker_pixmap, QRectF(sticker_pixmap.rect()))
+            painter.restore()
+
+        default_stroke = QColor(library.DEFAULT_THUMBNAIL_STROKE)
+        for path in data.paths:
+            if not path.points:
+                continue
+            stroke = _valid_color(path.stroke) or default_stroke
+            fill = _valid_color(path.fill) if path.closed else None
+            if len(path.points) == 1:
+                px = pad + path.points[0][0] * inner
+                py = pad + path.points[0][1] * inner
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(QBrush(stroke))
+                painter.drawEllipse(QPointF(px, py), 1.5, 1.5)
+                continue
+            qpath = QPainterPath()
+            qpath.moveTo(pad + path.points[0][0] * inner, pad + path.points[0][1] * inner)
+            for px, py in path.points[1:]:
+                qpath.lineTo(pad + px * inner, pad + py * inner)
+            if path.closed:
+                qpath.closeSubpath()
+            if fill is not None:
+                painter.fillPath(qpath, QBrush(fill))
+            pen = QPen(stroke, 1.25)
+            pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+            pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+            painter.strokePath(qpath, pen)
+
+    painter.end()
+    return pixmap
+
+
+def thumbnail_icon(entry: library.LibraryEntry, size: int = THUMBNAIL_SIZE) -> QIcon:
+    """Return a 48x48 QIcon thumbnail for a library entry."""
+    return QIcon(render_thumbnail_pixmap(library.thumbnail_data(entry), size))
 
 
 class LibraryDialog(QDialog):
@@ -40,6 +126,8 @@ class LibraryDialog(QDialog):
         layout.addLayout(filters)
         self.entries = QListWidget()
         self.entries.setAccessibleName("Designs")
+        self.entries.setIconSize(QSize(THUMBNAIL_SIZE, THUMBNAIL_SIZE))
+        self.entries.setSpacing(2)
         self.entries.itemSelectionChanged.connect(self.update_buttons)
         self.entries.itemDoubleClicked.connect(lambda _item: None if self.recycled.isChecked() else self.insert())
         layout.addWidget(self.entries, 1)
@@ -96,7 +184,7 @@ class LibraryDialog(QDialog):
                  and (not query or query in " ".join((entry.name, entry.category, *entry.tags)).lower())]
         self.entries.clear()
         for entry in shown:
-            item = QListWidgetItem(describe(entry))
+            item = QListWidgetItem(thumbnail_icon(entry), describe(entry))
             item.setData(Qt.ItemDataRole.UserRole, entry)
             item.setToolTip(str(entry.file_path))
             self.entries.addItem(item)

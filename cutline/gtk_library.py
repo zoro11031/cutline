@@ -4,15 +4,141 @@ category, and tag, with a Recycle Bin and a backup archive."""
 
 from __future__ import annotations
 
+from functools import lru_cache
+from io import BytesIO
+import math
 from pathlib import Path
 import zipfile
 
+import cairo
 from gi.repository import Adw, Gtk
 
 from . import editor_model as model, library
 
 ALL = library.ALL_CATEGORIES
 describe = library.describe
+THUMBNAIL_SIZE = library.THUMBNAIL_SIZE
+
+
+def _hex_rgb(value: str) -> tuple[float, float, float] | None:
+    if len(value) != 7 or not value.startswith('#'):
+        return None
+    try:
+        return (int(value[1:3], 16) / 255.0, int(value[3:5], 16) / 255.0, int(value[5:7], 16) / 255.0)
+    except ValueError:
+        return None
+
+
+_CARD_FILL_RGB = _hex_rgb('#fafaf9')
+_CARD_BORDER_RGB = _hex_rgb('#d6d3d1')
+_EMPTY_STROKE_RGB = _hex_rgb('#cbd5e1')
+_DEFAULT_STROKE_RGB = _hex_rgb(library.DEFAULT_THUMBNAIL_STROKE)
+
+
+def _rounded_rect(cr, x: float, y: float, w: float, h: float, radius: float) -> None:
+    r = min(radius, w / 2.0, h / 2.0)
+    cr.new_sub_path()
+    cr.arc(x + w - r, y + r, r, -math.pi / 2.0, 0.0)
+    cr.arc(x + w - r, y + h - r, r, 0.0, math.pi / 2.0)
+    cr.arc(x + r, y + h - r, r, math.pi / 2.0, math.pi)
+    cr.arc(x + r, y + r, r, math.pi, 1.5 * math.pi)
+    cr.close_path()
+
+
+@lru_cache(maxsize=64)
+def _sticker_surface(png_bytes: bytes):
+    try:
+        return cairo.ImageSurface.create_from_png(BytesIO(png_bytes))
+    except Exception:
+        return None
+
+
+def draw_thumbnail(cr, width: int, height: int, data: library.ThumbnailData) -> None:
+    """Draw normalized thumbnail geometry onto a subtle paper card via Cairo."""
+    size = min(width, height)
+    if size <= 0:
+        return
+    cr.save()
+    cr.translate((width - size) / 2.0, (height - size) / 2.0)
+
+    _rounded_rect(cr, 1.5, 1.5, size - 3.0, size - 3.0, 5.0)
+    cr.set_source_rgb(*_CARD_FILL_RGB)
+    cr.fill_preserve()
+    cr.set_source_rgb(*_CARD_BORDER_RGB)
+    cr.set_line_width(1.0)
+    cr.stroke()
+
+    _rounded_rect(cr, 1.5, 1.5, size - 3.0, size - 3.0, 5.0)
+    cr.clip()
+
+    if data.is_empty:
+        margin = max(8.0, size * 0.23)
+        _rounded_rect(cr, margin, margin, size - 2.0 * margin, size - 2.0 * margin, 3.0)
+        cr.set_source_rgb(*_EMPTY_STROKE_RGB)
+        cr.set_line_width(1.25)
+        cr.set_dash([3.0, 2.0])
+        cr.stroke()
+    else:
+        pad = 6.0
+        inner = max(1.0, size - 2.0 * pad)
+        for sticker in data.stickers:
+            surface = _sticker_surface(sticker.png_bytes)
+            if surface is None:
+                continue
+            sw, sh = surface.get_width(), surface.get_height()
+            w = sticker.width * inner
+            h = sticker.height * inner
+            if sw <= 0 or sh <= 0 or w <= 0 or h <= 0:
+                continue
+            x = pad + sticker.x * inner
+            y = pad + sticker.y * inner
+            cr.save()
+            cr.translate(x + w / 2.0, y + h / 2.0)
+            if sticker.rotation:
+                cr.rotate(math.radians(sticker.rotation))
+            if sticker.flip_x or sticker.flip_y:
+                cr.scale(-1.0 if sticker.flip_x else 1.0, -1.0 if sticker.flip_y else 1.0)
+            cr.scale(w / sw, h / sh)
+            cr.set_source_surface(surface, -sw / 2.0, -sh / 2.0)
+            cr.paint()
+            cr.restore()
+
+        cr.set_line_width(1.25)
+        cr.set_line_join(cairo.LINE_JOIN_ROUND)
+        cr.set_line_cap(cairo.LINE_CAP_ROUND)
+        for path in data.paths:
+            if not path.points:
+                continue
+            stroke = _hex_rgb(path.stroke) or _DEFAULT_STROKE_RGB
+            fill = _hex_rgb(path.fill) if path.closed else None
+            if len(path.points) == 1:
+                px = pad + path.points[0][0] * inner
+                py = pad + path.points[0][1] * inner
+                cr.new_path()
+                cr.arc(px, py, 1.5, 0.0, math.tau)
+                cr.set_source_rgb(*stroke)
+                cr.fill()
+                continue
+            cr.new_path()
+            cr.move_to(pad + path.points[0][0] * inner, pad + path.points[0][1] * inner)
+            for px, py in path.points[1:]:
+                cr.line_to(pad + px * inner, pad + py * inner)
+            if path.closed:
+                cr.close_path()
+            if fill is not None:
+                cr.set_source_rgb(*fill)
+                cr.fill_preserve()
+            cr.set_source_rgb(*stroke)
+            cr.stroke()
+
+    cr.restore()
+
+
+def _thumbnail_widget(entry: library.LibraryEntry) -> Gtk.DrawingArea:
+    data = library.thumbnail_data(entry)
+    area = Gtk.DrawingArea(content_width=THUMBNAIL_SIZE, content_height=THUMBNAIL_SIZE, valign=Gtk.Align.CENTER)
+    area.set_draw_func(lambda _area, cr, width, height, thumb=data: draw_thumbnail(cr, width, height, thumb))
+    return area
 
 
 class LibraryDialog:
@@ -97,9 +223,12 @@ class LibraryDialog:
                       and (not query or query in ' '.join((entry.name, entry.category, *entry.tags)).lower())]
         self.entries.remove_all()
         for entry in self.shown:
-            row = Gtk.Label(label=describe(entry), xalign=0, ellipsize=3, margin_top=6, margin_bottom=6,
-                            margin_start=6, tooltip_text=str(entry.file_path))
-            self.entries.append(row)
+            box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10,
+                          margin_top=4, margin_bottom=4, margin_start=6, margin_end=6,
+                          tooltip_text=str(entry.file_path))
+            box.append(_thumbnail_widget(entry))
+            box.append(Gtk.Label(label=describe(entry), xalign=0, ellipsize=3, hexpand=True, valign=Gtk.Align.CENTER))
+            self.entries.append(Gtk.ListBoxRow(child=box))
         if self.shown:
             self.empty.set_text('')
         elif in_bin:

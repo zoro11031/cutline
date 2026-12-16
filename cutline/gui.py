@@ -1387,6 +1387,7 @@ class Window(Adw.ApplicationWindow):
         hardware("Corner Test Cut…", "cutter-corner-test", lambda: self.on_cut(corner=True))
         hardware("Calibrate Cutter…", "cutter-calibration", self.open_machine_calibration)
         help_menu = Gio.Menu()
+        command(help_menu, "Command Palette…", "command-palette", self.open_command_palette, "<Control>k")
         command(help_menu, "Setup Guide", "setup-guide", self.show_setup_guide)
         command(help_menu, GLOSSARY_TITLE, "glossary", self.show_glossary)
         command(help_menu, "Troubleshoot a Cut…", "troubleshoot-cut", self.troubleshoot_cut)
@@ -1399,6 +1400,50 @@ class Window(Adw.ApplicationWindow):
                             ("_Cutter", cutter), ("_Help", help_menu)):
             menus.append_submenu(label, menu)
         return Gtk.PopoverMenuBar.new_from_model(menus)
+
+    def palette_commands(self):
+        from .command_palette import PaletteCommand
+
+        cmds = [
+            PaletteCommand("Switch to Design", "Workspace", self.on_edit_template, "Ctrl+F1", "editor draw"),
+            PaletteCommand("Open Layout", "Send", lambda: self.stack.set_visible_child_name("layout"), "Ctrl+1", "sheet card"),
+            PaletteCommand("Open Printed Sheet", "Send", lambda: self.stack.set_visible_child_name("sheet"), "Ctrl+2", "pdf marks"),
+            PaletteCommand("Open Cut Job", "Send", lambda: self.stack.set_visible_child_name("cut"), "Ctrl+3", "material force speed"),
+            PaletteCommand("Open File…", "File", self.on_open_any, "Ctrl+O", "svg dxf pdf zip 2mf"),
+            PaletteCommand("Open Print File…", "File", self.on_open_pdf, "Ctrl+Shift+O", "pdf sheet"),
+            PaletteCommand("Check PDF Marks", "Printed Sheet", self.on_check_pdf, "", "registration align"),
+            PaletteCommand("Toggle Tool Path", "View", lambda: self.tool_path_button.set_active(not self.tool_path_button.get_active()), "", "preview animation"),
+            PaletteCommand("Dial In a Material…", "Cutter", self.open_material_guide, "", "test pass stock"),
+            PaletteCommand("Calibrate Cutter…", "Cutter", self.open_machine_calibration, "", "offset distance"),
+            PaletteCommand("Refresh Cutters", "Cutter", self.on_refresh, "", "usb bluetooth"),
+            PaletteCommand("Check Cutter Status", "Cutter", self.on_check_status, "", "connection"),
+            PaletteCommand("Test Registration", "Cutter", self.on_test_marks, "", "scan marks"),
+            PaletteCommand("Corner Test Cut…", "Cutter", lambda: self.on_cut(corner=True), "", "test"),
+            PaletteCommand("Send to Cutter", "Cutter", self.on_cut, "", "cut job"),
+            PaletteCommand("Setup Guide", "Help", self.show_setup_guide, "", "getting started"),
+            PaletteCommand(GLOSSARY_TITLE, "Help", self.show_glossary, "", "terms settings"),
+            PaletteCommand("Troubleshoot a Cut…", "Help", self.troubleshoot_cut, "", "problem fix"),
+        ]
+        names = getattr(self, "_preset_names", None)
+        if names is None:
+            model = self.r_preset.get_model()
+            names = [model.get_string(i) for i in range(model.get_n_items())] if model is not None else []
+        for i, name in enumerate(names):
+            if name:
+                cmds.append(PaletteCommand(
+                    f"Material: {name}", "Material",
+                    lambda idx=i: (self.stack.set_visible_child_name("cut"), self.r_preset.set_selected(idx)),
+                    "", "preset stock",
+                ))
+        return cmds
+
+    def open_command_palette(self):
+        if self.design is not None and self.workspaces.get_visible_child_name() == "design":
+            return self.design.open_command_palette()
+        from .gtk_controls import show_command_palette
+
+        self.command_palette_parts = show_command_palette(self, self.palette_commands())
+        return self.command_palette_parts
 
     def restore_collapsed_sections(self):
         collapsed = send_sections.collapsed_from_settings(config.load_settings())
@@ -1661,8 +1706,13 @@ class Window(Adw.ApplicationWindow):
                 self.send_status.set_tooltip_text(status)
                 self.send_status.remove_css_class("warning")
             else:
-                status = (f"⚠ {reason}" if reason else "") or (
-                    send_sections.footer_summary(display_job))
+                if reason:
+                    status = f"⚠ {reason}"
+                else:
+                    status = send_sections.footer_summary(display_job)
+                    estimate = config.format_cut_estimate(display_job)
+                    if estimate:
+                        status = f"{status} · {estimate}"
                 self.send_status.set_label(status)
                 self.send_status.set_tooltip_text(status)
                 warned = bool(reason)
@@ -2548,13 +2598,19 @@ class Window(Adw.ApplicationWindow):
         self.tool_picker_choices = ("",)
         self.tool_picker_id = self.r_tool_selection.connect("notify::selected", self.on_tool_selection)
         group.add(self.r_tool_selection)
-        names = sorted(presets.all_presets(),
-                       key=lambda name: (name != presets.STARTING_NAME, name.lower()))
+        choices = config.ordered_preset_choices(presets.all_presets())
+        self._preset_names = [name for name, _ in choices]
+        labels = [label for _, label in choices]
         # Open on the material used last, when it still exists.
         last = config.load_settings().get("last_preset")
-        chosen = last if isinstance(last, str) and last in names else config.DEFAULT_PRESET
-        default = names.index(chosen) if chosen in names else 0
-        self.r_preset = _combo("Material", names, default)
+        chosen = last if isinstance(last, str) and last in self._preset_names else config.DEFAULT_PRESET
+        default = self._preset_names.index(chosen) if chosen in self._preset_names else 0
+        self.r_preset = _combo("Material", labels, default)
+        self.favorite_preset_btn = Gtk.ToggleButton(label="☆", valign=Gtk.Align.CENTER, css_classes=["flat"])
+        self.favorite_preset_btn.set_tooltip_text("Pin this material near the top of the list")
+        self.favorite_preset_btn.update_property([Gtk.AccessibleProperty.LABEL], ["Favorite material"])
+        self.favorite_preset_id = self.favorite_preset_btn.connect("toggled", self.on_toggle_preset_favorite)
+        self.r_preset.add_suffix(self.favorite_preset_btn)
         self.preset_changed_id = self.r_preset.connect("notify::selected", self.on_preset)
         group.add(self.r_preset)
         # Its own row, so a long provenance never truncates the material's name.
@@ -2739,6 +2795,10 @@ class Window(Adw.ApplicationWindow):
             self.on_changed()
 
     def _text(self, row):
+        if row is getattr(self, "r_preset", None) and hasattr(self, "_preset_names"):
+            idx = row.get_selected()
+            if 0 <= idx < len(self._preset_names):
+                return self._preset_names[idx]
         model = row.get_model()
         return model.get_string(row.get_selected())
 
@@ -3162,8 +3222,7 @@ class Window(Adw.ApplicationWindow):
             self.toast(str(error))
             p = presets.get(presets.STARTING_NAME, cutter)
         if p.name != name:
-            model = self.r_preset.get_model()
-            index = next(i for i in range(model.get_n_items()) if model.get_string(i) == p.name)
+            index = self._preset_names.index(p.name)
             with self.r_preset.handler_block(self.preset_changed_id):
                 self.r_preset.set_selected(index)
         self._on_select_material_preset()
@@ -3186,13 +3245,14 @@ class Window(Adw.ApplicationWindow):
 
     def refresh_preset_choices(self, name=None):
         name = name or self._text(self.r_preset)
-        names = sorted(presets.all_presets(self._text(self.r_cutter)),
-                       key=lambda name: (name != presets.STARTING_NAME, name.lower()))
-        if name not in names:
+        choices = config.ordered_preset_choices(presets.all_presets(self._text(self.r_cutter)))
+        self._preset_names = [preset_name for preset_name, _ in choices]
+        labels = [label for _, label in choices]
+        if name not in self._preset_names:
             name = config.DEFAULT_PRESET
         with self.r_preset.handler_block(self.preset_changed_id):
-            self.r_preset.set_model(Gtk.StringList.new(names))
-            self.r_preset.set_selected(names.index(name))
+            self.r_preset.set_model(Gtk.StringList.new(labels))
+            self.r_preset.set_selected(self._preset_names.index(name))
 
     def rebuild(self):
         if self._suppress or self._building or self.active_job is not None:
@@ -3269,6 +3329,9 @@ class Window(Adw.ApplicationWindow):
         else:
             passes = "pass" if j.settings.passes == 1 else "passes"
             caption = f"{j.preset.name} · {j.settings.passes} {passes}"
+        estimate = config.format_cut_estimate(j, include_paths=True)
+        if estimate:
+            caption = f"{caption} · {estimate}"
         self.summary_material.set_label(caption)
         self._update_summary_note(j)
 
@@ -4168,6 +4231,11 @@ class Window(Adw.ApplicationWindow):
         measured = preset is not None and preset.origin == "measured"
         with self.r_preset_tested.handler_block(self.preset_tested_id):
             self.r_preset_tested.set_active(config.is_preset_tested(preset))
+        is_fav = bool(name and name in config.favorite_presets())
+        with self.favorite_preset_btn.handler_block(self.favorite_preset_id):
+            self.favorite_preset_btn.set_active(is_fav)
+        self.favorite_preset_btn.set_label("★" if is_fav else "☆")
+        self.favorite_preset_btn.set_sensitive(preset is not None and not (self._job_locked or self._sending))
         self.r_preset_tested.set_sensitive(preset is not None and not measured and not (self._job_locked or self._sending))
         self.r_preset_tested.set_tooltip_text(
             "Saved from Dial In a Material." if measured
@@ -4189,6 +4257,16 @@ class Window(Adw.ApplicationWindow):
         config.set_preset_tested(preset.name, self.r_preset_tested.get_active())
         self._on_select_material_preset()
         self._update_summary_note()
+
+    def on_toggle_preset_favorite(self, *_args):
+        if self._suppress or self._job_locked or self._sending:
+            return
+        name = self._text(self.r_preset)
+        if not name:
+            return
+        config.set_preset_favorite(name, self.favorite_preset_btn.get_active())
+        self.refresh_preset_choices(name)
+        self._on_select_material_preset()
 
     def material_buttons(self):
         return (self.save_preset_btn, self.save_new_preset_btn, self.delete_preset_btn,
@@ -4218,6 +4296,7 @@ class Window(Adw.ApplicationWindow):
                 return
             if not restore:
                 config.set_preset_tested(name, False)
+                config.set_preset_favorite(name, False)
             self.holder_state.forget(name)
             self.refresh_preset_choices()
             self._load_materials()

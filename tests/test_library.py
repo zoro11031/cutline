@@ -1,11 +1,14 @@
 """Tests for the offline design library."""
 
+import base64
+import io
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
 
-from cutline import editor_model as model, library
+from cutline import editor_model as model, library, sticker_assets
 
 
 class TestLibrary(unittest.TestCase):
@@ -174,3 +177,204 @@ class TestLibrary(unittest.TestCase):
 
         with self.assertRaises(ValueError):
             library.save_to_library("../malicious", (model.Shape("Rectangle"),), directory=self.folder)
+
+    def test_thumbnail_data_normalizes_vector_shapes_and_caches_by_mtime(self):
+        library.clear_thumbnail_cache()
+        rect = model.Shape("Rectangle", 10, 20, 40, 20, stroke="#cc0000", fill="#ffe0e0")
+        path = library.save_to_library("Wide Rect", (rect,), directory=self.folder)
+        entry = library.list_entries(self.folder)[0]
+
+        first = library.thumbnail_data(entry)
+        self.assertFalse(first.is_empty)
+        self.assertEqual(len(first.paths), 1)
+        self.assertEqual(first.bounds, (10.0, 20.0, 40.0, 20.0))
+        self.assertEqual(first.paths[0].stroke, "#cc0000")
+        self.assertEqual(first.paths[0].fill, "#ffe0e0")
+        self.assertTrue(first.paths[0].closed)
+        xs = [p[0] for p in first.paths[0].points]
+        ys = [p[1] for p in first.paths[0].points]
+        self.assertAlmostEqual(min(xs), 0.0, places=5)
+        self.assertAlmostEqual(max(xs), 1.0, places=5)
+        self.assertAlmostEqual(min(ys), 0.25, places=5)
+        self.assertAlmostEqual(max(ys), 0.75, places=5)
+
+        second = library.thumbnail_data(entry)
+        self.assertIs(second, first)
+
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        doc["objects"][0]["height"] = 40.0
+        path.write_text(json.dumps(doc), encoding="utf-8")
+        stat = path.stat()
+        os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000))
+
+        updated = library.thumbnail_data(entry)
+        self.assertIsNot(updated, first)
+        self.assertEqual(updated.bounds, (10.0, 20.0, 40.0, 40.0))
+        updated_ys = [p[1] for p in updated.paths[0].points]
+        self.assertAlmostEqual(min(updated_ys), 0.0, places=5)
+        self.assertAlmostEqual(max(updated_ys), 1.0, places=5)
+
+    def test_thumbnail_data_handles_empty_missing_and_corrupt_files(self):
+        library.clear_thumbnail_cache()
+        empty_path = library.save_to_library("Blank", (), directory=self.folder)
+        empty_thumb = library.thumbnail_data(empty_path)
+        self.assertTrue(empty_thumb.is_empty)
+        self.assertEqual(empty_thumb.paths, ())
+        self.assertIsNone(empty_thumb.bounds)
+
+        corrupt_path = self.folder / "corrupt.json"
+        corrupt_path.write_text("{not valid json", encoding="utf-8")
+        self.assertEqual(library.thumbnail_data(corrupt_path), library.EMPTY_THUMBNAIL)
+
+        missing_path = self.folder / "does_not_exist.json"
+        self.assertEqual(library.thumbnail_data(missing_path), library.EMPTY_THUMBNAIL)
+
+    def test_thumbnail_data_extracts_sticker_preview(self):
+        try:
+            from PIL import Image
+        except ImportError:
+            self.skipTest("Install Pillow to test sticker thumbnails")
+        buf = io.BytesIO()
+        Image.new("RGBA", (4, 4), (20, 120, 220, 255)).save(buf, format="PNG")
+        encoded = base64.b64encode(buf.getvalue()).decode("ascii")
+        sticker = sticker_assets.Sticker(png=encoded, name="dot.png")
+        shape = model.Shape(
+            "Sticker", 15, 25, 30, 30,
+            contours=(((0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)),),
+            sticker=sticker,
+            stroke="#1e40af",
+        )
+        path = library.save_to_library("Blue Sticker", (shape,), directory=self.folder)
+        thumb = library.thumbnail_data(path)
+        self.assertFalse(thumb.is_empty)
+        self.assertEqual(len(thumb.stickers), 1)
+        self.assertEqual(len(thumb.paths), 1)
+        self.assertTrue(thumb.stickers[0].png_bytes.startswith(b"\x89PNG"))
+        self.assertAlmostEqual(thumb.stickers[0].x, 0.0, places=5)
+        self.assertAlmostEqual(thumb.stickers[0].width, 1.0, places=5)
+
+    def test_qt_library_dialog_renders_48x48_thumbnails(self):
+        try:
+            from PySide6.QtCore import QEvent, QSize
+            from PySide6.QtWidgets import QApplication, QWidget
+            from cutline import qt_library
+        except ImportError:
+            self.skipTest("Install PySide6 to test Qt library thumbnails")
+
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        app = QApplication.instance() or QApplication([])
+
+        class StubDesign(QWidget):
+            def __init__(self):
+                super().__init__()
+                self.project = model.Project(279.4, 215.9, ())
+                self.inserted = []
+
+            def selection(self):
+                return ()
+
+            def message(self, _text, *, level="info"):
+                pass
+
+            def commit_shapes(self, shapes, selection):
+                self.inserted.append((shapes, selection))
+
+        rect = model.Shape("Rectangle", 10, 10, 40, 30, stroke="#dc2626", fill="#93c5fd")
+        library.save_to_library("Colored Box", (rect,), directory=self.folder)
+        library.save_to_library("Empty Design", (), directory=self.folder)
+
+        design = StubDesign()
+        dialog = qt_library.LibraryDialog(design, directory=self.folder)
+        self.addCleanup(lambda: (dialog.close(), dialog.deleteLater(), design.deleteLater(),
+                                 app.sendPostedEvents(None, QEvent.Type.DeferredDelete)))
+
+        self.assertEqual(dialog.entries.iconSize(), QSize(48, 48))
+        self.assertEqual(dialog.entries.count(), 2)
+
+        by_name = {}
+        for index in range(dialog.entries.count()):
+            item = dialog.entries.item(index)
+            entry = item.data(qt_library.Qt.ItemDataRole.UserRole)
+            icon = item.icon()
+            self.assertFalse(icon.isNull())
+            pixmap = icon.pixmap(48, 48)
+            self.assertEqual((pixmap.width(), pixmap.height()), (48, 48))
+            image = pixmap.toImage()
+            raw = bytes(image.constBits())
+            self.assertTrue(any(raw))
+            by_name[entry.name] = raw
+
+        self.assertNotEqual(by_name["Colored Box"], by_name["Empty Design"])
+
+        dialog.entries.setCurrentRow(0)
+        dialog.recycled.setChecked(True)
+        dialog.insert()
+        self.assertEqual(design.inserted, [])
+
+    def test_gtk_library_dialog_renders_48x48_cairo_thumbnails(self):
+        try:
+            import cairo
+            import gi
+            gi.require_version("Gtk", "4.0")
+            gi.require_version("Adw", "1")
+            from gi.repository import Adw, Gtk
+            from cutline import gtk_library
+        except (ImportError, ValueError):
+            self.skipTest("GTK4, libadwaita, and pycairo are required")
+
+        Adw.init()
+
+        class StubDesign:
+            def __init__(self):
+                self.project = model.Project(279.4, 215.9, ())
+                self.inserted = []
+                self.parent = None
+
+            def selected_indices(self):
+                return ()
+
+            def show_message(self, _text, *, level="info"):
+                pass
+
+            def commit(self, shapes, selection):
+                self.inserted.append((shapes, selection))
+
+        rect = model.Shape("Rectangle", 10, 10, 40, 30, stroke="#dc2626", fill="#93c5fd")
+        library.save_to_library("Colored Box", (rect,), directory=self.folder)
+        library.save_to_library("Empty Design", (), directory=self.folder)
+
+        design = StubDesign()
+        dialog = gtk_library.LibraryDialog(design, directory=self.folder)
+
+        self.assertFalse(dialog.entries.get_activate_on_single_click())
+        self.assertEqual(len(dialog.shown), 2)
+
+        for index, entry in enumerate(dialog.shown):
+            row = dialog.entries.get_row_at_index(index)
+            self.assertIsInstance(row, Gtk.ListBoxRow)
+            box = row.get_child()
+            self.assertIsInstance(box, Gtk.Box)
+            preview = box.get_first_child()
+            label = preview.get_next_sibling()
+            self.assertIsInstance(preview, Gtk.DrawingArea)
+            self.assertEqual((preview.get_content_width(), preview.get_content_height()), (48, 48))
+            self.assertIsInstance(label, Gtk.Label)
+            self.assertEqual(label.get_text(), library.describe(entry))
+
+        dialog.entries.select_row(dialog.entries.get_row_at_index(0))
+        self.assertEqual(dialog.selected(), dialog.shown[0])
+        dialog.recycled.set_active(True)
+        dialog.insert()
+        self.assertEqual(design.inserted, [])
+
+        rendered = {}
+        for entry in library.list_entries(self.folder):
+            surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, 48, 48)
+            cr = cairo.Context(surface)
+            gtk_library.draw_thumbnail(cr, 48, 48, library.thumbnail_data(entry))
+            surface.flush()
+            raw = bytes(surface.get_data())
+            self.assertTrue(any(raw))
+            rendered[entry.name] = raw
+
+        self.assertNotEqual(rendered["Colored Box"], rendered["Empty Design"])

@@ -9,8 +9,8 @@ import cairo
 
 from gi.repository import Adw, Gdk, Gtk
 
-from . import editor_model, path_edit, perforation, sticker_print, sticker_trace
-from .design_tools import (HANDLE_ROTATE_MODES, HANDLE_SCALE_MODES, PREVIEW_COLOR, TRANSFORM_MODES, TURN_RIGHT, grid_lines, radius_handle, ruler_scale,
+from . import canvas_hud, editor_model, path_edit, perforation, sticker_print, sticker_trace
+from .design_tools import (DRAWING_TOOLS, HANDLE_ROTATE_MODES, HANDLE_SCALE_MODES, PREVIEW_COLOR, TRANSFORM_MODES, TURN_RIGHT, grid_lines, radius_handle, ruler_scale,
                            rotation_handle, zoom_percent)
 
 
@@ -445,6 +445,7 @@ class DesignCanvas(Gtk.DrawingArea):
             cr.fill_preserve()
             cr.set_source_rgba(0.30, 0.39, 0.68, 0.88)
             cr.stroke()
+        self.draw_snap_guides(cr, scale)
         cr.restore()
         if editor.crosshairs.get_active() and self.pointer is not None:
             # Lines through the pointer across the whole view, as Qt's Crosshairs.
@@ -458,6 +459,109 @@ class DesignCanvas(Gtk.DrawingArea):
             cr.stroke()
         if editor.show_rulers.get_active():
             self.draw_rulers(cr, width, height, x, y, scale, dark, getattr(editor, 'unit', 'mm'))
+        self.draw_hud(cr, width, height, x, y, scale, dark)
+
+    def draw_snap_guides(self, cr, scale):
+        editor = self.editor
+        drag = getattr(editor, 'drag', None)
+        draft = getattr(editor, 'draft', None)
+        smart_snap = getattr(editor, 'smart_snap', None)
+        if (drag is None or draft is None or drag.mode != 'move' or not drag.indices
+                or not (smart_snap and smart_snap.get_active())):
+            return
+        hidden = editor_model.hidden_layers(draft)
+        moving = editor_model.bounds(draft.shapes[i] for i in drag.indices)
+        others = [editor_model.bounds((shape,)) for i, shape in enumerate(draft.shapes)
+                  if shape.visible and shape.layer.strip() not in hidden and i not in drag.indices]
+        snapped = canvas_hud.smart_snap_guides(moving, others, 0.05, page_size=(draft.width, draft.height))
+        if not snapped.vertical and not snapped.horizontal:
+            return
+        overshoot = 4.0 / scale
+        cr.save()
+        cr.set_source_rgba(0.84, 0.20, 0.52, 0.92)
+        cr.set_line_width(1.15 / scale)
+        cr.set_dash([4.0 / scale, 2.5 / scale])
+        for gx, y1, y2 in snapped.vertical:
+            cr.move_to(gx, y1 - overshoot)
+            cr.line_to(gx, y2 + overshoot)
+        for gy, x1, x2 in snapped.horizontal:
+            cr.move_to(x1 - overshoot, gy)
+            cr.line_to(x2 + overshoot, gy)
+        cr.stroke()
+        cr.restore()
+
+    def hud_text_and_anchor(self, origin_x, origin_y, scale):
+        editor = self.editor
+        drag = getattr(editor, 'drag', None)
+        draft = getattr(editor, 'draft', None)
+        if drag is None or draft is None:
+            return None
+        base = editor.history.current.shapes
+        unit = getattr(editor, 'unit', 'mm')
+        if drag.mode == 'move' and drag.indices:
+            dx = draft.shapes[drag.indices[0]].x - base[drag.indices[0]].x
+            dy = draft.shapes[drag.indices[0]].y - base[drag.indices[0]].y
+            text = canvas_hud.format_delta(dx, dy, unit)
+            box = editor_model.bounds(draft.shapes[i] for i in drag.indices)
+            fallback = (origin_x + box.x2 * scale, origin_y + box.y * scale)
+        elif drag.mode in ('scale', 'stretch') and drag.indices:
+            box = editor_model.bounds(draft.shapes[i] for i in drag.indices)
+            text = canvas_hud.format_size(box.w, box.h, unit)
+            fallback = (origin_x + box.x2 * scale, origin_y + box.y * scale)
+        elif drag.mode == 'rotate':
+            text = canvas_hud.format_angle(drag.angle)
+            cx, cy = drag.rotation.center if drag.rotation else (drag.x, drag.y)
+            fallback = (origin_x + cx * scale, origin_y + cy * scale)
+        elif drag.mode == 'radius' and drag.indices:
+            shape = draft.shapes[drag.indices[0]]
+            text = canvas_hud.format_radius(shape.radius, unit)
+            fallback = (origin_x + (shape.x + shape.radius) * scale, origin_y + shape.y * scale)
+        elif drag.mode in DRAWING_TOOLS and len(draft.shapes) > len(base):
+            box = editor_model.bounds((draft.shapes[-1],))
+            text = canvas_hud.format_size(box.w, box.h, unit)
+            fallback = (origin_x + box.x2 * scale, origin_y + box.y * scale)
+        else:
+            return None
+        return text, (self.pointer if self.pointer is not None else fallback)
+
+    @staticmethod
+    def _rounded_rect(cr, x, y, w, h, radius):
+        r = min(radius, w / 2, h / 2)
+        cr.new_sub_path()
+        cr.arc(x + w - r, y + r, r, -math.pi / 2, 0)
+        cr.arc(x + w - r, y + h - r, r, 0, math.pi / 2)
+        cr.arc(x + r, y + h - r, r, math.pi / 2, math.pi)
+        cr.arc(x + r, y + r, r, math.pi, 3 * math.pi / 2)
+        cr.close_path()
+
+    def draw_hud(self, cr, width, height, origin_x, origin_y, scale, dark):
+        hud = self.hud_text_and_anchor(origin_x, origin_y, scale)
+        if hud is None:
+            return
+        text, (ax, ay) = hud
+        cr.save()
+        cr.select_font_face('Sans', cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
+        cr.set_font_size(11.5)
+        ext = cr.text_extents(text)
+        ascent, descent = cr.font_extents()[:2]
+        pad_x, pad_y = 9.0, 4.0
+        pill_w = ext.x_advance + 2 * pad_x
+        pill_h = ascent + descent + 2 * pad_y
+        band = self.RULER_BAND if self.editor.show_rulers.get_active() else 0
+        px, py = canvas_hud.hud_position(ax, ay, pill_w, pill_h, width, height,
+                                         inset_left=band, inset_top=band)
+        bg = (34 / 255, 40 / 255, 49 / 255, 0.94) if dark else (28 / 255, 33 / 255, 40 / 255, 0.92)
+        border = (1.0, 1.0, 1.0, 0.30) if dark else (1.0, 1.0, 1.0, 0.15)
+        self._rounded_rect(cr, px, py, pill_w, pill_h, 6.0)
+        cr.set_source_rgba(*bg)
+        cr.fill_preserve()
+        cr.set_source_rgba(*border)
+        cr.set_line_width(1.0)
+        cr.stroke()
+        cr.set_source_rgba(245 / 255, 247 / 255, 250 / 255, 1.0)
+        cr.move_to(px + (pill_w - ext.x_advance) / 2, py + (pill_h + ascent - descent) / 2)
+        cr.show_text(text)
+        cr.restore()
 
     @staticmethod
     def draw_scale_handles(cr, handle, scale, color=(0.30, 0.39, 0.68)):

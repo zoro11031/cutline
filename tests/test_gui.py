@@ -411,7 +411,7 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertEqual(len(levels), 3)
         # Nothing that moves the cutter is one keystroke away: these are all of them.
         self.assertEqual(sorted(a.removeprefix('action(workspace.').removesuffix(')') for a in keys.values()),
-                         ['cut', 'fit-preview', 'layout', 'open-any',
+                         ['command-palette', 'cut', 'fit-preview', 'layout', 'open-any',
                           'sheet', 'show-design', 'zoom-in', 'zoom-out'])
 
     def test_one_cutter_menu_in_both_workspaces_and_no_settings_menu(self):
@@ -1037,7 +1037,7 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertEqual(titles[-1], '_Help')
         help_menu = model.get_item_link(model.get_n_items() - 1, 'submenu')
         labels = [help_menu.get_item_attribute_value(i, 'label').get_string() for i in range(help_menu.get_n_items())]
-        expected = ['Setup Guide', 'Glossary', 'Troubleshoot a Cut…', 'Save Debug Log…']
+        expected = ['Command Palette…', 'Setup Guide', 'Glossary', 'Troubleshoot a Cut…', 'Save Debug Log…']
         if linux_usb.is_linux():
             expected.append('USB Access…')
         self.assertEqual(labels, expected)
@@ -4556,6 +4556,92 @@ class TestDesignWorkspace(unittest.TestCase):
             win.send_from_design()
             self.assertEqual(win.workspaces.get_visible_child_name(), "design")
             self.assertIn("Export Print & Cut", design.status.get_text())
+
+    def test_canvas_double_click_edits_text_and_switches_to_point_edit(self):
+        win = self.make_window()
+        win.on_edit_template(blank=True)
+        design = win.design
+        rect = editor_model.Shape('Rectangle', 30, 30, 40, 30)
+        text = editor_model.Shape(
+            'Path',
+            x=120.0, y=30.0, width=40.0, height=25.0,
+            points=((0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)),
+            text=editor_model.TextSpec('Hello', 'DejaVu Sans', 12),
+        )
+        design.commit((rect, text), ())
+        with mock.patch.object(design.canvas, 'viewport', return_value=(0.0, 0.0, 2.0)):
+            with mock.patch.object(design, 'text_dialog') as edit_text:
+                design.pick_polygon_point(None, 2, 140.0 * 2.0, 42.0 * 2.0)
+            edit_text.assert_called_once_with()
+            self.assertEqual(design.selected_indices(), (1,))
+            self.assertEqual(design.active_tool, 'Select')
+
+            design.pick_polygon_point(None, 2, 50.0 * 2.0, 45.0 * 2.0)
+            self.assertEqual(design.selected_indices(), (0,))
+            self.assertEqual(design.active_tool, 'Point Edit')
+
+            design.pick_polygon_point(None, 2, 5.0 * 2.0, 5.0 * 2.0)
+            self.assertEqual(design.active_tool, 'Select')
+
+    def test_canvas_context_menu_selects_unselected_shape_and_compact_footer(self):
+        win = self.make_window()
+        win.on_edit_template(blank=True)
+        design = win.design
+        rect = editor_model.Shape('Rectangle', 30, 30, 40, 30)
+        text = editor_model.Shape(
+            'Path',
+            x=120.0, y=30.0, width=40.0, height=25.0,
+            points=((0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)),
+            text=editor_model.TextSpec('Hello', 'DejaVu Sans', 12),
+        )
+        design.commit((rect, text), ())
+
+        def collect_labels(menu_model):
+            found = []
+            for i in range(menu_model.get_n_items()):
+                label = menu_model.get_item_attribute_value(i, 'label')
+                if label is not None:
+                    found.append(label.get_string())
+                for link in ('section', 'submenu'):
+                    child = menu_model.get_item_link(i, link)
+                    if child is not None:
+                        found.extend(collect_labels(child))
+            return found
+
+        with mock.patch.object(design.canvas, 'viewport', return_value=(0.0, 0.0, 2.0)):
+            design.point_context(None, 1, 50.0 * 2.0, 45.0 * 2.0)
+            self.assertEqual(design.selected_indices(), (0,))
+            popover = design._canvas_context_menu
+            self.assertIsInstance(popover, gui.Gtk.PopoverMenu)
+            labels = collect_labels(popover.get_menu_model())
+            for expected in ('Cut', 'Copy', 'Paste', 'Paste in Front', 'Duplicate', 'Delete',
+                             'Group', 'Ungroup', 'Arrange', 'Bring to Front', 'Bring Forward',
+                             'Send Backward', 'Send to Back', 'Lock / Unlock',
+                             'Convert to Path', 'Detach Lines'):
+                self.assertIn(expected, labels)
+            self.assertNotIn('Edit Text…', labels)
+            popover.popdown()
+
+            design.point_context(None, 1, 140.0 * 2.0, 42.0 * 2.0)
+            self.assertEqual(design.selected_indices(), (1,))
+            text_labels = collect_labels(design._canvas_context_menu.get_menu_model())
+            self.assertIn('Edit Text…', text_labels)
+            design._canvas_context_menu.popdown()
+
+        with mock.patch.object(win, 'get_width', return_value=900):
+            design._update_footer_compact()
+            self.assertFalse(design.tool_hint.get_visible())
+            self.assertEqual(design.status.get_xalign(), 0.0)
+            design.tool.set_selected(design.tools.index('Point Edit'))
+            self.assertTrue(design.tool_hint.get_visible())
+            self.assertEqual(design.status.get_xalign(), 1.0)
+            design.tool.set_selected(design.tools.index('Select'))
+            self.assertFalse(design.tool_hint.get_visible())
+            self.assertEqual(design.status.get_xalign(), 0.0)
+        with mock.patch.object(win, 'get_width', return_value=1280):
+            design._update_footer_compact()
+            self.assertTrue(design.tool_hint.get_visible())
+            self.assertEqual(design.status.get_xalign(), 1.0)
 
 
 @unittest.skipUnless(gui is not None, 'GTK and PyGObject are required')

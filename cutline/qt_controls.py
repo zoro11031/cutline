@@ -2194,3 +2194,88 @@ class ColorSwatch(QToolButton):
             painter.setPen(QPen(QColor("#d0202e"), 1.4))
             painter.drawLine(well.bottomLeft(), well.topRight())
         painter.end()
+
+
+class CommandPaletteDialog(QDialog):
+    """Searchable keyboard command palette (Ctrl+K) for Design and Send."""
+
+    def __init__(self, parent, commands):
+        super().__init__(parent)
+        from PySide6.QtWidgets import QLineEdit, QListWidget, QListWidgetItem
+        from . import command_palette
+
+        self._palette_mod = command_palette
+        self._commands = tuple(commands)
+        self._visible = []
+        self._invoked = False
+        self.setWindowTitle("Command Palette")
+        self.setModal(True)
+        self.resize(520, 420)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(10, 10, 10, 10)
+        layout.setSpacing(8)
+
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("Type a command, panel, shape, or material…")
+        self.search.setAccessibleName("Search commands")
+        self.search.setClearButtonEnabled(True)
+        layout.addWidget(self.search)
+
+        self.results = QListWidget()
+        self.results.setAccessibleName("Matching commands")
+        self.results.setUniformItemSizes(True)
+        layout.addWidget(self.results, 1)
+
+        self.empty_label = styled_label("No matching commands.", role="caption")
+        self.empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.empty_label.hide()
+        layout.addWidget(self.empty_label)
+
+        self.search.textChanged.connect(self._refresh)
+        self.search.returnPressed.connect(self._run_selected)
+        self.results.itemActivated.connect(lambda _item: self._run_selected())
+        self.results.itemClicked.connect(lambda _item: self._run_selected())
+        self.search.installEventFilter(self)
+        self._refresh("")
+        self.search.setFocus()
+
+    def eventFilter(self, watched, event):
+        if watched is self.search and event.type() == QEvent.Type.KeyPress:
+            key = event.key()
+            count = self.results.count()
+            if key == Qt.Key.Key_Down and count:
+                self.results.setCurrentRow((self.results.currentRow() + 1) % count)
+                return True
+            if key == Qt.Key.Key_Up and count:
+                self.results.setCurrentRow((self.results.currentRow() - 1) % count)
+                return True
+            if key == Qt.Key.Key_Escape:
+                self.reject()
+                return True
+        return super().eventFilter(watched, event)
+
+    def _refresh(self, query):
+        from PySide6.QtWidgets import QListWidgetItem
+
+        self._visible = self._palette_mod.filter_commands(query, self._commands)
+        self.results.clear()
+        for cmd in self._visible:
+            suffix = f"   [{cmd.category}]" + (f"   {cmd.shortcut}" if cmd.shortcut else "")
+            item = QListWidgetItem(f"{cmd.label}{suffix}")
+            self.results.addItem(item)
+        has_items = bool(self._visible)
+        self.results.setVisible(has_items)
+        self.empty_label.setVisible(not has_items)
+        if has_items:
+            self.results.setCurrentRow(0)
+
+    def _run_selected(self):
+        if self._invoked:
+            return
+        row = self.results.currentRow()
+        if not (0 <= row < len(self._visible)):
+            return
+        self._invoked = True
+        cmd = self._visible[row]
+        self.accept()
+        cmd.callback()
