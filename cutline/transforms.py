@@ -7,11 +7,13 @@ Design can commit the result as one undoable step.
 
 from __future__ import annotations
 
+import array
 import bisect
+import ctypes
 import math
 from dataclasses import replace
 
-from . import editor_model as model, path_edit, template
+from . import _native, editor_model as model, path_edit, template
 
 SIDES = ("left", "right", "above", "below")
 
@@ -218,15 +220,39 @@ def along_path(shapes, indices, path_index, count, *, rotate=True):
 
 # ---- Nesting ----------------------------------------------------------------------
 
-def nest(shapes, indices, area, *, padding=1.0, rotations=4):
-    """Studio's Nesting: pack the selection into `area` (x, y, w, h), trying
-    `rotations` evenly spaced turns of each object. Objects are packed by their
-    bounding boxes, largest first, each at the lowest then leftmost place it
-    fits. Returns (shapes, placed indices, indices that did not fit)."""
+_bound_lib: object | None = None
+_bound_ok: bool = False
+
+
+def _native_nest() -> ctypes.CDLL | None:
+    """Return the bound native library when available and compatible."""
+    lib = _native.load()
+    if lib is None:
+        return None
+    global _bound_lib, _bound_ok
+    if lib is not _bound_lib:
+        _bound_lib = lib
+        _bound_ok = False
+        try:
+            c_dptr = ctypes.POINTER(ctypes.c_double)
+            c_u8ptr = ctypes.POINTER(ctypes.c_uint8)
+            c_u32ptr = ctypes.POINTER(ctypes.c_uint32)
+
+            lib.cutline_nest_pack.argtypes = [
+                c_dptr, c_u32ptr, ctypes.c_size_t,
+                ctypes.c_double, ctypes.c_double, ctypes.c_double, ctypes.c_double,
+                ctypes.c_double, ctypes.c_uint32,
+                c_u8ptr, c_dptr, c_dptr,
+            ]
+            lib.cutline_nest_pack.restype = ctypes.c_int32
+            _bound_ok = True
+        except AttributeError:
+            _bound_ok = False
+    return lib if _bound_ok else None
+
+
+def _py_nest(shapes, units, area, *, padding=1.0, rotations=4):
     ax, ay, aw, ah = area
-    units = list(model.selected_units(shapes, indices).values())
-    if not units:
-        raise ValueError("Select the objects to nest.")
     angles = tuple(360 * k / max(1, rotations) for k in range(max(1, rotations)))
     out = list(shapes)
     placed_boxes = []
@@ -261,6 +287,94 @@ def nest(shapes, indices, area, *, padding=1.0, rotations=4):
         placed_boxes.append((x, y, w, h))
         placed.extend(unit)
     return tuple(out), tuple(sorted(placed)), tuple(sorted(left_out))
+
+
+def _native_nest_pack(lib, shapes, units, area, *, padding, rotations):
+    ax, ay, aw, ah = area
+    coords = array.array("d")
+    offsets = [0]
+    initial_boxes = []
+    for unit in units:
+        min_x = math.inf
+        min_y = math.inf
+        for i in unit:
+            for path in model._selection_paths(shapes[i]):
+                for px, py in path.points:
+                    coords.append(px)
+                    coords.append(py)
+                    if px < min_x:
+                        min_x = px
+                    if py < min_y:
+                        min_y = py
+        if math.isinf(min_x):
+            return None
+        offsets.append(len(coords) // 2)
+        initial_boxes.append((min_x, min_y))
+
+    unit_count = len(units)
+    coords_buf = (ctypes.c_double * len(coords)).from_buffer(coords)
+    offsets_buf = (ctypes.c_uint32 * len(offsets))(*offsets)
+    out_placed = (ctypes.c_uint8 * unit_count)()
+    out_angles = (ctypes.c_double * unit_count)()
+    out_rects = (ctypes.c_double * (4 * unit_count))()
+
+    status = lib.cutline_nest_pack(
+        coords_buf,
+        offsets_buf,
+        unit_count,
+        float(ax),
+        float(ay),
+        float(aw),
+        float(ah),
+        float(padding),
+        max(1, int(rotations)),
+        out_placed,
+        out_angles,
+        out_rects,
+    )
+    if status != 0:
+        return None
+
+    out = list(shapes)
+    placed, left_out = [], []
+    half_pad = padding / 2
+    for u, unit in enumerate(units):
+        if not out_placed[u]:
+            left_out.extend(unit)
+            continue
+        angle = float(out_angles[u])
+        best_x = float(out_rects[4 * u])
+        best_y = float(out_rects[4 * u + 1])
+        if angle:
+            turned = model.rotate_selection(tuple(out[i] for i in unit), range(len(unit)), angle)
+            box = model.bounds(turned)
+            box_x, box_y = box.x, box.y
+        else:
+            turned = tuple(out[i] for i in unit)
+            box_x, box_y = initial_boxes[u]
+        moved = model.move(turned, range(len(turned)),
+                           best_x + half_pad - box_x,
+                           best_y + half_pad - box_y)
+        for i, shape in zip(unit, moved):
+            out[i] = shape
+        placed.extend(unit)
+    return tuple(out), tuple(sorted(placed)), tuple(sorted(left_out))
+
+
+def nest(shapes, indices, area, *, padding=1.0, rotations=4):
+    """Studio's Nesting: pack the selection into `area` (x, y, w, h), trying
+    `rotations` evenly spaced turns of each object. Objects are packed by their
+    bounding boxes, largest first, each at the lowest then leftmost place it
+    fits. Returns (shapes, placed indices, indices that did not fit)."""
+    units = list(model.selected_units(shapes, indices).values())
+    if not units:
+        raise ValueError("Select the objects to nest.")
+    lib = _native_nest()
+    if lib is not None:
+        native_result = _native_nest_pack(lib, shapes, units, area, padding=padding, rotations=rotations)
+        if native_result is not None:
+            return native_result
+    return _py_nest(shapes, units, area, padding=padding, rotations=rotations)
 
 
 # Studio's Replicate panel presets, in Studio's order, shared by both

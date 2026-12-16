@@ -34,12 +34,15 @@ that has no other answer.
 
 from __future__ import annotations
 
+import ctypes
 import dataclasses
 import pathlib
 import re
+import struct
 import subprocess
 import tempfile
 
+from . import _native
 from .geometry import MM_PER_INCH, Rect
 from .regmarks import Marks
 
@@ -304,6 +307,134 @@ def render(pdf, page: int = 1, dpi: int = DEFAULT_DPI, color: bool = False):
 # finding marks
 # --------------------------------------------------------------------------
 
+_bound_lib = None
+_bound_ok = False
+
+
+def _native_sheet() -> ctypes.CDLL | None:
+    """Return the bound native library when available and compatible."""
+    lib = _native.load()
+    if lib is None:
+        return None
+    global _bound_lib, _bound_ok
+    if lib is not _bound_lib:
+        _bound_lib = lib
+        _bound_ok = False
+        try:
+            ink_fn = lib.cutline_sheet_ink_blobs
+            ink_fn.argtypes = [
+                ctypes.c_char_p,
+                ctypes.c_size_t,
+                ctypes.c_uint32,
+                ctypes.c_uint32,
+                ctypes.c_uint8,
+                ctypes.c_uint32,
+                ctypes.c_uint32,
+                ctypes.c_uint32,
+                ctypes.c_uint32,
+                ctypes.c_uint32,
+                ctypes.c_uint32,
+                ctypes.c_int32,
+                ctypes.c_int32,
+                ctypes.POINTER(ctypes.c_void_p),
+                ctypes.POINTER(ctypes.c_size_t),
+            ]
+            ink_fn.restype = ctypes.c_int32
+
+            match_fn = lib.cutline_sheet_mark_ink_matches
+            match_fn.argtypes = [
+                ctypes.c_char_p,
+                ctypes.c_size_t,
+                ctypes.c_uint32,
+                ctypes.c_uint32,
+                ctypes.c_uint8,
+                ctypes.c_int32,
+                ctypes.c_int32,
+                ctypes.c_int32,
+                ctypes.c_int32,
+                ctypes.c_int32,
+                ctypes.c_int32,
+                ctypes.c_uint8,
+                ctypes.c_int32,
+                ctypes.c_int32,
+                ctypes.c_double,
+            ]
+            match_fn.restype = ctypes.c_int32
+            _bound_ok = True
+        except AttributeError:
+            _bound_ok = False
+    return lib if _bound_ok else None
+
+
+def _ink_blobs_native(crop, left: int, top: int, dpi: int,
+                      threshold: int) -> list[Rect] | None:
+    if (not isinstance(dpi, int) or isinstance(dpi, bool)
+            or dpi <= 0 or dpi >= 2**31):
+        return None
+    if (not isinstance(threshold, int) or isinstance(threshold, bool)
+            or threshold < -(2**31) or threshold >= 2**31):
+        return None
+    lib = _native_sheet()
+    if lib is None:
+        return None
+
+    mode = crop.mode
+    if mode == "L":
+        channels = 1
+    elif mode == "RGB":
+        channels = 3
+    elif mode == "RGBA":
+        channels = 4
+    else:
+        crop = crop.convert("L")
+        channels = 1
+
+    w, h = crop.size
+    buf = crop.tobytes()
+    out_ptr = ctypes.c_void_p()
+    out_len = ctypes.c_size_t()
+    rc = lib.cutline_sheet_ink_blobs(
+        buf, len(buf), w, h, channels,
+        0, 0, w, h, left, top,
+        dpi, threshold,
+        ctypes.byref(out_ptr), ctypes.byref(out_len),
+    )
+    if rc != 0:
+        return None
+    if not out_ptr.value or out_len.value == 0:
+        return []
+    try:
+        raw = ctypes.string_at(out_ptr.value, out_len.value)
+    finally:
+        lib.cutline_core_free_buffer(out_ptr, out_len.value)
+    return [Rect(x, y, rw, rh) for x, y, rw, rh in struct.iter_unpack("<4d", raw)]
+
+
+def _mark_ink_matches_native(crop, width: int, height: int, dpi: int,
+                             ell) -> bool | None:
+    if (crop.mode != "L"
+            or not isinstance(dpi, int) or isinstance(dpi, bool)
+            or dpi <= 0 or dpi >= 2**31):
+        return None
+    lib = _native_sheet()
+    if lib is None:
+        return None
+
+    buf = crop.tobytes()
+    is_ell = 1 if ell is not None else 0
+    ell_dx = int(ell.dx) if ell is not None else 0
+    ell_dy = int(ell.dy) if ell is not None else 0
+    ell_thickness = float(ell.thickness) if ell is not None else 0.0
+    rc = lib.cutline_sheet_mark_ink_matches(
+        buf, len(buf), width, height, 1,
+        0, 0, width, height,
+        dpi, INK_THRESHOLD, is_ell, ell_dx, ell_dy, ell_thickness,
+    )
+    if rc < 0:
+        return None
+    return bool(rc)
+
+
 def ink_blobs(image, window: Rect, dpi: int,
               threshold: int = INK_THRESHOLD) -> list[Rect]:
     """Bounding boxes of each separate patch of ink in a window, in mm.
@@ -329,6 +460,9 @@ def ink_blobs(image, window: Rect, dpi: int,
     if right <= left or bottom <= top:
         return []
     crop = image.crop((left, top, right, bottom))
+    native = _ink_blobs_native(crop, left, top, dpi, threshold)
+    if native is not None:
+        return native
     if crop.mode != "L":
         crop = crop.convert("L")
     w, h = crop.size
@@ -398,6 +532,9 @@ def mark_ink_matches(image, box: Rect, dpi: int, ell=None) -> bool:
     pixels = dpi / MM_PER_INCH
     crop = image.crop(tuple(round(mm * pixels) for mm in (box.x, box.y, box.x2, box.y2)))
     width, height = crop.size
+    native = _mark_ink_matches_native(crop, width, height, dpi, ell)
+    if native is not None:
+        return native
 
     def filled(region):
         histogram = crop.crop(region).histogram()

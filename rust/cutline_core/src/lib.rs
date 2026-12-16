@@ -1,7 +1,11 @@
 //! Native acceleration core for Cutline.
 
+pub mod encode;
 pub mod geometry;
 pub mod graphtec;
+pub mod nest;
+pub mod pixscan;
+pub mod sheet;
 pub mod toolpath;
 pub mod trace;
 

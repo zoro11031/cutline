@@ -53,8 +53,12 @@ jobs:
         run: |
           pacman -Syu --noconfirm --needed git python pyside6 python-gobject python-cairo \
             python-pillow python-pyusb gtk4 libadwaita geos poppler librsvg ttf-dejavu \
-            xorg-server-xvfb
+            xorg-server-xvfb rust
       - uses: actions/checkout@v7
+      - name: Test and build the Rust native core
+        run: |
+          cargo test --manifest-path rust/cutline_core/Cargo.toml
+          ./tools/build-native.sh
       - name: Run the offline tests
         env:
           QT_QPA_PLATFORM: offscreen
@@ -77,10 +81,11 @@ jobs:
           pacman -S --noconfirm --needed licenses git curl \
             python pyside6 qt6-svg python-gobject python-cairo python-pillow python-pyusb \
             gtk4 libadwaita pango cairo geos libusb poppler librsvg \
-            squashfs-tools desktop-file-utils glib2 ttf-dejavu
+            squashfs-tools desktop-file-utils glib2 ttf-dejavu rust
       - uses: actions/checkout@v7
       - name: AppImage
         run: |
+          ./tools/build-native.sh
           curl -fsSL -o runtime-x86_64 "$APPIMAGE_RUNTIME_URL"
           echo "$APPIMAGE_RUNTIME_SHA256  runtime-x86_64" | sha256sum -c
           python3 packaging/build-appimage.py --runtime runtime-x86_64
@@ -90,6 +95,7 @@ jobs:
           mkdir -p out/appimage-smoke && cd out/appimage-smoke
           "../../$image" --appimage-extract >/dev/null
           cd ../..
+          test -f out/appimage-smoke/squashfs-root/usr/lib/cutline/cutline/libcutline_core.so
           python3 packaging/smoke-appdir.py out/appimage-smoke/squashfs-root --skip-usb-init
           "$image" --appimage-extract-and-run cut --dry-run
       - uses: actions/upload-artifact@v7
@@ -122,6 +128,8 @@ jobs:
           flatpak --version
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
           flatpak install --user -y --noninteractive flathub org.gnome.Sdk//50 org.gnome.Platform//50
+      - name: Build the Rust native core
+        run: ./tools/build-native.sh
       - name: Build the Flatpak (includes a dry-run cut)
         env:
           SCC_FLATPAK_BUILD_SHARE_NETWORK: "1"
@@ -132,12 +140,31 @@ jobs:
           name: flatpak
           path: out/packages/Cutline-*-x86_64.flatpak
 
-  windows-build:
+  windows-native:
     needs: reuse
+    if: needs.reuse.outputs.run_id == ''
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build cutline_core.dll
+        shell: pwsh
+        run: cargo build --release --manifest-path rust/cutline_core/Cargo.toml
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-native-dll
+          path: rust/cutline_core/target/release/cutline_core.dll
+          if-no-files-found: error
+
+  windows-build:
+    needs: [reuse, windows-native]
     if: needs.reuse.outputs.run_id == ''
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: windows-native-dll
+          path: cutline
       - name: Restore Windows downloads
         # Every file is checked against its pinned SHA-256 before use, so a stale cache cannot slip through.
         uses: actions/cache@v4
@@ -186,7 +213,7 @@ jobs:
             $app = Join-Path $folder 'app'
             & "$app\python.exe" "$app\launcher.py" cut --dry-run
             if ($LASTEXITCODE) { throw "Cut dry run failed" }
-            & "$app\python.exe" -c "import sys; sys.path.insert(0, r'$app'); from PySide6.QtWidgets import QApplication; from cutline import __version__, qt_gui, windows_update; assert __version__ == '$expected'; app = QApplication([]); assert windows_update.installed(); window = qt_gui.Window(); window.show(); app.processEvents()"
+            & "$app\python.exe" -c "import sys; sys.path.insert(0, r'$app'); from PySide6.QtWidgets import QApplication; from cutline import __version__, _native, qt_gui, windows_update; assert __version__ == '$expected'; assert _native.available(); app = QApplication([]); assert windows_update.installed(); window = qt_gui.Window(); window.show(); app.processEvents()"
             if ($LASTEXITCODE) { throw "Qt startup failed" }
           }
 
