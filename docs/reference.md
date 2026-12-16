@@ -528,7 +528,9 @@ The three values are saved with Cutline's settings, one set for whichever
 cutter is selected: every cut without a mark scan uses them, test cuts, the
 material test and the calibration distance lines included, and each says how
 far it was moved. A cut that scans marks is measured from the marks and takes
-none of them, so they show only while Scan for printed marks is off. A job
+none of them. They are shown whether or not Scan for printed marks is on,
+because with it on they still move the test cuts and the calibration
+distance lines. A job
 moved above or left of the cutter's corner, or past the far edge of the mat
 or of the cutter, is not sent. The sheet preview shows the design on its
 sheet and does not move; Tool Path draws the cuts where the cutter is sent.

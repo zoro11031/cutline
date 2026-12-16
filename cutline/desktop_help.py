@@ -52,7 +52,7 @@ SCAN_OFFSET_NOT_SAVED = "Scan start offset was not saved"
 
 # Where a cut that scans no marks is put, for a sheet that does not lie at the corner the cutter
 # measures from. One saved set, used with whichever cutter is selected, under Registration in Send
-# in both frontends while Scan for printed marks is off.
+# in both frontends, whether or not Scan for printed marks is on.
 START_SHIFT_NAMES = {"right": "Cut start offset right (mm)", "down": "Cut start offset down (mm)",
                      "min_y": "Minimum start height (mm)"}
 START_SHIFT_HELP = {

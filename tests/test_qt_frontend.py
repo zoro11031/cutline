@@ -116,8 +116,9 @@ class TestQtFrontend(unittest.TestCase):
         self.assertEqual([field.value() for field in fields.values()], [0, 0, 0])
         self.assertEqual((right.minimum(), right.maximum()), tuple(qt_gui.graphtec.START_OFFSET_MM))
         self.assertEqual((min_y.minimum(), min_y.maximum()), tuple(qt_gui.graphtec.MIN_START_Y_MM))
-        # A cut that scans marks is measured from them: the fields are offered while it does not.
-        self.assertFalse(any(form.isRowVisible(field) for field in fields.values()))
+        # Shown with the scan on too: a cut that scans marks takes none of them, but the test cuts and
+        # the calibration distance lines made from this window still do.
+        self.assertTrue(all(form.isRowVisible(field) for field in fields.values()))
         registered = window.job.stream
         window.controls["registration"].setChecked(False)
         self.assertTrue(all(form.isRowVisible(field) for field in fields.values()))
@@ -155,7 +156,8 @@ class TestQtFrontend(unittest.TestCase):
         self.assertTrue(all(field.isEnabled() for field in fields.values()))
         # With the scan back on, the job is the one it was before any of it.
         window.controls["registration"].setChecked(True)
-        self.assertFalse(any(form.isRowVisible(field) for field in fields.values()))
+        self.assertTrue(all(form.isRowVisible(field) for field in fields.values()))
+        self.assertEqual([field.value() for field in fields.values()], [3, 5, 30])
         self.assertEqual(window.job.stream, registered)
 
     def test_scan_start_offset_is_kept_for_the_cutter_and_moves_the_next_jobs_scan(self):

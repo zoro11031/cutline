@@ -951,7 +951,8 @@ class Window(QMainWindow):
                                         self.change_scan_offset)
             describe(field, SCAN_OFFSET_HELP[key])
             self.scan_offset_fields[key] = field
-        # Where a cut that scans no marks is put, kept the same way and offered while the scan is off.
+        # Where a cut that scans no marks is put, kept the same way. Always shown: with the scan on they
+        # still move the test cuts and the calibration distance lines.
         self.start_shift_fields = {}
         for key, saved, span in zip(("right", "down", "min_y"), self.saved_start_shift(),
                                     (graphtec.START_OFFSET_MM, graphtec.START_OFFSET_MM, graphtec.MIN_START_Y_MM)):
@@ -2450,8 +2451,6 @@ class Window(QMainWindow):
         for field in self.scan_offset_fields.values():
             _show_row(self.registration_form, field, self.controls["registration"].isChecked()
                       and self.controls["auto_search"].isChecked())
-        for field in self.start_shift_fields.values():
-            _show_row(self.registration_form, field, not self.controls["registration"].isChecked())
         separate = self.controls["separate_insets"].isChecked()
         self.marks_form.setRowVisible(self.controls["mark_inset_mm"], not separate)
         for key in INSET_KEYS:

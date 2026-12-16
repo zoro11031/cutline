@@ -2642,7 +2642,8 @@ class Window(Adw.ApplicationWindow):
             row.set_tooltip_text(SCAN_OFFSET_HELP[key])
             row.connect("notify::value", self.on_scan_offset_changed)
             g.add(row)
-        # Where a cut that scans no marks is put, kept the same way and offered while the scan is off.
+        # Where a cut that scans no marks is put, kept the same way. Always shown: with the scan on they
+        # still move the test cuts and the calibration distance lines.
         self.start_shift_rows = {}
         for key, saved, span in zip(("right", "down", "min_y"), self._saved_start_shift(),
                                     (graphtec.START_OFFSET_MM, graphtec.START_OFFSET_MM, graphtec.MIN_START_Y_MM)):
@@ -3325,8 +3326,6 @@ class Window(Adw.ApplicationWindow):
         self.r_auto.set_visible(self.r_register.get_active())
         for row in (self.r_scan_right, self.r_scan_down):
             row.set_visible(self.r_register.get_active() and self.r_auto.get_active())
-        for row in self.start_shift_rows.values():
-            row.set_visible(not self.r_register.get_active())
         self._update_weed_controls()
         self._refresh_send_groups()
         self.job = None

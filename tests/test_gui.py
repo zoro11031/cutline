@@ -377,8 +377,9 @@ class TestDesignWorkspace(unittest.TestCase):
                          tuple(graphtec.START_OFFSET_MM))
         self.assertEqual((min_y.get_adjustment().get_lower(), min_y.get_adjustment().get_upper()),
                          tuple(graphtec.MIN_START_Y_MM))
-        # A cut that scans marks is measured from them: the rows are offered while it does not.
-        self.assertFalse(any(row.get_visible() for row in rows.values()))
+        # Shown with the scan on too: a cut that scans marks takes none of them, but the test cuts and
+        # the calibration distance lines made from this window still do.
+        self.assertTrue(all(row.get_visible() for row in rows.values()))
         registered = win.job.stream
         win.r_register.set_active(False)
         self.assertTrue(all(row.get_visible() for row in rows.values()))
@@ -414,7 +415,8 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertTrue(all(row.get_sensitive() for row in rows.values()))
         # With the scan back on, the job is the one it was before any of it.
         win.r_register.set_active(True)
-        self.assertFalse(any(row.get_visible() for row in rows.values()))
+        self.assertTrue(all(row.get_visible() for row in rows.values()))
+        self.assertEqual([row.get_value() for row in rows.values()], [3, 5, 30])
         self.assertEqual(win.job.stream, registered)
 
     def test_linux_usb_permission_error_offers_inline_setup_and_flatpak_dialog(self):
