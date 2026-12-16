@@ -25,6 +25,7 @@ from .desktop_help import (BLADE_VALUE_TEXT, CALIBRATE, CONTROL_HELP, CUT_PROBLE
                            GLOSSARY_TITLE, WEED_VISIBILITY_HELP, CONNECTION_HELP)
 from .desktop_help import COLORBLIND_HELP, TEXT_SIZE_HELP, TEXT_SIZE_NAME
 from .desktop_help import SCAN_OFFSET_HELP, SCAN_OFFSET_NAMES, SCAN_OFFSET_NOT_SAVED
+from .desktop_help import START_SHIFT_HELP, START_SHIFT_NAMES, START_SHIFT_NOT_SAVED
 from .design_tools import COMMAND_ICONS
 from .holder_settings import HolderSettings, KerfState, for_holder
 from . import kerf as kerf_mod, tooling
@@ -950,6 +951,13 @@ class Window(QMainWindow):
                                         self.change_scan_offset)
             describe(field, SCAN_OFFSET_HELP[key])
             self.scan_offset_fields[key] = field
+        # Where a cut that scans no marks is put, kept the same way and offered while the scan is off.
+        self.start_shift_fields = {}
+        for key, saved, span in zip(("right", "down", "min_y"), self.saved_start_shift(),
+                                    (graphtec.START_OFFSET_MM, graphtec.START_OFFSET_MM, graphtec.MIN_START_Y_MM)):
+            field = registration.number(START_SHIFT_NAMES[key], saved, *span, 0.5, 2, self.change_start_shift)
+            describe(field, START_SHIFT_HELP[key])
+            self.start_shift_fields[key] = field
         self.scan_button = button("Test Registration", lambda: self.confirm_send(scan_only=True), role="secondary")
         self.corner_button = button("Corner Test Cut…", self.confirm_corner_test, role="secondary")
         self.scan_button.setToolTip("Scan the printed marks without cutting.")
@@ -1548,6 +1556,25 @@ class Window(QMainWindow):
             self.message(f"The {tooling.BLADE_TYPES[key]}'s kerf was not saved: {error}")
         self.blade_kerf_table = {name: value for name, value in {**self.blade_kerf_table, key: width}.items() if value}
         self.sync_kerf()
+        self.rebuild()
+
+    @staticmethod
+    def saved_start_shift():
+        return (*config.start_offset(), config.min_start_y())
+
+    def change_start_shift(self):
+        if self.loading:
+            return
+        right, down, min_y = (round(self.start_shift_fields[key].value(), 3) for key in ("right", "down", "min_y"))
+        try:
+            config.save_start_offset(right, down)
+            config.save_min_start_y(min_y)
+        except (OSError, ValueError) as error:
+            # The job is built from what is saved, so the fields go back to showing that.
+            self.message(f"{START_SHIFT_NOT_SAVED}: {error}")
+            with self.editing():
+                for field, value in zip(self.start_shift_fields.values(), self.saved_start_shift()):
+                    field.setValue(value)
         self.rebuild()
 
     def change_scan_offset(self):
@@ -2342,7 +2369,7 @@ class Window(QMainWindow):
         self.detected.setEnabled(not active and not self.checking_status)
         self.tool_picker.setEnabled(not active and not self.checking_status and bool(self.connection()[1]))
         for field in (self.kerf_field, self.kerf_join, self.kerf_limit, *self.blade_kerf_fields.values(),
-                      *self.scan_offset_fields.values()):
+                      *self.scan_offset_fields.values(), *self.start_shift_fields.values()):
             field.setEnabled(not active)
         device = graphtec.device_by_name(self.choice("cutter"))
         holders = self.blade["holder"].holders
@@ -2423,6 +2450,8 @@ class Window(QMainWindow):
         for field in self.scan_offset_fields.values():
             _show_row(self.registration_form, field, self.controls["registration"].isChecked()
                       and self.controls["auto_search"].isChecked())
+        for field in self.start_shift_fields.values():
+            _show_row(self.registration_form, field, not self.controls["registration"].isChecked())
         separate = self.controls["separate_insets"].isChecked()
         self.marks_form.setRowVisible(self.controls["mark_inset_mm"], not separate)
         for key in INSET_KEYS:
@@ -4059,7 +4088,7 @@ class Window(QMainWindow):
         except (ValueError, KeyError) as error:
             self.message(str(error))
             return
-        prompt = "Load a blank offcut. Registration is off.\n\n" + "\n".join(
+        prompt = "\n".join(("Load a blank offcut. Registration is off.", *samples.notes)) + "\n\n" + "\n".join(
             f"{label} · {description}" for label, description in samples.map_rows())
         if self.confirm("Cut Test Samples?", prompt, confirm_label="Cut Test Samples", destructive=True):
             if not self.busy and self.connection() == connection and self.job is current:

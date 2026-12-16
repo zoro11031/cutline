@@ -116,6 +116,8 @@ means the bytes are checked but no cutter has done it yet. Details are in
   page, and its second square came out as a sliver. The operator reports
   that the calibration cuts start too high as well. The runs at a 40 mm
   margin cut whole squares. How far off, and why, has not been looked into.
+  Cut start offset and Minimum start height (under Untested) were added for
+  this on 2026-12-16 and have not been cut.
 
 ## Untested
 
@@ -168,6 +170,27 @@ bytes are checked, but no cutter has done them yet:
   what Studio sends to set an electrostatic mat up, which has not been
   captured, so Cutline still sets up the mats it knows. Try Test Registration
   on scrap first.
+- **Cut start offset and Minimum start height** (2026-12-16): for a cut that
+  scans no marks, Cut start offset right and down in Send, and `--start-offset`
+  on `cut` and `testcut`, are added to every cut coordinate and to the feed
+  after the cut, on top of the calibration offset; Minimum start height, and
+  `--min-start-y`, move the whole job further down until its topmost outline
+  is that far from the top. The offset is taken to say where the sheet lies,
+  so the verifier's sheet, the feed limit and the older cutters' cut window
+  move with it; what the minimum adds is not, so a job it pushes past the end
+  of the sheet is refused, as is one moved above or left of the cutter's
+  corner or past the far edge of the mat or the cutter. A numbered test spot
+  is not moved by the minimum, a corner test is moved exactly as its job was,
+  and either is refused above it.
+  Method: streams built, decoded and verified offline for card layouts, test
+  squares and spots, the corner test, the calibration distance lines and the
+  starting guide's sample; a registered job's stream is byte for byte the one
+  built without them. Never cut. Open: any run on a cutter; how far off the
+  top the Cameo 5 Alpha's unregistered cuts start, which is the value to
+  enter; the cut window sent to a Portrait, Portrait 2, Cameo or Cameo 2
+  (`Z`, the sheet's far corner plus the offset), which is this change's own
+  reasoning and not a captured sequence; and the sheet preview, which draws
+  the design on its sheet and does not show the move.
 - **Separate registration-mark insets** (2026-12-08): the marks, the scan window
   and the verifier follow each side's inset in decoded jobs and proofs, but no
   sheet with separate insets has been printed, scanned or cut.

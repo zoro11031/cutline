@@ -163,6 +163,45 @@ def save_cut_offset(dx: float, dy: float) -> pathlib.Path:
         return save_settings(data)
 
 
+# Where a cut that scans no marks is put: (right, down) in mm, and the least distance from the top
+# at which such a job may start. Like the scan offset below, they belong to how a sheet sits in
+# this cutter, not to a design.
+def start_offset() -> tuple[float, float]:
+    from . import graphtec
+    stored = load_settings().get("start_offset_mm")
+    if not isinstance(stored, (list, tuple)) or len(stored) != 2 or not graphtec.start_offset_allowed(stored):
+        return 0.0, 0.0
+    return float(stored[0]), float(stored[1])
+
+
+def save_start_offset(right: float, down: float) -> pathlib.Path:
+    from . import graphtec
+    if not graphtec.start_offset_allowed((right, down)):
+        raise ValueError(f"Set each cut start offset from {graphtec.START_OFFSET_MM.low:g} to "
+                         f"{graphtec.START_OFFSET_MM.high:g} mm.")
+    with _SETTINGS_LOCK:
+        data = load_settings()
+        data["start_offset_mm"] = [round(float(right), 3), round(float(down), 3)]
+        return save_settings(data)
+
+
+def min_start_y() -> float:
+    from . import graphtec
+    stored = load_settings().get("min_start_y_mm")
+    return float(stored) if graphtec.min_start_y_allowed(stored) else 0.0
+
+
+def save_min_start_y(height: float) -> pathlib.Path:
+    from . import graphtec
+    if not graphtec.min_start_y_allowed(height):
+        raise ValueError(f"Set the minimum start height from {graphtec.MIN_START_Y_MM.low:g} to "
+                         f"{graphtec.MIN_START_Y_MM.high:g} mm.")
+    with _SETTINGS_LOCK:
+        data = load_settings()
+        data["min_start_y_mm"] = round(float(height), 3)
+        return save_settings(data)
+
+
 # How far the start of the registration-mark scan is moved, in mm: (right, down). It belongs to how
 # a sheet sits in this cutter (on a mat Cutline has no setup for, the scan can start too far to one
 # side and miss the first mark), not to a design, so it is kept here and every registered job starts

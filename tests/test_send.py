@@ -7,7 +7,7 @@ import types
 import unittest
 from unittest import mock
 
-from cutline import cli, config, corner_test, graphtec, job, testcut, verify
+from cutline import calibration, cli, config, corner_test, graphtec, job, testcut, verify
 
 try:
     from cutline import gui
@@ -481,3 +481,321 @@ class TestGuiCheckedPlan(unittest.TestCase):
         self.assertTrue(j.blocked)
         transport = self.send(j)
         transport.run.assert_not_called()
+
+
+def _cut_box(stream):
+    """(left, top, right, bottom) in mm of every cut a stream sends."""
+    points = [point for path in verify.decode(stream).paths for point in path]
+    xs, ys = [x for x, _ in points], [y for _, y in points]
+    return tuple(round(value, 2) for value in (min(xs), min(ys), max(xs), max(ys)))
+
+
+def _failing(stream, built, **check):
+    ok, rows = verify.expectations_met(stream, built.grid, built.marks, built.settings, built.device,
+                                       registration=False, **check)
+    return {row.label for row in rows if not row.ok}
+
+
+class TestCutStartShift(unittest.TestCase):
+    """Cut start offset and Minimum start height: where a cut that scans no marks is put."""
+    options = dict(offset_mm=(0, 0), blade_options={"track_enhancing": False})
+
+    def test_a_cut_start_offset_moves_every_cut_of_an_unregistered_job_by_that_much(self):
+        plain = job.build(registration=False, **self.options)
+        moved = job.build(registration=False, start_offset_mm=(3, 5), **self.options)
+        self.assertEqual((plain.blocked, moved.blocked), ([], []))
+        self.assertEqual((plain.start_shift_mm, moved.start_shift_mm), ((0.0, 0.0), (3.0, 5.0)))
+        before, after = verify.decode(plain.stream).paths, verify.decode(moved.stream).paths
+        self.assertEqual(len(before), len(after))
+        for was, now in zip(before, after):
+            self.assertEqual([(round(x + 3, 2), round(y + 5, 2)) for x, y in was],
+                             [(round(x, 2), round(y, 2)) for x, y in now])
+        self.assertIn("The cuts start 3 mm right and 5 mm down of their usual place (Cut start offset).",
+                      moved.warnings)
+        self.assertFalse([line for line in plain.warnings if "Cut start offset" in line])
+        # It is added to the calibration offset, which the preview draws and which stays the job's own.
+        calibrated = job.build(registration=False, start_offset_mm=(3, 5),
+                               **dict(self.options, offset_mm=(1, 2)))
+        self.assertEqual(calibrated.offset_mm, (1, 2))
+        self.assertEqual(_cut_box(calibrated.stream)[:2],
+                         tuple(round(edge + move, 2) for edge, move in zip(_cut_box(plain.stream), (4, 7))))
+        # The check knows the move: a stream cut in the old place is refused, and so is a moved one
+        # that nothing asked for.
+        self.assertTrue(_failing(plain.stream, moved, start_shift_mm=(3, 5), start_offset_mm=(3, 5)))
+        self.assertTrue(_failing(moved.stream, plain))
+        self.assertEqual(_failing(moved.stream, moved, start_shift_mm=(3, 5), start_offset_mm=(3, 5)), set())
+        self.assertEqual((moved.start_offset_mm, moved.min_start_y_mm), ((3.0, 5.0), 0.0))
+
+    def test_a_minimum_start_height_moves_a_job_down_whole_and_only_as_far_as_it_needs(self):
+        plain = job.build(registration=False, **self.options)
+        left, top, right, bottom = _cut_box(plain.stream)
+        self.assertLess(top, 30)
+        low = job.build(registration=False, min_start_y_mm=30, **self.options)
+        self.assertEqual(low.blocked, [])
+        self.assertEqual(_cut_box(low.stream), (left, 30.0, right, round(bottom + 30 - top, 2)))
+        self.assertEqual((low.start_offset_mm, low.min_start_y_mm), ((0.0, 0.0), 30.0))
+        self.assertIn(f"The job is moved {round(30 - top, 2):g} mm down so that its first cut starts 30 mm from "
+                      "the top (Minimum start height).", low.warnings)
+        # A job that already starts lower is the job it was, and says nothing.
+        lower = job.build(registration=False, min_start_y_mm=top - 1, **self.options)
+        self.assertEqual(lower.stream, plain.stream)
+        self.assertFalse([line for line in lower.warnings if "Minimum start height" in line])
+        # The offset is applied first: the minimum adds only what is still missing, or nothing.
+        short = job.build(registration=False, start_offset_mm=(0, 5), min_start_y_mm=30, **self.options)
+        self.assertEqual(_cut_box(short.stream)[1], 30.0)
+        self.assertIn(f"The job is moved {round(25 - top, 2):g} mm down so that its first cut starts 30 mm from "
+                      "the top (Minimum start height).", short.warnings)
+        past = job.build(registration=False, start_offset_mm=(0, 30), min_start_y_mm=40, **self.options)
+        self.assertEqual(past.blocked, [])
+        self.assertEqual(_cut_box(past.stream)[1], round(top + 30, 2))
+        self.assertFalse([line for line in past.warnings if "Minimum start height" in line])
+
+    def test_the_minimum_moves_the_job_within_its_sheet_and_the_offset_moves_the_sheet(self):
+        plain = job.build(registration=False, **self.options)
+        top, bottom, sheet = _cut_box(plain.stream)[1], _cut_box(plain.stream)[3], plain.grid.sheet_h_mm
+        # The cards end 19.4 mm short of the sheet's end. A minimum that asks for more room than that
+        # would cut past the end of the sheet, so the job is not sent.
+        self.assertLess(sheet - bottom, 40 - top)
+        off_the_end = job.build(registration=False, min_start_y_mm=40, **self.options)
+        self.assertIn(f"Minimum start height moves the cuts past the end of the sheet (to {bottom + 40 - top:.1f} mm "
+                      f"down a sheet {sheet:g} mm long). Lower it or move the design up.", off_the_end.blocked)
+        self.assertIn("cuts inside the sheet", {row.label for row in off_the_end.rows if not row.ok})
+        # The same distance as an offset says the sheet lies that much lower: its end is lower too.
+        lower_sheet = job.build(registration=False, start_offset_mm=(0, 40 - top), **self.options)
+        self.assertEqual(lower_sheet.blocked, [])
+        self.assertEqual(_cut_box(lower_sheet.stream), _cut_box(off_the_end.stream))
+        # The check is told which it was. The same stream, the same move: past the sheet's end when
+        # the sheet has not moved, inside it when it has.
+        moved = (0.0, round(40 - top, 3))
+        self.assertIn("cuts inside the sheet", _failing(lower_sheet.stream, plain, start_shift_mm=moved))
+        self.assertEqual(_failing(lower_sheet.stream, plain, start_shift_mm=moved, start_offset_mm=moved), set())
+
+    def test_minimum_start_height_at_zero_is_off_and_pulls_nothing_back_onto_the_sheet(self):
+        plain = job.build(registration=False, **self.options)
+        top = _cut_box(plain.stream)[1]
+        up = job.build(registration=False, start_offset_mm=(0, -(top - 2)), **self.options)
+        self.assertEqual((up.blocked, _cut_box(up.stream)[1]), ([], 2.0))
+        too_far_up = job.build(registration=False, start_offset_mm=(0, -(top + 10)), **self.options)
+        self.assertEqual(too_far_up.start_shift_mm, (0.0, -(top + 10)))
+        self.assertTrue([line for line in too_far_up.blocked
+                         if line.startswith("Cut start offset moves the cuts past the top or left edge")],
+                        too_far_up.blocked)
+        self.assertFalse([line for line in too_far_up.warnings if "Minimum start height" in line])
+
+    def test_a_corner_test_is_moved_as_its_job_was_and_stays_clear_of_it(self):
+        from cutline.geometry import Rect
+        for options in (dict(min_start_y_mm=30), dict(start_offset_mm=(3, 5), min_start_y_mm=35),
+                        dict(start_offset_mm=(-2, 4))):
+            with self.subTest(options=options):
+                source = job.build(registration=False, **options, **self.options)
+                self.assertEqual(source.blocked, [])
+                corner = corner_test.build(source)
+                self.assertEqual(corner.job.blocked, [])
+                self.assertEqual(corner.job.start_shift_mm, source.start_shift_mm)
+                self.assertEqual(corner.job.start_offset_mm, source.start_offset_mm)
+                left, top, right, bottom = _cut_box(corner.job.stream)
+                # Where the cutter is sent, the test square is clear of every card of the job.
+                sent = Rect(left, top, right - left, bottom - top)
+                dx, dy = source.start_shift_mm
+                cards = [Rect(card.x + dx, card.y + dy, card.w, card.h) for card in source.grid.cards]
+                self.assertFalse([card for card in cards if sent.overlaps(card)])
+                # It is not above the minimum, and not past the end of the sheet where the sheet lies.
+                self.assertGreaterEqual(top, source.min_start_y_mm - 0.11)
+                self.assertLessEqual(bottom - source.start_offset_mm[1], source.grid.sheet_h_mm + 0.11)
+                # Its dialog names the place on the sheet where the square is cut, and says why.
+                on_sheet = round(corner.rect.y + dy - source.start_offset_mm[1], 2)
+                self.assertIn(f"Y {on_sheet:g} mm from the sheet's top-left.", corner.describe())
+                self.assertAlmostEqual(on_sheet + source.start_offset_mm[1], top, delta=0.11)
+                for note in (line for line in source.warnings if "(Cut start offset)" in line):
+                    self.assertIn(note, corner.describe())
+                self.assertEqual("further down, as the job it is cut into was (Minimum start height)."
+                                 in corner.describe(), dy > source.start_offset_mm[1])
+        # Given a place above the minimum, it is refused rather than moved again.
+        source = job.build(registration=False, min_start_y_mm=30, **self.options)
+        # With the lower corners taken it looks at the upper ones, and only at or below the minimum.
+        name, spot = corner_test._find_spot(source, [Rect(0, 100, source.grid.sheet_w_mm, source.grid.sheet_h_mm)])
+        self.assertTrue(name.startswith("top"), name)
+        self.assertGreaterEqual(spot.y + source.start_shift_mm[1], 30)
+        self.assertLess(spot.y + source.start_shift_mm[1], 35)
+        # A move that is not its job's is not taken.
+        for wrong in ((10, 0), (0, -5), (float("nan"), 0), (0, float("inf"))):
+            with self.subTest(wrong=wrong), self.assertRaisesRegex(ValueError, "is moved as that job was"):
+                job.build(registration=False, start_shift_mm=wrong, **self.options)
+        with mock.patch.object(corner_test, "_find_spot", return_value=("top left", Rect(1, 1, 3, 3))), \
+                self.assertRaisesRegex(ValueError, "could not be verified"):
+            corner_test.build(source)
+
+    def test_a_numbered_test_spot_keeps_its_place_and_one_above_the_minimum_is_refused(self):
+        device, settings = graphtec.device_by_name("Silhouette Cameo 4"), graphtec.CutSettings()
+        spots = {spot: testcut.build(device, settings, spot=spot) for spot in (1, 10, 28)}
+        self.assertEqual(len({_cut_box(sheet.stream) for sheet in spots.values()}), 3)
+        self.assertGreater(_cut_box(spots[28].stream)[1], 60)
+        # With the offset every spot moves by it, so they stay as far apart as they were.
+        for spot, plain in spots.items():
+            moved = testcut.build(device, settings, spot=spot, start_offset_mm=(3, 5))
+            self.assertEqual(moved.start_shift_mm, (3.0, 5.0))
+            self.assertEqual(_cut_box(moved.stream),
+                             tuple(round(edge + move, 2) for edge, move in zip(_cut_box(plain.stream), (3, 5) * 2)))
+        # The minimum moves none of them: the two above it are refused and the one below it is cut where it was.
+        for spot in (1, 10):
+            with self.subTest(spot=spot), self.assertRaisesRegex(ValueError, "above Minimum start height"):
+                testcut.build(device, settings, spot=spot, min_start_y_mm=60)
+        below = testcut.build(device, settings, spot=28, min_start_y_mm=60)
+        self.assertEqual((below.stream, below.notes), (spots[28].stream, ()))
+
+    def test_an_older_cutters_cut_window_ends_where_the_offset_puts_the_sheets_end(self):
+        import re
+        options = dict(cutter="Silhouette Cameo 2", registration=False, **self.options)
+        plain = job.build(**options)
+        moved = job.build(start_offset_mm=(3, 5), min_start_y_mm=25, **options)
+        self.assertEqual((plain.blocked, moved.blocked), ([], []))
+        self.assertGreater(moved.start_shift_mm[1], 5)
+
+        def window(stream):
+            (length, width), = re.findall(rb"Z(\d+),(\d+)", stream)
+            return int(length), int(width)
+
+        # 20 units to the mm: 5 mm further down and 3 mm further across, and nothing for the minimum.
+        self.assertEqual(window(moved.stream), (window(plain.stream)[0] + 100, window(plain.stream)[1] + 60))
+
+    def test_a_cut_that_scans_marks_takes_neither(self):
+        plain = job.build(**self.options)
+        with mock.patch.object(config, "start_offset", return_value=(3.0, 5.0)), \
+                mock.patch.object(config, "min_start_y", return_value=40.0):
+            saved = job.build(**self.options)
+            manual = job.build(auto_search=False, **self.options)
+            squares = testcut.build(plain.device, plain.settings, registration=True)
+            corner = corner_test.build(saved)
+            calibration_cut = calibration.build_calibration_job(215.9, 279.4)
+        given = job.build(start_offset_mm=(3, 5), min_start_y_mm=40, **self.options)
+        self.assertEqual(saved.stream, plain.stream)
+        self.assertEqual(given.stream, plain.stream)
+        self.assertEqual(manual.stream, job.build(auto_search=False, **self.options).stream)
+        self.assertEqual(squares.stream, testcut.build(plain.device, plain.settings, registration=True).stream)
+        self.assertEqual(corner.job.stream, corner_test.build(plain).job.stream)
+        self.assertEqual(calibration_cut.stream, calibration.build_calibration_job(215.9, 279.4).stream)
+        for quiet in (saved, manual, corner.job, calibration_cut):
+            self.assertEqual((quiet.start_shift_mm, quiet.start_offset_mm, quiet.min_start_y_mm),
+                             ((0.0, 0.0), (0.0, 0.0), 0.0))
+            self.assertFalse([line for line in quiet.warnings
+                              if "Cut start offset" in line or "Minimum start height" in line])
+        self.assertEqual((squares.start_shift_mm, squares.notes), ((0.0, 0.0), ()))
+        # The cutter's job itself leaves a registered cut where its marks put it, whatever it is handed.
+        from cutline import template
+        square = [template.CutPath(((20, 20), (30, 20), (30, 30), (20, 30)), True)]
+        marks = dict(origin_mm=(15, 19), reg_width_mm=245, reg_length_mm=169, mark_shape_mm=(5, 0.5))
+        handed = graphtec.CutJob(plain.device, plain.settings, start_shift_mm=(3, 5), start_offset_mm=(3, 5), **marks)
+        self.assertEqual(handed.stream(square), graphtec.CutJob(plain.device, plain.settings, **marks).stream(square))
+        self.assertNotEqual(
+            graphtec.CutJob(plain.device, plain.settings, registration=False, start_shift_mm=(3, 5), **marks).stream(square),
+            graphtec.CutJob(plain.device, plain.settings, registration=False, **marks).stream(square))
+        # Given for this one cut, they are said to be unused, and one that could never be used is refused.
+        unused = "Cut start offset and Minimum start height are not used: this cut is measured from its marks."
+        self.assertEqual(given.start_shift_mm, (0.0, 0.0))
+        self.assertIn(unused, given.warnings)
+        self.assertEqual(testcut.build(plain.device, plain.settings, registration=True,
+                                       min_start_y_mm=40).notes, (unused,))
+        for bad in (dict(start_offset_mm=(500, 0)), dict(min_start_y_mm=-7)):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                job.build(**bad, **self.options)
+            with self.subTest(bad=bad, squares=True), self.assertRaises(ValueError):
+                testcut.build(plain.device, plain.settings, registration=True, **bad)
+
+    def test_the_saved_ones_are_every_cut_without_a_mark_scan_and_one_given_for_a_job_wins(self):
+        plain = job.build(registration=False, **self.options)
+        top = _cut_box(plain.stream)[1]
+        _, plain_lines = calibration.build_distance_job(215.9, 279.4)
+        plain_squares = testcut.build(plain.device, plain.settings)
+        with mock.patch.object(config, "start_offset", return_value=(3.0, 5.0)), \
+                mock.patch.object(config, "min_start_y", return_value=30.0):
+            standing = job.build(registration=False, **self.options)
+            given = job.build(registration=False, start_offset_mm=(0, 0), min_start_y_mm=0, **self.options)
+            one = job.build(registration=False, start_offset_mm=(7, 0), **self.options)
+            _, lines = calibration.build_distance_job(215.9, 279.4)
+            squares = testcut.build(plain.device, plain.settings)
+            squares_given = testcut.build(plain.device, plain.settings, start_offset_mm=(0, 0), min_start_y_mm=0)
+        self.assertEqual(standing.blocked, [])
+        self.assertEqual(_cut_box(standing.stream)[:2], (round(_cut_box(plain.stream)[0] + 3, 2), 30.0))
+        self.assertEqual(given.stream, plain.stream)
+        # One given for a job replaces that one alone: the saved minimum still holds.
+        self.assertEqual(_cut_box(one.stream)[:2], (round(_cut_box(plain.stream)[0] + 7, 2), 30.0))
+        self.assertGreater(30, top)
+        # The calibration distance lines and the test squares scan no marks either.
+        self.assertEqual(lines.blocked, [])
+        self.assertEqual(_cut_box(lines.stream)[:2], (round(_cut_box(plain_lines.stream)[0] + 3, 2), 30.0))
+        # The squares' outlines start 15 mm down: 5 more from the offset, and 10 to reach 30. The minimum
+        # is measured on the outline; a cut that runs on past its last corner ends that much higher.
+        self.assertEqual(squares.start_shift_mm, (3.0, 15.0))
+        self.assertEqual(_cut_box(squares.stream),
+                         tuple(round(edge + move, 2) for edge, move in zip(_cut_box(plain_squares.stream), (3, 15) * 2)))
+        self.assertEqual(squares.notes, (
+            "The cuts start 3 mm right and 5 mm down of their usual place (Cut start offset).",
+            "The job is moved 10 mm down so that its first cut starts 30 mm from the top (Minimum start height)."))
+        self.assertEqual(squares_given.stream, plain_squares.stream)
+
+    def test_the_sheet_check_follows_the_move_and_never_passes_the_cutters_corner(self):
+        # 30 mm right puts the far cuts past the sheet's own width, which is where they were asked to be.
+        moved = job.build(registration=False, start_offset_mm=(30, 0), **self.options)
+        self.assertEqual(moved.blocked, [])
+        self.assertGreater(_cut_box(moved.stream)[2], moved.grid.sheet_w_mm)
+        self.assertNotIn("cuts inside the sheet",
+                         _failing(moved.stream, moved, start_shift_mm=(30, 0), start_offset_mm=(30, 0)))
+        self.assertIn("cuts inside the sheet", _failing(moved.stream, moved, start_shift_mm=(30, 0)))
+        self.assertIn("cuts inside the sheet", _failing(moved.stream, moved))
+        # Nothing is above or left of the corner the cutter measures from, whatever was asked.
+        back = job.build(registration=False, start_offset_mm=(-50, 0), **self.options)
+        self.assertIn("cuts inside the sheet", {row.label for row in back.rows if not row.ok})
+        self.assertTrue(back.blocked)
+
+    def test_a_stream_that_leaves_the_start_shift_out_is_caught_by_the_job_that_built_it(self):
+        # The cutter's stream and its check work the move out separately. Break the stream's side.
+        with mock.patch.object(graphtec.CutJob, "plot_shift_mm",
+                               new=property(lambda cut_job: cut_job.offset_mm)):
+            checked = job.build(registration=False, start_offset_mm=(3, 5), **self.options)
+            with self.assertRaisesRegex(ValueError, "does not match the requested geometry"):
+                testcut.build(checked.device, checked.settings, start_offset_mm=(3, 5))
+        self.assertEqual(_cut_box(checked.stream), _cut_box(job.build(registration=False, **self.options).stream))
+        self.assertTrue(checked.blocked)
+        self.assertTrue({row.label for row in checked.rows if not row.ok})
+
+    def test_cut_and_testcut_take_both_for_one_cut_and_refuse_what_cannot_be_sent(self):
+        def run(*words):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+                try:
+                    code = cli.main([*words])
+                except SystemExit as stop:
+                    code = stop.code
+            return code, out.getvalue()
+
+        cut = ("cut", "--dry-run", "--no-registration")
+        squares = ("testcut", "--dry-run", "--depth", "3,5")
+        with mock.patch.object(config, "start_offset", return_value=(3.0, 5.0)):
+            saved = run(*cut)
+            for_this_cut = run(*cut, "--start-offset", "0", "0", "--min-start-y", "30")
+            registered = run("cut", "--dry-run", "--min-start-y", "30")
+            registered_bad = run("cut", "--dry-run", "--start-offset", "500", "0")
+            none_for_this_cut = run(*cut, "--start-offset", "0", "0")
+            too_far = run(*cut, "--start-offset", "500", "0")
+            too_low = run(*cut, "--min-start-y", "500")
+            sheet = run(*squares, "--min-start-y", "40")
+            sheet_off = run(*squares, "--start-offset", "-50", "0")
+        self.assertEqual([code for code, _ in (saved, for_this_cut, none_for_this_cut, too_far, too_low,
+                                                sheet, sheet_off)], [0, 0, 0, 1, 1, 0, 1])
+        self.assertIn("The cuts start 3 mm right and 5 mm down of their usual place (Cut start offset).", saved[1])
+        self.assertNotIn("Cut start offset", for_this_cut[1])
+        self.assertIn("so that its first cut starts 30 mm from the top (Minimum start height).", for_this_cut[1])
+        # On a cut that scans marks they are not silently dropped.
+        self.assertEqual((registered[0], registered_bad[0]), (0, 1))
+        self.assertIn("Cut start offset and Minimum start height are not used: this cut is measured from its marks.",
+                      registered[1])
+        self.assertIn("Set each cut start offset from -50 to 100 mm.", registered_bad[1])
+        self.assertNotIn("Cut start offset", none_for_this_cut[1])
+        self.assertNotIn("Minimum start height", none_for_this_cut[1])
+        self.assertIn("Set each cut start offset from -50 to 100 mm.", too_far[1])
+        self.assertIn("Set the minimum start height from 0 to 100 mm.", too_low[1])
+        # The squares sit 15 mm from the top: 5 down from the saved offset, 20 more to reach 40.
+        self.assertIn("from (18, 40)", sheet[1])
+        self.assertIn("The job is moved 20 mm down so that its first cut starts 40 mm from the top "
+                      "(Minimum start height).", sheet[1])
+        self.assertIn("past the top or left edge of the cutting area", sheet_off[1])

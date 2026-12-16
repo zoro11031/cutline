@@ -20,11 +20,16 @@ class CornerTest:
     job: job.Job
 
     def describe(self):
+        # Where it is cut on the sheet: Cut start offset says where the sheet lies, so only what
+        # Minimum start height added to its job's move shows here.
+        added = self.job.start_shift_mm[1] - self.job.start_offset_mm[1]
         lines = [
             f"Cut one {SIZE_MM:g} mm square near the {self.corner} corner.",
-            f"X {self.rect.x:g} mm, Y {self.rect.y:g} mm from the sheet's top-left.",
+            f"X {self.rect.x:g} mm, Y {round(self.rect.y + added, 2):g} mm from the sheet's top-left.",
             "Keep this spot clear and leave the sheet loaded.",
         ]
+        lines.extend(line for line in self.job.warnings
+                     if line.endswith(("(Cut start offset).", "(Minimum start height).")))
         if self.job.registration:
             lines.append("The cutter will scan the printed marks first.")
             if not self.job.auto_search:
@@ -41,7 +46,11 @@ def _find_spot(source, occupied):
         marks = source.marks
         window = Rect(*marks.origin_mm, marks.reg_width_mm, marks.reg_length_mm)
     else:
-        window = Rect(0, 0, source.grid.sheet_w_mm, source.grid.sheet_h_mm)
+        # The test is moved as its job was. What Minimum start height added takes that much off the
+        # end of the sheet, and nothing may start above the minimum.
+        down, added = source.start_shift_mm[1], source.start_shift_mm[1] - source.start_offset_mm[1]
+        top = max(0.0, source.min_start_y_mm - down - source.offset_mm[1]) if source.min_start_y_mm else 0.0
+        window = Rect(0, top, source.grid.sheet_w_mm, source.grid.sheet_h_mm - added - top)
     dx, dy = source.offset_mm
     offsets = sorted(((x, y) for x in range(2 * SEARCH_MM + 1) for y in range(2 * SEARCH_MM + 1)),
                      key=lambda p: (sum(p), max(p)))
@@ -95,7 +104,8 @@ def build(source, artwork=None, design_shapes=(), bleed_mm=0):
                         mark_anchor=marks.anchor, registration=source.registration,
                         auto_search=source.auto_search, offset_mm=source.offset_mm,
                         scan_offset_mm=source.scan_offset_mm, mat=source.mat,
-                        end_position="start")
+                        start_offset_mm=source.start_offset_mm, min_start_y_mm=source.min_start_y_mm,
+                        start_shift_mm=source.start_shift_mm, end_position="start")
     if checked.blocked or (source.registration and checked.marks != marks):
         raise ValueError("The corner test could not be verified with this job's cut window.")
     return CornerTest(corner, area, checked)

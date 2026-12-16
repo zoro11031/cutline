@@ -707,7 +707,9 @@ def expectations_met(stream: bytes, grid: Grid, mk, settings, device,
                      auto_search: bool = True, source_paths=None,
                      mat: str = "auto", end_position: str = "below",
                     end_feed_mm: float = 0.0, action_groups=(),
-                     scan_offset_mm: tuple[float, float] = (0.0, 0.0)
+                     scan_offset_mm: tuple[float, float] = (0.0, 0.0),
+                     start_shift_mm: tuple[float, float] = (0.0, 0.0),
+                     start_offset_mm: tuple[float, float] = (0.0, 0.0)
                      ) -> tuple[bool, list[Row]]:
     """Check a stream against the grid, marks and blade settings.
 
@@ -845,6 +847,10 @@ def expectations_met(stream: bytes, grid: Grid, mk, settings, device,
     ox, oy = mk.origin_mm if mk is not None and registration else (0.0, 0.0)
     ox -= offset_mm[0]
     oy -= offset_mm[1]
+    # A cut that scans no marks is also moved by Cut start offset and Minimum start height.
+    shift_x, shift_y = (0.0, 0.0) if registration else start_shift_mm
+    ox -= shift_x
+    oy -= shift_y
     paths_to_schedule = expected_paths if expected_paths is not None else source_paths
     scheduled = None
     if paths_to_schedule is not None:
@@ -870,8 +876,11 @@ def expectations_met(stream: bytes, grid: Grid, mk, settings, device,
             "matches" if wanted == got else "path coordinates differ", wanted == got)
 
     if not registration and d.paths:
-        inside = all(-0.05 <= x <= grid.sheet_w_mm + 0.05
-                     and -0.05 <= y <= grid.sheet_h_mm + 0.05
+        # Inside the sheet where Cut start offset says it lies, and never above or left of the cutter's
+        # corner. What Minimum start height adds moves the job within the sheet, not the sheet.
+        sheet_x, sheet_y = start_offset_mm
+        inside = all(-0.05 <= x and -0.05 <= x - sheet_x <= grid.sheet_w_mm + 0.05
+                     and -0.05 <= y and -0.05 <= y - sheet_y <= grid.sheet_h_mm + 0.05
                      for path in d.paths for x, y in path)
         row("cuts inside the sheet", "inside", "inside" if inside else "outside", inside)
 

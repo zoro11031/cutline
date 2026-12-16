@@ -367,6 +367,56 @@ class TestDesignWorkspace(unittest.TestCase):
         win.lock_job_controls(False)
         self.assertTrue(right.get_sensitive() and down.get_sensitive())
 
+    def test_cut_start_offset_and_minimum_start_height_are_kept_and_move_the_next_job_without_a_scan(self):
+        from cutline import config, verify
+        win = self.make_window()
+        rows = win.start_shift_rows
+        right, down, min_y = (rows[key] for key in ("right", "down", "min_y"))
+        self.assertEqual([row.get_value() for row in rows.values()], [0, 0, 0])
+        self.assertEqual((right.get_adjustment().get_lower(), right.get_adjustment().get_upper()),
+                         tuple(graphtec.START_OFFSET_MM))
+        self.assertEqual((min_y.get_adjustment().get_lower(), min_y.get_adjustment().get_upper()),
+                         tuple(graphtec.MIN_START_Y_MM))
+        # A cut that scans marks is measured from them: the rows are offered while it does not.
+        self.assertFalse(any(row.get_visible() for row in rows.values()))
+        registered = win.job.stream
+        win.r_register.set_active(False)
+        self.assertTrue(all(row.get_visible() for row in rows.values()))
+
+        def top_left():
+            points = [point for path in verify.decode(win.job.stream).paths for point in path]
+            return round(min(x for x, _ in points), 2), round(min(y for _, y in points), 2)
+
+        left, top = top_left()
+        right.set_value(3)
+        down.set_value(5)
+        self.assertEqual(config.start_offset(), (3.0, 5.0))
+        self.assertEqual(win.job.blocked, [])
+        self.assertEqual(top_left(), (round(left + 3, 2), round(top + 5, 2)))
+        self.assertIn("The cuts start 3 mm right and 5 mm down of their usual place (Cut start offset).",
+                      win.job.warnings)
+        self.assertLess(top + 5, 30)
+        min_y.set_value(30)
+        self.assertEqual(config.min_start_y(), 30.0)
+        self.assertEqual(top_left(), (round(left + 3, 2), 30.0))
+        self.assertEqual(win.job.blocked, [])
+        # A save that fails says so, and the rows go back to where the next job will be put.
+        with mock.patch.object(config, "save_min_start_y", side_effect=OSError("disk full")), \
+                mock.patch.object(win, "toast") as toast:
+            min_y.set_value(10)
+        toast.assert_called_once_with("Cut start offset was not saved: disk full")
+        self.assertEqual([row.get_value() for row in rows.values()], [3, 5, 30])
+        self.assertEqual(top_left(), (round(left + 3, 2), 30.0))
+        # A sent job owns where it was put: it cannot change under it.
+        win.lock_job_controls(True)
+        self.assertFalse(any(row.get_sensitive() for row in rows.values()))
+        win.lock_job_controls(False)
+        self.assertTrue(all(row.get_sensitive() for row in rows.values()))
+        # With the scan back on, the job is the one it was before any of it.
+        win.r_register.set_active(True)
+        self.assertFalse(any(row.get_visible() for row in rows.values()))
+        self.assertEqual(win.job.stream, registered)
+
     def test_linux_usb_permission_error_offers_inline_setup_and_flatpak_dialog(self):
         from cutline import linux_usb
 

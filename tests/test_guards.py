@@ -28,6 +28,82 @@ from cutline.graphtec import CutSettings, Step
 
 
 
+class TestStartShiftGuard(unittest.TestCase):
+    """A cut without a mark scan that Cut start offset or Minimum start height moves past an edge."""
+    options = dict(registration=False, offset_mm=(0, 0), mat="cameo-12x12")
+
+    def test_a_job_moved_past_an_edge_of_the_cutting_area_is_not_sent(self):
+        inside = job_mod.build(start_offset_mm=(20, 20), min_start_y_mm=50, **self.options)
+        self.assertEqual(inside.blocked, [])
+        self.assertEqual(inside.start_shift_mm[0], 20.0)
+        # Letter landscape is 279.4 mm across on a mat 304.8 mm wide, and the cards end 12 mm short of it.
+        across = job_mod.build(start_offset_mm=(100, 0), **self.options)
+        self.assertEqual([line for line in across.blocked if "Cut start offset" in line], [
+            "Moved by Cut start offset and Minimum start height, the cuts reach 367.6 mm across and 196.5 mm "
+            "down; the cutting area ends at 304.8 × 304.8 mm. Lower them or move the design."])
+        down = job_mod.build(start_offset_mm=(0, 100), min_start_y_mm=100, portrait=True, **self.options)
+        self.assertTrue([line for line in down.blocked if "the cutting area ends at 304.8 × 304.8 mm" in line],
+                        down.blocked)
+        back = job_mod.build(start_offset_mm=(-50, 0), **self.options)
+        self.assertTrue([line for line in back.blocked
+                         if line.startswith("Cut start offset moves the cuts past the top or left edge")],
+                        back.blocked)
+        up = job_mod.build(start_offset_mm=(0, -50), **self.options)
+        self.assertTrue([line for line in up.blocked
+                         if line.startswith("Cut start offset moves the cuts past the top or left edge")],
+                        up.blocked)
+        # A mat wider than the cutter does not widen the cutter: a Cameo 4 cuts 304.8 mm across.
+        wide = job_mod.build(start_offset_mm=(60, 0), **dict(self.options, mat="cameo-plus-15x15"))
+        self.assertTrue([line for line in wide.blocked if "the cutting area ends at 304.8 × 381 mm" in line],
+                        wide.blocked)
+        # What the minimum adds moves the job within its sheet: off the end of it is refused on any mat.
+        for mat in ("auto", "none", "cameo-12x12"):
+            with self.subTest(mat=mat):
+                off_the_end = job_mod.build(min_start_y_mm=60, **dict(self.options, mat=mat))
+                self.assertTrue([line for line in off_the_end.blocked
+                                 if line.startswith("Minimum start height moves the cuts past the end of the sheet")],
+                                off_the_end.blocked)
+                self.assertEqual(job_mod.build(start_offset_mm=(0, 40), **dict(self.options, mat=mat)).blocked, [])
+
+    def test_the_end_of_sheet_refusal_is_only_for_what_the_minimum_did(self):
+        device = graphtec.device_by_name("Silhouette Cameo 4")
+        sheet = (215.9, 279.4)
+
+        def said(bottom, offset, shift):
+            return [line.split(" (")[0] for line in
+                    graphtec.start_shift_errors(device, "none", sheet, (10, 10, 100, bottom), offset, shift)]
+
+        self.assertEqual(said(270, (0, 0), (0, 10)), ["Minimum start height moves the cuts past the end of the sheet"])
+        self.assertEqual(said(270, (0, 5), (0, 9.4)), [])
+        self.assertEqual(said(270, (0, 10), (0, 10)), [], "an offset moves the sheet's end with the cuts")
+        # A design already past the end is not the minimum's doing: lowering it would not help.
+        self.assertEqual(said(300, (0, 0), (0, 10)), [])
+
+    def test_a_cut_that_keeps_its_place_is_refused_above_the_minimum_and_not_moved(self):
+        from cutline import testcut
+        device, settings = graphtec.device_by_name("Silhouette Cameo 4"), CutSettings()
+        with self.assertRaisesRegex(ValueError, r"would start 15\.0 mm from the top, above Minimum start height \(60 mm\)"):
+            testcut.build(device, settings, spot=1, min_start_y_mm=60)
+        with self.assertRaisesRegex(ValueError, r"would start 20\.0 mm from the top, above Minimum start height \(60 mm\)"):
+            testcut.build(device, settings, spot=1, start_offset_mm=(0, 5), min_start_y_mm=60)
+        self.assertEqual(testcut.build(device, settings, spot=1, start_offset_mm=(0, 45),
+                                       min_start_y_mm=60).start_shift_mm, (0.0, 45.0))
+        self.assertEqual(testcut.build(device, settings, spot=1, min_start_y_mm=15).start_shift_mm, (0.0, 0.0))
+
+    def test_test_squares_moved_past_an_edge_are_not_built(self):
+        device, settings = graphtec.device_by_name("Silhouette Cameo 4"), CutSettings()
+        from cutline import testcut
+        self.assertEqual(testcut.build(device, settings, mat="cameo-12x12", start_offset_mm=(20, 20),
+                                       min_start_y_mm=60).start_shift_mm, (20.0, 45.0))
+        with self.assertRaisesRegex(ValueError, "Minimum start height moves the cuts past the end of the sheet"):
+            testcut.build(device, settings, mat="cameo-12x12", sheet_h_mm=60, min_start_y_mm=50)
+        with self.assertRaisesRegex(ValueError, "past the top or left edge of the cutting area"):
+            testcut.build(device, settings, mat="cameo-12x12", start_offset_mm=(-50, 0))
+        with self.assertRaisesRegex(ValueError, "the cutting area ends at 304.8 × 304.8 mm"):
+            testcut.build(device, settings, mat="cameo-12x12", sheet_w_mm=279.4,
+                          forces="1,3,5,7,9,11,13,15,17,19,21,23", start_offset_mm=(100, 0))
+
+
 class TestSeparateInsetGuard(unittest.TestCase):
     def test_separate_insets_must_be_four_sides_in_range(self):
         for insets in ((10, 10, 10), (10, -0.1, 10, 10), (10, 10, 10, regmarks.MAX_INSET_MM + 1)):

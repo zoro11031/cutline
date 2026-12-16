@@ -60,6 +60,12 @@ class Job:
     auto_search: bool = True
     # How far the operator moved the start of the mark scan: (right, down) in mm.
     scan_offset_mm: tuple[float, float] = (0.0, 0.0)
+    # How far a cut without a mark scan was moved: (right, down) in mm, from Cut start offset and
+    # Minimum start height. Not part of offset_mm, which is the calibration the preview draws.
+    start_shift_mm: tuple[float, float] = (0.0, 0.0)
+    # The two it came from. The offset says where the sheet lies; the rest of the move is the minimum's.
+    start_offset_mm: tuple[float, float] = (0.0, 0.0)
+    min_start_y_mm: float = 0.0
     mat: str = "auto"
     end_position: str = "below"
     end_feed_mm: float = 0.0
@@ -235,7 +241,10 @@ def build(sheet: str = config.DEFAULT_SHEET,
           send_mode: str = "simple", assignments: tuple[actions.Assignment, ...] = (),
           use_document_page: bool = False, holder_profiles=None, manual_depth: bool = False, *,
           mark_insets_mm: tuple[float, float, float, float] | None = None, holder_kerf=None,
-          scan_offset_mm: tuple[float, float] | None = None) -> Job:
+          scan_offset_mm: tuple[float, float] | None = None,
+          start_offset_mm: tuple[float, float] | None = None,
+          min_start_y_mm: float | None = None,
+          start_shift_mm: tuple[float, float] | None = None) -> Job:
     """Build and check a job.  Raises only on things that cannot be reported.
 
     `holder_kerf` maps a tool holder to the kerf (kerf.Setting) its cuts are compensated
@@ -465,6 +474,39 @@ def build(sheet: str = config.DEFAULT_SHEET,
     offset = config.cut_offset() if offset_mm is None else offset_mm
     # Likewise where the mark scan starts: the saved Scan start offset, unless this job names one.
     scan_offset = config.scan_offset() if scan_offset_mm is None else scan_offset_mm
+    # And where a cut that scans no marks is put: the saved Cut start offset and Minimum start
+    # height, unless this job names its own. A registered cut is measured from its marks.
+    # `start_shift_mm` is for a cut made into another job's sheet (the corner test): it is moved as that
+    # job was, keeps its place beside it, and is refused where it would start above the minimum.
+    start_offset, min_start_y, start_shift = (0.0, 0.0), 0.0, (0.0, 0.0)
+    points = [point for path in ([p for group in groups for p in group.paths] if groups else paths)
+              for point in path.points]
+    if registration:
+        if (start_offset_mm is not None and any(start_offset_mm)) or min_start_y_mm:
+            graphtec.start_shift_mm(0.0, start_offset_mm or (0.0, 0.0), min_start_y_mm or 0.0)
+            warnings.append("Cut start offset and Minimum start height are not used: this cut is measured "
+                            "from its marks.")
+    elif points:
+        asked_offset = config.start_offset() if start_offset_mm is None else start_offset_mm
+        min_start_y = float(config.min_start_y() if min_start_y_mm is None else min_start_y_mm)
+        xs, ys = [x + offset[0] for x, _ in points], [y + offset[1] for _, y in points]
+        moved = graphtec.start_shift_mm(min(ys), asked_offset, min_start_y)
+        start_offset = (float(asked_offset[0]), float(asked_offset[1]))
+        if start_shift_mm is None:
+            start_shift = moved
+            warnings.extend(graphtec.start_shift_notes(start_offset, min_start_y, start_shift))
+        else:
+            start_shift = (float(start_shift_mm[0]), float(start_shift_mm[1]))
+            if not (start_shift[0] == start_offset[0] and start_offset[1] <= start_shift[1] < float("inf")):
+                raise ValueError("A cut made into another job's sheet is moved as that job was: by its "
+                                 "Cut start offset, and no less far down.")
+            warnings.extend(graphtec.start_shift_notes(start_offset, 0.0, start_offset))
+            if start_shift[1] > start_offset[1]:
+                warnings.append(f"It is moved {round(start_shift[1] - start_offset[1], 2):g} mm further down, "
+                                "as the job it is cut into was (Minimum start height).")
+            off += graphtec.start_height_errors(min(ys), start_shift, min_start_y)
+        off += graphtec.start_shift_errors(device, mat, (grid.sheet_w_mm, grid.sheet_h_mm),
+                                           (min(xs), min(ys), max(xs), max(ys)), start_offset, start_shift)
     window = regmarks.scan_window(mk)
     job = graphtec.CutJob(
         device, cut, origin_mm=mk.origin_mm,
@@ -473,7 +515,8 @@ def build(sheet: str = config.DEFAULT_SHEET,
         quad=window["quad"], offset_mm=offset,
         mark_shape_mm=(mk.length_mm, mk.thickness_mm),
         sheet_size_mm=(grid.sheet_w_mm, grid.sheet_h_mm),
-        mat=mat, end_position=end_position, end_feed_mm=end_feed_mm, scan_offset_mm=scan_offset)
+        mat=mat, end_position=end_position, end_feed_mm=end_feed_mm, scan_offset_mm=scan_offset,
+        start_shift_mm=start_shift, start_offset_mm=start_offset)
     if registration and auto_search and any(job.scan_offset_mm):
         # Say where the scan really starts: it cannot start off the top or the left edge of the mat, and
         # on a sheet whose marks sit 10 mm in it already starts at that corner.
@@ -501,7 +544,8 @@ def build(sheet: str = config.DEFAULT_SHEET,
     verify_mode = mode if imported is None else "rounded"
     check_options = dict(cards=cut_cards, offset_mm=offset, registration=registration,
                          auto_search=auto_search, mat=mat, end_position=end_position,
-                         end_feed_mm=end_feed_mm, scan_offset_mm=job.scan_offset_mm)
+                         end_feed_mm=end_feed_mm, scan_offset_mm=job.scan_offset_mm,
+                         start_shift_mm=start_shift, start_offset_mm=start_offset)
     if groups:
         check_options["action_groups"] = groups
     if imported is not None:
@@ -542,7 +586,9 @@ def build(sheet: str = config.DEFAULT_SHEET,
                skip=skip, mask_hints=hints, near_marks=near, offset_mm=offset,
                liveness_failures=liveness, steps=steps, registration=registration,
                auto_search=auto_search, mat=mat, end_position=end_position, end_feed_mm=end_feed_mm,
-               send_mode=send_mode, action_groups=groups, scan_offset_mm=job.scan_offset_mm)
+               send_mode=send_mode, action_groups=groups, scan_offset_mm=job.scan_offset_mm,
+               start_shift_mm=job.start_shift_mm, start_offset_mm=job.start_offset_mm,
+               min_start_y_mm=0.0 if registration else min_start_y)
 
 
 def _with_kerf(paths, holder_kerf, holder, notes, context=()):

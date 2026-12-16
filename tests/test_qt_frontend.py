@@ -108,6 +108,56 @@ class TestQtFrontend(unittest.TestCase):
         text = {check.caption.mapTo(win, check.caption.rect().topLeft()).x() for check in checks}
         self.assertEqual((len(box), len(text)), (1, 1))
 
+    def test_cut_start_offset_and_minimum_start_height_are_kept_and_move_the_next_job_without_a_scan(self):
+        from cutline import verify
+        window = self.window
+        fields, form = window.start_shift_fields, window.registration_form
+        right, down, min_y = (fields[key] for key in ("right", "down", "min_y"))
+        self.assertEqual([field.value() for field in fields.values()], [0, 0, 0])
+        self.assertEqual((right.minimum(), right.maximum()), tuple(qt_gui.graphtec.START_OFFSET_MM))
+        self.assertEqual((min_y.minimum(), min_y.maximum()), tuple(qt_gui.graphtec.MIN_START_Y_MM))
+        # A cut that scans marks is measured from them: the fields are offered while it does not.
+        self.assertFalse(any(form.isRowVisible(field) for field in fields.values()))
+        registered = window.job.stream
+        window.controls["registration"].setChecked(False)
+        self.assertTrue(all(form.isRowVisible(field) for field in fields.values()))
+
+        def top_left():
+            points = [point for path in verify.decode(window.job.stream).paths for point in path]
+            return round(min(x for x, _ in points), 2), round(min(y for _, y in points), 2)
+
+        left, top = top_left()
+        right.setValue(3)
+        down.setValue(5)
+        self.assertEqual(qt_gui.config.start_offset(), (3.0, 5.0))
+        self.assertEqual(window.job.blocked, [])
+        self.assertEqual(top_left(), (round(left + 3, 2), round(top + 5, 2)))
+        self.assertIn("The cuts start 3 mm right and 5 mm down of their usual place (Cut start offset).",
+                      window.job.warnings)
+        self.assertNotIn("start_offset_mm", window.job_options(), "every job reads the saved one itself")
+        self.assertLess(top + 5, 30)
+        min_y.setValue(30)
+        self.assertEqual(qt_gui.config.min_start_y(), 30.0)
+        self.assertEqual(top_left(), (round(left + 3, 2), 30.0))
+        self.assertEqual(window.job.blocked, [])
+        # A save that fails says so, and the fields go back to where the next job will be put.
+        with mock.patch.object(qt_gui.config, "save_min_start_y", side_effect=OSError("disk full")):
+            min_y.setValue(10)
+        self.assertEqual(window.last_message, "Cut start offset was not saved: disk full")
+        self.assertEqual([field.value() for field in fields.values()], [3, 5, 30])
+        self.assertEqual(top_left(), (round(left + 3, 2), 30.0))
+        # A sent job owns where it was put: it cannot change under it.
+        window.active_job = object()
+        window.update_enabled_fields()
+        self.assertFalse(any(field.isEnabled() for field in fields.values()))
+        window.active_job = None
+        window.update_enabled_fields()
+        self.assertTrue(all(field.isEnabled() for field in fields.values()))
+        # With the scan back on, the job is the one it was before any of it.
+        window.controls["registration"].setChecked(True)
+        self.assertFalse(any(form.isRowVisible(field) for field in fields.values()))
+        self.assertEqual(window.job.stream, registered)
+
     def test_scan_start_offset_is_kept_for_the_cutter_and_moves_the_next_jobs_scan(self):
         window = self.window
         right, down = (window.scan_offset_fields[key] for key in ("right", "down"))

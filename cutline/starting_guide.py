@@ -466,7 +466,9 @@ class Guide:
                               spot=self.spot, spot_rect=rect, size_mm=rect.w, margin_mm=margin, from_bottom=True,
                               sheet_w_mm=placement.width, sheet_h_mm=placement.height,
                               registration=False, offset_mm=placement.offset, shape=shape,
-                              mat=placement.mat, end_position="start")
+                              mat=placement.mat, end_position="start",
+                              # With marks this sheet only lays the sample out: the cut is measured from them.
+                              **({"start_offset_mm": (0.0, 0.0), "min_start_y_mm": 0.0} if marks else {}))
         if marks:
             placement_size = (placement.width, placement.height)
             image = importer.Imported(sheet.paths, sheet.size_mm, sheet.size_mm, "Material test",

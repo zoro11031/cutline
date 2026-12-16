@@ -500,6 +500,40 @@ no effect. Both show only while the two switches above are on. They have been
 run once on a cutter (7 mm right, on a Cameo 5 Alpha with an electrostatic
 mat); try Test Registration on scrap first.
 
+**Cut start offset right**, **Cut start offset down** and **Minimum start
+height** say where a cut that scans no marks is put, in millimeters. Such a
+cut is measured from the corner the cutter takes for the top left of the
+sheet, and a sheet does not always lie there.
+
+- The two offsets say where the sheet lies: every cut is moved that far right
+  and down, and the sheet's own end is taken to lie that much further too.
+  Raise the second when cuts start too high. A value below 0 moves the cuts
+  left or up.
+- Minimum start height is the least distance from the top at which a job may
+  start. A job whose first cut would be above it is moved down, whole, until
+  that cut is there; a job that already starts lower is left alone. The offset
+  is applied first, and 0 turns the minimum off. This moves the job within its
+  sheet, so a job it would push past the end of the sheet is not sent: lower
+  the minimum or move the design up. The height is measured on the shapes'
+  outlines; a cut that runs on past its last corner can end a fraction of a
+  millimeter above it.
+- A numbered test spot in Dial In a Material and a Corner Test Cut keep
+  their place beside what else is on the sheet, or two spots would land on
+  each other and the corner test on its job. A spot takes the offset and is refused
+  where it would start above the minimum; a corner test is moved exactly as
+  the job it is cut into was, and looks for a corner that is still on the
+  sheet and not above the minimum.
+
+The three values are saved with Cutline's settings, one set for whichever
+cutter is selected: every cut without a mark scan uses them, test cuts, the
+material test and the calibration distance lines included, and each says how
+far it was moved. A cut that scans marks is measured from the marks and takes
+none of them, so they show only while Scan for printed marks is off. A job
+moved above or left of the cutter's corner, or past the far edge of the mat
+or of the cutter, is not sent. The sheet preview shows the design on its
+sheet and does not move; Tool Path draws the cuts where the cutter is sent.
+None of this has been cut yet; try it on scrap.
+
 ### More Cut Options
 
 These are the settings Silhouette Studio keeps in its advanced panels. Each
@@ -615,7 +649,13 @@ Common `cut` options:
   RIGHT BOTTOM`, `--mark-length`, `--mark-thickness`,
   `--manual-registration`, `--no-registration` (blank sheets only),
   `--scan-offset RIGHT DOWN` to start this cut's mark scan that many mm from
-  its usual place (default: the Scan start offset saved in Send).
+  its usual place (default: the Scan start offset saved in Send). Without a
+  mark scan, `--start-offset RIGHT DOWN` starts this cut's cuts that many mm
+  from their usual place and `--min-start-y MM` moves the job down until its
+  first cut is that far from the top (defaults: the Cut start offset and
+  Minimum start height saved in Send; `0 0` and `0` cut without them).
+  `testcut` takes the same two. Given for a cut that scans marks, they are
+  reported as not used.
 - Source: `--from FILE` cuts an SVG, DXF, Studio3, StencilCraft, `.2mf` or
   print ZIP. Without it, `cut` uses the card layout. `--color` cuts one line
   color.

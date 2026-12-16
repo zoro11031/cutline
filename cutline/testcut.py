@@ -100,6 +100,10 @@ class TestSheet:
     stream: bytes
     steps: list
     shape: str = "square"
+    # How far Cut start offset and Minimum start height moved the sheet, (right, down) in mm, and
+    # what it says about that.
+    start_shift_mm: tuple[float, float] = (0.0, 0.0)
+    notes: tuple[str, ...] = ()
 
     @property
     def paths(self) -> tuple:
@@ -161,7 +165,7 @@ def _ellipse(rect, rx, ry, label):
     return template.CutPath(points, True, label=label)
 
 
-def _check_geometry(stream, groups, device, origin, limit):
+def _check_geometry(stream, groups, device, origin, limit, shift=(0.0, 0.0)):
     """Read every plotted vertex back, including every pass of every cell."""
     ox, oy = origin
     wanted = []
@@ -177,8 +181,12 @@ def _check_geometry(stream, groups, device, origin, limit):
         raise ValueError("The test cut stream does not match the requested geometry.")
     if states and verify._observed_motion_settings(decoded.commands) != states:
         raise ValueError("The test cut stream does not match the settings for each sample.")
+    # The cut window is the sheet where Cut start offset says it lies; nothing is above or left of the
+    # cutter's corner.
     width, height = map(graphtec.su, limit)
-    if any(not (0 <= x <= width and 0 <= y <= height) for path in got for x, y in path):
+    sx, sy = map(graphtec.su, shift)
+    if any(not (0 <= x and 0 <= x - sx <= width and 0 <= y and 0 <= y - sy <= height)
+           for path in got for x, y in path):
         raise ValueError("A test cut path is outside the cut window. Check the mat and calibration.")
 
 
@@ -248,7 +256,9 @@ def build(device: graphtec.Device, base: CutSettings, forces=None,
           offset_mm: tuple[float, float] = (0.0, 0.0),
           shape: str = "square", mat: str = "auto", end_position: str = "below",
           end_feed_mm: float = 0.0, spot: int | None = None, from_bottom: bool = False,
-          spot_rect: Rect | None = None, scan_offset_mm: tuple[float, float] | None = None) -> TestSheet:
+          spot_rect: Rect | None = None, scan_offset_mm: tuple[float, float] | None = None,
+          start_offset_mm: tuple[float, float] | None = None,
+          min_start_y_mm: float | None = None) -> TestSheet:
     """Lay out the test squares and build the job.
 
     An explicit spot places one settings combination at a numbered cell.
@@ -332,22 +342,49 @@ def build(device: graphtec.Device, base: CutSettings, forces=None,
         origin = (0.0, 0.0)
         width, height = (sheet_w_mm, sheet_h_mm)
         mark_shape = None
+    # A test sheet that scans no marks is put where every such cut is: by the saved Cut start offset
+    # and Minimum start height, unless this sheet names its own. A numbered spot keeps its place on
+    # the sheet, or two spots would land on each other: it takes the offset, and is refused where it
+    # would start above the minimum.
+    start_offset, start_shift, notes = (0.0, 0.0), (0.0, 0.0), ()
+    if mk is not None:
+        if (start_offset_mm is not None and any(start_offset_mm)) or min_start_y_mm:
+            graphtec.start_shift_mm(0.0, start_offset_mm or (0.0, 0.0), min_start_y_mm or 0.0)
+            notes = ("Cut start offset and Minimum start height are not used: this cut is measured from "
+                     "its marks.",)
+    elif cells:
+        asked_offset = config.start_offset() if start_offset_mm is None else start_offset_mm
+        min_start_y = float(config.min_start_y() if min_start_y_mm is None else min_start_y_mm)
+        box = (min(c.rect.x for c in cells) + offset_mm[0], min(c.rect.y for c in cells) + offset_mm[1],
+               max(c.rect.x + c.rect.w for c in cells) + offset_mm[0],
+               max(c.rect.y + c.rect.h for c in cells) + offset_mm[1])
+        moved = graphtec.start_shift_mm(box[1], asked_offset, min_start_y)
+        start_offset = (float(asked_offset[0]), float(asked_offset[1]))
+        start_shift = moved if spot is None else start_offset
+        errors = (graphtec.start_height_errors(box[1], start_shift, min_start_y) if spot is not None else [])
+        errors += graphtec.start_shift_errors(device, mat, (sheet_w_mm, sheet_h_mm), box, start_offset, start_shift)
+        if errors:
+            raise ValueError(errors[0])
+        notes = tuple(graphtec.start_shift_notes(start_offset, min_start_y if spot is None else 0.0, start_shift))
     job = graphtec.CutJob(
         device, base, origin_mm=origin, reg_width_mm=width, reg_length_mm=height,
         registration=registration, offset_mm=offset_mm, mark_shape_mm=mark_shape,
         sheet_size_mm=(sheet_w_mm, sheet_h_mm), mat=mat, end_position=end_position,
         end_feed_mm=end_feed_mm,
-        scan_offset_mm=config.scan_offset() if scan_offset_mm is None else scan_offset_mm)
+        scan_offset_mm=config.scan_offset() if scan_offset_mm is None else scan_offset_mm,
+        start_shift_mm=start_shift, start_offset_mm=start_offset)
     groups = [(c.settings, _cell_paths(c.rect, shape)) for c in cells]
     steps = job.plan_matrix(groups)
     stream = b"".join(s.data for s in steps if s.kind == "write")
-    plot_origin = tuple(axis - offset for axis, offset in zip(origin, offset_mm))
-    _check_geometry(stream, groups, device, plot_origin, (width, height))
+    # Worked out here from what was asked, not read back from the job that wrote the stream.
+    plot_origin = tuple(axis - offset - shift for axis, offset, shift in zip(origin, offset_mm, start_shift))
+    _check_geometry(stream, groups, device, plot_origin, (width, height), start_offset)
     if mk is not None:
         _check_scan_start(stream, job, origin, job.scan_offset_mm)
 
     return TestSheet(cells=tuple(cells), device=device, size_mm=size_mm,
-                     registration=registration, stream=stream, steps=steps, shape=shape)
+                     registration=registration, stream=stream, steps=steps, shape=shape,
+                     start_shift_mm=job.start_shift_mm, notes=notes)
 
 
 def write_proof(path, sheet: TestSheet, sheet_w_mm: float,

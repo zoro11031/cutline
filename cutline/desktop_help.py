@@ -50,6 +50,21 @@ SCAN_OFFSET_HELP = {
 }
 SCAN_OFFSET_NOT_SAVED = "Scan start offset was not saved"
 
+# Where a cut that scans no marks is put, for a sheet that does not lie at the corner the cutter
+# measures from. One saved set, used with whichever cutter is selected, under Registration in Send
+# in both frontends while Scan for printed marks is off.
+START_SHIFT_NAMES = {"right": "Cut start offset right (mm)", "down": "Cut start offset down (mm)",
+                     "min_y": "Minimum start height (mm)"}
+START_SHIFT_HELP = {
+    "right": "Starts every cut this far to the right when no marks are scanned. Below 0 starts them "
+             "further left.",
+    "down": "Starts every cut this far down the sheet when no marks are scanned. Raise it when cuts "
+            "start too high. Below 0 starts them further up.",
+    "min_y": "The least distance from the top at which a job without a mark scan may start. A job that "
+             "would start above it is moved down, whole, until its first cut is there. 0 turns it off.",
+}
+START_SHIFT_NOT_SAVED = "Cut start offset was not saved"
+
 # The names those controls have in both frontends, which the glossary uses too.
 PAGE_CONTROL_NAMES = {
     "mark_square_mm": "Square (mm)",
@@ -404,6 +419,24 @@ GLOSSARY = (
                                             "whichever cutter is selected."),
                 ("Scan start offset down", "The same, down the sheet. Below 0 moves the start up. The scan "
                                            "cannot start off the top or the left edge of the mat."),
+                ("Cut start offset right", "Moves every cut to the right when no marks are scanned. A cut "
+                                           "without a mark scan is measured from the corner the cutter takes "
+                                           "for the top left of the sheet, and a sheet does not always sit "
+                                           "there. Below 0 moves the cuts left. It is saved with Cutline's "
+                                           "settings, and every cut, test cut and calibration line that scans "
+                                           "no marks uses it, on whichever cutter is selected. A cut that "
+                                           "scans marks is measured from the marks and does not."),
+                ("Cut start offset down", "The same, down the sheet. Raise it when cuts start too high. "
+                                          "Below 0 moves them up. A job moved past an edge of the cutting "
+                                          "area is not sent."),
+                ("Minimum start height", "The least distance from the top at which a job without a mark scan "
+                                         "may start. A job whose first cut would be above it is moved down, "
+                                         "whole, until that cut is there, so nothing moves within the job. "
+                                         "A job that already starts lower is left alone. 0 turns it off. "
+                                         "The job is moved within its sheet: one that would be moved past the "
+                                         "end of the sheet is not sent. A numbered test spot is not moved by "
+                                         "it, and a corner test is moved exactly as its job was: either is "
+                                         "refused where it would start above the minimum."),
             )),
         )),
         ("More Cut Options", (

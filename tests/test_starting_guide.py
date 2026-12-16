@@ -206,6 +206,24 @@ class TestStartingGuide(unittest.TestCase):
             self.assertIn("Spot 2 · 1 pass", restored.history_text())
             self.assertTrue(restored.can_cut)
 
+    def test_a_sample_cut_from_marks_is_not_moved_or_refused_by_the_saved_cut_start_offset(self):
+        from cutline import config
+        with tempfile.TemporaryDirectory() as folder:
+            self.guide = starting_guide.Guide(Path(folder) / "marked.json")
+            self.guide.registered = True
+            self.guide.write_marked_sheet(Path(folder) / "marks.svg", None, dict(self.options, portrait=True))
+            plain = self.prepare(connection=("auto", (1, 2), None))
+            # Far enough down to push the bottom-left sample off a 12 × 12 in mat, were it applied.
+            with mock.patch.object(config, "start_offset", return_value=(0.0, 100.0)):
+                marked = self.prepare(connection=("auto", (1, 2), None))
+                # The same saved offset does move a sample that is cut without marks.
+                self.guide = starting_guide.Guide()
+                blank = self.prepare()
+        self.assertTrue(marked.sheet.registration)
+        self.assertEqual(marked.sheet.stream, plain.sheet.stream)
+        self.assertFalse(blank.sheet.registration)
+        self.assertEqual(blank.sheet.start_shift_mm, (0.0, 100.0))
+
     def test_marked_sheet_interrupted_during_a_pass_needs_fresh_spot(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "marked.json"

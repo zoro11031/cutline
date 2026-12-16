@@ -59,6 +59,7 @@ from .holder_settings import HolderSettings, KerfState, for_holder  # noqa: E402
 from . import kerf as kerf_mod  # noqa: E402
 from .desktop_help import KERF_FROM_BLADE_TEXT, KERF_HELP, KERF_JOIN_LABELS, KERF_NAMES  # noqa: E402
 from .desktop_help import SCAN_OFFSET_HELP, SCAN_OFFSET_NAMES, SCAN_OFFSET_NOT_SAVED  # noqa: E402
+from .desktop_help import START_SHIFT_HELP, START_SHIFT_NAMES, START_SHIFT_NOT_SAVED  # noqa: E402
 
 # The Kerf row's lowest value, shown as "Blade's kerf": no override for this tool holder.
 KERF_FROM_BLADE = -0.05
@@ -2641,6 +2642,15 @@ class Window(Adw.ApplicationWindow):
             row.set_tooltip_text(SCAN_OFFSET_HELP[key])
             row.connect("notify::value", self.on_scan_offset_changed)
             g.add(row)
+        # Where a cut that scans no marks is put, kept the same way and offered while the scan is off.
+        self.start_shift_rows = {}
+        for key, saved, span in zip(("right", "down", "min_y"), self._saved_start_shift(),
+                                    (graphtec.START_OFFSET_MM, graphtec.START_OFFSET_MM, graphtec.MIN_START_Y_MM)):
+            row = _spin(START_SHIFT_NAMES[key], *span, saved, 0.5, 2)
+            row.set_tooltip_text(START_SHIFT_HELP[key])
+            row.connect("notify::value", self.on_start_shift_changed)
+            g.add(row)
+            self.start_shift_rows[key] = row
         self.scan_button = Gtk.Button(label="Test Registration")
         self.scan_button.set_valign(Gtk.Align.CENTER)
         self.scan_button.set_tooltip_text("Scan the marks without cutting.")
@@ -3315,6 +3325,8 @@ class Window(Adw.ApplicationWindow):
         self.r_auto.set_visible(self.r_register.get_active())
         for row in (self.r_scan_right, self.r_scan_down):
             row.set_visible(self.r_register.get_active() and self.r_auto.get_active())
+        for row in self.start_shift_rows.values():
+            row.set_visible(not self.r_register.get_active())
         self._update_weed_controls()
         self._refresh_send_groups()
         self.job = None
@@ -4361,6 +4373,7 @@ class Window(Adw.ApplicationWindow):
                                              getattr(self, "material_guide", None))
                        if widget is not None)
         widgets.extend(widget for _, _, *fields in self._send_rows for widget in fields)
+        widgets.extend(self.start_shift_rows.values())
         widgets.extend(self.material_buttons())
         return tuple(widgets)
 
@@ -4843,6 +4856,30 @@ class Window(Adw.ApplicationWindow):
 
         dialog.connect("response", restore)
         dialog.present(self)
+
+    @staticmethod
+    def _saved_start_shift():
+        return (*config.start_offset(), config.min_start_y())
+
+    def on_start_shift_changed(self, *_a):
+        """Keep Cut start offset and Minimum start height. The next job reads them from the settings file."""
+        asked = tuple(round(self.start_shift_rows[key].get_value(), 3) for key in ("right", "down", "min_y"))
+        # A spin row can announce one change twice: the second time there is nothing left to keep.
+        if self._suppress or asked == self._saved_start_shift():
+            return
+        try:
+            config.save_start_offset(*asked[:2])
+            config.save_min_start_y(asked[2])
+        except (OSError, ValueError) as error:
+            # The job is built from what is saved, so the rows go back to showing that.
+            self.toast(f"{START_SHIFT_NOT_SAVED}: {error}")
+            was, self._suppress = self._suppress, True
+            try:
+                for row, value in zip(self.start_shift_rows.values(), self._saved_start_shift()):
+                    row.set_value(value)
+            finally:
+                self._suppress = was
+        self.on_changed()
 
     def on_scan_offset_changed(self, *_a):
         """Keep Scan start offset right and down. The next job reads them from the settings file."""
@@ -5687,7 +5724,8 @@ class Window(Adw.ApplicationWindow):
         rows = "\n".join(f"{label}  {desc}" for label, desc in ts.map_rows())
         dialog = Adw.AlertDialog(
             heading=f"Cut {len(ts.cells)} test samples?",
-            body=f"{testcut.TEST_SHAPES[ts.shape]} · Load a blank offcut. Registration is off.\n\n" + rows)
+            body="\n".join((f"{testcut.TEST_SHAPES[ts.shape]} · Load a blank offcut. Registration is off.",
+                            *ts.notes)) + "\n\n" + rows)
         dialog.add_response("cancel", "Cancel")
         dialog.add_response("cut", "Cut")
         dialog.set_response_appearance("cut",
