@@ -86,6 +86,36 @@ means the bytes are checked but no cutter has done it yet. Details are in
   set to 7 mm, in the 0.6.0 Windows build from `3041501`, it worked. One value,
   one cutter, one mat: the firmware, what was cut after the scan and its
   accuracy were not reported, and Scan start offset down was not used.
+- Lighter first passes with a Light blade depth (2026-12-16, operator's
+  report; AutoBlade in holder 1, Bluetooth LE, the 0.6.2 Windows build from
+  `50225dd`): Light blade depth 3 and Blade depth 5 cut through. On
+  2026-12-14 the same settings in the same build left the full passes
+  scraping the surface. Cutting came back after the operator turned the
+  cutter off and on, re-seated the blade and set Light blade depth to Same as
+  Depth, all three together, so which of them mattered is not known and that
+  failure is unexplained. The stock, the forces and the firmware were not
+  reported.
+- An AutoBlade depth changed during a job (2026-12-15 and 2026-12-16,
+  operator's report; same cutter and build, `cutline testcut
+  --transport ble`, 15 mm squares on one stock, speed 25, one pass, one run
+  of each):
+
+  | Depths sent, in order | Force | What each square did |
+  |---|---|---|
+  | 3, 5 | 25 | shallow, cut through |
+  | 5, 3 | 25 | cut through, cut through |
+  | 3, 5, 3 | 15 | none cut through |
+  | 3, 5, 3 | 25 | shallow, cut through, shallow |
+
+  So the cutter acted on a depth sent between groups, deeper and shallower,
+  in the first and last runs, and in the second run a change from 5 to 3 did
+  not show. Why is not known. The force 15 run separates nothing. Nothing
+  reports the depth back, so a job cannot tell whether a change took.
+- Unregistered cuts start too high (2026-12-15, operator's report): the
+  3, 5 test above, at the default 15 mm margin, began off the top of the
+  page, and its second square came out as a sliver. The operator reports
+  that the calibration cuts start too high as well. The runs at a 40 mm
+  margin cut whole squares. How far off, and why, has not been looked into.
 
 ## Untested
 
@@ -107,9 +137,12 @@ bytes are checked, but no cutter has done them yet:
   stream-verified (2026-12-02). No sheet with marks this close to the edge
   has been scanned, so whether the Cameo's sensor finds them, and where the
   blade lands, is open. Try it on plain paper first.
-- **Staged passes**: stream-verified; the benefit on laminated, core and foil
+- **Staged passes**: stream-verified, and cut once with a Light blade depth
+  on a Cameo 5 Alpha (see above); the benefit on laminated, core and foil
   stock is users' reports.
-- **The test sheet and the calibration offset**: stream-verified only.
+- **The test sheet and the calibration offset**: stream-verified. A test
+  sheet of two and three depths has been cut on a Cameo 5 Alpha (see above);
+  its other axes and the calibration offset have not.
 - **Machine calibration on paper**: `TB72` X sign was confirmed on paper on
   2026-12-04 (`-0.50 mm` shifted cuts further left), but Y offset, the
   calibration squares sheet, and Distance Adjustment (`FB`) have not been
@@ -199,7 +232,7 @@ setting changed at a time and an unchanged repeat as a control.
 
 | Question | Experiment |
 |---|---|
-| AutoBlade | Capture Studio at depths 1, 2, 7 and 10 with everything else fixed. Does Studio send only `TF`, or more? |
+| AutoBlade | Capture Studio at depths 1, 2, 7 and 10 with everything else fixed. Does Studio send only `TF`, or more? Then two line colors at two depths in one job: what does Studio send between them? Cutline's own `TF` between groups took effect on a Cameo 5 Alpha in two runs of three (see Verified). |
 | Registration | Do the replies ever carry coordinates? Is correction done in the cutter or in Studio? Why did identical searches fail twice and then succeed? |
 | Overcut | Captured 2026-12-10 (see [How Studio was studied](studying-studio.md)): Studio's Line Segment Overcut is `FE1`, and its Software Overcut is 0.1 mm of path geometry. Still open: what `FF` start and end values do on their own, cut on card with each changed alone. |
 | Second tool | Capture a compatible tool in each holder; holder selection (`J`) alone does not prove Kraft or Rotary support. |
