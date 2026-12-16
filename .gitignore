@@ -17,5 +17,6 @@ notes/
 
 # Native Rust core build artifacts
 /rust/cutline_core/target/
+/rust/cutline_core/Cargo.lock
 cutline/libcutline_core.*
 cutline/cutline_core.dll

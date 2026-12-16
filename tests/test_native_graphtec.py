@@ -19,6 +19,13 @@ def _decode_both(stream: bytes) -> tuple[verify.Decoded, verify.Decoded]:
 
 
 class NativeGraphtecTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("CUTLINE_DISABLE_NATIVE", None)
+            if not _native.available():
+                raise unittest.SkipTest("native cutline_core library is not built")
+
     def test_native_loader_and_disable_env(self):
         with mock.patch.dict(os.environ, {}, clear=False):
             os.environ.pop("CUTLINE_DISABLE_NATIVE", None)
