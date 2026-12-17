@@ -1714,7 +1714,13 @@ class TestDesignWorkspace(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             package = Path(folder, 'marks.2mf')
             twomf.write(package, None, [material], material.name, project)
-            win.open_any_path(package)
+            # A later preset refresh can repair the preview after an incorrect first build.
+            win.r_register.set_active(False)
+            with mock.patch.object(job, "build", wraps=job.build) as build:
+                win.open_any_path(package)
+            first = next(call.kwargs for call in build.call_args_list if call.kwargs.get("imported") is not None)
+            self.assertTrue(first["registration"])
+            self.assertEqual((first["mark_square_mm"], first["mark_anchor"]), (6, regmarks.OUTER))
             self.assertEqual((win.job.marks.square_mm, win.job.marks.anchor), (6, regmarks.OUTER))
             svg = Path(folder, 'plain.svg')
             svg.write_text(DROP_SVG)

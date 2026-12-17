@@ -2679,7 +2679,13 @@ class TestQtFrontend(unittest.TestCase):
         with TemporaryDirectory() as folder:
             package = Path(folder, "marks.2mf")
             twomf.write(package, None, [material], material.name, project)
-            window.load_artwork(package)
+            # A later preset refresh can repair the preview after an incorrect first build.
+            window.controls["registration"].setChecked(False)
+            with mock.patch.object(job, "build", wraps=job.build) as build:
+                window.load_artwork(package)
+            first = next(call.kwargs for call in build.call_args_list if call.kwargs.get("imported") is not None)
+            self.assertTrue(first["registration"])
+            self.assertEqual((first["mark_square_mm"], first["mark_anchor"]), (6, regmarks.OUTER))
             self.assertEqual((window.job.marks.square_mm, window.job.marks.anchor), (6, regmarks.OUTER))
             svg = Path(folder, "plain.svg")
             svg.write_text(DROP_SVG)
