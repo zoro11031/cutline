@@ -109,6 +109,11 @@ class TestDesignWorkspace(unittest.TestCase):
             win = self.make_window()
         context = GLib.MainContext.default()
         self.assertTrue(started, 'the window starts its USB and wireless timers')
+        win.design.show_message("Cut file opened")
+        started.append(win.design._notice_timer_id)
+        with mock.patch.object(win.design.dock, "get_height", return_value=500):
+            win.design._on_dock_split()
+        started.append(win.design._split_save_id)
         self.assertEqual([source for source in started if context.find_source_by_id(source) is None], [])
         win.destroy()
         self.assertEqual([source for source in started if context.find_source_by_id(source) is not None], [],
@@ -891,6 +896,13 @@ class TestDesignWorkspace(unittest.TestCase):
         design.set_sidebar_visible(False)
         self.assertTrue(design.dock.get_visible())
         self.assertIn('Pause Cut and Cancel Cut are in the Send tab', design.notice_label.get_text())
+        with mock.patch.object(win, "pdf_bundle", True), mock.patch.object(win, "exported_design", (win.pdf_path,)):
+            next(c for c in win.palette_commands() if c.category == "Workspace").callback()
+            self.assertTrue(win.send_open)
+            for key in ("properties", "offset"):
+                design.panel_rail_buttons[key].emit("clicked")
+                self.assertTrue(win.send_open)
+                self.assertTrue(design.dock.get_visible())
         win._sending = False
         win.lock_job_controls(False)
         design.set_sidebar_visible(False)
@@ -942,7 +954,7 @@ class TestDesignWorkspace(unittest.TestCase):
         self.settle()
         design = win.design
         self.assertTrue(win.send_open)
-        # One column of titled sections, in task order.
+        # Step tabs in task order.
         self.assertEqual([section.heading.get_label() for section in win.stack.sections.values()],
                          ['Layout', 'Printed Sheet', 'Cut Job'])
         self.assertEqual(design.dock.get_width(), 300, "the dock's own width at this window size")
@@ -1111,7 +1123,7 @@ class TestDesignWorkspace(unittest.TestCase):
             self.assertTrue(design.view.activate_action(keys[trigger], None), trigger)
             self.assertEqual(win.stack.get_visible_child_name(), page, trigger)
         entries = {label: accel for label, accel, _action in self.menu_entries(design.menu_bar.get_menu_model())}
-        self.assertEqual([entries[label] for label in ('Layout', 'Sheet', 'Cut Job')],
+        self.assertEqual([entries[label] for label in ('Layout', 'Printed Sheet', 'Cut Job')],
                          ['<Control>1', '<Control>2', '<Control>3'])
         # One Open…: with Send on view it takes designs, cut files, and print files alike.
         self.assertEqual(keys['<Control>o'], 'design.open')
@@ -1142,6 +1154,26 @@ class TestDesignWorkspace(unittest.TestCase):
         # Nothing that moves the cutter is one keystroke away: these are all the keys Send adds.
         self.assertEqual(sorted(action for action in keys.values() if action.startswith('workspace.')),
                          ['workspace.cut', 'workspace.layout', 'workspace.sheet'])
+
+    def test_send_palette_selects_a_material_from_layout(self):
+        win = self.make_window()
+        win.present()
+        presets.save_blade_settings(presets.STARTING_NAME, new_name='Palette stock', force=16,
+                                    speed=5, depth=None, passes=2)
+        win.refresh_preset_choices()
+        win._load_materials()
+        win.stack.set_visible_child_name('layout')
+        self.assertNotEqual(win.job.preset.name, 'Palette stock')
+        key = self.shortcuts(win.design.shortcuts)['<Control><Alt>k']
+        win.design.view.activate_action(key.removeprefix('action(').removesuffix(')'), None)
+        _dialog, search, _results = win.command_palette_parts
+        search.set_text('Material: Palette stock')
+        search.emit('search-changed')
+        search.emit('activate')
+        self.assertEqual(win.stack.get_visible_child_name(), 'cut')
+        self.assertEqual(win._text(win.r_preset), 'Palette stock')
+        self.assertEqual(win.job.preset.name, 'Palette stock')
+        self.assertEqual(win.job.settings.force, 16)
 
     def test_one_cutter_menu_in_the_one_menu_bar_and_no_settings_menu(self):
         win = self.make_window()
@@ -1213,7 +1245,7 @@ class TestDesignWorkspace(unittest.TestCase):
         win = self.make_window()
         send_bar = next(w for w in self.descendants(win) if isinstance(w, gui.Gtk.PopoverMenuBar))
         send = [label for label, _accel, _action in self.menu_entries(send_bar.get_menu_model())]
-        self.assertEqual(menu_inventory.missing(send, (*menu_inventory.SEND, menu_inventory.SEND_SHEET['gtk'])), [])
+        self.assertEqual(menu_inventory.missing(send, menu_inventory.SEND), [])
         win.on_edit_template()
         entries = self.menu_entries(win.design.menu_bar.get_menu_model())
         self.assertEqual(menu_inventory.missing([label for label, _accel, _action in entries], menu_inventory.DESIGN), [])
@@ -1671,6 +1703,24 @@ class TestDesignWorkspace(unittest.TestCase):
             self.assertEqual(saved.cutter, win._text(win.r_cutter))
             self.assertIn(material.name, [m.name for m in saved.materials])
 
+    def test_package_marks_apply_immediately_and_do_not_follow_a_plain_cut_file(self):
+        from cutline import regmarks, twomf
+
+        win = self.make_window()
+        marks = editor_model.Registration.from_marks(win.job.marks)
+        material = win.job.preset
+        project = editor_model.Project(279.4, 215.9, (editor_model.Shape('Rectangle', 40, 40, 30, 30),),
+                                       registration=replace(marks, square_mm=6, anchor=regmarks.OUTER))
+        with tempfile.TemporaryDirectory() as folder:
+            package = Path(folder, 'marks.2mf')
+            twomf.write(package, None, [material], material.name, project)
+            win.open_any_path(package)
+            self.assertEqual((win.job.marks.square_mm, win.job.marks.anchor), (6, regmarks.OUTER))
+            svg = Path(folder, 'plain.svg')
+            svg.write_text(DROP_SVG)
+            win.open_any_path(svg)
+            self.assertEqual((win.job.marks.square_mm, win.job.marks.anchor), (regmarks.SQUARE_MM, regmarks.CENTER))
+
     def test_a_2mf_opens_with_its_material_and_saves_the_settings_as_set(self):
         from cutline import twomf
         win = self.make_window()
@@ -1804,38 +1854,32 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertEqual(guide.rows['sheet'][0].get_subtitle(), 'Registration marks are off')
         self.assertFalse(guide.rows['sheet'][2].get_visible())
 
-    def test_send_sections_collapse_with_a_summary_and_reopen_when_shown(self):
-        from cutline import config, sheet as sheet_mod
+    def test_send_steps_switch_pages_and_show_live_summaries(self):
+        from cutline import sheet as sheet_mod
         win = self.make_window()
         stack = win.stack
-        for name in ('layout', 'sheet', 'cut'):
-            self.assertTrue(stack.is_expanded(name))
-            self.assertFalse(stack.sections[name].summary.get_visible(), 'no summary while open')
-        stack.set_expanded('layout', False)
-        stack.set_expanded('sheet', False)
-        win.update_send_actions()
-        self.assertTrue(stack.sections['layout'].summary.get_visible())
+        self.assertEqual(stack.get_visible_child_name(), 'cut')
+        self.assertTrue(stack.is_expanded('cut'))
         self.assertRegex(stack.sections['layout'].summary.get_label(), r'^Letter · (Landscape|Portrait) · \d+ cards$')
         self.assertEqual(stack.sections['sheet'].summary.get_label(), 'No print file')
-        self.assertTrue(stack.is_expanded('cut'), 'sections open and close on their own')
-        self.assertEqual(config.load_settings()['send_collapsed'], ['layout', 'sheet'])
+        # Switching to Layout shows Layout and hides Cut Job.
+        stack.set_visible_child_name('layout')
+        self.assertTrue(stack.is_expanded('layout'))
+        self.assertFalse(stack.is_expanded('cut'))
+        # A failed check flags the Printed Sheet step tab in warning style.
         win.pdf_path = Path('cards.pdf')
         win.pdf_check_state = sheet_mod.RegistrationDecision.FAILED
         win.update_send_actions()
         summary = stack.sections['sheet'].summary
         self.assertEqual(summary.get_label(), 'cards.pdf · Marks not found')
         self.assertTrue(summary.has_css_class('warning'))
-        self.assertFalse(stack.is_expanded('sheet'))
-        # Going to a section opens it and leaves the others alone.
+        # Switching to Sheet activates it cleanly.
         stack.set_visible_child_name('sheet')
         self.assertTrue(stack.is_expanded('sheet'))
         self.assertFalse(stack.is_expanded('layout'))
         win.pdf_path, win.pdf_check_state = None, sheet_mod.RegistrationDecision.NONE
-        again = self.make_window()
-        self.assertFalse(again.stack.is_expanded('layout'))
-        self.assertTrue(again.stack.is_expanded('sheet'))
 
-    def test_send_is_one_column_with_send_to_cutter_from_any_section(self):
+    def test_send_to_cutter_stays_visible_from_any_step(self):
         win = self.make_window()
         self.assertIsInstance(win.stack, gui.SectionStack)
         self.assertEqual([section.heading.get_label() for section in win.stack.sections.values()],
@@ -1847,10 +1891,9 @@ class TestDesignWorkspace(unittest.TestCase):
             self.assertFalse(win.review_send.get_visible(), name)
         self.assertTrue(win.measure_button.is_ancestor(win.stack), 'the PDF check is on the same page')
         win.open_material_guide()
-        self.assertFalse(win.stack.get_child_by_name('layout').get_visible())
-        self.assertFalse(win.stack.get_child_by_name('sheet').get_visible())
+        self.assertFalse(win.stack.step_bar.get_visible())
         win.close_material_guide()
-        self.assertTrue(win.stack.get_child_by_name('layout').get_visible())
+        self.assertTrue(win.stack.step_bar.get_visible())
 
     def test_cutter_model_shows_only_when_it_adds_something(self):
         win = self.make_window()
@@ -2237,6 +2280,19 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertEqual((fields['x'].get_value(), fields['y'].get_value()), (60, 60), 'the middle of the box round both')
         fields['x'].set_value(100)
         self.assertEqual([s.x for s in design.project.shapes], [70, 120])
+
+    def test_editing_the_center_in_inches_moves_the_shape_once(self):
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        design.commit((editor_model.Shape('Rectangle', 25.4, 20, 50.8, 10),), (0,))
+        design.set_reference(editor_model.REFERENCE_POINTS.index('Center'))
+        design.set_unit('in')
+        self.assertAlmostEqual(design.fields['x'].get_value(), 2)
+        design.fields['x'].set_value(3)
+        self.assertAlmostEqual(design.project.shapes[0].x, 50.8)
+        design.menu_actions.activate_action('undo', None)
+        self.assertAlmostEqual(design.project.shapes[0].x, 25.4)
 
     def test_a_refused_field_edit_is_refused_once(self):
         """The refresh puts the shown value back inside the field's own handler, and GTK runs the handler
@@ -2875,7 +2931,7 @@ class TestDesignWorkspace(unittest.TestCase):
             design.drag_end(gesture, 5, 0)
             self.assertEqual(design.project.shapes[0].radius, 8)
 
-    def test_offset_dialog_offers_internal_offset_and_round_corners(self):
+    def test_offset_panel_offers_internal_offset_and_round_corners(self):
         win = self.make_window()
         win.on_edit_template()
         design = win.design
@@ -2883,27 +2939,24 @@ class TestDesignWorkspace(unittest.TestCase):
         design.history = editor_model.History(editor_model.Project(215.9, 279.4, shapes))
         design.refresh_objects((0, 1))
         design.offset_selection()
-        dialog = design.offset_dialog
-        self.assertEqual([dialog.get_response_label(r) for r in ('cancel', 'internal', 'offset')],
-                         ['Cancel', 'Internal Offset', 'Apply Offset'])
-        dialog.emit('response::internal', 'internal')
+        self.assertIn('offset', design.shown_panels())
+        design.offset_internal_button.emit('clicked')
         self.assertEqual(len(design.project.shapes), 3)
         self.assertEqual(editor_model.bounds(design.project.shapes[2:]), editor_model.geometry.Rect(31, 41, 18, 8))
         self.assertEqual(design.selected_indices(), (2,))
 
         design.refresh_objects((0,))
         design.offset_selection()
-        corners = next(child for child in self.descendants(design.offset_dialog.get_extra_child())
-                       if isinstance(child, gui.Gtk.DropDown))
+        _amount, corners = design.offset_fields
         corners.set_selected(1)
-        design.offset_dialog.emit('response::offset', 'offset')
+        design.offset_apply_button.emit('clicked')
         rounded = design.project.shapes[3]
         self.assertEqual(editor_model.bounds((rounded,)), editor_model.geometry.Rect(29, 39, 22, 12))
         self.assertGreater(sum(len(path.points) for path in rounded.paths()), 8, 'round corners add points')
 
         design.refresh_objects((1,))
         design.offset_selection()
-        design.offset_dialog.emit('response::offset', 'offset')
+        design.offset_apply_button.emit('clicked')
         self.assertEqual(len(design.project.shapes), 4)
         self.assertIn('closed shape', design.notice_label.get_text())
 
@@ -2914,7 +2967,7 @@ class TestDesignWorkspace(unittest.TestCase):
         shapes = (editor_model.Shape('Rectangle', 30, 40, 20, 10), editor_model.Shape('Ellipse', 80, 40, 20, 20))
         design.history = editor_model.History(editor_model.Project(215.9, 279.4, shapes))
         design.refresh_objects((0,))
-        self.assertEqual(design.preview(), (), 'no window, no preview')
+        self.assertEqual(design.preview(), (), 'no operation tab open, no preview')
 
         design.offset_selection()
         amount, corners = design.offset_fields
@@ -2926,10 +2979,13 @@ class TestDesignWorkspace(unittest.TestCase):
         design.offset_preview.set_active(False)
         self.assertEqual(design.preview(), ())
         design.offset_preview.set_active(True)
-        design.offset_dialog.emit('response::offset', 'offset')
-        design.offset_dialog.emit('closed')
+        design.offset_apply_button.emit('clicked')
         self.assertEqual(len(design.project.shapes), 3)
-        self.assertEqual(design.preview(), (), 'the dialog closed')
+        self.assertEqual(design.preview(), (), 'no preview right after Apply')
+        amount.set_value(1)
+        self.assertTrue(design.preview(), 'a change shows it again')
+        design.open_panel('grid')
+        self.assertEqual(design.preview(), (), 'the panel left view')
 
         design.history = editor_model.History(editor_model.Project(215.9, 279.4, shapes))
         design.refresh_objects((0,))
@@ -3634,7 +3690,7 @@ class TestDesignWorkspace(unittest.TestCase):
         design.set_selection((1,))
         design.menu_actions.lookup_action('holder-2').activate(None)
         design.menu_actions.lookup_action('grid-options').activate(None)
-        self.assertTrue(design.page_advanced.get_expanded())
+        self.assertIn('grid', design.shown_panels())
         design.menu_actions.lookup_action('print-border').activate(None)
         self.assertTrue(design.print_border.get_active())
         design.open_send()
@@ -5152,8 +5208,10 @@ class TestDesignWorkspace(unittest.TestCase):
             win.r_corner_end.set_value(0.7)
             win.r_lift.set_active(False)
             win.save_preset_btn.emit("clicked")
-            win.r_preset.set_selected(0)
-            names = sorted(presets.all_presets())
+            model = win.r_preset.get_model()
+            names = [model.get_string(i) for i in range(model.get_n_items())]
+            other = next(i for i, name in enumerate(names) if name != config.DEFAULT_PRESET)
+            win.r_preset.set_selected(other)
             win.r_preset.set_selected(names.index(config.DEFAULT_PRESET))
             self.assertEqual((win.r_force.get_value(), win.r_speed.get_value(),
                               win.r_depth.get_value(), win.r_passes.get_value()),
@@ -5834,7 +5892,8 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertEqual(menu_inventory.missing(titles, menu_inventory.PANELS['gtk']), [])
         # Properties | Layers | Send on top; every former window is a tab in the strip below, in order.
         self.assertEqual(design.dock_top.keys, ['properties', 'layers', 'send'])
-        self.assertEqual(design.dock_tabs.keys, ['page', 'transform', 'replicate', 'trace', 'nesting'])
+        self.assertEqual(design.dock_tabs.keys,
+                         ['page', 'grid', 'transform', 'replicate', 'modify', 'offset', 'trace', 'nesting'])
         for key in design.dock_tabs.keys:
             self.assertEqual(design.dock_tabs.get_tab_label(design.panel_tabs[key]).get_tooltip_text(),
                              design.dock_tabs.titles[key])
@@ -6236,6 +6295,8 @@ class TestDesignWorkspace(unittest.TestCase):
             design.open_panel('replicate')
             self.assertEqual(design.dock_tabs.current_key(), 'replicate')
             self.assertEqual(design.shown_panels(), ['line', 'replicate'])
+            design.open_panel('page')
+            self.assertEqual(design.shown_panels(), ['line', 'page'])
 
             # Interactive 3x3 Origin Grid updates rotation center.
             design.origin_cells[(0.0, 0.0)].emit('clicked')
@@ -6439,6 +6500,93 @@ class TestDesignWorkspace(unittest.TestCase):
             self.assertFalse(win.send_from_design())
             self.assertFalse(win.send_open)
             self.assertIn("Export Print & Cut", design.status.get_text())
+
+    def test_canvas_double_click_edits_text_and_switches_to_point_edit(self):
+        win = self.make_window()
+        win.on_edit_template(blank=True)
+        design = win.design
+        rect = editor_model.Shape('Rectangle', 30, 30, 40, 30)
+        text = editor_model.Shape(
+            'Path',
+            x=120.0, y=30.0, width=40.0, height=25.0,
+            points=((0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)),
+            text=editor_model.TextSpec('Hello', 'DejaVu Sans', 12),
+        )
+        design.commit((rect, text), ())
+        with mock.patch.object(design.canvas, 'viewport', return_value=(0.0, 0.0, 2.0)):
+            with mock.patch.object(design, 'text_dialog') as edit_text:
+                design.pick_polygon_point(None, 2, 140.0 * 2.0, 42.0 * 2.0)
+            edit_text.assert_called_once_with()
+            self.assertEqual(design.selected_indices(), (1,))
+            self.assertEqual(design.active_tool, 'Select')
+
+            design.pick_polygon_point(None, 2, 50.0 * 2.0, 45.0 * 2.0)
+            self.assertEqual(design.selected_indices(), (0,))
+            self.assertEqual(design.active_tool, 'Point Edit')
+
+            design.pick_polygon_point(None, 2, 5.0 * 2.0, 5.0 * 2.0)
+            self.assertEqual(design.active_tool, 'Select')
+
+    def test_canvas_context_menu_selects_unselected_shape_and_compact_footer(self):
+        win = self.make_window()
+        win.present()
+        win.on_edit_template()
+        design = win.design
+        rect = editor_model.Shape('Rectangle', 30, 30, 40, 30)
+        text = editor_model.Shape(
+            'Path',
+            x=120.0, y=30.0, width=40.0, height=25.0,
+            points=((0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)),
+            text=editor_model.TextSpec('Hello', 'DejaVu Sans', 12),
+        )
+        design.commit((rect, text), ())
+
+        def collect_labels(menu_model):
+            found = []
+            for i in range(menu_model.get_n_items()):
+                label = menu_model.get_item_attribute_value(i, 'label')
+                if label is not None:
+                    found.append(label.get_string())
+                for link in ('section', 'submenu'):
+                    child = menu_model.get_item_link(i, link)
+                    if child is not None:
+                        found.extend(collect_labels(child))
+            return found
+
+        with mock.patch.object(design.canvas, 'viewport', return_value=(0.0, 0.0, 2.0)):
+            design.point_context(None, 1, 50.0 * 2.0, 45.0 * 2.0)
+            self.assertEqual(design.selected_indices(), (0,))
+            popover = design._canvas_context_menu
+            self.assertIsInstance(popover, gui.Gtk.PopoverMenu)
+            labels = collect_labels(popover.get_menu_model())
+            for expected in ('Cut', 'Copy', 'Paste', 'Paste in Front', 'Duplicate', 'Delete',
+                             'Group', 'Ungroup', 'Arrange', 'Bring to Front', 'Bring Forward',
+                             'Send Backward', 'Send to Back', 'Lock / Unlock',
+                             'Convert to Path', 'Detach Lines'):
+                self.assertIn(expected, labels)
+            self.assertNotIn('Edit Text…', labels)
+            popover.popdown()
+
+            design.point_context(None, 1, 140.0 * 2.0, 42.0 * 2.0)
+            self.assertEqual(design.selected_indices(), (1,))
+            text_labels = collect_labels(design._canvas_context_menu.get_menu_model())
+            self.assertIn('Edit Text…', text_labels)
+            design._canvas_context_menu.popdown()
+
+        with mock.patch.object(win, 'get_width', return_value=900):
+            design._update_footer_compact()
+            self.assertFalse(design.tool_hint.get_visible())
+            self.assertEqual(design.status.get_xalign(), 0.0)
+            design.tool.set_selected(design.tools.index('Point Edit'))
+            self.assertTrue(design.tool_hint.get_visible())
+            self.assertEqual(design.status.get_xalign(), 1.0)
+            design.tool.set_selected(design.tools.index('Select'))
+            self.assertFalse(design.tool_hint.get_visible())
+            self.assertEqual(design.status.get_xalign(), 0.0)
+        with mock.patch.object(win, 'get_width', return_value=1280):
+            design._update_footer_compact()
+            self.assertTrue(design.tool_hint.get_visible())
+            self.assertEqual(design.status.get_xalign(), 1.0)
 
 
 @unittest.skipUnless(gui is not None, 'GTK and PyGObject are required')
@@ -6807,4 +6955,3 @@ class TestSheetRequestGuard(unittest.TestCase):
         gui.Window._sheet_failed(window, 'bad PDF', token)
         window.preview.set_pdf.assert_called_once_with()
         self.assertIsNone(window.sheet_report)
-

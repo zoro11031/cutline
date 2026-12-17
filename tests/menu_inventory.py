@@ -43,11 +43,9 @@ DESIGN = (
 SEND = (
     "Open", "Close Print File", "Save Paired Cut File", "Save Design and Material as .2mf", "Edit in Design",
     "Use Card Layout", "Export Cut Templates",
-    "Design", "Layout", "Cut Job", "Cut Settings", "More Cut Options", "Zoom In", "Zoom Out", "Fit Preview",
+    "Design", "Layout", "Printed Sheet", "Cut Job", "Cut Settings", "More Cut Options", "Zoom In", "Zoom Out", "Fit Preview",
     *CUTTER, *HELP,
 )
-# The Send page Qt calls Printed Sheet and GTK calls Sheet.
-SEND_SHEET = {"qt": "Printed Sheet", "gtk": "Sheet"}
 
 # Design's panels before the dock became tabs (Cutline at f6605d6): the sections
 # Properties showed and the panels its picker opened as windows. Each must still

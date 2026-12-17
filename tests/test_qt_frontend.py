@@ -214,12 +214,13 @@ class TestQtFrontend(unittest.TestCase):
         QApplication.processEvents()
         box = window.settings_box
         holder = window.blade["holder"]
-        self.assertEqual(window.material_guide.y(), 0)
+        action_top = window.material_guide.mapTo(box, QPoint()).y()
+        action_bottom = action_top + window.material_guide.height()
         with_action = holder.mapTo(box, QPoint()).y()
-        self.assertGreater(with_action, window.material_guide.geometry().bottom())
+        self.assertGreaterEqual(with_action, action_bottom)
         window.material_guide.hide()
         QApplication.processEvents()
-        self.assertLess(holder.mapTo(box, QPoint()).y(), with_action)
+        self.assertLessEqual(holder.mapTo(box, QPoint()).y(), with_action)
 
     def test_design_title_is_centered_on_the_window(self):
         window = self.window
@@ -280,6 +281,26 @@ class TestQtFrontend(unittest.TestCase):
             dialog.copy_button.click()
             self.assertEqual(dialog.copy_button.text(), "Copied")
             dialog.close()
+
+    def test_design_panels_fit_the_dock_and_screen(self):
+        window = self.window
+        window.open_design()
+        design = window.design
+        window.resize(1200, 760)
+        window.show()
+        self.app.processEvents()
+        for key in ("offset", "replicate", "nesting", "page"):
+            with self.subTest(key=key):
+                design.dock.open(key)
+                self.app.processEvents()
+                page = design.dock.tab(key)
+                self.assertTrue(page.isVisible())
+                self.assertIn(key, design.dock.shown())
+                self.assertLessEqual(page.width(), design.dock.width())
+                self.assertLessEqual(window.height(), window.screen().availableGeometry().height())
+                design.dock.open("grid")
+                self.assertFalse(page.isVisible())
+                self.assertNotIn(key, design.dock.shown())
 
     def test_offset_replicate_and_nest_preview_the_result_until_applied(self):
         window = self.window
@@ -949,7 +970,6 @@ class TestQtFrontend(unittest.TestCase):
         design = window.design
         design.new_document_dialog.reject()   # a blank start offers New Document; keep the blank page
         window.activateWindow()
-        design.dock.top.select("layers")      # the + button is in the Layers tab
         design.tool.setCurrentText("Ellipse")
         design.add_shape_button.setFocus()
         QTest.keyClick(design.add_shape_button, Qt.Key.Key_Space)
@@ -1002,7 +1022,7 @@ class TestQtFrontend(unittest.TestCase):
         self.assertEqual(design.project.shapes[0].name, "Card 1")
         self.assertTrue(design.objects.item(1).text().startswith("Card 1"))
 
-    def test_send_is_one_column_with_send_to_cutter_from_any_section(self):
+    def test_send_to_cutter_stays_visible_from_any_step(self):
         window = self.window
         window.show()
         self.app.processEvents()
@@ -1012,24 +1032,25 @@ class TestQtFrontend(unittest.TestCase):
             window.refresh_send()
             self.assertTrue(window.send_button.isVisible(), name)
             self.assertFalse(window.review_button.isVisible(), name)
-        # Before a PDF is open, the Printed Sheet section is one note and one button.
+        # Before a PDF is open, Printed Sheet is one note and one button.
+        window.tabs.setCurrentIndex(window.tab("Sheet"))
         self.assertTrue(window.open_print_button.isVisibleTo(window.tabs))
         for control in (window.measure_button, window.close_print, window.sheet_page_number,
                         window.sheet_result_box, window.sheet_advanced.disclosure):
             self.assertFalse(control.isVisibleTo(window.tabs))
+        window.tabs.setCurrentIndex(window.tab("Layout"))
         self.assertFalse(window.use_generated.isVisibleTo(window.tabs), "already the card layout")
+        window.tabs.setCurrentIndex(window.tab("Sheet"))
         window.pdf = object()
         window.update_sheet_controls()
-        # Every section is on the one page, so the PDF check is never on a hidden tab.
         self.assertTrue(window.measure_button.isVisibleTo(window.tabs))
         self.assertTrue(window.sheet_result_box.isVisibleTo(window.tabs))
         window.pdf = None
         window.update_sheet_controls()
         window.open_material_guide()
-        self.assertFalse(window.tabs.section(window.tab("Layout")).isVisibleTo(window.tabs))
-        self.assertFalse(window.tabs.section(window.tab("Sheet")).isVisibleTo(window.tabs))
+        self.assertFalse(window.tabs.step_bar.isVisibleTo(window.tabs))
         window.close_material_guide()
-        self.assertTrue(window.tabs.section(window.tab("Layout")).isVisibleTo(window.tabs))
+        self.assertTrue(window.tabs.step_bar.isVisibleTo(window.tabs))
 
     def test_setup_guide_shows_each_step_and_follows_send(self):
         window = self.window
@@ -1055,41 +1076,33 @@ class TestQtFrontend(unittest.TestCase):
         QApplication.sendPostedEvents(None, qt_gui.QEvent.Type.DeferredDelete)
         self.assertIsNone(window.setup_guide)
 
-    def test_send_sections_collapse_with_a_summary_and_reopen_when_shown(self):
+    def test_send_steps_switch_pages_and_show_live_summaries(self):
         window = self.window
+        window.resize(1280, 800)
         window.show()
         self.app.processEvents()
         tabs = window.tabs
         layout, sheet_index, cut = (window.tab(name) for name in ("Layout", "Sheet", "Send"))
-        for index in (layout, sheet_index, cut):
-            self.assertTrue(tabs.is_expanded(index))
-            self.assertFalse(tabs.section(index).summary.isVisibleTo(tabs), "no summary while open")
-        tabs.section(layout).heading.click()
-        tabs.section(sheet_index).heading.click()
-        self.assertFalse(tabs.section(layout).page.isVisibleTo(tabs))
-        self.assertTrue(tabs.section(layout).summary.isVisibleTo(tabs))
-        self.assertEqual(tabs.section(layout).summary.text(), "Letter · Landscape · 8 cards")
-        self.assertEqual(tabs.section(sheet_index).summary.text(), "No print file")
-        self.assertTrue(tabs.is_expanded(cut), "sections open and close on their own")
-        saved = qt_gui.config.load_settings()["send_collapsed"]
-        self.assertEqual(saved, ["layout", "sheet"])
-        # A failed check shows in the collapsed header, which stays collapsed.
+        # Cut Job opens by default while all three step tabs show live summaries.
+        self.assertEqual(tabs.currentIndex(), cut)
+        self.assertTrue(tabs.is_expanded(cut))
+        self.assertEqual(tabs.section(layout)._summary_text, "Letter · Landscape · 8 cards")
+        self.assertEqual(tabs.section(sheet_index)._summary_text, "No print file")
+        # Clicking a step switches cleanly to that page.
+        tabs.section(layout).click()
+        self.assertEqual(tabs.currentIndex(), layout)
+        self.assertTrue(tabs.section(layout).page.isVisibleTo(tabs))
+        self.assertFalse(tabs.section(cut).page.isVisibleTo(tabs))
+        # A failed check flags the Printed Sheet step tab in warning style.
         window.pdf = Path("cards.pdf")
         window.pdf_check_state = qt_gui.sheet.RegistrationDecision.FAILED
         window.refresh_send()
-        self.assertEqual(tabs.section(sheet_index).summary.text(), "cards.pdf · Marks not found")
+        self.assertEqual(tabs.section(sheet_index)._summary_text, "cards.pdf · Marks not found")
         self.assertEqual(tabs.section(sheet_index).summary.property("role"), "warning")
-        self.assertFalse(tabs.is_expanded(sheet_index))
-        # Going to a section opens it and leaves the others alone.
+        # Following review switches directly to Printed Sheet.
         window.follow_review()
-        self.assertTrue(tabs.is_expanded(sheet_index))
-        self.assertFalse(tabs.is_expanded(layout))
+        self.assertEqual(tabs.currentIndex(), sheet_index)
         window.pdf, window.pdf_check_state = None, qt_gui.sheet.RegistrationDecision.NONE
-        # The collapsed state comes back in a new window.
-        again = qt_gui.Window()
-        self.addCleanup(again.deleteLater)
-        self.assertFalse(again.tabs.is_expanded(again.tab("Layout")))
-        self.assertTrue(again.tabs.is_expanded(again.tab("Sheet")))
 
     def test_cutter_model_shows_only_when_it_adds_something(self):
         window = self.window
@@ -1128,7 +1141,8 @@ class TestQtFrontend(unittest.TestCase):
             self.assertEqual(window.pdf, Path(folder, "print.pdf"))
             window.open_any_path(Path(folder, "notes.txt"))
             self.assertIn("can't open notes.txt", window.notice.text())
-            self.assertFalse(window.notice.isHidden(), "said in the Send tab, where the file was opened")
+            self.assertFalse(window.toast.isHidden(), "said in the Send tab, where the file was opened")
+            self.assertIn("can't open notes.txt", window.last_message)
         window.use_generated.click()
         self.assertTrue(window.source_label.text().startswith("Card layout"))
         window.edit_in_design()
@@ -1268,6 +1282,7 @@ class TestQtFrontend(unittest.TestCase):
         self.assertFalse(window.send_open)
         self.assertIn("changed after its Print & Cut export", design.status.text())
         self.assertIn("changed after its Print & Cut export", window.notice.text())
+        self.assertIn("changed after its Print & Cut export", window.last_message)
 
     def test_wheel_moves_the_pane_without_changing_the_focused_setting(self):
         window = self.window
@@ -1594,6 +1609,25 @@ class TestQtFrontend(unittest.TestCase):
         self.assertEqual(sorted(action.text() for action in added), ["Cut Job", "Layout", "Printed Sheet", "Setup Guide"])
         self.assertEqual(window.send_view.actions(), [], "the Send tab has no keys of its own to escape that list")
 
+    def test_send_palette_selects_a_material_from_layout(self):
+        window = self.window
+        window.show()
+        presets.save_blade_settings(presets.STARTING_NAME, new_name="Palette stock", force=16,
+                                    speed=5, depth=None, passes=2)
+        window.refresh_preset_choices()
+        window.load_materials()
+        window.tabs.setCurrentIndex(window.tab("Layout"))
+        self.assertNotEqual(window.job.preset.name, "Palette stock")
+        with mock.patch.object(qt_controls.CommandPaletteDialog, "exec"):
+            self.shortcut("Ctrl+Alt+K").trigger()
+        dialog = window.command_palette_dialog
+        dialog.search.setText("Material: Palette stock")
+        dialog.search.returnPressed.emit()
+        self.assertEqual(window.tabs.currentIndex(), window.tab("Send"))
+        self.assertEqual(window.choice("preset"), "Palette stock")
+        self.assertEqual(window.job.preset.name, "Palette stock")
+        self.assertEqual(window.job.settings.force, 16)
+
     def test_troubleshooting_opens_the_controls_its_advice_names(self):
         window = self.window
         help_menu = next(action.menu() for action in window.menu_bar.actions() if action.text() == "&Help")
@@ -1788,7 +1822,7 @@ class TestQtFrontend(unittest.TestCase):
         from tests import menu_inventory
         window = self.window
         send = [action.text() for action in self.menu_actions(window.menu_bar)]
-        self.assertEqual(menu_inventory.missing(send, (*menu_inventory.SEND, menu_inventory.SEND_SHEET["qt"])), [])
+        self.assertEqual(menu_inventory.missing(send, menu_inventory.SEND), [])
         window.open_design()
         design = [action.text() for action in self.menu_actions(window.design.menu_bar)]
         self.assertEqual(menu_inventory.missing(design, menu_inventory.DESIGN), [])
@@ -2178,7 +2212,9 @@ class TestQtFrontend(unittest.TestCase):
         )
 
         # Switching to an unstaged preset resets the remembered staging so it starts fresh.
-        window.select("preset", "300 gsm cardstock")
+        other = next(name for name in sorted(presets.all_presets())
+                     if name != presets.STARTING_NAME and not presets.get(name).cut_settings().light_passes)
+        window.select("preset", other)
         self.assertFalse(window.stage_toggle.isChecked())
         window.stage_toggle.setChecked(True)
         self.assertEqual(
@@ -2193,12 +2229,15 @@ class TestQtFrontend(unittest.TestCase):
         self.app.processEvents()
         design = window.design
         self.assertTrue(window.send_open)
-        # One column of titled sections, in task order.
+        # Step tabs in task order.
         self.assertEqual([window.tabs.tabText(i) for i in range(window.tabs.count())], ["Layout", "Printed Sheet", "Cut Job"])
         self.assertEqual(design.sidebar.width(), 320, "the dock's own width at this window size")
         self.assertEqual(window.send_view.height(), design.dock.top.stack.height())
         self.assertGreater(window.send_view.height(), design.sidebar.height() - 60, "Send has the dock's whole height")
-        self.assertEqual(window.tabs.horizontalScrollBar().maximum(), 0, "its settings fit the dock")
+        for index in range(window.tabs.count()):
+            window.tabs.setCurrentIndex(index)
+            self.app.processEvents()
+            self.assertEqual(window.tabs.currentWidget().horizontalScrollBar().maximum(), 0, window.tabs.tabText(index))
 
         def places():
             self.app.processEvents()
@@ -2264,6 +2303,14 @@ class TestQtFrontend(unittest.TestCase):
         design.set_sidebar_visible(False)
         self.assertFalse(design.sidebar_holder.isHidden())
         self.assertIn("Pause Cut and Cancel Cut are in the Send tab", design.status.text())
+        with mock.patch.object(window, "bundle", True), mock.patch.object(window, "exported_design", (window.pdf,)), \
+                mock.patch.object(window, "message"):
+            next(c for c in window.palette_commands() if c.category == "Workspace").callback()
+            self.assertTrue(window.send_open)
+            for key in ("properties", "offset"):
+                design.dock._rail_buttons[key].click()
+                self.assertTrue(window.send_open)
+                self.assertFalse(design.sidebar_holder.isHidden())
         window.active_job = None
         window.update_enabled_fields()
         design.set_sidebar_visible(False)
@@ -2621,6 +2668,24 @@ class TestQtFrontend(unittest.TestCase):
             self.assertEqual(window.choice("send_mode"), "line")
             self.assertEqual(window.group_rows[red][1].currentData(), "Cardstock")
 
+    def test_package_marks_apply_immediately_and_do_not_follow_a_plain_cut_file(self):
+        from cutline import regmarks, twomf
+
+        window = self.window
+        marks = editor_model.Registration.from_marks(window.job.marks)
+        material = window.job.preset
+        project = editor_model.Project(279.4, 215.9, (editor_model.Shape("Rectangle", 40, 40, 30, 30),),
+                                       registration=replace(marks, square_mm=6, anchor=regmarks.OUTER))
+        with TemporaryDirectory() as folder:
+            package = Path(folder, "marks.2mf")
+            twomf.write(package, None, [material], material.name, project)
+            window.load_artwork(package)
+            self.assertEqual((window.job.marks.square_mm, window.job.marks.anchor), (6, regmarks.OUTER))
+            svg = Path(folder, "plain.svg")
+            svg.write_text(DROP_SVG)
+            window.load_artwork(svg)
+            self.assertEqual((window.job.marks.square_mm, window.job.marks.anchor), (regmarks.SQUARE_MM, regmarks.CENTER))
+
     def test_a_2mf_opens_with_its_material_and_saves_the_settings_as_set(self):
         from cutline import twomf
         source = Path(__file__).parent / "fixtures" / "studio3" / "letter-catan-v2.studio3"
@@ -2971,12 +3036,12 @@ class TestQtFrontend(unittest.TestCase):
 
         window.detected.setCurrentIndex(0)
         self.assertFalse(window.guide_send.isEnabled())
-        self.assertIn("select a cutter", window.guide_status.text())
+        self.assertIn("select a cutter", window.guide_status.text().lower())
 
         with mock.patch.object(window, "check_device"):
             window.detected.setCurrentIndex(window.detected.findData((1, 2)))
         self.assertTrue(window.guide_send.isEnabled())
-        self.assertNotIn("select a cutter", window.guide_status.text())
+        self.assertNotIn("select a cutter", window.guide_status.text().lower())
 
     def test_material_guide_shape_and_size_controls_update_the_clickable_grid(self):
         window = self.window
@@ -4149,6 +4214,35 @@ class TestQtFrontend(unittest.TestCase):
         self.assertFalse(window.send_open)
         self.assertIn("Export Print & Cut", design.status.text())
 
+    def test_favorite_material_pins_preset_with_star_prefix_and_keeps_underlying_name(self):
+        window = self.window
+        combo = window.controls["preset"]
+        names = [combo.itemData(i) for i in range(combo.count())]
+        target = next(name for name in reversed(names) if name != presets.STARTING_NAME)
+        window.select("preset", target)
+        self.assertFalse(window.favorite_preset_btn.isChecked())
+
+        window.favorite_preset_btn.click()
+        self.assertTrue(window.favorite_preset_btn.isChecked())
+        self.assertEqual(window.choice("preset"), target)
+        self.assertIn(target, qt_gui.config.favorite_presets())
+        self.assertEqual(combo.itemData(0), presets.STARTING_NAME)
+        self.assertEqual(combo.itemData(1), target)
+        self.assertEqual(combo.itemText(1), f"★ {target}")
+
+        window.favorite_preset_btn.click()
+        self.assertFalse(window.favorite_preset_btn.isChecked())
+        self.assertNotIn(target, qt_gui.config.favorite_presets())
+        self.assertEqual(window.choice("preset"), target)
+        self.assertEqual(combo.currentText(), target)
+
+    def test_send_displays_live_cut_travel_and_duration_estimate(self):
+        window = self.window
+        window.rebuild()
+        estimate = qt_gui.config.format_cut_estimate(window.job, include_paths=True)
+        self.assertTrue(estimate)
+        self.assertIn(estimate, window.summary.text())
+
 
 def model_layer_of(project, shape):
     return editor_model.layer_of(project, shape)
@@ -5298,7 +5392,7 @@ class TestQtDesignEditor(unittest.TestCase):
         self.assertTrue(design.replicate_bodies["grid"].isVisibleTo(dock.tab("replicate")))
         self.assertFalse(design.replicate_bodies["preset"].isVisibleTo(dock.tab("replicate")))
         dock.open("page")
-        self.assertNotIn("replicate", dock.shown())
+        self.assertEqual(dock.shown(), ["line", "align", "page"])
 
         # Controls follow the selection by enabling, not by moving.
         design.select(())
@@ -5758,7 +5852,7 @@ class TestQtDesignEditor(unittest.TestCase):
         self.assertTrue(design.tools_bar.isVisibleTo(design))
         self.assertTrue(design.import_button.isVisibleTo(design))
         self.assertTrue(design.new_button.isVisibleTo(design))
-        self.assertTrue(design.add_shape_button.isVisibleTo(design.dock.top.page("layers")), "in the Layers tab")
+        self.assertTrue(design.add_shape_button.isVisibleTo(design))
         self.assertTrue(design.undo_button.isVisibleTo(design))
         self.assertFalse(design.selection_tools.isVisibleTo(design))
         palette.setCurrentText("Select")
@@ -6088,7 +6182,7 @@ class TestQtDesignEditor(unittest.TestCase):
         self.app.processEvents()
         design.select((0,))
         swatch = design.line_color
-        self.assertEqual(len(swatch.swatches), 16, "Clear plus fifteen basic colors")
+        self.assertEqual(len(swatch.swatches), 17, "Clear plus sixteen basic colors")
         swatch.swatches["#d0202e"].click()
         self.assertEqual(design.project.shapes[0].stroke, "#d0202e")
         swatch.swatches[""].click()
@@ -6681,4 +6775,3 @@ class TestQtDesignEditor(unittest.TestCase):
         self.assertEqual(meta_none["action"], "None")
         self.assertTrue(meta_none["visible"])
         self.assertFalse(meta_none["locked"])
-

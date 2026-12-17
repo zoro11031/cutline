@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (QPushButton, QAbstractButton, QAbstractItemView, 
                                QListWidgetItem, QMenu, QMessageBox, QPlainTextEdit, QSizePolicy, QSpinBox, QSplitter,
                                QStackedWidget, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QToolButton, QVBoxLayout, QWidget)
 
-from . import (appearance, config, design_text, design_tools, editor_model as model, geometry, graphtec, importer, new_document, path_edit,
+from . import (appearance, canvas_hud, config, design_text, design_tools, editor_model as model, geometry, graphtec, importer, new_document, path_edit,
                perforation, pixscan, presets, regmarks,
                transforms,
                sticker_assets,
@@ -433,7 +433,7 @@ class TextBox(QPlainTextEdit):
         self.setAccessibleName("Text")
         self.setFrameShape(QFrame.Shape.NoFrame)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.setStyleSheet("QPlainTextEdit { background: rgba(255, 255, 255, 215); "
+        self.setStyleSheet("QPlainTextEdit { background: rgba(255, 255, 255, 232); color: #1b1f26; "
                            "border: 1px dashed #2e9b4f; border-radius: 2px; }")
 
     def keyPressEvent(self, event):
@@ -537,6 +537,7 @@ class Canvas(SheetView):
         self.rotation_center = None  # Studio's center of rotation (O), in page mm
         self.guide_drag = None       # (guide index or None for a new one, "h" or "v")
         self.guide_preview = None    # (orient, position) while a guide is dragged
+        self.snap_guides = ((), ())  # (vertical, horizontal) smart-snap alignment segments
         self.last_selected = None
         self.trace_area = None       # (left, top, right, bottom) in 0..1 of the selected image
         self.tracing_area = False
@@ -563,35 +564,117 @@ class Canvas(SheetView):
         tool = self.design.tool.currentData()
         if tool == "Point Edit":
             self.paint_nodes(painter)
+        elif tool == "Select" and self.edit != "marquee":
+            handle = self.rotation_handle()
+            if handle is not None:
+                scale = self.transform().m11()
+                outline = (model.selection_color(self.design.project, self.design.selection())
+                           or accent_color(self.palette()).name())
+                painter.save()
+                painter.setPen(pen(outline, 1.3 / scale, dashed=True))
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.drawRect(rect(handle.box))
+                half = 3.5 / scale
+                painter.setPen(pen(outline, 1.3 / scale))
+                painter.setBrush(QColor("white"))
+                for x, y in (*handle.corners(), *handle.sides()):
+                    painter.drawRect(QRectF(x - half, y - half, 2 * half, 2 * half))
+                self.paint_rotation(painter, self.rotation or handle, scale, outline)
+                radius = self.radius_handle()
+                if radius:
+                    painter.setPen(pen("#be1e2d", 1.2 / scale))
+                    painter.setBrush(QColor("#e0313f"))
+                    painter.drawEllipse(QPointF(*radius), 3.2 / scale, 3.2 / scale)
+                painter.restore()
+        self.paint_hud(painter)
+
+    def paint_snap_guides(self, painter):
+        """Crisp alignment guide lines shown while smart snapping locks a move."""
+        vertical, horizontal = self.snap_guides
+        if not vertical and not horizontal:
             return
-        if tool != "Select" or self.edit == "marquee":
-            return
-        handle = self.rotation_handle()
-        if handle is None:
-            return
-        scale = self.transform().m11()
-        outline = (model.selection_color(self.design.project, self.design.selection())
-                   or accent_color(self.palette()).name())
+        scale = max(0.02, self.transform().m11())
+        overshoot = 4.0 / scale
         painter.save()
-        painter.setPen(pen(outline, 1.3 / scale, dashed=True))
-        painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.drawRect(rect(handle.box))
-        half = 3.5 / scale
-        painter.setPen(pen(outline, 1.3 / scale))
-        painter.setBrush(QColor("white"))
-        for x, y in (*handle.corners(), *handle.sides()):
-            painter.drawRect(QRectF(x - half, y - half, 2 * half, 2 * half))
-        self.paint_rotation(painter, self.rotation or handle, scale, outline)
-        radius = self.radius_handle()
-        if radius:
-            painter.setPen(pen("#be1e2d", 1.2 / scale))
-            painter.setBrush(QColor("#e0313f"))
-            painter.drawEllipse(QPointF(*radius), 3.2 / scale, 3.2 / scale)
+        guide_pen = pen("#d63384", 1.15 / scale, dashed=True)
+        guide_pen.setDashPattern([4.0, 2.5])
+        painter.setPen(guide_pen)
+        for x, y1, y2 in vertical:
+            painter.drawLine(QPointF(x, y1 - overshoot), QPointF(x, y2 + overshoot))
+        for y, x1, x2 in horizontal:
+            painter.drawLine(QPointF(x1 - overshoot, y), QPointF(x2 + overshoot, y))
+        painter.restore()
+
+    def hud_text_and_anchor(self):
+        """Return (label, scene_anchor) for the live drag HUD, or None when idle."""
+        if not self.dragging or self.draft is None:
+            return None
+        unit = self.design.unit
+        base = self.design.history.current.shapes
+        if self.edit == "move" and self.active:
+            dx = self.draft[self.active[0]].x - base[self.active[0]].x
+            dy = self.draft[self.active[0]].y - base[self.active[0]].y
+            text = canvas_hud.format_delta(dx, dy, unit)
+            box = model.bounds(self.draft[i] for i in self.active)
+            fallback = QPointF(box.x2, box.y)
+        elif self.edit in ("scale", "stretch") and self.active:
+            box = model.bounds(self.draft[i] for i in self.active)
+            text = canvas_hud.format_size(box.w, box.h, unit)
+            fallback = QPointF(box.x2, box.y)
+        elif self.edit == "rotate":
+            text = canvas_hud.format_angle(self.angle)
+            fallback = QPointF(*self.rotation.center) if self.rotation else QPointF(0, 0)
+        elif self.edit == "radius" and self.active:
+            shape = self.draft[self.active[0]]
+            text = canvas_hud.format_radius(shape.radius, unit)
+            fallback = QPointF(shape.x + shape.radius, shape.y)
+        elif self.edit == "draw" and len(self.draft) > len(base):
+            box = model.bounds((self.draft[-1],))
+            text = canvas_hud.format_size(box.w, box.h, unit)
+            fallback = QPointF(box.x2, box.y)
+        else:
+            return None
+        return text, (self.pointer if self.pointer is not None else fallback)
+
+    def paint_hud(self, painter):
+        """Draw the high-contrast rounded precision HUD pill during interactive drags."""
+        hud = self.hud_text_and_anchor()
+        if hud is None:
+            return
+        text, scene_anchor = hud
+        painter.save()
+        painter.resetTransform()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        font = QFont(painter.font())
+        font.setPointSizeF(max(9.0, font.pointSizeF() * 0.92))
+        font.setWeight(QFont.Weight.DemiBold)
+        painter.setFont(font)
+        metrics = painter.fontMetrics()
+        pad_x, pad_y = 9, 4
+        pill_w = metrics.horizontalAdvance(text) + 2 * pad_x
+        pill_h = metrics.height() + 2 * pad_y
+        view = self.viewport().rect()
+        anchor = self.mapFromScene(scene_anchor)
+        band = self.RULER_BAND if self.design.rulers.isChecked() else 0
+        px, py = canvas_hud.hud_position(anchor.x(), anchor.y(), pill_w, pill_h,
+                                         view.width(), view.height(),
+                                         inset_left=band, inset_top=band)
+        dark = self.palette().window().color().lightnessF() <= 0.5
+        bg = QColor(34, 40, 49, 240) if dark else QColor(28, 33, 40, 236)
+        border = QColor(255, 255, 255, 78) if dark else QColor(255, 255, 255, 38)
+        ink = QColor(245, 247, 250)
+        pill = QRectF(px, py, pill_w, pill_h)
+        painter.setPen(QPen(border, 1.0))
+        painter.setBrush(bg)
+        painter.drawRoundedRect(pill, 6.0, 6.0)
+        painter.setPen(ink)
+        painter.drawText(pill, Qt.AlignmentFlag.AlignCenter, text)
         painter.restore()
 
     def paint_guides(self, painter):
-        """Center of rotation, crosshairs and edge rulers, over everything else."""
+        """Center of rotation, crosshairs, smart-snap guides and edge rulers."""
         scale = self.transform().m11()
+        self.paint_snap_guides(painter)
         if self.guide_preview is not None:
             orient, position = self.guide_preview
             project = self.design.project
@@ -1147,7 +1230,14 @@ class Canvas(SheetView):
                 editor.message("No object there; the color is unchanged.")
             else:
                 source = editor.project.shapes[index]
-                editor.change_selected(**{channel: getattr(source, channel)})
+                if callable(channel):
+                    picked = source.fill or source.stroke
+                    if picked:
+                        channel(picked)
+                    else:
+                        editor.message("That object has no color; unchanged.")
+                else:
+                    editor.change_selected(**{channel: getattr(source, channel)})
             event.accept()
             return
         if event.button() == Qt.MouseButton.MiddleButton or (
@@ -1338,6 +1428,7 @@ class Canvas(SheetView):
     def update_drag(self, point, *, snap=False, alt=False):
         base = self.design.history.current.shapes
         delta = point - self.start
+        self.snap_guides = ((), ())
         if self.edit == "center":
             self.rotation_center = self.point(point)
             self.viewport().update()
@@ -1383,8 +1474,18 @@ class Canvas(SheetView):
             dx, dy = x - anchor.x, y - anchor.y
             if self.design.smart_snap.isChecked():
                 project = self.design.project
-                dx, dy = model.snap_move(base, self.active, dx, dy, project.width, project.height, self.px(6),
-                                         hidden=model.hidden_layers(project))
+                hidden = model.hidden_layers(project)
+                moving = model.bounds(base[i] for i in self.active)
+                shifted = geometry.Rect(moving.x + dx, moving.y + dy, moving.w, moving.h)
+                others = [model.bounds((shape,)) for i, shape in enumerate(base)
+                          if shape.visible and shape.layer.strip() not in hidden and i not in self.active]
+                snapped = canvas_hud.smart_snap_guides(
+                    shifted, others, self.px(6),
+                    page_size=(project.width, project.height),
+                )
+                dx += snapped.dx
+                dy += snapped.dy
+                self.snap_guides = (snapped.vertical, snapped.horizontal)
             self.draft = model.move(base, self.active, dx, dy)
         elif self.edit == "marquee":
             self.marquee = QRectF(self.start, point).normalized()
@@ -1630,6 +1731,7 @@ class Canvas(SheetView):
         self.rotation, self.angle = None, 0
         self.scale_anchor = None
         self.start = self.edit = self.anchor = self.marquee = self.draft = self.knife = None
+        self.snap_guides = ((), ())
         self.node_drag = None
         self.dragging = False
         self.freehand.clear()
@@ -1796,6 +1898,7 @@ class Design(QWidget):
         title_row.addWidget(self.save_state)
         # Send is a tab of the dock, beside Properties and Layers: `open_send` chooses it.
         self.open_send = open_send
+        self.palette_callback = self.open_command_palette   # the window routes this to Send while its tab is open
         self.on_changed = None   # set by the window: called after the document is shown again
         self.open_for_send = None   # set by the window: Send's Open…, which File › Open… is while Send is on view
         self.keep_dock = lambda: False   # set by the window: whether a cut is running, whose Pause and Cancel are in the dock
@@ -1809,8 +1912,10 @@ class Design(QWidget):
         save_as = self.command("Save As…", lambda: self.save(as_new=True), QKeySequence.StandardKey.SaveAs)
         import_art = self.command("Import…", self.import_art, "Ctrl+Shift+O", tip="Import… (Ctrl+Shift+O)")
         self.undo_action = self.command("Undo", self.undo, QKeySequence.StandardKey.Undo, tip="Undo (Ctrl+Z)")
-        self.redo_action = self.command("Redo", self.redo, "Ctrl+Shift+Z", tip="Redo (Ctrl+Shift+Z)")
+        self.redo_action = self.command("Redo", self.redo, "Ctrl+Shift+Z")
         self.redo_action.setShortcuts([QKeySequence("Ctrl+Shift+Z"), QKeySequence("Ctrl+Y")])
+        redo_key = self.redo_action.shortcut().toString(QKeySequence.SequenceFormat.NativeText)
+        self.redo_action.setToolTip(f"Redo ({redo_key})" if redo_key else "Redo")
 
         self.tool = ToolStrip(changed=self.change_tool)
         # Studio's basic shapes, where people look for shapes: under the shape tools.
@@ -1860,6 +1965,8 @@ class Design(QWidget):
         panes.setStretchFactor(0, 1)
         panes.setStretchFactor(1, 0)
         panes.setSizes([900, self._saved_sidebar_width])
+        self.panel_rail = self.dock.build_panel_rail(design_tools.PANEL_ICONS, design_tools.PANEL_ORDER)
+        workspace.addWidget(self.panel_rail)
         body.addLayout(workspace, 1)
 
         self.panes.splitterMoved.connect(self._on_panes_resized)
@@ -2036,6 +2143,10 @@ class Design(QWidget):
                 with QSignalBlocker(action):
                     action.setChecked(key == unit)
         self._update_context_field_widths()
+        if hasattr(self, "fields"):
+            for key, label in (("x", "X"), ("y", "Y"), ("width", "Width"), ("height", "Height"), ("radius", "Corner radius")):
+                if key in self.fields:
+                    self.fields[key].setToolTip(f"{label} ({unit})")
         if hasattr(self, "objects"):
             self.refresh(self.selection())
         if persist:
@@ -2075,9 +2186,19 @@ class Design(QWidget):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self._update_context_field_widths()
+        self._update_footer_compact()
         if hasattr(self, "panes") and self.sidebar.isVisible():
             self._apply_sidebar_width()
             self._apply_default_sidebar_split()
+
+    def _update_footer_compact(self):
+        if not hasattr(self, "tool_hint") or not hasattr(self, "status"):
+            return
+        point_edit = WORKSPACE_TOOLS[self.tool.currentIndex()].name == "Point Edit"
+        compact = self.width() > 0 and self.width() < 1040 and not point_edit
+        self.tool_hint.setVisible(not compact)
+        align = Qt.AlignmentFlag.AlignLeft if compact else Qt.AlignmentFlag.AlignRight
+        self.status.setAlignment(align | Qt.AlignmentFlag.AlignVCenter)
 
     @staticmethod
     def icon_button(icon, callback, *, size=32, icon_size=18):
@@ -2157,6 +2278,11 @@ class Design(QWidget):
         self.new_button.setToolTip("New Design (Ctrl+N)\nStart a blank design.")
         row.addWidget(self.new_button)
 
+        self.add_shape_button = DesignIconButton(COMMAND_ICONS["plus"], size=btn_sz, icon_size=ico_sz)
+        self.add_shape_button.setToolTip(model.ADD_SHAPE_TIP)
+        self.add_shape_button.clicked.connect(lambda _checked=False: self.add_default_shape())
+        row.addWidget(self.add_shape_button)
+
         row.addWidget(design_divider(vertical=True))
 
         # Global Edit actions: Undo / Redo | Duplicate / Delete
@@ -2194,7 +2320,7 @@ class Design(QWidget):
             self.path_buttons[name] = widget
             row.addWidget(widget)
         more = QMenu(parent)
-        for name in model.PATH_OPERATIONS:
+        for name in (*model.PATH_OPERATIONS, "Detach Lines"):
             if name not in design_tools.TOOLBAR_PATH_OPERATIONS:
                 more.addAction(name, lambda name=name: self.modify_shapes(name))
         more_button = QToolButton(text="More", popupMode=QToolButton.ToolButtonPopupMode.InstantPopup)
@@ -2204,7 +2330,7 @@ class Design(QWidget):
         more_button.setMenu(more)
         row.addWidget(more_button)
         compact = QMenu(parent)
-        for name in model.PATH_OPERATIONS:
+        for name in (*model.PATH_OPERATIONS, "Detach Lines"):
             compact.addAction(name, lambda name=name: self.modify_shapes(name))
         overflow = QToolButton(text="Path", popupMode=QToolButton.ToolButtonPopupMode.InstantPopup)
         overflow.setProperty("role", "compactMenu")
@@ -2403,8 +2529,11 @@ class Design(QWidget):
         self.context_fields = {}
         self.context_field_labels = {}
         for field, prefix, name in TRANSFORM_FIELDS:
-            if field in ("width", "rotation"):
+            if field == "width":
                 fields.addWidget(design_divider(vertical=True))
+            elif field == "rotation":
+                self.context_rotation_divider = design_divider(vertical=True)
+                fields.addWidget(self.context_rotation_divider)
             rotation = field == "rotation"
             lbl = styled_label("↻" if rotation else prefix, role="fieldLabel")
             spin = QDoubleSpinBox(decimals=3, minimum=-360 if rotation else -1000, maximum=360 if rotation else 1000,
@@ -2459,6 +2588,8 @@ class Design(QWidget):
                 spin.setVisible(enabled)
             if key in self.context_field_labels:
                 self.context_field_labels[key].setVisible(enabled)
+            if key == "rotation" and hasattr(self, "context_rotation_divider"):
+                self.context_rotation_divider.setVisible(enabled)
         # Tell the options bar now that a field came or went (Rotation, for one object): until this group's
         # own layout request runs, the bar would size it by its old width, and the command strip, asked
         # meanwhile, takes a second row and pushes every panel down for a selection that fits on one.
@@ -2618,7 +2749,7 @@ class Design(QWidget):
         self.reveal_mat.setToolTip("Studio's Reveal Cutting Mat: let the mat show through the paper to "
                                    "see where the media sits on it.")
         printing = panel.form("Print")
-        self.print_margin = printing.number("Print margin (mm)", 5, 0, 25, 0.5, 1, self.canvas.redraw)
+        self.print_margin = printing.number("Print margin (mm)", 5, 0, 25, 0.5, 2, self.canvas.redraw)
         self.print_margin.setToolTip("Set the margin you use on your printer. View → Show → Print Border shows it.")
         marks = panel.form("Registration marks")
         self.marks_form = marks
@@ -2832,10 +2963,15 @@ class Design(QWidget):
 
     def style_panel(self, panel):
         cutting = panel.form()
+        self.style_cutting_form = cutting
         self.action = cutting.choice("Action", ACTION_LABELS, changed=self.change_action)
         self.action.setToolTip("Cut through, score, or leave the object out of the cut.")
         self.object_layer = cutting.choice("Layer", {}, changed=self.change_object_layer)
         self.object_layer.setToolTip(DESIGN_HELP["object_layer"])
+        self.prop_radius = cutting.number("Corner radius", 3, 0, 50, 0.5, 2,
+                                          lambda: self.fields["radius"].setValue(self.prop_radius.value()))
+        self.prop_radius.setToolTip("Corner radius of the selected rounded rectangle.")
+        cutting.setRowVisible(self.prop_radius, False)
         line = panel.form("Line")
         self.line_color = self.color_field(line, "Line color", "stroke")
         self.line_style = line.choice("Style", model.LINE_STYLES,
@@ -2853,6 +2989,8 @@ class Design(QWidget):
         self.gradient_end = ColorSwatch("Gradient end color")
         self.gradient_end.set_color("#ffffff")
         self.gradient_end.picked.connect(lambda _value: self.change_gradient())
+        self.gradient_end.pick_from_canvas.connect(
+            lambda: self.canvas.sample_color(self.gradient_end.choose))
         fill.addRow("End color", self.gradient_end)
         self.gradient_angle = fill.number("Angle (°)", 0, -360, 360, 15, 0, self.change_gradient)
         self.pattern_button = button("Choose Pattern Image…", self.choose_pattern)
@@ -2869,6 +3007,8 @@ class Design(QWidget):
         self.shadow_color = ColorSwatch("Shadow color")
         self.shadow_color.set_color("#000000")
         self.shadow_color.picked.connect(lambda _value: self.change_shadow())
+        self.shadow_color.pick_from_canvas.connect(
+            lambda: self.canvas.sample_color(self.shadow_color.choose))
         shadow.addRow("Color", self.shadow_color)
         self.shadow_opacity = shadow.number("Opacity (%)", 50, 1, 100, 5, 0, self.change_shadow)
 
@@ -3067,6 +3207,7 @@ class Design(QWidget):
         ref_lbl.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         ref_col.addWidget(ref_lbl)
         self.origin_grid = OriginGrid()
+        self.origin_grid.setToolTip("Rotation center: sets the point of the selection that rotation turns about.")
         self.origin_grid.picked.connect(self.set_rotation_origin)
         ref_col.addWidget(self.origin_grid, 0, Qt.AlignmentFlag.AlignLeft)
         ref_col.addStretch(1)
@@ -3403,10 +3544,9 @@ class Design(QWidget):
         self.grid_divisions = form.number("Divisions", 1, 1, 10, 1, 0, self.canvas.redraw)
         self.grid_style = form.choice("Style", {"square": "Square", "isometric": "Isometric"},
                                       changed=self.canvas.redraw)
-        self.grid_color = ColorSwatch("Grid color")
+        self.grid_color = ColorSwatch("Grid color", allow_pick=False)
         self.grid_color.set_color("#dce1e5")
         self.grid_color.picked.connect(lambda _value: self.canvas.redraw())
-        self.grid_color.pick_from_canvas.connect(lambda: self.message("Pick a grid color from the menu."))
         form.addRow("Color", self.grid_color)
         # Spacing matters while the grid shows or snapping uses it; style and
         # color only while it shows.
@@ -3483,13 +3623,11 @@ class Design(QWidget):
         return self.canvas.last_selected if self.canvas.last_selected in selection else selection[-1]
 
     def preview_state(self):
-        """What the Offset, Replicate or Nest panel on view would run now, or None."""
-        # The panels are tabs of the dock, chosen from a menu or by hand: the one on view previews
-        # (none while Send has the dock, which hides the panel tabs).
-        checks = {"offset": "offset_preview", "replicate": "replicate_preview", "nesting": "nest_preview"}
-        key = next((key for key in self.dock.shown() if key in checks), None)
+        """What the active Offset, Replicate or Nest panel would run now, or None."""
+        key = self.dock.active_tool_panel()
+        check = {"offset": "offset_preview", "replicate": "replicate_preview", "nesting": "nest_preview"}.get(key)
         selection = tuple(self.selection())
-        if not (key and getattr(self, checks[key]).isChecked() and selection):
+        if not (check and getattr(self, check).isChecked() and selection):
             return None
         call = self.operation_call(key)
         return None if call is None else (key, call, selection)
@@ -3594,11 +3732,6 @@ class Design(QWidget):
         self.new_layer_button = ribbon_button(COMMAND_ICONS["new_layer"], lambda: self.change_layers(self.new_layer),
                                               tip="New Layer: added on top; new objects go on it")
         header.addWidget(self.new_layer_button)
-
-        self.add_shape_button = DesignIconButton(COMMAND_ICONS["plus"], size=28, icon_size=16)
-        self.add_shape_button.setToolTip(model.ADD_SHAPE_TIP)
-        self.add_shape_button.clicked.connect(lambda _checked=False: self.add_default_shape())
-        header.addWidget(self.add_shape_button)
 
         options = DesignIconButton(COMMAND_ICONS["more"], size=28, icon_size=16)
         menu = QMenu(options)
@@ -3724,6 +3857,7 @@ class Design(QWidget):
             use.setToolTip(f"Set {label.lower()} for this layer instead of the material's")
             value = QSpinBox()
             value.setRange(low, high)
+            value.setKeyboardTracking(False)
             value.setAccessibleName(f"Layer {label.lower()}")
             use.toggled.connect(lambda _on: self.edit_layer(overrides=self.layer_override_values()))
             value.valueChanged.connect(lambda _v: self.edit_layer(overrides=self.layer_override_values()))
@@ -3821,6 +3955,25 @@ class Design(QWidget):
         pixmap.fill(QColor(color))
         return QIcon(pixmap)
 
+    def refresh_layer_materials(self):
+        """Reload available material presets for the current cutter when they changed."""
+        names = tuple(sorted(presets.all_presets(self.device.name),
+                             key=lambda name: (name != presets.STARTING_NAME, name.lower())))
+        if getattr(self, "_layer_material_names", None) != names:
+            self._layer_material_names = names
+            self.layer_material.clear()
+            self.layer_material.addItem("Send's current settings", "")
+            for name in names:
+                self.layer_material.addItem(name, name)
+        wanted_holders = (None, 1, 2) if self.device.two_tools else (None, 1)
+        if getattr(self, "_layer_holder_choices", None) != wanted_holders:
+            self._layer_holder_choices = wanted_holders
+            self.layer_holder.clear()
+            self.layer_holder.addItem("The material's", None)
+            self.layer_holder.addItem("1", 1)
+            if self.device.two_tools:
+                self.layer_holder.addItem("2", 2)
+
     def load_layer_options(self):
         """Fill Layer Options from the current layer."""
         current = next((layer for layer in model.layer_list(self.project) if layer.name == self.current_layer), None)
@@ -3829,16 +3982,19 @@ class Design(QWidget):
             return
         prev, self.loading = self.loading, True
         try:
+            self.refresh_layer_materials()
             self.layer_details.setWindowTitle(f"Layer Options — {current.name}")
             self.layer_name.setText(current.name)
             color = model.layer_color(current)
             if self.layer_color.findData(color) < 0:   # from a file: show it as it is
                 self.layer_color.addItem(self.swatch_icon(color), f"Custom ({color})", color)
             self.layer_color.setCurrentIndex(self.layer_color.findData(color))
-            if self.layer_material.findData(current.material) < 0:  # from a file: show it, never a stand-in
+            if current.material and self.layer_material.findData(current.material) < 0:
                 self.layer_material.addItem(f"{current.material} (not saved here)", current.material)
-            self.layer_material.setCurrentIndex(self.layer_material.findData(current.material))
-            self.layer_holder.setCurrentIndex(self.layer_holder.findData(current.holder))
+            self.layer_material.setCurrentIndex(max(0, self.layer_material.findData(current.material)))
+            if current.holder is not None and self.layer_holder.findData(current.holder) < 0:
+                self.layer_holder.addItem(f"{current.holder} (not on this cutter)", current.holder)
+            self.layer_holder.setCurrentIndex(max(0, self.layer_holder.findData(current.holder)))
             self.layer_cut.setChecked(current.cut)
             self.layer_lock.setChecked(current.locked)
             self.layer_cut_edge.setChecked(current.cut_edge)
@@ -3868,6 +4024,8 @@ class Design(QWidget):
                 if canvas:
                     action.setShortcutContext(Qt.ShortcutContext.WidgetShortcut)
                     self.canvas.addAction(action)
+                    # Also allow object shortcuts while focused on the Layers list (not while inline-renaming).
+                    self.objects.addAction(action)
                 else:
                     action.setShortcutContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
                     self.addAction(action)
@@ -3916,6 +4074,8 @@ class Design(QWidget):
         edit.addSeparator()
         self.duplicate_action = command(edit, "Duplicate", self.duplicate, "Ctrl+D", canvas=True)
         self.delete_action = command(edit, "Delete", self.delete, "Delete", canvas=True)
+        edit.addSeparator()
+        command(edit, "Command Palette…", lambda: self.palette_callback(), "Ctrl+Alt+K")
 
         objects = self.menu_bar.addMenu("&Object")
         command(objects, "Group", self.group, "Ctrl+G", canvas=True)
@@ -3947,6 +4107,8 @@ class Design(QWidget):
         for operation in model.PATH_OPERATIONS:
             command(modify if operation in model.MODIFY_OPERATIONS else objects, operation,
                     lambda name=operation: self.modify_shapes(name), "Ctrl+Shift+W" if operation == "Weld" else None)
+        command(modify, "Detach Lines", lambda: self.modify_shapes("Detach Lines"))
+        command(modify, "Path Operations…", lambda: self.dock.open("modify"))
         command(objects, "Simplify", lambda: self.convert_selection(True), "Ctrl+J")
         command(objects, "Convert to Path", self.convert_selection)
         objects.addSeparator()
@@ -4036,7 +4198,7 @@ class Design(QWidget):
 
     def toggle_panels(self):
         show = self.tool_scroll.isHidden()
-        for panel in (self.tool_scroll, self.tool, self.commands):
+        for panel in (self.tool_scroll, self.tool, self.commands, self.panel_rail):
             panel.setVisible(show)
         self.set_sidebar_visible(show, persist=False)
         self.canvas.setFocus()
@@ -4156,6 +4318,14 @@ class Design(QWidget):
         self.notice_bar.style().unpolish(self.notice_bar)
         self.notice_bar.style().polish(self.notice_bar)
         self.notice_bar.show()
+        if not hasattr(self, "_notice_timer"):
+            self._notice_timer = QTimer(self)
+            self._notice_timer.setSingleShot(True)
+            self._notice_timer.timeout.connect(self.notice_bar.hide)
+        if level == "warning":
+            self._notice_timer.stop()
+        else:
+            self._notice_timer.start(4500)
 
     def clear_notice(self):
         self.notice_bar.hide()
@@ -4785,6 +4955,11 @@ class Design(QWidget):
         was_radius = self._radius_holder.isVisible()
         self.fields["radius"].setEnabled(radius)
         self._radius_holder.setVisible(radius)
+        if hasattr(self, "prop_radius"):
+            self.style_cutting_form.setRowVisible(self.prop_radius, radius)
+            with QSignalBlocker(self.prop_radius):
+                self.prop_radius.setRange(self.fields["radius"].minimum(), self.fields["radius"].maximum())
+                self.prop_radius.setValue(self.fields["radius"].value())
         if radius != was_radius:
             self._apply_default_sidebar_split()
         self.lock_ratio.setEnabled(shape is not None and min(shape.width, shape.height) > 0)
@@ -4846,7 +5021,9 @@ class Design(QWidget):
         self.group_button.setEnabled(units > 1)
         any_grouped = any(shapes[i].group for i in indices)
         show_selection_bar = bool(indices)   # one object has Align too: it aligns to the page
-        self.selection_divider.setVisible(True)
+        has_options = (show_selection_bar or tool_name in DRAWING_TOOLS
+                       or tool_name in ("Eraser", "Point Edit", "Measure"))
+        self.selection_divider.setVisible(has_options)
         self.selection_tools.setVisible(show_selection_bar)
         self.group_ribbon_button.setVisible(units > 1)
         self.ungroup_ribbon_button.setVisible(any_grouped)
@@ -5307,8 +5484,8 @@ class Design(QWidget):
             node_selected=self.canvas.node_point is not None and bool(self.canvas.edited_nodes()),
         )
         self.tool_hint.setText(hint)
-        self.tool_hint.setVisible(True)
         self.tool_hint.setToolTip(f"{tool.tooltip}\n{hint}" if hint != tool.hint else tool.tooltip)
+        self._update_footer_compact()
 
     def change_tool(self):
         if not self._restoring_ui and self.dock.sending():
@@ -5335,6 +5512,62 @@ class Design(QWidget):
         if not self.loading:
             self.refresh_selection()  # the Text section follows the Text tool
         self.canvas.redraw()
+
+    def palette_commands(self):
+        from .command_palette import PaletteCommand
+
+        cmds = [
+            PaletteCommand("Open Properties", "Panel", lambda: self.dock.open("properties"), "", "cut fill line"),
+            PaletteCommand("Open Page Setup", "Panel", self.open_page_setup, "Ctrl+F1", "media mat registration marks"),
+            PaletteCommand("Open Transform", "Panel", lambda: self.dock.open("transform"), "", "scale rotate shear move"),
+            PaletteCommand("Open Offset", "Panel", lambda: self.dock.open("offset"), "", "outline inset contour"),
+            PaletteCommand("Open Replicate", "Panel", lambda: self.dock.open("replicate"), "", "grid copy mirror fill"),
+            PaletteCommand("Open Path Operations", "Panel", lambda: self.dock.open("modify"), "", "weld subtract boolean"),
+            PaletteCommand("Open Trace", "Panel", lambda: self.dock.open("trace"), "", "image sticker vectorize"),
+            PaletteCommand("Open Nest", "Panel", lambda: self.dock.open("nesting"), "", "pack layout arrange"),
+            PaletteCommand("Open Grid and Guides", "Panel", lambda: self.dock.open("grid"), "Ctrl+F4", "snap rulers"),
+            PaletteCommand("Review in Send", "Workspace", self.open_send, "Ctrl+F2", "cut send"),
+            PaletteCommand("New Design", "File", self.new_project, "Ctrl+N", "blank"),
+            PaletteCommand("Open…", "File", self.open_document, "Ctrl+O", "load project"),
+            PaletteCommand("Save", "File", self.save, "Ctrl+S", "write"),
+            PaletteCommand("Import…", "File", self.import_art, "Ctrl+Shift+O", "svg dxf pdf studio3"),
+            PaletteCommand("Library…", "File", self.open_library, "", "saved shapes"),
+            PaletteCommand("Export Print & Cut…", "File", self.export_stickers, "", "pdf zip sticker"),
+            PaletteCommand("Export Studio3 File…", "File", self.export_studio3, "", "silhouette"),
+            PaletteCommand("Place Image…", "Image", self.place_sticker, "", "png jpg photo"),
+            PaletteCommand("Trace and Bleed…", "Image", self.trace_sticker, "", "sticker outline"),
+            PaletteCommand("Add or Edit Text…", "Object", self.text_dialog, "", "type font"),
+            PaletteCommand("Group", "Object", self.group, "Ctrl+G", ""),
+            PaletteCommand("Ungroup", "Object", lambda: self.group(release=True), "Ctrl+Shift+G", ""),
+            PaletteCommand("Duplicate", "Edit", self.duplicate, "Ctrl+D", "copy"),
+            PaletteCommand("Convert to Path", "Path", lambda: self.convert_selection(False), "", "outline"),
+            PaletteCommand("Simplify", "Path", lambda: self.convert_selection(True), "Ctrl+J", "reduce points"),
+            PaletteCommand("Fit to Page", "View", self.canvas.fit_page, "Ctrl+0", "zoom"),
+            PaletteCommand("Fit to Mat", "View", self.canvas.fit_mat, "Ctrl+Alt+0", "zoom"),
+            PaletteCommand("Fit to Selection", "View", self.canvas.fit_selection, "Ctrl+Shift+0", "zoom"),
+            PaletteCommand("Page Focus", "View", self.page_focus.trigger, "", "mat"),
+            PaletteCommand("Show or Hide Panels", "View", self.toggle_panels, "F9", "fullscreen"),
+            PaletteCommand("Switch Units to Millimeters (mm)", "View", lambda: self.set_unit("mm"), "", "metric"),
+            PaletteCommand("Switch Units to Inches (in)", "View", lambda: self.set_unit("in"), "", "imperial"),
+        ]
+        for op in (*model.PATH_OPERATIONS, "Detach Lines"):
+            cmds.append(PaletteCommand(op, "Path", lambda name=op: self.modify_shapes(name),
+                                       "Ctrl+Shift+W" if op == "Weld" else "", "boolean modify"))
+        for shape_name in design_tools.BASIC_SHAPES:
+            cmds.append(PaletteCommand(
+                f"Add {shape_name}", "Shape",
+                lambda n=shape_name: self.add_shape(design_tools.basic_shape(n, self.project.width, self.project.height)),
+                "", "basic shape insert",
+            ))
+        return cmds
+
+    def open_command_palette(self):
+        from .qt_controls import CommandPaletteDialog
+
+        dialog = CommandPaletteDialog(self, self.palette_commands())
+        self.command_palette_dialog = dialog
+        dialog.exec()
+        return dialog
 
     def undo(self):
         self.finish_text()

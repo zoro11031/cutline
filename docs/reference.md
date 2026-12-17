@@ -325,10 +325,11 @@ it in Send's **Printed Sheet** at once. Print the `print.pdf` inside it at
 ![Send with the eight-card layout ready to cut](../screenshots/send-workspace.png)
 
 Send has the sheet preview on the left and its settings on the right, in
-three pages: **Layout**, **Printed Sheet** and **Cut Job**. Each page
-collapses to a one-line summary. **View** has a shortcut for each page
-(Ctrl+1 to Ctrl+3) and items that open **Cut Settings** and **More Cut
-Options**.
+three steps: **Layout**, **Printed Sheet** and **Cut Job**. Select a step
+to edit it. The one-line summaries stay visible above the settings.
+**View → Send** has shortcuts for the steps (Ctrl+1 to Ctrl+3) and items
+that open **Cut Settings** and **More Cut Options**. To find a command
+or choose a material by name, use **Edit → Command Palette…** (Ctrl+Alt+K).
 
 ### The sheet preview
 
@@ -631,7 +632,7 @@ Every command goes through the same job builder and checks as the window.
 | `print-settings` | Shows the print layout settings for a sheet Cutline can cut. |
 | `check-sheet` | Measures the marks in a PDF against the layout. |
 | `import` | Reads an SVG, DXF, Studio3 or StencilCraft file and reports what is in it. |
-| `presets` | Lists the materials and where their numbers come from. |
+| `presets` | Lists the materials and where their numbers come from. `--export FILE` writes saved presets to a file; `--import FILE` adds the presets in one. |
 | `materials` | Reads Silhouette's material settings from a Studio installation. |
 | `testcut` | Cuts one test shape per settings combination. |
 | `calibrate` | The calibration stored in the cutter: `show`, `sheet`, `cut`, `distance-cut`, `offset`, `distance` and `reset`. |
@@ -702,6 +703,7 @@ File types Cutline reads and writes:
 | `.2mf` package | Design, Send | Send (Save Design and Material as .2mf…) |
 | Print ZIP (PDF with cut file) | Printed Sheet | Design (Export Print & Cut…) |
 | Silhouette material table (`condition.csv`) | File → Import Materials… | |
+| Cutline presets file (`.json`) | File → Import Presets…, `presets --import` | File → Export Presets…, `presets --export` |
 
 The details of each format, and what is left out of each, are in
 [File formats](file-formats.md).

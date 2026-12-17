@@ -152,7 +152,7 @@ either frontend is partial.
 | Silhouette Studio | Cutline | |
 |---|---|---|
 | Material list | Studio's own table, bundled, or imported from an installation | ✅ |
-| Custom materials | Save, update and delete presets | ✅ |
+| Custom materials | Save, update and delete presets; File → Export Presets… and Import Presets… (or `cutline presets --export` and `--import`) move chosen presets between machines | ✅ |
 | Material settings kept with the document | A `.2mf` carries the design (a Studio3 or StencilCraft document, a Cutline design with its layers, or a Studio3 document and a Cutline design together) with every material it cuts with and the cutter they were saved for: File → Save Design and Material as .2mf… in both frontends, or `cutline pack`. Opening it, in Send or in Design, adds the materials without changing saved ones; Both desktops and the CLI restore saved cut groups. A packaged Cutline project also supplies its page size, mat and registration settings. No physical cut from one yet | 🟡 |
 | Force, speed, passes, blade depth | All, used on real cuts | ✅ |
 | Cut style per object: Cut, Cut Edge, Perforate Edge, No Cut | Cut, Score, and None per object; Cut Edge per layer in Layer Options (the outline of the layer's overlapping objects, holes kept, as Studio cuts it); perforation through the dashed line styles. Cut Edge and perforations cut on a Cameo 4, 2026-12-10 | ✅ |

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import datetime
+from functools import lru_cache
 import json
 from pathlib import Path
 import re
@@ -358,3 +359,146 @@ def describe(entry: LibraryEntry) -> str:
     tags = f" · {', '.join(entry.tags)}" if entry.tags else ""
     count = f"{entry.shapes_count} object{'s' if entry.shapes_count != 1 else ''}"
     return f"{entry.name} — {entry.category}{tags} · {entry.width:g} × {entry.height:g} mm · {count}"
+
+
+THUMBNAIL_SIZE = 48
+DEFAULT_THUMBNAIL_STROKE = "#334155"
+
+
+@dataclass(frozen=True)
+class ThumbnailPath:
+    """One vector path normalized into the unit square [0, 1] x [0, 1]."""
+
+    points: tuple[tuple[float, float], ...]
+    closed: bool
+    stroke: str = ""
+    fill: str = ""
+
+
+@dataclass(frozen=True)
+class ThumbnailSticker:
+    """One raster sticker frame normalized into the unit square [0, 1] x [0, 1]."""
+
+    x: float
+    y: float
+    width: float
+    height: float
+    png_bytes: bytes
+    rotation: float = 0.0
+    flip_x: bool = False
+    flip_y: bool = False
+
+
+@dataclass(frozen=True)
+class ThumbnailData:
+    """Normalized geometry and sticker artwork for rendering a library thumbnail."""
+
+    paths: tuple[ThumbnailPath, ...]
+    stickers: tuple[ThumbnailSticker, ...] = ()
+    bounds: tuple[float, float, float, float] | None = None
+
+    @property
+    def is_empty(self) -> bool:
+        return not self.paths and not self.stickers
+
+
+EMPTY_THUMBNAIL = ThumbnailData(paths=(), stickers=(), bounds=None)
+
+
+def extract_thumbnail(project: editor_model.Project) -> ThumbnailData:
+    """Extract normalized vector paths, stickers, and raw bounds from a project."""
+    shapes = [shape for shape in project.shapes if shape.visible]
+    if not shapes:
+        shapes = list(project.shapes)
+    if not shapes:
+        return EMPTY_THUMBNAIL
+
+    raw_paths: list[tuple[tuple[tuple[float, float], ...], bool, str, str]] = []
+    raw_stickers: list[tuple[editor_model.Shape, bytes]] = []
+    xs: list[float] = []
+    ys: list[float] = []
+
+    for shape in shapes:
+        if shape.sticker is not None:
+            for px, py in shape.frame().points:
+                xs.append(px)
+                ys.append(py)
+            try:
+                png = shape.sticker.png_bytes()
+            except (OSError, ValueError):
+                png = b""
+            if png:
+                raw_stickers.append((shape, png))
+        for cut_path in shape.paths():
+            if not cut_path.points:
+                continue
+            raw_paths.append((cut_path.points, cut_path.closed, shape.stroke, shape.fill))
+            for px, py in cut_path.points:
+                xs.append(px)
+                ys.append(py)
+
+    if not xs or not ys or (not raw_paths and not raw_stickers):
+        return EMPTY_THUMBNAIL
+
+    min_x, max_x = min(xs), max(xs)
+    min_y, max_y = min(ys), max(ys)
+    width = max_x - min_x
+    height = max_y - min_y
+    span = max(width, height)
+    if span <= 1e-9:
+        scale = 0.0
+        ox = 0.5
+        oy = 0.5
+    else:
+        scale = 1.0 / span
+        ox = (1.0 - width * scale) * 0.5
+        oy = (1.0 - height * scale) * 0.5
+
+    paths = tuple(
+        ThumbnailPath(
+            points=tuple((ox + (px - min_x) * scale, oy + (py - min_y) * scale) for px, py in pts),
+            closed=closed,
+            stroke=stroke,
+            fill=fill,
+        )
+        for pts, closed, stroke, fill in raw_paths
+    )
+    stickers = tuple(
+        ThumbnailSticker(
+            x=ox + (shape.x - min_x) * scale,
+            y=oy + (shape.y - min_y) * scale,
+            width=shape.width * scale,
+            height=shape.height * scale,
+            png_bytes=png,
+            rotation=shape.rotation,
+            flip_x=shape.flip_x,
+            flip_y=shape.flip_y,
+        )
+        for shape, png in raw_stickers
+    )
+    return ThumbnailData(paths=paths, stickers=stickers, bounds=(min_x, min_y, width, height))
+
+
+@lru_cache(maxsize=256)
+def _load_thumbnail_cached(file_path: str, mtime_ns: int) -> ThumbnailData:
+    del mtime_ns
+    try:
+        project = editor_model.load_project(Path(file_path))
+    except (OSError, ValueError, TypeError, KeyError):
+        return EMPTY_THUMBNAIL
+    return extract_thumbnail(project)
+
+
+def thumbnail_data(entry_or_path: LibraryEntry | Path) -> ThumbnailData:
+    """Load and cache normalized thumbnail geometry for a library entry."""
+    path = entry_or_path.file_path if isinstance(entry_or_path, LibraryEntry) else Path(entry_or_path)
+    try:
+        mtime_ns = path.stat().st_mtime_ns
+    except OSError:
+        return EMPTY_THUMBNAIL
+    return _load_thumbnail_cached(str(path), mtime_ns)
+
+
+def clear_thumbnail_cache() -> None:
+    """Clear the in-memory library thumbnail geometry cache."""
+    _load_thumbnail_cached.cache_clear()

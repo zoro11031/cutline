@@ -478,3 +478,66 @@ class TestKnownWirelessCuttersPersistence(unittest.TestCase):
                 {("bluetooth", "AA:BB:CC:00:11:22"), ("ble", "C0:00:00:00:00:01")},
             )
 
+
+class TestFavoritePresetsPersistence(unittest.TestCase):
+    def test_favorite_presets_round_trip_and_ordered_choices(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(config, "CONFIG_DIR", Path(folder)):
+            self.assertEqual(config.favorite_presets(), set())
+
+            config.set_preset_favorite("  ", True)
+            self.assertEqual(config.favorite_presets(), set())
+
+            config.set_preset_favorite("Vinyl, Glossy", True)
+            config.set_preset_favorite("Cardstock, Textured", True)
+            self.assertEqual(config.favorite_presets(), {"Cardstock, Textured", "Vinyl, Glossy"})
+            self.assertEqual(
+                config.load_settings()["favorite_presets"],
+                ["Cardstock, Textured", "Vinyl, Glossy"],
+            )
+
+            names = ["Zebra Film", "Alpha Paper", presets.STARTING_NAME, "Vinyl, Glossy", "Cardstock, Textured"]
+            ordered = config.ordered_preset_choices(names)
+            self.assertEqual(
+                ordered,
+                [
+                    (presets.STARTING_NAME, presets.STARTING_NAME),
+                    ("Cardstock, Textured", "★ Cardstock, Textured"),
+                    ("Vinyl, Glossy", "★ Vinyl, Glossy"),
+                    ("Alpha Paper", "Alpha Paper"),
+                    ("Zebra Film", "Zebra Film"),
+                ],
+            )
+
+            config.set_preset_favorite("Vinyl, Glossy", False)
+            self.assertEqual(config.favorite_presets(), {"Cardstock, Textured"})
+
+            config.set_preset_favorite("Cardstock, Textured", False)
+            self.assertEqual(config.favorite_presets(), set())
+            self.assertNotIn("favorite_presets", config.load_settings())
+
+
+class TestCutEstimate(unittest.TestCase):
+    def test_cut_estimate_reads_built_job_without_altering_stream(self):
+        self.assertIsNone(config.estimate_cut_job(None))
+        self.assertEqual(config.format_cut_estimate(None), "")
+
+        built = job.build()
+        stream_before = built.stream
+        estimate = config.estimate_cut_job(built)
+        self.assertIsNotNone(estimate)
+        path_count, total_m, seconds = estimate
+        self.assertEqual(path_count, len(built.paths))
+        self.assertGreater(total_m, 0.5)
+        self.assertGreater(seconds, 0)
+        self.assertEqual(built.stream, stream_before)
+
+        short = config.format_cut_estimate(built)
+        with_paths = config.format_cut_estimate(built, include_paths=True)
+        self.assertIn(" m · ~", short)
+        self.assertTrue(with_paths.startswith(f"{len(built.paths)} paths · "))
+        self.assertIn(short, with_paths)
+
+        faster = job.build(speed=30, passes=1)
+        slower = job.build(speed=2, passes=3)
+        self.assertLess(config.estimate_cut_job(faster)[2], config.estimate_cut_job(slower)[2])
+

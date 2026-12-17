@@ -11,7 +11,7 @@ from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango
 
 from . import (config, design_text, design_tools, editor_model, geometry, graphtec, importer, linux_usb, new_document,
                path_edit, pixscan, presets, regmarks, sticker_assets, sticker_print, sticker_trace, transforms, twomf)
-from .design_tools import (ALIGNMENT_ROWS, CLICK_PATH_TOOLS, COMMAND_ICONS, NOTICE_LINES, OBJECT_ICONS,
+from .design_tools import (ALIGNMENT_ROWS, CLICK_PATH_TOOLS, COMMAND_ICONS, DRAWING_TOOLS, NOTICE_LINES, OBJECT_ICONS,
                            GTK_TOOL_GROUPS as TOOL_GROUPS, GTK_TOOL_KEYS as TOOL_KEYS, GTK_TOOL_NAMES as TOOL_NAMES,
                            GTK_TOOLS as TOOLS, TRANSFORM_FIELDS, TRANSFORM_ICONS, TRANSFORM_MODES,
                            HANDLE_ROTATE_MODES, HANDLE_SCALE_MODES, RotationHandle, constrain_angle, contextual_hint, radius_at, radius_handle,
@@ -24,6 +24,10 @@ from .editor_model import (ACTIONS, ALIGNMENTS,
                            load_project, save_project)
 from .gtk_controls import (DockTabs, NoticeText, PanelColumn, Section, choose_inkscape_page, disclosure, menu_item,
                            protect_settings_wheel, workspace_header, workspace_tools, zoom_controls)
+
+
+ACTION_LABELS = {'Cut': 'Cut', 'Score': 'Score', 'None': 'None (not cut)'}
+POINTS_PER_MM = 72 / 25.4
 
 
 @dataclass
@@ -423,10 +427,14 @@ class DesignWorkspace:
         # when the title is too long for a strip 260 px wide (the title is the tooltip).
         self._panels = (
             ('line', 'Cut and Fill', self.style_panel, False, None),
+            ('text', 'Text', self.text_panel, False, None),
             ('effects', 'Image', self.effects_panel, False, None),
             ('page', 'Page Setup', self.page_panel, True, 'Page'),
+            ('grid', 'Grid and Guides', self.grid_panel, True, 'Grid'),
             ('transform', 'Transform', self.transform_panel, True, None),
             ('replicate', 'Replicate', self.replicate_panel, True, None),
+            ('modify', 'Path Operations', self.modify_panel, True, 'Paths'),
+            ('offset', 'Offset', self.offset_panel, True, None),
             ('trace', 'Trace', self.trace_panel, True, None),
             ('nesting', 'Nest', self.nesting_panel, True, None),
         )
@@ -513,6 +521,10 @@ class DesignWorkspace:
         self.rail_divider = Gtk.Separator(orientation=Gtk.Orientation.VERTICAL)
         workspace.append(self.rail_divider)
         workspace.append(workspace_panes)
+        self.panel_rail_divider = Gtk.Separator(orientation=Gtk.Orientation.VERTICAL)
+        workspace.append(self.panel_rail_divider)
+        self.panel_rail = self.build_panel_rail()
+        workspace.append(self.panel_rail)
         self.view.set_content(workspace)
 
         footer = Gtk.Box(spacing=8, margin_start=12, margin_end=12, margin_top=6, margin_bottom=8)
@@ -535,11 +547,15 @@ class DesignWorkspace:
         for widget in (self.trace_next, self.review, self.cut_button):
             widget.add_css_class('suggested-action')
         self.view.add_bottom_bar(footer)
+        self.canvas.connect('resize', self._update_footer_compact)
+        if self.parent is not None:
+            self.parent.connect('notify::default-width', self._update_footer_compact)
         self.menu_bar = self.build_design_menus(shortcuts)
         header.pack_start(self.menu_bar)
         protect_settings_wheel(self.view)
         self.view.add_css_class('scc-workspace')
         self.view.add_css_class('scc-design')
+        self.update_field_units()
         self.refresh_objects((0,) if project.shapes else ())
         if not self._sidebar_open:
             self.set_sidebar_visible(False, persist=False)
@@ -560,7 +576,16 @@ class DesignWorkspace:
         height = self.dock.get_height()
         if height > 100 and self.dock.get_visible():
             self._user_split = True
-            self._persist_ui(properties_ratio=self.dock.get_position() / height, sidebar_split_user=True)
+            self._pending_split_ratio = self.dock.get_position() / height
+            if getattr(self, '_split_save_id', None) is not None:
+                GLib.source_remove(self._split_save_id)
+
+            def flush():
+                self._split_save_id = None
+                self._persist_ui(properties_ratio=self._pending_split_ratio, sidebar_split_user=True)
+                return GLib.SOURCE_REMOVE
+
+            self._split_save_id = GLib.timeout_add(250, flush)
 
     def set_sidebar_visible(self, visible, *, persist=True):
         if not visible and self.keep_dock():
@@ -631,6 +656,52 @@ class DesignWorkspace:
             section.set_visible(key in shown)
         self.properties_empty.set_visible(not shown)
 
+    def build_panel_rail(self):
+        icons = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2,
+                        margin_top=4, margin_bottom=4, margin_start=3, margin_end=3,
+                        css_classes=['scc-panel-rail'])
+        self.panel_rail_buttons = {}
+        self._syncing_rail = False
+        for idx, key in enumerate(design_tools.PANEL_ORDER):
+            if idx == 1:
+                icons.append(Gtk.Separator(margin_top=2, margin_bottom=2))
+            icon = design_tools.PANEL_ICONS[key]
+            btn = design_icon_button(icon, toggle=True, size=30, icon_size=17)
+            btn.set_tooltip_text(icon.tooltip)
+            btn.update_property([Gtk.AccessibleProperty.LABEL], [icon.name])
+            btn.connect('toggled', self._on_panel_rail_toggled, key)
+            icons.append(btn)
+            self.panel_rail_buttons[key] = btn
+        self.dock_top.connect('notify::page', self._sync_panel_rail)
+        self.dock_tabs.connect('notify::page', self._sync_panel_rail)
+        self.dock.connect('notify::visible', self._sync_panel_rail)
+        self._sync_panel_rail()
+        # A short window scrolls the icons instead of growing to fit them.
+        return Gtk.ScrolledWindow(child=icons, width_request=38, hscrollbar_policy=Gtk.PolicyType.NEVER,
+                                  vscrollbar_policy=Gtk.PolicyType.AUTOMATIC)
+
+    def _sync_panel_rail(self, *_args):
+        self._syncing_rail = True
+        try:
+            visible = self.dock.get_visible() and not self.sending()
+            for key, btn in self.panel_rail_buttons.items():
+                tabs = self.dock_top if key == 'properties' else self.dock_tabs
+                btn.set_active(visible and tabs.current_key() == key)
+        finally:
+            self._syncing_rail = False
+
+    def _on_panel_rail_toggled(self, button, key):
+        if self._syncing_rail:
+            return
+        if key == 'properties' and not button.get_active():
+            self.set_sidebar_visible(False)
+        elif not (self.sending() and self.keep_dock()):
+            if key == 'page':
+                self.open_page_setup()
+            else:
+                self.open_panel(key)
+        self._sync_panel_rail()
+
     def shown_panels(self):
         """The Properties sections on view, then the panel whose tab is selected."""
         current = self.dock_tabs.current_key() if self.dock.get_visible() and self.dock_tabs.get_visible() else None
@@ -639,7 +710,7 @@ class DesignWorkspace:
 
     def open_panel(self, key):
         """Show a panel: its tab, or its Properties section."""
-        if key not in self.panel_tabs and key not in self.panel_sections:
+        if key != 'properties' and key not in self.panel_tabs and key not in self.panel_sections:
             return
         self._sidebar_open = True
         self.dock.set_visible(True)
@@ -649,13 +720,14 @@ class DesignWorkspace:
             if self.sending():
                 return   # the window kept Send (a cut is running, say)
         if key in self.panel_tabs:
-            self.operation_key = key
             self.dock_tabs.select(key)
             self.canvas.queue_draw()
             return
+        if key == 'properties':
+            self.dock_top.select(key)
+            return
         self._pinned_panel = key
         self.set_panel_context(self._panel_context)
-        self._pinned_panel = key
         self.panel_sections[key].section.set_expanded(True)
         self.dock_top.select('properties')
 
@@ -667,9 +739,23 @@ class DesignWorkspace:
             index = 0 if unit == 'mm' else 1
             if self.unit_button.get_selected() != index:
                 self.unit_button.set_selected(index)
+        self.update_field_units()
         self.refresh_objects(self.selected_indices())
         if persist:
             self._persist_ui(units=unit)
+
+    def update_field_units(self):
+        for key, _, label in TRANSFORM_FIELDS:
+            if key == 'rotation':
+                continue
+            caption = label.replace('(mm)', f'({self.unit})')
+            for widget in (self.fields[key], self.context_fields[key][0]):
+                widget.set_tooltip_text(caption)
+                widget.update_property([Gtk.AccessibleProperty.LABEL], [caption])
+        caption = f'Corner radius ({self.unit})'
+        for widget in (self.fields['radius'], self.prop_radius):
+            widget.get_parent().get_first_child().set_label(caption)
+            widget.update_property([Gtk.AccessibleProperty.LABEL], [caption])
 
     def toggle_page_focus(self):
         hide_mat = self.show_mat.get_active()
@@ -699,14 +785,14 @@ class DesignWorkspace:
             inline.append(widget)
             self.path_buttons[name] = widget
         more = Gio.Menu()
-        for name in editor_model.PATH_OPERATIONS:
+        for name in (*editor_model.PATH_OPERATIONS, 'Detach Lines'):
             if name not in design_tools.TOOLBAR_PATH_OPERATIONS:
                 more.append(name, action(name))
         more_button = Gtk.MenuButton(label='More', menu_model=more, css_classes=['flat'])
         more_button.update_property([Gtk.AccessibleProperty.LABEL], ['More path operations'])
         inline.append(more_button)
         compact = Gio.Menu()
-        for name in editor_model.PATH_OPERATIONS:
+        for name in (*editor_model.PATH_OPERATIONS, 'Detach Lines'):
             compact.append(name, action(name))
         compact_button = Gtk.MenuButton(label='Path', menu_model=compact, halign=Gtk.Align.START)
         compact_button.update_property([Gtk.AccessibleProperty.LABEL], ['Path operations'])
@@ -737,16 +823,25 @@ class DesignWorkspace:
             self.context_transform.append(label)
             self.context_transform.append(entry)
             self.context_fields[field] = entry, label
+            if field == 'height':
+                self.context_lock_aspect = design_icon_button(COMMAND_ICONS['lock_ratio'], toggle=True, size=28, icon_size=16)
+                self.context_lock_aspect.set_tooltip_text('Lock aspect ratio: keep width and height proportional.')
+                self.context_lock_aspect.update_property([Gtk.AccessibleProperty.LABEL], ['Lock aspect ratio'])
+                self.context_lock_aspect.connect('toggled', lambda btn: self.lock_aspect.set_active(btn.get_active())
+                                                 if hasattr(self, 'lock_aspect') and self.lock_aspect.get_active() != btn.get_active() else None)
+                self.context_transform.append(self.context_lock_aspect)
         row.append(self.context_transform)
         self.context_type = Gtk.Box(spacing=6)
         self.type_families = ()
         self.type_font = Gtk.DropDown()
         self.type_font.set_enable_search(True)
         self.type_font.update_property([Gtk.AccessibleProperty.LABEL], ['Font'])
-        self.type_size = Gtk.SpinButton.new_with_range(1, 100, 0.5)
-        self.type_size.set_value(10)
-        self.type_size.set_width_chars(4)
-        self.type_size.update_property([Gtk.AccessibleProperty.LABEL], ['Text size (mm)'])
+        self.type_size = Gtk.SpinButton.new_with_range(3, 283, 1)
+        self.type_size.set_digits(1)
+        self.type_size.set_value(28.3)
+        self.type_size.set_width_chars(5)
+        self.type_size.update_property([Gtk.AccessibleProperty.LABEL], ['Text size (pt)'])
+        self.type_size.set_tooltip_text('Text size (pt)')
         self.type_align = Gtk.DropDown.new_from_strings(['Left', 'Center', 'Right'])
         self.type_align.update_property([Gtk.AccessibleProperty.LABEL], ['Text alignment'])
         self.type_font.connect('notify::selected', self.apply_context_text)
@@ -756,6 +851,14 @@ class DesignWorkspace:
         self.context_type.append(self.type_size)
         self.context_type.append(self.type_align)
         row.append(self.context_type)
+
+        self.draw_options = Gtk.Box(spacing=6, visible=False)
+        self.draw_options.append(Gtk.Label(label='Action', css_classes=['dim-label']))
+        self.new_action = Gtk.DropDown.new_from_strings([ACTION_LABELS[a] for a in ACTIONS])
+        self.new_action.update_property([Gtk.AccessibleProperty.LABEL], ['New object action'])
+        self.new_action.set_tooltip_text('Cut action assigned to shapes drawn with this tool.')
+        self.draw_options.append(self.new_action)
+        row.append(self.draw_options)
 
         self.radius_option = Gtk.Box()
         self.shape_radius = self.spin(self.radius_option, 'Radius (mm)', 0, 100, 3, step=0.5)
@@ -885,7 +988,8 @@ class DesignWorkspace:
         family = self.type_font.get_selected()
         if family >= len(self.type_families):
             return
-        spec = replace(spec, family=self.type_families[family], size_mm=self.type_size.get_value(),
+        spec = replace(spec, family=self.type_families[family],
+                       size_mm=round(self.type_size.get_value() / POINTS_PER_MM, 3),
                        align=('left', 'center', 'right')[self.type_align.get_selected()])
         try:
             shapes, selection = design_text.edit(self.project, spec, index)
@@ -910,7 +1014,7 @@ class DesignWorkspace:
             if spec:
                 if spec.family in self.type_families:
                     self.type_font.set_selected(self.type_families.index(spec.family))
-                self.type_size.set_value(spec.size_mm)
+                self.type_size.set_value(round(spec.size_mm * POINTS_PER_MM, 1))
                 self.type_align.set_selected(('left', 'center', 'right').index(spec.align))
         except ValueError as error:
             self.show_message(str(error), level='warning')
@@ -987,6 +1091,9 @@ class DesignWorkspace:
         click = Gtk.GestureClick(button=3)
         click.connect('pressed', self.open_object_context)
         self.objects.add_controller(click)
+        obj_keys = Gtk.EventControllerKey()
+        obj_keys.connect('key-pressed', self.objects_key)
+        self.objects.add_controller(obj_keys)
         self.objects.connect('selected-rows-changed', self.select_shape)
         scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, vexpand=True)
         scroller.set_child(self.objects)
@@ -1002,6 +1109,13 @@ class DesignWorkspace:
         """Destroy the windows this workspace opened beside its own. GTK keeps a
         toplevel until it is destroyed, whoever else lets go of it, so Layer
         Options outlived the window it belongs to (cutline#77)."""
+        if getattr(self, "_notice_timer_id", None) is not None:
+            GLib.source_remove(self._notice_timer_id)
+            self._notice_timer_id = None
+        if getattr(self, "_split_save_id", None) is not None:
+            GLib.source_remove(self._split_save_id)
+            self._split_save_id = None
+            self._persist_ui(properties_ratio=self._pending_split_ratio, sidebar_split_user=True)
         self.layer_details.destroy()
 
     def layer_options_window(self):
@@ -1011,12 +1125,17 @@ class DesignWorkspace:
         self.current_layer = None
         self.layer_marks = {}
         window = self.layer_details = Gtk.Window(title='Layer Options', hide_on_close=True, resizable=False)
-        details = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6,
-                          margin_start=12, margin_end=12, margin_top=12, margin_bottom=12)
-        self.layer_name = Gtk.Entry(tooltip_text='Press Enter to rename the layer')
+        details = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8,
+                          margin_start=14, margin_end=14, margin_top=12, margin_bottom=12)
+        grid = Gtk.Grid(column_spacing=10, row_spacing=6)
+        self.layer_name = Gtk.Entry(hexpand=True, tooltip_text='Layer name')
         self.layer_name.update_property([Gtk.AccessibleProperty.LABEL], ['Layer name'])
         self.layer_name.connect('activate', lambda entry: self.edit_layer(name=entry.get_text()))
-        details.append(self.layer_name)
+        name_focus = Gtk.EventControllerFocus()
+        name_focus.connect('leave', lambda *_: self.edit_layer(name=self.layer_name.get_text()))
+        self.layer_name.add_controller(name_focus)
+        grid.attach(Gtk.Label(label='Name', xalign=0), 0, 0, 1, 1)
+        grid.attach(self.layer_name, 1, 0, 1, 1)
         self.layer_colors = tuple(value for _label, value in editor_model.LAYER_COLORS)
         self.layer_color_names = Gtk.StringList.new([label for label, _value in editor_model.LAYER_COLORS])
         self.layer_color = Gtk.DropDown(model=self.layer_color_names, hexpand=True,
@@ -1031,21 +1150,27 @@ class DesignWorkspace:
         color_row = Gtk.Box(spacing=6)
         color_row.append(self.layer_color_swatch)
         color_row.append(self.layer_color)
-        details.append(color_row)
-        self.layer_materials = ('', *sorted(presets.all_presets(self.cutter.name)))
-        # The materials saved for this Design's cutter; Send flags one another cutter lacks.
-        self.layer_material_names = Gtk.StringList.new(["Send's current settings", *self.layer_materials[1:]])
-        self.layer_material = Gtk.DropDown(model=self.layer_material_names)
+        grid.attach(Gtk.Label(label='Color', xalign=0), 0, 1, 1, 1)
+        grid.attach(color_row, 1, 1, 1, 1)
+        self.layer_materials = ('',)
+        self.layer_material_names = Gtk.StringList.new(["Send's current settings"])
+        self.layer_material = Gtk.DropDown(model=self.layer_material_names, hexpand=True)
         self.layer_material.set_tooltip_text('The material this layer cuts with')
         self.layer_material.update_property([Gtk.AccessibleProperty.LABEL], ['Layer material'])
         self.layer_material.connect('notify::selected', lambda drop, _p: self.edit_layer(
-            material=self.layer_materials[drop.get_selected()]))
-        details.append(self.layer_material)
-        self.layer_holder = Gtk.DropDown.new_from_strings(("The material's Tool Holder", 'Tool Holder 1', 'Tool Holder 2'))
+            material=self.layer_materials[drop.get_selected()]) if 0 <= drop.get_selected() < len(self.layer_materials) else None)
+        grid.attach(Gtk.Label(label='Material', xalign=0), 0, 2, 1, 1)
+        grid.attach(self.layer_material, 1, 2, 1, 1)
+        self.layer_holders = (None, 1, 2) if self.cutter.two_tools else (None, 1)
+        self.layer_holder = Gtk.DropDown.new_from_strings(
+            ("The material's", '1', '2') if self.cutter.two_tools else ("The material's", '1'))
+        self.layer_holder.set_hexpand(True)
         self.layer_holder.update_property([Gtk.AccessibleProperty.LABEL], ['Layer tool holder'])
         self.layer_holder.connect('notify::selected', lambda drop, _p: self.edit_layer(
-            holder=self.LAYER_HOLDERS[drop.get_selected()]))
-        details.append(self.layer_holder)
+            holder=self.layer_holders[drop.get_selected()]) if 0 <= drop.get_selected() < len(self.layer_holders) else None)
+        grid.attach(Gtk.Label(label='Tool Holder', xalign=0), 0, 3, 1, 1)
+        grid.attach(self.layer_holder, 1, 3, 1, 1)
+        details.append(grid)
         self.layer_cut = Gtk.CheckButton(label='Cut this layer')
         self.layer_cut.connect('toggled', lambda check: self.edit_layer(cut=check.get_active()))
         details.append(self.layer_cut)
@@ -1081,6 +1206,7 @@ class DesignWorkspace:
         remove.set_tooltip_text('Delete the layer and its objects. Undo restores them.')
         details.append(actions_row)
         self.button(details, 'Close', lambda *_: window.set_visible(False))
+        protect_settings_wheel(details)
         window.set_child(details)
 
     def new_layer(self, project):
@@ -1187,6 +1313,20 @@ class DesignWorkspace:
         self.set_current_layer(layer)
         self.refresh_objects(selected)
 
+    def refresh_layer_materials(self):
+        names = sorted(presets.all_presets(self.cutter.name),
+                       key=lambda name: (name != presets.STARTING_NAME, name.lower()))
+        wanted_materials = ('', *names)
+        if tuple(self.layer_materials[:len(wanted_materials)]) != wanted_materials or len(self.layer_materials) != len(wanted_materials):
+            self.layer_materials = wanted_materials
+            self.layer_material_names = Gtk.StringList.new(["Send's current settings", *names])
+            self.layer_material.set_model(self.layer_material_names)
+        wanted_holders = (None, 1, 2) if self.cutter.two_tools else (None, 1)
+        if getattr(self, 'layer_holders', None) != wanted_holders:
+            self.layer_holders = wanted_holders
+            holder_labels = ("The material's", '1', '2') if self.cutter.two_tools else ("The material's", '1')
+            self.layer_holder.set_model(Gtk.StringList.new(holder_labels))
+
     def load_layer_options(self):
         """Fill Layer Options from the current layer."""
         current = next((layer for layer in editor_model.layer_list(self.project) if layer.name == self.current_layer), None)
@@ -1195,6 +1335,7 @@ class DesignWorkspace:
             return
         previous, self.loading = self.loading, True
         try:
+            self.refresh_layer_materials()
             self.layer_details.set_title(f'Layer Options — {current.name}')
             self.layer_name.set_text(current.name)
             color = editor_model.layer_color(current)
@@ -1203,11 +1344,14 @@ class DesignWorkspace:
                 self.layer_color_names.append(f'Custom ({color})')
             self.layer_color.set_selected(self.layer_colors.index(color))
             self.layer_color_swatch.queue_draw()
-            if current.material not in self.layer_materials:  # from a file: show it, never a stand-in
+            if current.material and current.material not in self.layer_materials:
                 self.layer_materials += (current.material,)
                 self.layer_material_names.append(f'{current.material} (not saved here)')
             self.layer_material.set_selected(self.layer_materials.index(current.material))
-            self.layer_holder.set_selected(self.LAYER_HOLDERS.index(current.holder))
+            if current.holder not in self.layer_holders:
+                self.layer_holders += (current.holder,)
+                self.layer_holder.get_model().append(f'{current.holder} (not on this cutter)')
+            self.layer_holder.set_selected(self.layer_holders.index(current.holder))
             self.layer_cut.set_active(current.cut)
             self.layer_lock.set_active(current.locked)
             self.layer_cut_edge.set_active(current.cut_edge)
@@ -1289,28 +1433,18 @@ class DesignWorkspace:
         self.side_insets = tuple(self.spin(inspector, f'{side.title()} (mm)', regmarks.INSET.low, regmarks.INSET.high, 10)
                                  for side in regmarks.INSET_SIDES)
         self.mark_length = self.spin(inspector, 'Length (mm)', regmarks.MIN_LENGTH_MM,
-                                     regmarks.MAX_LENGTH_MM, 20)
+                                     regmarks.MAX_LENGTH_MM, 20, step=0.1, digits=4)
         self.mark_thickness = self.spin(inspector, 'Thickness (mm)', regmarks.MIN_THICKNESS_MM,
                                         regmarks.MAX_THICKNESS_MM, 1, step=0.05)
         for spin in (self.mark_inset, self.mark_length, self.mark_thickness, *self.side_insets):
             spin.connect('value-changed', self.change_registration)
         self.mark_shape = gtk_regmarks.MarkShape(self, inspector)
-        self.heading(inspector, 'Canvas')
+
+    def grid_panel(self, inspector):
+        self.grid_options = inspector
+        self.heading(inspector, 'Grid and Snapping')
         state = self._ui_state
         self.show_grid = self.view_toggle(inspector, 'Show Paper Grid', state['grid'], 'grid')
-        self.show_mat_grid = self.view_toggle(inspector, 'Show Mat Grid', state['mat_grid'], 'mat_grid')
-        self.show_mat = self.view_toggle(inspector, 'Show Cutting Mat', state['mat'], 'mat')
-        self.show_guides = self.view_toggle(inspector, 'Show Guides', state['guides'], 'guides')
-        self.show_cut_border = self.view_toggle(inspector, 'Show Cut Border', state['cut_border'], 'cut_border')
-        self.print_border = self.view_toggle(inspector, 'Show Print Border', state['print_border'], 'print_border')
-        self.print_margin = self.spin(inspector, 'Print margin (mm)', 0, 25, 5, step=0.5)
-        self.print_margin.set_tooltip_text('Set the margin you use on your printer.')
-        self.print_margin.connect('value-changed', lambda *_: self.canvas.queue_draw())
-        self.show_rulers = self.view_toggle(inspector, 'Show Rulers', state['rulers'], 'rulers')
-        self.show_rulers.set_tooltip_text('Show rulers. Drag from a ruler to add a guide; drag a guide back onto it to remove it.')
-        self.snap = self.view_toggle(inspector, 'Snap to Grid', state['snap'], 'snap')
-        self.smart_snap = self.view_toggle(inspector, 'Enable Smart Snapping', state['smart_snap'], 'smart_snap')
-        self.smart_snap.set_tooltip_text('Line up moving shapes with nearby edges or centers.')
         self.grid_spacing = self.spin(inspector, 'Spacing (mm)', 0.5, 100, 5, step=0.5)
         self.grid_spacing.connect('value-changed', lambda *_: self.canvas.queue_draw())
         self.grid_divisions = self.spin(inspector, 'Divisions', 1, 10, 1, step=1, digits=0)
@@ -1340,11 +1474,144 @@ class DesignWorkspace:
             for row in (style_row, color_row):
                 row.set_visible(shown)
 
+        self.snap = self.view_toggle(inspector, 'Snap to Grid', state['snap'], 'snap')
+        self.smart_snap = self.view_toggle(inspector, 'Enable Smart Snapping', state['smart_snap'], 'smart_snap')
+        self.smart_snap.set_tooltip_text('Line up moving shapes with nearby edges or centers.')
         self.show_grid.connect('toggled', show_grid_settings)
         self.snap.connect('toggled', show_grid_settings)
         show_grid_settings()
+
+        self.heading(inspector, 'Guides and Overlays')
+        self.show_rulers = self.view_toggle(inspector, 'Show Rulers', state['rulers'], 'rulers')
+        self.show_rulers.set_tooltip_text('Show rulers. Drag from a ruler to add a guide; drag a guide back onto it to remove it.')
+        self.show_guides = self.view_toggle(inspector, 'Show Guides', state['guides'], 'guides')
+        self.show_mat = self.view_toggle(inspector, 'Show Cutting Mat', state['mat'], 'mat')
+        self.show_mat_grid = self.view_toggle(inspector, 'Show Mat Grid', state['mat_grid'], 'mat_grid')
+        self.show_cut_border = self.view_toggle(inspector, 'Show Cut Border', state['cut_border'], 'cut_border')
+        self.print_border = self.view_toggle(inspector, 'Show Print Border', state['print_border'], 'print_border')
+        self.print_margin = self.spin(inspector, 'Print margin (mm)', 0, 25, 5, step=0.5)
+        self.print_margin.set_tooltip_text('Set the margin you use on your printer.')
+        self.print_margin.connect('value-changed', lambda *_: self.canvas.queue_draw())
         self.crosshairs = self.view_toggle(inspector, 'Crosshairs', False)
         self.crosshairs.set_tooltip_text('Lines through the pointer across the whole page.')
+
+    def modify_panel(self, inspector):
+        hint = Gtk.Label(label=design_tools.PATH_OPERATION_HINT, xalign=0, wrap=True,
+                         css_classes=['dim-label', 'caption'])
+        inspector.append(hint)
+        self.modify_buttons = {}
+        labels = (*editor_model.PATH_OPERATIONS, 'Detach Lines')
+        grid = Gtk.Grid(column_spacing=6, row_spacing=6, column_homogeneous=True)
+        for index, name in enumerate(labels):
+            btn = Gtk.Button(child=Gtk.Label(label=name, wrap=True, justify=Gtk.Justification.CENTER))
+            btn.connect('clicked', lambda _b, op=name: self.modify_shapes(op))
+            grid.attach(btn, index % 2, index // 2, 1, 1)
+            self.modify_buttons[name] = btn
+        inspector.append(grid)
+        inspector.append(Gtk.Separator(margin_top=4, margin_bottom=4))
+        self.button(inspector, 'Convert to Path', lambda *_: self.convert_selection(False))
+        self.button(inspector, 'Simplify', lambda *_: self.convert_selection(True))
+
+    def offset_panel(self, inspector):
+        hint = Gtk.Label(label='Positive outlines the shape; negative or Internal Offset insets it.',
+                         xalign=0, wrap=True, css_classes=['dim-label', 'caption'])
+        inspector.append(hint)
+        amount = self.spin(inspector, 'Distance (mm)', -20, 20, 1)
+        corners_row = Gtk.Box(spacing=6)
+        corners_row.append(Gtk.Label(label='Corners', xalign=0, hexpand=True))
+        corners = Gtk.DropDown.new_from_strings(['Corner', 'Round'])
+        corners.update_property([Gtk.AccessibleProperty.LABEL], ['Corners'])
+        corners_row.append(corners)
+        inspector.append(corners_row)
+        self.offset_fields = (amount, corners)
+        self.offset_preview = self.preview_check(inspector, (amount, corners))
+        buttons = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        self.offset_apply_button = self.button(buttons, 'Apply Offset', lambda *_: self.apply_offset(internal=False))
+        self.offset_apply_button.add_css_class('suggested-action')
+        self.offset_internal_button = self.button(buttons, 'Internal Offset', lambda *_: self.apply_offset(internal=True))
+        inspector.append(buttons)
+
+    def apply_offset(self, *, internal=False):
+        if not self.selected_indices():
+            return
+        call = self.operation_call('offset')
+        if call is None:
+            return
+        function, args, kwargs = call
+        self.hold_preview()
+        try:
+            shapes, made = function(self.project.shapes, self.selected_indices(), *args,
+                                    internal=internal, **kwargs)
+        except ValueError as error:
+            self.show_message(str(error), level='warning')
+        else:
+            self.commit(shapes, made)
+
+    def text_panel(self, inspector):
+        self.text_panel_families = ()
+        try:
+            families = design_text.installed_families()
+        except ValueError:
+            families = ()
+        self.text_panel_families = families
+        self.text_font = Gtk.DropDown.new_from_strings(families) if families else Gtk.DropDown()
+        self.text_font.set_enable_search(True)
+        self.text_font.update_property([Gtk.AccessibleProperty.LABEL], ['Font'])
+        if 'DejaVu Sans' in families:
+            self.text_font.set_selected(families.index('DejaVu Sans'))
+        self.text_font.connect('notify::selected', self.apply_text_panel_style)
+        inspector.append(self.text_font)
+        style_row = Gtk.Box(spacing=6)
+        self.text_bold = Gtk.ToggleButton(label='B', tooltip_text='Bold')
+        self.text_bold.update_property([Gtk.AccessibleProperty.LABEL], ['Bold'])
+        self.text_italic = Gtk.ToggleButton(label='I', tooltip_text='Italic')
+        self.text_italic.update_property([Gtk.AccessibleProperty.LABEL], ['Italic'])
+        self.text_align = Gtk.DropDown.new_from_strings(['Left', 'Center', 'Right'])
+        self.text_align.set_hexpand(True)
+        self.text_align.update_property([Gtk.AccessibleProperty.LABEL], ['Alignment'])
+        self.text_bold.connect('toggled', self.apply_text_panel_style)
+        self.text_italic.connect('toggled', self.apply_text_panel_style)
+        self.text_align.connect('notify::selected', self.apply_text_panel_style)
+        for widget in (self.text_bold, self.text_italic, self.text_align):
+            style_row.append(widget)
+        inspector.append(style_row)
+        self.text_size = self.spin(inspector, 'Size (pt)', 3, 283, 28.3, step=1, digits=1)
+        self.text_char_spacing = self.spin(inspector, 'Character spacing (%)', 10, 500, 100, step=5, digits=0)
+        self.text_line_spacing = self.spin(inspector, 'Line spacing (%)', 10, 500, 100, step=5, digits=0)
+        self.text_wrap = self.spin(inspector, 'Box width (mm)', 0, 1000, 0, step=5, digits=1)
+        for spin in (self.text_size, self.text_char_spacing, self.text_line_spacing, self.text_wrap):
+            spin.connect('value-changed', self.apply_text_panel_style)
+        self.button(inspector, 'Edit Text…', lambda *_: self.text_dialog())
+
+    def apply_text_panel_style(self, *_args):
+        if self.loading or not self.text_panel_families:
+            return
+        index, spec = self.context_text_spec()
+        if spec is None:
+            return
+        if self.refuse_locked((index,)):
+            self.select_shape()
+            return
+        family_index = self.text_font.get_selected()
+        if family_index >= len(self.text_panel_families):
+            return
+        updated = replace(
+            spec,
+            family=self.text_panel_families[family_index],
+            size_mm=round(self.text_size.get_value() / POINTS_PER_MM, 3),
+            bold=self.text_bold.get_active(),
+            italic=self.text_italic.get_active(),
+            align=editor_model.TEXT_ALIGNMENTS[self.text_align.get_selected()],
+            char_spacing=self.text_char_spacing.get_value(),
+            line_spacing=self.text_line_spacing.get_value(),
+            wrap_mm=self.text_wrap.get_value(),
+        )
+        try:
+            shapes, selection = design_text.edit(self.project, updated, index)
+        except ValueError as error:
+            self.show_message(str(error), level='warning')
+        else:
+            self.commit(shapes, selection)
 
     def view_toggle(self, parent, label, active=False, state_key=None):
         toggle = Gtk.CheckButton(label=label, active=active)
@@ -1393,6 +1660,8 @@ class DesignWorkspace:
         self.lock_aspect = Gtk.Switch(valign=Gtk.Align.CENTER)
         self.lock_aspect.update_property([Gtk.AccessibleProperty.LABEL], ['Lock aspect ratio'])
         self.lock_aspect.set_tooltip_text('Keep width and height proportional.')
+        self.lock_aspect.connect('notify::active', lambda sw, *_: self.context_lock_aspect.set_active(sw.get_active())
+                                 if hasattr(self, 'context_lock_aspect') and self.context_lock_aspect.get_active() != sw.get_active() else None)
         lock_row.append(self.lock_aspect)
         inspector.append(lock_row)
         inspector.end_section()
@@ -1414,6 +1683,7 @@ class DesignWorkspace:
         ref_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         ref_col.append(Gtk.Label(label='Reference point', xalign=0, css_classes=['dim-label', 'caption']))
         self.origin_grid = self.build_origin_grid()
+        self.origin_grid.set_tooltip_text('Rotation center: sets the point of the selection that rotation turns about.')
         ref_col.append(self.origin_grid)
         rot_ref.append(ref_col)
         inspector.append(rot_ref)
@@ -1667,9 +1937,11 @@ class DesignWorkspace:
         command(edit, 'Cut', 'cut', lambda: self.copy(cut=True), '<Control>x', canvas=True)
         command(edit, 'Copy', 'copy', self.copy, '<Control>c', canvas=True)
         command(edit, 'Paste', 'paste', self.paste, '<Control>v', canvas=True)
-        command(edit, 'Paste in Front', 'paste-front', lambda: self.paste(in_front=True), '<Control>f', canvas=True)
-        command(edit, 'Duplicate', 'duplicate', lambda: self.duplicate_shape(None))
-        command(edit, 'Delete', 'delete', lambda: self.delete_shape(None))
+        command(edit, 'Paste in Front', 'paste-front', lambda: self.paste(in_front=True),
+                '<Control>f|<Control><Shift>v', canvas=True)
+        command(edit, 'Duplicate', 'duplicate', lambda: self.duplicate_shape(None), '<Control>d', canvas=True)
+        command(edit, 'Delete', 'delete', lambda: self.delete_shape(None), 'Delete', canvas=True)
+        command(edit, 'Command Palette…', 'command-palette', self.open_command_palette, '<Control><Alt>k')
         # Preferences belong to the whole window: Send's settings and Design's.
         if callable(getattr(self.parent, 'open_preferences', None)):
             command(edit, 'Preferences…', 'preferences', lambda: self.parent.open_preferences(), '<Control>k')
@@ -1686,10 +1958,10 @@ class DesignWorkspace:
         command(transform, 'Transform…', 'transform-window', lambda: self.open_panel('transform'))
         arrange = Gio.Menu()
         objects.append_submenu('Arrange', arrange)
-        command(arrange, 'Bring to Front', 'front', lambda: self.arrange('front'))
-        command(arrange, 'Bring Forward', 'forward', lambda: self.reorder(1))
-        command(arrange, 'Send Backward', 'backward', lambda: self.reorder(-1))
-        command(arrange, 'Send to Back', 'back', lambda: self.arrange('back'))
+        command(arrange, 'Bring to Front', 'front', lambda: self.arrange('front'), '<Control><Shift>bracketright', canvas=True)
+        command(arrange, 'Bring Forward', 'forward', lambda: self.reorder(1), '<Control>bracketright', canvas=True)
+        command(arrange, 'Send Backward', 'backward', lambda: self.reorder(-1), '<Control>bracketleft', canvas=True)
+        command(arrange, 'Send to Back', 'back', lambda: self.arrange('back'), '<Control><Shift>bracketleft', canvas=True)
         align = Gio.Menu()
         objects.append_submenu('Align', align)
         for index, label in enumerate(ALIGNMENTS):
@@ -1708,10 +1980,11 @@ class DesignWorkspace:
         # Convert to Path sit beside it in the Object menu.
         modify = Gio.Menu()
         objects.append_submenu('Modify', modify)
-        for operation in editor_model.PATH_OPERATIONS:
+        for operation in (*editor_model.PATH_OPERATIONS, 'Detach Lines'):
             command(modify if operation in editor_model.MODIFY_OPERATIONS else objects, operation,
                     operation.lower().replace(' ', '-'), lambda name=operation: self.modify_shapes(name),
                     '<Control><Shift>w' if operation == 'Weld' else None)
+        command(modify, 'Path Operations…', 'path-operations', lambda: self.open_panel('modify'))
         command(objects, 'Simplify', 'simplify', lambda: self.convert_selection(True), '<Control>j')
         command(objects, 'Convert to Path', 'convert', self.convert_selection)
         command(objects, 'Replicate…', 'object-replicate', lambda: self.open_panel('replicate'))
@@ -1792,7 +2065,7 @@ class DesignWorkspace:
             command(menu, label, name, lambda toggle=field: toggle.set_active(not toggle.get_active()), shortcut,
                     field=field)
         command(view, 'Page Focus', 'page-focus', self.toggle_page_focus)
-        command(view, 'Grid Settings…', 'grid-options', lambda: self.show_page_options(self.show_grid), '<Control>F4')
+        command(view, 'Grid Settings…', 'grid-options', lambda: self.open_panel('grid'), '<Control>F4')
 
         window = Gio.Menu()
         command(window, 'Show or Hide Panels', 'panels-toggle', self.toggle_panels, 'F9')
@@ -1831,22 +2104,67 @@ class DesignWorkspace:
             menus.append_submenu('_Help', help_menu)
         return Gtk.PopoverMenuBar.new_from_model(menus)
 
-    def show_page_options(self, field):
-        self.open_page_setup()
-        self.page_advanced.set_expanded(True)
+    def palette_commands(self):
+        from .command_palette import PaletteCommand
 
-        def reveal():
-            placed, bounds = field.compute_bounds(self.page_options)
-            if placed:
-                scroll = self.panel_scrolls['page']
-                scroll.get_vadjustment().set_value(max(0, bounds.get_y() - 12))
-            return GLib.SOURCE_REMOVE
+        cmds = [
+            PaletteCommand('Open Properties', 'Panel', lambda: self.open_panel('properties'), '', 'cut fill line'),
+            PaletteCommand('Open Page Setup', 'Panel', self.open_page_setup, '', 'media mat registration marks'),
+            PaletteCommand('Open Transform', 'Panel', lambda: self.open_panel('transform'), '', 'scale rotate shear move'),
+            PaletteCommand('Open Offset', 'Panel', lambda: self.open_panel('offset'), '', 'outline inset contour'),
+            PaletteCommand('Open Replicate', 'Panel', lambda: self.open_panel('replicate'), '', 'grid copy mirror fill'),
+            PaletteCommand('Open Path Operations', 'Panel', lambda: self.open_panel('modify'), '', 'weld subtract boolean'),
+            PaletteCommand('Open Trace', 'Panel', lambda: self.open_panel('trace'), '', 'image sticker vectorize'),
+            PaletteCommand('Open Nest', 'Panel', lambda: self.open_panel('nesting'), '', 'pack layout arrange'),
+            PaletteCommand('Open Grid and Guides', 'Panel', lambda: self.open_panel('grid'), '', 'snap rulers'),
+            PaletteCommand('Review in Send', 'Workspace', self.open_send, 'Ctrl+F2', 'cut send'),
+            PaletteCommand('New Design', 'File', lambda: self.new_project(None), 'Ctrl+N', 'blank'),
+            PaletteCommand('Open…', 'File', self.open_document, 'Ctrl+O', 'load project'),
+            PaletteCommand('Save', 'File', lambda: self.save(None), 'Ctrl+S', 'write'),
+            PaletteCommand('Import…', 'File', lambda: self.import_vector(None), 'Ctrl+Shift+O', 'svg dxf pdf studio3'),
+            PaletteCommand('Library…', 'File', self.open_library, '', 'saved shapes'),
+            PaletteCommand('Export Print & Cut…', 'File', self.export_stickers, '', 'pdf zip sticker'),
+            PaletteCommand('Export Studio3 File…', 'File', self.export_studio3, '', 'silhouette'),
+            PaletteCommand('Place Image…', 'Image', self.place_sticker, '', 'png jpg photo'),
+            PaletteCommand('Trace and Bleed…', 'Image', self.trace_sticker, '', 'sticker outline'),
+            PaletteCommand('Add or Edit Text…', 'Object', self.text_dialog, '', 'type font'),
+            PaletteCommand('Group', 'Object', self.group_selected, 'Ctrl+G', ''),
+            PaletteCommand('Ungroup', 'Object', lambda: self.group_selected(release=True), 'Ctrl+Shift+G', ''),
+            PaletteCommand('Duplicate', 'Edit', lambda: self.duplicate_shape(None), 'Ctrl+D', 'copy'),
+            PaletteCommand('Convert to Path', 'Path', lambda: self.convert_selection(False), '', 'outline'),
+            PaletteCommand('Simplify', 'Path', lambda: self.convert_selection(True), 'Ctrl+J', 'reduce points'),
+            PaletteCommand('Fit to Page', 'View', self.canvas.fit_page, 'Ctrl+0', 'zoom'),
+            PaletteCommand('Fit to Mat', 'View', self.canvas.fit_mat, 'Ctrl+Alt+0', 'zoom'),
+            PaletteCommand('Fit to Selection', 'View', self.canvas.fit_selection, 'Ctrl+Shift+0', 'zoom'),
+            PaletteCommand('Page Focus', 'View', self.toggle_page_focus, '', 'mat'),
+            PaletteCommand('Show or Hide Panels', 'View', self.toggle_panels, 'F9', 'fullscreen'),
+            PaletteCommand('Switch Units to Millimeters (mm)', 'View', lambda: self.set_unit('mm'), '', 'metric'),
+            PaletteCommand('Switch Units to Inches (in)', 'View', lambda: self.set_unit('in'), '', 'imperial'),
+        ]
+        for op in (*editor_model.PATH_OPERATIONS, 'Detach Lines'):
+            cmds.append(PaletteCommand(op, 'Path', lambda name=op: self.modify_shapes(name), '', 'boolean modify'))
+        for shape_name in design_tools.BASIC_SHAPES:
+            cmds.append(PaletteCommand(
+                f'Add {shape_name}', 'Shape',
+                lambda n=shape_name: self.commit(
+                    self.project.shapes + (design_tools.basic_shape(n, self.project.width, self.project.height),),
+                    (len(self.project.shapes),),
+                ),
+                '', 'basic shape insert',
+            ))
+        return cmds
 
-        GLib.idle_add(reveal)
+    def open_command_palette(self):
+        from .gtk_controls import show_command_palette
+
+        if getattr(self.parent, 'send_open', False):
+            return self.parent.open_command_palette()
+        self.command_palette_parts = show_command_palette(self.parent, self.palette_commands())
+        return self.command_palette_parts
 
     def toggle_panels(self):
         show = not self.tool.get_visible()
-        for panel in (self.tool, self.rail_divider, self.commands):
+        for panel in (self.tool, self.rail_divider, self.commands, self.panel_rail_divider, self.panel_rail):
             panel.set_visible(show)
         self.set_sidebar_visible(show, persist=False)
         self.canvas.grab_focus()
@@ -1854,6 +2172,9 @@ class DesignWorkspace:
     def show_message(self, text, *, level='info', kind=''):
         """Show `text` in full in the notice over the canvas. The one-line status bar
         repeats a one-line message and only counts notes (design_tools.status_line)."""
+        if getattr(self, '_notice_timer_id', None) is not None:
+            GLib.source_remove(self._notice_timer_id)
+            self._notice_timer_id = None
         self.status.set_text(design_tools.status_line(text, kind=kind))
         self.notice_text.show_text(text)
         if level == 'warning':
@@ -1861,8 +2182,19 @@ class DesignWorkspace:
         else:
             self.notice_bar.remove_css_class('scc-notice-warning')
         self.notice_bar.set_visible(bool(text))
+        if text and level != 'warning':
+            def auto_hide():
+                self._notice_timer_id = None
+                if not self.notice_bar.has_css_class('scc-notice-warning'):
+                    self.notice_bar.set_visible(False)
+                return GLib.SOURCE_REMOVE
+
+            self._notice_timer_id = GLib.timeout_add(4500, auto_hide)
 
     def clear_notice(self):
+        if getattr(self, '_notice_timer_id', None) is not None:
+            GLib.source_remove(self._notice_timer_id)
+            self._notice_timer_id = None
         self.notice_bar.set_visible(False)
         self.notice_label.set_text('')
         self.refresh_status()
@@ -1941,52 +2273,18 @@ class DesignWorkspace:
             self.commit(shapes, selected)
 
     def offset_selection(self):
-        if not self.selected_indices():
-            return
-        dialog = Adw.AlertDialog(heading='Offset',
-                                 body='Positive outlines the shape; negative or Internal Offset insets it.')
-        options = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-        amount = self.spin(options, 'Distance (mm)', -20, 20, 1)
-        corners_row = Gtk.Box(spacing=6)
-        corners_row.append(Gtk.Label(label='Corners', xalign=0, hexpand=True))
-        corners = Gtk.DropDown.new_from_strings(['Corner', 'Round'])
-        corners.update_property([Gtk.AccessibleProperty.LABEL], ['Corners'])
-        corners_row.append(corners)
-        options.append(corners_row)
-        self.offset_fields = (amount, corners)
-        self.offset_preview = self.preview_check(options, (amount, corners))
-        self.operation_key = 'offset'
-        protect_settings_wheel(options)
-        dialog.set_extra_child(options)
-        dialog.add_response('cancel', 'Cancel')
-        dialog.add_response('internal', 'Internal Offset')
-        dialog.add_response('offset', 'Apply Offset')
-        dialog.set_close_response('cancel')
-        dialog.set_default_response('offset')
-        dialog.set_response_appearance('offset', Adw.ResponseAppearance.SUGGESTED)
-
-        def apply(_dialog, response):
-            function, args, kwargs = self.operation_call('offset')
-            try:
-                shapes, made = function(self.project.shapes, self.selected_indices(), *args,
-                                        internal=response == 'internal', **kwargs)
-            except ValueError as error:
-                self.show_message(str(error), level='warning')
-            else:
-                self.commit(shapes, made)
-
-        def closed(*_args):
-            self.offset_fields = None
-            self.canvas.queue_draw()
-
-        dialog.connect('response::offset', apply)
-        dialog.connect('response::internal', apply)
-        dialog.connect('closed', closed)
-        self.offset_dialog = dialog
-        dialog.present(self.parent)
+        self.open_panel('offset')
 
     def modify_shapes(self, operation):
         if self.refuse_locked():
+            return
+        if operation == 'Detach Lines':
+            try:
+                shapes, selected = editor_model.detach_lines(self.project.shapes, self.selected_indices())
+            except ValueError as error:
+                self.show_message(str(error), level="warning")
+            else:
+                self.commit(shapes, selected)
             return
         try:
             shapes, selected = editor_model.modify_selection(self.project.shapes, self.selected_indices(), operation)
@@ -2026,7 +2324,8 @@ class DesignWorkspace:
         fonts.set_selected(families.index(initial) if initial in families else families.index(family))
         fonts.update_property([Gtk.AccessibleProperty.LABEL], ['Font'])
         form.append(fonts)
-        size = self.spin(form, 'Size (mm)', 1, 100, spec.size_mm if spec else self.type_size.get_value())
+        initial_pt = round(spec.size_mm * POINTS_PER_MM, 1) if spec else self.type_size.get_value()
+        size = self.spin(form, 'Size (pt)', 3, 283, initial_pt, step=1, digits=1)
         # Studio's Text Style options, as Qt's Text Style panel has them.
         styles = Gtk.Box(spacing=12)
         bold = Gtk.CheckButton(label='Bold', active=bool(spec and spec.bold))
@@ -2052,7 +2351,8 @@ class DesignWorkspace:
         def apply(_button):
             buffer = value.get_buffer()
             text = buffer.get_text(*buffer.get_bounds(), False)
-            style = dict(family=families[fonts.get_selected()], size_mm=size.get_value(),
+            style = dict(family=families[fonts.get_selected()],
+                         size_mm=round(size.get_value() / POINTS_PER_MM, 3),
                          bold=bold.get_active(), italic=italic.get_active(),
                          align=editor_model.TEXT_ALIGNMENTS[align.get_selected()],
                          char_spacing=char_spacing.get_value(), line_spacing=line_spacing.get_value(),
@@ -2329,17 +2629,12 @@ class DesignWorkspace:
             'rotate': self.path_rotate.get_active()}
 
     def preview_state(self):
-        """What the open Offset, Replicate or Nest window would run now, or None."""
-        key = getattr(self, 'operation_key', None)
-        if key != 'offset' or getattr(self, 'offset_fields', None) is None:
-            # Replicate and Nest are tabs of the dock, chosen from a menu or by hand: the one on view previews.
-            key = next((tab for tab in ('replicate', 'nesting') if tab in self.shown_panels()), None)
-        if key == 'offset':
-            check = self.offset_preview
-        elif key in ('replicate', 'nesting'):
-            check = self.replicate_preview if key == 'replicate' else self.nest_preview
-        else:
-            check = None
+        """What the docked Offset, Replicate or Nest panel would run now, or None."""
+        key = self.dock_tabs.current_key()
+        if key not in ('offset', 'replicate', 'nesting') or key not in self.shown_panels():
+            return None
+        check = {'offset': self.offset_preview, 'replicate': self.replicate_preview,
+                 'nesting': self.nest_preview}[key]
         selection = tuple(self.selected_indices())
         if not (check and check.get_active() and selection):
             return None
@@ -2352,7 +2647,7 @@ class DesignWorkspace:
         self._preview_armed = self.project.shapes
 
     def preview(self):
-        """The shapes the open Offset, Replicate or Nest window would add or
+        """The shapes the active Offset, Replicate or Nest tab would add or
         move, drawn dashed on the canvas. Never part of the project."""
         state = self.preview_state()
         if state is None:
@@ -2582,17 +2877,26 @@ class DesignWorkspace:
             entry = Gtk.Entry(placeholder_text='#rrggbb or blank')
             entry.connect('activate', self.apply_colors)
             entry.connect('changed', self.change_color, field)
-            row = Gtk.Box(spacing=6)
+            focus = Gtk.EventControllerFocus()
+            focus.connect('leave', lambda _ctrl: self.apply_colors() if self.color_edits else None)
+            entry.add_controller(focus)
+            row = Gtk.Box(spacing=4)
             entry.set_hexpand(True)
             row.append(entry)
             picker = Gtk.ColorDialogButton(dialog=Gtk.ColorDialog(with_alpha=False))
             picker.set_tooltip_text(f'Pick {label.lower()}.')
             picker.connect('notify::rgba', lambda widget, *_args, channel=field: self.pick_color(widget, channel))
             row.append(picker)
+            clear_btn = Gtk.Button(icon_name='edit-clear-symbolic', css_classes=['flat'],
+                                   tooltip_text=f'Clear {label.lower()}')
+            clear_btn.update_property([Gtk.AccessibleProperty.LABEL], [f'Clear {label.lower()}'])
+            clear_btn.connect('clicked', lambda _b, channel=field: self.change_properties(**{channel: ''}))
+            row.append(clear_btn)
             inspector.append(row)
             self.colors[field] = entry
             self.color_pickers[field] = picker
-        self.button(inspector, 'Apply Colors', self.apply_colors)
+            self.color_clears = getattr(self, 'color_clears', {})
+            self.color_clears[field] = clear_btn
         # Studio's fills: a color, a gradient from the fill color, or a tiled pattern.
         self.fill_kinds = ('color', 'gradient', 'pattern')
         kind_row = Gtk.Box(spacing=6)
@@ -2626,9 +2930,12 @@ class DesignWorkspace:
         self.line_width.set_tooltip_text('Use 0 for a hairline.')
         self.line_width.connect('value-changed', self.change_field, 'line_width_mm')
         self.heading(inspector, 'Object Action')
-        self.action = Gtk.DropDown.new_from_strings(ACTIONS)
+        self.action = Gtk.DropDown.new_from_strings([ACTION_LABELS[a] for a in ACTIONS])
         self.action.connect('notify::selected', self.change_action)
         inspector.append(self.action)
+        self.prop_radius = self.spin(inspector, 'Corner radius (mm)', 0, 1000, 0, digits=3)
+        self.prop_radius.connect('value-changed', self.change_field, 'radius')
+        self.prop_radius.get_parent().set_visible(False)
         self.heading(inspector, 'Layer')
         self.object_layers = ()
         self.object_layer_names = Gtk.StringList.new([])
@@ -3204,7 +3511,7 @@ class DesignWorkspace:
         )
         self.tool_hint.set_label(hint)
         point_edit = self.active_tool == 'Point Edit'
-        self.tool_hint.set_visible(True)
+        self._update_footer_compact()
         self.point_menu.set_visible(point_edit)
         chosen = point_edit and obj is not None and self.active_node(obj) is not None
         for index, action in enumerate(path_edit.POINT_ACTIONS):
@@ -3213,6 +3520,15 @@ class DesignWorkspace:
             self.menu_actions.lookup_action(f'point-action-{index}').set_enabled(enabled)
         self.status.set_tooltip_text(hint)
         self.tool_hint.set_tooltip_text(f'{tool.tooltip}\n{hint}' if hint != tool.hint else tool.tooltip)
+
+    def _update_footer_compact(self, *_args):
+        if not hasattr(self, 'tool_hint') or not hasattr(self, 'status'):
+            return
+        width = (self.parent.get_width() if self.parent is not None else 0) or self.view.get_width()
+        point_edit = self.active_tool == 'Point Edit'
+        compact = 0 < width < 1040 and not point_edit
+        self.tool_hint.set_visible(not compact)
+        self.status.set_xalign(0 if compact else 1)
 
     def selection_presentation(self, picker, *_args):
         focused = self.parent.get_focus()
@@ -3241,7 +3557,9 @@ class DesignWorkspace:
         self.menu_actions.lookup_action('text-to-path').set_enabled(len(indices) == 2 and len(texts) == 1)
         self.menu_actions.lookup_action('release-path').set_enabled(bool(obj and obj.text and obj.text.path))
         image = len(indices) == 1 and can_trace
-        self.set_panel_context((['line'] if indices else []) + (['effects'] if image else []))
+        show_text = bool(obj and obj.text) or self.active_tool == 'Type'
+        self.set_panel_context((['line'] if indices else []) + (['text'] if show_text else [])
+                               + (['effects'] if image else []))
         for widget in self.trace_controls:
             widget.set_sensitive(image)
         self.refreshing_effects = True
@@ -3267,15 +3585,43 @@ class DesignWorkspace:
             spin.set_sensitive(enabled or field in bounds_fields)
             if field in bounds_fields:
                 if field in ('width', 'height'):
-                    spin.set_range(0.1, 1000)
-                spin.set_value(bounds_fields[field])
+                    spin.set_range(self._to_unit(0.1), self._to_unit(1000))
+                else:
+                    spin.set_range(self._to_unit(-1000), self._to_unit(1000))
+                spin.set_value(self._to_unit(bounds_fields[field]))
             elif obj is not None:
                 if field in ('width', 'height'):
                     low = -1000 if obj.kind == 'Line' else 0 if obj.kind == 'Path' else 0.1
-                    spin.set_range(low, 1000)
-                spin.set_value(point[field] if field in point else getattr(obj, field))
+                    spin.set_range(self._to_unit(low), self._to_unit(1000))
+                elif field == 'radius':
+                    spin.set_range(0, self._to_unit(1000))
+                elif field != 'rotation':
+                    spin.set_range(self._to_unit(-1000), self._to_unit(1000))
+                raw_val = point[field] if field in point else getattr(obj, field)
+                spin.set_value(raw_val if field == 'rotation' else self._to_unit(raw_val))
             self.shown_fields[field] = spin.get_value()
         self.lock_aspect.set_sensitive(obj is not None and min(obj.width, obj.height) > 0)
+        if hasattr(self, 'context_lock_aspect'):
+            self.context_lock_aspect.set_sensitive(self.lock_aspect.get_sensitive())
+        is_rounded = obj is not None and obj.kind == 'Rounded rectangle'
+        if hasattr(self, 'prop_radius'):
+            self.prop_radius.get_parent().set_visible(is_rounded)
+            self.prop_radius.set_sensitive(is_rounded)
+            if is_rounded:
+                self.prop_radius.set_range(0, self._to_unit(1000))
+                self.prop_radius.set_value(self._to_unit(obj.radius))
+        if hasattr(self, 'text_font'):
+            text_spec = obj.text if obj and obj.text else None
+            if text_spec is not None:
+                if text_spec.family in self.text_panel_families:
+                    self.text_font.set_selected(self.text_panel_families.index(text_spec.family))
+                self.text_bold.set_active(bool(text_spec.bold))
+                self.text_italic.set_active(bool(text_spec.italic))
+                self.text_align.set_selected(editor_model.TEXT_ALIGNMENTS.index(text_spec.align))
+                self.text_size.set_value(round(text_spec.size_mm * POINTS_PER_MM, 1))
+                self.text_char_spacing.set_value(text_spec.char_spacing)
+                self.text_line_spacing.set_value(text_spec.line_spacing)
+                self.text_wrap.set_value(text_spec.wrap_mm)
         for field, toggle in self.flips.items():
             toggle.set_sensitive(obj is not None)
             if obj is not None:
@@ -3287,6 +3633,8 @@ class DesignWorkspace:
             entry.set_text(values.pop() if len(values) == 1 else '')
             picker = self.color_pickers[field]
             picker.set_sensitive(bool(indices))
+            if hasattr(self, 'color_clears') and field in self.color_clears:
+                self.color_clears[field].set_sensitive(bool(indices))
             rgba = Gdk.RGBA()
             if rgba.parse(entry.get_text() or '#313945'):
                 picker.set_rgba(rgba)
@@ -3355,7 +3703,7 @@ class DesignWorkspace:
         self.menu_actions.lookup_action('toggle-lock').set_enabled(bool(indices))
         for btn in (self.duplicate, self.remove, self.duplicate_ribbon_button, self.delete_ribbon_button):
             btn.set_sensitive(bool(indices))
-        for name in ('cut', 'copy', 'duplicate', 'delete'):
+        for name in ('cut', 'copy', 'duplicate', 'delete', 'front', 'back', 'convert', 'detach-lines'):
             self.menu_actions.lookup_action(name).set_enabled(bool(indices))
         for name in ('paste', 'paste-front'):
             self.menu_actions.lookup_action(name).set_enabled(bool(self.clipboard))
@@ -3366,13 +3714,16 @@ class DesignWorkspace:
         can_group = (len(indices) >= 2 and
                      (shapes[indices[0]].group is None or len({shapes[i].group for i in indices}) > 1))
         self.group_button.set_sensitive(can_group)
-        self.ungroup_button.set_sensitive(any(shapes[i].group is not None for i in indices))
+        self.menu_actions.lookup_action('group').set_enabled(can_group)
+        can_ungroup = any(shapes[i].group is not None for i in indices)
+        self.ungroup_button.set_sensitive(can_ungroup)
+        self.menu_actions.lookup_action('ungroup').set_enabled(can_ungroup)
         units = len(editor_model.selected_units(shapes, indices))
         any_grouped = any(shapes[i].group is not None for i in indices)
         # One object can be aligned (to the page), so Align shows from one; Group still needs two.
         show_selection_bar = units >= 1 or any_grouped or can_trace or bool(obj and obj.text) or len(indices) >= 2
         self.path_tools.set_visible(len(indices) >= 2)
-        self.selection_separator.set_visible(True)
+        self.selection_separator.set_visible(show_selection_bar)
         self.selection_tools.set_visible(show_selection_bar)
         self.group_ribbon_button.set_visible(units > 1)
         self.ungroup_ribbon_button.set_visible(any_grouped)
@@ -3402,8 +3753,12 @@ class DesignWorkspace:
         self.refresh_alignment()
         self.menu_actions.lookup_action('center-on-page').set_enabled(bool(indices))
         self.ribbon_center_on_page.set_sensitive(bool(indices))
-        self.forward.set_sensitive(bool(indices) and indices[-1] + 1 < len(shapes))
-        self.backward.set_sensitive(bool(indices) and indices[0] > 0)
+        can_forward = bool(indices) and indices[-1] + 1 < len(shapes)
+        can_backward = bool(indices) and indices[0] > 0
+        self.forward.set_sensitive(can_forward)
+        self.backward.set_sensitive(can_backward)
+        self.menu_actions.lookup_action('forward').set_enabled(can_forward)
+        self.menu_actions.lookup_action('backward').set_enabled(can_backward)
         self.loading = False
         self.refresh_measurement()
         self.refresh_context_fields()
@@ -3440,12 +3795,13 @@ class DesignWorkspace:
         self.select_shape()
 
     def change_field(self, spin, field):
-        value = spin.get_value()
+        raw = spin.get_value()
         # The refresh sets the spin inside this very handler, and GTK runs the handler again with that
         # value once it returns, after `loading` is cleared (a handler_block does not stop it): the value
         # it already shows is no edit, else an edit the field shows differently repeats until a limit.
-        if self.loading or value == self.shown_fields.get(field):
+        if self.loading or raw == self.shown_fields.get(field):
             return
+        value = raw if field == 'rotation' else self._from_unit(raw)
         values = {field: value}
         indices = self.selected_indices()
         if indices and self.refuse_locked(indices):
@@ -3467,8 +3823,8 @@ class DesignWorkspace:
             if min(shape.width, shape.height) > 0 and value > 0:
                 other = 'height' if field == 'width' else 'width'
                 ratio = getattr(shape, other) / getattr(shape, field)
-                minimum = max(spin.get_adjustment().get_lower(),
-                              self.fields[other].get_adjustment().get_lower() / ratio)
+                minimum = max(self._from_unit(spin.get_adjustment().get_lower()),
+                              self._from_unit(self.fields[other].get_adjustment().get_lower()) / ratio)
                 value = max(minimum, min(value, 1000 / ratio))
                 values = {field: value, other: value * ratio}
         if len(indices) == 1 and field in ('x', 'y', 'width', 'height', 'rotation'):
@@ -3772,12 +4128,15 @@ class DesignWorkspace:
         tool = TOOLS[self.tool.get_selected()]
         self.refresh_cursor()
         self.eraser_options.set_visible(tool.name == 'Eraser')
+        self.draw_options.set_visible(tool.name in DRAWING_TOOLS and tool.name != 'Type')
         self.sides_option.set_visible(tool.name == "Regular Polygon")
         self.close_polygon.set_visible(tool.name in CLICK_PATH_TOOLS)
         self.refresh_context_fields()
         self.refresh_context_type()
         self.radius_option.set_visible(tool.name == 'Rounded rectangle')
         self.refresh_tool_hint()
+        if not self.loading:
+            self.select_shape()
 
     def refresh_cursor(self):
         if self.space_pan:
@@ -3797,8 +4156,39 @@ class DesignWorkspace:
         if key == Gdk.KEY_space:
             self.release_pan()
 
+    def shape_at(self, x, y, scale):
+        for index in reversed(range(len(self.project.shapes))):
+            shape = self.project.shapes[index]
+            if editor_model.shown(self.project, shape) and editor_model.hit(shape, (x, y), 5 / scale):
+                return index
+        return None
+
     def pick_polygon_point(self, gesture, presses, x, y):
-        if self.space_pan or self.active_tool not in ('Polygon', 'Curve'):
+        if self.space_pan:
+            return
+        if self.active_tool == 'Select':
+            if presses == 2:
+                left, top, scale = self.canvas.viewport(self.canvas.get_width(), self.canvas.get_height())
+                index = self.shape_at((x - left) / scale, (y - top) / scale, scale)
+                if index is not None:
+                    shape = self.project.shapes[index]
+                    if shape.text:
+                        self.cancel_drag()
+                        self.set_selection((index,))
+                        self.text_dialog()
+                    elif path_edit.editable(shape) or shape.kind in editor_model.POINT_EDIT_KINDS:
+                        self.cancel_drag()
+                        self.set_selection((index,))
+                        self.tool.set_selected(self.tools.index('Point Edit'))
+            return
+        if self.active_tool == 'Point Edit':
+            if presses == 2:
+                left, top, scale = self.canvas.viewport(self.canvas.get_width(), self.canvas.get_height())
+                if self.shape_at((x - left) / scale, (y - top) / scale, scale) is None:
+                    self.cancel_drag()
+                    self.tool.set_selected(self.tools.index('Select'))
+            return
+        if self.active_tool not in ('Polygon', 'Curve'):
             return
         self.canvas.grab_focus()
         left, top, scale = self.canvas.viewport(self.canvas.get_width(), self.canvas.get_height())
@@ -3829,7 +4219,7 @@ class DesignWorkspace:
             points = tuple(self.polygon)
             nodes = (path_edit.from_clicks(points, closed=closed) if self.active_tool == 'Curve'
                      else path_edit.Nodes(points, (), closed))
-            shape = path_edit.to_shape(nodes, Shape("Path"))
+            shape = path_edit.to_shape(nodes, Shape("Path", action=self.selected_draw_action()))
         except ValueError as error:
             self.show_message(str(error), level="warning")
             return
@@ -4010,7 +4400,15 @@ class DesignWorkspace:
         self.refresh_tool_hint()
         self.canvas.queue_draw()
 
+    def selected_draw_action(self):
+        if hasattr(self, 'new_action'):
+            idx = self.new_action.get_selected()
+            if 0 <= idx < len(ACTIONS):
+                return ACTIONS[idx]
+        return 'Cut'
+
     def draw_shape(self, drag, x, y, *, final=False, shift=False, alt=False):
+        action = self.selected_draw_action()
         start = drag.points[0]
         end = self.grid_point(x, y)
         if drag.mode in ("Freehand", "Smooth Freehand"):
@@ -4019,23 +4417,25 @@ class DesignWorkspace:
             if len(drag.points) < 2:
                 return None
             if drag.mode == "Smooth Freehand":
-                return path_edit.smooth_freehand(drag.points, drag.scale, final=final)
+                made = path_edit.smooth_freehand(drag.points, drag.scale, final=final)
+                return replace(made, action=action) if made else None
             points = tuple(drag.points)
             closed = final and len(points) > 3 and math.dist(points[0], points[-1]) <= 8 / drag.scale
             if closed:
                 points = points[:-1]
             nodes = path_edit.Nodes(points, (), closed and len(set(points)) >= 3)
-            return path_edit.to_shape(nodes, Shape("Path"))
+            return path_edit.to_shape(nodes, Shape("Path", action=action))
         if drag.mode == "Line":
             if shift:
                 end = constrain_angle(start, end)
-            return Shape("Line", *start, end[0] - start[0], end[1] - start[1]) if end != start else None
+            return Shape("Line", *start, end[0] - start[0], end[1] - start[1], action=action) if end != start else None
         if drag.mode == "Arc":
             if min(abs(end[0] - start[0]), abs(end[1] - start[1])) < 0.1:
                 return None
-            return path_edit.to_shape(path_edit.arc(start, end), Shape("Path"))
+            return path_edit.to_shape(path_edit.arc(start, end), Shape("Path", action=action))
         if drag.mode == "Regular Polygon":
-            return path_edit.draw_regular_polygon(start, end, self.sides.get_value_as_int(), shift=shift, alt=alt)
+            made = path_edit.draw_regular_polygon(start, end, self.sides.get_value_as_int(), shift=shift, alt=alt)
+            return replace(made, action=action) if made else None
         dx, dy = end[0] - start[0], end[1] - start[1]
         if shift:
             side = max(abs(dx), abs(dy))
@@ -4047,7 +4447,7 @@ class DesignWorkspace:
         if min(w, h) < 0.1:
             return None
         radius = self.shape_radius.get_value() if drag.mode == 'Rounded rectangle' else 3
-        return Shape(drag.mode, left, top, w, h, radius=radius)
+        return Shape(drag.mode, left, top, w, h, radius=radius, action=action)
 
     def begin_guide(self, raw_x, raw_y, x, y, scale, mode):
         """Studio's guides: press in a ruler and drag one out, or grab one on
@@ -4274,31 +4674,83 @@ class DesignWorkspace:
             return self.selected_node[1]
         return None
 
-    def point_context(self, _gesture, _count, x, y):
-        if self.active_tool != 'Point Edit':
-            return
+    def build_canvas_context_menu(self):
+        menu = Gio.Menu()
+        clipboard_section = Gio.Menu()
+        for label, action in (
+                ('Cut', 'cut'),
+                ('Copy', 'copy'),
+                ('Paste', 'paste'),
+                ('Paste in Front', 'paste-front'),
+                ('Duplicate', 'duplicate'),
+                ('Delete', 'delete'),
+        ):
+            clipboard_section.append(label, f'design.{action}')
+        menu.append_section(None, clipboard_section)
+
+        object_section = Gio.Menu()
+        object_section.append('Group', 'design.group')
+        object_section.append('Ungroup', 'design.ungroup')
+        arrange = Gio.Menu()
+        for label, action in (
+                ('Bring to Front', 'front'),
+                ('Bring Forward', 'forward'),
+                ('Send Backward', 'backward'),
+                ('Send to Back', 'back'),
+        ):
+            arrange.append(label, f'design.{action}')
+        object_section.append_submenu('Arrange', arrange)
+        object_section.append('Lock / Unlock', 'design.toggle-lock')
+        object_section.append('Convert to Path', 'design.convert')
+        object_section.append('Detach Lines', 'design.detach-lines')
         indices = self.selected_indices()
-        if len(indices) != 1:
-            return
-        shape = self.project.shapes[indices[0]]
-        if not path_edit.editable(shape):
-            return
+        if len(indices) == 1 and self.project.shapes[indices[0]].text:
+            object_section.append('Edit Text…', 'design.text')
+        menu.append_section(None, object_section)
+        return menu
+
+    def open_canvas_context(self, x, y):
         left, top, scale = self.canvas.viewport(self.canvas.get_width(), self.canvas.get_height())
-        point = ((x - left) / scale, (y - top) / scale)
-        outline = path_edit.nodes(shape)
-        distance, _, index, _ = path_edit.nearest_node(outline, point, handle_indices=())
-        if distance > 7 / scale:
-            return
-        self.selected_node = (shape, index)
-        self.refresh_tool_hint()
-        self.canvas.queue_draw()
+        hit_index = self.shape_at((x - left) / scale, (y - top) / scale, scale)
+        if hit_index is not None and hit_index not in self.selected_indices():
+            self.set_selection(tuple(sorted(editor_model.group_members(self.project.shapes, hit_index))))
+        previous = getattr(self, '_canvas_context_menu', None)
+        if previous is not None and previous.get_parent() is self.canvas:
+            previous.popdown()
         anchor = Gdk.Rectangle()
         anchor.x, anchor.y, anchor.width, anchor.height = int(x), int(y), 1, 1
-        menu = Gtk.PopoverMenu.new_from_model(self.point_menu_items)
+        menu = Gtk.PopoverMenu.new_from_model(self.build_canvas_context_menu())
         menu.set_parent(self.canvas)
         menu.set_pointing_to(anchor)
+        menu.set_has_arrow(False)
         menu.connect('closed', lambda widget: widget.unparent())
+        self._canvas_context_menu = menu
         menu.popup()
+        return menu
+
+    def point_context(self, _gesture, _count, x, y):
+        if self.active_tool == 'Point Edit':
+            indices = self.selected_indices()
+            if len(indices) == 1:
+                shape = self.project.shapes[indices[0]]
+                if path_edit.editable(shape):
+                    left, top, scale = self.canvas.viewport(self.canvas.get_width(), self.canvas.get_height())
+                    point = ((x - left) / scale, (y - top) / scale)
+                    outline = path_edit.nodes(shape)
+                    distance, _, index, _ = path_edit.nearest_node(outline, point, handle_indices=())
+                    if distance <= 7 / scale:
+                        self.selected_node = (shape, index)
+                        self.refresh_tool_hint()
+                        self.canvas.queue_draw()
+                        anchor = Gdk.Rectangle()
+                        anchor.x, anchor.y, anchor.width, anchor.height = int(x), int(y), 1, 1
+                        menu = Gtk.PopoverMenu.new_from_model(self.point_menu_items)
+                        menu.set_parent(self.canvas)
+                        menu.set_pointing_to(anchor)
+                        menu.connect('closed', lambda widget: widget.unparent())
+                        menu.popup()
+                        return
+        self.open_canvas_context(x, y)
 
     def point_action(self, action):
         if self.active_tool != 'Point Edit' or self.drag is not None:
@@ -4409,8 +4861,18 @@ class DesignWorkspace:
                 self.copy(cut=key == Gdk.KEY_x)
             else:
                 self.paste(in_front=key == Gdk.KEY_f)
-        elif ctrl and key == Gdk.KEY_a:
-            self.set_selection(i for i, shape in enumerate(self.project.shapes) if editor_model.shown(self.project, shape))
+        elif ctrl and state & Gdk.ModifierType.SHIFT_MASK and key in (Gdk.KEY_v, Gdk.KEY_V):
+            self.paste(in_front=True)
+        elif ctrl and key in (Gdk.KEY_a, Gdk.KEY_A):
+            if state & Gdk.ModifierType.SHIFT_MASK:
+                self.set_selection(())
+            else:
+                self.set_selection(i for i, shape in enumerate(self.project.shapes)
+                                   if editor_model.selectable(self.project, shape))
+        elif ctrl and key in (Gdk.KEY_bracketright, Gdk.KEY_braceright):
+            self.arrange('front') if state & Gdk.ModifierType.SHIFT_MASK else self.reorder(1)
+        elif ctrl and key in (Gdk.KEY_bracketleft, Gdk.KEY_braceleft):
+            self.arrange('back') if state & Gdk.ModifierType.SHIFT_MASK else self.reorder(-1)
         elif ctrl and key in (Gdk.KEY_g, Gdk.KEY_G):
             self.group_selected(release=bool(state & Gdk.ModifierType.SHIFT_MASK))
         elif ctrl and key == Gdk.KEY_d:
@@ -4433,6 +4895,48 @@ class DesignWorkspace:
         else:
             return False
         return True
+
+    def objects_key(self, _controller, key, _code, state):
+        """Allow standard object editing shortcuts when focus is in the Layers list."""
+        focus = self.parent.get_focus() if hasattr(self.parent, 'get_focus') else None
+        if isinstance(focus, (Gtk.Editable, Gtk.TextView)):
+            return False
+        ctrl = bool(state & Gdk.ModifierType.CONTROL_MASK)
+        shift = bool(state & Gdk.ModifierType.SHIFT_MASK)
+        indices = self.selected_indices()
+        if ctrl and not (state & Gdk.ModifierType.ALT_MASK):
+            if key in (Gdk.KEY_x, Gdk.KEY_c):
+                self.copy(cut=key == Gdk.KEY_x)
+            elif key in (Gdk.KEY_v, Gdk.KEY_V, Gdk.KEY_f):
+                self.paste(in_front=shift or key == Gdk.KEY_f)
+            elif key in (Gdk.KEY_a, Gdk.KEY_A):
+                if shift:
+                    self.set_selection(())
+                else:
+                    self.set_selection(i for i, shape in enumerate(self.project.shapes)
+                                       if editor_model.selectable(self.project, shape))
+            elif key in (Gdk.KEY_g, Gdk.KEY_G):
+                self.group_selected(release=shift)
+            elif key in (Gdk.KEY_d, Gdk.KEY_D):
+                self.duplicate_shape(None)
+            elif key in (Gdk.KEY_z, Gdk.KEY_Z):
+                self.change_history(self.history.redo if shift else self.history.undo)
+            elif key in (Gdk.KEY_y, Gdk.KEY_Y):
+                self.change_history(self.history.redo)
+            elif key in (Gdk.KEY_bracketright, Gdk.KEY_braceright):
+                self.arrange('front') if shift else self.reorder(1)
+            elif key in (Gdk.KEY_bracketleft, Gdk.KEY_braceleft):
+                self.arrange('back') if shift else self.reorder(-1)
+            else:
+                return False
+            return True
+        if key in (Gdk.KEY_BackSpace, Gdk.KEY_Delete) and indices:
+            self.delete_shape(None)
+            return True
+        if key == Gdk.KEY_F2 and len(indices) == 1:
+            self.rename_object()
+            return True
+        return False
 
     def confirm_discard(self, continuation, canceled=None, saving=None):
         if not self.dirty:

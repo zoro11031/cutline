@@ -141,8 +141,7 @@ def protect_settings_wheel(widget):
 
 
 def _scroll_settings_pane(controller, _dx, delta):
-    # The nearest pane that actually scrolls: a section in Send's column is a
-    # scrolled window that no longer scrolls on its own.
+    # Forward to the nearest vertically scrollable pane.
     pane = controller.get_widget().get_ancestor(Gtk.ScrolledWindow)
     while pane is not None and pane.get_policy()[1] == Gtk.PolicyType.NEVER:
         parent = pane.get_parent()
@@ -279,3 +278,91 @@ def choose_inkscape_page(parent, path, count, opened, kind="Inkscape"):
                    if response == "open" else None)
     dialog.present(parent)
     selector.grab_focus()
+
+
+def show_command_palette(parent, commands):
+    """Searchable keyboard command palette (Ctrl+Alt+K) for Design and Send."""
+    from . import command_palette
+
+    dialog = Adw.Dialog(title="Command Palette", content_width=520, content_height=420)
+    view = Adw.ToolbarView()
+    view.add_top_bar(Adw.HeaderBar())
+    body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8,
+                   margin_start=12, margin_end=12, margin_top=8, margin_bottom=12)
+    search = Gtk.SearchEntry(placeholder_text="Type a command, panel, shape, or material…")
+    search.update_property([Gtk.AccessibleProperty.LABEL], ["Search commands"])
+    body.append(search)
+
+    listbox = Gtk.ListBox(selection_mode=Gtk.SelectionMode.SINGLE, css_classes=["boxed-list"])
+    listbox.set_activate_on_single_click(True)
+    listbox.update_property([Gtk.AccessibleProperty.LABEL], ["Matching commands"])
+    empty = Gtk.Label(label="No matching commands.", margin_top=16, margin_bottom=16,
+                      css_classes=["dim-label"])
+    listbox.set_placeholder(empty)
+    scroll = Gtk.ScrolledWindow(vexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER)
+    scroll.set_child(listbox)
+    body.append(scroll)
+    view.set_content(body)
+    dialog.set_child(view)
+
+    visible = []
+
+    def populate(query=""):
+        nonlocal visible
+        visible = command_palette.filter_commands(query, commands)
+        while (child := listbox.get_row_at_index(0)) is not None:
+            listbox.remove(child)
+        for cmd in visible:
+            row = Gtk.Box(spacing=8, margin_start=10, margin_end=10, margin_top=7, margin_bottom=7)
+            lbl = Gtk.Label(label=cmd.label, xalign=0, hexpand=True, wrap=True)
+            row.append(lbl)
+            meta = cmd.category + (f" · {cmd.shortcut}" if cmd.shortcut else "")
+            row.append(Gtk.Label(label=meta, xalign=1, css_classes=["dim-label", "caption"]))
+            list_row = Gtk.ListBoxRow(child=row)
+            list_row._palette_cmd = cmd
+            listbox.append(list_row)
+        if visible:
+            first = listbox.get_row_at_index(0)
+            if first is not None:
+                listbox.select_row(first)
+                scroll.get_vadjustment().set_value(0)
+
+    def run_row(row):
+        cmd = getattr(row, "_palette_cmd", None)
+        if cmd is None:
+            return
+        dialog.close()
+        cmd.callback()
+
+    def on_key(_ctrl, keyval, _keycode, _state):
+        if keyval == Gdk.KEY_Escape:
+            dialog.close()
+            return True
+        if keyval in (Gdk.KEY_Down, Gdk.KEY_Up) and visible:
+            current = listbox.get_selected_row()
+            idx = current.get_index() if current is not None else -1
+            step = 1 if keyval == Gdk.KEY_Down else -1
+            target = listbox.get_row_at_index((idx + step) % len(visible))
+            if target is not None:
+                listbox.select_row(target)
+                bounds = target.get_allocation()
+                scroll.get_vadjustment().clamp_page(bounds.y, bounds.y + bounds.height)
+            return True
+        if keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter):
+            run_row(listbox.get_selected_row())
+            return True
+        return False
+
+    # SearchEntry delays search-changed; Enter must act on the text already visible.
+    search.connect("changed", lambda entry: populate(entry.get_text()))
+    search.connect("activate", lambda _entry: run_row(listbox.get_selected_row()))
+    listbox.connect("row-activated", lambda _box, row: run_row(row))
+    key_ctrl = Gtk.EventControllerKey()
+    key_ctrl.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+    key_ctrl.connect("key-pressed", on_key)
+    search.add_controller(key_ctrl)
+
+    populate("")
+    dialog.present(parent)
+    search.grab_focus()
+    return dialog, search, listbox

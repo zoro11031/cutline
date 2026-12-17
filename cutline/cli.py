@@ -623,9 +623,30 @@ def cmd_layouts(args):
 # --------------------------------------------------------------------------
 
 def cmd_presets(args):
-    all_p = presets.all_presets()
+    from . import preset_files
+    cutter = args.cutter or presets.DEFAULT_CUTTER
+    if args.import_file:
+        try:
+            result = preset_files.import_file(args.import_file, cutter)
+        except (preset_files.PresetFileError, OSError) as exc:
+            fail(str(exc))
+        say(result.summary(cutter), style="bold")
+        for name in result.added:
+            say(f"  added {name}")
+        return 0
+    if args.export_file:
+        try:
+            written = preset_files.export(args.export_file, args.name or None, cutter)
+        except (preset_files.PresetFileError, OSError) as exc:
+            fail(str(exc))
+        say(f"Exported {len(written)} preset{'' if len(written) == 1 else 's'} to {args.export_file}.", style="bold")
+        for name in written:
+            say(f"  {name}")
+        return 0
+    if len(args.name) > 1:
+        fail("Name one preset, or use --export to write several to a file.")
     if args.name:
-        p = presets.get(args.name)
+        p = presets.get(args.name[0], cutter)
         say(f"\n{p.name}", style="bold")
         say(f"  {p.description}")
         say(f"  origin: {p.origin}")
@@ -634,6 +655,7 @@ def cmd_presets(args):
         if p.note:
             say(f"\n  {p.note}")
         return 0
+    all_p = presets.all_presets(cutter)
     say("\nBlade presets:", style="bold")
     for name in sorted(all_p):
         p = all_p[name]
@@ -1653,8 +1675,15 @@ def main(argv=None):
                     help="include sizes the card stock is not sold in")
     la.set_defaults(func=cmd_layouts)
 
-    pr = sub.add_parser("presets", help="blade presets and their provenance")
-    pr.add_argument("name", nargs="?")
+    pr = sub.add_parser("presets", help="blade presets and their provenance; export and import saved presets")
+    pr.add_argument("name", nargs="*",
+                    help="a preset to show; with --export, the saved presets to write (default: all of them)")
+    pr.add_argument("--cutter", help="cutter model whose material list to use (default: Cameo 4)")
+    files_group = pr.add_mutually_exclusive_group()
+    files_group.add_argument("--export", dest="export_file", metavar="FILE",
+                             help="write saved presets to a presets file")
+    files_group.add_argument("--import", dest="import_file", metavar="FILE",
+                             help="add the presets in a presets file; saved presets are not changed")
     pr.set_defaults(func=cmd_presets)
 
     pps = sub.add_parser("print-settings",

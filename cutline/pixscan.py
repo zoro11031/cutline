@@ -23,11 +23,13 @@ mat is reported by its key and photo-area size.
 from __future__ import annotations
 
 import base64
+import ctypes
 import dataclasses
 import io
 import math
+import struct
 
-from . import editor_model as model, sticker_assets
+from . import _native, editor_model as model, sticker_assets
 
 MARKER_THICKNESS_MM = 1.5   # PhotoScan_spec.MARKER_THICKNESS_MM
 DETECT_EDGE_PX = 1400       # longest side the detector works at
@@ -263,7 +265,108 @@ class _Segment:
         return math.dist(self.a, self.b)
 
 
-def _dark_mask(gray):
+_RESAMPLE_BILINEAR = 0
+_RESAMPLE_BICUBIC = 1
+_configured_libs: set[int] = set()
+
+
+def _native_pixscan_lib():
+    lib = _native.load()
+    if lib is None:
+        return None
+    lib_id = id(lib)
+    if lib_id not in _configured_libs:
+        try:
+            mask_fn = lib.cutline_pixscan_dark_mask
+            mask_fn.argtypes = [
+                ctypes.c_char_p,
+                ctypes.c_uint32,
+                ctypes.c_uint32,
+                ctypes.c_uint32,
+                ctypes.c_uint8,
+                ctypes.POINTER(ctypes.c_uint8),
+            ]
+            mask_fn.restype = ctypes.c_int32
+
+            segs_fn = lib.cutline_pixscan_segments
+            segs_fn.argtypes = [
+                ctypes.c_char_p,
+                ctypes.c_uint32,
+                ctypes.c_uint32,
+                ctypes.POINTER(ctypes.c_void_p),
+                ctypes.POINTER(ctypes.c_size_t),
+            ]
+            segs_fn.restype = ctypes.c_int32
+
+            detect_fn = lib.cutline_pixscan_detect_segments
+            detect_fn.argtypes = [
+                ctypes.c_char_p,
+                ctypes.c_uint32,
+                ctypes.c_uint32,
+                ctypes.c_uint32,
+                ctypes.c_uint8,
+                ctypes.POINTER(ctypes.c_void_p),
+                ctypes.POINTER(ctypes.c_size_t),
+            ]
+            detect_fn.restype = ctypes.c_int32
+
+            warp_fn = lib.cutline_pixscan_warp_perspective
+            warp_fn.argtypes = [
+                ctypes.c_char_p,
+                ctypes.c_uint32,
+                ctypes.c_uint32,
+                ctypes.POINTER(ctypes.c_uint8),
+                ctypes.c_uint32,
+                ctypes.c_uint32,
+                ctypes.POINTER(ctypes.c_double),
+                ctypes.c_uint8,
+                ctypes.c_uint8,
+                ctypes.c_uint8,
+                ctypes.c_uint8,
+            ]
+            warp_fn.restype = ctypes.c_int32
+        except AttributeError:
+            return None
+        _configured_libs.add(lib_id)
+    return lib
+
+
+def _unpack_segments(raw: bytes):
+    if len(raw) < 8:
+        return []
+    count = struct.unpack_from("=Q", raw, 0)[0]
+    if count == 0:
+        return []
+    coords = memoryview(raw)[8:8 + count * 40].cast("d")
+    out = []
+    for i in range(count):
+        base = i * 5
+        out.append(_Segment((coords[base], coords[base + 1]),
+                            (coords[base + 2], coords[base + 3]),
+                            coords[base + 4]))
+    return out
+
+
+def _native_dark_mask(gray):
+    lib = _native_pixscan_lib()
+    if lib is None:
+        return None
+    from PIL import Image
+
+    if gray.mode != "L":
+        gray = gray.convert("L")
+    width, height = gray.size
+    if width <= 0 or height <= 0:
+        return None
+    radius = max(4, round(max(gray.size) / 60))
+    dst = (ctypes.c_uint8 * (width * height))()
+    rc = lib.cutline_pixscan_dark_mask(gray.tobytes(), width, height, radius, 28, dst)
+    if rc != 0:
+        return None
+    return Image.frombytes("L", (width, height), dst)
+
+
+def _dark_mask_python(gray):
     """Pixels clearly darker than their neighborhood: bars under uneven light."""
     from PIL import ImageChops, ImageFilter
 
@@ -273,7 +376,39 @@ def _dark_mask(gray):
     return difference.point(lambda v: 255 if v > 28 else 0)
 
 
-def _segments(mask):
+def _dark_mask(gray):
+    """Pixels clearly darker than their neighborhood: bars under uneven light."""
+    native = _native_dark_mask(gray)
+    if native is not None:
+        return native
+    return _dark_mask_python(gray)
+
+
+def _native_segments(mask):
+    lib = _native_pixscan_lib()
+    if lib is None:
+        return None
+    if mask.mode != "L":
+        mask = mask.convert("L")
+    width, height = mask.size
+    if width <= 0 or height <= 0:
+        return None
+    out_ptr = ctypes.c_void_p()
+    out_len = ctypes.c_size_t()
+    rc = lib.cutline_pixscan_segments(
+        mask.tobytes(), width, height, ctypes.byref(out_ptr), ctypes.byref(out_len)
+    )
+    if rc != 0:
+        return None
+    try:
+        raw = ctypes.string_at(out_ptr.value, out_len.value) if out_ptr.value else b""
+    finally:
+        if out_ptr.value:
+            lib.cutline_core_free_buffer(out_ptr, out_len.value)
+    return _unpack_segments(raw)
+
+
+def _segments_python(mask):
     """Long thin dark components, each reduced to its center line."""
     width, height = mask.size
     data = bytearray(mask.tobytes())
@@ -316,6 +451,80 @@ def _segments(mask):
         lo, hi = min(along) - 0.5, max(along) + 0.5
         out.append(_Segment((mx + ux * lo, my + uy * lo), (mx + ux * hi, my + uy * hi), thickness))
     return out
+
+
+def _segments(mask):
+    """Long thin dark components, each reduced to its center line."""
+    native = _native_segments(mask)
+    if native is not None:
+        return native
+    return _segments_python(mask)
+
+
+def _detect_segments(gray):
+    """Detect candidate marker bar segments from a grayscale detection image."""
+    lib = _native_pixscan_lib()
+    if lib is not None:
+        if gray.mode != "L":
+            gray = gray.convert("L")
+        width, height = gray.size
+        if width > 0 and height > 0:
+            radius = max(4, round(max(gray.size) / 60))
+            out_ptr = ctypes.c_void_p()
+            out_len = ctypes.c_size_t()
+            rc = lib.cutline_pixscan_detect_segments(
+                gray.tobytes(), width, height, radius, 28, ctypes.byref(out_ptr), ctypes.byref(out_len)
+            )
+            if rc == 0:
+                try:
+                    raw = ctypes.string_at(out_ptr.value, out_len.value) if out_ptr.value else b""
+                finally:
+                    if out_ptr.value:
+                        lib.cutline_core_free_buffer(out_ptr, out_len.value)
+                return _unpack_segments(raw)
+    return _segments(_dark_mask(gray))
+
+
+def _native_warp_perspective(photo, size, coefficients, resample=_RESAMPLE_BICUBIC):
+    lib = _native_pixscan_lib()
+    if lib is None or len(coefficients) != 8:
+        return None
+    from PIL import Image
+
+    if photo.mode != "RGB":
+        photo = photo.convert("RGB")
+    src_w, src_h = photo.size
+    dst_w, dst_h = size
+    if src_w <= 0 or src_h <= 0 or dst_w <= 0 or dst_h <= 0:
+        return None
+    coeffs_arr = (ctypes.c_double * 8)(*coefficients)
+    dst = (ctypes.c_uint8 * (dst_w * dst_h * 3))()
+    rc = lib.cutline_pixscan_warp_perspective(
+        photo.tobytes(),
+        src_w,
+        src_h,
+        dst,
+        dst_w,
+        dst_h,
+        coeffs_arr,
+        resample,
+        255,
+        255,
+        255,
+    )
+    if rc != 0:
+        return None
+    return Image.frombytes("RGB", size, dst)
+
+
+def _warp_perspective(photo, size, coefficients):
+    native = _native_warp_perspective(photo, size, coefficients, _RESAMPLE_BICUBIC)
+    if native is not None:
+        return native
+    from PIL import Image
+
+    return photo.transform(size, Image.Transform.PERSPECTIVE, coefficients,
+                           Image.Resampling.BICUBIC, fillcolor=(255, 255, 255))
 
 
 def _collinear(segment, line_point, line_direction, tolerance):
@@ -526,7 +735,7 @@ def scan(image, *, pixels_per_mm: float = 8.0) -> Scan:
     factor = min(1.0, DETECT_EDGE_PX / max(photo.size))
     small = photo.resize((max(1, round(photo.width * factor)), max(1, round(photo.height * factor))),
                          Image.Resampling.LANCZOS) if factor < 1 else photo
-    detected = [_gap_edges(members) for members in _group(_segments(_dark_mask(small.convert("L"))))]
+    detected = [_gap_edges(members) for members in _group(_detect_segments(small.convert("L")))]
     detected = [gaps for gaps in detected if len(gaps) >= 3]
     results = []
     for mat in MATS.values():
@@ -548,8 +757,7 @@ def scan(image, *, pixels_per_mm: float = 8.0) -> Scan:
     if abs(to_photo[2][2]) < 1e-12:
         raise PixScanError("The marker positions do not fix the photo's perspective.")
     coefficients = [value / to_photo[2][2] for row in to_photo for value in row][:8]
-    straight = photo.transform(size, Image.Transform.PERSPECTIVE, coefficients,
-                               Image.Resampling.BICUBIC, fillcolor=(255, 255, 255))
+    straight = _warp_perspective(photo, size, coefficients)
     return Scan(mat, straight, pixels_per_mm, rms, worst, points, lines)
 
 

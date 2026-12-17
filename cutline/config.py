@@ -257,6 +257,31 @@ def save_blade_kerf(blade: str, width_mm: float) -> pathlib.Path:
         return save_settings(data)
 
 
+def kerf_corners() -> tuple[str, float]:
+    from . import kerf
+    raw = load_settings()
+    join = raw.get("kerf_join")
+    if join not in kerf.JOINS:
+        join = kerf.DEFAULT_JOIN
+    limit = raw.get("kerf_limit")
+    if isinstance(limit, bool) or not isinstance(limit, (int, float)) or not math.isfinite(limit) or not (1.0 <= limit <= 100.0):
+        limit = kerf.DEFAULT_LIMIT
+    return join, float(limit)
+
+
+def save_kerf_corners(join: str, limit: float) -> pathlib.Path:
+    from . import kerf
+    if join not in kerf.JOINS:
+        raise ValueError(f"Unknown kerf corner style: {join!r}")
+    if isinstance(limit, bool) or not isinstance(limit, (int, float)) or not math.isfinite(limit) or not (1.0 <= limit <= 100.0):
+        raise ValueError(f"Kerf miter limit must be from 1 to 100, got {limit!r}")
+    with _SETTINGS_LOCK:
+        data = load_settings()
+        data["kerf_join"] = join
+        data["kerf_limit"] = round(float(limit), 2)
+        return save_settings(data)
+
+
 def template_dir() -> pathlib.Path:
     TEMPLATE_DIR.mkdir(parents=True, exist_ok=True)
     return TEMPLATE_DIR
@@ -301,6 +326,118 @@ def is_preset_tested(preset, tested: set[str] | frozenset[str] | None = None) ->
     known = tested_presets() if tested is None else tested
     name = getattr(preset, "name", preset)
     return isinstance(name, str) and name in known
+
+
+FAVORITE_PREFIX = "★ "
+
+
+def favorite_presets() -> set[str]:
+    """Return preset names pinned near the top of the material list."""
+    raw = load_settings().get("favorite_presets")
+    if not isinstance(raw, list):
+        return set()
+    return {item.strip() for item in raw if isinstance(item, str) and item.strip()}
+
+
+def set_preset_favorite(name: str, favorite: bool = True) -> pathlib.Path:
+    """Persist a preset name as a favorite (or clear it) in settings.json."""
+    cleaned = name.strip() if isinstance(name, str) else ""
+    with _SETTINGS_LOCK:
+        current = favorite_presets()
+        if cleaned:
+            if favorite:
+                current.add(cleaned)
+            else:
+                current.discard(cleaned)
+        data = load_settings()
+        if current:
+            data["favorite_presets"] = sorted(current)
+        else:
+            data.pop("favorite_presets", None)
+        return save_settings(data)
+
+
+def ordered_preset_choices(names, favorites: set[str] | frozenset[str] | None = None) -> list[tuple[str, str]]:
+    """Return (preset_name, display_label) pairs: STARTING_NAME first, then
+    favorited presets alphabetically, then remaining presets alphabetically."""
+    pinned = favorite_presets() if favorites is None else favorites
+    ordered = sorted(
+        set(names),
+        key=lambda name: (name != STARTING_NAME, name not in pinned, name.lower(), name),
+    )
+    return [(name, f"{FAVORITE_PREFIX}{name}" if name in pinned else name) for name in ordered]
+
+
+def estimate_cut_job(job) -> tuple[int, float, int] | None:
+    """Return (path_count, total_meters, rough_seconds) for a built Job without
+    modifying the job or stream. Returns None when there are no paths to cut."""
+    if job is None:
+        return None
+    paths = getattr(job, "paths", ())
+    if not paths:
+        return None
+    action_groups = getattr(job, "action_groups", ())
+    groups = ([(group.settings, group.paths) for group in action_groups]
+              if action_groups else [(job.settings, paths)])
+    origin = job.marks.origin_mm if getattr(job, "registration", False) and getattr(job, "marks", None) else (0.0, 0.0)
+    pos = (float(origin[0]), float(origin[1]))
+    total_cut_mm = 0.0
+    total_travel_mm = 0.0
+    total_seconds = 0.0
+    # Silhouette speed indices are unitless; ~10 mm/s per step and ~150 mm/s
+    # pen-up rapid travel give a consistent rough estimate for the UI.
+    travel_mm_per_s = 150.0
+    pen_overhead_s = 0.25
+    for settings, group_paths in groups:
+        passes = max(0, int(getattr(settings, "passes", 1) or 0))
+        if passes <= 0 or not group_paths:
+            continue
+        pass_cut_mm = sum(path.length_mm() for path in group_paths)
+        group_travel_mm = 0.0
+        group_moves = 0
+        for _ in range(passes):
+            for path in group_paths:
+                pts = getattr(path, "points", ())
+                if not pts:
+                    continue
+                start_pt = pts[0]
+                end_pt = pts[0] if getattr(path, "closed", False) else pts[-1]
+                group_travel_mm += math.dist(pos, start_pt)
+                pos = end_pt
+                group_moves += 1
+        total_cut_mm += pass_cut_mm * passes
+        total_travel_mm += group_travel_mm
+        speed_idx = max(1, int(getattr(settings, "speed", 5) or 5))
+        light_passes = min(passes, max(0, int(getattr(settings, "light_passes", 0) or 0)))
+        full_passes = passes - light_passes
+        light_speed = max(1, int(getattr(settings, "light_speed", None) or speed_idx))
+        cut_time_s = (
+            (pass_cut_mm * light_passes) / (light_speed * 10.0)
+            + (pass_cut_mm * full_passes) / (speed_idx * 10.0)
+        )
+        total_seconds += cut_time_s + (group_travel_mm / travel_mm_per_s) + (group_moves * pen_overhead_s)
+    total_mm = total_cut_mm + total_travel_mm
+    if total_mm <= 0.0:
+        return None
+    return len(paths), total_mm / 1000.0, max(1, int(round(total_seconds)))
+
+
+def format_cut_estimate(job, *, include_paths: bool = False) -> str:
+    """Format a concise read-only travel and duration estimate for Send."""
+    est = estimate_cut_job(job)
+    if est is None:
+        return ""
+    path_count, total_m, seconds = est
+    dist = f"{total_m:.1f} m" if total_m >= 0.1 else f"{total_m:.2f} m"
+    if seconds < 60:
+        duration = f"~{seconds} s"
+    else:
+        minutes, rem = divmod(seconds, 60)
+        duration = f"~{minutes} min" if rem == 0 else f"~{minutes}m {rem}s"
+    if include_paths:
+        paths_label = f"{path_count} {'path' if path_count == 1 else 'paths'}"
+        return f"{paths_label} · {dist} · {duration}"
+    return f"{dist} · {duration}"
 
 
 def known_wireless_cutters() -> set[tuple[str, str]]:

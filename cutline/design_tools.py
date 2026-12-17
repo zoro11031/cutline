@@ -170,6 +170,46 @@ COMMAND_ICONS = {
     "info": Tool("Information", "", "", **_icon("info")),
 }
 
+# Right-edge inspector panel icons, shared by Qt and GTK.
+PANEL_ICONS = {
+    "properties": Tool("Properties", "", "Cut, line, fill, text, and image properties for the selection.",
+                       (((4, 7), (20, 7)), ((8, 5), (8, 9)),
+                        ((4, 12), (20, 12)), ((15, 10), (15, 14)),
+                        ((4, 17), (20, 17)), ((10, 15), (10, 19)))),
+    "page": Tool("Page Setup", "", "Page size, cutting mat, and registration marks.",
+                 (((6, 3), (14, 3), (18, 7), (18, 21), (6, 21), (6, 3)),
+                  ((14, 3), (14, 7), (18, 7)),
+                  ((9, 11), (11, 11)), ((9, 11), (9, 13)),
+                  ((15, 17), (13, 17)), ((15, 17), (15, 15)))),
+    "transform": Tool("Transform", "", "Position, dimensions, rotate, scale, and shear.",
+                      (((6, 6), (18, 6), (18, 18), (6, 18), (6, 6)),
+                       ((3, 3), (6, 3), (6, 6), (3, 6), (3, 3)),
+                       ((18, 3), (21, 3), (21, 6), (18, 6), (18, 3)),
+                       ((3, 18), (6, 18), (6, 21), (3, 21), (3, 18)),
+                       ((18, 18), (21, 18), (21, 21), (18, 21), (18, 18)))),
+    "offset": Tool("Offset", "", "Create an outer or internal offset around selected shapes.",
+                   (((7, 7), (17, 7), (17, 17), (7, 17), (7, 7)),
+                    ((3.5, 3.5), (20.5, 3.5), (20.5, 20.5), (3.5, 20.5), (3.5, 3.5)))),
+    "replicate": Tool("Replicate", "", "Duplicate in rows, columns, presets, or along a path.",
+                      (((4, 4), (10, 4), (10, 10), (4, 10), (4, 4)),
+                       ((14, 4), (20, 4), (20, 10), (14, 10), (14, 4)),
+                       ((4, 14), (10, 14), (10, 20), (4, 20), (4, 14)),
+                       ((14, 14), (20, 14), (20, 20), (14, 20), (14, 14)))),
+    "modify": Tool("Path Operations", "", "Weld, subtract, intersect, divide, crop, compound, and detach lines.",
+                   (((4, 4), (14, 4), (14, 14), (4, 14), (4, 4)),
+                    ((10, 10), (20, 10), (20, 20), (10, 20), (10, 10)))),
+    "trace": Tool("Trace", "", "Trace cut lines around a placed image.", COMMAND_ICONS["trace"].strokes),
+    "nesting": Tool("Nest", "", "Pack selected shapes tightly to save material.",
+                    (((3, 4), (21, 4), (21, 20), (3, 20), (3, 4)),
+                     ((5, 6), (12, 6), (12, 13), (5, 13), (5, 6)),
+                     ((14, 6), (19, 6), (19, 11), (14, 11), (14, 6)),
+                     ((14, 13), (19, 13), (19, 18), (14, 18), (14, 13)),
+                     ((5, 15), (12, 15), (12, 18), (5, 18), (5, 15)))),
+    "grid": Tool("Grid and Guides", "", "Grid spacing, style, snapping, rulers, and borders.",
+                 COMMAND_ICONS["grid"].strokes),
+}
+PANEL_ORDER = ("properties", "page", "transform", "offset", "replicate", "modify", "trace", "nesting", "grid")
+
 def _tool(name):
     return TOOLS[TOOL_NAMES.index(name)]
 

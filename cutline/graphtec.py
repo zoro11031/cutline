@@ -29,11 +29,14 @@ inspected; `plan()` keeps the reads, which is what actually gets run.
 
 from __future__ import annotations
 
+import array
+import ctypes
 import dataclasses
+import itertools
 import math
 import typing
 
-from . import toolpath
+from . import _native, toolpath
 from .geometry import UnknownName
 
 # --------------------------------------------------------------------------
@@ -90,6 +93,86 @@ def frame(commands) -> bytes:
     if isinstance(commands, (str, bytes)):
         commands = [commands]
     return b"".join((c.encode() if isinstance(c, str) else c) + CMD_ETX for c in commands)
+
+
+_U32_TYPECODE = next((c for c in ("I", "L") if array.array(c).itemsize == 4), None)
+_native_lib_cache: ctypes.CDLL | None = None
+_native_encode_fn = None
+_native_free_fn = None
+
+
+def _native_encoder():
+    global _native_lib_cache, _native_encode_fn, _native_free_fn
+    lib = _native.load()
+    if lib is None:
+        return None, None
+    if lib is not _native_lib_cache:
+        try:
+            encode_fn = lib.cutline_core_encode_gpgl_paths
+            free_fn = lib.cutline_core_free_buffer
+        except AttributeError:
+            return None, None
+        encode_fn.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_size_t,
+            ctypes.c_void_p,
+            ctypes.c_size_t,
+            ctypes.c_double,
+            ctypes.c_double,
+            ctypes.POINTER(ctypes.c_void_p),
+            ctypes.POINTER(ctypes.c_size_t),
+        ]
+        encode_fn.restype = ctypes.c_int32
+        _native_lib_cache = lib
+        _native_encode_fn = encode_fn
+        _native_free_fn = free_fn
+    return _native_encode_fn, _native_free_fn
+
+
+def _encode_paths_native(scheduled, ox: float, oy: float) -> bytes | None:
+    encode_fn, free_fn = _native_encoder()
+    if encode_fn is None or _U32_TYPECODE is None:
+        return None
+    if not scheduled:
+        return b""
+
+    lens = array.array(_U32_TYPECODE)
+    coords = array.array("d")
+    try:
+        for _, points in scheduled:
+            n = len(points)
+            if n == 0 or n > 0xFFFFFFFF:
+                return None
+            lens.append(n)
+            coords.extend(itertools.chain.from_iterable(points))
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+    n_points = len(coords) // 2
+    out_ptr = ctypes.c_void_p()
+    out_len = ctypes.c_size_t()
+    rc = encode_fn(
+        coords.buffer_info()[0] if n_points else 0,
+        n_points,
+        lens.buffer_info()[0],
+        len(lens),
+        float(ox),
+        float(oy),
+        ctypes.byref(out_ptr),
+        ctypes.byref(out_len),
+    )
+    if rc != 0:
+        if out_ptr.value:
+            free_fn(out_ptr, out_len)
+        return None
+    if out_len.value == 0:
+        if out_ptr.value:
+            free_fn(out_ptr, out_len)
+        return b""
+    try:
+        return ctypes.string_at(out_ptr.value, out_len.value)
+    finally:
+        free_fn(out_ptr, out_len)
 
 
 # --------------------------------------------------------------------------
@@ -841,6 +924,18 @@ class CutJob:
             cmds.extend(draw_mm(x - ox, y - oy) for x, y in points[1:])
         return cmds
 
+    def _path_stream(self, paths, settings: CutSettings | None = None) -> bytes:
+        """ETX-framed M/D command bytes for `paths`, using the native encoder when available."""
+        if type(self)._path_commands is _DEFAULT_PATH_COMMANDS and "_path_commands" not in self.__dict__:
+            ox, oy = self.origin_mm if self.registration else (0.0, 0.0)
+            dx, dy = self.plot_shift_mm
+            ox, oy = ox - dx, oy - dy
+            scheduled = toolpath.schedule(paths, settings or self.settings, (ox, oy))
+            encoded = _encode_paths_native(scheduled, ox, oy)
+            if encoded is not None:
+                return encoded
+        return frame(self._path_commands(paths, settings))
+
     def _trailer_commands(self, paths) -> tuple[str, ...]:
         """Move the head to the chosen position after the cut."""
         if self.end_position == "start":
@@ -933,7 +1028,7 @@ class CutJob:
     def plan(self, paths) -> list[Step]:
         steps = self._registered_setup(self.settings)
         steps.extend(self._legacy_cut_window())
-        steps.append(Step("write", frame(self._path_commands(paths)),
+        steps.append(Step("write", self._path_stream(paths),
                           note="cut paths", pace=True))
         steps.append(Step("write", frame(self._trailer_commands(paths)),
                           note="park the head"))
@@ -971,7 +1066,7 @@ class CutJob:
                                     + (f", depth {s.depth}"
                                        if s.depth is not None else ""))))
             steps.append(Step("write",
-                              frame(self._path_commands(paths, s)),
+                              self._path_stream(paths, s),
                               note=f"{len(paths)} path(s)", pace=True, wait_ready=wait_between))
             all_paths.extend(paths)
             if index in pause_after and index < len(groups) - 1:
@@ -985,3 +1080,5 @@ class CutJob:
         return b"".join(s.data for s in self.plan(paths)
                         if s.kind == "write")
 
+
+_DEFAULT_PATH_COMMANDS = CutJob._path_commands
