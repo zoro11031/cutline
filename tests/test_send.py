@@ -729,12 +729,15 @@ class TestCutStartShift(unittest.TestCase):
         self.assertEqual(squares.stream, testcut.build(plain.device, plain.settings, registration=True).stream)
         self.assertEqual(corner.job.stream, corner_test.build(plain).job.stream)
         self.assertEqual(calibration_cut.stream, calibration.build_calibration_job(215.9, 279.4).stream)
-        for quiet in (saved, manual, corner.job, calibration_cut):
-            self.assertEqual((quiet.start_shift_mm, quiet.start_offset_mm, quiet.min_start_y_mm),
+        unused = "Cut start offset and Minimum start height are not used: this cut is measured from its marks."
+        for scanned in (saved, manual, corner.job, calibration_cut):
+            self.assertEqual((scanned.start_shift_mm, scanned.start_offset_mm, scanned.min_start_y_mm),
                              ((0.0, 0.0), (0.0, 0.0), 0.0))
-            self.assertFalse([line for line in quiet.warnings
-                              if "Cut start offset" in line or "Minimum start height" in line])
-        self.assertEqual((squares.start_shift_mm, squares.notes), ((0.0, 0.0), ()))
+        for scanned in (saved, manual, calibration_cut):
+            self.assertEqual(scanned.warnings.count(unused), 1)
+        # The corner test explicitly inherits the registered job's zero values.
+        self.assertNotIn(unused, corner.job.warnings)
+        self.assertEqual((squares.start_shift_mm, squares.notes), ((0.0, 0.0), (unused,)))
         # The cutter's job itself leaves a registered cut where its marks put it, whatever it is handed.
         from cutline import template
         square = [template.CutPath(((20, 20), (30, 20), (30, 30), (20, 30)), True)]
@@ -745,7 +748,6 @@ class TestCutStartShift(unittest.TestCase):
             graphtec.CutJob(plain.device, plain.settings, registration=False, start_shift_mm=(3, 5), **marks).stream(square),
             graphtec.CutJob(plain.device, plain.settings, registration=False, **marks).stream(square))
         # Given for this one cut, they are said to be unused, and one that could never be used is refused.
-        unused = "Cut start offset and Minimum start height are not used: this cut is measured from its marks."
         self.assertEqual(given.start_shift_mm, (0.0, 0.0))
         self.assertIn(unused, given.warnings)
         self.assertEqual(testcut.build(plain.device, plain.settings, registration=True,

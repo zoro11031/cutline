@@ -475,7 +475,7 @@ def start_shift_errors(device: "Device", mat: str, sheet_size_mm: tuple[float, f
     where the sheet lies, so the sheet's end moves with it; what Minimum start height adds moves the
     job within the sheet, and a job it pushes off the end is refused. The far edges of the cutting
     area are the mat's and the cutter's own."""
-    if not any(shift_mm):
+    if not any(shift_mm) and not any(start_offset_mm):
         return []
     width = min(device.width_mm, MATS[mat][1]) if mat in MATS else device.width_mm
     length = MATS[mat][2] if mat in MATS else device.length_mm
@@ -486,10 +486,10 @@ def start_shift_errors(device: "Device", mat: str, sheet_size_mm: tuple[float, f
         out.append("Cut start offset moves the cuts past the top or left edge of the cutting area "
                    f"(to {left:.1f} mm across, {top:.1f} mm down). Raise it.")
     on_sheet = bottom - start_offset_mm[1]
-    if (shift_mm[1] > start_offset_mm[1] and on_sheet > sheet_size_mm[1] + 0.05
-            and box_mm[3] <= sheet_size_mm[1] + 0.05):
+    if shift_mm[1] > start_offset_mm[1] and on_sheet > sheet_size_mm[1] + 0.05:
+        advice = "Move the design up." if box_mm[3] > sheet_size_mm[1] + 0.05 else "Lower it or move the design up."
         out.append(f"Minimum start height moves the cuts past the end of the sheet (to {on_sheet:.1f} mm "
-                   f"down a sheet {sheet_size_mm[1]:g} mm long). Lower it or move the design up.")
+                   f"down a sheet {sheet_size_mm[1]:g} mm long). {advice}")
     if right > width + 0.05 or bottom > length + 0.05:
         out.append("Moved by Cut start offset and Minimum start height, the cuts reach "
                    f"{right:.1f} mm across and {bottom:.1f} mm down; the cutting area ends at "

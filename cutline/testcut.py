@@ -35,7 +35,7 @@ import math
 from . import config, graphtec, template, toolpath, verify
 from .geometry import Rect
 from .graphtec import CutSettings
-from .job import cutting_mat_errors
+from .job import cutting_mat_errors, unused_start_notes
 
 # A square big enough to judge an edge on, small enough that a sheet holds a
 # useful number of them.
@@ -351,10 +351,7 @@ def build(device: graphtec.Device, base: CutSettings, forces=None,
     # would start above the minimum.
     start_offset, start_shift, notes = (0.0, 0.0), (0.0, 0.0), ()
     if mk is not None:
-        if (start_offset_mm is not None and any(start_offset_mm)) or min_start_y_mm:
-            graphtec.start_shift_mm(0.0, start_offset_mm or (0.0, 0.0), min_start_y_mm or 0.0)
-            notes = ("Cut start offset and Minimum start height are not used: this cut is measured from "
-                     "its marks.",)
+        notes = unused_start_notes(start_offset_mm, min_start_y_mm)
     elif cells:
         asked_offset = config.start_offset() if start_offset_mm is None else start_offset_mm
         min_start_y = float(config.min_start_y() if min_start_y_mm is None else min_start_y_mm)
@@ -384,6 +381,8 @@ def build(device: graphtec.Device, base: CutSettings, forces=None,
     _check_geometry(stream, groups, device, plot_origin, (width, height), start_offset)
     if mk is not None:
         _check_scan_start(stream, job, origin, job.scan_offset_mm)
+    elif missed := verify.start_guard_failures(device, mat):
+        raise ValueError(f"Verification is not trustworthy - {missed[0]}")
 
     return TestSheet(cells=tuple(cells), device=device, size_mm=size_mm,
                      registration=registration, stream=stream, steps=steps, shape=shape,

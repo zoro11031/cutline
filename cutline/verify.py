@@ -676,6 +676,7 @@ IMPORTED_PROBES = (
     ("group blade settings", _corrupt_group_force),
     ("scheduled path geometry", _corrupt_imported_vertex),
     ("cutting mat setup", _drop_mat_setup),
+    ("legacy cut window", lambda stream: _corrupt_last_setting(stream, b"Z")),
     ("no scan commands sent", _inject_scan_command),
     ("return to start", _corrupt_return_to_start),
     ("point overcut", _corrupt_segment_overcut),
@@ -687,6 +688,41 @@ def applicable_probes(rows):
     labels = {row.label for row in rows}
     return [(label, corrupt) for label, corrupt in PROBES + IMPORTED_PROBES
             if label in labels]
+
+
+def start_guard_probes(device, mat: str):
+    """Probe pre-plot limits: bytes alone cannot say why a path was moved.
+
+    On a small test sheet each bad box violates just one limit, so another
+    refusal cannot stand in for the one under test. Nothing is sent.
+    """
+    def shifted(offset, shift, right=10, bottom=10):
+        return graphtec.start_shift_errors(device, mat, (20, 20), (1, 1, right, bottom), offset, shift)
+
+    return (
+        ("near edge", lambda: shifted((-2, 0), (-2, 0))),
+        ("far edge", lambda: shifted((1, 0), (1, 0), right=device.width_mm)),
+        ("sheet end", lambda: shifted((0, 0), (0, 1), bottom=20)),
+        ("existing overrun", lambda: shifted((0, 0), (0, 1), bottom=21)),
+        ("fixed start height", lambda: graphtec.start_height_errors(1, (0, 1), 3)),
+    )
+
+
+def start_guard_failures(device, mat: str) -> list[str]:
+    # Leave room for the probe sheet and its 2 mm overrun even on a smaller custom device.
+    device = dataclasses.replace(device, width_mm=max(22, device.width_mm), length_mm=max(22, device.length_mm))
+
+    def control():
+        return (graphtec.start_shift_errors(device, mat, (20, 20), (1, 1, 10, 10), (0, 1), (0, 1))
+                or graphtec.start_height_errors(1, (0, 1), 2))
+
+    if control():
+        return ["cut start: a valid start was refused before the probes"]
+    missed = [f"{label}: an unsafe cut start was accepted"
+              for label, probe in start_guard_probes(device, mat) if not probe()]
+    if control():
+        missed.append("cut start: a valid start was refused after the probes")
+    return missed
 
 
 def liveness_failures(stream: bytes, *args, **kwargs) -> list[str]:
@@ -943,6 +979,14 @@ def expectations_met(stream: bytes, grid: Grid, mk, settings, device,
             found = tuple(d.commands[:len(mat_setup)])
             row("cutting mat setup", " ".join(mat_setup), " ".join(found),
                 found == mat_setup)
+        if not device.cameo3_on:
+            # The offset moves the whole sheet; the minimum only moves paths within it.
+            width = graphtec.su(grid.sheet_w_mm + start_offset_mm[0])
+            length = graphtec.su(grid.sheet_h_mm + start_offset_mm[1])
+            window = f"Z{length},{width}"
+            windows = [cmd for cmd in d.commands if cmd.startswith("Z")]
+            row("legacy cut window", window, " ".join(windows) or "missing",
+                windows == [window] and window in d.commands[:first_motion])
     else:
         row("registration preamble", "present",
             "present" if d.preamble_present else "missing",

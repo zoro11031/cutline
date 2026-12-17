@@ -61,7 +61,7 @@ class Job:
     # How far the operator moved the start of the mark scan: (right, down) in mm.
     scan_offset_mm: tuple[float, float] = (0.0, 0.0)
     # How far a cut without a mark scan was moved: (right, down) in mm, from Cut start offset and
-    # Minimum start height. Not part of offset_mm, which is the calibration the preview draws.
+    # Minimum start height. Separate from the blade calibration in offset_mm.
     start_shift_mm: tuple[float, float] = (0.0, 0.0)
     # The two it came from. The offset says where the sheet lies; the rest of the move is the minimum's.
     start_offset_mm: tuple[float, float] = (0.0, 0.0)
@@ -73,6 +73,11 @@ class Job:
     action_groups: tuple[actions.CutGroup, ...] = ()
 
     # ---- reporting ---------------------------------------------------
+    @property
+    def preview_offset_mm(self) -> tuple[float, float]:
+        """Where to draw the design paths. Decoded Tool Path moves already include both shifts."""
+        return (self.offset_mm[0] + self.start_shift_mm[0], self.offset_mm[1] + self.start_shift_mm[1])
+
     @property
     def blocked(self) -> list[str]:
         """Everything that must stop this job being sent."""
@@ -206,6 +211,16 @@ class Job:
                          if self.skip else "")),
             ("Stream", f"{len(self.stream):,} bytes"),
         ]
+
+
+def unused_start_notes(start_offset_mm, min_start_y_mm) -> tuple[str, ...]:
+    """A registered job ignores both start settings, including saved ones."""
+    offset = config.start_offset() if start_offset_mm is None else start_offset_mm
+    minimum = config.min_start_y() if min_start_y_mm is None else min_start_y_mm
+    graphtec.start_shift_mm(0.0, offset, minimum)  # Validate explicit settings even when unused.
+    if any(offset) or minimum:
+        return ("Cut start offset and Minimum start height are not used: this cut is measured from its marks.",)
+    return ()
 
 
 _USE_PRESET_DEPTH = object()
@@ -482,10 +497,7 @@ def build(sheet: str = config.DEFAULT_SHEET,
     points = [point for path in ([p for group in groups for p in group.paths] if groups else paths)
               for point in path.points]
     if registration:
-        if (start_offset_mm is not None and any(start_offset_mm)) or min_start_y_mm:
-            graphtec.start_shift_mm(0.0, start_offset_mm or (0.0, 0.0), min_start_y_mm or 0.0)
-            warnings.append("Cut start offset and Minimum start height are not used: this cut is measured "
-                            "from its marks.")
+        warnings.extend(unused_start_notes(start_offset_mm, min_start_y_mm))
     elif points:
         asked_offset = config.start_offset() if start_offset_mm is None else start_offset_mm
         min_start_y = float(config.min_start_y() if min_start_y_mm is None else min_start_y_mm)
@@ -559,6 +571,8 @@ def build(sheet: str = config.DEFAULT_SHEET,
     # the table above.
     liveness = verify.liveness_failures(
         stream, grid, mk, cut, device, verify_mode, **check_options)
+    if not registration:
+        liveness.extend(verify.start_guard_failures(device, mat))
 
     if grid.sheet_w_mm > device.width_mm:
         warnings.append(

@@ -52,6 +52,34 @@ class TestStartShiftGuard(unittest.TestCase):
     """A cut without a mark scan that Cut start offset or Minimum start height moves past an edge."""
     options = dict(registration=False, offset_mm=(0, 0), mat="cameo-12x12")
 
+    def test_legacy_cut_window_must_match_the_shifted_sheet(self):
+        from cutline import verify
+        options = dict(self.options, mat="auto")
+        moved = job_mod.build(cutter="Silhouette Cameo 2", start_offset_mm=(3, 5), min_start_y_mm=25,
+                              **options)
+        self.assertEqual(moved.blocked, [])
+        window = b"Z4418,5648\x03"
+        self.assertIn(window, moved.stream)
+        missing = moved.stream.replace(window, b"")
+        late = missing.replace(b"\x03D", b"\x03" + window + b"D", 1)
+        for broken in (missing, late, moved.stream.replace(window, window * 2),
+                       moved.stream.replace(window, b"Z4318,5588\x03")):
+            with self.subTest(window=broken.find(window)):
+                _, rows = verify.expectations_met(broken, moved.grid, moved.marks, moved.settings, moved.device,
+                                                  start_offset_mm=moved.start_offset_mm,
+                                                  start_shift_mm=moved.start_shift_mm, **options)
+                self.assertEqual([r.label for r in rows if not r.ok], ["legacy cut window"])
+
+    def test_scanning_warns_only_for_nonzero_start_settings_after_job_overrides(self):
+        from cutline import config
+        unused = "Cut start offset and Minimum start height are not used: this cut is measured from its marks."
+        with mock.patch.object(config, "start_offset", return_value=(5, 0)), \
+                mock.patch.object(config, "min_start_y", return_value=20):
+            self.assertIn(unused, job_mod.build(start_offset_mm=(0, 0)).warnings)
+            self.assertIn(unused, job_mod.build(min_start_y_mm=0).warnings)
+            self.assertNotIn(unused, job_mod.build(start_offset_mm=(0, 0), min_start_y_mm=0).warnings)
+        self.assertNotIn(unused, job_mod.build().warnings)
+
     def test_a_job_moved_past_an_edge_of_the_cutting_area_is_not_sent(self):
         inside = job_mod.build(start_offset_mm=(20, 20), min_start_y_mm=50, **self.options)
         self.assertEqual(inside.blocked, [])
@@ -85,7 +113,7 @@ class TestStartShiftGuard(unittest.TestCase):
                                 off_the_end.blocked)
                 self.assertEqual(job_mod.build(start_offset_mm=(0, 40), **dict(self.options, mat=mat)).blocked, [])
 
-    def test_the_end_of_sheet_refusal_is_only_for_what_the_minimum_did(self):
+    def test_the_minimum_cannot_move_a_cut_further_past_the_end_of_the_sheet(self):
         device = graphtec.device_by_name("Silhouette Cameo 4")
         sheet = (215.9, 279.4)
 
@@ -96,8 +124,23 @@ class TestStartShiftGuard(unittest.TestCase):
         self.assertEqual(said(270, (0, 0), (0, 10)), ["Minimum start height moves the cuts past the end of the sheet"])
         self.assertEqual(said(270, (0, 5), (0, 9.4)), [])
         self.assertEqual(said(270, (0, 10), (0, 10)), [], "an offset moves the sheet's end with the cuts")
-        # A design already past the end is not the minimum's doing: lowering it would not help.
-        self.assertEqual(said(300, (0, 0), (0, 10)), [])
+        self.assertEqual(said(300, (0, 0), (0, 10)), ["Minimum start height moves the cuts past the end of the sheet"])
+        # The minimum can cancel a negative offset, moving the cut within its sheet even at zero net shift.
+        self.assertEqual(said(270, (0, -10), (0, 0)), ["Minimum start height moves the cuts past the end of the sheet"])
+
+    def test_import_at_sheet_end_is_checked_before_rounding_to_cutter_units(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "edge.svg"
+            path.write_text('<svg xmlns="http://www.w3.org/2000/svg" width="279.4mm" height="215.9mm" '
+                            'viewBox="0 0 279.4 215.9"><path d="M45,10 L45,215.9"/></svg>')
+            design = importer.load(path)
+        # Calibration already puts the endpoint at 215.96. Adding 0.01 rounds to the same 215.95 on
+        # the wire, inside the decoded check's tolerance, but the design has moved further off the sheet.
+        options = dict(self.options, imported=design, offset_mm=(0, 0.06))
+        self.assertEqual(job_mod.build(min_start_y_mm=10, **options).blocked, [])
+        moved = job_mod.build(min_start_y_mm=10.07, **options)
+        self.assertTrue(any(line.startswith("Minimum start height moves the cuts past the end of the sheet")
+                            for line in moved.blocked), moved.blocked)
 
     def test_a_cut_that_keeps_its_place_is_refused_above_the_minimum_and_not_moved(self):
         from cutline import testcut
@@ -1082,6 +1125,32 @@ class TestVerifierLiveness(unittest.TestCase):
         j.liveness_failures = ["blade force: still passed"]
         self.assertTrue(j.blocked)
         self.assertIn("not trustworthy", j.blocked[0])
+
+    def test_a_blind_cut_start_guard_blocks_unregistered_jobs_and_samples(self):
+        from cutline import cli, testcut
+        options = dict(registration=False, start_offset_mm=(3, 5), min_start_y_mm=25)
+        healthy = job_mod.build(**options)
+        self.assertEqual(healthy.blocked, [])
+        # The controls must not make a valid cut depend on room for a larger probe sheet.
+        small = dataclasses.replace(healthy.device, width_mm=10, length_mm=10)
+        sample = testcut.build(small, healthy.settings, sheet_w_mm=10, sheet_h_mm=10, size_mm=4,
+                               margin_mm=2, start_offset_mm=(1, 1))
+        self.assertEqual(sample.start_shift_mm, (1, 1))
+        for guard, labels in (("start_shift_errors", ["near edge", "far edge", "sheet end", "existing overrun"]),
+                              ("start_height_errors", ["fixed start height"])):
+            with self.subTest(guard=guard), mock.patch.object(graphtec, guard, return_value=[]):
+                blind = job_mod.build(**options)
+                self.assertEqual([failure.split(":")[0] for failure in blind.liveness_failures], labels)
+                self.assertIn("not trustworthy", blind.blocked[0])
+                # The CLI must count pre-plot probes alongside the stream probes, not just their failures.
+                total = len(self.verify.applicable_probes(blind.rows)) + 5
+                with mock.patch.object(cli, "say") as output:
+                    cli.show_checks(blind)
+                lines = [call.args[0] for call in output.call_args_list if call.args]
+                self.assertIn(f"{total - len(labels)}/{total} probes caught", "\n".join(lines))
+                with self.assertRaisesRegex(ValueError, "not trustworthy"):
+                    testcut.build(healthy.device, healthy.settings, **options)
+                self.assertEqual(job_mod.build(registration=True).blocked, [])
 
     def test_an_unregistered_job_verifies_and_probes_cleanly(self):
         """`--no-registration` used to be unsendable.

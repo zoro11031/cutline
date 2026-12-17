@@ -195,6 +195,13 @@ CASES += (
 )
 
 CASES += tuple(
+    (verify, "expectations_met", _force_verification_row("legacy cut window", allowed),
+     f"legacy cut window always {'allows' if allowed else 'refuses'}",
+     ["tests.test_guards.TestStartShiftGuard.test_legacy_cut_window_must_match_the_shifted_sheet"])
+    for allowed in (True, False)
+)
+
+CASES += tuple(
     (verify, "expectations_met", _force_verification_row("cuts inside the sheet", allowed),
      f"cuts inside the sheet, moved by a start shift, always {'allows' if allowed else 'refuses'}",
      ["tests.test_send.TestCutStartShift.test_the_sheet_check_follows_the_move_and_never_passes_the_cutters_corner"])

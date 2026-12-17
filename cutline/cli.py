@@ -87,6 +87,8 @@ def show_checks(j):
         say(f"  [{mark}] {r.label:26} {r.got}", style=style)
     live = not j.liveness_failures
     probe_count = len(verify.applicable_probes(j.rows))
+    if not j.registration:
+        probe_count += len(verify.start_guard_probes(j.device, j.mat))
     say(f"  [{'ok  ' if live else 'FAIL'}] {'checks proven live':26} "
         f"{max(0, probe_count - len(j.liveness_failures))}/{probe_count}"
         f" probes caught",
