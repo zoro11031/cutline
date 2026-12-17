@@ -96,6 +96,16 @@ def frame(commands) -> bytes:
 
 _U32_TYPECODE = next((c for c in ("I", "L") if array.array(c).itemsize == 4), None)
 _native_lib_cache: ctypes.CDLL | None = None
+# Status 2 means a coordinate is not finite or does not fit in Silhouette
+# units; the Python encoder then raises its own error for that input.
+_ENCODE_INVALID = 2
+_ENCODE_STATUS = {
+    1: "a required pointer was null",
+    2: "a coordinate is not finite or is out of range",
+    3: "a size or count overflowed",
+    4: "the input exceeds a size limit",
+    5: "the native library hit an internal error",
+}
 _native_encode_fn = None
 _native_free_fn = None
 
@@ -163,7 +173,9 @@ def _encode_paths_native(scheduled, ox: float, oy: float) -> bytes | None:
     if rc != 0:
         if out_ptr.value:
             free_fn(out_ptr, out_len)
-        return None
+        if rc == _ENCODE_INVALID:
+            return None
+        _native.raise_status("Encoding the cut paths", rc, _ENCODE_STATUS)
     if out_len.value == 0:
         if out_ptr.value:
             free_fn(out_ptr, out_len)

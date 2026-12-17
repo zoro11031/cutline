@@ -503,6 +503,13 @@ def centered_layout(sheet_name: str = "Letter", portrait: bool = False,
 # Minimum vertex count where ctypes marshaling pays off over a Python loop.
 _NATIVE_POINT_THRESHOLD = 32
 
+# The geometry entry points return 0 (or -1 for point_in_polygon) on a null
+# pointer, a count mismatch, or a caught panic.
+_GEOMETRY_STATUS = {
+    0: "the native library rejected the input",
+    -1: "the native library hit an internal error",
+}
+
 _bound_lib: object | None = None
 _bound_ok: bool = False
 
@@ -558,7 +565,7 @@ def _native_geometry() -> ctypes.CDLL | None:
             lib.cutline_geom_bounds.restype = ctypes.c_int32
 
             lib.cutline_geom_batch_bounds.argtypes = [
-                c_dptr, c_u32ptr, ctypes.c_size_t, c_dptr,
+                c_dptr, ctypes.c_size_t, c_u32ptr, ctypes.c_size_t, c_dptr,
             ]
             lib.cutline_geom_batch_bounds.restype = ctypes.c_int32
 
@@ -673,8 +680,11 @@ def point_in_polygon(point, polygon) -> bool:
         lib = _native_geometry()
         if lib is not None:
             flat = _pack_points(poly, n)
-            return bool(lib.cutline_geom_point_in_polygon(
-                float(point[0]), float(point[1]), _double_ptr(flat), n))
+            inside = lib.cutline_geom_point_in_polygon(
+                float(point[0]), float(point[1]), _double_ptr(flat), n)
+            if inside < 0:
+                _native.raise_status("Point in polygon", inside, _GEOMETRY_STATUS)
+            return bool(inside)
     return _py_point_in_polygon(point, poly)
 
 
@@ -708,9 +718,10 @@ def points_in_polygon(points, polygon) -> tuple[bool, ...]:
             q_flat = _pack_points(queries, n_q)
             p_flat = _pack_points(poly, n_p)
             out = (ctypes.c_uint8 * n_q)()
-            if lib.cutline_geom_points_in_polygon(
+            if not lib.cutline_geom_points_in_polygon(
                     _double_ptr(q_flat), n_q, _double_ptr(p_flat), n_p, out):
-                return tuple(bool(v) for v in out)
+                _native.raise_status("Points in polygon", 0, _GEOMETRY_STATUS)
+            return tuple(bool(v) for v in out)
     return _py_points_in_polygon(queries, poly)
 
 
@@ -838,8 +849,9 @@ def simplify_polyline(
             count = int(lib.cutline_geom_simplify_polyline(
                 _double_ptr(flat), n, float(tolerance),
                 1 if closed else 0, out_idx, n))
-            if count > 0:
-                return tuple((float(pts[i][0]), float(pts[i][1])) for i in out_idx[:count])
+            if count == 0:
+                _native.raise_status("Polyline simplification", 0, _GEOMETRY_STATUS)
+            return tuple((float(pts[i][0]), float(pts[i][1])) for i in out_idx[:count])
     return _py_simplify_polyline(pts, tolerance, closed=closed)
 
 
@@ -875,8 +887,9 @@ def points_bounds(points) -> tuple[float, float, float, float]:
         if lib is not None:
             flat = _pack_points(pts, n)
             out = (ctypes.c_double * 4)()
-            if lib.cutline_geom_bounds(_double_ptr(flat), n, out):
-                return (out[0], out[1], out[2], out[3])
+            if not lib.cutline_geom_bounds(_double_ptr(flat), n, out):
+                _native.raise_status("Point bounds", 0, _GEOMETRY_STATUS)
+            return (out[0], out[1], out[2], out[3])
     return _py_points_bounds(pts)
 
 
@@ -908,11 +921,13 @@ def batch_bounds(polylines) -> tuple[Rect, ...]:
                 raise ValueError("each point must be a 2D (x, y) pair")
             counts = (ctypes.c_uint32 * n_polys)(*(len(p) for p in polys))
             out = (ctypes.c_double * (4 * n_polys))()
-            if lib.cutline_geom_batch_bounds(_double_ptr(flat), counts, n_polys, out):
-                return tuple(
-                    Rect(out[4 * i], out[4 * i + 1],
-                         out[4 * i + 2] - out[4 * i],
-                         out[4 * i + 3] - out[4 * i + 1])
-                    for i in range(n_polys)
-                )
+            if not lib.cutline_geom_batch_bounds(
+                    _double_ptr(flat), total_pts, counts, n_polys, out):
+                _native.raise_status("Batch bounds", 0, _GEOMETRY_STATUS)
+            return tuple(
+                Rect(out[4 * i], out[4 * i + 1],
+                     out[4 * i + 2] - out[4 * i],
+                     out[4 * i + 3] - out[4 * i + 1])
+                for i in range(n_polys)
+            )
     return _py_batch_bounds(polys)

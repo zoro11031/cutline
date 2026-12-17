@@ -6,7 +6,12 @@ edition = "2021"
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+# ffi_guard in lib.rs catches panics at the C boundary; that needs unwinding.
+[profile.dev]
+panic = "unwind"
+
 [profile.release]
+panic = "unwind"
 opt-level = 3
 lto = "thin"
 codegen-units = 1

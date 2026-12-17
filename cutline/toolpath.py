@@ -231,6 +231,13 @@ _last_depths = (None, None)
 _NATIVE_ORDER_MODES = {"design": 0, "nearest": 1, "rollers": 2}
 _NATIVE_FLAG_INTERIOR_FIRST = 1
 _NATIVE_INT_LIMIT = 1 << 25
+_NATIVE_STATUS = {
+    1: "a required pointer was null",
+    2: "the path order is not known",
+    3: "the path offsets do not match the coordinates",
+    4: "a coordinate is not finite",
+    5: "the native library hit an internal error",
+}
 _UINT32_CODE = "I" if array.array("I").itemsize == 4 else "L"
 _NATIVE_LOCK = threading.Lock()
 _native_bound_lib = None
@@ -252,6 +259,7 @@ def _native_functions():
                 order_fn = lib.cutline_core_order_paths
                 order_fn.argtypes = [
                     ctypes.POINTER(ctypes.c_double),
+                    ctypes.c_size_t,
                     ctypes.POINTER(ctypes.c_uint32),
                     ctypes.POINTER(ctypes.c_uint8),
                     ctypes.c_size_t,
@@ -266,6 +274,7 @@ def _native_functions():
                 depths_fn = lib.cutline_core_interior_depths
                 depths_fn.argtypes = [
                     ctypes.POINTER(ctypes.c_double),
+                    ctypes.c_size_t,
                     ctypes.POINTER(ctypes.c_uint32),
                     ctypes.POINTER(ctypes.c_uint8),
                     ctypes.c_size_t,
@@ -330,8 +339,9 @@ def _native_interior_depths(contours):
     c_closed = (ctypes.c_uint8 * count).from_buffer(closed)
     out = array.array(_UINT32_CODE, (0,)) * count
     c_out = (ctypes.c_uint32 * count).from_buffer(out)
-    if depths_fn(c_coords, c_offsets, c_closed, count, c_out) != 0:
-        return None
+    status = depths_fn(c_coords, len(coords), c_offsets, c_closed, count, c_out)
+    if status != 0:
+        _native.raise_status("Finding nested paths", status, _NATIVE_STATUS)
     return {contours[i][0]: int(out[i]) for i in range(count)}
 
 
@@ -359,9 +369,10 @@ def _native_order_paths(contours, settings, start):
     c_out = (ctypes.c_uint32 * count).from_buffer(out)
     flags = (_NATIVE_FLAG_INTERIOR_FIRST
              if settings.interior_first or settings.delicate_media else 0)
-    if order_fn(c_coords, c_offsets, c_closed, count, mode, flags,
-                float(sx), float(sy), c_out) != 0:
-        return None
+    status = order_fn(c_coords, len(coords), c_offsets, c_closed, count, mode, flags,
+                      float(sx), float(sy), c_out)
+    if status != 0:
+        _native.raise_status("Ordering the cut paths", status, _NATIVE_STATUS)
     return [contours[i] for i in out]
 
 

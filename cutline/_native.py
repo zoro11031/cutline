@@ -6,8 +6,18 @@ import ctypes
 import os
 import sys
 from pathlib import Path
+from typing import NoReturn
 
-ABI_VERSION = 1
+ABI_VERSION = 2
+
+# Status codes of the raster, sheet, PixScan and trace entry points. The other
+# modules number their codes differently; each caller keeps its own table.
+NEGATIVE_STATUS_MESSAGES = {
+    -1: "the input was invalid",
+    -2: "a size or count overflowed",
+    -3: "the input exceeds a size limit",
+    -4: "the native library hit an internal error",
+}
 
 _UNSET = object()
 _cached_lib: ctypes.CDLL | None | object = _UNSET
@@ -66,6 +76,16 @@ def load() -> ctypes.CDLL | None:
 
     _cached_lib = None
     return None
+
+
+def raise_status(what: str, status: int, messages: dict[int, str]) -> NoReturn:
+    """Raise ValueError for a failed native call.
+
+    `what` names the operation, `messages` maps the entry point's status codes
+    to a short description.
+    """
+    detail = messages.get(status, "the native library returned an unknown status")
+    raise ValueError(f"{what} failed: {detail} (status {status}).")
 
 
 def available() -> bool:

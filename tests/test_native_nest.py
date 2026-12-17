@@ -131,7 +131,7 @@ class TestNativeNestParity(unittest.TestCase):
         out_rects = (ctypes.c_double * 4)()
 
         status = lib.cutline_nest_pack(
-            coords, offsets, 1, 0.0, 0.0, 50.0, 50.0, 2.0, 4,
+            coords, 8, offsets, 1, 0.0, 0.0, 50.0, 50.0, 2.0, 4,
             out_placed, out_angles, out_rects,
         )
         self.assertEqual(status, 0)
@@ -146,14 +146,14 @@ class TestNativeNestParity(unittest.TestCase):
         # Empty unit count succeeds immediately.
         self.assertEqual(
             lib.cutline_nest_pack(
-                None, None, 0, 0.0, 0.0, 10.0, 10.0, 0.0, 1, None, None, None,
+                None, 0, None, 0, 0.0, 0.0, 10.0, 10.0, 0.0, 1, None, None, None,
             ),
             0,
         )
         # Null pointer with unit_count > 0 returns STATUS_NULL_PTR (1).
         self.assertEqual(
             lib.cutline_nest_pack(
-                None, offsets, 1, 0.0, 0.0, 10.0, 10.0, 0.0, 1,
+                None, 0, offsets, 1, 0.0, 0.0, 10.0, 10.0, 0.0, 1,
                 out_placed, out_angles, out_rects,
             ),
             1,
@@ -162,7 +162,7 @@ class TestNativeNestParity(unittest.TestCase):
         bad_offsets = (ctypes.c_uint32 * 2)(0, 0)
         self.assertEqual(
             lib.cutline_nest_pack(
-                coords, bad_offsets, 1, 0.0, 0.0, 10.0, 10.0, 0.0, 1,
+                coords, 8, bad_offsets, 1, 0.0, 0.0, 10.0, 10.0, 0.0, 1,
                 out_placed, out_angles, out_rects,
             ),
             2,
@@ -170,7 +170,7 @@ class TestNativeNestParity(unittest.TestCase):
         # Non-finite area returns STATUS_NON_FINITE (3).
         self.assertEqual(
             lib.cutline_nest_pack(
-                coords, offsets, 1, 0.0, 0.0, float("nan"), 10.0, 0.0, 1,
+                coords, 8, offsets, 1, 0.0, 0.0, float("nan"), 10.0, 0.0, 1,
                 out_placed, out_angles, out_rects,
             ),
             3,

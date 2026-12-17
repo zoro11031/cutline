@@ -652,30 +652,32 @@ pub unsafe extern "C" fn cutline_svgpath_parse(
     out_ptr: *mut *mut f64,
     out_len: *mut usize,
 ) -> i32 {
-    if out_ptr.is_null() || out_len.is_null() || (text_ptr.is_null() && text_len > 0) {
-        return 0;
-    }
-    let text: &[u8] = if text_len == 0 {
-        &[]
-    } else {
-        unsafe { slice::from_raw_parts(text_ptr, text_len) }
-    };
-    let Ok(subs) = parse_path_d(text, tolerance) else {
-        return 0;
-    };
-    let total: usize = subs.iter().map(|s| 2 + 2 * s.pts.len()).sum::<usize>() + 1;
-    let mut buf = Vec::with_capacity(total);
-    buf.push(subs.len() as f64);
-    for s in &subs {
-        buf.push(if s.closed { 1.0 } else { 0.0 });
-        buf.push(s.pts.len() as f64);
-        for p in &s.pts {
-            buf.push(p.0);
-            buf.push(p.1);
+    crate::ffi_guard(0, || {
+        if out_ptr.is_null() || out_len.is_null() || (text_ptr.is_null() && text_len > 0) {
+            return 0;
         }
-    }
-    publish(buf, out_ptr, out_len);
-    1
+        let text: &[u8] = if text_len == 0 {
+            &[]
+        } else {
+            unsafe { slice::from_raw_parts(text_ptr, text_len) }
+        };
+        let Ok(subs) = parse_path_d(text, tolerance) else {
+            return 0;
+        };
+        let total: usize = subs.iter().map(|s| 2 + 2 * s.pts.len()).sum::<usize>() + 1;
+        let mut buf = Vec::with_capacity(total);
+        buf.push(subs.len() as f64);
+        for s in &subs {
+            buf.push(if s.closed { 1.0 } else { 0.0 });
+            buf.push(s.pts.len() as f64);
+            for p in &s.pts {
+                buf.push(p.0);
+                buf.push(p.1);
+            }
+        }
+        publish(buf, out_ptr, out_len);
+        1
+    })
 }
 
 /// Flattens DXF bulge segments for one polyline. Returns 1 on success and 0
@@ -698,34 +700,39 @@ pub unsafe extern "C" fn cutline_svgpath_expand_bulges(
     out_ptr: *mut *mut f64,
     out_len: *mut usize,
 ) -> i32 {
-    if out_ptr.is_null()
-        || out_len.is_null()
-        || (pts_ptr.is_null() && n_pts > 0)
-        || (bulges_ptr.is_null() && n_bulges > 0)
-    {
-        return 0;
-    }
-    let flat: &[f64] = if n_pts == 0 {
-        &[]
-    } else {
-        unsafe { slice::from_raw_parts(pts_ptr, 2 * n_pts) }
-    };
-    let bulges: &[f64] = if n_bulges == 0 {
-        &[]
-    } else {
-        unsafe { slice::from_raw_parts(bulges_ptr, n_bulges) }
-    };
-    let pts: Vec<Pt> = flat.chunks_exact(2).map(|c| (c[0], c[1])).collect();
-    let Ok(out) = expand_bulges(&pts, bulges, closed != 0, tolerance) else {
-        return 0;
-    };
-    let mut buf = Vec::with_capacity(2 * out.len());
-    for p in &out {
-        buf.push(p.0);
-        buf.push(p.1);
-    }
-    publish(buf, out_ptr, out_len);
-    1
+    crate::ffi_guard(0, || {
+        if out_ptr.is_null()
+            || out_len.is_null()
+            || (pts_ptr.is_null() && n_pts > 0)
+            || (bulges_ptr.is_null() && n_bulges > 0)
+        {
+            return 0;
+        }
+        let Some(n_coords) = n_pts.checked_mul(2) else {
+            return 0;
+        };
+        let flat: &[f64] = if n_pts == 0 {
+            &[]
+        } else {
+            unsafe { slice::from_raw_parts(pts_ptr, n_coords) }
+        };
+        let bulges: &[f64] = if n_bulges == 0 {
+            &[]
+        } else {
+            unsafe { slice::from_raw_parts(bulges_ptr, n_bulges) }
+        };
+        let pts: Vec<Pt> = flat.chunks_exact(2).map(|c| (c[0], c[1])).collect();
+        let Ok(out) = expand_bulges(&pts, bulges, closed != 0, tolerance) else {
+            return 0;
+        };
+        let mut buf = Vec::with_capacity(2 * out.len());
+        for p in &out {
+            buf.push(p.0);
+            buf.push(p.1);
+        }
+        publish(buf, out_ptr, out_len);
+        1
+    })
 }
 
 /// Releases a buffer returned by this module.
@@ -736,12 +743,14 @@ pub unsafe extern "C" fn cutline_svgpath_expand_bulges(
 /// a `cutline_svgpath_*` function, and must be freed once.
 #[no_mangle]
 pub unsafe extern "C" fn cutline_svgpath_free(ptr: *mut f64, len: usize) {
-    if ptr.is_null() {
-        return;
-    }
-    unsafe {
-        drop(Box::from_raw(slice::from_raw_parts_mut(ptr, len)));
-    }
+    crate::ffi_guard((), || {
+        if ptr.is_null() {
+            return;
+        }
+        unsafe {
+            drop(Box::from_raw(std::ptr::slice_from_raw_parts_mut(ptr, len)));
+        }
+    })
 }
 
 #[cfg(test)]
@@ -774,5 +783,45 @@ mod tests {
     #[test]
     fn neumaier_sum_matches_python_example() {
         assert_eq!(py_sum(&[0.1, 0.2, 0.3]), 0.6);
+    }
+}
+
+#[cfg(test)]
+mod hostile_tests {
+    use super::*;
+    use std::ptr;
+
+    #[test]
+    fn null_overflow_and_non_finite_inputs_return_zero() {
+        let mut out: *mut f64 = ptr::null_mut();
+        let mut len = 0usize;
+        let pts = [0.0_f64, 0.0, 1.0, 0.0];
+        let bulges = [1.0_f64];
+        unsafe {
+            assert_eq!(cutline_svgpath_parse(ptr::null(), 4, 0.1, &mut out, &mut len), 0);
+            assert_eq!(cutline_svgpath_parse(b"M0 0".as_ptr(), 4, 0.1, ptr::null_mut(), &mut len), 0);
+            assert_eq!(cutline_svgpath_parse(b"M0 0 C1 1 2 2 3 3".as_ptr(), 17, f64::NAN, &mut out, &mut len), 0);
+            assert_eq!(cutline_svgpath_parse(b"M0 0 A1e308 1e308 0 1 1 1e308 0".as_ptr(), 31, 0.1, &mut out, &mut len), 0);
+            assert_eq!(
+                cutline_svgpath_expand_bulges(pts.as_ptr(), usize::MAX, bulges.as_ptr(), 1, 0, 0.1, &mut out, &mut len),
+                0
+            );
+            assert_eq!(
+                cutline_svgpath_expand_bulges(pts.as_ptr(), 2, [f64::NAN].as_ptr(), 1, 0, 0.1, &mut out, &mut len),
+                0
+            );
+            assert_eq!(
+                cutline_svgpath_expand_bulges(pts.as_ptr(), 2, bulges.as_ptr(), 1, 0, f64::INFINITY, &mut out, &mut len),
+                0
+            );
+            assert!(out.is_null());
+            // Tiny tolerance is capped at 200 steps per arc.
+            assert_eq!(
+                cutline_svgpath_expand_bulges(pts.as_ptr(), 2, bulges.as_ptr(), 1, 0, 1e-12, &mut out, &mut len),
+                1
+            );
+            assert_eq!(len, 2 * 201);
+            cutline_svgpath_free(out, len);
+        }
     }
 }

@@ -239,7 +239,7 @@ def _native_nest() -> ctypes.CDLL | None:
             c_u32ptr = ctypes.POINTER(ctypes.c_uint32)
 
             lib.cutline_nest_pack.argtypes = [
-                c_dptr, c_u32ptr, ctypes.c_size_t,
+                c_dptr, ctypes.c_size_t, c_u32ptr, ctypes.c_size_t,
                 ctypes.c_double, ctypes.c_double, ctypes.c_double, ctypes.c_double,
                 ctypes.c_double, ctypes.c_uint32,
                 c_u8ptr, c_dptr, c_dptr,
@@ -289,6 +289,15 @@ def _py_nest(shapes, units, area, *, padding=1.0, rotations=4):
     return tuple(out), tuple(sorted(placed)), tuple(sorted(left_out))
 
 
+_NEST_STATUS = {
+    1: "a required pointer was null",
+    2: "the shape offsets do not match the coordinates",
+    3: "a coordinate, the area or the padding is not finite",
+    4: "too many rotations; the most is 3600",
+    5: "the native library hit an internal error",
+}
+
+
 def _native_nest_pack(lib, shapes, units, area, *, padding, rotations):
     ax, ay, aw, ah = area
     coords = array.array("d")
@@ -320,6 +329,7 @@ def _native_nest_pack(lib, shapes, units, area, *, padding, rotations):
 
     status = lib.cutline_nest_pack(
         coords_buf,
+        len(coords),
         offsets_buf,
         unit_count,
         float(ax),
@@ -327,13 +337,13 @@ def _native_nest_pack(lib, shapes, units, area, *, padding, rotations):
         float(aw),
         float(ah),
         float(padding),
-        max(1, int(rotations)),
+        min(max(1, int(rotations)), 0xFFFFFFFF),
         out_placed,
         out_angles,
         out_rects,
     )
     if status != 0:
-        return None
+        _native.raise_status("Nesting", status, _NEST_STATUS)
 
     out = list(shapes)
     placed, left_out = [], []

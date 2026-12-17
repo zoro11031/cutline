@@ -1,6 +1,5 @@
 //! Single-pass GP-GL stream parser/decoder for Cutline verification.
 
-use std::panic::{self, AssertUnwindSafe};
 use std::ptr;
 use std::slice;
 
@@ -12,6 +11,8 @@ pub const DECODE_OK: i32 = 0;
 pub const DECODE_ERR_NULL: i32 = 1;
 pub const DECODE_ERR_PARSE: i32 = 2;
 pub const DECODE_ERR_OVERFLOW: i32 = 3;
+/// A panic was caught at the C boundary.
+pub const DECODE_ERR_INTERNAL: i32 = 4;
 
 const FLAG_PREAMBLE_PRESENT: u32 = 1 << 0;
 const FLAG_HAS_DEPTH: u32 = 1 << 1;
@@ -426,44 +427,45 @@ pub unsafe extern "C" fn cutline_core_decode_gpgl(
     out_ptr: *mut *mut u8,
     out_len: *mut usize,
 ) -> i32 {
-    if out_ptr.is_null() || out_len.is_null() {
-        return DECODE_ERR_NULL;
-    }
-    // Safety: caller guarantees `out_ptr` and `out_len` are writable.
-    unsafe {
-        *out_ptr = ptr::null_mut();
-        *out_len = 0;
-    }
-    if stream_len > 0 && stream_ptr.is_null() {
-        return DECODE_ERR_NULL;
-    }
-
-    let result = panic::catch_unwind(AssertUnwindSafe(|| {
-        let stream: &[u8] = if stream_len == 0 {
-            &[]
-        } else {
-            // Safety: caller guarantees `stream_ptr` is valid for `stream_len` bytes.
-            unsafe { slice::from_raw_parts(stream_ptr, stream_len) }
-        };
-        let decoded = decode_gpgl(stream)?;
-        pack_decoded(&decoded)
-    }));
-
-    match result {
-        Ok(Ok(buf)) => {
-            let boxed = buf.into_boxed_slice();
-            let len = boxed.len();
-            let raw = Box::into_raw(boxed) as *mut u8;
-            // Safety: caller guarantees `out_ptr` and `out_len` are writable.
-            unsafe {
-                *out_ptr = raw;
-                *out_len = len;
-            }
-            DECODE_OK
+    crate::ffi_guard(DECODE_ERR_INTERNAL, || {
+        if out_ptr.is_null() || out_len.is_null() {
+            return DECODE_ERR_NULL;
         }
-        Ok(Err(code)) => code,
-        Err(_) => DECODE_ERR_PARSE,
-    }
+        // Safety: caller guarantees `out_ptr` and `out_len` are writable.
+        unsafe {
+            *out_ptr = ptr::null_mut();
+            *out_len = 0;
+        }
+        if stream_len > 0 && stream_ptr.is_null() {
+            return DECODE_ERR_NULL;
+        }
+
+        let result = (|| {
+            let stream: &[u8] = if stream_len == 0 {
+                &[]
+            } else {
+                // Safety: caller guarantees `stream_ptr` is valid for `stream_len` bytes.
+                unsafe { slice::from_raw_parts(stream_ptr, stream_len) }
+            };
+            let decoded = decode_gpgl(stream)?;
+            pack_decoded(&decoded)
+        })();
+
+        match result {
+            Ok(buf) => {
+                let boxed = buf.into_boxed_slice();
+                let len = boxed.len();
+                let raw = Box::into_raw(boxed) as *mut u8;
+                // Safety: caller guarantees `out_ptr` and `out_len` are writable.
+                unsafe {
+                    *out_ptr = raw;
+                    *out_len = len;
+                }
+                DECODE_OK
+            }
+            Err(code) => code,
+        }
+    })
 }
 
 #[cfg(test)]
@@ -565,6 +567,50 @@ mod tests {
         assert_eq!(out_len, 64);
         unsafe {
             cutline_core_free_buffer(out_ptr, out_len);
+        }
+    }
+}
+
+#[cfg(test)]
+mod hostile_tests {
+    use super::*;
+    use crate::cutline_core_free_buffer;
+    use std::ptr;
+
+    unsafe fn decode(stream: &[u8]) -> i32 {
+        let mut out: *mut u8 = ptr::null_mut();
+        let mut len = 0usize;
+        let rc = cutline_core_decode_gpgl(stream.as_ptr(), stream.len(), &mut out, &mut len);
+        if rc == DECODE_OK {
+            cutline_core_free_buffer(out, len);
+        } else {
+            assert!(out.is_null());
+        }
+        rc
+    }
+
+    #[test]
+    fn null_pointers_return_null_status() {
+        let mut out: *mut u8 = ptr::null_mut();
+        let mut len = 0usize;
+        unsafe {
+            assert_eq!(cutline_core_decode_gpgl(ptr::null(), 4, &mut out, &mut len), DECODE_ERR_NULL);
+            assert_eq!(cutline_core_decode_gpgl(b"M0,0".as_ptr(), 4, ptr::null_mut(), &mut len), DECODE_ERR_NULL);
+            assert_eq!(cutline_core_decode_gpgl(ptr::null(), 0, &mut out, &mut len), DECODE_OK);
+            cutline_core_free_buffer(out, len);
+        }
+    }
+
+    #[test]
+    fn malformed_streams_return_parse_status() {
+        unsafe {
+            assert_eq!(decode(b"M99999999999999999999,0\x03"), DECODE_ERR_PARSE);
+            assert_eq!(decode(b"D1,2,3\x03"), DECODE_ERR_PARSE);
+            assert_eq!(decode(b"D\xff\xfe,1\x03"), DECODE_ERR_PARSE);
+            assert_eq!(decode(b"TB123,\x03"), DECODE_ERR_PARSE);
+            assert_eq!(decode(b"FX-\x03"), DECODE_ERR_PARSE);
+            assert_eq!(decode(&[0x1b; 7]), DECODE_OK);
+            assert_eq!(decode(b"M-9223372036854775808,9223372036854775807\x03D0,0\x03"), DECODE_OK);
         }
     }
 }

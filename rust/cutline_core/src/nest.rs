@@ -7,6 +7,14 @@ pub const STATUS_OK: i32 = 0;
 pub const STATUS_NULL_PTR: i32 = 1;
 pub const STATUS_INVALID_OFFSETS: i32 = 2;
 pub const STATUS_NON_FINITE: i32 = 3;
+/// `rotations` is above `MAX_ROTATIONS`.
+pub const STATUS_LIMIT: i32 = 4;
+/// A panic was caught at the C boundary.
+pub const STATUS_INTERNAL: i32 = 5;
+
+/// Most rotation angles tried per unit. Each angle allocates and scans; the
+/// interface offers at most 8.
+pub const MAX_ROTATIONS: u32 = 3600;
 
 const FIT_EPS: f64 = 1e-6;
 
@@ -255,12 +263,14 @@ fn nest_pack_units(
 /// # Safety
 ///
 /// When `unit_count > 0`, `unit_offsets` must be valid for `unit_count + 1` elements,
-/// `coords` must be valid for `2 * unit_offsets[unit_count]` elements, `out_placed`
+/// `coords` must be valid for `n_coords` elements (a mismatch with
+/// `2 * unit_offsets[unit_count]` returns `STATUS_INVALID_OFFSETS`), `out_placed`
 /// and `out_angles` must be valid for `unit_count` elements, and `out_rects` must
 /// be valid for `4 * unit_count` elements.
 #[no_mangle]
 pub unsafe extern "C" fn cutline_nest_pack(
     coords: *const f64,
+    n_coords: usize,
     unit_offsets: *const u32,
     unit_count: usize,
     area_x: f64,
@@ -273,74 +283,89 @@ pub unsafe extern "C" fn cutline_nest_pack(
     out_angles: *mut f64,
     out_rects: *mut f64,
 ) -> i32 {
-    if unit_count == 0 {
-        return STATUS_OK;
-    }
-    if coords.is_null()
-        || unit_offsets.is_null()
-        || out_placed.is_null()
-        || out_angles.is_null()
-        || out_rects.is_null()
-    {
-        return STATUS_NULL_PTR;
-    }
-    if !area_x.is_finite()
-        || !area_y.is_finite()
-        || !area_w.is_finite()
-        || !area_h.is_finite()
-        || !padding.is_finite()
-    {
-        return STATUS_NON_FINITE;
-    }
-
-    let offsets_slice = unsafe { slice::from_raw_parts(unit_offsets, unit_count + 1) };
-    if offsets_slice[0] != 0 {
-        return STATUS_INVALID_OFFSETS;
-    }
-    for i in 0..unit_count {
-        if offsets_slice[i + 1] <= offsets_slice[i] {
-            return STATUS_INVALID_OFFSETS;
+    crate::ffi_guard(STATUS_INTERNAL, || {
+        if unit_count == 0 {
+            return STATUS_OK;
         }
-    }
-
-    let total_points = offsets_slice[unit_count] as usize;
-    let Some(total_coords) = total_points.checked_mul(2) else {
-        return STATUS_INVALID_OFFSETS;
-    };
-    let Some(rect_len) = unit_count.checked_mul(4) else {
-        return STATUS_INVALID_OFFSETS;
-    };
-
-    let raw_coords = unsafe { slice::from_raw_parts(coords, total_coords) };
-    let mut points = Vec::with_capacity(total_points);
-    for pair in raw_coords.chunks_exact(2) {
-        let x = pair[0];
-        let y = pair[1];
-        if !x.is_finite() || !y.is_finite() {
+        if coords.is_null()
+            || unit_offsets.is_null()
+            || out_placed.is_null()
+            || out_angles.is_null()
+            || out_rects.is_null()
+        {
+            return STATUS_NULL_PTR;
+        }
+        if !area_x.is_finite()
+            || !area_y.is_finite()
+            || !area_w.is_finite()
+            || !area_h.is_finite()
+            || !padding.is_finite()
+        {
             return STATUS_NON_FINITE;
         }
-        points.push(Point { x, y });
-    }
+        if rotations > MAX_ROTATIONS {
+            return STATUS_LIMIT;
+        }
+        // Offsets are u32 and strictly increasing from 0, so a valid count fits in
+        // u32. This also keeps `unit_count + 1` from wrapping.
+        if unit_count > u32::MAX as usize {
+            return STATUS_INVALID_OFFSETS;
+        }
 
-    let out_placed_slice = unsafe { slice::from_raw_parts_mut(out_placed, unit_count) };
-    let out_angles_slice = unsafe { slice::from_raw_parts_mut(out_angles, unit_count) };
-    let out_rects_slice = unsafe { slice::from_raw_parts_mut(out_rects, rect_len) };
+        let offsets_slice = unsafe { slice::from_raw_parts(unit_offsets, unit_count + 1) };
+        if offsets_slice[0] != 0 {
+            return STATUS_INVALID_OFFSETS;
+        }
+        for i in 0..unit_count {
+            if offsets_slice[i + 1] <= offsets_slice[i] {
+                return STATUS_INVALID_OFFSETS;
+            }
+        }
 
-    nest_pack_units(
-        &points,
-        offsets_slice,
-        area_x,
-        area_y,
-        area_w,
-        area_h,
-        padding,
-        rotations,
-        out_placed_slice,
-        out_angles_slice,
-        out_rects_slice,
-    );
+        let total_points = offsets_slice[unit_count] as usize;
+        let Some(total_coords) = total_points.checked_mul(2) else {
+            return STATUS_INVALID_OFFSETS;
+        };
+        // The offsets must describe exactly the coordinates passed in; a last
+        // offset past `n_coords / 2` would read beyond the caller's buffer.
+        if total_coords != n_coords {
+            return STATUS_INVALID_OFFSETS;
+        }
+        let Some(rect_len) = unit_count.checked_mul(4) else {
+            return STATUS_INVALID_OFFSETS;
+        };
 
-    STATUS_OK
+        let raw_coords = unsafe { slice::from_raw_parts(coords, total_coords) };
+        let mut points = Vec::with_capacity(total_points);
+        for pair in raw_coords.chunks_exact(2) {
+            let x = pair[0];
+            let y = pair[1];
+            if !x.is_finite() || !y.is_finite() {
+                return STATUS_NON_FINITE;
+            }
+            points.push(Point { x, y });
+        }
+
+        let out_placed_slice = unsafe { slice::from_raw_parts_mut(out_placed, unit_count) };
+        let out_angles_slice = unsafe { slice::from_raw_parts_mut(out_angles, unit_count) };
+        let out_rects_slice = unsafe { slice::from_raw_parts_mut(out_rects, rect_len) };
+
+        nest_pack_units(
+            &points,
+            offsets_slice,
+            area_x,
+            area_y,
+            area_w,
+            area_h,
+            padding,
+            rotations,
+            out_placed_slice,
+            out_angles_slice,
+            out_rects_slice,
+        );
+
+        STATUS_OK
+    })
 }
 
 #[cfg(test)]
@@ -367,6 +392,7 @@ mod tests {
         let status = unsafe {
             cutline_nest_pack(
                 coords.as_ptr(),
+                coords.len(),
                 offsets.as_ptr(),
                 6,
                 0.0,
@@ -412,6 +438,7 @@ mod tests {
         let s1 = unsafe {
             cutline_nest_pack(
                 coords.as_ptr(),
+                coords.len(),
                 offsets.as_ptr(),
                 1,
                 0.0,
@@ -432,6 +459,7 @@ mod tests {
         let s2 = unsafe {
             cutline_nest_pack(
                 coords.as_ptr(),
+                coords.len(),
                 offsets.as_ptr(),
                 1,
                 0.0,
@@ -476,6 +504,7 @@ mod tests {
         let status = unsafe {
             cutline_nest_pack(
                 coords.as_ptr(),
+                coords.len(),
                 offsets.as_ptr(),
                 1,
                 10.0,
@@ -511,6 +540,7 @@ mod tests {
         let status = unsafe {
             cutline_nest_pack(
                 coords.as_ptr(),
+                coords.len(),
                 offsets.as_ptr(),
                 3,
                 5.0,
@@ -545,6 +575,7 @@ mod tests {
             assert_eq!(
                 cutline_nest_pack(
                     ptr::null(),
+                    0,
                     ptr::null(),
                     0,
                     0.0,
@@ -562,6 +593,7 @@ mod tests {
             assert_eq!(
                 cutline_nest_pack(
                     ptr::null(),
+                    0,
                     offsets.as_ptr(),
                     1,
                     0.0,
@@ -579,6 +611,7 @@ mod tests {
             assert_eq!(
                 cutline_nest_pack(
                     coords.as_ptr(),
+                    coords.len(),
                     [1_u32, 4_u32].as_ptr(),
                     1,
                     0.0,
@@ -596,6 +629,7 @@ mod tests {
             assert_eq!(
                 cutline_nest_pack(
                     coords.as_ptr(),
+                    coords.len(),
                     [0_u32, 0_u32].as_ptr(),
                     1,
                     0.0,
@@ -613,6 +647,7 @@ mod tests {
             assert_eq!(
                 cutline_nest_pack(
                     coords.as_ptr(),
+                    coords.len(),
                     offsets.as_ptr(),
                     1,
                     0.0,
@@ -631,6 +666,7 @@ mod tests {
             assert_eq!(
                 cutline_nest_pack(
                     bad_coords.as_ptr(),
+                    bad_coords.len(),
                     offsets.as_ptr(),
                     1,
                     0.0,
@@ -646,5 +682,36 @@ mod tests {
                 STATUS_NON_FINITE
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod hostile_tests {
+    use super::*;
+
+    #[test]
+    fn huge_rotations_counts_and_mismatched_offsets_return_errors() {
+        let coords = [0.0_f64, 0.0, 10.0, 0.0, 10.0, 10.0, 0.0, 10.0];
+        let offsets = [0_u32, 4];
+        let placed = [0_u8; 1];
+        let angles = [0.0_f64; 1];
+        let rects = [0.0_f64; 4];
+        let call = |n_coords: usize, offsets: &[u32], count: usize, rotations: u32, w: f64| unsafe {
+            let mut placed = placed;
+            let mut angles = angles;
+            let mut rects = rects;
+            cutline_nest_pack(
+                coords.as_ptr(), n_coords, offsets.as_ptr(), count, 0.0, 0.0, w, 100.0, 1.0, rotations,
+                placed.as_mut_ptr(), angles.as_mut_ptr(), rects.as_mut_ptr(),
+            )
+        };
+        // u32::MAX rotations would allocate 32 GiB of angles.
+        assert_eq!(call(8, &offsets, 1, u32::MAX, 100.0), STATUS_LIMIT);
+        assert_eq!(call(8, &offsets, 1, MAX_ROTATIONS, 100.0), STATUS_OK);
+        assert_eq!(call(6, &offsets, 1, 4, 100.0), STATUS_INVALID_OFFSETS);
+        assert_eq!(call(8, &[0, 9], 1, 4, 100.0), STATUS_INVALID_OFFSETS);
+        assert_eq!(call(8, &offsets, usize::MAX, 4, 100.0), STATUS_INVALID_OFFSETS);
+        assert_eq!(call(8, &offsets, 1, 4, f64::INFINITY), STATUS_NON_FINITE);
+        assert_eq!(call(8, &offsets, 1, 4, 1e308), STATUS_OK);
     }
 }

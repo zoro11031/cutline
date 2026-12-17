@@ -362,7 +362,7 @@ def _native_dark_mask(gray):
     dst = (ctypes.c_uint8 * (width * height))()
     rc = lib.cutline_pixscan_dark_mask(gray.tobytes(), width, height, radius, 28, dst)
     if rc != 0:
-        return None
+        _native.raise_status("Finding dark bars", rc, _native.NEGATIVE_STATUS_MESSAGES)
     return Image.frombytes("L", (width, height), dst)
 
 
@@ -399,7 +399,7 @@ def _native_segments(mask):
         mask.tobytes(), width, height, ctypes.byref(out_ptr), ctypes.byref(out_len)
     )
     if rc != 0:
-        return None
+        _native.raise_status("Finding bar segments", rc, _native.NEGATIVE_STATUS_MESSAGES)
     try:
         raw = ctypes.string_at(out_ptr.value, out_len.value) if out_ptr.value else b""
     finally:
@@ -475,13 +475,14 @@ def _detect_segments(gray):
             rc = lib.cutline_pixscan_detect_segments(
                 gray.tobytes(), width, height, radius, 28, ctypes.byref(out_ptr), ctypes.byref(out_len)
             )
-            if rc == 0:
-                try:
-                    raw = ctypes.string_at(out_ptr.value, out_len.value) if out_ptr.value else b""
-                finally:
-                    if out_ptr.value:
-                        lib.cutline_core_free_buffer(out_ptr, out_len.value)
-                return _unpack_segments(raw)
+            if rc != 0:
+                _native.raise_status("Finding bar segments", rc, _native.NEGATIVE_STATUS_MESSAGES)
+            try:
+                raw = ctypes.string_at(out_ptr.value, out_len.value) if out_ptr.value else b""
+            finally:
+                if out_ptr.value:
+                    lib.cutline_core_free_buffer(out_ptr, out_len.value)
+            return _unpack_segments(raw)
     return _segments(_dark_mask(gray))
 
 
@@ -513,7 +514,7 @@ def _native_warp_perspective(photo, size, coefficients, resample=_RESAMPLE_BICUB
         255,
     )
     if rc != 0:
-        return None
+        _native.raise_status("Straightening the photo", rc, _native.NEGATIVE_STATUS_MESSAGES)
     return Image.frombytes("RGB", size, dst)
 
 

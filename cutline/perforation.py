@@ -46,6 +46,16 @@ def _check(lengths) -> tuple[float, ...]:
 
 
 _NATIVE_HEADER = struct.Struct("<2I")
+# Status 2 means a point is not finite; the Python splitter handles that input.
+_PERFORATE_INVALID = 2
+_PERFORATE_STATUS = {
+    0: "the native library returned no output",
+    1: "a required pointer was null",
+    2: "a point is not finite",
+    3: "a size or count overflowed",
+    4: "the path needs too many dashes; use longer cut and gap lengths",
+    5: "the native library hit an internal error",
+}
 _native_lib_cache: ctypes.CDLL | None = None
 _native_perforate_fn = None
 _native_free_fn = None
@@ -106,7 +116,9 @@ def _perforate_native(path: CutPath, lengths: tuple[float, ...]) -> tuple[CutPat
     if rc != 0 or not out_ptr.value or out_len.value < _NATIVE_HEADER.size:
         if out_ptr.value:
             free_fn(out_ptr, out_len)
-        return None
+        if rc == _PERFORATE_INVALID:
+            return None
+        _native.raise_status("Perforating a path", rc, _PERFORATE_STATUS)
 
     try:
         mv = memoryview((ctypes.c_ubyte * out_len.value).from_address(out_ptr.value))
