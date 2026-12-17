@@ -671,12 +671,16 @@ def _corrupt_imported_vertex(stream: bytes) -> bytes | None:
     return None
 
 
+def corrupt_legacy_cut_window(stream: bytes) -> bytes | None:
+    return _corrupt_last_setting(stream, b"Z")
+
+
 IMPORTED_PROBES = (
     ("imported path geometry", _corrupt_imported_vertex),
     ("group blade settings", _corrupt_group_force),
     ("scheduled path geometry", _corrupt_imported_vertex),
     ("cutting mat setup", _drop_mat_setup),
-    ("legacy cut window", lambda stream: _corrupt_last_setting(stream, b"Z")),
+    ("legacy cut window", corrupt_legacy_cut_window),
     ("no scan commands sent", _inject_scan_command),
     ("return to start", _corrupt_return_to_start),
     ("point overcut", _corrupt_segment_overcut),
@@ -831,6 +835,21 @@ class Row:
     ok: bool
 
 
+def _first_motion(commands):
+    return next((i for i, command in enumerate(commands)
+                 if command.startswith(("TB123,", "TB124,", "TB23,", "M", "D"))), len(commands))
+
+
+def legacy_cut_window(commands, sheet_size_mm, start_offset_mm) -> Row:
+    """The offset moves the whole sheet; the minimum only moves paths within it."""
+    width = graphtec.su(sheet_size_mm[0] + start_offset_mm[0])
+    length = graphtec.su(sheet_size_mm[1] + start_offset_mm[1])
+    window = f"Z{length},{width}"
+    windows = [cmd for cmd in commands if cmd.startswith("Z")]
+    return Row("legacy cut window", window, " ".join(windows) or "missing",
+               windows == [window] and window in commands[:_first_motion(commands)])
+
+
 def _observed_motion_settings(commands):
     """Read which holder and settings were active at each drawing move."""
     per_holder = {}
@@ -958,10 +977,7 @@ def expectations_met(stream: bytes, grid: Grid, mk, settings, device,
                 "matches" if matches else "tool settings differ", matches)
 
     track_indices = [i for i, command in enumerate(d.commands) if command == "FY0"]
-    first_motion = next((i for i, command in enumerate(d.commands)
-                         if command.startswith(("TB123,", "TB124,", "TB23,", "M", "D"))),
-                        len(d.commands))
-    found = len(track_indices) == 1 and track_indices[0] < first_motion
+    found = len(track_indices) == 1 and track_indices[0] < _first_motion(d.commands)
     row("track enhancing", "before scan or cut" if s.track_enhancing else "off",
         "before scan or cut" if found else "off" if not track_indices else "out of sequence",
         found if s.track_enhancing else not track_indices)
@@ -980,13 +996,7 @@ def expectations_met(stream: bytes, grid: Grid, mk, settings, device,
             row("cutting mat setup", " ".join(mat_setup), " ".join(found),
                 found == mat_setup)
         if not device.cameo3_on:
-            # The offset moves the whole sheet; the minimum only moves paths within it.
-            width = graphtec.su(grid.sheet_w_mm + start_offset_mm[0])
-            length = graphtec.su(grid.sheet_h_mm + start_offset_mm[1])
-            window = f"Z{length},{width}"
-            windows = [cmd for cmd in d.commands if cmd.startswith("Z")]
-            row("legacy cut window", window, " ".join(windows) or "missing",
-                windows == [window] and window in d.commands[:first_motion])
+            rows.append(legacy_cut_window(d.commands, (grid.sheet_w_mm, grid.sheet_h_mm), start_offset_mm))
     else:
         row("registration preamble", "present",
             "present" if d.preamble_present else "missing",

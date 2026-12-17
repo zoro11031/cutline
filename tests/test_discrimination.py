@@ -195,6 +195,13 @@ CASES += (
 )
 
 CASES += tuple(
+    (verify, "legacy_cut_window", lambda *args, ok=allowed: verify.Row("legacy cut window", "", "", ok),
+     f"legacy cut window on samples always {'allows' if allowed else 'refuses'}",
+     ["tests.test_guards.TestStartShiftGuard.test_legacy_samples_and_dial_in_require_a_shifted_cut_window"])
+    for allowed in (True, False)
+)
+
+CASES += tuple(
     (verify, "expectations_met", _force_verification_row("legacy cut window", allowed),
      f"legacy cut window always {'allows' if allowed else 'refuses'}",
      ["tests.test_guards.TestStartShiftGuard.test_legacy_cut_window_must_match_the_shifted_sheet"])

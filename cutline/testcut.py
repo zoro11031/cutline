@@ -188,6 +188,19 @@ def _check_geometry(stream, groups, device, origin, limit, shift=(0.0, 0.0)):
     if any(not (0 <= x and 0 <= x - sx <= width and 0 <= y and 0 <= y - sy <= height)
            for path in got for x, y in path):
         raise ValueError("A test cut path is outside the cut window. Check the mat and calibration.")
+    return decoded.commands
+
+
+def _check_legacy_window(stream, commands, sheet_size_mm, start_offset_mm):
+    check = verify.legacy_cut_window(commands, sheet_size_mm, start_offset_mm)
+    if not check.ok:
+        raise ValueError(f"{check.label}: wanted {check.want}, got {check.got}")
+    broken = verify.corrupt_legacy_cut_window(stream)
+    if not broken or broken == stream or verify.legacy_cut_window(
+            verify.decode(broken).commands, sheet_size_mm, start_offset_mm).ok:
+        raise ValueError("Verification is not trustworthy - a corrupted legacy cut window passed.")
+    if verify.legacy_cut_window(verify.decode(stream).commands, sheet_size_mm, start_offset_mm) != check:
+        raise ValueError("Verification is not trustworthy - the legacy cut window check changed after probing.")
 
 
 def _check_scan_start(stream, job, origin, scan_offset_mm):
@@ -378,11 +391,14 @@ def build(device: graphtec.Device, base: CutSettings, forces=None,
     stream = b"".join(s.data for s in steps if s.kind == "write")
     # Worked out here from what was asked, not read back from the job that wrote the stream.
     plot_origin = tuple(axis - offset - shift for axis, offset, shift in zip(origin, offset_mm, start_shift))
-    _check_geometry(stream, groups, device, plot_origin, (width, height), start_offset)
+    commands = _check_geometry(stream, groups, device, plot_origin, (width, height), start_offset)
     if mk is not None:
         _check_scan_start(stream, job, origin, job.scan_offset_mm)
-    elif missed := verify.start_guard_failures(device, mat):
-        raise ValueError(f"Verification is not trustworthy - {missed[0]}")
+    else:
+        if not device.cameo3_on:
+            _check_legacy_window(stream, commands, (width, height), start_offset)
+        if missed := verify.start_guard_failures(device, mat):
+            raise ValueError(f"Verification is not trustworthy - {missed[0]}")
 
     return TestSheet(cells=tuple(cells), device=device, size_mm=size_mm,
                      registration=registration, stream=stream, steps=steps, shape=shape,

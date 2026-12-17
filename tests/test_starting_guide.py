@@ -211,6 +211,23 @@ class TestStartingGuide(unittest.TestCase):
             self.assertLess(marked.sheet.cells[0].rect.y, 60)
             self.assertEqual(marked.sheet.start_shift_mm, (0, 0))
 
+    def test_spot_picker_reserves_the_closed_path_lead_even_between_settings_changes(self):
+        self.guide.placement = self.guide.make_placement(None, self.options)
+        for shift, left, start in ((-15, 35, 19.9), (-14.95, 35, 19.95), (-14.9, 15, 0)):
+            with self.subTest(shift=shift), mock.patch.object(config, "start_offset", return_value=(shift, 0)):
+                rect = self.guide.spot_rect(1)
+                self.assertEqual(rect.x, left)
+                for enabled in (False, True):
+                    self.options["blade_options"]["software_overcut"] = enabled
+                    trial = self.prepare()
+                    self.assertEqual(trial.sheet.cells[0].rect, rect)
+                    path = verify.decode(trial.sheet.stream).paths[0]
+                    self.assertAlmostEqual(min(x for x, y in path), start if enabled else start + 0.1)
+        with mock.patch.object(config, "start_offset", return_value=(-15, 0)):
+            self.guide.configure_sample("studio", 15.0)
+            self.assertEqual(self.guide.spot_rect(1).x, 15)
+            self.assertEqual(self.prepare("studio").sheet.cells[0].rect.x, 15)
+
     def test_spot_picker_keeps_a_loaded_sheet_aligned_when_the_saved_offset_changes(self):
         self.options["blade_options"]["software_overcut"] = False
         with mock.patch.object(config, "start_offset", return_value=(-20, 0)):

@@ -70,6 +70,36 @@ class TestStartShiftGuard(unittest.TestCase):
                                                   start_shift_mm=moved.start_shift_mm, **options)
                 self.assertEqual([r.label for r in rows if not r.ok], ["legacy cut window"])
 
+    def test_legacy_samples_and_dial_in_require_a_shifted_cut_window(self):
+        from cutline import config, starting_guide, testcut, verify
+        options = dict(sheet_w_mm=180, sheet_h_mm=200, mat="auto", start_offset_mm=(3, 5), min_start_y_mm=30)
+        for device in graphtec.DEVICES:
+            if device.cameo3_on:
+                continue
+            with self.subTest(cutter=device.name):
+                sample = testcut.build(device, CutSettings(), **options)
+                self.assertIn(b"Z4100,3660\x03", sample.stream)
+                with mock.patch.object(graphtec.CutJob, "_legacy_cut_window", return_value=[]), \
+                        self.assertRaisesRegex(ValueError, "legacy cut window"):
+                    testcut.build(device, CutSettings(), **options)
+
+        device = graphtec.device_by_name("Silhouette Cameo 2")
+        with mock.patch.object(graphtec, "lower_right_mm", return_value="Z4000,3600"), \
+                self.assertRaisesRegex(ValueError, "legacy cut window: wanted Z4100,3660, got Z4000,3600"):
+            testcut.build(device, CutSettings(), **options)
+        with mock.patch.object(verify, "legacy_cut_window", return_value=verify.Row("legacy cut window", "", "", True)), \
+                self.assertRaisesRegex(ValueError, "corrupted legacy cut window passed"):
+            testcut.build(device, CutSettings(), **options)
+
+        guide = starting_guide.Guide()
+        options = dict(cutter="Silhouette Cameo 2", sheet="Letter", mat="auto", offset_mm=(0, 0),
+                       force=20, speed=5, depth=None, blade_options={"blade_diameter_mm": 0.9})
+        with mock.patch.object(config, "start_offset", return_value=(3, 5)):
+            self.assertIn(b"Z4418,5648\x03", guide.prepare(("auto", None), options, None).sheet.stream)
+            with mock.patch.object(graphtec.CutJob, "_legacy_cut_window", return_value=[]), \
+                    self.assertRaisesRegex(ValueError, "legacy cut window"):
+                guide.prepare(("auto", None), options, None)
+
     def test_scanning_warns_only_for_nonzero_start_settings_after_job_overrides(self):
         from cutline import config
         unused = "Cut start offset and Minimum start height are not used: this cut is measured from its marks."

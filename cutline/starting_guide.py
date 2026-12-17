@@ -6,7 +6,7 @@ import json
 import math
 from pathlib import Path
 
-from . import config, files, geometry, graphtec, importer, job as cut_job, presets, regmarks, template, testcut, transport
+from . import config, files, geometry, graphtec, importer, job as cut_job, presets, regmarks, template, testcut, toolpath, transport
 
 STARTING = presets.BUILTIN_BY_NAME[presets.STARTING_NAME].cut_settings()
 GUIDE_TEXT = "Load a scrap of the same material. Cut one pass, check it, and repeat until it separates."
@@ -309,13 +309,19 @@ class Guide:
         shift = self._start_offset(placement)
         device = graphtec.device_by_name(placement.cutter) if any(shift) and placement.cutter else None
         dx, dy = placement.offset
+        # Reserve the lead even if a later pass is the first to turn Software Overcut on.
+        lead = 0.0 if self.shape == "studio" else toolpath.SOFTWARE_OVERCUT_MM
         fresh = {}
         for index in range(1, max_spots_for_placement(placement, self.size_mm) + 1):
             rect = spot_rect_for_placement(index, placement, self.size_mm)
             if graphtec.start_height_errors(rect.y + dy, shift, minimum):
                 continue
+            # The plotted cut window, unlike the mat bounds, allows no negative plotter unit.
+            clearance = min(rect.x + dx + shift[0], rect.y + dy + shift[1])
+            if not placement.registered and graphtec.su(clearance - lead) < 0:
+                continue
             if device:
-                box = (rect.x + dx, rect.y + dy, rect.x2 + dx, rect.y2 + dy)
+                box = (rect.x + dx - lead, rect.y + dy - lead, rect.x2 + dx + lead, rect.y2 + dy + lead)
                 if graphtec.start_shift_errors(device, placement.mat, (placement.width, placement.height),
                                                box, shift, shift):
                     continue

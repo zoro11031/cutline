@@ -525,6 +525,8 @@ sheet, and a sheet does not always lie there.
   their place beside what else is on the sheet, or two spots would land on
   each other and the corner test on its job. On an unmarked sheet, Dial In
   skips fresh spots above the minimum or shifted outside the cutting area.
+  For closed shapes it reserves space for Software Overcut even when off,
+  so turning it on for another pass does not change the spot numbers.
   The picker shows spots on the sheet; the scrap prompt gives their position
   on the mat. Once you cut a spot, the sheet keeps its offset until you start
   a new sheet. Raising the minimum can still prevent a repeat. A corner test
@@ -536,7 +538,7 @@ material test and the calibration distance lines included, and each says how
 far it was moved. A cut that scans marks is measured from the marks and takes
 none of them. If any value is nonzero, the job warns that it is ignored.
 The controls stay visible because unmarked test cuts and calibration lines
-still use them. Cutline refuses a move above or left of the cutter’s origin
+still use them. Cutline refuses a move above or left of the cutter's origin
 or past the far edge of the mat or cutter.
 
 Sheet Preview moves the cut outlines, not the page or printed artwork.
@@ -591,8 +593,10 @@ its break. A job that fails is refused with the check named.
   be checked on the real stock.
 - **Send to Cutter** shows a summary and sends the job after you confirm.
 
-While a job runs, **Pause Cut** pauses it and **Cancel Cut** stops it. A layer
-with **Pause after cutting** stops after that layer until you choose Resume.
+While a job runs, **Pause Cut** pauses it and **Cancel Cut** stops it.
+While those controls are available, **F9** can restore hidden panels but
+cannot hide them. Test cuts without these controls do not pin the dock.
+A layer with **Pause after cutting** stops until you choose Resume.
 Quitting while the cutter is busy stops sending, but the cutter may finish
 what it has already received.
 
