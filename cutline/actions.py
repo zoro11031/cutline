@@ -52,82 +52,33 @@ def describe_overrides(overrides) -> str:
                      for field, value in overrides)
 
 
-def light_pass_problem(key: str, settings: CutSettings) -> str | None:
-    """Light passes must leave at least one full pass: otherwise the job
-    would never reach full force, which is the point of staging."""
-    count = settings.light_passes
-    if count < 0 or count >= settings.passes:
-        return (f"{key}: set fewer light passes than passes ({count} of {settings.passes}), "
-                "so at least one full pass remains.")
-    return None
-
-
-def stage_note(count: int, total: int, force: int, speed: int,
-               light_force: int | None, light_speed: int | None,
-               depth: int | None = None, light_depth: int | None = None) -> str:
-    """What staged passes will do, in pass numbers, for the note under the
-    light pass settings. None for a light value means the same as full.
-    `depth` is the blade depth the full passes send, None where none is sent;
-    a light depth counts only when there is one."""
-    light_force = force if light_force is None else light_force
-    light_speed = speed if light_speed is None else light_speed
-    light_depth = depth if depth is None or light_depth is None else light_depth
-    if not count:
-        return "Every pass uses Force and Speed."
-    if count >= total:
-        return f"Set Passes above {count} so at least one full pass follows the light ones."
-    if (light_force, light_speed, light_depth) == (force, speed, depth):
-        if depth is None:
-            return "The light passes match Force and Speed. Lower Light force or Light speed to make them lighter."
-        return ("The light passes match Force, Speed and Blade depth. Lower Light force, Light speed or "
-                "Light blade depth to make them lighter.")
-
-    def span(first, last, capital):
-        word = "Pass" if first == last else "Passes"
-        word = word if capital else word.lower()
-        return f"{word} {first}" if first == last else f"{word} {first}–{last}"
-    # The depth is named only when the two stages differ in it.
-    light_at, full_at = f"force {light_force}, speed {light_speed}", f"force {force}, speed {speed}"
-    if light_depth != depth:
-        light_at, full_at = f"{light_at}, depth {light_depth}", f"{full_at}, depth {depth}"
-    return f"{span(1, count, True)} at {light_at}; {span(count + 1, total, False)} at {full_at}."
+def pass_layers_note(layer_count, total_passes):
+    return (f"{layer_count} layers, {total_passes} passes total. "
+            "Force, speed and blade depth here set the final layer.")
 
 
 def stage_passes(groups, *, device=None) -> tuple[CutGroup, ...]:
-    """Split each group whose settings ask for light first passes into a
-    light group and a full group over the same paths, light first.
-
-    A forum report on laminated card: full force on the first pass lifts
-    the edge; easing the first passes through the top film and finishing
-    at full force did not. This makes that one job instead of a template
-    copied onto a second color."""
+    """Send each layer over the same paths; a design pause follows the last one."""
     staged = []
     for group in groups:
         s = group.settings.clamped(device) if device is not None else group.settings
-        count = s.light_passes
-        if not count:
+        if not (s.pass_layers or s.light_passes):
             staged.append(dataclasses.replace(group, settings=s))
             continue
-        problem = light_pass_problem(group.key, s)
-        if problem:
-            raise ValueError(problem)
-        light = dataclasses.replace(s, passes=count, light_passes=0,
-                                    force=s.force if s.light_force is None else s.light_force,
-                                    speed=s.speed if s.light_speed is None else s.light_speed,
-                                    # Only before a depth of the full passes' own: see CutSettings.clamped.
-                                    depth=s.depth if s.light_depth is None or s.depth is None else s.light_depth)
-        full = dataclasses.replace(s, passes=s.passes - count, light_passes=0)
+        layers = s.layers()
         warnings = group.warnings
-        if device is not None:
-            warnings += tuple(w for w in light.warnings(device) if w not in warnings)
-            light = light.clamped(device)
-            full = full.clamped(device)
-        deeper = light.depth is not None and full.depth is not None and light.depth > full.depth
-        if light.force > full.force or light.speed > full.speed or deeper:
-            warnings += ("the light passes are not lighter than the full passes",)
-        staged.append(CutGroup(f"{group.key} · light passes", group.preset, light, group.paths, warnings))
-        staged.append(CutGroup(f"{group.key} · full passes", group.preset, full, group.paths,
-                               pause_after=group.pause_after))
+        if s.light_passes:
+            light, full = layers
+            if (light.force > full.force or light.speed > full.speed
+                    or (light.depth is not None and light.depth > full.depth)):
+                warnings += ("the light passes are not lighter than the full passes",)
+        for index, layer in enumerate(layers, 1):
+            label = f"pass layer {index}"
+            if s.light_passes:
+                label = "light passes" if index == 1 else "full passes"
+            staged.append(CutGroup(f"{group.key} · {label}", group.preset, s.with_layers((layer,)),
+                                   group.paths, warnings if index == 1 else (),
+                                   pause_after=group.pause_after and index == len(layers)))
     return tuple(staged)
 
 

@@ -200,8 +200,12 @@ class TestDesignWorkspace(unittest.TestCase):
         win.on_edit_template()
         self.assertIsNotNone(win.design.objects.get_row_at_index(0))
         win.design.refresh_objects()   # drops the list's rows and builds them again: the old ones must go too
+        dialog = win.open_pass_layers()
+        dialog.cancel_button.emit("clicked")
         alive = {'window': weakref.ref(win), 'workspace': weakref.ref(win.design),
-                 'canvas': weakref.ref(win.design.canvas), 'preview': weakref.ref(win.preview)}
+                 'canvas': weakref.ref(win.design.canvas), 'preview': weakref.ref(win.preview),
+                 'pass layers': weakref.ref(dialog)}
+        del dialog
         del win
         # Destroys the window, and stops the mocks: the offline one raises a single exception
         # object, whose traceback keeps every frame it passed through, the window's among them.
@@ -4881,72 +4885,104 @@ class TestDesignWorkspace(unittest.TestCase):
             self.assertEqual(open_transport.call_count, 0)
             self.assertIn('connection changed', warning.call_args.args[0])
 
-    def test_a_light_blade_depth_is_offered_only_with_a_blade_depth(self):
-        """The light passes can have a depth of their own. It is sent only before a depth of the full
-        passes' own: without one the blade would stay at the light depth for the full passes."""
+    def test_pass_layers_edit_order_counts_and_the_final_layer(self):
         win = self.make_window()
-        win.r_passes.set_value(1)
-        win.r_stage.set_enable_expansion(True)
-        win.r_force.set_value(20)
-        win.r_speed.set_value(5)
-        win.r_depth.set_value(6)
-        light = win.stage_fields["light_depth"]
-        self.assertTrue(light.get_sensitive())
-        self.assertIsNone(win._blade_options()["light_depth"], "Same as Depth until it is set")
-        light.set_value(2)
-        self.assertEqual(win._blade_options()["light_depth"], 2)
-        self.assertEqual(win.stage_note.get_label(),
-                         "Pass 1 at force 20, speed 5, depth 2; pass 2 at force 20, speed 5, depth 6.")
-        self.assertEqual([(g.settings.passes, g.settings.depth) for g in win.job.action_groups], [(1, 2), (1, 6)])
-        # It comes back from the settings it was saved in.
-        _preset, settings = win.current_holder_profile()
-        light.set_value(-1)
-        win._load_blade_settings(settings)
-        self.assertEqual(light.get_value(), 2)
-        # Blade depth on Manual: no depth is sent for the full passes, so none for the light ones.
-        win.r_depth.set_value(-1)
-        self.assertFalse(light.get_sensitive())
-        self.assertTrue(win.stage_note.get_label().startswith("The light passes match Force and Speed."))
-        self.assertEqual([g.settings.depth for g in win.job.action_groups], [None, None])
-        self.assertIsNone(win._blade_options()["light_depth"], "greyed, it is kept in the slider and not asked for")
-        self.assertEqual(light.get_value(), 2)
-        self.assertFalse(any("light blade depth" in warning for warning in win.job.warnings), win.job.warnings)
-        # A material test starts B from the light pass settings, the depth among them.
-        win.r_depth.set_value(6)
-        win.open_material_guide()
-        self.assertEqual(win.guide_fields["A"]["depth"].get_value(), 6)
-        self.assertEqual(win.guide_fields["B"]["depth"].get_value(), 2)
+        win.present()
+        win.r_passes.set_value(2)
+        win.pass_layers_button.emit("clicked")
+        dialog = win.get_visible_dialog()
+        first = dialog.rows[0]
+        self.assertFalse(first["remove"].get_sensitive())
+        first["force"].set_value(9)
+        first["speed"].set_value(4)
+        first["depth"].set_value(2)
+        dialog.add_button.emit("clicked")
+        second = dialog.rows[1]
+        self.assertEqual([second[k].get_value() for k in ("force", "speed", "depth", "passes")], [9, 4, 2, 1])
+        second["force"].set_value(15)
+        second["speed"].set_value(6)
+        second["depth"].set_value(3)
+        second["passes"].set_value(50)
+        self.assertEqual(second["passes"].get_value(), 48)
+        self.assertFalse(dialog.add_button.get_sensitive())
+        second["passes"].set_value(3)
+        self.assertTrue(dialog.add_button.get_sensitive())
+        dialog.add_button.emit("clicked")
+        last = dialog.rows[2]
+        last["force"].set_value(23)
+        last["speed"].set_value(9)
+        last["depth"].set_value(5)
+        last["up"].emit("clicked")
+        first["down"].emit("clicked")
+        dialog.apply_button.emit("clicked")
 
-    def test_staged_passes_open_from_a_switch_under_passes(self):
-        win = self.make_window()
-        self.assertFalse(win.r_stage.get_enable_expansion())
-        self.assertEqual(win._blade_options()["light_passes"], 0)
+        def cuts():
+            return [(s.force, s.speed, s.depth, s.passes) for s in (g.settings for g in win.job.action_groups)]
+
+        self.assertEqual(cuts(), [(23, 9, 5, 1), (9, 4, 2, 2), (15, 6, 3, 3)])
+        self.assertEqual(win.r_passes.get_value(), 6)
         win.r_passes.set_value(1)
-        win.r_stage.set_enable_expansion(True)
-        self.assertTrue(win.r_stage.get_expanded())
-        self.assertEqual(win.r_passes.get_value(), 2, "room for a full pass after the light one")
-        for key, value in (("light_force", 10), ("light_speed", 3)):
-            win.stage_fields[key].set_value(value)
-        win.r_force.set_value(20)
-        win.r_speed.set_value(5)
-        options = win._blade_options()
-        self.assertEqual((options["light_passes"], options["light_force"], options["light_speed"]), (1, 10, 3))
-        self.assertEqual(win.stage_note.get_label(), "Pass 1 at force 10, speed 3; pass 2 at force 20, speed 5.")
-        self.assertEqual([(g.settings.passes, g.settings.force) for g in win.job.action_groups], [(1, 10), (1, 20)])
-        win.r_stage.set_enable_expansion(False)
-        self.assertEqual(win._blade_options()["light_passes"], 0)
+        self.assertEqual(win.r_passes.get_value(), 4)
+        win.r_force.set_value(28)
+        win.r_speed.set_value(12)
+        win.r_depth.set_value(6)
+        self.assertEqual(cuts(), [(23, 9, 5, 1), (9, 4, 2, 2), (28, 12, 6, 1)])
+
+    def test_pass_layer_cancel_and_remove_restore_a_plain_preset(self):
+        win = self.make_window()
+        win.present()
+        layers = (graphtec.PassLayer(8, 3, 2, 2), graphtec.PassLayer(20, 5, 6))
+        win._apply_pass_layers(layers)
+        win.on_save_blade_preset(new_name="Two depths")
+        win.r_preset.set_selected(win._preset_names.index(config.DEFAULT_PRESET))
         self.assertEqual(win.job.action_groups, ())
-        # Re-enabling keeps the user's configured light passes, force, and speed intact.
-        win.r_passes.set_value(8)
-        win.stage_fields["light_passes"].set_value(3)
-        win.r_stage.set_enable_expansion(True)
-        options = win._blade_options()
-        self.assertEqual((options["light_passes"], options["light_force"], options["light_speed"]), (3, 10, 3))
-        win.r_stage.set_enable_expansion(False)
-        self.assertEqual(win._blade_options()["light_passes"], 0)
-        win.r_stage.set_enable_expansion(True)
-        options = win._blade_options()
-        self.assertEqual((options["light_passes"], options["light_force"], options["light_speed"]), (3, 10, 3))
+        win.r_preset.set_selected(win._preset_names.index("Two depths"))
+        self.assertEqual(win.current_holder_profile()[1].layers(), layers)
+        dialog = win.open_pass_layers()
+        dialog.rows[0]["remove"].emit("clicked")
+        dialog.rows[0]["force"].set_value(31)
+        dialog.cancel_button.emit("clicked")
+        self.assertEqual(win.current_holder_profile()[1].layers(), layers)
+        dialog = win.open_pass_layers()
+        dialog.rows[0]["remove"].emit("clicked")
+        dialog.apply_button.emit("clicked")
+        self.assertEqual(win.job.action_groups, ())
+        self.assertEqual(win.job.settings.layers(), layers[1:])
+        win.save_preset_btn.emit("clicked")
+        self.assertEqual(presets.get("Two depths").cut_settings().layers(), layers[1:])
+
+    def test_pass_layers_respect_tool_detection_during_editing(self):
+        win = self.make_window()
+        win.present()
+        win.r_depth.set_value(6)
+        dialog = win.open_pass_layers()
+        dialog.add_button.emit("clicked")
+        dialog.rows[0]["force"].set_value(8)
+        win.apply_tool_detection((1, 7))  # Ratchet blade reported while the dialog was open.
+        dialog.apply_button.emit("clicked")
+        self.assertEqual([g.settings.depth for g in win.job.action_groups], [None, None])
+        self.assertEqual(win.job.action_groups[0].settings.force, 8)
+        self.assertNotIn(b"TF", win.job.stream)
+
+    def test_pass_layers_follow_the_holder_and_manual_depth(self):
+        win = self.make_window()
+        win.present()
+        layers = (graphtec.PassLayer(8, 3, 2), graphtec.PassLayer(20, 5, 6))
+        win._apply_pass_layers(layers)
+        win.r_holder.set_value(2)
+        self.assertEqual([g.settings.depth for g in win.job.action_groups], [None, None])
+        win._apply_pass_layers((graphtec.PassLayer(12, 4),))
+        win.r_holder.set_value(1)
+        self.assertEqual(win.current_holder_profile()[1].layers(), layers)
+        win.r_depth.set_value(-1)
+        self.assertEqual([g.settings.depth for g in win.job.action_groups], [None, None])
+        dialog = win.open_pass_layers()
+        self.assertFalse(any(row["depth"].get_sensitive() for row in dialog.rows))
+        dialog.cancel_button.emit("clicked")
+        win.r_depth.set_value(6)
+        self.assertEqual([g.settings.depth for g in win.job.action_groups], [2, 6])
+        win.r_holder.set_value(2)
+        self.assertEqual(win.job.settings.layers(), (graphtec.PassLayer(12, 4),))
 
     def test_the_material_test_compares_two_settings_and_hides_pass_counts(self):
         win = self.make_window()
@@ -4954,7 +4990,7 @@ class TestDesignWorkspace(unittest.TestCase):
         win.open_material_guide()
         for field in ("force", "speed", "passes", "depth"):
             self.assertFalse(win.send_rows[field].get_visible())
-        self.assertFalse(win.r_stage.get_visible())
+        self.assertFalse(win.r_pass_layers.get_visible())
         a, b = win.guide_headers["A"], win.guide_headers["B"]
         self.assertTrue(a.get_expanded())
         self.assertEqual(win.guide_fields["B"]["force"].get_value(), 10, "both start from Cut Settings")
@@ -4970,21 +5006,17 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertEqual(win.r_force.get_value(), 10)
         win.back_to_send.emit('clicked')
         self.assertTrue(win.send_rows["passes"].get_visible())
-        self.assertTrue(win.r_stage.get_visible())
+        self.assertTrue(win.r_pass_layers.get_visible())
 
-        # When light passes are enabled, A inherits main settings and B inherits light pass settings.
-        win.r_force.set_value(25)
-        win.r_speed.set_value(12)
-        win.r_stage.set_enable_expansion(True)
-        win.stage_fields["light_passes"].set_value(1)
-        win.stage_fields["light_force"].set_value(8)
-        win.stage_fields["light_speed"].set_value(-1)
+        # Older materials expand to two layers. A uses the final layer, B the first.
+        win._load_blade_settings(graphtec.CutSettings(force=25, speed=12, depth=7, passes=3,
+                                                     light_passes=2, light_force=8, light_depth=2))
         win.open_material_guide()
-        self.assertEqual(win.guide_fields["A"]["force"].get_value(), 25)
-        self.assertEqual(win.guide_fields["A"]["speed"].get_value(), 12)
-        self.assertEqual(win.guide_fields["B"]["force"].get_value(), 8)
-        self.assertEqual(win.guide_fields["B"]["speed"].get_value(), 12)
-        win.back_to_send.emit('clicked')
+        self.assertEqual(win.guide_slot_values("A"), dict(force=25, speed=12, depth=7))
+        self.assertEqual(win.guide_slot_values("B"), dict(force=8, speed=12, depth=2))
+        self.assertEqual(win.guide_proposal().settings.layers(), (graphtec.PassLayer(25, 12, 7),))
+        win.back_to_send.emit("clicked")
+        self.assertEqual([g.settings.passes for g in win.job.action_groups], [2, 1])
 
     def test_the_app_reopens_on_the_material_used_last(self):
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(config, "CONFIG_DIR", Path(folder)):

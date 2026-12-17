@@ -28,6 +28,26 @@ from cutline.graphtec import CutSettings, Step
 
 
 
+class TestPassLayerGuard(unittest.TestCase):
+    def test_layers_must_leave_room_for_the_final_pass(self):
+        options = dict(pass_layers=(graphtec.PassLayer(10, 5, 2, 2),))
+        for count in (2, 51):
+            with self.subTest(count=count), self.assertRaisesRegex(ValueError, "final pass layer"):
+                job_mod.build(passes=count, blade_options=options)
+        with self.assertRaisesRegex(ValueError, "not both"):
+            job_mod.build(passes=4, blade_options=dict(options, light_passes=1))
+        self.assertEqual(job_mod.build(passes=3, blade_options=options).blocked, [])
+
+    def test_device_limits_and_manual_depth_apply_to_every_layer(self):
+        built = job_mod.build(passes=3, depth=None, blade_options=dict(pass_layers=(
+            graphtec.PassLayer(40, 6, 2), graphtec.PassLayer(20, 4, 3))))
+        self.assertEqual(built.blocked, [])
+        self.assertNotIn(b"TF", built.stream)
+        self.assertEqual(built.action_groups[0].settings.force, built.device.max_pressure)
+        self.assertTrue(any("pass layer 1" in w and "clamped" in w for w in built.warnings))
+        self.assertTrue(any("pass layer 2" in w and "manual" in w for w in built.warnings))
+
+
 class TestStartShiftGuard(unittest.TestCase):
     """A cut without a mark scan that Cut start offset or Minimum start height moves past an edge."""
     options = dict(registration=False, offset_mm=(0, 0), mat="cameo-12x12")

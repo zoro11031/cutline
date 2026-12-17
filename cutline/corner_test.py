@@ -88,13 +88,13 @@ def build(source, artwork=None, design_shapes=(), bleed_mm=0):
         blade_groups = [group for group in source.action_groups if group.settings.blade_diameter_mm > 0]
         if not blade_groups:
             raise ValueError("Corner test requires a cutting blade, not a pen-only job.")
-        # Prefer full passes over a lighter first-pass stage when staged passes are active.
+        # Sample the final pass layer, not a preliminary score.
         chosen = blade_groups[-1]
         base_settings = chosen.settings
         base_preset = chosen.preset.name
     elif base_settings.blade_diameter_mm <= 0:
         raise ValueError("Corner test requires a cutting blade, not a pen-only job.")
-    settings = replace(base_settings, passes=1, light_passes=0, sharpen_corners=False,
+    settings = replace(base_settings, passes=1, light_passes=0, pass_layers=(), sharpen_corners=False,
                        overcut_mm=0, track_enhancing=False)
     marks = source.marks
     checked = job.build(imported=imported, use_document_page=True, cutter=source.device.name,

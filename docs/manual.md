@@ -202,9 +202,9 @@ when the cut goes all the way through.
    - It is still attached: choose **Cut One Pass…** again on the same spot.
    - It barely marked the stock: raise the force in Cut Settings A a
      little and try a new spot.
-7. When a spot cuts cleanly, choose **Use Tested Settings…**. Cutline puts
-   those settings in Cut Settings and asks for a material name. Enter the
-   name of your card stock and choose **Save Preset**.
+7. When a spot cuts cleanly, choose **Use Tested Settings…**. Cutline copies
+   each run of identical settings into **Pass layers**, in the order tested.
+   Enter the name of your card stock and choose **Save Preset**.
 8. Choose **Exit Material Test** to go back to your job.
 
 The **Optional symptom** list gives advice for what the cut looks like, such
@@ -218,9 +218,9 @@ These tips come from other users. They were not measured with Cutline.
   back and drag the sheet.
 - Change one thing at a time: passes first, then force, then speed, then
   depth.
-- A printed or laminated surface can chip. Turn on **Lighter first passes**
-  in Cut Settings. The first passes then cut the surface gently, and the
-  last passes cut through.
+- A printed or laminated surface can chip. In **Cut Settings → Pass layers**,
+  set a gentle first layer to score the surface. Add a layer with more
+  force to cut through. Check the total before sending.
 - Fibers left on the back of the card mean one more full pass is needed.
 
 ## 8. Make your own design

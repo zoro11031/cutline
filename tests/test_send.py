@@ -7,7 +7,7 @@ import types
 import unittest
 from unittest import mock
 
-from cutline import calibration, cli, config, corner_test, graphtec, job, testcut, verify
+from cutline import calibration, cli, config, corner_test, graphtec, job, presets, testcut, verify
 
 try:
     from cutline import gui
@@ -415,6 +415,53 @@ class TestCliCheckedPlan(unittest.TestCase):
         j = job.build(registration=False, offset_mm=(0, 0))
         self.assertFalse(j.blocked)
         self.assertEqual(writes(cli._plan(j)), j.stream)
+
+
+class TestCliPassLayers(unittest.TestCase):
+    def cut_settings(self, *args):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(cli, "say"):
+            dump = Path(folder) / "cut.bin"
+            self.assertEqual(cli.main(["cut", "--dry-run", "--dump", str(dump), *args]), 0)
+            commands = verify.decode(dump.read_bytes()).commands
+        return [state[1:4] for state in verify._observed_motion_settings(commands)]
+
+    def test_all_layers_cut_the_eight_cards_in_order_at_their_own_settings(self):
+        settings = self.cut_settings("--pass-layer", "8,6,2", "--pass-layer", "16,4,4,2",
+                                     "--pass-layer", "28,3,6,3")
+        self.assertEqual(settings, [(8, 6, 2)] * 8 + [(16, 4, 4)] * 16 + [(28, 3, 6)] * 24)
+
+    def test_manual_blade_and_holder_two_send_no_depth_on_any_pass(self):
+        manual = self.cut_settings("--pass-layer", "8,6,-1", "--pass-layer", "20,4,-1")
+        second = self.cut_settings("--holder", "2", "--pass-layer", "8,6,2", "--pass-layer", "20,4,5")
+        self.assertEqual(manual, [(8, 6, None)] * 8 + [(20, 4, None)] * 8)
+        self.assertEqual(second, manual)
+
+    def test_pass_layers_refuse_invalid_or_conflicting_settings(self):
+        for extra in (("--pass-layer", "1,2"), ("--pass-layer", "1,2,3,4,5"),
+                      ("--pass-layer", "x,2,3"), ("--pass-layer", "0,2,3"),
+                      ("--pass-layer", "1,31,3"), ("--pass-layer", "1,2,11"),
+                      ("--pass-layer", "1,2,3,0"), ("--pass-layer", "1,2,3,50"),
+                      ("--pass-layer", "1,2,-1"), ("--passes", "2"), ("--force", "3"),
+                      ("--speed", "3"), ("--depth", "0"), ("--light-passes", "0"),
+                      ("--light-force", "1"), ("--light-speed", "1"), ("--light-depth", "0")):
+            with self.subTest(extra=extra), contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit) as refused:
+                    cli.main(["cut", "--dry-run", "--pass-layer", "8,6,2", *extra])
+                self.assertEqual(refused.exception.code, 2)
+
+    def test_total_passes_adjust_the_last_layer_but_a_new_schedule_replaces_the_saved_one(self):
+        presets.save(presets.Preset("Staged", "", "derived", dict(
+            force=24, speed=3, depth=6, passes=3, pass_layers=(graphtec.PassLayer(10, 5, 2),))))
+        base = ("--preset", "Staged")
+        self.assertEqual(self.cut_settings(*base), [(10, 5, 2)] * 8 + [(24, 3, 6)] * 16)
+        self.assertEqual(self.cut_settings(*base, "--pass-layer", "12,4,3"), [(12, 4, 3)] * 8)
+        changed = self.cut_settings(*base, "--passes", "4", "--force", "20", "--depth", "-1")
+        self.assertEqual(changed, [(10, 5, None)] * 8 + [(20, 3, None)] * 24)
+        plain = self.cut_settings(*base, "--light-passes", "0", "--passes", "1")
+        self.assertEqual(plain, [(24, 3, 6)] * 8)
+        legacy = self.cut_settings(*base, "--passes", "2", "--light-passes", "1",
+                                   "--light-force", "6", "--light-speed", "7", "--light-depth", "1")
+        self.assertEqual(legacy, [(6, 7, 1)] * 8 + [(24, 3, 6)] * 8)
 
 
 class TestCliLightDepth(unittest.TestCase):

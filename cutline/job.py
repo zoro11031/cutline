@@ -449,9 +449,9 @@ def build(sheet: str = config.DEFAULT_SHEET,
     if registration and mk.pattern == regmarks.FOUR and not device.quad_regmarks:
         off.append("This cutter does not support four-mark registration.")
 
-    # Staged passes become two setting blocks over the same paths, so they
-    # reach the blade, and the verifier, by the grouped Send route.
-    if requested.light_passes or any(group.settings.light_passes for group in groups):
+    # Each pass layer goes through the same planning and verification as a Send group.
+    if (requested.pass_layers or requested.light_passes
+            or any(group.settings.pass_layers or group.settings.light_passes for group in groups)):
         base = groups or (actions.CutGroup("Sheet", preset, requested.clamped(device), paths,
                                            tuple(requested.warnings(device))),)
         groups = actions.stage_passes(base, device=device)

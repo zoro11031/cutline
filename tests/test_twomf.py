@@ -8,7 +8,7 @@ import zipfile
 from pathlib import Path
 from unittest import mock
 
-from cutline import actions, cli, editor_model, importer, job, presets, sources, twomf
+from cutline import actions, cli, editor_model, graphtec, importer, job, presets, sources, twomf
 
 STUDIO3 = Path(__file__).parent / "fixtures" / "studio3" / "letter-catan-v2.studio3"
 VINYL = presets.Preset("Glossy vinyl", "Settings you saved.", "measured",
@@ -34,6 +34,31 @@ class TestTwoMF(unittest.TestCase):
         self.assertEqual(package.studio3, STUDIO3.read_bytes())
         self.assertEqual(package.materials, (VINYL,))
         self.assertEqual(package.selected, "Glossy vinyl")
+
+    def test_plain_presets_and_packages_keep_the_older_file_shape(self):
+        plain = dataclasses.replace(VINYL, settings=dataclasses.asdict(VINYL.cut_settings()))
+        saved = presets.save(plain)
+        self.assertNotIn("pass_layers", json.loads(saved.read_text())["settings"])
+        packaged = twomf.read(self.write(plain)).materials[0]
+        self.assertNotIn("pass_layers", packaged.settings)
+        self.assertEqual(packaged.cut_settings(), plain.cut_settings())
+
+    def test_pass_layers_survive_packaging_and_install_as_a_material(self):
+        layers = (graphtec.PassLayer(6, 5, 1), graphtec.PassLayer(14, 3, 3, 2), graphtec.PassLayer(12, 2, 2))
+        settings = VINYL.cut_settings().with_layers(layers)
+        layered = dataclasses.replace(VINYL, settings=dataclasses.asdict(settings))
+        name = twomf.install(twomf.read(self.write(layered)))
+        self.assertEqual(presets.get(name).cut_settings().layers(), layers)
+        self.assertEqual([group.settings.force for group in job.build(preset_name=name).action_groups],
+                         [6, 14, 12])
+
+    def test_unusable_pass_layers_are_rejected_before_install(self):
+        layer = dict(force=12, speed=5, depth=2)
+        for invalid in (None, {}, [12], [dict(layer, passes=0)], [dict(layer, depth=11)],
+                        [dict(layer, force=True)], [dict(layer, speed=31)], [dict(layer, extra=1)],
+                        [layer, layer]):
+            with self.subTest(layers=invalid), self.assertRaises(twomf.TwoMFError):
+                twomf.material(dict(name="Bad", settings=dict(passes=2, pass_layers=invalid)), "preset")
 
     def test_open_imports_the_same_paths_as_the_studio3(self):
         self.assertEqual(importer.load(self.write()).paths, importer.load(STUDIO3).paths)

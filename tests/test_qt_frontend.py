@@ -2055,11 +2055,11 @@ class TestQtFrontend(unittest.TestCase):
         window = self.window
         blade = window.blade
         window.tabs.setCurrentIndex(window.tab("Send"))
-        self.assertTrue(window.stage_toggle.isVisibleTo(window))
+        self.assertTrue(window.pass_layers_btn.isVisibleTo(window))
         blade["force"].setValue(10)
         window.open_material_guide()
         # One pass at a time, and force, speed and depth live in A and B.
-        for hidden in (blade["passes"], window.stage_toggle, blade["force"], blade["speed"]):
+        for hidden in (blade["passes"], window.pass_layers_btn, blade["force"], blade["speed"]):
             self.assertFalse(hidden.isVisibleTo(window))
         a, b = window.guide_headers["A"], window.guide_headers["B"]
         self.assertEqual((a.text(), b.text()), ("Cut Settings A", "Cut Settings B"))
@@ -2092,135 +2092,126 @@ class TestQtFrontend(unittest.TestCase):
                          "starting settings land in the chosen setting")
 
         window.back_to_send.click()
-        for shown in (blade["passes"], window.stage_toggle, blade["force"]):
+        for shown in (blade["passes"], window.pass_layers_btn, blade["force"]):
             self.assertTrue(shown.isVisibleTo(window))
 
-        # When light passes are enabled, A inherits main settings and B inherits light pass settings.
-        blade["force"].setValue(25)
-        blade["speed"].setValue(12)
-        window.stage_toggle.setChecked(True)
-        blade["light_force"].setValue(8)
-        blade["light_speed"].setValue(-1)
-        window.open_material_guide()
-        self.assertEqual(window.guide_fields["A"]["force"].value(), 25)
-        self.assertEqual(window.guide_fields["A"]["speed"].value(), 12)
-        self.assertEqual(window.guide_fields["B"]["force"].value(), 8)
-        self.assertEqual(window.guide_fields["B"]["speed"].value(), 12)
-        window.back_to_send.click()
-
-    def test_a_light_blade_depth_is_offered_only_with_a_blade_depth(self):
-        """The light passes can have a depth of their own. It is sent only before a depth of the full
-        passes' own: without one the blade would stay at the light depth for the full passes."""
+    def test_pass_layers_edit_applies_ordered_settings_and_preserves_the_final_pass(self):
         window = self.window
         blade = window.blade
-        window.tabs.setCurrentIndex(window.tab("Send"))
-        for key, value in (("passes", 2), ("force", 20), ("speed", 5), ("depth", 6)):
-            blade[key].setValue(value)
-        window.stage_toggle.setChecked(True)
-        light = blade["light_depth"]
-        self.assertTrue(light.isVisibleTo(window))
-        self.assertTrue(light.isEnabled())
-        self.assertEqual(light.specialValueText(), "Same as Depth")
-        self.assertIsNone(window.blade_values()["light_depth"])
-        light.setValue(2)
-        self.assertEqual(window.blade_values()["light_depth"], 2)
-        self.assertEqual(window.stage_note.text(),
-                         "Pass 1 at force 20, speed 5, depth 2; pass 2 at force 20, speed 5, depth 6.")
+        window.set_blade_settings(qt_gui.graphtec.CutSettings(force=18, speed=6, depth=5, passes=2))
+        window.pass_layers_btn.click()
+        dialog = QApplication.activeModalWidget()
+        self.assertFalse(dialog.remove[0].isEnabled())
+        dialog.add_layer.click()
+        self.assertEqual(dialog.layers()[-1], qt_gui.graphtec.PassLayer(18, 6, 5, 1))
+        for key, value in (("force", 8), ("speed", 4), ("depth", 1), ("passes", 3)):
+            dialog.rows[1][key].setValue(value)
+        dialog.up[1].click()
+        dialog.add_layer.click()
+        for key, value in (("force", 22), ("speed", 7), ("depth", 6)):
+            dialog.rows[2][key].setValue(value)
+        self.assertEqual(window.job.action_groups, (), "dialog changes are a draft")
+        dialog.apply.click()
         self.assertEqual(window.job.blocked, [])
-        self.assertEqual([(g.settings.passes, g.settings.depth) for g in window.job.action_groups], [(1, 2), (1, 6)])
-        # Unchecking Lighter first passes and checking it again brings the light depth back.
-        window.stage_toggle.setChecked(False)
-        light.setValue(-1)
-        window.stage_toggle.setChecked(True)
-        self.assertEqual(light.value(), 2)
-        # Blade depth on Manual: no depth is sent for the full passes, so none for the light ones.
-        blade["depth"].setValue(-1)
-        self.assertFalse(light.isEnabled())
-        self.assertFalse(light.slider.isEnabled())
+        self.assertEqual([(g.settings.force, g.settings.speed, g.settings.depth, g.settings.passes)
+                          for g in window.job.action_groups], [(8, 4, 1, 3), (18, 6, 5, 2), (22, 7, 6, 1)])
+        self.assertTrue(window.pass_layers_note.isVisibleTo(window))
+        self.assertEqual(blade["passes"].value(), 6)
+        blade["passes"].setValue(1)
+        self.assertEqual(blade["passes"].value(), 6)
+        blade["passes"].setValue(9)
+        blade["force"].setValue(30)
+        blade["speed"].setValue(9)
+        blade["depth"].setValue(8)
+        self.assertEqual([(g.settings.force, g.settings.speed, g.settings.depth, g.settings.passes)
+                          for g in window.job.action_groups], [(8, 4, 1, 3), (18, 6, 5, 2), (30, 9, 8, 4)])
+        stream = window.job.stream
+        dialog = window.edit_pass_layers()
+        dialog.down[1].click()
+        self.assertEqual(dialog.layers()[-1], qt_gui.graphtec.PassLayer(18, 6, 5, 2))
+        dialog.remove[0].click()
+        dialog.rows[0]["passes"].setValue(50)
+        self.assertEqual(dialog.rows[0]["passes"].value(), 48)
+        self.assertFalse(dialog.add_layer.isEnabled())
+        dialog.rows[0]["passes"].setValue(47)
+        self.assertTrue(dialog.add_layer.isEnabled())
+        dialog.reject()
+        self.assertEqual(window.job.stream, stream)
+        dialog = window.edit_pass_layers()
+        self.assertEqual(len(dialog.rows), 3)
+        dialog.reject()
+
+    def test_added_pass_layer_scrolls_into_view(self):
+        dialog = self.window.edit_pass_layers()
+        for _ in range(10):
+            dialog.add_layer.click()
+            self.app.processEvents()
+        view = dialog.scroll.viewport()
+        for field in (dialog.rows[-1]["force"], dialog.remove[-1]):
+            self.assertTrue(view.rect().contains(field.mapTo(view, field.rect().bottomRight())))
+        dialog.reject()
+
+    def test_pass_layers_survive_holder_changes_and_clear_on_a_plain_preset(self):
+        window = self.window
+        blade = window.blade
+        window.set_blade_settings(qt_gui.graphtec.CutSettings(force=20, speed=5, depth=6, passes=4,
+                                                             light_passes=2, light_force=10, light_depth=2))
+        self.assertEqual([(g.settings.force, g.settings.speed, g.settings.depth, g.settings.passes)
+                          for g in window.job.action_groups], [(10, 5, 2, 2), (20, 5, 6, 2)])
+        window.save_preset("Two depths")
+        blade["holder"].setValue(2)
         self.assertEqual([g.settings.depth for g in window.job.action_groups], [None, None])
-        self.assertIsNone(window.blade_values()["light_depth"], "greyed, it is kept in the slider and not asked for")
-        self.assertEqual(light.value(), 2)
-        self.assertFalse(any("light blade depth" in warning for warning in window.job.warnings), window.job.warnings)
-        # A material test starts B from the light pass settings, the depth among them.
+        self.assertNotIn(b"TF", window.job.stream)
+        dialog = window.edit_pass_layers()
+        self.assertFalse(dialog.rows[0]["depth"].isEnabled())
+        dialog.remove[0].click()
+        dialog.apply.click()
+        self.assertEqual(window.job.action_groups, ())
+        blade["holder"].setValue(1)
+        self.assertEqual([g.settings.depth for g in window.job.action_groups], [2, 6])
+        blade["depth"].setValue(-1)
+        self.assertEqual([g.settings.depth for g in window.job.action_groups], [None, None])
+        self.assertNotIn(b"TF", window.job.stream)
         blade["depth"].setValue(6)
-        window.open_material_guide()
-        self.assertEqual(window.guide_fields["A"]["depth"].value(), 6)
-        self.assertEqual(window.guide_fields["B"]["depth"].value(), 2)
-        window.back_to_send.click()
+        self.assertEqual([g.settings.depth for g in window.job.action_groups], [2, 6])
+        window.select("preset", presets.STARTING_NAME)
+        self.assertEqual(window.job.action_groups, ())
+        self.assertEqual(blade["passes"].value(), 1)
+        window.select("preset", "Two depths")
+        self.assertEqual([g.settings.depth for g in window.job.action_groups], [2, 6])
+        dialog = window.edit_pass_layers()
+        dialog.remove[0].click()
+        dialog.apply.click()
+        self.assertEqual(window.job.action_groups, (), "the preset must not restore a removed layer")
+        self.assertFalse(window.pass_layers_note.isVisibleTo(window))
+        self.assertEqual(blade["passes"].value(), 2)
+        window.save_preset()
+        self.assertEqual(presets.get("Two depths").cut_settings().layers(), (qt_gui.graphtec.PassLayer(20, 5, 6, 2),))
 
-    def test_staged_passes_open_from_a_box_under_passes(self):
+    def test_pass_layers_respect_tool_detection_during_editing(self):
         window = self.window
-        blade = window.blade
-        window.tabs.setCurrentIndex(window.tab("Send"))
-        self.assertFalse(window.send_advanced.disclosure.isChecked(), "no need to open Advanced Options")
-        self.assertTrue(window.stage_toggle.isVisibleTo(window))
-        self.assertFalse(window.stage_toggle.isChecked())
-        self.assertFalse(blade["light_passes"].isVisibleTo(window))
-        # Turning it on starts at one light pass and leaves room for a full one.
-        window.stage_toggle.setChecked(True)
-        self.assertEqual((blade["light_passes"].value(), blade["passes"].value()), (1, 2))
-        self.assertTrue(blade["light_passes"].isVisibleTo(window))
-        window.stage_toggle.setChecked(False)
-        self.assertEqual(blade["light_passes"].value(), 0)
-        self.assertFalse(blade["light_force"].isVisibleTo(window))
-        for key, value in (("passes", 8), ("force", 20), ("speed", 5)):
-            blade[key].setValue(value)
-        self.assertEqual(window.job.action_groups, ())
-        blade["light_passes"].setValue(2)
-        self.assertTrue(window.stage_toggle.isChecked(), "the box follows the light pass count")
-        self.assertTrue(blade["light_force"].isVisibleTo(window))
-        self.assertTrue(blade["light_speed"].isVisibleTo(window))
-        self.assertEqual(blade["light_force"].specialValueText(), "Same as Force")
-        blade["light_force"].setValue(10)
-        blade["light_speed"].setValue(3)
-        self.assertEqual(window.stage_note.text(), "Passes 1–2 at force 10, speed 3; passes 3–8 at force 20, speed 5.")
-        self.assertEqual(window.job.blocked, [])
-        self.assertEqual([(g.settings.passes, g.settings.force, g.settings.speed) for g in window.job.action_groups],
-                         [(2, 10, 3), (6, 20, 5)])
-        blade["light_passes"].setValue(8)
-        self.assertIn("at least one full pass", window.stage_note.text())
-        self.assertIsNone(window.job, "an impossible staging builds no job")
-        blade["light_passes"].setValue(0)
-        self.assertEqual(window.job.action_groups, ())
-        self.assertFalse(window.stage_toggle.isChecked())
-        # Dragged down to 0, the Light passes slider stays under the mouse until it is let go.
-        blade["light_passes"].setValue(2)
-        blade["light_passes"].slider.setSliderDown(True)
-        blade["light_passes"].slider.setSliderPosition(0)
-        self.assertEqual(window.job.action_groups, (), "the job follows the handle")
-        self.assertTrue(blade["light_passes"].slider.isVisibleTo(window))
-        blade["light_passes"].slider.setSliderDown(False)
-        self.assertFalse(blade["light_passes"].isVisibleTo(window))
-        self.assertFalse(window.stage_note.isVisibleTo(window))
+        window.blade["depth"].setValue(6)
+        dialog = window.edit_pass_layers()
+        dialog.add_layer.click()
+        dialog.rows[0]["force"].setValue(8)
+        window.apply_tool_detection((1, 7))  # Ratchet blade, not an AutoBlade.
+        dialog.apply.click()
+        self.assertEqual([g.settings.depth for g in window.job.action_groups], [None, None])
+        self.assertEqual(window.job.action_groups[0].settings.force, 8)
+        self.assertNotIn(b"TF", window.job.stream)
 
-        # Unchecking Lighter first passes and re-checking it restores light passes, force, and speed.
-        blade["passes"].setValue(10)
-        blade["light_passes"].setValue(4)
-        blade["light_force"].setValue(12)
-        blade["light_speed"].setValue(4)
-        window.stage_toggle.setChecked(False)
-        self.assertEqual(blade["light_passes"].value(), 0)
-        self.assertEqual(window.job.action_groups, ())
-        window.stage_toggle.setChecked(True)
-        self.assertEqual(
-            (blade["light_passes"].value(), blade["light_force"].value(), blade["light_speed"].value()),
-            (4, 12, 4),
-        )
-        self.assertEqual(
-            [(g.settings.passes, g.settings.force, g.settings.speed) for g in window.job.action_groups],
-            [(4, 12, 4), (6, 20, 5)],
-        )
-
-        # Switching to an unstaged preset resets the remembered staging so it starts fresh.
-        other = next(name for name in sorted(presets.all_presets())
-                     if name != presets.STARTING_NAME and not presets.get(name).cut_settings().light_passes)
-        window.select("preset", other)
-        self.assertFalse(window.stage_toggle.isChecked())
-        window.stage_toggle.setChecked(True)
-        self.assertEqual(
-            (blade["light_passes"].value(), blade["light_force"].value(), blade["light_speed"].value()),
-            (1, -1, -1),
-        )
+    def test_dial_in_compares_first_and_final_layers_without_running_the_sequence(self):
+        window = self.window
+        layer = qt_gui.graphtec.PassLayer
+        window.set_blade_settings(qt_gui.graphtec.CutSettings().with_layers((
+            layer(8, 4, 1, 2), layer(19, 6, 5), layer(25, 12, 7, 3))))
+        window.open_material_guide()
+        self.assertFalse(window.pass_layers_note.isVisibleTo(window))
+        self.assertEqual(window.guide_slot_values("A"), dict(force=25, speed=12, depth=7))
+        self.assertEqual(window.guide_slot_values("B"), dict(force=8, speed=4, depth=1))
+        window.guide_slot_choice.setCurrentIndex(window.guide_slot_choice.findData("B"))
+        trial = window.guide.prepare(window.connection(), window.job_options(), window.job)
+        self.assertEqual(trial.settings.layers(), (layer(8, 4, 1),))
 
     def test_send_has_the_docks_width_and_height_and_moves_nothing(self):
         window = self.window

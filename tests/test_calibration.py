@@ -245,6 +245,12 @@ class TestSheets(unittest.TestCase):
         self.assertIn("Holder 2", heavy_summary)
         self.assertIn("3 passes", heavy_summary)
         self.assertIn("Note:", heavy_summary)
+        layered = calibration.build_calibration_job(215.9, 279.4, passes=4, force=25, blade_options={
+            "pass_layers": (graphtec.PassLayer(8, 4, 2), graphtec.PassLayer(16, 3, 4, 2))})
+        summary = calibration.cut_summary(layered)
+        self.assertIn("4 passes are active", summary)
+        for force in (8, 16, 25):
+            self.assertIn(f"force {force},", summary)
 
     def test_the_calibration_cut_verifies_and_decodes_to_the_squares(self):
         plan = calibration.build_calibration_job(215.9, 279.4)

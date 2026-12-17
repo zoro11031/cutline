@@ -118,12 +118,14 @@ def capture_all():
         scroll.verticalScrollBar().setValue(win.guide_box.mapTo(scroll.widget(), QPoint()).y() - 12)
         _save(app, win, "material-guide.png")
 
-        # 5. Lighter first passes, shown in the Cut Settings panel.
+        # 5. A four-pass cut in three layers.
         win = _window()
         win.tabs.setCurrentIndex(win.tab("Send"))
-        win.stage_toggle.setChecked(True)
-        win.blade["light_force"].setValue(15)
-        _save(app, win.staged_form.parentWidget(), "lighter-first-passes.png")
+        win.set_blade_settings(graphtec.CutSettings().with_layers((
+            graphtec.PassLayer(8, 6, 2), graphtec.PassLayer(16, 4, 4, 2), graphtec.PassLayer(28, 3, 6))))
+        dialog = win.edit_pass_layers()
+        _save(app, dialog, "pass-layers.png")
+        dialog.close()
 
         # 6. Design's Layers list: the cards' outlines and an inner kiss cut, each layer with its material.
         win = _window()

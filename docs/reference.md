@@ -446,7 +446,7 @@ cut. Group 1 is cut first.
 
 #### Cut Settings
 
-![Cut Settings with Lighter first passes turned on](../screenshots/lighter-first-passes.png)
+![Editing three pass layers](../screenshots/pass-layers.png)
 
 - **Tool Holder 1** and **Tool Holder 2** choose which holder the settings
   below are for. Holder 1 is on the left. Holder 2 is only on cutters that
@@ -461,14 +461,17 @@ cut. Group 1 is cut first.
   delicate stock.
 - **Passes** is how many times the blade goes over every cut. Thick card often
   needs 2 to 4.
-- **Lighter first passes** cuts the first passes with less force and speed.
-  **Light passes** sets how many, and **Light force** and **Light speed** set
-  them (Same as Force and Same as Speed use the full values). The line under
-  them spells out each pass, for example "Pass 1 at force 15, speed 25; pass 2
-  at force 25, speed 25." Passes stays the total. With an AutoBlade,
-  **Light blade depth** also gives the light passes a depth of their own (Same
-  as Depth uses Blade depth). It is sent only when Blade depth is set, so that
-  the full passes set their own depth after it.
+- **Pass layers** repeats the same paths from top to bottom in the list.
+  Add, remove or move layers and set the force, speed, AutoBlade depth and
+  number of passes for each. For three different passes, make three layers
+  of one pass each. The total cannot exceed 50.
+- Outside the list, **Passes** changes the total by adjusting the final
+  layer. **Force**, **Speed** and **Blade depth** edit the final layer.
+  Manual depth applies to every layer. To vary depth use an AutoBlade in
+  holder 1; try a scrap before using good stock.
+- A material remembers the sequence. Older **Lighter first passes** presets
+  open as two layers. When sending by design layer, each group finishes
+  its own sequence before the next group starts.
 - **Blade depth** sets how far an AutoBlade's tip sticks out, from 1 to 10.
   **Manual** leaves the depth set by hand. It is turned off when holder 1
   holds another tool.
@@ -663,9 +666,13 @@ Common `cut` options:
   print ZIP. Without it, `cut` uses the card layout. `--color` cuts one line
   color.
 - Settings: `--preset NAME`, `--force`, `--speed`, `--passes`, `--depth`,
-  `--holder`, `--light-passes`, `--light-force`, `--light-speed`, `--light-depth`,
-  and the More
-  Cut Options settings under their own names.
+  `--holder` and the More Cut Options settings under their own names.
+- To replace the whole sequence, repeat `--pass-layer FORCE,SPEED,DEPTH[,PASSES]`
+  in cut order. For example, `cutline cut --dry-run --pass-layer 8,6,2
+  --pass-layer 16,4,4,2 --pass-layer 28,3,6` makes four passes in three
+  layers. Omit the count for one pass. Use `-1` for depth on every layer
+  for a manual blade. Do not combine this with `--force`, `--speed`,
+  `--passes`, `--depth` or the older `--light-*` options.
 - Groups: `--send-by simple|line|fill|layer` and `--group GROUP=PRESET`, with
   `GROUP=2:PRESET` for holder 2 and `@force=7,speed=3` to override values.
 - Output: `--dump PATH` saves the raw commands, `--wait-done` waits for the
@@ -715,4 +722,3 @@ Bluetooth and send events without restarting Cutline. For more detail, start
 Cutline with `--debug` or set `CUTLINE_DEBUG=1`; verbose logs then go to
 `cutline-debug.log` in the settings folder. **Help → Save Cutter Commands…**
 saves the exact commands the current job would send.
-

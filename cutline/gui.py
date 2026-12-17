@@ -1971,7 +1971,7 @@ class Window(Adw.ApplicationWindow):
         # the job's pass count, staging and its own force, speed and depth step aside.
         for field in ("force", "speed", "passes", "depth"):
             self.send_rows[field].set_visible(not self.tuning)
-        self.r_stage.set_visible(not self.tuning)
+        self.r_pass_layers.set_visible(not self.tuning)
         self.stack.set_step_bar_visible(not self.tuning)
         if self.tuning:
             self.send_cutter_group.set_visible(not bool(self._connection()[1]))
@@ -2371,16 +2371,11 @@ class Window(Adw.ApplicationWindow):
                 for key, field in (("force", self.r_force), ("speed", self.r_speed), ("depth", self.r_depth))}
 
     def start_guide_slots(self):
-        """A new test starts A from Cut Settings and B from light pass settings, with A open."""
+        """Start A from the final layer and B from the first, with A open."""
         main = self._blade_slot_values()
-        light = dict(main)
-        if self._light_passes() > 0:
-            for key, stage_key in (("force", "light_force"), ("speed", "light_speed"), ("depth", "light_depth")):
-                value = int(self.stage_fields[stage_key].get_value())
-                if value >= 0 and main[key] is not None:   # a light depth only with a Blade depth
-                    light[key] = value
+        first = self.current_holder_profile()[1].layers()[0]
         self._show_guide_slot_values("A", main)
-        self._show_guide_slot_values("B", light)
+        self._show_guide_slot_values("B", dict(force=first.force, speed=first.speed, depth=first.depth))
         self.guide_headers["A"].set_expanded(True)
         self.guide_slot_choice.set_selected(0)
 
@@ -2985,12 +2980,18 @@ class Window(Adw.ApplicationWindow):
             self.send_sliders[field] = slider
             self.send_rows[field] = row
             if field == "passes":
-                # A whole count from 1 to 10: steppers, not a slider.
                 slider.set_visible(False)
-                group.add(self._stage_expander())
-        # The staging note spells out the full passes too, so it follows them.
-        for field in (self.r_force, self.r_speed, self.r_passes, self.r_depth):
-            field.connect("value-changed", self._refresh_stage_note)
+        self.pass_layers = ()
+        self.pass_layers_button = Gtk.Button(label="Pass layers…", halign=Gtk.Align.START)
+        self.pass_layers_button.set_tooltip_text(CONTROL_HELP["pass_layers"])
+        self.pass_layers_button.connect("clicked", self.open_pass_layers)
+        self.pass_layers_note = Gtk.Label(xalign=0, wrap=True, visible=False, css_classes=["dim-label", "caption"])
+        layers = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6,
+                         margin_top=8, margin_bottom=8, margin_start=12, margin_end=12)
+        layers.append(self.pass_layers_button)
+        layers.append(self.pass_layers_note)
+        self.r_pass_layers = Adw.PreferencesRow(child=layers, activatable=False, selectable=False)
+        group.add(self.r_pass_layers)
         # As in Studio's Modify Settings: Line Segment Overcut beside the blade values.
         self.r_lift = Gtk.CheckButton(label="Line Segment Overcut")
         self.r_lift.connect("notify::active", self.on_changed)
@@ -3385,7 +3386,10 @@ class Window(Adw.ApplicationWindow):
         self.r_holder.set_sensitive(device.two_tools)
         self.r_depth.set_sensitive(device.autoblade and (not device.two_tools or self.r_holder.get_value() == 1)
                                    and not self.tool_selection.manual_depth)
-        self._refresh_stage_note()   # Light blade depth is offered only with a Blade depth
+        self.pass_layers_note.set_visible(bool(self.pass_layers))
+        if self.pass_layers:
+            self.pass_layers_note.set_label(actions.pass_layers_note(
+                len(self.pass_layers) + 1, self.r_passes.get_value_as_int()))
         self.r_acceleration.set_sensitive(device.detects_tools)
         self.r_lift.set_sensitive(device.cameo3_on)
         corner_capable = device.cameo3_on and self.r_diameter.get_value() > 0
@@ -3464,9 +3468,7 @@ class Window(Adw.ApplicationWindow):
         slider = Gtk.Scale(orientation=Gtk.Orientation.HORIZONTAL, adjustment=adjustment,
                            draw_value=False, hexpand=True)
         slider.update_property([Gtk.AccessibleProperty.LABEL], [title])
-        # One width for every value box, so the sliders line up even when a
-        # box reads "Same as Speed".
-        precision = Gtk.SpinButton(adjustment=adjustment, width_chars=len(BLADE_VALUE_TEXT["light_speed"]))
+        precision = Gtk.SpinButton(adjustment=adjustment, width_chars=max(map(len, BLADE_VALUE_TEXT.values())))
         precision.update_property([Gtk.AccessibleProperty.LABEL], [f"{title} value"])
         if field in BLADE_VALUE_TEXT:
             _special_value(precision, -1, BLADE_VALUE_TEXT[field])
@@ -3476,70 +3478,38 @@ class Window(Adw.ApplicationWindow):
         pieces.append(precision)
         return row, precision, slider
 
-    def _stage_expander(self):
-        """Staged passes, under Passes: a switch that opens the light pass settings."""
-        self.r_stage = Adw.ExpanderRow(title="Lighter first passes", show_enable_switch=True,
-                                       enable_expansion=False)
-        self.r_stage.set_tooltip_text("Cut the first passes lighter, then finish at Force and Speed. "
-                                      "Useful when a full first pass lifts a laminated edge.")
-        self.stage_fields = {}
-        # In the same order as Force, Speed, Passes and Blade depth above them.
-        for field, title, low, high in (("light_force", "Light force", -1, 40),
-                                        ("light_speed", "Light speed", -1, 30),
-                                        ("light_passes", "Light passes", 1, graphtec.MAX_LIGHT_PASSES),
-                                        ("light_depth", "Light blade depth", -1, 10)):
-            row, precision, _ = self._slider_row(field, title, low, high, 1 if low > 0 else -1,
-                                                 self.on_stage_changed)
-            precision.set_tooltip_text(CONTROL_HELP[field])
-            self.r_stage.add_row(row)
-            self.stage_fields[field] = precision
-        self.stage_note = Gtk.Label(label="Every pass uses Force and Speed.", xalign=0, wrap=True,
-                                    css_classes=["dim-label", "caption"],
-                                    margin_top=6, margin_bottom=6, margin_start=12, margin_end=12)
-        self.r_stage.add_row(Adw.PreferencesRow(child=self.stage_note, activatable=False, selectable=False))
-        self.r_stage.connect("notify::enable-expansion", self.on_stage_toggled)
-        return self.r_stage
+    def open_pass_layers(self, *_args):
+        from .gtk_pass_layers import PassLayersDialog
+        dialog = PassLayersDialog(self.current_holder_profile()[1].layers(), self._apply_pass_layers)
+        dialog.present(self)
+        return dialog
 
-    def on_stage_toggled(self, *_args):
-        if self.r_stage.get_enable_expansion():
-            self.r_stage.set_expanded(True)
-            light = int(self.stage_fields["light_passes"].get_value())
-            if self.r_passes.get_value() <= light:
-                self.r_passes.set_value(light + 1)
-        self.on_stage_changed()
-
-    def on_stage_changed(self, *_args):
-        self._refresh_stage_note()
+    def _apply_pass_layers(self, layers):
+        if self._job_locked or self._sending:
+            return
+        # A late tool detection can switch to Manual while the editor is open.
+        if not self._sends_blade_depth():
+            layers = tuple(replace(layer, depth=None) for layer in layers)
+        previous, self._suppress = self._suppress, True
+        try:
+            self._load_pass_layers(graphtec.CutSettings().with_layers(layers))
+        finally:
+            self._suppress = previous
         self.on_changed()
 
-    def _refresh_stage_note(self, *_args):
-        count = self._light_passes()
-        total, force, speed = (int(field.get_value()) for field in (self.r_passes, self.r_force, self.r_speed))
-        light_force, light_speed, light_depth = (int(self.stage_fields[key].get_value())
-                                                 for key in ("light_force", "light_speed", "light_depth"))
-        depth = int(self.r_depth.get_value()) if self._sends_blade_depth() else None
-        # A light depth is sent only before a depth of the full passes' own, so it is offered only then.
-        # A running job has locked the settings and gives them back as they were (lock_job_controls).
-        if not getattr(self, "_job_locked", False):
-            self.stage_fields["light_depth"].set_sensitive(depth is not None)
-        self.stage_note.set_label(actions.stage_note(count, total, force, speed,
-                                                     None if light_force < 0 else light_force,
-                                                     None if light_speed < 0 else light_speed,
-                                                     depth=depth,
-                                                     light_depth=None if light_depth < 0 else light_depth))
-
-    def _light_passes(self):
-        return int(self.stage_fields["light_passes"].get_value()) if self.r_stage.get_enable_expansion() else 0
-
     def _sends_blade_depth(self):
-        """Whether the full passes send a blade depth: an AutoBlade in holder 1, with Blade depth off Manual.
+        """Whether the final layer sends a blade depth: an AutoBlade in holder 1, with Blade depth off Manual.
         Asked of the cutter and the values, not of a control's state, which a running job changes."""
         device = graphtec.device_by_name(self._text(self.r_cutter))
         return (device.autoblade and (not device.two_tools or self.r_holder.get_value() == 1)
-                and not self.tool_selection.manual_depth and self.r_depth.get_value() >= 0)
+                and not self.tool_selection.manual_depth and self.r_depth.get_value() >= 0
+                and self.r_diameter.get_value() > 0)
 
     def _blade_options(self):
         acceleration = int(self.r_acceleration.get_value())
+        layers = self.pass_layers
+        if not self._sends_blade_depth():
+            layers = tuple(replace(layer, depth=None) for layer in layers)
         return dict(holder=int(self.r_holder.get_value()) if self.r_holder.get_sensitive() else 1,
                     acceleration=acceleration if acceleration >= 0 else None,
                     blade_diameter_mm=round(self.r_diameter.get_value(), 2),
@@ -3554,28 +3524,26 @@ class Window(Adw.ApplicationWindow):
                     interior_first=self.r_interiors.get_active(),
                     delicate_media=self.r_delicate.get_active(),
                     track_enhancing=self.r_track.get_active(),
-                    **self._stage_options())
-
-    def _stage_options(self):
-        force, speed, depth = (int(self.stage_fields[key].get_value())
-                               for key in ("light_force", "light_speed", "light_depth"))
-        # A light depth the cutter would not be sent is not asked for: the slider keeps it, greyed.
-        return dict(light_passes=self._light_passes(), light_force=force if force >= 0 else None,
-                    light_speed=speed if speed >= 0 else None,
-                    light_depth=depth if depth >= 0 and self._sends_blade_depth() else None)
+                    pass_layers=layers, light_passes=0, light_force=None, light_speed=None, light_depth=None)
 
     def current_holder_profile(self):
         preset = presets.get(self._text(self.r_preset), self._text(self.r_cutter))
-        depth = int(self.r_depth.get_value())
         settings = replace(preset.cut_settings(), force=int(self.r_force.get_value()),
                            speed=int(self.r_speed.get_value()), passes=int(self.r_passes.get_value()),
-                           depth=depth if depth >= 0 else None, **self._blade_options())
+                           depth=int(self.r_depth.get_value()) if self._sends_blade_depth() else None,
+                           **self._blade_options())
         return preset, settings
 
     def restore_holder(self, device):
         slot = int(self.r_holder.get_value()) if device.two_tools else 1
         fresh = slot not in self.holder_state.drafts
-        saved = self.holder_state.switch(slot, *self.current_holder_profile()) if slot != self.holder_state.active else None
+        saved = None
+        if slot != self.holder_state.active:
+            # The controls already name the new holder. Keep the old holder’s AutoBlade values.
+            preset, settings = self.current_holder_profile()
+            depth = int(self.r_depth.get_value())
+            saved = self.holder_state.switch(slot, preset, replace(
+                settings, depth=depth if depth >= 0 else None, pass_layers=self.pass_layers))
         self._suppress = True
         try:
             if saved:
@@ -3594,17 +3562,16 @@ class Window(Adw.ApplicationWindow):
         finally:
             self._suppress = False
 
-    def _load_blade_settings(self, settings):
-        self.r_stage.set_enable_expansion(settings.light_passes > 0)
-        if settings.light_passes:
-            self.stage_fields["light_passes"].set_value(settings.light_passes)
-        self.stage_fields["light_force"].set_value(-1 if settings.light_force is None else settings.light_force)
-        self.stage_fields["light_speed"].set_value(-1 if settings.light_speed is None else settings.light_speed)
-        self.stage_fields["light_depth"].set_value(-1 if settings.light_depth is None else settings.light_depth)
+    def _load_pass_layers(self, settings):
+        self.pass_layers = settings.layers()[:-1]
+        self.r_passes.set_range(1 + sum(layer.passes for layer in self.pass_layers), graphtec.MAX_PASSES)
         self.r_force.set_value(settings.force)
         self.r_speed.set_value(settings.speed)
         self.r_passes.set_value(settings.passes)
         self.r_depth.set_value(-1 if settings.depth is None else settings.depth)
+
+    def _load_blade_settings(self, settings):
+        self._load_pass_layers(settings)
         self.r_holder.set_value(settings.holder)
         self.r_acceleration.set_value(-1 if settings.acceleration is None else settings.acceleration)
         self.r_diameter.set_value(settings.blade_diameter_mm)
@@ -3641,7 +3608,7 @@ class Window(Adw.ApplicationWindow):
             saved = presets.save_blade_settings(
                 name,
                 force=int(self.r_force.get_value()), speed=int(self.r_speed.get_value()),
-                depth=int(self.r_depth.get_value()) if self.r_depth.get_value() >= 0 else None,
+                depth=int(self.r_depth.get_value()) if self._sends_blade_depth() else None,
                 passes=int(self.r_passes.get_value()), blade_options=self._blade_options(),
                 new_name=new_name, cutter=self._text(self.r_cutter))
         except (OSError, ValueError) as exc:
@@ -3765,12 +3732,7 @@ class Window(Adw.ApplicationWindow):
         ver_text = confirmation.verification_statement(j)
         # What to do comes first; the verification detail last.
         self.summary_layout.set_label(f'{j.grid.sheet_name} {orientation} · {dimensions}\n{ver_text}')
-        if j.action_groups:
-            holders = ", ".join(str(holder) for holder in sorted({group.settings.holder for group in j.action_groups}))
-            caption = f"{len(j.action_groups)} send groups · Tool holders: {holders}"
-        else:
-            passes = "pass" if j.settings.passes == 1 else "passes"
-            caption = f"{j.preset.name} · {j.settings.passes} {passes}"
+        caption = send_sections.material_summary(j)
         estimate = config.format_cut_estimate(j, include_paths=True)
         if estimate:
             caption = f"{caption} · {estimate}"

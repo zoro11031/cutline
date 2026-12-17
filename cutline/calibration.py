@@ -258,15 +258,19 @@ def zero_offer(kind: str, current: MachineCalibration | None) -> tuple[dict, str
 def cut_summary(plan) -> str:
     """Summary of the active sheet and blade settings for cut confirmations."""
     s = plan.settings
-    depth = f", Depth {s.depth}" if s.depth is not None else ""
-    passes = f"{s.passes} pass" if s.passes == 1 else f"{s.passes} passes"
-    line = (f"{plan.grid.sheet_name} portrait · {plan.preset.name} · "
-            f"Holder {s.holder}, Force {s.force}, Speed {s.speed}, {passes}{depth}")
+    line = f"{plan.grid.sheet_name} portrait · {plan.preset.name} · Holder {s.holder}"
+    if plan.action_groups:
+        count = sum(group.settings.passes for group in plan.action_groups)
+        line += "".join(f"\n{group.key}: {group.describe()}" for group in plan.action_groups)
+    else:
+        count = s.passes
+        depth = f", Depth {s.depth}" if s.depth is not None else ""
+        line += f", Force {s.force}, Speed {s.speed}, {count} {'pass' if count == 1 else 'passes'}{depth}"
     cautions = []
     if s.holder != 1:
         cautions.append(f"Holder {s.holder} is selected (Studio calibrates Tool 1)")
-    if s.passes > 1:
-        cautions.append(f"{s.passes} passes are active")
+    if count > 1:
+        cautions.append(f"{count} passes are active")
     if cautions:
         line += "\nNote: " + "; ".join(cautions) + ". Check Cut Settings before cutting plain paper."
     return line

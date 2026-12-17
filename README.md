@@ -46,13 +46,13 @@ own projects. It's a hobby project, and I'm sharing it so others can use it too.
 
 ![Dial In a Material with a test spot selected](screenshots/material-guide.png)
 
-### Lighter first passes
+### Pass layers
 
-- Start with gentler passes and finish at your regular cut settings.
-- Choose how many passes run lighter, with separate force and speed settings
-  for those passes.
+- Cut the same paths in several steps. Set force, speed, AutoBlade depth and
+  the number of passes independently for each layer.
+- Change the order or save the whole sequence as a material.
 
-![Lighter first passes in Cut Settings](screenshots/lighter-first-passes.png)
+![Three pass layers in Cut Settings](screenshots/pass-layers.png)
 
 ### Tool path preview
 

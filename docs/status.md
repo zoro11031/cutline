@@ -139,9 +139,10 @@ bytes are checked, but no cutter has done them yet:
   stream-verified (2026-12-02). No sheet with marks this close to the edge
   has been scanned, so whether the Cameo's sensor finds them, and where the
   blade lands, is open. Try it on plain paper first.
-- **Staged passes**: stream-verified, and cut once with a Light blade depth
-  on a Cameo 5 Alpha (see above); the benefit on laminated, core and foil
-  stock is users' reports.
+- **Pass layers**: checked by decoding the settings on each cut. Sequences
+  of three or more layers have not been physically tested. The earlier
+  two-stage feature cut once with a Light blade depth on a Cameo 5 Alpha
+  (see above); the benefit on laminated, core and foil stock is users’ reports.
 - **The test sheet and the calibration offset**: stream-verified. A test
   sheet of two and three depths has been cut on a Cameo 5 Alpha (see above);
   its other axes and the calibration offset have not.

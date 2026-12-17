@@ -85,7 +85,6 @@ def is_stencilcraft(data) -> bool:
 def _stencilcraft_project(data):
     """A StencilCraft document's layers, with what Cutline wrote about them."""
     from . import stencilcraft
-    from .importer import ImportError_
     try:
         project = stencilcraft.layer_project(None, data=bytes(data))
     except ValueError as exc:   # ImportError_ is a ValueError
@@ -167,7 +166,7 @@ def write(path, studio3: bytes | None, materials, selected: str, project=None, *
             if project is not None and stencilcraft is None:
                 archive.writestr(PROJECT, json.dumps(editor_model.project_document(project)) + "\n")
             for name, preset in zip(names, materials):
-                archive.writestr(name, json.dumps(dataclasses.asdict(preset), indent=2) + "\n")
+                archive.writestr(name, json.dumps(preset.document(), indent=2) + "\n")
         read(temp)  # Apply the same format and size checks before replacing an existing file.
 
 
@@ -226,10 +225,16 @@ def material(raw, name) -> presets.Preset:
     if not all(isinstance(value, str) for value in text.values()) or not isinstance(settings, dict):
         raise TwoMFError(f"{name} has a field of the wrong type.")
     for key, value in settings.items():
+        if key == "pass_layers":
+            continue  # validated with the total and the final settings below
         if key not in _SETTING_TYPES:
             raise TwoMFError(f"{name} has an unknown cut setting {key!r}.")
         if not _fits(value, _SETTING_TYPES[key]) or not _in_range(key, value):
             raise TwoMFError(f"{name} has an unusable value for {key}: {value!r}.")
+    try:
+        CutSettings(**settings).layers()
+    except ValueError as exc:
+        raise TwoMFError(f"{name} has unusable pass layers: {exc}") from exc
     return presets.Preset(raw["name"], settings=settings, **text)
 
 

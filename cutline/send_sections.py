@@ -22,6 +22,17 @@ BUSY = "The cutter connection is busy."
 NO_PASSES = "Set at least one pass to send cut paths."
 
 
+def material_summary(job):
+    """A simple cut has one material even when its pass layers use several settings blocks."""
+    if job.action_groups:
+        if job.send_mode == "simple":
+            count = sum(group.settings.passes for group in job.action_groups)
+            return f"{job.preset.name} · {count} passes in {len(job.action_groups)} layers"
+        holders = ", ".join(str(holder) for holder in sorted({g.settings.holder for g in job.action_groups}))
+        return f"{len(job.action_groups)} Send groups · Tool holders: {holders}"
+    return f"{job.preset.name} · {_plural(job.settings.passes, 'pass', 'passes')}"
+
+
 def footer_summary(job):
     """The footer line under Send while the job is ready: cutter first."""
     registration = "Registration on" if job.registration else "Registration off"

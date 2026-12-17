@@ -35,6 +35,13 @@ class Preset:
     def cut_settings(self) -> CutSettings:
         return CutSettings(**self.settings)
 
+    def document(self) -> dict:
+        # Keep plain presets and packages readable by versions without pass layers.
+        data = dataclasses.asdict(self)
+        if data["settings"].get("pass_layers") in ((), []):
+            del data["settings"]["pass_layers"]
+        return data
+
 
 STARTING_NAME = "Silhouette starting point"
 SAVED_NOTE = "Your saved settings. Not marked as tested yet."
@@ -242,6 +249,12 @@ def _parse_presets(paths):
         if not isinstance(name, str) or not isinstance(raw.get("settings", {}), dict):
             _log.warning("skipped preset %s: not a preset file", path)
             continue
+        if "pass_layers" in raw.get("settings", {}) or raw.get("settings", {}).get("light_passes"):
+            try:
+                CutSettings(**raw["settings"]).layers()
+            except (TypeError, ValueError) as exc:
+                _log.warning("skipped preset %s: %s", path, exc)
+                continue
         yield path, Preset(
             name=name,
             description=raw.get("description", ""),
@@ -365,6 +378,8 @@ def save_blade_settings(name: str, *, force: int, speed: int, depth: int | None,
     preset = get(name, cutter)
     settings = dict(preset.settings, force=force, speed=speed, depth=depth, passes=passes)
     settings.update(blade_options or {})
+    if "pass_layers" in settings:
+        CutSettings(**settings).layers()
     # Record Software Overcut, so a preset saved now is never taken for one that predates it.
     settings.setdefault("software_overcut", preset.cut_settings().software_overcut)
     if new_name is not None:
@@ -477,4 +492,4 @@ def save(preset: Preset) -> pathlib.Path:
         if path.exists():
             suffix = hashlib.sha256(identity.encode()).hexdigest()[:12]
             path = folder / f"{slug}-{suffix}.json"
-    return files.write(path, json.dumps(dataclasses.asdict(preset), indent=2) + "\n")
+    return files.write(path, json.dumps(preset.document(), indent=2) + "\n")

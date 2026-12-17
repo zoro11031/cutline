@@ -153,9 +153,12 @@ saved before the option existed has no setting for it, so it gets the default,
 and the job warns about it until the preset is saved again or the option is
 turned off.
 
-**Staged passes** ("Lighter first passes") split each group into a light run
-and a full run over the same paths, using no new command bytes (2026-11-20).
-Passes stays the total.
+**Pass layers** run over the same paths in order. Each becomes one settings
+block in the grouped Send stream, so a sheet is registered once and any
+pause after a design layer happens after its last pass layer. Path order and
+direction options apply within each block. Passes stays the total: earlier
+layers store their own counts and the final layer takes the remainder. Old
+Lighter first passes settings expand to two blocks as before.
 
 **Calibration.** Two corrections, as in Studio. The machine's own, under
 Machine Calibration or `cutline calibrate`, lives in the cutter: an offset

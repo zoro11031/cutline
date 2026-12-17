@@ -19,7 +19,7 @@ import io
 import unittest
 from unittest import mock
 
-from cutline import (actions, presets, ble, calibration, config, corner_test, design_tools, importer, materials, pixscan, cutters, editor_model, graphtec, job, regmarks, rfcomm, sheet,
+from cutline import (presets, ble, calibration, config, corner_test, design_tools, importer, materials, pixscan, cutters, editor_model, graphtec, job, regmarks, rfcomm, sheet,
                          starting_guide, stencilcraft, sticker_print, testcut, tooling, transport, twomf, studio3_export, verify)
 
 
@@ -254,11 +254,12 @@ CASES += tuple(
 
 
 CASES += tuple(
-    (actions, "light_pass_problem", stub, description,
-     ["tests.test_actions.TestStagedPasses.test_light_passes_must_leave_a_full_pass",
+    (graphtec.CutSettings, "pass_layer_problem", stub, description,
+     ["tests.test_guards.TestPassLayerGuard",
+      "tests.test_actions.TestStagedPasses.test_light_passes_must_leave_a_full_pass",
       "tests.test_actions.TestStagedPasses.test_light_passes_below_the_total_are_allowed"])
-    for stub, description in ((lambda *a: None, "every light pass count accepted"),
-                              (lambda key, s: "refused", "every light pass count refused"))
+    for stub, description in ((lambda s: None, "every pass layer count accepted"),
+                              (lambda s: "refused", "every pass layer count refused"))
 )
 
 CASES += tuple(

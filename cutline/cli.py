@@ -201,6 +201,27 @@ def common_layout_args(p, bundles=False):
                         "for more than one")
 
 
+def _pass_layer(value):
+    fields = value.split(",")
+    if len(fields) not in (3, 4):
+        raise argparse.ArgumentTypeError("expected FORCE,SPEED,DEPTH[,PASSES]")
+    try:
+        force, speed, depth, *passes = map(int, fields)
+        return graphtec.PassLayer(force, speed, None if depth == -1 else depth, *passes)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from exc
+
+
+def _pass_layer_settings(args):
+    layers = args.pass_layer
+    for key in ("force", "speed", "depth", "passes", "light_force", "light_speed", "light_depth", "light_passes"):
+        if getattr(args, key) is not None:
+            raise ValueError(f"cannot be combined with --{key.replace('_', '-')}")
+    if len({layer.depth is None for layer in layers}) > 1:
+        raise ValueError("use -1 for every depth or specify an AutoBlade depth for every layer")
+    return graphtec.CutSettings().with_layers(layers)
+
+
 def common_cut_args(p, **media):
     p.add_argument("--cutter", help="cutter model (Bluetooth detects it for live jobs; otherwise defaults to Cameo 4)")
     p.add_argument("--preset", help=f"material (default: a .2mf's own material, else {config.DEFAULT_PRESET})")
@@ -209,6 +230,10 @@ def common_cut_args(p, **media):
     p.add_argument("--passes", type=int, default=None)
 
     p.add_argument("--depth", type=int, choices=range(-1, 11), help="AutoBlade depth 0–10; -1 leaves it unset")
+    p.add_argument("--pass-layer", type=_pass_layer, action="append", metavar="FORCE,SPEED,DEPTH[,PASSES]",
+                   help="repeat for every layer in cut order, including the last; one pass per layer by default, "
+                        f"{graphtec.MAX_PASSES} passes total at most. Use depth 0–10, or -1 on every layer "
+                        "for a manual blade. Replaces --force, --speed, --depth, --passes and --light-*.")
     advanced_cut_args(p)
     media_handling_args(p, **media)
 
@@ -279,6 +304,13 @@ def advanced_settings(args):
                 "pass_order", "alternate_direction", "overcut_mm", "software_overcut", "interior_first",
                 "delicate_media", "track_enhancing", "light_passes", "light_force", "light_speed", "light_depth")
                if getattr(args, key, None) is not None}
+    # An explicit pass schedule replaces the preset's, including legacy light passes.
+    if getattr(args, "pass_layer", None):
+        settings = _pass_layer_settings(args)
+        options.update(force=settings.force, speed=settings.speed, depth=settings.depth, passes=settings.passes,
+                       pass_layers=settings.pass_layers, light_passes=0)
+    elif "light_passes" in options:
+        options["pass_layers"] = ()
     if options.get("acceleration") == -1:
         options["acceleration"] = None
     return options
@@ -1922,6 +1954,11 @@ def main(argv=None):
     lib.set_defaults(func=cmd_library)
 
     args = p.parse_args(argv)
+    if getattr(args, "pass_layer", None):
+        try:
+            _pass_layer_settings(args)  # reject conflicting options before opening a cutter connection
+        except ValueError as exc:
+            p.error(f"--pass-layer: {exc}")
     debug_log.configure(debug=args.debug, log_file=args.log_file, to_stderr=args.debug)
     if not getattr(args, "func", None):
         # The launcher can also be called from an SSH session or a TTY.

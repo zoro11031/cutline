@@ -220,6 +220,16 @@ class TestBladePresets(unittest.TestCase):
                                       len(decoded.paths)), (force, 25, 7, len(cut.paths) * 4))
                 self.assertEqual(presets.get(name).cut_settings().force, 35)
 
+    def test_cli_pass_layers_reach_the_checked_plan_without_main(self):
+        parser = argparse.ArgumentParser()
+        cli.common_layout_args(parser)
+        cli.common_cut_args(parser)
+        args = parser.parse_args("--pass-layer 8,6,2 --pass-layer 16,4,4,2 --pass-layer 28,3,6".split())
+        checked = cli.build_from_args(args)
+        self.assertEqual(checked.blocked, [])
+        self.assertEqual([(g.settings.force, g.settings.passes) for g in checked.action_groups],
+                         [(8, 1), (16, 2), (28, 1)])
+
     def test_cli_overrides_reach_selected_holder_in_checked_stream(self):
         parser = argparse.ArgumentParser()
         cli.common_layout_args(parser)
@@ -540,4 +550,3 @@ class TestCutEstimate(unittest.TestCase):
         faster = job.build(speed=30, passes=1)
         slower = job.build(speed=2, passes=3)
         self.assertLess(config.estimate_cut_job(faster)[2], config.estimate_cut_job(slower)[2])
-
