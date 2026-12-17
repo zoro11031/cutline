@@ -293,6 +293,11 @@ class Guide:
             return max([0, *self.fresh_spots(), *(s.number for s in self.spots)])
         return 100
 
+    def sync_cutter(self, cutter):
+        """Fresh spots use the active cutter; the loaded sheet and past trials stay put."""
+        if self.placement and self.placement.cutter != cutter:
+            self.placement = replace(self.placement, cutter=cutter)
+
     def _start_offset(self, placement):
         if placement.registered:
             return (0.0, 0.0)

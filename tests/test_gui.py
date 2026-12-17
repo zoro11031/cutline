@@ -3814,6 +3814,20 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertEqual(win.guide.spot_rect(chosen), box)
         self.assertEqual(win.preview.trial.sheet.shape, "triangle")
 
+    def test_resumed_material_guide_checks_spots_against_the_current_cutter(self):
+        win = self.make_window()
+        names = [d.name for d in graphtec.DEVICES]
+        with mock.patch.object(config, "start_offset", return_value=(55, 0)):
+            win.r_cutter.set_selected(names.index("Silhouette Cameo 4 Plus"))
+            win.open_material_guide()
+            self.assertEqual(win.guide.spot_rect(12).x, 235)
+            win.close_material_guide()
+            win.r_cutter.set_selected(names.index("Silhouette Cameo 4"))
+            win.open_material_guide()
+            win.guide_spot_selector.set_value(12)
+            self.assertEqual(win.guide.spot_rect(12).x, 15)
+            self.assertEqual(win.preview.trial.sheet.cells[0].rect, win.guide.spot_rect(12))
+
     def test_material_guide_shows_fresh_spots_and_restores_the_cut_preview(self):
         win = self.make_window()
         # The preview's zoom is the canvas's: the footer's readout and Fit are its zoom strip.

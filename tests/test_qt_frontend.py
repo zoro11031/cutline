@@ -3126,6 +3126,20 @@ class TestQtFrontend(unittest.TestCase):
         self.assertEqual(window.guide.spot_rect(number), box)
         self.assertEqual(len(window.preview.trial.sheet.paths), 2)
 
+    def test_resumed_material_guide_checks_spots_against_the_current_cutter(self):
+        from cutline import config
+        window = self.window
+        with mock.patch.object(config, "start_offset", return_value=(55, 0)):
+            window.select("cutter", "Silhouette Cameo 4 Plus")
+            window.open_material_guide()
+            self.assertEqual(window.guide.spot_rect(12).x, 235)
+            window.back_to_send.click()
+            window.select("cutter", "Silhouette Cameo 4")
+            window.open_material_guide()
+            window.guide_spot_selector.setValue(12)
+            self.assertEqual(window.guide.spot_rect(12).x, 15)
+            self.assertEqual(window.preview.trial.sheet.cells[0].rect, window.guide.spot_rect(12))
+
     def test_material_guide_previews_fresh_spots_without_replacing_the_job(self):
         window = self.window
         window.show()

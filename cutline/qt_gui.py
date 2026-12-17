@@ -3840,6 +3840,7 @@ class Window(QMainWindow):
     def update_guide(self):
         state = self.guide
         if self.tuning:
+            state.sync_cutter(self.choice("cutter"))
             self.sync_guide_slot()
         for field in (self.guide_apply, self.guide_next, self.guide_reset, self.guide_slot_choice,
                       self.guide_batch_passes, self.guide_spot_selector):

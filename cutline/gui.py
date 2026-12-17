@@ -5123,6 +5123,7 @@ class Window(Adw.ApplicationWindow):
             self.guide_batch_passes.get_adjustment().set_upper(max_batch)
             self.guide_batch_passes.set_value(state.batch_passes)
         if self.tuning:
+            state.sync_cutter(self._text(self.r_cutter))
             self.sync_guide_slot()
         self.guide_next.set_sensitive(not busy and (
             state.placement is None or any(number != state.spot for number in state.fresh_spots())))
