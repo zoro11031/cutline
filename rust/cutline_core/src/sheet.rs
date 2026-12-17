@@ -1,7 +1,6 @@
 //! Registration-mark pixel thresholding, connected-component scanning, and
 //! shape verification for `cutline.sheet`.
 
-use std::panic::{self, AssertUnwindSafe};
 use std::ptr;
 use std::slice;
 
@@ -10,6 +9,8 @@ const MM_PER_INCH: f64 = 25.4;
 const OK: i32 = 0;
 const ERR_INVALID_ARG: i32 = -1;
 const ERR_OVERFLOW: i32 = -2;
+/// A panic was caught at the C boundary.
+const ERR_INTERNAL: i32 = -4;
 
 const CHANNELS_GRAY: u8 = 1;
 const CHANNELS_RGB: u8 = 3;
@@ -287,8 +288,9 @@ pub fn mark_ink_matches(
         return Err(ERR_OVERFLOW);
     }
 
-    let width = box_x1 - box_x0;
-    let height = box_y1 - box_y0;
+    // A box from i32::MIN to i32::MAX does not fit in an i32 width.
+    let width = box_x1.checked_sub(box_x0).ok_or(ERR_OVERFLOW)?;
+    let height = box_y1.checked_sub(box_y0).ok_or(ERR_OVERFLOW)?;
     let bw = buf_w as i32;
     let bh = buf_h as i32;
 
@@ -310,8 +312,11 @@ pub fn mark_ink_matches(
     let band_i64 = (round_ties_even(scaled) + 2).max(1);
     let band = i32::try_from(band_i64).map_err(|_| ERR_OVERFLOW)?;
 
+    // width, height and band are all >= 0 here, so `width - band` cannot overflow.
     let x = if ell_dx > 0 { 0 } else { width - band };
     let y = if ell_dy > 0 { 0 } else { height - band };
+    let x_end = x.checked_add(band).ok_or(ERR_OVERFLOW)?;
+    let y_end = y.checked_add(band).ok_or(ERR_OVERFLOW)?;
     let (inner_x0, inner_x1) = if ell_dx > 0 {
         (band, width)
     } else {
@@ -336,7 +341,7 @@ pub fn mark_ink_matches(
         0,
         y,
         width,
-        y + band,
+        y_end,
         threshold,
     );
     if horiz < ELL_ARM_MIN_FILL {
@@ -352,7 +357,7 @@ pub fn mark_ink_matches(
         box_y0,
         x,
         0,
-        x + band,
+        x_end,
         height,
         threshold,
     );
@@ -415,59 +420,60 @@ pub unsafe extern "C" fn cutline_sheet_ink_blobs(
     out_ptr: *mut *mut u8,
     out_len: *mut usize,
 ) -> i32 {
-    if out_ptr.is_null() || out_len.is_null() {
-        return ERR_INVALID_ARG;
-    }
-    unsafe {
-        *out_ptr = ptr::null_mut();
-        *out_len = 0;
-    }
-
-    let result = panic::catch_unwind(AssertUnwindSafe(|| {
-        let pixels = if pixels_len == 0 {
-            &[]
-        } else {
-            if pixels_ptr.is_null() {
-                return Err(ERR_INVALID_ARG);
-            }
-            // Safety: caller guarantees `pixels_ptr` is readable for `pixels_len` bytes.
-            unsafe { slice::from_raw_parts(pixels_ptr, pixels_len) }
-        };
-        let blobs = scan_ink_blobs(
-            pixels,
-            img_w,
-            img_h,
-            channels,
-            sub_left,
-            sub_top,
-            sub_right,
-            sub_bottom,
-            origin_x,
-            origin_y,
-            dpi,
-            threshold,
-        )?;
-        if blobs.is_empty() {
-            return Ok(None);
+    crate::ffi_guard(ERR_INTERNAL, || {
+        if out_ptr.is_null() || out_len.is_null() {
+            return ERR_INVALID_ARG;
         }
-        let boxed = serialize_blobs(&blobs)?;
-        Ok(Some(boxed))
-    }));
-
-    match result {
-        Ok(Ok(None)) => OK,
-        Ok(Ok(Some(boxed))) => {
-            let len = boxed.len();
-            let raw = Box::into_raw(boxed) as *mut u8;
-            unsafe {
-                *out_ptr = raw;
-                *out_len = len;
-            }
-            OK
+        unsafe {
+            *out_ptr = ptr::null_mut();
+            *out_len = 0;
         }
-        Ok(Err(code)) => code,
-        Err(_) => ERR_INVALID_ARG,
-    }
+
+        let result = (|| {
+            let pixels = if pixels_len == 0 {
+                &[]
+            } else {
+                if pixels_ptr.is_null() {
+                    return Err(ERR_INVALID_ARG);
+                }
+                // Safety: caller guarantees `pixels_ptr` is readable for `pixels_len` bytes.
+                unsafe { slice::from_raw_parts(pixels_ptr, pixels_len) }
+            };
+            let blobs = scan_ink_blobs(
+                pixels,
+                img_w,
+                img_h,
+                channels,
+                sub_left,
+                sub_top,
+                sub_right,
+                sub_bottom,
+                origin_x,
+                origin_y,
+                dpi,
+                threshold,
+            )?;
+            if blobs.is_empty() {
+                return Ok(None);
+            }
+            let boxed = serialize_blobs(&blobs)?;
+            Ok(Some(boxed))
+        })();
+
+        match result {
+            Ok(None) => OK,
+            Ok(Some(boxed)) => {
+                let len = boxed.len();
+                let raw = Box::into_raw(boxed) as *mut u8;
+                unsafe {
+                    *out_ptr = raw;
+                    *out_len = len;
+                }
+                OK
+            }
+            Err(code) => code,
+        }
+    })
 }
 
 /// C-ABI entry point for `cutline.sheet.mark_ink_matches`.
@@ -497,40 +503,41 @@ pub unsafe extern "C" fn cutline_sheet_mark_ink_matches(
     ell_dy: i32,
     ell_thickness_mm: f64,
 ) -> i32 {
-    let result = panic::catch_unwind(AssertUnwindSafe(|| {
-        let pixels = if pixels_len == 0 {
-            &[]
-        } else {
-            if pixels_ptr.is_null() {
-                return Err(ERR_INVALID_ARG);
-            }
-            // Safety: caller guarantees `pixels_ptr` is readable for `pixels_len` bytes.
-            unsafe { slice::from_raw_parts(pixels_ptr, pixels_len) }
-        };
-        mark_ink_matches(
-            pixels,
-            buf_w,
-            buf_h,
-            channels,
-            box_x0,
-            box_y0,
-            box_x1,
-            box_y1,
-            dpi,
-            threshold,
-            is_ell != 0,
-            ell_dx,
-            ell_dy,
-            ell_thickness_mm,
-        )
-    }));
+    crate::ffi_guard(ERR_INTERNAL, || {
+        let result = (|| {
+            let pixels = if pixels_len == 0 {
+                &[]
+            } else {
+                if pixels_ptr.is_null() {
+                    return Err(ERR_INVALID_ARG);
+                }
+                // Safety: caller guarantees `pixels_ptr` is readable for `pixels_len` bytes.
+                unsafe { slice::from_raw_parts(pixels_ptr, pixels_len) }
+            };
+            mark_ink_matches(
+                pixels,
+                buf_w,
+                buf_h,
+                channels,
+                box_x0,
+                box_y0,
+                box_x1,
+                box_y1,
+                dpi,
+                threshold,
+                is_ell != 0,
+                ell_dx,
+                ell_dy,
+                ell_thickness_mm,
+            )
+        })();
 
-    match result {
-        Ok(Ok(true)) => 1,
-        Ok(Ok(false)) => 0,
-        Ok(Err(code)) => code,
-        Err(_) => ERR_INVALID_ARG,
-    }
+        match result {
+            Ok(true) => 1,
+            Ok(false) => 0,
+            Err(code) => code,
+        }
+    })
 }
 
 #[cfg(test)]
@@ -724,5 +731,63 @@ mod tests {
             )
         };
         assert_eq!(rc_bad_match, ERR_INVALID_ARG);
+    }
+}
+
+#[cfg(test)]
+mod hostile_tests {
+    use super::*;
+    use std::ptr;
+
+    #[test]
+    fn extreme_boxes_and_thickness_return_errors() {
+        let gray = vec![0_u8; 8 * 8];
+        unsafe {
+            let call = |x0: i32, x1: i32, ell: u8, thickness: f64, channels: u8, dpi: i32| {
+                cutline_sheet_mark_ink_matches(
+                    gray.as_ptr(), gray.len(), 8, 8, channels, x0, 0, x1, 8, dpi, 128, ell, 1, 1, thickness,
+                )
+            };
+            // i32::MAX - i32::MIN does not fit in an i32 width.
+            assert_eq!(call(i32::MIN, i32::MAX, 0, 0.0, 1, 200), ERR_OVERFLOW);
+            assert_eq!(call(i32::MIN, i32::MAX, 1, 1.0, 1, 200), ERR_OVERFLOW);
+            assert_eq!(call(0, 8, 1, 1e300, 1, 200), ERR_OVERFLOW);
+            assert_eq!(call(0, 8, 1, f64::NAN, 1, 200), ERR_INVALID_ARG);
+            assert_eq!(call(0, 8, 0, 0.0, 2, 200), ERR_INVALID_ARG);
+            assert_eq!(call(0, 8, 0, 0.0, 1, 0), ERR_INVALID_ARG);
+            assert_eq!(call(i32::MIN, i32::MIN + 8, 0, 0.0, 1, 200), 1);
+            assert_eq!(call(0, i32::MAX, 1, 0.5, 1, i32::MAX), 0);
+            assert_eq!(
+                cutline_sheet_mark_ink_matches(ptr::null(), 64, 8, 8, 1, 0, 0, 8, 8, 200, 128, 0, 0, 0, 0.0),
+                ERR_INVALID_ARG
+            );
+        }
+    }
+
+    #[test]
+    fn ink_blobs_reject_bad_windows_and_nulls() {
+        let gray = vec![0_u8; 8 * 8];
+        let mut out: *mut u8 = ptr::null_mut();
+        let mut len = 0usize;
+        unsafe {
+            assert_eq!(
+                cutline_sheet_ink_blobs(gray.as_ptr(), 64, 8, 8, 1, 0, 0, 9, 8, 0, 0, 200, 128, &mut out, &mut len),
+                ERR_INVALID_ARG
+            );
+            assert_eq!(
+                cutline_sheet_ink_blobs(gray.as_ptr(), 64, u32::MAX, u32::MAX, 4, 0, 0, 8, 8, 0, 0, 200, 128, &mut out, &mut len),
+                ERR_OVERFLOW
+            );
+            assert_eq!(
+                cutline_sheet_ink_blobs(gray.as_ptr(), 64, 8, 8, 1, 0, 0, 8, 8, 0, 0, 200, 128, ptr::null_mut(), &mut len),
+                ERR_INVALID_ARG
+            );
+            assert!(out.is_null());
+            assert_eq!(
+                cutline_sheet_ink_blobs(gray.as_ptr(), 64, 8, 8, 1, 0, 0, 8, 8, u32::MAX, u32::MAX, 200, i32::MAX, &mut out, &mut len),
+                OK
+            );
+            crate::cutline_core_free_buffer(out, len);
+        }
     }
 }

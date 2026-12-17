@@ -4,12 +4,13 @@
 //! The loop order, the truncation toward zero, and the clamps follow the
 //! Python code step for step so the two paths give the same bits.
 
-use std::panic::{self, AssertUnwindSafe};
 use std::slice;
 
 const OK: i32 = 0;
 const ERR_INVALID_ARG: i32 = -1;
 const ERR_OVERFLOW: i32 = -2;
+/// A panic was caught at the C boundary.
+const ERR_INTERNAL: i32 = -4;
 
 /// Python `min(a, b)` for floats: keeps `a` unless `b < a`.
 #[inline]
@@ -146,8 +147,12 @@ pub fn line_coverage(
                 (py_min(ax, bx), py_max(ax, bx))
             };
 
-            let major_start = (lo - r) as i64;
-            let major_end = (hi + r) as i64 + 1;
+            // Only pixels inside the grid are written, so both loops are
+            // clipped to it. This keeps huge coordinates or widths from
+            // turning into near-endless loops; the result is unchanged.
+            let (major_dim, minor_dim) = if steep { (hi_lim, wi) } else { (wi, hi_lim) };
+            let major_start = ((lo - r) as i64).max(0);
+            let major_end = ((hi + r) as i64).saturating_add(1).min(major_dim);
             for major in major_start..major_end {
                 let c = major as f64 + 0.5;
                 // Minor-axis center of the box at this major coordinate.
@@ -165,15 +170,13 @@ pub fn line_coverage(
                 };
                 let m_int = m as i64;
 
-                for k in -r_int - 1..=r_int + 1 {
-                    let (px, py) = if steep {
-                        (m_int + k, major)
-                    } else {
-                        (major, m_int + k)
-                    };
-                    if px < 0 || px >= wi || py < 0 || py >= hi_lim {
-                        continue;
-                    }
+                let minor_lo = m_int.saturating_sub(r_int).saturating_sub(1).max(0);
+                let minor_hi = m_int
+                    .saturating_add(r_int)
+                    .saturating_add(1)
+                    .min(minor_dim - 1);
+                for minor in minor_lo..=minor_hi {
+                    let (px, py) = if steep { (minor, major) } else { (major, minor) };
                     let cx = px as f64 + 0.5;
                     let cy = py as f64 + 0.5;
                     let t = if l2 == 0.0 {
@@ -216,35 +219,37 @@ pub unsafe extern "C" fn cutline_core_line_coverage(
     out: *mut f64,
     out_len: usize,
 ) -> i32 {
-    if (coords.is_null() && coords_len != 0)
-        || (counts.is_null() && counts_len != 0)
-        || (out.is_null() && out_len != 0)
-    {
-        return ERR_INVALID_ARG;
-    }
-    let result = panic::catch_unwind(AssertUnwindSafe(|| {
-        // Safety: pointer and length checks above; empty slices never dereference.
-        let coords = if coords_len == 0 {
-            &[][..]
-        } else {
-            unsafe { slice::from_raw_parts(coords, coords_len) }
-        };
-        let counts = if counts_len == 0 {
-            &[][..]
-        } else {
-            unsafe { slice::from_raw_parts(counts, counts_len) }
-        };
-        let out = if out_len == 0 {
-            &mut [][..]
-        } else {
-            unsafe { slice::from_raw_parts_mut(out, out_len) }
-        };
-        match line_coverage(coords, counts, w, h, width, out) {
-            Ok(()) => OK,
-            Err(code) => code,
+    crate::ffi_guard(ERR_INTERNAL, || {
+        if (coords.is_null() && coords_len != 0)
+            || (counts.is_null() && counts_len != 0)
+            || (out.is_null() && out_len != 0)
+        {
+            return ERR_INVALID_ARG;
         }
-    }));
-    result.unwrap_or(ERR_INVALID_ARG)
+        let result = {
+            // Safety: pointer and length checks above; empty slices never dereference.
+            let coords = if coords_len == 0 {
+                &[][..]
+            } else {
+                unsafe { slice::from_raw_parts(coords, coords_len) }
+            };
+            let counts = if counts_len == 0 {
+                &[][..]
+            } else {
+                unsafe { slice::from_raw_parts(counts, counts_len) }
+            };
+            let out = if out_len == 0 {
+                &mut [][..]
+            } else {
+                unsafe { slice::from_raw_parts_mut(out, out_len) }
+            };
+            match line_coverage(coords, counts, w, h, width, out) {
+                Ok(()) => OK,
+                Err(code) => code,
+            }
+        };
+        result
+    })
 }
 
 /// Coverage grid as a new vector, for the encoders below.
@@ -337,7 +342,7 @@ unsafe fn run_byte_ffi(
     {
         return ERR_INVALID_ARG;
     }
-    let result = panic::catch_unwind(AssertUnwindSafe(|| {
+    let result = {
         // Safety: pointer and length checks above; empty slices never dereference.
         let coords = if coords_len == 0 {
             &[][..]
@@ -358,8 +363,8 @@ unsafe fn run_byte_ffi(
             Ok(()) => OK,
             Err(code) => code,
         }
-    }));
-    result.unwrap_or(ERR_INVALID_ARG)
+    };
+    result
 }
 
 /// Writes thumbnail RGBA bytes (`out_len` must be `w * h * 4`).
@@ -379,17 +384,19 @@ pub unsafe extern "C" fn cutline_core_thumbnail_rgba(
     out: *mut u8,
     out_len: usize,
 ) -> i32 {
-    unsafe {
-        run_byte_ffi(
-            coords,
-            coords_len,
-            counts,
-            counts_len,
-            out,
-            out_len,
-            |c, n, o| thumbnail_rgba(c, n, w, h, width, o),
-        )
-    }
+    crate::ffi_guard(ERR_INTERNAL, || {
+        unsafe {
+            run_byte_ffi(
+                coords,
+                coords_len,
+                counts,
+                counts_len,
+                out,
+                out_len,
+                |c, n, o| thumbnail_rgba(c, n, w, h, width, o),
+            )
+        }
+    })
 }
 
 /// Writes preview RGB565 bytes (`out_len` must be `w * h * 2`).
@@ -409,17 +416,19 @@ pub unsafe extern "C" fn cutline_core_preview_rgb565(
     out: *mut u8,
     out_len: usize,
 ) -> i32 {
-    unsafe {
-        run_byte_ffi(
-            coords,
-            coords_len,
-            counts,
-            counts_len,
-            out,
-            out_len,
-            |c, n, o| preview_rgb565(c, n, w, h, width, o),
-        )
-    }
+    crate::ffi_guard(ERR_INTERNAL, || {
+        unsafe {
+            run_byte_ffi(
+                coords,
+                coords_len,
+                counts,
+                counts_len,
+                out,
+                out_len,
+                |c, n, o| preview_rgb565(c, n, w, h, width, o),
+            )
+        }
+    })
 }
 
 #[cfg(test)]
@@ -487,5 +496,64 @@ mod tests {
             line_coverage(&[], &[], 2, 3, 1.0, &mut out),
             Err(ERR_INVALID_ARG)
         );
+    }
+}
+
+#[cfg(test)]
+mod hostile_tests {
+    use super::*;
+    use std::ptr;
+
+    #[test]
+    fn huge_coordinates_and_widths_finish_and_match_the_unclipped_result() {
+        // Before clipping, the first case looped about 1e15 times.
+        let mut out = vec![0.0_f64; 16 * 16];
+        line_coverage(&[0.0, 8.5, 1e15, 8.5], &[2], 16, 16, 1.5, &mut out).unwrap();
+        assert!(out[8 * 16 + 5] > 0.9);
+        line_coverage(&[-1e300, -1e300, 1e300, 1e300], &[2], 16, 16, 1.0, &mut out).unwrap();
+        line_coverage(&[4.0, 4.0, 5.0, 5.0], &[2], 16, 16, 1e300, &mut out).unwrap();
+        assert!(out.iter().all(|&c| c == 1.0));
+        line_coverage(&[4.0, 4.0, 5.0, 5.0], &[2], 16, 16, -1e300, &mut out).unwrap();
+        assert!(out.iter().all(|&c| c == 0.0));
+        // Clipping keeps the result of a segment that crosses the grid edge.
+        let mut clipped = vec![0.0_f64; 8 * 8];
+        line_coverage(&[-20.0, 3.5, 30.0, 4.5], &[2], 8, 8, 2.0, &mut clipped).unwrap();
+        assert!(clipped[4 * 8] > 0.0 && clipped[3 * 8 + 7] > 0.0);
+    }
+
+    #[test]
+    fn mismatched_lengths_and_nulls_return_errors() {
+        let coords = [0.0_f64, 0.0, 1.0, 1.0];
+        let mut out = [0.0_f64; 4];
+        let mut bytes = [0_u8; 16];
+        unsafe {
+            let counts = [3_usize];
+            assert_eq!(
+                cutline_core_line_coverage(coords.as_ptr(), 4, counts.as_ptr(), 1, 2, 2, 1.0, out.as_mut_ptr(), 4),
+                ERR_INVALID_ARG
+            );
+            let counts = [usize::MAX, 2];
+            assert_eq!(
+                cutline_core_line_coverage(coords.as_ptr(), 4, counts.as_ptr(), 2, 2, 2, 1.0, out.as_mut_ptr(), 4),
+                ERR_OVERFLOW
+            );
+            let counts = [2_usize];
+            assert_eq!(
+                cutline_core_line_coverage(coords.as_ptr(), 4, counts.as_ptr(), 1, usize::MAX, 2, 1.0, out.as_mut_ptr(), 4),
+                ERR_OVERFLOW
+            );
+            assert_eq!(
+                cutline_core_line_coverage(ptr::null(), 4, counts.as_ptr(), 1, 2, 2, 1.0, out.as_mut_ptr(), 4),
+                ERR_INVALID_ARG
+            );
+            assert_eq!(
+                cutline_core_thumbnail_rgba(coords.as_ptr(), 4, counts.as_ptr(), 1, 2, 2, f64::NAN, bytes.as_mut_ptr(), 16),
+                ERR_INVALID_ARG
+            );
+            assert_eq!(
+                cutline_core_preview_rgb565(coords.as_ptr(), 4, counts.as_ptr(), 1, 2, 2, 1.0, bytes.as_mut_ptr(), 16),
+                ERR_INVALID_ARG
+            );
+        }
     }
 }

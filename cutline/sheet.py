@@ -400,7 +400,7 @@ def _ink_blobs_native(crop, left: int, top: int, dpi: int,
         ctypes.byref(out_ptr), ctypes.byref(out_len),
     )
     if rc != 0:
-        return None
+        _native.raise_status("Finding ink on the sheet", rc, _native.NEGATIVE_STATUS_MESSAGES)
     if not out_ptr.value or out_len.value == 0:
         return []
     try:
@@ -431,7 +431,7 @@ def _mark_ink_matches_native(crop, width: int, height: int, dpi: int,
         dpi, INK_THRESHOLD, is_ell, ell_dx, ell_dy, ell_thickness,
     )
     if rc < 0:
-        return None
+        _native.raise_status("Checking a registration mark", rc, _native.NEGATIVE_STATUS_MESSAGES)
     return bool(rc)
 
 

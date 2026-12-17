@@ -7,7 +7,6 @@
 //! `SCAN_ERR_UNSUPPORTED` so that the caller runs the Python code instead.
 
 use std::collections::{HashMap, HashSet};
-use std::panic::{self, AssertUnwindSafe};
 use std::ptr;
 use std::slice;
 
@@ -501,7 +500,8 @@ pub unsafe extern "C" fn cutline_core_verify_scan(
         return SCAN_ERR_NULL;
     }
 
-    let result = panic::catch_unwind(AssertUnwindSafe(|| {
+    // A caught panic maps to SCAN_ERR_UNSUPPORTED: the Python scan then decides.
+    let result = crate::ffi_guard(Err(SCAN_ERR_UNSUPPORTED), || {
         let stream: &[u8] = if stream_len == 0 {
             &[]
         } else {
@@ -509,10 +509,10 @@ pub unsafe extern "C" fn cutline_core_verify_scan(
             unsafe { slice::from_raw_parts(stream_ptr, stream_len) }
         };
         pack_scan(&scan_stream(stream)?)
-    }));
+    });
 
     match result {
-        Ok(Ok(buf)) => {
+        Ok(buf) => {
             let boxed = buf.into_boxed_slice();
             let len = boxed.len();
             let raw = Box::into_raw(boxed) as *mut u8;
@@ -523,8 +523,7 @@ pub unsafe extern "C" fn cutline_core_verify_scan(
             }
             SCAN_OK
         }
-        Ok(Err(code)) => code,
-        Err(_) => SCAN_ERR_UNSUPPORTED,
+        Err(code) => code,
     }
 }
 
@@ -555,22 +554,27 @@ pub unsafe extern "C" fn cutline_core_su_points(
     if values.is_null() || out.is_null() {
         return SCAN_ERR_NULL;
     }
-    // Safety: caller guarantees both buffers cover `n_values` entries.
-    let (input, output) = unsafe {
-        (
-            slice::from_raw_parts(values, n_values),
-            slice::from_raw_parts_mut(out, n_values * 8),
-        )
+    let Some(out_bytes) = n_values.checked_mul(8) else {
+        return SCAN_ERR_OVERFLOW;
     };
-    match su_offset_points(input, ox, oy) {
-        Some(units) => {
-            for (dst, v) in output.chunks_exact_mut(8).zip(units) {
-                dst.copy_from_slice(&v.to_le_bytes());
+    crate::ffi_guard(SCAN_ERR_UNSUPPORTED, || {
+        // Safety: caller guarantees both buffers cover `n_values` entries.
+        let (input, output) = unsafe {
+            (
+                slice::from_raw_parts(values, n_values),
+                slice::from_raw_parts_mut(out, out_bytes),
+            )
+        };
+        match su_offset_points(input, ox, oy) {
+            Some(units) => {
+                for (dst, v) in output.chunks_exact_mut(8).zip(units) {
+                    dst.copy_from_slice(&v.to_le_bytes());
+                }
+                SCAN_OK
             }
-            SCAN_OK
+            None => SCAN_ERR_UNSUPPORTED,
         }
-        None => SCAN_ERR_UNSUPPORTED,
-    }
+    })
 }
 
 pub fn su_offset_points(values: &[f64], ox: f64, oy: f64) -> Option<Vec<i64>> {

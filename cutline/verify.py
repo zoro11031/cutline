@@ -117,6 +117,15 @@ _NATIVE_SCAN_COMMANDS = (None, "TB123", "TB124", "TB23")
 _NATIVE_MARK_TYPES = {b"0": "original/SD", b"2": "Cameo/Portrait"}
 
 _native_lib_cache: ctypes.CDLL | None = None
+# Status 2 means a command did not parse; the Python decoder then raises its
+# own error for that stream.
+_DECODE_PARSE = 2
+_DECODE_STATUS = {
+    0: "the native library returned no output",
+    1: "a required pointer was null",
+    3: "the stream is too large",
+    4: "the native library hit an internal error",
+}
 _native_decode_fn = None
 _native_free_fn = None
 
@@ -154,8 +163,10 @@ def _decode_native(stream: bytes) -> Decoded | None:
     out_ptr = ctypes.c_void_p()
     out_len = ctypes.c_size_t()
     rc = decode_fn(raw_bytes, len(raw_bytes), ctypes.byref(out_ptr), ctypes.byref(out_len))
-    if rc != 0 or not out_ptr.value:
+    if rc == _DECODE_PARSE:
         return None
+    if rc != 0 or not out_ptr.value:
+        _native.raise_status("Decoding the cut stream", rc, _DECODE_STATUS)
 
     try:
         buf_len = out_len.value

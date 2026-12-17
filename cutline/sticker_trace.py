@@ -100,7 +100,7 @@ def _native_outline_mask(mask, keep_holes):
         buf, width, height, 1 if keep_holes else 0, ctypes.byref(out_ptr), ctypes.byref(out_len)
     )
     if rc != 0:
-        return None
+        _native.raise_status("Tracing the mask", rc, _native.NEGATIVE_STATUS_MESSAGES)
     try:
         raw = ctypes.string_at(out_ptr.value, out_len.value) if out_ptr.value else b""
     finally:
@@ -133,7 +133,7 @@ def _native_trace_rgba(image, source, threshold, keep_holes):
         ctypes.byref(out_len),
     )
     if rc != 0:
-        return None
+        _native.raise_status("Tracing the image", rc, _native.NEGATIVE_STATUS_MESSAGES)
     try:
         raw = ctypes.string_at(out_ptr.value, out_len.value) if out_ptr.value else b""
     finally:
@@ -172,7 +172,7 @@ def _native_trace_panel_mask(image, threshold, high_pass, smoothing, box):
         ctypes.byref(out_len),
     )
     if rc != 0:
-        return None
+        _native.raise_status("Building the trace mask", rc, _native.NEGATIVE_STATUS_MESSAGES)
     try:
         raw = ctypes.string_at(out_ptr.value, out_len.value) if out_ptr.value else b""
     finally:

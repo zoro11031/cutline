@@ -8,6 +8,8 @@ pub const RESAMPLE_BICUBIC: u8 = 1;
 
 const ERR_INVALID_ARG: i32 = -1;
 const ERR_OVERFLOW: i32 = -2;
+/// A panic was caught at the C boundary.
+const ERR_INTERNAL: i32 = -4;
 
 const MAX_COMPONENT_PIXELS: usize = 60_000;
 const MIN_COMPONENT_PIXELS: usize = 6;
@@ -57,15 +59,20 @@ pub fn dark_mask(
         let row = &gray[y * width..(y + 1) * width];
         let out = &mut horiz[y * width..(y + 1) * width];
 
+        // Positions past the edge repeat the edge pixel, so a radius wider
+        // than the row adds `radius - max_x` copies of it in one step. This
+        // keeps the work O(width) for any radius.
+        let full_x = radius.min(max_x);
         let mut window_sum: u64 = (r + 1) * (row[0] as u64);
-        for d in 1..=radius {
-            window_sum += row[d.min(max_x)] as u64;
+        for &v in &row[1..=full_x] {
+            window_sum += v as u64;
         }
+        window_sum += ((radius - full_x) as u64) * (row[max_x] as u64);
 
         for x in 0..width {
             out[x] = ((window_sum + r) / ww) as u8;
             let leave = row[x.saturating_sub(radius)] as u64;
-            let enter = row[x.saturating_add(radius + 1).min(max_x)] as u64;
+            let enter = row[x.saturating_add(radius).saturating_add(1).min(max_x)] as u64;
             window_sum = window_sum + enter - leave;
         }
     }
@@ -74,17 +81,25 @@ pub fn dark_mask(
     for x in 0..width {
         col_sums[x] = (r + 1) * (horiz[x] as u64);
     }
-    for d in 1..=radius {
-        let row = &horiz[d.min(max_y) * width..(d.min(max_y) + 1) * width];
+    let full_y = radius.min(max_y);
+    for d in 1..=full_y {
+        let row = &horiz[d * width..(d + 1) * width];
         for x in 0..width {
             col_sums[x] += row[x] as u64;
+        }
+    }
+    let extra_y = (radius - full_y) as u64;
+    if extra_y > 0 {
+        let row = &horiz[max_y * width..(max_y + 1) * width];
+        for x in 0..width {
+            col_sums[x] += extra_y * (row[x] as u64);
         }
     }
 
     let thresh = threshold as i32;
     for y in 0..height {
         let leave_idx = y.saturating_sub(radius);
-        let enter_idx = y.saturating_add(radius + 1).min(max_y);
+        let enter_idx = y.saturating_add(radius).saturating_add(1).min(max_y);
         let leave_row = &horiz[leave_idx * width..(leave_idx + 1) * width];
         let enter_row = &horiz[enter_idx * width..(enter_idx + 1) * width];
         let gray_row = &gray[y * width..(y + 1) * width];
@@ -464,23 +479,25 @@ pub unsafe extern "C" fn cutline_pixscan_dark_mask(
     threshold: u8,
     dst_ptr: *mut u8,
 ) -> i32 {
-    if gray_ptr.is_null() || dst_ptr.is_null() {
-        return ERR_INVALID_ARG;
-    }
-    let w = width as usize;
-    let h = height as usize;
-    let Some(pixel_count) = w.checked_mul(h) else {
-        return ERR_OVERFLOW;
-    };
-    if pixel_count == 0 {
-        return ERR_INVALID_ARG;
-    }
-    let gray = unsafe { slice::from_raw_parts(gray_ptr, pixel_count) };
-    let dst = unsafe { slice::from_raw_parts_mut(dst_ptr, pixel_count) };
-    match dark_mask(gray, w, h, radius as usize, threshold, dst) {
-        Ok(()) => 0,
-        Err(code) => code,
-    }
+    crate::ffi_guard(ERR_INTERNAL, || {
+        if gray_ptr.is_null() || dst_ptr.is_null() {
+            return ERR_INVALID_ARG;
+        }
+        let w = width as usize;
+        let h = height as usize;
+        let Some(pixel_count) = w.checked_mul(h) else {
+            return ERR_OVERFLOW;
+        };
+        if pixel_count == 0 {
+            return ERR_INVALID_ARG;
+        }
+        let gray = unsafe { slice::from_raw_parts(gray_ptr, pixel_count) };
+        let dst = unsafe { slice::from_raw_parts_mut(dst_ptr, pixel_count) };
+        match dark_mask(gray, w, h, radius as usize, threshold, dst) {
+            Ok(()) => 0,
+            Err(code) => code,
+        }
+    })
 }
 
 /// Extracts candidate bar segments from a `0`/`255` mask buffer.
@@ -501,33 +518,35 @@ pub unsafe extern "C" fn cutline_pixscan_segments(
     out_ptr: *mut *mut u8,
     out_len: *mut usize,
 ) -> i32 {
-    if out_ptr.is_null() || out_len.is_null() {
-        return ERR_INVALID_ARG;
-    }
-    unsafe {
-        *out_ptr = ptr::null_mut();
-        *out_len = 0;
-    }
-    if mask_ptr.is_null() {
-        return ERR_INVALID_ARG;
-    }
-    let w = width as usize;
-    let h = height as usize;
-    let Some(pixel_count) = w.checked_mul(h) else {
-        return ERR_OVERFLOW;
-    };
-    if pixel_count == 0 {
-        return ERR_INVALID_ARG;
-    }
-    let mut work = unsafe { slice::from_raw_parts(mask_ptr, pixel_count) }.to_vec();
-    match extract_segments_in_place(&mut work, w, h) {
-        Ok(segments) => {
-            let packed = pack_segments(&segments);
-            unsafe { write_out_buffer(packed, out_ptr, out_len) };
-            0
+    crate::ffi_guard(ERR_INTERNAL, || {
+        if out_ptr.is_null() || out_len.is_null() {
+            return ERR_INVALID_ARG;
         }
-        Err(code) => code,
-    }
+        unsafe {
+            *out_ptr = ptr::null_mut();
+            *out_len = 0;
+        }
+        if mask_ptr.is_null() {
+            return ERR_INVALID_ARG;
+        }
+        let w = width as usize;
+        let h = height as usize;
+        let Some(pixel_count) = w.checked_mul(h) else {
+            return ERR_OVERFLOW;
+        };
+        if pixel_count == 0 {
+            return ERR_INVALID_ARG;
+        }
+        let mut work = unsafe { slice::from_raw_parts(mask_ptr, pixel_count) }.to_vec();
+        match extract_segments_in_place(&mut work, w, h) {
+            Ok(segments) => {
+                let packed = pack_segments(&segments);
+                unsafe { write_out_buffer(packed, out_ptr, out_len) };
+                0
+            }
+            Err(code) => code,
+        }
+    })
 }
 
 /// Runs dark-bar masking and segment extraction in one pass over a grayscale buffer.
@@ -549,37 +568,39 @@ pub unsafe extern "C" fn cutline_pixscan_detect_segments(
     out_ptr: *mut *mut u8,
     out_len: *mut usize,
 ) -> i32 {
-    if out_ptr.is_null() || out_len.is_null() {
-        return ERR_INVALID_ARG;
-    }
-    unsafe {
-        *out_ptr = ptr::null_mut();
-        *out_len = 0;
-    }
-    if gray_ptr.is_null() {
-        return ERR_INVALID_ARG;
-    }
-    let w = width as usize;
-    let h = height as usize;
-    let Some(pixel_count) = w.checked_mul(h) else {
-        return ERR_OVERFLOW;
-    };
-    if pixel_count == 0 {
-        return ERR_INVALID_ARG;
-    }
-    let gray = unsafe { slice::from_raw_parts(gray_ptr, pixel_count) };
-    let mut mask = vec![0_u8; pixel_count];
-    if let Err(code) = dark_mask(gray, w, h, radius as usize, threshold, &mut mask) {
-        return code;
-    }
-    match extract_segments_in_place(&mut mask, w, h) {
-        Ok(segments) => {
-            let packed = pack_segments(&segments);
-            unsafe { write_out_buffer(packed, out_ptr, out_len) };
-            0
+    crate::ffi_guard(ERR_INTERNAL, || {
+        if out_ptr.is_null() || out_len.is_null() {
+            return ERR_INVALID_ARG;
         }
-        Err(code) => code,
-    }
+        unsafe {
+            *out_ptr = ptr::null_mut();
+            *out_len = 0;
+        }
+        if gray_ptr.is_null() {
+            return ERR_INVALID_ARG;
+        }
+        let w = width as usize;
+        let h = height as usize;
+        let Some(pixel_count) = w.checked_mul(h) else {
+            return ERR_OVERFLOW;
+        };
+        if pixel_count == 0 {
+            return ERR_INVALID_ARG;
+        }
+        let gray = unsafe { slice::from_raw_parts(gray_ptr, pixel_count) };
+        let mut mask = vec![0_u8; pixel_count];
+        if let Err(code) = dark_mask(gray, w, h, radius as usize, threshold, &mut mask) {
+            return code;
+        }
+        match extract_segments_in_place(&mut mask, w, h) {
+            Ok(segments) => {
+                let packed = pack_segments(&segments);
+                unsafe { write_out_buffer(packed, out_ptr, out_len) };
+                0
+            }
+            Err(code) => code,
+        }
+    })
 }
 
 /// Warps an RGB24 buffer by perspective coefficients into a caller-allocated RGB24 buffer.
@@ -602,43 +623,45 @@ pub unsafe extern "C" fn cutline_pixscan_warp_perspective(
     fill_g: u8,
     fill_b: u8,
 ) -> i32 {
-    if src_ptr.is_null() || dst_ptr.is_null() || coeffs_ptr.is_null() {
-        return ERR_INVALID_ARG;
-    }
-    let sw = src_w as usize;
-    let sh = src_h as usize;
-    let dw = dst_w as usize;
-    let dh = dst_h as usize;
-    let Some(src_len) = sw.checked_mul(sh).and_then(|n| n.checked_mul(3)) else {
-        return ERR_OVERFLOW;
-    };
-    let Some(dst_len) = dw.checked_mul(dh).and_then(|n| n.checked_mul(3)) else {
-        return ERR_OVERFLOW;
-    };
-    if src_len == 0 || dst_len == 0 {
-        return ERR_INVALID_ARG;
-    }
-    let src = unsafe { slice::from_raw_parts(src_ptr, src_len) };
-    let dst = unsafe { slice::from_raw_parts_mut(dst_ptr, dst_len) };
-    let coeffs_slice = unsafe { slice::from_raw_parts(coeffs_ptr, 8) };
-    let coeffs: [f64; 8] = match coeffs_slice.try_into() {
-        Ok(arr) => arr,
-        Err(_) => return ERR_INVALID_ARG,
-    };
-    match warp_perspective_rgb(
-        src,
-        sw,
-        sh,
-        dst,
-        dw,
-        dh,
-        &coeffs,
-        resample,
-        [fill_r, fill_g, fill_b],
-    ) {
-        Ok(()) => 0,
-        Err(code) => code,
-    }
+    crate::ffi_guard(ERR_INTERNAL, || {
+        if src_ptr.is_null() || dst_ptr.is_null() || coeffs_ptr.is_null() {
+            return ERR_INVALID_ARG;
+        }
+        let sw = src_w as usize;
+        let sh = src_h as usize;
+        let dw = dst_w as usize;
+        let dh = dst_h as usize;
+        let Some(src_len) = sw.checked_mul(sh).and_then(|n| n.checked_mul(3)) else {
+            return ERR_OVERFLOW;
+        };
+        let Some(dst_len) = dw.checked_mul(dh).and_then(|n| n.checked_mul(3)) else {
+            return ERR_OVERFLOW;
+        };
+        if src_len == 0 || dst_len == 0 {
+            return ERR_INVALID_ARG;
+        }
+        let src = unsafe { slice::from_raw_parts(src_ptr, src_len) };
+        let dst = unsafe { slice::from_raw_parts_mut(dst_ptr, dst_len) };
+        let coeffs_slice = unsafe { slice::from_raw_parts(coeffs_ptr, 8) };
+        let coeffs: [f64; 8] = match coeffs_slice.try_into() {
+            Ok(arr) => arr,
+            Err(_) => return ERR_INVALID_ARG,
+        };
+        match warp_perspective_rgb(
+            src,
+            sw,
+            sh,
+            dst,
+            dw,
+            dh,
+            &coeffs,
+            resample,
+            [fill_r, fill_g, fill_b],
+        ) {
+            Ok(()) => 0,
+            Err(code) => code,
+        }
+    })
 }
 
 #[cfg(test)]
@@ -775,6 +798,89 @@ mod tests {
                     255,
                     255,
                 ),
+                ERR_INVALID_ARG
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod hostile_tests {
+    use super::*;
+    use crate::cutline_core_free_buffer;
+    use std::ptr;
+
+    /// Box blur by direct summation with edge clamping, the definition the
+    /// running sums in `dark_mask` implement.
+    fn reference_mask(gray: &[u8], w: usize, h: usize, r: usize, threshold: u8) -> Vec<u8> {
+        let ww = (2 * r + 1) as u64;
+        let clamp = |v: isize, max: usize| v.clamp(0, max as isize) as usize;
+        let mut horiz = vec![0_u8; w * h];
+        for y in 0..h {
+            for x in 0..w {
+                let s: u64 = (-(r as isize)..=r as isize)
+                    .map(|d| gray[y * w + clamp(x as isize + d, w - 1)] as u64)
+                    .sum();
+                horiz[y * w + x] = ((s + r as u64) / ww) as u8;
+            }
+        }
+        let mut out = vec![0_u8; w * h];
+        for y in 0..h {
+            for x in 0..w {
+                let s: u64 = (-(r as isize)..=r as isize)
+                    .map(|d| horiz[clamp(y as isize + d, h - 1) * w + x] as u64)
+                    .sum();
+                let local = ((s + r as u64) / ww) as i32;
+                out[y * w + x] = if local - gray[y * w + x] as i32 > threshold as i32 { 255 } else { 0 };
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn dark_mask_radius_wider_than_the_image_matches_the_reference() {
+        let (w, h) = (7, 5);
+        let gray: Vec<u8> = (0..w * h).map(|i| ((i * 53) % 251) as u8).collect();
+        for r in [1, 3, 6, 7, 25, 400] {
+            let mut dst = vec![0_u8; w * h];
+            dark_mask(&gray, w, h, r, 10, &mut dst).unwrap();
+            assert_eq!(dst, reference_mask(&gray, w, h, r, 10), "radius {r}");
+        }
+    }
+
+    #[test]
+    fn huge_radius_and_nan_coefficients_finish() {
+        let gray = vec![200_u8; 16 * 9];
+        let mut dst = vec![0_u8; 16 * 9];
+        let mut out: *mut u8 = ptr::null_mut();
+        let mut len = 0usize;
+        unsafe {
+            // u32::MAX used to loop 4e9 times per row.
+            assert_eq!(cutline_pixscan_dark_mask(gray.as_ptr(), 16, 9, u32::MAX, 28, dst.as_mut_ptr()), 0);
+            assert_eq!(
+                cutline_pixscan_detect_segments(gray.as_ptr(), 16, 9, u32::MAX, 28, &mut out, &mut len),
+                0
+            );
+            cutline_core_free_buffer(out, len);
+            assert_eq!(cutline_pixscan_dark_mask(ptr::null(), 16, 9, 4, 28, dst.as_mut_ptr()), ERR_INVALID_ARG);
+            assert_eq!(cutline_pixscan_dark_mask(gray.as_ptr(), 0, 9, 4, 28, dst.as_mut_ptr()), ERR_INVALID_ARG);
+            assert_eq!(cutline_pixscan_segments(gray.as_ptr(), 16, 9, ptr::null_mut(), &mut len), ERR_INVALID_ARG);
+
+            let src = vec![10_u8; 4 * 4 * 3];
+            let mut warped = vec![0_u8; 5 * 5 * 3];
+            for coeffs in [[f64::NAN; 8], [f64::INFINITY; 8], [1e308, 0.0, 0.0, 0.0, 1e308, 0.0, 0.0, 0.0]] {
+                for resample in [RESAMPLE_BILINEAR, RESAMPLE_BICUBIC] {
+                    assert_eq!(
+                        cutline_pixscan_warp_perspective(
+                            src.as_ptr(), 4, 4, warped.as_mut_ptr(), 5, 5, coeffs.as_ptr(), resample, 1, 2, 3,
+                        ),
+                        0
+                    );
+                }
+            }
+            let coeffs = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0];
+            assert_eq!(
+                cutline_pixscan_warp_perspective(src.as_ptr(), 4, 4, warped.as_mut_ptr(), 5, 5, coeffs.as_ptr(), 7, 0, 0, 0),
                 ERR_INVALID_ARG
             );
         }

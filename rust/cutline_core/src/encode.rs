@@ -1,6 +1,5 @@
 //! GP-GL path-command byte-stream encoder and dashed perforation splitter.
 
-use std::panic::{self, AssertUnwindSafe};
 use std::ptr;
 use std::slice;
 
@@ -11,11 +10,19 @@ const EPS: f64 = 1e-9;
 const SNAP_T: f64 = 1.0 - 1e-12;
 const ROUND9_SCALE: f64 = 1_000_000_000.0;
 const ROUND9_LIMIT: f64 = 9_007_199.0;
+/// Most dash and gap boundaries `perforate_path` will visit. Each one may store
+/// one output point, so this also bounds the output at about 80 MB. Without it,
+/// a coordinate near 1e16 mm makes `done + step == done` and the loop never ends.
+pub const MAX_PERFORATION_STEPS: usize = 5_000_000;
 
 pub const ENCODE_OK: i32 = 0;
 pub const ENCODE_ERR_NULL: i32 = 1;
 pub const ENCODE_ERR_INVALID: i32 = 2;
 pub const ENCODE_ERR_OVERFLOW: i32 = 3;
+/// The input would need more work or memory than `MAX_PERFORATION_STEPS` allows.
+pub const ENCODE_ERR_LIMIT: i32 = 4;
+/// A panic was caught at the C boundary.
+pub const ENCODE_ERR_INTERNAL: i32 = 5;
 
 /// Convert millimeters to Silhouette units (1/20 mm), matching Python's
 /// `int(round(mm * 20.0))` (IEEE-754 round-half-to-even).
@@ -195,13 +202,21 @@ pub fn perforate_path(points_xy: &[f64], closed: bool, lengths: &[f64]) -> Resul
         Ok(())
     };
 
+    let mut steps: usize = 0;
     for w in pts.windows(2) {
         let a = w[0];
         let b = w[1];
         let seg = (b.0 - a.0).hypot(b.1 - a.1);
+        if !seg.is_finite() {
+            return Err(ENCODE_ERR_INVALID);
+        }
         let mut done = 0.0_f64;
         while seg - done > EPS {
             let step = left.min(seg - done);
+            steps += 1;
+            if steps > MAX_PERFORATION_STEPS {
+                return Err(ENCODE_ERR_LIMIT);
+            }
             done += step;
             left -= step;
             let t = done / seg;
@@ -296,45 +311,46 @@ pub unsafe extern "C" fn cutline_core_encode_gpgl_paths(
     out_ptr: *mut *mut u8,
     out_len: *mut usize,
 ) -> i32 {
-    if out_ptr.is_null() || out_len.is_null() {
-        return ENCODE_ERR_NULL;
-    }
-    *out_ptr = ptr::null_mut();
-    *out_len = 0;
-
-    if (n_points > 0 && points_xy.is_null()) || (n_paths > 0 && path_lengths.is_null()) {
-        return ENCODE_ERR_NULL;
-    }
-
-    let n_coords = match n_points.checked_mul(2) {
-        Some(n) => n,
-        None => return ENCODE_ERR_OVERFLOW,
-    };
-
-    let result = panic::catch_unwind(AssertUnwindSafe(|| {
-        let pts = if n_coords == 0 {
-            &[][..]
-        } else {
-            // Safety: caller guarantees `points_xy` is valid for `n_coords` f64s.
-            unsafe { slice::from_raw_parts(points_xy, n_coords) }
-        };
-        let lens = if n_paths == 0 {
-            &[][..]
-        } else {
-            // Safety: caller guarantees `path_lengths` is valid for `n_paths` u32s.
-            unsafe { slice::from_raw_parts(path_lengths, n_paths) }
-        };
-        encode_gpgl_paths(pts, lens, origin_x, origin_y)
-    }));
-
-    match result {
-        Ok(Ok(buf)) => {
-            write_output_buffer(buf, out_ptr, out_len);
-            ENCODE_OK
+    crate::ffi_guard(ENCODE_ERR_INTERNAL, || {
+        if out_ptr.is_null() || out_len.is_null() {
+            return ENCODE_ERR_NULL;
         }
-        Ok(Err(code)) => code,
-        Err(_) => ENCODE_ERR_INVALID,
-    }
+        *out_ptr = ptr::null_mut();
+        *out_len = 0;
+
+        if (n_points > 0 && points_xy.is_null()) || (n_paths > 0 && path_lengths.is_null()) {
+            return ENCODE_ERR_NULL;
+        }
+
+        let n_coords = match n_points.checked_mul(2) {
+            Some(n) => n,
+            None => return ENCODE_ERR_OVERFLOW,
+        };
+
+        let result = {
+            let pts = if n_coords == 0 {
+                &[][..]
+            } else {
+                // Safety: caller guarantees `points_xy` is valid for `n_coords` f64s.
+                unsafe { slice::from_raw_parts(points_xy, n_coords) }
+            };
+            let lens = if n_paths == 0 {
+                &[][..]
+            } else {
+                // Safety: caller guarantees `path_lengths` is valid for `n_paths` u32s.
+                unsafe { slice::from_raw_parts(path_lengths, n_paths) }
+            };
+            encode_gpgl_paths(pts, lens, origin_x, origin_y)
+        };
+
+        match result {
+            Ok(buf) => {
+                write_output_buffer(buf, out_ptr, out_len);
+                ENCODE_OK
+            }
+            Err(code) => code,
+        }
+    })
 }
 
 /// C-ABI entry point: split one polyline into dashed perforation segments.
@@ -358,45 +374,46 @@ pub unsafe extern "C" fn cutline_core_perforate_path(
     out_ptr: *mut *mut u8,
     out_len: *mut usize,
 ) -> i32 {
-    if out_ptr.is_null() || out_len.is_null() {
-        return ENCODE_ERR_NULL;
-    }
-    *out_ptr = ptr::null_mut();
-    *out_len = 0;
-
-    if (n_points > 0 && points_xy.is_null()) || (n_lengths > 0 && lengths.is_null()) {
-        return ENCODE_ERR_NULL;
-    }
-
-    let n_coords = match n_points.checked_mul(2) {
-        Some(n) => n,
-        None => return ENCODE_ERR_OVERFLOW,
-    };
-
-    let result = panic::catch_unwind(AssertUnwindSafe(|| {
-        let pts = if n_coords == 0 {
-            &[][..]
-        } else {
-            // Safety: caller guarantees `points_xy` is valid for `n_coords` f64s.
-            unsafe { slice::from_raw_parts(points_xy, n_coords) }
-        };
-        let pat = if n_lengths == 0 {
-            &[][..]
-        } else {
-            // Safety: caller guarantees `lengths` is valid for `n_lengths` f64s.
-            unsafe { slice::from_raw_parts(lengths, n_lengths) }
-        };
-        perforate_path(pts, closed != 0, pat)
-    }));
-
-    match result {
-        Ok(Ok(buf)) => {
-            write_output_buffer(buf, out_ptr, out_len);
-            ENCODE_OK
+    crate::ffi_guard(ENCODE_ERR_INTERNAL, || {
+        if out_ptr.is_null() || out_len.is_null() {
+            return ENCODE_ERR_NULL;
         }
-        Ok(Err(code)) => code,
-        Err(_) => ENCODE_ERR_INVALID,
-    }
+        *out_ptr = ptr::null_mut();
+        *out_len = 0;
+
+        if (n_points > 0 && points_xy.is_null()) || (n_lengths > 0 && lengths.is_null()) {
+            return ENCODE_ERR_NULL;
+        }
+
+        let n_coords = match n_points.checked_mul(2) {
+            Some(n) => n,
+            None => return ENCODE_ERR_OVERFLOW,
+        };
+
+        let result = {
+            let pts = if n_coords == 0 {
+                &[][..]
+            } else {
+                // Safety: caller guarantees `points_xy` is valid for `n_coords` f64s.
+                unsafe { slice::from_raw_parts(points_xy, n_coords) }
+            };
+            let pat = if n_lengths == 0 {
+                &[][..]
+            } else {
+                // Safety: caller guarantees `lengths` is valid for `n_lengths` f64s.
+                unsafe { slice::from_raw_parts(lengths, n_lengths) }
+            };
+            perforate_path(pts, closed != 0, pat)
+        };
+
+        match result {
+            Ok(buf) => {
+                write_output_buffer(buf, out_ptr, out_len);
+                ENCODE_OK
+            }
+            Err(code) => code,
+        }
+    })
 }
 
 #[cfg(test)]
@@ -610,5 +627,80 @@ mod tests {
             perforate_path(&line, false, &[0.0, 2.5]),
             Err(ENCODE_ERR_INVALID)
         );
+    }
+}
+
+#[cfg(test)]
+mod hostile_tests {
+    use super::*;
+    use crate::cutline_core_free_buffer;
+    use std::ptr;
+
+    unsafe fn perforate(pts: &[f64], lengths: &[f64]) -> i32 {
+        let mut out: *mut u8 = ptr::null_mut();
+        let mut len = 0usize;
+        let rc = cutline_core_perforate_path(
+            pts.as_ptr(), pts.len() / 2, 0, lengths.as_ptr(), lengths.len(), &mut out, &mut len,
+        );
+        if rc == ENCODE_OK {
+            cutline_core_free_buffer(out, len);
+        } else {
+            assert!(out.is_null());
+        }
+        rc
+    }
+
+    #[test]
+    fn perforation_that_would_never_finish_returns_limit() {
+        unsafe {
+            // At 1e17 mm one more 1 mm step no longer changes `done`.
+            assert_eq!(perforate(&[0.0, 0.0, 1e17, 0.0], &[1.0, 1.0]), ENCODE_ERR_LIMIT);
+            // Dashes far finer than the path.
+            assert_eq!(perforate(&[0.0, 0.0, 10.0, 0.0], &[1e-300, 1e-300]), ENCODE_ERR_LIMIT);
+            // A segment whose length overflows to infinity.
+            assert_eq!(perforate(&[-1e308, 0.0, 1e308, 0.0], &[1.0, 1.0]), ENCODE_ERR_INVALID);
+            assert_eq!(perforate(&[0.0, 0.0, f64::NAN, 0.0], &[1.0, 1.0]), ENCODE_ERR_INVALID);
+            assert_eq!(perforate(&[0.0, 0.0, 10.0, 0.0], &[1.0, f64::INFINITY]), ENCODE_ERR_INVALID);
+            assert_eq!(perforate(&[0.0, 0.0, 10.0, 0.0], &[1.0]), ENCODE_ERR_INVALID);
+            assert_eq!(perforate(&[0.0, 0.0, 100.0, 0.0], &[1.0, 1.0]), ENCODE_OK);
+        }
+    }
+
+    #[test]
+    fn encoder_rejects_null_overflow_and_mismatched_counts() {
+        let pts = [0.0_f64, 0.0, 1.0, 1.0];
+        let mut out: *mut u8 = ptr::null_mut();
+        let mut len = 0usize;
+        unsafe {
+            let lens = [2_u32, 5];
+            assert_eq!(
+                cutline_core_encode_gpgl_paths(pts.as_ptr(), 2, lens.as_ptr(), 2, 0.0, 0.0, &mut out, &mut len),
+                ENCODE_ERR_INVALID
+            );
+            let lens = [u32::MAX, u32::MAX];
+            assert_eq!(
+                cutline_core_encode_gpgl_paths(pts.as_ptr(), 2, lens.as_ptr(), 2, 0.0, 0.0, &mut out, &mut len),
+                ENCODE_ERR_INVALID
+            );
+            assert_eq!(
+                cutline_core_encode_gpgl_paths(pts.as_ptr(), usize::MAX, lens.as_ptr(), 0, 0.0, 0.0, &mut out, &mut len),
+                ENCODE_ERR_OVERFLOW
+            );
+            assert_eq!(
+                cutline_core_encode_gpgl_paths(ptr::null(), 2, lens.as_ptr(), 1, 0.0, 0.0, &mut out, &mut len),
+                ENCODE_ERR_NULL
+            );
+            let lens = [2_u32];
+            assert_eq!(
+                cutline_core_encode_gpgl_paths(pts.as_ptr(), 2, lens.as_ptr(), 1, f64::NAN, 0.0, &mut out, &mut len),
+                ENCODE_ERR_INVALID
+            );
+            let huge = [0.0_f64, 0.0, 1e300, 1.0];
+            assert_eq!(
+                cutline_core_encode_gpgl_paths(huge.as_ptr(), 2, lens.as_ptr(), 1, 0.0, 0.0, &mut out, &mut len),
+                ENCODE_ERR_INVALID
+            );
+            assert!(out.is_null());
+        }
     }
 }

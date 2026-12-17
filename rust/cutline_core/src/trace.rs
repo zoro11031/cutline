@@ -12,6 +12,14 @@ pub const SOURCE_LIGHT_ARTWORK: u8 = 3;
 
 const ERR_INVALID_ARG: i32 = -1;
 const ERR_OVERFLOW: i32 = -2;
+/// `smoothing` is above `MAX_SMOOTHING_RADIUS`.
+const ERR_LIMIT: i32 = -3;
+/// A panic was caught at the C boundary.
+const ERR_INTERNAL: i32 = -4;
+
+/// Largest blur radius in pixels. The box passes cost O(radius) per row and
+/// sum `radius * 255` in an `i32`; the interface offers up to 10.
+pub const MAX_SMOOTHING_RADIUS: f64 = 1000.0;
 
 // Marching squares, clockwise around foreground in image coordinates. At a
 // diagonal contact, each foreground pixel keeps its own boundary.
@@ -240,6 +248,9 @@ pub fn build_panel_mask(
     if smoothing.is_nan() || smoothing.is_infinite() {
         return Err(ERR_INVALID_ARG);
     }
+    if smoothing > MAX_SMOOTHING_RADIUS {
+        return Err(ERR_LIMIT);
+    }
 
     let mut gray = vec![0_u8; pixel_count];
     for (dst, px) in gray.iter_mut().zip(rgba.chunks_exact(4)) {
@@ -283,10 +294,11 @@ pub fn build_panel_mask(
         gray.iter().map(|&v| 255 - v).collect()
     };
 
-    let cutoff = 256 - threshold;
+    // i64: `256 - i32::MIN` does not fit in an i32.
+    let cutoff = 256 - i64::from(threshold);
     let mut mask = vec![0_u8; pixel_count];
     for (dst, &cov) in mask.iter_mut().zip(coverage.iter()) {
-        if (cov as i32) >= cutoff {
+        if i64::from(cov) >= cutoff {
             *dst = 255;
         }
     }
@@ -528,34 +540,36 @@ pub unsafe extern "C" fn cutline_trace_outline_mask(
     out_ptr: *mut *mut u8,
     out_len: *mut usize,
 ) -> i32 {
-    if out_ptr.is_null() || out_len.is_null() {
-        return ERR_INVALID_ARG;
-    }
-    unsafe {
-        *out_ptr = ptr::null_mut();
-        *out_len = 0;
-    }
-    let w = width as usize;
-    let h = height as usize;
-    let Some(pixel_count) = w.checked_mul(h) else {
-        return ERR_OVERFLOW;
-    };
-    if pixel_count > 0 && mask_ptr.is_null() {
-        return ERR_INVALID_ARG;
-    }
-    let mask = if pixel_count == 0 {
-        &[]
-    } else {
-        unsafe { slice::from_raw_parts(mask_ptr, pixel_count) }
-    };
-    match outline_mask(mask, w, h, keep_holes != 0) {
-        Ok((offsets, coords)) => {
-            let packed = pack_contours(&offsets, &coords);
-            unsafe { write_out_buffer(packed, out_ptr, out_len) };
-            0
+    crate::ffi_guard(ERR_INTERNAL, || {
+        if out_ptr.is_null() || out_len.is_null() {
+            return ERR_INVALID_ARG;
         }
-        Err(code) => code,
-    }
+        unsafe {
+            *out_ptr = ptr::null_mut();
+            *out_len = 0;
+        }
+        let w = width as usize;
+        let h = height as usize;
+        let Some(pixel_count) = w.checked_mul(h) else {
+            return ERR_OVERFLOW;
+        };
+        if pixel_count > 0 && mask_ptr.is_null() {
+            return ERR_INVALID_ARG;
+        }
+        let mask = if pixel_count == 0 {
+            &[]
+        } else {
+            unsafe { slice::from_raw_parts(mask_ptr, pixel_count) }
+        };
+        match outline_mask(mask, w, h, keep_holes != 0) {
+            Ok((offsets, coords)) => {
+                let packed = pack_contours(&offsets, &coords);
+                unsafe { write_out_buffer(packed, out_ptr, out_len) };
+                0
+            }
+            Err(code) => code,
+        }
+    })
 }
 
 /// Builds a sticker threshold mask from RGBA pixels and extracts contours in one pass.
@@ -578,38 +592,40 @@ pub unsafe extern "C" fn cutline_trace_rgba(
     out_ptr: *mut *mut u8,
     out_len: *mut usize,
 ) -> i32 {
-    if out_ptr.is_null() || out_len.is_null() {
-        return ERR_INVALID_ARG;
-    }
-    unsafe {
-        *out_ptr = ptr::null_mut();
-        *out_len = 0;
-    }
-    let w = width as usize;
-    let h = height as usize;
-    let Some(byte_len) = w.checked_mul(h).and_then(|n| n.checked_mul(4)) else {
-        return ERR_OVERFLOW;
-    };
-    if byte_len > 0 && rgba_ptr.is_null() {
-        return ERR_INVALID_ARG;
-    }
-    let rgba = if byte_len == 0 {
-        &[]
-    } else {
-        unsafe { slice::from_raw_parts(rgba_ptr, byte_len) }
-    };
-    let mask = match build_sticker_mask(rgba, w, h, source_mode, threshold) {
-        Ok(m) => m,
-        Err(code) => return code,
-    };
-    match outline_mask(&mask, w, h, keep_holes != 0) {
-        Ok((offsets, coords)) => {
-            let packed = pack_contours(&offsets, &coords);
-            unsafe { write_out_buffer(packed, out_ptr, out_len) };
-            0
+    crate::ffi_guard(ERR_INTERNAL, || {
+        if out_ptr.is_null() || out_len.is_null() {
+            return ERR_INVALID_ARG;
         }
-        Err(code) => code,
-    }
+        unsafe {
+            *out_ptr = ptr::null_mut();
+            *out_len = 0;
+        }
+        let w = width as usize;
+        let h = height as usize;
+        let Some(byte_len) = w.checked_mul(h).and_then(|n| n.checked_mul(4)) else {
+            return ERR_OVERFLOW;
+        };
+        if byte_len > 0 && rgba_ptr.is_null() {
+            return ERR_INVALID_ARG;
+        }
+        let rgba = if byte_len == 0 {
+            &[]
+        } else {
+            unsafe { slice::from_raw_parts(rgba_ptr, byte_len) }
+        };
+        let mask = match build_sticker_mask(rgba, w, h, source_mode, threshold) {
+            Ok(m) => m,
+            Err(code) => return code,
+        };
+        match outline_mask(&mask, w, h, keep_holes != 0) {
+            Ok((offsets, coords)) => {
+                let packed = pack_contours(&offsets, &coords);
+                unsafe { write_out_buffer(packed, out_ptr, out_len) };
+                0
+            }
+            Err(code) => code,
+        }
+    })
 }
 
 /// Builds the 0/255 mask for Studio's Trace panel (`sticker_trace.trace_mask`).
@@ -637,38 +653,40 @@ pub unsafe extern "C" fn cutline_trace_panel_mask(
     out_ptr: *mut *mut u8,
     out_len: *mut usize,
 ) -> i32 {
-    if out_ptr.is_null() || out_len.is_null() {
-        return ERR_INVALID_ARG;
-    }
-    unsafe {
-        *out_ptr = ptr::null_mut();
-        *out_len = 0;
-    }
-    let w = width as usize;
-    let h = height as usize;
-    let Some(byte_len) = w.checked_mul(h).and_then(|n| n.checked_mul(4)) else {
-        return ERR_OVERFLOW;
-    };
-    if byte_len > 0 && rgba_ptr.is_null() {
-        return ERR_INVALID_ARG;
-    }
-    let rgba = if byte_len == 0 {
-        &[]
-    } else {
-        unsafe { slice::from_raw_parts(rgba_ptr, byte_len) }
-    };
-    let area = if has_area != 0 {
-        Some((box_left, box_top, box_right, box_bottom))
-    } else {
-        None
-    };
-    match build_panel_mask(rgba, w, h, threshold, high_pass != 0, smoothing, area) {
-        Ok(mask) => {
-            unsafe { write_out_buffer(mask.into_boxed_slice(), out_ptr, out_len) };
-            0
+    crate::ffi_guard(ERR_INTERNAL, || {
+        if out_ptr.is_null() || out_len.is_null() {
+            return ERR_INVALID_ARG;
         }
-        Err(code) => code,
-    }
+        unsafe {
+            *out_ptr = ptr::null_mut();
+            *out_len = 0;
+        }
+        let w = width as usize;
+        let h = height as usize;
+        let Some(byte_len) = w.checked_mul(h).and_then(|n| n.checked_mul(4)) else {
+            return ERR_OVERFLOW;
+        };
+        if byte_len > 0 && rgba_ptr.is_null() {
+            return ERR_INVALID_ARG;
+        }
+        let rgba = if byte_len == 0 {
+            &[]
+        } else {
+            unsafe { slice::from_raw_parts(rgba_ptr, byte_len) }
+        };
+        let area = if has_area != 0 {
+            Some((box_left, box_top, box_right, box_bottom))
+        } else {
+            None
+        };
+        match build_panel_mask(rgba, w, h, threshold, high_pass != 0, smoothing, area) {
+            Ok(mask) => {
+                unsafe { write_out_buffer(mask.into_boxed_slice(), out_ptr, out_len) };
+                0
+            }
+            Err(code) => code,
+        }
+    })
 }
 
 #[cfg(test)]
@@ -861,6 +879,56 @@ mod tests {
         unsafe {
             cutline_core_free_buffer(mask_ptr, mask_len);
             cutline_core_free_buffer(out_ptr, out_len);
+        }
+    }
+}
+
+#[cfg(test)]
+mod hostile_tests {
+    use super::*;
+    use crate::cutline_core_free_buffer;
+    use std::ptr;
+
+    unsafe fn panel(rgba: &[u8], w: u32, h: u32, threshold: i32, smoothing: f64) -> i32 {
+        let mut out: *mut u8 = ptr::null_mut();
+        let mut len = 0usize;
+        let rc = cutline_trace_panel_mask(
+            rgba.as_ptr(), w, h, threshold, 1, smoothing, 1, i32::MIN, i32::MIN, i32::MAX, i32::MAX,
+            &mut out, &mut len,
+        );
+        if rc == 0 {
+            cutline_core_free_buffer(out, len);
+        }
+        rc
+    }
+
+    #[test]
+    fn panel_mask_limits_smoothing_and_survives_extreme_thresholds() {
+        let rgba = vec![128_u8; 6 * 5 * 4];
+        unsafe {
+            // A 1e10 px blur radius used to loop about 1e10 times per row.
+            assert_eq!(panel(&rgba, 6, 5, 128, 1e10), ERR_LIMIT);
+            assert_eq!(panel(&rgba, 6, 5, 128, f64::NAN), ERR_INVALID_ARG);
+            assert_eq!(panel(&rgba, 6, 5, 128, MAX_SMOOTHING_RADIUS), 0);
+            // 256 - i32::MIN overflows an i32.
+            assert_eq!(panel(&rgba, 6, 5, i32::MIN, 0.0), 0);
+            assert_eq!(panel(&rgba, 6, 5, i32::MAX, -5.0), 0);
+        }
+    }
+
+    #[test]
+    fn null_pointers_and_bad_modes_return_errors() {
+        let mut out: *mut u8 = ptr::null_mut();
+        let mut len = 0usize;
+        let rgba = vec![0_u8; 4 * 4 * 4];
+        unsafe {
+            assert_eq!(cutline_trace_outline_mask(ptr::null(), 4, 4, 1, &mut out, &mut len), ERR_INVALID_ARG);
+            assert_eq!(cutline_trace_outline_mask(rgba.as_ptr(), 4, 4, 1, ptr::null_mut(), &mut len), ERR_INVALID_ARG);
+            assert_eq!(cutline_trace_rgba(ptr::null(), 4, 4, 0, 128, 1, &mut out, &mut len), ERR_INVALID_ARG);
+            assert_eq!(cutline_trace_rgba(rgba.as_ptr(), 4, 4, 9, 128, 1, &mut out, &mut len), ERR_INVALID_ARG);
+            assert!(out.is_null());
+            assert_eq!(cutline_trace_rgba(rgba.as_ptr(), 4, 4, 0, i32::MIN, 1, &mut out, &mut len), 0);
+            cutline_core_free_buffer(out, len);
         }
     }
 }

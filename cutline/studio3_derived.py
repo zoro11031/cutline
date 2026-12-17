@@ -382,6 +382,10 @@ def _native_raster_lib():
     return lib
 
 
+# Status -1 covers a non-finite coordinate or width; the Python rasterizer then
+# raises its own error for that input.
+_RASTER_INVALID = -1
+
 _RASTER_FUNCTIONS = (
     "cutline_core_line_coverage",
     "cutline_core_thumbnail_rgba",
@@ -413,8 +417,10 @@ def _native_fill(name, W, H, lines, width, nbytes):
         out.buffer_info()[0] if nbytes else None,
         nbytes,
     )
-    if rc != 0:
+    if rc == _RASTER_INVALID:
         return None
+    if rc != 0:
+        _native.raise_status("Drawing the preview", rc, _native.NEGATIVE_STATUS_MESSAGES)
     return out.tobytes()
 
 
@@ -441,8 +447,10 @@ def _native_coverage(W, H, lines, width):
         out.buffer_info()[0] if W * H else None,
         W * H,
     )
-    if rc != 0:
+    if rc == _RASTER_INVALID:
         return None
+    if rc != 0:
+        _native.raise_status("Drawing the preview", rc, _native.NEGATIVE_STATUS_MESSAGES)
     return out.tolist()
 
 
