@@ -850,16 +850,19 @@ def legacy_cut_window(commands, sheet_size_mm, start_offset_mm) -> Row:
                windows == [window] and window in commands[:_first_motion(commands)])
 
 
-def _repeated_initial_setup(commands) -> bool:
-    """Check for two complete, identical blade setups before the first move."""
+def _in_repeated_initial_setup(commands, index: int) -> bool:
+    """Only a command inside the repeated pre-motion setup may use its first FF pair."""
     # A matrix sets up its first tool twice. On Portrait 3/4 there is no J1,
     # and without tracking or a scan there is no FY0 or TB command between
     # the blocks. Only an exact repeat may start a fresh pair of FF commands.
-    header = commands[:_first_motion(commands)]
+    end = _first_motion(commands)
+    if index >= end:
+        return False
+    header = commands[:end]
     start = next((i for i, cmd in enumerate(header) if cmd.startswith(("FX", "FF"))), len(header))
     middle = (start + len(header)) // 2
     block = header[start:middle]
-    if not block or block != header[middle:]:
+    if index < middle or not block or block != header[middle:]:
         return False
     fields = ("FX", "TJ", "!", "FC", "FE", "FF", "FF", "FX", "TJ", "FC")
     if block[-1].startswith("TF"):  # optional AutoBlade depth
@@ -879,7 +882,7 @@ def _observed_motion_settings(commands):
 
     fields = {"FX": "force", "!": "speed", "TF": "depth", "FC": "diameter",
               "FE": "lift", "FF": "corners"}
-    for command in commands:
+    for index, command in enumerate(commands):
         prefix = command[:1] if command.startswith("!") else command[:2]
         if prefix in fields:
             values = tuple(int(part) for part in command[len(prefix):].split(","))
@@ -894,7 +897,7 @@ def _observed_motion_settings(commands):
             elif prefix == "FF":
                 seen_ff = pending_corners.setdefault(holder, [])
                 seen_ff.append(value)
-                if len(seen_ff) == 4 and not motion and _repeated_initial_setup(commands):
+                if len(seen_ff) == 4 and not motion and _in_repeated_initial_setup(commands, index):
                     seen_ff = seen_ff[:2]  # Validate the pair itself by the usual rule below.
                 if len(seen_ff) == 1:
                     slot["corners"] = value

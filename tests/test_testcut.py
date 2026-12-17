@@ -177,6 +177,21 @@ class TestStream(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "settings for each sample"):
                         build()
 
+    def test_portrait_repeated_setup_does_not_cover_changes_after_the_first_move(self):
+        device = graphtec.device_by_name("Silhouette Portrait 4")
+        base = CutSettings(depth=3)
+        options = dict(sheet_w_mm=180, sheet_h_mm=200)
+        good = testcut.build(device, base, **options).steps
+        steps = list(good)
+        i = next(i for i, step in enumerate(steps) if step.pace)
+        move, rest = steps[i].data.split(graphtec.CMD_ETX, 1)
+        self.assertTrue(move.startswith(b"M") and rest.startswith(b"D"))
+        changed = graphtec.frame(("J1", "FF0,0,1", "FF0,0,1", "FF3,0,1", "FF3,7,1"))
+        steps[i] = dataclasses.replace(steps[i], data=move + graphtec.CMD_ETX + changed + rest)
+        with mock.patch.object(graphtec.CutJob, "plan_matrix", return_value=steps):
+            with self.assertRaisesRegex(ValueError, "settings for each sample"):
+                testcut.build(device, base, **options)
+
     def test_sample_refuses_zero_passes_and_mixed_manual_and_automatic_depth(self):
         with self.assertRaisesRegex(ValueError, "at least one cutting pass"):
             testcut.build(cameo4(), CutSettings(), passes="0")
