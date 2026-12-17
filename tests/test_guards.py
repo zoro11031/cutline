@@ -1841,6 +1841,25 @@ class TestPresetFileImport(unittest.TestCase):
             cli.main(["presets", "--cutter", "Silhouette Curio 2", "Cardstock"])
         self.assertIn(mock.call("  Settings you saved."), say.call_args_list)
 
+    def test_import_cannot_replace_a_factory_edit_or_inherit_a_tested_name(self):
+        from cutline import config, preset_files, presets
+        factory = presets.get("Cardstock")
+        self.assertTrue(factory.factory_id)
+        for name in (factory.factory_id, "Old stock"):
+            with self.subTest(name=name), mock.patch.object(config, "CONFIG_DIR", self.folder / "settings"):
+                self.user = self.folder / "source"
+                path = self.exported(dataclasses.replace(self.claimed, name=name), names=[name])
+                self.user = self.folder / "target"
+                edited = presets.save(dataclasses.replace(factory, settings=dict(force=27, speed=5)))
+                before = edited.read_bytes()
+                config.set_preset_tested("Old stock")
+                result = preset_files.import_file(path)
+                self.assertEqual(edited.read_bytes(), before)
+                saved = presets.get(result.names[name])
+                self.assertEqual(saved.settings["force"], 9)
+                self.assertFalse(config.is_preset_tested(saved))
+                self.assertEqual(preset_files.import_file(path).added, ())
+
     def test_only_the_chosen_presets_are_exported(self):
         import dataclasses
         from cutline import preset_files

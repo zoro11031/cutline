@@ -26,7 +26,7 @@ from pathlib import Path
 import zipfile
 import zlib
 
-from . import files, graphtec, presets, toolpath
+from . import config, files, graphtec, presets, toolpath
 from .graphtec import CutSettings
 
 FORMAT = "cutline-2mf"
@@ -384,6 +384,10 @@ def install_materials(materials, cutter=presets.DEFAULT_CUTTER, source="package"
     derived whatever it claims: a cut measured elsewhere was not measured on
     this machine, and "measured" silences the untested warning.
     """
+    # save() updates by raw identity, including edits hidden on this cutter.
+    # A removed material may also have left its tested flag behind.
+    reserved = {item.factory_id or item.name for _, item in presets._read_presets(presets.user_dir())}
+    reserved.update(config.tested_presets())
     installed = {}
     for preset in materials:
         catalog = presets.all_presets(cutter)
@@ -394,7 +398,7 @@ def install_materials(materials, cutter=presets.DEFAULT_CUTTER, source="package"
         if name is None:
             taken = {label.casefold() for label in catalog}
             name, number = preset.name, 1
-            while name.casefold() in taken:
+            while name in reserved or name.casefold() in taken:
                 number += 1
                 name = f"{preset.name} ({source}{'' if number == 2 else f' {number - 1}'})"
             presets.save(_installed_copy(preset, name, note))
