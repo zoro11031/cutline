@@ -859,12 +859,14 @@ def _in_repeated_initial_setup(commands, index: int) -> bool:
     if index >= end:
         return False
     header = commands[:end]
-    start = next((i for i, cmd in enumerate(header) if cmd.startswith(("FX", "FF"))), len(header))
+    fields = ("FX", "TJ", "!", "FC", "FE", "FF", "FF", "FX", "TJ", "FC")
+    # Skip mat initialization, but never skip an earlier blade command.
+    blade_commands = fields + ("TF", "J")
+    start = next((i for i, cmd in enumerate(header) if cmd.startswith(blade_commands)), len(header))
     middle = (start + len(header)) // 2
     block = header[start:middle]
     if index < middle or not block or block != header[middle:]:
         return False
-    fields = ("FX", "TJ", "!", "FC", "FE", "FF", "FF", "FX", "TJ", "FC")
     if block[-1].startswith("TF"):  # optional AutoBlade depth
         fields += ("TF",)
     return len(block) == len(fields) and all(cmd.startswith(field) for cmd, field in zip(block, fields))

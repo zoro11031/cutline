@@ -177,6 +177,13 @@ class TestStream(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "settings for each sample"):
                         build()
 
+        # A depth before the first pressure command is part of the setup too.
+        steps = list(good)
+        steps[first] = dataclasses.replace(good[first], data=graphtec.frame("TF10,1") + good[first].data)
+        with mock.patch.object(graphtec.CutJob, "plan_matrix", return_value=steps):
+            with self.assertRaisesRegex(ValueError, "settings for each sample"):
+                build()
+
     def test_portrait_repeated_setup_does_not_cover_changes_after_the_first_move(self):
         device = graphtec.device_by_name("Silhouette Portrait 4")
         base = CutSettings(depth=3)
