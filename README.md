@@ -91,10 +91,11 @@ own projects. It's a hobby project, and I'm sharing it so others can use it too.
 
 1. Download Cutline from
    [GitHub Releases](https://github.com/zoro11031/cutline/releases): the
-   AppImage or Flatpak for Linux, or the installer for Windows 10 (version
-   1903 or later) or 11. The Windows version is experimental.
+   AppImage, Flatpak, or Fedora RPM for Linux, or the installer for Windows 10
+   (version 1903 or later) or 11. The Windows version is experimental.
 2. On Linux, choose **Help → USB Access…** so Cutline can use the cutter over
-   USB, then unplug the cutter and plug it in again.
+   USB, then unplug the cutter and plug it in again. The RPM installs the USB
+   rules itself.
 3. Follow [Cut a sheet of cards](docs/manual.md#6-cut-a-sheet-of-cards) in
    the manual.
 

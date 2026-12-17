@@ -86,8 +86,8 @@ Silhouette Card Maker is credited for its layouts and guides.
 
 ## Releases
 
-Build release packages in CI. Publish the AppImage, Flatpak, and Windows
-installer, plus `SHA256SUMS`. Keep the RPM and Arch recipes in the repo. Pin
+Build release packages in CI. Publish the AppImage, Flatpak, noarch RPM, and Windows
+installer, plus `SHA256SUMS`. Keep the Arch recipe in the repo. Pin
 downloaded runtimes and dependencies by version and SHA-256.
 
 The AppImage bundles PySide6 and GTK. Auto mode prefers GTK on GNOME and Qt
