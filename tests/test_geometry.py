@@ -76,7 +76,6 @@ class TestCardBounds(unittest.TestCase):
         # double-sided sheet will not line up when it is turned over.
         # The slack may differ by up to one 300 ppi pixel (0.085 mm), which
         # is the quantization SCM's integer-pixel algorithm introduces.
-        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline 1aa9c0c; the fork already behaved this way."""
         one_px = geometry.px_to_mm(1) * 1.01   # allow the rounding itself
         b = self.grid.bounds
         self.assertAlmostEqual(b.x, self.grid.sheet_w_mm - b.x2, delta=one_px)
@@ -160,7 +159,6 @@ class TestCenteredLayout(unittest.TestCase):
         self.assertAlmostEqual(g.card.height_mm, 63.0)
 
     def test_grid_is_centered_on_the_whole_sheet(self):
-        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline 1aa9c0c; the fork already behaved this way."""
         s = CenteredGridSettings(margin_mm=4.0)
         g = geometry.centered_layout("Letter", False, s)
         b = g.bounds
@@ -177,7 +175,6 @@ class TestCenteredLayout(unittest.TestCase):
             self.assertAlmostEqual(b.x - a.x2, 2.0, places=6)
 
     def test_explicit_cols_and_rows_are_honored(self):
-        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline 1aa9c0c; the fork already behaved this way."""
         s = CenteredGridSettings(cols=2, rows=2, rotation="upright")
         g = geometry.centered_layout("Letter", False, s)
         self.assertEqual((g.cols, g.rows), (2, 2))

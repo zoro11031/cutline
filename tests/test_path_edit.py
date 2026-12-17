@@ -87,7 +87,6 @@ class TestToolbar(unittest.TestCase):
             path_edit.insert_point(path_edit.nodes(self.square), (20, 20), 1.0)
 
     def test_deleting_a_point_joins_its_neighbors_down_to_the_minimum(self):
-        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline 1aa9c0c; the fork already behaved this way."""
         nodes = path_edit.nodes(self.square)
         three = path_edit.delete_point(nodes, 2)
         self.assertEqual(three.points, ((0, 0), (40, 0), (0, 40)))

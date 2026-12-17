@@ -308,7 +308,6 @@ class TestBladePresets(unittest.TestCase):
             presets.save_tested_settings(name.upper(), tested, "Silhouette Cameo 4")
 
     def test_removal_action_and_delete_preset(self):
-        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline 1aa9c0c; the fork already behaved this way."""
         name = presets.STARTING_NAME
         self.assertFalse(presets.removal_action(name))
         self.assertFalse(presets.delete_preset(name))
@@ -402,7 +401,6 @@ class TestOldFoldersMoveForward(unittest.TestCase):
 
 class TestEarlierEngineName(unittest.TestCase):
     def test_a_saved_proxypress_engine_reads_back_as_the_centered_grid(self):
-        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline 1aa9c0c; the fork already behaved this way."""
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(config, "CONFIG_DIR", Path(tmp)):
             config.save_settings({"engine": "proxypress", "sheet": "A4"})
             self.assertEqual(config.load_settings(), {"engine": "centered", "sheet": "A4"})

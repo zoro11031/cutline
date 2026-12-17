@@ -17,7 +17,6 @@ from cutline.graphtec import CutSettings
 class TestUnits(unittest.TestCase):
 
     def test_one_silhouette_unit_is_a_twentieth_of_a_millimeter(self):
-        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline 1aa9c0c; the fork already behaved this way."""
         self.assertEqual(graphtec.su(1.0), 20)
         self.assertEqual(graphtec.su(0.05), 1)
         self.assertEqual(graphtec.su(63.0), 1260)
@@ -58,7 +57,6 @@ class TestFraming(unittest.TestCase):
             ("TB50,0", "TB99", "TB52,2", "TB51,400", "TB53,10", "TB55,1"))
 
     def test_scan_commands_carry_millimeters_as_units(self):
-        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline 1aa9c0c; the fork already behaved this way."""
         cmd = graphtec.auto_regmark_search_mm(195.9, 259.4, 0.0, 0.0)
         self.assertEqual(cmd, "TB123,3918,5188,0,0")
         quad = graphtec.auto_quad_regmark_search_mm(195.9, 259.4, 0.0, 0.0)

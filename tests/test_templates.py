@@ -46,7 +46,6 @@ class TestSvg(unittest.TestCase):
         self.svg = template.write_svg(None, self.grid, self.paths)
 
     def test_width_and_height_are_in_millimeters(self):
-        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline 1aa9c0c; the fork already behaved this way."""
         self.assertIn('width="279.4mm"', self.svg)
         self.assertIn('height="215.9mm"', self.svg)
 
@@ -104,7 +103,6 @@ class TestDxf(unittest.TestCase):
         self.dxf = template.write_dxf(None, self.grid)
 
     def test_units_are_declared_as_millimeters(self):
-        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline 1aa9c0c; the fork already behaved this way."""
         self.assertIn("$INSUNITS", self.dxf)
         self.assertIn("$MEASUREMENT", self.dxf)
         # 4 is millimeters in the DXF units enumeration.

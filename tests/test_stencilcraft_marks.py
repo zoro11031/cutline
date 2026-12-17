@@ -297,7 +297,6 @@ class TestTheDesignFileKeepsTheMarks(unittest.TestCase):
         self.assertEqual(document["version"], 2)
 
     def test_out_of_range_or_mislabeled_marks_are_refused(self):
-        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline 1aa9c0c; the fork already behaved this way."""
         project, _ = stencilcraft.to_project(DOC)
         good = editor_model.project_document(project)
         for change in ({"square_mm": 6.5}, {"anchor": "middle"}, {"thickness_mm": 1.6}, {"inset_mm": -1}):

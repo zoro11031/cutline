@@ -107,7 +107,6 @@ class TestStream(unittest.TestCase):
 
     def test_pass_counts_are_honored_per_square(self):
         # Three squares at one pass and three at two: nine paths, not twelve.
-        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline 1aa9c0c; the fork already behaved this way."""
         d = verify.decode(self.ts.stream)
         self.assertEqual(len(d.paths), 3 * 1 + 3 * 2)
 
@@ -216,7 +215,6 @@ class TestCalibrationOffset(unittest.TestCase):
 class TestProofMap(unittest.TestCase):
 
     def test_the_map_is_labeled_and_says_it_is_not_a_cut_file(self):
-        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline 1aa9c0c; the fork already behaved this way."""
         ts = testcut.build(cameo4(), CutSettings(), forces="20,30")
         svg = testcut.write_proof(None, ts, 215.9, 279.4)
         self.assertIn("MAP, NOT A CUT FILE", svg)
@@ -224,7 +222,6 @@ class TestProofMap(unittest.TestCase):
         self.assertEqual(svg.count("<text"), 2 * len(ts.cells))
 
     def test_the_map_is_millimeter_locked_like_every_other_output(self):
-        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline 1aa9c0c; the fork already behaved this way."""
         ts = testcut.build(cameo4(), CutSettings(), forces="20")
         svg = testcut.write_proof(None, ts, 215.9, 279.4)
         self.assertIn('width="215.9mm"', svg)

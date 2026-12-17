@@ -191,7 +191,6 @@ class TestLayerEditing(unittest.TestCase):
         self.assertFalse(editor_model.shown(moved, moved.shapes[2]))
 
     def test_a_hidden_layer_does_not_print_snap_or_match_colors(self):
-        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline 1aa9c0c; the fork already behaved this way."""
         from cutline import sticker_print
 
         filled = replace(design().shapes[0], fill='#ff0000')

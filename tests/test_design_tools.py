@@ -280,7 +280,6 @@ class TestStatusLine(unittest.TestCase):
     """Design's one-line status bar while the notice over the canvas shows a message."""
 
     def test_one_line_shows_as_itself_and_several_as_a_count(self):
-        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline 1aa9c0c; the fork already behaved this way."""
         self.assertEqual(design_tools.status_line("Saved."), "Saved.")
         self.assertEqual(design_tools.status_line("First.\n\nSecond.\nThird."), "3 notes")
         self.assertEqual(design_tools.status_line(""), "")

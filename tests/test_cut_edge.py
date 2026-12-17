@@ -34,7 +34,6 @@ class TestCutEdge(unittest.TestCase):
         self.assertAlmostEqual(area(list(paths[0].points)), 2 * 900 - 225)
 
     def test_off_by_default_each_object_keeps_its_outline(self):
-        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline 1aa9c0c; the fork already behaved this way."""
         p = project(square(60, 20), square(75, 35))
         self.assertEqual(len(em.artwork(p.shapes, 216, 279, layers=p.layers).paths), 2)
 

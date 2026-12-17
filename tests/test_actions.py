@@ -156,7 +156,6 @@ class TestGroupOverrides(unittest.TestCase):
 
     def test_a_force_above_the_cutter_is_clamped_with_a_warning_and_kept_where_it_fits(self):
         # A layer may ask for the highest force any cutter takes; Send clamps it to the cutter in use.
-        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline 1aa9c0c; the fork already behaved this way."""
         art = importer.load_svg(StringIO(ART))
         preset = presets.get("Plain paper test")
         for name, force, warned in (("Silhouette Cameo 4", 33, True), ("Silhouette Cameo 5 Alpha", 40, False)):
