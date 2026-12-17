@@ -18,6 +18,8 @@ def file_patterns():
     return tuple(pattern for suffix in SUFFIXES for pattern in (f"*{suffix}", f"*{suffix.upper()}"))
 MAX_PIXELS = 24_000_000
 MAX_EDGE = 3200
+# Tracing and the Trace preview work at this edge, in pixels.
+WORKING_EDGE = 1000
 MAX_ENCODED_BYTES = 56_000_000
 SOURCES = ("Automatic", "Transparency", "Dark artwork", "Light artwork")
 
@@ -64,6 +66,10 @@ class Sticker:
     def image(self):
         """The image as placed: what tracing reads."""
         return _image(self.png)
+
+    def working_image(self):
+        """The image at tracing resolution: what the Trace panel and its preview read."""
+        return _working_image(self.png)
 
     def shown_image(self):
         """The image with its effects: what is drawn and printed."""
@@ -120,6 +126,14 @@ def _image(encoded):
             return image.convert("RGBA")
     except (OSError, Image.DecompressionBombError) as error:
         raise ValueError("Could not read the sticker image embedded in the project.") from error
+
+
+@lru_cache(maxsize=4)
+def _working_image(encoded):
+    """Downscaled copy of the placed image, decoded once per sticker and shared read-only."""
+    image = _image(encoded).copy()
+    image.thumbnail((WORKING_EDGE, WORKING_EDGE), pillow().Resampling.LANCZOS)
+    return image
 
 
 def load(path):

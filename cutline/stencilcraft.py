@@ -919,26 +919,68 @@ def _depths(rings):
 
 
 def _gap(a, b):
-    """Largest distance from a vertex of either set of rings to the other's outline."""
-    def segment(p, s, e):
-        dx, dy = e[0] - s[0], e[1] - s[1]
-        length = dx * dx + dy * dy
-        t = 0 if length == 0 else max(0, min(1, ((p[0] - s[0]) * dx + (p[1] - s[1]) * dy) / length))
-        return math.hypot(p[0] - s[0] - t * dx, p[1] - s[1] - t * dy)
+    """Largest distance from a vertex of either set of rings to the other's outline.
 
+    For each vertex the distance is taken to the segments in its 2 mm grid cell (or to all
+    segments when that cell is empty). Segments whose bounding box is already farther than
+    the best distance so far are skipped: a box is never nearer than the segment inside it,
+    so the minimum is the same as scanning every candidate.
+    """
     def directed(points, rings):
-        segments = [(r[i], r[(i + 1) % len(r)]) for r in rings for i in range(len(r))]
+        segments = []
+        for r in rings:
+            for i in range(len(r)):
+                s, e = r[i], r[(i + 1) % len(r)]
+                dx, dy = e[0] - s[0], e[1] - s[1]
+                segments.append((s[0], s[1], dx, dy, dx * dx + dy * dy,
+                                 min(s[0], e[0]), max(s[0], e[0]), min(s[1], e[1]), max(s[1], e[1])))
         cell = 2.0
         grid = {}
-        for k, (s, e) in enumerate(segments):
-            for gx in range(int(min(s[0], e[0]) // cell) - 1, int(max(s[0], e[0]) // cell) + 2):
-                for gy in range(int(min(s[1], e[1]) // cell) - 1, int(max(s[1], e[1]) // cell) + 2):
+        for k, (_, _, _, _, _, x0, x1, y0, y1) in enumerate(segments):
+            for gx in range(int(x0 // cell) - 1, int(x1 // cell) + 2):
+                for gy in range(int(y0 // cell) - 1, int(y1 // cell) + 2):
                     grid.setdefault((gx, gy), []).append(k)
+        # Segments in ring order, 16 to a block; a block's box bounds every segment in it.
+        blocks = []
+        for first in range(0, len(segments), 16):
+            part = segments[first:first + 16]
+            blocks.append((min(s[5] for s in part), max(s[6] for s in part),
+                           min(s[7] for s in part), max(s[8] for s in part), first, first + len(part)))
+
+        def scan(px, py, indices, best, worst):
+            for k in indices:
+                sx, sy, dx, dy, length, x0, x1, y0, y1 = segments[k]
+                # Distance from the point to the segment's box: a lower bound on the segment distance.
+                # The 1e-9 mm margin keeps floating-point rounding from skipping a real minimum.
+                if math.hypot(max(x0 - px, 0, px - x1), max(y0 - py, 0, py - y1)) > best + 1e-9:
+                    continue
+                t = 0 if length == 0 else max(0, min(1, ((px - sx) * dx + (py - sy) * dy) / length))
+                d = math.hypot(px - sx - t * dx, py - sy - t * dy)
+                if d < best:
+                    best = d
+                    if best <= worst:
+                        # This vertex cannot raise the largest distance, so its exact minimum is not needed.
+                        return best
+            return best
+
         worst = 0.0
         for p in points:
-            near = grid.get((int(p[0] // cell), int(p[1] // cell)))
-            worst = max(worst, min(segment(p, *segments[k]) for k in near) if near
-                        else min(segment(p, s, e) for s, e in segments))
+            px, py = p[0], p[1]
+            if not segments:
+                raise ValueError("min() arg is an empty sequence")
+            near = grid.get((int(px // cell), int(py // cell)))
+            if near:
+                best = scan(px, py, near, math.inf, worst)
+            else:
+                best = math.inf
+                for lb, first, stop in sorted((math.hypot(max(x0 - px, 0, px - x1), max(y0 - py, 0, py - y1)), first, stop)
+                                              for x0, x1, y0, y1, first, stop in blocks):
+                    if lb > best + 1e-9:
+                        break
+                    best = scan(px, py, range(first, stop), best, worst)
+                    if best <= worst:
+                        break
+            worst = max(worst, best)
         return worst
     return max(directed([p for r in a for p in r], b), directed([p for r in b for p in r], a))
 

@@ -194,9 +194,7 @@ def trace(shape, *, source, threshold, keep_holes, bleed_mm):
     from PIL import ImageOps
 
     Image = sticker_assets.pillow()
-    original = shape.sticker.image()
-    image = original.copy()
-    image.thumbnail((1000, 1000), Image.Resampling.LANCZOS)
+    image = shape.sticker.working_image()
     rings = _native_trace_rgba(image, source, threshold, keep_holes)
     if rings is None:
         alpha = image.getchannel("A")
@@ -280,8 +278,7 @@ def trace_mask(shape, *, area=None, threshold=128, high_pass=False, smoothing=0.
     from PIL import ImageChops, ImageFilter, ImageOps
 
     Image = sticker_assets.pillow()
-    image = shape.sticker.image().copy()
-    image.thumbnail((1000, 1000), Image.Resampling.LANCZOS)
+    image = shape.sticker.working_image()
     box = None
     if area is not None:
         left, top, right, bottom = area

@@ -499,5 +499,98 @@ class TestWiring(Scratch):
             self.assertEqual(cli.main(["import", str(fixture("editor-rosette")), "--list-groups", "layer"]), 0)
 
 
+# The _gap that shipped before the bounding-box pruning, kept verbatim as the reference.
+def _old_gap(a, b):
+    """Largest distance from a vertex of either set of rings to the other's outline."""
+    def segment(p, s, e):
+        dx, dy = e[0] - s[0], e[1] - s[1]
+        length = dx * dx + dy * dy
+        t = 0 if length == 0 else max(0, min(1, ((p[0] - s[0]) * dx + (p[1] - s[1]) * dy) / length))
+        return math.hypot(p[0] - s[0] - t * dx, p[1] - s[1] - t * dy)
+
+    def directed(points, rings):
+        segments = [(r[i], r[(i + 1) % len(r)]) for r in rings for i in range(len(r))]
+        cell = 2.0
+        grid = {}
+        for k, (s, e) in enumerate(segments):
+            for gx in range(int(min(s[0], e[0]) // cell) - 1, int(max(s[0], e[0]) // cell) + 2):
+                for gy in range(int(min(s[1], e[1]) // cell) - 1, int(max(s[1], e[1]) // cell) + 2):
+                    grid.setdefault((gx, gy), []).append(k)
+        worst = 0.0
+        for p in points:
+            near = grid.get((int(p[0] // cell), int(p[1] // cell)))
+            worst = max(worst, min(segment(p, *segments[k]) for k in near) if near
+                        else min(segment(p, s, e) for s, e in segments))
+        return worst
+    return max(directed([p for r in a for p in r], b), directed([p for r in b for p in r], a))
+
+
+def _gap_rings(rng, grid):
+    """1-3 rings of 1-10 vertices on a half-millimeter grid, so touching and collinear cases occur."""
+    return [[(rng.randint(0, grid) / 2, rng.randint(0, grid) / 2) for _ in range(rng.randint(1, 10))]
+            for _ in range(rng.randint(1, 3))]
+
+
+def _gap_cases():
+    square = [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)]
+    yield [square], [[(10.0, 0.0), (20.0, 0.0), (20.0, 10.0), (10.0, 10.0)]]          # touching on an edge
+    yield [square], [[(10.0, 10.0), (20.0, 20.0), (10.0, 20.0)]]                      # touching at a corner
+    yield [square], [[(5.0, 0.0), (15.0, 0.0), (15.0, 10.0), (5.0, 10.0)]]            # overlapping
+    yield [square], [[(2.0, 2.0), (8.0, 2.0), (8.0, 8.0), (2.0, 8.0)]]                # nested
+    yield [square], [square]                                                          # identical
+    yield [square, [(2.0, 2.0), (8.0, 2.0), (8.0, 8.0), (2.0, 8.0)]], [square]         # ring inside a ring
+    rng = random.Random(1)
+    for i in range(200):
+        a = _gap_rings(rng, 80)
+        kind = i % 5
+        if kind == 0:
+            b = _gap_rings(rng, 80)
+        elif kind == 1:
+            b = [[(x + 20.0, y) for x, y in r] for r in a]
+        elif kind == 2:
+            dx, dy = rng.uniform(-5, 5), rng.uniform(-5, 5)
+            b = [[(x + dx, y + dy) for x, y in r] for r in a]
+        elif kind == 3:
+            b = [[(x * 0.25 + 5.0, y * 0.25 + 5.0) for x, y in r] for r in a]
+        else:
+            b = [list(r) for r in a]
+        yield a, b
+
+
+class TestGapMatchesOldGap(unittest.TestCase):
+    def fixture_paths(self):
+        for path in sorted(FIXTURES.rglob("*.stencilcraft")):
+            yield path.name, [list(p.points) for p in stencilcraft.load(path).paths]
+
+    def test_every_contour_pair_in_each_fixture_matches_the_old_gap(self):
+        # The old function is quadratic in the contour length: pairs with a contour over
+        # 250 vertices (the two large fixtures) take seconds each, so they are not run here.
+        pairs = 0
+        for name, rings in self.fixture_paths():
+            self.assertTrue(rings, name)
+            small = [r for r in rings if len(r) <= 250]
+            for a in small:
+                self.assertEqual(stencilcraft._gap([a], small), _old_gap([a], small), name)
+                for b in small:
+                    self.assertEqual(stencilcraft._gap([a], [b]), _old_gap([a], [b]), name)
+                    pairs += 1
+        self.assertGreater(pairs, 200)
+
+    def test_hand_made_and_seeded_random_pairs_match_the_old_gap(self):
+        cases = list(_gap_cases())
+        self.assertEqual(len(cases), 206)
+        for a, b in cases:
+            self.assertEqual(stencilcraft._gap(a, b), _old_gap(a, b))
+            self.assertEqual(stencilcraft._gap(b, a), _old_gap(b, a))
+
+    def test_an_empty_outline_raises_as_before(self):
+        for a, b in (([[(0.0, 0.0)]], []), ([], [[(0.0, 0.0)]])):
+            with self.assertRaises(ValueError):
+                _old_gap(a, b)
+            with self.assertRaises(ValueError):
+                stencilcraft._gap(a, b)
+
+
+
 if __name__ == "__main__":
     unittest.main()

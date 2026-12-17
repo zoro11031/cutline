@@ -1,9 +1,9 @@
 """Filled path operations in millimeters, using the GEOS C API."""
 
+from array import array
 from contextlib import ExitStack
-from ctypes import CDLL, POINTER, byref, c_byte, c_char_p, c_double, c_int, c_uint, c_void_p, cast
+from ctypes import CDLL, POINTER, byref, c_byte, c_double, c_int, c_uint, c_void_p, c_size_t
 from functools import lru_cache
-import json
 import math
 import os
 import sys
@@ -31,13 +31,22 @@ def _library():
         pointer = c_void_p
         signatures = {
             "GEOS_init": (pointer,), "GEOS_finish": (None, pointer),
-            "GEOSGeoJSONReader_create": (pointer, pointer),
-            "GEOSGeoJSONReader_destroy": (None, pointer, pointer),
-            "GEOSGeoJSONReader_readGeometry": (pointer, pointer, pointer, c_char_p),
-            "GEOSGeoJSONWriter_create": (pointer, pointer),
-            "GEOSGeoJSONWriter_destroy": (None, pointer, pointer),
-            "GEOSGeoJSONWriter_writeGeometry": (pointer, pointer, pointer, pointer, c_int),
-            "GEOSGeom_destroy": (None, pointer, pointer), "GEOSFree": (None, pointer, pointer),
+            "GEOSGeom_destroy": (None, pointer, pointer), "GEOSGeom_clone": (pointer, pointer, pointer),
+            "GEOSCoordSeq_create": (pointer, pointer, c_uint, c_uint),
+            "GEOSCoordSeq_setXY": (c_int, pointer, pointer, c_uint, c_double, c_double),
+            "GEOSCoordSeq_getXY": (c_int, pointer, pointer, c_uint, POINTER(c_double), POINTER(c_double)),
+            "GEOSCoordSeq_getSize": (c_int, pointer, pointer, POINTER(c_uint)),
+            "GEOSGeom_getCoordSeq": (pointer, pointer, pointer),
+            "GEOSGeom_createPoint": (pointer, pointer, pointer),
+            "GEOSGeom_createLineString": (pointer, pointer, pointer),
+            "GEOSGeom_createLinearRing": (pointer, pointer, pointer),
+            "GEOSGeom_createPolygon": (pointer, pointer, pointer, POINTER(pointer), c_uint),
+            "GEOSGeom_createCollection": (pointer, pointer, c_int, POINTER(pointer), c_uint),
+            "GEOSGeomTypeId": (c_int, pointer, pointer),
+            "GEOSisEmpty": (c_byte, pointer, pointer),
+            "GEOSGetExteriorRing": (pointer, pointer, pointer),
+            "GEOSGetNumInteriorRings": (c_int, pointer, pointer),
+            "GEOSGetInteriorRingN": (pointer, pointer, pointer, c_int),
             "GEOSUnaryUnion": (pointer, pointer, pointer),
             "GEOSPolygonize": (pointer, pointer, POINTER(pointer), c_uint),
             "GEOSPointOnSurface": (pointer, pointer, pointer),
@@ -54,6 +63,13 @@ def _library():
         for name, (result, *arguments) in signatures.items():
             function = getattr(lib, f"{name}_r")
             function.restype, function.argtypes = result, arguments
+        # GEOS 3.10 added the buffer copies; the per-point calls cover older builds.
+        lib.has_buffers = hasattr(lib, "GEOSCoordSeq_copyFromBuffer_r") and hasattr(lib, "GEOSCoordSeq_copyToBuffer_r")
+        if lib.has_buffers:
+            lib.GEOSCoordSeq_copyFromBuffer_r.restype = pointer
+            lib.GEOSCoordSeq_copyFromBuffer_r.argtypes = [pointer, POINTER(c_double), c_size_t, c_int, c_int]
+            lib.GEOSCoordSeq_copyToBuffer_r.restype = c_int
+            lib.GEOSCoordSeq_copyToBuffer_r.argtypes = [pointer, pointer, POINTER(c_double), c_int, c_int]
     except (OSError, AttributeError) as error:
         raise ValueError("Install GEOS 3.10 or newer to use filled path tools.") from error
     return lib
@@ -67,8 +83,6 @@ class _RegionContext:
         if not self.handle:
             raise ValueError("Could not initialize the geometry engine.")
         stack.callback(self.lib.GEOS_finish_r, self.handle)
-        self.reader = self.own("GEOSGeoJSONReader_create", "GEOSGeoJSONReader_destroy")
-        self.writer = self.own("GEOSGeoJSONWriter_create", "GEOSGeoJSONWriter_destroy")
 
     def call(self, name, *args):
         return getattr(self.lib, f"{name}_r")(self.handle, *args)
@@ -83,17 +97,108 @@ class _RegionContext:
     def geom(self, name, *args, stack=None):
         return self.own(name, "GEOSGeom_destroy", *args, stack=stack)
 
+    def sequence(self, points):
+        """A new coordinate sequence holding *points*. The caller passes it to a
+        constructor that takes ownership."""
+        points = [(float(x), float(y)) for x, y in points]
+        lib, n = self.lib, len(points)
+        if lib.has_buffers:
+            flat = array("d", (v for point in points for v in point))
+            buffer = (c_double * len(flat)).from_buffer(flat) if flat else (c_double * 1)()
+            seq = self.call("GEOSCoordSeq_copyFromBuffer", buffer, n, 0, 0)
+        else:
+            seq = self.call("GEOSCoordSeq_create", n, 2)
+            for i, (x, y) in enumerate(points):
+                if not self.call("GEOSCoordSeq_setXY", seq, i, x, y):
+                    seq = None
+                    break
+        if not seq:
+            raise ValueError("The geometry operation could not be completed.")
+        return seq
+
+    def raw(self, name, *args):
+        """A geometry for a constructor that takes ownership of it."""
+        result = self.call(name, *args)
+        if not result:
+            raise ValueError("The geometry operation could not be completed.")
+        return result
+
+    def ring_raw(self, points):
+        return self.raw("GEOSGeom_createLinearRing", self.sequence(points))
+
+    def line_raw(self, points):
+        return self.raw("GEOSGeom_createLineString", self.sequence(points))
+
+    def polygon_raw(self, rings):
+        """A polygon from closed point rings, shell first then holes."""
+        shell, *holes = rings
+        hole_ptrs = (c_void_p * max(len(holes), 1))(*[self.ring_raw(hole) for hole in holes])
+        return self.raw("GEOSGeom_createPolygon", self.ring_raw(shell), hole_ptrs, len(holes))
+
+    def collection_raw(self, kind, parts):
+        """A collection of geometry type id *kind* that owns *parts*."""
+        return self.raw("GEOSGeom_createCollection", kind, (c_void_p * max(len(parts), 1))(*parts), len(parts))
+
+    def adopt(self, geometry, stack=None):
+        """Register a raw geometry for destruction."""
+        (stack if stack is not None else self.stack).callback(self.call, "GEOSGeom_destroy", geometry)
+        return geometry
+
     def read(self, kind, coordinates):
-        data = json.dumps({"type": kind, "coordinates": coordinates}, allow_nan=False).encode()
-        return self.geom("GEOSGeoJSONReader_readGeometry", self.reader, data)
+        if kind == "LineString":
+            return self.adopt(self.line_raw(coordinates))
+        if kind == "Polygon":
+            return self.adopt(self.polygon_raw(coordinates))
+        return self.adopt(self.collection_raw(5, [self.line_raw(line) for line in coordinates]))
+
+    def points(self, seq):
+        """The (x, y) points of a borrowed coordinate sequence."""
+        size = c_uint()
+        if not self.call("GEOSCoordSeq_getSize", seq, byref(size)):
+            raise ValueError("The geometry operation could not be completed.")
+        n = size.value
+        if n == 0:
+            return []
+        if self.lib.has_buffers:
+            buffer = (c_double * (2 * n))()
+            if not self.call("GEOSCoordSeq_copyToBuffer", seq, buffer, 0, 0):
+                raise ValueError("The geometry operation could not be completed.")
+            return list(zip(buffer[0::2], buffer[1::2]))
+        out, x, y = [], c_double(), c_double()
+        for i in range(n):
+            self.call("GEOSCoordSeq_getXY", seq, i, byref(x), byref(y))
+            out.append((x.value, y.value))
+        return out
 
     def write(self, shape):
-        with ExitStack() as stack:
-            data = self.own("GEOSGeoJSONWriter_writeGeometry", "GEOSFree", self.writer, shape, -1, stack=stack)
-            return json.loads(cast(data, c_char_p).value)
+        """The geometry as GeoJSON-shaped data: a dict with "type" and
+        "coordinates" (or "geometries" for a collection)."""
+        kind = self.call("GEOSGeomTypeId", shape)
+        if kind == 3:
+            if self.call("GEOSisEmpty", shape):
+                return {"type": "Polygon", "coordinates": []}
+            rings = [self.call("GEOSGetExteriorRing", shape)]
+            rings += [self.call("GEOSGetInteriorRingN", shape, i)
+                      for i in range(self.call("GEOSGetNumInteriorRings", shape))]
+            return {"type": "Polygon",
+                    "coordinates": [self.points(self.call("GEOSGeom_getCoordSeq", ring)) for ring in rings]}
+        if kind in (4, 5, 6, 7):
+            parts = [self.write(self.call("GEOSGetGeometryN", shape, i))
+                     for i in range(self.call("GEOSGetNumGeometries", shape))]
+            if kind == 7:
+                return {"type": "GeometryCollection", "geometries": parts}
+            name = {4: "MultiPoint", 5: "MultiLineString", 6: "MultiPolygon"}[kind]
+            return {"type": name, "coordinates": [part["coordinates"] for part in parts]}
+        if kind in (1, 2):
+            empty = self.call("GEOSisEmpty", shape)
+            return {"type": "LineString" if kind == 1 else "LinearRing",
+                    "coordinates": [] if empty else self.points(self.call("GEOSGeom_getCoordSeq", shape))}
+        empty = self.call("GEOSisEmpty", shape)
+        return {"type": "Point", "coordinates": [] if empty else list(self.points(self.call("GEOSGeom_getCoordSeq", shape))[0])}
 
-    def filled_faces(self, rings, *, cuts=(), nonzero=False):
-        """The faces the closed *rings* fill, as GeoJSON, after noding them
+    def filled_faces(self, rings, *, cuts=(), nonzero=False, geometries=False):
+        """The faces the closed *rings* fill, as GeoJSON-shaped data (or, with
+        *geometries*, as owned clones for a constructor to take), after noding them
         with any extra *cuts* lines. Intersections are noded before
         polygonizing so nested, touching and crossed contours each count by
         the same fill rule as the canvas."""
@@ -113,17 +218,15 @@ class _RegionContext:
             winding = sum(_winding(ring, x.value, y.value) for ring, (l, t, r, b) in zip(rings, bounds)
                           if l <= x.value <= r and t <= y.value <= b)
             if (winding != 0 if nonzero else winding % 2):
-                filled.append(self.write(face))
+                filled.append(self.call("GEOSGeom_clone", face) if geometries else self.write(face))
         return filled
 
     def region(self, paths, *, nonzero=False):
         rings = [_closed(points) for points in paths]
-        polygons = [face["coordinates"] for face in self.filled_faces(rings, nonzero=nonzero)]
+        polygons = self.filled_faces(rings, nonzero=nonzero, geometries=True)
         # Polygonizer faces can touch along edges. Union them as a collection
         # of polygons so no invalid intermediate MultiPolygon is required.
-        data = json.dumps({"type": "GeometryCollection", "geometries": [
-            {"type": "Polygon", "coordinates": polygon} for polygon in polygons]}).encode()
-        collection = self.geom("GEOSGeoJSONReader_readGeometry", self.reader, data)
+        collection = self.adopt(self.collection_raw(7, polygons))
         return self.geom("GEOSUnaryUnion", collection)
 
 
@@ -162,8 +265,8 @@ def modify(operation, shapes, *, distance=0, join="corner"):
         if operation == "Weld":
             # The inputs already encode holes. Union them rather than toggling
             # areas covered by more than one object.
-            data = json.dumps({"type": "GeometryCollection", "geometries": list(map(context.write, regions))}).encode()
-            collection = context.geom("GEOSGeoJSONReader_readGeometry", context.reader, data)
+            collection = context.adopt(context.collection_raw(
+                7, [context.call("GEOSGeom_clone", region) for region in regions]))
             result = context.geom("GEOSUnaryUnion", collection)
         elif operation == "Offset":
             # GEOS join styles: 1 round, 2 miter. Studio's Offset offers Corner and Round.
@@ -334,12 +437,6 @@ def erase(shapes, stroke, radius):
         return out
 
 
-def _point_inside(context, face, region):
-    with ExitStack() as stack:
-        point = context.geom("GEOSPointOnSurface", face, stack=stack)
-        return context.call("GEOSIntersects", region, point) == 1
-
-
 def divide(shapes):
     """Studio's Divide: every area the outlines cut each other into, as its own piece."""
     with ExitStack() as stack:
@@ -351,7 +448,9 @@ def divide(shapes):
         pieces = []
         for i in range(context.call("GEOSGetNumGeometries", faces)):
             face = context.call("GEOSGetGeometryN", faces, i)
-            owners = [k for k, region in enumerate(regions) if _point_inside(context, face, region)]
+            with ExitStack() as inner:
+                point = context.geom("GEOSPointOnSurface", face, stack=inner)
+                owners = [k for k, region in enumerate(regions) if context.call("GEOSIntersects", region, point) == 1]
             if owners:
                 pieces.append((owners[-1], _polygons(context.write(face))))
         return pieces
@@ -377,8 +476,8 @@ def crop(shapes):
     with ExitStack() as stack:
         context = _RegionContext(stack)
         regions = [context.region(contours) for contours in shapes]
-        shared = [context.write(context.geom("GEOSIntersection", first, second))
+        shared = [context.raw("GEOSIntersection", first, second)
                   for i, first in enumerate(regions) for second in regions[i + 1:]]
-        data = json.dumps({"type": "GeometryCollection", "geometries": shared}).encode()
-        union = context.geom("GEOSUnaryUnion", context.geom("GEOSGeoJSONReader_readGeometry", context.reader, data))
+        collection = context.adopt(context.collection_raw(7, shared))
+        union = context.geom("GEOSUnaryUnion", collection)
         return _polygons(context.write(union))
