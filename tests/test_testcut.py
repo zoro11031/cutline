@@ -130,6 +130,53 @@ class TestStream(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "settings for each sample"):
                 testcut.build(cameo4(), CutSettings(), depths="10")
 
+    def test_portrait_matrix_verifies_each_sample_with_and_without_tracking(self):
+        for name in ("Silhouette Portrait 3", "Silhouette Portrait 4"):
+            device = graphtec.device_by_name(name)
+            for track in (False, True):
+                for depth, sharpen in ((None, False), (3, True)):
+                    with self.subTest(model=name, track=track, depth=depth):
+                        base = CutSettings(depth=depth, track_enhancing=track, sharpen_corners=sharpen,
+                                           corner_start_mm=0.3, corner_end_mm=0.7)
+                        sheet = testcut.build(device, base, forces="15,25", sheet_w_mm=180, sheet_h_mm=200,
+                                              start_offset_mm=(3, 5))
+                        commands = verify.decode(sheet.stream).commands
+                        self.assertEqual(commands.count("FY0"), int(track))
+                        self.assertEqual([c for c in commands if c.startswith("FF")],
+                                         ["FF3,0,1", "FF3,7,1"] * 3 if sharpen else ["FF0,0,1"] * 6)
+                        states = verify._observed_motion_settings(commands)
+                        self.assertEqual([(s[1], s[3], s[6]) for s in states],
+                                         [(force, depth, (3, 7) if sharpen else (0, 0)) for force in (15, 25)])
+
+    def test_portrait_repeated_setup_cannot_mask_a_bad_overcut_pair(self):
+        device = graphtec.device_by_name("Silhouette Portrait 3")
+        base = CutSettings(depth=3, sharpen_corners=True, corner_start_mm=0.3, corner_end_mm=0.7)
+        pair = graphtec.frame(("FF3,0,1", "FF3,7,1"))
+
+        def build():
+            return testcut.build(device, base, sheet_w_mm=180, sheet_h_mm=200)
+
+        good = build().steps
+        first, second = [i for i, step in enumerate(good) if pair in step.data]
+        wrong = graphtec.frame(("FF3,0,1", "FF3,8,1"))
+        malformed = graphtec.frame(("FF4,0,1", "FF3,7,1"))
+        faults = (
+            ((first,), wrong),
+            ((second,), wrong),
+            ((first,), graphtec.frame("FF3,7,1")),
+            ((second,), pair * 2),
+            ((first, second), malformed),
+            ((first,), pair + graphtec.frame("!4,1")),  # same FF pair but different setup
+        )
+        for blocks, replacement in faults:
+            with self.subTest(blocks=blocks, replacement=replacement):
+                steps = list(good)
+                for i in blocks:
+                    steps[i] = dataclasses.replace(good[i], data=good[i].data.replace(pair, replacement))
+                with mock.patch.object(graphtec.CutJob, "plan_matrix", return_value=steps):
+                    with self.assertRaisesRegex(ValueError, "settings for each sample"):
+                        build()
+
     def test_sample_refuses_zero_passes_and_mixed_manual_and_automatic_depth(self):
         with self.assertRaisesRegex(ValueError, "at least one cutting pass"):
             testcut.build(cameo4(), CutSettings(), passes="0")

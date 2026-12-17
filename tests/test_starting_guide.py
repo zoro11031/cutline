@@ -37,6 +37,12 @@ class TestStartingGuide(unittest.TestCase):
                 self.assertFalse(starting_guide.has_cutter_endpoint((mode, None)))
                 self.assertTrue(starting_guide.has_cutter_endpoint((mode, endpoint)))
 
+    def test_portrait_dial_in_prepares_an_unregistered_pass_without_tracking(self):
+        trial = self.prepare(cutter="Silhouette Portrait 4", portrait=True, mat="auto")
+        self.assertFalse(trial.sheet.registration)
+        self.assertNotIn(graphtec.frame("FY0"), trial.sheet.stream)
+        self.assertEqual(len(verify.decode(trial.sheet.stream).paths), 1)
+
     def test_repeating_uses_exact_same_geometry_settings_and_return_to_origin(self):
         trial = self.prepare()
         self.assertEqual(len(verify.decode(trial.sheet.stream).paths), 1)

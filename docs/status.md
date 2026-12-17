@@ -145,7 +145,11 @@ bytes are checked, but no cutter has done them yet:
   (see above); the benefit on laminated, core and foil stock is users’ reports.
 - **The test sheet and the calibration offset**: stream-verified. A test
   sheet of two and three depths has been cut on a Cameo 5 Alpha (see above);
-  its other axes and the calibration offset have not.
+  its other axes and the calibration offset have not. On 2026-12-17 the
+  verifier rejected unregistered Portrait 3 and 4 samples with Track
+  Enhancing off: it counted two identical setup blocks as conflicting
+  Point Overcut settings. Offline tests now accept the repeated setup and
+  reject a changed pair in either block. No Portrait cut was made.
 - **Machine calibration on paper**: `TB72` X sign was confirmed on paper on
   2026-12-04 (`-0.50 mm` shifted cuts further left), but Y offset, the
   calibration squares sheet, and Distance Adjustment (`FB`) have not been

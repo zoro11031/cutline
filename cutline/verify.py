@@ -850,6 +850,23 @@ def legacy_cut_window(commands, sheet_size_mm, start_offset_mm) -> Row:
                windows == [window] and window in commands[:_first_motion(commands)])
 
 
+def _repeated_initial_setup(commands) -> bool:
+    """Check for two complete, identical blade setups before the first move."""
+    # A matrix sets up its first tool twice. On Portrait 3/4 there is no J1,
+    # and without tracking or a scan there is no FY0 or TB command between
+    # the blocks. Only an exact repeat may start a fresh pair of FF commands.
+    header = commands[:_first_motion(commands)]
+    start = next((i for i, cmd in enumerate(header) if cmd.startswith(("FX", "FF"))), len(header))
+    middle = (start + len(header)) // 2
+    block = header[start:middle]
+    if not block or block != header[middle:]:
+        return False
+    fields = ("FX", "TJ", "!", "FC", "FE", "FF", "FF", "FX", "TJ", "FC")
+    if block[-1].startswith("TF"):  # optional AutoBlade depth
+        fields += ("TF",)
+    return len(block) == len(fields) and all(cmd.startswith(field) for cmd, field in zip(block, fields))
+
+
 def _observed_motion_settings(commands):
     """Read which holder and settings were active at each drawing move."""
     per_holder = {}
@@ -877,6 +894,8 @@ def _observed_motion_settings(commands):
             elif prefix == "FF":
                 seen_ff = pending_corners.setdefault(holder, [])
                 seen_ff.append(value)
+                if len(seen_ff) == 4 and not motion and _repeated_initial_setup(commands):
+                    seen_ff = seen_ff[:2]  # Validate the pair itself by the usual rule below.
                 if len(seen_ff) == 1:
                     slot["corners"] = value
                 elif len(seen_ff) == 2 and seen_ff[0][1] == 0 and seen_ff[0][0] == seen_ff[1][0]:

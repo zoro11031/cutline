@@ -430,6 +430,11 @@ class TestCliPassLayers(unittest.TestCase):
                                      "--pass-layer", "28,3,6,3")
         self.assertEqual(settings, [(8, 6, 2)] * 8 + [(16, 4, 4)] * 16 + [(28, 3, 6)] * 24)
 
+    def test_portrait_pass_layers_without_tracking_verify_each_group(self):
+        settings = self.cut_settings("--cutter", "Silhouette Portrait 4", "--portrait", "--no-registration",
+                                     "--no-track-enhancing", "--pass-layer", "8,6,2", "--pass-layer", "20,4,5")
+        self.assertEqual(settings, [(8, 6, 2)] * 6 + [(20, 4, 5)] * 6)
+
     def test_manual_blade_and_holder_two_send_no_depth_on_any_pass(self):
         manual = self.cut_settings("--pass-layer", "8,6,-1", "--pass-layer", "20,4,-1")
         second = self.cut_settings("--holder", "2", "--pass-layer", "8,6,2", "--pass-layer", "20,4,5")
