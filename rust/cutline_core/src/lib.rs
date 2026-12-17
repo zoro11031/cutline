@@ -5,9 +5,12 @@ pub mod geometry;
 pub mod graphtec;
 pub mod nest;
 pub mod pixscan;
+pub mod raster;
 pub mod sheet;
+pub mod svgpath;
 pub mod toolpath;
 pub mod trace;
+pub mod verify_scan;
 
 use std::ptr;
 

@@ -28,12 +28,15 @@ be silently mis-cut is detected and reported instead.
 
 from __future__ import annotations
 
+import array
+import ctypes
 import dataclasses
 from collections import defaultdict
 import math
 import re
 import xml.etree.ElementTree as ET
 
+from . import _native
 from .geometry import MM_PER_INCH, Rect, cubic_point
 from .template import CHORD_TOLERANCE_MM, CutPath
 
@@ -344,6 +347,14 @@ _PATH_CMD = re.compile(r"[MmZzLlHhVvCcSsQqTtAa]")
 
 def parse_path_d(d: str, tolerance: float = CHORD_TOLERANCE_MM):
     """SVG path data to a list of (points, closed) subpaths in user units."""
+    native = _native_parse_path_d(d, tolerance)
+    if native is not None:
+        return native
+    return _py_parse_path_d(d, tolerance)
+
+
+def _py_parse_path_d(d: str, tolerance: float = CHORD_TOLERANCE_MM):
+    """Pure-Python path-data parser and the reference for the native one."""
     text = d or ""
     length = len(text)
     pos = 0
@@ -494,6 +505,107 @@ def parse_path_d(d: str, tolerance: float = CHORD_TOLERANCE_MM):
             pts = [cur]
     flush()
     return subpaths
+
+
+# --------------------------------------------------------------------------
+# optional Rust native core (cutline_core.svgpath)
+# --------------------------------------------------------------------------
+
+_svgpath_lib = None
+_svgpath_ok = False
+
+
+def _native_svgpath():
+    """The bound native library, or None when it is missing or disabled."""
+    lib = _native.load()
+    if lib is None:
+        return None
+    global _svgpath_lib, _svgpath_ok
+    if lib is not _svgpath_lib:
+        _svgpath_lib = lib
+        _svgpath_ok = False
+        try:
+            dptr = ctypes.POINTER(ctypes.c_double)
+            out_ptr = ctypes.POINTER(dptr)
+            out_len = ctypes.POINTER(ctypes.c_size_t)
+            lib.cutline_svgpath_parse.argtypes = [
+                ctypes.c_char_p, ctypes.c_size_t, ctypes.c_double, out_ptr, out_len]
+            lib.cutline_svgpath_parse.restype = ctypes.c_int32
+            lib.cutline_svgpath_expand_bulges.argtypes = [
+                dptr, ctypes.c_size_t, dptr, ctypes.c_size_t, ctypes.c_int32,
+                ctypes.c_double, out_ptr, out_len]
+            lib.cutline_svgpath_expand_bulges.restype = ctypes.c_int32
+            lib.cutline_svgpath_free.argtypes = [dptr, ctypes.c_size_t]
+            lib.cutline_svgpath_free.restype = None
+            _svgpath_ok = True
+        except AttributeError:
+            _svgpath_ok = False
+    return lib if _svgpath_ok else None
+
+
+def _take_buffer(lib, ptr, n):
+    """Copy a native result into a Python list and release it."""
+    try:
+        vals = array.array("d")
+        vals.frombytes(ctypes.string_at(ptr, 8 * n))
+        return vals.tolist()
+    finally:
+        lib.cutline_svgpath_free(ptr, n)
+
+
+def _native_parse_path_d(d, tolerance):
+    """Native parse_path_d, or None when Python must handle the input
+    (library missing, malformed or unusual input, anything that raises)."""
+    lib = _native_svgpath()
+    if lib is None:
+        return None
+    try:
+        data = (d or "").encode("ascii")
+        tol = float(tolerance)
+    except (UnicodeEncodeError, TypeError, ValueError, AttributeError):
+        return None
+    ptr = ctypes.POINTER(ctypes.c_double)()
+    n = ctypes.c_size_t()
+    if not lib.cutline_svgpath_parse(data, len(data), tol,
+                                     ctypes.byref(ptr), ctypes.byref(n)):
+        return None
+    vals = _take_buffer(lib, ptr, n.value)
+    subpaths = []
+    pos = 1
+    for _ in range(int(vals[0])):
+        closed = vals[pos] != 0.0
+        count = int(vals[pos + 1])
+        pos += 2
+        chunk = iter(vals[pos:pos + 2 * count])
+        subpaths.append((list(zip(chunk, chunk)), closed))
+        pos += 2 * count
+    return subpaths
+
+
+def _native_expand_bulges(pts, bulges, closed, tolerance):
+    lib = _native_svgpath()
+    if lib is None or not pts:
+        return None
+    try:
+        flat = array.array("d", [c for p in pts for c in p])
+        bul = array.array("d", bulges)
+        tol = float(tolerance)
+    except (TypeError, ValueError):
+        return None
+    if len(flat) != 2 * len(pts):
+        return None
+    dptr = ctypes.POINTER(ctypes.c_double)
+    pbuf = (ctypes.c_double * len(flat)).from_buffer(flat)
+    bbuf = (ctypes.c_double * max(len(bul), 1)).from_buffer(bul) if len(bul) else None
+    ptr = dptr()
+    n = ctypes.c_size_t()
+    if not lib.cutline_svgpath_expand_bulges(
+            pbuf, len(pts), bbuf, len(bul), 1 if closed else 0, tol,
+            ctypes.byref(ptr), ctypes.byref(n)):
+        return None
+    vals = _take_buffer(lib, ptr, n.value)
+    it = iter(vals)
+    return list(zip(it, it))
 
 
 # --------------------------------------------------------------------------
@@ -1490,6 +1602,13 @@ def load_dxf(path, tolerance: float = CHORD_TOLERANCE_MM) -> Imported:
 
 
 def _expand_bulges(pts, bulges, closed, tolerance):
+    native = _native_expand_bulges(pts, bulges, closed, tolerance)
+    if native is not None:
+        return native
+    return _py_expand_bulges(pts, bulges, closed, tolerance)
+
+
+def _py_expand_bulges(pts, bulges, closed, tolerance):
     out = [pts[0]]
     pairs = list(zip(pts, pts[1:]))
     if closed:

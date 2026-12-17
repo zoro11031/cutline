@@ -56,7 +56,7 @@ fn is_py_ascii_space(b: u8) -> bool {
 
 /// Parse an ASCII base-10 integer matching Python's `int(s)` for ASCII inputs.
 /// Returns `None` on empty, malformed, non-ASCII, or `i64`-overflowing input.
-fn parse_py_int(raw: &[u8]) -> Option<i64> {
+pub(crate) fn parse_py_int(raw: &[u8]) -> Option<i64> {
     let mut start = 0;
     let mut end = raw.len();
     while start < end && is_py_ascii_space(raw[start]) {
