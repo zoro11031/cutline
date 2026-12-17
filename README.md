@@ -103,11 +103,11 @@ own projects. It's a hobby project, and I'm sharing it so others can use it too.
    Windows 11) from
    [GitHub Releases](https://github.com/CircuitBoardGames/cutline/releases).
    It is not code-signed, so Windows SmartScreen may say "Windows protected
-   your PC": choose **More info**, then **Run anyway**. The Linux AppImage and
-   Flatpak are on
+   your PC": choose **More info**, then **Run anyway**. The Linux AppImage,
+   Flatpak, and Fedora RPM are on
    [upstream's releases](https://github.com/zoro11031/cutline/releases).
-2. On Linux, choose **Help → USB Access…** so Cutline can use the cutter over
-   USB, then unplug the cutter and plug it in again.
+2. On Linux, the RPM installs the USB rules for you. For other packages,
+   choose **Help → USB Access…**. Unplug the cutter and plug it in again.
 3. Follow [Cut a sheet of cards](docs/manual.md#6-cut-a-sheet-of-cards) in
    the manual.
 

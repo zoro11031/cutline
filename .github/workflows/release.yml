@@ -52,7 +52,7 @@ jobs:
       - name: Install test dependencies
         run: |
           pacman -Syu --noconfirm --needed git python pyside6 python-gobject python-cairo \
-            python-pillow python-pyusb gtk4 libadwaita geos poppler librsvg ttf-dejavu \
+            python-pillow python-pyusb python-pytest python-yaml gtk4 libadwaita geos poppler librsvg ttf-dejavu \
             xorg-server-xvfb rust
       - uses: actions/checkout@v7
       - name: Test and build the Rust native core
@@ -139,6 +139,37 @@ jobs:
         with:
           name: flatpak
           path: out/packages/Cutline-*-x86_64.flatpak
+
+  rpm:
+    # Build the noarch RPM from packaging/cutline.spec on current Fedora.
+    needs: reuse
+    if: needs.reuse.outputs.run_id == ''
+    runs-on: ubuntu-24.04
+    container: fedora:latest
+    steps:
+      - name: Install build tools
+        run: dnf -y install git rpm-build python3
+      - uses: actions/checkout@v7
+      - name: Build the RPM
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          version=$(rpmspec -q --srpm --qf '%{version}' packaging/cutline.spec)
+          python3 -c "import cutline, sys; sys.exit(cutline.__version__ != '$version')" \
+            || { echo "packaging/cutline.spec version $version does not match cutline/__init__.py"; exit 1; }
+          mkdir -p out/rpmbuild/SOURCES out/packages
+          git archive --prefix="cutline-$version/" -o "out/rpmbuild/SOURCES/cutline-$version.tar.gz" HEAD
+          # An empty dist tag keeps the file name the same on every Fedora release.
+          rpmbuild -bb --define "_topdir $PWD/out/rpmbuild" --define 'dist %{nil}' packaging/cutline.spec
+          mv "out/rpmbuild/RPMS/noarch/cutline-$version-1.noarch.rpm" out/packages/
+      - name: Install the RPM and run a dry-run cut
+        run: |
+          dnf -y install out/packages/cutline-*.noarch.rpm
+          cd /tmp && cutline cut --dry-run
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rpm
+          path: out/packages/cutline-*-1.noarch.rpm
+          if-no-files-found: error
 
   windows-native:
     needs: reuse
@@ -262,7 +293,7 @@ jobs:
   publish:
     # Skipped builds (reused from the release branch) are not failures; a failed or canceled one stops it.
     if: startsWith(github.ref, 'refs/tags/v') && !cancelled() && !failure()
-    needs: [reuse, tests, linux, flatpak, windows-check]
+    needs: [reuse, tests, linux, flatpak, rpm, windows-check]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -275,7 +306,7 @@ jobs:
         uses: actions/download-artifact@v8
         with:
           path: dist
-          pattern: '{linux,flatpak,windows}'
+          pattern: '{linux,flatpak,rpm,windows}'
           merge-multiple: true
       - name: Take the packages from the release branch run
         if: needs.reuse.outputs.run_id != ''
@@ -284,17 +315,17 @@ jobs:
           RUN_ID: ${{ needs.reuse.outputs.run_id }}
         run: |
           gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --dir artifacts \
-            --name linux --name flatpak --name windows
+            --name linux --name flatpak --name rpm --name windows
           mkdir dist
           find artifacts -type f -exec mv -t dist {} +
       - name: Check every package is there and carries the tag's version
         run: |
           version=${GITHUB_REF_NAME#v}
           for package in "Cutline-$version-x86_64.AppImage" "Cutline-$version-x86_64.flatpak" \
-              "Cutline-$version-Windows-x86_64-Setup.exe"; do
+              "Cutline-$version-Windows-x86_64-Setup.exe" "cutline-$version-1.noarch.rpm"; do
             test -f "dist/$package" || { echo "Missing dist/$package"; ls dist; exit 1; }
           done
-          test "$(ls dist | wc -l)" -eq 3 || { echo "Unexpected files:"; ls dist; exit 1; }
+          test "$(ls dist | wc -l)" -eq 4 || { echo "Unexpected files:"; ls dist; exit 1; }
       # Signing through SignPath Foundation runs once the project's SignPath settings exist: the
       # repository variables SIGNPATH_ORGANIZATION_ID, SIGNPATH_PROJECT_SLUG and
       # SIGNPATH_SIGNING_POLICY_SLUG, and the secret SIGNPATH_API_TOKEN. Until then the installer
