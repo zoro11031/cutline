@@ -7,10 +7,13 @@ subpath = (closed, [(x, y, handle_in | None, handle_out | None), ...]) in page m
 handles relative to their point. page = (width_mm, height_mm).
 Studio reads the f32 values stored in the file, so every input is first rounded to f32.
 """
+import array
+import ctypes
 import math
 import struct
 import zlib
 
+from . import _native
 from .geometry import cubic_point
 
 KEY = 0xA9            # XOR key of sections 0x38 / 0x40
@@ -349,8 +352,112 @@ def _polylines(shapes, steps=48):
     return out
 
 
+_configured_libs = set()
+
+
+def _native_raster_lib():
+    lib = _native.load()
+    if lib is None:
+        return None
+    lib_id = id(lib)
+    if lib_id not in _configured_libs:
+        try:
+            fns = [getattr(lib, name) for name in _RASTER_FUNCTIONS]
+        except AttributeError:
+            return None
+        for fn in fns:
+            fn.argtypes = [
+                ctypes.c_void_p,
+                ctypes.c_size_t,
+                ctypes.c_void_p,
+                ctypes.c_size_t,
+                ctypes.c_size_t,
+                ctypes.c_size_t,
+                ctypes.c_double,
+                ctypes.c_void_p,
+                ctypes.c_size_t,
+            ]
+            fn.restype = ctypes.c_int32
+        _configured_libs.add(lib_id)
+    return lib
+
+
+_RASTER_FUNCTIONS = (
+    "cutline_core_line_coverage",
+    "cutline_core_thumbnail_rgba",
+    "cutline_core_preview_rgb565",
+)
+
+
+def _native_fill(name, W, H, lines, width, nbytes):
+    """Call one of the byte-output raster entry points. Returns bytes, or None."""
+    lib = _native_raster_lib()
+    if lib is None:
+        return None
+    coords = array.array('d')
+    counts = array.array('Q')
+    for pts in lines:
+        counts.append(len(pts))
+        for x, y in pts:
+            coords.append(x)
+            coords.append(y)
+    out = array.array('B', bytes(nbytes))
+    rc = getattr(lib, name)(
+        coords.buffer_info()[0] if len(coords) else None,
+        len(coords),
+        counts.buffer_info()[0] if len(counts) else None,
+        len(counts),
+        W,
+        H,
+        width,
+        out.buffer_info()[0] if nbytes else None,
+        nbytes,
+    )
+    if rc != 0:
+        return None
+    return out.tobytes()
+
+
+def _native_coverage(W, H, lines, width):
+    lib = _native_raster_lib()
+    if lib is None:
+        return None
+    coords = array.array('d')
+    counts = array.array('Q')
+    for pts in lines:
+        counts.append(len(pts))
+        for x, y in pts:
+            coords.append(x)
+            coords.append(y)
+    out = array.array('d', [0.0]) * (W * H)
+    rc = lib.cutline_core_line_coverage(
+        coords.buffer_info()[0] if len(coords) else None,
+        len(coords),
+        counts.buffer_info()[0] if len(counts) else None,
+        len(counts),
+        W,
+        H,
+        width,
+        out.buffer_info()[0] if W * H else None,
+        W * H,
+    )
+    if rc != 0:
+        return None
+    return out.tolist()
+
+
 def _coverage(W, H, lines, width):
-    """Per-pixel coverage (0..1) of polylines drawn with a box-filtered line of this width."""
+    """Per-pixel coverage (0..1) of polylines drawn with a box-filtered line of this width.
+
+    Uses the Rust core when it is loaded, otherwise `_py_coverage`."""
+    cov = _native_coverage(W, H, lines, width)
+    if cov is not None:
+        return cov
+    return _py_coverage(W, H, lines, width)
+
+
+def _py_coverage(W, H, lines, width):
+    """Pure-Python reference for `_coverage`."""
     cov = [0.0] * (W * H)
     r = width / 2 + 1
     for pts in lines:
@@ -403,15 +510,31 @@ def preview_rgb565(shapes, page):
     W, H = PREVIEW_W, PREVIEW_H
     if not shapes or bounds(shapes) is None:
         return b'\xff' * (W * H * 2)
-    # fitted offline by grid search over samples 02-08 (the script is not kept): scale to (W-1, H-1), a quarter pixel left,
-    # a 0.75 px line, ink where coverage >= 0.35
+    rgb565 = _native_preview(shapes, W, H)
+    if rgb565 is None:
+        rgb565 = _py_preview(shapes, W, H)
+    return rgb565
+
+
+def _preview_lines(shapes, W, H):
+    # fitted offline by grid search over samples 02-08 (the script is not kept): scale to (W-1, H-1), a quarter pixel left
     m = _fit(shapes, W, H, True, margin=1.0)
-    lines = [[(x - .25, y) for x, y in (m(*p) for p in pts)] for pts in _polylines(shapes)]
-    cov = _coverage(W, H, lines, 0.75)
+    return [[(x - .25, y) for x, y in (m(*p) for p in pts)] for pts in _polylines(shapes)]
+
+
+def _py_preview(shapes, W, H):
+    """Pure-Python RGB565 bytes for a non-empty document. A 0.75 px line, ink where coverage >= 0.35."""
+    cov = _py_coverage(W, H, _preview_lines(shapes, W, H), 0.75)
     out = bytearray()
     for c in cov:
         out += b'\xc6\xf8' if c >= .35 else b'\xff\xff'
     return bytes(out)
+
+
+def _native_preview(shapes, W, H):
+    """Rust RGB565 bytes for a non-empty document, or None if the native core is unavailable."""
+    return _native_fill("cutline_core_preview_rgb565", W, H,
+                        _preview_lines(shapes, W, H), 0.75, W * H * 2)
 
 
 def _png(W, H, rgba):
@@ -424,20 +547,39 @@ def _png(W, H, rgba):
             + chunk(b'IDAT', zlib.compress(raw, 9)) + chunk(b'IEND', b''))
 
 
+def _thumbnail_lines(shapes, W, H):
+    # measured on 02's edges (1.5 px profiles at 38.914 and 509.896): scale = (512 - 3.64) / extent,
+    # centered, then 0.28 px up-left; an offline grid search agrees (margin 4, shift -0.25)
+    m = _fit(shapes, W, H, False, margin=3.64)
+    return [[(x - .28, y - .28) for x, y in (m(*p) for p in pts)] for pts in _polylines(shapes)]
+
+
+def _py_thumbnail_rgba(shapes, W, H):
+    """Pure-Python RGBA for a non-empty document. Used when the Rust core is not loaded."""
+    rgba = bytearray(b'\xff' * (W * H * 4))
+    cov = _py_coverage(W, H, _thumbnail_lines(shapes, W, H), 1.5)
+    for i, c in enumerate(cov):
+        a = int(round(255 * (1 - c)))
+        if a < 255:
+            # Studio's ink pixels: alpha = 255 * (1 - coverage), gray = about 254 - alpha
+            rgba[i * 4:i * 4 + 4] = bytes((254 - a,) * 3 + (a,))
+    return bytes(rgba)
+
+
+def _native_thumbnail_rgba(shapes, W, H):
+    """Rust RGBA for a non-empty document, or None if the native core is unavailable."""
+    return _native_fill("cutline_core_thumbnail_rgba", W, H,
+                        _thumbnail_lines(shapes, W, H), 1.5, W * H * 4)
+
+
 def thumbnail_png(shapes, size=512):
     """512x512 RGBA, content-fitted (not pixel-exact). Background opaque white; outline pixels as
     Studio writes them: a 1.5 px box-filtered stroke where alpha = 255*(1-coverage) and gray = 254-alpha."""
     W = H = size
-    rgba = bytearray(b'\xff' * (W * H * 4))
-    if shapes and bounds(shapes) is not None:
-        # measured on 02's edges (1.5 px profiles at 38.914 and 509.896): scale = (512 - 3.64) / extent,
-        # centered, then 0.28 px up-left; an offline grid search agrees (margin 4, shift -0.25)
-        m = _fit(shapes, W, H, False, margin=3.64)
-        lines = [[(x - .28, y - .28) for x, y in (m(*p) for p in pts)] for pts in _polylines(shapes)]
-        cov = _coverage(W, H, lines, 1.5)
-        for i, c in enumerate(cov):
-            a = int(round(255 * (1 - c)))
-            if a < 255:
-                # Studio's ink pixels: alpha = 255 * (1 - coverage), gray = about 254 - alpha
-                rgba[i * 4:i * 4 + 4] = bytes((254 - a,) * 3 + (a,))
-    return _png(W, H, bytes(rgba))
+    if not shapes or bounds(shapes) is None:
+        rgba = b'\xff' * (W * H * 4)
+    else:
+        rgba = _native_thumbnail_rgba(shapes, W, H)
+        if rgba is None:
+            rgba = _py_thumbnail_rgba(shapes, W, H)
+    return _png(W, H, rgba)

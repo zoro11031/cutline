@@ -15,9 +15,12 @@ worth running before every job.
 
 from __future__ import annotations
 
+import array
 import ctypes
 import dataclasses
+import itertools
 import math
+import operator
 import struct
 
 from . import _native, graphtec, toolpath
@@ -268,11 +271,27 @@ def _decode_python(stream: bytes) -> Decoded:
         body = body[2:]
 
     current: list[tuple[float, float]] = []
-    for raw in body.split(graphtec.CMD_ETX):
-        if not raw:
+    per_mm = graphtec.SU_PER_MM
+    # Latin-1 maps each byte to one character, so splitting the decoded text
+    # gives the same commands as decoding each one.
+    for cmd in body.decode("latin-1").split(graphtec.CMD_ETX.decode("latin-1")):
+        if not cmd:
             continue
-        cmd = raw.decode("latin-1")
         d.commands.append(cmd)
+
+        # Moves are most of a stream and match none of the other prefixes.
+        head = cmd[:1]
+        if head == "D":
+            # graphtec.su_to_mm inlined.
+            y, x = cmd[1:].split(",")
+            current.append((int(x) / per_mm, int(y) / per_mm))
+            continue
+        if head == "M":
+            if len(current) > 1:
+                d.paths.append(current)
+            y, x = cmd[1:].split(",")
+            current = [(int(x) / per_mm, int(y) / per_mm)]
+            continue
 
         if cmd.startswith("FX"):
             parts = cmd[2:].split(",")
@@ -311,15 +330,6 @@ def _decode_python(stream: bytes) -> Decoded:
             d.scan_command = name
             d.scan_args_mm = tuple(
                 graphtec.su_to_mm(int(a)) for a in args.split(","))
-        elif cmd.startswith("M"):
-            if len(current) > 1:
-                d.paths.append(current)
-            y, x = cmd[1:].split(",")
-            current = [(graphtec.su_to_mm(int(x)), graphtec.su_to_mm(int(y)))]
-        elif cmd.startswith("D"):
-            y, x = cmd[1:].split(",")
-            current.append((graphtec.su_to_mm(int(x)),
-                            graphtec.su_to_mm(int(y))))
     if len(current) > 1:
         d.paths.append(current)
     return d
@@ -348,7 +358,9 @@ def _split(stream: bytes) -> tuple[bytes, list[bytes]]:
 
 
 def _rejoin(head: bytes, commands: list[bytes]) -> bytes:
-    return head + b"".join(c + graphtec.CMD_ETX for c in commands)
+    if not commands:
+        return head
+    return head + graphtec.CMD_ETX.join(commands) + graphtec.CMD_ETX
 
 
 def _corrupt_force(stream: bytes) -> bytes | None:
@@ -795,6 +807,11 @@ class Row:
     ok: bool
 
 
+_MOTION_FIELDS = {"FX": "force", "!": "speed", "TF": "depth", "FC": "diameter",
+                  "FE": "lift", "FF": "corners"}
+_MOTION_KEYS = tuple(_MOTION_FIELDS.values())
+
+
 def _observed_motion_settings(commands):
     """Read which holder and settings were active at each drawing move."""
     per_holder = {}
@@ -804,12 +821,32 @@ def _observed_motion_settings(commands):
     acceleration = None
     motion = []
     path = None
+    # The tuple a drawing move records. It is rebuilt only after a command
+    # that can change it: a setting, J1/J2 or TJ.
+    state = None
 
-    fields = {"FX": "force", "!": "speed", "TF": "depth", "FC": "diameter",
-              "FE": "lift", "FF": "corners"}
+    fields = _MOTION_FIELDS
+    keys = _MOTION_KEYS
     for command in commands:
-        prefix = command[:1] if command.startswith("!") else command[:2]
+        head = command[:1]
+        if head == "D":
+            if state is None:
+                tool = per_holder.get(selected, {})
+                state = (selected, *(tool.get(k) for k in keys), acceleration)
+            if path is None:
+                path = len(motion)
+                motion.append(state)
+                pending_forces.clear()
+                pending_corners.clear()
+            elif motion[path] is not state and motion[path] != state:
+                motion[path] = None
+            continue
+        if head == "M":
+            path = None
+            continue
+        prefix = head if head == "!" else command[:2]
         if prefix in fields:
+            state = None
             values = tuple(int(part) for part in command[len(prefix):].split(","))
             value_count = 2 if prefix in ("FC", "FF") and len(values) == 3 else 1
             holder = values[-1] if len(values) > value_count else 1
@@ -831,28 +868,218 @@ def _observed_motion_settings(commands):
             else:
                 slot[fields[prefix]] = value
         elif command in ("J1", "J2"):
+            state = None
             selected = int(command[1:])
             pending_forces.pop(selected, None)
             pending_corners.pop(selected, None)
         elif command.startswith("TJ"):
+            state = None
             acceleration = int(command[2:])
         elif command == "FY0" or command.startswith(("TB123,", "TB124,", "TB23,")):
             # Pre-scan setup or roller conditioning precedes the cut setup.
             pending_forces.clear()
             pending_corners.clear()
-        elif command.startswith("M"):
-            path = None
-        elif command.startswith("D"):
-            tool = per_holder.get(selected, {})
-            state = (selected, *(tool.get(k) for k in fields.values()), acceleration)
-            if path is None:
-                path = len(motion)
-                motion.append(state)
-                pending_forces.clear()
-                pending_corners.clear()
-            elif motion[path] != state:
-                motion[path] = None
     return motion
+
+
+@dataclasses.dataclass
+class _Scan:
+    """What the native scan reports about a stream's drawing moves and paths."""
+
+    motion: list
+    path_lengths: list[int]
+    # (su(x), su(y)) of every decoded path point, as little-endian int64.
+    su_points: bytes
+    extrema: tuple[float, float, float, float] | None
+    last_y: int
+    # Positions in the decoded command list.
+    n_commands: int
+    first_motion: int
+    fy0: list[int]
+    scan_commands: list[tuple[int, str]]
+    fe_ff: list[int]
+
+
+_SCAN_HEADER = struct.Struct("<9I4dq")
+_SCAN_STATE_WORDS = 17
+_native_scan_lib = None
+_native_scan_fn = None
+_native_su_points_fn = None
+_native_scan_free_fn = None
+
+
+def _native_scanners():
+    global _native_scan_lib, _native_scan_fn, _native_su_points_fn, _native_scan_free_fn
+    lib = _native.load()
+    if lib is None:
+        return None, None, None
+    if lib is not _native_scan_lib:
+        try:
+            scan_fn = lib.cutline_core_verify_scan
+            su_fn = lib.cutline_core_su_points
+            free_fn = lib.cutline_core_free_buffer
+        except AttributeError:
+            return None, None, None
+        scan_fn.argtypes = [
+            ctypes.c_char_p,
+            ctypes.c_size_t,
+            ctypes.POINTER(ctypes.c_void_p),
+            ctypes.POINTER(ctypes.c_size_t),
+        ]
+        scan_fn.restype = ctypes.c_int32
+        su_fn.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_double,
+                          ctypes.c_double, ctypes.c_void_p]
+        su_fn.restype = ctypes.c_int32
+        _native_scan_lib = lib
+        _native_scan_fn = scan_fn
+        _native_su_points_fn = su_fn
+        _native_scan_free_fn = free_fn
+    return _native_scan_fn, _native_su_points_fn, _native_scan_free_fn
+
+
+def _optional(tag, value):
+    return value if tag else None
+
+
+def _scan_native(stream: bytes) -> _Scan | None:
+    """Motion states, path points in Silhouette units and extrema, or None to use Python."""
+    scan_fn, _, free_fn = _native_scanners()
+    if scan_fn is None:
+        return None
+    raw_bytes = stream if isinstance(stream, bytes) else bytes(stream)
+    out_ptr = ctypes.c_void_p()
+    out_len = ctypes.c_size_t()
+    rc = scan_fn(raw_bytes, len(raw_bytes), ctypes.byref(out_ptr), ctypes.byref(out_len))
+    if rc != 0 or not out_ptr.value:
+        return None
+    try:
+        mv = memoryview((ctypes.c_ubyte * out_len.value).from_address(out_ptr.value))
+        (n_states, n_paths, n_points, flags, n_commands, first_motion, n_fy0, n_scan,
+         n_fe_ff, min_x, max_x, min_y, max_y, last_y) = _SCAN_HEADER.unpack_from(mv, 0)
+        offset = _SCAN_HEADER.size
+        words = struct.unpack_from(f"<{n_states * _SCAN_STATE_WORDS}q", mv, offset)
+        offset += n_states * _SCAN_STATE_WORDS * 8
+        su_points = mv[offset:offset + n_points * 16].tobytes()
+        offset += n_points * 16
+        path_lengths = list(struct.unpack_from(f"<{n_paths}I", mv, offset))
+        offset += n_paths * 4
+        fy0 = list(struct.unpack_from(f"<{n_fy0}I", mv, offset))
+        offset += n_fy0 * 4
+        scan_words = struct.unpack_from(f"<{2 * n_scan}I", mv, offset)
+        offset += n_scan * 8
+        fe_ff = list(struct.unpack_from(f"<{n_fe_ff}I", mv, offset))
+    finally:
+        free_fn(out_ptr, out_len)
+
+    motion = []
+    for index in range(0, len(words), _SCAN_STATE_WORDS):
+        w = words[index:index + _SCAN_STATE_WORDS]
+        if not w[0]:
+            motion.append(None)
+            continue
+        corners = (None, (w[13],), (w[13], w[14]))[w[12]]
+        motion.append((w[1], _optional(w[2], w[3]), _optional(w[4], w[5]),
+                       _optional(w[6], w[7]), _optional(w[8], w[9]),
+                       _optional(w[10], w[11]), corners, _optional(w[15], w[16])))
+    return _Scan(motion=motion, path_lengths=path_lengths, su_points=su_points,
+                 extrema=(min_x, max_x, min_y, max_y) if flags & 1 else None,
+                 last_y=last_y, n_commands=n_commands, first_motion=first_motion, fy0=fy0,
+                 scan_commands=[(scan_words[i], _NATIVE_SCAN_COMMANDS[scan_words[i + 1]])
+                                for i in range(0, len(scan_words), 2)],
+                 fe_ff=fe_ff)
+
+
+def _immutable_schedule(scheduled) -> bool:
+    """True for a list or tuple of (index, points) tuples whose points are
+    (x, y) tuples of floats or ints, which nothing can change in place."""
+    number = (float, int)
+    return (type(scheduled) in (list, tuple)
+            and all(type(entry) is tuple and len(entry) == 2 and type(entry[1]) is tuple
+                    and all(type(point) is tuple and len(point) == 2
+                            and type(point[0]) in number and type(point[1]) in number
+                            for point in entry[1])
+                    for entry in scheduled))
+
+
+class _ScheduleCache:
+    """The last value computed from one immutable schedule and offset.
+
+    Building a job verifies the stream once and then once per liveness probe
+    against the same schedule (toolpath.schedule returns the same object), so
+    the schedule's side of the comparison is the same each time. A hit needs
+    the same list, holding the same entries, at the same offset; the entries
+    are checked to be immutable before anything is stored."""
+
+    def __init__(self):
+        self._entry = None
+
+    def get(self, scheduled, ox, oy):
+        entry = self._entry
+        if entry is None:
+            return None
+        c_scheduled, c_items, c_ox, c_oy, value = entry
+        if (c_scheduled is scheduled and c_ox == ox and c_oy == oy
+                and len(scheduled) == len(c_items)
+                and all(map(operator.is_, scheduled, c_items))):
+            return value
+        return None
+
+    def put(self, scheduled, ox, oy, value):
+        if _immutable_schedule(scheduled):
+            self._entry = (scheduled, tuple(scheduled), ox, oy, value)
+
+
+_wire_paths_native_cache = _ScheduleCache()
+_wire_paths_python_cache = _ScheduleCache()
+
+
+def _wire_paths_native(scheduled, ox, oy) -> tuple[list[int], bytes] | None:
+    """Path lengths and (su(x - ox), su(y - oy)) of every scheduled vertex as
+    little-endian int64, or None to use Python.
+
+    Only float offsets and int or float coordinates are taken, so that
+    `x - ox` is the same double subtraction in both."""
+    _, su_fn, _ = _native_scanners()
+    if su_fn is None or type(ox) is not float or type(oy) is not float:
+        return None
+    cached = _wire_paths_native_cache.get(scheduled, ox, oy)
+    if cached is not None:
+        return cached
+    try:
+        lengths = [len(points) for _, points in scheduled]
+        flat = list(itertools.chain.from_iterable(
+            itertools.chain.from_iterable(points for _, points in scheduled)))
+    except (TypeError, ValueError):
+        return None
+    if len(flat) != 2 * sum(lengths) or not set(map(type, flat)) <= {float, int}:
+        return None
+    try:
+        values = array.array("d", flat)
+    except (TypeError, OverflowError):
+        return None
+    out = bytearray(8 * len(values))
+    if values:
+        address = values.buffer_info()[0]
+        target = (ctypes.c_char * len(out)).from_buffer(out)
+        if su_fn(address, len(values), ox, oy, ctypes.addressof(target)) != 0:
+            return None
+        del target
+    result = (lengths, bytes(out))
+    _wire_paths_native_cache.put(scheduled, ox, oy, result)
+    return result
+
+
+def _wire_paths_python(scheduled, ox, oy) -> list[list[tuple[int, int]]]:
+    """(su(x - ox), su(y - oy)) of every scheduled vertex, path by path."""
+    cached = _wire_paths_python_cache.get(scheduled, ox, oy)
+    if cached is not None:
+        return cached
+    # graphtec.su inlined: int(round(mm * SU_PER_MM)).
+    k = graphtec.SU_PER_MM
+    wanted = [[(int(round((x - ox) * k)), int(round((y - oy) * k))) for x, y in points]
+              for _, points in scheduled]
+    _wire_paths_python_cache.put(scheduled, ox, oy, wanted)
+    return wanted
 
 
 def _requested_motion_settings(settings, device):
@@ -879,6 +1106,11 @@ def expectations_met(stream: bytes, grid: Grid, mk, settings, device,
     fail, so that a refused job shows *what* disagreed.
     """
     d = decode(stream)
+    # The native scan reads the same stream; its paths must be the decoded ones.
+    scan = _scan_native(stream)
+    if scan is not None and (scan.n_commands != len(d.commands)
+                             or scan.path_lengths != [len(p) for p in d.paths]):
+        scan = None
     s = settings.clamped(device)
     # `cards` is the cards actually being cut, which is the grid minus any
     # skipped slots. Counting against the full grid would fail every job that
@@ -888,6 +1120,22 @@ def expectations_met(stream: bytes, grid: Grid, mk, settings, device,
 
     def row(label, want, got, ok):
         rows.append(Row(label, str(want), str(got), bool(ok)))
+
+    def observed_motion():
+        return scan.motion if scan is not None else _observed_motion_settings(d.commands)
+
+    found_extrema = []
+
+    def extrema():
+        """(min x, max x, min y, max y) over every decoded path point, or None."""
+        if not found_extrema:
+            if scan is not None:
+                found_extrema.append(scan.extrema)
+            else:
+                xs = [x for p in d.paths for x, _ in p]
+                ys = [y for p in d.paths for _, y in p]
+                found_extrema.append((min(xs), max(xs), min(ys), max(ys)) if xs else None)
+        return found_extrema[0]
 
     if not action_groups:
         # Check every emitted force and speed for a single-settings job.
@@ -909,19 +1157,27 @@ def expectations_met(stream: bytes, grid: Grid, mk, settings, device,
             tool = graphtec.Tool(s.holder)
             wanted = (tool.lift(True), *tool.sharpen_corners(
                 round(s.corner_start_mm * 10), round(s.corner_end_mm * 10)))
-            found = tuple(command for command in d.commands if command.startswith(("FE", "FF")))
+            if scan is not None:
+                found = tuple(d.commands[i] for i in scan.fe_ff)
+            else:
+                found = tuple(command for command in d.commands
+                              if command.startswith(("FE", "FF")))
             row("point overcut", " ".join(wanted), " ".join(found), found == wanted)
         if d.paths:
             expected = _requested_motion_settings(s, device)
-            observed = _observed_motion_settings(d.commands)
+            observed = observed_motion()
             matches = len(observed) == len(d.paths) and all(state == expected for state in observed)
             row("active cutter settings", "requested holder and settings at each cut",
                 "matches" if matches else "tool settings differ", matches)
 
-    track_indices = [i for i, command in enumerate(d.commands) if command == "FY0"]
-    first_motion = next((i for i, command in enumerate(d.commands)
-                         if command.startswith(("TB123,", "TB124,", "TB23,", "M", "D"))),
-                        len(d.commands))
+    if scan is not None:
+        track_indices = scan.fy0
+        first_motion = scan.first_motion
+    else:
+        track_indices = [i for i, command in enumerate(d.commands) if command == "FY0"]
+        first_motion = next((i for i, command in enumerate(d.commands)
+                             if command.startswith(("TB123,", "TB124,", "TB23,", "M", "D"))),
+                            len(d.commands))
     found = len(track_indices) == 1 and track_indices[0] < first_motion
     row("track enhancing", "before scan or cut" if s.track_enhancing else "off",
         "before scan or cut" if found else "off" if not track_indices else "out of sequence",
@@ -948,8 +1204,11 @@ def expectations_met(stream: bytes, grid: Grid, mk, settings, device,
             d.mark_type == "Cameo/Portrait")
 
     if mk is not None and registration:
-        scan_at = next((i for i, command in enumerate(d.commands)
-                        if command.startswith(("TB123,", "TB124,", "TB23,"))), 0)
+        if scan is not None:
+            scan_at = scan.scan_commands[0][0] if scan.scan_commands else 0
+        else:
+            scan_at = next((i for i, command in enumerate(d.commands)
+                            if command.startswith(("TB123,", "TB124,", "TB23,"))), 0)
         before_scan = d.commands[:scan_at]
         mat_setup = graphtec.cutting_mat_commands(device, mat, mk.sheet_w_mm, mk.sheet_h_mm, True)
         mat_commands = before_scan
@@ -977,8 +1236,11 @@ def expectations_met(stream: bytes, grid: Grid, mk, settings, device,
         want_cmd = "TB23"
         if auto_search:
             want_cmd = "TB124" if mk.pattern == "four" and device.quad_regmarks else "TB123"
-        scan_commands = [command.partition(",")[0] for command in d.commands
-                         if command.startswith(("TB123,", "TB124,", "TB23,"))]
+        if scan is not None:
+            scan_commands = [name for _, name in scan.scan_commands]
+        else:
+            scan_commands = [command.partition(",")[0] for command in d.commands
+                             if command.startswith(("TB123,", "TB124,", "TB23,"))]
         row("scan command", want_cmd, ", ".join(scan_commands) or "missing",
             scan_commands == [want_cmd])
         args = d.scan_args_mm or ()
@@ -1017,24 +1279,35 @@ def expectations_met(stream: bytes, grid: Grid, mk, settings, device,
                 draws = toolpath.schedule(group.paths, group.settings, (ox, oy))
                 scheduled.extend(draws)
                 states.extend([_requested_motion_settings(group.settings, device)] * len(draws))
-            actual_states = _observed_motion_settings(d.commands)
+            actual_states = observed_motion()
             row("group blade settings", "requested holder and settings at each cut",
                 "matches" if actual_states == states else "tool settings differ",
                 actual_states == states)
         else:
             scheduled = toolpath.schedule(paths_to_schedule, s, (ox, oy))
-        wanted = [[(graphtec.su(x - ox), graphtec.su(y - oy)) for x, y in points]
-                  for _, points in scheduled]
-        got = [[(graphtec.su(x), graphtec.su(y)) for x, y in path] for path in d.paths]
-        row("cut paths", len(wanted), len(got), len(wanted) == len(got))
+        # Both sides in Silhouette units. Equal nested lists are equal path
+        # lengths and equal flattened vertices, which is what the native form
+        # compares.
+        wanted = _wire_paths_native(scheduled, ox, oy) if scan is not None else None
+        if wanted is not None:
+            got = (scan.path_lengths, scan.su_points)
+            wanted_count, got_count = len(wanted[0]), len(got[0])
+        else:
+            wanted = _wire_paths_python(scheduled, ox, oy)
+            # graphtec.su inlined: int(round(mm * SU_PER_MM)).
+            k = graphtec.SU_PER_MM
+            got = [[(int(round(x * k)), int(round(y * k))) for x, y in path] for path in d.paths]
+            wanted_count, got_count = len(wanted), len(got)
+        row("cut paths", wanted_count, got_count, wanted_count == got_count)
         label = "imported path geometry" if expected_paths is not None else "scheduled path geometry"
         row(label, "all vertices in scheduled order",
             "matches" if wanted == got else "path coordinates differ", wanted == got)
 
     if not registration and d.paths:
-        inside = all(-0.05 <= x <= grid.sheet_w_mm + 0.05
-                     and -0.05 <= y <= grid.sheet_h_mm + 0.05
-                     for path in d.paths for x, y in path)
+        # Every point is inside exactly when the extremes are.
+        min_x, max_x, min_y, max_y = extrema()
+        inside = (-0.05 <= min_x and max_x <= grid.sheet_w_mm + 0.05
+                  and -0.05 <= min_y and max_y <= grid.sheet_h_mm + 0.05)
         row("cuts inside the sheet", "inside", "inside" if inside else "outside", inside)
 
     if expected_paths is None and mode == "cross":
@@ -1071,14 +1344,13 @@ def expectations_met(stream: bytes, grid: Grid, mk, settings, device,
     # Nothing may be cut outside the registered area, or the blade leaves the
     # sheet and scores the mat.
     if mk is not None and registration and d.paths:
-        xs = [x for p in d.paths for x, _ in p]
-        ys = [y for p in d.paths for _, y in p]
-        inside = (min(xs) >= -0.05 and min(ys) >= -0.05
-                  and max(xs) <= mk.reg_width_mm + 0.05
-                  and max(ys) <= mk.reg_length_mm + 0.05)
+        min_x, max_x, min_y, max_y = extrema()
+        inside = (min_x >= -0.05 and min_y >= -0.05
+                  and max_x <= mk.reg_width_mm + 0.05
+                  and max_y <= mk.reg_length_mm + 0.05)
         row("cuts inside the marks",
             f"0..{mk.reg_width_mm:.1f} x 0..{mk.reg_length_mm:.1f} mm",
-            f"{min(xs):.2f}..{max(xs):.2f} x {min(ys):.2f}..{max(ys):.2f} mm",
+            f"{min_x:.2f}..{max_x:.2f} x {min_y:.2f}..{max_y:.2f} mm",
             inside)
 
     if end_position == "start":
@@ -1087,7 +1359,12 @@ def expectations_met(stream: bytes, grid: Grid, mk, settings, device,
         row("return to start", " ".join(trailer), " ".join(got_trailer),
             got_trailer == trailer)
     else:
-        last_y = max((graphtec.su(y) for path in d.paths for _, y in path), default=0)
+        # su rounds monotonically, so the largest su(y) is su of the largest y.
+        if scan is not None:
+            last_y = scan.last_y
+        else:
+            bounds = extrema()
+            last_y = graphtec.su(bounds[3]) if bounds is not None else 0
         trailer = (f"M{max(0, last_y) + graphtec.su(end_feed_mm)},0", "SO0")
         got_trailer = tuple(d.commands[-2:])
         row("feed position", " ".join(trailer), " ".join(got_trailer), got_trailer == trailer)
