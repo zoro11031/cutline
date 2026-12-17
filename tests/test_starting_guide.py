@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from cutline import graphtec, job, sheet, starting_guide, testcut, transport, verify
+from cutline import config, graphtec, job, sheet, starting_guide, testcut, transport, verify
 
 
 class TestStartingGuide(unittest.TestCase):
@@ -181,6 +181,56 @@ class TestStartingGuide(unittest.TestCase):
         self.assertEqual(next_row.x, first.x)
         self.assertLess(next_row.y, first.y)
 
+    def test_spot_picker_checks_minimum_after_calibration_and_start_offset(self):
+        # Letter landscape: rows start at 185.9 mm, 20 mm apart. The eighth row
+        # starts at 45.9 + 1 + 13.1 = 60 mm on the cutter; the ninth is too high.
+        self.options["offset_mm"] = (0, 1)
+        self.options["blade_options"]["software_overcut"] = False
+        with mock.patch.object(config, "start_offset", return_value=(3, 13.1)), \
+                mock.patch.object(config, "min_start_y", return_value=60):
+            self.guide.placement = self.guide.make_placement(None, self.options)
+            self.assertIsNone(self.guide.spot_for_point(16, 27))
+            self.assertEqual(self.guide.spot_for_point(16, 47), 85)
+            self.assertEqual(self.guide.max_spots, 96)
+            self.guide.select_spot(96)
+            trial = self.prepare()
+            self.assertEqual(self.guide.spot_rect(96), trial.sheet.cells[0].rect)
+            self.assertEqual(min(y for x, y in verify.decode(trial.sheet.stream).paths[0]), 60)
+            self.guide.record(trial)
+            with mock.patch.object(config, "min_start_y", return_value=61):
+                self.assertFalse(self.guide.can_cut)
+                with self.assertRaisesRegex(ValueError, "Minimum start height"):
+                    self.prepare()
+            self.assertTrue(self.guide.can_cut)
+            self.assertEqual(self.prepare().sheet.stream, trial.sheet.stream)
+            self.guide.registered = True
+            self.guide.reset()
+            self.guide.placement = self.guide.make_placement(None, self.options)
+            self.guide.select_spot(self.guide.max_spots)
+            marked = self.prepare()
+            self.assertLess(marked.sheet.cells[0].rect.y, 60)
+            self.assertEqual(marked.sheet.start_shift_mm, (0, 0))
+
+    def test_spot_picker_keeps_a_loaded_sheet_aligned_when_the_saved_offset_changes(self):
+        self.options["blade_options"]["software_overcut"] = False
+        with mock.patch.object(config, "start_offset", return_value=(-20, 0)):
+            self.guide.placement = self.guide.make_placement(None, self.options)
+            self.assertIsNone(self.guide.spot_for_point(16, 186))
+            self.assertEqual(self.guide.spot_for_point(36, 186), 1)
+            self.guide.select_spot(2)
+            first = self.prepare()
+            self.guide.record(first)
+        # Applying another 20 mm left would put the next sample right over the first.
+        with mock.patch.object(config, "start_offset", return_value=(-40, 0)):
+            self.assertEqual(self.prepare(force=30).sheet.start_shift_mm, (-20, 0))
+            self.guide.next_spot()
+            second = self.prepare()
+            self.assertEqual(max(x for x, y in verify.decode(first.sheet.stream).paths[0]), 50)
+            self.assertEqual(min(x for x, y in verify.decode(second.sheet.stream).paths[0]), 55)
+            self.assertIn("55–70 mm from the left", self.guide.prompt(second))
+            self.guide.reset()
+            self.assertEqual(self.prepare().sheet.start_shift_mm, (-40, 0))
+
     def test_marked_sheet_uses_scan_before_writing_paths_and_reopens_with_counts(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "marked.json"
@@ -216,7 +266,6 @@ class TestStartingGuide(unittest.TestCase):
             self.assertTrue(restored.can_cut)
 
     def test_a_sample_cut_from_marks_is_not_moved_or_refused_by_the_saved_cut_start_offset(self):
-        from cutline import config
         with tempfile.TemporaryDirectory() as folder:
             self.guide = starting_guide.Guide(Path(folder) / "marked.json")
             self.guide.registered = True
