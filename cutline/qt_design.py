@@ -393,7 +393,10 @@ class AdaptiveCommands(QWidget):
         return self.inline.layout().sizeHint().expandedTo(self.overflow.sizeHint())
 
     def minimumSizeHint(self):
-        return self.overflow.minimumSizeHint()
+        # A single Align icon is narrower than the Selection menu itself.
+        minimum = self.overflow.minimumSizeHint()
+        minimum.setWidth(min(minimum.width(), self.inline.layout().sizeHint().width()))
+        return minimum
 
     def settle(self):
         """Hide again a part that Qt went on showing. A switch made while the window is still being

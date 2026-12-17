@@ -191,7 +191,8 @@ class TestGtkCanvasHud(unittest.TestCase):
                 mock.patch.object(cutters, "wireless_choices", return_value={}):
             window = gui.Window(app)
             self.addCleanup(window.destroy)
-            window.design_button.emit("clicked")
+            window.design.dock_top.select("properties")
+            self.assertFalse(window.send_open)
             editor = window.design
             self.assertIsNotNone(editor)
             shapes = (

@@ -930,6 +930,7 @@ class Window(QMainWindow):
         page = Page()
         normal = page.section()
         cutter = normal.group("Cutter")
+        cutter.setRowWrapPolicy(cutter.RowWrapPolicy.WrapAllRows)
         self.cutter_box = cutter.parentWidget()
         self.choose(cutter, "cutter", "Resolved cutter", DEVICES, presets.DEFAULT_CUTTER, self.change_cutter)
         cutter.setRowVisible(self.controls["cutter"], False)
