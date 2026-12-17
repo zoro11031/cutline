@@ -207,3 +207,25 @@ class TestNestFallbackAndEdgeCases(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestNestReference(unittest.TestCase):
+    """Placements must match those recorded before the overlap index was added."""
+
+    @classmethod
+    def setUpClass(cls):
+        if not _native.available():
+            raise unittest.SkipTest("native cutline_core library is not built")
+
+    def test_placements_match_recorded_reference(self):
+        import json
+        from pathlib import Path
+
+        from tests import nest_reference
+
+        path = Path(__file__).parent / "fixtures" / "nest-reference.json"
+        expected = json.loads(path.read_text())
+        self.assertEqual(len(expected), len(nest_reference.CASES))
+        for case, want in zip(nest_reference.CASES, expected):
+            with self.subTest(case=case):
+                self.assertEqual(nest_reference.run_case(case), want)

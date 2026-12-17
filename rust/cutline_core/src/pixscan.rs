@@ -282,11 +282,29 @@ fn clamp_u8_trunc(val: f64) -> u8 {
     }
 }
 
+/// Smallest output height that is split across threads. Shorter outputs run on the calling thread.
+const WARP_PARALLEL_MIN_ROWS: usize = 64;
+/// Upper bound on warp threads, whatever the machine reports.
+const WARP_MAX_THREADS: usize = 8;
+
+/// Thread count for an output `dst_h` rows tall on a machine with `available` hardware threads.
+fn warp_thread_count(dst_h: usize, available: usize) -> usize {
+    if dst_h < WARP_PARALLEL_MIN_ROWS {
+        1
+    } else {
+        available.clamp(1, WARP_MAX_THREADS)
+    }
+}
+
 /// Applies a perspective warp to a packed RGB24 image buffer.
 ///
 /// `coeffs` maps output pixel centers `(x + 0.5, y + 0.5)` to input coordinates:
 /// `u = (a*px + b*py + c) / (g*px + h*py + 1)`, `v = (d*px + e*py + f) / (g*px + h*py + 1)`.
 /// Pixels outside `[0, src_w) x [0, src_h)` receive `fill`.
+///
+/// Output rows are split into bands and warped on scoped threads. Each output
+/// pixel depends only on its own coordinates, so the bytes do not depend on
+/// the thread count.
 #[allow(clippy::too_many_arguments)]
 pub fn warp_perspective_rgb(
     src: &[u8],
@@ -298,6 +316,27 @@ pub fn warp_perspective_rgb(
     coeffs: &[f64; 8],
     resample: u8,
     fill: [u8; 3],
+) -> Result<(), i32> {
+    let available = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let threads = warp_thread_count(dst_h, available);
+    warp_perspective_rgb_with_threads(
+        src, src_w, src_h, dst, dst_w, dst_h, coeffs, resample, fill, threads,
+    )
+}
+
+/// `warp_perspective_rgb` with an explicit thread count. Values above `dst_h` are clamped.
+#[allow(clippy::too_many_arguments)]
+fn warp_perspective_rgb_with_threads(
+    src: &[u8],
+    src_w: usize,
+    src_h: usize,
+    dst: &mut [u8],
+    dst_w: usize,
+    dst_h: usize,
+    coeffs: &[f64; 8],
+    resample: u8,
+    fill: [u8; 3],
+    threads: usize,
 ) -> Result<(), i32> {
     if src_w == 0 || src_h == 0 || dst_w == 0 || dst_h == 0 {
         return Err(ERR_INVALID_ARG);
@@ -317,6 +356,40 @@ pub fn warp_perspective_rgb(
         return Err(ERR_INVALID_ARG);
     }
 
+    let dst_stride = dst_w * 3;
+    let threads = threads.clamp(1, dst_h);
+    if threads == 1 {
+        warp_rows(src, src_w, src_h, dst, 0, dst_w, coeffs, resample, fill);
+        return Ok(());
+    }
+
+    let band_rows = dst_h.div_ceil(threads);
+    std::thread::scope(|scope| {
+        for (index, band) in dst.chunks_mut(band_rows * dst_stride).enumerate() {
+            let first_row = index * band_rows;
+            scope.spawn(move || {
+                warp_rows(
+                    src, src_w, src_h, band, first_row, dst_w, coeffs, resample, fill,
+                );
+            });
+        }
+    });
+    Ok(())
+}
+
+/// Warps the output rows held in `band`, which start at output row `first_row`.
+#[allow(clippy::too_many_arguments)]
+fn warp_rows(
+    src: &[u8],
+    src_w: usize,
+    src_h: usize,
+    band: &mut [u8],
+    first_row: usize,
+    dst_w: usize,
+    coeffs: &[f64; 8],
+    resample: u8,
+    fill: [u8; 3],
+) {
     let [a, b, c, d, e, f, g, h] = *coeffs;
     let src_w_f = src_w as f64;
     let src_h_f = src_h as f64;
@@ -325,12 +398,11 @@ pub fn warp_perspective_rgb(
     let src_stride = src_w * 3;
     let dst_stride = dst_w * 3;
 
-    for y in 0..dst_h {
-        let py = y as f64 + 0.5;
+    for (local_y, dst_row) in band.chunks_exact_mut(dst_stride).enumerate() {
+        let py = (first_row + local_y) as f64 + 0.5;
         let row_u = b * py + c;
         let row_v = e * py + f;
         let row_w = h * py + 1.0;
-        let dst_row = &mut dst[y * dst_stride..(y + 1) * dst_stride];
 
         for x in 0..dst_w {
             let px = x as f64 + 0.5;
@@ -437,8 +509,6 @@ pub fn warp_perspective_rgb(
             }
         }
     }
-
-    Ok(())
 }
 
 fn pack_segments(segments: &[Segment]) -> Box<[u8]> {
@@ -762,6 +832,66 @@ mod tests {
         )
         .unwrap();
         assert_eq!(dst_bicubic, src);
+    }
+
+    #[test]
+    fn warp_thread_count_stays_single_below_threshold_and_caps_at_eight() {
+        assert_eq!(warp_thread_count(WARP_PARALLEL_MIN_ROWS - 1, 12), 1);
+        assert_eq!(
+            warp_thread_count(WARP_PARALLEL_MIN_ROWS, 12),
+            WARP_MAX_THREADS
+        );
+        assert_eq!(warp_thread_count(WARP_PARALLEL_MIN_ROWS, 2), 2);
+        assert_eq!(warp_thread_count(WARP_PARALLEL_MIN_ROWS, 0), 1);
+    }
+
+    #[test]
+    fn warp_threads_match_single_thread_output() {
+        let sw = 97;
+        let sh = 83;
+        // Deterministic pseudo-random source (LCG), so the test needs no RNG crate.
+        let mut seed: u32 = 0x1234_5678;
+        let src: Vec<u8> = (0..sw * sh * 3)
+            .map(|_| {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                (seed >> 24) as u8
+            })
+            .collect();
+        // A tilted mapping that sends some output pixels outside the source.
+        let coeffs = [1.2, 0.03, -5.0, -0.02, 0.9, 3.0, 0.00008, -0.00005];
+        let fill = [255, 0, 255];
+
+        for &(dst_w, dst_h) in &[(73_usize, 131_usize), (41, 67), (30, 1)] {
+            for resample in [RESAMPLE_BILINEAR, RESAMPLE_BICUBIC] {
+                let mut single = vec![0_u8; dst_w * dst_h * 3];
+                warp_perspective_rgb_with_threads(
+                    &src,
+                    sw,
+                    sh,
+                    &mut single,
+                    dst_w,
+                    dst_h,
+                    &coeffs,
+                    resample,
+                    fill,
+                    1,
+                )
+                .unwrap();
+                assert!(single.chunks_exact(3).any(|px| px != fill));
+
+                for threads in [2, 3, 5, 8, dst_h + 4] {
+                    let mut multi = vec![0_u8; dst_w * dst_h * 3];
+                    warp_perspective_rgb_with_threads(
+                        &src, sw, sh, &mut multi, dst_w, dst_h, &coeffs, resample, fill, threads,
+                    )
+                    .unwrap();
+                    assert!(
+                        single == multi,
+                        "output differs: {dst_w}x{dst_h} resample {resample} threads {threads}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

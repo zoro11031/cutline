@@ -107,14 +107,79 @@ fn rotated_bounds(pts: &[Point], cx: f64, cy: f64, angle_deg: f64) -> (f64, f64,
     (min_x, min_y, max_x, max_y)
 }
 
-#[inline]
-fn boxes_overlap(x: f64, y: f64, w: f64, h: f64, placed: &[PlacedBox]) -> bool {
-    placed.iter().any(|pb| {
-        x < pb.x + pb.w - FIT_EPS
-            && pb.x < x + w - FIT_EPS
-            && y < pb.y + pb.h - FIT_EPS
-            && pb.y < y + h - FIT_EPS
-    })
+/// Placed boxes kept sorted by `y` so a row query touches only boxes whose
+/// vertical extent can intersect the row.
+struct RowIndex {
+    boxes: Vec<PlacedBox>,
+    max_h: f64,
+}
+
+impl RowIndex {
+    fn with_capacity(n: usize) -> Self {
+        RowIndex {
+            boxes: Vec::with_capacity(n),
+            max_h: f64::NEG_INFINITY,
+        }
+    }
+
+    fn insert(&mut self, pb: PlacedBox) {
+        let at = self.boxes.partition_point(|b| b.y <= pb.y);
+        self.boxes.insert(at, pb);
+        if pb.h > self.max_h {
+            self.max_h = pb.h;
+        }
+    }
+
+    /// Appends every box that overlaps the band `[y, y + h)` vertically, using
+    /// the same comparisons as the full overlap test.
+    fn row(&self, y: f64, h: f64, out: &mut Vec<PlacedBox>) {
+        out.clear();
+        let hi = self.boxes.partition_point(|b| b.y < y + h - FIT_EPS);
+        let max_h = self.max_h;
+        let lo = self.boxes[..hi].partition_point(|b| b.y + max_h - FIT_EPS <= y);
+        for pb in &self.boxes[lo..hi] {
+            if y < pb.y + pb.h - FIT_EPS && pb.y < y + h - FIT_EPS {
+                out.push(*pb);
+            }
+        }
+    }
+}
+
+/// Sorts a row by left edge and fills `reach[i]` with the largest right edge
+/// (`pb.x + pb.w - FIT_EPS`) among the first `i + 1` boxes.
+fn prepare_row(row: &mut [PlacedBox], reach: &mut Vec<f64>) {
+    row.sort_unstable_by(|a, b| a.x.total_cmp(&b.x));
+    reach.clear();
+    let mut top = f64::NEG_INFINITY;
+    for pb in row.iter() {
+        let t = pb.x + pb.w - FIT_EPS;
+        if t > top {
+            top = t;
+        }
+        reach.push(top);
+    }
+}
+
+/// Returns the index of the first `x` in `xs[from..]` that does not overlap
+/// any box of `row` horizontally, or `xs.len()` when none does. `xs` is
+/// ascending and `row` is prepared by `prepare_row`. A box can block `x` only
+/// when `pb.x < x + w - eps`, which is a prefix of the sorted row, and it does
+/// block it when `x < pb.x + pb.w - eps`. For `x' >= x` the first condition
+/// still holds, so every candidate below the prefix's largest right edge is
+/// blocked too.
+fn first_free_x(xs: &[f64], from: usize, w: f64, row: &[PlacedBox], reach: &[f64]) -> usize {
+    let mut i = from;
+    while i < xs.len() {
+        let x = xs[i];
+        let limit = x + w - FIT_EPS;
+        let k = row.partition_point(|pb| pb.x < limit);
+        if k == 0 || !(x < reach[k - 1]) {
+            return i;
+        }
+        let jump = reach[k - 1];
+        i += xs[i..].partition_point(|&v| v < jump);
+    }
+    xs.len()
 }
 
 fn nest_pack_units(
@@ -164,7 +229,9 @@ fn nest_pack_units(
         .map(|k| 360.0 * (k as f64) / (n_rot as f64))
         .collect();
 
-    let mut placed_boxes: Vec<PlacedBox> = Vec::with_capacity(unit_count);
+    let mut placed_boxes = RowIndex::with_capacity(unit_count);
+    let mut row: Vec<PlacedBox> = Vec::new();
+    let mut reach: Vec<f64> = Vec::new();
     let mut xs: Vec<f64> = Vec::with_capacity(unit_count + 1);
     let mut ys: Vec<f64> = Vec::with_capacity(unit_count + 1);
     let max_x_limit = area_x + area_w + FIT_EPS;
@@ -176,7 +243,7 @@ fn nest_pack_units(
 
         xs.clear();
         xs.push(area_x);
-        for pb in &placed_boxes {
+        for pb in &placed_boxes.boxes {
             xs.push(pb.x + pb.w);
         }
         xs.sort_by(f64::total_cmp);
@@ -184,7 +251,7 @@ fn nest_pack_units(
 
         ys.clear();
         ys.push(area_y);
-        for pb in &placed_boxes {
+        for pb in &placed_boxes.boxes {
             ys.push(pb.y + pb.h);
         }
         ys.sort_by(f64::total_cmp);
@@ -210,17 +277,21 @@ fn nest_pack_units(
                         break;
                     }
                 }
-                for &x in &xs {
+                placed_boxes.row(y, h, &mut row);
+                {
+                    prepare_row(&mut row, &mut reach);
+                    let i = first_free_x(&xs, 0, w, &row, &reach);
+                    if i >= xs.len() {
+                        continue;
+                    }
+                    let x = xs[i];
                     if x + w > max_x_limit {
-                        break;
+                        continue;
                     }
                     if let Some(ref cur) = best {
                         if y == cur.y && x >= cur.x {
-                            break;
+                            continue;
                         }
-                    }
-                    if boxes_overlap(x, y, w, h, &placed_boxes) {
-                        continue;
                     }
                     best = Some(BestPlacement {
                         y,
@@ -243,7 +314,7 @@ fn nest_pack_units(
             out_rects[4 * u + 1] = b.y;
             out_rects[4 * u + 2] = b.x + half_pad - b.rot_min_x;
             out_rects[4 * u + 3] = b.y + half_pad - b.rot_min_y;
-            placed_boxes.push(PlacedBox {
+            placed_boxes.insert(PlacedBox {
                 x: b.x,
                 y: b.y,
                 w: b.w,
@@ -372,6 +443,77 @@ pub unsafe extern "C" fn cutline_nest_pack(
 mod tests {
     use super::*;
     use std::ptr;
+
+    fn pb(x: f64, y: f64, w: f64, h: f64) -> PlacedBox {
+        PlacedBox { x, y, w, h }
+    }
+
+    fn naive_overlap(x: f64, y: f64, w: f64, h: f64, placed: &[PlacedBox]) -> bool {
+        placed.iter().any(|b| {
+            x < b.x + b.w - FIT_EPS
+                && b.x < x + w - FIT_EPS
+                && y < b.y + b.h - FIT_EPS
+                && b.y < y + h - FIT_EPS
+        })
+    }
+
+    #[test]
+    fn row_index_matches_full_overlap_test() {
+        let mut state = 12345_u64;
+        let mut next = move || {
+            state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            ((state >> 33) as f64) / ((1_u64 << 31) as f64)
+        };
+        let mut index = RowIndex::with_capacity(0);
+        let mut all = Vec::new();
+        for _ in 0..60 {
+            let b = pb(
+                (next() * 20.0).floor() * 5.0,
+                (next() * 20.0).floor() * 5.0,
+                5.0 + (next() * 4.0).floor() * 5.0,
+                5.0 + (next() * 4.0).floor() * 5.0,
+            );
+            index.insert(b);
+            all.push(b);
+        }
+        let mut row = Vec::new();
+        let mut reach = Vec::new();
+        let xs: Vec<f64> = (0..120).map(|i| i as f64 * 2.5).collect();
+        for yi in 0..60 {
+            let y = yi as f64 * 2.5;
+            for &(w, h) in &[(5.0, 5.0), (12.5, 7.5), (30.0, 20.0), (2.5, 40.0)] {
+                index.row(y, h, &mut row);
+                prepare_row(&mut row, &mut reach);
+                let mut at = 0;
+                for (i, &x) in xs.iter().enumerate() {
+                    let free = !naive_overlap(x, y, w, h, &all);
+                    let found = first_free_x(&xs, at, w, &row, &reach);
+                    if free {
+                        assert_eq!(found, i, "y={y} w={w} h={h}");
+                        break;
+                    }
+                    assert!(found > i, "y={y} w={w} h={h} x={x}");
+                    at = i;
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn row_index_keeps_boxes_sorted_and_handles_empty() {
+        let mut index = RowIndex::with_capacity(3);
+        let mut row = Vec::new();
+        index.row(0.0, 10.0, &mut row);
+        assert!(row.is_empty());
+        index.insert(pb(0.0, 30.0, 5.0, 5.0));
+        index.insert(pb(0.0, 10.0, 5.0, 5.0));
+        index.insert(pb(0.0, 20.0, 5.0, 40.0));
+        assert!(index.boxes.windows(2).all(|p| p[0].y <= p[1].y));
+        index.row(34.0, 2.0, &mut row);
+        assert_eq!(row.len(), 2);
+        index.row(5.0, 5.0, &mut row);
+        assert!(row.is_empty());
+    }
 
     fn rect_points(x: f64, y: f64, w: f64, h: f64) -> [f64; 8] {
         [x, y, x + w, y, x + w, y + h, x, y + h]
