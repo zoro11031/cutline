@@ -211,13 +211,39 @@ class Shape:
                                 fill=self.fill)
 
 
+def _extent(shape):
+    """(x0, y0, x1, y1) of the shape's selection paths, or None when it has no
+    points. A shape never changes, so this is worked out once and kept."""
+    cached = shape.__dict__.get("_extent", False)
+    if cached is False:
+        xs, ys = [], []
+        for path in _selection_paths(shape):
+            for x, y in path.points:
+                xs.append(x)
+                ys.append(y)
+        cached = (min(xs), min(ys), max(xs), max(ys)) if xs else None
+        object.__setattr__(shape, "_extent", cached)
+    return cached
+
+
 def bounds(shapes):
     """Bounds of the actual transformed paths."""
-    xs, ys = zip(*(point for shape in shapes for path in _selection_paths(shape) for point in path.points))
-    return geometry.Rect(min(xs), min(ys), max(xs) - min(xs), max(ys) - min(ys))
+    boxes = [box for box in map(_extent, shapes) if box is not None]
+    if not boxes:
+        raise ValueError("not enough values to unpack (expected 2, got 0)")
+    x0, y0 = min(b[0] for b in boxes), min(b[1] for b in boxes)
+    x1, y1 = max(b[2] for b in boxes), max(b[3] for b in boxes)
+    return geometry.Rect(x0, y0, x1 - x0, y1 - y0)
 
 
 def hit(shape, point, tolerance):
+    box = _extent(shape)
+    if box is None:
+        return False
+    margin = tolerance + 1e-9
+    if point[0] < box[0] - margin or point[0] > box[2] + margin \
+            or point[1] < box[1] - margin or point[1] > box[3] + margin:
+        return False
     paths = _selection_paths(shape)
     closed_edges = [edge for path in paths if path.closed for edge in toolpath._edges(path.points, True)]
     if toolpath._inside(point, closed_edges):
@@ -248,7 +274,7 @@ def move(shapes, indices, dx, dy):
 
 def snap_move(shapes, indices, dx, dy, width, height, tolerance, guides=(), hidden=frozenset()):
     selection = bounds(shapes[i] for i in indices)
-    others = [bounds((shape,)) for i, shape in enumerate(shapes)
+    others = [bounds((shape,)) for i, shape in enumerate(shapes)  # per-shape extents are cached
               if shape.visible and shape.layer.strip() not in hidden and i not in indices]
     targets = ([0, width / 2, width], [0, height / 2, height])
     for orient, pos in guides:

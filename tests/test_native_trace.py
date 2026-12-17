@@ -175,3 +175,102 @@ class TestNativeTraceParity(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def _frozen_working_copy(sticker):
+    """The tracing copy as the code before the cache built it: a fresh decode, thumbnailed."""
+    from PIL import Image
+
+    image = sticker.image().copy()
+    image.thumbnail((1000, 1000), Image.Resampling.LANCZOS)
+    return image
+
+
+def _frozen_trace_rings(sticker, source, threshold, keep_holes):
+    """The trace body as it was before the working copy was cached."""
+    from PIL import ImageOps
+
+    Image = sticker_assets.pillow()
+    image = _frozen_working_copy(sticker)
+    rings = sticker_trace._native_trace_rgba(image, source, threshold, keep_holes)
+    if rings is None:
+        alpha = image.getchannel("A")
+        if source == "Transparency" or (source == "Automatic" and alpha.getextrema()[0] < 255):
+            coverage = alpha
+        else:
+            background = 0 if source == "Light artwork" else 255
+            gray = Image.composite(ImageOps.grayscale(image), Image.new("L", image.size, background), alpha)
+            coverage = gray if source == "Light artwork" else ImageOps.invert(gray)
+        mask = coverage.point([0 if value < threshold else 255 for value in range(256)])
+        rings = sticker_trace._outline(mask, keep_holes)
+    return rings
+
+
+def _frozen_preview_png(sticker, threshold, high_pass, smoothing):
+    """The Trace preview as it was before the working copy was cached."""
+    from PIL import ImageChops, ImageFilter, ImageOps
+
+    Image = sticker_assets.pillow()
+    image = _frozen_working_copy(sticker)
+    native = sticker_trace._native_trace_panel_mask(image, threshold, high_pass, smoothing, None)
+    if native is None:
+        alpha = image.getchannel("A")
+        gray = Image.composite(ImageOps.grayscale(image), Image.new("L", image.size, 255), alpha)
+        if smoothing > 0:
+            gray = gray.filter(ImageFilter.GaussianBlur(smoothing))
+        if high_pass:
+            coverage = ImageOps.autocontrast(ImageChops.difference(gray, gray.filter(ImageFilter.GaussianBlur(4))))
+        else:
+            coverage = ImageOps.invert(gray)
+        native = coverage.point([0 if value < 256 - threshold else 255 for value in range(256)])
+    overlay = Image.new("RGBA", native.size, (250, 214, 0, 150))
+    overlay.putalpha(native.point(lambda value: 150 if value else 0))
+    data = io.BytesIO()
+    overlay.save(data, "PNG")
+    return data.getvalue()
+
+
+def _deterministic_artwork():
+    """A 1400 x 1100 RGBA image: opaque and translucent shapes, a hole, and a soft alpha ramp."""
+    from PIL import Image, ImageDraw
+
+    image = Image.new("RGBA", (1400, 1100), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(image)
+    draw.ellipse((80, 60, 620, 520), fill=(20, 20, 20, 255))
+    draw.rectangle((700, 120, 1300, 700), fill=(240, 60, 40, 255))
+    draw.rectangle((880, 260, 1120, 500), fill=(0, 0, 0, 0))
+    draw.polygon([(100, 700), (500, 1000), (120, 1040)], fill=(10, 200, 30, 180))
+    draw.rectangle((700, 760, 1340, 1060), fill=(255, 255, 255, 255))
+    for x in range(560, 680):
+        for y in range(780, 880):
+            red, green, blue, _ = image.getpixel((x, y))
+            image.putpixel((x, y), (red, green, blue, (x * 3 + y) % 256))
+    return image
+
+
+class TestWorkingImageReuse(unittest.TestCase):
+    def setUp(self):
+        self.sticker = _make_shape(_deterministic_artwork()).sticker
+
+    def test_working_copy_matches_the_uncached_copy(self):
+        for _ in range(2):
+            working = self.sticker.working_image()
+            frozen = _frozen_working_copy(self.sticker)
+            self.assertEqual(working.size, frozen.size)
+            self.assertEqual(working.tobytes(), frozen.tobytes())
+
+    def test_trace_output_is_unchanged_for_every_source_and_hole_mode(self):
+        shape = model.Shape("Sticker", 10.0, 15.0, 80.0, 60.0, sticker=self.sticker)
+        for source in sticker_assets.SOURCES:
+            for keep_holes in (True, False):
+                for threshold in (64, 128, 200):
+                    expected = _frozen_trace_rings(self.sticker, source, threshold, keep_holes)
+                    traced = sticker_trace.trace(shape, source=source, threshold=threshold,
+                                                 keep_holes=keep_holes, bleed_mm=0.0)
+                    self.assertEqual(traced.contours, expected, (source, threshold, keep_holes))
+
+    def test_preview_bytes_are_unchanged_across_settings(self):
+        for threshold, high_pass, smoothing in ((128, False, 0.0), (90, True, 0.0), (160, False, 2.5)):
+            expected = _frozen_preview_png(self.sticker, threshold, high_pass, smoothing)
+            self.assertEqual(sticker_trace.preview_png(self.sticker, None, threshold, high_pass, smoothing),
+                             expected)

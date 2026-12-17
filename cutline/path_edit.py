@@ -188,8 +188,17 @@ def _point_on(curve, t):
 def nearest_segment(nodes, position):
     """(distance, segment, t) of the outline point closest to `position`."""
     best = None
+    px, py = position
     for i in nodes.segments():
         curve = nodes.curve(i)
+        if best is not None:
+            # A cubic lies inside the box of its control points, so the distance
+            # to that box bounds every sample on it from below.
+            xs, ys = [c[0] for c in curve], [c[1] for c in curve]
+            dx = max(min(xs) - px, 0.0, px - max(xs))
+            dy = max(min(ys) - py, 0.0, py - max(ys))
+            if math.hypot(dx, dy) > best[0] + 1e-9:
+                continue
         steps = 64
         for step in range(steps + 1):
             t = step / steps

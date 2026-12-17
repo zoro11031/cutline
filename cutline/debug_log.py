@@ -14,7 +14,6 @@ import collections
 import datetime
 import json
 import logging
-from logging.handlers import RotatingFileHandler
 import os
 import pathlib
 import platform
@@ -165,6 +164,7 @@ def configure(*, debug: bool = False, log_file: str | os.PathLike | None = None,
 
         target = pathlib.Path(log_file).expanduser() if log_file else default_log_path()
         if _file_handler is None or _active_log_path != target:
+            from logging.handlers import RotatingFileHandler  # only when a log file is opened
             if _file_handler is not None:
                 logger.removeHandler(_file_handler)
                 try:
