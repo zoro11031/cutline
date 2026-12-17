@@ -4951,6 +4951,22 @@ class TestDesignWorkspace(unittest.TestCase):
         win.save_preset_btn.emit("clicked")
         self.assertEqual(presets.get("Two depths").cut_settings().layers(), layers[1:])
 
+    def test_pass_layers_keep_the_first_automatic_depth_when_editing_the_final_layer(self):
+        win = self.make_window()
+        win.present()
+        win.r_depth.set_value(-1)
+        dialog = win.open_pass_layers()
+        dialog.add_button.emit("clicked")
+        dialog.apply_button.emit("clicked")
+        win.r_depth.set_value(2)
+        win.on_save_blade_preset(new_name="From manual")
+        win.r_depth.set_value(8)
+        self.assertEqual([g.settings.depth for g in win.job.action_groups], [2, 8])
+        win.r_preset.set_selected(win._preset_names.index(config.DEFAULT_PRESET))
+        win.r_preset.set_selected(win._preset_names.index("From manual"))
+        win.r_depth.set_value(6)
+        self.assertEqual([g.settings.depth for g in win.job.action_groups], [2, 6])
+
     def test_pass_layers_respect_tool_detection_during_editing(self):
         win = self.make_window()
         win.present()

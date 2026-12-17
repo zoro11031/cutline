@@ -660,6 +660,12 @@ class PassLayer:
                 raise ValueError(f"Pass layer {key} must be a whole number from {low} to {high}.")
 
 
+def layer_depths(layers: tuple[PassLayer, ...], depth: int | None) -> tuple[PassLayer, ...]:
+    """Manual applies throughout. On switching to automatic, initialize each unset depth once."""
+    return tuple(dataclasses.replace(layer, depth=depth) if depth is None or layer.depth is None else layer
+                 for layer in layers)
+
+
 @dataclasses.dataclass
 class CutSettings:
     """Blade settings for a cut. Passes is the total across all layers.
@@ -713,6 +719,8 @@ class CutSettings:
                                      for layer in self.pass_layers)
         except TypeError as exc:
             raise ValueError("Each pass layer needs force and speed, with optional depth and passes.") from exc
+        if self.depth is not None and self.pass_layers:
+            self.pass_layers = layer_depths(self.pass_layers, self.depth)
 
     def pass_layer_problem(self) -> str | None:
         if self.light_passes and self.pass_layers:
@@ -735,9 +743,7 @@ class CutSettings:
                                  self.light_depth, self.light_passes),)
         remaining = self.passes - sum(layer.passes for layer in earlier)
         # Never set an AutoBlade depth that a later manual pass cannot undo.
-        earlier = tuple(dataclasses.replace(layer, depth=self.depth)
-                        if self.depth is None or layer.depth is None else layer for layer in earlier)
-        return (*earlier, PassLayer(self.force, self.speed, self.depth, remaining))
+        return (*layer_depths(earlier, self.depth), PassLayer(self.force, self.speed, self.depth, remaining))
 
     def with_layers(self, layers) -> "CutSettings":
         """Replace the entire ordered sequence without changing the tool or path options."""

@@ -2468,13 +2468,13 @@ class Window(QMainWindow):
         for name in ("depth", "acceleration"):
             if values[name] < 0:
                 values[name] = None
-        values.update(pass_layers=self.pass_layers, light_passes=0, light_force=None, light_speed=None, light_depth=None)
         device = graphtec.device_by_name(self.choice("cutter"))
         # While switching holders the controls still describe the outgoing draft.
         if (not device.autoblade or self.holder_state.active != 1 or self.tool_selection.manual_depth
                 or values["blade_diameter_mm"] <= 0 or values["depth"] is None):
             values["depth"] = None
-            values["pass_layers"] = tuple(replace(layer, depth=None) for layer in self.pass_layers)
+        values["pass_layers"] = graphtec.layer_depths(self.pass_layers, values["depth"])
+        values.update(light_passes=0, light_force=None, light_speed=None, light_depth=None)
         return values
 
     def job_options(self, *, holder_profiles=True):
@@ -2757,6 +2757,9 @@ class Window(QMainWindow):
         self.restore_holder()
         self.update_enabled_fields()
         self.correct_detected_depth()
+        depth = self.blade["depth"]
+        if self.pass_layers and depth.isEnabled() and depth.value() >= 0 and self.blade["blade_diameter_mm"].value() > 0:
+            self.pass_layers = graphtec.layer_depths(self.pass_layers, depth.value())
         self.job = None
         problems = []
         title = "Layout checked"

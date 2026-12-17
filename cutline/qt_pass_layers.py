@@ -7,12 +7,13 @@ from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QGridLayout, QHBoxLayo
                                QSpinBox, QToolButton, QVBoxLayout, QWidget)
 
 from .graphtec import MAX_PASSES, PassLayer
-from .qt_controls import button
+from .qt_controls import SettingsWheel, button
 
 
 class PassLayersDialog(QDialog):
     def __init__(self, parent, layers):
         super().__init__(parent)
+        self.settings_wheel = SettingsWheel(self)
         self.setWindowTitle("Pass layers")
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         layout = QVBoxLayout(self)

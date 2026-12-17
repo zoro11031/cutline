@@ -437,6 +437,8 @@ class TestCliPassLayers(unittest.TestCase):
         self.assertEqual(second, manual)
 
     def test_pass_layers_refuse_invalid_or_conflicting_settings(self):
+        valid = self.cut_settings("--pass-layer", "8,6,2", "--pass-layer", "1,2,3,49")
+        self.assertEqual(valid, [(8, 6, 2)] * 8 + [(1, 2, 3)] * (49 * 8))
         for extra in (("--pass-layer", "1,2"), ("--pass-layer", "1,2,3,4,5"),
                       ("--pass-layer", "x,2,3"), ("--pass-layer", "0,2,3"),
                       ("--pass-layer", "1,31,3"), ("--pass-layer", "1,2,11"),
@@ -448,6 +450,12 @@ class TestCliPassLayers(unittest.TestCase):
                 with self.assertRaises(SystemExit) as refused:
                     cli.main(["cut", "--dry-run", "--pass-layer", "8,6,2", *extra])
                 self.assertEqual(refused.exception.code, 2)
+
+    def test_automatic_layer_depth_is_resolved_before_a_final_depth_override(self):
+        presets.save(presets.Preset("First depth", "", "derived", dict(
+            force=24, speed=3, depth=2, passes=2, pass_layers=(graphtec.PassLayer(10, 5),))))
+        changed = self.cut_settings("--preset", "First depth", "--depth", "8")
+        self.assertEqual(changed, [(10, 5, 2)] * 8 + [(24, 3, 8)] * 8)
 
     def test_total_passes_adjust_the_last_layer_but_a_new_schedule_replaces_the_saved_one(self):
         presets.save(presets.Preset("Staged", "", "derived", dict(

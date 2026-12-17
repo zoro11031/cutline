@@ -220,6 +220,19 @@ class TestBladePresets(unittest.TestCase):
                                       len(decoded.paths)), (force, 25, 7, len(cut.paths) * 4))
                 self.assertEqual(presets.get(name).cut_settings().force, 35)
 
+    def test_legacy_zero_light_sliders_load_as_the_minimum_not_as_inherited(self):
+        folder = presets.user_dir()
+        folder.mkdir()
+        settings = dict(force=20, speed=4, depth=6, passes=2, light_passes=1,
+                        light_force=0, light_speed=0, light_depth=0)
+        (folder / "old.json").write_text(json.dumps(dict(name="Old coating", settings=settings)))
+        layers = presets.get("Old coating").cut_settings().layers()
+        self.assertEqual([(s.force, s.speed, s.depth) for s in layers], [(1, 1, 0), (20, 4, 6)])
+        saved = job.build(preset_name="Old coating")
+        self.assertEqual(saved.blocked, [])
+        states = verify._observed_motion_settings(verify.decode(saved.stream).commands)
+        self.assertEqual([state[1:4] for state in states], [(1, 1, 0)] * 8 + [(20, 4, 6)] * 8)
+
     def test_cli_pass_layers_reach_the_checked_plan_without_main(self):
         parser = argparse.ArgumentParser()
         cli.common_layout_args(parser)

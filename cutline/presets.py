@@ -249,9 +249,14 @@ def _parse_presets(paths):
         if not isinstance(name, str) or not isinstance(raw.get("settings", {}), dict):
             _log.warning("skipped preset %s: not a preset file", path)
             continue
-        if "pass_layers" in raw.get("settings", {}) or raw.get("settings", {}).get("light_passes"):
+        settings = raw.get("settings", {})
+        if "pass_layers" in settings or settings.get("light_passes"):
+            # The old sliders allowed zero, which the cutter received as one.
+            for key in ("light_force", "light_speed"):
+                if type(settings.get(key)) is int and settings[key] == 0:
+                    settings[key] = 1
             try:
-                CutSettings(**raw["settings"]).layers()
+                CutSettings(**settings).layers()
             except (TypeError, ValueError) as exc:
                 _log.warning("skipped preset %s: %s", path, exc)
                 continue
@@ -259,7 +264,7 @@ def _parse_presets(paths):
             name=name,
             description=raw.get("description", ""),
             origin=raw.get("origin", "derived"),
-            settings=raw.get("settings", {}),
+            settings=settings,
             note=_NOTE_WORDING.get(raw.get("note", ""), raw.get("note", "")),
             factory_id=raw.get("factory_id", ""),
             factory_group=raw.get("factory_group", ""),

@@ -3388,6 +3388,8 @@ class Window(Adw.ApplicationWindow):
                                    and not self.tool_selection.manual_depth)
         self.pass_layers_note.set_visible(bool(self.pass_layers))
         if self.pass_layers:
+            if self._sends_blade_depth():
+                self.pass_layers = graphtec.layer_depths(self.pass_layers, self.r_depth.get_value_as_int())
             self.pass_layers_note.set_label(actions.pass_layers_note(
                 len(self.pass_layers) + 1, self.r_passes.get_value_as_int()))
         self.r_acceleration.set_sensitive(device.detects_tools)
@@ -3509,7 +3511,7 @@ class Window(Adw.ApplicationWindow):
         acceleration = int(self.r_acceleration.get_value())
         layers = self.pass_layers
         if not self._sends_blade_depth():
-            layers = tuple(replace(layer, depth=None) for layer in layers)
+            layers = graphtec.layer_depths(layers, None)
         return dict(holder=int(self.r_holder.get_value()) if self.r_holder.get_sensitive() else 1,
                     acceleration=acceleration if acceleration >= 0 else None,
                     blade_diameter_mm=round(self.r_diameter.get_value(), 2),

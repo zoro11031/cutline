@@ -2141,6 +2141,24 @@ class TestQtFrontend(unittest.TestCase):
         self.assertEqual(len(dialog.rows), 3)
         dialog.reject()
 
+    def test_pass_layer_wheel_scrolls_without_changing_cut_settings(self):
+        layers = (qt_gui.graphtec.PassLayer(8, 4, 2, 2),) * 12
+        self.window.set_blade_settings(qt_gui.graphtec.CutSettings().with_layers(layers))
+        dialog = self.window.edit_pass_layers()
+        self.app.processEvents()
+        dialog.rows[0]["force"].setFocus()
+        scroll = dialog.scroll.verticalScrollBar()
+        for field in dialog.rows[0].values():
+            scroll.setValue(0)
+            center = field.rect().center()
+            wheel = QWheelEvent(QPointF(center), QPointF(field.mapToGlobal(center)), QPoint(), QPoint(0, -120),
+                                Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier,
+                                Qt.ScrollPhase.NoScrollPhase, False)
+            QApplication.sendEvent(field, wheel)
+            self.assertEqual(tuple(dialog.layers()), layers)
+            self.assertGreater(scroll.value(), 0)
+        dialog.reject()
+
     def test_added_pass_layer_scrolls_into_view(self):
         dialog = self.window.edit_pass_layers()
         for _ in range(10):
@@ -2187,6 +2205,22 @@ class TestQtFrontend(unittest.TestCase):
         self.assertEqual(blade["passes"].value(), 2)
         window.save_preset()
         self.assertEqual(presets.get("Two depths").cut_settings().layers(), (qt_gui.graphtec.PassLayer(20, 5, 6, 2),))
+
+    def test_pass_layers_keep_the_first_automatic_depth_when_editing_the_final_layer(self):
+        window = self.window
+        depth = window.blade["depth"]
+        depth.setValue(-1)
+        dialog = window.edit_pass_layers()
+        dialog.add_layer.click()
+        dialog.apply.click()
+        depth.setValue(2)
+        window.save_preset("From manual")
+        depth.setValue(8)
+        self.assertEqual([g.settings.depth for g in window.job.action_groups], [2, 8])
+        window.select("preset", presets.STARTING_NAME)
+        window.select("preset", "From manual")
+        depth.setValue(6)
+        self.assertEqual([g.settings.depth for g in window.job.action_groups], [2, 6])
 
     def test_pass_layers_respect_tool_detection_during_editing(self):
         window = self.window

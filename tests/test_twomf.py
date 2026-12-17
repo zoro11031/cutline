@@ -36,7 +36,7 @@ class TestTwoMF(unittest.TestCase):
         self.assertEqual(package.selected, "Glossy vinyl")
 
     def test_plain_presets_and_packages_keep_the_older_file_shape(self):
-        plain = dataclasses.replace(VINYL, settings=dataclasses.asdict(VINYL.cut_settings()))
+        plain = dataclasses.replace(VINYL, settings=dict(VINYL.settings, pass_layers=()))
         saved = presets.save(plain)
         self.assertNotIn("pass_layers", json.loads(saved.read_text())["settings"])
         packaged = twomf.read(self.write(plain)).materials[0]
@@ -54,11 +54,13 @@ class TestTwoMF(unittest.TestCase):
 
     def test_unusable_pass_layers_are_rejected_before_install(self):
         layer = dict(force=12, speed=5, depth=2)
+        valid = twomf.material(dict(name="Good", settings=dict(passes=2, depth=6, pass_layers=[layer])), "preset")
+        self.assertEqual(valid.cut_settings().layers()[0], graphtec.PassLayer(12, 5, 2))
         for invalid in (None, {}, [12], [dict(layer, passes=0)], [dict(layer, depth=11)],
                         [dict(layer, force=True)], [dict(layer, speed=31)], [dict(layer, extra=1)],
                         [layer, layer]):
             with self.subTest(layers=invalid), self.assertRaises(twomf.TwoMFError):
-                twomf.material(dict(name="Bad", settings=dict(passes=2, pass_layers=invalid)), "preset")
+                twomf.material(dict(name="Bad", settings=dict(passes=2, depth=6, pass_layers=invalid)), "preset")
 
     def test_open_imports_the_same_paths_as_the_studio3(self):
         self.assertEqual(importer.load(self.write()).paths, importer.load(STUDIO3).paths)
