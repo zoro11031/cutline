@@ -9,6 +9,7 @@ Studio reads the f32 values stored in the file, so every input is first rounded 
 """
 import array
 import ctypes
+import heapq
 import math
 import struct
 import zlib
@@ -170,41 +171,204 @@ def cut_order(shapes):
     area = [_area(o) if c else 0.0 for o, (c, _) in zip(outl, subs)]
     boxes = [_bbox(o) for o in outl]
 
-    def box_in(i, j, margin=0.0):
+    # A subpath wholly inside another lies inside its box, give or take
+    # _inside's boundary tolerance, so the box test rules most pairs out first.
+    n = len(subs)
+    pairs = _box_pairs(boxes, [c for c, _ in subs], area)
+    waits = [set() for _ in range(n)]
+    loose = [set() for _ in range(n)]
+    for i, j, flag in pairs:
+        if flag & 1 and _encloses(outl[i], outl[j]):
+            waits[i].add(j)
+    for i, j, flag in pairs:
+        if flag & 2 and j not in waits[i]:
+            loose[i].add(j)
+    return _walk(subs, waits, loose)
+
+
+def _box_pairs(boxes, closed, area):
+    """[(i, j, flag)]: closed subpath i, a smaller j, and j's box inside i's (flag bit 0: with a margin of
+    1e-3; bit 1: with none), in order of i then j."""
+    n = len(boxes)
+    lib = _native_order_lib()
+    if lib is not None and n:
+        flat = array.array('d', (v for b in boxes for v in b))
+        flags = array.array('B', (1 if c else 0 for c in closed))
+        areas = array.array('d', area)
+        cap = 4 * n + 64
+        for _ in range(2):   # the second call has room for every pair the first counted
+            out = array.array('I', bytes(12 * cap))
+            count = lib.cutline_core_studio3_box_pairs(flat.buffer_info()[0], flags.buffer_info()[0],
+                                                       areas.buffer_info()[0], n, out.buffer_info()[0], cap)
+            if count <= cap:
+                break
+            cap = count
+        if count < 0:
+            _native.raise_status("cut order (box pairs)", -count, _ORDER_STATUS)
+        return [(out[3 * k], out[3 * k + 1], out[3 * k + 2]) for k in range(count)]
+
+    def box_in(i, j, margin):
         a, b = boxes[i], boxes[j]
         return (a[0] - margin <= b[0] and a[1] - margin <= b[1]
                 and b[2] <= a[2] + margin and b[3] <= a[3] + margin)
 
-    # A subpath wholly inside another lies inside its box, give or take
-    # _inside's boundary tolerance, so the box test rules most pairs out first.
-    waits = [{j for j in range(len(subs)) if j != i and subs[i][0] and area[j] < area[i]
-              and box_in(i, j, 1e-3) and _encloses(outl[i], outl[j])} for i in range(len(subs))]
-    loose = [{j for j in range(len(subs)) if j != i and subs[i][0] and area[j] < area[i] and j not in waits[i]
-              and box_in(i, j)} for i in range(len(subs))]
-    done, out = set(), []
+    return [(i, j, 1 | (2 if box_in(i, j, 0.0) else 0))
+            for i in range(n) if closed[i] for j in range(n)
+            if j != i and area[j] < area[i] and box_in(i, j, 1e-3)]
 
-    def cut(item, i):
-        done.add(i)
-        out.append(item)
-        closed, vs, k = item
-        v = vs[k] if closed else vs[-1]
-        return v[0], v[1]
 
+_order_lib = []
+_ORDER_STATUS = {1: "a required pointer was null", 2: "the subpath tables are inconsistent",
+                 3: "a coordinate is not finite", 4: "an internal error occurred",
+                 5: "the input is too large"}
+
+
+def _native_order_lib():
+    """The native library with the cut-order functions typed, or None."""
+    if not _order_lib:
+        lib = _native.load()
+        try:
+            fn = lib.cutline_core_studio3_box_pairs
+            fn.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t,
+                           ctypes.c_void_p, ctypes.c_size_t]
+            fn.restype = ctypes.c_int64
+            fn = lib.cutline_core_studio3_walk
+            fn.argtypes = [ctypes.c_size_t] + [ctypes.c_void_p] * 10
+            fn.restype = ctypes.c_int32
+            lib.cutline_core_studio3_hypot.argtypes = [ctypes.c_double, ctypes.c_double]
+            lib.cutline_core_studio3_hypot.restype = ctypes.c_double
+        except AttributeError:   # no library, or one built before these functions
+            lib = None
+        _order_lib.append(lib)
+    return _order_lib[0]
+
+
+def _native_walk(subs, waits, loose):
+    """cut_order's walk in the native library: [(closed, verts, start)], or None when it is not there."""
+    lib = _native_order_lib()
+    n = len(subs)
+    if lib is None or not n:
+        return None
+    closed = array.array('B', (1 if c else 0 for c, _ in subs))
+    vstart = array.array('Q', [0])
+    for _, vs in subs:
+        vstart.append(vstart[-1] + len(vs))
+    xs = array.array('d', (v[0] for _, vs in subs for v in vs))
+    ys = array.array('d', (v[1] for _, vs in subs for v in vs))
+
+    def csr(sets):
+        off, flat = array.array('Q', [0]), array.array('I')
+        for s in sets:
+            flat.extend(sorted(s))
+            off.append(len(flat))
+        return off, flat
+
+    woff, wlist = csr(waits)
+    loff, llist = csr(loose)
+    out_index, out_start = array.array('I', bytes(4 * n)), array.array('i', bytes(4 * n))
+
+    def at(a):
+        return a.buffer_info()[0] if len(a) else None
+
+    status = lib.cutline_core_studio3_walk(n, at(closed), at(vstart), at(xs), at(ys), at(woff), at(wlist),
+                                           at(loff), at(llist), at(out_index), at(out_start))
+    if status:
+        _native.raise_status("cut order", status, _ORDER_STATUS)
+    return [_walk_item(subs[i], k) for i, k in zip(out_index, out_start)]
+
+
+def _walk_item(sub, k):
+    closed, vs = sub
+    return (True, vs, k) if closed else (False, _rev(vs) if k < 0 else vs, 0)
+
+
+def _walk(subs, waits, loose):
+    """The pen's walk over the subpaths (see cut_order), as [(closed, verts, start)]."""
+    native = _native_walk(subs, waits, loose)
+    if native is not None:
+        return native
+    n = len(subs)
+    anchors = [([v[0] for v in vs], [v[1] for v in vs]) for _, vs in subs]
+    box = [(min(xs), min(ys), max(xs), max(ys)) for xs, ys in anchors]
+    cw = [closed and sum(xs[i] * ys[(i + 1) % len(xs)] - xs[(i + 1) % len(xs)] * ys[i] for i in range(len(xs))) > 0
+          for (closed, _), (xs, ys) in zip(subs, anchors)]
+    hypot = math.hypot
+
+    def reach(i, p, w):
+        """(cost, start) of subpath i from the pen p: what _start returned, with the start as a vertex
+        index (closed) or as -1 for an open subpath walked from its last vertex."""
+        px, py = p
+        xs, ys = anchors[i]
+        if subs[i][0]:
+            costs = [hypot(x - px, w * (y - py)) for x, y in zip(xs, ys)]
+            m = min(costs)
+            ties = [k for k, c in enumerate(costs) if c == m]
+            if len(ties) == 1:
+                k = ties[0]
+            else:   # the tie rule needs cutter units; only tied vertices pay for them
+                vs = subs[i][1]
+                k = min(ties, key=lambda k: (-cu(vs[k][1]), -cu(vs[k][0]) if cw[i] else cu(vs[k][0])))
+            return hypot(xs[k] - px, PICK_WEIGHT * (ys[k] - py)), k
+        last = hypot(xs[-1] - px, PICK_WEIGHT * (ys[-1] - py))
+        first = hypot(xs[0] - px, PICK_WEIGHT * (ys[0] - py))
+        return (last, -1) if last < first else (first, 0)
+
+    def nearest(cands, p):
+        """(cost, index, start) of the cheapest candidate, the lowest index on a tie. Candidates are tried
+        by a lower bound on their cost (the distance to their box at the smaller weight, shaved to stay
+        below float rounding), and the search stops when the bound passes the best cost."""
+        px, py = p
+        bounds = []
+        for i in cands:
+            x0, y0, x1, y1 = box[i]
+            dx = x0 - px if px < x0 else (px - x1 if px > x1 else 0.0)
+            dy = y0 - py if py < y0 else (py - y1 if py > y1 else 0.0)
+            bounds.append((hypot(dx, START_WEIGHT * dy) * (1 - 1e-9), i))
+        heapq.heapify(bounds)
+        best = None
+        while bounds and (best is None or bounds[0][0] <= best[0]):
+            _, i = heapq.heappop(bounds)
+            cost, k = reach(i, p, START_WEIGHT)
+            if best is None or (cost, i) < best[:2]:
+                best = (cost, i, k)
+        return best
+
+    blocked = [len(w) for w in waits]
+    unblocks = [[] for _ in range(n)]
+    for i, w in enumerate(waits):
+        for j in w:
+            unblocks[j].append(i)
+    ready = {i for i in range(n) if not blocked[i]}
+    done, out = [False] * n, []
+
+    def cut(i, k):
+        done[i] = True
+        ready.discard(i)
+        for j in unblocks[i]:
+            blocked[j] -= 1
+            if not blocked[j]:
+                ready.add(j)
+        out.append(i)
+        starts[i] = k
+        xs, ys = anchors[i]
+        c = k if subs[i][0] else (0 if k < 0 else -1)
+        return xs[c], ys[c]
+
+    starts = {}
     p = (0, 0)
-    while len(done) < len(subs):
-        ready = [i for i in range(len(subs)) if i not in done and waits[i] <= done]
-        _, item, i = min((_start(subs[i], p) + (i,) for i in ready), key=lambda t: (t[0], t[2]))
+    while len(out) < n:
+        _, i, k = nearest(ready, p)
         # anything only partly inside it (inside its box, not wholly inside it) is cut first, nearest
         # first; then its start is chosen again from where the pen is (probes 29-35; 19 is the exception).
         while True:
-            pend = [j for j in loose[i] if j not in done and waits[j] <= done]
+            pend = [j for j in loose[i] if not done[j] and not blocked[j]]
             if not pend:
                 break
-            _, it2, j = min((_start(subs[j], p) + (j,) for j in pend), key=lambda t: (t[0], t[2]))
-            p = cut(it2, j)
-            item = _start(subs[i], p, PICK_WEIGHT)[1]
-        p = cut(item, i)
-    return out
+            _, j, kj = nearest(pend, p)
+            p = cut(j, kj)
+            k = reach(i, p, PICK_WEIGHT)[1]
+        p = cut(i, k)
+    return [_walk_item(subs[i], starts[i]) for i in out]
 
 
 E_MAX_PAIRS = 21   # 15: the 120-gon's E is split 21+21+21+21+21+15

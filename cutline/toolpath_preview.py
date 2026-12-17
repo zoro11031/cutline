@@ -18,11 +18,14 @@ at one rate and the preview gives no time.
 from __future__ import annotations
 
 import bisect
+import ctypes
 import dataclasses
 import functools
+import gc
 import math
+import struct
 
-from . import graphtec, verify
+from . import _native, graphtec, verify
 
 COLOR_MODES = {"order": "Cut order", "pass": "Pass", "settings": "Tool and settings"}
 # Millimetres of tool movement per second of playback at 1×.
@@ -330,6 +333,87 @@ def frame(strokes, position_mm, hidden=()):
 
 
 def decode(stream: bytes, origin_mm=(0.0, 0.0)) -> ToolPath:
+    """Read a cut stream into moves.
+
+    The native reader does the walk over the stream; _decode_python is the same
+    reading for a build without the native library."""
+    path = _decode_native(stream, origin_mm)
+    return path if path is not None else _decode_python(stream, origin_mm)
+
+
+_PREVIEW_HEADER = struct.Struct("<IIIIdd")
+_PREVIEW_BLOCK = struct.Struct("<8q")
+_preview_fns = None
+_PREVIEW_STATUS = {1: "a pointer was null", 2: "the stream is malformed", 3: "the stream is too large"}
+
+
+def _preview_native():
+    global _preview_fns
+    lib = _native.load()
+    if lib is None:
+        return None
+    if _preview_fns is None or _preview_fns[0] is not lib:
+        try:
+            fn = lib.cutline_core_preview_decode
+        except AttributeError:
+            return None
+        fn.argtypes = [ctypes.c_char_p, ctypes.c_size_t, ctypes.c_double, ctypes.c_double,
+                       ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(ctypes.c_size_t)]
+        fn.restype = ctypes.c_int
+        _preview_fns = (lib, fn, lib.cutline_core_free_buffer)
+    return _preview_fns[1:]
+
+
+def _decode_native(stream, origin_mm):
+    fns = _preview_native()
+    if fns is None:
+        return None
+    decode_fn, free_fn = fns
+    raw = stream if isinstance(stream, bytes) else bytes(stream)
+    ox, oy = origin_mm
+    out_ptr, out_len = ctypes.c_void_p(), ctypes.c_size_t()
+    code = decode_fn(raw, len(raw), float(ox), float(oy), ctypes.byref(out_ptr), ctypes.byref(out_len))
+    if code != 0 or not out_ptr.value:
+        _native.raise_status("Reading the cut stream", code, _PREVIEW_STATUS)
+    try:
+        view = memoryview(ctypes.string_at(out_ptr.value, out_len.value))
+        count, n_blocks, cuts, _reserved, sx, sy = _PREVIEW_HEADER.unpack_from(view, 0)
+        at = _PREVIEW_HEADER.size
+        blocks = []
+        for _ in range(n_blocks):
+            holder, force, speed, depth, over_start, over_end, flags, _pad = _PREVIEW_BLOCK.unpack_from(view, at)
+            at += _PREVIEW_BLOCK.size
+            blocks.append(Block(holder, force if flags & 1 else None, speed if flags & 2 else None,
+                                depth if flags & 4 else None, (over_start / 10, over_end / 10)))
+        columns = []
+        for code_, width in (("d", 8),) * 4 + (("I", 4),) * 3 + (("B", 1),):
+            columns.append(view[at:at + count * width].cast(code_).tolist())
+            at += count * width
+    finally:
+        free_fn(out_ptr, out_len)
+    end_x, end_y, begins, lengths, paths, block_of, passes, cut = columns
+    ends = list(zip(end_x, end_y))
+    starts = [(sx, sy)] + ends[:-1]
+    new = object.__new__
+    moves = []
+    # Tens of thousands of long-lived objects are made at once; collection passes over them find nothing.
+    collecting = gc.isenabled()
+    gc.disable()
+    try:
+        for start, end, cuts_, path, block, passes_, begin, length in zip(
+                starts, ends, map(bool, cut), paths, block_of, passes, begins, lengths):
+            move = new(Move)
+            fields = move.__dict__
+            fields["start"], fields["end"], fields["cut"], fields["path"] = start, end, cuts_, path
+            fields["block"], fields["passes"], fields["begins_mm"], fields["length_mm"] = block, passes_, begin, length
+            moves.append(move)
+    finally:
+        if collecting:
+            gc.enable()
+    return ToolPath(tuple(moves), tuple(blocks), cuts, (ox, oy))
+
+
+def _decode_python(stream: bytes, origin_mm=(0.0, 0.0)) -> ToolPath:
     """Read a cut stream into moves.
 
     The stream measures from origin_mm: the registration origin, or the sheet

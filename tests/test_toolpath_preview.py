@@ -1,8 +1,10 @@
 """The Tool Path view reads the stream the job checks, move by move."""
+import dataclasses
+import io
 import math
 import unittest
 
-from cutline import graphtec, importer, job, template, toolpath, toolpath_preview as preview
+from cutline import graphtec, importer, job, perforation, template, toolpath, toolpath_preview as preview
 from tests.exact_cuts import without_software_overcut
 
 
@@ -420,6 +422,141 @@ class TestPointOvercut(unittest.TestCase):
         # An older cutter is sent the setting only cleared, with the cut window.
         self.assertEqual([c for c in preview.verify.decode(built.stream).commands if c.startswith("FF")], ["FF0,0,0"])
         self.assertEqual(path.overcuts, ())
+
+
+def _reference_decode(stream, origin_mm=(0.0, 0.0)):
+    """The reader as it was written in Python, move by move, kept to check the native one against."""
+    ox, oy = origin_mm
+    tools = {}
+    selected = 1
+    here = (0, 0)
+    moves, blocks, seen = [], [], {}
+    travelled = 0.0
+    cuts = 0
+    cutting = False
+    block = 0
+    commands = preview.verify.decode(stream).commands
+
+    def sheet(point):
+        return ox + graphtec.su_to_mm(point[0]), oy + graphtec.su_to_mm(point[1])
+
+    def add(target, cut):
+        nonlocal here, travelled
+        if target == here:
+            return
+        length = math.dist(sheet(here), sheet(target))
+        passes = 1
+        if cut:
+            stretch = frozenset((here, target))
+            passes = seen[stretch] = seen.get(stretch, 0) + 1
+        moves.append(preview.Move(sheet(here), sheet(target), cut, cuts - 1 if cut else cuts, block, passes,
+                                  travelled, length))
+        travelled += length
+        here = target
+
+    for command in commands:
+        if command in ("J1", "J2"):
+            selected = int(command[1:])
+        elif command.startswith(("FX", "!", "TF")):
+            prefix = "!" if command.startswith("!") else command[:2]
+            values = command[len(prefix):].split(",")
+            holder = int(values[1]) if len(values) > 1 else 1
+            tools.setdefault(holder, {})[prefix] = int(values[0])
+        elif command.startswith("FF"):
+            values = command[2:].split(",")
+            if len(values) == 3:
+                tools.setdefault(int(values[2]), {})["FF"] = (int(values[0]), int(values[1]))
+        elif command.startswith(("M", "D")):
+            y, x = (int(value) for value in command[1:].split(","))
+            if command.startswith("M"):
+                cutting = False
+                add((x, y), False)
+                continue
+            if not cutting:
+                cutting = True
+                cuts += 1
+                tool = tools.get(selected, {})
+                state = preview.Block(selected, tool.get("FX"), tool.get("!"), tool.get("TF"),
+                                      tuple(tenths / 10 for tenths in tool.get("FF", (0, 0))))
+                if state not in blocks:
+                    blocks.append(state)
+                block = blocks.index(state)
+            add((x, y), True)
+        elif command == "H":
+            cutting = False
+            add((0, 0), False)
+    return preview.ToolPath(tuple(moves), tuple(blocks), cuts, (ox, oy))
+
+
+def _mixed_drawing(count=120):
+    shapes = []
+    for n in range(count):
+        x, y = 10 + (n % 12) * 20, 10 + (n // 12) * 17
+        if n % 3 == 0:
+            shapes.append(f'<rect x="{x}" y="{y}" width="14" height="9" rx="2"/>')
+        elif n % 3 == 1:
+            shapes.append(f'<circle cx="{x + 7}" cy="{y + 5}" r="{3 + n % 4}"/>')
+        else:
+            shapes.append(f'<path d="M {x},{y} C {x + 9},{y - 4} {x + 14},{y + 6} {x + 5},{y + 9} L {x},{y + 3}"/>')
+    return importer.load_svg(io.StringIO(
+        '<svg xmlns="http://www.w3.org/2000/svg" width="279.4mm" height="215.9mm" viewBox="0 0 279.4 215.9">'
+        + "".join(shapes) + "</svg>"))
+
+
+class TestNativeDecodeMatchesReference(unittest.TestCase):
+    """The native reader gives the moves, blocks, cut count and distances the Python one did."""
+
+    def assertSame(self, stream, origin=(0.0, 0.0)):
+        got, wanted = preview.decode(stream, origin), _reference_decode(stream, origin)
+        self.assertEqual(got, wanted)
+        self.assertEqual((got.cuts, got.cut_mm, got.travel_mm, got.total_mm, got.max_passes, got.bounds()),
+                         (wanted.cuts, wanted.cut_mm, wanted.travel_mm, wanted.total_mm, wanted.max_passes,
+                          wanted.bounds()))
+        for color_by in preview.COLOR_MODES:
+            self.assertEqual(got.strokes(color_by), wanted.strokes(color_by))
+            self.assertEqual(got.legend(color_by), wanted.legend(color_by))
+        self.assertEqual(got.overcuts, wanted.overcuts)
+        return got
+
+    def assertSameJob(self, built):
+        self.assertSame(built.stream, built.marks.origin_mm if built.registration else (0.0, 0.0))
+
+    def test_card_jobs(self):
+        self.assertSameJob(job.build())
+        self.assertSameJob(job.build(end_position="start"))
+        self.assertSameJob(job.build(passes=3, offset_mm=(0.3, -0.2), blade_options=dict(path_order="nearest")))
+        self.assertSameJob(job.build(registration=False))
+        self.assertSameJob(job.build(blade_options=dict(overcut_mm=0.5)))
+
+    def test_imported_shapes_and_perforation(self):
+        drawing = _mixed_drawing()
+        self.assertSameJob(job.build(imported=drawing))
+        dashed = [dash for path in drawing.paths for dash in perforation.perforate(path, perforation.PATTERNS["dashed"])]
+        self.assertSameJob(job.build(imported=dataclasses.replace(drawing, paths=dashed)))
+
+    def test_holders_blocks_and_overcut_settings(self):
+        square = ("M0,200", "D0,600", "D400,600", "D400,200", "D0,200")
+        stream = graphtec.frame((
+            "J1", "FX5,1", "!2,1", "TF3,1", *square,
+            "J2", "FX9,2", "!7,2", "FF3,5,2", *square, *square[1:],
+            "J1", "FX5,1", *square, "M800,0", "D800,400", "D800,0", "H", "J2", "D100,100", "M0,0", "SO0"))
+        path = self.assertSame(stream, (12.5, 7.25))
+        self.assertEqual([block.holder for block in path.blocks], [1, 2])
+
+    def test_each_test_stream_in_this_file(self):
+        square = ("M0,200", "D0,600", "D400,600", "D400,200", "D0,200")
+        light, full = ("FX5,1", "!2,1"), ("FX25,1", "!25,1")
+        self.assertSame(graphtec.frame(("J1", *light, *square, *full, *square, *light, *square, *full, *square)))
+        self.assertSame(graphtec.frame(("FX20,1", "!5,1")))
+        self.assertSame(graphtec.frame(
+            ("J1", "FX20,1", "!5,1", *square, *square[1:], "FX30,1", *square, "M800,0", "SO0")), (10.0, 10.0))
+        self.assertSame(graphtec.frame(("FX20,1", "M0,200", *square * 8)))
+        self.assertSame(b"")
+
+    def test_a_malformed_move_is_refused(self):
+        with self.assertRaises(ValueError):
+            preview.decode(graphtec.frame(("M10",)))
+
 
 if __name__ == "__main__":
     unittest.main()
