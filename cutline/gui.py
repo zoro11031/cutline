@@ -1145,13 +1145,12 @@ class Preview(Gtk.DrawingArea):
                 cr.fill()
 
         if self.toolpath_shown():
-            # The moves come from the stream, which already carries the calibration offset.
+            # The stream already carries the calibration and start shift.
             cr.save()
             self.draw_toolpath(cr, hair)
             cr.restore()
-        # The physical placement includes the same correction as the stream.
         cr.save()
-        cr.translate(*j.offset_mm)
+        cr.translate(*j.preview_offset_mm)
         bad = bool(j.blocked)
         cr.set_line_width(max(hair, 0.25))
         for p in () if self.toolpath_shown() else j.paths:
@@ -1678,7 +1677,7 @@ class Window(Adw.ApplicationWindow):
         self.design = design = DesignWorkspace(self, project, self.open_send_workspace, self.review_design,
                                                cutter=device)
         design.open_for_send = self.on_open_any
-        design.keep_dock = lambda: self._sending
+        design.keep_dock = lambda: self.cut_control is not None
         self.menu_bar = design.menu_bar
         self.build_menus()
         design.set_send(self.send_view)
@@ -1962,6 +1961,8 @@ class Window(Adw.ApplicationWindow):
         for button in (self.pause_cut, self.cancel_cut):
             button.set_visible(control is not None)
         if control is not None:
+            if self.design is not None and not self.design.dock.get_visible():
+                self.design.set_sidebar_visible(True, persist=False)
             pause_label, pause_sensitive, cancel_label, cancel_sensitive = control.buttons
             self.pause_cut.set_label(pause_label)
             self.pause_cut.set_sensitive(pause_sensitive)
@@ -4426,8 +4427,6 @@ class Window(Adw.ApplicationWindow):
 
     def lock_job_controls(self, locked):
         """A sent job owns its settings: show them, and refuse edits until it ends."""
-        if locked and self.design is not None and not self.design.dock.get_visible():
-            self.design.set_sidebar_visible(True, persist=False)   # Pause Cut and Cancel Cut are in it
         if locked and not self._job_locked:
             self._job_control_states = {widget: widget.get_sensitive() for widget in self.job_controls()}
             for widget in self._job_control_states:

@@ -2314,6 +2314,34 @@ class TestQtFrontend(unittest.TestCase):
         self.assertEqual((canvas.transform().m11(), canvas.mapFromScene(QPointF(0, 0))), view,
                          "on the same page, so the zoom and position stay")
         self.assertEqual(preview.transform(), canvas.transform())
+        # A new sheet needs a refit even when the mat has not changed.
+        window.select("layout_preset", "mtg-cameo-a4")
+        self.app.processEvents()
+        sheet = window.job.grid.sheet_w_mm, window.job.grid.sheet_h_mm
+        self.assertEqual(sheet, (297, 210))
+        self.assertTrue(preview.viewport().rect().contains(preview.mapFromScene(QPointF(0, 0))))
+        self.assertTrue(preview.viewport().rect().contains(preview.mapFromScene(QPointF(*sheet))))
+
+    def test_test_cuts_leave_the_dock_under_user_control(self):
+        window = self.window
+        design = window.design
+        for material in (False, True):
+            with self.subTest(material=material), mock.patch.object(window.tasks, "run"), \
+                    mock.patch.object(window, "confirm", return_value=True):
+                if material:
+                    window.open_material_guide()
+                design.set_sidebar_visible(False)
+                if material:
+                    window.confirm_guide_pass()
+                else:
+                    window.confirm_test_cut()
+                self.assertTrue(window.sending)
+                self.assertTrue(design.sidebar_holder.isHidden())
+                design.set_sidebar_visible(True)
+                self.assertFalse(design.sidebar_holder.isHidden())
+                design.set_sidebar_visible(False)
+                self.assertTrue(design.sidebar_holder.isHidden())
+            window.release_job()
 
     def test_the_dock_stays_open_while_a_cut_runs(self):
         window = self.window
@@ -2322,12 +2350,16 @@ class TestQtFrontend(unittest.TestCase):
         design = window.design
         design.toggle_panels()
         self.assertTrue(design.sidebar_holder.isHidden(), "with no cut running, the panels hide")
-        window.active_job = object()
-        window.update_enabled_fields()
+        with mock.patch.object(window.tasks, "run"):
+            window.start_send(window.job, window.connection())
         self.assertFalse(design.sidebar_holder.isHidden(), "a cut brings back the dock: its Pause and Cancel are there")
+        design.toggle_panels()  # restore the tools hidden before the cut
+        self.assertTrue(design.tool_scroll.isVisible())
+        design.toggle_panels()  # refusing to hide the dock must not hide just the tools
+        self.assertTrue(design.tool_scroll.isVisible() and design.commands.isVisible())
         design.set_sidebar_visible(False)
         self.assertFalse(design.sidebar_holder.isHidden())
-        self.assertIn("Pause Cut and Cancel Cut are in the Send tab", design.status.text())
+        self.assertTrue(window.pause_cut.isVisible() and window.cancel_cut.isVisible())
         with mock.patch.object(window, "bundle", True), mock.patch.object(window, "exported_design", (window.pdf,)), \
                 mock.patch.object(window, "message"):
             next(c for c in window.palette_commands() if c.category == "Workspace").callback()
@@ -2336,8 +2368,7 @@ class TestQtFrontend(unittest.TestCase):
                 design.dock._rail_buttons[key].click()
                 self.assertTrue(window.send_open)
                 self.assertFalse(design.sidebar_holder.isHidden())
-        window.active_job = None
-        window.update_enabled_fields()
+        window.release_job()
         design.set_sidebar_visible(False)
         self.assertTrue(design.sidebar_holder.isHidden())
 
@@ -3297,6 +3328,23 @@ class TestQtFrontend(unittest.TestCase):
         window.copy_scan.click()
         self.assertIn(window.scan_result.text(), self.app.clipboard().text())
         self.assertIn("Commands sent before the reply", self.app.clipboard().text())
+
+    def test_sheet_preview_shows_calibration_start_offset_and_minimum_height(self):
+        from PySide6.QtWidgets import QGraphicsPathItem
+        from cutline import importer, verify
+
+        preview = self.window.preview
+        art = importer.load_svg(io.StringIO(DROP_SVG))  # 30 × 20 mm at (10, 10)
+        plan = job.build(imported=art, use_document_page=True, registration=False,
+                         offset_mm=(1, 2), start_offset_mm=(3, 5), min_start_y_mm=30)
+        self.assertFalse(plan.blocked)
+        cut = verify.decode(plan.stream).trimmed().path_bboxes()[0]
+        self.assertEqual((cut.x, cut.y), (14, 30))  # 10 + 1 calibration + 3 right; minimum sets the top
+        preview.show_job(plan)
+        boxes = [item.mapRectToScene(item.path().boundingRect()).getRect()
+                 for item in preview.scene().items() if isinstance(item, QGraphicsPathItem)]
+        self.assertIn((cut.x, cut.y, cut.w, cut.h), boxes)
+        self.assertNotIn((11, 12, 30, 20), boxes)
 
     def test_qt_preview_produces_a_nonempty_render(self):
         window = self.window

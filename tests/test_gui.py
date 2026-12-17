@@ -871,6 +871,7 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertEqual(design.project.shapes, (), 'a page someone started is theirs, though nothing is on it yet')
 
     def test_a_send_setting_that_redraws_the_design_keeps_the_view(self):
+        from cutline import geometry
         win = self.make_window()
         win.set_default_size(1270, 790)
         win.present()
@@ -886,6 +887,36 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertNotEqual(design.project.shapes, shapes, "the untouched design is drawn again from Send's job")
         self.assertEqual(canvas.viewport(canvas.get_width(), canvas.get_height()), view,
                          'on the same page, so the zoom and position stay')
+        # A new sheet needs a refit even when the mat has not changed.
+        win.r_sheet.set_selected(sorted(geometry.SHEETS).index('A4'))
+        self.settle()
+        width, height = win.preview.get_width(), win.preview.get_height()
+        sheet = win.preview.page_size()
+        self.assertEqual(sheet, (297, 210))
+        x, y, scale = win.preview.camera(width, height, *sheet)
+        self.assertTrue(0 <= x < x + sheet[0] * scale <= width)
+        self.assertTrue(0 <= y < y + sheet[1] * scale <= height)
+
+    def test_test_cuts_leave_the_dock_under_user_control(self):
+        win = self.make_window()
+        design = win.design
+        for material in (False, True):
+            with self.subTest(material=material), mock.patch.object(gui.threading, "Thread"):
+                if material:
+                    win.open_material_guide()
+                design.set_sidebar_visible(False)
+                if material:
+                    win._guide_pass_response(None, "cut", win.guide_proposal())
+                else:
+                    samples = mock.Mock(device=win.job.device)
+                    win._test_cut_response(None, "cut", samples, win._connection())
+                self.assertTrue(win._sending)
+                self.assertFalse(design.dock.get_visible())
+                design.set_sidebar_visible(True)
+                self.assertTrue(design.dock.get_visible())
+                design.set_sidebar_visible(False)
+                self.assertFalse(design.dock.get_visible())
+            win.release_job()
 
     def test_the_dock_stays_open_while_a_cut_runs(self):
         win = self.make_window()
@@ -894,12 +925,16 @@ class TestDesignWorkspace(unittest.TestCase):
         design = win.design
         design.toggle_panels()
         self.assertFalse(design.dock.get_visible(), 'with no cut running, the panels hide')
-        win._sending = True
-        win.lock_job_controls(True)
+        with mock.patch.object(gui.threading, "Thread"):
+            win._cut_response(None, "cut", win.job, win._connection())
         self.assertTrue(design.dock.get_visible(), 'a cut brings back the dock: its Pause and Cancel are there')
+        design.toggle_panels()  # restore the tools hidden before the cut
+        self.assertTrue(design.tool.get_visible())
+        design.toggle_panels()  # refusing to hide the dock must not hide just the tools
+        self.assertTrue(design.tool.get_visible() and design.commands.get_visible())
         design.set_sidebar_visible(False)
         self.assertTrue(design.dock.get_visible())
-        self.assertIn('Pause Cut and Cancel Cut are in the Send tab', design.notice_label.get_text())
+        self.assertTrue(win.pause_cut.is_visible() and win.cancel_cut.is_visible())
         with mock.patch.object(win, "pdf_bundle", True), mock.patch.object(win, "exported_design", (win.pdf_path,)):
             next(c for c in win.palette_commands() if c.category == "Workspace").callback()
             self.assertTrue(win.send_open)
@@ -907,8 +942,7 @@ class TestDesignWorkspace(unittest.TestCase):
                 design.panel_rail_buttons[key].emit("clicked")
                 self.assertTrue(win.send_open)
                 self.assertTrue(design.dock.get_visible())
-        win._sending = False
-        win.lock_job_controls(False)
+        win.release_job()
         design.set_sidebar_visible(False)
         self.assertFalse(design.dock.get_visible())
 
@@ -923,8 +957,11 @@ class TestDesignWorkspace(unittest.TestCase):
         # A short window: the summary is pinned under the settings.
         short = self.make_window()
         short.set_default_size(830, 590)
-        short.present()
-        self.settle()
+        # GTK_A11Y=none has no AT context to query: observe what goes to GTK.
+        card = short.summary_card
+        with mock.patch.object(card, "update_property", wraps=card.update_property) as describe:
+            short.present()
+            self.settle()
         self.assertLess(short.send_view.get_height(), short.SHORT_SEND_TAB)
         self.assertEqual(short.summary_icon.state, 'ok')
         self.assertTrue(short.summary_title.get_visible(), 'the verdict stays in sight')
@@ -937,6 +974,7 @@ class TestDesignWorkspace(unittest.TestCase):
         # The lines left out are the tooltip's and the card's description.
         self.assertEqual(short.summary_hidden,
                          f'{short.summary_layout.get_label()}\n{short.summary_material.get_label()}')
+        describe.assert_called_with([gui.Gtk.AccessibleProperty.DESCRIPTION], [short.summary_hidden])
         tooltip = mock.Mock()
         self.assertTrue(short.summary_tooltip(short.summary_card, 0, 0, False, tooltip))
         tooltip.set_text.assert_called_once_with(short.summary_hidden)
@@ -946,7 +984,9 @@ class TestDesignWorkspace(unittest.TestCase):
         short.summary_note.set_label('The sheet is wider than this cutter can cut.')
         self.assertTrue(short.summary_note.get_visible())
         # A problem keeps every line: they say what to change.
-        short.summary_icon.set_state('problem')
+        with mock.patch.object(card, "update_property", wraps=card.update_property) as describe:
+            short.summary_icon.set_state('problem')
+        describe.assert_called_with([gui.Gtk.AccessibleProperty.DESCRIPTION], [""])
         self.assertTrue(all(line.get_visible() for line in short.summary_lines))
         self.assertEqual(short.summary_hidden, '')
         self.assertFalse(short.summary_tooltip(short.summary_card, 0, 0, False, tooltip))
@@ -3543,6 +3583,34 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertEqual(win.r_depth.get_text(), "Manual")
         self.assertGreaterEqual(win.r_depth.get_width_chars(), len(win.r_depth.get_text()))
         self.assertIsNone(win.job.settings.depth)
+
+    def test_sheet_preview_shows_calibration_start_offset_and_minimum_height(self):
+        import cairo
+        from io import StringIO
+        from cutline import verify
+
+        preview = self.make_window().preview
+        art = importer.load_svg(StringIO(DROP_SVG))  # 30 × 20 mm at (10, 10)
+        plan = job.build(imported=art, use_document_page=True, registration=False,
+                         offset_mm=(1, 2), start_offset_mm=(3, 5), min_start_y_mm=30)
+        self.assertFalse(plan.blocked)
+        cut = verify.decode(plan.stream).trimmed().path_bboxes()[0]
+        self.assertEqual((cut.x, cut.y), (14, 30))  # 10 + 1 calibration + 3 right; minimum sets the top
+        preview.set_job(plan)
+        image = cairo.ImageSurface(cairo.FORMAT_RGB24, 3200, 2400)
+        cr = cairo.Context(image)
+        preview.draw_sheet(cr, 3200, 2400)
+        image.flush()
+        data, stride = image.get_data(), image.get_stride()
+
+        def ink(x_mm, y_mm):
+            x, y = map(int, cr.user_to_device(x_mm, y_mm))
+            pos = y * stride + x * 4
+            return min(data[pos:pos + 3]) < 150
+
+        self.assertTrue(ink(cut.x, cut.y + cut.h / 2))
+        self.assertTrue(ink(cut.x + cut.w / 2, cut.y))
+        self.assertFalse(ink(25, 12))  # not also in the old, calibration-only position
 
     def test_send_preview_draws_the_mark_arms_with_flat_ends_as_printed(self):
         import cairo

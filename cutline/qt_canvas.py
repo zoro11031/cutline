@@ -695,15 +695,16 @@ class Preview(SheetView):
             draw_marks(scene, job.marks, ink=not image)
             crosshair(scene, *job.marks.origin_mm, "#ad561b", 2.2)
         if self.toolpath_view and self.toolpath is not None:
-            # The moves come from the stream, which already carries the calibration offset.
+            # The stream already carries the calibration and start shift.
             self.toolpath_item = ToolPathItem(self.toolpath, self.toolpath_color, self.toolpath_hidden, self.playback)
             scene.addItem(self.toolpath_item)
+        offset = job.preview_offset_mm
         for contour in () if self.toolpath_item else job.paths:
             weed = toolpath.is_weed_path(contour)
             item = draw_path(scene, contour, pen(bad if job.blocked else "#3477b8" if weed else good,
                                                  dashed=weed or (self.colorblind and bool(job.blocked))))
             if item:
-                item.setPos(*job.offset_mm)
+                item.setPos(*offset)
         if image and job.registration and self.report:
             for found in self.report.marks:
                 credible = found.is_credible and (found.error_mm or 0) <= 0.5

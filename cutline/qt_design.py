@@ -2118,7 +2118,7 @@ class Design(QWidget):
         visible = bool(visible)
         if not visible and self.keep_dock():
             self.message("The cutter is running: Pause Cut and Cancel Cut are in the Send tab, so the dock stays open.")
-            return
+            return False
         if not visible and self.sidebar.isVisible():
             sizes = self.panes.sizes()
             if len(sizes) == 2 and sizes[1] >= 220:
@@ -2130,6 +2130,7 @@ class Design(QWidget):
             self._apply_default_sidebar_split()
         if persist:
             self._persist_ui(sidebar_collapsed=not visible)
+        return True
 
     def set_unit(self, unit: str, *, persist=True):
         if unit not in ("mm", "in"):
@@ -4201,9 +4202,10 @@ class Design(QWidget):
 
     def toggle_panels(self):
         show = self.tool_scroll.isHidden()
+        if not self.set_sidebar_visible(show, persist=False):
+            return
         for panel in (self.tool_scroll, self.tool, self.commands, self.panel_rail):
             panel.setVisible(show)
-        self.set_sidebar_visible(show, persist=False)
         self.canvas.setFocus()
 
     def rotate_page(self, clockwise):

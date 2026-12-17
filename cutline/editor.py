@@ -590,11 +590,12 @@ class DesignWorkspace:
     def set_sidebar_visible(self, visible, *, persist=True):
         if not visible and self.keep_dock():
             self.show_message('The cutter is running: Pause Cut and Cancel Cut are in the Send tab, so the dock stays open.')
-            return
+            return False
         self._sidebar_open = bool(visible)
         self.dock.set_visible(self._sidebar_open)
         if persist:
             self._persist_ui(sidebar_collapsed=not self._sidebar_open)
+        return True
 
     SEND = 'send'
 
@@ -2164,9 +2165,10 @@ class DesignWorkspace:
 
     def toggle_panels(self):
         show = not self.tool.get_visible()
+        if not self.set_sidebar_visible(show, persist=False):
+            return
         for panel in (self.tool, self.rail_divider, self.commands, self.panel_rail_divider, self.panel_rail):
             panel.set_visible(show)
-        self.set_sidebar_visible(show, persist=False)
         self.canvas.grab_focus()
 
     def show_message(self, text, *, level='info', kind=''):

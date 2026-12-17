@@ -450,7 +450,7 @@ class Window(QMainWindow):
         design.on_exported = self.open_exported_bundle
         # One Open…: with Send on view, designs go to Design, cut files to Send, PDFs and ZIPs to the printed sheet.
         design.open_for_send = self.open_any
-        design.keep_dock = self.settings_locked
+        design.keep_dock = lambda: self.cut_control is not None
         self.menu_bar = design.menu_bar
         self.build_menus()
         design.dock.set_send(self.send_view)
@@ -2525,8 +2525,6 @@ class Window(QMainWindow):
 
     def update_enabled_fields(self):
         active = self.settings_locked()
-        if active and self.design is not None and self.design.sidebar_holder.isHidden():
-            self.design.set_sidebar_visible(True, persist=False)   # Pause Cut and Cancel Cut are in it
         self.detected.setEnabled(not active and not self.checking_status)
         self.tool_picker.setEnabled(not active and not self.checking_status and bool(self.connection()[1]))
         for field in (self.kerf_field, self.kerf_join, self.kerf_limit, *self.blade_kerf_fields.values(),
@@ -2951,6 +2949,8 @@ class Window(QMainWindow):
         for control_button in (self.pause_cut, self.cancel_cut):
             control_button.setVisible(control is not None)
         if control is not None:
+            if self.design is not None and self.design.sidebar_holder.isHidden():
+                self.design.set_sidebar_visible(True, persist=False)
             pause_text, pause_enabled, cancel_text, cancel_enabled = control.buttons
             self.pause_cut.setText(pause_text)
             self.pause_cut.setEnabled(pause_enabled)
