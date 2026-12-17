@@ -86,7 +86,7 @@ Silhouette Card Maker is credited for its layouts and guides.
 
 ## Releases
 
-Build release packages in CI. Publish the AppImage, Flatpak, noarch RPM, and Windows
+Build release packages in CI. Publish the AppImage, Flatpak, x86_64 RPM, and Windows
 installer, plus `SHA256SUMS`. Keep the Arch recipe in the repo. Pin
 downloaded runtimes and dependencies by version and SHA-256.
 

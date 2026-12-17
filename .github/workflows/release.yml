@@ -141,14 +141,14 @@ jobs:
           path: out/packages/Cutline-*-x86_64.flatpak
 
   rpm:
-    # Build the noarch RPM from packaging/cutline.spec on current Fedora.
+    # Build the x86_64 RPM from packaging/cutline.spec on current Fedora; it compiles the native core.
     needs: reuse
     if: needs.reuse.outputs.run_id == ''
     runs-on: ubuntu-24.04
     container: fedora:latest
     steps:
       - name: Install build tools
-        run: dnf -y install git rpm-build python3
+        run: dnf -y install git rpm-build python3 cargo rust
       - uses: actions/checkout@v7
       - name: Build the RPM
         run: |
@@ -160,15 +160,15 @@ jobs:
           git archive --prefix="cutline-$version/" -o "out/rpmbuild/SOURCES/cutline-$version.tar.gz" HEAD
           # An empty dist tag keeps the file name the same on every Fedora release.
           rpmbuild -bb --define "_topdir $PWD/out/rpmbuild" --define 'dist %{nil}' packaging/cutline.spec
-          mv "out/rpmbuild/RPMS/noarch/cutline-$version-1.noarch.rpm" out/packages/
+          mv "out/rpmbuild/RPMS/x86_64/cutline-$version-1.x86_64.rpm" out/packages/
       - name: Install the RPM and run a dry-run cut
         run: |
-          dnf -y install out/packages/cutline-*.noarch.rpm
+          dnf -y install out/packages/cutline-*.x86_64.rpm
           cd /tmp && cutline cut --dry-run
       - uses: actions/upload-artifact@v7
         with:
           name: rpm
-          path: out/packages/cutline-*-1.noarch.rpm
+          path: out/packages/cutline-*-1.x86_64.rpm
           if-no-files-found: error
 
   windows-native:
@@ -321,7 +321,7 @@ jobs:
         run: |
           version=${GITHUB_REF_NAME#v}
           for package in "Cutline-$version-x86_64.AppImage" "Cutline-$version-x86_64.flatpak" \
-              "Cutline-$version-Windows-x86_64-Setup.exe" "cutline-$version-1.noarch.rpm"; do
+              "Cutline-$version-Windows-x86_64-Setup.exe" "cutline-$version-1.x86_64.rpm"; do
             test -f "dist/$package" || { echo "Missing dist/$package"; ls dist; exit 1; }
           done
           test "$(ls dist | wc -l)" -eq 4 || { echo "Unexpected files:"; ls dist; exit 1; }

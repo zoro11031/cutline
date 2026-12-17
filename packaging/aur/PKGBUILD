@@ -6,7 +6,7 @@ pkgrel=1
 pkgdesc='Design, print and cut with Silhouette cutters'
 replaces=('silhouette-control-center')
 conflicts=('silhouette-control-center')
-arch=('any')
+arch=('x86_64' 'aarch64')
 url='https://github.com/zoro11031/cutline'
 license=('LicenseRef-Unknown')
 depends=('python>=3.10' 'pyside6>=6.4' 'python-pillow' 'poppler' 'geos>=3.10' 'pango')
@@ -19,10 +19,15 @@ optdepends=('python-gobject: GTK fallback frontend'
             'python-bleak: Bluetooth LE cutter transport'
             'bluez: system Bluetooth service'
             'python-rich: formatted terminal output')
-makedepends=('python')
+makedepends=('python' 'cargo')
 options=('!debug')
 source=("$pkgname-$pkgver.tar.gz::$url/releases/download/v$pkgver/$pkgname-$pkgver.tar.gz")
 sha256sums=('@SOURCE_SHA256@')
+
+build() {
+  cd "$pkgname-$pkgver"
+  ./tools/build-native.sh
+}
 
 check() {
   cd "$pkgname-$pkgver"
