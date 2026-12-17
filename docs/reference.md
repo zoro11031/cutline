@@ -9,7 +9,7 @@ the same names, arranged for GNOME.
 
 ## Contents
 
-1. [Workspaces and menus](#1-workspaces-and-menus)
+1. [The dock and menus](#1-the-dock-and-menus)
 2. [Design](#2-design)
 3. [Send](#3-send)
 4. [Materials](#4-materials)
@@ -17,21 +17,21 @@ the same names, arranged for GNOME.
 6. [Files and folders](#6-files-and-folders)
 7. [Debug reports](#7-debug-reports)
 
-## 1. Workspaces and menus
+## 1. The dock and menus
 
-Cutline has two workspaces. The buttons at the top right switch between them.
+The top of the right dock has three tabs: **Properties**, **Layers** and **Send**.
 
-- **Design** (Ctrl+Alt+D) is for drawing and editing: shapes, text, images,
-  layers, and the page with its registration marks.
-- **Send** (Ctrl+F2) is for cutting: the card layout or opened cut file, the
-  printed sheet, the cutter, and the cut settings.
+- **Properties** and **Layers** show the design canvas. Ctrl+Alt+D returns
+  from Send to the last of these tabs you used.
+- **Send** (Ctrl+F2) fills the dock with cut settings and shows the sheet
+  preview over the canvas. Cutline opens on this tab.
 
-A design made in Design goes to Send with **Review in Send**. A cut file
-opened in Send goes to Design with **Edit in Design**.
+To review your design before cutting, choose **Send** or **Review in Send**.
+To edit a cut file opened in Send, choose **Edit in Design**.
 
-The **Cutter** menu is the same in both workspaces. It holds every command
-that moves the cutter or reads from it: Refresh Cutters, Check Status, Scan
-for Cutters, Dial In a Material…, Corner Test Cut… and Calibrate Cutter….
+The **Cutter** menu is available from any tab. Its commands open **Send**
+first: Refresh Cutters, Check Status, Scan for Cutters, Dial In a Material…,
+Corner Test Cut… and Calibrate Cutter….
 None of these has a keyboard shortcut.
 
 The **Help** menu has:
@@ -39,10 +39,10 @@ The **Help** menu has:
 | Item | What it does |
 |---|---|
 | Setup Guide | Lists the steps of a first cut (what to cut, cutter, material, printed sheet, registration marks), shows which are done, and has a button for the next one. |
-| Glossary | Defines every setting, arranged by workspace, page and group, with a search box. |
+| Glossary | Lists settings by page and group, with definitions and a search box. |
 | Troubleshoot a Cut… | Lists common cut problems with steps to fix each. See [When something goes wrong](manual.md#9-when-something-goes-wrong). |
 | Save Debug Log… | Saves a report of recent USB, Bluetooth and send events. |
-| Save Cutter Commands… | Saves the commands the current job would send (Send only). |
+| Save Cutter Commands… | Saves the cutter commands for the current job. |
 | USB Access… | Installs the Linux USB permission rule (Linux only). |
 | Check for Updates… | Checks for and installs a new version (Windows only). |
 
@@ -51,8 +51,9 @@ The **Help** menu has:
 ![Design with the eight-card sheet and one card selected](../screenshots/design-workspace.png)
 
 Design has a menu bar, a toolbar with the selection's position and size, a
-tool strip on the left, the canvas in the middle, and panels on the right:
-**Properties** at the top and **Layers** below it. **F9** hides and shows the
+tool strip on the left, the canvas in the middle, and the dock on the right.
+Below **Properties** or **Layers**, a second row of tabs opens panels such
+as **Page**, **Transform** and **Replicate**. **F9** hides and shows the
 panels. The bar at the bottom shows hints for the current tool, the page
 size, the number of paths and how many are selected, Snap and Grid switches,
 the unit, and the zoom.
@@ -164,8 +165,6 @@ entered amounts.
 - **Shadow**: an offset copy in one color, printed under the object. A shadow
   is never cut.
 
-With nothing selected, Properties has a **Page Setup…** button.
-
 ### Layers
 
 ![Layer Options for a kiss-cut layer](../screenshots/design-layers.png)
@@ -259,7 +258,8 @@ positions are drawn dashed before **Nest** is applied.
 
 ### Page Setup
 
-**File → Page Setup…** sets:
+**File → Page Setup…** (Ctrl+F1) selects the **Page** tab in the lower part
+of the dock. Use it to set:
 
 - **Size** and **Orientation** of the page, or a custom width and height.
   **Rotate objects with page** turns the design with the page.
@@ -324,9 +324,9 @@ it in Send's **Printed Sheet** at once. Print the `print.pdf` inside it at
 
 ![Send with the eight-card layout ready to cut](../screenshots/send-workspace.png)
 
-Send has the sheet preview on the left and its settings on the right, in
-three steps: **Layout**, **Printed Sheet** and **Cut Job**. Select a step
-to edit it. The one-line summaries stay visible above the settings.
+The **Send** tab has three steps: **Layout**, **Printed Sheet** and
+**Cut Job**. Select a step to edit it. The one-line summaries stay visible
+above the settings.
 **View → Send** has shortcuts for the steps (Ctrl+1 to Ctrl+3) and items
 that open **Cut Settings** and **More Cut Options**. To find a command
 or choose a material by name, use **Edit → Command Palette…** (Ctrl+Alt+K).
@@ -334,18 +334,18 @@ or choose a material by name, use **Edit → Command Palette…** (Ctrl+Alt+K).
 ### The sheet preview
 
 The preview shows the sheet as it will be cut, with the arrow marking the
-edge that goes into the cutter first. Above it are **Tool Path**, the preview
-mode, and the zoom controls (Ctrl+=, Ctrl+-, Ctrl+0 to fit).
+edge that goes into the cutter first. Use Ctrl+= and Ctrl+- to zoom, or
+**View → Send → Fit Preview** to fit the sheet.
 
-The preview mode is **Cut paths**, **Print PDF** or **Overlay**. Overlay shows
-the cut lines over the printed artwork, which is the quickest check that the
-cut file and the PDF belong together.
+At the top of **Send**, **Tool Path** shows the cutting sequence and
+**Options** offers **Colorblind mode** and **Job details**. With a print PDF
+open, choose **Cut paths**, **Print PDF** or **Overlay** below these controls.
+Overlay shows the cut lines over the printed artwork so you can check that
+the cut file and PDF belong together.
 
-**Preview Options** has **Colorblind mode** and **Job details**.
-
-Under the preview, the status area says whether the layout passed its checks,
-and lists the sheet size, material, passes, any card to cover during the scan,
-and the number of paths checked.
+The summary near the bottom of **Send** says whether the layout passed its
+checks and lists the sheet size, material, passes, any card to cover during
+the scan, and the number of paths checked.
 
 #### Tool Path
 
@@ -514,8 +514,8 @@ sheet, and a sheet does not always lie there.
   Raise the second when cuts start too high. A value below 0 moves the cuts
   left or up.
 - Minimum start height is the least distance from the top at which a job may
-  start. A job whose first cut would be above it is moved down, whole, until
-  that cut is there; a job that already starts lower is left alone. The offset
+  start. Cutline moves the whole job down until its topmost outline clears
+  the minimum. A job already below it stays where it is. The offset
   is applied first, and 0 turns the minimum off. This moves the job within its
   sheet, so a job it would push past the end of the sheet is not sent: lower
   the minimum or move the design up. The height is measured on the shapes'
@@ -523,21 +523,24 @@ sheet, and a sheet does not always lie there.
   millimeter above it.
 - A numbered test spot in Dial In a Material and a Corner Test Cut keep
   their place beside what else is on the sheet, or two spots would land on
-  each other and the corner test on its job. A spot takes the offset and is refused
-  where it would start above the minimum; a corner test is moved exactly as
-  the job it is cut into was, and looks for a corner that is still on the
-  sheet and not above the minimum.
+  each other and the corner test on its job. On an unmarked sheet, Dial In
+  skips fresh spots above the minimum or shifted outside the cutting area.
+  The picker shows spots on the sheet; the scrap prompt gives their position
+  on the mat. Once you cut a spot, the sheet keeps its offset until you start
+  a new sheet. Raising the minimum can still prevent a repeat. A corner test
+  moves with its job and needs a clear corner at or below the minimum.
 
 The three values are saved with Cutline's settings, one set for whichever
 cutter is selected: every cut without a mark scan uses them, test cuts, the
 material test and the calibration distance lines included, and each says how
 far it was moved. A cut that scans marks is measured from the marks and takes
-none of them. They are shown whether or not Scan for printed marks is on,
-because with it on they still move the test cuts and the calibration
-distance lines. A job
-moved above or left of the cutter's corner, or past the far edge of the mat
-or of the cutter, is not sent. The sheet preview shows the design on its
-sheet and does not move; Tool Path draws the cuts where the cutter is sent.
+none of them. If any value is nonzero, the job warns that it is ignored.
+The controls stay visible because unmarked test cuts and calibration lines
+still use them. Cutline refuses a move above or left of the cutter’s origin
+or past the far edge of the mat or cutter.
+
+Sheet Preview moves the cut outlines, not the page or printed artwork.
+Tool Path shows the moves decoded from the cutter commands.
 None of this has been cut yet; try it on scrap.
 
 ### More Cut Options

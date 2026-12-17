@@ -190,8 +190,11 @@ bytes are checked, but no cutter has done them yet:
   top the Cameo 5 Alpha's unregistered cuts start, which is the value to
   enter; the cut window sent to a Portrait, Portrait 2, Cameo or Cameo 2
   (`Z`, the sheet's far corner plus the offset), which is this change's own
-  reasoning and not a captured sequence; and the sheet preview, which draws
-  the design on its sheet and does not show the move.
+  reasoning and not a captured sequence. On 2026-12-17, offline checks
+  compared the shifted sheet preview in Qt and GTK with decoded cuts,
+  checked Dial In spot selection against the minimum, and exercised the
+  end-of-sheet refusal before rounding to cutter units. These checks do
+  not establish where the blade lands.
 - **Separate registration-mark insets** (2026-12-08): the marks, the scan window
   and the verifier follow each side's inset in decoded jobs and proofs, but no
   sheet with separate insets has been printed, scanned or cut.

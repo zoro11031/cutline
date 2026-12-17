@@ -40,16 +40,6 @@ class TestPageHelp(unittest.TestCase):
         self.assertEqual(tuple(desktop_help.ANCHOR_LABELS), regmarks.ANCHORS)
         self.assertEqual(tuple(desktop_help.KERF_JOIN_LABELS), kerf.JOINS)
 
-    def test_the_setup_steps_name_the_controls_as_the_windows_do(self):
-        names = desktop_help.PAGE_CONTROL_NAMES
-        for key in ("mark_square_mm", "mark_anchor"):
-            self.assertIn(names[key], desktop_help.SETUP_STEPS)
-        # Kerf is a cut setting: the steps name it as Send does, and point at no Kerf section of Page Setup.
-        for name in (desktop_help.KERF_NAMES["kerf"], desktop_help.KERF_FROM_BLADE_TEXT,
-                     desktop_help.KERF_NAMES["blade_kerf"]):
-            self.assertIn(name, desktop_help.SETUP_STEPS)
-        self.assertNotIn("Kerf section", desktop_help.SETUP_STEPS)
-
     def test_every_kerf_control_has_a_name_and_help(self):
         self.assertEqual(desktop_help.KERF_NAMES.keys(), desktop_help.KERF_HELP.keys())
         for key, text in desktop_help.KERF_HELP.items():

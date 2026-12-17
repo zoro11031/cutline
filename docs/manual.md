@@ -16,7 +16,7 @@ control.
 2. [What you need](#2-what-you-need)
 3. [Install Cutline](#3-install-cutline)
 4. [Connect the cutter](#4-connect-the-cutter)
-5. [The two workspaces](#5-the-two-workspaces)
+5. [Design and the Send tab](#5-design-and-the-send-tab)
 6. [Cut a sheet of cards](#6-cut-a-sheet-of-cards)
 7. [Find the right settings for your paper](#7-find-the-right-settings-for-your-paper)
 8. [Make your own design](#8-make-your-own-design)
@@ -73,8 +73,9 @@ Other ways to install, such as RPM and Arch packages, are in
 
 ## 4. Connect the cutter
 
-**USB.** Plug the cutter in and turn it on. Cutline finds it and shows it in **Selected cutter**, on the **Cut Job** page of the
-Send workspace. If it does not appear, choose **Cutter → Refresh Cutters**.
+**USB.** Plug the cutter in and turn it on. On the **Send** tab, choose
+**Cut Job** and look under **Selected cutter**. If the cutter does not
+appear, choose **Cutter → Refresh Cutters**.
 
 **Bluetooth (Linux).** Turn on the cutter's Bluetooth and choose **Cutter →
 Scan for Cutters**. The search takes about 13 seconds. Pick the cutter in
@@ -87,19 +88,19 @@ choose **Cutter → Refresh Cutters**.
 To check the connection, choose **Cutter → Check Status**. It reads the
 cutter's state and which tools are loaded, and does not move anything.
 
-## 5. The two workspaces
+## 5. Design and the Send tab
 
-Cutline has two workspaces. Switch between them with the buttons at the top
-right.
+Cutline opens with **Send** selected in the dock on the right. The sheet
+preview covers the drawing canvas. To draw or edit, choose **Properties**
+or **Layers** beside **Send**. The preview disappears and the design panels
+return below those tabs.
 
-- **Design** is for drawing: shapes, text, images and layers.
-- **Send** is for cutting: the layout, the printed sheet, the cutter and the
-  cut settings.
+Choose **Send** again to review the design before cutting. This does not
+start the cutter.
 
 ![Send with the eight-card layout ready to cut](../screenshots/send-workspace.png)
 
-Send has a preview of the sheet on the left and three pages of settings on
-the right:
+In **Send**, choose one of three pages of settings:
 
 - **Layout**: what to cut, the sheet size and the card size.
 - **Printed Sheet**: the PDF you printed.
@@ -137,8 +138,8 @@ If you print on both sides, the marks are on the front only.
    PDF you printed.
 4. Choose **Check PDF Marks**. Cutline measures the marks in the PDF and says
    whether they match the layout.
-5. Set the preview above the sheet to **Overlay**. The cut lines appear on
-   top of the printed cards. Each cut line should sit on its card.
+5. Set the preview mode at the top of **Send** to **Overlay**. The cut lines
+   appear on top of the printed cards. Each cut line should sit on its card.
 
 ![A printed sheet checked against the layout](../screenshots/sheet-alignment.png)
 
@@ -167,7 +168,7 @@ If you print on both sides, the marks are on the front only.
 3. To stop, choose **Pause Cut** or **Cancel Cut**.
 4. When the cutter has finished, unload the mat and peel the cards off.
 
-Before any job is sent, Cutline checks it. The area under the preview says
+Before any job is sent, Cutline checks it. The summary in **Send** says
 **Layout checked** when every check passed. If a check fails, the job is not
 sent, and the message names the problem.
 
@@ -227,7 +228,8 @@ These tips come from other users. They were not measured with Cutline.
 
 ![Design with the eight-card sheet and one card selected](../screenshots/design-workspace.png)
 
-Open **Design** to draw your own shapes or change a layout.
+Choose **Properties** or **Layers** to draw your own shapes. To change a
+layout from **Send**, choose **Layout → Edit in Design**.
 
 ### Draw and edit
 
