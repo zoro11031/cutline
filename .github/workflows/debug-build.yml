@@ -22,8 +22,10 @@ jobs:
         run: |
           pacman -Syu --noconfirm --needed git python pyside6 python-gobject python-cairo \
             python-pillow python-pyusb gtk4 libadwaita geos poppler librsvg ttf-dejavu \
-            xorg-server-xvfb
+            xorg-server-xvfb rust
       - uses: actions/checkout@v7
+      - name: Test the Rust native core
+        run: cargo test --manifest-path rust/cutline_core/Cargo.toml
       - name: Run the offline tests
         env:
           QT_QPA_PLATFORM: offscreen
@@ -42,8 +44,10 @@ jobs:
           pacman -S --noconfirm --needed licenses git curl \
             python pyside6 qt6-svg python-gobject python-cairo python-pillow python-pyusb \
             gtk4 libadwaita pango cairo geos libusb poppler librsvg \
-            squashfs-tools desktop-file-utils glib2 ttf-dejavu
+            squashfs-tools desktop-file-utils glib2 ttf-dejavu rust
       - uses: actions/checkout@v7
+      - name: Build the Rust native core
+        run: ./tools/build-native.sh
       - name: Build Debug AppImage
         run: |
           curl -fsSL -o runtime-x86_64 "$APPIMAGE_RUNTIME_URL"
@@ -61,11 +65,29 @@ jobs:
           name: cutline-debug-linux
           path: out/packages/Cutline-*-debug-x86_64.AppImage
 
-  windows-debug:
+  windows-debug-native:
     needs: tests
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build cutline_core.dll
+        shell: pwsh
+        run: cargo build --release --manifest-path rust/cutline_core/Cargo.toml
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-debug-native-dll
+          path: rust/cutline_core/target/release/cutline_core.dll
+          if-no-files-found: error
+
+  windows-debug:
+    needs: windows-debug-native
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: windows-debug-native-dll
+          path: cutline
       - name: Install NSIS
         run: sudo apt-get update && sudo apt-get install -y nsis zstd libglib2.0-bin librsvg2-bin python3-pil
       - name: Build Debug Windows installer

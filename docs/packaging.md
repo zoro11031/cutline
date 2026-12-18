@@ -8,8 +8,9 @@ reinstalling or switching package type keeps them.
 
 ## Installing from a checkout
 
-`packaging/install.sh` installs the `cutline` command, the launcher entry and
-the icons for the current user, and `packaging/install.sh --uninstall`
+`packaging/install.sh` builds the native core with `tools/build-native.sh`
+(this needs Rust's `cargo`), then installs the `cutline` command, the launcher
+entry and the icons for the current user, and `packaging/install.sh --uninstall`
 removes them. The launcher file, the icon and the GTK application id must all
 be named `io.github.zoro11031.Cutline`, or the desktop shows a generic icon
 for the window.

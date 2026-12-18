@@ -22,6 +22,7 @@ import os
 import pathlib
 import sys
 
+from . import _native
 from . import (actions, bluetooth, config, debug_log, geometry, graphtec, job as job_mod, layout_presets,
                presets, regmarks, template, testcut, tooling, toolpath, transport, verify)
 
@@ -1899,6 +1900,11 @@ def main(argv=None):
 
     args = p.parse_args(argv)
     debug_log.configure(debug=args.debug, log_file=args.log_file, to_stderr=args.debug)
+    try:
+        _native.require()
+    except _native.NativeMissing as error:
+        print(f"cutline: {error}", file=sys.stderr)
+        return 1
     if not getattr(args, "func", None):
         # The launcher can also be called from an SSH session or a TTY.
         import os

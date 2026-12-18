@@ -53,7 +53,16 @@ if [ "$1" = "--uninstall" ]; then
     exit 0
 fi
 
-# 1. the command
+# 1. the native core, which Cutline needs to run
+if command -v cargo >/dev/null 2>&1; then
+    "${HERE}/tools/build-native.sh"
+    say "library   ${HERE}/cutline/libcutline_core.so"
+else
+    say "ERROR: cargo is not installed. Install Rust, then run this script again."
+    exit 1
+fi
+
+# 2. the command
 mkdir -p "${BIN}"
 ln -sf "${HERE}/bin/cutline" "${BIN}/cutline"
 say "command   ${BIN}/cutline"
@@ -63,13 +72,13 @@ case ":${PATH}:" in
     *) say "WARNING: ${BIN} is not on your PATH; add it to your shell rc" ;;
 esac
 
-# 2. the scalable icon
+# 3. the scalable icon
 mkdir -p "${ICONS}/scalable/apps"
 cp "${HERE}/share/icons/cutline.svg" \
    "${ICONS}/scalable/apps/${APP_ID}.svg"
 say "icon      ${ICONS}/scalable/apps/${APP_ID}.svg"
 
-# 3. raster icons, if anything here can make them
+# 4. raster icons, if anything here can make them
 RASTER=""
 if command -v rsvg-convert >/dev/null 2>&1; then
     RASTER="rsvg-convert"
@@ -96,7 +105,7 @@ else
     say "      Some panels want a raster and will show a placeholder."
 fi
 
-# 4. the launcher entry, with an absolute Exec so it works off PATH too
+# 5. the launcher entry, with an absolute Exec so it works off PATH too
 mkdir -p "${APPS}"
 sed "s|^Exec=.*|Exec=${HERE}/bin/cutline gui|" \
     "${HERE}/share/cutline.desktop" > "${APPS}/${APP_ID}.desktop"
@@ -113,7 +122,7 @@ fi
 update-desktop-database "${APPS}" 2>/dev/null || true
 gtk-update-icon-cache -qtf "${ICONS}" 2>/dev/null || true
 
-# 5. say whether the three names actually agree, rather than assuming
+# 6. say whether the three names actually agree, rather than assuming
 GUI_ID=$(sed -n 's/^APP_ID *= *"\(.*\)"/\1/p' "${HERE}/cutline/gui.py")
 WM=$(sed -n 's/^StartupWMClass=//p' "${APPS}/${APP_ID}.desktop")
 echo

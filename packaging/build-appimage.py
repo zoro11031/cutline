@@ -68,6 +68,8 @@ def main():
     parser.add_argument('--debug', action='store_true',
                         help='build a debug AppImage that writes verbose troubleshooting logs automatically')
     args = parser.parse_args()
+    if not (ROOT / 'cutline/libcutline_core.so').is_file():
+        raise SystemExit('cutline/libcutline_core.so is missing. Run tools/build-native.sh first.')
     if platform.machine() != 'x86_64':
         parser.error('this builder currently supports x86_64 only')
     runtime = args.runtime.resolve()
