@@ -90,6 +90,9 @@ def _handle(data, offset, limit):
     return _vector(data, offset + 1, limit), offset + 9
 
 
+MAX_VERTICES = 1_000_000   # as importer.MAX_IMPORT_POINTS: each vertex is at least one cut point
+
+
 _POINT_FLAG = struct.Struct("<ffB").unpack_from
 _PAIR = struct.Struct("<ff").unpack_from
 _new = object.__new__
@@ -104,7 +107,8 @@ def _finite_pair(data, offset):
     return _finite(_PAIR(data, offset))
 
 
-def _subpaths(data, offset, end, name, style=("", "")):
+def _subpaths(data, offset, end, name, style=("", ""), budget=None):
+    """`budget` is a one-item list of vertices still allowed, shared by one document's outlines."""
     if end - offset < 4:
         raise Studio3Error("Truncated Studio3 outline.")
     subpaths = _integer(data, offset, signed=True) + 1
@@ -121,6 +125,10 @@ def _subpaths(data, offset, end, name, style=("", "")):
         if (closed not in (0, 1) or stop > end
                 or stop < offset or not 0 <= count <= (stop - offset) // 10):
             raise Studio3Error("Invalid Studio3 subpath.")
+        if budget is not None:
+            budget[0] -= count
+            if budget[0] < 0:
+                raise Studio3Error(f"The Studio3 document has more than {MAX_VERTICES:,} points.")
         vertices = []
         for _ in range(count):
             if offset + 26 <= stop:
@@ -269,6 +277,7 @@ def load_vectors(data, shapes=None):
     # Child blocks can be inside properties or between raw values. Scan block
     # markers and deduplicate by the page-space block, which has one record tail.
     outlines, frames = {}, set()
+    budget = [MAX_VERTICES]
     for marker, shape, key in scan_shapes(data) if shapes is None else shapes:
         (start, end), name, style, _ = shape
         # A placed image's record carries its frame as a path; Studio does not cut it.
@@ -276,7 +285,7 @@ def load_vectors(data, shapes=None):
             frames.add(start)
             outlines.pop(start, None)
         elif start not in outlines and start not in frames:
-            outlines[start] = tuple(_subpaths(data, start, end, name, style))
+            outlines[start] = tuple(_subpaths(data, start, end, name, style, budget))
     paths = tuple(path for start in sorted(outlines) for path in outlines[start])
     if not paths and not load_images(data, shapes):
         raise Studio3Error("No supported vector outlines found in the Studio3 document.")
