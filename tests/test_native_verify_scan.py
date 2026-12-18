@@ -201,6 +201,13 @@ def _random_stream(rng):
     return head + "".join(c + "\x03" for c in commands).encode("latin-1")
 
 
+def _outcome(function, *args):
+    try:
+        return function(*args)
+    except Exception as exc:  # noqa: BLE001
+        return type(exc)
+
+
 class PythonScanTests(unittest.TestCase):
     """The faster Python code must agree with the code it replaced."""
 
@@ -216,6 +223,22 @@ class PythonScanTests(unittest.TestCase):
                     verify._observed_motion_settings(commands)
                 continue
             self.assertEqual(verify._observed_motion_settings(commands), expected, stream)
+
+    def test_probes_edit_canonical_streams_as_the_command_list_does(self):
+        # An ETX before the first command makes a stream non-canonical, so the
+        # probes split it into a command list and rejoin it; on the canonical
+        # stream they edit the bytes in place. Both must give the same bytes.
+        rng = random.Random(2203)
+        streams = [job.build(**options).stream for _, options in _job_cases()]
+        streams += [_random_stream(rng) for _ in range(2000)]
+        probes = [corrupt for _, corrupt in verify.PROBES + verify.IMPORTED_PROBES]
+        for stream in streams:
+            head, body = verify._head_body(stream)
+            listed = head + b"\x03" + body
+            self.assertEqual(verify._split(stream), verify._split(listed))
+            for corrupt in probes:
+                self.assertEqual(_outcome(corrupt, stream), _outcome(corrupt, listed),
+                                 (corrupt, stream))
 
     def test_python_decode_and_verification_match_on_job_streams(self):
         for name, options in _job_cases():
