@@ -31,7 +31,9 @@ from __future__ import annotations
 import array
 import ctypes
 import dataclasses
+import functools
 from collections import defaultdict
+from itertools import chain
 import math
 import re
 import xml.etree.ElementTree as ET
@@ -196,6 +198,7 @@ def _matmul(a, b):
 IDENTITY = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
 
 
+@functools.lru_cache(maxsize=1024)
 def parse_transform(text: str | None):
     """An SVG `transform` attribute to an affine tuple."""
     if not text:
@@ -236,6 +239,7 @@ _TRANSFORM_ARGS = {"translate": (1, 2), "scale": (1, 2), "rotate": (1, 3),
                    "matrix": (6, 6), "skewX": (1, 1), "skewY": (1, 1)}
 
 
+@functools.lru_cache(maxsize=1024)
 def transform_is_read(text: str | None) -> bool:
     """True when parse_transform reads all of *text*: known functions with
     plain numbers in the counts SVG allows, and nothing left over."""
@@ -300,6 +304,9 @@ _NATIVE_SYNTAX_MESSAGES = {
 _UNFLATTENABLE = "geometry holds a value that cannot be flattened"
 
 
+_SEPARATOR_CONTROL = re.compile("[\x1c-\x1f]")
+
+
 def _ascii_path_text(text: str) -> bytes:
     """Path data as ASCII bytes with the same character offsets.
 
@@ -307,7 +314,7 @@ def _ascii_path_text(text: str) -> bytes:
     equivalents; any other non-ASCII character becomes '?', which no path
     grammar rule accepts.
     """
-    if text.isascii() and not any("\x1c" <= c <= "\x1f" for c in text):
+    if text.isascii() and _SEPARATOR_CONTROL.search(text) is None:
         return text.encode("ascii")
     out = []
     for c in text:
@@ -404,8 +411,13 @@ def _expand_bulges(pts, bulges, closed, tolerance):
 # SVG document
 # --------------------------------------------------------------------------
 
+@functools.lru_cache(maxsize=256)
+def _tag_name(tag: str) -> str:
+    return tag.split("}")[-1] if "}" in tag else tag
+
+
 def _tag(el) -> str:
-    return el.tag.split("}")[-1] if "}" in el.tag else el.tag
+    return _tag_name(el.tag)
 
 
 # SVG 1.1 / CSS Color Module Level 3 named colors plus paint keywords.
@@ -462,6 +474,7 @@ _NAMED = {
     "whitesmoke": "#f5f5f5", "yellow": "#ffff00", "yellowgreen": "#9acd32",
 }
 
+_HEX_DIGITS = re.compile(r"[0-9a-f]+")
 _RGB_CHAN = r"([-+]?(?:\d*\.\d+|\d+\.?)(?:%)?)"
 _RGB_RE = re.compile(
     rf"rgba?\(\s*{_RGB_CHAN}\s*[,\s]\s*{_RGB_CHAN}\s*[,\s]\s*{_RGB_CHAN}"
@@ -477,6 +490,7 @@ def _rgb_byte(token: str) -> int:
     return max(0, min(255, val))
 
 
+@functools.lru_cache(maxsize=1024)
 def normalize_color(value: str | None) -> str:
     """A stroke value to a comparable lower-case hex string.
 
@@ -491,7 +505,7 @@ def normalize_color(value: str | None) -> str:
     v = _NAMED.get(v, v)
     if v.startswith("#"):
         h = v[1:]
-        if re.fullmatch(r"[0-9a-f]+", h):
+        if _HEX_DIGITS.fullmatch(h):
             if len(h) == 3:
                 return "#" + "".join(c * 2 for c in h)
             if len(h) == 4:
@@ -511,12 +525,15 @@ def normalize_color(value: str | None) -> str:
     return v
 
 
+_USER_LENGTH = re.compile(r"(" + _NUM.pattern + r")\s*([a-z%]*)", re.I)
+
+
 def _user_length(value: str | None, default: float = 0.0, *, ref: float | None = None) -> float:
     """An SVG shape length attribute to user units."""
     if value is None or not value.strip():
         return default
     raw = value.strip()
-    m = re.fullmatch(r"(" + _NUM.pattern + r")\s*([a-z%]*)", raw, re.I)
+    m = _USER_LENGTH.fullmatch(raw)
     if not m:
         raise ImportError_(f"Unsupported SVG length {raw!r}.")
     number = float(m.group(1))
@@ -1056,7 +1073,8 @@ def load_svg(path, tolerance: float = CHORD_TOLERANCE_MM, *,
                     if visibility == "visible" else ())
         element = len(paths)        # one element's subpaths are one object: an inner one is its hole
         for sub, closed in subpaths:
-            pts = tuple(apply(mat, x, y) for x, y in sub)
+            ma, mb, mc, md, me, mf = mat
+            pts = tuple([(ma * x + mc * y + me, mb * x + md * y + mf) for x, y in sub])
             if len(pts) > 1:
                 if selected_bounds is not None:
                     x_min, y_min = map(min, zip(*pts))
@@ -1119,7 +1137,7 @@ def load_svg(path, tolerance: float = CHORD_TOLERANCE_MM, *,
             "from attributes and simple style rules only")
     if not paths:
         raise ImportError_("no cuttable geometry found in this SVG")
-    if not all(math.isfinite(v) for path in paths for point in path.points for v in point):
+    if not all(all(map(math.isfinite, chain.from_iterable(path.points))) for path in paths):
         raise ImportError_("the SVG has coordinates that are not finite numbers")
 
     return Imported(tuple(paths), w_mm or 0.0, h_mm or 0.0, str(path), note,
@@ -1133,11 +1151,10 @@ def load_svg(path, tolerance: float = CHORD_TOLERANCE_MM, *,
 
 def _dxf_pairs(text: str):
     lines = text.splitlines()
-    for i in range(0, len(lines) - 1, 2):
-        code = lines[i].strip()
-        if not code.lstrip("-").isdigit():
-            continue
-        yield int(code), lines[i + 1].strip()
+    for code, value in zip(lines[0::2], lines[1::2]):
+        code = code.strip()
+        if code.lstrip("-").isdigit():
+            yield int(code), value.strip()
 
 
 # $INSUNITS length codes from the DXF header reference, in millimeters.
@@ -1279,8 +1296,9 @@ def load_dxf(path, tolerance: float = CHORD_TOLERANCE_MM) -> Imported:
                        5: "#0000ff", 6: "#ff00ff"}
             color = (f"#{int(true_color):06x}" if 0 <= true_color <= 0xffffff
                       else primary.get(aci, f"aci {aci}" if 0 < aci < 256 else ""))
-            paths[first:] = [dataclasses.replace(
-                path, layer=(layer,), label=f"{path.label}|{color}" if color else path.label)
+            paths[first:] = [CutPath(
+                path.points, path.closed, f"{path.label}|{color}" if color else path.label,
+                path.fill, (layer,), path.shape, path.kerf)
                 for path in paths[first:]]
         entity, data, ordered, verts, poly_closed, in_polyline = None, {}, [], [], False, False
 
@@ -1358,7 +1376,8 @@ def load_dxf(path, tolerance: float = CHORD_TOLERANCE_MM) -> Imported:
             "drawing is positioned from its own extent; check the placement "
             "against the marks before cutting")
     flipped = tuple(
-        dataclasses.replace(p, points=tuple((x * scale, (top - y) * scale) for x, y in p.points))
+        CutPath(tuple([(x * scale, (top - y) * scale) for x, y in p.points]),
+                p.closed, p.label, p.fill, p.layer, p.shape, p.kerf)
         for p in paths)
     xs = [x for p in flipped for x, _y in p.points]
     ys2 = [y for p in flipped for _x, y in p.points]
@@ -1380,7 +1399,8 @@ def load_studio3(path, tolerance: float = CHORD_TOLERANCE_MM, data: bytes | None
 
     data = Path(path).read_bytes() if data is None else data
     try:
-        page, outlines = studio3_paths.load_vectors(data)
+        shapes = studio3_paths.scan_shapes(data)
+        page, outlines = studio3_paths.load_vectors(data, shapes)
     except studio3.Studio3Error as exc:
         raise ImportError_(str(exc)) from exc
     marks = mark_error = None
@@ -1416,7 +1436,7 @@ def load_studio3(path, tolerance: float = CHORD_TOLERANCE_MM, data: bytes | None
             name = outline.name.replace("|", "/") or f"Path {len(paths) + 1}"
             paths.append(CutPath(tuple(points), outline.closed,
                                  f"{name}|{outline.stroke}" if outline.stroke else name, fill=outline.fill))
-    images = studio3_paths.load_images(data)
+    images = studio3_paths.load_images(data, shapes)
     if not paths and not images:
         raise ImportError_("The Studio3 document has no usable vector paths.")
     warnings = ["Studio3 imports stored outlines. Verify which lines should cut. "

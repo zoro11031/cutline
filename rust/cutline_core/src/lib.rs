@@ -9,6 +9,7 @@ pub mod preview;
 pub mod raster;
 pub mod sheet;
 pub mod studio3_order;
+pub mod studio3_scan;
 pub mod svgpath;
 pub mod toolpath;
 pub mod trace;

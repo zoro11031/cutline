@@ -8,6 +8,7 @@ handles relative to their point. page = (width_mm, height_mm).
 Studio reads the f32 values stored in the file, so every input is first rounded to f32.
 """
 import array
+import itertools
 import ctypes
 import math
 import struct
@@ -30,16 +31,65 @@ def cu(v):
     return math.floor(f32(f32(v) * UNITS) + 0.5)
 
 
+def f32s(values):
+    """f32 of each value, in one pass. A finite value that overflows f32 raises OverflowError as f32 does."""
+    out = array.array('f', values).tolist()
+    if INF in out or -INF in out:
+        return [f32(v) for v in values]
+    return out
+
+
+INF = float('inf')
+
+
+def cus(values):
+    """cu of each value, in one pass."""
+    return [math.floor(v + 0.5) for v in f32s([v * UNITS for v in f32s(values)])]
+
+
+class Quantized(list):
+    """Shapes already rounded to f32 by _q; _q returns them as they are."""
+
+
 def _q(shapes):
-    out = []
+    if type(shapes) is Quantized:
+        return shapes
+    # Pass 1 lists every coordinate of every subpath (anchors first, then handle tips); one batch rounds them.
+    flat, plan = [], []
+    for shape in shapes:
+        for closed, verts in shape:
+            n = len(verts)
+            flat += [v[0] for v in verts]
+            flat += [v[1] for v in verts]
+            tips = [i for i, v in enumerate(verts) if v[2] is not None or v[3] is not None]
+            for i in tips:
+                for h in verts[i][2:]:
+                    if h is not None:
+                        flat.append(h[0])
+                        flat.append(h[1])
+            plan.append((n, tips))
+    q = f32s(flat)
+    out, at, k = Quantized(), 0, 0
     for shape in shapes:
         subs = []
         for closed, verts in shape:
-            vs = []
-            for x, y, hi, ho in verts:
-                hi = None if hi is None else (f32(hi[0]), f32(hi[1]))
-                ho = None if ho is None else (f32(ho[0]), f32(ho[1]))
-                vs.append((f32(x), f32(y), hi, ho))
+            n, tips = plan[k]
+            k += 1
+            xs, ys = q[at:at + n], q[at + n:at + 2 * n]
+            at += 2 * n
+            if tips:
+                his, hos = [None] * n, [None] * n
+                for i in tips:
+                    hi, ho = verts[i][2], verts[i][3]
+                    if hi is not None:
+                        his[i] = (q[at], q[at + 1])
+                        at += 2
+                    if ho is not None:
+                        hos[i] = (q[at], q[at + 1])
+                        at += 2
+                vs = list(zip(xs, ys, his, hos))
+            else:
+                vs = list(zip(xs, ys, [None] * n, [None] * n))
             subs.append((bool(closed), vs))
         out.append(subs)
     return out
@@ -105,7 +155,11 @@ def _start(sub, p, w=START_WEIGHT):
         # shortcut: winding from the anchors only (handles ignored; zero area counts as counterclockwise);
         # a tie on a curve-only or self-intersecting subpath is unsampled
         cw = sum(vs[i][0] * vs[(i + 1) % len(vs)][1] - vs[(i + 1) % len(vs)][0] * vs[i][1] for i in range(len(vs))) > 0
-        k = min(range(len(vs)), key=lambda k: (_cost(p, vs[k], w), -cu(vs[k][1]), -cu(vs[k][0]) if cw else cu(vs[k][0])))
+        costs = [_cost(p, v, w) for v in vs]
+        best = min(costs)
+        tied = [i for i, c in enumerate(costs) if c == best]
+        k = tied[0] if len(tied) == 1 else min(
+            tied, key=lambda k: (-cu(vs[k][1]), -cu(vs[k][0]) if cw else cu(vs[k][0])))
         return _cost(p, vs[k], PICK_WEIGHT), (True, vs, k)
     if _cost(p, vs[-1], PICK_WEIGHT) < _cost(p, vs[0], PICK_WEIGHT):   # open ends: the pick weight (42, 43)
         return _cost(p, vs[-1], PICK_WEIGHT), (False, _rev(vs), 0)
@@ -145,8 +199,15 @@ def cut_order(shapes):
     # 18: a zero-length subpath (both points equal) is not cut at all. shortcut: judged on the
     # rounded cutter units; whether a zero-length subpath on the page is also dropped, or only one
     # off the page as in 18, is unsampled.
-    subs = [sp for shape in _q(shapes) for sp in shape
-            if len({(cu(v[0]), cu(v[1])) for v in sp[1]}) > 1]
+    every = [sp for shape in _q(shapes) for sp in shape]
+    flat = [c for _, vs in every for v in vs for c in (v[0], v[1])]
+    units = cus(flat)
+    subs, at = [], 0
+    for sp in every:
+        n = 2 * len(sp[1])
+        if len(set(zip(units[at:at + n:2], units[at + 1:at + n:2]))) > 1:
+            subs.append(sp)
+        at += n
     outl = [_outline(c, vs) for c, vs in subs]
     area = [_area(o) if c else 0.0 for o, (c, _) in zip(outl, subs)]
     boxes = [_bbox(o) for o in outl]
@@ -248,9 +309,7 @@ def _native_walk(subs, waits, loose):
         return []
     lib = _native_order_lib()
     closed = array.array('B', (1 if c else 0 for c, _ in subs))
-    vstart = array.array('Q', [0])
-    for _, vs in subs:
-        vstart.append(vstart[-1] + len(vs))
+    vstart = array.array('Q', itertools.accumulate((len(vs) for _, vs in subs), initial=0))
     xs = array.array('d', (v[0] for _, vs in subs for v in vs))
     ys = array.array('d', (v[1] for _, vs in subs for v in vs))
 
@@ -287,19 +346,37 @@ def _paths(shapes):
     """Per subpath: a curved segment is one absolute BZ (flag 0 when it opens the subpath, else 1);
     straight segments are relative E (at most 21 pairs each, consecutive ones merged), opened by an
     absolute M when the subpath starts with a line (15 confirms M, E, BZ1 and BZ1 after an E)."""
-    cmds = []
+    # Pass 1 walks every subpath and lists the values that become cutter units; pass 2 converts them in one batch.
+    plans, raw = [], []
     for closed, vs, k in cut_order(shapes):
         n = len(vs)
         walk = [vs[(k + i) % n] for i in range(n)] + ([vs[k]] if closed else [])
-        for j, (a, b) in enumerate(zip(walk, walk[1:])):
-            if _is_curve(a, b):
+        base = len(raw)
+        for a in walk:
+            raw.append(a[0])
+            raw.append(a[1])
+        segs = []
+        for j in range(len(walk) - 1):
+            a, b = walk[j], walk[j + 1]
+            if a[3] is not None or b[2] is not None:
                 c1, c2 = _ctrl(a, b)
-                nums = [cu(a[1]), cu(a[0]), cu(c1[1]), cu(c1[0]), cu(c2[1]), cu(c2[0]), cu(b[1]), cu(b[0])]
-                cmds.append('BZ%d,%s,0' % (1 if j else 0, ','.join(map(str, nums))))
+                segs.append((len(raw), j))
+                raw += (c1[0], c1[1], c2[0], c2[1])
+            else:
+                segs.append((-1, j))
+        plans.append((base, segs))
+    q = cus(raw)
+    cmds = []
+    for base, segs in plans:
+        for at, j in segs:
+            ax, ay = q[base + 2 * j], q[base + 2 * j + 1]
+            bx, by = q[base + 2 * j + 2], q[base + 2 * j + 3]
+            if at >= 0:
+                cmds.append('BZ%d,%d,%d,%d,%d,%d,%d,%d,%d,0' % (1 if j else 0, ay, ax, q[at + 1], q[at], q[at + 3], q[at + 2], by, bx))
                 continue
             if j == 0:
-                cmds.append('M%d,%d' % (cu(a[1]), cu(a[0])))
-            d = '%d,%d' % (cu(b[1]) - cu(a[1]), cu(b[0]) - cu(a[0]))
+                cmds.append('M%d,%d' % (ay, ax))
+            d = '%d,%d' % (by - ay, bx - ax)
             if j and cmds[-1].startswith('E') and cmds[-1].count(',') + 1 < 2 * E_MAX_PAIRS:
                 cmds[-1] += ',' + d
             else:
@@ -312,8 +389,11 @@ def _z(page):
     return cu(h) - MARGIN, cu(w) - MARGIN
 
 
+_XOR = bytes(c ^ KEY for c in range(256))
+
+
 def _enc(cmds):
-    return bytes(c ^ KEY for c in b''.join(c.encode('ascii') + b'\x03' for c in cmds))
+    return b''.join(c.encode('ascii') + b'\x03' for c in cmds).translate(_XOR)
 
 
 # The mat's id string as the page block stores it -> the number in TG<n> (0x40) and in 0x30[96] (= n + 1).
@@ -357,24 +437,43 @@ def _extrema_ts(p0, c1, c2, p3, i):
     return [(-b + r) / (2 * a), (-b - r) / (2 * a)]
 
 
+def _collect(shape, xs, ys):
+    for closed, vs in shape:
+        if not closed and len(vs) < 2:
+            continue
+        xs += [v[0] for v in vs]
+        ys += [v[1] for v in vs]
+        n = len(vs)
+        for j in range(n if closed else n - 1):
+            a, b = vs[j], vs[(j + 1) % n]
+            if a[3] is not None or b[2] is not None:
+                c1, c2 = _ctrl(a, b)
+                p0, p3 = (a[0], a[1]), (b[0], b[1])
+                for i in (0, 1):
+                    for t in _extrema_ts(p0, c1, c2, p3, i):
+                        if 0 < t < 1:
+                            x, y = cubic_point(p0, c1, c2, p3, t)
+                            xs.append(x); ys.append(y)
+
+
 def bounds(shapes):
     """Tight bounds of the drawn outline (curve extrema, not handle tips), f32 inputs, or None."""
     xs, ys = [], []
     for shape in _q(shapes):
-        for closed, vs in shape:
-            for a, b in _segments(closed, vs):
-                xs += [a[0], b[0]]; ys += [a[1], b[1]]
-                if _is_curve(a, b):
-                    c1, c2 = _ctrl(a, b)
-                    p0, p3 = (a[0], a[1]), (b[0], b[1])
-                    for i in (0, 1):
-                        for t in _extrema_ts(p0, c1, c2, p3, i):
-                            if 0 < t < 1:
-                                x, y = cubic_point(p0, c1, c2, p3, t)
-                                xs.append(x); ys.append(y)
+        _collect(shape, xs, ys)
     if not xs:
         return None
     return min(xs), min(ys), max(xs), max(ys)
+
+
+def bounds_each(shapes):
+    """bounds([shape]) for every shape, with the f32 rounding done once."""
+    out = []
+    for shape in _q(shapes):
+        xs, ys = [], []
+        _collect(shape, xs, ys)
+        out.append((min(xs), min(ys), max(xs), max(ys)) if xs else None)
+    return out
 
 
 def bbox_array(shapes, page, mat='12x12', stream_length=None):
@@ -458,13 +557,8 @@ _RASTER_FUNCTIONS = (
 
 
 def _flatten(lines):
-    coords = array.array('d')
-    counts = array.array('Q')
-    for pts in lines:
-        counts.append(len(pts))
-        for x, y in pts:
-            coords.append(x)
-            coords.append(y)
+    coords = array.array('d', itertools.chain.from_iterable(itertools.chain.from_iterable(lines)))
+    counts = array.array('Q', map(len, lines))
     return coords, counts
 
 
@@ -527,26 +621,26 @@ def _fit(shapes, W, H, rotate, margin=0.0):
 PREVIEW_W, PREVIEW_H = 124, 172
 
 
-def preview_rgb565(shapes, page):
+def preview_rgb565(shapes, page, polylines=None):
     """Section 0x28. Partial: geometry mapping solved (rotated content fit); pixel values are an
     approximation: Studio's two bytes per pixel are (gray5<<3 | gray5>>2, k<<5 | gray5) with a
     3-bit k whose rule is not solved. Core line pixels are written as Studio's most common c6 f8."""
     W, H = PREVIEW_W, PREVIEW_H
     if not shapes or bounds(shapes) is None:
         return b'\xff' * (W * H * 2)
-    return _native_preview(shapes, W, H)
+    return _native_preview(shapes, W, H, polylines)
 
 
-def _preview_lines(shapes, W, H):
+def _preview_lines(shapes, W, H, polylines=None):
     # fitted offline by grid search over samples 02-08 (the script is not kept): scale to (W-1, H-1), a quarter pixel left
     m = _fit(shapes, W, H, True, margin=1.0)
-    return [[(x - .25, y) for x, y in (m(*p) for p in pts)] for pts in _polylines(shapes)]
+    return [[(x - .25, y) for x, y in (m(*p) for p in pts)] for pts in (_polylines(shapes) if polylines is None else polylines)]
 
 
-def _native_preview(shapes, W, H):
+def _native_preview(shapes, W, H, polylines=None):
     """Rust RGB565 bytes for a non-empty document: a 0.75 px line, ink where coverage >= 0.35."""
     return _native_fill("cutline_core_preview_rgb565", W, H,
-                        _preview_lines(shapes, W, H), 0.75, W * H * 2)
+                        _preview_lines(shapes, W, H, polylines), 0.75, W * H * 2)
 
 
 def _png(W, H, rgba):
@@ -559,25 +653,25 @@ def _png(W, H, rgba):
             + chunk(b'IDAT', zlib.compress(raw, 9)) + chunk(b'IEND', b''))
 
 
-def _thumbnail_lines(shapes, W, H):
+def _thumbnail_lines(shapes, W, H, polylines=None):
     # measured on 02's edges (1.5 px profiles at 38.914 and 509.896): scale = (512 - 3.64) / extent,
     # centered, then 0.28 px up-left; an offline grid search agrees (margin 4, shift -0.25)
     m = _fit(shapes, W, H, False, margin=3.64)
-    return [[(x - .28, y - .28) for x, y in (m(*p) for p in pts)] for pts in _polylines(shapes)]
+    return [[(x - .28, y - .28) for x, y in (m(*p) for p in pts)] for pts in (_polylines(shapes) if polylines is None else polylines)]
 
 
-def _native_thumbnail_rgba(shapes, W, H):
+def _native_thumbnail_rgba(shapes, W, H, polylines=None):
     """Rust RGBA for a non-empty document. Studio's ink pixels: alpha = 255 * (1 - coverage), gray = about 254 - alpha."""
     return _native_fill("cutline_core_thumbnail_rgba", W, H,
-                        _thumbnail_lines(shapes, W, H), 1.5, W * H * 4)
+                        _thumbnail_lines(shapes, W, H, polylines), 1.5, W * H * 4)
 
 
-def thumbnail_png(shapes, size=512):
+def thumbnail_png(shapes, size=512, polylines=None):
     """512x512 RGBA, content-fitted (not pixel-exact). Background opaque white; outline pixels as
     Studio writes them: a 1.5 px box-filtered stroke where alpha = 255*(1-coverage) and gray = 254-alpha."""
     W = H = size
     if not shapes or bounds(shapes) is None:
         rgba = b'\xff' * (W * H * 4)
     else:
-        rgba = _native_thumbnail_rgba(shapes, W, H)
+        rgba = _native_thumbnail_rgba(shapes, W, H, polylines)
     return _png(W, H, rgba)

@@ -34,13 +34,13 @@ that has no other answer.
 
 from __future__ import annotations
 
+import concurrent.futures
 import ctypes
 import dataclasses
-import pathlib
+import io
 import re
 import struct
 import subprocess
-import tempfile
 
 from . import _native
 from .geometry import MM_PER_INCH, Rect
@@ -281,26 +281,27 @@ def render(pdf, page: int = 1, dpi: int = DEFAULT_DPI, color: bool = False):
     except ImportError as exc:                 # pragma: no cover
         raise SheetError("Pillow is needed to measure a printed sheet") \
             from exc
-    with tempfile.TemporaryDirectory(prefix="cutline-sheet.") as tmp:
-        stem = pathlib.Path(tmp) / "page"
-        try:
-            out = subprocess.run(
-                ["pdftoppm", "-r", str(dpi), "-f", str(page), "-l", str(page)]
-                + ([] if color else ['-gray']) + ["-png", "--", str(pdf), str(stem)],
-                capture_output=True, check=False, timeout=120)
-        except FileNotFoundError:
-            raise SheetError("Install Poppler (pdftoppm) to measure a printed sheet.") from None
-        except subprocess.TimeoutExpired:
-            raise SheetError(f"pdftoppm timed out while rendering page {page}") from None
-        if out.returncode != 0:
-            raise SheetError(
-                f"pdftoppm could not render page {page}: "
-                f"{out.stderr.decode('utf-8', 'replace')[:200]}")
-        pngs = sorted(pathlib.Path(tmp).glob("page*.png"))
-        if not pngs:
-            raise SheetError(f"pdftoppm produced nothing for page {page}")
-        with Image.open(pngs[0]) as im:
-            return im.convert("RGB" if color else "L").copy()
+    # Raw PGM/PPM on stdout avoids a PNG encode and decode and a temp directory.
+    try:
+        out = subprocess.run(
+            ["pdftoppm", "-r", str(dpi), "-f", str(page), "-l", str(page)]
+            + ([] if color else ['-gray']) + ["--", str(pdf)],
+            capture_output=True, check=False, timeout=120)
+    except FileNotFoundError:
+        raise SheetError("Install Poppler (pdftoppm) to measure a printed sheet.") from None
+    except subprocess.TimeoutExpired:
+        raise SheetError(f"pdftoppm timed out while rendering page {page}") from None
+    if out.returncode != 0:
+        raise SheetError(
+            f"pdftoppm could not render page {page}: "
+            f"{out.stderr.decode('utf-8', 'replace')[:200]}")
+    if not out.stdout:
+        raise SheetError(f"pdftoppm produced nothing for page {page}")
+    try:
+        with Image.open(io.BytesIO(out.stdout)) as im:
+            return im.convert("RGB" if color else "L")
+    except (OSError, ValueError) as exc:
+        raise SheetError(f"pdftoppm produced nothing for page {page}") from exc
 
 
 # --------------------------------------------------------------------------
@@ -510,7 +511,19 @@ def measure(pdf, mk: Marks, page: int = 1, dpi: int = DEFAULT_DPI,
             search_mm: float = SEARCH_MM, image=None, swap_page_axes=False, *,
             expected_pages: int | None = None) -> SheetReport:
     """Find each expected mark on the page and say where it actually is."""
-    page_w, page_h, pages = page_size_mm(pdf)
+    pending = None
+    if image is None:
+        # Read the page size while pdftoppm renders; errors surface in the
+        # same order as before (page size first).
+        pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+        pending = pool.submit(render, pdf, page, dpi)
+        pool.shutdown(wait=False)
+    try:
+        page_w, page_h, pages = page_size_mm(pdf)
+    except BaseException:
+        if pending is not None:
+            pending.cancel()
+        raise
     if expected_pages is not None and pages != expected_pages:
         raise SheetError(f"The PDF contains {pages} page(s), but the bundle maps "
                          f"{expected_pages}. Download the matching print and cut files again.")
@@ -520,7 +533,10 @@ def measure(pdf, mk: Marks, page: int = 1, dpi: int = DEFAULT_DPI,
         page_w, page_h, _ = page_size_mm(pdf, page=page)
     if swap_page_axes:
         page_w, page_h = page_h, page_w
-    image = render(pdf, page, dpi) if image is None else image.convert('L')
+    if pending is not None:
+        image = pending.result()
+    else:
+        image = image.convert('L')
 
     found: list[FoundMark] = []
 

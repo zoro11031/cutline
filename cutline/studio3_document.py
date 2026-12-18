@@ -120,10 +120,27 @@ def _style_bytes(style):
     return _rgba(style.line_rgba, "line_rgba"), struct.pack("<f", w / 100), fill
 
 
-def _check_shape(shape):
-    """Every value is checked here, before derived code reads any of it."""
+def _all_valid(shape):
+    """True when every subpath has two vertices and every point and handle is two finite f32 values."""
+    values = []
+    for sp in shape:
+        if len(sp.vertices) < 2:
+            return False
+        for v in sp.vertices:
+            for xy in (v.point, v.incoming, v.outgoing):
+                if xy is not None:
+                    if len(xy) != 2:
+                        return False
+                    values += (xy[0], xy[1])
+    return _packed(values) is not None
+
+
+def _check_values(shape):
+    """Raise for the first invalid value of the shape, in the order the shape lists them."""
     if not shape:
         raise Studio3Error("a shape needs at least one subpath")
+    if _all_valid(shape):
+        return
     for sp in shape:
         if len(sp.vertices) < 2:
             raise Studio3Error("a subpath needs at least two vertices")
@@ -133,15 +150,76 @@ def _check_shape(shape):
                     if len(xy) != 2:
                         raise Studio3Error(f"a point or handle needs two values, got {xy!r}")
                     _f(xy[0]), _f(xy[1])
+
+
+def _check_shape(shape, box=None):
+    """Every value is checked here, before derived code reads any of it. A caller that has already
+    validated the shape passes its `box`."""
+    if box is None:
+        _check_values(shape)
+        box = _bounds(shape)
     # The box at section 0x30 is u32 cutter units: content may run off the page's right or bottom
     # (sample 18) but not above or left of it. shortcut: Studio's handling of negative coordinates
     # is unsampled, so they are refused rather than guessed.
-    x0, y0, x1, y1 = _bounds(shape)
+    x0, y0, x1, y1 = box
     if x0 < 0 or y0 < 0 or max(x1, y1) * derived.UNITS >= 2 ** 32:
         raise Studio3Error(f"shape box {x0, y0, x1, y1} mm lies outside 0 .. 2**32/{derived.UNITS} mm")
 
 
+def _packed(values):
+    """The values as little-endian f32 bytes, or None when any is not a finite f32 number (callers then take the
+    per-value path, which raises the error)."""
+    try:
+        if all(map(math.isfinite, values)):
+            return struct.pack(f"<{len(values)}f", *values)
+    except (TypeError, ValueError, OverflowError):
+        pass
+    return None
+
+
 def _local_geometry(shape) -> bytes:
+    fast = _local_geometry_fast(shape)
+    return _local_geometry_slow(shape) if fast is None else fast
+
+
+_VERTEX_HEAD = {(a, b): b"\x01" + struct.pack("<I", 4 + 8 + 2 + 8 * (a + b) + 3)
+                for a in (0, 1) for b in (0, 1)}
+
+
+def _local_geometry_fast(shape):
+    values = []
+    for sp in shape:
+        for v in sp.vertices:
+            values += (v.point[0], -v.point[1])
+            for h in (v.incoming, v.outgoing):
+                if h is not None:
+                    values += (h[0], -h[1])
+    raw = _packed(values)
+    if raw is None:
+        return None
+    at, subs = 0, []
+    for sp in shape:
+        parts = []
+        for v in sp.vertices:
+            a, b = v.incoming is not None, v.outgoing is not None
+            size = 8 + 8 * (a + b)
+            parts.append(_VERTEX_HEAD[a, b])
+            parts.append(raw[at:at + 8])
+            parts.append(b"\x01" if a else b"\x00")
+            if a:
+                parts.append(raw[at + 8:at + 16])
+            parts.append(b"\x01" if b else b"\x00")
+            if b:
+                parts.append(raw[at + 8 + 8 * a:at + 16 + 8 * a])
+            parts.append(b"\x00\x00\x00")
+            at += size
+        body = struct.pack("<Bi", 1 if sp.closed else 0, len(sp.vertices) - 1) + b"".join(parts)
+        subs.append(b"\x01" + struct.pack("<I", 4 + len(body)) + body)
+    body = struct.pack("<i", len(shape) - 1) + b"".join(subs)
+    return b"\x01" + struct.pack("<I", 4 + len(body)) + body
+
+
+def _local_geometry_slow(shape) -> bytes:
     """The object's own geometry. Local coordinates are (x, -y) and the transform
     written next to it flips y back, which is the convention Studio itself uses."""
     subs = b""
@@ -167,8 +245,8 @@ def _bounds(shape):
     return derived.bounds(_plain([shape]))
 
 
-def _transform(shape) -> bytes:
-    x0, y0, x1, y1 = _bounds(shape)
+def _transform(shape, box=None) -> bytes:
+    x0, y0, x1, y1 = _bounds(shape) if box is None else box
     cx, cy, hx, hy = (x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0) / 2, (y1 - y0) / 2
     # 3x3 matrix mapping local (x, -y) back to page (x, y), then the box as center and
     # the two transformed half-axes, then Studio's 5 trailing bytes.
@@ -228,9 +306,9 @@ class _Template:
         self.next_serial = 1 + max(struct.unpack_from("<Q", d, o)[0]
                                    for o in (self.path_end + 1, 0xA0D, 0xF9C, ROOT_OBJ + 0x315))
 
-    def record(self, shape, serial: int, style: Style = Style(), by_line=False) -> bytes:
+    def record(self, shape, serial: int, style: Style = Style(), by_line=False, box=None) -> bytes:
         d = self.d
-        geom, xf, path = _local_geometry(shape), _transform(shape), encode_path(shape)
+        geom, xf, path = _local_geometry(shape), _transform(shape, box), encode_path(shape)
         head = bytearray(d[RECORD:self.geom])
         line, width, fill = _style_bytes(style)
         p = self.props - RECORD
@@ -273,8 +351,15 @@ def write_document(shapes, page_mm=None, mat="12x12", styles=None, marks=None) -
     shapes = list(shapes)
     if not shapes:
         raise Studio3Error("at least one shape is required")
-    for s in shapes:
-        _check_shape(s)
+    if all(s and _all_valid(s) for s in shapes):
+        # Valid shapes: one rounding pass gives every shape's box, which the checks and the records reuse.
+        boxes = derived.bounds_each(_plain(shapes))
+        for s, box in zip(shapes, boxes):
+            _check_shape(s, box)
+    else:
+        boxes = [None] * len(shapes)
+        for s in shapes:
+            _check_shape(s)
     styles = [Style()] * len(shapes) if styles is None else list(styles)
     if len(styles) != len(shapes):
         raise Studio3Error(f"styles must have one Style per shape ({len(shapes)}), got {len(styles)}")
@@ -293,7 +378,7 @@ def write_document(shapes, page_mm=None, mat="12x12", styles=None, marks=None) -
     _root_bbox(out, cut)                          # template coordinates: before any splice
     if by_line:
         _cut_by_line_color(out, cut_by_color)   # after the records' place, so RECORD still holds
-    records = b"".join(t.record(s, t.next_serial + i, st, by_line) for i, (s, st) in enumerate(zip(shapes, styles)))
+    records = b"".join(t.record(s, t.next_serial + i, st, by_line, box) for i, (s, st, box) in enumerate(zip(shapes, styles, boxes)))
     out = out[:RECORD] + records + out[t.rec_end:]
     grow = len(records) - (t.rec_end - RECORD)
     struct.pack_into("<i", out, LAYERS + 5, 2 + len(shapes) - 1)
@@ -414,9 +499,11 @@ def _derived_sections(shapes, cut, page_mm, mat) -> dict:
     """Sections Studio computes from the geometry (derived.py): cut-command streams and their
     box exactly as Studio writes them, from the shapes it cuts; preview raster and PNG thumbnail
     approximately, from every shape."""
-    plain, cut = _plain(shapes), _plain(cut)
+    plain = derived.Quantized(derived._q(_plain(shapes)))
+    cut = derived.Quantized(derived._q(_plain(cut)))
     s38, s40 = derived.cut_streams(cut, page_mm, mat)
-    return {0x20: derived.thumbnail_png(plain), 0x28: derived.preview_rgb565(plain, page_mm),
+    lines = derived._polylines(plain)
+    return {0x20: derived.thumbnail_png(plain, polylines=lines), 0x28: derived.preview_rgb565(plain, page_mm, lines),
             0x30: derived.bbox_array(cut, page_mm, mat, len(s38)), 0x38: s38, 0x40: s40}
 
 

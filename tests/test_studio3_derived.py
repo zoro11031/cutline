@@ -175,3 +175,15 @@ class Studio3DerivedTest(unittest.TestCase):
                 self.assertEqual((mw, mh), (sw, sh))
                 ink = lambda px: {i for i in range(3, len(px), 4) if px[i] < 255}
                 self.assertGreater(iou(ink(mine), ink(theirs)), 0.6)
+
+
+class BatchRounding(unittest.TestCase):
+    def test_batch_matches_scalar(self):
+        values = [0.1, -0.0, 1 + 2 ** -24, 1 + 3 * 2 ** -24, 3.4028235677973362e38, 1e-50, 283.92499, 5678.5]
+        self.assertEqual(repr(D.f32s(values)), repr([D.f32(v) for v in values]))
+        small = [v for v in values if v < 1e30]
+        self.assertEqual(D.cus(small), [D.cu(v) for v in small])
+
+    def test_overflow_still_raises(self):
+        with self.assertRaises(OverflowError):
+            D.f32s([1.0, 3.4028235677973366e38])

@@ -21,6 +21,7 @@ MAX_EDGE = 3200
 # Tracing and the Trace preview work at this edge, in pixels.
 WORKING_EDGE = 1000
 MAX_ENCODED_BYTES = 56_000_000
+ORIENTATION_TAG = 0x0112
 SOURCES = ("Automatic", "Transparency", "Dark artwork", "Light artwork")
 
 
@@ -157,7 +158,10 @@ def _load(file, name):
                 raise ValueError(f"Choose a still {FORMAT_NAMES} image.")
             dpi = source.info.get("dpi", (300, 300))
             ppi = dpi[0] if isinstance(dpi, tuple) and dpi and 72 <= dpi[0] <= 2400 else 300
-            image = ImageOps.exif_transpose(source).convert("RGBA")
+            # exif_transpose copies the image even when there is nothing to turn, so skip it
+            # unless the EXIF orientation says to turn the image.
+            upright = ImageOps.exif_transpose(source) if source.getexif().get(ORIENTATION_TAG, 1) != 1 else source
+            image = upright.convert("RGBA")
             size_mm = tuple(edge * MM_PER_INCH / ppi for edge in image.size)
             image.thumbnail((MAX_EDGE, MAX_EDGE), Image.Resampling.LANCZOS)
             data = BytesIO()

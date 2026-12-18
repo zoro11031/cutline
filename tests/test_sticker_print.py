@@ -174,6 +174,20 @@ class TestPlaceImageFormats(unittest.TestCase):
                 sticker_assets.load(animated)
         self.assertIn("*.TIFF", sticker_assets.file_patterns())
 
+    def test_exif_orientation_turns_the_placed_image(self):
+        from PIL import Image
+        from cutline import sticker_assets
+
+        with tempfile.TemporaryDirectory() as folder:
+            for orientation, size in ((1, (60, 40)), (6, (40, 60))):
+                with self.subTest(orientation=orientation):
+                    path = Path(folder, f"turn{orientation}.jpg")
+                    exif = Image.Exif()
+                    exif[0x0112] = orientation
+                    Image.new("RGB", (60, 40), "#a52664").save(path, exif=exif.tobytes())
+                    sticker, _ = sticker_assets.load(path)
+                    self.assertEqual(sticker.image().size, size)
+
 
 class TestImageEffects(unittest.TestCase):
     def sticker(self):
