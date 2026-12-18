@@ -1,14 +1,37 @@
-"""cut_order against a verbatim copy of the implementation it replaced, on the Studio fixtures
-and on a deterministic synthetic design."""
+"""cut_order against a verbatim copy of the implementation it replaced (on a few Studio fixtures and a
+small synthetic design), and against golden orders for all fixtures and a larger synthetic design."""
+import json
 import math
 import pathlib
 import random
 import unittest
 
 from cutline import studio3_derived as D
-from cutline.studio3_derived import (PICK_WEIGHT, START_WEIGHT, _area, _bbox, _outline, _q, _rev, _encloses, cu)
+from cutline.studio3_derived import (PICK_WEIGHT, START_WEIGHT, _area, _bbox, _outline, _q, _rev, cu)
 
 from tests.test_studio3_derived import FIXTURES, SAMPLES, geometry
+
+
+GOLDEN = json.loads((FIXTURES.parents[1] / "golden" / "studio3" / "cut_order.json").read_text())
+
+
+def _inside(pt, poly, eps=1e-3):
+    """Point in polygon; a point on the boundary counts as inside (16: the circle touches its rect)."""
+    x, y = pt
+    c = False
+    for i in range(len(poly)):
+        (x1, y1), (x2, y2) = poly[i], poly[(i + 1) % len(poly)]
+        L2 = (x2 - x1) ** 2 + (y2 - y1) ** 2
+        t = 0 if L2 == 0 else max(0, min(1, ((x - x1) * (x2 - x1) + (y - y1) * (y2 - y1)) / L2))
+        if math.hypot(x - x1 - t * (x2 - x1), y - y1 - t * (y2 - y1)) < eps:
+            return True
+        if (y1 > y) != (y2 > y) and x < x1 + (y - y1) * (x2 - x1) / (y2 - y1):
+            c = not c
+    return c
+
+
+def _encloses(outer, inner):
+    return all(_inside(pt, outer) for pt in inner)
 
 
 def _cost(p, v, w):
@@ -124,22 +147,21 @@ def synthetic_shapes(count, seed=1):
     return shapes[:count]
 
 
-class CutOrderMatchesReference(unittest.TestCase):
-    """Run with the native library, and again with the Python search alone."""
-    native = True
+def encode(order):
+    """[closed, start, vertex count, first x, first y] per cut subpath, as the golden file stores it."""
+    return [[int(c), k, len(vs), vs[0][0], vs[0][1]] for c, vs, k in order]
 
-    def setUp(self):
-        if self.native:
-            if D._native_order_lib() is None:
-                self.skipTest("the native library is not built")
-        else:
-            saved = D._order_lib[:]
-            D._order_lib[:] = [None]
-            self.addCleanup(D._order_lib.__setitem__, slice(None), saved)
+
+REFERENCE_SAMPLES = ("02", "05", "15", "16", "19", "39")   # numbers of the fixtures the old search runs on
+
+
+class CutOrderMatchesReference(unittest.TestCase):
+    """The old search is the oracle for the order; it is quadratic, so only a few documents run it."""
 
     def test_fixtures(self):
-        self.assertTrue(SAMPLES)
-        for name in SAMPLES:
+        names = [n for n in SAMPLES if n[:2] in REFERENCE_SAMPLES]
+        self.assertTrue(names)
+        for name in names:
             with self.subTest(name):
                 _, shapes = geometry((FIXTURES / (name + ".studio3")).read_bytes())
                 self.assertEqual(D.cut_order(shapes), reference_cut_order(shapes))
@@ -151,15 +173,41 @@ class CutOrderMatchesReference(unittest.TestCase):
         self.assertEqual(order, reference_cut_order(shapes))
 
 
-class CutOrderMatchesReferenceInPython(CutOrderMatchesReference):
-    native = False
+class CutOrderMatchesGolden(unittest.TestCase):
+    """Orders recorded from the implementation above, which the native code reproduced exactly."""
+
+    def test_fixtures(self):
+        for name in SAMPLES:
+            with self.subTest(name):
+                _, shapes = geometry((FIXTURES / (name + ".studio3")).read_bytes())
+                self.assertEqual(encode(D.cut_order(shapes)), GOLDEN["fixture:" + name])
+
+    def test_synthetic_designs(self):
+        for n, seed in ((100, 1), (300, 2)):
+            with self.subTest(n=n):
+                self.assertEqual(encode(D.cut_order(synthetic_shapes(n, seed))), GOLDEN[f"synthetic:{n}:{seed}"])
+
+
+class NativeEncloses(unittest.TestCase):
+    def test_matches_the_python_inside_test(self):
+        rng = random.Random(5)
+        outlines = [[(rng.uniform(0, 30), rng.uniform(0, 30)) for _ in range(rng.randint(3, 9))] for _ in range(14)]
+        outlines += [[(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)],
+                     [(0.0, 5.0), (10.0005, 5.0), (5.0, 9.9995)],     # on and within eps of the boundary
+                     [(2.0, 2.0), (4.0, 2.0), (4.0, 4.0)]]
+        pairs = [(i, j) for i in range(len(outlines)) for j in range(len(outlines)) if i != j]
+        want = [_encloses(outlines[i], outlines[j]) for i, j in pairs]
+        self.assertIn(True, want)
+        self.assertEqual(D._encloses(outlines, pairs), want)
+
+    def test_non_finite_point_raises_value_error(self):
+        with self.assertRaises(ValueError):
+            D._encloses([[(0.0, 0.0), (1.0, 0.0), (1.0, 1.0)], [(float("nan"), 0.0), (0.5, 0.5)]], [(0, 1)])
 
 
 class NativeHypot(unittest.TestCase):
     def test_equals_math_hypot_bit_for_bit(self):
         lib = D._native_order_lib()
-        if lib is None:
-            self.skipTest("the native library is not built")
         rng = random.Random(7)
         pairs = [(rng.uniform(-400, 400), rng.uniform(-400, 400) * w)
                  for w in (1.0, D.START_WEIGHT, D.PICK_WEIGHT) for _ in range(20000)]

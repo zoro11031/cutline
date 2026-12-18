@@ -497,11 +497,8 @@ def centered_layout(sheet_name: str = "Letter", portrait: bool = False,
 
 
 # --------------------------------------------------------------------------
-# 2D polyline and polygon kernels (pure-Python with optional Rust native core)
+# 2D polyline and polygon kernels (Rust core, cutline_core)
 # --------------------------------------------------------------------------
-
-# Minimum vertex count where ctypes marshaling pays off over a Python loop.
-_NATIVE_POINT_THRESHOLD = 32
 
 # The geometry entry points return 0 (or -1 for point_in_polygon) on a null
 # pointer, a count mismatch, or a caught panic.
@@ -511,68 +508,63 @@ _GEOMETRY_STATUS = {
 }
 
 _bound_lib: object | None = None
-_bound_ok: bool = False
 
 
-def _native_geometry() -> ctypes.CDLL | None:
-    """Return the bound native library when available and compatible."""
-    lib = _native.load()
-    if lib is None:
-        return None
-    global _bound_lib, _bound_ok
-    if lib is not _bound_lib:
-        _bound_lib = lib
-        _bound_ok = False
-        try:
-            c_dptr = ctypes.POINTER(ctypes.c_double)
-            c_u8ptr = ctypes.POINTER(ctypes.c_uint8)
-            c_u32ptr = ctypes.POINTER(ctypes.c_uint32)
+def _native_geometry() -> ctypes.CDLL:
+    """Return the native library with the geometry signatures set."""
+    global _bound_lib
+    lib = _native.require()
+    if lib is _bound_lib:
+        return lib
+    try:
+        c_dptr = ctypes.POINTER(ctypes.c_double)
+        c_u8ptr = ctypes.POINTER(ctypes.c_uint8)
+        c_u32ptr = ctypes.POINTER(ctypes.c_uint32)
 
-            lib.cutline_geom_polyline_length.argtypes = [c_dptr, ctypes.c_size_t, ctypes.c_int32]
-            lib.cutline_geom_polyline_length.restype = ctypes.c_double
+        lib.cutline_geom_polyline_length.argtypes = [c_dptr, ctypes.c_size_t, ctypes.c_int32]
+        lib.cutline_geom_polyline_length.restype = ctypes.c_double
 
-            lib.cutline_geom_signed_area.argtypes = [c_dptr, ctypes.c_size_t]
-            lib.cutline_geom_signed_area.restype = ctypes.c_double
+        lib.cutline_geom_signed_area.argtypes = [c_dptr, ctypes.c_size_t]
+        lib.cutline_geom_signed_area.restype = ctypes.c_double
 
-            lib.cutline_geom_point_in_polygon.argtypes = [
-                ctypes.c_double, ctypes.c_double, c_dptr, ctypes.c_size_t,
-            ]
-            lib.cutline_geom_point_in_polygon.restype = ctypes.c_int32
+        lib.cutline_geom_point_in_polygon.argtypes = [
+            ctypes.c_double, ctypes.c_double, c_dptr, ctypes.c_size_t,
+        ]
+        lib.cutline_geom_point_in_polygon.restype = ctypes.c_int32
 
-            lib.cutline_geom_points_in_polygon.argtypes = [
-                c_dptr, ctypes.c_size_t, c_dptr, ctypes.c_size_t, c_u8ptr,
-            ]
-            lib.cutline_geom_points_in_polygon.restype = ctypes.c_int32
+        lib.cutline_geom_points_in_polygon.argtypes = [
+            c_dptr, ctypes.c_size_t, c_dptr, ctypes.c_size_t, c_u8ptr,
+        ]
+        lib.cutline_geom_points_in_polygon.restype = ctypes.c_int32
 
-            lib.cutline_geom_point_to_segment_distance.argtypes = [
-                ctypes.c_double, ctypes.c_double,
-                ctypes.c_double, ctypes.c_double,
-                ctypes.c_double, ctypes.c_double,
-            ]
-            lib.cutline_geom_point_to_segment_distance.restype = ctypes.c_double
+        lib.cutline_geom_point_to_segment_distance.argtypes = [
+            ctypes.c_double, ctypes.c_double,
+            ctypes.c_double, ctypes.c_double,
+            ctypes.c_double, ctypes.c_double,
+        ]
+        lib.cutline_geom_point_to_segment_distance.restype = ctypes.c_double
 
-            lib.cutline_geom_point_to_polyline_distance.argtypes = [
-                ctypes.c_double, ctypes.c_double, c_dptr, ctypes.c_size_t, ctypes.c_int32,
-            ]
-            lib.cutline_geom_point_to_polyline_distance.restype = ctypes.c_double
+        lib.cutline_geom_point_to_polyline_distance.argtypes = [
+            ctypes.c_double, ctypes.c_double, c_dptr, ctypes.c_size_t, ctypes.c_int32,
+        ]
+        lib.cutline_geom_point_to_polyline_distance.restype = ctypes.c_double
 
-            lib.cutline_geom_simplify_polyline.argtypes = [
-                c_dptr, ctypes.c_size_t, ctypes.c_double, ctypes.c_int32, c_u32ptr, ctypes.c_size_t,
-            ]
-            lib.cutline_geom_simplify_polyline.restype = ctypes.c_size_t
+        lib.cutline_geom_simplify_polyline.argtypes = [
+            c_dptr, ctypes.c_size_t, ctypes.c_double, ctypes.c_int32, c_u32ptr, ctypes.c_size_t,
+        ]
+        lib.cutline_geom_simplify_polyline.restype = ctypes.c_size_t
 
-            lib.cutline_geom_bounds.argtypes = [c_dptr, ctypes.c_size_t, c_dptr]
-            lib.cutline_geom_bounds.restype = ctypes.c_int32
+        lib.cutline_geom_bounds.argtypes = [c_dptr, ctypes.c_size_t, c_dptr]
+        lib.cutline_geom_bounds.restype = ctypes.c_int32
 
-            lib.cutline_geom_batch_bounds.argtypes = [
-                c_dptr, ctypes.c_size_t, c_u32ptr, ctypes.c_size_t, c_dptr,
-            ]
-            lib.cutline_geom_batch_bounds.restype = ctypes.c_int32
-
-            _bound_ok = True
-        except AttributeError:
-            _bound_ok = False
-    return lib if _bound_ok else None
+        lib.cutline_geom_batch_bounds.argtypes = [
+            c_dptr, ctypes.c_size_t, c_u32ptr, ctypes.c_size_t, c_dptr,
+        ]
+        lib.cutline_geom_batch_bounds.restype = ctypes.c_int32
+    except AttributeError:
+        raise _native.NativeMissing(_native.MISSING_MESSAGE) from None
+    _bound_lib = lib
+    return lib
 
 
 def _as_point_sequence(points):
@@ -590,50 +582,15 @@ def _double_ptr(buf: array.array):
     return (ctypes.c_double * len(buf)).from_buffer(buf)
 
 
-def _py_polyline_length(points, closed: bool = False) -> float:
-    n = len(points)
-    if n < 2:
-        return 0.0
-    total = 0.0
-    px, py = points[0]
-    for i in range(1, n):
-        qx, qy = points[i]
-        total += math.hypot(qx - px, qy - py)
-        px, py = qx, qy
-    if closed:
-        fx, fy = points[0]
-        total += math.hypot(fx - px, fy - py)
-    return total
-
-
 def polyline_length(points, closed: bool = False) -> float:
     """Return total Euclidean length of a 2D polyline."""
     pts = _as_point_sequence(points)
     n = len(pts)
     if n < 2:
         return 0.0
-    if n >= _NATIVE_POINT_THRESHOLD:
-        lib = _native_geometry()
-        if lib is not None:
-            flat = _pack_points(pts, n)
-            return float(lib.cutline_geom_polyline_length(
-                _double_ptr(flat), n, 1 if closed else 0))
-    return _py_polyline_length(pts, closed)
-
-
-def _py_signed_polygon_area(points) -> float:
-    n = len(points)
-    if n < 3:
-        return 0.0
-    acc = 0.0
-    ax, ay = points[0]
-    for i in range(1, n):
-        bx, by = points[i]
-        acc += ax * by - bx * ay
-        ax, ay = bx, by
-    fx, fy = points[0]
-    acc += ax * fy - fx * ay
-    return 0.5 * acc
+    lib = _native_geometry()
+    flat = _pack_points(pts, n)
+    return float(lib.cutline_geom_polyline_length(_double_ptr(flat), n, 1 if closed else 0))
 
 
 def signed_polygon_area(points) -> float:
@@ -642,32 +599,14 @@ def signed_polygon_area(points) -> float:
     n = len(pts)
     if n < 3:
         return 0.0
-    if n >= _NATIVE_POINT_THRESHOLD:
-        lib = _native_geometry()
-        if lib is not None:
-            flat = _pack_points(pts, n)
-            return float(lib.cutline_geom_signed_area(_double_ptr(flat), n))
-    return _py_signed_polygon_area(pts)
+    lib = _native_geometry()
+    flat = _pack_points(pts, n)
+    return float(lib.cutline_geom_signed_area(_double_ptr(flat), n))
 
 
 def polygon_area(points) -> float:
     """Return the unsigned area of a 2D polygon."""
     return abs(signed_polygon_area(points))
-
-
-def _py_point_in_polygon(point, polygon) -> bool:
-    n = len(polygon)
-    if n < 3:
-        return False
-    px, py = point
-    inside = False
-    ax, ay = polygon[-1]
-    for bx, by in polygon:
-        if (ay > py) != (by > py):
-            if px < ax + (py - ay) / (by - ay) * (bx - ax):
-                inside = not inside
-        ax, ay = bx, by
-    return inside
 
 
 def point_in_polygon(point, polygon) -> bool:
@@ -676,30 +615,13 @@ def point_in_polygon(point, polygon) -> bool:
     n = len(poly)
     if n < 3:
         return False
-    if n >= _NATIVE_POINT_THRESHOLD:
-        lib = _native_geometry()
-        if lib is not None:
-            flat = _pack_points(poly, n)
-            inside = lib.cutline_geom_point_in_polygon(
-                float(point[0]), float(point[1]), _double_ptr(flat), n)
-            if inside < 0:
-                _native.raise_status("Point in polygon", inside, _GEOMETRY_STATUS)
-            return bool(inside)
-    return _py_point_in_polygon(point, poly)
-
-
-def _py_points_in_polygon(points, polygon) -> tuple[bool, ...]:
-    if len(polygon) < 3:
-        return (False,) * len(points)
-    min_x, min_y, max_x, max_y = _py_points_bounds(polygon)
-    out = []
-    for pt in points:
-        x, y = pt
-        if x < min_x or x > max_x or y < min_y or y > max_y:
-            out.append(False)
-        else:
-            out.append(_py_point_in_polygon(pt, polygon))
-    return tuple(out)
+    lib = _native_geometry()
+    flat = _pack_points(poly, n)
+    inside = lib.cutline_geom_point_in_polygon(
+        float(point[0]), float(point[1]), _double_ptr(flat), n)
+    if inside < 0:
+        _native.raise_status("Point in polygon", inside, _GEOMETRY_STATUS)
+    return bool(inside)
 
 
 def points_in_polygon(points, polygon) -> tuple[bool, ...]:
@@ -712,20 +634,18 @@ def points_in_polygon(points, polygon) -> tuple[bool, ...]:
         return ()
     if n_p < 3:
         return (False,) * n_q
-    if n_q * n_p >= _NATIVE_POINT_THRESHOLD or n_q >= _NATIVE_POINT_THRESHOLD:
-        lib = _native_geometry()
-        if lib is not None:
-            q_flat = _pack_points(queries, n_q)
-            p_flat = _pack_points(poly, n_p)
-            out = (ctypes.c_uint8 * n_q)()
-            if not lib.cutline_geom_points_in_polygon(
-                    _double_ptr(q_flat), n_q, _double_ptr(p_flat), n_p, out):
-                _native.raise_status("Points in polygon", 0, _GEOMETRY_STATUS)
-            return tuple(bool(v) for v in out)
-    return _py_points_in_polygon(queries, poly)
+    lib = _native_geometry()
+    q_flat = _pack_points(queries, n_q)
+    p_flat = _pack_points(poly, n_p)
+    out = (ctypes.c_uint8 * n_q)()
+    if not lib.cutline_geom_points_in_polygon(
+            _double_ptr(q_flat), n_q, _double_ptr(p_flat), n_p, out):
+        _native.raise_status("Points in polygon", 0, _GEOMETRY_STATUS)
+    return tuple(bool(v) for v in out)
 
 
-def _py_point_to_segment_distance(point, a, b) -> float:
+def point_to_segment_distance(point, a, b) -> float:
+    """Return the Euclidean distance from *point* to segment *a*..*b*."""
     px, py = point
     ax, ay = a
     bx, by = b
@@ -742,95 +662,16 @@ def _py_point_to_segment_distance(point, a, b) -> float:
     return math.hypot(px - (ax + t * dx), py - (ay + t * dy))
 
 
-def point_to_segment_distance(point, a, b) -> float:
-    """Return the Euclidean distance from *point* to segment *a*..*b*."""
-    return _py_point_to_segment_distance(point, a, b)
-
-
-def _py_point_to_polyline_distance(point, points, closed: bool = False) -> float:
-    n = len(points)
-    if n == 0:
-        raise ValueError("points must not be empty")
-    px, py = point
-    if n == 1:
-        return math.hypot(px - points[0][0], py - points[0][1])
-    best = math.inf
-    ax, ay = points[0]
-    for i in range(1, n):
-        bx, by = points[i]
-        d = _py_point_to_segment_distance((px, py), (ax, ay), (bx, by))
-        if d < best:
-            best = d
-        ax, ay = bx, by
-    if closed:
-        d = _py_point_to_segment_distance((px, py), (ax, ay), points[0])
-        if d < best:
-            best = d
-    return best
-
-
 def point_to_polyline_distance(point, points, closed: bool = False) -> float:
     """Return the minimum Euclidean distance from *point* to a polyline."""
     pts = _as_point_sequence(points)
     n = len(pts)
     if n == 0:
         raise ValueError("points must not be empty")
-    if n >= _NATIVE_POINT_THRESHOLD:
-        lib = _native_geometry()
-        if lib is not None:
-            flat = _pack_points(pts, n)
-            dist = float(lib.cutline_geom_point_to_polyline_distance(
-                float(point[0]), float(point[1]),
-                _double_ptr(flat), n, 1 if closed else 0))
-            if not math.isnan(dist):
-                return dist
-    return _py_point_to_polyline_distance(point, pts, closed)
-
-
-def _py_simplify_line(points, tolerance: float) -> tuple[tuple[float, float], ...]:
-    keep = {0, len(points) - 1}
-    work = [(0, len(points) - 1)]
-    while work:
-        start, end = work.pop()
-        if end <= start + 1:
-            continue
-        ax, ay = points[start]
-        bx, by = points[end]
-        dx = bx - ax
-        dy = by - ay
-        length_sq = dx * dx + dy * dy
-        split = start
-        best_dist = tolerance
-        for index in range(start + 1, end):
-            x, y = points[index]
-            along = ((x - ax) * dx + (y - ay) * dy) / length_sq if length_sq else 0.0
-            if along < 0.0:
-                along = 0.0
-            elif along > 1.0:
-                along = 1.0
-            error = math.hypot(x - ax - along * dx, y - ay - along * dy)
-            if error > best_dist:
-                split = index
-                best_dist = error
-        if split != start:
-            keep.add(split)
-            work.append((start, split))
-            work.append((split, end))
-    return tuple((float(points[i][0]), float(points[i][1])) for i in sorted(keep))
-
-
-def _py_simplify_polyline(
-    points, tolerance: float, *, closed: bool = False
-) -> tuple[tuple[float, float], ...]:
-    pts = tuple((float(p[0]), float(p[1])) for p in points)
-    if len(pts) < 3:
-        return pts
-    if closed:
-        split = max(range(1, len(pts)), key=lambda i: math.hypot(pts[i][0] - pts[0][0], pts[i][1] - pts[0][1]))
-        first = _py_simplify_line(pts[:split + 1], tolerance)
-        second = _py_simplify_line(pts[split:] + pts[:1], tolerance)
-        return tuple(first[:-1] + second[:-1])
-    return _py_simplify_line(pts, tolerance)
+    lib = _native_geometry()
+    flat = _pack_points(pts, n)
+    return float(lib.cutline_geom_point_to_polyline_distance(
+        float(point[0]), float(point[1]), _double_ptr(flat), n, 1 if closed else 0))
 
 
 def simplify_polyline(
@@ -841,39 +682,15 @@ def simplify_polyline(
     n = len(pts)
     if n < 3:
         return tuple((float(p[0]), float(p[1])) for p in pts)
-    if n >= _NATIVE_POINT_THRESHOLD:
-        lib = _native_geometry()
-        if lib is not None:
-            flat = _pack_points(pts, n)
-            out_idx = (ctypes.c_uint32 * n)()
-            count = int(lib.cutline_geom_simplify_polyline(
-                _double_ptr(flat), n, float(tolerance),
-                1 if closed else 0, out_idx, n))
-            if count == 0:
-                _native.raise_status("Polyline simplification", 0, _GEOMETRY_STATUS)
-            return tuple((float(pts[i][0]), float(pts[i][1])) for i in out_idx[:count])
-    return _py_simplify_polyline(pts, tolerance, closed=closed)
-
-
-def _py_points_bounds(points) -> tuple[float, float, float, float]:
-    it = iter(points)
-    try:
-        x0, y0 = next(it)
-    except StopIteration:
-        raise ValueError("points must not be empty") from None
-    min_x = max_x = float(x0)
-    min_y = max_y = float(y0)
-    for x, y in it:
-        fx, fy = float(x), float(y)
-        if fx < min_x:
-            min_x = fx
-        elif fx > max_x:
-            max_x = fx
-        if fy < min_y:
-            min_y = fy
-        elif fy > max_y:
-            max_y = fy
-    return min_x, min_y, max_x, max_y
+    lib = _native_geometry()
+    flat = _pack_points(pts, n)
+    out_idx = (ctypes.c_uint32 * n)()
+    count = int(lib.cutline_geom_simplify_polyline(
+        _double_ptr(flat), n, float(tolerance),
+        1 if closed else 0, out_idx, n))
+    if count == 0:
+        _native.raise_status("Polyline simplification", 0, _GEOMETRY_STATUS)
+    return tuple((float(pts[i][0]), float(pts[i][1])) for i in out_idx[:count])
 
 
 def points_bounds(points) -> tuple[float, float, float, float]:
@@ -882,23 +699,12 @@ def points_bounds(points) -> tuple[float, float, float, float]:
     n = len(pts)
     if n == 0:
         raise ValueError("points must not be empty")
-    if n >= _NATIVE_POINT_THRESHOLD:
-        lib = _native_geometry()
-        if lib is not None:
-            flat = _pack_points(pts, n)
-            out = (ctypes.c_double * 4)()
-            if not lib.cutline_geom_bounds(_double_ptr(flat), n, out):
-                _native.raise_status("Point bounds", 0, _GEOMETRY_STATUS)
-            return (out[0], out[1], out[2], out[3])
-    return _py_points_bounds(pts)
-
-
-def _py_batch_bounds(polylines) -> tuple[Rect, ...]:
-    out = []
-    for poly in polylines:
-        min_x, min_y, max_x, max_y = _py_points_bounds(poly)
-        out.append(Rect(min_x, min_y, max_x - min_x, max_y - min_y))
-    return tuple(out)
+    lib = _native_geometry()
+    flat = _pack_points(pts, n)
+    out = (ctypes.c_double * 4)()
+    if not lib.cutline_geom_bounds(_double_ptr(flat), n, out):
+        _native.raise_status("Point bounds", 0, _GEOMETRY_STATUS)
+    return (out[0], out[1], out[2], out[3])
 
 
 def batch_bounds(polylines) -> tuple[Rect, ...]:
@@ -913,21 +719,18 @@ def batch_bounds(polylines) -> tuple[Rect, ...]:
         if n == 0:
             raise ValueError("points must not be empty")
         total_pts += n
-    if total_pts >= _NATIVE_POINT_THRESHOLD:
-        lib = _native_geometry()
-        if lib is not None:
-            flat = array.array("d", (c for p in polys for pt in p for c in pt))
-            if len(flat) != 2 * total_pts:
-                raise ValueError("each point must be a 2D (x, y) pair")
-            counts = (ctypes.c_uint32 * n_polys)(*(len(p) for p in polys))
-            out = (ctypes.c_double * (4 * n_polys))()
-            if not lib.cutline_geom_batch_bounds(
-                    _double_ptr(flat), total_pts, counts, n_polys, out):
-                _native.raise_status("Batch bounds", 0, _GEOMETRY_STATUS)
-            return tuple(
-                Rect(out[4 * i], out[4 * i + 1],
-                     out[4 * i + 2] - out[4 * i],
-                     out[4 * i + 3] - out[4 * i + 1])
-                for i in range(n_polys)
-            )
-    return _py_batch_bounds(polys)
+    lib = _native_geometry()
+    flat = array.array("d", (c for p in polys for pt in p for c in pt))
+    if len(flat) != 2 * total_pts:
+        raise ValueError("each point must be a 2D (x, y) pair")
+    counts = (ctypes.c_uint32 * n_polys)(*(len(p) for p in polys))
+    out = (ctypes.c_double * (4 * n_polys))()
+    if not lib.cutline_geom_batch_bounds(
+            _double_ptr(flat), total_pts, counts, n_polys, out):
+        _native.raise_status("Batch bounds", 0, _GEOMETRY_STATUS)
+    return tuple(
+        Rect(out[4 * i], out[4 * i + 1],
+             out[4 * i + 2] - out[4 * i],
+             out[4 * i + 3] - out[4 * i + 1])
+        for i in range(n_polys)
+    )

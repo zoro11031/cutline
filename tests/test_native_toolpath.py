@@ -1,28 +1,25 @@
-"""Parity tests between the Rust native toolpath kernel and pure-Python fallback."""
+"""Golden tests for the native toolpath kernels in cutline_core.
 
+tests/fixtures/golden/toolpath/scheduling.json holds the nesting depths and the
+cutting order that the native core produced before the Python copies were
+removed. The Python path agreed with every value. Schedules are stored as the
+source order plus a SHA-256 of the pen-down vertices, so a change in any vertex
+fails the test.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
 import math
-import os
 import random
 import unittest
-from unittest import mock
+from pathlib import Path
 
-from cutline import _native, graphtec, template, toolpath
+from cutline import graphtec, template, toolpath
 
-
-def _clear_caches():
-    with toolpath._SCHEDULES_LOCK:
-        toolpath._SCHEDULES.clear()
-    toolpath._last_depths = (None, None)
-
-
-def _run_native_and_python(fn):
-    _clear_caches()
-    with mock.patch.dict(os.environ, {"CUTLINE_DISABLE_NATIVE": "0"}):
-        native_result = fn()
-    _clear_caches()
-    with mock.patch.dict(os.environ, {"CUTLINE_DISABLE_NATIVE": "1"}):
-        python_result = fn()
-    return native_result, python_result
+GOLDEN = Path(__file__).resolve().parent / "fixtures" / "golden" / "toolpath" / "scheduling.json"
+DATA = json.loads(GOLDEN.read_text())
 
 
 def _rect(x, y, w, h, closed=True):
@@ -43,143 +40,136 @@ def _polygon(rng, cx, cy, radius, count, jitter=0.0):
     )
 
 
-class TestNativeToolpathParity(unittest.TestCase):
-    def setUp(self):
-        if not _native.available():
-            self.skipTest("native cutline_core library is not built")
+def _sheet_200():
+    """Fifty cards, each with two cutouts and a score line: 200 paths, shuffled with a seed."""
+    rng = random.Random(20261215)
+    paths = []
+    for row in range(5):
+        for col in range(10):
+            ox = 10.0 + col * 26.0
+            oy = 10.0 + row * 38.0
+            paths.append(_rect(ox, oy, 24.0, 34.0, closed=True))
+            paths.append(template.CutPath(_polygon(rng, ox + 12.0, oy + 12.0, 6.5, 12, 0.1), closed=True))
+            paths.append(template.CutPath(_polygon(rng, ox + 12.0, oy + 12.0, 2.5, 8, 0.05), closed=True))
+            paths.append(template.CutPath(((ox + 4.0, oy + 26.0), (ox + 20.0, oy + 26.0)), closed=False))
+    rng.shuffle(paths)
+    assert len(paths) == 200
+    return paths
 
-    def assert_schedule_parity(self, paths, settings_list, starts=((0.0, 0.0),)):
-        for settings in settings_list:
-            for start in starts:
-                with self.subTest(
-                    order=settings.path_order,
-                    interior=settings.interior_first,
-                    delicate=settings.delicate_media,
-                    start=start,
-                ):
-                    native_res, py_res = _run_native_and_python(
-                        lambda s=settings, st=start: toolpath.schedule(paths, s, start=st)
-                    )
-                    self.assertEqual(native_res, py_res)
 
-    def test_disable_native_env_switches_to_python_fallback(self):
-        contours = [
-            (0, _rect(0.0, 0.0, 40.0, 40.0).points, True),
-            (1, _rect(10.0, 10.0, 20.0, 20.0).points, True),
-        ]
-        settings = graphtec.CutSettings(path_order="nearest", interior_first=True)
-        with mock.patch.dict(os.environ, {"CUTLINE_DISABLE_NATIVE": "0"}):
-            self.assertIsNotNone(toolpath._native_order_paths(contours, settings, (0.0, 0.0)))
-            self.assertEqual(toolpath._native_interior_depths(contours), {0: 0, 1: 1})
-        with mock.patch.dict(os.environ, {"CUTLINE_DISABLE_NATIVE": "1"}):
-            self.assertIsNone(toolpath._native_order_paths(contours, settings, (0.0, 0.0)))
-            self.assertIsNone(toolpath._native_interior_depths(contours))
-            _clear_caches()
-            self.assertEqual(toolpath._interior_depths(contours), {0: 0, 1: 1})
+def _noise_scene(crossing):
+    """A triangle on edge a-b inside a border with edge c-d, for one rounding crossing.
 
-    def test_all_ordering_modes_and_tie_breakers_match(self):
-        paths = [
-            template.CutPath(((10.0, 0.0), (15.0, 0.0)), closed=False),
-            template.CutPath(((0.0, 10.0), (0.0, 15.0)), closed=False),
-            template.CutPath(((-10.0, 0.0), (-10.0, 5.0), (-5.0, 5.0)), closed=True),
-            template.CutPath(((0.0, -10.0), (5.0, -10.0)), closed=False),
-            template.CutPath(((10.0, 0.0), (12.0, 2.0)), closed=False),
-            template.CutPath(((0.0, 10.0), (2.0, 12.0), (0.0, 14.0)), closed=True),
-        ]
-        settings_list = [
-            graphtec.CutSettings(path_order=order, interior_first=interior, delicate_media=delicate)
-            for order in ("design", "nearest", "rollers")
-            for interior in (False, True)
-            for delicate in (False, True)
-        ]
-        self.assert_schedule_parity(paths, settings_list, starts=((0.0, 0.0), (10.0, 0.0), (-5.0, 12.0)))
+    The border is built around the two edges in the line's frame, with its other
+    sides cut into many short edges, so the two edges land in different cells.
+    """
+    a, b, c, d = (tuple(p) for p in crossing)
+    length = math.dist(a, d)
+    dx, dy = (d[0] - a[0]) / length, (d[1] - a[1]) / length
+    ts = [(p[0] - a[0]) * dx + (p[1] - a[1]) * dy for p in (a, b, c, d)]
+    span = ts[3] - ts[0]
 
-    def test_nested_holes_concave_and_touching_boundaries_match(self):
-        outer = _rect(0.0, 0.0, 120.0, 120.0)
-        mid_a = _rect(10.0, 10.0, 45.0, 45.0)
-        hole_a1 = _rect(15.0, 15.0, 12.0, 12.0)
-        hole_a2 = _rect(32.0, 15.0, 12.0, 12.0)
-        deep_a1 = _rect(18.0, 18.0, 6.0, 6.0)
-        mid_b = template.CutPath(
-            ((65.0, 10.0), (110.0, 10.0), (110.0, 110.0), (95.0, 110.0),
-             (95.0, 40.0), (80.0, 40.0), (80.0, 110.0), (65.0, 110.0)),
-            closed=True,
-        )
-        inside_b = template.CutPath(((70.0, 20.0), (105.0, 20.0)), closed=False)
-        crossing_b = template.CutPath(((72.0, 80.0), (103.0, 80.0)), closed=False)
-        touching_outer = template.CutPath(((0.0, 60.0), (20.0, 60.0), (20.0, 80.0)), closed=True)
-        single_open = template.CutPath(((21.0, 21.0),), closed=False)
-        single_closed = template.CutPath(((38.0, 21.0),), closed=True)
-        paths = [
-            outer, mid_a, hole_a1, hole_a2, deep_a1,
-            mid_b, inside_b, crossing_b, touching_outer, single_open, single_closed,
-        ]
-        contours = [(i, p.points, p.closed) for i, p in enumerate(paths)]
-        native_depths, py_depths = _run_native_and_python(lambda: toolpath._interior_depths(contours))
-        self.assertEqual(native_depths, py_depths)
-        self.assertEqual(native_depths[4], 3)  # deep_a1 inside hole_a1 inside mid_a inside outer
-        self.assertEqual(native_depths[6], 2)  # inside_b inside mid_b inside outer
-        self.assertEqual(native_depths[7], 1)  # crossing_b crosses mid_b, inside outer
-        self.assertEqual(native_depths[8], 0)  # touching_outer shares edge with outer
+    def at(t, n):
+        return (a[0] + t * dx - n * dy, a[1] + t * dy + n * dx)
 
-        settings_list = [
-            graphtec.CutSettings(path_order=order, interior_first=True, delicate_media=delicate)
-            for order in ("design", "nearest", "rollers")
-            for delicate in (False, True)
-        ]
-        self.assert_schedule_parity(paths, settings_list, starts=((0.0, 0.0), (60.0, 60.0)))
+    triangle = (a, b, at((ts[0] + ts[1]) / 2, -(ts[1] - ts[0]) / 2))
+    corners = [(ts[3], -span), (ts[0] - span / 2, -span), (ts[0] - span / 2, span),
+               ((ts[1] + ts[2]) / 2, span)]
+    border = [c, d]
+    for (t, n), (t2, n2) in zip([(ts[3], 0)] + corners, corners + [(ts[2], 0)]):
+        border.extend(at(t + (t2 - t) * k / 200, n + (n2 - n) * k / 200) for k in range(1, 201))
+    border.pop()            # that last point is c again
+    return [(0, tuple(border), True), (1, triangle, True)]
 
-    def test_extreme_scale_non_plain_contours_match(self):
-        for scale in (1e-120, 1e120):
-            with self.subTest(scale=scale):
-                outer = _rect(0.0, 0.0, 40.0 * scale, 40.0 * scale)
-                inner = _rect(10.0 * scale, 10.0 * scale, 20.0 * scale, 20.0 * scale)
-                contours = [(0, outer.points, True), (1, inner.points, True)]
-                native_depths, py_depths = _run_native_and_python(
-                    lambda c=contours: toolpath._interior_depths(c)
-                )
-                self.assertEqual(native_depths, py_depths)
 
-    def test_large_integer_coordinates_fall_back_cleanly(self):
+def _digest(result):
+    body = [[i, [[x, y] for x, y in verts]] for i, verts in result]
+    return hashlib.sha256(json.dumps(body, separators=(",", ":")).encode()).hexdigest()
+
+
+def _contours(paths):
+    return [(i, p.points, p.closed) for i, p in enumerate(paths)]
+
+
+def _paths_from(key):
+    if key == "sheet_200":
+        return _sheet_200()
+    return [template.CutPath(tuple(map(tuple, points)), closed) for points, closed in DATA["inputs"][key]]
+
+
+class TestInteriorDepthsGolden(unittest.TestCase):
+    def test_depths_match_golden(self):
+        for case in DATA["depths"]:
+            with self.subTest(case=case["name"]):
+                if "crossing" in case:
+                    contours = _noise_scene(case["crossing"])
+                else:
+                    contours = [(i, tuple(map(tuple, pts)), closed) for i, pts, closed in case["contours"]]
+                self.assertEqual(toolpath._interior_depths(contours),
+                                 {i: d for i, d in case["depths"]})
+
+    def test_sheet_of_200_paths_matches_golden(self):
+        contours = _contours(_sheet_200())
+        self.assertEqual(toolpath._interior_depths(contours),
+                         {i: d for i, d in DATA["sheet_200_depths"]})
+
+    def test_nested_holes_and_touching_boundaries(self):
+        contours = [(i, tuple(map(tuple, pts)), closed) for i, (pts, closed) in
+                    enumerate(DATA["inputs"]["nested"])]
+        depths = toolpath._interior_depths(contours)
+        self.assertEqual(depths, {i: d for i, d in DATA["nested_depths"]})
+        self.assertEqual(depths[4], 3)  # deep_a1 inside hole_a1 inside mid_a inside outer
+        self.assertEqual(depths[6], 2)  # inside_b inside mid_b inside outer
+        self.assertEqual(depths[7], 1)  # crossing_b crosses mid_b, inside outer
+        self.assertEqual(depths[8], 0)  # touching_outer shares edge with outer
+
+    def test_two_rings_of_800_points(self):
+        def ring(radius):
+            return tuple((100 + radius * math.cos(2 * math.pi * k / 800),
+                          100 + radius * math.sin(2 * math.pi * k / 800)) for k in range(800))
+        contours = [(0, ring(60), True), (1, ring(45), True)]
+        self.assertEqual(toolpath._interior_depths(contours), {0: 0, 1: 1})
+
+
+class TestScheduleGolden(unittest.TestCase):
+    def test_schedules_match_golden(self):
+        for case in DATA["schedules"]:
+            with self.subTest(case=case["name"], start=case["start"]):
+                paths = _paths_from(case["paths"])
+                settings = graphtec.CutSettings(**case["settings"])
+                result = toolpath.schedule(paths, settings, start=tuple(case["start"]))
+                self.assertEqual([i for i, _ in result], case["order"])
+                self.assertEqual(_digest(result), case["sha256"])
+
+
+class TestNativeRefusals(unittest.TestCase):
+    """Input the native core cannot take exactly is refused, not computed another way."""
+
+    def test_integer_coordinates_beyond_the_native_limit_are_refused(self):
         big = 1 << 40
+        contours = [(0, ((0, 0), (big, 0), (big, big), (0, big)), True),
+                    (1, ((10, 10), (20, 10), (20, 20), (10, 20)), True)]
+        with self.assertRaisesRegex(ValueError, "beyond"):
+            toolpath._interior_depths(contours)
         outer = template.CutPath(((0, 0), (big, 0), (big, big), (0, big)), closed=True)
-        inner = template.CutPath(((10, 10), (20, 10), (20, 20), (10, 20)), closed=True)
-        contours = [(0, outer.points, True), (1, inner.points, True)]
-        self.assertIsNone(toolpath._native_interior_depths(contours))
-        native_res, py_res = _run_native_and_python(
-            lambda: toolpath.schedule([outer, inner], graphtec.CutSettings(interior_first=True))
-        )
-        self.assertEqual(native_res, py_res)
-        self.assertEqual([i for i, _ in native_res], [1, 0])
+        with self.assertRaisesRegex(ValueError, "beyond"):
+            toolpath.schedule([outer], graphtec.CutSettings(interior_first=True))
 
-    def test_large_200_path_sheet_parity(self):
-        rng = random.Random(20261215)
-        paths = []
-        # 50 outer cards, each with 2 nested cutouts and 1 open score line -> 200 paths.
-        for row in range(5):
-            for col in range(10):
-                ox = 10.0 + col * 26.0
-                oy = 10.0 + row * 38.0
-                paths.append(_rect(ox, oy, 24.0, 34.0, closed=True))
-                paths.append(template.CutPath(_polygon(rng, ox + 12.0, oy + 12.0, 6.5, 12, 0.1), closed=True))
-                paths.append(template.CutPath(_polygon(rng, ox + 12.0, oy + 12.0, 2.5, 8, 0.05), closed=True))
-                paths.append(template.CutPath(((ox + 4.0, oy + 26.0), (ox + 20.0, oy + 26.0)), closed=False))
-        rng.shuffle(paths)
-        self.assertEqual(len(paths), 200)
+    def test_non_finite_coordinates_are_refused(self):
+        contours = [(0, ((0.0, 0.0), (10.0, 0.0), (float("nan"), 10.0)), True)]
+        with self.assertRaisesRegex(ValueError, "not finite"):
+            toolpath._interior_depths(contours)
 
-        contours = [(i, p.points, p.closed) for i, p in enumerate(paths)]
-        native_depths, py_depths = _run_native_and_python(lambda: toolpath._interior_depths(contours))
-        self.assertEqual(native_depths, py_depths)
-        self.assertEqual(max(native_depths.values()), 2)
+    def test_malformed_points_and_empty_paths_are_refused(self):
+        with self.assertRaisesRegex(ValueError, "2D"):
+            toolpath._interior_depths([(0, ((0.0, 0.0, 0.0), (1.0, 0.0)), True)])
+        with self.assertRaisesRegex(ValueError, "at least one point"):
+            toolpath._interior_depths([(0, (), True)])
 
-        settings_list = [
-            graphtec.CutSettings(path_order="design", interior_first=True),
-            graphtec.CutSettings(path_order="nearest", interior_first=False),
-            graphtec.CutSettings(path_order="nearest", interior_first=True),
-            graphtec.CutSettings(path_order="rollers", interior_first=True),
-            graphtec.CutSettings(path_order="nearest", delicate_media=True),
-        ]
-        self.assert_schedule_parity(paths, settings_list, starts=((0.0, 0.0), (140.0, 95.0)))
+    def test_unknown_path_order_is_refused(self):
+        paths = [_rect(0.0, 0.0, 10.0, 10.0)]
+        with self.assertRaisesRegex(ValueError, "Unknown path or pass order"):
+            toolpath.schedule(paths, graphtec.CutSettings(path_order="spiral"))
 
 
 if __name__ == "__main__":

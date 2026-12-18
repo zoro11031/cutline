@@ -1,11 +1,12 @@
 //! SVG path-data parsing and curve flattening, and DXF bulge-arc flattening.
 //!
-//! Mirrors `cutline.importer.parse_path_d` and `_expand_bulges`. Floating-point
+//! Backs `cutline.importer.parse_path_d` and `_expand_bulges`. Floating-point
 //! operations run in the same order as the Python code so the output is
 //! bit-identical where the platform libm matches. Any input the Python code
 //! would reject, or that would make it raise (division by zero, a non-finite
-//! value reaching ceil, sin or cos), returns an error status so the caller can
-//! fall back to Python and get the original exception.
+//! value reaching ceil, sin or cos), returns an error status. Syntax errors in
+//! path data report their kind and character offset so the caller can raise
+//! the matching message.
 
 use std::f64::consts::PI;
 use std::slice;
@@ -17,6 +18,26 @@ type Pt = (f64, f64);
 pub struct Fail;
 
 type Res<T> = Result<T, Fail>;
+
+/// Syntax error kinds of the path-data parser, as returned by the C ABI.
+pub const ERR_MALFORMED: i32 = -1;
+pub const ERR_FLAG: i32 = -2;
+pub const ERR_NO_COMMAND: i32 = -3;
+
+/// Why `parse_path_d` failed.
+#[derive(Debug)]
+pub enum ParseErr {
+    /// A syntax error: one of the `ERR_*` codes and the character offset.
+    Syntax(i32, usize),
+    /// A value that cannot be flattened (zero divisor, non-finite value).
+    Arith,
+}
+
+impl From<Fail> for ParseErr {
+    fn from(_: Fail) -> Self {
+        ParseErr::Arith
+    }
+}
 
 /// Python `min(a, b)`: returns `b` only when `b < a`.
 fn pymin(a: f64, b: f64) -> f64 {
@@ -337,7 +358,7 @@ impl Scanner<'_> {
     }
 
     /// Matches `[-+]?(?:\d*\.\d+|\d+\.?)(?:[eE][-+]?\d+)?` at the cursor.
-    fn number(&mut self) -> Res<f64> {
+    fn number(&mut self) -> Result<f64, ParseErr> {
         self.skip_sep();
         let t = self.text;
         let start = self.pos;
@@ -354,7 +375,7 @@ impl Scanner<'_> {
                 i += 1;
             }
         } else {
-            return Err(Fail);
+            return Err(ParseErr::Syntax(ERR_MALFORMED, start));
         }
         if i < t.len() && (t[i] == b'e' || t[i] == b'E') {
             let mut j = i + 1;
@@ -368,17 +389,17 @@ impl Scanner<'_> {
         }
         self.pos = i;
         let s = std::str::from_utf8(&t[start..i]).map_err(|_| Fail)?;
-        s.parse::<f64>().map_err(|_| Fail)
+        s.parse::<f64>().map_err(|_| ParseErr::Arith)
     }
 
-    fn flag(&mut self) -> Res<bool> {
+    fn flag(&mut self) -> Result<bool, ParseErr> {
         self.skip_sep();
         if self.pos >= self.text.len() {
-            return Err(Fail);
+            return Err(ParseErr::Syntax(ERR_FLAG, self.pos));
         }
         let c = self.text[self.pos];
         if c != b'0' && c != b'1' {
-            return Err(Fail);
+            return Err(ParseErr::Syntax(ERR_FLAG, self.pos));
         }
         self.pos += 1;
         Ok(c == b'1')
@@ -411,13 +432,12 @@ impl Builder {
     }
 }
 
-/// Parses path data into flattened subpaths. Returns `Err` for any input the
-/// Python parser rejects or would raise on, and for non-ASCII input.
-pub fn parse_path_d(text: &[u8], tolerance: f64) -> Res<Vec<Sub>> {
-    // Python's \s also matches \x1c-\x1f and non-ASCII spaces, and \d matches
-    // non-ASCII digits. Leave those inputs to the Python parser.
+/// Parses path data into flattened subpaths. The text must be ASCII without
+/// the control characters 0x1c-0x1f; the caller maps other whitespace and
+/// digits to ASCII first.
+pub fn parse_path_d(text: &[u8], tolerance: f64) -> Result<Vec<Sub>, ParseErr> {
     if text.iter().any(|&b| b >= 0x80 || (0x1c..=0x1f).contains(&b)) {
-        return Err(Fail);
+        return Err(ParseErr::Arith);
     }
     let mut sc = Scanner { text, pos: 0 };
     let mut b = Builder { subs: Vec::new(), pts: Vec::new(), closed: false };
@@ -448,10 +468,10 @@ pub fn parse_path_d(text: &[u8], tolerance: f64) -> Res<Vec<Sub>> {
             }
         } else {
             match op {
-                None => return Err(Fail),
+                None => return Err(ParseErr::Syntax(ERR_NO_COMMAND, 0)),
                 Some(b'M') => op = Some(b'L'),
                 Some(b'm') => op = Some(b'l'),
-                Some(b'Z') | Some(b'z') => return Err(Fail),
+                Some(b'Z') | Some(b'z') => return Err(ParseErr::Syntax(ERR_MALFORMED, sc.pos)),
                 _ => {}
             }
         }
@@ -555,7 +575,7 @@ pub fn parse_path_d(text: &[u8], tolerance: f64) -> Res<Vec<Sub>> {
                 prev_cubic = None;
                 prev_quad = None;
             }
-            _ => return Err(Fail),
+            _ => return Err(ParseErr::Arith),
         }
         if b.pts.is_empty() {
             b.pts = vec![cur];
@@ -600,7 +620,7 @@ fn bulge_arc(p0: Pt, p1: Pt, bulge: f64, tolerance: f64, out: &mut Vec<Pt>) -> R
     Ok(())
 }
 
-/// Mirrors `importer._expand_bulges`. `bulges` may be shorter than the segment
+/// Expands bulge segments to points. `bulges` may be shorter than the segment
 /// count; missing entries are zero.
 pub fn expand_bulges(pts: &[Pt], bulges: &[f64], closed: bool, tolerance: f64) -> Res<Vec<Pt>> {
     if pts.is_empty() {
@@ -635,8 +655,9 @@ fn publish(buf: Vec<f64>, out_ptr: *mut *mut f64, out_len: *mut usize) {
     }
 }
 
-/// Parses SVG path data. Returns 1 on success and 0 when the caller must use
-/// the Python parser. On success `*out_ptr` holds `*out_len` doubles laid out
+/// Parses SVG path data. Returns 1 on success, 0 when a value cannot be
+/// flattened (or an argument is invalid), and a negative `ERR_*` code for a
+/// syntax error, with the character offset written to `*out_len`. On success `*out_ptr` holds `*out_len` doubles laid out
 /// as `[n_subpaths, (closed, n_points, x0, y0, x1, y1, ...)*]`; release it with
 /// `cutline_svgpath_free`.
 ///
@@ -661,8 +682,13 @@ pub unsafe extern "C" fn cutline_svgpath_parse(
         } else {
             unsafe { slice::from_raw_parts(text_ptr, text_len) }
         };
-        let Ok(subs) = parse_path_d(text, tolerance) else {
-            return 0;
+        let subs = match parse_path_d(text, tolerance) {
+            Ok(subs) => subs,
+            Err(ParseErr::Syntax(code, offset)) => {
+                unsafe { *out_len = offset };
+                return code;
+            }
+            Err(ParseErr::Arith) => return 0,
         };
         let total: usize = subs.iter().map(|s| 2 + 2 * s.pts.len()).sum::<usize>() + 1;
         let mut buf = Vec::with_capacity(total);
@@ -681,7 +707,7 @@ pub unsafe extern "C" fn cutline_svgpath_parse(
 }
 
 /// Flattens DXF bulge segments for one polyline. Returns 1 on success and 0
-/// when the caller must use Python. On success `*out_ptr` holds `2 * n`
+/// when a value cannot be flattened. On success `*out_ptr` holds `2 * n`
 /// doubles; release it with `cutline_svgpath_free`.
 ///
 /// # Safety
@@ -767,9 +793,10 @@ mod tests {
 
     #[test]
     fn rejects_malformed_and_non_ascii() {
-        assert!(parse_path_d(b"M 0 0 L 1", 0.1).is_err());
-        assert!(parse_path_d(b"1 2", 0.1).is_err());
-        assert!(parse_path_d(b"M0 0 z 1 2", 0.1).is_err());
+        assert!(matches!(parse_path_d(b"M 0 0 L 1", 0.1), Err(ParseErr::Syntax(ERR_MALFORMED, 9))));
+        assert!(matches!(parse_path_d(b"1 2", 0.1), Err(ParseErr::Syntax(ERR_NO_COMMAND, 0))));
+        assert!(matches!(parse_path_d(b"M0 0 z 1 2", 0.1), Err(ParseErr::Syntax(ERR_MALFORMED, 7))));
+        assert!(matches!(parse_path_d(b"M0 0 A5 5 0 2 1 1 1", 0.1), Err(ParseErr::Syntax(ERR_FLAG, 12))));
         assert!(parse_path_d("M0 0 L\u{a0}1 1".as_bytes(), 0.1).is_err());
     }
 

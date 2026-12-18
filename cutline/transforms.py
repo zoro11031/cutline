@@ -221,72 +221,26 @@ def along_path(shapes, indices, path_index, count, *, rotate=True):
 # ---- Nesting ----------------------------------------------------------------------
 
 _bound_lib: object | None = None
-_bound_ok: bool = False
 
 
-def _native_nest() -> ctypes.CDLL | None:
-    """Return the bound native library when available and compatible."""
-    lib = _native.load()
-    if lib is None:
-        return None
-    global _bound_lib, _bound_ok
+def _native_nest() -> ctypes.CDLL:
+    """Return the native library with the nesting entry point bound."""
+    lib = _native.require()
+    global _bound_lib
     if lib is not _bound_lib:
+        c_dptr = ctypes.POINTER(ctypes.c_double)
+        c_u8ptr = ctypes.POINTER(ctypes.c_uint8)
+        c_u32ptr = ctypes.POINTER(ctypes.c_uint32)
+
+        lib.cutline_nest_pack.argtypes = [
+            c_dptr, ctypes.c_size_t, c_u32ptr, ctypes.c_size_t,
+            ctypes.c_double, ctypes.c_double, ctypes.c_double, ctypes.c_double,
+            ctypes.c_double, ctypes.c_uint32,
+            c_u8ptr, c_dptr, c_dptr,
+        ]
+        lib.cutline_nest_pack.restype = ctypes.c_int32
         _bound_lib = lib
-        _bound_ok = False
-        try:
-            c_dptr = ctypes.POINTER(ctypes.c_double)
-            c_u8ptr = ctypes.POINTER(ctypes.c_uint8)
-            c_u32ptr = ctypes.POINTER(ctypes.c_uint32)
-
-            lib.cutline_nest_pack.argtypes = [
-                c_dptr, ctypes.c_size_t, c_u32ptr, ctypes.c_size_t,
-                ctypes.c_double, ctypes.c_double, ctypes.c_double, ctypes.c_double,
-                ctypes.c_double, ctypes.c_uint32,
-                c_u8ptr, c_dptr, c_dptr,
-            ]
-            lib.cutline_nest_pack.restype = ctypes.c_int32
-            _bound_ok = True
-        except AttributeError:
-            _bound_ok = False
-    return lib if _bound_ok else None
-
-
-def _py_nest(shapes, units, area, *, padding=1.0, rotations=4):
-    ax, ay, aw, ah = area
-    angles = tuple(360 * k / max(1, rotations) for k in range(max(1, rotations)))
-    out = list(shapes)
-    placed_boxes = []
-    placed, left_out = [], []
-    order = sorted(units, key=lambda unit: -(_box(shapes, unit).w * _box(shapes, unit).h))
-    for unit in order:
-        best = None
-        for angle in angles:
-            turned = model.rotate_selection(tuple(out[i] for i in unit), range(len(unit)), angle) if angle else \
-                tuple(out[i] for i in unit)
-            box = model.bounds(turned)
-            w, h = box.w + padding, box.h + padding
-            xs = sorted({ax} | {px + pw for px, py, pw, ph in placed_boxes})
-            ys = sorted({ay} | {py + ph for px, py, pw, ph in placed_boxes})
-            for y in ys:
-                for x in xs:
-                    if x + w > ax + aw + 1e-6 or y + h > ay + ah + 1e-6:
-                        continue
-                    if any(x < px + pw - 1e-6 and px < x + w - 1e-6 and y < py + ph - 1e-6 and py < y + h - 1e-6
-                           for px, py, pw, ph in placed_boxes):
-                        continue
-                    if best is None or (y, x) < (best[0], best[1]):
-                        best = (y, x, w, h, angle, turned, box)
-                    break
-        if best is None:
-            left_out.extend(unit)
-            continue
-        y, x, w, h, angle, turned, box = best
-        moved = model.move(turned, range(len(turned)), x + padding / 2 - box.x, y + padding / 2 - box.y)
-        for i, shape in zip(unit, moved):
-            out[i] = shape
-        placed_boxes.append((x, y, w, h))
-        placed.extend(unit)
-    return tuple(out), tuple(sorted(placed)), tuple(sorted(left_out))
+    return lib
 
 
 _NEST_STATUS = {
@@ -316,7 +270,7 @@ def _native_nest_pack(lib, shapes, units, area, *, padding, rotations):
                     if py < min_y:
                         min_y = py
         if math.isinf(min_x):
-            return None
+            raise ValueError("Nesting failed: an object has no outline to place.")
         offsets.append(len(coords) // 2)
         initial_boxes.append((min_x, min_y))
 
@@ -379,12 +333,7 @@ def nest(shapes, indices, area, *, padding=1.0, rotations=4):
     units = list(model.selected_units(shapes, indices).values())
     if not units:
         raise ValueError("Select the objects to nest.")
-    lib = _native_nest()
-    if lib is not None:
-        native_result = _native_nest_pack(lib, shapes, units, area, padding=padding, rotations=rotations)
-        if native_result is not None:
-            return native_result
-    return _py_nest(shapes, units, area, padding=padding, rotations=rotations)
+    return _native_nest_pack(_native_nest(), shapes, units, area, padding=padding, rotations=rotations)
 
 
 # Studio's Replicate panel presets, in Studio's order, shared by both

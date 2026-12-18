@@ -16,55 +16,50 @@ _configured_libs: set[int] = set()
 
 
 def _native_trace_lib():
-    lib = _native.load()
-    if lib is None:
-        return None
+    lib = _native.require()
     lib_id = id(lib)
     if lib_id not in _configured_libs:
-        try:
-            outline_fn = lib.cutline_trace_outline_mask
-            outline_fn.argtypes = [
-                ctypes.c_char_p,
-                ctypes.c_uint32,
-                ctypes.c_uint32,
-                ctypes.c_uint8,
-                ctypes.POINTER(ctypes.c_void_p),
-                ctypes.POINTER(ctypes.c_size_t),
-            ]
-            outline_fn.restype = ctypes.c_int32
+        outline_fn = lib.cutline_trace_outline_mask
+        outline_fn.argtypes = [
+            ctypes.c_char_p,
+            ctypes.c_uint32,
+            ctypes.c_uint32,
+            ctypes.c_uint8,
+            ctypes.POINTER(ctypes.c_void_p),
+            ctypes.POINTER(ctypes.c_size_t),
+        ]
+        outline_fn.restype = ctypes.c_int32
 
-            rgba_fn = lib.cutline_trace_rgba
-            rgba_fn.argtypes = [
-                ctypes.c_char_p,
-                ctypes.c_uint32,
-                ctypes.c_uint32,
-                ctypes.c_uint8,
-                ctypes.c_int32,
-                ctypes.c_uint8,
-                ctypes.POINTER(ctypes.c_void_p),
-                ctypes.POINTER(ctypes.c_size_t),
-            ]
-            rgba_fn.restype = ctypes.c_int32
+        rgba_fn = lib.cutline_trace_rgba
+        rgba_fn.argtypes = [
+            ctypes.c_char_p,
+            ctypes.c_uint32,
+            ctypes.c_uint32,
+            ctypes.c_uint8,
+            ctypes.c_int32,
+            ctypes.c_uint8,
+            ctypes.POINTER(ctypes.c_void_p),
+            ctypes.POINTER(ctypes.c_size_t),
+        ]
+        rgba_fn.restype = ctypes.c_int32
 
-            panel_fn = lib.cutline_trace_panel_mask
-            panel_fn.argtypes = [
-                ctypes.c_char_p,
-                ctypes.c_uint32,
-                ctypes.c_uint32,
-                ctypes.c_int32,
-                ctypes.c_uint8,
-                ctypes.c_double,
-                ctypes.c_uint8,
-                ctypes.c_int32,
-                ctypes.c_int32,
-                ctypes.c_int32,
-                ctypes.c_int32,
-                ctypes.POINTER(ctypes.c_void_p),
-                ctypes.POINTER(ctypes.c_size_t),
-            ]
-            panel_fn.restype = ctypes.c_int32
-        except AttributeError:
-            return None
+        panel_fn = lib.cutline_trace_panel_mask
+        panel_fn.argtypes = [
+            ctypes.c_char_p,
+            ctypes.c_uint32,
+            ctypes.c_uint32,
+            ctypes.c_int32,
+            ctypes.c_uint8,
+            ctypes.c_double,
+            ctypes.c_uint8,
+            ctypes.c_int32,
+            ctypes.c_int32,
+            ctypes.c_int32,
+            ctypes.c_int32,
+            ctypes.POINTER(ctypes.c_void_p),
+            ctypes.POINTER(ctypes.c_size_t),
+        ]
+        panel_fn.restype = ctypes.c_int32
         _configured_libs.add(lib_id)
     return lib
 
@@ -88,8 +83,6 @@ def _unpack_contours(raw: bytes):
 
 def _native_outline_mask(mask, keep_holes):
     lib = _native_trace_lib()
-    if lib is None:
-        return None
     if mask.mode != "L":
         mask = mask.convert("L")
     width, height = mask.size
@@ -110,12 +103,8 @@ def _native_outline_mask(mask, keep_holes):
 
 
 def _native_trace_rgba(image, source, threshold, keep_holes):
-    mode = _SOURCE_MODES.get(source)
-    if mode is None or not isinstance(threshold, int):
-        return None
+    mode = _SOURCE_MODES[source]
     lib = _native_trace_lib()
-    if lib is None:
-        return None
     if image.mode != "RGBA":
         image = image.convert("RGBA")
     width, height = image.size
@@ -144,10 +133,8 @@ def _native_trace_rgba(image, source, threshold, keep_holes):
 
 def _native_trace_panel_mask(image, threshold, high_pass, smoothing, box):
     if not isinstance(threshold, int):
-        return None
+        raise ValueError("The trace threshold must be a whole number.")
     lib = _native_trace_lib()
-    if lib is None:
-        return None
     if image.mode != "RGBA":
         image = image.convert("RGBA")
     width, height = image.size
@@ -191,21 +178,9 @@ def place(path, page_width, page_height):
 
 
 def trace(shape, *, source, threshold, keep_holes, bleed_mm):
-    from PIL import ImageOps
-
-    Image = sticker_assets.pillow()
-    image = shape.sticker.working_image()
-    rings = _native_trace_rgba(image, source, threshold, keep_holes)
-    if rings is None:
-        alpha = image.getchannel("A")
-        if source == "Transparency" or (source == "Automatic" and alpha.getextrema()[0] < 255):
-            coverage = alpha
-        else:
-            background = 0 if source == "Light artwork" else 255
-            gray = Image.composite(ImageOps.grayscale(image), Image.new("L", image.size, background), alpha)
-            coverage = gray if source == "Light artwork" else ImageOps.invert(gray)
-        mask = coverage.point([0 if value < threshold else 255 for value in range(256)])
-        rings = _outline(mask, keep_holes)
+    if source not in _SOURCE_MODES or not isinstance(threshold, int):
+        raise ValueError("Invalid sticker settings.")
+    rings = _native_trace_rgba(shape.sticker.working_image(), source, threshold, keep_holes)
     if not rings:
         raise ValueError("No artwork matches this threshold. Adjust it or choose a different background.")
     settings = replace(shape.sticker, trace_source=source, threshold=threshold,
@@ -214,59 +189,8 @@ def trace(shape, *, source, threshold, keep_holes, bleed_mm):
     return replace(shape, contours=rings, sticker=settings)
 
 
-# Marching squares, clockwise around foreground in image coordinates. At a
-# diagonal contact, each foreground pixel keeps its own boundary.
-_SEGMENTS = (
-    (), ((3, 2),), ((2, 1),), ((3, 1),), ((1, 0),), ((1, 0), (3, 2)), ((2, 0),), ((3, 0),),
-    ((0, 3),), ((0, 2),), ((0, 3), (2, 1)), ((0, 1),), ((1, 3),), ((1, 2),), ((2, 3),), (),
-)
-
-
 def _outline(mask, keep_holes):
-    native = _native_outline_mask(mask, keep_holes)
-    if native is not None:
-        return native
-    Image = sticker_assets.pillow()
-    width, height = mask.size
-    crop = mask.getbbox()
-    if crop is None:
-        return ()
-    left, top, right, bottom = crop
-    stride = right - left + 2
-    padded = Image.new("L", (stride, bottom - top + 2))
-    padded.paste(mask.crop(crop), (1, 1))
-    pixels = padded.tobytes()
-    links = {}
-    for y in range(padded.height - 1):
-        row = y * stride
-        for x in range(stride - 1):
-            here = row + x
-            case = (8 * bool(pixels[here]) + 4 * bool(pixels[here + 1])
-                    + 2 * bool(pixels[here + stride + 1]) + bool(pixels[here + stride]))
-            if not _SEGMENTS[case]:
-                continue
-            u, v = (x + left) * 2, (y + top) * 2
-            edges = ((u, v - 1), (u + 1, v), (u, v + 1), (u - 1, v))
-            for a, b in _SEGMENTS[case]:
-                links[edges[a]] = edges[b]
-    rings = []
-    while links:
-        first = next(iter(links))
-        points = [first]
-        current = links.pop(first)
-        while current != first:
-            points.append(current)
-            current = links.pop(current)
-        area = sum(x * b - y * a for (x, y), (a, b) in zip(points, points[1:] + points[:1]))
-        if keep_holes or area > 0:
-            corners = [point for index, point in enumerate(points)
-                       if _corner(points[index - 1], point, points[(index + 1) % len(points)])]
-            rings.append(tuple((x / (2 * width), y / (2 * height)) for x, y in corners))
-    return tuple(rings)
-
-
-def _corner(a, b, c):
-    return (b[0] - a[0]) * (c[1] - b[1]) != (b[1] - a[1]) * (c[0] - b[0])
+    return _native_outline_mask(mask, keep_holes)
 
 
 # ---- Studio's Trace panel (user manual chapter 06) ----------------------------
@@ -275,9 +199,6 @@ def trace_mask(shape, *, area=None, threshold=128, high_pass=False, smoothing=0.
     """The part of a placed image that tracing would outline, as a 0/255 mask
     at the working resolution. `area` is (left, top, right, bottom) in 0..1 of
     the image, as Studio's Select Trace Area drag; None traces all of it."""
-    from PIL import ImageChops, ImageFilter, ImageOps
-
-    Image = sticker_assets.pillow()
     image = shape.sticker.working_image()
     box = None
     if area is not None:
@@ -286,24 +207,7 @@ def trace_mask(shape, *, area=None, threshold=128, high_pass=False, smoothing=0.
                round(bottom * image.height))
         if box[2] - box[0] < 2 or box[3] - box[1] < 2:
             raise ValueError("Drag a larger trace area over the image.")
-    native = _native_trace_panel_mask(image, threshold, high_pass, smoothing, box)
-    if native is not None:
-        return native
-    alpha = image.getchannel("A")
-    gray = Image.composite(ImageOps.grayscale(image), Image.new("L", image.size, 255), alpha)
-    if smoothing > 0:
-        gray = gray.filter(ImageFilter.GaussianBlur(smoothing))
-    if high_pass:
-        # Edges: how far each pixel differs from its neighborhood.
-        coverage = ImageOps.autocontrast(ImageChops.difference(gray, gray.filter(ImageFilter.GaussianBlur(4))))
-    else:
-        coverage = ImageOps.invert(gray)
-    mask = coverage.point([0 if value < 256 - threshold else 255 for value in range(256)])
-    if box is not None:
-        keep = Image.new("L", mask.size, 0)
-        keep.paste(mask.crop(box), box[:2])
-        mask = keep
-    return mask
+    return _native_trace_panel_mask(image, threshold, high_pass, smoothing, box)
 
 
 def trace_shapes(shape, *, area=None, threshold=128, high_pass=False, smoothing=0.0, style="Trace"):

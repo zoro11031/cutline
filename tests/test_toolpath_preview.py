@@ -4,7 +4,7 @@ import io
 import math
 import unittest
 
-from cutline import graphtec, importer, job, perforation, template, toolpath, toolpath_preview as preview
+from cutline import graphtec, importer, job, perforation, template, toolpath, verify, toolpath_preview as preview
 from tests.exact_cuts import without_software_overcut
 
 
@@ -335,7 +335,7 @@ class TestPointOvercut(unittest.TestCase):
     def test_each_corner_gets_an_end_extension_past_it_and_a_start_extension_before_it(self):
         path, built = self.path(self.square(), **self.OVERCUT)
         # The stream carries the setting, in tenths of a millimeter, and no move for it.
-        self.assertIn("FF3,5,1", [c for c in preview.verify.decode(built.stream).commands if c.startswith("FF")])
+        self.assertIn("FF3,5,1", [c for c in verify.decode(built.stream).commands if c.startswith("FF")])
         self.assertEqual(sum(move.cut for move in path.moves), 4)
         # Cut clockwise from (30, 30). At (80, 30) the blade runs on 0.5 mm along the first
         # side, then comes down 0.3 mm short of the corner on the line of the second.
@@ -420,7 +420,7 @@ class TestPointOvercut(unittest.TestCase):
     def test_a_cutter_that_has_no_such_setting_draws_none(self):
         path, built = self.path(self.square(), cutter="Silhouette Cameo 2", **self.OVERCUT)
         # An older cutter is sent the setting only cleared, with the cut window.
-        self.assertEqual([c for c in preview.verify.decode(built.stream).commands if c.startswith("FF")], ["FF0,0,0"])
+        self.assertEqual([c for c in verify.decode(built.stream).commands if c.startswith("FF")], ["FF0,0,0"])
         self.assertEqual(path.overcuts, ())
 
 
@@ -435,7 +435,7 @@ def _reference_decode(stream, origin_mm=(0.0, 0.0)):
     cuts = 0
     cutting = False
     block = 0
-    commands = preview.verify.decode(stream).commands
+    commands = verify.decode(stream).commands
 
     def sheet(point):
         return ox + graphtec.su_to_mm(point[0]), oy + graphtec.su_to_mm(point[1])
@@ -488,6 +488,24 @@ def _reference_decode(stream, origin_mm=(0.0, 0.0)):
     return preview.ToolPath(tuple(moves), tuple(blocks), cuts, (ox, oy))
 
 
+def _reference_strokes(path, color_by):
+    """The strokes as they were grouped move by move, kept to check the column grouping against."""
+    runs = []
+    previous = None
+    for move in path.moves:
+        color, key = path.color(move, color_by), path.key(move, color_by)
+        starts_cut = move.cut and (previous is None or not previous.cut or previous.path != move.path)
+        if not runs or starts_cut or (runs[-1][3], runs[-1][5]) != (color, key):
+            runs.append([[move.start], [move.begins_mm], move.cut, color, starts_cut, key])
+        runs[-1][0].append(move.end)
+        runs[-1][1].append(move.ends_mm)
+        previous = move
+    return (tuple(preview.Stroke(tuple(points), tuple(marks), cut, color, first, key)
+                  for points, marks, cut, color, first, key in runs)
+            + tuple(preview.Stroke((start, end), (at, at), True, preview.OVERCUT_COLOR, False, "overcut")
+                    for start, end, at in path.overcuts))
+
+
 def _mixed_drawing(count=120):
     shapes = []
     for n in range(count):
@@ -513,7 +531,8 @@ class TestNativeDecodeMatchesReference(unittest.TestCase):
                          (wanted.cuts, wanted.cut_mm, wanted.travel_mm, wanted.total_mm, wanted.max_passes,
                           wanted.bounds()))
         for color_by in preview.COLOR_MODES:
-            self.assertEqual(got.strokes(color_by), wanted.strokes(color_by))
+            self.assertEqual(got.strokes(color_by), _reference_strokes(wanted, color_by))
+            self.assertEqual(wanted.strokes(color_by), _reference_strokes(wanted, color_by))
             self.assertEqual(got.legend(color_by), wanted.legend(color_by))
         self.assertEqual(got.overcuts, wanted.overcuts)
         return got

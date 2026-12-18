@@ -271,62 +271,57 @@ _configured_libs: set[int] = set()
 
 
 def _native_pixscan_lib():
-    lib = _native.load()
-    if lib is None:
-        return None
+    lib = _native.require()
     lib_id = id(lib)
     if lib_id not in _configured_libs:
-        try:
-            mask_fn = lib.cutline_pixscan_dark_mask
-            mask_fn.argtypes = [
-                ctypes.c_char_p,
-                ctypes.c_uint32,
-                ctypes.c_uint32,
-                ctypes.c_uint32,
-                ctypes.c_uint8,
-                ctypes.POINTER(ctypes.c_uint8),
-            ]
-            mask_fn.restype = ctypes.c_int32
+        mask_fn = lib.cutline_pixscan_dark_mask
+        mask_fn.argtypes = [
+            ctypes.c_char_p,
+            ctypes.c_uint32,
+            ctypes.c_uint32,
+            ctypes.c_uint32,
+            ctypes.c_uint8,
+            ctypes.POINTER(ctypes.c_uint8),
+        ]
+        mask_fn.restype = ctypes.c_int32
 
-            segs_fn = lib.cutline_pixscan_segments
-            segs_fn.argtypes = [
-                ctypes.c_char_p,
-                ctypes.c_uint32,
-                ctypes.c_uint32,
-                ctypes.POINTER(ctypes.c_void_p),
-                ctypes.POINTER(ctypes.c_size_t),
-            ]
-            segs_fn.restype = ctypes.c_int32
+        segs_fn = lib.cutline_pixscan_segments
+        segs_fn.argtypes = [
+            ctypes.c_char_p,
+            ctypes.c_uint32,
+            ctypes.c_uint32,
+            ctypes.POINTER(ctypes.c_void_p),
+            ctypes.POINTER(ctypes.c_size_t),
+        ]
+        segs_fn.restype = ctypes.c_int32
 
-            detect_fn = lib.cutline_pixscan_detect_segments
-            detect_fn.argtypes = [
-                ctypes.c_char_p,
-                ctypes.c_uint32,
-                ctypes.c_uint32,
-                ctypes.c_uint32,
-                ctypes.c_uint8,
-                ctypes.POINTER(ctypes.c_void_p),
-                ctypes.POINTER(ctypes.c_size_t),
-            ]
-            detect_fn.restype = ctypes.c_int32
+        detect_fn = lib.cutline_pixscan_detect_segments
+        detect_fn.argtypes = [
+            ctypes.c_char_p,
+            ctypes.c_uint32,
+            ctypes.c_uint32,
+            ctypes.c_uint32,
+            ctypes.c_uint8,
+            ctypes.POINTER(ctypes.c_void_p),
+            ctypes.POINTER(ctypes.c_size_t),
+        ]
+        detect_fn.restype = ctypes.c_int32
 
-            warp_fn = lib.cutline_pixscan_warp_perspective
-            warp_fn.argtypes = [
-                ctypes.c_char_p,
-                ctypes.c_uint32,
-                ctypes.c_uint32,
-                ctypes.POINTER(ctypes.c_uint8),
-                ctypes.c_uint32,
-                ctypes.c_uint32,
-                ctypes.POINTER(ctypes.c_double),
-                ctypes.c_uint8,
-                ctypes.c_uint8,
-                ctypes.c_uint8,
-                ctypes.c_uint8,
-            ]
-            warp_fn.restype = ctypes.c_int32
-        except AttributeError:
-            return None
+        warp_fn = lib.cutline_pixscan_warp_perspective
+        warp_fn.argtypes = [
+            ctypes.c_char_p,
+            ctypes.c_uint32,
+            ctypes.c_uint32,
+            ctypes.POINTER(ctypes.c_uint8),
+            ctypes.c_uint32,
+            ctypes.c_uint32,
+            ctypes.POINTER(ctypes.c_double),
+            ctypes.c_uint8,
+            ctypes.c_uint8,
+            ctypes.c_uint8,
+            ctypes.c_uint8,
+        ]
+        warp_fn.restype = ctypes.c_int32
         _configured_libs.add(lib_id)
     return lib
 
@@ -347,17 +342,20 @@ def _unpack_segments(raw: bytes):
     return out
 
 
-def _native_dark_mask(gray):
+def _require_size(width, height):
+    if width <= 0 or height <= 0:
+        raise ValueError("The image size must be positive.")
+
+
+def _dark_mask(gray):
+    """Pixels clearly darker than their neighborhood: bars under uneven light."""
     lib = _native_pixscan_lib()
-    if lib is None:
-        return None
     from PIL import Image
 
     if gray.mode != "L":
         gray = gray.convert("L")
     width, height = gray.size
-    if width <= 0 or height <= 0:
-        return None
+    _require_size(width, height)
     radius = max(4, round(max(gray.size) / 60))
     dst = (ctypes.c_uint8 * (width * height))()
     rc = lib.cutline_pixscan_dark_mask(gray.tobytes(), width, height, radius, 28, dst)
@@ -366,33 +364,13 @@ def _native_dark_mask(gray):
     return Image.frombytes("L", (width, height), dst)
 
 
-def _dark_mask_python(gray):
-    """Pixels clearly darker than their neighborhood: bars under uneven light."""
-    from PIL import ImageChops, ImageFilter
-
-    radius = max(4, round(max(gray.size) / 60))
-    local = gray.filter(ImageFilter.BoxBlur(radius))
-    difference = ImageChops.subtract(local, gray)
-    return difference.point(lambda v: 255 if v > 28 else 0)
-
-
-def _dark_mask(gray):
-    """Pixels clearly darker than their neighborhood: bars under uneven light."""
-    native = _native_dark_mask(gray)
-    if native is not None:
-        return native
-    return _dark_mask_python(gray)
-
-
-def _native_segments(mask):
+def _segments(mask):
+    """Long thin dark components, each reduced to its center line."""
     lib = _native_pixscan_lib()
-    if lib is None:
-        return None
     if mask.mode != "L":
         mask = mask.convert("L")
     width, height = mask.size
-    if width <= 0 or height <= 0:
-        return None
+    _require_size(width, height)
     out_ptr = ctypes.c_void_p()
     out_len = ctypes.c_size_t()
     rc = lib.cutline_pixscan_segments(
@@ -408,96 +386,41 @@ def _native_segments(mask):
     return _unpack_segments(raw)
 
 
-def _segments_python(mask):
-    """Long thin dark components, each reduced to its center line."""
-    width, height = mask.size
-    data = bytearray(mask.tobytes())
-    out = []
-    for start in range(len(data)):
-        if data[start] != 255:
-            continue
-        data[start] = 0
-        stack, pixels = [start], []
-        while stack:
-            index = stack.pop()
-            pixels.append(index)
-            x, y = index % width, index // width
-            for nx, ny in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
-                if 0 <= nx < width and 0 <= ny < height:
-                    other = ny * width + nx
-                    if data[other] == 255:
-                        data[other] = 0
-                        stack.append(other)
-            if len(pixels) > 60000:
-                break
-        if not 6 <= len(pixels) <= 60000:
-            continue
-        xs = [p % width + 0.5 for p in pixels]
-        ys = [p // width + 0.5 for p in pixels]
-        n = len(pixels)
-        mx, my = sum(xs) / n, sum(ys) / n
-        sxx = sum((x - mx) ** 2 for x in xs) / n
-        syy = sum((y - my) ** 2 for y in ys) / n
-        sxy = sum((x - mx) * (y - my) for x, y in zip(xs, ys)) / n
-        angle = 0.5 * math.atan2(2 * sxy, sxx - syy)
-        ux, uy = math.cos(angle), math.sin(angle)
-        along = [(x - mx) * ux + (y - my) * uy for x, y in zip(xs, ys)]
-        across = [-(x - mx) * uy + (y - my) * ux for x, y in zip(xs, ys)]
-        length = max(along) - min(along) + 1
-        thickness = max(across) - min(across) + 1
-        if length < 4 * thickness or thickness > 25:
-            continue
-        # Pixel centers are half a pixel inside the bar's true ends.
-        lo, hi = min(along) - 0.5, max(along) + 0.5
-        out.append(_Segment((mx + ux * lo, my + uy * lo), (mx + ux * hi, my + uy * hi), thickness))
-    return out
-
-
-def _segments(mask):
-    """Long thin dark components, each reduced to its center line."""
-    native = _native_segments(mask)
-    if native is not None:
-        return native
-    return _segments_python(mask)
-
-
 def _detect_segments(gray):
     """Detect candidate marker bar segments from a grayscale detection image."""
     lib = _native_pixscan_lib()
-    if lib is not None:
-        if gray.mode != "L":
-            gray = gray.convert("L")
-        width, height = gray.size
-        if width > 0 and height > 0:
-            radius = max(4, round(max(gray.size) / 60))
-            out_ptr = ctypes.c_void_p()
-            out_len = ctypes.c_size_t()
-            rc = lib.cutline_pixscan_detect_segments(
-                gray.tobytes(), width, height, radius, 28, ctypes.byref(out_ptr), ctypes.byref(out_len)
-            )
-            if rc != 0:
-                _native.raise_status("Finding bar segments", rc, _native.NEGATIVE_STATUS_MESSAGES)
-            try:
-                raw = ctypes.string_at(out_ptr.value, out_len.value) if out_ptr.value else b""
-            finally:
-                if out_ptr.value:
-                    lib.cutline_core_free_buffer(out_ptr, out_len.value)
-            return _unpack_segments(raw)
-    return _segments(_dark_mask(gray))
+    if gray.mode != "L":
+        gray = gray.convert("L")
+    width, height = gray.size
+    _require_size(width, height)
+    radius = max(4, round(max(gray.size) / 60))
+    out_ptr = ctypes.c_void_p()
+    out_len = ctypes.c_size_t()
+    rc = lib.cutline_pixscan_detect_segments(
+        gray.tobytes(), width, height, radius, 28, ctypes.byref(out_ptr), ctypes.byref(out_len)
+    )
+    if rc != 0:
+        _native.raise_status("Finding bar segments", rc, _native.NEGATIVE_STATUS_MESSAGES)
+    try:
+        raw = ctypes.string_at(out_ptr.value, out_len.value) if out_ptr.value else b""
+    finally:
+        if out_ptr.value:
+            lib.cutline_core_free_buffer(out_ptr, out_len.value)
+    return _unpack_segments(raw)
 
 
 def _native_warp_perspective(photo, size, coefficients, resample=_RESAMPLE_BICUBIC):
     lib = _native_pixscan_lib()
-    if lib is None or len(coefficients) != 8:
-        return None
+    if len(coefficients) != 8:
+        raise ValueError("wrong number of matrix entries")
     from PIL import Image
 
     if photo.mode != "RGB":
         photo = photo.convert("RGB")
     src_w, src_h = photo.size
     dst_w, dst_h = size
-    if src_w <= 0 or src_h <= 0 or dst_w <= 0 or dst_h <= 0:
-        return None
+    _require_size(src_w, src_h)
+    _require_size(dst_w, dst_h)
     coeffs_arr = (ctypes.c_double * 8)(*coefficients)
     dst = (ctypes.c_uint8 * (dst_w * dst_h * 3))()
     rc = lib.cutline_pixscan_warp_perspective(
@@ -519,13 +442,7 @@ def _native_warp_perspective(photo, size, coefficients, resample=_RESAMPLE_BICUB
 
 
 def _warp_perspective(photo, size, coefficients):
-    native = _native_warp_perspective(photo, size, coefficients, _RESAMPLE_BICUBIC)
-    if native is not None:
-        return native
-    from PIL import Image
-
-    return photo.transform(size, Image.Transform.PERSPECTIVE, coefficients,
-                           Image.Resampling.BICUBIC, fillcolor=(255, 255, 255))
+    return _native_warp_perspective(photo, size, coefficients, _RESAMPLE_BICUBIC)
 
 
 def _collinear(segment, line_point, line_direction, tolerance):

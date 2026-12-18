@@ -46,8 +46,6 @@ def _check(lengths) -> tuple[float, ...]:
 
 
 _NATIVE_HEADER = struct.Struct("<2I")
-# Status 2 means a point is not finite; the Python splitter handles that input.
-_PERFORATE_INVALID = 2
 _PERFORATE_STATUS = {
     0: "the native library returned no output",
     1: "a required pointer was null",
@@ -63,15 +61,10 @@ _native_free_fn = None
 
 def _native_perforator():
     global _native_lib_cache, _native_perforate_fn, _native_free_fn
-    lib = _native.load()
-    if lib is None:
-        return None, None
+    lib = _native.require()
     if lib is not _native_lib_cache:
-        try:
-            perf_fn = lib.cutline_core_perforate_path
-            free_fn = lib.cutline_core_free_buffer
-        except AttributeError:
-            return None, None
+        perf_fn = lib.cutline_core_perforate_path
+        free_fn = lib.cutline_core_free_buffer
         perf_fn.argtypes = [
             ctypes.c_void_p,
             ctypes.c_size_t,
@@ -88,19 +81,16 @@ def _native_perforator():
     return _native_perforate_fn, _native_free_fn
 
 
-def _perforate_native(path: CutPath, lengths: tuple[float, ...]) -> tuple[CutPath, ...] | None:
+def perforate(path: CutPath, lengths) -> tuple[CutPath, ...]:
+    """The dashes of `path` cut with `lengths`, as open paths in path order."""
+    lengths = _check(lengths)
     perf_fn, free_fn = _native_perforator()
-    if perf_fn is None:
-        return None
     n_pts = len(path.points)
     if n_pts < 2:
         return ()
 
-    try:
-        pts = array.array("d", itertools.chain.from_iterable(path.points))
-        pat = array.array("d", lengths)
-    except (TypeError, ValueError, OverflowError):
-        return None
+    pts = array.array("d", itertools.chain.from_iterable(path.points))
+    pat = array.array("d", lengths)
 
     out_ptr = ctypes.c_void_p()
     out_len = ctypes.c_size_t()
@@ -116,8 +106,6 @@ def _perforate_native(path: CutPath, lengths: tuple[float, ...]) -> tuple[CutPat
     if rc != 0 or not out_ptr.value or out_len.value < _NATIVE_HEADER.size:
         if out_ptr.value:
             free_fn(out_ptr, out_len)
-        if rc == _PERFORATE_INVALID:
-            return None
         _native.raise_status("Perforating a path", rc, _PERFORATE_STATUS)
 
     try:
@@ -139,51 +127,6 @@ def _perforate_native(path: CutPath, lengths: tuple[float, ...]) -> tuple[CutPat
         return tuple(dashes)
     finally:
         free_fn(out_ptr, out_len)
-
-
-def _perforate_python(path: CutPath, lengths: tuple[float, ...]) -> tuple[CutPath, ...]:
-    points = list(path.points) + ([path.points[0]] if path.closed and path.points else [])
-    dashes: list[CutPath] = []
-    index, left = 0, lengths[0]   # the pattern entry in progress and what remains of it
-    current: list[tuple[float, float]] = [points[0]] if points else []
-
-    def finish():
-        if len(current) >= 2 and sum(math.dist(a, b) for a, b in zip(current, current[1:])) >= MIN_DASH_MM:
-            dashes.append(dataclasses.replace(path, points=tuple(current), closed=False))
-
-    for a, b in zip(points, points[1:]):
-        seg = math.dist(a, b)
-        done = 0.0
-        while seg - done > 1e-9:
-            step = min(left, seg - done)
-            done += step
-            left -= step
-            t = done / seg
-            p = (round(a[0] + (b[0] - a[0]) * t, 9), round(a[1] + (b[1] - a[1]) * t, 9))
-            if t >= 1 - 1e-12:
-                p = b
-            if index % 2 == 0:
-                current.append(p)
-            if left <= 1e-9:
-                if index % 2 == 0:
-                    finish()
-                    current = []
-                else:
-                    current = [p]
-                index = (index + 1) % len(lengths)
-                left = lengths[index]
-    if index % 2 == 0:
-        finish()
-    return tuple(dashes)
-
-
-def perforate(path: CutPath, lengths) -> tuple[CutPath, ...]:
-    """The dashes of `path` cut with `lengths`, as open paths in path order."""
-    lengths = _check(lengths)
-    native = _perforate_native(path, lengths)
-    if native is not None:
-        return native
-    return _perforate_python(path, lengths)
 
 
 def perforate_all(paths, style: str):
