@@ -2031,3 +2031,160 @@ class TestSoftwareOvercutNoticeForOlderPresets(unittest.TestCase):
 
     def test_bundled_presets_are_not_reported(self):
         self.assertFalse(self.presets.predates_software_overcut(self.presets.STARTING_NAME))
+
+
+class TestHostileImportFiles(unittest.TestCase):
+    """Damaged or hostile files end in the importer's own error, with bounded time and memory."""
+
+    SVG = ('<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="100mm" '
+           'viewBox="0 0 100 100">{}</svg>')
+    DXF = "0\nSECTION\n2\nENTITIES\n{}0\nENDSEC\n0\nEOF\n"
+
+    def setUp(self):
+        self.folder = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.folder)
+
+    def write(self, name, data):
+        path = self.folder / name
+        (path.write_bytes if isinstance(data, bytes) else path.write_text)(data)
+        return path
+
+    def svg(self, body):
+        return importer.load_svg(io.StringIO(self.SVG.format(body)))
+
+    def test_unknown_xml_encoding_is_refused(self):
+        with self.assertRaisesRegex(importer.ImportError_, "encoding"):
+            importer.load_svg(io.BytesIO(b'<?xml version="1.0" encoding="UTF1e308"?>'
+                                         + self.SVG.format('<path d="M0 0L1 1"/>').encode()))
+
+    def test_deep_nesting_is_refused_before_any_recursive_pass(self):
+        with self.assertRaisesRegex(importer.ImportError_, "nested more than"):
+            self.svg("<g>" * 5000 + '<path d="M0 0L1 1"/>' + "</g>" * 5000)
+
+    def test_non_finite_transform_is_refused(self):
+        for transform in ("rotate(1e400)", "skewX(1e999)", "matrix(1 0 0 1 1e400 0)"):
+            with self.subTest(transform=transform), self.assertRaisesRegex(importer.ImportError_, "not finite"):
+                self.svg(f'<path transform="{transform}" d="M0 0L5 5"/>')
+
+    def test_svg_point_budget_is_refused(self):
+        with mock.patch.object(importer, "MAX_IMPORT_POINTS", 10):
+            with self.assertRaisesRegex(importer.ImportError_, "more than 10 points"):
+                self.svg('<path d="M0 0 L1 1 L2 0 L3 1 L4 0 L5 1"/>' * 2)
+            with self.assertRaisesRegex(importer.ImportError_, "more than 10 points"):
+                self.svg('<polyline points="' + "1,1 2,2 " * 6 + '"/>')
+            self.assertEqual(len(self.svg('<path d="M0 0 L1 1 L2 0"/>').paths), 1)
+
+    def test_native_path_point_cap_is_refused(self):
+        with self.assertRaisesRegex(importer.ImportError_, "more than 1,000,000 points"):
+            importer.parse_path_d("M0 0" + " L1 1 L0 0" * 500_001)
+
+    def test_non_finite_dxf_numbers_are_refused(self):
+        for entity in ("0\nCIRCLE\n10\n0\n20\n0\n40\ninf\n", "0\nARC\n10\n0\n20\n0\n40\n5\n50\nnan\n51\n90\n",
+                       "0\nLWPOLYLINE\n70\n-inf\n10\n0\n20\n0\n10\n5\n20\n5\n"):
+            with self.subTest(entity=entity), self.assertRaisesRegex(importer.ImportError_, "not a finite number"):
+                importer.load_dxf(self.write("bad.dxf", self.DXF.format(entity)))
+
+    def test_huge_dxf_radius_flattens_at_the_step_cap(self):
+        loaded = importer.load_dxf(self.write("big.dxf", self.DXF.format("0\nCIRCLE\n10\n0\n20\n0\n40\n1e300\n")))
+        self.assertEqual(len(loaded.paths[0].points), 400)
+
+    def test_entities_as_a_value_is_not_a_section(self):
+        with self.assertRaisesRegex(importer.ImportError_, "no ENTITIES section"):
+            importer.load_dxf(self.write("odd.dxf", "1\nENTITIES\n"))
+
+    def test_dxf_size_entity_and_point_limits_are_refused(self):
+        lines = self.write("lines.dxf", self.DXF.format("0\nLINE\n10\n0\n20\n0\n11\n5\n21\n5\n" * 3))
+        with mock.patch.object(importer, "MAX_DXF_BYTES", 64), \
+                self.assertRaisesRegex(importer.ImportError_, "size limit"):
+            importer.load_dxf(lines)
+        with mock.patch.object(importer, "MAX_DXF_ENTITIES", 2), \
+                self.assertRaisesRegex(importer.ImportError_, "more than 2 entities"):
+            importer.load_dxf(lines)
+        with mock.patch.object(importer, "MAX_IMPORT_POINTS", 5), \
+                self.assertRaisesRegex(importer.ImportError_, "more than 5 points"):
+            importer.load_dxf(lines)
+        self.assertEqual(len(importer.load_dxf(lines).paths), 3)
+
+    def test_native_bulge_point_cap_is_refused(self):
+        vertices = "".join(f"10\n{i}\n20\n0\n42\n1\n" for i in range(10_000))
+        path = self.write("bulges.dxf", self.DXF.format("0\nLWPOLYLINE\n70\n0\n" + vertices))
+        with self.assertRaisesRegex(importer.ImportError_, "more than 1,000,000 points"):
+            importer.load_dxf(path, tolerance=1e-12)
+
+    def test_studio3_size_and_point_limits_are_refused(self):
+        circle = Path(__file__).parent / "fixtures/studio3/studio5/08-circle.studio3"
+        with mock.patch.object(importer, "MAX_STUDIO3_BYTES", 1024), \
+                self.assertRaisesRegex(importer.ImportError_, "size limit"):
+            importer.load_studio3(circle)
+        with mock.patch.object(importer, "MAX_IMPORT_POINTS", 5), \
+                self.assertRaisesRegex(importer.ImportError_, "more than 5 points"):
+            importer.load_studio3(circle)
+        from cutline import studio3_paths
+        with mock.patch.object(studio3_paths, "MAX_VERTICES", 1), \
+                self.assertRaisesRegex(importer.ImportError_, "more than 1 points"):
+            importer.load_studio3(circle)
+        self.assertTrue(importer.load_studio3(circle).paths)
+
+    def test_studio3_scan_stays_linear_when_records_overlap(self):
+        import struct
+        import time
+        from cutline import studio3, studio3_paths
+
+        # 50,000 shape records whose properties blocks all end at one shared outline, with no image
+        # marker: a scan that searches each block for the marker reads about 7.5 GB and takes seconds.
+        records, unit = 50_000, 6
+        page = bytes(0x29) + struct.pack("<ff", 210, 297) + bytes(8)
+        head = b"\x01" + struct.pack("<I", 4) + b"\x01" + struct.pack("<I", 4 + len(page)) + page
+        base = 0x412 + len(head)
+        shared = base + records * unit
+        body = b"".join(b"\x00\x01" + struct.pack("<I", shared - (base + i * unit) - 2) for i in range(records))
+        tail = (bytes(65) + b"\x01" + struct.pack("<I", 4) + b"\x01" + bytes(8) + b"\x01" + struct.pack("<I", 4)
+                + struct.pack("<I", 1) + b"a" + bytes(16))
+        content = head + body + tail
+        document = studio3.MAGIC + b"\x01" + struct.pack("<I", 4 + len(content)) + content
+        header = studio3.MAGIC.ljust(0x10, b"\0") + struct.pack("<Q", len(document))
+        data = header.ljust(0x400, b"\0") + document
+        began = time.perf_counter()
+        shapes = studio3_paths.scan_shapes(data)
+        self.assertLess(time.perf_counter() - began, 2.0)   # about 0.06 s linear, 7.7 s quadratic
+        self.assertEqual(len(shapes), records)
+
+    def test_damaged_images_raise_the_plain_error(self):
+        import struct
+        import zlib
+        from PIL import Image
+        from cutline import pixscan, sticker_assets
+
+        def chunk(kind, data):
+            return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+        stream = io.BytesIO()
+        Image.new("RGBA", (64, 64), "red").save(stream, "PNG")
+        png = stream.getvalue()
+        start = png.find(b"IDAT") - 4
+        size = struct.unpack(">I", png[start:start + 4])[0]
+        pixels = png[start + 8:start + 8 + size]
+        broken_png = (png[:start] + chunk(b"IDAT", pixels[:size // 2]) + chunk(b"\xf6+\xc8C", pixels[size // 2:])
+                      + png[start + 12 + size:])                  # Pillow raises SyntaxError
+        stream = io.BytesIO()
+        Image.new("RGBA", (4, 4)).save(stream, "TIFF")
+        tiff = bytearray(stream.getvalue())
+        ifd = struct.unpack_from("<I", tiff, 4)[0]
+        struct.pack_into("<I", tiff, ifd + 2 + 12 * struct.unpack_from("<H", tiff, ifd)[0], 2)   # TypeError
+        for name, data in (("broken.png", broken_png), ("broken.tif", bytes(tiff))):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "^Could not open"):
+                sticker_assets.load(self.write(name, data))
+        with self.assertRaisesRegex(ValueError, "^Could not open"):
+            pixscan.import_photo(self.folder / "broken.png")
+        import base64
+        with self.assertRaisesRegex(ValueError, "^Could not read the sticker image"):
+            sticker_assets._image(base64.b64encode(broken_png).decode("ascii"))
+
+    def test_oversized_image_files_are_refused(self):
+        from cutline import pixscan, sticker_assets
+        path = self.write("big.png", bytes(100))
+        with mock.patch.object(sticker_assets, "MAX_FILE_BYTES", 10):
+            with self.assertRaisesRegex(ValueError, "image file under"):
+                sticker_assets.load(path)
+            with self.assertRaisesRegex(ValueError, "photo file under"):
+                pixscan.import_photo(path)

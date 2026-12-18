@@ -23,6 +23,12 @@ type Res<T> = Result<T, Fail>;
 pub const ERR_MALFORMED: i32 = -1;
 pub const ERR_FLAG: i32 = -2;
 pub const ERR_NO_COMMAND: i32 = -3;
+/// The result would exceed `MAX_PATH_POINTS`; not a syntax error.
+pub const ERR_TOO_MANY: i32 = -4;
+
+/// Most points one call may return. The Python importer caps a whole import
+/// at the same count, so a larger result could only be refused there.
+pub const MAX_PATH_POINTS: usize = 1_000_000;
 
 /// Why `parse_path_d` failed.
 #[derive(Debug)]
@@ -416,6 +422,7 @@ struct Builder {
     subs: Vec<Sub>,
     pts: Vec<Pt>,
     closed: bool,
+    kept: usize,
 }
 
 impl Builder {
@@ -425,6 +432,7 @@ impl Builder {
         }
         if self.pts.len() > 1 && self.pts.windows(2).any(|w| dist(w[0], w[1]) > 1e-9) {
             let pts = std::mem::take(&mut self.pts);
+            self.kept += pts.len();
             self.subs.push(Sub { pts, closed: self.closed });
         }
         self.pts = Vec::new();
@@ -440,7 +448,7 @@ pub fn parse_path_d(text: &[u8], tolerance: f64) -> Result<Vec<Sub>, ParseErr> {
         return Err(ParseErr::Arith);
     }
     let mut sc = Scanner { text, pos: 0 };
-    let mut b = Builder { subs: Vec::new(), pts: Vec::new(), closed: false };
+    let mut b = Builder { subs: Vec::new(), pts: Vec::new(), closed: false, kept: 0 };
     let mut cur: Pt = (0.0, 0.0);
     let mut start: Pt = (0.0, 0.0);
     let mut prev_cubic: Option<Pt> = None;
@@ -580,6 +588,10 @@ pub fn parse_path_d(text: &[u8], tolerance: f64) -> Result<Vec<Sub>, ParseErr> {
         if b.pts.is_empty() {
             b.pts = vec![cur];
         }
+        // One command adds at most a few hundred points, so this bounds memory.
+        if b.kept + b.pts.len() > MAX_PATH_POINTS {
+            return Err(ParseErr::Syntax(ERR_TOO_MANY, sc.pos));
+        }
     }
     b.flush();
     Ok(b.subs)
@@ -622,9 +634,9 @@ fn bulge_arc(p0: Pt, p1: Pt, bulge: f64, tolerance: f64, out: &mut Vec<Pt>) -> R
 
 /// Expands bulge segments to points. `bulges` may be shorter than the segment
 /// count; missing entries are zero.
-pub fn expand_bulges(pts: &[Pt], bulges: &[f64], closed: bool, tolerance: f64) -> Res<Vec<Pt>> {
+pub fn expand_bulges(pts: &[Pt], bulges: &[f64], closed: bool, tolerance: f64) -> Result<Vec<Pt>, ParseErr> {
     if pts.is_empty() {
-        return Err(Fail);
+        return Err(ParseErr::Arith);
     }
     let mut out = vec![pts[0]];
     let mut pairs: Vec<(Pt, Pt)> = pts.windows(2).map(|w| (w[0], w[1])).collect();
@@ -634,6 +646,9 @@ pub fn expand_bulges(pts: &[Pt], bulges: &[f64], closed: bool, tolerance: f64) -
     for (idx, (a, b)) in pairs.into_iter().enumerate() {
         let bulge = bulges.get(idx).copied().unwrap_or(0.0);
         bulge_arc(a, b, bulge, tolerance, &mut out)?;
+        if out.len() > MAX_PATH_POINTS {
+            return Err(ParseErr::Syntax(ERR_TOO_MANY, idx));
+        }
     }
     if closed && out.len() > 1 && dist(out[0], out[out.len() - 1]) < 1e-9 {
         out.pop();
@@ -657,7 +672,7 @@ fn publish(buf: Vec<f64>, out_ptr: *mut *mut f64, out_len: *mut usize) {
 
 /// Parses SVG path data. Returns 1 on success, 0 when a value cannot be
 /// flattened (or an argument is invalid), and a negative `ERR_*` code for a
-/// syntax error, with the character offset written to `*out_len`. On success `*out_ptr` holds `*out_len` doubles laid out
+/// syntax error or `ERR_TOO_MANY`, with the character offset written to `*out_len`. On success `*out_ptr` holds `*out_len` doubles laid out
 /// as `[n_subpaths, (closed, n_points, x0, y0, x1, y1, ...)*]`; release it with
 /// `cutline_svgpath_free`.
 ///
@@ -706,8 +721,9 @@ pub unsafe extern "C" fn cutline_svgpath_parse(
     })
 }
 
-/// Flattens DXF bulge segments for one polyline. Returns 1 on success and 0
-/// when a value cannot be flattened. On success `*out_ptr` holds `2 * n`
+/// Flattens DXF bulge segments for one polyline. Returns 1 on success, 0
+/// when a value cannot be flattened, and `ERR_TOO_MANY` when the result would
+/// exceed `MAX_PATH_POINTS`. On success `*out_ptr` holds `2 * n`
 /// doubles; release it with `cutline_svgpath_free`.
 ///
 /// # Safety
@@ -748,8 +764,10 @@ pub unsafe extern "C" fn cutline_svgpath_expand_bulges(
             unsafe { slice::from_raw_parts(bulges_ptr, n_bulges) }
         };
         let pts: Vec<Pt> = flat.chunks_exact(2).map(|c| (c[0], c[1])).collect();
-        let Ok(out) = expand_bulges(&pts, bulges, closed != 0, tolerance) else {
-            return 0;
+        let out = match expand_bulges(&pts, bulges, closed != 0, tolerance) {
+            Ok(out) => out,
+            Err(ParseErr::Syntax(code, _)) => return code,
+            Err(ParseErr::Arith) => return 0,
         };
         let mut buf = Vec::with_capacity(2 * out.len());
         for p in &out {
@@ -798,6 +816,10 @@ mod tests {
         assert!(matches!(parse_path_d(b"M0 0 z 1 2", 0.1), Err(ParseErr::Syntax(ERR_MALFORMED, 7))));
         assert!(matches!(parse_path_d(b"M0 0 A5 5 0 2 1 1 1", 0.1), Err(ParseErr::Syntax(ERR_FLAG, 12))));
         assert!(parse_path_d("M0 0 L\u{a0}1 1".as_bytes(), 0.1).is_err());
+        let many = b"M0 0".iter().copied().chain(b" L1 1 L0 0".repeat(MAX_PATH_POINTS / 2 + 1)).collect::<Vec<u8>>();
+        assert!(matches!(parse_path_d(&many, 0.1), Err(ParseErr::Syntax(ERR_TOO_MANY, _))));
+        let fits = b"M0 0".iter().copied().chain(b" L1 1 L0 0".repeat(MAX_PATH_POINTS / 2 - 1)).collect::<Vec<u8>>();
+        assert_eq!(parse_path_d(&fits, 0.1).unwrap()[0].pts.len(), MAX_PATH_POINTS - 1);
     }
 
     #[test]
@@ -849,6 +871,15 @@ mod hostile_tests {
             );
             assert_eq!(len, 2 * 201);
             cutline_svgpath_free(out, len);
+            // 10,000 half-circle bulges at 200 steps each exceed MAX_PATH_POINTS.
+            let many: Vec<f64> = (0..10_000).flat_map(|i| [i as f64, 0.0]).collect();
+            let ones = vec![1.0_f64; 10_000];
+            out = ptr::null_mut();
+            assert_eq!(
+                cutline_svgpath_expand_bulges(many.as_ptr(), 10_000, ones.as_ptr(), 10_000, 0, 1e-12, &mut out, &mut len),
+                ERR_TOO_MANY
+            );
+            assert!(out.is_null());
         }
     }
 }

@@ -714,16 +714,23 @@ PLACED_NOTE = ("Placed at true size and not cut. Where the photo area sits on th
 def import_photo(path):
     """Studio's PixScan import: a photo of a PixScan mat, straightened to true
     size, as a placed image. Returns (shape, report)."""
+    from io import BytesIO
     from pathlib import Path
     from . import sticker_assets
 
     path = Path(path)
     Image = sticker_assets.pillow()
+    data = sticker_assets.read_file(
+        path, f"Could not open {path.name} as a photo.",
+        f"Choose a photo file under {sticker_assets.MAX_FILE_BYTES // (1024 * 1024)} MiB.")
     try:
-        with Image.open(path) as photo:
+        with Image.open(BytesIO(data)) as photo:
             if photo.width * photo.height > 60_000_000:
-                raise ValueError("Choose a photo under 60 megapixels.")
+                raise PixScanError("Choose a photo under 60 megapixels.")
+            # Pillow decodes lazily, so a damaged file can fail anywhere in scan.
             result = scan(photo)
-    except (OSError, Image.DecompressionBombError) as error:
+    except PixScanError:
+        raise
+    except sticker_assets.decode_errors() as error:
         raise ValueError(f"Could not open {path.name} as a photo.") from error
     return result.sticker_shape(path.name), f"{result.report()} {PLACED_NOTE}"

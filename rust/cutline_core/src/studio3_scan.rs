@@ -14,6 +14,42 @@ pub const STATUS_INTERNAL: i32 = 3;
 pub const FIELDS: usize = 9;
 const TRANSFORM: u64 = 65;
 const IMAGE_MARKER: &[u8; 8] = b"rounded\x05";
+/// Longest shape name read; the samples' longest is 12. A longer one is not a record.
+pub const MAX_NAME_BYTES: u64 = 4096;
+
+/// The first image marker at or after a position, for positions that only increase.
+/// Each byte is searched once, so the scan stays linear when records overlap.
+struct NextMarker {
+    from: u64,
+    found: Option<u64>,
+}
+
+impl NextMarker {
+    fn at(&mut self, data: &[u8], start: u64, limit: u64) -> Option<u64> {
+        let stale = match self.found {
+            Some(found) => found < start,
+            None => self.from == u64::MAX,
+        };
+        if start < self.from && self.from != u64::MAX {
+            return find(data, start, limit);
+        }
+        if stale {
+            self.found = find(data, start, limit);
+        }
+        self.from = start;
+        self.found
+    }
+}
+
+fn find(data: &[u8], start: u64, limit: u64) -> Option<u64> {
+    if start >= limit {
+        return None;
+    }
+    data[start as usize..limit as usize]
+        .windows(IMAGE_MARKER.len())
+        .position(|w| w == IMAGE_MARKER)
+        .map(|rel| start + rel as u64)
+}
 
 fn u32_at(data: &[u8], at: u64) -> u64 {
     let at = at as usize;
@@ -34,12 +70,11 @@ fn block(data: &[u8], offset: u64, limit: u64) -> Option<(u64, u64)> {
 }
 
 /// The image table key position and length of the record at `marker`, or (0, 0).
-fn image_key(data: &[u8], marker: u64, props_end: u64) -> (u64, u64) {
-    let hay = &data[marker as usize..props_end as usize];
-    let Some(rel) = hay.windows(IMAGE_MARKER.len()).position(|w| w == IMAGE_MARKER) else {
+fn image_key(data: &[u8], marker: u64, props_end: u64, markers: &mut NextMarker, root_end: u64) -> (u64, u64) {
+    let Some(found) = markers.at(data, marker, root_end) else {
         return (0, 0);
     };
-    let found = marker + rel as u64;
+    // Same as searching marker..props_end: the first marker at or after `marker` must fit in the block.
     if found + 12 > props_end {
         return (0, 0);
     }
@@ -56,7 +91,7 @@ fn image_key(data: &[u8], marker: u64, props_end: u64) -> (u64, u64) {
 
 /// Candidate record starting at `marker`: the nine words
 /// [marker, props_end, outline_start, outline_end, name_start, name_size, key_start, key_size, 0].
-fn record(data: &[u8], marker: u64, root_end: u64) -> Option<[u64; FIELDS]> {
+fn record(data: &[u8], marker: u64, root_end: u64, markers: &mut NextMarker) -> Option<[u64; FIELDS]> {
     if data[marker as usize - 1] != 0 {
         return None;
     }
@@ -71,10 +106,10 @@ fn record(data: &[u8], marker: u64, root_end: u64) -> Option<[u64; FIELDS]> {
     }
     let size = u32_at(data, tail_end);
     let name_start = tail_end + 4;
-    if name_start + size > root_end {
+    if name_start + size > root_end || size > MAX_NAME_BYTES {
         return None;
     }
-    let (key_start, key_size) = image_key(data, marker, props_end);
+    let (key_start, key_size) = image_key(data, marker, props_end, markers, root_end);
     Some([marker, props_end, outline_start, outline_end, name_start, size, key_start, key_size, 0])
 }
 
@@ -82,12 +117,13 @@ pub fn scan(data: &[u8], page_end: u64, root_end: u64) -> Vec<u64> {
     let mut out = Vec::new();
     let mut from = page_end as usize;
     let stop = root_end as usize;
+    let mut markers = NextMarker { from: u64::MAX, found: None };
     while from < stop {
         let Some(rel) = data[from..stop].iter().position(|&b| b == 1) else {
             break;
         };
         let marker = from + rel;
-        if let Some(rec) = record(data, marker as u64, root_end) {
+        if let Some(rec) = record(data, marker as u64, root_end, &mut markers) {
             out.extend_from_slice(&rec);
         }
         from = marker + 1;
@@ -157,6 +193,17 @@ mod tests {
         assert_eq!(got[0], 8);
         assert_eq!(got[5], 2);
         assert_eq!(got[7], 0);
+    }
+
+    #[test]
+    fn skips_names_past_the_limit() {
+        let mut d = document();
+        let at = d.len() - 22; // the name's u32 size
+        d[at..at + 4].copy_from_slice(&((MAX_NAME_BYTES + 1) as u32).to_le_bytes());
+        d.extend(vec![0u8; 5000]);
+        assert!(scan(&d, 1, d.len() as u64).is_empty());
+        d[at..at + 4].copy_from_slice(&(MAX_NAME_BYTES as u32).to_le_bytes());
+        assert_eq!(scan(&d, 1, d.len() as u64).len(), FIELDS);
     }
 
     #[test]
