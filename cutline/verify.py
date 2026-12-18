@@ -61,6 +61,17 @@ class Decoded:
     paths: list[list[tuple[float, float]]] = dataclasses.field(
         default_factory=list)
 
+    def __getattr__(self, name):
+        # The native decoder stores the path coordinates as packed doubles and
+        # builds `paths` from them the first time it is read.
+        if name == "paths":
+            pending = self.__dict__.pop("_pending_paths", None)
+            if pending is not None:
+                paths = _unpack_native_paths(*pending)
+                self.paths = paths
+                return paths
+        raise AttributeError(f"{type(self).__name__!r} object has no attribute {name!r}")
+
     @property
     def closed_paths(self) -> list[list[tuple[float, float]]]:
         """Paths whose last point returns to the first: whole cards."""
@@ -169,80 +180,66 @@ def _decode_native(stream: bytes) -> Decoded | None:
         _native.raise_status("Decoding the cut stream", rc, _DECODE_STATUS)
 
     try:
-        buf_len = out_len.value
-        mv = memoryview((ctypes.c_ubyte * buf_len).from_address(out_ptr.value))
-        (
-            body_offset,
-            flags,
-            scan_cmd_code,
-            mark_start,
-            mark_len,
-            n_forces,
-            n_speeds,
-            n_holders,
-            n_accel,
-            n_scan_args,
-            n_paths,
-            n_points,
-            depth_val,
-            diam_val,
-        ) = _NATIVE_HEADER.unpack_from(mv, 0)
-
-        offset = _NATIVE_HEADER.size
-        if n_forces:
-            forces = list(struct.unpack_from(f"<{n_forces}q", mv, offset))
-            offset += n_forces * 8
-        else:
-            forces = []
-
-        if n_speeds:
-            speeds = list(struct.unpack_from(f"<{n_speeds}q", mv, offset))
-            offset += n_speeds * 8
-        else:
-            speeds = []
-
-        if n_holders:
-            holders = list(struct.unpack_from(f"<{n_holders}q", mv, offset))
-            offset += n_holders * 8
-        else:
-            holders = []
-
-        if n_accel:
-            acceleration = list(struct.unpack_from(f"<{n_accel}q", mv, offset))
-            offset += n_accel * 8
-        else:
-            acceleration = []
-
-        if flags & _NATIVE_FLAG_SCAN_COMMAND:
-            scan_command = _NATIVE_SCAN_COMMANDS[scan_cmd_code]
-            scan_args_mm: tuple[float, ...] | None = (
-                struct.unpack_from(f"<{n_scan_args}d", mv, offset) if n_scan_args else ()
-            )
-            offset += n_scan_args * 8
-        else:
-            scan_command = None
-            scan_args_mm = None
-
-        if n_points:
-            coords = struct.unpack_from(f"<{n_points * 2}d", mv, offset)
-            offset += n_points * 16
-            it = iter(coords)
-            flat_pts = list(zip(it, it))
-        else:
-            flat_pts = []
-
-        if n_paths:
-            path_lengths = struct.unpack_from(f"<{n_paths}I", mv, offset)
-            paths: list[list[tuple[float, float]]] = []
-            idx = 0
-            for plen in path_lengths:
-                nxt = idx + plen
-                paths.append(flat_pts[idx:nxt])
-                idx = nxt
-        else:
-            paths = []
+        # One copy of the whole output; everything below reads from it.
+        buf = ctypes.string_at(out_ptr.value, out_len.value)
     finally:
         free_fn(out_ptr, out_len)
+
+    (
+        body_offset,
+        flags,
+        scan_cmd_code,
+        mark_start,
+        mark_len,
+        n_forces,
+        n_speeds,
+        n_holders,
+        n_accel,
+        n_scan_args,
+        n_paths,
+        n_points,
+        depth_val,
+        diam_val,
+    ) = _NATIVE_HEADER.unpack_from(buf, 0)
+
+    offset = _NATIVE_HEADER.size
+    if n_forces:
+        forces = list(struct.unpack_from(f"<{n_forces}q", buf, offset))
+        offset += n_forces * 8
+    else:
+        forces = []
+
+    if n_speeds:
+        speeds = list(struct.unpack_from(f"<{n_speeds}q", buf, offset))
+        offset += n_speeds * 8
+    else:
+        speeds = []
+
+    if n_holders:
+        holders = list(struct.unpack_from(f"<{n_holders}q", buf, offset))
+        offset += n_holders * 8
+    else:
+        holders = []
+
+    if n_accel:
+        acceleration = list(struct.unpack_from(f"<{n_accel}q", buf, offset))
+        offset += n_accel * 8
+    else:
+        acceleration = []
+
+    if flags & _NATIVE_FLAG_SCAN_COMMAND:
+        scan_command = _NATIVE_SCAN_COMMANDS[scan_cmd_code]
+        scan_args_mm: tuple[float, ...] | None = (
+            struct.unpack_from(f"<{n_scan_args}d", buf, offset) if n_scan_args else ()
+        )
+        offset += n_scan_args * 8
+    else:
+        scan_command = None
+        scan_args_mm = None
+
+    points_offset = offset
+    offset += n_points * 16
+    path_lengths = struct.unpack_from(f"<{n_paths}I", buf, offset) if n_paths else ()
 
     if flags & _NATIVE_FLAG_MARK_TYPE:
         raw_mark = raw_bytes[mark_start:mark_start + mark_len]
@@ -252,9 +249,14 @@ def _decode_native(stream: bytes) -> Decoded | None:
     else:
         mark_type = None
 
-    commands = [c for c in raw_bytes[body_offset:].decode("latin-1").split("\x03") if c]
+    text = raw_bytes[body_offset:].decode("latin-1")
+    commands = text.split("\x03")
+    if text.endswith("\x03") and not text.startswith("\x03") and "\x03\x03" not in text:
+        del commands[-1]  # the only empty piece: the one after the final ETX
+    else:
+        commands = [c for c in commands if c]
 
-    return Decoded(
+    decoded = Decoded(
         commands=commands,
         force=forces[-1] if forces else None,
         speed=speeds[-1] if speeds else None,
@@ -269,8 +271,43 @@ def _decode_native(stream: bytes) -> Decoded | None:
         mark_type=mark_type,
         scan_command=scan_command,
         scan_args_mm=scan_args_mm,
-        paths=paths,
     )
+    pending = (buf, points_offset, n_points, path_lengths)
+    if len(buf) < points_offset + n_points * 16 or sum(path_lengths) != n_points:
+        # Not what the native decoder writes; build the paths now, as they
+        # always were, so a short buffer raises here.
+        decoded.paths = _unpack_native_paths(*pending)
+    else:
+        # `paths` is built from these on first read; see Decoded.__getattr__.
+        del decoded.__dict__["paths"]
+        decoded._pending_paths = pending
+    return decoded
+
+
+def _unpack_native_paths(buf, points_offset, n_points, path_lengths):
+    """The decoded paths as lists of (x, y) tuples, from the native output."""
+    if n_points:
+        coords = struct.unpack_from(f"<{n_points * 2}d", buf, points_offset)
+        it = iter(coords)
+        flat_pts = list(zip(it, it))
+    else:
+        flat_pts = []
+    paths: list[list[tuple[float, float]]] = []
+    idx = 0
+    for plen in path_lengths:
+        nxt = idx + plen
+        paths.append(flat_pts[idx:nxt])
+        idx = nxt
+    return paths
+
+
+def _path_lengths(d: Decoded) -> list[int]:
+    """The number of points in each decoded path, without building paths that
+    the native decoder has not built yet."""
+    pending = d.__dict__.get("_pending_paths")
+    if pending is not None:
+        return list(pending[3])
+    return [len(p) for p in d.paths]
 
 
 def _decode_python(stream: bytes) -> Decoded:
@@ -358,14 +395,44 @@ def decode(stream: bytes) -> Decoded:
 # Proving the verifier is alive
 # --------------------------------------------------------------------------
 
+def _head_body(stream: bytes) -> tuple[bytes, bytes]:
+    """The leading escape bytes and the rest of the stream."""
+    start = 0
+    while stream[start:start + 1] == graphtec.CMD_ESC:
+        start += 2
+    return stream[:start], stream[start:]
+
+
+def _canonical(body: bytes) -> bool:
+    """True when `body` is its commands each followed by one ETX, so that
+    `_rejoin` of its commands gives `body` back unchanged."""
+    etx = graphtec.CMD_ETX
+    return body.endswith(etx) and not body.startswith(etx) and etx + etx not in body
+
+
 def _split(stream: bytes) -> tuple[bytes, list[bytes]]:
     """The leading escape bytes, and the ETX-terminated commands after them."""
-    head = b""
-    body = stream
-    while body[:1] == graphtec.CMD_ESC:
-        head += body[:2]
-        body = body[2:]
+    head, body = _head_body(stream)
+    if _canonical(body):
+        commands = body.split(graphtec.CMD_ETX)
+        del commands[-1]  # the empty piece after the final ETX
+        return head, commands
     return head, [c for c in body.split(graphtec.CMD_ETX) if c]
+
+
+def _starts_from_end(body: bytes, prefix: bytes):
+    """Offsets in a canonical `body` of the commands that start with `prefix`,
+    last first. `prefix` holds no ETX."""
+    needle = graphtec.CMD_ETX + prefix
+    end = len(body)
+    while True:
+        at = body.rfind(needle, 0, end)
+        if at < 0:
+            break
+        yield at + 1
+        end = at
+    if body.startswith(prefix):
+        yield 0
 
 
 def _rejoin(head: bytes, commands: list[bytes]) -> bytes:
@@ -386,6 +453,18 @@ def _corrupt_force(stream: bytes) -> bytes | None:
 
 
 def _corrupt_last_setting(stream: bytes, prefix: bytes) -> bytes | None:
+    head, body = _head_body(stream)
+    if prefix and graphtec.CMD_ETX not in prefix and _canonical(body):
+        # The same edit as below, made in place: in a canonical body the
+        # rejoined commands are the body itself.
+        for start in _starts_from_end(body, prefix):
+            end = body.index(graphtec.CMD_ETX, start)
+            value, separator, rest = body[start + len(prefix):end].partition(b",")
+            if prefix == b"FE" and rest == b"0":
+                continue  # legacy holder-0 boilerplate, not Cameo 3+ head lift
+            command = prefix + str(int(value) ^ 1).encode() + separator + rest
+            return head + body[:start] + command + body[end:]
+        return None
     head, cmds = _split(stream)
     for i in range(len(cmds) - 1, -1, -1):
         if cmds[i].startswith(prefix):
@@ -512,13 +591,34 @@ def _drop_a_path(stream: bytes) -> bytes | None:
     return _rejoin(head, cmds)
 
 
+def _without(head: bytes, body: bytes, starts) -> bytes:
+    """A canonical body with the commands at the given offsets removed, as
+    `_rejoin` would give it. `starts` runs from last to first."""
+    pieces = [head]
+    position = 0
+    for start in reversed(starts):
+        pieces.append(body[position:start])
+        position = body.index(graphtec.CMD_ETX, start) + 1
+    pieces.append(body[position:])
+    return b"".join(pieces)
+
+
 def _drop_preamble(stream: bytes) -> bytes | None:
+    head, body = _head_body(stream)
+    if _canonical(body):
+        starts = [start for start in _starts_from_end(body, b"TB99")
+                  if body.startswith(graphtec.CMD_ETX, start + 4)]
+        return _without(head, body, starts) if starts else None
     head, cmds = _split(stream)
     out = [c for c in cmds if c != b"TB99"]
     return _rejoin(head, out) if len(out) != len(cmds) else None
 
 
 def _drop_mat_setup(stream: bytes) -> bytes | None:
+    head, body = _head_body(stream)
+    if _canonical(body):
+        starts = list(_starts_from_end(body, b"TG"))
+        return _without(head, body, starts) if starts else None
     head, cmds = _split(stream)
     out = [cmd for cmd in cmds if not cmd.startswith(b"TG")]
     return _rejoin(head, out) if len(out) != len(cmds) else None
@@ -619,6 +719,14 @@ def _corrupt_last_position(stream: bytes) -> bytes | None:
 
 
 def _corrupt_holder(stream: bytes) -> bytes | None:
+    head, body = _head_body(stream)
+    if _canonical(body):
+        for start in _starts_from_end(body, b"J"):
+            command = body[start:start + 3]
+            if command in (b"J1\x03", b"J2\x03"):
+                swapped = b"J2" if command == b"J1\x03" else b"J1"
+                return head + body[:start] + swapped + body[start + 2:]
+        return None
     head, cmds = _split(stream)
     for i in range(len(cmds) - 1, -1, -1):
         if cmds[i] in (b"J1", b"J2"):
@@ -913,6 +1021,7 @@ class _Scan:
 
 _SCAN_HEADER = struct.Struct("<9I4dq")
 _SCAN_STATE_WORDS = 17
+_SCAN_STATE = struct.Struct(f"<{_SCAN_STATE_WORDS}q")
 _native_scan_lib = None
 _native_scan_fn = None
 _native_su_points_fn = None
@@ -964,34 +1073,43 @@ def _scan_native(stream: bytes) -> _Scan | None:
     if rc != 0 or not out_ptr.value:
         return None
     try:
-        mv = memoryview((ctypes.c_ubyte * out_len.value).from_address(out_ptr.value))
-        (n_states, n_paths, n_points, flags, n_commands, first_motion, n_fy0, n_scan,
-         n_fe_ff, min_x, max_x, min_y, max_y, last_y) = _SCAN_HEADER.unpack_from(mv, 0)
-        offset = _SCAN_HEADER.size
-        words = struct.unpack_from(f"<{n_states * _SCAN_STATE_WORDS}q", mv, offset)
-        offset += n_states * _SCAN_STATE_WORDS * 8
-        su_points = mv[offset:offset + n_points * 16].tobytes()
-        offset += n_points * 16
-        path_lengths = list(struct.unpack_from(f"<{n_paths}I", mv, offset))
-        offset += n_paths * 4
-        fy0 = list(struct.unpack_from(f"<{n_fy0}I", mv, offset))
-        offset += n_fy0 * 4
-        scan_words = struct.unpack_from(f"<{2 * n_scan}I", mv, offset)
-        offset += n_scan * 8
-        fe_ff = list(struct.unpack_from(f"<{n_fe_ff}I", mv, offset))
+        # One copy of the whole output; everything below reads from it.
+        buf = ctypes.string_at(out_ptr.value, out_len.value)
     finally:
         free_fn(out_ptr, out_len)
+    (n_states, n_paths, n_points, flags, n_commands, first_motion, n_fy0, n_scan,
+     n_fe_ff, min_x, max_x, min_y, max_y, last_y) = _SCAN_HEADER.unpack_from(buf, 0)
+    offset = _SCAN_HEADER.size
+    states_end = offset + n_states * _SCAN_STATE_WORDS * 8
+    if len(buf) < states_end:
+        raise struct.error("the native scan output is shorter than its header says")
+    states = buf[offset:states_end]
+    offset = states_end
+    su_points = buf[offset:offset + n_points * 16]
+    offset += n_points * 16
+    path_lengths = list(struct.unpack_from(f"<{n_paths}I", buf, offset))
+    offset += n_paths * 4
+    fy0 = list(struct.unpack_from(f"<{n_fy0}I", buf, offset))
+    offset += n_fy0 * 4
+    scan_words = struct.unpack_from(f"<{2 * n_scan}I", buf, offset)
+    offset += n_scan * 8
+    fe_ff = list(struct.unpack_from(f"<{n_fe_ff}I", buf, offset))
 
+    # Most paths share one state, so each distinct state is built once.
+    built = {}
     motion = []
-    for index in range(0, len(words), _SCAN_STATE_WORDS):
-        w = words[index:index + _SCAN_STATE_WORDS]
-        if not w[0]:
-            motion.append(None)
-            continue
-        corners = (None, (w[13],), (w[13], w[14]))[w[12]]
-        motion.append((w[1], _optional(w[2], w[3]), _optional(w[4], w[5]),
-                       _optional(w[6], w[7]), _optional(w[8], w[9]),
-                       _optional(w[10], w[11]), corners, _optional(w[15], w[16])))
+    for w in _SCAN_STATE.iter_unpack(states):
+        state = built.get(w, built)
+        if state is built:
+            if not w[0]:
+                state = None
+            else:
+                corners = (None, (w[13],), (w[13], w[14]))[w[12]]
+                state = (w[1], _optional(w[2], w[3]), _optional(w[4], w[5]),
+                         _optional(w[6], w[7]), _optional(w[8], w[9]),
+                         _optional(w[10], w[11]), corners, _optional(w[15], w[16]))
+            built[w] = state
+        motion.append(state)
     return _Scan(motion=motion, path_lengths=path_lengths, su_points=su_points,
                  extrema=(min_x, max_x, min_y, max_y) if flags & 1 else None,
                  last_y=last_y, n_commands=n_commands, first_motion=first_motion, fy0=fy0,
@@ -1117,10 +1235,12 @@ def expectations_met(stream: bytes, grid: Grid, mk, settings, device,
     fail, so that a refused job shows *what* disagreed.
     """
     d = decode(stream)
+    path_lengths = _path_lengths(d)
+    n_paths = len(path_lengths)
     # The native scan reads the same stream; its paths must be the decoded ones.
     scan = _scan_native(stream)
     if scan is not None and (scan.n_commands != len(d.commands)
-                             or scan.path_lengths != [len(p) for p in d.paths]):
+                             or scan.path_lengths != path_lengths):
         scan = None
     s = settings.clamped(device)
     # `cards` is the cards actually being cut, which is the grid minus any
@@ -1174,10 +1294,10 @@ def expectations_met(stream: bytes, grid: Grid, mk, settings, device,
                 found = tuple(command for command in d.commands
                               if command.startswith(("FE", "FF")))
             row("point overcut", " ".join(wanted), " ".join(found), found == wanted)
-        if d.paths:
+        if n_paths:
             expected = _requested_motion_settings(s, device)
             observed = observed_motion()
-            matches = len(observed) == len(d.paths) and all(state == expected for state in observed)
+            matches = len(observed) == n_paths and all(state == expected for state in observed)
             row("active cutter settings", "requested holder and settings at each cut",
                 "matches" if matches else "tool settings differ", matches)
 
@@ -1314,7 +1434,7 @@ def expectations_met(stream: bytes, grid: Grid, mk, settings, device,
         row(label, "all vertices in scheduled order",
             "matches" if wanted == got else "path coordinates differ", wanted == got)
 
-    if not registration and d.paths:
+    if not registration and n_paths:
         # Every point is inside exactly when the extremes are.
         min_x, max_x, min_y, max_y = extrema()
         inside = (-0.05 <= min_x and max_x <= grid.sheet_w_mm + 0.05
@@ -1324,11 +1444,11 @@ def expectations_met(stream: bytes, grid: Grid, mk, settings, device,
     if expected_paths is None and mode == "cross":
         if scheduled is None:
             want_paths = (2 * grid.cols + 2 * grid.rows) * passes
-            row("cut paths", want_paths, len(d.paths), len(d.paths) == want_paths)
+            row("cut paths", want_paths, n_paths, n_paths == want_paths)
     elif expected_paths is None:
         want_cards = [cards[index] for index, _ in scheduled] if scheduled is not None else cards * passes
         if scheduled is None:
-            row("cut paths", len(want_cards), len(d.paths), len(d.paths) == len(want_cards))
+            row("cut paths", len(want_cards), n_paths, n_paths == len(want_cards))
         # Seam Overcut traces a full closed contour with a lead-in and lead-out
         # along its seam, checked by the scheduled-geometry row. Software
         # Overcut's straight 0.1 mm leads are taken off before closure and
@@ -1354,7 +1474,7 @@ def expectations_met(stream: bytes, grid: Grid, mk, settings, device,
 
     # Nothing may be cut outside the registered area, or the blade leaves the
     # sheet and scores the mat.
-    if mk is not None and registration and d.paths:
+    if mk is not None and registration and n_paths:
         min_x, max_x, min_y, max_y = extrema()
         inside = (min_x >= -0.05 and min_y >= -0.05
                   and max_x <= mk.reg_width_mm + 0.05
