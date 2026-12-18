@@ -10,6 +10,8 @@ if [ -z "${CUTLINE_CONFIG}" ]; then
     trap 'rm -rf "${scratch}"' EXIT
     export CUTLINE_CONFIG="${scratch}/config" CUTLINE_TEMPLATES="${scratch}/templates"
 fi
+# Cutline needs the native core; cargo rebuilds it only when the Rust source changed.
+./tools/build-native.sh >/dev/null
 # One pass: the suite runs under the assertion audit, which also reports any
 # test that passes without asserting anything (usually a loop that iterated
 # zero times). Arguments: -k PATTERN to run only matching tests.

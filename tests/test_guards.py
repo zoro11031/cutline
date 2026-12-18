@@ -13,7 +13,9 @@ hand, and then never exercised again.
 These tests use fake transports to exercise failure paths without USB.
 """
 
+import contextlib
 import dataclasses
+import io
 import pathlib
 import shutil
 import tempfile
@@ -26,6 +28,29 @@ from cutline import (calibration, cutters, editor_model, geometry, graphtec, job
 from cutline import importer
 from cutline.graphtec import CutSettings, Step
 
+
+
+class TestMissingNativeLibrary(unittest.TestCase):
+    """Cutline refuses to start without cutline_core instead of failing mid-job."""
+
+    def setUp(self):
+        from cutline import _native
+        self.native = _native
+        self.addCleanup(setattr, _native, "_cached_lib", _native._cached_lib)
+        _native._cached_lib = _native._UNSET
+
+    def test_cli_refuses_without_the_library(self):
+        from cutline import cli
+        err = io.StringIO()
+        with mock.patch.object(self.native, "_candidate_paths", return_value=[]), \
+                contextlib.redirect_stderr(err):
+            self.assertEqual(cli.main(["layouts"]), 1)
+        self.assertIn("tools/build-native.sh", err.getvalue())
+
+    def test_cli_runs_with_the_library(self):
+        from cutline import cli
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(cli.main(["layouts"]), 0)
 
 
 class TestSeparateInsetGuard(unittest.TestCase):

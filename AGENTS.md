@@ -61,7 +61,10 @@ Silhouette Card Maker is credited for its layouts and guides.
 ## Checks and commits
 
 - Run `tools/run-tests.sh`, `cutline cut --dry-run`, and `cutline status` before
-  committing code changes. The suite and assertion audit must run offline
+  committing code changes. `tools/run-tests.sh` builds the Rust core in
+  `rust/cutline_core` first, so it needs `cargo`. Cutline does not run without
+  that library; only `verify.py` keeps a Python path, selected with
+  `CUTLINE_DISABLE_NATIVE=1`. The suite and assertion audit must run offline
   without a cutter or guest. Toolkit tests must skip cleanly if Qt or GTK
   is missing.
 - Write a test only for something that can break: a cut, a file, a crash,
