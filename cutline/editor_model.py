@@ -1637,7 +1637,8 @@ def shape_from_path(contour):
     w, h = max(xs)-x, max(ys)-y
     if not all(_number(value) for value in (x, y, w, h)):
         raise ValueError("The vector positions are outside the design workspace's editable range.")
-    points = tuple(((u-x)/(w or 1), (v-y)/(h or 1)) for u, v in contour.points)
+    sw, sh = w or 1, h or 1
+    points = tuple([((u-x)/sw, (v-y)/sh) for u, v in contour.points])
     layer = " / ".join(contour.layer).replace("\0", "").strip()[:100].strip()
     return Shape("Path", x, y, w, h, points=points, closed=contour.closed,
                  stroke=contour.stroke if _COLOR.fullmatch(contour.stroke) else "",

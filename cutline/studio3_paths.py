@@ -6,10 +6,12 @@ The rounded-card template writer lives separately in studio3.py.
 
 from __future__ import annotations
 
+import ctypes
 import dataclasses
 import math
 import struct
 
+from . import _native
 from .studio3 import MAGIC, Studio3Error
 
 
@@ -39,28 +41,6 @@ def _hex(rgba):
     return "#" + "".join(f"{round(v * 255):02x}" for v in rgba[:3])
 
 
-IMAGE_FILL = 5   # the fill marker of a placed image: u32 length and the image table key follow
-
-
-def _image_key(data, properties, limit):
-    """The image table key of a placed image's record, or None for a vector shape. The marker sits earlier in an
-    image's properties block than a vector shape's fill (+0x32 in the samples), so it is searched for."""
-    block = _block(data, properties, limit)
-    if block is None:
-        return None
-    found = data.find(b"rounded" + bytes((IMAGE_FILL,)), properties, block[1])
-    if found == -1 or found + 12 > block[1]:
-        return None
-    size = _integer(data, found + 8)
-    start = found + 12
-    if not 0 < size <= 1024 or start + size > block[1]:
-        return None
-    try:
-        return data[start:start + size].decode("utf-8")
-    except UnicodeDecodeError:
-        return None
-
-
 def _style(data, properties, limit):
     """(stroke, fill) from a shape's properties block, or ("", "") unless the fill marker is where Studio puts it."""
     if properties + FILL + 17 > limit or data[properties + FILL - 7:properties + FILL] != b"rounded":
@@ -70,6 +50,9 @@ def _style(data, properties, limit):
     return stroke, fill
 
 
+_U32 = struct.Struct("<I").unpack_from
+
+
 def _integer(data, offset, signed=False):
     return struct.unpack_from("<i" if signed else "<I", data, offset)[0]
 
@@ -77,7 +60,7 @@ def _integer(data, offset, signed=False):
 def _block(data, offset, limit):
     if offset + 5 > limit or data[offset] != 1:
         return None
-    end = offset + 1 + _integer(data, offset + 1)
+    end = offset + 1 + _U32(data, offset + 1)[0]
     if offset + 5 <= end <= limit:
         return offset + 5, end
     return None
@@ -107,6 +90,20 @@ def _handle(data, offset, limit):
     return _vector(data, offset + 1, limit), offset + 9
 
 
+_POINT_FLAG = struct.Struct("<ffB").unpack_from
+_PAIR = struct.Struct("<ff").unpack_from
+_new = object.__new__
+_fields = vars
+
+
+def _finite(pair):
+    return pair[0] - pair[0] == 0 and pair[1] - pair[1] == 0
+
+
+def _finite_pair(data, offset):
+    return _finite(_PAIR(data, offset))
+
+
 def _subpaths(data, offset, end, name, style=("", "")):
     if end - offset < 4:
         raise Studio3Error("Truncated Studio3 outline.")
@@ -126,6 +123,30 @@ def _subpaths(data, offset, end, name, style=("", "")):
             raise Studio3Error("Invalid Studio3 subpath.")
         vertices = []
         for _ in range(count):
+            if offset + 26 <= stop:
+                # Fast path: room for a point and two full handles. Anything unusual takes the checked path.
+                x, y, flag = _POINT_FLAG(data, offset)
+                if x - x == 0 and y - y == 0 and flag < 2:
+                    here = offset + 9
+                    if flag:
+                        incoming = _PAIR(data, here)
+                        here += 8
+                    else:
+                        incoming = None
+                    flag = data[here]
+                    if flag < 2 and (not flag or _finite_pair(data, here + 1)):
+                        if flag:
+                            outgoing = _PAIR(data, here + 1)
+                            here += 9
+                        else:
+                            outgoing = None
+                            here += 1
+                        if incoming is None or _finite(incoming):
+                            vertex = _new(Vertex)
+                            _fields(vertex).update(point=(x, y), incoming=incoming, outgoing=outgoing)
+                            vertices.append(vertex)
+                            offset = here
+                            continue
             point = _vector(data, offset, stop)
             incoming, offset = _handle(data, offset + 8, stop)
             outgoing, offset = _handle(data, offset, stop)
@@ -136,38 +157,6 @@ def _subpaths(data, offset, end, name, style=("", "")):
             yield Outline(name, bool(closed), tuple(vertices), *style)
     if offset != end:
         raise Studio3Error("Studio3 outline size does not match its subpaths.")
-
-
-def _shape_outline(data, offset, root_end):
-    if data[offset - 1] != 0:
-        return None
-    properties = _block(data, offset, root_end)
-    if properties is None:
-        return None
-    # A 65-byte transform separates the shape properties from page-space points.
-    outline = _block(data, properties[1] + 65, root_end)
-    if outline is None:
-        return None
-    _, end = outline
-    if end + 9 >= root_end or data[end] != 1:
-        return None
-    tail = _block(data, end + 9, root_end)
-    if tail is None:
-        return None
-    name_offset = tail[1]
-    if name_offset + 4 > root_end:
-        return None
-    size = _integer(data, name_offset)
-    start = name_offset + 4
-    if start + size > root_end:
-        return None
-    try:
-        name = data[start:start + size].decode("utf-8")
-    except UnicodeDecodeError:
-        return None
-    if name and not name.isprintable():
-        return None
-    return outline, name, _style(data, offset, root_end), properties[1]
 
 
 @dataclasses.dataclass(frozen=True)
@@ -220,7 +209,57 @@ def load_registration(data):
                         data[page_block + PAGE_INVERTED] == 1)
 
 
-def load_vectors(data):
+_SCAN_MESSAGES = {
+    -1: "a pointer was null",
+    -2: "the document range was invalid",
+    -3: "the native library hit an internal error",
+}
+_scan_bound = None
+
+
+def _native_scan():
+    global _scan_bound
+    lib = _native.require()
+    if _scan_bound is not lib:
+        lib.cutline_core_studio3_scan.argtypes = [
+            ctypes.c_char_p, ctypes.c_size_t, ctypes.c_uint64, ctypes.c_uint64,
+            ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(ctypes.c_size_t)]
+        lib.cutline_core_studio3_scan.restype = ctypes.c_int32
+        _scan_bound = lib
+    return lib
+
+
+def scan_shapes(data):
+    """[(marker, shape, image key)] for every marker that begins a shape record, in order. `shape` is
+    what `_shape_outline` returns. Pass the result to `load_vectors` and `load_images` to scan once."""
+    _, page_end, root_end = _page_block(data)
+    lib = _native_scan()
+    data = bytes(data)
+    ptr, size = ctypes.c_void_p(), ctypes.c_size_t()
+    status = lib.cutline_core_studio3_scan(data, len(data), page_end, root_end,
+                                           ctypes.byref(ptr), ctypes.byref(size))
+    if status != 0:
+        _native.raise_status("Studio3 scan", status, _SCAN_MESSAGES)
+    try:
+        words = memoryview(ctypes.string_at(ptr, size.value)).cast("Q") if size.value else ()
+    finally:
+        if ptr:
+            lib.cutline_core_free_buffer(ptr, size.value)
+    result = []
+    for i in range(0, len(words), 9):
+        marker, properties_end, start, end, name_at, name_size, key_at, key_size, _ = words[i:i + 9]
+        try:
+            name = data[name_at:name_at + name_size].decode("utf-8")
+        except UnicodeDecodeError:
+            continue
+        if name and not name.isprintable():
+            continue
+        key = data[key_at:key_at + key_size].decode("utf-8") if key_size else None
+        result.append((marker, ((start, end), name, _style(data, marker, root_end), properties_end), key))
+    return result
+
+
+def load_vectors(data, shapes=None):
     """Return the declared page size and vector outlines in document order."""
     page_block, page_end, root_end = _page_block(data)
     page = _vector(data, page_block + 0x29, page_end)
@@ -230,20 +269,16 @@ def load_vectors(data):
     # Child blocks can be inside properties or between raw values. Scan block
     # markers and deduplicate by the page-space block, which has one record tail.
     outlines, frames = {}, set()
-    marker = data.find(b"\x01", page_end, root_end)
-    while marker != -1:
-        shape = _shape_outline(data, marker, root_end)
-        if shape is not None:
-            (start, end), name, style, _ = shape
-            # A placed image's record carries its frame as a path; Studio does not cut it.
-            if _image_key(data, marker, root_end) is not None:
-                frames.add(start)
-                outlines.pop(start, None)
-            elif start not in outlines and start not in frames:
-                outlines[start] = tuple(_subpaths(data, start, end, name, style))
-        marker = data.find(b"\x01", marker + 1, root_end)
+    for marker, shape, key in scan_shapes(data) if shapes is None else shapes:
+        (start, end), name, style, _ = shape
+        # A placed image's record carries its frame as a path; Studio does not cut it.
+        if key is not None:
+            frames.add(start)
+            outlines.pop(start, None)
+        elif start not in outlines and start not in frames:
+            outlines[start] = tuple(_subpaths(data, start, end, name, style))
     paths = tuple(path for start in sorted(outlines) for path in outlines[start])
-    if not paths and not load_images(data):
+    if not paths and not load_images(data, shapes):
         raise Studio3Error("No supported vector outlines found in the Studio3 document.")
     return page, paths
 
@@ -317,19 +352,15 @@ def _image_table(data):
     return table
 
 
-def load_images(data):
+def load_images(data, shapes=None):
     """The placed images in document order, each with its bytes from the image table."""
     page_block, page_end, root_end = _page_block(data)
     table = _image_table(data)
     images, seen = [], set()
-    marker = data.find(b"\x01", page_end, root_end)
-    while marker != -1:
-        key = _image_key(data, marker, root_end)
-        shape = _shape_outline(data, marker, root_end) if key is not None else None
-        if shape is not None and key in table and shape[3] not in seen:
+    for marker, shape, key in scan_shapes(data) if shapes is None else shapes:
+        if key is not None and key in table and shape[3] not in seen:
             seen.add(shape[3])
             matrix = struct.unpack_from("<9f", data, shape[3])
             if all(math.isfinite(v) for v in matrix) and matrix[6:] == (0.0, 0.0, 1.0):
                 images.append(PlacedImage(table[key][0], table[key][1], tuple(matrix[:6])))
-        marker = data.find(b"\x01", marker + 1, root_end)
     return tuple(images)
