@@ -1,177 +1,97 @@
-"""Parity and liveness tests for the native Rust GP-GL encoder and perforation splitter."""
+"""Golden tests for the native Rust GP-GL encoder and perforation splitter.
+
+The expected values in tests/fixtures/golden/encode/ were generated with
+`python3 -m tests.golden_encode_cases` while the Python encoder and splitter
+still existed and agreed with the native code byte for byte. Streams are
+compared exactly; large ones by SHA-256 and length. Dash points are compared
+exactly (JSON round-trips doubles).
+"""
 
 from __future__ import annotations
 
+import hashlib
+import json
 import math
-import os
 import unittest
-from unittest import mock
 
-from cutline import _native, editor_model as em, graphtec, job, perforation, verify
+from cutline import graphtec, job, perforation, verify
 from cutline.template import CutPath
 
-
-def _build_both(**kwargs):
-    with mock.patch.dict(os.environ, {}, clear=False):
-        os.environ.pop("CUTLINE_DISABLE_NATIVE", None)
-        native_job = job.build(**kwargs)
-    with mock.patch.dict(os.environ, {"CUTLINE_DISABLE_NATIVE": "1"}):
-        python_job = job.build(**kwargs)
-    return native_job, python_job
+from tests import golden_encode_cases as cases
 
 
-def _perforate_both(path: CutPath, lengths):
-    with mock.patch.dict(os.environ, {}, clear=False):
-        os.environ.pop("CUTLINE_DISABLE_NATIVE", None)
-        native_out = perforation.perforate(path, lengths)
-    with mock.patch.dict(os.environ, {"CUTLINE_DISABLE_NATIVE": "1"}):
-        python_out = perforation.perforate(path, lengths)
-    return native_out, python_out
+def _load(name):
+    return json.loads((cases.GOLDEN / name).read_text())
 
 
 class NativeEncodeTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        with mock.patch.dict(os.environ, {}, clear=False):
-            os.environ.pop("CUTLINE_DISABLE_NATIVE", None)
-            if not _native.available():
-                raise unittest.SkipTest("native cutline_core library is not built")
+    def test_streams_match_golden_bytes(self):
+        golden = _load("streams.json")
+        actual = cases.stream_cases()
+        self.assertEqual(sorted(actual), sorted(golden))
+        for name, data in actual.items():
+            with self.subTest(case=name):
+                want = golden[name]
+                self.assertEqual(len(data), want["length"])
+                self.assertEqual(hashlib.sha256(data).hexdigest(), want["sha256"])
+                if "hex" in want:
+                    self.assertEqual(data, bytes.fromhex(want["hex"]))
 
-    def test_gpgl_stream_parity_across_job_variants(self):
-        variants = [
-            {},
-            {"registration": False},
-            {"auto_search": False},
-            {"cutter": "Silhouette Cameo 5 Alpha", "pattern": "four"},
-            {"cutter": "Silhouette Cameo 2"},
-            {"cutter": "Silhouette Cameo 4", "end_position": "start", "passes": 2},
-            {"offset_mm": (0.35, -0.45)},
-        ]
-        for kwargs in variants:
-            with self.subTest(kwargs=kwargs):
-                native_job, python_job = _build_both(**kwargs)
-                self.assertEqual(native_job.stream, python_job.stream)
-                self.assertEqual(native_job.rows, python_job.rows)
+    def test_perforation_matches_golden_dashes(self):
+        golden = _load("perforation.json")
+        actual = cases.perforation_cases()
+        self.assertEqual(sorted(actual), sorted(golden))
+        for name, dashes in actual.items():
+            with self.subTest(case=name):
+                self.assertEqual(dashes, golden[name])
 
-    def test_gpgl_rounding_ties_origin_and_calibration_parity(self):
-        dev = graphtec.device_by_name("Silhouette Cameo 4")
-        settings = graphtec.CutSettings(force=20, speed=5, passes=1, software_overcut=False)
-        cut_job = graphtec.CutJob(
-            dev,
-            settings,
-            origin_mm=(10.0, 10.0),
-            offset_mm=(0.125, -0.075),
-            reg_width_mm=259.4,
-            reg_length_mm=195.9,
-            registration=True,
-        )
-        # Include exact half-unit ties (0.025, 0.075, 0.125, -0.025, -0.075 mm) and negative coords.
-        paths = [
-            CutPath(
-                (
-                    (10.0, 10.0),
-                    (10.025, 10.075),
-                    (10.125, 10.175),
-                    (9.975, 9.925),
-                    (5.0, -2.375),
-                ),
-                closed=False,
-            ),
-            CutPath(
-                (
-                    (20.0, 20.0),
-                    (50.333, 20.0),
-                    (50.333, 45.667),
-                    (20.0, 45.667),
-                ),
-                closed=True,
-            ),
-        ]
-        with mock.patch.dict(os.environ, {}, clear=False):
-            os.environ.pop("CUTLINE_DISABLE_NATIVE", None)
-            native_bytes = cut_job._path_stream(paths)
-        with mock.patch.dict(os.environ, {"CUTLINE_DISABLE_NATIVE": "1"}):
-            python_bytes = cut_job._path_stream(paths)
-        expected_bytes = graphtec.frame(cut_job._path_commands(paths))
-        self.assertEqual(native_bytes, python_bytes)
-        self.assertEqual(native_bytes, expected_bytes)
+    def test_perforation_keeps_path_attributes(self):
+        path = CutPath(((0.0, 0.0), (30.0, 0.0)), False, label="line", layer=("L1",))
+        dashes = perforation.perforate(path, (2.5, 2.5))
+        self.assertEqual(len(dashes), 6)
+        self.assertTrue(all(d.label == "line" and d.layer == ("L1",) and not d.closed for d in dashes))
 
-    def test_plan_matrix_stream_parity(self):
-        dev = graphtec.device_by_name("Silhouette Cameo 4")
-        s1 = graphtec.CutSettings(force=15, speed=5, passes=1)
-        s2 = graphtec.CutSettings(force=25, speed=4, passes=2)
-        p1 = [CutPath(((15.0, 15.0), (45.0, 15.0), (45.0, 45.0), (15.0, 45.0)), closed=True)]
-        p2 = [CutPath(((55.0, 15.0), (85.0, 15.0), (85.0, 45.0), (55.0, 45.0)), closed=True)]
-        cut_job = graphtec.CutJob(
-            dev,
-            s1,
-            origin_mm=(10.0, 10.0),
-            offset_mm=(0.2, -0.1),
-            reg_width_mm=259.4,
-            reg_length_mm=195.9,
-            registration=True,
-        )
-        with mock.patch.dict(os.environ, {}, clear=False):
-            os.environ.pop("CUTLINE_DISABLE_NATIVE", None)
-            native_steps = cut_job.plan_matrix([(s1, p1), (s2, p2)], pause_after=(0,))
-        with mock.patch.dict(os.environ, {"CUTLINE_DISABLE_NATIVE": "1"}):
-            python_steps = cut_job.plan_matrix([(s1, p1), (s2, p2)], pause_after=(0,))
-        self.assertEqual(native_steps, python_steps)
-
-    def test_perforation_parity_across_patterns_and_shapes(self):
-        shapes = [
-            CutPath(((0.0, 0.0), (30.0, 0.0), (30.0, 30.0), (0.0, 30.0)), True,
-                    label="sq30", layer=("L1",)),
-            CutPath(((0.0, 0.0), (31.0, 0.0), (31.0, 31.0), (0.0, 31.0)), True,
-                    label="sq31", layer=("L1",)),
-            CutPath(((0.0, 0.0), (19.0, 0.0)), False, label="line"),
-            CutPath(((1.25, 2.5), (17.8, 11.4), (29.3, 4.1), (42.7, 19.9)), False,
-                    label="diag"),
-            CutPath(((0.0, 0.0), (5.0 + perforation.MIN_DASH_MM / 2, 0.0)), False),
-            CutPath((), False),
-            CutPath(((3.0, 4.0),), False),
-            CutPath(((3.0, 4.0),), True),
-            *em.Shape("Ellipse", 60, 10, 30, 20, line_style="dash-dot").paths(),
-        ]
-        for style, pat in perforation.PATTERNS.items():
-            for idx, path in enumerate(shapes):
-                with self.subTest(style=style, shape=idx):
-                    native_out, python_out = _perforate_both(path, pat)
-                    self.assertEqual(native_out, python_out)
-
-    def test_perforation_invalid_patterns_raise_in_both_modes(self):
+    def test_perforation_invalid_patterns_raise(self):
         sq = CutPath(((0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)), True)
         for bad in ((), (2.5,), (2.5, 0, 1), (0, 2.5), (-1, 1), (math.nan, 1)):
-            with mock.patch.dict(os.environ, {}, clear=False):
-                os.environ.pop("CUTLINE_DISABLE_NATIVE", None)
-                with self.assertRaises(ValueError):
-                    perforation.perforate(sq, bad)
-            with mock.patch.dict(os.environ, {"CUTLINE_DISABLE_NATIVE": "1"}):
-                with self.assertRaises(ValueError):
+            with self.subTest(bad=bad):
+                with self.assertRaisesRegex(ValueError, "pairs of positive cut and gap lengths"):
                     perforation.perforate(sq, bad)
 
-    def test_all_26_liveness_probes_pass_in_native_and_python_modes(self):
-        native_job, python_job = _build_both()
-        self.assertFalse(native_job.blocked)
-        self.assertFalse(python_job.blocked)
-        self.assertEqual(native_job.liveness_failures, [])
-        self.assertEqual(python_job.liveness_failures, [])
-        self.assertEqual(len(verify.applicable_probes(native_job.rows)), 26)
-        self.assertEqual(len(verify.applicable_probes(python_job.rows)), 26)
-        self.assertEqual(native_job.rows, python_job.rows)
-        self.assertEqual(native_job.stream, python_job.stream)
+    def test_perforation_refuses_non_finite_points_and_endless_paths(self):
+        for bad in (math.nan, math.inf):
+            with self.subTest(bad=bad):
+                with self.assertRaisesRegex(ValueError, "Perforating a path failed: a point is not finite"):
+                    perforation.perforate(CutPath(((0.0, 0.0), (bad, 0.0)), False), (1.0, 1.0))
+        with self.assertRaisesRegex(ValueError, "too many dashes"):
+            perforation.perforate(CutPath(((0.0, 0.0), (1e17, 0.0)), False), (1.0, 1.0))
 
+    def test_encoder_raises_for_non_finite_coordinates(self):
+        dev = graphtec.device_by_name("Silhouette Cameo 4")
+        settings = graphtec.CutSettings(software_overcut=False)
+        # Path ordering refuses a non-finite coordinate before the encoder runs;
+        # either refusal keeps it out of the stream.
+        refused = "a coordinate is not finite|cannot convert float (NaN|infinity) to integer"
+        for bad, exc, message in (
+            (math.nan, (ValueError, OverflowError), refused),
+            (math.inf, (ValueError, OverflowError), refused),
+            (-math.inf, (ValueError, OverflowError), refused),
+        ):
+            for where in ("point", "origin"):
+                with self.subTest(bad=bad, where=where):
+                    cut_job = graphtec.CutJob(dev, settings, origin_mm=(10.0, 10.0),
+                                              reg_width_mm=259.4, reg_length_mm=195.9)
+                    point = (bad, 12.0) if where == "point" else (12.0, 12.0)
+                    if where == "origin":
+                        cut_job.origin_mm = (bad, 10.0)
+                    with self.assertRaisesRegex(exc, message):
+                        cut_job._path_stream([CutPath(((10.0, 10.0), point), closed=False)])
 
-class FallbackEncodeTests(unittest.TestCase):
-    def test_python_fallback_works_when_native_disabled(self):
-        with mock.patch.dict(os.environ, {"CUTLINE_DISABLE_NATIVE": "1"}):
-            self.assertFalse(_native.available())
-            built = job.build()
-            self.assertFalse(built.blocked)
-            self.assertEqual(built.liveness_failures, [])
-            sq = CutPath(((0.0, 0.0), (30.0, 0.0), (30.0, 30.0), (0.0, 30.0)), True)
-            dashes = perforation.perforate(sq, (2.5, 2.5))
-            self.assertEqual(len(dashes), 24)
+    def test_all_26_liveness_probes_pass(self):
+        built = job.build()
+        self.assertFalse(built.blocked)
+        self.assertEqual(built.liveness_failures, [])
+        self.assertEqual(len(verify.applicable_probes(built.rows)), 26)
 
 
 if __name__ == "__main__":

@@ -131,6 +131,91 @@ pub unsafe extern "C" fn cutline_core_studio3_box_pairs(
     })
 }
 
+/// `studio3_derived._inside` with eps = 1e-3: whether the point is within eps of an edge of the polygon,
+/// or inside it by the even-odd rule. Float operations follow the Python source in order.
+fn point_in_polygon(x: f64, y: f64, poly_x: &[f64], poly_y: &[f64]) -> bool {
+    const EPS: f64 = 1e-3;
+    let m = poly_x.len();
+    let mut c = false;
+    for i in 0..m {
+        let k = if i + 1 == m { 0 } else { i + 1 };
+        let (x1, y1, x2, y2) = (poly_x[i], poly_y[i], poly_x[k], poly_y[k]);
+        let l2 = (x2 - x1) * (x2 - x1) + (y2 - y1) * (y2 - y1);
+        let t = if l2 == 0.0 {
+            0.0
+        } else {
+            let u = ((x - x1) * (x2 - x1) + (y - y1) * (y2 - y1)) / l2;
+            let lo = if u < 1.0 { u } else { 1.0 };
+            if lo > 0.0 { lo } else { 0.0 }
+        };
+        if py_hypot(x - x1 - t * (x2 - x1), y - y1 - t * (y2 - y1)) < EPS {
+            return true;
+        }
+        if (y1 > y) != (y2 > y) && x < x1 + (y - y1) * (x2 - x1) / (y2 - y1) {
+            c = !c;
+        }
+    }
+    c
+}
+
+/// For each pair (outer, inner) of polygons, whether every vertex of the inner one is inside the outer
+/// one (`studio3_derived`'s old `_encloses`). Polygon p has vertices `pstart[p]..pstart[p + 1]` of
+/// `xs`/`ys`. Writes 1 or 0 per pair to `out`. Returns a status.
+///
+/// # Safety
+///
+/// `pstart` holds `n + 1` offsets, `xs` and `ys` `pstart[n]` values, `outer` and `inner` `m` indices
+/// below `n`, and `out` `m` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn cutline_core_studio3_encloses(
+    n: usize,
+    pstart: *const usize,
+    xs: *const f64,
+    ys: *const f64,
+    m: usize,
+    outer: *const u32,
+    inner: *const u32,
+    out: *mut u8,
+) -> i32 {
+    crate::ffi_guard(STATUS_INTERNAL, || unsafe {
+        if m == 0 {
+            return STATUS_OK;
+        }
+        if pstart.is_null() || outer.is_null() || inner.is_null() || out.is_null() {
+            return STATUS_NULL_PTR;
+        }
+        if n >= isize::MAX as usize / 64 || m >= isize::MAX as usize / 64 {
+            return STATUS_OVERFLOW;
+        }
+        let pstart = slice::from_raw_parts(pstart, n + 1);
+        if pstart[0] != 0 || pstart.windows(2).any(|w| w[1] < w[0]) {
+            return STATUS_INVALID_INPUT;
+        }
+        let total = pstart[n];
+        if total > 0 && (xs.is_null() || ys.is_null()) {
+            return STATUS_NULL_PTR;
+        }
+        let xs = if total > 0 { slice::from_raw_parts(xs, total) } else { &[] };
+        let ys = if total > 0 { slice::from_raw_parts(ys, total) } else { &[] };
+        let outer = slice::from_raw_parts(outer, m);
+        let inner = slice::from_raw_parts(inner, m);
+        let out = slice::from_raw_parts_mut(out, m);
+        if xs.iter().chain(ys.iter()).any(|v| !v.is_finite()) {
+            return STATUS_NON_FINITE;
+        }
+        if outer.iter().chain(inner.iter()).any(|&p| p as usize >= n) {
+            return STATUS_INVALID_INPUT;
+        }
+        for k in 0..m {
+            let (o, i) = (outer[k] as usize, inner[k] as usize);
+            let (ox, oy) = (&xs[pstart[o]..pstart[o + 1]], &ys[pstart[o]..pstart[o + 1]]);
+            let all_in = (pstart[i]..pstart[i + 1]).all(|v| point_in_polygon(xs[v], ys[v], ox, oy));
+            out[k] = all_in as u8;
+        }
+        STATUS_OK
+    })
+}
+
 struct Pen<'a> {
     done: Vec<bool>,
     blocked: Vec<usize>,
@@ -390,6 +475,37 @@ mod tests {
         assert_eq!(py_hypot(3.0, 4.0), 5.0);
         assert_eq!(py_hypot(0.0, -2.5), 2.5);
         assert_eq!(py_hypot(0.0, 0.0), 0.0);
+    }
+
+    #[test]
+    fn polygon_membership_counts_the_boundary_as_inside() {
+        let (px, py) = ([0.0, 10.0, 10.0, 0.0], [0.0, 0.0, 10.0, 10.0]);
+        assert!(point_in_polygon(5.0, 5.0, &px, &py));
+        assert!(point_in_polygon(10.0, 5.0, &px, &py));
+        assert!(point_in_polygon(10.0005, 5.0, &px, &py));
+        assert!(!point_in_polygon(10.01, 5.0, &px, &py));
+        assert!(!point_in_polygon(-1.0, 5.0, &px, &py));
+    }
+
+    #[test]
+    fn encloses_checks_every_vertex_and_validates() {
+        let pstart = [0usize, 4, 8, 12];
+        let xs = [0.0, 10.0, 10.0, 0.0, 2.0, 4.0, 4.0, 2.0, 5.0, 15.0, 15.0, 5.0];
+        let ys = [0.0, 0.0, 10.0, 10.0, 2.0, 2.0, 4.0, 4.0, 5.0, 5.0, 15.0, 15.0];
+        let (outer, inner, mut out) = ([0u32, 0, 1], [1u32, 2, 0], [9u8; 3]);
+        let run = |outer: &[u32], inner: &[u32], out: &mut [u8]| unsafe {
+            cutline_core_studio3_encloses(3, pstart.as_ptr(), xs.as_ptr(), ys.as_ptr(), outer.len(),
+                                          outer.as_ptr(), inner.as_ptr(), out.as_mut_ptr())
+        };
+        assert_eq!(run(&outer, &inner, &mut out), STATUS_OK);
+        assert_eq!(out, [1, 0, 0]);
+        assert_eq!(run(&[3], &[0], &mut out), STATUS_INVALID_INPUT);
+        let bad = [f64::NAN; 12];
+        let status = unsafe {
+            cutline_core_studio3_encloses(3, pstart.as_ptr(), bad.as_ptr(), ys.as_ptr(), 1, outer.as_ptr(),
+                                          inner.as_ptr(), out.as_mut_ptr())
+        };
+        assert_eq!(status, STATUS_NON_FINITE);
     }
 
     #[test]

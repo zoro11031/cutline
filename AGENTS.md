@@ -26,7 +26,7 @@ Silhouette Card Maker is credited for its layouts and guides.
   trip the check it names. Add a probe for each new blocking check.
 - Use sourced command bytes in `graphtec.py`. Label unexplained constants as
   such. Coordinates on the wire are (y, x). Apply the registration origin
-  shift and calibration translation once in `CutJob._path_commands`, then
+  shift and calibration translation once in `CutJob._path_stream`, then
   subtract the calibration offset during verification.
 - Decoded geometry and physical cuts are separate results. Confirm hardware
   outcomes with the operator before recording them. Put findings in the

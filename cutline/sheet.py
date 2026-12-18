@@ -308,75 +308,71 @@ def render(pdf, page: int = 1, dpi: int = DEFAULT_DPI, color: bool = False):
 # --------------------------------------------------------------------------
 
 _bound_lib = None
-_bound_ok = False
 
 
-def _native_sheet() -> ctypes.CDLL | None:
-    """Return the bound native library when available and compatible."""
-    lib = _native.load()
-    if lib is None:
-        return None
-    global _bound_lib, _bound_ok
+def _native_sheet() -> ctypes.CDLL:
+    """Return the native library with the sheet entry points bound."""
+    lib = _native.require()
+    global _bound_lib
     if lib is not _bound_lib:
-        _bound_lib = lib
-        _bound_ok = False
-        try:
-            ink_fn = lib.cutline_sheet_ink_blobs
-            ink_fn.argtypes = [
-                ctypes.c_char_p,
-                ctypes.c_size_t,
-                ctypes.c_uint32,
-                ctypes.c_uint32,
-                ctypes.c_uint8,
-                ctypes.c_uint32,
-                ctypes.c_uint32,
-                ctypes.c_uint32,
-                ctypes.c_uint32,
-                ctypes.c_uint32,
-                ctypes.c_uint32,
-                ctypes.c_int32,
-                ctypes.c_int32,
-                ctypes.POINTER(ctypes.c_void_p),
-                ctypes.POINTER(ctypes.c_size_t),
-            ]
-            ink_fn.restype = ctypes.c_int32
+        ink_fn = lib.cutline_sheet_ink_blobs
+        ink_fn.argtypes = [
+            ctypes.c_char_p,
+            ctypes.c_size_t,
+            ctypes.c_uint32,
+            ctypes.c_uint32,
+            ctypes.c_uint8,
+            ctypes.c_uint32,
+            ctypes.c_uint32,
+            ctypes.c_uint32,
+            ctypes.c_uint32,
+            ctypes.c_uint32,
+            ctypes.c_uint32,
+            ctypes.c_int32,
+            ctypes.c_int32,
+            ctypes.POINTER(ctypes.c_void_p),
+            ctypes.POINTER(ctypes.c_size_t),
+        ]
+        ink_fn.restype = ctypes.c_int32
 
-            match_fn = lib.cutline_sheet_mark_ink_matches
-            match_fn.argtypes = [
-                ctypes.c_char_p,
-                ctypes.c_size_t,
-                ctypes.c_uint32,
-                ctypes.c_uint32,
-                ctypes.c_uint8,
-                ctypes.c_int32,
-                ctypes.c_int32,
-                ctypes.c_int32,
-                ctypes.c_int32,
-                ctypes.c_int32,
-                ctypes.c_int32,
-                ctypes.c_uint8,
-                ctypes.c_int32,
-                ctypes.c_int32,
-                ctypes.c_double,
-            ]
-            match_fn.restype = ctypes.c_int32
-            _bound_ok = True
-        except AttributeError:
-            _bound_ok = False
-    return lib if _bound_ok else None
+        match_fn = lib.cutline_sheet_mark_ink_matches
+        match_fn.argtypes = [
+            ctypes.c_char_p,
+            ctypes.c_size_t,
+            ctypes.c_uint32,
+            ctypes.c_uint32,
+            ctypes.c_uint8,
+            ctypes.c_int32,
+            ctypes.c_int32,
+            ctypes.c_int32,
+            ctypes.c_int32,
+            ctypes.c_int32,
+            ctypes.c_int32,
+            ctypes.c_uint8,
+            ctypes.c_int32,
+            ctypes.c_int32,
+            ctypes.c_double,
+        ]
+        match_fn.restype = ctypes.c_int32
+        _bound_lib = lib
+    return lib
+
+
+def _check_dpi(dpi) -> None:
+    if (not isinstance(dpi, int) or isinstance(dpi, bool)
+            or dpi <= 0 or dpi >= 2**31):
+        raise ValueError("The dpi must be a positive whole number below 2147483648.")
+
+
+def _check_threshold(threshold) -> None:
+    if (not isinstance(threshold, int) or isinstance(threshold, bool)
+            or threshold < -(2**31) or threshold >= 2**31):
+        raise ValueError("The ink threshold must be a whole number in the 32-bit range.")
 
 
 def _ink_blobs_native(crop, left: int, top: int, dpi: int,
-                      threshold: int) -> list[Rect] | None:
-    if (not isinstance(dpi, int) or isinstance(dpi, bool)
-            or dpi <= 0 or dpi >= 2**31):
-        return None
-    if (not isinstance(threshold, int) or isinstance(threshold, bool)
-            or threshold < -(2**31) or threshold >= 2**31):
-        return None
+                      threshold: int) -> list[Rect]:
     lib = _native_sheet()
-    if lib is None:
-        return None
 
     mode = crop.mode
     if mode == "L":
@@ -411,15 +407,11 @@ def _ink_blobs_native(crop, left: int, top: int, dpi: int,
 
 
 def _mark_ink_matches_native(crop, width: int, height: int, dpi: int,
-                             ell) -> bool | None:
-    if (crop.mode != "L"
-            or not isinstance(dpi, int) or isinstance(dpi, bool)
-            or dpi <= 0 or dpi >= 2**31):
-        return None
+                             ell) -> bool:
+    _check_dpi(dpi)
     lib = _native_sheet()
-    if lib is None:
-        return None
-
+    if crop.mode != "L":
+        crop = crop.convert("L")
     buf = crop.tobytes()
     is_ell = 1 if ell is not None else 0
     ell_dx = int(ell.dx) if ell is not None else 0
@@ -452,6 +444,8 @@ def ink_blobs(image, window: Rect, dpi: int,
     square at 200 dpi is about 25k pixels - so a plain breadth-first scan
     is cheap enough and avoids a dependency.
     """
+    _check_dpi(dpi)
+    _check_threshold(threshold)
     px = dpi / MM_PER_INCH
     left = max(0, int(window.x * px))
     top = max(0, int(window.y * px))
@@ -460,48 +454,7 @@ def ink_blobs(image, window: Rect, dpi: int,
     if right <= left or bottom <= top:
         return []
     crop = image.crop((left, top, right, bottom))
-    native = _ink_blobs_native(crop, left, top, dpi, threshold)
-    if native is not None:
-        return native
-    if crop.mode != "L":
-        crop = crop.convert("L")
-    w, h = crop.size
-    ink = [v < threshold for v in crop.tobytes()]
-    if not any(ink):
-        return []
-
-    seen = bytearray(w * h)
-    out: list[Rect] = []
-    for start in range(w * h):
-        if not ink[start] or seen[start]:
-            continue
-        seen[start] = 1
-        stack = [start]
-        x0 = x1 = start % w
-        y0 = y1 = start // w
-        while stack:
-            i = stack.pop()
-            x, y = i % w, i // w
-            if x < x0: x0 = x
-            if x > x1: x1 = x
-            if y < y0: y0 = y
-            if y > y1: y1 = y
-            # 8-connected: a 1 px diagonal join is still one mark.
-            for dy in (-1, 0, 1):
-                ny = y + dy
-                if ny < 0 or ny >= h:
-                    continue
-                for dx in (-1, 0, 1):
-                    nx = x + dx
-                    if nx < 0 or nx >= w:
-                        continue
-                    j = ny * w + nx
-                    if ink[j] and not seen[j]:
-                        seen[j] = 1
-                        stack.append(j)
-        out.append(Rect((left + x0) / px, (top + y0) / px,
-                        (x1 - x0 + 1) / px, (y1 - y0 + 1) / px))
-    return out
+    return _ink_blobs_native(crop, left, top, dpi, threshold)
 
 
 def best_blob(blobs: list[Rect], size_mm: float,
@@ -532,28 +485,7 @@ def mark_ink_matches(image, box: Rect, dpi: int, ell=None) -> bool:
     pixels = dpi / MM_PER_INCH
     crop = image.crop(tuple(round(mm * pixels) for mm in (box.x, box.y, box.x2, box.y2)))
     width, height = crop.size
-    native = _mark_ink_matches_native(crop, width, height, dpi, ell)
-    if native is not None:
-        return native
-
-    def filled(region):
-        histogram = crop.crop(region).histogram()
-        return sum(histogram[:INK_THRESHOLD]) / max(sum(histogram), 1)
-
-    if ell is None:
-        return filled((0, 0, width, height)) >= 0.8
-    band = max(1, round(ell.thickness * pixels) + 2)
-    x = 0 if ell.dx > 0 else width - band
-    y = 0 if ell.dy > 0 else height - band
-    inner_x0, inner_x1 = (band, width) if ell.dx > 0 else (0, width-band)
-    inner_y0, inner_y1 = (band, height) if ell.dy > 0 else (0, height-band)
-    if inner_x1 <= inner_x0 or inner_y1 <= inner_y0:
-        return False
-    # Allow small print rotations and antialiasing while requiring both arms
-    # at the outside of the corner and a mostly white interior.
-    return (filled((0, y, width, y+band)) >= 0.35
-            and filled((x, 0, x+band, height)) >= 0.35
-            and filled((inner_x0, inner_y0, inner_x1, inner_y1)) <= 0.25)
+    return _mark_ink_matches_native(crop, width, height, dpi, ell)
 
 
 def measure_preview(pdf, marks, page=1, dpi=DEFAULT_DPI, *, orient_scm=False):

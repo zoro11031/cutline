@@ -286,261 +286,64 @@ def _quadratic(p0, p1, p2, tolerance):
     return out
 
 
-def _arc(p0, rx, ry, rotation, large, sweep, p1, tolerance):
-    """SVG elliptical arc, by the implementation notes in the spec."""
-    if rx == 0 or ry == 0 or p0 == p1:
-        return [p1]
-    rx, ry = abs(rx), abs(ry)
-    phi = math.radians(rotation)
-    cos_p, sin_p = math.cos(phi), math.sin(phi)
-    dx2, dy2 = (p0[0] - p1[0]) / 2.0, (p0[1] - p1[1]) / 2.0
-    x1 = cos_p * dx2 + sin_p * dy2
-    y1 = -sin_p * dx2 + cos_p * dy2
-    # Scale the radii up if they cannot span the chord.
-    lam = (x1 * x1) / (rx * rx) + (y1 * y1) / (ry * ry)
-    if lam > 1:
-        s = math.sqrt(lam)
-        rx, ry = rx * s, ry * s
-    denom = rx * rx * y1 * y1 + ry * ry * x1 * x1
-    num = max(0.0, rx * rx * ry * ry - denom)
-    coef = (0 if denom == 0 else math.sqrt(num / denom))
-    if large == sweep:
-        coef = -coef
-    cx1 = coef * rx * y1 / ry
-    cy1 = -coef * ry * x1 / rx
-    cx = cos_p * cx1 - sin_p * cy1 + (p0[0] + p1[0]) / 2.0
-    cy = sin_p * cx1 + cos_p * cy1 + (p0[1] + p1[1]) / 2.0
-
-    def angle(ux, uy, vx, vy):
-        dot = ux * vx + uy * vy
-        det = ux * vy - uy * vx
-        return math.atan2(det, dot)
-
-    theta0 = angle(1, 0, (x1 - cx1) / rx, (y1 - cy1) / ry)
-    delta = angle((x1 - cx1) / rx, (y1 - cy1) / ry,
-                  (-x1 - cx1) / rx, (-y1 - cy1) / ry)
-    if not sweep and delta > 0:
-        delta -= 2 * math.pi
-    elif sweep and delta < 0:
-        delta += 2 * math.pi
-
-    n = max(2, min(400, int(math.ceil(
-        abs(delta) / (2 * math.acos(max(-1.0, min(1.0,
-            1 - tolerance / max(rx, ry))))) if max(rx, ry) > tolerance
-        else 8))))
-    out = []
-    for i in range(1, n + 1):
-        th = theta0 + delta * (i / n)
-        ex, ey = rx * math.cos(th), ry * math.sin(th)
-        out.append((cos_p * ex - sin_p * ey + cx,
-                    sin_p * ex + cos_p * ey + cy))
-    return out
-
-
 # --------------------------------------------------------------------------
 # SVG path data
 # --------------------------------------------------------------------------
 
-_PATH_SEP = re.compile(r"[\s,]*")
-_PATH_CMD = re.compile(r"[MmZzLlHhVvCcSsQqTtAa]")
 
 
-def parse_path_d(d: str, tolerance: float = CHORD_TOLERANCE_MM):
-    """SVG path data to a list of (points, closed) subpaths in user units."""
-    native = _native_parse_path_d(d, tolerance)
-    if native is not None:
-        return native
-    return _py_parse_path_d(d, tolerance)
+_NATIVE_SYNTAX_MESSAGES = {
+    -1: "malformed path data near offset {}",
+    -2: "malformed arc flag in path data near offset {}",
+    -3: "path data does not start with a command",
+}
+_UNFLATTENABLE = "geometry holds a value that cannot be flattened"
 
 
-def _py_parse_path_d(d: str, tolerance: float = CHORD_TOLERANCE_MM):
-    """Pure-Python path-data parser and the reference for the native one."""
-    text = d or ""
-    length = len(text)
-    pos = 0
+def _ascii_path_text(text: str) -> bytes:
+    """Path data as ASCII bytes with the same character offsets.
 
-    subpaths = []
-    pts: list[tuple[float, float]] = []
-    closed = False
-    cur = (0.0, 0.0)
-    start = (0.0, 0.0)
-    prev_cubic = None
-    prev_quad = None
-    op = None
-
-    def flush():
-        nonlocal pts, closed
-        if closed and len(pts) > 1 and math.dist(pts[0], pts[-1]) < 1e-9:
-            pts.pop()
-        if len(pts) > 1 and any(math.dist(a, b) > 1e-9 for a, b in zip(pts, pts[1:])):
-            subpaths.append((pts, closed))
-        pts = []
-        closed = False
-
-    def skip_sep():
-        nonlocal pos
-        pos = _PATH_SEP.match(text, pos).end()
-
-    def take(n):
-        nonlocal pos
-        vals = []
-        for _ in range(n):
-            skip_sep()
-            m = _NUM.match(text, pos)
-            if not m:
-                raise ImportError_(f"malformed path data near offset {pos}")
-            pos = m.end()
-            vals.append(float(m.group(0)))
-        return vals
-
-    def take_flag():
-        nonlocal pos
-        skip_sep()
-        if pos >= length or text[pos] not in "01":
-            raise ImportError_(f"malformed arc flag in path data near offset {pos}")
-        flag = text[pos] == "1"
-        pos += 1
-        return flag
-
-    while True:
-        skip_sep()
-        if pos >= length:
-            break
-        if _PATH_CMD.match(text, pos):
-            op = text[pos]
-            pos += 1
-            if op in "Zz":
-                if pts:
-                    closed = True
-                    flush()
-                cur = start
-                prev_cubic = prev_quad = None
-                continue
-        elif op is None:
-            raise ImportError_("path data does not start with a command")
-        elif op in "Mm":
-            op = "L" if op == "M" else "l"
-        elif op in "Zz":
-            raise ImportError_(f"malformed path data near offset {pos}")
-        rel = op.islower()
-        up = op.upper()
-        if up != "M" and not pts:
-            pts = [cur]
-
-        if up == "M":
-            x, y = take(2)
-            cur = (cur[0] + x, cur[1] + y) if rel else (x, y)
-            flush()
-            pts = [cur]
-            start = cur
-            prev_cubic = prev_quad = None
-        elif up == "L":
-            x, y = take(2)
-            cur = (cur[0] + x, cur[1] + y) if rel else (x, y)
-            pts.append(cur)
-            prev_cubic = prev_quad = None
-        elif up == "H":
-            (x,) = take(1)
-            cur = (cur[0] + x, cur[1]) if rel else (x, cur[1])
-            pts.append(cur)
-            prev_cubic = prev_quad = None
-        elif up == "V":
-            (y,) = take(1)
-            cur = (cur[0], cur[1] + y) if rel else (cur[0], y)
-            pts.append(cur)
-            prev_cubic = prev_quad = None
-        elif up == "C":
-            x1, y1, x2, y2, x, y = take(6)
-            if rel:
-                x1, y1 = cur[0] + x1, cur[1] + y1
-                x2, y2 = cur[0] + x2, cur[1] + y2
-                x, y = cur[0] + x, cur[1] + y
-            pts += _cubic(cur, (x1, y1), (x2, y2), (x, y), tolerance)
-            prev_cubic = (x2, y2)
-            prev_quad = None
-            cur = (x, y)
-        elif up == "S":
-            x2, y2, x, y = take(4)
-            if rel:
-                x2, y2 = cur[0] + x2, cur[1] + y2
-                x, y = cur[0] + x, cur[1] + y
-            c1 = (2 * cur[0] - prev_cubic[0], 2 * cur[1] - prev_cubic[1]) \
-                if prev_cubic else cur
-            pts += _cubic(cur, c1, (x2, y2), (x, y), tolerance)
-            prev_cubic = (x2, y2)
-            prev_quad = None
-            cur = (x, y)
-        elif up == "Q":
-            x1, y1, x, y = take(4)
-            if rel:
-                x1, y1 = cur[0] + x1, cur[1] + y1
-                x, y = cur[0] + x, cur[1] + y
-            pts += _quadratic(cur, (x1, y1), (x, y), tolerance)
-            prev_quad = (x1, y1)
-            prev_cubic = None
-            cur = (x, y)
-        elif up == "T":
-            x, y = take(2)
-            if rel:
-                x, y = cur[0] + x, cur[1] + y
-            c = (2 * cur[0] - prev_quad[0], 2 * cur[1] - prev_quad[1]) \
-                if prev_quad else cur
-            pts += _quadratic(cur, c, (x, y), tolerance)
-            prev_quad = c
-            prev_cubic = None
-            cur = (x, y)
-        elif up == "A":
-            rx, ry, rot = take(3)
-            large = take_flag()
-            sweep = take_flag()
-            x, y = take(2)
-            if rel:
-                x, y = cur[0] + x, cur[1] + y
-            pts += _arc(cur, rx, ry, rot, large, sweep, (x, y), tolerance)
-            cur = (x, y)
-            prev_cubic = prev_quad = None
+    Unicode whitespace and decimal digits are mapped to their ASCII
+    equivalents; any other non-ASCII character becomes '?', which no path
+    grammar rule accepts.
+    """
+    if text.isascii() and not any("\x1c" <= c <= "\x1f" for c in text):
+        return text.encode("ascii")
+    out = []
+    for c in text:
+        if c.isascii() and not "\x1c" <= c <= "\x1f":
+            out.append(c)
+        elif c.isspace():
+            out.append(" ")
+        elif c.isdecimal():
+            out.append(str(int(c)))
         else:
-            raise ImportError_(f"unsupported path command {op!r}")
-        if not pts:
-            pts = [cur]
-    flush()
-    return subpaths
+            out.append("?")
+    return "".join(out).encode("ascii")
 
-
-# --------------------------------------------------------------------------
-# optional Rust native core (cutline_core.svgpath)
-# --------------------------------------------------------------------------
 
 _svgpath_lib = None
-_svgpath_ok = False
 
 
 def _native_svgpath():
-    """The bound native library, or None when it is missing or disabled."""
-    lib = _native.load()
-    if lib is None:
-        return None
-    global _svgpath_lib, _svgpath_ok
+    """The native library with the svgpath entry points bound."""
+    lib = _native.require()
+    global _svgpath_lib
     if lib is not _svgpath_lib:
+        dptr = ctypes.POINTER(ctypes.c_double)
+        out_ptr = ctypes.POINTER(dptr)
+        out_len = ctypes.POINTER(ctypes.c_size_t)
+        lib.cutline_svgpath_parse.argtypes = [
+            ctypes.c_char_p, ctypes.c_size_t, ctypes.c_double, out_ptr, out_len]
+        lib.cutline_svgpath_parse.restype = ctypes.c_int32
+        lib.cutline_svgpath_expand_bulges.argtypes = [
+            dptr, ctypes.c_size_t, dptr, ctypes.c_size_t, ctypes.c_int32,
+            ctypes.c_double, out_ptr, out_len]
+        lib.cutline_svgpath_expand_bulges.restype = ctypes.c_int32
+        lib.cutline_svgpath_free.argtypes = [dptr, ctypes.c_size_t]
+        lib.cutline_svgpath_free.restype = None
         _svgpath_lib = lib
-        _svgpath_ok = False
-        try:
-            dptr = ctypes.POINTER(ctypes.c_double)
-            out_ptr = ctypes.POINTER(dptr)
-            out_len = ctypes.POINTER(ctypes.c_size_t)
-            lib.cutline_svgpath_parse.argtypes = [
-                ctypes.c_char_p, ctypes.c_size_t, ctypes.c_double, out_ptr, out_len]
-            lib.cutline_svgpath_parse.restype = ctypes.c_int32
-            lib.cutline_svgpath_expand_bulges.argtypes = [
-                dptr, ctypes.c_size_t, dptr, ctypes.c_size_t, ctypes.c_int32,
-                ctypes.c_double, out_ptr, out_len]
-            lib.cutline_svgpath_expand_bulges.restype = ctypes.c_int32
-            lib.cutline_svgpath_free.argtypes = [dptr, ctypes.c_size_t]
-            lib.cutline_svgpath_free.restype = None
-            _svgpath_ok = True
-        except AttributeError:
-            _svgpath_ok = False
-    return lib if _svgpath_ok else None
+    return lib
 
 
 def _take_buffer(lib, ptr, n):
@@ -553,22 +356,18 @@ def _take_buffer(lib, ptr, n):
         lib.cutline_svgpath_free(ptr, n)
 
 
-def _native_parse_path_d(d, tolerance):
-    """Native parse_path_d, or None when Python must handle the input
-    (library missing, malformed or unusual input, anything that raises)."""
+def parse_path_d(d: str, tolerance: float = CHORD_TOLERANCE_MM):
+    """SVG path data to a list of (points, closed) subpaths in user units."""
     lib = _native_svgpath()
-    if lib is None:
-        return None
-    try:
-        data = (d or "").encode("ascii")
-        tol = float(tolerance)
-    except (UnicodeEncodeError, TypeError, ValueError, AttributeError):
-        return None
+    data = _ascii_path_text(d or "")
     ptr = ctypes.POINTER(ctypes.c_double)()
     n = ctypes.c_size_t()
-    if not lib.cutline_svgpath_parse(data, len(data), tol,
-                                     ctypes.byref(ptr), ctypes.byref(n)):
-        return None
+    status = lib.cutline_svgpath_parse(data, len(data), float(tolerance),
+                                       ctypes.byref(ptr), ctypes.byref(n))
+    if status != 1:
+        if status in _NATIVE_SYNTAX_MESSAGES:
+            raise ImportError_(_NATIVE_SYNTAX_MESSAGES[status].format(n.value))
+        raise ImportError_(_UNFLATTENABLE)
     vals = _take_buffer(lib, ptr, n.value)
     subpaths = []
     pos = 1
@@ -582,27 +381,20 @@ def _native_parse_path_d(d, tolerance):
     return subpaths
 
 
-def _native_expand_bulges(pts, bulges, closed, tolerance):
+def _expand_bulges(pts, bulges, closed, tolerance):
+    """Polyline vertices and DXF bulge values to flattened points."""
     lib = _native_svgpath()
-    if lib is None or not pts:
-        return None
-    try:
-        flat = array.array("d", [c for p in pts for c in p])
-        bul = array.array("d", bulges)
-        tol = float(tolerance)
-    except (TypeError, ValueError):
-        return None
-    if len(flat) != 2 * len(pts):
-        return None
+    flat = array.array("d", [c for p in pts for c in p])
+    bul = array.array("d", bulges)
     dptr = ctypes.POINTER(ctypes.c_double)
-    pbuf = (ctypes.c_double * len(flat)).from_buffer(flat)
-    bbuf = (ctypes.c_double * max(len(bul), 1)).from_buffer(bul) if len(bul) else None
+    pbuf = (ctypes.c_double * max(len(flat), 1)).from_buffer(flat) if len(flat) else None
+    bbuf = (ctypes.c_double * len(bul)).from_buffer(bul) if len(bul) else None
     ptr = dptr()
     n = ctypes.c_size_t()
     if not lib.cutline_svgpath_expand_bulges(
-            pbuf, len(pts), bbuf, len(bul), 1 if closed else 0, tol,
+            pbuf, len(pts), bbuf, len(bul), 1 if closed else 0, float(tolerance),
             ctypes.byref(ptr), ctypes.byref(n)):
-        return None
+        raise ImportError_(_UNFLATTENABLE)
     vals = _take_buffer(lib, ptr, n.value)
     it = iter(vals)
     return list(zip(it, it))
@@ -1348,32 +1140,6 @@ def _dxf_pairs(text: str):
         yield int(code), lines[i + 1].strip()
 
 
-def _bulge_arc(p0, p1, bulge, tolerance):
-    """A DXF bulge segment to points, excluding the start."""
-    if not bulge:
-        return [p1]
-    chord = math.dist(p0, p1)
-    if chord == 0:
-        return [p1]
-    theta = 4 * math.atan(bulge)
-    radius = chord / (2 * math.sin(abs(theta) / 2))
-    n = max(2, min(200, int(math.ceil(
-        abs(theta) / (2 * math.acos(max(-1.0, min(1.0,
-            1 - tolerance / radius))))))))
-    # Center: perpendicular offset from the chord midpoint.
-    mx, my = (p0[0] + p1[0]) / 2, (p0[1] + p1[1]) / 2
-    dx, dy = p1[0] - p0[0], p1[1] - p0[1]
-    h = radius * math.cos(theta / 2)
-    cx = mx - h * dy / chord
-    cy = my + h * dx / chord
-    a0 = math.atan2(p0[1] - cy, p0[0] - cx)
-    out = []
-    for i in range(1, n + 1):
-        a = a0 + theta * (i / n)
-        out.append((cx + radius * math.cos(a), cy + radius * math.sin(a)))
-    return out
-
-
 # $INSUNITS length codes from the DXF header reference, in millimeters.
 _DXF_UNITS = {
     1: ("inches", MM_PER_INCH), 2: ("feet", 304.8), 4: ("millimeters", 1.0),
@@ -1599,26 +1365,6 @@ def load_dxf(path, tolerance: float = CHORD_TOLERANCE_MM) -> Imported:
     return Imported(flipped, max(xs) - min(xs), max(ys2) - min(ys2),
                     str(path), note + "; y flipped to top-left origin",
                     warnings)
-
-
-def _expand_bulges(pts, bulges, closed, tolerance):
-    native = _native_expand_bulges(pts, bulges, closed, tolerance)
-    if native is not None:
-        return native
-    return _py_expand_bulges(pts, bulges, closed, tolerance)
-
-
-def _py_expand_bulges(pts, bulges, closed, tolerance):
-    out = [pts[0]]
-    pairs = list(zip(pts, pts[1:]))
-    if closed:
-        pairs.append((pts[-1], pts[0]))
-    for idx, (a, b) in enumerate(pairs):
-        bulge = bulges[idx] if idx < len(bulges) else 0.0
-        out.extend(_bulge_arc(a, b, bulge, tolerance))
-    if closed and len(out) > 1 and math.dist(out[0], out[-1]) < 1e-9:
-        out.pop()
-    return out
 
 
 def _read_text(path) -> str:

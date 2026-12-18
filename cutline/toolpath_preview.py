@@ -24,8 +24,9 @@ import functools
 import gc
 import math
 import struct
+from typing import NamedTuple
 
-from . import _native, graphtec, verify
+from . import _native
 
 COLOR_MODES = {"order": "Cut order", "pass": "Pass", "settings": "Tool and settings"}
 # Millimetres of tool movement per second of playback at 1×.
@@ -141,33 +142,94 @@ class Stroke:
         return self.points[:last + 1] + ((ax + (bx - ax) * fraction, ay + (by - ay) * fraction),)
 
 
+class _Columns(NamedTuple):
+    """The moves of a tool path as parallel lists, which is how the native reader returns them."""
+
+    ends: list           # (x, y) where each move ends
+    begins: list         # tool movement before each move
+    lengths: list
+    paths: list
+    blocks: list
+    passes: list
+    cut: list            # bool for each move
+
+
 @dataclasses.dataclass(frozen=True)
 class ToolPath:
-    moves: tuple[Move, ...] = ()
+    # A path from decode() keeps its moves as columns and makes the Move objects only when
+    # .moves is read (see __getattr__); the drawing code works from the columns.
+    moves: tuple[Move, ...] = dataclasses.field(default_factory=tuple)
     blocks: tuple[Block, ...] = ()
     cuts: int = 0
     start: tuple[float, float] = (0.0, 0.0)
 
+    def __getattr__(self, name):
+        if name != "moves" or "_cols" not in self.__dict__:
+            raise AttributeError(name)
+        cols = self.__dict__["_cols"]
+        starts = [self.start] + cols.ends[:-1]
+        new = object.__new__
+        moves = []
+        # Tens of thousands of long-lived objects are made at once; collection passes over them find nothing.
+        collecting = gc.isenabled()
+        gc.disable()
+        try:
+            for start, end, cut, path, block, passes, begin, length in zip(
+                    starts, cols.ends, cols.cut, cols.paths, cols.blocks, cols.passes, cols.begins, cols.lengths):
+                move = new(Move)
+                fields = move.__dict__
+                fields["start"], fields["end"], fields["cut"], fields["path"] = start, end, cut, path
+                fields["block"], fields["passes"], fields["begins_mm"], fields["length_mm"] = block, passes, begin, length
+                moves.append(move)
+        finally:
+            if collecting:
+                gc.enable()
+        self.__dict__["moves"] = moves = tuple(moves)
+        return moves
+
+    @functools.cached_property
+    def _columns(self):
+        if "_cols" in self.__dict__:
+            return self.__dict__["_cols"]
+        moves = self.moves
+        return _Columns([move.end for move in moves], [move.begins_mm for move in moves],
+                        [move.length_mm for move in moves], [move.path for move in moves],
+                        [move.block for move in moves], [move.passes for move in moves],
+                        [move.cut for move in moves])
+
+    @property
+    def move_count(self):
+        return len(self._columns.cut)
+
     # Worked out once: playback asks for these on every frame.
     @functools.cached_property
     def cut_mm(self):
-        return sum(move.length_mm for move in self.moves if move.cut)
+        cols = self._columns
+        return sum(length for length, cut in zip(cols.lengths, cols.cut) if cut)
 
     @functools.cached_property
     def travel_mm(self):
-        return sum(move.length_mm for move in self.moves if not move.cut)
+        cols = self._columns
+        return sum(length for length, cut in zip(cols.lengths, cols.cut) if not cut)
 
     @property
     def total_mm(self):
-        return self.moves[-1].ends_mm if self.moves else 0.0
+        cols = self._columns
+        return cols.begins[-1] + cols.lengths[-1] if cols.cut else 0.0
 
     @functools.cached_property
     def max_passes(self):
-        return max((move.passes for move in self.moves if move.cut), default=0)
+        cols = self._columns
+        return max((passes for passes, cut in zip(cols.passes, cols.cut) if cut), default=0)
 
     @functools.cached_property
     def begins(self):
-        return [move.begins_mm for move in self.moves]
+        return self._columns.begins
+
+    @functools.cached_property
+    def _ends_mm(self):
+        cols = self._columns
+        return [begin + length for begin, length in zip(cols.begins, cols.lengths)]
 
     @functools.cached_property
     def overcuts(self):
@@ -182,6 +244,8 @@ class ToolPath:
         A corner cut again on a later pass is listed once, and a cut that turns straight back on
         itself, as a second pass of an open cut does at its end, is not a corner. Each extension
         runs from its corner, so a drawing can mark the corner at its first point."""
+        if not any(any(block.overcut_mm) for block in self.blocks):
+            return ()
         limit = math.cos(math.radians(OVERCUT_CORNER_DEGREES))
         joints, first = [], {}
         for index, move in enumerate(self.moves):
@@ -216,63 +280,80 @@ class ToolPath:
 
     def bounds(self):
         """(left, top, right, bottom) of everything the tool visits."""
-        xs = [self.start[0]] + [move.end[0] for move in self.moves]
-        ys = [self.start[1]] + [move.end[1] for move in self.moves]
+        ends = self._columns.ends
+        xs = [self.start[0]] + [end[0] for end in ends]
+        ys = [self.start[1]] + [end[1] for end in ends]
         return min(xs), min(ys), max(xs), max(ys)
 
     def locate(self, distance_mm):
         """The move under way at distance_mm and where the tool is: (index, (x, y))."""
-        if not self.moves:
+        cols = self._columns
+        if not cols.cut:
             return None, self.start
         distance_mm = min(max(distance_mm, 0.0), self.total_mm)
-        index = min(bisect.bisect_right(self.begins, distance_mm) - 1, len(self.moves) - 1)
-        move = self.moves[index]
-        if distance_mm >= move.ends_mm:
-            return index, move.end
-        fraction = (distance_mm - move.begins_mm) / move.length_mm
-        return index, tuple(a + (b - a) * fraction for a, b in zip(move.start, move.end))
+        index = min(bisect.bisect_right(cols.begins, distance_mm) - 1, len(cols.cut) - 1)
+        end = cols.ends[index]
+        if distance_mm >= self._ends_mm[index]:
+            return index, end
+        start = cols.ends[index - 1] if index else self.start
+        fraction = (distance_mm - cols.begins[index]) / cols.lengths[index]
+        return index, tuple(a + (b - a) * fraction for a, b in zip(start, end))
 
     def tool(self, distance_mm):
         """Where the tool is at distance_mm and whether the blade is down: ((x, y), cutting)."""
         index, point = self.locate(distance_mm)
-        return point, index is not None and self.moves[index].cut
+        return point, index is not None and self._columns.cut[index]
+
+    def _style(self, cut, path, block, passes, color_by):
+        """The (color, legend key) of a move with these fields."""
+        if not cut:
+            return TRAVEL_COLOR, "travel"
+        if color_by == "pass":
+            # Passes past the palette share a color with an earlier one, and its row.
+            n = (passes - 1) % len(_PALETTE)
+            return _PALETTE[n], f"pass{n + 1}"
+        if color_by == "settings":
+            return _PALETTE[block % len(_PALETTE)], f"block{block}"
+        return _ramp(path / (self.cuts - 1) if self.cuts > 1 else 0.0), "cuts"
 
     def color(self, move, color_by):
-        if not move.cut:
-            return TRAVEL_COLOR
-        if color_by == "pass":
-            return _PALETTE[(move.passes - 1) % len(_PALETTE)]
-        if color_by == "settings":
-            return _PALETTE[move.block % len(_PALETTE)]
-        return _ramp(move.path / (self.cuts - 1) if self.cuts > 1 else 0.0)
+        return self._style(move.cut, move.path, move.block, move.passes, color_by)[0]
 
     def key(self, move, color_by):
         """The legend row a move belongs to: what is shown or hidden together."""
-        if not move.cut:
-            return "travel"
-        if color_by == "pass":
-            # Passes past the palette share a color with an earlier one, and its row.
-            return f"pass{(move.passes - 1) % len(_PALETTE) + 1}"
-        if color_by == "settings":
-            return f"block{move.block}"
-        return "cuts"
+        return self._style(move.cut, move.path, move.block, move.passes, color_by)[1]
 
     def strokes(self, color_by="order"):
         """The moves as polylines, in the order the tool makes them."""
-        runs = []                # [points, marks, cut, color, starts a cut, key]
-        previous = None
-        for move in self.moves:
-            color, key = self.color(move, color_by), self.key(move, color_by)
-            starts_cut = move.cut and (previous is None or not previous.cut or previous.path != move.path)
-            if not runs or starts_cut or (runs[-1][3], runs[-1][5]) != (color, key):
-                runs.append([[move.start], [move.begins_mm], move.cut, color, starts_cut, key])
-            runs[-1][0].append(move.end)
-            runs[-1][1].append(move.ends_mm)
-            previous = move
+        cols = self._columns
+        cut, paths = cols.cut, cols.paths
+        # A run ends where a cut begins or the legend row changes; the row is a function of `state`.
+        if color_by == "pass":
+            states = [(passes - 1) % len(_PALETTE) if c else -1 for passes, c in zip(cols.passes, cut)]
+        elif color_by == "settings":
+            states = [block if c else -1 for block, c in zip(cols.blocks, cut)]
+        else:
+            states = [-1 if not c else 0 for c in cut]
+        firsts = []              # index of each run's first move
+        prev_cut, prev_path, prev_state = False, -1, None
+        for index, (c, path, state) in enumerate(zip(cut, paths, states)):
+            if c and (not prev_cut or prev_path != path):
+                firsts.append(index)
+            elif state != prev_state:
+                firsts.append(index)
+            prev_cut, prev_path, prev_state = c, path, state
+        ends, ends_mm, begins = cols.ends, self._ends_mm, cols.begins
+        out = []
+        bounds = firsts + [len(cut)]
+        for first, last in zip(firsts, bounds[1:]):
+            color, key = self._style(cut[first], paths[first], cols.blocks[first], cols.passes[first], color_by)
+            out.append(Stroke((ends[first - 1] if first else self.start, *ends[first:last]),
+                              (begins[first], *ends_mm[first:last]),
+                              cut[first], color, bool(cut[first]) and (
+                                  first == 0 or not cut[first - 1] or paths[first - 1] != paths[first]), key))
         # The corner extensions come last, so they are drawn over the cuts they belong to;
         # each appears when the tool reaches its corner.
-        return (tuple(Stroke(tuple(points), tuple(marks), cut, color, first, key)
-                      for points, marks, cut, color, first, key in runs)
+        return (tuple(out)
                 + tuple(Stroke((start, end), (at, at), True, OVERCUT_COLOR, False, "overcut")
                         for start, end, at in self.overcuts))
 
@@ -290,7 +371,8 @@ class ToolPath:
             rows = [(_PALETTE[n], ("Pass " if len(passes) == 1 else "Passes ") + ", ".join(map(str, passes)),
                      False, f"pass{n + 1}") for n, passes in enumerate(shared)]
         elif color_by == "settings":
-            used = sorted({move.block for move in self.moves if move.cut})
+            cols = self._columns
+            used = sorted({block for block, cut in zip(cols.blocks, cols.cut) if cut})
             rows = [(_PALETTE[n % len(_PALETTE)], self.blocks[n].label, False, f"block{n}") for n in used]
         elif self.cuts == 1:
             rows = [(_ramp(0), "The only cut", False, "cuts")]
@@ -306,22 +388,23 @@ class ToolPath:
 
     def describe(self, distance_mm):
         """One line for the place playback has reached."""
-        if not self.moves:
+        if not self.move_count:
             return "This job has no cuts."
         if distance_mm >= self.total_mm:
             text = (f"{self.cuts} cut{'' if self.cuts == 1 else 's'} · {self.cut_mm:,.0f} mm cut · "
                     f"{self.travel_mm:,.0f} mm travel")
             return text + (f" · up to {self.max_passes} passes" if self.max_passes > 1 else "")
         index, _ = self.locate(distance_mm)
-        move = self.moves[index]
-        if not move.cut:
-            text = (f"Travel to cut {move.path + 1} of {self.cuts}" if move.path < self.cuts
+        cols = self._columns
+        path = cols.paths[index]
+        if not cols.cut[index]:
+            text = (f"Travel to cut {path + 1} of {self.cuts}" if path < self.cuts
                     else "Travel to the end position")
         else:
-            text = f"Cut {move.path + 1} of {self.cuts}"
+            text = f"Cut {path + 1} of {self.cuts}"
             if self.max_passes > 1:
-                text += f" · pass {move.passes}"
-            text += f" · {self.blocks[move.block].label}"
+                text += f" · pass {cols.passes[index]}"
+            text += f" · {self.blocks[cols.blocks[index]].label}"
         return f"{text} · {distance_mm:,.0f} of {self.total_mm:,.0f} mm"
 
 
@@ -335,39 +418,11 @@ def frame(strokes, position_mm, hidden=()):
 def decode(stream: bytes, origin_mm=(0.0, 0.0)) -> ToolPath:
     """Read a cut stream into moves.
 
-    The native reader does the walk over the stream; _decode_python is the same
-    reading for a build without the native library."""
-    path = _decode_native(stream, origin_mm)
-    return path if path is not None else _decode_python(stream, origin_mm)
-
-
-_PREVIEW_HEADER = struct.Struct("<IIIIdd")
-_PREVIEW_BLOCK = struct.Struct("<8q")
-_preview_fns = None
-_PREVIEW_STATUS = {1: "a pointer was null", 2: "the stream is malformed", 3: "the stream is too large"}
-
-
-def _preview_native():
-    global _preview_fns
-    lib = _native.load()
-    if lib is None:
-        return None
-    if _preview_fns is None or _preview_fns[0] is not lib:
-        try:
-            fn = lib.cutline_core_preview_decode
-        except AttributeError:
-            return None
-        fn.argtypes = [ctypes.c_char_p, ctypes.c_size_t, ctypes.c_double, ctypes.c_double,
-                       ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(ctypes.c_size_t)]
-        fn.restype = ctypes.c_int
-        _preview_fns = (lib, fn, lib.cutline_core_free_buffer)
-    return _preview_fns[1:]
-
-
-def _decode_native(stream, origin_mm):
+    The stream measures from origin_mm: the registration origin, or the sheet
+    corner without registration. The tool starts there, as toolpath.schedule
+    assumes. The calibration offset is already in the stream's coordinates,
+    so the moves land where the blade does. The native reader does the walk."""
     fns = _preview_native()
-    if fns is None:
-        return None
     decode_fn, free_fn = fns
     raw = stream if isinstance(stream, bytes) else bytes(stream)
     ox, oy = origin_mm
@@ -392,99 +447,29 @@ def _decode_native(stream, origin_mm):
     finally:
         free_fn(out_ptr, out_len)
     end_x, end_y, begins, lengths, paths, block_of, passes, cut = columns
-    ends = list(zip(end_x, end_y))
-    starts = [(sx, sy)] + ends[:-1]
-    new = object.__new__
-    moves = []
-    # Tens of thousands of long-lived objects are made at once; collection passes over them find nothing.
-    collecting = gc.isenabled()
-    gc.disable()
-    try:
-        for start, end, cuts_, path, block, passes_, begin, length in zip(
-                starts, ends, map(bool, cut), paths, block_of, passes, begins, lengths):
-            move = new(Move)
-            fields = move.__dict__
-            fields["start"], fields["end"], fields["cut"], fields["path"] = start, end, cuts_, path
-            fields["block"], fields["passes"], fields["begins_mm"], fields["length_mm"] = block, passes_, begin, length
-            moves.append(move)
-    finally:
-        if collecting:
-            gc.enable()
-    return ToolPath(tuple(moves), tuple(blocks), cuts, (ox, oy))
+    path = object.__new__(ToolPath)
+    fields = path.__dict__
+    fields["blocks"], fields["cuts"], fields["start"] = tuple(blocks), cuts, (ox, oy)
+    fields["_cols"] = _Columns(list(zip(end_x, end_y)), begins, lengths, paths, block_of, passes, list(map(bool, cut)))
+    return path
 
 
-def _decode_python(stream: bytes, origin_mm=(0.0, 0.0)) -> ToolPath:
-    """Read a cut stream into moves.
+_PREVIEW_HEADER = struct.Struct("<IIIIdd")
+_PREVIEW_BLOCK = struct.Struct("<8q")
+_preview_fns = None
+_PREVIEW_STATUS = {1: "a pointer was null", 2: "the stream is malformed", 3: "the stream is too large"}
 
-    The stream measures from origin_mm: the registration origin, or the sheet
-    corner without registration. The tool starts there, as toolpath.schedule
-    assumes. The calibration offset is already in the stream's coordinates,
-    so the moves land where the blade does.
-    """
-    ox, oy = origin_mm
-    tools: dict[int, dict[str, int]] = {}
-    selected = 1
-    here = (0, 0)                # in Silhouette units, (x, y)
-    moves: list[Move] = []
-    blocks: list[Block] = []
-    seen: dict[frozenset, int] = {}
-    travelled = 0.0
-    cuts = 0
-    cutting = False
-    block = 0
-    commands = verify.decode(stream).commands
 
-    def sheet(point):
-        return ox + graphtec.su_to_mm(point[0]), oy + graphtec.su_to_mm(point[1])
-
-    def add(target, cut):
-        nonlocal here, travelled
-        if target == here:
-            return
-        length = math.dist(sheet(here), sheet(target))
-        passes = 1
-        if cut:
-            stretch = frozenset((here, target))
-            passes = seen[stretch] = seen.get(stretch, 0) + 1
-        moves.append(Move(sheet(here), sheet(target), cut, cuts - 1 if cut else cuts, block, passes,
-                          travelled, length))
-        travelled += length
-        here = target
-
-    for command in commands:
-        if command in ("J1", "J2"):
-            selected = int(command[1:])
-        elif command.startswith(("FX", "!", "TF")):
-            prefix = "!" if command.startswith("!") else command[:2]
-            values = command[len(prefix):].split(",")
-            holder = int(values[1]) if len(values) > 1 else 1
-            tools.setdefault(holder, {})[prefix] = int(values[0])
-        elif command.startswith("FF"):
-            # Point Overcut: start and end extension in tenths of a millimeter, then the holder.
-            values = command[2:].split(",")
-            if len(values) == 3:
-                tools.setdefault(int(values[2]), {})["FF"] = (int(values[0]), int(values[1]))
-        elif command.startswith(("M", "D")):
-            y, x = (int(value) for value in command[1:].split(","))
-            if command.startswith("M"):
-                cutting = False
-                add((x, y), False)
-                continue
-            if not cutting:
-                cutting = True
-                cuts += 1
-                tool = tools.get(selected, {})
-                state = Block(selected, tool.get("FX"), tool.get("!"), tool.get("TF"),
-                              tuple(tenths / 10 for tenths in tool.get("FF", (0, 0))))
-                # One block for each tool state, however often the stream comes back to it.
-                if state not in blocks:
-                    blocks.append(state)
-                block = blocks.index(state)
-            add((x, y), True)
-        elif command == "H":
-            cutting = False
-            add((0, 0), False)
-    return ToolPath(tuple(moves), tuple(blocks), cuts, (ox, oy))
+def _preview_native():
+    global _preview_fns
+    lib = _native.require()
+    if _preview_fns is None or _preview_fns[0] is not lib:
+        fn = lib.cutline_core_preview_decode
+        fn.argtypes = [ctypes.c_char_p, ctypes.c_size_t, ctypes.c_double, ctypes.c_double,
+                       ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(ctypes.c_size_t)]
+        fn.restype = ctypes.c_int
+        _preview_fns = (lib, fn, lib.cutline_core_free_buffer)
+    return _preview_fns[1:]
 
 
 def from_job(job) -> ToolPath:

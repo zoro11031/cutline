@@ -9,6 +9,7 @@ declare.
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import textwrap
@@ -35,9 +36,11 @@ def release(lib, ptr, n):
 def _run(code: str, timeout: float = 60.0) -> dict:
     """Run `code` in a child interpreter and return the `results` dict it builds."""
     script = _PRELUDE + textwrap.dedent(code) + "\nprint(json.dumps(results))\n"
+    # These cases test the library itself, so the verify fallback switch does not apply.
+    env = {key: value for key, value in os.environ.items() if key != "CUTLINE_DISABLE_NATIVE"}
     proc = subprocess.run(
         [sys.executable, "-c", script], cwd=_ROOT, capture_output=True, text=True,
-        timeout=timeout,
+        timeout=timeout, env=env,
     )
     if proc.returncode != 0:
         raise AssertionError(
@@ -45,7 +48,6 @@ def _run(code: str, timeout: float = 60.0) -> dict:
     return json.loads(proc.stdout.strip().splitlines()[-1])
 
 
-@unittest.skipUnless(_native.available(), "native cutline_core library not built")
 class TestNativeBoundary(unittest.TestCase):
     def test_geometry(self):
         r = _run("""

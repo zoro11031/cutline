@@ -63,6 +63,11 @@ class TestFraming(unittest.TestCase):
         self.assertTrue(quad.startswith("TB124,"))
 
 
+def _commands(cut_job, paths):
+    """The M/D commands of the path stream."""
+    return [c.decode() for c in cut_job._path_stream(paths).split(b"\x03") if c]
+
+
 class TestOriginShift(unittest.TestCase):
     """After a scan, (0, 0) is the top-left mark, not the paper corner."""
 
@@ -75,20 +80,19 @@ class TestOriginShift(unittest.TestCase):
 
     def test_paths_are_shifted_by_the_mark_origin(self):
         path = template.CutPath(((10.0, 10.0), (20.0, 10.0)), closed=False)
-        cmds = self._job(True)._path_commands([path])
+        cmds = _commands(self._job(True), [path])
         # (10, 10) in sheet mm is (0, 0) relative to the mark.
         self.assertEqual(cmds[0], "M0,0")
         self.assertEqual(cmds[1], "D0,200")
 
     def test_without_registration_the_sheet_origin_is_used(self):
         path = template.CutPath(((10.0, 10.0), (20.0, 10.0)), closed=False)
-        cmds = self._job(False)._path_commands([path])
+        cmds = _commands(self._job(False), [path])
         self.assertEqual(cmds[0], "M200,200")
 
     def test_a_closed_path_returns_to_its_first_point(self):
         pts = ((10.0, 10.0), (20.0, 10.0), (20.0, 20.0), (10.0, 20.0))
-        cmds = self._job(True)._path_commands(
-            [template.CutPath(pts, closed=True)])
+        cmds = _commands(self._job(True), [template.CutPath(pts, closed=True)])
         self.assertEqual(cmds[0], "M0,0")
         self.assertEqual(cmds[-1], "D0,0")
 
@@ -98,7 +102,7 @@ class TestOriginShift(unittest.TestCase):
                               origin_mm=(10.0, 10.0),
                               reg_width_mm=259.4, reg_length_mm=195.9)
         pts = ((10.0, 10.0), (20.0, 10.0))
-        cmds = job._path_commands([template.CutPath(pts, closed=False)])
+        cmds = _commands(job, [template.CutPath(pts, closed=False)])
         self.assertEqual(cmds.count("M0,0"), 3)
 
 
