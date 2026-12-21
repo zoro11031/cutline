@@ -39,7 +39,8 @@ Silhouette Card Maker is credited for its layouts and guides.
   match the snapshot.
 - Lighter first passes do not need a separate depth option. Changing depth
   between light first passes and full passes is not meaningful; set depth for
-  the paper and adjust force and speed as needed.
+  the paper and adjust force and speed as needed. This fork's Pass layers do
+  keep a depth for each layer: do not remove it on the strength of this rule.
 
 ## Geometry and desktop
 

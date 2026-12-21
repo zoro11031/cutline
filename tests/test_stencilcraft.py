@@ -563,6 +563,7 @@ class TestGapMatchesOldGap(unittest.TestCase):
             yield path.name, [list(p.points) for p in stencilcraft.load(path).paths]
 
     def test_every_contour_pair_in_each_fixture_matches_the_old_gap(self):
+        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline 7f68d17; the native rewrite keeps what the base did."""
         # The old function is quadratic in the contour length: pairs with a contour over
         # 250 vertices (the two large fixtures) take seconds each, so they are not run here.
         pairs = 0
@@ -577,6 +578,7 @@ class TestGapMatchesOldGap(unittest.TestCase):
         self.assertGreater(pairs, 200)
 
     def test_hand_made_and_seeded_random_pairs_match_the_old_gap(self):
+        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline 7f68d17; the native rewrite keeps what the base did."""
         cases = list(_gap_cases())
         self.assertEqual(len(cases), 206)
         for a, b in cases:
@@ -584,6 +586,7 @@ class TestGapMatchesOldGap(unittest.TestCase):
             self.assertEqual(stencilcraft._gap(b, a), _old_gap(b, a))
 
     def test_an_empty_outline_raises_as_before(self):
+        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline 7f68d17; the native rewrite keeps what the base did."""
         for a, b in (([[(0.0, 0.0)]], []), ([], [[(0.0, 0.0)]])):
             with self.assertRaises(ValueError):
                 _old_gap(a, b)

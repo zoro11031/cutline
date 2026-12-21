@@ -237,6 +237,7 @@ class PythonScanTests(unittest.TestCase):
     """The faster Python code must agree with the code it replaced."""
 
     def test_motion_settings_match_the_reference_on_random_streams(self):
+        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline 7f68d17; the native rewrite keeps what the base did."""
         rng = random.Random(1031)
         for _ in range(3000):
             stream = _random_stream(rng)
@@ -266,6 +267,7 @@ class PythonScanTests(unittest.TestCase):
                                  (corrupt, stream))
 
     def test_python_decode_and_verification_match_on_job_streams(self):
+        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline 7f68d17; the native rewrite keeps what the base did."""
         for name, options in _job_cases():
             with self.subTest(job=name), mock.patch.dict(os.environ, {"CUTLINE_DISABLE_NATIVE": "1"}):
                 built = job.build(**options)

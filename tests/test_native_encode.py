@@ -46,12 +46,14 @@ class NativeEncodeTests(unittest.TestCase):
                 self.assertEqual(dashes, golden[name])
 
     def test_perforation_keeps_path_attributes(self):
+        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline 7f68d17; the native rewrite keeps what the base did."""
         path = CutPath(((0.0, 0.0), (30.0, 0.0)), False, label="line", layer=("L1",))
         dashes = perforation.perforate(path, (2.5, 2.5))
         self.assertEqual(len(dashes), 6)
         self.assertTrue(all(d.label == "line" and d.layer == ("L1",) and not d.closed for d in dashes))
 
     def test_perforation_invalid_patterns_raise(self):
+        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline 7f68d17; the native rewrite keeps what the base did."""
         sq = CutPath(((0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)), True)
         for bad in ((), (2.5,), (2.5, 0, 1), (0, 2.5), (-1, 1), (math.nan, 1)):
             with self.subTest(bad=bad):
@@ -67,6 +69,7 @@ class NativeEncodeTests(unittest.TestCase):
             perforation.perforate(CutPath(((0.0, 0.0), (1e17, 0.0)), False), (1.0, 1.0))
 
     def test_encoder_raises_for_non_finite_coordinates(self):
+        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline 7f68d17; the native rewrite keeps what the base did."""
         dev = graphtec.device_by_name("Silhouette Cameo 4")
         settings = graphtec.CutSettings(software_overcut=False)
         # Path ordering refuses a non-finite coordinate before the encoder runs;
@@ -88,6 +91,7 @@ class NativeEncodeTests(unittest.TestCase):
                         cut_job._path_stream([CutPath(((10.0, 10.0), point), closed=False)])
 
     def test_shifted_staged_passes_reach_minimum_height(self):
+        """PASSES ON BASE: the fork's own check, rewritten for a single encoder; the merge must keep what the base did."""
         built = job.build(
             registration=False, start_offset_mm=(3, 5), min_start_y_mm=30, offset_mm=(1, 2),
             passes=2, depth=6, blade_options={"light_passes": 1, "light_depth": 2},
@@ -101,6 +105,7 @@ class NativeEncodeTests(unittest.TestCase):
             self.assertEqual(min(y for path in stage for _, y in path), 30.0)
 
     def test_all_26_liveness_probes_pass(self):
+        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline 7f68d17; the native rewrite keeps what the base did."""
         built = job.build()
         self.assertFalse(built.blocked)
         self.assertEqual(built.liveness_failures, [])

@@ -546,6 +546,7 @@ class TestNativeDecodeMatchesReference(unittest.TestCase):
         self.assertSame(built.stream, built.marks.origin_mm if built.registration else (0.0, 0.0))
 
     def test_card_jobs(self):
+        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline 7f68d17; the native rewrite keeps what the base did."""
         self.assertSameJob(job.build())
         self.assertSameJob(job.build(end_position="start"))
         self.assertSameJob(job.build(passes=3, offset_mm=(0.3, -0.2), blade_options=dict(path_order="nearest")))
@@ -553,12 +554,14 @@ class TestNativeDecodeMatchesReference(unittest.TestCase):
         self.assertSameJob(job.build(blade_options=dict(overcut_mm=0.5)))
 
     def test_imported_shapes_and_perforation(self):
+        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline 7f68d17; the native rewrite keeps what the base did."""
         drawing = _mixed_drawing()
         self.assertSameJob(job.build(imported=drawing))
         dashed = [dash for path in drawing.paths for dash in perforation.perforate(path, perforation.PATTERNS["dashed"])]
         self.assertSameJob(job.build(imported=dataclasses.replace(drawing, paths=dashed)))
 
     def test_holders_blocks_and_overcut_settings(self):
+        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline 7f68d17; the native rewrite keeps what the base did."""
         square = ("M0,200", "D0,600", "D400,600", "D400,200", "D0,200")
         stream = graphtec.frame((
             "J1", "FX5,1", "!2,1", "TF3,1", *square,
@@ -568,6 +571,7 @@ class TestNativeDecodeMatchesReference(unittest.TestCase):
         self.assertEqual([block.holder for block in path.blocks], [1, 2])
 
     def test_each_test_stream_in_this_file(self):
+        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline 7f68d17; the native rewrite keeps what the base did."""
         square = ("M0,200", "D0,600", "D400,600", "D400,200", "D0,200")
         light, full = ("FX5,1", "!2,1"), ("FX25,1", "!25,1")
         self.assertSame(graphtec.frame(("J1", *light, *square, *full, *square, *light, *square, *full, *square)))
@@ -578,6 +582,7 @@ class TestNativeDecodeMatchesReference(unittest.TestCase):
         self.assertSame(b"")
 
     def test_a_malformed_move_is_refused(self):
+        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline 7f68d17; the native rewrite keeps what the base did."""
         with self.assertRaises(ValueError):
             preview.decode(graphtec.frame(("M10",)))
 

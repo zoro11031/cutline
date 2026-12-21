@@ -89,6 +89,7 @@ class TestNativeNest(unittest.TestCase):
                         self.assertAlmostEqual(gv, wv, delta=1e-9)
 
     def test_diagonal_bar_rotates_to_fit(self):
+        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline 7f68d17; the native rewrite keeps what the base did."""
         bar = model.Shape("Path", 150.0, 150.0, 35.0, 35.0,
                           points=((0.0, 0.0), (1.0, 1.0), (0.94, 1.0), (0.0, 0.06)), closed=True)
         area = (10.0, 20.0, 12.0, 58.0)
@@ -155,6 +156,7 @@ class TestNativeNest(unittest.TestCase):
 
 class TestNestEdgeCases(unittest.TestCase):
     def test_empty_selection_and_unfit_shapes(self):
+        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline 7f68d17; the native rewrite keeps what the base did."""
         shapes = (model.Shape("Rectangle", 50.0, 60.0, 100.0, 100.0),)
         with self.assertRaisesRegex(ValueError, "Select the objects"):
             transforms.nest(shapes, (), (0.0, 0.0, 20.0, 20.0))

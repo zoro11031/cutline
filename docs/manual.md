@@ -40,7 +40,7 @@ Cutline, open **Help → Glossary**, which includes a search box. The
 ## 2. Requirements
 
 - A Silhouette cutter. Cutline has been tested on a Cameo 4 and reported
-  working on a Cameo 3. See [Tested hardware and limits](#12-tested-hardware-and-limits).
+  working on a Cameo 3 and a Cameo 5 Alpha. See [Tested hardware and limits](#12-tested-hardware-and-limits).
 - A cutting mat that fits the cutter.
 - A printer, for Print & Cut jobs.
 - Paper or card stock, plus scrap pieces of the same stock for test cuts.
@@ -504,8 +504,7 @@ Choose **Cutter → Calibrate Cutter…** to open the calibration dialog.
    - Positive **X (mm)** moves cuts right; negative moves them left.
    - Positive **Y (mm)** moves cuts down; negative moves them up.
    - By default, entered values are added to the stored offset. Turn on **Set
-     exact total instead of adding** to replace the stored offset and distance
-     values directly.
+     exact total instead of adding** to replace the stored offset directly.
 4. Choose **Save Hardware Offset**.
 
 ### Distance adjustment
@@ -518,7 +517,11 @@ If cuts come out the wrong size even after confirming a 100% printout, expand
    where the slits are (do not cut the map).
 2. Measure the two 200 mm intervals and enter them in **A to B (mm)** and
    **1 to 2 (mm)**.
-3. Choose **Save Distance**.
+3. Choose **Save Distance**. This replaces the stored distances, so enter
+   measurements taken with no adjustment stored.
+4. If lines cut again with the adjustment stored are still off, enter the new
+   measurements under **Still off? Add an adjusted measurement** and choose
+   **Add to Distance**.
 
 The cutter stores offset and distance values internally, so Silhouette Studio
 shares them. Use **Reset…** to clear both values back to zero.
@@ -567,6 +570,10 @@ Bluetooth (firmware 1.05 and 1.20):
 One Cameo 3 owner reported a successful registered Print & Cut over USB
 (2026-12-10). Cutline version, firmware, cut settings, and cut accuracy were
 not reported.
+
+On a Cameo 5 Alpha, an operator reported a mark scan with a **Scan start
+offset** and cuts at different AutoBlade depths over Bluetooth (2026-12-13 to
+2026-12-16). Firmware and cut accuracy were not reported.
 
 Other Silhouette models pass Cutline's stream checks, but have not been used to
 cut physically. Test on scrap stock first. See [Status](status.md) for the full

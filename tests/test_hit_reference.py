@@ -94,6 +94,7 @@ def random_shapes(rng, count):
 
 class TestReference(unittest.TestCase):
     def test_nearest_segment(self):
+        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline 7f68d17; the native rewrite keeps what the base did."""
         rng = random.Random(1)
         for n, closed in ((2, False), (3, True), (12, True), (60, False), (60, True)):
             nodes = random_nodes(rng, n, closed)
@@ -108,6 +109,7 @@ class TestReference(unittest.TestCase):
             self.assertEqual(path_edit.nearest_segment(same, q), old_nearest_segment(same, q))
 
     def test_hit_bounds_snap(self):
+        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline 7f68d17; the native rewrite keeps what the base did."""
         rng = random.Random(2)
         shapes = random_shapes(rng, 150)
         for _ in range(300):

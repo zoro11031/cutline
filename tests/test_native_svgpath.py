@@ -35,6 +35,7 @@ class TestParsePathD(unittest.TestCase):
                 self.assertEqual(importer.parse_path_d(case["d"], case["tol"]), want)
 
     def test_unicode_whitespace_and_digits_read_as_ascii(self):
+        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline 7f68d17; the native rewrite keeps what the base did."""
         self.assertEqual(importer.parse_path_d("M٠ ١ L 5 5", 0.1),
                          importer.parse_path_d("M0 1 L 5 5", 0.1))
 
@@ -47,6 +48,7 @@ class TestParsePathD(unittest.TestCase):
             importer.parse_path_d("M0 0 C1 1 2 2 3 3", float("nan"))
 
     def test_closed_path_is_one_closed_subpath(self):
+        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline 7f68d17; the native rewrite keeps what the base did."""
         subs = importer.parse_path_d("M0 0 L10 0 L10 10 Z", 0.1)
         self.assertEqual(len(subs), 1)
         self.assertTrue(subs[0][1])

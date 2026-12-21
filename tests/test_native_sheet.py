@@ -194,6 +194,7 @@ class TestNativeSheet(unittest.TestCase):
             ])
 
     def test_measure_finds_every_mark(self):
+        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline 7f68d17; the native rewrite keeps what the base did."""
         mk = regmarks.marks(60.0, 60.0, inset_mm=10.0, length_mm=8.0)
         img = _blank("L", 60.0, 60.0)
         _fill_rect(img, mk.square, 0)

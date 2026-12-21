@@ -175,6 +175,7 @@ class TestPlaceImageFormats(unittest.TestCase):
         self.assertIn("*.TIFF", sticker_assets.file_patterns())
 
     def test_exif_orientation_turns_the_placed_image(self):
+        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline 7f68d17; the native rewrite keeps what the base did."""
         from PIL import Image
         from cutline import sticker_assets
 

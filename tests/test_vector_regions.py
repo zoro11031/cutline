@@ -21,24 +21,29 @@ class VectorRegionsTests(unittest.TestCase):
             self.skipTest("GEOS is not installed")
 
     def test_weld_keeps_hole(self):
+        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline 7f68d17; the native rewrite keeps what the base did."""
         self.assertEqual(
             vr.modify("Weld", [[sq(0, 0, 40, 40), sq(10, 10, 10, 10)]]),
             (r((0, 0), (0, 40), (40, 40), (40, 0)), r((10, 10), (20, 10), (20, 20), (10, 20))))
 
     def test_weld_touching_squares(self):
+        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline 7f68d17; the native rewrite keeps what the base did."""
         self.assertEqual(
             vr.modify("Weld", [[sq(0, 0, 10, 10)], [sq(10, 0, 10, 10)]]),
             (r((0, 0), (0, 10), (10, 10), (20, 10), (20, 0), (10, 0)),))
 
     def test_subtract_to_nothing(self):
+        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline 7f68d17; the native rewrite keeps what the base did."""
         self.assertEqual(vr.modify("Subtract", [[sq(0, 0, 10, 10)], [sq(-1, -1, 20, 20)]]), ())
 
     def test_divide(self):
+        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline 7f68d17; the native rewrite keeps what the base did."""
         pieces = vr.divide([[sq(0, 0, 20, 20)], [sq(10, 10, 20, 20)]])
         self.assertEqual([owner for owner, _ in pieces], [0, 1, 1])
         self.assertEqual(pieces[0][1], ((r((20, 10), (20, 0), (0, 0), (0, 20), (10, 20), (10, 10)),),))
 
     def test_subtract_all_and_crop(self):
+        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline 7f68d17; the native rewrite keeps what the base did."""
         shapes = [[sq(0, 0, 20, 20)], [sq(10, 10, 20, 20)]]
         self.assertEqual(vr.subtract_all(shapes), [
             ((r((0, 0), (0, 20), (10, 20), (10, 10), (20, 10), (20, 0)),),),
@@ -47,6 +52,7 @@ class VectorRegionsTests(unittest.TestCase):
         self.assertEqual(vr.crop([[sq(0, 0, 5, 5)], [sq(9, 9, 5, 5)]]), ())
 
     def test_erase_and_slice(self):
+        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline 7f68d17; the native rewrite keeps what the base did."""
         out = vr.erase([(True, [sq(0, 0, 10, 10)]), (False, [[(0, 0), (30, 0)]]), (True, [sq(50, 50, 5, 5)])],
                        [(-5, 5), (15, 5)], 1)
         self.assertEqual(out[0], ((r((0, 0), (0, 4), (10, 4), (10, 0)),), (r((0, 6), (0, 10), (10, 10), (10, 6)),)))

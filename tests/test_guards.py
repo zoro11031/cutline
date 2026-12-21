@@ -217,6 +217,7 @@ class TestMissingNativeLibrary(unittest.TestCase):
         self.assertIn("tools/build-native.sh", err.getvalue())
 
     def test_cli_runs_with_the_library(self):
+        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline 7f68d17; the native rewrite keeps what the base did."""
         from cutline import cli
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(cli.main(["layouts"]), 0)

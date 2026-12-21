@@ -93,6 +93,7 @@ class TestNativePixscan(unittest.TestCase):
                 golden.check(self, GROUP, name + "/residual", [scan.residual_mm, scan.worst_mm], places=6)
 
     def test_scan_finds_the_item_box(self):
+        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline 7f68d17; the native rewrite keeps what the base did."""
         photo = photograph(pixscan.MATS[1], pixels_per_mm=4.0)
         scan = pixscan.scan(photo, pixels_per_mm=4.0)
         self.assertEqual(scan.mat.key, 1)
@@ -100,6 +101,7 @@ class TestNativePixscan(unittest.TestCase):
             self.assertAlmostEqual(found, wanted, delta=0.5)
 
     def test_blank_photo_refused(self):
+        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline 7f68d17; the native rewrite keeps what the base did."""
         blank = Image.new("RGB", (900, 700), (240, 240, 235))
         ImageDraw.Draw(blank).rectangle([200, 200, 500, 400], fill=(30, 30, 30))
         with self.assertRaisesRegex(pixscan.PixScanError, "No PixScan markers"):
