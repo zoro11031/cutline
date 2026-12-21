@@ -89,6 +89,19 @@ pub fn point_to_segment_distance_coords(
     if length_sq == 0.0 {
         return (px - ax).hypot(py - ay);
     }
+    if !length_sq.is_finite() {
+        let len = dx.hypot(dy);
+        if len == 0.0 {
+            return (px - ax).hypot(py - ay);
+        }
+        if !len.is_finite() {
+            return f64::NAN;
+        }
+        let ux = dx / len;
+        let uy = dy / len;
+        let t = (((px - ax) * ux + (py - ay) * uy) / len).clamp(0.0, 1.0);
+        return (px - (ax + t * dx)).hypot(py - (ay + t * dy));
+    }
     let mut t = ((px - ax) * dx + (py - ay) * dy) / length_sq;
     if t < 0.0 {
         t = 0.0;
@@ -768,5 +781,12 @@ mod hostile_tests {
             let _ = cutline_geom_point_to_polyline_distance(inf, nan, poly.as_ptr(), 4, 1);
             let _ = cutline_geom_polyline_length(poly.as_ptr(), 4, 1);
         }
+    }
+
+    #[test]
+    fn point_to_segment_distance_handles_overflowing_length_sq() {
+        let d = point_to_segment_distance_coords(0.0, 10.0, -1e200, 0.0, 1e200, 0.0);
+        assert!(d.is_finite(), "expected finite distance, got {d}");
+        assert!((d - 10.0).abs() < 1e-12);
     }
 }

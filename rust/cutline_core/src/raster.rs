@@ -54,6 +54,9 @@ fn exact_mul(x: f64, y: f64) -> (f64, f64) {
 /// Returns `None` for inputs outside the normal exponent range; the caller
 /// then reports an error and the Python path runs instead.
 fn py_hypot(x: f64, y: f64) -> Option<f64> {
+    if !x.is_finite() || !y.is_finite() {
+        return None;
+    }
     let (ax, ay) = (x.abs(), y.abs());
     let max = if ay > ax { ay } else { ax };
     if max == 0.0 {
@@ -494,6 +497,20 @@ mod tests {
         );
         assert_eq!(
             line_coverage(&[], &[], 2, 3, 1.0, &mut out),
+            Err(ERR_INVALID_ARG)
+        );
+    }
+
+    #[test]
+    fn py_hypot_rejects_nonfinite_inputs_and_extreme_vertical_segment() {
+        assert_eq!(py_hypot(0.0, f64::NAN), None);
+        assert_eq!(py_hypot(1.0, f64::NAN), None);
+        assert_eq!(py_hypot(f64::NAN, 0.0), None);
+        assert_eq!(py_hypot(f64::INFINITY, 1.0), None);
+        assert_eq!(py_hypot(1.0, f64::NEG_INFINITY), None);
+        let mut out = vec![0.0_f64; 4];
+        assert_eq!(
+            line_coverage(&[0.0, -1e308, 0.0, 1e308], &[2], 2, 2, 1.0, &mut out),
             Err(ERR_INVALID_ARG)
         );
     }

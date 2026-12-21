@@ -390,6 +390,32 @@ fn opt_words(value: Option<i64>) -> [i64; 2] {
 /// - FY0 indices: `n_fy0` x u32.
 /// - Scan commands: `n_scan_commands` x (u32 index, u32 code).
 /// - FE and FF indices: `n_fe_ff` x u32.
+fn scan_byte_len(
+    motion_len: usize,
+    su_points_len: usize,
+    path_lengths_len: usize,
+    fy0_len: usize,
+    scan_commands_len: usize,
+    fe_ff_len: usize,
+) -> Result<usize, i32> {
+    let state_bytes = motion_len
+        .checked_mul(STATE_WORDS)
+        .and_then(|n| n.checked_mul(8))
+        .ok_or(SCAN_ERR_OVERFLOW)?;
+    let su_bytes = su_points_len.checked_mul(8).ok_or(SCAN_ERR_OVERFLOW)?;
+    let u32_count = path_lengths_len
+        .checked_add(fy0_len)
+        .and_then(|n| n.checked_add(scan_commands_len.checked_mul(2)?))
+        .and_then(|n| n.checked_add(fe_ff_len))
+        .ok_or(SCAN_ERR_OVERFLOW)?;
+    let u32_bytes = u32_count.checked_mul(4).ok_or(SCAN_ERR_OVERFLOW)?;
+    HEADER_BYTES
+        .checked_add(state_bytes)
+        .and_then(|n| n.checked_add(su_bytes))
+        .and_then(|n| n.checked_add(u32_bytes))
+        .ok_or(SCAN_ERR_OVERFLOW)
+}
+
 fn pack_scan(scan: &StreamScan) -> Result<Vec<u8>, i32> {
     let n_states = u32::try_from(scan.motion.len()).map_err(|_| SCAN_ERR_OVERFLOW)?;
     let n_paths = u32::try_from(scan.path_lengths.len()).map_err(|_| SCAN_ERR_OVERFLOW)?;
@@ -404,16 +430,15 @@ fn pack_scan(scan: &StreamScan) -> Result<Vec<u8>, i32> {
     let n_scan = u32::try_from(index.scan_commands.len()).map_err(|_| SCAN_ERR_OVERFLOW)?;
     let n_fe_ff = u32::try_from(index.fe_ff.len()).map_err(|_| SCAN_ERR_OVERFLOW)?;
 
-    let mut buf = Vec::with_capacity(
-        HEADER_BYTES
-            + scan.motion.len() * STATE_WORDS * 8
-            + scan.su_points.len() * 8
-            + (scan.path_lengths.len()
-                + index.fy0.len()
-                + 2 * index.scan_commands.len()
-                + index.fe_ff.len())
-                * 4,
-    );
+    let total_bytes = scan_byte_len(
+        scan.motion.len(),
+        scan.su_points.len(),
+        scan.path_lengths.len(),
+        index.fy0.len(),
+        index.scan_commands.len(),
+        index.fe_ff.len(),
+    )?;
+    let mut buf = Vec::with_capacity(total_bytes);
     for word in [
         n_states,
         n_paths,
@@ -498,6 +523,9 @@ pub unsafe extern "C" fn cutline_core_verify_scan(
     }
     if stream_len > 0 && stream_ptr.is_null() {
         return SCAN_ERR_NULL;
+    }
+    if stream_len > u32::MAX as usize || stream_len > isize::MAX as usize {
+        return SCAN_ERR_OVERFLOW;
     }
 
     // A caught panic maps to SCAN_ERR_UNSUPPORTED: the Python scan then decides.
@@ -711,5 +739,29 @@ mod tests {
             unsafe { cutline_core_verify_scan(b"FXx\x03".as_ptr(), 4, &mut out_ptr, &mut out_len) };
         assert_eq!(rc, SCAN_ERR_UNSUPPORTED);
         assert!(out_ptr.is_null());
+    }
+
+    #[test]
+    fn verify_scan_rejects_oversized_stream_and_pack_overflow() {
+        let mut out_ptr: *mut u8 = ptr::null_mut();
+        let mut out_len: usize = 0;
+        unsafe {
+            assert_eq!(
+                cutline_core_verify_scan(b"FX1\x03".as_ptr(), usize::MAX, &mut out_ptr, &mut out_len),
+                SCAN_ERR_OVERFLOW
+            );
+            assert_eq!(
+                cutline_core_verify_scan(
+                    b"FX1\x03".as_ptr(),
+                    (u32::MAX as usize).saturating_add(1),
+                    &mut out_ptr,
+                    &mut out_len,
+                ),
+                SCAN_ERR_OVERFLOW
+            );
+        }
+        assert_eq!(scan_byte_len(usize::MAX, 0, 0, 0, 0, 0), Err(SCAN_ERR_OVERFLOW));
+        assert_eq!(scan_byte_len(0, usize::MAX / 8 + 1, 0, 0, 0, 0), Err(SCAN_ERR_OVERFLOW));
+        assert_eq!(scan_byte_len(0, 0, usize::MAX, 1, 0, 0), Err(SCAN_ERR_OVERFLOW));
     }
 }
