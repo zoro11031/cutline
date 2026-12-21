@@ -6,6 +6,22 @@ cutters, aiming for parity with Silhouette Studio. Setup instructions are in
 hardware findings are in [docs/](docs/README.md). See [AGENTS.md](AGENTS.md)
 for the short engineering checklist and release procedure.
 
+## Project structure
+
+- `cutline/`: Python application package.
+  - Core jobs and hardware: `job.py` (job building and refusal checks), `verify.py` (stream decoding and liveness probes), `graphtec.py` (GP-GL command bytes), `transport.py`, `ble.py`, `bluetooth.py`, `rfcomm.py`, `cutters.py`, `cli.py`.
+  - Geometry, layout, and file formats: `geometry.py`, `regmarks.py`, `sheet.py`, `toolpath.py`, `pixscan.py`, `importer.py`, `template.py`, `studio3*.py`, `stencilcraft.py`, `twomf.py`, `kerf.py`, `perforation.py`, `transforms.py`, `config.py`, `presets.py`, `materials.py`.
+  - Shared UI state and copy: `send_sections.py` (summaries and refusal messages for `Layout`, `Printed Sheet`, and `Cut Job`), `desktop_help.py`, `starting_guide.py`, `command_palette.py`, `canvas_hud.py`, `design_tools.py`, `sources.py`, `actions.py`.
+  - Qt frontend: `qt_gui.py`, `qt_design.py`, `qt_controls.py`, `qt_canvas.py`, `qt_library.py`, `qt_glossary.py`, `qt_regmarks.py`, `qt_stencilcraft.py`, `qt_update.py`.
+  - GTK frontend: `gui.py`, `editor.py`, `editor_model.py`, `editor_canvas.py`, `gtk_controls.py`, `gtk_library.py`, `gtk_glossary.py`, `gtk_regmarks.py`, `gtk_stencilcraft.py`.
+  - Native bridge: `_native.py` loads the compiled `cutline_core` library.
+- `rust/cutline_core/`: native Rust core required at runtime (`src/encode.rs`, `geometry.rs`, `graphtec.rs`, `nest.rs`, `pixscan.rs`, `preview.rs`, `raster.rs`, `sheet.rs`, `studio3_order.rs`, `studio3_scan.rs`, `svgpath.rs`, `toolpath.rs`, `trace.rs`, `verify_scan.rs`). Built with `tools/build-native.sh`. Only `verify.py` keeps a Python path (`CUTLINE_DISABLE_NATIVE=1`).
+- `tests/`: offline test suite run with `tools/run-tests.sh`. Includes `test_discrimination.py` for guard checks and `test_guards.py` for refusal/warning firing cases.
+- `docs/`: user manual, CLI/UI reference, file formats, packaging, hardware status, and `studio-parity.md`.
+- `packaging/`: AppImage, Flatpak, RPM (`cutline.spec`), Arch (`aur/PKGBUILD`), and Windows installer scripts.
+- `tools/`: `run-tests.sh`, `build-native.sh`, `audit_tests.py`, `capture_screenshots.py`, `audit-gui.py`.
+- `notes/`: git-ignored directory for local plans, raw captures, and research notes.
+
 ## Keep every Studio feature
 
 Keep every Silhouette Studio setting and feature, whatever material it is for.
@@ -24,7 +40,37 @@ Desktop changes belong in both frontends:
 
 Use the same control names and disclosure titles in both frontends. Keep shared
 help in `cutline/desktop_help.py` and `cutline/starting_guide.py` in sync with
-those names.
+those names. Put Send section summaries and refusal wording in
+`cutline/send_sections.py` so both frontends display identical text.
+
+### Design language
+
+- **Theme and colors**: derive surfaces from the system palette (`Window`,
+  `Base`, `Button`, `WindowText`) so both light and dark themes work. In Qt,
+  use the tokens produced by `workspace_style()` in `cutline/qt_controls.py`
+  (`@chrome`, `@toolbar`, `@panel`, `@input_bg`, `@hover_surface`, `@hairline`,
+  `@muted_text`). The accent color is slate-blue (`#3d5599` light, `#4c64ad`
+  dark). Destructive and warning states use `#c0392b` (light) and `#e05c54`
+  (dark). In GTK, use native libadwaita classes (for example,
+  `suggested-action`) and follow the system theme.
+- **Contrast and accessibility**: keep text at 4.5:1 or higher contrast
+  (`_legible()`), disabled labels legible at 4.6:1 or higher against button
+  backgrounds (`_dimmest_legible()`), and control borders at 3:1 or higher
+  (`_control_edge()`). Set accessible names or descriptions on icon-only
+  buttons, toggles, and disclosure widgets.
+- **Spacing and sizing**: follow `UI_TOKENS` in `cutline/qt_controls.py`
+  (logical pixels scaled by HiDPI and OS fonts):
+  - Spacing scale: `4`, `8`, `12`, `16` px (`spacing_xs` to `spacing_lg`)
+  - Tool rail: `48` px wide; panel rail: `46` px wide
+  - Primary tool buttons: `38` px (`22` px icon); toolbar buttons: `34` px
+    (`19` px icon); secondary buttons: `32` px (`17` px icon)
+  - Inputs: `30` px (`min-height: 28px` in forms); object rows: `32` px
+- **Surfaces and borders**: separate workspace panes with 1 px `@hairline`
+  dividers and flat solid surfaces. Use `0` px border radius on structural
+  bars and frames, and `4` to `6` px radius on interactive controls.
+- **Scroll-wheel safety**: prevent accidental value changes when scrolling a
+  settings pane (use `protect_settings_wheel()` in `cutline/gtk_controls.py`
+  and the matching Qt form helpers).
 
 ### Controls and visual restraint
 
