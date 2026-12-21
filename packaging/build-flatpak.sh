@@ -5,6 +5,10 @@ root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 output=${1:-"$root/out/packages"}
 id=io.github.zoro11031.Cutline
 branch=50
+if [ ! -f "$root/cutline/libcutline_core.so" ]; then
+    echo "cutline/libcutline_core.so is missing. Run tools/build-native.sh first." >&2
+    exit 1
+fi
 version=$(sed -n 's/^__version__ = "\([^"]*\)"/\1/p' "$root/cutline/__init__.py")
 mkdir -p "$output"
 output=$(cd "$output" && pwd)

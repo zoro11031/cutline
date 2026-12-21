@@ -8,8 +8,9 @@ reinstalling or switching package type keeps them.
 
 ## Installing from a checkout
 
-`packaging/install.sh` installs the `cutline` command, the launcher entry and
-the icons for the current user, and `packaging/install.sh --uninstall`
+`packaging/install.sh` builds the native core with `tools/build-native.sh`
+(this needs Rust's `cargo`), then installs the `cutline` command, the launcher
+entry and the icons for the current user, and `packaging/install.sh --uninstall`
 removes them. The launcher file, the icon and the GTK application id must all
 be named `io.github.zoro11031.Cutline`, or the desktop shows a generic icon
 for the window.
@@ -20,15 +21,15 @@ for the window.
 python3 packaging/build-native.py
 ```
 
-This needs Python 3, `makepkg` with fakeroot and zstd, and `rpmbuild`. It
+This needs Python 3, Rust (`cargo`), `makepkg` with fakeroot and zstd, and `rpmbuild`. It
 builds the RPM and Arch packages, a source tarball, and an AUR recipe in
 `out/packages/aur/`, then runs a dry cut with no hardware. The recipes are
 `packaging/cutline.spec` and `packaging/aur/PKGBUILD`. Install the output with
 the system package manager:
 
 ```sh
-sudo dnf install ./out/packages/cutline-<version>-1.noarch.rpm
-sudo pacman -U ./out/packages/cutline-<version>-1-any.pkg.tar.zst
+sudo dnf install ./out/packages/cutline-<version>-1.x86_64.rpm
+sudo pacman -U ./out/packages/cutline-<version>-1-x86_64.pkg.tar.zst
 ```
 
 For AUR publishing, use the generated `PKGBUILD` and `.SRCINFO`, and check

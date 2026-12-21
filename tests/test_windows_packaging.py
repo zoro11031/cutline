@@ -81,8 +81,8 @@ class TestWindowsPackaging(unittest.TestCase):
     def test_nsis_script_includes_license_shortcuts_directory_verification_and_icons(self):
         nsi = (ROOT / "packaging/windows-installer.nsi").read_text()
         license_text = (ROOT / "LICENSE").read_text()
-        self.assertIn("GNU GENERAL PUBLIC LICENSE", license_text)
-        self.assertIn("Version 3", license_text)
+        self.assertIn("MIT License", license_text)
+        self.assertIn("Permission is hereby granted", license_text)
 
         for expected in (
             "RequestExecutionLevel user",

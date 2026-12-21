@@ -313,14 +313,14 @@ class TestStudioPattern(unittest.TestCase):
         self.assertEqual(testcut.write_proof(None, sheet, 215.9, 279.4).count("<polyline"), 2)
 
     def test_corrupt_motion_is_rejected(self):
-        original = graphtec.CutJob._path_commands
+        original = graphtec.CutJob._path_stream
 
         def wrong_position(*args):
-            commands = original(*args)
-            commands[1] = "D400,400"
-            return commands
+            commands = original(*args).split(b"\x03")
+            commands[1] = b"D400,400"
+            return b"\x03".join(commands)
 
-        with mock.patch.object(graphtec.CutJob, "_path_commands", wrong_position):
+        with mock.patch.object(graphtec.CutJob, "_path_stream", wrong_position):
             with self.assertRaisesRegex(ValueError, "does not match the requested geometry"):
                 testcut.build(cameo4(), CutSettings(), shape="studio")
 

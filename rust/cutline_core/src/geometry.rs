@@ -311,10 +311,12 @@ pub unsafe extern "C" fn cutline_geom_polyline_length(
     n_pts: usize,
     closed: i32,
 ) -> f64 {
-    let Some(pts) = (unsafe { pts_slice(pts_ptr, n_pts) }) else {
-        return 0.0;
-    };
-    polyline_length_slice(pts, closed != 0)
+    crate::ffi_guard(f64::NAN, || {
+        let Some(pts) = (unsafe { pts_slice(pts_ptr, n_pts) }) else {
+            return 0.0;
+        };
+        polyline_length_slice(pts, closed != 0)
+    })
 }
 
 /// Computes the signed shoelace area of a 2D polygon.
@@ -324,10 +326,12 @@ pub unsafe extern "C" fn cutline_geom_polyline_length(
 /// If `n_pts > 0`, `pts_ptr` must point to at least `2 * n_pts` valid `f64` values.
 #[no_mangle]
 pub unsafe extern "C" fn cutline_geom_signed_area(pts_ptr: *const f64, n_pts: usize) -> f64 {
-    let Some(pts) = (unsafe { pts_slice(pts_ptr, n_pts) }) else {
-        return 0.0;
-    };
-    signed_area_slice(pts)
+    crate::ffi_guard(f64::NAN, || {
+        let Some(pts) = (unsafe { pts_slice(pts_ptr, n_pts) }) else {
+            return 0.0;
+        };
+        signed_area_slice(pts)
+    })
 }
 
 /// Tests whether `(px, py)` lies inside the polygon using the even-odd rule.
@@ -343,10 +347,12 @@ pub unsafe extern "C" fn cutline_geom_point_in_polygon(
     pts_ptr: *const f64,
     n_pts: usize,
 ) -> i32 {
-    let Some(pts) = (unsafe { pts_slice(pts_ptr, n_pts) }) else {
-        return 0;
-    };
-    i32::from(point_in_polygon_slice(px, py, pts))
+    crate::ffi_guard(-1, || {
+        let Some(pts) = (unsafe { pts_slice(pts_ptr, n_pts) }) else {
+            return 0;
+        };
+        i32::from(point_in_polygon_slice(px, py, pts))
+    })
 }
 
 /// Batch even-odd point-in-polygon query for `n_queries` points against one polygon.
@@ -365,37 +371,39 @@ pub unsafe extern "C" fn cutline_geom_points_in_polygon(
     n_poly: usize,
     out_ptr: *mut u8,
 ) -> i32 {
-    if n_queries == 0 {
-        return 1;
-    }
-    if out_ptr.is_null() {
-        return 0;
-    }
-    let Some(queries) = (unsafe { pts_slice(queries_ptr, n_queries) }) else {
-        return 0;
-    };
-    let Some(poly) = (unsafe { pts_slice(poly_ptr, n_poly) }) else {
-        return 0;
-    };
-    let out = unsafe { slice::from_raw_parts_mut(out_ptr, n_queries) };
-    let Some([min_x, min_y, max_x, max_y]) = points_bounds_slice(poly) else {
-        out.fill(0);
-        return 1;
-    };
-    if n_poly < 3 {
-        out.fill(0);
-        return 1;
-    }
-    for i in 0..n_queries {
-        let qx = queries[2 * i];
-        let qy = queries[2 * i + 1];
-        if qx < min_x || qx > max_x || qy < min_y || qy > max_y {
-            out[i] = 0;
-        } else {
-            out[i] = u8::from(point_in_polygon_slice(qx, qy, poly));
+    crate::ffi_guard(0, || {
+        if n_queries == 0 {
+            return 1;
         }
-    }
-    1
+        if out_ptr.is_null() {
+            return 0;
+        }
+        let Some(queries) = (unsafe { pts_slice(queries_ptr, n_queries) }) else {
+            return 0;
+        };
+        let Some(poly) = (unsafe { pts_slice(poly_ptr, n_poly) }) else {
+            return 0;
+        };
+        let out = unsafe { slice::from_raw_parts_mut(out_ptr, n_queries) };
+        let Some([min_x, min_y, max_x, max_y]) = points_bounds_slice(poly) else {
+            out.fill(0);
+            return 1;
+        };
+        if n_poly < 3 {
+            out.fill(0);
+            return 1;
+        }
+        for i in 0..n_queries {
+            let qx = queries[2 * i];
+            let qy = queries[2 * i + 1];
+            if qx < min_x || qx > max_x || qy < min_y || qy > max_y {
+                out[i] = 0;
+            } else {
+                out[i] = u8::from(point_in_polygon_slice(qx, qy, poly));
+            }
+        }
+        1
+    })
 }
 
 /// Computes the Euclidean distance from `(px, py)` to segment `(ax, ay)-(bx, by)`.
@@ -408,7 +416,9 @@ pub extern "C" fn cutline_geom_point_to_segment_distance(
     bx: f64,
     by: f64,
 ) -> f64 {
-    point_to_segment_distance_coords(px, py, ax, ay, bx, by)
+    crate::ffi_guard(f64::NAN, || {
+        point_to_segment_distance_coords(px, py, ax, ay, bx, by)
+    })
 }
 
 /// Computes the minimum Euclidean distance from `(px, py)` to a polyline.
@@ -425,10 +435,12 @@ pub unsafe extern "C" fn cutline_geom_point_to_polyline_distance(
     n_pts: usize,
     closed: i32,
 ) -> f64 {
-    let Some(pts) = (unsafe { pts_slice(pts_ptr, n_pts) }) else {
-        return f64::NAN;
-    };
-    point_to_polyline_distance_slice(px, py, pts, closed != 0)
+    crate::ffi_guard(f64::NAN, || {
+        let Some(pts) = (unsafe { pts_slice(pts_ptr, n_pts) }) else {
+            return f64::NAN;
+        };
+        point_to_polyline_distance_slice(px, py, pts, closed != 0)
+    })
 }
 
 /// Simplifies a polyline using Douglas-Peucker, writing kept vertex indices into `out_indices`.
@@ -447,14 +459,16 @@ pub unsafe extern "C" fn cutline_geom_simplify_polyline(
     out_indices: *mut u32,
     out_cap: usize,
 ) -> usize {
-    if n_pts == 0 || out_indices.is_null() || out_cap < n_pts {
-        return 0;
-    }
-    let Some(pts) = (unsafe { pts_slice(pts_ptr, n_pts) }) else {
-        return 0;
-    };
-    let out = unsafe { slice::from_raw_parts_mut(out_indices, out_cap) };
-    simplify_polyline_slice(pts, tolerance, closed != 0, out)
+    crate::ffi_guard(0, || {
+        if n_pts == 0 || out_indices.is_null() || out_cap < n_pts {
+            return 0;
+        }
+        let Some(pts) = (unsafe { pts_slice(pts_ptr, n_pts) }) else {
+            return 0;
+        };
+        let out = unsafe { slice::from_raw_parts_mut(out_indices, out_cap) };
+        simplify_polyline_slice(pts, tolerance, closed != 0, out)
+    })
 }
 
 /// Computes `[min_x, min_y, max_x, max_y]` for a point sequence into `out_bounds`.
@@ -470,71 +484,82 @@ pub unsafe extern "C" fn cutline_geom_bounds(
     n_pts: usize,
     out_bounds: *mut f64,
 ) -> i32 {
-    if n_pts == 0 || out_bounds.is_null() {
-        return 0;
-    }
-    let Some(pts) = (unsafe { pts_slice(pts_ptr, n_pts) }) else {
-        return 0;
-    };
-    let Some(bounds) = points_bounds_slice(pts) else {
-        return 0;
-    };
-    let out = unsafe { slice::from_raw_parts_mut(out_bounds, 4) };
-    out.copy_from_slice(&bounds);
-    1
+    crate::ffi_guard(0, || {
+        if n_pts == 0 || out_bounds.is_null() {
+            return 0;
+        }
+        let Some(pts) = (unsafe { pts_slice(pts_ptr, n_pts) }) else {
+            return 0;
+        };
+        let Some(bounds) = points_bounds_slice(pts) else {
+            return 0;
+        };
+        let out = unsafe { slice::from_raw_parts_mut(out_bounds, 4) };
+        out.copy_from_slice(&bounds);
+        1
+    })
 }
 
 /// Computes `[min_x, min_y, max_x, max_y]` for `n_polys` packed polylines in one call.
-/// Returns `1` on success, `0` if any count is zero or pointers are invalid.
+/// Returns `1` on success, `0` if any count is zero, the counts do not sum to `n_pts`,
+/// or pointers are invalid.
 ///
 /// # Safety
 ///
-/// `counts_ptr` must point to `n_polys` `u32` values, `pts_ptr` must point to `2 * sum(counts)`
+/// `counts_ptr` must point to `n_polys` `u32` values, `pts_ptr` must point to `2 * n_pts`
 /// `f64` values, and `out_rects` must point to `4 * n_polys` writable `f64` values.
 #[no_mangle]
 pub unsafe extern "C" fn cutline_geom_batch_bounds(
     pts_ptr: *const f64,
+    n_pts: usize,
     counts_ptr: *const u32,
     n_polys: usize,
     out_rects: *mut f64,
 ) -> i32 {
-    if n_polys == 0 {
-        return 1;
-    }
-    if pts_ptr.is_null() || counts_ptr.is_null() || out_rects.is_null() {
-        return 0;
-    }
-    let counts = unsafe { slice::from_raw_parts(counts_ptr, n_polys) };
-    let mut total_pts: usize = 0;
-    for &c in counts {
-        if c == 0 {
+    crate::ffi_guard(0, || {
+        if n_polys == 0 {
+            return 1;
+        }
+        if pts_ptr.is_null() || counts_ptr.is_null() || out_rects.is_null() {
             return 0;
         }
-        let Some(next) = total_pts.checked_add(c as usize) else {
+        let counts = unsafe { slice::from_raw_parts(counts_ptr, n_polys) };
+        let mut total_pts: usize = 0;
+        for &c in counts {
+            if c == 0 {
+                return 0;
+            }
+            let Some(next) = total_pts.checked_add(c as usize) else {
+                return 0;
+            };
+            total_pts = next;
+        }
+        // The counts must describe exactly the points passed in; a sum past
+        // `n_pts` would read beyond the caller's buffer.
+        if total_pts != n_pts {
+            return 0;
+        }
+        let Some(all_pts) = (unsafe { pts_slice(pts_ptr, total_pts) }) else {
             return 0;
         };
-        total_pts = next;
-    }
-    let Some(all_pts) = (unsafe { pts_slice(pts_ptr, total_pts) }) else {
-        return 0;
-    };
-    let out_len = match n_polys.checked_mul(4) {
-        Some(v) => v,
-        None => return 0,
-    };
-    let out = unsafe { slice::from_raw_parts_mut(out_rects, out_len) };
+        let out_len = match n_polys.checked_mul(4) {
+            Some(v) => v,
+            None => return 0,
+        };
+        let out = unsafe { slice::from_raw_parts_mut(out_rects, out_len) };
 
-    let mut offset = 0;
-    for (idx, &count) in counts.iter().enumerate() {
-        let len = (count as usize) * 2;
-        let poly_pts = &all_pts[offset..offset + len];
-        let Some(bounds) = points_bounds_slice(poly_pts) else {
-            return 0;
-        };
-        out[4 * idx..4 * idx + 4].copy_from_slice(&bounds);
-        offset += len;
-    }
-    1
+        let mut offset = 0;
+        for (idx, &count) in counts.iter().enumerate() {
+            let len = (count as usize) * 2;
+            let poly_pts = &all_pts[offset..offset + len];
+            let Some(bounds) = points_bounds_slice(poly_pts) else {
+                return 0;
+            };
+            out[4 * idx..4 * idx + 4].copy_from_slice(&bounds);
+            offset += len;
+        }
+        1
+    })
 }
 
 #[cfg(test)]
@@ -651,7 +676,7 @@ mod tests {
         let counts = [2_u32, 3_u32];
         let mut rects = [0.0_f64; 8];
         let ok = unsafe {
-            cutline_geom_batch_bounds(batch_pts.as_ptr(), counts.as_ptr(), 2, rects.as_mut_ptr())
+            cutline_geom_batch_bounds(batch_pts.as_ptr(), batch_pts.len() / 2, counts.as_ptr(), 2, rects.as_mut_ptr())
         };
         assert_eq!(ok, 1);
         assert_eq!(rects, [0.0, 0.0, 4.0, 2.0, -1.0, -3.0, 2.0, 5.0]);
@@ -667,9 +692,81 @@ mod tests {
             );
             assert_eq!(cutline_geom_bounds(ptr::null(), 4, ptr::null_mut()), 0);
             assert_eq!(
-                cutline_geom_batch_bounds(ptr::null(), counts.as_ptr(), 2, rects.as_mut_ptr()),
+                cutline_geom_batch_bounds(ptr::null(), 0, counts.as_ptr(), 2, rects.as_mut_ptr()),
                 0
             );
+        }
+    }
+}
+
+#[cfg(test)]
+mod hostile_tests {
+    use super::*;
+    use std::ptr;
+
+    #[test]
+    fn null_and_overflowing_counts_return_the_error_value() {
+        let pts = [0.0_f64, 0.0, 1.0, 0.0, 1.0, 1.0];
+        let mut out4 = [0.0_f64; 4];
+        let mut out_u8 = [0_u8; 2];
+        let mut idx = [0_u32; 3];
+        unsafe {
+            assert_eq!(cutline_geom_polyline_length(ptr::null(), 5, 0), 0.0);
+            assert_eq!(cutline_geom_point_in_polygon(0.0, 0.0, ptr::null(), 3), 0);
+            assert!(cutline_geom_point_to_polyline_distance(0.0, 0.0, ptr::null(), 3, 0).is_nan());
+            assert_eq!(
+                cutline_geom_points_in_polygon(ptr::null(), 2, pts.as_ptr(), 3, out_u8.as_mut_ptr()),
+                0
+            );
+            assert_eq!(
+                cutline_geom_points_in_polygon(pts.as_ptr(), 2, pts.as_ptr(), 3, ptr::null_mut()),
+                0
+            );
+            // 2 * usize::MAX overflows before any slice is built.
+            assert_eq!(cutline_geom_bounds(pts.as_ptr(), usize::MAX, out4.as_mut_ptr()), 0);
+            assert_eq!(cutline_geom_signed_area(pts.as_ptr(), usize::MAX), 0.0);
+            assert_eq!(
+                cutline_geom_simplify_polyline(pts.as_ptr(), 3, 0.1, 0, idx.as_mut_ptr(), 2),
+                0
+            );
+        }
+    }
+
+    #[test]
+    fn batch_bounds_rejects_counts_that_do_not_match_the_points() {
+        let pts = [0.0_f64, 0.0, 1.0, 1.0, 2.0, 2.0, 3.0, 3.0];
+        let mut rects = [0.0_f64; 8];
+        unsafe {
+            // Sum 5 against 4 points: would read past the buffer.
+            let counts = [2_u32, 3];
+            assert_eq!(cutline_geom_batch_bounds(pts.as_ptr(), 4, counts.as_ptr(), 2, rects.as_mut_ptr()), 0);
+            let huge = [u32::MAX, u32::MAX];
+            assert_eq!(cutline_geom_batch_bounds(pts.as_ptr(), 4, huge.as_ptr(), 2, rects.as_mut_ptr()), 0);
+            let zero = [0_u32, 4];
+            assert_eq!(cutline_geom_batch_bounds(pts.as_ptr(), 4, zero.as_ptr(), 2, rects.as_mut_ptr()), 0);
+            let ok = [1_u32, 3];
+            assert_eq!(cutline_geom_batch_bounds(pts.as_ptr(), 4, ok.as_ptr(), 2, rects.as_mut_ptr()), 1);
+        }
+    }
+
+    #[test]
+    fn nan_and_infinite_coordinates_do_not_panic() {
+        let nan = f64::NAN;
+        let inf = f64::INFINITY;
+        let poly = [nan, 0.0, inf, 1.0, -inf, nan, 0.0, 0.0];
+        let queries = [nan, nan, 0.5, 0.5, inf, -inf];
+        let mut out = [9_u8; 3];
+        let mut idx = [0_u32; 4];
+        unsafe {
+            assert_eq!(cutline_geom_points_in_polygon(queries.as_ptr(), 3, poly.as_ptr(), 4, out.as_mut_ptr()), 1);
+            assert!(out.iter().all(|&v| v <= 1));
+            assert!(cutline_geom_point_in_polygon(nan, nan, poly.as_ptr(), 4) >= 0);
+            let kept = cutline_geom_simplify_polyline(poly.as_ptr(), 4, nan, 1, idx.as_mut_ptr(), 4);
+            assert!((2..=4).contains(&kept));
+            let kept = cutline_geom_simplify_polyline(poly.as_ptr(), 4, inf, 0, idx.as_mut_ptr(), 4);
+            assert!((2..=4).contains(&kept));
+            let _ = cutline_geom_point_to_polyline_distance(inf, nan, poly.as_ptr(), 4, 1);
+            let _ = cutline_geom_polyline_length(poly.as_ptr(), 4, 1);
         }
     }
 }

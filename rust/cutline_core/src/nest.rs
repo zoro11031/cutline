@@ -7,6 +7,14 @@ pub const STATUS_OK: i32 = 0;
 pub const STATUS_NULL_PTR: i32 = 1;
 pub const STATUS_INVALID_OFFSETS: i32 = 2;
 pub const STATUS_NON_FINITE: i32 = 3;
+/// `rotations` is above `MAX_ROTATIONS`.
+pub const STATUS_LIMIT: i32 = 4;
+/// A panic was caught at the C boundary.
+pub const STATUS_INTERNAL: i32 = 5;
+
+/// Most rotation angles tried per unit. Each angle allocates and scans; the
+/// interface offers at most 8.
+pub const MAX_ROTATIONS: u32 = 3600;
 
 const FIT_EPS: f64 = 1e-6;
 
@@ -99,14 +107,79 @@ fn rotated_bounds(pts: &[Point], cx: f64, cy: f64, angle_deg: f64) -> (f64, f64,
     (min_x, min_y, max_x, max_y)
 }
 
-#[inline]
-fn boxes_overlap(x: f64, y: f64, w: f64, h: f64, placed: &[PlacedBox]) -> bool {
-    placed.iter().any(|pb| {
-        x < pb.x + pb.w - FIT_EPS
-            && pb.x < x + w - FIT_EPS
-            && y < pb.y + pb.h - FIT_EPS
-            && pb.y < y + h - FIT_EPS
-    })
+/// Placed boxes kept sorted by `y` so a row query touches only boxes whose
+/// vertical extent can intersect the row.
+struct RowIndex {
+    boxes: Vec<PlacedBox>,
+    max_h: f64,
+}
+
+impl RowIndex {
+    fn with_capacity(n: usize) -> Self {
+        RowIndex {
+            boxes: Vec::with_capacity(n),
+            max_h: f64::NEG_INFINITY,
+        }
+    }
+
+    fn insert(&mut self, pb: PlacedBox) {
+        let at = self.boxes.partition_point(|b| b.y <= pb.y);
+        self.boxes.insert(at, pb);
+        if pb.h > self.max_h {
+            self.max_h = pb.h;
+        }
+    }
+
+    /// Appends every box that overlaps the band `[y, y + h)` vertically, using
+    /// the same comparisons as the full overlap test.
+    fn row(&self, y: f64, h: f64, out: &mut Vec<PlacedBox>) {
+        out.clear();
+        let hi = self.boxes.partition_point(|b| b.y < y + h - FIT_EPS);
+        let max_h = self.max_h;
+        let lo = self.boxes[..hi].partition_point(|b| b.y + max_h - FIT_EPS <= y);
+        for pb in &self.boxes[lo..hi] {
+            if y < pb.y + pb.h - FIT_EPS && pb.y < y + h - FIT_EPS {
+                out.push(*pb);
+            }
+        }
+    }
+}
+
+/// Sorts a row by left edge and fills `reach[i]` with the largest right edge
+/// (`pb.x + pb.w - FIT_EPS`) among the first `i + 1` boxes.
+fn prepare_row(row: &mut [PlacedBox], reach: &mut Vec<f64>) {
+    row.sort_unstable_by(|a, b| a.x.total_cmp(&b.x));
+    reach.clear();
+    let mut top = f64::NEG_INFINITY;
+    for pb in row.iter() {
+        let t = pb.x + pb.w - FIT_EPS;
+        if t > top {
+            top = t;
+        }
+        reach.push(top);
+    }
+}
+
+/// Returns the index of the first `x` in `xs[from..]` that does not overlap
+/// any box of `row` horizontally, or `xs.len()` when none does. `xs` is
+/// ascending and `row` is prepared by `prepare_row`. A box can block `x` only
+/// when `pb.x < x + w - eps`, which is a prefix of the sorted row, and it does
+/// block it when `x < pb.x + pb.w - eps`. For `x' >= x` the first condition
+/// still holds, so every candidate below the prefix's largest right edge is
+/// blocked too.
+fn first_free_x(xs: &[f64], from: usize, w: f64, row: &[PlacedBox], reach: &[f64]) -> usize {
+    let mut i = from;
+    while i < xs.len() {
+        let x = xs[i];
+        let limit = x + w - FIT_EPS;
+        let k = row.partition_point(|pb| pb.x < limit);
+        if k == 0 || !(x < reach[k - 1]) {
+            return i;
+        }
+        let jump = reach[k - 1];
+        i += xs[i..].partition_point(|&v| v < jump);
+    }
+    xs.len()
 }
 
 fn nest_pack_units(
@@ -156,7 +229,9 @@ fn nest_pack_units(
         .map(|k| 360.0 * (k as f64) / (n_rot as f64))
         .collect();
 
-    let mut placed_boxes: Vec<PlacedBox> = Vec::with_capacity(unit_count);
+    let mut placed_boxes = RowIndex::with_capacity(unit_count);
+    let mut row: Vec<PlacedBox> = Vec::new();
+    let mut reach: Vec<f64> = Vec::new();
     let mut xs: Vec<f64> = Vec::with_capacity(unit_count + 1);
     let mut ys: Vec<f64> = Vec::with_capacity(unit_count + 1);
     let max_x_limit = area_x + area_w + FIT_EPS;
@@ -168,7 +243,7 @@ fn nest_pack_units(
 
         xs.clear();
         xs.push(area_x);
-        for pb in &placed_boxes {
+        for pb in &placed_boxes.boxes {
             xs.push(pb.x + pb.w);
         }
         xs.sort_by(f64::total_cmp);
@@ -176,7 +251,7 @@ fn nest_pack_units(
 
         ys.clear();
         ys.push(area_y);
-        for pb in &placed_boxes {
+        for pb in &placed_boxes.boxes {
             ys.push(pb.y + pb.h);
         }
         ys.sort_by(f64::total_cmp);
@@ -202,17 +277,21 @@ fn nest_pack_units(
                         break;
                     }
                 }
-                for &x in &xs {
+                placed_boxes.row(y, h, &mut row);
+                {
+                    prepare_row(&mut row, &mut reach);
+                    let i = first_free_x(&xs, 0, w, &row, &reach);
+                    if i >= xs.len() {
+                        continue;
+                    }
+                    let x = xs[i];
                     if x + w > max_x_limit {
-                        break;
+                        continue;
                     }
                     if let Some(ref cur) = best {
                         if y == cur.y && x >= cur.x {
-                            break;
+                            continue;
                         }
-                    }
-                    if boxes_overlap(x, y, w, h, &placed_boxes) {
-                        continue;
                     }
                     best = Some(BestPlacement {
                         y,
@@ -235,7 +314,7 @@ fn nest_pack_units(
             out_rects[4 * u + 1] = b.y;
             out_rects[4 * u + 2] = b.x + half_pad - b.rot_min_x;
             out_rects[4 * u + 3] = b.y + half_pad - b.rot_min_y;
-            placed_boxes.push(PlacedBox {
+            placed_boxes.insert(PlacedBox {
                 x: b.x,
                 y: b.y,
                 w: b.w,
@@ -255,12 +334,14 @@ fn nest_pack_units(
 /// # Safety
 ///
 /// When `unit_count > 0`, `unit_offsets` must be valid for `unit_count + 1` elements,
-/// `coords` must be valid for `2 * unit_offsets[unit_count]` elements, `out_placed`
+/// `coords` must be valid for `n_coords` elements (a mismatch with
+/// `2 * unit_offsets[unit_count]` returns `STATUS_INVALID_OFFSETS`), `out_placed`
 /// and `out_angles` must be valid for `unit_count` elements, and `out_rects` must
 /// be valid for `4 * unit_count` elements.
 #[no_mangle]
 pub unsafe extern "C" fn cutline_nest_pack(
     coords: *const f64,
+    n_coords: usize,
     unit_offsets: *const u32,
     unit_count: usize,
     area_x: f64,
@@ -273,80 +354,166 @@ pub unsafe extern "C" fn cutline_nest_pack(
     out_angles: *mut f64,
     out_rects: *mut f64,
 ) -> i32 {
-    if unit_count == 0 {
-        return STATUS_OK;
-    }
-    if coords.is_null()
-        || unit_offsets.is_null()
-        || out_placed.is_null()
-        || out_angles.is_null()
-        || out_rects.is_null()
-    {
-        return STATUS_NULL_PTR;
-    }
-    if !area_x.is_finite()
-        || !area_y.is_finite()
-        || !area_w.is_finite()
-        || !area_h.is_finite()
-        || !padding.is_finite()
-    {
-        return STATUS_NON_FINITE;
-    }
-
-    let offsets_slice = unsafe { slice::from_raw_parts(unit_offsets, unit_count + 1) };
-    if offsets_slice[0] != 0 {
-        return STATUS_INVALID_OFFSETS;
-    }
-    for i in 0..unit_count {
-        if offsets_slice[i + 1] <= offsets_slice[i] {
-            return STATUS_INVALID_OFFSETS;
+    crate::ffi_guard(STATUS_INTERNAL, || {
+        if unit_count == 0 {
+            return STATUS_OK;
         }
-    }
-
-    let total_points = offsets_slice[unit_count] as usize;
-    let Some(total_coords) = total_points.checked_mul(2) else {
-        return STATUS_INVALID_OFFSETS;
-    };
-    let Some(rect_len) = unit_count.checked_mul(4) else {
-        return STATUS_INVALID_OFFSETS;
-    };
-
-    let raw_coords = unsafe { slice::from_raw_parts(coords, total_coords) };
-    let mut points = Vec::with_capacity(total_points);
-    for pair in raw_coords.chunks_exact(2) {
-        let x = pair[0];
-        let y = pair[1];
-        if !x.is_finite() || !y.is_finite() {
+        if coords.is_null()
+            || unit_offsets.is_null()
+            || out_placed.is_null()
+            || out_angles.is_null()
+            || out_rects.is_null()
+        {
+            return STATUS_NULL_PTR;
+        }
+        if !area_x.is_finite()
+            || !area_y.is_finite()
+            || !area_w.is_finite()
+            || !area_h.is_finite()
+            || !padding.is_finite()
+        {
             return STATUS_NON_FINITE;
         }
-        points.push(Point { x, y });
-    }
+        if rotations > MAX_ROTATIONS {
+            return STATUS_LIMIT;
+        }
+        // Offsets are u32 and strictly increasing from 0, so a valid count fits in
+        // u32. This also keeps `unit_count + 1` from wrapping.
+        if unit_count > u32::MAX as usize {
+            return STATUS_INVALID_OFFSETS;
+        }
 
-    let out_placed_slice = unsafe { slice::from_raw_parts_mut(out_placed, unit_count) };
-    let out_angles_slice = unsafe { slice::from_raw_parts_mut(out_angles, unit_count) };
-    let out_rects_slice = unsafe { slice::from_raw_parts_mut(out_rects, rect_len) };
+        let offsets_slice = unsafe { slice::from_raw_parts(unit_offsets, unit_count + 1) };
+        if offsets_slice[0] != 0 {
+            return STATUS_INVALID_OFFSETS;
+        }
+        for i in 0..unit_count {
+            if offsets_slice[i + 1] <= offsets_slice[i] {
+                return STATUS_INVALID_OFFSETS;
+            }
+        }
 
-    nest_pack_units(
-        &points,
-        offsets_slice,
-        area_x,
-        area_y,
-        area_w,
-        area_h,
-        padding,
-        rotations,
-        out_placed_slice,
-        out_angles_slice,
-        out_rects_slice,
-    );
+        let total_points = offsets_slice[unit_count] as usize;
+        let Some(total_coords) = total_points.checked_mul(2) else {
+            return STATUS_INVALID_OFFSETS;
+        };
+        // The offsets must describe exactly the coordinates passed in; a last
+        // offset past `n_coords / 2` would read beyond the caller's buffer.
+        if total_coords != n_coords {
+            return STATUS_INVALID_OFFSETS;
+        }
+        let Some(rect_len) = unit_count.checked_mul(4) else {
+            return STATUS_INVALID_OFFSETS;
+        };
 
-    STATUS_OK
+        let raw_coords = unsafe { slice::from_raw_parts(coords, total_coords) };
+        let mut points = Vec::with_capacity(total_points);
+        for pair in raw_coords.chunks_exact(2) {
+            let x = pair[0];
+            let y = pair[1];
+            if !x.is_finite() || !y.is_finite() {
+                return STATUS_NON_FINITE;
+            }
+            points.push(Point { x, y });
+        }
+
+        let out_placed_slice = unsafe { slice::from_raw_parts_mut(out_placed, unit_count) };
+        let out_angles_slice = unsafe { slice::from_raw_parts_mut(out_angles, unit_count) };
+        let out_rects_slice = unsafe { slice::from_raw_parts_mut(out_rects, rect_len) };
+
+        nest_pack_units(
+            &points,
+            offsets_slice,
+            area_x,
+            area_y,
+            area_w,
+            area_h,
+            padding,
+            rotations,
+            out_placed_slice,
+            out_angles_slice,
+            out_rects_slice,
+        );
+
+        STATUS_OK
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::ptr;
+
+    fn pb(x: f64, y: f64, w: f64, h: f64) -> PlacedBox {
+        PlacedBox { x, y, w, h }
+    }
+
+    fn naive_overlap(x: f64, y: f64, w: f64, h: f64, placed: &[PlacedBox]) -> bool {
+        placed.iter().any(|b| {
+            x < b.x + b.w - FIT_EPS
+                && b.x < x + w - FIT_EPS
+                && y < b.y + b.h - FIT_EPS
+                && b.y < y + h - FIT_EPS
+        })
+    }
+
+    #[test]
+    fn row_index_matches_full_overlap_test() {
+        let mut state = 12345_u64;
+        let mut next = move || {
+            state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            ((state >> 33) as f64) / ((1_u64 << 31) as f64)
+        };
+        let mut index = RowIndex::with_capacity(0);
+        let mut all = Vec::new();
+        for _ in 0..60 {
+            let b = pb(
+                (next() * 20.0).floor() * 5.0,
+                (next() * 20.0).floor() * 5.0,
+                5.0 + (next() * 4.0).floor() * 5.0,
+                5.0 + (next() * 4.0).floor() * 5.0,
+            );
+            index.insert(b);
+            all.push(b);
+        }
+        let mut row = Vec::new();
+        let mut reach = Vec::new();
+        let xs: Vec<f64> = (0..120).map(|i| i as f64 * 2.5).collect();
+        for yi in 0..60 {
+            let y = yi as f64 * 2.5;
+            for &(w, h) in &[(5.0, 5.0), (12.5, 7.5), (30.0, 20.0), (2.5, 40.0)] {
+                index.row(y, h, &mut row);
+                prepare_row(&mut row, &mut reach);
+                let mut at = 0;
+                for (i, &x) in xs.iter().enumerate() {
+                    let free = !naive_overlap(x, y, w, h, &all);
+                    let found = first_free_x(&xs, at, w, &row, &reach);
+                    if free {
+                        assert_eq!(found, i, "y={y} w={w} h={h}");
+                        break;
+                    }
+                    assert!(found > i, "y={y} w={w} h={h} x={x}");
+                    at = i;
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn row_index_keeps_boxes_sorted_and_handles_empty() {
+        let mut index = RowIndex::with_capacity(3);
+        let mut row = Vec::new();
+        index.row(0.0, 10.0, &mut row);
+        assert!(row.is_empty());
+        index.insert(pb(0.0, 30.0, 5.0, 5.0));
+        index.insert(pb(0.0, 10.0, 5.0, 5.0));
+        index.insert(pb(0.0, 20.0, 5.0, 40.0));
+        assert!(index.boxes.windows(2).all(|p| p[0].y <= p[1].y));
+        index.row(34.0, 2.0, &mut row);
+        assert_eq!(row.len(), 2);
+        index.row(5.0, 5.0, &mut row);
+        assert!(row.is_empty());
+    }
 
     fn rect_points(x: f64, y: f64, w: f64, h: f64) -> [f64; 8] {
         [x, y, x + w, y, x + w, y + h, x, y + h]
@@ -367,6 +534,7 @@ mod tests {
         let status = unsafe {
             cutline_nest_pack(
                 coords.as_ptr(),
+                coords.len(),
                 offsets.as_ptr(),
                 6,
                 0.0,
@@ -412,6 +580,7 @@ mod tests {
         let s1 = unsafe {
             cutline_nest_pack(
                 coords.as_ptr(),
+                coords.len(),
                 offsets.as_ptr(),
                 1,
                 0.0,
@@ -432,6 +601,7 @@ mod tests {
         let s2 = unsafe {
             cutline_nest_pack(
                 coords.as_ptr(),
+                coords.len(),
                 offsets.as_ptr(),
                 1,
                 0.0,
@@ -476,6 +646,7 @@ mod tests {
         let status = unsafe {
             cutline_nest_pack(
                 coords.as_ptr(),
+                coords.len(),
                 offsets.as_ptr(),
                 1,
                 10.0,
@@ -511,6 +682,7 @@ mod tests {
         let status = unsafe {
             cutline_nest_pack(
                 coords.as_ptr(),
+                coords.len(),
                 offsets.as_ptr(),
                 3,
                 5.0,
@@ -545,6 +717,7 @@ mod tests {
             assert_eq!(
                 cutline_nest_pack(
                     ptr::null(),
+                    0,
                     ptr::null(),
                     0,
                     0.0,
@@ -562,6 +735,7 @@ mod tests {
             assert_eq!(
                 cutline_nest_pack(
                     ptr::null(),
+                    0,
                     offsets.as_ptr(),
                     1,
                     0.0,
@@ -579,6 +753,7 @@ mod tests {
             assert_eq!(
                 cutline_nest_pack(
                     coords.as_ptr(),
+                    coords.len(),
                     [1_u32, 4_u32].as_ptr(),
                     1,
                     0.0,
@@ -596,6 +771,7 @@ mod tests {
             assert_eq!(
                 cutline_nest_pack(
                     coords.as_ptr(),
+                    coords.len(),
                     [0_u32, 0_u32].as_ptr(),
                     1,
                     0.0,
@@ -613,6 +789,7 @@ mod tests {
             assert_eq!(
                 cutline_nest_pack(
                     coords.as_ptr(),
+                    coords.len(),
                     offsets.as_ptr(),
                     1,
                     0.0,
@@ -631,6 +808,7 @@ mod tests {
             assert_eq!(
                 cutline_nest_pack(
                     bad_coords.as_ptr(),
+                    bad_coords.len(),
                     offsets.as_ptr(),
                     1,
                     0.0,
@@ -646,5 +824,36 @@ mod tests {
                 STATUS_NON_FINITE
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod hostile_tests {
+    use super::*;
+
+    #[test]
+    fn huge_rotations_counts_and_mismatched_offsets_return_errors() {
+        let coords = [0.0_f64, 0.0, 10.0, 0.0, 10.0, 10.0, 0.0, 10.0];
+        let offsets = [0_u32, 4];
+        let placed = [0_u8; 1];
+        let angles = [0.0_f64; 1];
+        let rects = [0.0_f64; 4];
+        let call = |n_coords: usize, offsets: &[u32], count: usize, rotations: u32, w: f64| unsafe {
+            let mut placed = placed;
+            let mut angles = angles;
+            let mut rects = rects;
+            cutline_nest_pack(
+                coords.as_ptr(), n_coords, offsets.as_ptr(), count, 0.0, 0.0, w, 100.0, 1.0, rotations,
+                placed.as_mut_ptr(), angles.as_mut_ptr(), rects.as_mut_ptr(),
+            )
+        };
+        // u32::MAX rotations would allocate 32 GiB of angles.
+        assert_eq!(call(8, &offsets, 1, u32::MAX, 100.0), STATUS_LIMIT);
+        assert_eq!(call(8, &offsets, 1, MAX_ROTATIONS, 100.0), STATUS_OK);
+        assert_eq!(call(6, &offsets, 1, 4, 100.0), STATUS_INVALID_OFFSETS);
+        assert_eq!(call(8, &[0, 9], 1, 4, 100.0), STATUS_INVALID_OFFSETS);
+        assert_eq!(call(8, &offsets, usize::MAX, 4, 100.0), STATUS_INVALID_OFFSETS);
+        assert_eq!(call(8, &offsets, 1, 4, f64::INFINITY), STATUS_NON_FINITE);
+        assert_eq!(call(8, &offsets, 1, 4, 1e308), STATUS_OK);
     }
 }

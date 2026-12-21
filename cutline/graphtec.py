@@ -96,6 +96,15 @@ def frame(commands) -> bytes:
 
 
 _U32_TYPECODE = next((c for c in ("I", "L") if array.array(c).itemsize == 4), None)
+# Status 2 means a coordinate is not finite or does not fit in Silhouette units.
+_ENCODE_INVALID = 2
+_ENCODE_STATUS = {
+    1: "a required pointer was null",
+    2: "a coordinate is not finite or is out of range",
+    3: "a size or count overflowed",
+    4: "the input exceeds a size limit",
+    5: "the native library hit an internal error",
+}
 _native_lib_cache: ctypes.CDLL | None = None
 _native_encode_fn = None
 _native_free_fn = None
@@ -103,15 +112,10 @@ _native_free_fn = None
 
 def _native_encoder():
     global _native_lib_cache, _native_encode_fn, _native_free_fn
-    lib = _native.load()
-    if lib is None:
-        return None, None
+    lib = _native.require()
     if lib is not _native_lib_cache:
-        try:
-            encode_fn = lib.cutline_core_encode_gpgl_paths
-            free_fn = lib.cutline_core_free_buffer
-        except AttributeError:
-            return None, None
+        encode_fn = lib.cutline_core_encode_gpgl_paths
+        free_fn = lib.cutline_core_free_buffer
         encode_fn.argtypes = [
             ctypes.c_void_p,
             ctypes.c_size_t,
@@ -129,24 +133,30 @@ def _native_encoder():
     return _native_encode_fn, _native_free_fn
 
 
-def _encode_paths_native(scheduled, ox: float, oy: float) -> bytes | None:
+def _raise_unencodable(coords, ox: float, oy: float):
+    """Raise for the first value that cannot become Silhouette units."""
+    for value in (*coords, ox, oy):
+        if math.isnan(value):
+            raise ValueError("cannot convert float NaN to integer")
+        if math.isinf(value):
+            raise OverflowError("cannot convert float infinity to integer")
+    _native.raise_status("Encoding the cut paths", _ENCODE_INVALID, _ENCODE_STATUS)
+
+
+def _encode_paths(scheduled, ox: float, oy: float) -> bytes:
+    """ETX-framed M/D commands for scheduled paths, relative to (ox, oy)."""
     encode_fn, free_fn = _native_encoder()
-    if encode_fn is None or _U32_TYPECODE is None:
-        return None
     if not scheduled:
         return b""
 
     lens = array.array(_U32_TYPECODE)
     coords = array.array("d")
-    try:
-        for _, points in scheduled:
-            n = len(points)
-            if n == 0 or n > 0xFFFFFFFF:
-                return None
-            lens.append(n)
-            coords.extend(itertools.chain.from_iterable(points))
-    except (TypeError, ValueError, OverflowError):
-        return None
+    for _, points in scheduled:
+        n = len(points)
+        if n == 0 or n > 0xFFFFFFFF:
+            raise ValueError("Encoding the cut paths failed: a path has no points or too many points.")
+        lens.append(n)
+        coords.extend(itertools.chain.from_iterable(points))
 
     n_points = len(coords) // 2
     out_ptr = ctypes.c_void_p()
@@ -164,7 +174,9 @@ def _encode_paths_native(scheduled, ox: float, oy: float) -> bytes | None:
     if rc != 0:
         if out_ptr.value:
             free_fn(out_ptr, out_len)
-        return None
+        if rc == _ENCODE_INVALID:
+            _raise_unencodable(coords, ox, oy)
+        _native.raise_status("Encoding the cut paths", rc, _ENCODE_STATUS)
     if out_len.value == 0:
         if out_ptr.value:
             free_fn(out_ptr, out_len)
@@ -990,8 +1002,8 @@ class CutJob:
                           note="marks found"))
         return steps
 
-    def _path_commands(self, paths, settings: CutSettings | None = None) -> list[str]:
-        """Paths to M/D commands, shifted into mark-relative coordinates.
+    def _path_stream(self, paths, settings: CutSettings | None = None) -> bytes:
+        """ETX-framed M/D command bytes for `paths`, in mark-relative coordinates.
 
         Two shifts, in this order: subtract the registration origin, because
         the machine measures from the top-left mark; then add the standing
@@ -1001,23 +1013,8 @@ class CutJob:
         ox, oy = self.origin_mm if self.registration else (0.0, 0.0)
         dx, dy = self.plot_shift_mm
         ox, oy = ox - dx, oy - dy
-        cmds: list[str] = []
-        for _, points in toolpath.schedule(paths, settings or self.settings, (ox, oy)):
-            cmds.append(move_mm(points[0][0] - ox, points[0][1] - oy))
-            cmds.extend(draw_mm(x - ox, y - oy) for x, y in points[1:])
-        return cmds
-
-    def _path_stream(self, paths, settings: CutSettings | None = None) -> bytes:
-        """ETX-framed M/D command bytes for `paths`, using the native encoder when available."""
-        if type(self)._path_commands is _DEFAULT_PATH_COMMANDS and "_path_commands" not in self.__dict__:
-            ox, oy = self.origin_mm if self.registration else (0.0, 0.0)
-            dx, dy = self.plot_shift_mm
-            ox, oy = ox - dx, oy - dy
-            scheduled = toolpath.schedule(paths, settings or self.settings, (ox, oy))
-            encoded = _encode_paths_native(scheduled, ox, oy)
-            if encoded is not None:
-                return encoded
-        return frame(self._path_commands(paths, settings))
+        scheduled = toolpath.schedule(paths, settings or self.settings, (ox, oy))
+        return _encode_paths(scheduled, ox, oy)
 
     def _trailer_commands(self, paths) -> tuple[str, ...]:
         """Move the head to the chosen position after the cut."""
@@ -1162,6 +1159,3 @@ class CutJob:
         """Just the bytes, in order, for dumping and for verification."""
         return b"".join(s.data for s in self.plan(paths)
                         if s.kind == "write")
-
-
-_DEFAULT_PATH_COMMANDS = CutJob._path_commands

@@ -1311,7 +1311,7 @@ class ToolPathBar(Gtk.Box):
     def sync(self):
         """Put the controls where playback is."""
         playback, path = self.preview.playback, self.preview.toolpath
-        ready = bool(path and path.moves)
+        ready = bool(path and path.move_count)
         for widget in (self.play_button, self.position):
             widget.set_sensitive(ready)
         self.play_button.set_label("Pause" if playback.playing else "Play")

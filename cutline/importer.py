@@ -28,12 +28,17 @@ be silently mis-cut is detected and reported instead.
 
 from __future__ import annotations
 
+import array
+import ctypes
 import dataclasses
+import functools
 from collections import defaultdict
+from itertools import chain, islice
 import math
 import re
 import xml.etree.ElementTree as ET
 
+from . import _native
 from .geometry import MM_PER_INCH, Rect, cubic_point
 from .template import CHORD_TOLERANCE_MM, CutPath
 
@@ -49,6 +54,13 @@ INKSCAPE_MARK_IDS = ("regmark-tl", "regmark-tr", "regmark-bl", "regmark-br")
 MAX_SVG_BYTES = 50 * 1024 * 1024
 MAX_SVG_NODES = 100_000
 MAX_SVG_DEPTH = 200  # nested elements; deeper files would exhaust Python's recursion limit
+# The group pairs take about 17 times the file size in memory.
+MAX_DXF_BYTES = 20 * 1024 * 1024
+MAX_DXF_ENTITIES = MAX_SVG_NODES
+MAX_STUDIO3_BYTES = 50 * 1024 * 1024
+# Flattened points across one import, as StencilCraft's MAX_POINTS. The native
+# path parser stops at the same count (MAX_PATH_POINTS in svgpath.rs).
+MAX_IMPORT_POINTS = 1_000_000
 _UNSAFE_XML_DTD = re.compile(r"<!ENTITY\b|<!DOCTYPE\b[^>]*\[", re.IGNORECASE)
 
 
@@ -193,6 +205,7 @@ def _matmul(a, b):
 IDENTITY = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
 
 
+@functools.lru_cache(maxsize=1024)
 def parse_transform(text: str | None):
     """An SVG `transform` attribute to an affine tuple."""
     if not text:
@@ -200,6 +213,8 @@ def parse_transform(text: str | None):
     out = IDENTITY
     for name, args in _TRANSFORM_CALL.findall(text):
         nums = [float(n) for n in _NUM.findall(args)]
+        if not all(map(math.isfinite, nums)):
+            raise ImportError_(f"SVG transform {name}({args.strip()[:40]}) holds a number that is not finite.")
         if name == "translate":
             tx = nums[0] if nums else 0.0
             ty = nums[1] if len(nums) > 1 else 0.0
@@ -233,6 +248,7 @@ _TRANSFORM_ARGS = {"translate": (1, 2), "scale": (1, 2), "rotate": (1, 3),
                    "matrix": (6, 6), "skewX": (1, 1), "skewY": (1, 1)}
 
 
+@functools.lru_cache(maxsize=1024)
 def transform_is_read(text: str | None) -> bool:
     """True when parse_transform reads all of *text*: known functions with
     plain numbers in the counts SVG allows, and nothing left over."""
@@ -283,225 +299,157 @@ def _quadratic(p0, p1, p2, tolerance):
     return out
 
 
-def _arc(p0, rx, ry, rotation, large, sweep, p1, tolerance):
-    """SVG elliptical arc, by the implementation notes in the spec."""
-    if rx == 0 or ry == 0 or p0 == p1:
-        return [p1]
-    rx, ry = abs(rx), abs(ry)
-    phi = math.radians(rotation)
-    cos_p, sin_p = math.cos(phi), math.sin(phi)
-    dx2, dy2 = (p0[0] - p1[0]) / 2.0, (p0[1] - p1[1]) / 2.0
-    x1 = cos_p * dx2 + sin_p * dy2
-    y1 = -sin_p * dx2 + cos_p * dy2
-    # Scale the radii up if they cannot span the chord.
-    lam = (x1 * x1) / (rx * rx) + (y1 * y1) / (ry * ry)
-    if lam > 1:
-        s = math.sqrt(lam)
-        rx, ry = rx * s, ry * s
-    denom = rx * rx * y1 * y1 + ry * ry * x1 * x1
-    num = max(0.0, rx * rx * ry * ry - denom)
-    coef = (0 if denom == 0 else math.sqrt(num / denom))
-    if large == sweep:
-        coef = -coef
-    cx1 = coef * rx * y1 / ry
-    cy1 = -coef * ry * x1 / rx
-    cx = cos_p * cx1 - sin_p * cy1 + (p0[0] + p1[0]) / 2.0
-    cy = sin_p * cx1 + cos_p * cy1 + (p0[1] + p1[1]) / 2.0
-
-    def angle(ux, uy, vx, vy):
-        dot = ux * vx + uy * vy
-        det = ux * vy - uy * vx
-        return math.atan2(det, dot)
-
-    theta0 = angle(1, 0, (x1 - cx1) / rx, (y1 - cy1) / ry)
-    delta = angle((x1 - cx1) / rx, (y1 - cy1) / ry,
-                  (-x1 - cx1) / rx, (-y1 - cy1) / ry)
-    if not sweep and delta > 0:
-        delta -= 2 * math.pi
-    elif sweep and delta < 0:
-        delta += 2 * math.pi
-
-    n = max(2, min(400, int(math.ceil(
-        abs(delta) / (2 * math.acos(max(-1.0, min(1.0,
-            1 - tolerance / max(rx, ry))))) if max(rx, ry) > tolerance
-        else 8))))
-    out = []
-    for i in range(1, n + 1):
-        th = theta0 + delta * (i / n)
-        ex, ey = rx * math.cos(th), ry * math.sin(th)
-        out.append((cos_p * ex - sin_p * ey + cx,
-                    sin_p * ex + cos_p * ey + cy))
-    return out
-
-
 # --------------------------------------------------------------------------
 # SVG path data
 # --------------------------------------------------------------------------
 
-_PATH_SEP = re.compile(r"[\s,]*")
-_PATH_CMD = re.compile(r"[MmZzLlHhVvCcSsQqTtAa]")
+
+
+_NATIVE_SYNTAX_MESSAGES = {
+    -1: "malformed path data near offset {}",
+    -2: "malformed arc flag in path data near offset {}",
+    -3: "path data does not start with a command",
+}
+_NATIVE_TOO_MANY = -4
+_UNFLATTENABLE = "geometry holds a value that cannot be flattened"
+
+
+def _too_many_points(kind: str) -> ImportError_:
+    return ImportError_(f"The {kind} flattens to more than {MAX_IMPORT_POINTS:,} points.")
+
+
+class _PointBudget:
+    """Counts flattened points so one import cannot exhaust memory."""
+
+    def __init__(self, kind: str):
+        self.kind = kind
+        self.left = MAX_IMPORT_POINTS
+
+    def spend(self, count: int) -> None:
+        self.left -= count
+        if self.left < 0:
+            raise _too_many_points(self.kind)
+
+
+_SEPARATOR_CONTROL = re.compile("[\x1c-\x1f]")
+
+
+def _ascii_path_text(text: str) -> bytes:
+    """Path data as ASCII bytes with the same character offsets.
+
+    Unicode whitespace and decimal digits are mapped to their ASCII
+    equivalents; any other non-ASCII character becomes '?', which no path
+    grammar rule accepts.
+    """
+    if text.isascii() and _SEPARATOR_CONTROL.search(text) is None:
+        return text.encode("ascii")
+    out = []
+    for c in text:
+        if c.isascii() and not "\x1c" <= c <= "\x1f":
+            out.append(c)
+        elif c.isspace():
+            out.append(" ")
+        elif c.isdecimal():
+            out.append(str(int(c)))
+        else:
+            out.append("?")
+    return "".join(out).encode("ascii")
+
+
+_svgpath_lib = None
+
+
+def _native_svgpath():
+    """The native library with the svgpath entry points bound."""
+    lib = _native.require()
+    global _svgpath_lib
+    if lib is not _svgpath_lib:
+        dptr = ctypes.POINTER(ctypes.c_double)
+        out_ptr = ctypes.POINTER(dptr)
+        out_len = ctypes.POINTER(ctypes.c_size_t)
+        lib.cutline_svgpath_parse.argtypes = [
+            ctypes.c_char_p, ctypes.c_size_t, ctypes.c_double, out_ptr, out_len]
+        lib.cutline_svgpath_parse.restype = ctypes.c_int32
+        lib.cutline_svgpath_expand_bulges.argtypes = [
+            dptr, ctypes.c_size_t, dptr, ctypes.c_size_t, ctypes.c_int32,
+            ctypes.c_double, out_ptr, out_len]
+        lib.cutline_svgpath_expand_bulges.restype = ctypes.c_int32
+        lib.cutline_svgpath_free.argtypes = [dptr, ctypes.c_size_t]
+        lib.cutline_svgpath_free.restype = None
+        _svgpath_lib = lib
+    return lib
+
+
+def _take_buffer(lib, ptr, n):
+    """Copy a native result into a Python list and release it."""
+    try:
+        vals = array.array("d")
+        vals.frombytes(ctypes.string_at(ptr, 8 * n))
+        return vals.tolist()
+    finally:
+        lib.cutline_svgpath_free(ptr, n)
 
 
 def parse_path_d(d: str, tolerance: float = CHORD_TOLERANCE_MM):
     """SVG path data to a list of (points, closed) subpaths in user units."""
-    text = d or ""
-    length = len(text)
-    pos = 0
-
+    lib = _native_svgpath()
+    data = _ascii_path_text(d or "")
+    ptr = ctypes.POINTER(ctypes.c_double)()
+    n = ctypes.c_size_t()
+    status = lib.cutline_svgpath_parse(data, len(data), float(tolerance),
+                                       ctypes.byref(ptr), ctypes.byref(n))
+    if status != 1:
+        if status == _NATIVE_TOO_MANY:
+            raise _too_many_points("SVG")
+        if status in _NATIVE_SYNTAX_MESSAGES:
+            raise ImportError_(_NATIVE_SYNTAX_MESSAGES[status].format(n.value))
+        raise ImportError_(_UNFLATTENABLE)
+    vals = _take_buffer(lib, ptr, n.value)
     subpaths = []
-    pts: list[tuple[float, float]] = []
-    closed = False
-    cur = (0.0, 0.0)
-    start = (0.0, 0.0)
-    prev_cubic = None
-    prev_quad = None
-    op = None
-
-    def flush():
-        nonlocal pts, closed
-        if closed and len(pts) > 1 and math.dist(pts[0], pts[-1]) < 1e-9:
-            pts.pop()
-        if len(pts) > 1 and any(math.dist(a, b) > 1e-9 for a, b in zip(pts, pts[1:])):
-            subpaths.append((pts, closed))
-        pts = []
-        closed = False
-
-    def skip_sep():
-        nonlocal pos
-        pos = _PATH_SEP.match(text, pos).end()
-
-    def take(n):
-        nonlocal pos
-        vals = []
-        for _ in range(n):
-            skip_sep()
-            m = _NUM.match(text, pos)
-            if not m:
-                raise ImportError_(f"malformed path data near offset {pos}")
-            pos = m.end()
-            vals.append(float(m.group(0)))
-        return vals
-
-    def take_flag():
-        nonlocal pos
-        skip_sep()
-        if pos >= length or text[pos] not in "01":
-            raise ImportError_(f"malformed arc flag in path data near offset {pos}")
-        flag = text[pos] == "1"
-        pos += 1
-        return flag
-
-    while True:
-        skip_sep()
-        if pos >= length:
-            break
-        if _PATH_CMD.match(text, pos):
-            op = text[pos]
-            pos += 1
-            if op in "Zz":
-                if pts:
-                    closed = True
-                    flush()
-                cur = start
-                prev_cubic = prev_quad = None
-                continue
-        elif op is None:
-            raise ImportError_("path data does not start with a command")
-        elif op in "Mm":
-            op = "L" if op == "M" else "l"
-        elif op in "Zz":
-            raise ImportError_(f"malformed path data near offset {pos}")
-        rel = op.islower()
-        up = op.upper()
-        if up != "M" and not pts:
-            pts = [cur]
-
-        if up == "M":
-            x, y = take(2)
-            cur = (cur[0] + x, cur[1] + y) if rel else (x, y)
-            flush()
-            pts = [cur]
-            start = cur
-            prev_cubic = prev_quad = None
-        elif up == "L":
-            x, y = take(2)
-            cur = (cur[0] + x, cur[1] + y) if rel else (x, y)
-            pts.append(cur)
-            prev_cubic = prev_quad = None
-        elif up == "H":
-            (x,) = take(1)
-            cur = (cur[0] + x, cur[1]) if rel else (x, cur[1])
-            pts.append(cur)
-            prev_cubic = prev_quad = None
-        elif up == "V":
-            (y,) = take(1)
-            cur = (cur[0], cur[1] + y) if rel else (cur[0], y)
-            pts.append(cur)
-            prev_cubic = prev_quad = None
-        elif up == "C":
-            x1, y1, x2, y2, x, y = take(6)
-            if rel:
-                x1, y1 = cur[0] + x1, cur[1] + y1
-                x2, y2 = cur[0] + x2, cur[1] + y2
-                x, y = cur[0] + x, cur[1] + y
-            pts += _cubic(cur, (x1, y1), (x2, y2), (x, y), tolerance)
-            prev_cubic = (x2, y2)
-            prev_quad = None
-            cur = (x, y)
-        elif up == "S":
-            x2, y2, x, y = take(4)
-            if rel:
-                x2, y2 = cur[0] + x2, cur[1] + y2
-                x, y = cur[0] + x, cur[1] + y
-            c1 = (2 * cur[0] - prev_cubic[0], 2 * cur[1] - prev_cubic[1]) \
-                if prev_cubic else cur
-            pts += _cubic(cur, c1, (x2, y2), (x, y), tolerance)
-            prev_cubic = (x2, y2)
-            prev_quad = None
-            cur = (x, y)
-        elif up == "Q":
-            x1, y1, x, y = take(4)
-            if rel:
-                x1, y1 = cur[0] + x1, cur[1] + y1
-                x, y = cur[0] + x, cur[1] + y
-            pts += _quadratic(cur, (x1, y1), (x, y), tolerance)
-            prev_quad = (x1, y1)
-            prev_cubic = None
-            cur = (x, y)
-        elif up == "T":
-            x, y = take(2)
-            if rel:
-                x, y = cur[0] + x, cur[1] + y
-            c = (2 * cur[0] - prev_quad[0], 2 * cur[1] - prev_quad[1]) \
-                if prev_quad else cur
-            pts += _quadratic(cur, c, (x, y), tolerance)
-            prev_quad = c
-            prev_cubic = None
-            cur = (x, y)
-        elif up == "A":
-            rx, ry, rot = take(3)
-            large = take_flag()
-            sweep = take_flag()
-            x, y = take(2)
-            if rel:
-                x, y = cur[0] + x, cur[1] + y
-            pts += _arc(cur, rx, ry, rot, large, sweep, (x, y), tolerance)
-            cur = (x, y)
-            prev_cubic = prev_quad = None
-        else:
-            raise ImportError_(f"unsupported path command {op!r}")
-        if not pts:
-            pts = [cur]
-    flush()
+    pos = 1
+    for _ in range(int(vals[0])):
+        closed = vals[pos] != 0.0
+        count = int(vals[pos + 1])
+        pos += 2
+        chunk = iter(vals[pos:pos + 2 * count])
+        subpaths.append((list(zip(chunk, chunk)), closed))
+        pos += 2 * count
     return subpaths
+
+
+def _expand_bulges(pts, bulges, closed, tolerance):
+    """Polyline vertices and DXF bulge values to flattened points."""
+    lib = _native_svgpath()
+    flat = array.array("d", [c for p in pts for c in p])
+    bul = array.array("d", bulges)
+    dptr = ctypes.POINTER(ctypes.c_double)
+    pbuf = (ctypes.c_double * max(len(flat), 1)).from_buffer(flat) if len(flat) else None
+    bbuf = (ctypes.c_double * len(bul)).from_buffer(bul) if len(bul) else None
+    ptr = dptr()
+    n = ctypes.c_size_t()
+    status = lib.cutline_svgpath_expand_bulges(
+        pbuf, len(pts), bbuf, len(bul), 1 if closed else 0, float(tolerance),
+        ctypes.byref(ptr), ctypes.byref(n))
+    if status == _NATIVE_TOO_MANY:
+        raise _too_many_points("DXF")
+    if status != 1:
+        raise ImportError_(_UNFLATTENABLE)
+    vals = _take_buffer(lib, ptr, n.value)
+    it = iter(vals)
+    return list(zip(it, it))
 
 
 # --------------------------------------------------------------------------
 # SVG document
 # --------------------------------------------------------------------------
 
+@functools.lru_cache(maxsize=256)
+def _tag_name(tag: str) -> str:
+    return tag.split("}")[-1] if "}" in tag else tag
+
+
 def _tag(el) -> str:
-    return el.tag.split("}")[-1] if "}" in el.tag else el.tag
+    return _tag_name(el.tag)
 
 
 # SVG 1.1 / CSS Color Module Level 3 named colors plus paint keywords.
@@ -558,6 +506,7 @@ _NAMED = {
     "whitesmoke": "#f5f5f5", "yellow": "#ffff00", "yellowgreen": "#9acd32",
 }
 
+_HEX_DIGITS = re.compile(r"[0-9a-f]+")
 _RGB_CHAN = r"([-+]?(?:\d*\.\d+|\d+\.?)(?:%)?)"
 _RGB_RE = re.compile(
     rf"rgba?\(\s*{_RGB_CHAN}\s*[,\s]\s*{_RGB_CHAN}\s*[,\s]\s*{_RGB_CHAN}"
@@ -573,6 +522,7 @@ def _rgb_byte(token: str) -> int:
     return max(0, min(255, val))
 
 
+@functools.lru_cache(maxsize=1024)
 def normalize_color(value: str | None) -> str:
     """A stroke value to a comparable lower-case hex string.
 
@@ -587,7 +537,7 @@ def normalize_color(value: str | None) -> str:
     v = _NAMED.get(v, v)
     if v.startswith("#"):
         h = v[1:]
-        if re.fullmatch(r"[0-9a-f]+", h):
+        if _HEX_DIGITS.fullmatch(h):
             if len(h) == 3:
                 return "#" + "".join(c * 2 for c in h)
             if len(h) == 4:
@@ -607,12 +557,15 @@ def normalize_color(value: str | None) -> str:
     return v
 
 
+_USER_LENGTH = re.compile(r"(" + _NUM.pattern + r")\s*([a-z%]*)", re.I)
+
+
 def _user_length(value: str | None, default: float = 0.0, *, ref: float | None = None) -> float:
     """An SVG shape length attribute to user units."""
     if value is None or not value.strip():
         return default
     raw = value.strip()
-    m = re.fullmatch(r"(" + _NUM.pattern + r")\s*([a-z%]*)", raw, re.I)
+    m = _USER_LENGTH.fullmatch(raw)
     if not m:
         raise ImportError_(f"Unsupported SVG length {raw!r}.")
     number = float(m.group(1))
@@ -659,7 +612,10 @@ def _shape_subpaths(el, tolerance, viewport: tuple[float | None, float | None] =
             return []
         return [([p0, p1], False)]
     if name in ("polyline", "polygon"):
-        nums = [float(n) for n in _NUM.findall(el.get("points", ""))]
+        found = _NUM.finditer(el.get("points", ""))
+        nums = [float(m[0]) for m in islice(found, 2 * MAX_IMPORT_POINTS + 2)]
+        if len(nums) > 2 * MAX_IMPORT_POINTS + 1:
+            raise _too_many_points("SVG")
         pts = list(zip(nums[0::2], nums[1::2]))
         closed = name == "polygon"
         if closed and len(pts) > 1 and math.dist(pts[0], pts[-1]) < 1e-9:
@@ -728,16 +684,16 @@ def _layer_captions(root):
     """Disambiguate identically named layers under the same parent."""
     siblings = defaultdict(list)
 
-    def collect(element, parent=None):
+    # Iterative, in document order: nesting depth is not limited here.
+    stack = [(root, None)]
+    while stack:
+        element, parent = stack.pop()
         label = element.get(INKSCAPE_LABEL)
         if _tag(element) == "g" and (label or element.get(INKSCAPE_GROUPMODE) == "layer"):
             name = label or element.get("id", "Layer")
             siblings[parent, name].append(element)
             parent = element
-        for child in element:
-            collect(child, parent)
-
-    collect(root)
+        stack.extend((child, parent) for child in reversed(element))
     captions = {}
     for (_parent, name), layers in siblings.items():
         for index, element in enumerate(layers, 1):
@@ -889,6 +845,9 @@ def load_svg(path, tolerance: float = CHORD_TOLERANCE_MM, *,
         root = ET.fromstring(raw)
     except ET.ParseError as exc:
         raise ImportError_(f"not a readable SVG: {exc}") from None
+    except (LookupError, ValueError):
+        # An unknown or multi-byte encoding in the XML declaration.
+        raise ImportError_("not a readable SVG: the XML declaration names an unsupported encoding") from None
     if _tag(root) != "svg":
         raise ImportError_("the root element is not <svg>")
 
@@ -983,6 +942,7 @@ def load_svg(path, tolerance: float = CHORD_TOLERANCE_MM, *,
         note += f"; Inkscape page {page} of {len(pages)}"
 
     paths: list[CutPath] = []
+    budget = _PointBudget("SVG")
     warnings: list[str] = []
     seen_unsupported: set[str] = set()
     css_rules, unsupported_css = _parse_css_rules(root)
@@ -1152,7 +1112,9 @@ def load_svg(path, tolerance: float = CHORD_TOLERANCE_MM, *,
                     if visibility == "visible" else ())
         element = len(paths)        # one element's subpaths are one object: an inner one is its hole
         for sub, closed in subpaths:
-            pts = tuple(apply(mat, x, y) for x, y in sub)
+            budget.spend(len(sub))
+            ma, mb, mc, md, me, mf = mat
+            pts = tuple([(ma * x + mc * y + me, mb * x + md * y + mf) for x, y in sub])
             if len(pts) > 1:
                 if selected_bounds is not None:
                     x_min, y_min = map(min, zip(*pts))
@@ -1215,7 +1177,7 @@ def load_svg(path, tolerance: float = CHORD_TOLERANCE_MM, *,
             "from attributes and simple style rules only")
     if not paths:
         raise ImportError_("no cuttable geometry found in this SVG")
-    if not all(math.isfinite(v) for path in paths for point in path.points for v in point):
+    if not all(all(map(math.isfinite, chain.from_iterable(path.points))) for path in paths):
         raise ImportError_("the SVG has coordinates that are not finite numbers")
 
     return Imported(tuple(paths), w_mm or 0.0, h_mm or 0.0, str(path), note,
@@ -1229,37 +1191,10 @@ def load_svg(path, tolerance: float = CHORD_TOLERANCE_MM, *,
 
 def _dxf_pairs(text: str):
     lines = text.splitlines()
-    for i in range(0, len(lines) - 1, 2):
-        code = lines[i].strip()
-        if not code.lstrip("-").isdigit():
-            continue
-        yield int(code), lines[i + 1].strip()
-
-
-def _bulge_arc(p0, p1, bulge, tolerance):
-    """A DXF bulge segment to points, excluding the start."""
-    if not bulge:
-        return [p1]
-    chord = math.dist(p0, p1)
-    if chord == 0:
-        return [p1]
-    theta = 4 * math.atan(bulge)
-    radius = chord / (2 * math.sin(abs(theta) / 2))
-    n = max(2, min(200, int(math.ceil(
-        abs(theta) / (2 * math.acos(max(-1.0, min(1.0,
-            1 - tolerance / radius))))))))
-    # Center: perpendicular offset from the chord midpoint.
-    mx, my = (p0[0] + p1[0]) / 2, (p0[1] + p1[1]) / 2
-    dx, dy = p1[0] - p0[0], p1[1] - p0[1]
-    h = radius * math.cos(theta / 2)
-    cx = mx - h * dy / chord
-    cy = my + h * dx / chord
-    a0 = math.atan2(p0[1] - cy, p0[0] - cx)
-    out = []
-    for i in range(1, n + 1):
-        a = a0 + theta * (i / n)
-        out.append((cx + radius * math.cos(a), cy + radius * math.sin(a)))
-    return out
+    for code, value in zip(lines[0::2], lines[1::2]):
+        code = code.strip()
+        if code.lstrip("-").isdigit():
+            yield int(code), value.strip()
 
 
 # $INSUNITS length codes from the DXF header reference, in millimeters.
@@ -1273,9 +1208,20 @@ _DXF_UNITS = {
 
 def _dxf_number(code, value) -> float:
     try:
-        return float(value)
+        number = float(value)
     except ValueError:
         raise ImportError_(f"group {code} holds {value!r}, which is not a number") from None
+    if not math.isfinite(number):
+        raise ImportError_(f"group {code} holds {value!r}, which is not a finite number")
+    return number
+
+
+def _arc_steps(sweep, radius, tolerance, least):
+    """Chord count for an arc: within the chord tolerance, from least to 400."""
+    half = math.acos(max(-1.0, min(1.0, 1 - tolerance / radius)))
+    if half <= 0:
+        return 400   # a radius so large that no chord count meets the tolerance
+    return max(least, min(400, int(math.ceil(min(sweep / (2 * half), 400.0)))))
 
 
 def load_dxf(path, tolerance: float = CHORD_TOLERANCE_MM) -> Imported:
@@ -1287,9 +1233,10 @@ def load_dxf(path, tolerance: float = CHORD_TOLERANCE_MM) -> Imported:
     when present and millimeters assumed otherwise; the assumption is
     reported rather than hidden.
     """
-    text = _read_text(path)
+    text = _read_text(path, MAX_DXF_BYTES, "DXF")
     pairs = list(_dxf_pairs(text))
-    if not any(v == "ENTITIES" for _c, v in pairs):
+    del text
+    if not any(c == 2 and v == "ENTITIES" for c, v in pairs):
         raise ImportError_("no ENTITIES section; not a DXF we can read")
 
     units = None
@@ -1314,6 +1261,7 @@ def load_dxf(path, tolerance: float = CHORD_TOLERANCE_MM) -> Imported:
     start = next(i for i, (c, v) in enumerate(pairs)
                  if c == 2 and v == "ENTITIES")
     paths: list[CutPath] = []
+    budget = _PointBudget("DXF")
     warnings: list[str] = []
     entity = None
     data: dict[int, list[str]] = {}
@@ -1322,6 +1270,7 @@ def load_dxf(path, tolerance: float = CHORD_TOLERANCE_MM) -> Imported:
     poly_closed = False
     in_polyline = False
     seen_other: set[str] = set()
+    entities = 0
 
     def num(code, default=0.0, which=0):
         vals = data.get(code)
@@ -1344,9 +1293,7 @@ def load_dxf(path, tolerance: float = CHORD_TOLERANCE_MM) -> Imported:
         elif entity == "CIRCLE":
             cx, cy, r = num(10), num(20), num(40)
             if r > 0:
-                n = max(8, min(400, int(math.ceil(
-                    math.pi / math.acos(max(-1.0, min(1.0,
-                        1 - tolerance / r)))))))
+                n = _arc_steps(2 * math.pi, r, tolerance, 8)
                 paths.append(CutPath(tuple(
                     (cx + r * math.cos(2 * math.pi * i / n),
                      cy + r * math.sin(2 * math.pi * i / n))
@@ -1357,9 +1304,7 @@ def load_dxf(path, tolerance: float = CHORD_TOLERANCE_MM) -> Imported:
             if a1 <= a0:
                 a1 += 2 * math.pi
             if r > 0:
-                n = max(2, min(400, int(math.ceil(
-                    (a1 - a0) / (2 * math.acos(max(-1.0, min(1.0,
-                        1 - tolerance / r))))))))
+                n = _arc_steps(a1 - a0, r, tolerance, 2)
                 paths.append(CutPath(tuple(
                     (cx + r * math.cos(a0 + (a1 - a0) * i / n),
                      cy + r * math.sin(a0 + (a1 - a0) * i / n))
@@ -1393,6 +1338,7 @@ def load_dxf(path, tolerance: float = CHORD_TOLERANCE_MM) -> Imported:
         elif entity in ("SPLINE", "ELLIPSE", "TEXT", "MTEXT", "INSERT"):
             seen_other.add(entity)
         if len(paths) > first:
+            budget.spend(sum(len(path.points) for path in paths[first:]))
             layer = data.get(8, ["0"])[0]
             true_color = color_num(420, -1)
             aci_value = color_num(62, 256)
@@ -1401,8 +1347,9 @@ def load_dxf(path, tolerance: float = CHORD_TOLERANCE_MM) -> Imported:
                        5: "#0000ff", 6: "#ff00ff"}
             color = (f"#{int(true_color):06x}" if 0 <= true_color <= 0xffffff
                       else primary.get(aci, f"aci {aci}" if 0 < aci < 256 else ""))
-            paths[first:] = [dataclasses.replace(
-                path, layer=(layer,), label=f"{path.label}|{color}" if color else path.label)
+            paths[first:] = [CutPath(
+                path.points, path.closed, f"{path.label}|{color}" if color else path.label,
+                path.fill, (layer,), path.shape, path.kerf)
                 for path in paths[first:]]
         entity, data, ordered, verts, poly_closed, in_polyline = None, {}, [], [], False, False
 
@@ -1431,6 +1378,9 @@ def load_dxf(path, tolerance: float = CHORD_TOLERANCE_MM) -> Imported:
                 finish()
             if value == "ENDSEC":
                 break
+            entities += 1
+            if entities > MAX_DXF_ENTITIES:
+                raise ImportError_(f"The DXF has more than {MAX_DXF_ENTITIES:,} entities.")
             entity = value
             data, ordered = {}, []
             if value == "POLYLINE":
@@ -1469,9 +1419,11 @@ def load_dxf(path, tolerance: float = CHORD_TOLERANCE_MM) -> Imported:
             for c2, v2 in pairs[i + 1:i + 6]:
                 if c2 == 20:
                     try:
-                        top = max(top, float(v2))
+                        extent = float(v2)
                     except ValueError:
-                        pass
+                        extent = math.nan
+                    if math.isfinite(extent):
+                        top = max(top, extent)
                     break
             break
     else:
@@ -1480,42 +1432,39 @@ def load_dxf(path, tolerance: float = CHORD_TOLERANCE_MM) -> Imported:
             "drawing is positioned from its own extent; check the placement "
             "against the marks before cutting")
     flipped = tuple(
-        dataclasses.replace(p, points=tuple((x * scale, (top - y) * scale) for x, y in p.points))
+        CutPath(tuple([(x * scale, (top - y) * scale) for x, y in p.points]),
+                p.closed, p.label, p.fill, p.layer, p.shape, p.kerf)
         for p in paths)
     xs = [x for p in flipped for x, _y in p.points]
     ys2 = [y for p in flipped for _x, y in p.points]
+    if not all(map(math.isfinite, xs)) or not all(map(math.isfinite, ys2)):
+        raise ImportError_("the DXF has coordinates that are not finite numbers")
     return Imported(flipped, max(xs) - min(xs), max(ys2) - min(ys2),
                     str(path), note + "; y flipped to top-left origin",
                     warnings)
 
 
-def _expand_bulges(pts, bulges, closed, tolerance):
-    out = [pts[0]]
-    pairs = list(zip(pts, pts[1:]))
-    if closed:
-        pairs.append((pts[-1], pts[0]))
-    for idx, (a, b) in enumerate(pairs):
-        bulge = bulges[idx] if idx < len(bulges) else 0.0
-        out.extend(_bulge_arc(a, b, bulge, tolerance))
-    if closed and len(out) > 1 and math.dist(out[0], out[-1]) < 1e-9:
-        out.pop()
-    return out
-
-
-def _read_text(path) -> str:
-    with open(path, "r", encoding="utf-8", errors="replace") as fh:
-        return fh.read()
+def _read_text(path, limit: int, kind: str) -> str:
+    with open(path, "rb") as fh:
+        raw = fh.read(limit + 1)
+    if len(raw) > limit:
+        raise ImportError_(f"{kind} file exceeds the {limit // (1024 * 1024)} MiB size limit.")
+    return raw.decode("utf-8", errors="replace")
 
 
 def load_studio3(path, tolerance: float = CHORD_TOLERANCE_MM, data: bytes | None = None) -> Imported:
     """Import the stored vectors, including closed paths and cubic curves.
     `data` is the document when it comes from inside another file (a .2mf)."""
-    from pathlib import Path
     from . import studio3, studio3_paths
 
-    data = Path(path).read_bytes() if data is None else data
+    if data is None:
+        with open(path, "rb") as stream:
+            data = stream.read(MAX_STUDIO3_BYTES + 1)
+    if len(data) > MAX_STUDIO3_BYTES:
+        raise ImportError_(f"Studio3 file exceeds the {MAX_STUDIO3_BYTES // (1024 * 1024)} MiB size limit.")
     try:
-        page, outlines = studio3_paths.load_vectors(data)
+        shapes = studio3_paths.scan_shapes(data)
+        page, outlines = studio3_paths.load_vectors(data, shapes)
     except studio3.Studio3Error as exc:
         raise ImportError_(str(exc)) from exc
     marks = mark_error = None
@@ -1535,6 +1484,7 @@ def load_studio3(path, tolerance: float = CHORD_TOLERANCE_MM, data: bytes | None
         return (x + handle[0], y + handle[1]) if handle else vertex.point
 
     paths = []
+    budget = _PointBudget("Studio3 document")
     for outline in outlines:
         vertices = outline.vertices
         points = [vertices[0].point]
@@ -1543,15 +1493,18 @@ def load_studio3(path, tolerance: float = CHORD_TOLERANCE_MM, data: bytes | None
             if start.outgoing or end.incoming:
                 points.extend(_cubic(start.point, control(start, start.outgoing),
                                      control(end, end.incoming), end.point, tolerance))
+                if len(points) > budget.left:
+                    budget.spend(len(points))
             else:
                 points.append(end.point)
+        budget.spend(len(points))
         if outline.closed:
             points.pop()
         if len(set(points)) >= 2:
             name = outline.name.replace("|", "/") or f"Path {len(paths) + 1}"
             paths.append(CutPath(tuple(points), outline.closed,
                                  f"{name}|{outline.stroke}" if outline.stroke else name, fill=outline.fill))
-    images = studio3_paths.load_images(data)
+    images = studio3_paths.load_images(data, shapes)
     if not paths and not images:
         raise ImportError_("The Studio3 document has no usable vector paths.")
     warnings = ["Studio3 imports stored outlines. Verify which lines should cut. "

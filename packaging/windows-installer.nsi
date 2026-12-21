@@ -36,8 +36,8 @@ VIAddVersionKey "LegalCopyright" "${APP_PUBLISHER}"
 !define MUI_ABORTWARNING
 !define MUI_COMPONENTSPAGE_SMALLDESC
 
-!define MUI_LICENSEPAGE_TEXT_TOP "Cutline is free software licensed under the GNU General Public License, version 3 (GPLv3). Review the license terms before installing."
-!define MUI_LICENSEPAGE_TEXT_BOTTOM "If you accept the terms of the GPLv3 license agreement, click I Agree to continue."
+!define MUI_LICENSEPAGE_TEXT_TOP "Cutline is free software licensed under the MIT License. Review the license terms before installing."
+!define MUI_LICENSEPAGE_TEXT_BOTTOM "If you accept the terms of the MIT License, click I Agree to continue."
 
 !define MUI_FINISHPAGE_RUN "$INSTDIR\app\pythonw.exe"
 !define MUI_FINISHPAGE_RUN_PARAMETERS "$\"$INSTDIR\app\launcher.py$\""

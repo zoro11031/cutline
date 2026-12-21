@@ -108,8 +108,10 @@ own projects. It's a hobby project, and I'm sharing it so others can use it too.
    [upstream's releases](https://github.com/zoro11031/cutline/releases).
 2. On Linux, the RPM installs the USB rules for you. For other packages,
    choose **Help → USB Access…**. Unplug the cutter and plug it in again.
-3. Follow [Cut a sheet of cards](docs/manual.md#6-cut-a-sheet-of-cards) in
-   the manual.
+3. Open **Help → Setup Guide** inside Cutline for a guided first cut, or
+   follow [Print & Cut a sheet of cards](docs/manual.md#6-print--cut-a-sheet-of-cards)
+   in the manual.
+
 
 On Windows, run the first update-enabled Setup over your existing installation.
 Setup over an upstream installation keeps its settings, and from then on
@@ -117,9 +119,10 @@ updates come from this fork's releases.
 For later updates, choose **Help → Check for Updates…** in Cutline. Download
 the update, then choose **Quit and Run Setup** when you are ready to install.
 
-The [manual](docs/manual.md) covers the common tasks step by step, and the
-[reference](docs/reference.md) lists every menu and setting. Inside Cutline,
-**Help → Setup Guide** walks through a first cut.
+- [Manual](docs/manual.md): installation, connecting a cutter, cutting cards,
+  material settings, design, calibration, and troubleshooting.
+- [Reference](docs/reference.md): every menu, panel, setting, command-line
+  option, and supported file type.
 
 ## Cutter support
 
@@ -145,4 +148,4 @@ Cutline's icons are those of the ArtCraft Craft apps: VectorCraft's own icons
 keeps both licences. Cutline is not affiliated with ArtCraft.
 
 Cutline is an independent project, unaffiliated with Silhouette America.
-It's licensed under the [GNU GPL v3](LICENSE).
+It's licensed under the [MIT License](LICENSE).

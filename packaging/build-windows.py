@@ -188,6 +188,10 @@ def build(cache, output, payload_only=False, debug=False):
                 wheel.extractall(app / "Lib/site-packages", filter(runtime_member, wheel.namelist()))
         for archive in archives:
             unpack_native(archive, app / "native")
+        if not (ROOT / "cutline/cutline_core.dll").is_file():
+            raise SystemExit("cutline/cutline_core.dll is missing. Build it on Windows with "
+                             "cargo build --release --manifest-path rust/cutline_core/Cargo.toml "
+                             "and copy it into cutline/.")
         shutil.copytree(ROOT / "cutline", app / "cutline", ignore=shutil.ignore_patterns("__pycache__"))
         shutil.copy2(ROOT / "packaging/windows-launcher.py", app / "launcher.py")
         shutil.copy2(ROOT / "LICENSE", app / "LICENSE")

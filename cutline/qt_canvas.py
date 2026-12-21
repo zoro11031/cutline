@@ -816,7 +816,7 @@ class ToolPathBar(QWidget):
     def sync(self):
         """Put the controls where playback is."""
         playback, path = self.preview.playback, self.preview.toolpath
-        ready = bool(path and path.moves)
+        ready = bool(path and path.move_count)
         for widget in (self.play_button, self.position):
             widget.setEnabled(ready)
         self.play_button.setText("Pause" if playback.playing else "Play")

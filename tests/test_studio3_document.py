@@ -410,3 +410,13 @@ class TestTemplateChecks(unittest.TestCase):
             path.write_bytes(bytes(data))
             with self.assertRaisesRegex(Studio3Error, "root object"):
                 sd._Template(path)
+
+
+class BatchedGeometry(unittest.TestCase):
+    def test_fast_geometry_matches_per_value(self):
+        from cutline import studio3_document as doc
+        from cutline.studio3_paths import Outline, Vertex
+        shape = (Outline("Path", True, (Vertex((1.5, 2.5), (0.25, -1.0), None), Vertex((3.0, 0.0), None, (2.0, 1.0)),
+                                        Vertex((4.0, 5.5), (1.0, 1.0), (-1.0, 0.5)))),
+                 Outline("Path", False, (Vertex((0.0, 0.0), None, None), Vertex((9.0, 8.0), None, None))))
+        self.assertEqual(doc._local_geometry_fast(shape), doc._local_geometry_slow(shape))

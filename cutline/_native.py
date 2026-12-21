@@ -6,8 +6,18 @@ import ctypes
 import os
 import sys
 from pathlib import Path
+from typing import NoReturn
 
-ABI_VERSION = 1
+ABI_VERSION = 2
+
+# Status codes of the raster, sheet, PixScan and trace entry points. The other
+# modules number their codes differently; each caller keeps its own table.
+NEGATIVE_STATUS_MESSAGES = {
+    -1: "the input was invalid",
+    -2: "a size or count overflowed",
+    -3: "the input exceeds a size limit",
+    -4: "the native library hit an internal error",
+}
 
 _UNSET = object()
 _cached_lib: ctypes.CDLL | None | object = _UNSET
@@ -49,11 +59,15 @@ def _try_load(path: Path) -> ctypes.CDLL | None:
         return None
 
 
-def load() -> ctypes.CDLL | None:
-    """Return the loaded `cutline_core` CDLL handle, or None if unavailable."""
-    if os.environ.get("CUTLINE_DISABLE_NATIVE", "").strip().lower() in ("1", "true", "yes"):
-        return None
+MISSING_MESSAGE = ("The cutline_core library is missing or does not match this version of Cutline. "
+                   "In a source checkout, build it with tools/build-native.sh.")
 
+
+class NativeMissing(RuntimeError):
+    """The required `cutline_core` library could not be loaded."""
+
+
+def _find() -> ctypes.CDLL | None:
     global _cached_lib
     if _cached_lib is not _UNSET:
         return _cached_lib  # type: ignore[return-value]
@@ -66,6 +80,35 @@ def load() -> ctypes.CDLL | None:
 
     _cached_lib = None
     return None
+
+
+def require() -> ctypes.CDLL:
+    """Return the loaded `cutline_core` CDLL handle, or raise NativeMissing."""
+    lib = _find()
+    if lib is None:
+        raise NativeMissing(MISSING_MESSAGE)
+    return lib
+
+
+def load() -> ctypes.CDLL | None:
+    """Return the `cutline_core` handle, or None if it is unavailable.
+
+    Only stream verification still has a Python path; CUTLINE_DISABLE_NATIVE=1
+    selects it. Everything else calls require().
+    """
+    if os.environ.get("CUTLINE_DISABLE_NATIVE", "").strip().lower() in ("1", "true", "yes"):
+        return None
+    return _find()
+
+
+def raise_status(what: str, status: int, messages: dict[int, str]) -> NoReturn:
+    """Raise ValueError for a failed native call.
+
+    `what` names the operation, `messages` maps the entry point's status codes
+    to a short description.
+    """
+    detail = messages.get(status, "the native library returned an unknown status")
+    raise ValueError(f"{what} failed: {detail} (status {status}).")
 
 
 def available() -> bool:

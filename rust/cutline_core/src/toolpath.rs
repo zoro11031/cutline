@@ -21,6 +21,8 @@ pub const STATUS_NULL_PTR: i32 = 1;
 pub const STATUS_INVALID_MODE: i32 = 2;
 pub const STATUS_INVALID_OFFSETS: i32 = 3;
 pub const STATUS_NON_FINITE: i32 = 4;
+/// A panic was caught at the C boundary.
+pub const STATUS_INTERNAL: i32 = 5;
 
 const TOUCH_EPS: f64 = 1e-9;
 const TURNS: i64 = 2_000_000;
@@ -559,12 +561,23 @@ fn order_paths_impl(
 
 unsafe fn parse_inputs<'a>(
     coords: *const f64,
+    n_coords: usize,
     offsets: *const u32,
     closed: *const u8,
     path_count: usize,
 ) -> Result<(Vec<Point>, &'a [u32], &'a [u8]), i32> {
     if coords.is_null() || offsets.is_null() || closed.is_null() {
         return Err(STATUS_NULL_PTR);
+    }
+    // Offsets are u32 and strictly increasing from 0, so a valid count fits in
+    // u32. This also keeps `path_count + 1` from wrapping.
+    if path_count > u32::MAX as usize {
+        return Err(STATUS_INVALID_OFFSETS);
+    }
+    // Offsets are u32 and strictly increasing from 0, so a valid count fits in
+    // u32. This also keeps `path_count + 1` from wrapping.
+    if path_count > u32::MAX as usize {
+        return Err(STATUS_INVALID_OFFSETS);
     }
 
     let offsets_slice = unsafe { slice::from_raw_parts(offsets, path_count + 1) };
@@ -580,6 +593,11 @@ unsafe fn parse_inputs<'a>(
     }
 
     let total_points = offsets_slice[path_count] as usize;
+    // The offsets must describe exactly the coordinates passed in; a last
+    // offset past `n_coords / 2` would read beyond the caller's buffer.
+    if total_points.checked_mul(2) != Some(n_coords) {
+        return Err(STATUS_INVALID_OFFSETS);
+    }
     let raw_coords = unsafe { slice::from_raw_parts(coords, total_points * 2) };
     let mut points = Vec::with_capacity(total_points);
     for pair in raw_coords.chunks_exact(2) {
@@ -603,33 +621,37 @@ unsafe fn parse_inputs<'a>(
 ///
 /// When `path_count > 0`, `offsets` must be valid for `path_count + 1` elements,
 /// `closed` and `out_depths` must be valid for `path_count` elements, and `coords`
-/// must be valid for `2 * offsets[path_count]` elements.
+/// must be valid for `n_coords` elements. A mismatch with `2 * offsets[path_count]`
+/// returns `STATUS_INVALID_OFFSETS`.
 #[no_mangle]
 pub unsafe extern "C" fn cutline_core_interior_depths(
     coords: *const f64,
+    n_coords: usize,
     offsets: *const u32,
     closed: *const u8,
     path_count: usize,
     out_depths: *mut u32,
 ) -> i32 {
-    if path_count == 0 {
-        return STATUS_OK;
-    }
-    if out_depths.is_null() {
-        return STATUS_NULL_PTR;
-    }
+    crate::ffi_guard(STATUS_INTERNAL, || {
+        if path_count == 0 {
+            return STATUS_OK;
+        }
+        if out_depths.is_null() {
+            return STATUS_NULL_PTR;
+        }
 
-    let (points, offsets_slice, closed_slice) =
-        match unsafe { parse_inputs(coords, offsets, closed, path_count) } {
-            Ok(parsed) => parsed,
-            Err(code) => return code,
-        };
+        let (points, offsets_slice, closed_slice) =
+            match unsafe { parse_inputs(coords, n_coords, offsets, closed, path_count) } {
+                Ok(parsed) => parsed,
+                Err(code) => return code,
+            };
 
-    let contours = build_contours(&points, offsets_slice, closed_slice);
-    let depths = compute_interior_depths(&contours);
-    let out_slice = unsafe { slice::from_raw_parts_mut(out_depths, path_count) };
-    out_slice.copy_from_slice(&depths);
-    STATUS_OK
+        let contours = build_contours(&points, offsets_slice, closed_slice);
+        let depths = compute_interior_depths(&contours);
+        let out_slice = unsafe { slice::from_raw_parts_mut(out_depths, path_count) };
+        out_slice.copy_from_slice(&depths);
+        STATUS_OK
+    })
 }
 
 /// Orders `path_count` contours according to `mode` and `flags`.
@@ -641,10 +663,12 @@ pub unsafe extern "C" fn cutline_core_interior_depths(
 ///
 /// When `path_count > 0`, `offsets` must be valid for `path_count + 1` elements,
 /// `closed` and `out_order` must be valid for `path_count` elements, and `coords`
-/// must be valid for `2 * offsets[path_count]` elements.
+/// must be valid for `n_coords` elements. A mismatch with `2 * offsets[path_count]`
+/// returns `STATUS_INVALID_OFFSETS`.
 #[no_mangle]
 pub unsafe extern "C" fn cutline_core_order_paths(
     coords: *const f64,
+    n_coords: usize,
     offsets: *const u32,
     closed: *const u8,
     path_count: usize,
@@ -654,39 +678,41 @@ pub unsafe extern "C" fn cutline_core_order_paths(
     start_y: f64,
     out_order: *mut u32,
 ) -> i32 {
-    if mode > ORDER_ROLLERS {
-        return STATUS_INVALID_MODE;
-    }
-    if !start_x.is_finite() || !start_y.is_finite() {
-        return STATUS_NON_FINITE;
-    }
-    if path_count == 0 {
-        return STATUS_OK;
-    }
-    if out_order.is_null() {
-        return STATUS_NULL_PTR;
-    }
+    crate::ffi_guard(STATUS_INTERNAL, || {
+        if mode > ORDER_ROLLERS {
+            return STATUS_INVALID_MODE;
+        }
+        if !start_x.is_finite() || !start_y.is_finite() {
+            return STATUS_NON_FINITE;
+        }
+        if path_count == 0 {
+            return STATUS_OK;
+        }
+        if out_order.is_null() {
+            return STATUS_NULL_PTR;
+        }
 
-    let (points, offsets_slice, closed_slice) =
-        match unsafe { parse_inputs(coords, offsets, closed, path_count) } {
-            Ok(parsed) => parsed,
-            Err(code) => return code,
-        };
+        let (points, offsets_slice, closed_slice) =
+            match unsafe { parse_inputs(coords, n_coords, offsets, closed, path_count) } {
+                Ok(parsed) => parsed,
+                Err(code) => return code,
+            };
 
-    let out_slice = unsafe { slice::from_raw_parts_mut(out_order, path_count) };
-    order_paths_impl(
-        &points,
-        offsets_slice,
-        closed_slice,
-        mode,
-        flags,
-        Point {
-            x: start_x,
-            y: start_y,
-        },
-        out_slice,
-    );
-    STATUS_OK
+        let out_slice = unsafe { slice::from_raw_parts_mut(out_order, path_count) };
+        order_paths_impl(
+            &points,
+            offsets_slice,
+            closed_slice,
+            mode,
+            flags,
+            Point {
+                x: start_x,
+                y: start_y,
+            },
+            out_slice,
+        );
+        STATUS_OK
+    })
 }
 
 #[cfg(test)]
@@ -722,6 +748,7 @@ mod tests {
         let rc = unsafe {
             cutline_core_order_paths(
                 coords.as_ptr(),
+                coords.len(),
                 offsets.as_ptr(),
                 closed.as_ptr(),
                 paths.len(),
@@ -742,6 +769,7 @@ mod tests {
         let rc = unsafe {
             cutline_core_interior_depths(
                 coords.as_ptr(),
+                coords.len(),
                 offsets.as_ptr(),
                 closed.as_ptr(),
                 paths.len(),
@@ -879,6 +907,7 @@ mod tests {
             assert_eq!(
                 cutline_core_order_paths(
                     ptr::null(),
+                    0,
                     ptr::null(),
                     ptr::null(),
                     0,
@@ -893,6 +922,7 @@ mod tests {
             assert_eq!(
                 cutline_core_order_paths(
                     ptr::null(),
+                    0,
                     ptr::null(),
                     ptr::null(),
                     1,
@@ -907,6 +937,7 @@ mod tests {
             assert_eq!(
                 cutline_core_order_paths(
                     ptr::null(),
+                    0,
                     ptr::null(),
                     ptr::null(),
                     1,
@@ -921,6 +952,7 @@ mod tests {
             assert_eq!(
                 cutline_core_order_paths(
                     ptr::null(),
+                    0,
                     ptr::null(),
                     ptr::null(),
                     1,
@@ -933,7 +965,73 @@ mod tests {
                 STATUS_NULL_PTR
             );
             assert_eq!(
-                cutline_core_interior_depths(ptr::null(), ptr::null(), ptr::null(), 0, ptr::null_mut()),
+                cutline_core_interior_depths(ptr::null(), 0, ptr::null(), ptr::null(), 0, ptr::null_mut()),
+                STATUS_OK
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod hostile_tests {
+    use super::*;
+    use std::ptr;
+
+    #[test]
+    fn counts_and_coordinates_are_checked_against_each_other() {
+        let coords = [0.0_f64, 0.0, 10.0, 0.0, 10.0, 10.0];
+        let closed = [1_u8; 2];
+        let mut out = [0_u32; 2];
+        unsafe {
+            // Last offset 5 points against 3 points of coordinates.
+            let offsets = [0_u32, 2, 5];
+            assert_eq!(
+                cutline_core_interior_depths(coords.as_ptr(), 6, offsets.as_ptr(), closed.as_ptr(), 2, out.as_mut_ptr()),
+                STATUS_INVALID_OFFSETS
+            );
+            let offsets = [0_u32, 1, 3];
+            assert_eq!(
+                cutline_core_order_paths(
+                    coords.as_ptr(), 5, offsets.as_ptr(), closed.as_ptr(), 2,
+                    ORDER_NEAREST, FLAG_INTERIOR_FIRST, 0.0, 0.0, out.as_mut_ptr(),
+                ),
+                STATUS_INVALID_OFFSETS
+            );
+            // usize::MAX + 1 would wrap to 0.
+            assert_eq!(
+                cutline_core_interior_depths(coords.as_ptr(), 6, offsets.as_ptr(), closed.as_ptr(), usize::MAX, out.as_mut_ptr()),
+                STATUS_INVALID_OFFSETS
+            );
+            assert_eq!(
+                cutline_core_interior_depths(coords.as_ptr(), 6, offsets.as_ptr(), closed.as_ptr(), 2, ptr::null_mut()),
+                STATUS_NULL_PTR
+            );
+        }
+    }
+
+    #[test]
+    fn nan_and_huge_coordinates_do_not_panic() {
+        let closed = [1_u8; 2];
+        let offsets = [0_u32, 3, 6];
+        let mut out = [0_u32; 2];
+        unsafe {
+            let nan = [0.0_f64, 0.0, f64::NAN, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0];
+            assert_eq!(
+                cutline_core_interior_depths(nan.as_ptr(), 12, offsets.as_ptr(), closed.as_ptr(), 2, out.as_mut_ptr()),
+                STATUS_NON_FINITE
+            );
+            let huge = [-1e300_f64, -1e300, 1e300, -1e300, 0.0, 1e300, -1.0, -1.0, 1.0, -1.0, 0.0, 1.0];
+            for mode in [ORDER_DESIGN, ORDER_NEAREST, ORDER_ROLLERS] {
+                assert_eq!(
+                    cutline_core_order_paths(
+                        huge.as_ptr(), 12, offsets.as_ptr(), closed.as_ptr(), 2,
+                        mode, FLAG_INTERIOR_FIRST, 0.0, 0.0, out.as_mut_ptr(),
+                    ),
+                    STATUS_OK
+                );
+            }
+            assert_eq!(
+                cutline_core_interior_depths(huge.as_ptr(), 12, offsets.as_ptr(), closed.as_ptr(), 2, out.as_mut_ptr()),
                 STATUS_OK
             );
         }

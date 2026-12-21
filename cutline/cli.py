@@ -22,22 +22,31 @@ import os
 import pathlib
 import sys
 
+from . import _native
 from . import (actions, bluetooth, config, debug_log, geometry, graphtec, job as job_mod, layout_presets,
-               linux_usb, presets, regmarks, template, testcut, tooling, toolpath, transport, verify)
+               presets, regmarks, template, testcut, tooling, toolpath, transport, verify)
 
-try:
-    from rich.console import Console
-    from rich.panel import Panel
-    from rich.table import Table
-    _console = Console(stderr=True, soft_wrap=True)
-except ImportError:                   # rich is optional
-    _console = None
-    Table = Panel = None
+# rich is optional and is imported on first use, so `cutline --help` does not pay for it.
+# Tests set this to None to force plain output.
+_UNSET = object()
+_console = _UNSET
+
+
+def _get_console():
+    global _console
+    if _console is _UNSET:
+        try:
+            from rich.console import Console
+            _console = Console(stderr=True, soft_wrap=True)
+        except ImportError:
+            _console = None
+    return _console
 
 
 def say(msg="", style=None):
-    if _console:
-        _console.print(msg, style=style, highlight=False, markup=False)
+    console = _get_console()
+    if console:
+        console.print(msg, style=style, highlight=False, markup=False)
     else:
         print(msg, file=sys.stderr)
 
@@ -69,11 +78,14 @@ def ask_yes(prompt, default="n"):
 
 def show_summary(j):
     rows = j.summary()
-    if _console:
+    console = _get_console()
+    if console:
+        from rich.panel import Panel
+        from rich.table import Table
         table = Table(show_header=False, box=None, pad_edge=False)
         for label, value in rows:
             table.add_row(label, value)
-        _console.print(Panel(table, title="Job", expand=False))
+        console.print(Panel(table, title="Job", expand=False))
     else:
         for label, value in rows:
             say(f"{label:16} {value}")
@@ -1631,6 +1643,7 @@ def cmd_debug_log(args):
 
 
 def cmd_setup_usb(args):
+    from . import linux_usb
     if args.print_rules:
         sys.stdout.write(linux_usb.udev_rules_text())
         return 0
@@ -1962,6 +1975,11 @@ def main(argv=None):
         except ValueError as exc:
             p.error(f"--pass-layer: {exc}")
     debug_log.configure(debug=args.debug, log_file=args.log_file, to_stderr=args.debug)
+    try:
+        _native.require()
+    except _native.NativeMissing as error:
+        print(f"cutline: {error}", file=sys.stderr)
+        return 1
     if not getattr(args, "func", None):
         # The launcher can also be called from an SSH session or a TTY.
         import os

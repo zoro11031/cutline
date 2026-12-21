@@ -10,7 +10,7 @@ remove or hide one because it does not matter for a particular use such as
 cutting cards; when a setting is unclear, explain it in its tooltip and in
 Help > Glossary.
 
-Commit Markdown only in `README.md`, `AGENTS.md`, and `docs/`. Keep local
+Commit Markdown only in `README.md`, `CONTRIBUTING.md`, `AGENTS.md`, and `docs/`. Keep local
 plans, raw captures, and research out of Git. Public files must be
 free of credentials, pairing keys, device identifiers, personal paths, and
 the names of external card-printing tools that produce sheets for Cutline.
@@ -26,7 +26,7 @@ Silhouette Card Maker is credited for its layouts and guides.
   trip the check it names. Add a probe for each new blocking check.
 - Use sourced command bytes in `graphtec.py`. Label unexplained constants as
   such. Coordinates on the wire are (y, x). Apply the registration origin
-  shift and calibration translation once in `CutJob._path_commands`, then
+  shift and calibration translation once in `CutJob._path_stream`, then
   subtract the calibration offset during verification.
 - Decoded geometry and physical cuts are separate results. Confirm hardware
   outcomes with the operator before recording them. Put findings in the
@@ -37,6 +37,9 @@ Silhouette Card Maker is credited for its layouts and guides.
   bundled `condition.csv` only with a complete snapshot from a named Studio
   release. Imported user copies take priority. Vendor presets must still
   match the snapshot.
+- Lighter first passes do not need a separate depth option. Changing depth
+  between light first passes and full passes is not meaningful; set depth for
+  the paper and adjust force and speed as needed.
 
 ## Geometry and desktop
 
@@ -61,7 +64,10 @@ Silhouette Card Maker is credited for its layouts and guides.
 ## Checks and commits
 
 - Run `tools/run-tests.sh`, `cutline cut --dry-run`, and `cutline status` before
-  committing code changes. The suite and assertion audit must run offline
+  committing code changes. `tools/run-tests.sh` builds the Rust core in
+  `rust/cutline_core` first, so it needs `cargo`. Cutline does not run without
+  that library; only `verify.py` keeps a Python path, selected with
+  `CUTLINE_DISABLE_NATIVE=1`. The suite and assertion audit must run offline
   without a cutter or guest. Toolkit tests must skip cleanly if Qt or GTK
   is missing.
 - Write a test only for something that can break: a cut, a file, a crash,
@@ -86,7 +92,7 @@ Silhouette Card Maker is credited for its layouts and guides.
 
 ## Releases
 
-Build release packages in CI. Publish the AppImage, Flatpak, noarch RPM, and Windows
+Build release packages in CI. Publish the AppImage, Flatpak, x86_64 RPM, and Windows
 installer, plus `SHA256SUMS`. Keep the Arch recipe in the repo. Pin
 downloaded runtimes and dependencies by version and SHA-256.
 

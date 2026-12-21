@@ -40,7 +40,7 @@ The **Help** menu has:
 |---|---|
 | Setup Guide | Lists the steps of a first cut (what to cut, cutter, material, printed sheet, registration marks), shows which are done, and has a button for the next one. |
 | Glossary | Lists settings by page and group, with definitions and a search box. |
-| Troubleshoot a Cut… | Lists common cut problems with steps to fix each. See [When something goes wrong](manual.md#9-when-something-goes-wrong). |
+| Troubleshoot a Cut… | Lists common cut problems with steps to fix each. See [When something goes wrong](manual.md#9-troubleshooting). |
 | Save Debug Log… | Saves a report of recent USB, Bluetooth and send events. |
 | Save Cutter Commands… | Saves the cutter commands for the current job. |
 | USB Access… | Installs the Linux USB permission rule (Linux only). |
@@ -425,7 +425,7 @@ orientation with how many cards fit.
 
 **Selected cutter** chooses which connected cutter gets the job. **Refresh
 Cutters** looks again for USB and paired Bluetooth cutters. **Calibrate…**
-opens [Calibrate Cutter](manual.md#10-when-cuts-land-in-the-wrong-place). **Cutter model** sets the
+opens [Calibrate Cutter](manual.md#10-calibrate-the-cutter). **Cutter model** sets the
 model; **Auto Detect** uses the model the cutter reports.
 
 #### Send By

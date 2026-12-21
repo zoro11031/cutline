@@ -1,15 +1,15 @@
-"""Parity and fallback tests for native Rust sheet mark detection."""
+"""Native sheet mark detection against golden fixtures in tests/fixtures/golden/sheet/."""
 
 from __future__ import annotations
 
 import ctypes
-import os
 import random
 import struct
 import unittest
 from unittest import mock
 
-from cutline import _native, regmarks, sheet
+from cutline import regmarks, sheet
+from tests import golden
 from cutline.geometry import MM_PER_INCH, Rect
 
 try:
@@ -20,11 +20,7 @@ except ImportError:  # pragma: no cover
 
 DPI = 200
 PX = DPI / MM_PER_INCH
-
-
-def _with_native_disabled(fn, *args, **kwargs):
-    with mock.patch.dict(os.environ, {"CUTLINE_DISABLE_NATIVE": "1"}):
-        return fn(*args, **kwargs)
+GROUP = "sheet/sheet"
 
 
 def _blank(mode: str = "L", w_mm: float = 80.0, h_mm: float = 80.0):
@@ -53,22 +49,17 @@ def _draw_ell(img, ell: regmarks.Ell):
     draw.rectangle([cx - half, vy0, cx + half, vy1], fill=0)
 
 
-class TestNativeSheetParity(unittest.TestCase):
-    """Verify native Rust and pure-Python mark detection produce identical results."""
+def _rects(blobs):
+    return [[b.x, b.y, b.w, b.h] for b in blobs]
 
+
+class TestNativeSheet(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         if not HAVE_PIL:
             raise unittest.SkipTest("Pillow is not installed")
-        if not _native.available():
-            raise unittest.SkipTest("native cutline_core library is not available")
 
-    def test_disable_env_falls_back_to_python(self):
-        self.assertIsNotNone(sheet._native_sheet())
-        with mock.patch.dict(os.environ, {"CUTLINE_DISABLE_NATIVE": "1"}):
-            self.assertIsNone(sheet._native_sheet())
-
-    def test_ink_blobs_parity_grayscale_rgb_and_rgba(self):
+    def test_ink_blobs_grayscale_rgb_and_rgba(self):
         rng = random.Random(2026)
         for mode in ("L", "RGB", "RGBA"):
             with self.subTest(mode=mode):
@@ -95,21 +86,14 @@ class TestNativeSheetParity(unittest.TestCase):
                     val = 50 if mode == "L" else (50, 50, 50) if mode == "RGB" else (50, 50, 50, 128)
                     img.putpixel((px, py), val)
 
-                for window in (Rect(0, 0, 60, 60), Rect(-5, -5, 25, 25), Rect(12, 12, 55, 55)):
-                    native_blobs = sheet.ink_blobs(img, window, DPI)
-                    py_blobs = _with_native_disabled(sheet.ink_blobs, img, window, DPI)
-                    self.assertEqual(native_blobs, py_blobs)
-
-                # Custom threshold and empty/off-image windows.
-                self.assertEqual(
-                    sheet.ink_blobs(img, Rect(0, 0, 60, 60), DPI, threshold=64),
-                    _with_native_disabled(sheet.ink_blobs, img, Rect(0, 0, 60, 60), DPI, threshold=64),
-                )
+                for index, window in enumerate((Rect(0, 0, 60, 60), Rect(-5, -5, 25, 25), Rect(12, 12, 55, 55))):
+                    golden.check(self, GROUP, f"blobs/{mode}/{index}", _rects(sheet.ink_blobs(img, window, DPI)))
+                golden.check(self, GROUP, f"blobs/{mode}/threshold64",
+                             _rects(sheet.ink_blobs(img, Rect(0, 0, 60, 60), DPI, threshold=64)))
                 self.assertEqual(sheet.ink_blobs(img, Rect(500, 500, 10, 10), DPI), [])
 
     def test_direct_c_abi_subwindow_rgba_scan(self):
         lib = sheet._native_sheet()
-        self.assertIsNotNone(lib)
         img = _blank("RGBA", 40.0, 40.0)
         _fill_rect(img, Rect(12.0, 14.0, 5.0, 5.0), (10, 20, 30, 0))
         _fill_rect(img, Rect(2.0, 2.0, 3.0, 3.0), (0, 0, 0, 255))
@@ -132,30 +116,33 @@ class TestNativeSheetParity(unittest.TestCase):
         finally:
             lib.cutline_core_free_buffer(out_ptr, out_len.value)
         c_blobs = [Rect(x, y, w, h) for x, y, w, h in struct.iter_unpack("<4d", packed)]
-        py_blobs = _with_native_disabled(sheet.ink_blobs, img, Rect(10.0, 10.0, 15.0, 15.0), DPI)
-        self.assertEqual(c_blobs, py_blobs)
+        golden.check(self, GROUP, "c_abi_subwindow", _rects(c_blobs))
 
-    def test_mark_ink_matches_parity_square_and_all_ell_orientations(self):
-        # Filled square vs hollow box vs partial box.
+    def test_ink_blobs_reject_bad_dpi_and_threshold(self):
+        img = _blank("L", 20.0, 20.0)
+        window = Rect(0, 0, 20, 20)
+        for dpi in (0, -200, 200.5, True, 2**31):
+            with self.subTest(dpi=dpi), self.assertRaisesRegex(ValueError, "dpi"):
+                sheet.ink_blobs(img, window, dpi)
+        for threshold in (128.5, 2**31, True):
+            with self.subTest(threshold=threshold), self.assertRaisesRegex(ValueError, "threshold"):
+                sheet.ink_blobs(img, window, DPI, threshold=threshold)
+
+    def test_mark_ink_matches_square_and_all_ell_orientations(self):
+        results = {}
         img = _blank("L", 80.0, 80.0)
         sq = Rect(10.0, 10.0, 5.0, 5.0)
         _fill_rect(img, sq, 0)
         self.assertTrue(sheet.mark_ink_matches(img, sq, DPI))
-        self.assertEqual(
-            sheet.mark_ink_matches(img, sq, DPI),
-            _with_native_disabled(sheet.mark_ink_matches, img, sq, DPI),
-        )
+        results["square"] = sheet.mark_ink_matches(img, sq, DPI)
 
-        # Partially filled square below 0.8 threshold.
+        # Partially filled square below the 0.8 threshold.
         partial = Rect(25.0, 10.0, 5.0, 5.0)
         _fill_rect(img, Rect(25.0, 10.0, 3.0, 5.0), 0)
         self.assertFalse(sheet.mark_ink_matches(img, partial, DPI))
-        self.assertEqual(
-            sheet.mark_ink_matches(img, partial, DPI),
-            _with_native_disabled(sheet.mark_ink_matches, img, partial, DPI),
-        )
+        results["partial"] = sheet.mark_ink_matches(img, partial, DPI)
 
-        # All four L-mark orientations.
+        # All four L-mark orientations against each tested orientation.
         ells = [
             regmarks.Ell(20.0, 20.0, 1, 1, 8.0, 1.0),
             regmarks.Ell(60.0, 20.0, -1, 1, 8.0, 1.0),
@@ -169,30 +156,24 @@ class TestNativeSheetParity(unittest.TestCase):
             self.assertEqual(len(blobs), 1)
             box = blobs[0]
             for test_ell in ells:
-                with self.subTest(drawn=idx, tested=(test_ell.dx, test_ell.dy)):
-                    native_res = sheet.mark_ink_matches(ell_img, box, DPI, test_ell)
-                    py_res = _with_native_disabled(
-                        sheet.mark_ink_matches, ell_img, box, DPI, test_ell
-                    )
-                    self.assertEqual(native_res, py_res)
+                results[f"ell/{idx}/{test_ell.dx},{test_ell.dy}"] = sheet.mark_ink_matches(
+                    ell_img, box, DPI, test_ell)
             self.assertTrue(sheet.mark_ink_matches(ell_img, box, DPI, ell))
 
-        # Tiny box where inner region collapses returns False in both.
-        tiny = Rect(10.0, 10.0, 0.5, 0.5)
-        self.assertFalse(sheet.mark_ink_matches(img, tiny, DPI, ells[0]))
-        self.assertEqual(
-            sheet.mark_ink_matches(img, tiny, DPI, ells[0]),
-            _with_native_disabled(sheet.mark_ink_matches, img, tiny, DPI, ells[0]),
-        )
+        # Tiny box where the inner region collapses, and a box off the image.
+        results["tiny"] = sheet.mark_ink_matches(img, Rect(10.0, 10.0, 0.5, 0.5), DPI, ells[0])
+        self.assertFalse(results["tiny"])
+        results["off_image"] = sheet.mark_ink_matches(img, Rect(-1.0, -1.0, 5.0, 5.0), DPI)
+        golden.check(self, GROUP, "mark_ink_matches", results)
 
-        # Out-of-bounds box zero-padding parity.
-        oob = Rect(-1.0, -1.0, 5.0, 5.0)
-        self.assertEqual(
-            sheet.mark_ink_matches(img, oob, DPI),
-            _with_native_disabled(sheet.mark_ink_matches, img, oob, DPI),
-        )
+    def test_mark_ink_matches_converts_other_modes_to_gray(self):
+        img = _blank("RGB", 40.0, 40.0)
+        box = Rect(10.0, 10.0, 5.0, 5.0)
+        _fill_rect(img, box, (0, 0, 0))
+        self.assertTrue(sheet.mark_ink_matches(img, box, DPI))
+        self.assertFalse(sheet.mark_ink_matches(img, Rect(20.0, 20.0, 5.0, 5.0), DPI))
 
-    def test_measure_parity_on_three_and_four_mark_sheets(self):
+    def test_measure_on_three_and_four_mark_sheets(self):
         for pattern in (regmarks.THREE, regmarks.FOUR):
             mk = regmarks.marks(90.0, 90.0, inset_mm=10.0, length_mm=8.0, pattern=pattern)
             img = _blank("L", 90.0, 90.0)
@@ -204,35 +185,22 @@ class TestNativeSheetParity(unittest.TestCase):
             _fill_rect(img, Rect(20.0, 20.0, 40.0, 40.0), 0)
 
             with mock.patch.object(sheet, "page_size_mm", return_value=(90.0, 90.0, 1)):
-                native_rep = sheet.measure("fixture.pdf", mk, dpi=DPI, image=img)
-                py_rep = _with_native_disabled(
-                    sheet.measure, "fixture.pdf", mk, dpi=DPI, image=img
-                )
+                report = sheet.measure("fixture.pdf", mk, dpi=DPI, image=img)
 
-            self.assertEqual(len(native_rep.marks), len(py_rep.marks))
-            self.assertEqual(len(native_rep.found), len(py_rep.marks))
-            for nm, pm in zip(native_rep.marks, py_rep.marks):
-                self.assertEqual(nm.name, pm.name)
-                self.assertEqual(nm.expected, pm.expected)
-                self.assertEqual(nm.measured, pm.measured)
-                self.assertEqual(nm.ink_box, pm.ink_box)
-                self.assertEqual(nm.shape_matches, pm.shape_matches)
+            self.assertEqual(len(report.found), len(report.marks))
+            golden.check(self, GROUP, f"measure/{pattern}", [
+                [m.name, m.expected, m.measured, _rects([m.ink_box]) if m.ink_box else None, m.shape_matches]
+                for m in report.marks
+            ])
 
-
-@unittest.skipUnless(HAVE_PIL, "Pillow is not installed")
-class TestSheetPythonFallback(unittest.TestCase):
-    """Verify sheet mark detection works with native acceleration disabled."""
-
-    def test_measure_with_native_disabled(self):
+    def test_measure_finds_every_mark(self):
         mk = regmarks.marks(60.0, 60.0, inset_mm=10.0, length_mm=8.0)
         img = _blank("L", 60.0, 60.0)
         _fill_rect(img, mk.square, 0)
         for ell in mk.ells:
             _draw_ell(img, ell)
 
-        with mock.patch.dict(os.environ, {"CUTLINE_DISABLE_NATIVE": "1"}), \
-             mock.patch.object(sheet, "page_size_mm", return_value=(60.0, 60.0, 1)):
-            self.assertIsNone(sheet._native_sheet())
+        with mock.patch.object(sheet, "page_size_mm", return_value=(60.0, 60.0, 1)):
             report = sheet.measure("fixture.pdf", mk, dpi=DPI, image=img)
         self.assertEqual(len(report.found), 3)
         self.assertLess(report.worst_error_mm, 0.2)

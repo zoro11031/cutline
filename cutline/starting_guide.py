@@ -123,7 +123,7 @@ class PassSettings:
 
     @property
     def label(self):
-        depth = f"Depth {self.depth}" if self.depth is not None else "Depth on the tool"
+        depth = f"Depth {self.depth}" if self.depth is not None else "Depth set on the tool"
         return f"Force {self.force} · Speed {self.speed} · {depth}"
 
     def described(self, named):
@@ -566,7 +566,7 @@ class Guide:
 
     def prompt(self, trial):
         if trial.placement.registered:
-            action = "Load the marked test sheet face-up as shown. The cutter scans the marks before cutting."
+            action = "Load the marked test sheet face up as shown. The cutter scans the marks before cutting."
         else:
             # A scrap is enough: say how big, and where it has to sit.
             spot = trial.location
@@ -693,7 +693,7 @@ class Guide:
         if self.placement and self.spot not in self.fresh_spots():
             return "No sample fits at this spot. Choose a smaller size or another spot."
         if self.registered:
-            return "Print the marked test sheet at actual size and load it face-up."
+            return "Print the marked test sheet at actual size and load it face up."
         return ""
 
     def write_marked_sheet(self, path, job, options):

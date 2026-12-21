@@ -28,9 +28,14 @@ def main():
     # proprietary condition.csv or native Studio documents enter the archive.
     with tarfile.open(archive, 'w:gz') as tar:
         for entry in ('cutline', 'bin', 'share', 'docs', 'packaging',
-                      'tests', 'tools', 'README.md'):
+                      'rust', 'tests', 'tools', 'README.md'):
             def clean(info):
-                if '__pycache__' in pathlib.PurePosixPath(info.name).parts or info.name.endswith('.pyc'):
+                parts = pathlib.PurePosixPath(info.name).parts
+                if '__pycache__' in parts or info.name.endswith('.pyc'):
+                    return None
+                # The native core is compiled by the package recipe, never
+                # copied from this checkout's build.
+                if parts[1:4] == ('rust', 'cutline_core', 'target') or parts[-1].startswith(('libcutline_core.', 'cutline_core.')):
                     return None
                 # Local notes are not shipped; README.md is the only published Markdown.
                 if info.name.endswith('.md') and info.name != name + '/README.md':
