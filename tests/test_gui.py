@@ -85,6 +85,85 @@ class TestDesignWorkspace(unittest.TestCase):
             win.refresh_usb()
         return win
 
+    def test_scan_start_offset_is_kept_for_the_cutter_and_moves_the_next_jobs_scan(self):
+        from cutline import config
+        win = self.make_window()
+        right, down = win.r_scan_right, win.r_scan_down
+        self.assertEqual((right.get_value(), down.get_value()), (0, 0))
+        limits = right.get_adjustment()
+        self.assertEqual((limits.get_lower(), limits.get_upper()), tuple(graphtec.SCAN_OFFSET_MM))
+        self.assertIn(b"TB123,3918,5188,118,118\x03", win.job.stream)
+        right.set_value(12.5)
+        self.assertEqual(config.scan_offset(), (12.5, 0.0))
+        self.assertIn(b"TB123,3918,5188,118,368\x03", win.job.stream)
+        self.assertIn("The mark scan starts 12.5 mm right of its usual place (Scan start offset).", win.job.warnings)
+        self.assertTrue(right.get_visible() and down.get_visible())
+        win.r_auto.set_active(False)
+        self.assertFalse(right.get_visible() or down.get_visible())
+        win.r_auto.set_active(True)
+        self.assertTrue(right.get_visible() and down.get_visible())
+        win.r_register.set_active(False)
+        self.assertFalse(right.get_visible() or down.get_visible())
+        win.r_register.set_active(True)
+        with mock.patch.object(config, "save_scan_offset", side_effect=OSError("disk full")), \
+                mock.patch.object(win, "toast") as toast:
+            down.set_value(4)
+        toast.assert_called_once_with("Scan start offset was not saved: disk full")
+        self.assertEqual((right.get_value(), down.get_value()), (12.5, 0))
+        self.assertIn(b"TB123,3918,5188,118,368\x03", win.job.stream)
+        win.lock_job_controls(True)
+        self.assertFalse(right.get_sensitive() or down.get_sensitive())
+        win.lock_job_controls(False)
+        self.assertTrue(right.get_sensitive() and down.get_sensitive())
+
+    def test_cut_start_offset_and_minimum_start_height_are_kept_and_move_the_next_job_without_a_scan(self):
+        from cutline import config, verify
+        win = self.make_window()
+        rows = win.start_shift_rows
+        right, down, min_y = (rows[key] for key in ("right", "down", "min_y"))
+        self.assertEqual([row.get_value() for row in rows.values()], [0, 0, 0])
+        self.assertEqual((right.get_adjustment().get_lower(), right.get_adjustment().get_upper()),
+                         tuple(graphtec.START_OFFSET_MM))
+        self.assertEqual((min_y.get_adjustment().get_lower(), min_y.get_adjustment().get_upper()),
+                         tuple(graphtec.MIN_START_Y_MM))
+        # Shown while scanning is on too: test cuts and calibration distance lines still use them.
+        self.assertTrue(all(row.get_visible() for row in rows.values()))
+        registered = win.job.stream
+        win.r_register.set_active(False)
+        self.assertTrue(all(row.get_visible() for row in rows.values()))
+
+        def top_left():
+            points = [point for path in verify.decode(win.job.stream).paths for point in path]
+            return round(min(x for x, _ in points), 2), round(min(y for _, y in points), 2)
+
+        left, top = top_left()
+        right.set_value(3)
+        down.set_value(5)
+        self.assertEqual(config.start_offset(), (3.0, 5.0))
+        self.assertEqual(win.job.blocked, [])
+        self.assertEqual(top_left(), (round(left + 3, 2), round(top + 5, 2)))
+        self.assertIn("The cuts start 3 mm right and 5 mm down of their usual place (Cut start offset).",
+                      win.job.warnings)
+        self.assertLess(top + 5, 30)
+        min_y.set_value(30)
+        self.assertEqual(config.min_start_y(), 30.0)
+        self.assertEqual(top_left(), (round(left + 3, 2), 30.0))
+        self.assertEqual(win.job.blocked, [])
+        with mock.patch.object(config, "save_min_start_y", side_effect=OSError("disk full")), \
+                mock.patch.object(win, "toast") as toast:
+            min_y.set_value(10)
+        toast.assert_called_once_with("Cut start offset was not saved: disk full")
+        self.assertEqual([row.get_value() for row in rows.values()], [3, 5, 30])
+        self.assertEqual(top_left(), (round(left + 3, 2), 30.0))
+        win.lock_job_controls(True)
+        self.assertFalse(any(row.get_sensitive() for row in rows.values()))
+        win.lock_job_controls(False)
+        self.assertTrue(all(row.get_sensitive() for row in rows.values()))
+        win.r_register.set_active(True)
+        self.assertTrue(all(row.get_visible() for row in rows.values()))
+        self.assertEqual([row.get_value() for row in rows.values()], [3, 5, 30])
+        self.assertEqual(win.job.stream, registered)
+
     def test_a_destroyed_window_leaves_another_windows_timers_and_layer_options_alone(self):
         """The application says "window-removed" to every window it has. Each acts on its own
         removal only, and stops listening once it has (review r1: neither was tested)."""
@@ -2488,6 +2567,20 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertEqual(win.guide.spot_rect(chosen), box)
         self.assertEqual(win.preview.trial.sheet.shape, "triangle")
 
+    def test_resumed_material_guide_checks_spots_against_the_current_cutter(self):
+        win = self.make_window()
+        names = [d.name for d in graphtec.DEVICES]
+        with mock.patch.object(config, "start_offset", return_value=(55, 0)):
+            win.r_cutter.set_selected(names.index("Silhouette Cameo 4 Plus"))
+            win.open_material_guide()
+            self.assertEqual(win.guide.spot_rect(12).x, 235)
+            win.close_material_guide()
+            win.r_cutter.set_selected(names.index("Silhouette Cameo 4"))
+            win.open_material_guide()
+            win.guide_spot_selector.set_value(12)
+            self.assertEqual(win.guide.spot_rect(12).x, 15)
+            self.assertEqual(win.preview.trial.sheet.cells[0].rect, win.guide.spot_rect(12))
+
     def test_material_guide_shows_fresh_spots_and_restores_the_cut_preview(self):
         win = self.make_window()
         win.preview.fit()
@@ -2684,7 +2777,7 @@ class TestDesignWorkspace(unittest.TestCase):
         entry, _ = design.context_fields['x']
         entry.set_text('28')
         entry.emit('activate')
-        self.assertEqual(design.project.shapes[0].x, 28)
+        self.assertEqual(design.project.shapes[0].x, 15.5)
         self.assertEqual(design.fields['x'].get_value(), 28)
         # Row 0 of the panel is Layer 1, the layer the objects sit in, as in Illustrator.
         design.objects.get_row_at_index(1).get_child().get_first_child().get_next_sibling().set_active(False)   # past the color stripe
@@ -2703,6 +2796,7 @@ class TestDesignWorkspace(unittest.TestCase):
         shapes = (editor_model.Shape('Rectangle', 20, 20, 60, 40),
                   editor_model.Shape('Ellipse', 100, 30, 40, 40))
         design.commit(shapes, (0, 1))
+        design.set_reference(0)
         fields = design.fields
         self.assertEqual([fields[k].get_value() for k in ('x', 'y', 'width', 'height')], [20, 20, 120, 50])
         fields['x'].set_value(30)
@@ -4346,7 +4440,8 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertTrue(design.project.shapes[2].locked)
         self.assertEqual(design.lock_button.get_label(), 'Unlock')
         before_x = design.project.shapes[2].x
-        design.fields['x'].set_value(before_x + 12)
+        target_x = design.fields['x'].get_value() + 12
+        design.fields['x'].set_value(target_x)
         design.transform_objects('right')
         design.canvas_key(None, Gdk.KEY_Right, 0, Gdk.ModifierType(0))
         design.delete_shape(None)
@@ -4361,7 +4456,7 @@ class TestDesignWorkspace(unittest.TestCase):
 
         design.toggle_lock()
         self.assertFalse(design.project.shapes[2].locked)
-        design.fields['x'].set_value(before_x + 12)
+        design.fields['x'].set_value(target_x)
         self.assertEqual(design.project.shapes[2].x, before_x + 12)
 
     def test_gtk_drawing_constraints_transform_origin_and_cut_sample_tools(self):

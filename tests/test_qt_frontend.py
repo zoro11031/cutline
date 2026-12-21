@@ -88,6 +88,87 @@ class TestQtFrontend(unittest.TestCase):
             self.window.refresh_usb()
         self.addCleanup(self.window.deleteLater)
 
+    def test_scan_start_offset_is_kept_for_the_cutter_and_moves_the_next_jobs_scan(self):
+        window = self.window
+        right, down = (window.scan_offset_fields[key] for key in ("right", "down"))
+        form = window.registration_form
+        self.assertEqual((right.value(), down.value()), (0, 0))
+        self.assertEqual((right.minimum(), right.maximum()), tuple(qt_gui.graphtec.SCAN_OFFSET_MM))
+        self.assertIn(b"TB123,3918,5188,118,118\x03", window.job.stream)
+        right.setValue(12.5)
+        self.assertEqual(qt_gui.config.scan_offset(), (12.5, 0.0))
+        self.assertIn(b"TB123,3918,5188,118,368\x03", window.job.stream)
+        self.assertIn("The mark scan starts 12.5 mm right of its usual place (Scan start offset).",
+                      window.job.warnings)
+        self.assertNotIn("scan_offset_mm", window.job_options(), "every job reads the saved one itself")
+        self.assertTrue(form.isRowVisible(right) and form.isRowVisible(down))
+        window.controls["auto_search"].setChecked(False)
+        self.assertFalse(form.isRowVisible(right) or form.isRowVisible(down))
+        window.controls["auto_search"].setChecked(True)
+        self.assertTrue(form.isRowVisible(right) and form.isRowVisible(down))
+        window.controls["registration"].setChecked(False)
+        self.assertFalse(form.isRowVisible(right) or form.isRowVisible(down))
+        window.controls["registration"].setChecked(True)
+        with mock.patch.object(qt_gui.config, "save_scan_offset", side_effect=OSError("disk full")):
+            down.setValue(4)
+        self.assertEqual(window.last_message, "Scan start offset was not saved: disk full")
+        self.assertEqual((right.value(), down.value()), (12.5, 0))
+        self.assertIn(b"TB123,3918,5188,118,368\x03", window.job.stream)
+        window.active_job = object()
+        window.update_enabled_fields()
+        self.assertFalse(right.isEnabled() or down.isEnabled())
+        window.active_job = None
+        window.update_enabled_fields()
+        self.assertTrue(right.isEnabled() and down.isEnabled())
+
+    def test_cut_start_offset_and_minimum_start_height_are_kept_and_move_the_next_job_without_a_scan(self):
+        from cutline import verify
+        window = self.window
+        fields, form = window.start_shift_fields, window.registration_form
+        right, down, min_y = (fields[key] for key in ("right", "down", "min_y"))
+        self.assertEqual([field.value() for field in fields.values()], [0, 0, 0])
+        self.assertEqual((right.minimum(), right.maximum()), tuple(qt_gui.graphtec.START_OFFSET_MM))
+        self.assertEqual((min_y.minimum(), min_y.maximum()), tuple(qt_gui.graphtec.MIN_START_Y_MM))
+        # Shown while scanning is on too: test cuts and calibration distance lines still use them.
+        self.assertTrue(all(form.isRowVisible(field) for field in fields.values()))
+        registered = window.job.stream
+        window.controls["registration"].setChecked(False)
+        self.assertTrue(all(form.isRowVisible(field) for field in fields.values()))
+
+        def top_left():
+            points = [point for path in verify.decode(window.job.stream).paths for point in path]
+            return round(min(x for x, _ in points), 2), round(min(y for _, y in points), 2)
+
+        left, top = top_left()
+        right.setValue(3)
+        down.setValue(5)
+        self.assertEqual(qt_gui.config.start_offset(), (3.0, 5.0))
+        self.assertEqual(window.job.blocked, [])
+        self.assertEqual(top_left(), (round(left + 3, 2), round(top + 5, 2)))
+        self.assertIn("The cuts start 3 mm right and 5 mm down of their usual place (Cut start offset).",
+                      window.job.warnings)
+        self.assertNotIn("start_offset_mm", window.job_options(), "every job reads the saved one itself")
+        self.assertLess(top + 5, 30)
+        min_y.setValue(30)
+        self.assertEqual(qt_gui.config.min_start_y(), 30.0)
+        self.assertEqual(top_left(), (round(left + 3, 2), 30.0))
+        self.assertEqual(window.job.blocked, [])
+        with mock.patch.object(qt_gui.config, "save_min_start_y", side_effect=OSError("disk full")):
+            min_y.setValue(10)
+        self.assertEqual(window.last_message, "Cut start offset was not saved: disk full")
+        self.assertEqual([field.value() for field in fields.values()], [3, 5, 30])
+        self.assertEqual(top_left(), (round(left + 3, 2), 30.0))
+        window.active_job = object()
+        window.update_enabled_fields()
+        self.assertFalse(any(field.isEnabled() for field in fields.values()))
+        window.active_job = None
+        window.update_enabled_fields()
+        self.assertTrue(all(field.isEnabled() for field in fields.values()))
+        window.controls["registration"].setChecked(True)
+        self.assertTrue(all(form.isRowVisible(field) for field in fields.values()))
+        self.assertEqual([field.value() for field in fields.values()], [3, 5, 30])
+        self.assertEqual(window.job.stream, registered)
+
     def test_checks_in_a_group_line_up(self):
         win = self.window
         win.send_advanced.disclosure.setChecked(True)
@@ -746,7 +827,7 @@ class TestQtFrontend(unittest.TestCase):
         self.assertEqual(design.selection(), (0,))
         self.assertTrue(design.context_fields["x"].hasFocus())
         design.context_fields["x"].setValue(42)
-        self.assertEqual(design.project.shapes[0].x, 42)
+        self.assertEqual(design.project.shapes[0].x, 42 - shape.width / 2)
         design.undo()
         design.undo()
         self.assertEqual(design.project.shapes, ())
@@ -2199,6 +2280,20 @@ class TestQtFrontend(unittest.TestCase):
         self.assertNotEqual(window.guide.spot, number)
         self.assertEqual(window.guide.spot_rect(number), box)
         self.assertEqual(len(window.preview.trial.sheet.paths), 2)
+
+    def test_resumed_material_guide_checks_spots_against_the_current_cutter(self):
+        from cutline import config
+        window = self.window
+        with mock.patch.object(config, "start_offset", return_value=(55, 0)):
+            window.select("cutter", "Silhouette Cameo 4 Plus")
+            window.open_material_guide()
+            self.assertEqual(window.guide.spot_rect(12).x, 235)
+            window.back_to_send.click()
+            window.select("cutter", "Silhouette Cameo 4")
+            window.open_material_guide()
+            window.guide_spot_selector.setValue(12)
+            self.assertEqual(window.guide.spot_rect(12).x, 15)
+            self.assertEqual(window.preview.trial.sheet.cells[0].rect, window.guide.spot_rect(12))
 
     def test_material_guide_previews_fresh_spots_without_replacing_the_job(self):
         window = self.window
@@ -4037,7 +4132,7 @@ class TestQtDesignEditor(unittest.TestCase):
         self.app.processEvents()
         self.assertGreater(design.context_fields["x"].lineEdit().width(), 10)
         design.context_fields["x"].setValue(28)
-        self.assertEqual(design.project.shapes[0].x, 28)
+        self.assertEqual(design.project.shapes[0].x, 15.5)
         self.assertEqual(design.fields["x"].value(), 28)
         design.objects.item(1).setCheckState(Qt.CheckState.Unchecked)
         self.assertFalse(design.project.shapes[0].visible)
@@ -4996,7 +5091,8 @@ class TestQtDesignEditor(unittest.TestCase):
         self.assertTrue(design.project.shapes[2].locked)
         self.assertEqual(design.objects_lock.text(), "Unlock")
         before_x = design.project.shapes[2].x
-        design.fields["x"].setValue(before_x + 10)
+        target_x = design.fields["x"].value() + 10
+        design.fields["x"].setValue(target_x)
         design.transform_objects("right")
         QTest.keyClick(design.canvas, Qt.Key.Key_Right)
         design.delete()
@@ -5015,7 +5111,7 @@ class TestQtDesignEditor(unittest.TestCase):
         # Unlocking restores editing and supports Undo.
         design.toggle_lock()
         self.assertFalse(design.project.shapes[2].locked)
-        design.fields["x"].setValue(before_x + 10)
+        design.fields["x"].setValue(target_x)
         self.assertEqual(design.project.shapes[2].x, before_x + 10)
         design.undo()
         self.assertEqual(design.project.shapes[2].x, before_x)

@@ -39,6 +39,27 @@ KERF_HELP = {
                   "beveled instead.",
 }
 
+# Saved mark scan start offset, shown under Registration in Send in both frontends.
+SCAN_OFFSET_NAMES = {"right": "Scan start offset right (mm)", "down": "Scan start offset down (mm)"}
+SCAN_OFFSET_HELP = {
+    "right": "Moves the mark scan start right in mm. Negative values move it left.",
+    "down": "Moves the mark scan start down in mm. Negative values move it up.",
+}
+SCAN_OFFSET_NOT_SAVED = "Scan start offset was not saved"
+
+# Saved cut placement for jobs without a mark scan, shown under Registration in Send in both frontends.
+START_SHIFT_NAMES = {
+    "right": "Cut start offset right (mm)",
+    "down": "Cut start offset down (mm)",
+    "min_y": "Minimum start height (mm)",
+}
+START_SHIFT_HELP = {
+    "right": "Moves cuts right in mm when no marks are scanned. Negative values move them left.",
+    "down": "Moves cuts down in mm when no marks are scanned. Negative values move them up.",
+    "min_y": "Minimum distance from the top edge for cuts without a mark scan. 0 turns this off.",
+}
+START_SHIFT_NOT_SAVED = "Cut start offset was not saved"
+
 # The names those controls have in both frontends, which the glossary uses too.
 PAGE_CONTROL_NAMES = {
     "mark_square_mm": "Square (mm)",
@@ -356,6 +377,22 @@ GLOSSARY = (
                                            "cuts with the print."),
                 ("Find marks automatically", "The cutter looks for the first mark by itself. Turn it off to "
                                              "move the blade over the first mark yourself before the scan."),
+                ("Scan start offset right", "Moves the mark scan start right in mm when Find marks "
+                                            "automatically is on. Negative values move it left. Saved "
+                                            "for every cut, test cut, and calibration that scans marks."),
+                ("Scan start offset down", "Moves the mark scan start down in mm when Find marks "
+                                           "automatically is on. Negative values move it up. The scan "
+                                           "cannot start past the top or left edge of the mat."),
+                ("Cut start offset right", "Moves cuts right in mm when no marks are scanned. Negative "
+                                           "values move them left. Saved for every unregistered cut, "
+                                           "test cut, and calibration distance line. Cuts that scan "
+                                           "marks ignore this setting."),
+                ("Cut start offset down", "Moves cuts down in mm when no marks are scanned. Negative "
+                                          "values move them up. Jobs moved past an edge of the cutting "
+                                          "area are blocked."),
+                ("Minimum start height", "Minimum distance in mm from the top edge for a job without "
+                                         "a mark scan. Jobs above this height shift down as a whole. "
+                                         "Jobs that already start lower do not move. 0 turns this off."),
             )),
         )),
         ("More Cut Options", (
