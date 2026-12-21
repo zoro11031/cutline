@@ -5,9 +5,10 @@ __pycache__/
 guest-staging/
 
 # Notes and plans stay local. The committed Markdown is README.md,
-# AGENTS.md and the documentation under docs/.
+# CONTRIBUTING.md, AGENTS.md and the documentation under docs/.
 *.md
 !/README.md
+!/CONTRIBUTING.md
 !/AGENTS.md
 !/docs/**/
 !/docs/**/*.md

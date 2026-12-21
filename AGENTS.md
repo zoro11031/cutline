@@ -10,7 +10,7 @@ remove or hide one because it does not matter for a particular use such as
 cutting cards; when a setting is unclear, explain it in its tooltip and in
 Help > Glossary.
 
-Commit Markdown only in `README.md`, `AGENTS.md`, and `docs/`. Keep local
+Commit Markdown only in `README.md`, `CONTRIBUTING.md`, `AGENTS.md`, and `docs/`. Keep local
 plans, raw captures, and research out of Git. Public files must be
 free of credentials, pairing keys, device identifiers, personal paths, and
 the names of external card-printing tools that produce sheets for Cutline.
