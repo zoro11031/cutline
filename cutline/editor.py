@@ -262,6 +262,10 @@ class DesignWorkspace:
         self.selected_node = None
         self.measurement = None
         self.rotation_center = None
+        # Align To and the reference point are session-only state.
+        self.align_to = 'Selection'
+        self.reference = editor_model.CENTER_REFERENCE
+        self.shown_fields = {}
         self.guide_preview = None
         self.refreshing_effects = False  # true while the Image Effects fields follow the selection
         self.trace_area = None        # (left, top, right, bottom) in 0..1 of the selected image
@@ -338,6 +342,28 @@ class DesignWorkspace:
                 item.add_css_class('flat')
                 align_list.append(item)
                 self.ribbon_align_buttons[icon.name] = item
+        align_list.append(Gtk.Separator())
+
+        def run_center(_btn):
+            align_popover.popdown()
+            self.center_on_page()
+
+        self.ribbon_center_on_page = Gtk.Button(label=editor_model.CENTER_ON_PAGE, css_classes=['flat'])
+        self.ribbon_center_on_page.connect('clicked', run_center)
+        align_list.append(self.ribbon_center_on_page)
+        align_list.append(Gtk.Separator())
+        self.ribbon_align_to = {}
+        first = None
+        for choice in editor_model.ALIGN_TO:
+            item = Gtk.CheckButton(label=f'Align to {choice}')
+            if first is None:
+                first = item
+            else:
+                item.set_group(first)
+            handler = item.connect('toggled',
+                                   lambda button, picked=choice: button.get_active() and self.set_align_to(picked))
+            self.ribbon_align_to[choice] = (item, handler)
+            align_list.append(item)
         align_popover.set_child(align_list)
         self.align_button.set_popover(align_popover)
         selection_inline.append(self.align_button)
@@ -1027,6 +1053,10 @@ class DesignWorkspace:
     LAYER_OVERRIDE_LABELS = {'force': 'Force', 'speed': 'Speed', 'depth': 'Blade depth', 'passes': 'Passes'}
     LAYER_HOLDERS = (None, 1, 2)
 
+    def destroy_windows(self):
+        """Destroy windows opened beside the main window so GTK releases them."""
+        self.layer_details.destroy()
+
     def layer_options_window(self):
         """Illustrator's Layer Options for the current layer, in a window of its
         own: its name, the material it cuts with, tool holder, cut on/off, lock
@@ -1585,7 +1615,7 @@ class DesignWorkspace:
         ref_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         ref_col.append(Gtk.Label(label='Reference point', xalign=0, css_classes=['dim-label', 'caption']))
         self.origin_grid = self.build_origin_grid()
-        self.origin_grid.set_tooltip_text('Rotation center: sets the point of the selection that rotation turns about.')
+        self.origin_grid.set_tooltip_text('Reference point for X, Y, typed sizes, and rotation.')
         ref_col.append(self.origin_grid)
         rot_ref.append(ref_col)
         inspector.append(rot_ref)
@@ -1601,6 +1631,14 @@ class DesignWorkspace:
                 btn = self.icon_button(row, icon, lambda _button, option=icon.name: self.align_objects(option))
                 btn.set_size_request(32, 32)
                 self.alignment_buttons[icon.name] = btn
+        row = Gtk.Box(spacing=8)
+        row.append(Gtk.Label(label='Align To', xalign=0, hexpand=True))
+        self.align_to_choice = Gtk.DropDown.new_from_strings(editor_model.ALIGN_TO)
+        self.align_to_choice.update_property([Gtk.AccessibleProperty.LABEL], ['Align To'])
+        self._align_to_handler = self.align_to_choice.connect(
+            'notify::selected', lambda drop, _p: self.set_align_to(editor_model.ALIGN_TO[drop.get_selected()]))
+        row.append(self.align_to_choice)
+        inspector.append(row)
 
         advanced, _ = disclosure(inspector, 'Advanced transformation')
         self.flips = {}
@@ -1738,9 +1776,19 @@ class DesignWorkspace:
             self.rotation_center = None
         self.canvas.queue_draw()
 
-    def set_rotation_origin(self, x, y, popover=None):
-        if popover is not None:
-            popover.popdown()
+    def set_reference(self, index):
+        """Set the reference point for X, Y, and typed sizes without moving the rotation center."""
+        self.reference = index
+        self.mark_origin((index % 3) / 2, (index // 3) / 2)
+        self.select_shape()
+
+    def set_align_to(self, choice):
+        """Set whether Align and Space measure against the selection or the page."""
+        self.align_to = choice
+        self.refresh_alignment()
+
+    def mark_origin(self, x, y):
+        """Highlight (x, y), as fractions of the box, on the reference point grid."""
         self._active_origin = (x, y)
         if hasattr(self, 'origin_cells'):
             for point, cell in self.origin_cells.items():
@@ -1748,11 +1796,18 @@ class DesignWorkspace:
                     cell.add_css_class('active')
                 else:
                     cell.remove_css_class('active')
+
+    def set_rotation_origin(self, x, y, popover=None):
+        """Set both the rotation pivot and the X/Y reference point from the grid."""
+        if popover is not None:
+            popover.popdown()
+        self.mark_origin(x, y)
+        self.reference = round(y * 2) * 3 + round(x * 2)
         selection = self.selected_indices()
         if selection:
-            box = editor_model.bounds(self.project.shapes[i] for i in selection)
-            self.rotation_center = (box.x + box.w * x, box.y + box.h * y)
+            self.rotation_center = editor_model.reference_point(self.project.shapes, selection, self.reference)
             self.canvas.queue_draw()
+        self.select_shape()
 
     def build_design_menus(self, shortcuts):
         self.menu_actions = Gio.SimpleActionGroup()
@@ -1868,6 +1923,15 @@ class DesignWorkspace:
         objects.append_submenu('Align', align)
         for index, label in enumerate(ALIGNMENTS):
             command(align, label, f'align-{index}', lambda option=label: self.align_objects(option))
+        command(align, editor_model.CENTER_ON_PAGE, 'center-on-page', self.center_on_page)
+        align_to = Gio.Menu()
+        align.append_section(None, align_to)
+        for choice in editor_model.ALIGN_TO:
+            name = f'align-to-{choice.lower()}'
+            action = Gio.SimpleAction.new_stateful(name, None, GLib.Variant.new_boolean(choice == self.align_to))
+            action.connect('activate', lambda *_, picked=choice: self.set_align_to(picked))
+            self.menu_actions.add_action(action)
+            align_to.append_item(menu_item(f'Align to {choice}', f'design.{name}'))
         command(objects, 'Replicate…', 'object-replicate', lambda: self.open_panel('replicate'))
         command(objects, 'Nest…', 'object-nest', lambda: self.open_panel('nesting'))
         command(objects, 'Rename…', 'rename-object', self.rename_object)
@@ -2076,8 +2140,24 @@ class DesignWorkspace:
         indices = self.selected_indices()
         if self.refuse_locked(indices):
             return
+        project = self.project
+        page = ((project.width, project.height)
+                if editor_model.align_target(project.shapes, indices, self.align_to) == 'Page' else None)
         try:
-            self.commit(editor_model.align(self.project.shapes, indices, option), indices)
+            self.commit(editor_model.align(project.shapes, indices, option, page=page), indices)
+        except ValueError as error:
+            self.show_message(str(error), level="warning")
+
+    def center_on_page(self):
+        indices = self.selected_indices()
+        if not indices:
+            self.show_message('Select an object to center on the page.')
+            return
+        if self.refuse_locked(indices):
+            return
+        project = self.project
+        try:
+            self.commit(editor_model.center_on_page(project.shapes, indices, project.width, project.height), indices)
         except ValueError as error:
             self.show_message(str(error), level="warning")
 
@@ -3181,8 +3261,9 @@ class DesignWorkspace:
                            Gdk.ContentProvider.new_for_value(index))
             box.add_controller(source)
             target = Gtk.DropTarget.new(GObject.TYPE_INT, Gdk.DragAction.MOVE)
-            target.connect('drop', lambda action, value, _x, y, widget=box:
-                           bool(action.get_current_drop().get_drag()) and self.drop_objects(widget, value, y))
+            target.connect('drop', lambda controller, value, _x, y:
+                           bool(controller.get_current_drop().get_drag())
+                           and self.drop_objects(controller.get_widget(), value, y))
             box.add_controller(target)
             list_row = Gtk.ListBoxRow(child=box)
             list_row._object_entry = ('shape', i)
@@ -3399,7 +3480,8 @@ class DesignWorkspace:
         self.menu_actions.lookup_action('save-selection').set_enabled(bool(indices))
         self.loading = True
         box = editor_model.bounds(shapes[i] for i in indices) if len(indices) > 1 else None
-        bounds_fields = {'x': box.x, 'y': box.y, 'width': box.w, 'height': box.h} if box else {}
+        point = dict(zip('xy', editor_model.reference_point(shapes, indices, self.reference))) if indices else {}
+        bounds_fields = {**point, 'width': box.w, 'height': box.h} if box else {}
         for field, spin in self.fields.items():
             enabled = obj is not None and (field != 'radius' or obj.kind == 'Rounded rectangle')
             spin.set_sensitive(enabled or field in bounds_fields)
@@ -3417,8 +3499,9 @@ class DesignWorkspace:
                     spin.set_range(0, self._to_unit(1000))
                 elif field != 'rotation':
                     spin.set_range(self._to_unit(-1000), self._to_unit(1000))
-                raw_val = getattr(obj, field)
+                raw_val = point[field] if field in point else getattr(obj, field)
                 spin.set_value(raw_val if field == 'rotation' else self._to_unit(raw_val))
+            self.shown_fields[field] = spin.get_value()
         self.lock_aspect.set_sensitive(obj is not None and min(obj.width, obj.height) > 0)
         if hasattr(self, 'context_lock_aspect'):
             self.context_lock_aspect.set_sensitive(self.lock_aspect.get_sensitive())
@@ -3539,39 +3622,38 @@ class DesignWorkspace:
         self.menu_actions.lookup_action('ungroup').set_enabled(can_ungroup)
         units = len(editor_model.selected_units(shapes, indices))
         any_grouped = any(shapes[i].group is not None for i in indices)
-        show_selection_bar = units > 1 or any_grouped or can_trace or bool(obj and obj.text) or len(indices) >= 2
+        show_selection_bar = units >= 1 or any_grouped or can_trace or bool(obj and obj.text) or len(indices) >= 2
         self.path_tools.set_visible(len(indices) >= 2)
         self.selection_separator.set_visible(show_selection_bar)
         self.selection_tools.set_visible(show_selection_bar)
         self.group_ribbon_button.set_visible(units > 1)
         self.ungroup_ribbon_button.set_visible(any_grouped)
-        self.align_button.set_visible(units >= 2)
-        self.selection_squeezer.set_visible(units > 1 or any_grouped)
+        self.align_button.set_visible(units >= 1)
+        self.selection_squeezer.set_visible(units >= 1 or any_grouped)
         self.compact_selection.remove_all()
         if units > 1:
             self.compact_selection.append('Group', 'design.group')
         if any_grouped:
             self.compact_selection.append('Ungroup', 'design.ungroup')
-        if units > 1:
+        if units >= 1:
             align = Gio.Menu()
             for index, label in enumerate(ALIGNMENTS):
                 align.append(label, f'design.align-{index}')
+            on_page = Gio.Menu()
+            on_page.append(editor_model.CENTER_ON_PAGE, 'design.center-on-page')
+            align.append_section(None, on_page)
+            align_to = Gio.Menu()
+            for choice in editor_model.ALIGN_TO:
+                align_to.append(f'Align to {choice}', f'design.align-to-{choice.lower()}')
+            align.append_section(None, align_to)
             self.compact_selection.append_submenu('Align', align)
         self.trace_button.set_visible(can_trace)
         self.edit_text_ribbon_button.set_visible(bool(obj and obj.text))
         for command in (*self.transform_buttons.values(), *self.advanced_transform['buttons'].values()):
             command.set_sensitive(bool(indices))
-        for option, command in self.alignment_buttons.items():
-            space = option.startswith('Space ')
-            sensitive = units >= (3 if space else 2)
-            tip = (f"{option}\nSelect {'three objects to space' if space else 'two objects to align'}."
-                   if not sensitive else option)
-            command.set_sensitive(sensitive)
-            command.set_tooltip_text(tip)
-            self.menu_actions.lookup_action(f'align-{ALIGNMENTS.index(option)}').set_enabled(sensitive)
-            ribbon_align = self.ribbon_align_buttons[option]
-            ribbon_align.set_sensitive(sensitive)
-            ribbon_align.set_tooltip_text(tip)
+        self.refresh_alignment()
+        self.menu_actions.lookup_action('center-on-page').set_enabled(bool(indices))
+        self.ribbon_center_on_page.set_sensitive(bool(indices))
         can_forward = bool(indices) and indices[-1] + 1 < len(shapes)
         can_backward = bool(indices) and indices[0] > 0
         self.forward.set_sensitive(can_forward)
@@ -3614,9 +3696,11 @@ class DesignWorkspace:
         self.select_shape()
 
     def change_field(self, spin, field):
-        if self.loading:
-            return
         raw = spin.get_value()
+        # GTK re-emits value-changed after select_shape updates the spin inside this handler;
+        # skip values already displayed so edits do not repeat or warn twice.
+        if self.loading or raw == self.shown_fields.get(field):
+            return
         value = raw if field == 'rotation' else self._from_unit(raw)
         values = {field: value}
         indices = self.selected_indices()
@@ -3626,7 +3710,8 @@ class DesignWorkspace:
         if len(indices) > 1:
             if field in ('x', 'y', 'width', 'height'):
                 try:
-                    shapes = editor_model.edit_selection_bounds(self.project.shapes, indices, field, value)
+                    shapes = editor_model.edit_selection_bounds(self.project.shapes, indices, field, value,
+                                                                self.reference)
                 except ValueError as error:
                     self.show_message(str(error), level='warning')
                     self.select_shape()
@@ -3642,7 +3727,41 @@ class DesignWorkspace:
                               self._from_unit(self.fields[other].get_adjustment().get_lower()) / ratio)
                 value = max(minimum, min(value, 1000 / ratio))
                 values = {field: value, other: value * ratio}
+        if len(indices) == 1 and field in ('x', 'y', 'width', 'height', 'rotation'):
+            before = self.project.shapes
+            after = (editor_model.place_reference(before, indices, self.reference, **{field: value})
+                     if field in ('x', 'y') else editor_model.keep_reference(
+                         before, tuple(replace(shape, **values) if i in indices else shape
+                                       for i, shape in enumerate(before)), indices, self.reference))
+            moved = after[indices[0]]
+            values = {**values, 'x': moved.x, 'y': moved.y}
         self.change_properties(**values)
+
+    def refresh_alignment(self):
+        """Update Align and Space sensitivity and Align To indicators for the selection."""
+        shapes, indices = self.project.shapes, self.selected_indices()
+        units = len(editor_model.selected_units(shapes, indices))
+        target = editor_model.align_target(shapes, indices, self.align_to)
+        for option, command in self.alignment_buttons.items():
+            space = option.startswith('Space ')
+            sensitive = units >= editor_model.alignment_needs(option, target)
+            need = editor_model.alignment_needs(option, self.align_to if space else 'Page')
+            tip = (f"{option}\nSelect {('an object', 'two objects', 'three objects')[need - 1]} to "
+                   f"{'space' if space else 'align'}." if not sensitive else option)
+            command.set_sensitive(sensitive)
+            command.set_tooltip_text(tip)
+            self.menu_actions.lookup_action(f'align-{ALIGNMENTS.index(option)}').set_enabled(sensitive)
+            ribbon_align = self.ribbon_align_buttons[option]
+            ribbon_align.set_sensitive(sensitive)
+            ribbon_align.set_tooltip_text(tip)
+        with self.align_to_choice.handler_block(self._align_to_handler):
+            self.align_to_choice.set_selected(editor_model.ALIGN_TO.index(target))
+        for choice in editor_model.ALIGN_TO:
+            self.menu_actions.lookup_action(f'align-to-{choice.lower()}').set_state(
+                GLib.Variant.new_boolean(choice == target))
+            item, handler = self.ribbon_align_to[choice]
+            with item.handler_block(handler):
+                item.set_active(choice == target)
 
     def change_toggle(self, toggle, field):
         self.change_properties(**{field: toggle.get_active()})
@@ -4416,10 +4535,10 @@ class DesignWorkspace:
             region = self.marquee
             selected = set(self.drag.indices)
             for i, shape in enumerate(self.project.shapes):
-                if editor_model.shown(self.project, shape):
-                    box = editor_model.bounds((shape,))
-                    if region.x <= box.x <= box.x2 <= region.x2 and region.y <= box.y <= box.y2 <= region.y2:
-                        selected.update(editor_model.group_members(self.project.shapes, i))
+                # Skip hidden or locked objects and layers so a marquee drag does not lock selection edits.
+                if (editor_model.shown(self.project, shape) and not editor_model.locked(self.project, shape)
+                        and editor_model.touched(shape, region.x, region.y, region.x2, region.y2)):
+                    selected.update(editor_model.group_members(self.project.shapes, i))
             indices = tuple(sorted(selected))
         if self.draft is not None:
             if self.drawing:
@@ -4959,6 +5078,7 @@ class DesignWorkspace:
 
         def opened(drawing):
             shapes, details = editor_model.editable_import(drawing)
+            shapes = editor_model.import_as_group(self.project.shapes, shapes)
             start = len(self.project.shapes)
             self.commit(self.project.shapes + shapes, range(start, start + len(shapes)))
             self.show_message(details)
