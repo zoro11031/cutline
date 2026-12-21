@@ -121,4 +121,4 @@ Discord community for sharing what works.
 [Silhouette Card Makers Discord](https://discord.gg/jhsKmAgbXc)
 
 Cutline is an independent project, unaffiliated with Silhouette America.
-It's licensed under the [GNU GPL v3](LICENSE).
+It's licensed under the [MIT License](LICENSE).

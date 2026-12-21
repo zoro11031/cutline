@@ -3,8 +3,7 @@ Version:        0.7.1
 Release:        1%{?dist}
 Summary:        Design, print and cut with Silhouette cutters
 Obsoletes:      silhouette-control-center < %{version}
-# No upstream license is declared yet; do not invent redistribution terms.
-License:        LicenseRef-Unknown
+License:        MIT
 URL:            https://github.com/zoro11031/cutline
 Source0:        https://github.com/zoro11031/cutline/releases/download/v%{version}/%{name}-%{version}.tar.gz
 BuildRequires:  python3

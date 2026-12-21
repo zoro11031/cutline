@@ -1,5 +1,4 @@
-# Upload the generated source tarball to the GitHub release and declare
-# the upstream license before publishing to the AUR.
+# Upload the generated source tarball to the GitHub release before publishing to the AUR.
 pkgname=cutline
 pkgver=0.7.1
 pkgrel=1
@@ -8,7 +7,7 @@ replaces=('silhouette-control-center')
 conflicts=('silhouette-control-center')
 arch=('x86_64' 'aarch64')
 url='https://github.com/zoro11031/cutline'
-license=('LicenseRef-Unknown')
+license=('MIT')
 depends=('python>=3.10' 'pyside6>=6.4' 'python-pillow' 'poppler' 'geos>=3.10' 'pango')
 optdepends=('python-gobject: GTK fallback frontend'
             'python-cairo: GTK fallback canvas'
