@@ -37,6 +37,9 @@ Silhouette Card Maker is credited for its layouts and guides.
   bundled `condition.csv` only with a complete snapshot from a named Studio
   release. Imported user copies take priority. Vendor presets must still
   match the snapshot.
+- Lighter first passes do not need a separate depth option. Changing depth
+  between light first passes and full passes is not meaningful; set depth for
+  the paper and adjust force and speed as needed.
 
 ## Geometry and desktop
 
