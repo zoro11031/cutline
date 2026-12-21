@@ -140,7 +140,7 @@ class TestStartingGuide(unittest.TestCase):
         self.assertTrue(self.guide.can_cut)
         self.assertEqual(self.guide.tested_settings.passes, 1)
         self.assertEqual(self.guide.outcome, "")
-        for outcome, suggestion in (("rough", "Reduce force"), ("shallow", "blade is seated"),
+        for outcome, suggestion in (("rough", "Reduce force"), ("shallow", "blade seating"),
                                     ("skipped", "power-cycle"), ("mat", "Reduce blade depth"),
                                     ("chipped", "Cut Settings A"), ("fibers", "full pass"),
                                     ("clean", "Use the completed pass count")):
@@ -364,7 +364,7 @@ class TestStartingGuide(unittest.TestCase):
             self.guide.select_spot(1)
             self.assertEqual(self.guide.completed, 1)
             self.assertFalse(self.guide.can_cut)
-            with self.assertRaisesRegex(ValueError, "original cutter and settings are unavailable"):
+            with self.assertRaisesRegex(ValueError, "cutter and settings for this spot are unavailable"):
                 self.prepare()
             self.guide.persist()
 

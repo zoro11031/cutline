@@ -5,12 +5,12 @@ BLADE_VALUE_TEXT = {"depth": "Manual", "acceleration": "Auto", "light_passes": "
 
 # One line under each group of More Cut Options, saying what the group is for.
 GROUP_HELP = {
-    "Blade": "How the blade moves and steers.",
-    "Overcut": "Extra cutting past corners and start points, so shapes come free cleanly.",
-    "Cut Order": "Which shapes are cut first, and in which direction.",
-    "Feed and Mat": "The cutting mat, and where the sheet goes when the cut is done.",
-    "Weed Settings": "Extra cuts in the waste around vinyl and sticker shapes, so it peels away easily.",
-    "Connection": "How Cutline reaches the cutter.",
+    "Blade": "Blade steering and movement.",
+    "Overcut": "Extra travel past corners and start points.",
+    "Cut Order": "Path order and pass direction.",
+    "Feed and Mat": "Cutting mat and post-cut sheet position.",
+    "Weed Settings": "Waste-removal cuts around vinyl and stickers.",
+    "Connection": "USB and Bluetooth connection.",
 }
 
 # Design's Page tab: the mark shape (with the registration marks), each control's help,
@@ -101,11 +101,11 @@ CONTROL_HELP = {
     "holder": "The slot the tool is in.",
     "acceleration": "How quickly the cutter speeds up and slows down.",
     "blade_diameter_mm": "How far the blade tip sits off center, for steering around corners.",
-    "lift_head": "Lifts the blade at sharp corners so it turns above the material.",
+    "lift_head": "Lifts the blade at sharp corners to turn above the material.",
     "sharpen_corners": "Runs straight cuts slightly past their corners.",
     "corner_start_mm": "How far each straight cut starts before its corner.",
     "corner_end_mm": "How far each straight cut runs past its corner.",
-    "track_enhancing": "Rolls the sheet back and forth first so it can't slip between passes.",
+    "track_enhancing": "Rolls the sheet back and forth first to prevent slipping between passes.",
     "path_order": "Drawing order, shortest travel, or top to bottom.",
     "pass_order": "Repeat the whole sheet, or finish each shape.",
     "interior_first": "Cuts holes before outer edges.",
@@ -139,15 +139,11 @@ DESIGN_HELP = {
 
 # The Tool Path view of the sheet preview: the same words in both frontends.
 TOOL_PATH_HELP = {
-    "view": "Show the cut as the cutter is told to make it: each cut in order, and the travel between cuts. "
-            "Play it, or drag to any point. With Point Overcut on, its extensions are drawn at each corner of "
-            "30° or more, and each such corner is ringed.",
-    "play": "Play the cut from the scrubber's position. At the end, Play starts over. "
-            "The tool marker is a crosshair while the blade is down and a triangle while the tool is lifted.",
+    "view": "Preview the cut order, travel moves, and overcut extensions.",
+    "play": "Play or restart from the current position. Crosshair = cutting, triangle = lifted.",
     "position": "Drag to any point in the cut.",
-    "speed": "How fast the cut plays back. It is a viewing speed: the same for every move, and not the cutter's.",
-    "color": "What the colors of the cuts show: their order, which pass each is, or the tool and settings. "
-             "Click a path's box in the key on the sheet to hide it or show it again.",
+    "speed": "Playback speed for the preview only.",
+    "color": "Color cuts by order, pass, or tool settings. Click a legend box to toggle visibility.",
     "travel": "Show the moves the tool makes lifted, between cuts.",
 }
 
@@ -163,7 +159,7 @@ CUT_SETTINGS = "Cut Settings"
 CALIBRATE = "Calibrate Cutter…"
 TRACK_OFF = "If Track Enhancing is on in Cut Settings, try once with it off."
 CUT_PROBLEMS = {
-    "Registration marks won’t scan": (
+    "Registration marks won't scan": (
         "1. Print at Actual size (100%) and align paper edges to the preview.\n"
         "2. If nearby dark artwork confuses the sensor, mask it with a light sticky note.\n"
         "3. Reduce glare with diffuse light, or close the cutter lid.\n"
@@ -195,7 +191,7 @@ CUT_PROBLEMS = {
         "3. Trim any stray fibers with a hobby knife.\n"
         "4. If dull cuts persist, install a fresh blade.", DIAL_IN),
     "Carriage skips during a cut": (
-        "1. Power-cycle the cutter after motion stops so it can rehome.\n"
+        "1. Power-cycle the cutter after motion stops to rehome it.\n"
         "2. Reduce force or speed on a fresh spot (blade is catching).\n"
         "3. Reduce blade depth to the minimum exposure needed for your stock.\n"
         "4. Add a pass if the lighter cut stays attached.", DIAL_IN),
@@ -212,7 +208,7 @@ CUT_PROBLEMS = {
         + TRACK_OFF, CALIBRATE),
     "Front and back are offset": (
         "1. Check printer duplex settings: Card Maker layouts use long-edge flip.\n"
-        "2. To measure and align back offset, follow Silhouette Card Maker’s alignment guide: "
+        "2. To measure and align back offset, follow Silhouette Card Maker's alignment guide: "
         "https://alan-cha.github.io/silhouette-card-maker/docs/offset/\n"
         "3. If both sides shift against the cut, compare registration and template placement instead.",
         OPEN_SHEET),
@@ -244,7 +240,7 @@ MACHINE_CALIBRATION = {
     "unsupported": "This cutter can't store a calibration yet.",
     "reading": "Reading…",
     "storing": "Saving…",
-    "sheet_saved": "Saved. Print it at 100 %, not fit to page.",
+    "sheet_saved": "Saved. Print at 100%, not fit to page.",
     "map_saved": "Saved. Use it to check the slits; don't cut it.",
     "squares_title": "Cut the calibration squares?",
     "squares_prompt": "Load the printed sheet face up. The cutter reads the marks, then cuts 8 squares.",
@@ -430,7 +426,7 @@ GLOSSARY = (
             ("Test Spot", (
                 ("Test shape", "Sets the shape that is cut. Changing it after a cut moves to a fresh spot."),
                 ("Sample size", "Sets the size of the test shape."),
-                ("Test spot", "Chooses the spot on the sheet to cut. You can also click a spot in the preview."),
+                ("Test spot", "Selects the spot on the sheet to cut, or click a spot in the preview."),
                 ("Cut Settings A and B", "Two sets of Force, Speed and Blade depth to compare on one spot."),
                 ("Cut with", "Sets whether the next pass uses Cut Settings A or B."),
                 ("Passes to cut", "Sets how many passes are cut on the spot in one run."),
@@ -539,13 +535,13 @@ GLOSSARY = (
                            "never cut."),
                 ("X offset and Y offset", "Set how far the shadow sits from the object."),
                 ("Color", "Sets the color of the shadow."),
-                ("Opacity", "Sets how solid the shadow is. 100 % hides what is under it."),
+                ("Opacity", "Sets how solid the shadow is. 100% hides what is under it."),
             )),
         )),
         ("Text", (
             ("Text Style", (
                 ("Font", "Sets the typeface. Bold and Italic use that font's bold and italic styles."),
-                ("Justification", "Lines up the lines of text on the left, the center or the right."),
+                ("Justification", "Aligns text left, center, or right."),
                 ("Size", "Sets the text height in points. 72 pt is about 25 mm."),
                 ("Character spacing", "Sets the space between letters, as a percentage of the normal spacing."),
                 ("Line spacing", "Sets the space between lines, as a percentage of the normal spacing."),
@@ -600,8 +596,8 @@ GLOSSARY = (
                 ("Step", "Sets how far the arrow buttons move the selection."),
                 ("Move By", "Moves the selection by the X and Y distances entered."),
                 ("Rotate By", "Turns the selection by the angle entered."),
-                ("Center of rotation", "Shows a crosshair you can drag. Rotations turn about it."),
-                ("Scale", "Resizes the selection by the percentage entered. 100 % keeps its size."),
+                ("Center of rotation", "Shows a draggable crosshair used as the rotation pivot."),
+                ("Scale", "Resizes the selection by the percentage entered. 100% keeps its size."),
                 ("Shear", "Slants the selection by the Horizontal and Vertical angles."),
             )),
         )),

@@ -557,8 +557,7 @@ class Preview(SheetView):
                             item = scene.addRect(rect(box), QPen(Qt.PenStyle.NoPen), QBrush(tint))
                         # Say what the tint means where it is: this card sits by the
                         # bottom-left mark and is covered while the cutter scans.
-                        item.setToolTip("Next to the bottom-left mark: cover this card while the cutter scans, "
-                                        "then uncover it before cutting.")
+                        item.setToolTip("Near bottom-left mark: cover during scan, then uncover before cutting.")
                         note = scene.addSimpleText("Cover during scan")
                         note.setBrush(QColor("#8a4410"))
                         note.setScale(0.42)

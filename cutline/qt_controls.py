@@ -1746,7 +1746,7 @@ class OriginGrid(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setAccessibleName("Reference point")
-        self.setToolTip("Choose the 9-point bounding-box reference point for rotation and transforms")
+        self.setToolTip("Reference point for rotation and transforms")
         self._active = (0.5, 0.5)
         self.buttons = {}
         self.setFixedSize(64, 64)

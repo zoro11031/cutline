@@ -27,6 +27,7 @@ class MarkShape:
         self.anchor.setToolTip(PAGE_HELP["mark_anchor"])
         self.warning = form.note()
         self.warning.setObjectName("untestedMarks")
+        self.warning.setProperty("role", "warning")
 
     def apply(self, registration):
         """`registration` with the square and L placement these fields show."""

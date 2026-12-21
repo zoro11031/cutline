@@ -906,7 +906,7 @@ class TestQtFrontend(unittest.TestCase):
                 window.open_any_path(Path(folder, "print.pdf"))
             self.assertEqual(window.pdf, Path(folder, "print.pdf"))
             window.open_any_path(Path(folder, "notes.txt"))
-            self.assertIn("can't open notes.txt", window.last_message)
+            self.assertIn("Cannot open notes.txt", window.last_message)
         window.use_generated.click()
         self.assertTrue(window.source_label.text().startswith("Card layout"))
         window.edit_in_design()
@@ -1030,7 +1030,7 @@ class TestQtFrontend(unittest.TestCase):
              mock.patch.object(window.tasks, "run", side_effect=lambda work, done: done(work(), None)):
             design.review_button.click()
         self.assertEqual(window.pdf, target)
-        self.assertIn("opened it in Send", design.status.text())
+        self.assertIn("opened in Send", design.status.text())
         design.send_workspace.click()
         self.assertIs(window.workspaces.currentWidget(), window.send_view)
         self.assertEqual(window.pdf, target, "Send keeps the exported Print & Cut file")
@@ -1234,7 +1234,7 @@ class TestQtFrontend(unittest.TestCase):
                                               for i in range(window.group_layout.count()))}
         note = lambda title: boxes[title].findChild(QLabel)
         self.assertEqual(note("Die · 1 paths").text(), "Layer sets force 7")
-        self.assertEqual(note("Kiss · 1 paths").text(), "Material 'Lost material' is not saved here. Choose one.")
+        self.assertEqual(note("Kiss · 1 paths").text(), 'Material "Lost material" is not saved. Choose a material.')
         with mock.patch.object(qt_gui.send_sections, "cut_summary", return_value=("", False)) as summary:
             window.refresh_section_summaries()
         self.assertEqual(summary.call_args.kwargs["missing"], 1, "the collapsed summary says a group is waiting")
@@ -1676,7 +1676,7 @@ class TestQtFrontend(unittest.TestCase):
         window.update_guide()
         self.assertTrue(window.guide_retry.isVisible())
         self.assertTrue(window.guide_confirm_pass.isVisible())
-        self.assertEqual(window.guide_confirm_pass.text(), "Batch Finished — Count 4")
+        self.assertEqual(window.guide_confirm_pass.text(), "Count 4 Passes")
         window.guide_confirm_pass.click()
         self.assertEqual(window.guide.completed, 4)
         self.assertFalse(window.guide.uncertain)
@@ -1687,7 +1687,7 @@ class TestQtFrontend(unittest.TestCase):
         trial2 = window.guide.prepare(("auto", None), window.job_options(), window.job)
         window.guide.record(trial2, starting_guide.PassUnconfirmed("dropped"), name="A")
         window.update_guide()
-        self.assertEqual(window.guide_confirm_pass.text(), "Pass Finished — Count It")
+        self.assertEqual(window.guide_confirm_pass.text(), "Count Pass")
         window.guide_retry.click()
         self.assertEqual(window.guide.completed, 4)
         self.assertTrue(window.guide.can_cut)
@@ -1961,7 +1961,7 @@ class TestQtFrontend(unittest.TestCase):
         design.send_workspace.click()
         self.assertEqual(window.send_refusal(window.job, window.connection()), "")
         design.commit_shapes((editor_model.Shape("Ellipse", 30, 40),), (0,))  # edited without switching
-        self.assertIn("has not used", window.send_refusal(window.job, window.connection()))
+        self.assertIn("unsent edits", window.send_refusal(window.job, window.connection()))
 
     def test_send_rechecks_the_connection_and_only_passes_checked_steps(self):
         window = self.window
@@ -3467,7 +3467,7 @@ class TestQtDesignEditor(unittest.TestCase):
 
         design.activate_object_item(row_of("layer", "Layer 2"))   # a double-click
         self.assertFalse(design.layer_details.isHidden())
-        self.assertEqual(design.layer_details.windowTitle(), "Layer Options — Layer 2")
+        self.assertEqual(design.layer_details.windowTitle(), "Layer Options: Layer 2")
         design.layer_details.hide()
 
     def test_a_drop_the_panel_handles_does_not_report_a_move(self):
@@ -4252,7 +4252,7 @@ class TestQtDesignEditor(unittest.TestCase):
         self.assertTrue(design.undo_button.isVisibleTo(design))
         self.assertFalse(design.selection_tools.isVisibleTo(design))
         palette.setCurrentText("Select")
-        self.assertIn("Blank page", design.tool_hint.text())
+        self.assertIn("Draw a shape", design.tool_hint.text())
 
         design.commit_shapes((editor_model.Shape("Rectangle", 20, 20, 40, 30),
                               editor_model.Shape("Ellipse", 80, 20, 30, 30)), (0, 1))

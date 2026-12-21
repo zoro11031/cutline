@@ -9,12 +9,12 @@ from pathlib import Path
 from . import files, geometry, graphtec, importer, job as cut_job, presets, regmarks, template, testcut, transport
 
 STARTING = presets.BUILTIN_BY_NAME[presets.STARTING_NAME].cut_settings()
-GUIDE_TEXT = "Load a scrap of the same material. Cut one pass, check it, and repeat until it separates."
+GUIDE_TEXT = "Load test stock of the same material. Cut one pass, inspect, and repeat until it separates."
 TUNING_TIPS = (
     "1. Test on a fresh spot for each change. Tune passes first, then force, speed, and depth.\n\n"
     "2. Use minimum blade depth needed. Excess depth, force, or passes will score the mat.\n\n"
     "3. On coated or foil stock, cut light first: use light Cut Settings A for coating, then full Cut Settings B for core.\n\n"
-    "4. If the carriage skips or slips, power-cycle the cutter so it can rehome."
+    "4. If the carriage skips or slips, power-cycle the cutter to rehome."
 )
 OUTCOMES = {
     "": "Choose a symptom",
@@ -28,19 +28,18 @@ OUTCOMES = {
     "mat": "Cut deeply into the mat",
 }
 ADVICE = {
-    "clean": "Use the completed pass count. Save these settings under this material’s name if you want to reuse them.",
-    "holding": "Keep the mat loaded and repeat one pass in the same spot. Each completed pass counts toward your total.",
-    "shallow": "Check that the blade is seated and set for the stock. Try slightly more force on a fresh spot. "
-               "If the blade cannot extend far enough to reach through the stock, increase depth one step.",
-    "rough": "Reduce force first on a fresh spot. Heavy pressure can drag and tear laminate; speed matters less. "
-             "Add a pass if the cleaner cut still holds, and check the blade for wear.",
+    "clean": "Use the completed pass count. Save these settings as a material preset to reuse them.",
+    "holding": "Keep the mat loaded and repeat one pass in the same spot. Completed passes accumulate.",
+    "shallow": "Verify blade seating and depth for the stock. Increase force slightly on a fresh spot. "
+               "If the blade cannot reach through the stock, increase depth by one step.",
+    "rough": "Reduce force on a fresh spot. High force can drag or tear laminate. "
+             "Add a pass if needed, and check the blade for wear.",
     "chipped": "The coating is weaker than the core. On a fresh spot, cut several passes with light Cut Settings A, "
                "then switch to full Cut Settings B until the sample separates.",
-    "fibers": "The coating is cut but the bottom of the core is holding. Repeat one full pass here. Next time, "
-              "add a full pass or a little more force on the full passes only. Stray fibers trim off with a hobby knife.",
-    "skipped": "Wait for the cutter to stop, then power-cycle it to rehome. Check that both rollers grip the mat, "
-               "then reload the test sheet. Try less force or lower speed on a fresh spot: skipping often means the "
-               "blade is taking too much in one pass. If it caught in the mat, reduce blade exposure.",
+    "fibers": "The coating is cut, and the bottom of the core still holds. Repeat one full pass here, "
+              "or add a full pass on the next test. Trim remaining fibers with a hobby knife.",
+    "skipped": "Wait for the cutter to stop, then power-cycle it to rehome. Confirm both rollers grip the mat "
+               "and reload the sheet. Lower force or speed on a fresh spot. If the blade caught the mat, reduce blade depth.",
     "mat": "Reduce blade depth one step on a fresh spot. If the cut still gouges the mat, lower force or use fewer passes.",
 }
 MAX_JOB_PASSES = graphtec.MAX_PASSES
@@ -121,7 +120,7 @@ class PassSettings:
 
     @property
     def label(self):
-        depth = f"Depth {self.depth}" if self.depth is not None else "Depth set on the tool"
+        depth = f"Depth {self.depth}" if self.depth is not None else "Manual"
         return f"Force {self.force} · Speed {self.speed} · {depth}"
 
     def described(self, named):
@@ -183,7 +182,7 @@ class Trial:
     def describe(self):
         location = self.sheet.cells[0].rect
         settings = self.settings
-        depth = f"Depth {settings.depth}" if settings.depth is not None else "Depth set on the tool"
+        depth = f"Depth {settings.depth}" if settings.depth is not None else "Manual"
         batch = f"{settings.passes} passes · " if settings.passes > 1 else ""
         return (f"{testcut.TEST_SHAPES[self.sheet.shape]} · {self.sheet.size_mm:g} mm\n"
                 f"X {location.x:g} mm, Y {location.y:g} mm\n"
@@ -419,7 +418,7 @@ class Guide:
         if self.completed >= MAX_JOB_PASSES:
             return f"This spot already has {MAX_JOB_PASSES} passes. Use a fresh spot."
         if self.completed and self.trial is None:
-            return "This spot’s original cutter and settings are unavailable. Use a fresh spot."
+            return "Original cutter and settings for this spot are unavailable. Use a fresh spot."
         if connection[0] != "auto" and not connection[1]:
             return "Select a Bluetooth cutter first."
         if self.trial and (self.trial.connection != _connection_key(connection) or self.trial.sheet.device.name != cutter):
@@ -640,10 +639,10 @@ class Guide:
         if self.completed >= MAX_JOB_PASSES:
             return f"The cut job supports up to {MAX_JOB_PASSES} passes."
         if self.trial:
-            return ("Repeat on the same marked sheet. You can keep it loaded or reload it." if self.registered else
+            return ("Repeat on the same marked sheet, either still loaded or reloaded." if self.registered else
                     "Keep the mat loaded to repeat this spot.")
         if self.completed:
-            return "This spot’s original cutter and settings are unavailable. Use a fresh spot."
+            return "Original cutter and settings for this spot are unavailable. Use a fresh spot."
         if self.placement and self.spot not in self.fresh_spots():
             return "No sample fits at this spot. Choose a smaller size or another spot."
         if self.registered:

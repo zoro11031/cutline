@@ -37,12 +37,31 @@ class Preset:
 
 
 STARTING_NAME = "Silhouette starting point"
-SAVED_NOTE = "Your saved settings. Not marked as tested yet."
+SAVED_NOTE = "Untested."
 # Notes earlier versions wrote into saved presets, in today's wording.
 _NOTE_WORDING = {
     "Saved without a recorded test. Never cut as part of this project’s verification.": SAVED_NOTE,
-    "Never cut in this project.": "Not tested yet. Try it on a scrap first.",
+    "Your saved settings. Not marked as tested yet.": SAVED_NOTE,
+    "Never cut in this project.": "Untested.",
 }
+
+
+def display_note(preset: Preset | None, *, tested: bool = False) -> str:
+    """Short provenance line under Material. Hides untested notes once marked tested."""
+    if preset is None:
+        return ""
+    text = preset.note or preset.description
+    if preset.origin == "measured":
+        return text
+    if tested:
+        lower = text.casefold()
+        if (text == SAVED_NOTE
+                or "not tested" in lower
+                or "not marked as tested" in lower
+                or "untested" in lower
+                or "never cut" in lower):
+            return ""
+    return text
 
 DEFAULT_CUTTER = "Silhouette Cameo 4"
 
@@ -55,7 +74,7 @@ _LEGACY: tuple[Preset, ...] = (
         settings=dict(force=35, speed=25, depth=7, passes=4,
                       blade_diameter_mm=0.9,
                       sharpen_corners=False, media=135, acceleration=1),
-        note="Not tested yet. Try it on a scrap first.",
+        note="Untested.",
     ),
     Preset(
         name="330 gsm black-core",
@@ -64,7 +83,7 @@ _LEGACY: tuple[Preset, ...] = (
         settings=dict(force=35, speed=25, depth=7, passes=4,
                       blade_diameter_mm=0.9,
                       sharpen_corners=False, media=135, acceleration=1),
-        note="Not tested yet. Try it on a scrap first.",
+        note="Untested.",
     ),
     Preset(
         name="Coverstock (Silhouette)",
@@ -82,7 +101,7 @@ _LEGACY: tuple[Preset, ...] = (
         settings=dict(force=32, speed=2, depth=6, passes=2,
                       blade_diameter_mm=0.9, media=135,
                       acceleration=1),
-        note="Based on Studio’s cardstock settings. Not tested yet.",
+        note="Derived from Studio cardstock (untested).",
     ),
     Preset(
         name="Cardstock (Silhouette)",
@@ -100,7 +119,7 @@ _LEGACY: tuple[Preset, ...] = (
         settings=dict(force=33, speed=25, depth=7, passes=4,
                       blade_diameter_mm=0.9, media=135,
                       acceleration=3),
-        note="From Alan Cha’s Silhouette Card Maker guide.",
+        note="From Alan Cha's Silhouette Card Maker guide.",
     ),
     Preset(
         name="Card Maker starting point",
@@ -126,7 +145,7 @@ _LEGACY: tuple[Preset, ...] = (
         origin="derived",
         settings=dict(force=30, speed=1, passes=2, blade_diameter_mm=2.0,
                       media=135, acceleration=1),
-        note="Not tested yet. Try it on a scrap first.",
+        note="Untested.",
     ),
     Preset(
         name="Plain paper test",
@@ -135,7 +154,7 @@ _LEGACY: tuple[Preset, ...] = (
         settings=dict(force=15, speed=10, depth=2, passes=1,
                       blade_diameter_mm=0.9, media=132,
                       acceleration=3),
-        note="Studio’s Print Paper preset.",
+        note="Studio Print Paper preset.",
     ),
     Preset(
         name="Pen, no blade",
@@ -143,7 +162,7 @@ _LEGACY: tuple[Preset, ...] = (
         origin="silhouette",
         settings=dict(force=18, speed=10, passes=1, blade_diameter_mm=0.0,
                       media=132, acceleration=3),
-        note="Studio’s Silhouette Sketch Pen preset.",
+        note="Studio Silhouette Sketch Pen preset.",
     ),
 )
 
@@ -155,7 +174,7 @@ _STARTING = dataclasses.replace(
     _LEGACY_BY_NAME["Card Maker starting point"], name=STARTING_NAME,
     settings={**_LEGACY_BY_NAME["Card Maker starting point"].settings, "track_enhancing": True},
     description="One pass to see how your material cuts.",
-    note="From the Silhouette Card Maker guide. Try it on a scrap of the same stock.")
+    note="From the Silhouette Card Maker guide. Test on an offcut first.")
 
 _FACTORY_REFERENCE = {
     "Coverstock": "Coverstock (Silhouette)",
@@ -167,12 +186,12 @@ _FACTORY_REFERENCE = {
 _FORMER_BUILTIN = (_STARTING, *(dataclasses.replace(
     _LEGACY_BY_NAME[previous], name=name,
     settings={**_LEGACY_BY_NAME[previous].settings, "track_enhancing": name in ("Cardstock", "Coverstock")},
-    note="From Silhouette Studio’s factory settings.")
+    note="From Silhouette Studio factory settings.")
     for name, previous in _FACTORY_REFERENCE.items()),
     # Studio's factory settings, as its own material table records them.
     *(Preset(name, "Silhouette Studio factory setting.", "silhouette",
              dict(force=force, speed=speed, passes=passes, depth=depth, track_enhancing=True),
-             "From Silhouette Studio’s factory settings.")
+             "From Silhouette Studio factory settings.")
       for name, force, speed, passes, depth in (
           ("Adhesive-Backed Cardstock", 29, 3, 1, 4), ("Textured Cardstock", 30, 4, 1, 3),
           ("Glitter Cardstock", 33, 3, 2, 6), ("Chipboard", 33, 1, 2, 5))))
@@ -447,9 +466,9 @@ def removal_prompt(name: str, action: str) -> RemovalPrompt:
     """Wording for removal_action's "restore" or "delete", shared by both windows."""
     if action == "restore":
         return RemovalPrompt("Revert to Default",
-                             f"Remove your saved changes to ‘{name}’ and restore the original settings?",
-                             "Revert", f"Restored ‘{name}’.")
-    return RemovalPrompt("Delete Preset", f"Delete the saved preset ‘{name}’?", "Delete Preset", f"Deleted ‘{name}’.")
+                             f"Remove saved changes to '{name}' and restore the original settings?",
+                             "Revert", f"Restored '{name}'.")
+    return RemovalPrompt("Delete Preset", f"Delete the saved preset '{name}'?", "Delete Preset", f"Deleted '{name}'.")
 
 
 def delete_preset(name: str, cutter=DEFAULT_CUTTER) -> bool:

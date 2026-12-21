@@ -2254,7 +2254,7 @@ class Window(Adw.ApplicationWindow):
         page.add(g)
 
         self.sheet_result_group = g2 = Adw.PreferencesGroup(title="PDF registration check")
-        self.sheet_result = Adw.ActionRow(title="Not measured", subtitle="")
+        self.sheet_result = Adw.ActionRow(title="Not checked", subtitle="")
         self.sheet_result.set_subtitle_lines(0)
         g2.add(self.sheet_result)
         self.scan_result = Adw.ActionRow(title="Last cutter scan")
@@ -2494,11 +2494,11 @@ class Window(Adw.ApplicationWindow):
         guide.add(self.guide_status)
         self.guide_retry, self.guide_confirm_pass = self.guide_buttons(
             guide,
-            ("Didn’t Cut — Retry", self.on_guide_retry),
-            ("Pass Finished — Count It", self.on_guide_confirm_pass),
+            ("Retry Spot", self.on_guide_retry),
+            ("Count Pass", self.on_guide_confirm_pass),
         )
         self.guide_retry.set_tooltip_text("The blade did not cut this spot. Unlock it and try again.")
-        self.guide_confirm_pass.set_tooltip_text("The last pass finished cleanly. Add it to this spot’s pass count and continue.")
+        self.guide_confirm_pass.set_tooltip_text("Add the last pass to this spot's count and continue.")
         self.guide_recovery_row = self.guide_retry.get_parent()
         self.guide_recovery_row.set_visible(False)
         self.guide_slot_choice = _combo("Cut with", ["Cut Settings A", "Cut Settings B"])
@@ -3006,7 +3006,7 @@ class Window(Adw.ApplicationWindow):
                 self.preview.set_pdf()
             self.scan_result.set_visible(False)
             self.sheet_result.set_title('Registration settings changed')
-            self.sheet_result.set_subtitle('Measure the PDF again to compare the marks.')
+            self.sheet_result.set_subtitle('Check PDF Marks again.')
             self.update_send_actions()
 
     def _update_weed_controls(self):
@@ -3261,7 +3261,7 @@ class Window(Adw.ApplicationWindow):
             self.job = None
             self.preview.set_job(None)
             self.summary_icon.set_from_icon_name('document-open-symbolic')
-            self.summary_title.set_label('Cut paths unavailable' if self.bundle_row_error else 'Legacy cut file')
+            self.summary_title.set_label('Cut paths unavailable' if self.bundle_row_error else 'Older cut file')
             self.summary_layout.set_label(self.bundle_row_error or 'Use Sheet → Save Paired Cut File.')
             self.summary_material.set_label('')
             self.summary_note.set_label('' if self.bundle_row_error else
@@ -3402,7 +3402,7 @@ class Window(Adw.ApplicationWindow):
             else:
                 self.toast(f"Wrote {len(stream):,} bytes")
 
-        save_file(self, "Save Verified Stream", "cut-stream.bin", chosen)
+        save_file(self, "Save Cutter Commands", "cut-stream.bin", chosen)
 
     # ---- imported artwork --------------------------------------------
     def on_open_artwork(self, *_a):
@@ -3912,7 +3912,7 @@ class Window(Adw.ApplicationWindow):
         self.preview.set_pdf()
         self.sheet_row.set_title('No print file open')
         self.sheet_row.set_subtitle('Open the PDF you printed.')
-        self.sheet_result.set_title('Not measured')
+        self.sheet_result.set_title('Not checked')
         self.sheet_result.set_subtitle('')
         self.scan_result.set_visible(False)
         self.r_sheet_page.set_title('PDF page')
@@ -4227,7 +4227,7 @@ class Window(Adw.ApplicationWindow):
     def _on_select_material_preset(self, *_args):
         name, cutter = self._text(self.r_preset), self._text(self.r_cutter)
         preset = getattr(self, "_materials", {}).get(name)
-        self.material_note.set_label((preset.note or preset.description) if preset else "")
+        self.material_note.set_label(presets.display_note(preset, tested=config.is_preset_tested(preset)))
         measured = preset is not None and preset.origin == "measured"
         with self.r_preset_tested.handler_block(self.preset_tested_id):
             self.r_preset_tested.set_active(config.is_preset_tested(preset))
@@ -4242,11 +4242,11 @@ class Window(Adw.ApplicationWindow):
             else "Stops the untested-material warning for this material."
         )
         action = presets.removal_action(name, cutter) if preset else ""
-        self.delete_preset_btn.set_label(f"Revert ‘{name}’ to Default" if action == "restore" else f"Delete ‘{name}’")
+        self.delete_preset_btn.set_label(f"Revert '{name}' to Default" if action == "restore" else f"Delete '{name}'")
         self.delete_preset_btn.set_sensitive(bool(action) and not (self._job_locked or self._sending))
         self.delete_preset_btn.set_visible(bool(action))
         self.delete_preset_btn.set_tooltip_text(None if action else "Built-in presets cannot be deleted.")
-        self.save_preset_btn.set_tooltip_text(f"Save the current values to ‘{name}’.")
+        self.save_preset_btn.set_tooltip_text(f"Save the current values to '{name}'.")
 
     def on_toggle_preset_tested(self, *_args):
         if self._suppress:
@@ -4292,7 +4292,7 @@ class Window(Adw.ApplicationWindow):
             if response != "delete":
                 return
             if not presets.delete_preset(name, cutter):
-                self.toast(f"Could not remove ‘{name}’.")
+                self.toast(f"Could not remove '{name}'.")
                 return
             if not restore:
                 config.set_preset_tested(name, False)
@@ -4522,9 +4522,9 @@ class Window(Adw.ApplicationWindow):
         self.guide_confirm_pass.set_visible(state.can_confirm_pass)
         self.guide_confirm_pass.set_sensitive(not busy and state.can_confirm_pass)
         if state.trial and state.trial.passes > 1:
-            self.guide_confirm_pass.set_label(f"Batch Finished — Count {state.trial.passes}")
+            self.guide_confirm_pass.set_label(f"Count {state.trial.passes} Passes")
         else:
-            self.guide_confirm_pass.set_label("Pass Finished — Count It")
+            self.guide_confirm_pass.set_label("Count Pass")
         self.guide_registration.set_sensitive(not busy and not (state.spots or state.sheet_exported))
         self.guide_marked_sheet.set_sensitive(not busy and state.registered)
         if self.tuning:
@@ -4892,7 +4892,7 @@ class Window(Adw.ApplicationWindow):
             button.set_sensitive(not reason)
             button.set_tooltip_text(reason or None)
         if hasattr(self, "machine_sheet_row"):
-            self.machine_sheet_row.set_subtitle("At 100 %, not fit to page.")
+            self.machine_sheet_row.set_subtitle("At 100%, not fit to page.")
         if hasattr(self, "machine_offset_warning"):
             dx, dy = config.cut_offset()
             has_offset = bool(dx or dy)
@@ -5809,7 +5809,7 @@ class Window(Adw.ApplicationWindow):
         tested_check = None
         if conf.untested_presets:
             tested_check = Gtk.CheckButton(
-                label="I have tested these settings on this stock (don’t warn again)"
+                label="Tested on this stock (do not warn again)"
             )
             extra = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
             extra.append(tested_check)

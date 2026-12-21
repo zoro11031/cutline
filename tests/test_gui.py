@@ -1737,7 +1737,7 @@ class TestDesignWorkspace(unittest.TestCase):
             'a layer whose material is not saved here is not sent with other settings')
         rows = {key: (row, preset) for key, row, _enabled, preset, *_ in win._send_rows}
         self.assertEqual(rows['Die'][0].get_subtitle(), '1 path · Layer sets force 7')
-        self.assertEqual(rows['Kiss'][0].get_subtitle(), "1 path · Material 'Lost material' is not saved here. Choose one.")
+        self.assertEqual(rows['Kiss'][0].get_subtitle(), '1 path · Material "Lost material" is not saved. Choose a material.')
         with mock.patch.object(gui.send_sections, 'cut_summary', return_value=('', False)) as summary:
             win.refresh_section_summaries()
         self.assertEqual(summary.call_args.kwargs['missing'], 1, 'the collapsed summary says a group is waiting')
@@ -1841,7 +1841,7 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertFalse(design.layer_details.get_visible())
         design.open_layer_options('Layer 2')   # what a double-click on the row does
         self.assertTrue(design.layer_details.get_visible())
-        self.assertEqual(design.layer_details.get_title(), 'Layer Options — Layer 2')
+        self.assertEqual(design.layer_details.get_title(), 'Layer Options: Layer 2')
         design.layer_details.set_visible(False)
 
     def test_layer_options_eye_and_delete_work_on_the_layer_not_its_objects(self):
@@ -2538,7 +2538,7 @@ class TestDesignWorkspace(unittest.TestCase):
         win = self.make_window()
         win.on_edit_template(blank=True)
         design = win.design
-        self.assertIn('Blank page', design.tool_hint.get_label())
+        self.assertIn('Draw a shape', design.tool_hint.get_label())
         self.assertFalse(design.selection_tools.get_visible())
         self.assertFalse(design.save_state.get_visible())
         self.assertTrue(design.import_button.get_visible())
@@ -3013,10 +3013,10 @@ class TestDesignWorkspace(unittest.TestCase):
         design = win.design
         design.commit((editor_model.Shape("Rectangle", 30, 40),), (0,))
         design.send_workspace.emit('clicked')
-        self.assertNotIn("has not used", win.send_status.get_label())
+        self.assertNotIn("unsent edits", win.send_status.get_label())
         design.commit((editor_model.Shape("Ellipse", 30, 40),), (0,))  # edited without switching
         win.update_send_actions()
-        self.assertIn("has not used", win.send_status.get_label())
+        self.assertIn("unsent edits", win.send_status.get_label())
 
     def test_save_updates_the_open_project_without_opening_the_picker(self):
         from cutline.editor_model import load_project

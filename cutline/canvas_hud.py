@@ -31,7 +31,7 @@ def format_delta(dx_mm: float, dy_mm: float, unit: str = "mm") -> str:
     scale, decimals, label = _unit_spec(unit)
     dx = _clean(dx_mm / scale, decimals)
     dy = _clean(dy_mm / scale, decimals)
-    return f"Δ {dx:+.{decimals}f}, {dy:+.{decimals}f} {label}"
+    return f"dX {dx:+.{decimals}f}, dY {dy:+.{decimals}f} {label}"
 
 
 def format_angle(deg: float) -> str:

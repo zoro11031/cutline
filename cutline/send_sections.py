@@ -17,7 +17,7 @@ SETTING = "send_collapsed"
 
 
 # Why Send refuses, worded the same in both windows.
-DESIGN_PENDING = "The design has edits Send has not used. Open Design, then switch to Send."
+DESIGN_PENDING = "Design has unsent edits."
 BUSY = "The cutter connection is busy."
 NO_PASSES = "Set at least one pass to send cut paths."
 
@@ -33,9 +33,9 @@ def bundle_refusal(*, row_error, has_artwork, check_state):
     has checked it."""
     if not has_artwork:
         return ("Choose another sheet or reopen the Print & Cut file in Printed Sheet." if row_error
-                else "Save the legacy cut file from Printed Sheet.")
+                else "Save the cut file in Printed Sheet.")
     return {
-        RegistrationDecision.FAILED: "Registration check failed. Open Printed Sheet to see the missing marks.",
+        RegistrationDecision.FAILED: "Registration check failed. Open Printed Sheet to review the marks.",
         RegistrationDecision.ERROR: "Could not measure registration marks on the print file. "
                                     "Open Printed Sheet to review.",
         RegistrationDecision.CHECKING: "Registration check pending. Open Printed Sheet to review.",
@@ -123,7 +123,7 @@ def group_notes(overrides=(), missing_material=""):
     if overrides:
         notes.append(f"Layer sets {describe_overrides(overrides)}")
     if missing_material:
-        notes.append(f"Material {missing_material!r} is not saved here. Choose one.")
+        notes.append(f'Material "{missing_material}" is not saved. Choose a material.')
     return notes
 
 
@@ -157,7 +157,7 @@ def setup_steps(*, layout, cutter="", material="", tested=False, has_tests=False
         steps.append(SetupStep("sheet", "Printed sheet", "Registration marks are off", OFF))
         return steps
     steps.append(SetupStep("sheet", "Printed sheet", Path(sheet_file).name if sheet_file
-                           else "Print it at 100%, then open the PDF", DONE if sheet_file else TODO, "Open Print File…"))
+                           else "Print at 100%, then open the PDF", DONE if sheet_file else TODO, "Open Print File…"))
     status, state = {RegistrationDecision.PASSED: ("Marks found", DONE),
                      RegistrationDecision.CHECKING: ("Checking marks", TODO),
                      RegistrationDecision.FAILED: ("Marks not found", ATTENTION),

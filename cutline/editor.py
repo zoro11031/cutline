@@ -1245,7 +1245,7 @@ class DesignWorkspace:
         previous, self.loading = self.loading, True
         try:
             self.refresh_layer_materials()
-            self.layer_details.set_title(f'Layer Options — {current.name}')
+            self.layer_details.set_title(f'Layer Options: {current.name}')
             self.layer_name.set_text(current.name)
             color = editor_model.layer_color(current)
             if color not in self.layer_colors:   # from a file: show it as it is
@@ -1658,7 +1658,7 @@ class DesignWorkspace:
         rotate = number('Rotate By (°)', -360, 360, 0, 5, 2)
         row(rotate, action('Rotate By', transforms.rotate_by, rotate.get_value, center))
         self.center_check = Gtk.CheckButton(label='Center of rotation (O)')
-        self.center_check.set_tooltip_text('Show a crosshair you can drag; rotations turn about it.')
+        self.center_check.set_tooltip_text('Show a draggable crosshair used as the rotation pivot.')
         self.center_check.connect('toggled', lambda check: self.set_rotation_center(check.get_active()))
         advanced.append(self.center_check)
 
@@ -2667,7 +2667,7 @@ class DesignWorkspace:
             return
         self.trace_area = None
         self.commit(shapes, made)
-        self.show_message(f'{style}: {len(made)} cut line object(s) made.')
+        self.show_message(f"{style}: {len(made)} cut line {'object' if len(made) == 1 else 'objects'} created.")
 
     def begin_trace_area(self):
         if self.traced_image() is None:
@@ -4891,7 +4891,7 @@ class DesignWorkspace:
                 self.show_message(f'Could not save {path.name}. {error}', level='warning')
                 return
             self.remember_design(path)
-            self.show_message(f'Saved {len(project.shapes)} object(s) to {path.name}.')
+            self.show_message(f"Saved {len(project.shapes)} {'object' if len(project.shapes) == 1 else 'objects'} to {path.name}.")
 
         self.file_dialog('Save Selection', write, save_name='selection.scc-template')
 

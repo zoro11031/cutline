@@ -374,6 +374,17 @@ class TestTestedPresetsPersistence(unittest.TestCase):
             self.assertEqual(config.tested_presets(), set())
             self.assertNotIn("tested_presets", config.load_settings())
 
+    def test_display_note_hides_untested_note_once_marked_tested(self):
+        from cutline import presets
+        derived = presets.Preset("310 GSM Green Blade", "Settings you saved.", "derived",
+                                 {"force": 25}, note=presets.SAVED_NOTE)
+        measured = presets.Preset("Measured Stock", "Tested on Cameo 4.", "measured",
+                                  {"force": 25}, note="Clean cut checked on 2026-12-21 with Cameo 4.")
+        self.assertEqual(presets.display_note(derived, tested=False), presets.SAVED_NOTE)
+        self.assertEqual(presets.display_note(derived, tested=True), "")
+        self.assertEqual(presets.display_note(measured, tested=True), measured.note)
+        self.assertEqual(presets.display_note(None, tested=False), "")
+
 
 class TestKnownWirelessCuttersPersistence(unittest.TestCase):
     def test_known_wireless_cutters_round_trip_and_deduplicate_case_insensitively(self):
