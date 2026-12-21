@@ -91,17 +91,19 @@ own projects. It's a hobby project, and I'm sharing it so others can use it too.
 
 1. Download Cutline from
    [GitHub Releases](https://github.com/zoro11031/cutline/releases): the
-   AppImage, Flatpak, or Fedora RPM for Linux, or the installer for Windows 10
+   AppImage, Flatpak, or RPM for Linux, or the installer for Windows 10
    (version 1903 or later) or 11. The Windows version is experimental.
 2. On Linux, choose **Help → USB Access…** so Cutline can use the cutter over
    USB, then unplug the cutter and plug it in again. The RPM installs the USB
    rules itself.
-3. Follow [Cut a sheet of cards](docs/manual.md#6-cut-a-sheet-of-cards) in
-   the manual.
+3. Open **Help → Setup Guide** inside Cutline for a guided first cut, or
+   follow [Print & Cut a sheet of cards](docs/manual.md#6-print--cut-a-sheet-of-cards)
+   in the manual.
 
-The [manual](docs/manual.md) covers the common tasks step by step, and the
-[reference](docs/reference.md) lists every menu and setting. Inside Cutline,
-**Help → Setup Guide** walks through a first cut.
+- [Manual](docs/manual.md): installation, connecting a cutter, cutting cards,
+  material settings, design, calibration, and troubleshooting.
+- [Reference](docs/reference.md): every menu, panel, setting, command-line
+  option, and supported file type.
 
 ## Cutter support
 
