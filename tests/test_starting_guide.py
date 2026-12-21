@@ -172,6 +172,35 @@ class TestStartingGuide(unittest.TestCase):
         self.assertEqual(next_row.x, first.x)
         self.assertLess(next_row.y, first.y)
 
+    def test_sync_cutter_updates_active_cutter_without_clearing_loaded_sheet(self):
+        self.options["cutter"] = "Silhouette Cameo 4"
+        self.guide.placement = self.guide.make_placement(None, self.options)
+        trial = self.prepare()
+        self.guide.record(trial)
+        self.guide.sync_cutter("Silhouette Portrait 3")
+        self.assertEqual(self.guide.placement.cutter, "Silhouette Portrait 3")
+        self.assertEqual(self.guide.completed, 1)
+        self.assertEqual(self.guide.trial, trial)
+
+    def test_spot_picker_reserves_closed_path_lead_clearance(self):
+        self.options["offset_mm"] = (-15.0, 0.0)
+        self.guide.placement = self.guide.make_placement(None, self.options)
+        self.assertEqual(self.guide.spot_rect(1).x, 35)
+        self.options["offset_mm"] = (-14.9, 0.0)
+        self.guide.placement = self.guide.make_placement(None, self.options)
+        self.assertEqual(self.guide.spot_rect(1).x, 15)
+        self.options["offset_mm"] = (-15.0, 0.0)
+        self.guide.placement = self.guide.make_placement(None, self.options)
+        self.guide.configure_sample("studio", 15.0)
+        self.assertEqual(self.guide.spot_rect(1).x, 15)
+
+    def test_record_ignores_non_unconfirmed_error(self):
+        trial = self.prepare()
+        self.guide.record(trial, error=ValueError("refused before send"))
+        self.assertIsNone(self.guide.trial)
+        self.assertEqual(self.guide.completed, 0)
+        self.assertEqual(self.guide.spot_trials, {})
+
     def test_marked_sheet_uses_scan_before_writing_paths_and_reopens_with_counts(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "marked.json"

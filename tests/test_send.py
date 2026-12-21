@@ -244,6 +244,29 @@ class TestStudioMediaControls(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Select Feed"):
             job.build(end_position="start", end_feed_mm=4)
 
+    def test_portrait_staged_passes_without_tracking_verify_each_group(self):
+        checked = job.build(
+            cutter="Silhouette Portrait 4",
+            portrait=True,
+            registration=False,
+            passes=2,
+            force=20,
+            speed=4,
+            depth=5,
+            blade_options=dict(
+                track_enhancing=False,
+                light_passes=1,
+                light_force=8,
+                light_speed=6,
+            ),
+            offset_mm=(0, 0),
+        )
+        self.assertEqual(checked.blocked, [])
+        self.assertEqual(checked.liveness_failures, [])
+        states = verify._observed_motion_settings(verify.decode(checked.stream).commands)
+        self.assertEqual([(s[1], s[2], s[3]) for s in states],
+                         [(8, 6, 5)] * 6 + [(20, 4, 5)] * 6)
+
 
 class ImmediateThread:
     def __init__(self, target, **kwargs):

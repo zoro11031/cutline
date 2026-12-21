@@ -802,11 +802,16 @@ def _corrupt_imported_vertex(stream: bytes) -> bytes | None:
     return None
 
 
+def corrupt_legacy_cut_window(stream: bytes) -> bytes | None:
+    return _corrupt_last_setting(stream, b"Z")
+
+
 IMPORTED_PROBES = (
     ("imported path geometry", _corrupt_imported_vertex),
     ("group blade settings", _corrupt_group_force),
     ("scheduled path geometry", _corrupt_imported_vertex),
     ("cutting mat setup", _drop_mat_setup),
+    ("legacy cut window", corrupt_legacy_cut_window),
     ("no scan commands sent", _inject_scan_command),
     ("return to start", _corrupt_return_to_start),
     ("point overcut", _corrupt_segment_overcut),
@@ -931,6 +936,43 @@ _MOTION_FIELDS = {"FX": "force", "!": "speed", "TF": "depth", "FC": "diameter",
 _MOTION_KEYS = tuple(_MOTION_FIELDS.values())
 
 
+def _first_motion(commands):
+    return next((i for i, command in enumerate(commands)
+                 if command.startswith(("TB123,", "TB124,", "TB23,", "M", "D"))), len(commands))
+
+
+def legacy_cut_window(commands, sheet_size_mm, start_offset_mm=(0.0, 0.0)) -> Row:
+    """The offset moves the whole sheet; the minimum only moves paths within it."""
+    width = graphtec.su(sheet_size_mm[0] + start_offset_mm[0])
+    length = graphtec.su(sheet_size_mm[1] + start_offset_mm[1])
+    window = f"Z{length},{width}"
+    windows = [cmd for cmd in commands if cmd.startswith("Z")]
+    return Row("legacy cut window", window, " ".join(windows) or "missing",
+               windows == [window] and window in commands[:_first_motion(commands)])
+
+
+def _in_repeated_initial_setup(commands, index: int) -> bool:
+    """Only a command inside the repeated pre-motion setup may use its first FF pair."""
+    # A matrix sets up its first tool twice. On Portrait 3/4 there is no J1,
+    # and without tracking or a scan there is no FY0 or TB command between
+    # the blocks. Only an exact repeat may start a fresh pair of FF commands.
+    end = _first_motion(commands)
+    if index >= end:
+        return False
+    header = commands[:end]
+    fields = ("FX", "TJ", "!", "FC", "FE", "FF", "FF", "FX", "TJ", "FC")
+    # Skip mat initialization, but never skip an earlier blade command.
+    blade_commands = fields + ("TF", "J")
+    start = next((i for i, cmd in enumerate(header) if cmd.startswith(blade_commands)), len(header))
+    middle = (start + len(header)) // 2
+    block = header[start:middle]
+    if index < middle or not block or block != header[middle:]:
+        return False
+    if block[-1].startswith("TF"):  # optional AutoBlade depth
+        fields += ("TF",)
+    return len(block) == len(fields) and all(cmd.startswith(field) for cmd, field in zip(block, fields))
+
+
 def _observed_motion_settings(commands):
     """Read which holder and settings were active at each drawing move."""
     per_holder = {}
@@ -946,7 +988,7 @@ def _observed_motion_settings(commands):
 
     fields = _MOTION_FIELDS
     keys = _MOTION_KEYS
-    for command in commands:
+    for index, command in enumerate(commands):
         head = command[:1]
         if head == "D":
             if state is None:
@@ -978,6 +1020,8 @@ def _observed_motion_settings(commands):
             elif prefix == "FF":
                 seen_ff = pending_corners.setdefault(holder, [])
                 seen_ff.append(value)
+                if len(seen_ff) == 4 and not motion and _in_repeated_initial_setup(commands, index):
+                    seen_ff = seen_ff[:2]  # Validate the pair itself by the usual rule below.
                 if len(seen_ff) == 1:
                     slot["corners"] = value
                 elif len(seen_ff) == 2 and seen_ff[0][1] == 0 and seen_ff[0][0] == seen_ff[1][0]:
@@ -1306,9 +1350,7 @@ def expectations_met(stream: bytes, grid: Grid, mk, settings, device,
         first_motion = scan.first_motion
     else:
         track_indices = [i for i, command in enumerate(d.commands) if command == "FY0"]
-        first_motion = next((i for i, command in enumerate(d.commands)
-                             if command.startswith(("TB123,", "TB124,", "TB23,", "M", "D"))),
-                            len(d.commands))
+        first_motion = _first_motion(d.commands)
     found = len(track_indices) == 1 and track_indices[0] < first_motion
     row("track enhancing", "before scan or cut" if s.track_enhancing else "off",
         "before scan or cut" if found else "off" if not track_indices else "out of sequence",
@@ -1327,6 +1369,8 @@ def expectations_met(stream: bytes, grid: Grid, mk, settings, device,
             found = tuple(d.commands[:len(mat_setup)])
             row("cutting mat setup", " ".join(mat_setup), " ".join(found),
                 found == mat_setup)
+        if not device.cameo3_on:
+            rows.append(legacy_cut_window(d.commands, (grid.sheet_w_mm, grid.sheet_h_mm)))
     else:
         row("registration preamble", "present",
             "present" if d.preamble_present else "missing",

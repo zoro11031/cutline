@@ -385,6 +385,26 @@ class TestEditorModel(unittest.TestCase):
                          (20, 67), (80, 72), (95, 67), (155, 72)])
         self.assertEqual([s.kind for s in result[2:]], ['Rectangle', 'Ellipse'] * 3)
 
+    def test_a_selection_box_touches_an_outline_it_holds_or_crosses(self):
+        touched = editor_model.touched
+        rect, line = editor_model.Shape("Rectangle", 20, 20, 30, 30), editor_model.Shape("Line", 70, 35, 30, 0)
+        self.assertTrue(touched(rect, 10, 10, 60, 60), "held whole")
+        self.assertTrue(touched(rect, 10, 10, 25, 25), "one corner inside the box")
+        self.assertTrue(touched(rect, 30, 10, 40, 25), "an edge crosses the box, no corner in it")
+        self.assertTrue(touched(rect, 30, 10, 40, 60), "the box runs right through it")
+        self.assertFalse(touched(rect, 25, 25, 45, 45), "drawn inside it, reaching none of its outline")
+        self.assertFalse(touched(rect, 55, 10, 65, 60), "beside it")
+        self.assertTrue(touched(line, 80, 30, 85, 40), "a straight line crossed")
+        self.assertTrue(touched(line, 60, 35, 110, 35), "a box of no height along it")
+        self.assertFalse(touched(line, 80, 36, 85, 40), "just under the line")
+        self.assertTrue(touched(line, 80, 35, 85, 40), "the box's own edge lies on the line: its edges are part of it")
+        slant = editor_model.Shape("Line", 0, 10, 10, -10)
+        self.assertTrue(touched(slant, 5, 5, 8, 8), "the line meets the box at one point, its corner")
+        self.assertFalse(touched(slant, 5.5, 5.5, 8, 8), "and misses it a little further off")
+        ellipse = editor_model.Shape("Ellipse", 100, 100, 40, 40)
+        self.assertFalse(touched(ellipse, 100, 100, 104, 104), "the empty corner of its bounds is not its outline")
+        self.assertTrue(touched(ellipse, 100, 100, 108, 108))
+
     def test_open_line_hit_uses_segments_and_vertex_edit_keeps_style_and_action(self):
         line = editor_model.Shape('Line', x=20, y=20, width=30, height=30,
                                   action='Score', stroke='#ff0000')
@@ -414,6 +434,102 @@ class TestEditorModel(unittest.TestCase):
         self.assertEqual(len(built.paths), 1)
         self.assertEqual(built.blocked, [])
 
+    def test_center_on_page_moves_the_selection_as_one_block(self):
+        shapes = (editor_model.Shape('Rectangle', 10, 10, 20, 10), editor_model.Shape('Rectangle', 50, 30, 10, 10),
+                  editor_model.Shape('Ellipse', 150, 150, 10, 10))
+        centered = editor_model.center_on_page(shapes, (0, 1), 200, 100)
+        box = editor_model.bounds(centered[:2])
+        self.assertAlmostEqual(box.x + box.w / 2, 100)
+        self.assertAlmostEqual(box.y + box.h / 2, 50)
+        self.assertEqual((centered[1].x - centered[0].x, centered[1].y - centered[0].y), (40, 20),
+                         'the selection keeps its own arrangement')
+        self.assertEqual(centered[2], shapes[2], 'what is not selected stays')
+        turned = (replace(shapes[0], rotation=30),)
+        box = editor_model.bounds(editor_model.center_on_page(turned, (0,), 200, 100))
+        self.assertAlmostEqual(box.x + box.w / 2, 100, msg='the middle is that of the turned outline')
+        self.assertAlmostEqual(box.y + box.h / 2, 50)
+        self.assertEqual(editor_model.center_on_page(shapes, (), 200, 100), shapes)
+
+    def test_align_to_the_page_moves_one_object_or_each_of_several(self):
+        shapes = (editor_model.Shape('Rectangle', 20, 30, 10, 15), editor_model.Shape('Rectangle', 80, 70, 20, 10))
+        page = (200, 100)
+        self.assertEqual([(s.x, s.y) for s in editor_model.align(shapes, (0,), 'Align Left', page)],
+                         [(0, 30), (80, 70)])
+        self.assertEqual([(s.x, s.y) for s in editor_model.align(shapes, (0,), 'Center Horizontally', page)],
+                         [(95, 30), (80, 70)])
+        self.assertEqual([(s.x, s.y) for s in editor_model.align(shapes, (0,), 'Align Bottom', page)],
+                         [(20, 85), (80, 70)])
+        self.assertEqual([(s.x, s.y) for s in editor_model.align(shapes, (0, 1), 'Align Right', page)],
+                         [(190, 30), (180, 70)], 'each object meets the page edge, not the selection edge')
+        self.assertEqual([(s.x, s.y) for s in editor_model.align(shapes, (0, 1), 'Center Vertically', page)],
+                         [(20, 42.5), (80, 45)])
+        self.assertEqual(editor_model.align_target(shapes, (0,), 'Selection'), 'Page')
+        self.assertEqual(editor_model.align_target(shapes, (0, 1), 'Selection'), 'Selection')
+        self.assertEqual(editor_model.align_target(shapes, (0, 1), 'Page'), 'Page')
+        grouped = editor_model.group_selection(shapes, (0, 1))
+        self.assertEqual(editor_model.align_target(grouped, (0, 1), 'Selection'), 'Page', 'a group is one object')
+        moved = editor_model.align(grouped, (0, 1), 'Align Left', page)
+        self.assertEqual([s.x for s in moved], [0, 60], 'and moves to the page as one')
+
+    def test_spacing_to_the_page_runs_from_edge_to_edge(self):
+        shapes = tuple(editor_model.Shape('Rectangle', x, 10, 20, 10) for x in (30, 60, 150))
+        spaced = editor_model.align(shapes, (0, 1, 2), 'Space Horizontally', (200, 100))
+        self.assertEqual([s.x for s in spaced], [0, 90, 180], 'the outer two meet the page, the gaps are equal')
+        two = editor_model.align(shapes, (0, 2), 'Space Horizontally', (200, 100))
+        self.assertEqual([s.x for s in two], [0, 60, 180], 'two are enough against the page')
+        self.assertEqual(editor_model.align(shapes, (0, 2), 'Space Horizontally'), shapes, 'three against each other')
+        self.assertEqual(editor_model.align(shapes, (0,), 'Space Horizontally', (200, 100)), shapes)
+        self.assertEqual([editor_model.alignment_needs(operation, target)
+                          for target in editor_model.ALIGN_TO for operation in ('Align Left', 'Space Vertically')],
+                         [2, 3, 1, 2])
+
+    def test_x_and_y_are_the_reference_point_and_a_size_keeps_it_in_place(self):
+        names = editor_model.REFERENCE_POINTS
+        center, top_left, bottom_right = names.index('Center'), names.index('Top left'), names.index('Bottom right')
+        self.assertEqual((len(names), editor_model.CENTER_REFERENCE), (9, 4))
+        shapes = (editor_model.Shape('Rectangle', 30, 40, 20, 10), editor_model.Shape('Rectangle', 90, 70, 10, 30))
+        self.assertEqual(editor_model.reference_point(shapes, (0,), center), (40, 45))
+        self.assertEqual(editor_model.reference_point(shapes, (0,), top_left), (30, 40))
+        self.assertEqual(editor_model.reference_point(shapes, (0,), names.index('Right')), (50, 45))
+        self.assertEqual(editor_model.reference_point(shapes, (0, 1), bottom_right), (100, 100))
+        placed = editor_model.place_reference(shapes, (0,), center, x=0, y=0)
+        self.assertEqual((placed[0].x, placed[0].y), (-10, -5), 'X 0, Y 0 puts the middle at the page corner')
+        self.assertEqual(placed[1], shapes[1])
+        self.assertEqual(editor_model.place_reference(shapes, (0,), top_left, x=0)[0].x, 0)
+        self.assertEqual(editor_model.place_reference(shapes, (0,), top_left, x=0)[0].y, 40, 'only X was given')
+        # One object's box turns with it: the point stays on the object.
+        turned = (replace(shapes[0], rotation=90),)
+        corner = editor_model.reference_point(turned, (0,), top_left)
+        expected = turned[0].orienter()(30, 40)
+        self.assertAlmostEqual(corner[0], expected[0])
+        self.assertAlmostEqual(corner[1], expected[1])
+        self.assertEqual(editor_model.reference_point(turned, (0,), center), (40, 45), 'the middle does not turn')
+        # A size typed for one object grows it away from the chosen point.
+        wider = (replace(shapes[0], width=40), shapes[1])
+        kept = editor_model.keep_reference(shapes, wider, (0,), center)
+        self.assertEqual((kept[0].x, kept[0].width), (20, 40), 'from the middle it grows both ways')
+        kept = editor_model.keep_reference(shapes, wider, (0,), names.index('Right'))
+        self.assertEqual(kept[0].x, 10, 'from the right edge it grows to the left')
+        self.assertEqual(editor_model.keep_reference(shapes, wider, (0,), top_left), wider)
+        # Several objects are one upright box.
+        both = editor_model.edit_selection_bounds(shapes, (0, 1), 'x', 100, center)
+        self.assertEqual([s.x for s in both], [65, 125], 'the middle of the box round both goes to X 100')
+        scaled = editor_model.edit_selection_bounds(shapes, (0, 1), 'width', 140, bottom_right)
+        box = editor_model.bounds(scaled)
+        self.assertAlmostEqual(box.w, 140)
+        self.assertAlmostEqual(box.x + box.w, 100, msg='the bottom right corner stays')
+        self.assertAlmostEqual(box.y + box.h, 100)
+        self.assertEqual(editor_model.edit_selection_bounds(shapes, (0, 1), 'x', 10),
+                         editor_model.move(shapes, (0, 1), -20, 0), 'with no point named it is the top left')
+
+    def test_an_import_of_several_objects_is_one_new_group(self):
+        design = editor_model.group_selection((editor_model.Shape('Rectangle', 10, 10, 20, 10),
+                                               editor_model.Shape('Rectangle', 50, 30, 10, 10)), (0, 1))
+        drawing = (editor_model.Shape('Line', 10, 40, 30, 0), editor_model.Shape('Line', 10, 0, 0, 30))
+        grouped = editor_model.import_as_group(design, drawing)
+        self.assertEqual([shape.group for shape in grouped], [2, 2], "one group, and not the design's own")
+        self.assertEqual([replace(shape, group=None) for shape in grouped], list(drawing), 'nothing else changes')
+        self.assertEqual(editor_model.import_as_group(design, drawing[:1]), drawing[:1], 'one object needs no group')
 
     def test_grouped_objects_align_together_and_copies_remain_separate_groups(self):
         objects = tuple(editor_model.Shape('Rectangle', x=x, y=y, width=10, height=15)

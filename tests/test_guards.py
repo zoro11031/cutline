@@ -30,6 +30,26 @@ from cutline.graphtec import CutSettings, Step
 
 
 
+class TestLegacyCutWindowGuard(unittest.TestCase):
+    """Unregistered legacy jobs must set Z to the sheet size before motion."""
+
+    def test_legacy_cut_window_must_match_the_sheet(self):
+        from cutline import verify
+        options = dict(registration=False, offset_mm=(0, 0), mat="auto")
+        built = job_mod.build(cutter="Silhouette Cameo 2", **options)
+        self.assertEqual(built.blocked, [])
+        window = b"Z4318,5588\x03"
+        self.assertIn(window, built.stream)
+        missing = built.stream.replace(window, b"")
+        late = missing.replace(b"\x03D", b"\x03" + window + b"D", 1)
+        for broken in (missing, late, built.stream.replace(window, window * 2),
+                       built.stream.replace(window, b"Z4418,5648\x03")):
+            with self.subTest(window=broken.find(window)):
+                _, rows = verify.expectations_met(broken, built.grid, built.marks,
+                                                  built.settings, built.device, **options)
+                self.assertEqual([r.label for r in rows if not r.ok], ["legacy cut window"])
+
+
 class TestMissingNativeLibrary(unittest.TestCase):
     """Cutline refuses to start without cutline_core instead of failing mid-job."""
 
@@ -1779,6 +1799,25 @@ class TestPresetFileImport(unittest.TestCase):
         self.assertEqual(saved.origin, "derived")
         self.assertTrue(saved.note.startswith(preset_files.IMPORT_NOTE))
         self.assertEqual(saved.cut_settings(), self.claimed.cut_settings())
+
+    def test_import_cannot_replace_a_factory_edit_or_inherit_a_tested_name(self):
+        from cutline import config, preset_files, presets
+        factory = presets.get("Cardstock")
+        self.assertTrue(factory.factory_id)
+        for name in (factory.factory_id, "Old stock"):
+            with self.subTest(name=name), mock.patch.object(config, "CONFIG_DIR", self.folder / "settings"):
+                self.user = self.folder / "source"
+                path = self.exported(dataclasses.replace(self.claimed, name=name), names=[name])
+                self.user = self.folder / "target"
+                edited = presets.save(dataclasses.replace(factory, settings=dict(force=27, speed=5)))
+                before = edited.read_bytes()
+                config.set_preset_tested("Old stock")
+                result = preset_files.import_file(path)
+                self.assertEqual(edited.read_bytes(), before)
+                saved = presets.get(result.names[name])
+                self.assertEqual(saved.settings["force"], 9)
+                self.assertFalse(config.is_preset_tested(saved))
+                self.assertEqual(preset_files.import_file(path).added, ())
 
     def test_only_the_chosen_presets_are_exported(self):
         import dataclasses

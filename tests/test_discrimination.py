@@ -174,6 +174,13 @@ CASES += tuple(
 )
 
 CASES += tuple(
+    (verify, "expectations_met", _force_verification_row("legacy cut window", allowed),
+     f"legacy cut window always {'allows' if allowed else 'refuses'}",
+     ["tests.test_guards.TestLegacyCutWindowGuard.test_legacy_cut_window_must_match_the_sheet"])
+    for allowed in (True, False)
+)
+
+CASES += tuple(
     (verify, "expectations_met", _force_verification_row(label, allowed),
      f"{label} always {'allows' if allowed else 'refuses'}",
      ["tests.test_imported_paths.TestImportedPaths"])

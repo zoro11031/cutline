@@ -31,7 +31,7 @@ def _reference_observed_motion_settings(commands):
 
     fields = {"FX": "force", "!": "speed", "TF": "depth", "FC": "diameter",
               "FE": "lift", "FF": "corners"}
-    for command in commands:
+    for index, command in enumerate(commands):
         prefix = command[:1] if command.startswith("!") else command[:2]
         if prefix in fields:
             values = tuple(int(part) for part in command[len(prefix):].split(","))
@@ -46,6 +46,8 @@ def _reference_observed_motion_settings(commands):
             elif prefix == "FF":
                 seen_ff = pending_corners.setdefault(holder, [])
                 seen_ff.append(value)
+                if len(seen_ff) == 4 and not motion and verify._in_repeated_initial_setup(commands, index):
+                    seen_ff = seen_ff[:2]
                 if len(seen_ff) == 1:
                     slot["corners"] = value
                 elif len(seen_ff) == 2 and seen_ff[0][1] == 0 and seen_ff[0][0] == seen_ff[1][0]:
@@ -320,6 +322,14 @@ class NativeVerifyScanTests(unittest.TestCase):
             b"FE1,1\x03FE0\x03FE1,0\x03M0,0\x03D1,1\x03",
             b"M-20,40\x03D-40,-60\x03M2147483647,-2147483648\x03D0,0\x03",
             b"XX\x00YZ\x03TB99\x03M0,0\x03D20,40\x03",
+            (b"TG1\x03FN0\x03"
+             b"FX15,1\x03TJ3\x03!5,1\x03FC18,0,1\x03FE1,1\x03FF3,0,1\x03FF3,7,1\x03FX15,1\x03TJ3\x03FC18,0,1\x03TF3,1\x03"
+             b"FX15,1\x03TJ3\x03!5,1\x03FC18,0,1\x03FE1,1\x03FF3,0,1\x03FF3,7,1\x03FX15,1\x03TJ3\x03FC18,0,1\x03TF3,1\x03"
+             b"M0,0\x03D20,40\x03"),
+            (b"TF10,1\x03"
+             b"FX15,1\x03TJ3\x03!5,1\x03FC18,0,1\x03FE1,1\x03FF3,0,1\x03FF3,7,1\x03FX15,1\x03TJ3\x03FC18,0,1\x03TF3,1\x03"
+             b"FX15,1\x03TJ3\x03!5,1\x03FC18,0,1\x03FE1,1\x03FF3,0,1\x03FF3,7,1\x03FX15,1\x03TJ3\x03FC18,0,1\x03TF3,1\x03"
+             b"M0,0\x03D20,40\x03"),
         ]
         for stream in cases:
             with self.subTest(stream=stream):

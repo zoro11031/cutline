@@ -117,6 +117,49 @@ fn field_of(command: &[u8]) -> Option<(Field, &[u8])> {
     Some((field, &command[2..]))
 }
 
+fn is_motion_command(cmd: &[u8]) -> bool {
+    cmd.starts_with(b"TB123,")
+        || cmd.starts_with(b"TB124,")
+        || cmd.starts_with(b"TB23,")
+        || cmd.starts_with(b"M")
+        || cmd.starts_with(b"D")
+}
+
+fn in_repeated_initial_setup(stream: &[u8], index: usize) -> bool {
+    let header: Vec<&[u8]> = commands(stream)
+        .take_while(|cmd| !is_motion_command(cmd))
+        .collect();
+    if index >= header.len() {
+        return false;
+    }
+    const FIELDS: [&[u8]; 10] = [
+        b"FX", b"TJ", b"!", b"FC", b"FE", b"FF", b"FF", b"FX", b"TJ", b"FC",
+    ];
+    let is_blade_command = |cmd: &[u8]| {
+        FIELDS.iter().any(|prefix| cmd.starts_with(prefix))
+            || cmd.starts_with(b"TF")
+            || cmd.starts_with(b"J")
+    };
+    let start = header
+        .iter()
+        .position(|cmd| is_blade_command(cmd))
+        .unwrap_or(header.len());
+    let middle = (start + header.len()) / 2;
+    let block = &header[start..middle];
+    if index < middle || block.is_empty() || block != &header[middle..] {
+        return false;
+    }
+    let has_depth = block.last().is_some_and(|cmd| cmd.starts_with(b"TF"));
+    let expected_len = FIELDS.len() + usize::from(has_depth);
+    if block.len() != expected_len {
+        return false;
+    }
+    FIELDS
+        .iter()
+        .enumerate()
+        .all(|(i, prefix)| block[i].starts_with(prefix))
+}
+
 /// Read which holder and settings were active at each path's drawing moves.
 ///
 /// `Ok(None)` entries are paths whose settings changed between drawing moves.
@@ -134,7 +177,7 @@ pub fn observed_motion_settings(stream: &[u8]) -> Result<Vec<Option<MotionState>
     let mut state: Option<MotionState> = None;
     let mut values: Vec<i64> = Vec::with_capacity(4);
 
-    for command in commands(stream) {
+    for (index, command) in commands(stream).enumerate() {
         match command[0] {
             b'D' => {
                 let current = match state {
@@ -220,6 +263,20 @@ pub fn observed_motion_settings(stream: &[u8]) -> Result<Vec<Option<MotionState>
                         } else {
                             Corners::Unset
                         };
+                    } else if seen.count == 4
+                        && motion.is_empty()
+                        && in_repeated_initial_setup(stream, index)
+                    {
+                        let first_end = match seen.first {
+                            Corners::Two(_, b) => b,
+                            _ => return Err(SCAN_ERR_UNSUPPORTED),
+                        };
+                        slot.corners =
+                            if first_end == 0 && seen.first.first() == seen.second.first() {
+                                seen.second
+                            } else {
+                                Corners::Unset
+                            };
                     } else {
                         slot.corners = Corners::Unset;
                     }

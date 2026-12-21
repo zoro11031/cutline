@@ -79,9 +79,8 @@ class TestExactEndpoint(unittest.TestCase):
 
 
     def test_only_a_search_runs_the_classic_inquiry(self):
-        # The windows refresh the list every 30 s. An inquiry takes 13 s and
-        # can make Bluetooth audio stutter, so only Scan for Cutters (or
-        # Refresh Cutters) runs one; what it found stays listed until paired.
+        # With no new LE cutter, a periodic refresh skips the slow Classic
+        # inquiry. A manual search must ask for fresh results.
         nearby = bluetooth.Candidate("AA:BB:CC:00:11:22", "CAMEO 4-1234")
         endpoint = ("bluetooth", nearby.identifier)
         self.addCleanup(cutters.forget_nearby)
@@ -92,11 +91,13 @@ class TestExactEndpoint(unittest.TestCase):
             self.assertEqual(inquiry.call_count, 0)
             self.assertFalse(cutters.unpaired(endpoint))
             choices = cutters.wireless_choices(search=True)
-            self.assertEqual(inquiry.call_count, 1)
-            self.assertEqual(choices[endpoint], "CAMEO 4-1234 · Bluetooth Classic · AA:BB:CC:00:11:22")
+            inquiry.assert_called_once_with(fresh=True)
+            self.assertEqual(cutters.auto_model(endpoint, choices[endpoint]),
+                             graphtec.device_by_name("Silhouette Cameo 4"))
             self.assertTrue(cutters.unpaired(endpoint))
             self.assertIsNone(cutters.detected_choice(choices, None))
             self.assertNotIn(endpoint, cutters.wireless_choices())       # no fresh evidence
+            self.assertFalse(cutters.unpaired(endpoint))
             self.assertEqual(inquiry.call_count, 1)
             paired.return_value = ([nearby], [nearby])                               # now paired
             self.assertEqual(list(cutters.wireless_choices()), [endpoint])
@@ -198,13 +199,13 @@ class TestFactorySnapshot(unittest.TestCase):
         self.assertEqual(len(materials.cutter_divisions(rows, "Silhouette Cameo 4", True)), 3)
 
     def test_preserves_variants_and_keeps_a_valid_snapshot_on_failed_refresh(self):
-        source = """category,uuid,parent_uuid,name_resolved,cutter_class_id,(force.pressure),(speed),(tangential_emulation),(tool_holder)
-Category,ID,Parent,Name,Class,Force,Speed,Overcut,Holder
-folder,f,,Vinyl,,,,,
-group,g,f,Sample,,,,,
-leaf,a,g,,cameo,16,3,on,1
-leaf,b,g,,cameo,20,3,off,2
-leaf,c,g,,portrait,12,2,off,1
+        source = """category,uuid,parent_uuid,name_resolved,cutter_class_id,(force.pressure),(speed),(tangential_emulation),(tool_holder),(overcut.start_point_length),(overcut.end_point_length)
+Category,ID,Parent,Name,Class,Force,Speed,Line Segment Overcut,Holder,Start Point Overcut,End Point Overcut
+folder,f,,Vinyl,,,,,,,
+group,g,f,Sample,,,,,,,
+leaf,a,g,,cameo,16,3,on,1,,
+leaf,b,g,,cameo,20,3,off,2,0.4,0.7
+leaf,c,g,,portrait,12,2,off,1,,
 """
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
@@ -214,10 +215,13 @@ leaf,c,g,,portrait,12,2,off,1
                 rows = materials.select_condition_csv(root)
                 self.assertEqual(len(rows), 3)
                 self.assertEqual(rows[0].categories, ("Vinyl",))
-                # Studio's Line Segment Overcut column is its head-lift checkbox (FE); no Point Overcut lengths.
-                self.assertTrue(rows[0].cut_settings().lift_head)
-                self.assertFalse(rows[0].cut_settings().sharpen_corners)
-                self.assertFalse(rows[1].cut_settings().lift_head)
+                # The Line Segment Overcut switch and Point Overcut lengths import independently.
+                line, point = rows[0].cut_settings(), rows[1].cut_settings()
+                self.assertTrue(line.lift_head)
+                self.assertFalse(line.sharpen_corners)
+                self.assertFalse(point.lift_head)
+                self.assertTrue(point.sharpen_corners)
+                self.assertEqual((point.corner_start_mm, point.corner_end_mm), (0.4, 0.7))
                 self.assertEqual(len(materials.cutter_divisions(rows, "Silhouette Cameo 4", False)), 2)
                 self.assertEqual(materials.cutter_divisions(rows, "Silhouette Portrait 4", False)["Sample"].force, 12)
                 self.assertEqual(materials.select_condition_csv(root), rows)

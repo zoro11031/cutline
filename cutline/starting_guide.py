@@ -6,7 +6,7 @@ import json
 import math
 from pathlib import Path
 
-from . import files, geometry, graphtec, importer, job as cut_job, presets, regmarks, template, testcut, transport
+from . import files, geometry, graphtec, importer, job as cut_job, presets, regmarks, template, testcut, toolpath, transport
 
 STARTING = presets.BUILTIN_BY_NAME[presets.STARTING_NAME].cut_settings()
 GUIDE_TEXT = "Load test stock of the same material. Cut one pass, inspect, and repeat until it separates."
@@ -99,6 +99,7 @@ class Placement:
     offset: tuple[float, float]
     mat: str
     registered: bool = False
+    cutter: str | None = None
 
     @property
     def marks(self):
@@ -273,15 +274,26 @@ class Guide:
             return max([0, *self.fresh_spots(), *(s.number for s in self.spots)])
         return 100
 
+    def sync_cutter(self, cutter):
+        """Fresh spots use the active cutter; the loaded sheet and past trials stay put."""
+        if self.placement and self.placement.cutter != cutter:
+            self.placement = replace(self.placement, cutter=cutter)
+
     def fresh_spots(self, placement=None):
         placement = placement or self.placement
         if placement is None:
             return {}
         used = {spot.number: spot.rect.grown(testcut.DEFAULT_GAP_MM) for spot in self.spots}
         numbers = (number for number in count(1) if number not in used)
+        dx, dy = placement.offset
+        # Reserve the lead even if a later pass is the first to turn Software Overcut on.
+        lead = 0.0 if self.shape == "studio" else toolpath.SOFTWARE_OVERCUT_MM
         fresh = {}
         for index in range(1, max_spots_for_placement(placement, self.size_mm) + 1):
             rect = spot_rect_for_placement(index, placement, self.size_mm)
+            clearance = min(rect.x + dx, rect.y + dy)
+            if not placement.registered and graphtec.su(clearance - lead) < 0:
+                continue
             if not any(rect.overlaps(old) for old in used.values()):
                 fresh[next(numbers)] = rect
         return fresh
@@ -491,7 +503,7 @@ class Guide:
             width, height = drawing.page_size_mm
         else:
             width, height = geometry.sheet(options["sheet"]).size(options.get("portrait") is True)
-        return Placement(width, height, options["offset_mm"], options["mat"], self.registered)
+        return Placement(width, height, options["offset_mm"], options["mat"], self.registered, options.get("cutter"))
 
     def is_repeat(self, trial):
         """The same cut again on a spot already cut, which needs no second
@@ -533,19 +545,18 @@ class Guide:
                 "The cutter returns to the origin after this test.")
 
     def record(self, trial, error=None, name=""):
+        if error is not None and not isinstance(error, PassUnconfirmed):
+            return
+        self.trial = trial
+        self.placement = trial.placement
+        self.spot_trials[self.spot] = self._trial_document(trial)
         if error is None:
             count = trial.passes
-            self.trial = trial
-            self.placement = trial.placement
             self.completed += count
             self.pass_log += (PassSettings.of(trial.settings, name),) * count
-            self.spot_trials[self.spot] = self._trial_document(trial)
             self._unconfirmed_pass_name = ""
             self.outcome = ""
-        elif isinstance(error, PassUnconfirmed):
-            self.trial = trial
-            self.placement = trial.placement
-            self.spot_trials[self.spot] = self._trial_document(trial)
+        else:
             self.invalidate()
             self.uncertain = True
             self._unconfirmed_pass_name = name
@@ -695,7 +706,7 @@ class Guide:
                 raise ValueError("invalid history")
             placement = data["placement"]
             self.placement = Placement(placement["width"], placement["height"], tuple(placement["offset"]),
-                                       placement["mat"], registered=True)
+                                       placement["mat"], registered=True, cutter=placement.get("cutter"))
             if (not all(math.isfinite(value) and value > 0 for value in (self.placement.width, self.placement.height))
                     or len(self.placement.offset) != 2 or not all(map(math.isfinite, self.placement.offset))):
                 raise ValueError("invalid placement")
