@@ -13,10 +13,28 @@ on:
       - cutline/windows_update.py
 
 jobs:
+  native:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build cutline_core.dll
+        shell: pwsh
+        run: cargo build --release --manifest-path rust/cutline_core/Cargo.toml
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-native-dll
+          path: rust/cutline_core/target/release/cutline_core.dll
+          if-no-files-found: error
+
   payload:
+    needs: native
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: windows-native-dll
+          path: cutline
       - run: sudo apt-get update && sudo apt-get install -y zstd librsvg2-bin python3-pil
       - run: python3 packaging/build-windows.py --payload-only
       - uses: actions/upload-artifact@v7
