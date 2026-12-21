@@ -78,6 +78,15 @@ means the bytes are checked but no cutter has done it yet. Details are in
   scanned the marks and cut a printed sheet. The Cutline version, firmware and
   cut settings were not reported, and the accuracy of the cut was not measured.
 
+**On a Cameo 5 Alpha**
+
+- Scan start offset (2026-12-13, operator's report): with an electrostatic mat
+  and the Cameo 12 x 12 in mat selected, the scan started too far left and
+  did not find the first mark. With Scan start offset right set to 7 mm, in
+  the 0.6.0 Windows build from `3041501`, it succeeded. That covers one value,
+  one cutter, and one mat. The firmware, what was cut after the scan, and cut
+  accuracy were not reported, and Scan start offset down was not used.
+
 ## Untested
 
 These are built from recovered protocol or community documentation, and the
@@ -117,6 +126,13 @@ bytes are checked, but no cutter has done them yet:
 - **Separate registration-mark insets** (2026-12-08): the marks, the scan window
   and the verifier follow each side's inset in decoded jobs and proofs, but no
   sheet with separate insets has been printed, scanned or cut.
+- **Scan start offset** (partial): one run on a cutter is listed under Verified
+  (7 mm right on a Cameo 5 Alpha). Open: Scan start offset down, values below
+  0, and any other cutter, including the Cameo 4's captured Letter scan (the
+  argument order comes from inkscape-silhouette, and Studio's one captured scan
+  sent 5.9, 5.9); and what Studio sends to configure an electrostatic mat,
+  which has not been captured, so Cutline configures only the mats it knows.
+  Try Test Registration on scrap first.
 - **Written `.studio3` documents** open in Studio 5.0.414 and survive its re-save
   (2026-12-03; with a line color's cut switched off, 2026-12-05), but none has been
   cut, and only that Studio version was used. Export Studio3 File from Design

@@ -115,6 +115,50 @@ class TestConfig(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     config.save_cut_offset(0.0, bad)
 
+    def test_scan_offset_starts_at_zero_keeps_a_saved_one_and_refuses_nonsense(self):
+        from cutline import graphtec
+        self.assertEqual(config.scan_offset(), (0.0, 0.0))
+        config.save_scan_offset(12.5, -3)
+        self.assertEqual(config.scan_offset(), (12.5, -3.0))
+        self.assertEqual(config.load_settings()["scan_offset_mm"], [12.5, -3.0])
+        for bad in ((float("nan"), 0), (graphtec.SCAN_OFFSET_MM.high + 1, 0), (0, graphtec.SCAN_OFFSET_MM.low - 1),
+                    ("far", 0)):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                config.save_scan_offset(*bad)
+        self.assertEqual(config.scan_offset(), (12.5, -3.0), "a refused save changes nothing")
+        # A value nobody could have saved here reads as no offset: the scan starts where it always did.
+        for stored in ([500, 0], "right", [1], [float("inf"), 0], [True, 0], None):
+            with self.subTest(stored=stored):
+                (self.config_dir / 'settings.json').write_text(json.dumps({"scan_offset_mm": stored}))
+                self.assertEqual(config.scan_offset(), (0.0, 0.0))
+
+    def test_cut_start_offset_and_minimum_start_height_start_at_zero_keep_saved_ones_and_refuse_nonsense(self):
+        from cutline import graphtec
+        self.assertEqual((config.start_offset(), config.min_start_y()), ((0.0, 0.0), 0.0))
+        config.save_start_offset(12.5, -3)
+        config.save_min_start_y(40)
+        self.assertEqual((config.start_offset(), config.min_start_y()), ((12.5, -3.0), 40.0))
+        self.assertEqual(config.load_settings()["start_offset_mm"], [12.5, -3.0])
+        self.assertEqual(config.load_settings()["min_start_y_mm"], 40.0)
+        for bad in ((float("nan"), 0), (graphtec.START_OFFSET_MM.high + 1, 0), (0, graphtec.START_OFFSET_MM.low - 1),
+                    ("far", 0)):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                config.save_start_offset(*bad)
+        for bad in (float("inf"), -0.5, graphtec.MIN_START_Y_MM.high + 1, "low", True):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                config.save_min_start_y(bad)
+        self.assertEqual((config.start_offset(), config.min_start_y()), ((12.5, -3.0), 40.0),
+                         "a refused save changes nothing")
+        # A value nobody could have saved here reads as none: the cuts start where they always did.
+        for stored in ([500, 0], "right", [1], [float("inf"), 0], [True, 0], None):
+            with self.subTest(stored=stored):
+                (self.config_dir / 'settings.json').write_text(json.dumps({"start_offset_mm": stored}))
+                self.assertEqual(config.start_offset(), (0.0, 0.0))
+        for stored in (500, -1, "low", [40], True, None):
+            with self.subTest(stored=stored):
+                (self.config_dir / 'settings.json').write_text(json.dumps({"min_start_y_mm": stored}))
+                self.assertEqual(config.min_start_y(), 0.0)
+
 
 class TestBladePresets(unittest.TestCase):
     def setUp(self):

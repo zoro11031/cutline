@@ -6,7 +6,15 @@ import tempfile
 import unittest
 from unittest import mock
 
-from cutline import graphtec, job, sheet, starting_guide, testcut, transport, verify
+from cutline import config, graphtec, job, sheet, starting_guide, testcut, transport, verify
+
+
+def setUpModule():
+    folder = tempfile.TemporaryDirectory()
+    unittest.addModuleCleanup(folder.cleanup)
+    patcher = mock.patch.object(config, "CONFIG_DIR", Path(folder.name))
+    patcher.start()
+    unittest.addModuleCleanup(patcher.stop)
 
 
 class TestStartingGuide(unittest.TestCase):
@@ -194,6 +202,73 @@ class TestStartingGuide(unittest.TestCase):
         self.guide.configure_sample("studio", 15.0)
         self.assertEqual(self.guide.spot_rect(1).x, 15)
 
+    def test_spot_picker_checks_minimum_after_calibration_and_start_offset(self):
+        # Letter landscape: rows start at 185.9 mm, 20 mm apart. The eighth row
+        # starts at 45.9 + 1 + 13.1 = 60 mm on the cutter; the ninth is too high.
+        self.options["offset_mm"] = (0, 1)
+        self.options["blade_options"]["software_overcut"] = False
+        with mock.patch.object(config, "start_offset", return_value=(3, 13.1)), \
+                mock.patch.object(config, "min_start_y", return_value=60):
+            self.guide.placement = self.guide.make_placement(None, self.options)
+            self.assertIsNone(self.guide.spot_for_point(16, 27))
+            self.assertEqual(self.guide.spot_for_point(16, 47), 85)
+            self.assertEqual(self.guide.max_spots, 96)
+            self.guide.select_spot(96)
+            trial = self.prepare()
+            self.assertEqual(self.guide.spot_rect(96), trial.sheet.cells[0].rect)
+            self.assertEqual(min(y for x, y in verify.decode(trial.sheet.stream).paths[0]), 60)
+            self.guide.record(trial)
+            with mock.patch.object(config, "min_start_y", return_value=61):
+                self.assertFalse(self.guide.can_cut)
+                with self.assertRaisesRegex(ValueError, "Minimum start height"):
+                    self.prepare()
+            self.assertTrue(self.guide.can_cut)
+            self.assertEqual(self.prepare().sheet.stream, trial.sheet.stream)
+            self.guide.registered = True
+            self.guide.reset()
+            self.guide.placement = self.guide.make_placement(None, self.options)
+            self.guide.select_spot(self.guide.max_spots)
+            marked = self.prepare()
+            self.assertLess(marked.sheet.cells[0].rect.y, 60)
+            self.assertEqual(marked.sheet.start_shift_mm, (0, 0))
+
+    def test_spot_picker_reserves_the_closed_path_lead_even_between_settings_changes(self):
+        self.guide.placement = self.guide.make_placement(None, self.options)
+        for shift, left, start in ((-15, 35, 19.9), (-14.95, 35, 19.95), (-14.9, 15, 0)):
+            with self.subTest(shift=shift), mock.patch.object(config, "start_offset", return_value=(shift, 0)):
+                rect = self.guide.spot_rect(1)
+                self.assertEqual(rect.x, left)
+                for enabled in (False, True):
+                    self.options["blade_options"]["software_overcut"] = enabled
+                    trial = self.prepare()
+                    self.assertEqual(trial.sheet.cells[0].rect, rect)
+                    path = verify.decode(trial.sheet.stream).paths[0]
+                    self.assertAlmostEqual(min(x for x, y in path), start if enabled else start + 0.1)
+        with mock.patch.object(config, "start_offset", return_value=(-15, 0)):
+            self.guide.configure_sample("studio", 15.0)
+            self.assertEqual(self.guide.spot_rect(1).x, 15)
+            self.assertEqual(self.prepare("studio").sheet.cells[0].rect.x, 15)
+
+    def test_spot_picker_keeps_a_loaded_sheet_aligned_when_the_saved_offset_changes(self):
+        self.options["blade_options"]["software_overcut"] = False
+        with mock.patch.object(config, "start_offset", return_value=(-20, 0)):
+            self.guide.placement = self.guide.make_placement(None, self.options)
+            self.assertIsNone(self.guide.spot_for_point(16, 186))
+            self.assertEqual(self.guide.spot_for_point(36, 186), 1)
+            self.guide.select_spot(2)
+            first = self.prepare()
+            self.guide.record(first)
+        # Applying another 20 mm left would put the next sample right over the first.
+        with mock.patch.object(config, "start_offset", return_value=(-40, 0)):
+            self.assertEqual(self.prepare(force=30).sheet.start_shift_mm, (-20, 0))
+            self.guide.next_spot()
+            second = self.prepare()
+            self.assertEqual(max(x for x, y in verify.decode(first.sheet.stream).paths[0]), 50)
+            self.assertEqual(min(x for x, y in verify.decode(second.sheet.stream).paths[0]), 55)
+            self.assertIn("55–70 mm from the left", self.guide.prompt(second))
+            self.guide.reset()
+            self.assertEqual(self.prepare().sheet.start_shift_mm, (-40, 0))
+
     def test_record_ignores_non_unconfirmed_error(self):
         trial = self.prepare()
         self.guide.record(trial, error=ValueError("refused before send"))
@@ -234,6 +309,23 @@ class TestStartingGuide(unittest.TestCase):
             self.assertIn("Spot 1 · 1 pass", restored.history_text())
             self.assertIn("Spot 2 · 1 pass", restored.history_text())
             self.assertTrue(restored.can_cut)
+
+    def test_a_sample_cut_from_marks_is_not_moved_or_refused_by_the_saved_cut_start_offset(self):
+        with tempfile.TemporaryDirectory() as folder:
+            self.guide = starting_guide.Guide(Path(folder) / "marked.json")
+            self.guide.registered = True
+            self.guide.write_marked_sheet(Path(folder) / "marks.svg", None, dict(self.options, portrait=True))
+            plain = self.prepare(connection=("auto", (1, 2), None))
+            # Far enough down to push the bottom-left sample off a 12 × 12 in mat, were it applied.
+            with mock.patch.object(config, "start_offset", return_value=(0.0, 100.0)):
+                marked = self.prepare(connection=("auto", (1, 2), None))
+                # The same saved offset does move a sample that is cut without marks.
+                self.guide = starting_guide.Guide()
+                blank = self.prepare()
+        self.assertTrue(marked.sheet.registration)
+        self.assertEqual(marked.sheet.stream, plain.sheet.stream)
+        self.assertFalse(blank.sheet.registration)
+        self.assertEqual(blank.sheet.start_shift_mm, (0.0, 100.0))
 
     def test_marked_sheet_interrupted_during_a_pass_needs_fresh_spot(self):
         with tempfile.TemporaryDirectory() as folder:

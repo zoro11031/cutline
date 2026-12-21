@@ -472,6 +472,53 @@ first mark itself; turn it off to move the blade over the first mark by hand
 before the scan. **Troubleshoot Registration…** opens the steps for marks that
 will not scan.
 
+**Scan start offset right** and **Scan start offset down** move the place
+where the cutter starts looking for the first mark, in millimeters. Raise the
+first when the cutter starts too far left and passes the first mark by, for
+example with a mat Cutline has no setting for. A value below 0 moves the start
+left or up. The two values are saved with Cutline's settings, one pair for
+whichever cutter is selected, not one per cutter or per mat: every cut, Test
+Registration, test cut, and calibration cut that scans marks starts there. The
+scan cannot start off the top or the left edge of the mat, and the job says so
+when a value has no effect. Both show only while the two switches above are
+on. Try Test Registration on scrap first.
+
+**Cut start offset right**, **Cut start offset down**, and **Minimum start
+height** set where a cut that scans no marks is placed, in millimeters. Such a
+cut is measured from the corner the cutter takes for the top left of the
+sheet, and a sheet does not always lie there.
+
+- The two offsets say where the sheet lies: every cut moves that far right
+  and down, and the sheet's own end moves that much further too. Raise the
+  second when cuts start too high. A value below 0 moves the cuts left or up.
+- Minimum start height is the least distance from the top at which a job may
+  start. A job whose first cut would be above it moves down, whole, until that
+  cut is there; a job that already starts lower is left alone. The offset is
+  applied first, and 0 turns the minimum off. This moves the job within its
+  sheet, so a job it would push past the end of the sheet is not sent: lower
+  the minimum or move the design up. The height is measured on the shapes'
+  outlines; a cut that runs on past its last corner can end a fraction of a
+  millimeter above it.
+- A numbered test spot in Dial In a Material and a Corner Test Cut keep their
+  place beside what else is on the sheet, or two spots would land on each
+  other and the corner test on its job. On an unmarked sheet, Dial In skips
+  fresh spots above the minimum or shifted outside the cutting area. For
+  closed shapes it reserves space for Software Overcut even when off, so
+  turning it on for another pass does not change the spot numbers. The picker
+  shows spots on the sheet; the scrap prompt gives their position on the mat.
+  Once you cut a spot, the sheet keeps its offset until you start a new sheet.
+  Raising the minimum can still prevent a repeat. A corner test moves as the
+  job it is cut into did, and looks for a corner that is still on the sheet
+  and not above the minimum.
+
+The three values are saved with Cutline's settings, one set for whichever
+cutter is selected: every cut without a mark scan uses them, test cuts, the
+material test, and the calibration distance lines included, and each says how
+far it was moved. A cut that scans marks is measured from the marks and takes
+none of them. If any value is nonzero, the job warns that it is ignored.
+Cutline refuses a move above or left of the cutter's origin or past the far
+edge of the mat or cutter.
+
 ### More Cut Options
 
 These are the settings Silhouette Studio keeps in its advanced panels. Each
@@ -585,7 +632,15 @@ Common `cut` options:
   `--skip N` to leave card N uncut.
 - Marks: `--pattern three|four`, `--mark-inset MM` or `--mark-insets LEFT TOP
   RIGHT BOTTOM`, `--mark-length`, `--mark-thickness`,
-  `--manual-registration`, `--no-registration` (blank sheets only).
+  `--manual-registration`, `--no-registration` (blank sheets only),
+  `--scan-offset RIGHT DOWN` to start this cut's mark scan that many mm from
+  its usual place (default: the Scan start offset saved in Send). Without a
+  mark scan, `--start-offset RIGHT DOWN` starts this cut's cuts that many mm
+  from their usual place and `--min-start-y MM` moves the job down until its
+  first cut is that far from the top (defaults: the Cut start offset and
+  Minimum start height saved in Send; `0 0` and `0` cut without them).
+  `testcut` takes the same two. Given for a cut that scans marks, they are
+  reported as not used.
 - Source: `--from FILE` cuts an SVG, DXF, Studio3, StencilCraft, `.2mf` or
   print ZIP. Without it, `cut` uses the card layout. `--color` cuts one line
   color.

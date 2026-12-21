@@ -825,6 +825,41 @@ def applicable_probes(rows):
             if label in labels]
 
 
+def start_guard_probes(device, mat: str):
+    """Probe pre-plot limits: bytes alone cannot say why a path was moved.
+
+    On a small test sheet each bad box violates just one limit, so another
+    refusal cannot stand in for the one under test. Nothing is sent.
+    """
+    def shifted(offset, shift, right=10, bottom=10):
+        return graphtec.start_shift_errors(device, mat, (20, 20), (1, 1, right, bottom), offset, shift)
+
+    return (
+        ("near edge", lambda: shifted((-2, 0), (-2, 0))),
+        ("far edge", lambda: shifted((1, 0), (1, 0), right=device.width_mm)),
+        ("sheet end", lambda: shifted((0, 0), (0, 1), bottom=20)),
+        ("existing overrun", lambda: shifted((0, 0), (0, 1), bottom=21)),
+        ("fixed start height", lambda: graphtec.start_height_errors(1, (0, 1), 3)),
+    )
+
+
+def start_guard_failures(device, mat: str) -> list[str]:
+    # Leave room for the probe sheet and its 2 mm overrun even on a smaller custom device.
+    device = dataclasses.replace(device, width_mm=max(22, device.width_mm), length_mm=max(22, device.length_mm))
+
+    def control():
+        return (graphtec.start_shift_errors(device, mat, (20, 20), (1, 1, 10, 10), (0, 1), (0, 1))
+                or graphtec.start_height_errors(1, (0, 1), 2))
+
+    if control():
+        return ["cut start: a valid start was refused before the probes"]
+    missed = [f"{label}: an unsafe cut start was accepted"
+              for label, probe in start_guard_probes(device, mat) if not probe()]
+    if control():
+        missed.append("cut start: a valid start was refused after the probes")
+    return missed
+
+
 def liveness_failures(stream: bytes, *args, **kwargs) -> list[str]:
     """Break the stream on purpose and confirm the checks reject it.
 
@@ -1271,7 +1306,10 @@ def expectations_met(stream: bytes, grid: Grid, mk, settings, device,
                      registration: bool = True, expected_paths=None,
                      auto_search: bool = True, source_paths=None,
                      mat: str = "auto", end_position: str = "below",
-                    end_feed_mm: float = 0.0, action_groups=()
+                    end_feed_mm: float = 0.0, action_groups=(),
+                     scan_offset_mm: tuple[float, float] = (0.0, 0.0),
+                     start_shift_mm: tuple[float, float] = (0.0, 0.0),
+                     start_offset_mm: tuple[float, float] = (0.0, 0.0)
                      ) -> tuple[bool, list[Row]]:
     """Check a stream against the grid, marks and blade settings.
 
@@ -1370,7 +1408,7 @@ def expectations_met(stream: bytes, grid: Grid, mk, settings, device,
             row("cutting mat setup", " ".join(mat_setup), " ".join(found),
                 found == mat_setup)
         if not device.cameo3_on:
-            rows.append(legacy_cut_window(d.commands, (grid.sheet_w_mm, grid.sheet_h_mm)))
+            rows.append(legacy_cut_window(d.commands, (grid.sheet_w_mm, grid.sheet_h_mm), start_offset_mm))
     else:
         row("registration preamble", "present",
             "present" if d.preamble_present else "missing",
@@ -1391,6 +1429,11 @@ def expectations_met(stream: bytes, grid: Grid, mk, settings, device,
                     and mat in ("auto", "cameo-12x12") and graphtec.captured_letter_scan(
                 device, mk.reg_length_mm, mk.reg_width_mm, mk.origin_mm,
                 (mk.length_mm, mk.thickness_mm)))
+        # Where the scan must start: Studio's captured 5.9, 5.9 or 10 mm back from the first mark, then
+        # moved by the operator's (right, down) offset and stopped at the top and left edges.
+        scan_right, scan_down = scan_offset_mm
+        start = (5.9, 5.9) if captured else (max(mk.origin_mm[1] - 10, 0), max(mk.origin_mm[0] - 10, 0))
+        want_start = (graphtec.su(max(start[0] + scan_down, 0)), graphtec.su(max(start[1] + scan_right, 0)))
         if captured:
             roller_setup = ()
             if s.track_enhancing:
@@ -1398,7 +1441,7 @@ def expectations_met(stream: bytes, grid: Grid, mk, settings, device,
                 roller_setup = (*mat_setup, tool.select(), tool.pressure(s.force), "FY0")
             mat_setup = (*roller_setup, "TG1", "FN0", "TB50,0", "TB99", "TB52,2",
                          f"TB51,{graphtec.su(mk.length_mm)}", "TB53,20", "TB55,1",
-                         "TB123,3918,5188,118,118", "TB99", r"\0,0", "Z3918,5188")
+                         f"TB123,3918,5188,{want_start[0]},{want_start[1]}", "TB99", r"\0,0", "Z3918,5188")
             mat_commands = d.commands
         if mat_setup:
             found = tuple(mat_commands[:len(mat_setup)])
@@ -1431,9 +1474,6 @@ def expectations_met(stream: bytes, grid: Grid, mk, settings, device,
             row("scan window", "length, width and search point" if auto_search
                 else "length and width", args or "missing", False)
         if auto_search:
-            x, y = mk.origin_mm
-            start = (5.9, 5.9) if captured else (max(y - 10, 0), max(x - 10, 0))
-            want_start = tuple(graphtec.su(value) for value in start)
             got_start = tuple(graphtec.su(value) for value in args[2:])
             row("scan search start", want_start, got_start or "missing",
                 got_start == want_start)
@@ -1444,6 +1484,10 @@ def expectations_met(stream: bytes, grid: Grid, mk, settings, device,
     ox, oy = mk.origin_mm if mk is not None and registration else (0.0, 0.0)
     ox -= offset_mm[0]
     oy -= offset_mm[1]
+    # A cut that scans no marks is also moved by Cut start offset and Minimum start height.
+    shift_x, shift_y = (0.0, 0.0) if registration else start_shift_mm
+    ox -= shift_x
+    oy -= shift_y
     paths_to_schedule = expected_paths if expected_paths is not None else source_paths
     scheduled = None
     if paths_to_schedule is not None:
@@ -1479,10 +1523,13 @@ def expectations_met(stream: bytes, grid: Grid, mk, settings, device,
             "matches" if wanted == got else "path coordinates differ", wanted == got)
 
     if not registration and n_paths:
+        # Inside the sheet where Cut start offset says it lies, and never above or left of the cutter's
+        # corner. What Minimum start height adds moves the job within the sheet, not the sheet.
         # Every point is inside exactly when the extremes are.
+        sheet_x, sheet_y = start_offset_mm
         min_x, max_x, min_y, max_y = extrema()
-        inside = (-0.05 <= min_x and max_x <= grid.sheet_w_mm + 0.05
-                  and -0.05 <= min_y and max_y <= grid.sheet_h_mm + 0.05)
+        inside = (-0.05 <= min_x and -0.05 <= min_x - sheet_x and max_x - sheet_x <= grid.sheet_w_mm + 0.05
+                  and -0.05 <= min_y and -0.05 <= min_y - sheet_y and max_y - sheet_y <= grid.sheet_h_mm + 0.05)
         row("cuts inside the sheet", "inside", "inside" if inside else "outside", inside)
 
     if expected_paths is None and mode == "cross":

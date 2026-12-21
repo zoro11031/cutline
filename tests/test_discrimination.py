@@ -173,10 +173,38 @@ CASES += tuple(
     for allowed in (True, False)
 )
 
+CASES += (
+    (graphtec, "start_shift_errors", lambda *args: [], "a cut moved past an edge by its start shift never refused",
+     ["tests.test_guards.TestStartShiftGuard"]),
+    (graphtec, "start_shift_errors", lambda *args: ["Cut start offset moves the cuts past an edge."],
+     "every cut without a mark scan refused for its start shift", ["tests.test_guards.TestStartShiftGuard"]),
+    (graphtec, "start_height_errors", lambda *args: [], "a cut that keeps its place never refused above the minimum",
+     ["tests.test_guards.TestStartShiftGuard"]),
+    (graphtec, "start_height_errors", lambda *args: ["This cut would start above Minimum start height."],
+     "every cut that keeps its place refused for the minimum", ["tests.test_guards.TestStartShiftGuard"]),
+    (graphtec, "start_shift_mm", lambda top_mm, start_offset_mm=(0.0, 0.0), min_start_y_mm=0.0: (0.0, 0.0),
+     "Cut start offset and Minimum start height never move a cut", ["tests.test_send.TestCutStartShift"]),
+)
+
+CASES += tuple(
+    (verify, "legacy_cut_window", lambda *args, ok=allowed: verify.Row("legacy cut window", "", "", ok),
+     f"legacy cut window on samples always {'allows' if allowed else 'refuses'}",
+     ["tests.test_guards.TestStartShiftGuard.test_legacy_samples_and_dial_in_require_a_shifted_cut_window"])
+    for allowed in (True, False)
+)
+
 CASES += tuple(
     (verify, "expectations_met", _force_verification_row("legacy cut window", allowed),
      f"legacy cut window always {'allows' if allowed else 'refuses'}",
-     ["tests.test_guards.TestLegacyCutWindowGuard.test_legacy_cut_window_must_match_the_sheet"])
+     ["tests.test_guards.TestLegacyCutWindowGuard.test_legacy_cut_window_must_match_the_sheet",
+      "tests.test_guards.TestStartShiftGuard.test_legacy_cut_window_must_match_the_shifted_sheet"])
+    for allowed in (True, False)
+)
+
+CASES += tuple(
+    (verify, "expectations_met", _force_verification_row("cuts inside the sheet", allowed),
+     f"cuts inside the sheet, moved by a start shift, always {'allows' if allowed else 'refuses'}",
+     ["tests.test_send.TestCutStartShift.test_the_sheet_check_follows_the_move_and_never_passes_the_cutters_corner"])
     for allowed in (True, False)
 )
 

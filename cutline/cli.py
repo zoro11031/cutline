@@ -99,6 +99,8 @@ def show_checks(j):
         say(f"  [{mark}] {r.label:26} {r.got}", style=style)
     live = not j.liveness_failures
     probe_count = len(verify.applicable_probes(j.rows))
+    if not j.registration:
+        probe_count += len(verify.start_guard_probes(j.device, j.mat))
     say(f"  [{'ok  ' if live else 'FAIL'}] {'checks proven live':26} "
         f"{max(0, probe_count - len(j.liveness_failures))}/{probe_count}"
         f" probes caught",
@@ -232,6 +234,18 @@ def media_handling_args(p):
                    help="feed past the cut or return to origin")
     p.add_argument("--feed-mm", type=float, default=0.0, metavar="MM",
                    help="additional distance past the cut in Feed mode")
+
+
+def start_shift_args(p):
+    """Where a cut that scans no marks is put, for this run only."""
+    p.add_argument("--start-offset", type=float, nargs=2, default=None, metavar=("RIGHT", "DOWN"),
+                   help="without a mark scan, start the cuts this many mm right and down of their usual place "
+                        f"({graphtec.START_OFFSET_MM.low:g} to {graphtec.START_OFFSET_MM.high:g}; "
+                        "default: the Cut start offset saved in Send)")
+    p.add_argument("--min-start-y", type=float, default=None, metavar="MM",
+                   help="without a mark scan, move the job down until its first cut starts at least this far "
+                        f"from the top ({graphtec.MIN_START_Y_MM.low:g} to {graphtec.MIN_START_Y_MM.high:g}; "
+                        "default: the Minimum start height saved in Send)")
 
 
 def advanced_cut_args(p):
@@ -458,6 +472,9 @@ def build_from_args(args, matched=None, bundle_row=None) -> job_mod.Job:
         bleed_mm=args.bleed,
         registration=not getattr(args, "no_registration", False),
         auto_search=not getattr(args, "manual_registration", False),
+        scan_offset_mm=tuple(args.scan_offset) if getattr(args, "scan_offset", None) else None,
+        start_offset_mm=tuple(args.start_offset) if getattr(args, "start_offset", None) else None,
+        min_start_y_mm=getattr(args, "min_start_y", None),
         skip=tuple(getattr(args, "skip", []) or ()),
     )
     if project is not None:
@@ -901,7 +918,9 @@ def _testcut(args, link, options):
             gap_mm=args.gap, margin_mm=args.margin, cols=args.cols,
             sheet_w_mm=w, sheet_h_mm=h, registration=args.registration,
             offset_mm=config.cut_offset(), shape=args.shape, mat=args.mat,
-            end_position=args.end_position, end_feed_mm=args.feed_mm)
+            end_position=args.end_position, end_feed_mm=args.feed_mm,
+            start_offset_mm=tuple(args.start_offset) if args.start_offset else None,
+            min_start_y_mm=args.min_start_y)
     except ValueError as exc:
         fail(str(exc))
 
@@ -910,10 +929,12 @@ def _testcut(args, link, options):
         f"{args.sheet}", style="bold")
     e = ts.extent()
     say(f"  occupies {e.w:.0f} x {e.h:.0f} mm from "
-        f"({e.x:.0f}, {e.y:.0f}); {len(ts.stream):,} bytes")
+        f"({e.x + ts.start_shift_mm[0]:.0f}, {e.y + ts.start_shift_mm[1]:.0f}); {len(ts.stream):,} bytes")
     reg = ("on" if ts.registration else
            "off - put a blank offcut of the real stock on the mat")
     say(f"  registration: {reg}")
+    for note in ts.notes:
+        say(f"  {note}")
     say()
     for label, desc in ts.map_rows():
         say(f"  {label:7} {desc}")
@@ -1730,6 +1751,7 @@ def main(argv=None):
     tc.add_argument("--registration", action="store_true",
                     help="scan for marks first; off by default, because a "
                          "settings test should use a blank offcut")
+    start_shift_args(tc)
     connection_args(tc)
     tc.add_argument("--out", help="also write a labeled map SVG here")
     tc.add_argument("--dump", metavar="PATH")
@@ -1854,8 +1876,13 @@ def main(argv=None):
     c.add_argument("--manual-registration", action="store_true",
                    help="park the head on the first mark yourself (TB23) "
                         "instead of an automatic search")
+    c.add_argument("--scan-offset", type=float, nargs=2, default=None, metavar=("RIGHT", "DOWN"),
+                   help="start the mark scan this many mm right and down of its usual place, for this cut "
+                        f"({graphtec.SCAN_OFFSET_MM.low:g} to {graphtec.SCAN_OFFSET_MM.high:g}; "
+                        "default: the Scan start offset saved in Send)")
     c.add_argument("--no-registration", action="store_true",
                    help="cut without registering. Only for a blank sheet.")
+    start_shift_args(c)
     c.add_argument("--wait-done", action="store_true", help="wait for the cutter to report ready after sending")
     c.add_argument("-y", "--yes", action="store_true")
     c.set_defaults(func=cmd_cut)

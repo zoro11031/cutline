@@ -34,6 +34,7 @@ import ctypes
 import dataclasses
 import itertools
 import math
+import typing
 
 from . import _native, toolpath
 from .geometry import UnknownName
@@ -372,6 +373,142 @@ def manual_regmark_mm(length_mm: float, width_mm: float) -> str:
     return f"TB23,{su(length_mm)},{su(width_mm)}"
 
 
+class _Span(typing.NamedTuple):
+    low: float
+    high: float
+
+
+# How far the operator may move the start of the mark scan, in millimeters: right across the
+# sheet and down its length. A sheet does not always sit where the cutter starts looking. The
+# report this answers: a Cameo 5 Alpha with an electrostatic mat, set up as the 12 x 12 in mat,
+# started too far left and never found the first mark. Only the search start moves; once the marks are
+# found every cut coordinate is measured from them, so nothing else is told to the cutter.
+SCAN_OFFSET_MM = _Span(-50.0, 100.0)
+
+
+def _in_span(value, span: _Span) -> bool:
+    return (isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+            and span.low <= value <= span.high)
+
+
+def scan_offset_allowed(scan_offset_mm) -> bool:
+    try:
+        right, down = scan_offset_mm
+    except (TypeError, ValueError):
+        return False
+    return _in_span(right, SCAN_OFFSET_MM) and _in_span(down, SCAN_OFFSET_MM)
+
+
+def scan_offset_text(scan_offset_mm: tuple[float, float]) -> str:
+    """'12.5 mm right and 3 mm up', or '' for no offset."""
+    right, down = scan_offset_mm
+    parts = [f"{abs(value):g} mm {positive if value > 0 else negative}"
+             for value, positive, negative in ((right, "right", "left"), (down, "down", "up")) if value]
+    return " and ".join(parts)
+
+
+def scan_start_mm(base_mm: tuple[float, float], scan_offset_mm: tuple[float, float]) -> tuple[float, float]:
+    """The (down, right) search start sent in TB123/TB124: `base_mm` moved by the operator's
+    (right, down) offset, never off the top or the left edge."""
+    right, down = scan_offset_mm
+    return max(base_mm[0] + down, 0.0), max(base_mm[1] + right, 0.0)
+
+
+# Where a cut that scans no marks is put, in millimeters. Such a cut is measured from the corner the
+# cutter takes for the top left of the sheet, and a sheet does not always sit there. The report this
+# answers: on a Cameo 5 Alpha a test cut 15 mm from the top, and the calibration lines, started off
+# the top of the page. Cut start offset moves every such cut right and down. Minimum start height is
+# the least distance from the top at which one may start: a job that would start above it is moved
+# down, whole, until its topmost cut is there. A cut that scans marks is measured from the marks and
+# takes neither.
+START_OFFSET_MM = _Span(-50.0, 100.0)
+MIN_START_Y_MM = _Span(0.0, 100.0)
+
+
+def start_offset_allowed(start_offset_mm) -> bool:
+    try:
+        right, down = start_offset_mm
+    except (TypeError, ValueError):
+        return False
+    return _in_span(right, START_OFFSET_MM) and _in_span(down, START_OFFSET_MM)
+
+
+def min_start_y_allowed(min_start_y_mm) -> bool:
+    return _in_span(min_start_y_mm, MIN_START_Y_MM)
+
+
+def start_shift_mm(top_mm: float, start_offset_mm: tuple[float, float] = (0.0, 0.0),
+                   min_start_y_mm: float = 0.0) -> tuple[float, float]:
+    """(right, down) a cut without a mark scan is moved: by Cut start offset, then further down
+    until its topmost cut is Minimum start height from the top. `top_mm` is where that topmost cut
+    would be sent with neither."""
+    if not start_offset_allowed(start_offset_mm):
+        raise ValueError(f"Set each cut start offset from {START_OFFSET_MM.low:g} to "
+                         f"{START_OFFSET_MM.high:g} mm.")
+    if not min_start_y_allowed(min_start_y_mm):
+        raise ValueError(f"Set the minimum start height from {MIN_START_Y_MM.low:g} to "
+                         f"{MIN_START_Y_MM.high:g} mm.")
+    right, down = (float(value) for value in start_offset_mm)
+    if not min_start_y_mm:
+        return right, down
+    return right, down + max(0.0, float(min_start_y_mm) - (top_mm + down))
+
+
+def start_shift_notes(start_offset_mm: tuple[float, float], min_start_y_mm: float,
+                      shift_mm: tuple[float, float]) -> list[str]:
+    """What the job says about where its cuts were put."""
+    notes = []
+    asked = scan_offset_text(start_offset_mm)
+    if asked:
+        notes.append(f"The cuts start {asked} of their usual place (Cut start offset).")
+    extra = round(shift_mm[1] - start_offset_mm[1], 2)
+    if extra > 0:
+        notes.append(f"The job is moved {extra:g} mm down so that its first cut starts {min_start_y_mm:g} mm "
+                     "from the top (Minimum start height).")
+    return notes
+
+
+def start_height_errors(top_mm: float, shift_mm: tuple[float, float], min_start_y_mm: float) -> list[str]:
+    """Why a cut that keeps its place on the sheet cannot be sent. A numbered test spot, and a corner
+    test cut into its job's sheet, are not moved by Minimum start height: moved, two spots would land
+    on each other, and the corner test on its job. One that would start above the minimum is refused."""
+    start = top_mm + shift_mm[1]
+    if min_start_y_mm and start < min_start_y_mm - 0.05:
+        return [f"This cut would start {start:.1f} mm from the top, above Minimum start height "
+                f"({min_start_y_mm:g} mm). Choose a place lower on the sheet, or lower Minimum start height."]
+    return []
+
+
+def start_shift_errors(device: "Device", mat: str, sheet_size_mm: tuple[float, float],
+                       box_mm: tuple[float, float, float, float], start_offset_mm: tuple[float, float],
+                       shift_mm: tuple[float, float]) -> list[str]:
+    """Why cuts moved by `shift_mm` cannot be sent. `box_mm` is their (left, top, right, bottom)
+    before the move. The cutter has no coordinate above or left of its corner. Cut start offset says
+    where the sheet lies, so the sheet's end moves with it; what Minimum start height adds moves the
+    job within the sheet, and a job it pushes off the end is refused. The far edges of the cutting
+    area are the mat's and the cutter's own."""
+    if not any(shift_mm) and not any(start_offset_mm):
+        return []
+    width = min(device.width_mm, MATS[mat][1]) if mat in MATS else device.width_mm
+    length = MATS[mat][2] if mat in MATS else device.length_mm
+    left, top, right, bottom = (box_mm[0] + shift_mm[0], box_mm[1] + shift_mm[1],
+                                box_mm[2] + shift_mm[0], box_mm[3] + shift_mm[1])
+    out = []
+    if left < -0.05 or top < -0.05:
+        out.append("Cut start offset moves the cuts past the top or left edge of the cutting area "
+                   f"(to {left:.1f} mm across, {top:.1f} mm down). Raise it.")
+    on_sheet = bottom - start_offset_mm[1]
+    if shift_mm[1] > start_offset_mm[1] and on_sheet > sheet_size_mm[1] + 0.05:
+        advice = "Move the design up." if box_mm[3] > sheet_size_mm[1] + 0.05 else "Lower it or move the design up."
+        out.append(f"Minimum start height moves the cuts past the end of the sheet (to {on_sheet:.1f} mm "
+                   f"down a sheet {sheet_size_mm[1]:g} mm long). {advice}")
+    if right > width + 0.05 or bottom > length + 0.05:
+        out.append("Moved by Cut start offset and Minimum start height, the cuts reach "
+                   f"{right:.1f} mm across and {bottom:.1f} mm down; the cutting area ends at "
+                   f"{width:g} × {length:g} mm. Lower them or move the design.")
+    return out
+
+
 # The reference registration preamble (Graphtec.py 1549-1555). Use the
 # recovered constants except on the Cameo 4, for which the reference docs
 # also show a geometry-specific TB51/TB53 pair.
@@ -637,15 +774,30 @@ class CutJob:
                  offset_mm: tuple[float, float] = (0.0, 0.0),
                  mark_shape_mm: tuple[float, float] | None = None,
                  sheet_size_mm: tuple[float, float] | None = None,
-                 mat: str = "auto", end_position: str = "below", end_feed_mm: float = 0.0):
+                 mat: str = "auto", end_position: str = "below", end_feed_mm: float = 0.0,
+                 scan_offset_mm: tuple[float, float] = (0.0, 0.0),
+                 start_shift_mm: tuple[float, float] = (0.0, 0.0),
+                 start_offset_mm: tuple[float, float] = (0.0, 0.0)):
         self.device = device
         self.settings = settings.clamped(device)
+        if not scan_offset_allowed(scan_offset_mm):
+            raise ValueError(f"Set each scan start offset from {SCAN_OFFSET_MM.low:g} to "
+                             f"{SCAN_OFFSET_MM.high:g} mm.")
+        self.scan_offset_mm = (float(scan_offset_mm[0]), float(scan_offset_mm[1]))
         self.origin_mm = origin_mm
         # A standing correction applied to every cut coordinate, for the
         # fixed error between where the sensor says the mark is and where
         # the blade actually comes down.  It is a property of the machine,
         # not of the sheet, so it is measured once and kept.
         self.offset_mm = offset_mm
+        # Where a cut without a mark scan is put: (right, down), from start_shift_mm(). A registered
+        # cut is measured from its marks and is not moved.
+        self.start_shift_mm = ((0.0, 0.0) if registration
+                               else (float(start_shift_mm[0]), float(start_shift_mm[1])))
+        # The part of it that says where the sheet lies (Cut start offset): the sheet's far edges
+        # move by this much, and by no more.
+        self.start_offset_mm = ((0.0, 0.0) if registration
+                                else (float(start_offset_mm[0]), float(start_offset_mm[1])))
         self.reg_width_mm = reg_width_mm
         self.reg_length_mm = reg_length_mm
         self.registration = registration
@@ -669,6 +821,20 @@ class CutJob:
             self.registration and self.auto_search and not self.quad and self.search_mm is None
             and self.mat in ("auto", "cameo-12x12")
             and captured_letter_scan(device, reg_length_mm, reg_width_mm, origin_mm, mark_shape_mm))
+
+    @property
+    def plot_shift_mm(self) -> tuple[float, float]:
+        """Everything added to a cut coordinate: the calibration offset and the start shift."""
+        return (self.offset_mm[0] + self.start_shift_mm[0], self.offset_mm[1] + self.start_shift_mm[1])
+
+    def scan_base_mm(self) -> tuple[float, float]:
+        """The (down, right) start of the mark scan before the operator's offset: Studio's captured
+        point, or 10 mm back from the first mark and no further than the top and left edges."""
+        if self.uses_captured_letter_scan:
+            return 5.9, 5.9
+        ox, oy = self.origin_mm
+        margin = 10.0 if self.search_mm is None else self.search_mm
+        return max(oy - margin, 0.0), max(ox - margin, 0.0)
 
     # ---- pieces ------------------------------------------------------
     def _setup_commands(self, settings: CutSettings | None = None) -> list[str]:
@@ -729,9 +895,8 @@ class CutJob:
         if self.auto_search:
             fn = (auto_quad_regmark_search_mm if self.quad
                   else auto_regmark_search_mm)
-            margin = 10.0 if self.search_mm is None else self.search_mm
-            cmd = fn(self.reg_length_mm, self.reg_width_mm, max(oy - margin, 0.0),
-                     max(ox - margin, 0.0))
+            cmd = fn(self.reg_length_mm, self.reg_width_mm,
+                     *scan_start_mm(self.scan_base_mm(), self.scan_offset_mm))
             steps.append(Step("write", frame(cmd),
                               note=f"scan for marks: {cmd}"))
         else:
@@ -752,7 +917,7 @@ class CutJob:
         where the sensor says.
         """
         ox, oy = self.origin_mm if self.registration else (0.0, 0.0)
-        dx, dy = self.offset_mm
+        dx, dy = self.plot_shift_mm
         ox, oy = ox - dx, oy - dy
         scheduled = toolpath.schedule(paths, settings or self.settings, (ox, oy))
         return _encode_paths(scheduled, ox, oy)
@@ -762,7 +927,7 @@ class CutJob:
         if self.end_position == "start":
             return return_to_start_commands(self.device)
         oy = self.origin_mm[1] if self.registration else 0.0
-        plot_origin_y = oy - self.offset_mm[1]
+        plot_origin_y = oy - self.plot_shift_mm[1]
         last_y = max((y - plot_origin_y for path in paths for _, y in path.points), default=0.0)
         park_units = su(max(0.0, last_y)) + su(self.end_feed_mm)
         park_y = su_to_mm(park_units)
@@ -772,7 +937,8 @@ class CutJob:
             elif self.mat == "none":
                 limit = self.device.length_mm
             else:
-                limit = MATS[self.mat][2] if self.mat in MATS else self.sheet_size_mm[1]
+                limit = (MATS[self.mat][2] if self.mat in MATS
+                         else self.sheet_size_mm[1] + self.start_offset_mm[1])
             if park_units > su(limit):
                 raise ValueError(f"Feed reaches {park_y:.2f} mm. The active feed window ends at {limit:g} mm.")
         # Inkscape Graphtec.py plot(): move below the cut, then set a new origin.
@@ -799,7 +965,8 @@ class CutJob:
             # pressure for the rollers, wait, then use the Studio trace's
             # two scan writes and its registered cut window.
             preamble = registration_preamble(self.device, self.mark_shape_mm)
-            scan = auto_regmark_search_mm(self.reg_length_mm, self.reg_width_mm, 5.9, 5.9)
+            scan = auto_regmark_search_mm(self.reg_length_mm, self.reg_width_mm,
+                                          *scan_start_mm(self.scan_base_mm(), self.scan_offset_mm))
             # Without Track Enhancing the stream starts at TG1 FN0, as in
             # Studio's 2026-11-17 capture (FINDINGS, retired), with no ESC EOT
             # before it. That capture listed the ETX-terminated commands, so
@@ -836,8 +1003,10 @@ class CutJob:
             return []
         # Graphtec.py plot(): use mark-relative dimensions after a scan,
         # and the full media dimensions for an unregistered cut.
-        width, length = ((self.reg_width_mm, self.reg_length_mm)
-                         if self.registration else self.sheet_size_mm)
+        # A sheet that Cut start offset says lies further in has its far corner further in too.
+        width, length = ((self.reg_width_mm, self.reg_length_mm) if self.registration
+                         else (self.sheet_size_mm[0] + self.start_offset_mm[0],
+                               self.sheet_size_mm[1] + self.start_offset_mm[1]))
         return [Step("write", frame([upper_left_mm(0, 0),
                                     lower_right_mm(width, length),
                                     "L0", "FE0,0", "FF0,0,0"]), note="cut window")]

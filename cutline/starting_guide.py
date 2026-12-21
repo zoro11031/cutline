@@ -6,7 +6,7 @@ import json
 import math
 from pathlib import Path
 
-from . import files, geometry, graphtec, importer, job as cut_job, presets, regmarks, template, testcut, toolpath, transport
+from . import config, files, geometry, graphtec, importer, job as cut_job, presets, regmarks, template, testcut, toolpath, transport
 
 STARTING = presets.BUILTIN_BY_NAME[presets.STARTING_NAME].cut_settings()
 GUIDE_TEXT = "Load test stock of the same material. Cut one pass, inspect, and repeat until it separates."
@@ -180,8 +180,23 @@ class Trial:
     def passes(self):
         return self.settings.passes
 
+    def minimum_errors(self):
+        if self.placement.registered:
+            return []
+        top = self.sheet.cells[0].rect.y + self.placement.offset[1]
+        return graphtec.start_height_errors(top, self.sheet.start_shift_mm, config.min_start_y())
+
+    @property
+    def location(self):
+        rect = self.sheet.cells[0].rect
+        if self.placement.registered:
+            return rect
+        dx, dy = self.placement.offset
+        right, down = self.sheet.start_shift_mm
+        return replace(rect, x=rect.x + dx + right, y=rect.y + dy + down)
+
     def describe(self):
-        location = self.sheet.cells[0].rect
+        location = self.location
         settings = self.settings
         depth = f"Depth {settings.depth}" if settings.depth is not None else "Manual"
         batch = f"{settings.passes} passes · " if settings.passes > 1 else ""
@@ -212,6 +227,7 @@ class Guide:
 
     def reset(self):
         self.placement = None
+        self._sheet_start = None
         self.sheet_exported = False
         self.history = ()
         self.spot_trials = {}
@@ -238,6 +254,7 @@ class Guide:
     def can_cut(self):
         return (not self.interrupted and self.completed < MAX_JOB_PASSES
                 and (not self.completed or self.trial is not None)
+                and (not self.trial or not self.trial.minimum_errors())
                 and (self.trial is not None or self.placement is None or self.spot in self.fresh_spots()))
 
     @property
@@ -279,21 +296,38 @@ class Guide:
         if self.placement and self.placement.cutter != cutter:
             self.placement = replace(self.placement, cutter=cutter)
 
+    def _start_offset(self, placement):
+        if placement.registered:
+            return (0.0, 0.0)
+        # The sheet stays put between passes, even if the saved offset changes.
+        return self._sheet_start if self._sheet_start is not None else config.start_offset()
+
     def fresh_spots(self, placement=None):
         placement = placement or self.placement
         if placement is None:
             return {}
         used = {spot.number: spot.rect.grown(testcut.DEFAULT_GAP_MM) for spot in self.spots}
         numbers = (number for number in count(1) if number not in used)
+        minimum = 0.0 if placement.registered else config.min_start_y()
+        shift = self._start_offset(placement)
+        device = graphtec.device_by_name(placement.cutter) if any(shift) and placement.cutter else None
         dx, dy = placement.offset
         # Reserve the lead even if a later pass is the first to turn Software Overcut on.
         lead = 0.0 if self.shape == "studio" else toolpath.SOFTWARE_OVERCUT_MM
         fresh = {}
         for index in range(1, max_spots_for_placement(placement, self.size_mm) + 1):
             rect = spot_rect_for_placement(index, placement, self.size_mm)
-            clearance = min(rect.x + dx, rect.y + dy)
+            if graphtec.start_height_errors(rect.y + dy, shift, minimum):
+                continue
+            # The plotted cut window, unlike the mat bounds, allows no negative plotter unit.
+            clearance = min(rect.x + dx + shift[0], rect.y + dy + shift[1])
             if not placement.registered and graphtec.su(clearance - lead) < 0:
                 continue
+            if device:
+                box = (rect.x + dx - lead, rect.y + dy - lead, rect.x2 + dx + lead, rect.y2 + dy + lead)
+                if graphtec.start_shift_errors(device, placement.mat, (placement.width, placement.height),
+                                               box, shift, shift):
+                    continue
             if not any(rect.overlaps(old) for old in used.values()):
                 fresh[next(numbers)] = rect
         return fresh
@@ -435,6 +469,8 @@ class Guide:
             return "Select a Bluetooth cutter first."
         if self.trial and (self.trial.connection != _connection_key(connection) or self.trial.sheet.device.name != cutter):
             return "The cutter changed. Return to the original cutter or start a fresh spot."
+        if self.trial and (errors := self.trial.minimum_errors()):
+            return errors[0]
         return ""
 
     def prepare(self, connection, options, job, shape=None, passes=None):
@@ -477,7 +513,8 @@ class Guide:
                               spot=self.spot, spot_rect=rect, size_mm=rect.w, margin_mm=margin, from_bottom=True,
                               sheet_w_mm=placement.width, sheet_h_mm=placement.height,
                               registration=False, offset_mm=placement.offset, shape=shape,
-                              mat=placement.mat, end_position="start")
+                              mat=placement.mat, end_position="start",
+                              start_offset_mm=self._start_offset(placement), min_start_y_mm=0.0 if marks else None)
         if marks:
             placement_size = (placement.width, placement.height)
             image = importer.Imported(sheet.paths, sheet.size_mm, sheet.size_mm, "Material test",
@@ -530,7 +567,7 @@ class Guide:
             action = "Load the marked test sheet face up as shown. The cutter scans the marks before cutting."
         else:
             # A scrap is enough: say how big, and where it has to sit.
-            spot = trial.sheet.cells[0].rect
+            spot = trial.location
             need = math.ceil(max(spot.w, spot.h) + 2 * testcut.DEFAULT_GAP_MM)
             action = (f"Put a scrap at least {need} mm square on the mat under spot {self.spot}, "
                       f"covering {spot.x:g}–{spot.x2:g} mm from the left and {spot.y:g}–{spot.y2:g} mm "
@@ -549,6 +586,7 @@ class Guide:
             return
         self.trial = trial
         self.placement = trial.placement
+        self._sheet_start = None if trial.placement.registered else trial.sheet.start_shift_mm
         self.spot_trials[self.spot] = self._trial_document(trial)
         if error is None:
             count = trial.passes
@@ -650,6 +688,8 @@ class Guide:
         if self.completed >= MAX_JOB_PASSES:
             return f"The cut job supports up to {MAX_JOB_PASSES} passes."
         if self.trial:
+            if errors := self.trial.minimum_errors():
+                return errors[0]
             return ("Repeat on the same marked sheet, either still loaded or reloaded." if self.registered else
                     "Keep the mat loaded to repeat this spot.")
         if self.completed:
