@@ -251,13 +251,16 @@ def _box_pairs(boxes, closed, area):
     return [(out[3 * k], out[3 * k + 1], out[3 * k + 2]) for k in range(count)]
 
 
+_SIZE_T_CODE = "Q" if ctypes.sizeof(ctypes.c_size_t) == 8 else ("I" if array.array("I").itemsize == 4 else "L")
+
+
 def _encloses(outlines, pairs):
     """[bool] per (outer, inner) index pair: whether every point of the inner outline is inside the outer
     one, a point within 1e-3 of the outer's boundary counting as inside (16: the circle touches its rect)."""
     if not pairs:
         return []
     lib = _native_order_lib()
-    pstart = array.array('Q', [0])
+    pstart = array.array(_SIZE_T_CODE, [0])
     for o in outlines:
         pstart.append(pstart[-1] + len(o))
     xs = array.array('d', (p[0] for o in outlines for p in o))
@@ -309,12 +312,12 @@ def _native_walk(subs, waits, loose):
         return []
     lib = _native_order_lib()
     closed = array.array('B', (1 if c else 0 for c, _ in subs))
-    vstart = array.array('Q', itertools.accumulate((len(vs) for _, vs in subs), initial=0))
+    vstart = array.array(_SIZE_T_CODE, itertools.accumulate((len(vs) for _, vs in subs), initial=0))
     xs = array.array('d', (v[0] for _, vs in subs for v in vs))
     ys = array.array('d', (v[1] for _, vs in subs for v in vs))
 
     def csr(sets):
-        off, flat = array.array('Q', [0]), array.array('I')
+        off, flat = array.array(_SIZE_T_CODE, [0]), array.array('I')
         for s in sets:
             flat.extend(sorted(s))
             off.append(len(flat))

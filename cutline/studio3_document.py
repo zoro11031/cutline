@@ -9,7 +9,9 @@ describes them. Sections Studio derives from geometry come from studio3_derived.
 """
 from __future__ import annotations
 
+import array
 import base64
+import ctypes
 import dataclasses
 import math
 import numbers
@@ -18,6 +20,7 @@ import secrets
 import struct
 from pathlib import Path
 
+from . import _native
 from . import studio3_derived as derived
 from .studio3 import MAGIC, Studio3Error
 from .studio3_paths import Outline, Vertex, encode_path
@@ -166,15 +169,158 @@ def _check_shape(shape, box=None):
         raise Studio3Error(f"shape box {x0, y0, x1, y1} mm lies outside 0 .. 2**32/{derived.UNITS} mm")
 
 
+_DOC_STATUS = {
+    -1: "a required pointer was null",
+    -2: "the shape data was invalid",
+    -3: "a coordinate is not a finite f32 number",
+    -4: "the shape exceeds a size limit",
+    -5: "the native library hit an internal error",
+}
+_STATUS_NON_FINITE = -3
+_doc_bound = None
+
+
+def _native_doc_lib():
+    global _doc_bound
+    lib = _native.require()
+    if _doc_bound is not lib:
+        try:
+            shape_args = [
+                ctypes.c_size_t, ctypes.c_void_p, ctypes.c_void_p,
+                ctypes.c_size_t, ctypes.c_void_p,
+                ctypes.c_size_t, ctypes.c_void_p,
+            ]
+            fn = lib.cutline_core_studio3_doc_pack_local_geometry
+            fn.argtypes = shape_args + [ctypes.c_uint8, ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(ctypes.c_size_t)]
+            fn.restype = ctypes.c_int32
+            fn = lib.cutline_core_studio3_doc_pack_page_path
+            fn.argtypes = shape_args + [ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(ctypes.c_size_t)]
+            fn.restype = ctypes.c_int32
+            fn = lib.cutline_core_studio3_doc_bounds
+            fn.argtypes = shape_args + [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8)]
+            fn.restype = ctypes.c_int32
+            fn = lib.cutline_core_studio3_doc_pack_transform
+            fn.argtypes = [ctypes.c_double] * 4 + [ctypes.c_void_p, ctypes.c_size_t]
+            fn.restype = ctypes.c_int32
+            fn = lib.cutline_core_studio3_doc_pack_root_bbox
+            fn.argtypes = [ctypes.c_uint8] + [ctypes.c_double] * 4 + [ctypes.c_void_p, ctypes.c_size_t]
+            fn.restype = ctypes.c_int32
+            fn = lib.cutline_core_studio3_doc_pack_f32s
+            fn.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_void_p, ctypes.c_size_t]
+            fn.restype = ctypes.c_int32
+        except AttributeError:
+            raise _native.NativeMissing(_native.MISSING_MESSAGE) from None
+        _doc_bound = lib
+    return lib
+
+
+def _arr_ptr(arr):
+    return arr.buffer_info()[0] if len(arr) else None
+
+
+def _flatten_shape(shape, flip_y=False):
+    """Flatten a shape into (sub_counts, sub_closed, v_flags, coords) arrays for native calls,
+    or None if any subpath or vertex has invalid structure or non-numeric coordinates."""
+    sub_counts = array.array("Q")
+    sub_closed = array.array("B")
+    v_flags = array.array("B")
+    coords_list = []
+    try:
+        for sp in shape:
+            if type(sp.closed) is not bool:
+                return None
+            verts = sp.vertices
+            sub_counts.append(len(verts))
+            sub_closed.append(1 if sp.closed else 0)
+            for v in verts:
+                p = v.point
+                if p is None or len(p) != 2:
+                    return None
+                coords_list.append(p[0])
+                coords_list.append(-p[1] if flip_y else p[1])
+                flags = 0
+                hi = v.incoming
+                if hi is not None:
+                    if len(hi) != 2:
+                        return None
+                    flags |= 1
+                    coords_list.append(hi[0])
+                    coords_list.append(-hi[1] if flip_y else hi[1])
+                ho = v.outgoing
+                if ho is not None:
+                    if len(ho) != 2:
+                        return None
+                    flags |= 2
+                    coords_list.append(ho[0])
+                    coords_list.append(-ho[1] if flip_y else ho[1])
+                v_flags.append(flags)
+        coords = array.array("d", coords_list)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return sub_counts, sub_closed, v_flags, coords
+
+
+def _native_pack_buf(fn_name, flat, flip_y=None):
+    lib = _native_doc_lib()
+    sub_counts, sub_closed, v_flags, coords = flat
+    ptr = ctypes.c_void_p()
+    size = ctypes.c_size_t()
+    args = (
+        len(sub_counts), _arr_ptr(sub_counts), _arr_ptr(sub_closed),
+        len(v_flags), _arr_ptr(v_flags),
+        len(coords), _arr_ptr(coords),
+    )
+    if flip_y is not None:
+        args = args + (flip_y,)
+    status = getattr(lib, fn_name)(*args, ctypes.byref(ptr), ctypes.byref(size))
+    if status == _STATUS_NON_FINITE:
+        return None
+    if status != 0:
+        _native.raise_status("Studio3 document packing", status, _DOC_STATUS)
+    try:
+        return ctypes.string_at(ptr.value, size.value) if size.value else b""
+    finally:
+        if ptr.value:
+            lib.cutline_core_free_buffer(ptr, size.value)
+
+
+def _native_bounds(flat):
+    """Returns (ok, box_or_None). ok is False when a coordinate is non-finite or overflows f32."""
+    lib = _native_doc_lib()
+    sub_counts, sub_closed, v_flags, coords = flat
+    out_box = array.array("d", [0.0, 0.0, 0.0, 0.0])
+    has_bounds = ctypes.c_uint8(0)
+    status = lib.cutline_core_studio3_doc_bounds(
+        len(sub_counts), _arr_ptr(sub_counts), _arr_ptr(sub_closed),
+        len(v_flags), _arr_ptr(v_flags),
+        len(coords), _arr_ptr(coords),
+        out_box.buffer_info()[0], ctypes.byref(has_bounds),
+    )
+    if status == _STATUS_NON_FINITE:
+        return False, None
+    if status != 0:
+        _native.raise_status("Studio3 bounds", status, _DOC_STATUS)
+    return True, (tuple(out_box) if has_bounds.value else None)
+
+
 def _packed(values):
     """The values as little-endian f32 bytes, or None when any is not a finite f32 number (callers then take the
     per-value path, which raises the error)."""
     try:
-        if all(map(math.isfinite, values)):
-            return struct.pack(f"<{len(values)}f", *values)
+        arr = array.array("d", values)
     except (TypeError, ValueError, OverflowError):
-        pass
-    return None
+        return None
+    n = len(arr)
+    if n == 0:
+        return b""
+    lib = _native_doc_lib()
+    out = ctypes.create_string_buffer(4 * n)
+    status = lib.cutline_core_studio3_doc_pack_f32s(arr.buffer_info()[0], n, out, 4 * n)
+    if status == _STATUS_NON_FINITE:
+        return None
+    if status != 0:
+        _native.raise_status("Studio3 float32 packing", status, _DOC_STATUS)
+    return out.raw
 
 
 def _local_geometry(shape) -> bytes:
@@ -182,41 +328,21 @@ def _local_geometry(shape) -> bytes:
     return _local_geometry_slow(shape) if fast is None else fast
 
 
-_VERTEX_HEAD = {(a, b): b"\x01" + struct.pack("<I", 4 + 8 + 2 + 8 * (a + b) + 3)
-                for a in (0, 1) for b in (0, 1)}
-
-
 def _local_geometry_fast(shape):
-    values = []
-    for sp in shape:
-        for v in sp.vertices:
-            values += (v.point[0], -v.point[1])
-            for h in (v.incoming, v.outgoing):
-                if h is not None:
-                    values += (h[0], -h[1])
-    raw = _packed(values)
-    if raw is None:
+    flat = _flatten_shape(shape, flip_y=True)
+    if flat is None:
         return None
-    at, subs = 0, []
-    for sp in shape:
-        parts = []
-        for v in sp.vertices:
-            a, b = v.incoming is not None, v.outgoing is not None
-            size = 8 + 8 * (a + b)
-            parts.append(_VERTEX_HEAD[a, b])
-            parts.append(raw[at:at + 8])
-            parts.append(b"\x01" if a else b"\x00")
-            if a:
-                parts.append(raw[at + 8:at + 16])
-            parts.append(b"\x01" if b else b"\x00")
-            if b:
-                parts.append(raw[at + 8 + 8 * a:at + 16 + 8 * a])
-            parts.append(b"\x00\x00\x00")
-            at += size
-        body = struct.pack("<Bi", 1 if sp.closed else 0, len(sp.vertices) - 1) + b"".join(parts)
-        subs.append(b"\x01" + struct.pack("<I", 4 + len(body)) + body)
-    body = struct.pack("<i", len(shape) - 1) + b"".join(subs)
-    return b"\x01" + struct.pack("<I", 4 + len(body)) + body
+    return _native_pack_buf("cutline_core_studio3_doc_pack_local_geometry", flat, flip_y=0)
+
+
+def _page_path(shape, flat=None) -> bytes:
+    if flat is None:
+        flat = _flatten_shape(shape)
+    if flat is not None and all(count >= 2 for count in flat[0]):
+        packed = _native_pack_buf("cutline_core_studio3_doc_pack_page_path", flat)
+        if packed is not None:
+            return packed
+    return encode_path(shape)
 
 
 def _local_geometry_slow(shape) -> bytes:
@@ -240,18 +366,27 @@ def _plain(shapes):
             for s in shapes]
 
 
-def _bounds(shape):
+def _bounds(shape, flat=None):
     """Tight box of the drawn outline (curve extremes, not handle tips), as Studio computes it."""
+    if flat is None:
+        flat = _flatten_shape(shape)
+    if flat is not None:
+        ok, box = _native_bounds(flat)
+        if ok:
+            return box
     return derived.bounds(_plain([shape]))
 
 
 def _transform(shape, box=None) -> bytes:
     x0, y0, x1, y1 = _bounds(shape) if box is None else box
-    cx, cy, hx, hy = (x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0) / 2, (y1 - y0) / 2
     # 3x3 matrix mapping local (x, -y) back to page (x, y), then the box as center and
     # the two transformed half-axes, then Studio's 5 trailing bytes.
-    return (struct.pack("<9f", 1, 0, 0, 0, -1, 0, 0, 0, 1)
-            + struct.pack("<6f", cx, cy, hx, 0, 0, -hy))
+    lib = _native_doc_lib()
+    out = ctypes.create_string_buffer(60)
+    status = lib.cutline_core_studio3_doc_pack_transform(x0, y0, x1, y1, out, 60)
+    if status != 0:
+        _native.raise_status("Studio3 transform", status, _DOC_STATUS)
+    return out.raw
 
 
 def _require(condition, what: str) -> None:
@@ -306,9 +441,9 @@ class _Template:
         self.next_serial = 1 + max(struct.unpack_from("<Q", d, o)[0]
                                    for o in (self.path_end + 1, 0xA0D, 0xF9C, ROOT_OBJ + 0x315))
 
-    def record(self, shape, serial: int, style: Style = Style(), by_line=False, box=None) -> bytes:
+    def record(self, shape, serial: int, style: Style = Style(), by_line=False, box=None, flat=None) -> bytes:
         d = self.d
-        geom, xf, path = _local_geometry(shape), _transform(shape, box), encode_path(shape)
+        geom, xf, path = _local_geometry(shape), _transform(shape, box), _page_path(shape, flat)
         head = bytearray(d[RECORD:self.geom])
         line, width, fill = _style_bytes(style)
         p = self.props - RECORD
@@ -351,13 +486,23 @@ def write_document(shapes, page_mm=None, mat="12x12", styles=None, marks=None) -
     shapes = list(shapes)
     if not shapes:
         raise Studio3Error("at least one shape is required")
-    if all(s and _all_valid(s) for s in shapes):
-        # Valid shapes: one rounding pass gives every shape's box, which the checks and the records reuse.
-        boxes = derived.bounds_each(_plain(shapes))
+    flats = [_flatten_shape(s) if s and all(len(sp.vertices) >= 2 for sp in s) else None for s in shapes]
+    boxes = None
+    if all(f is not None for f in flats):
+        # Valid shapes: one pass gives every shape's box, which the checks and the records reuse.
+        boxes = []
+        for f in flats:
+            ok, box = _native_bounds(f)
+            if not ok or box is None:
+                boxes = None
+                break
+            boxes.append(box)
+    if boxes is not None:
         for s, box in zip(shapes, boxes):
             _check_shape(s, box)
     else:
         boxes = [None] * len(shapes)
+        flats = [None] * len(shapes)
         for s in shapes:
             _check_shape(s)
     styles = [Style()] * len(shapes) if styles is None else list(styles)
@@ -372,13 +517,15 @@ def write_document(shapes, page_mm=None, mat="12x12", styles=None, marks=None) -
             raise Studio3Error(f"shapes with line color {key} disagree on cut: Studio keeps one setting per line color")
     by_line = not all(cut_by_color.values())
     cut = [s for s, st in zip(shapes, styles) if st.cut]   # Studio derives cut data from these alone
+    cut_boxes = [b for b, st in zip(boxes, styles) if st.cut] if boxes[0] is not None else None
     t = _Template()
     out = bytearray(t.d)
     _fresh_ids(out)
-    _root_bbox(out, cut)                          # template coordinates: before any splice
+    _root_bbox(out, cut, cut_boxes)                # template coordinates: before any splice
     if by_line:
         _cut_by_line_color(out, cut_by_color)   # after the records' place, so RECORD still holds
-    records = b"".join(t.record(s, t.next_serial + i, st, by_line, box) for i, (s, st, box) in enumerate(zip(shapes, styles, boxes)))
+    records = b"".join(t.record(s, t.next_serial + i, st, by_line, box, flat)
+                       for i, (s, st, box, flat) in enumerate(zip(shapes, styles, boxes, flats)))
     out = out[:RECORD] + records + out[t.rec_end:]
     grow = len(records) - (t.rec_end - RECORD)
     struct.pack_into("<i", out, LAYERS + 5, 2 + len(shapes) - 1)
@@ -467,10 +614,24 @@ def _fresh_ids(out: bytearray) -> None:
         out[:] = out.replace(a.rstrip(), b.rstrip())
 
 
-def _root_bbox(out: bytearray, shapes) -> None:
+def _root_bbox(out: bytearray, shapes, boxes=None) -> None:
     """Root object's cached content box, exactly as Studio writes it."""
-    box = derived.root_bbox(_plain(shapes))
-    out[ROOT_OBJ + derived.ROOT_BBOX_OFFSET:ROOT_OBJ + derived.ROOT_BBOX_OFFSET + len(box)] = box
+    if boxes is None:
+        boxes = [_bounds(s) for s in shapes]
+    valid = [b for b in boxes if b is not None]
+    lib = _native_doc_lib()
+    buf = ctypes.create_string_buffer(60)
+    if valid:
+        x0 = min(b[0] for b in valid)
+        y0 = min(b[1] for b in valid)
+        x1 = max(b[2] for b in valid)
+        y1 = max(b[3] for b in valid)
+        status = lib.cutline_core_studio3_doc_pack_root_bbox(1, x0, y0, x1, y1, buf, 60)
+    else:
+        status = lib.cutline_core_studio3_doc_pack_root_bbox(0, 0.0, 0.0, 0.0, 0.0, buf, 60)
+    if status != 0:
+        _native.raise_status("Studio3 root bbox", status, _DOC_STATUS)
+    out[ROOT_OBJ + derived.ROOT_BBOX_OFFSET:ROOT_OBJ + derived.ROOT_BBOX_OFFSET + 60] = buf.raw
 
 
 def _sections(out):

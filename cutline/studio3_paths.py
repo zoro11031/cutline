@@ -249,13 +249,12 @@ def scan_shapes(data):
     if status != 0:
         _native.raise_status("Studio3 scan", status, _SCAN_MESSAGES)
     try:
-        words = memoryview(ctypes.string_at(ptr, size.value)).cast("Q") if size.value else ()
+        raw = ctypes.string_at(ptr, size.value) if size.value else b""
     finally:
         if ptr:
             lib.cutline_core_free_buffer(ptr, size.value)
     result = []
-    for i in range(0, len(words), 9):
-        marker, properties_end, start, end, name_at, name_size, key_at, key_size, _ = words[i:i + 9]
+    for marker, properties_end, start, end, name_at, name_size, key_at, key_size, _ in struct.iter_unpack("<9Q", raw):
         try:
             name = data[name_at:name_at + name_size].decode("utf-8")
         except UnicodeDecodeError:

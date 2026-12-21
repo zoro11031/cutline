@@ -3,11 +3,15 @@
 pub mod encode;
 pub mod geometry;
 pub mod graphtec;
+pub mod kerf;
 pub mod nest;
+pub mod path_edit;
 pub mod pixscan;
 pub mod preview;
 pub mod raster;
+pub mod regmarks;
 pub mod sheet;
+pub mod studio3_doc;
 pub mod studio3_order;
 pub mod studio3_scan;
 pub mod svgpath;
