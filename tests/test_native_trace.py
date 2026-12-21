@@ -158,10 +158,14 @@ class TestWorkingImageReuse(unittest.TestCase):
                     digest = golden.sha(json.dumps(traced.contours).encode())
                     golden.check(self, GROUP, f"artwork/{source}/{threshold}/holes={keep_holes}", digest)
 
-    def test_preview_bytes_across_settings(self):
+    def test_preview_pixels_across_settings(self):
+        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline 7f68d17; the native rewrite keeps what the base did."""
+        from PIL import Image
         for threshold, high_pass, smoothing in ((128, False, 0.0), (90, True, 0.0), (160, False, 2.5)):
             png = sticker_trace.preview_png(self.sticker, None, threshold, high_pass, smoothing)
-            golden.check(self, GROUP, f"preview/{threshold}/{high_pass}/{smoothing}", golden.sha(png))
+            # Pixels, not the file: how small zlib packs them depends on its version.
+            pixels = Image.open(io.BytesIO(png)).convert("RGBA").tobytes()
+            golden.check(self, GROUP, f"preview/{threshold}/{high_pass}/{smoothing}", golden.sha(pixels))
 
 
 if __name__ == "__main__":

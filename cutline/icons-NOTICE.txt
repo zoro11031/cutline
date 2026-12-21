@@ -93,9 +93,9 @@ info               info.svg                       ISC (Lucide)
 settings           settings.svg                   ISC (Lucide)
 minus              minus.svg                      ISC (Lucide)
 search             search.svg                     ISC (Lucide)
-snap               (drawn for Cutline)            GPL-3.0-or-later, as Cutline
-import             (drawn for Cutline)            GPL-3.0-or-later, as Cutline
-check              (drawn for Cutline)            GPL-3.0-or-later, as Cutline
+snap               (drawn for Cutline)            MIT, as Cutline
+import             (drawn for Cutline)            MIT, as Cutline
+check              (drawn for Cutline)            MIT, as Cutline
 
 ----------------------------------------------------------------------------
 The Lucide licence (LICENSE-lucide.txt, as VectorCraft ships it):

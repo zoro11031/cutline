@@ -4,10 +4,13 @@ The fixtures were generated from the pure-Python rasterizer that the native core
 native output matched it bit for bit. Coverage floats are stored with repr, so they compare exactly;
 byte outputs are stored as SHA-256."""
 
-import math
 import hashlib
+import io
 import json
+import math
 import unittest
+
+from PIL import Image
 
 from cutline import studio3_derived as D
 from tests.test_studio3_derived import FIXTURES, geometry
@@ -68,6 +71,11 @@ def _sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def _png_rgba(png):
+    with Image.open(io.BytesIO(png)) as image:
+        return _sha(image.convert("RGBA").tobytes())
+
+
 class TestNativeRaster(unittest.TestCase):
     def test_coverage_matches_golden_floats_exactly(self):
         for name, (W, H, lines) in COVERAGE_CASES.items():
@@ -87,7 +95,8 @@ class TestNativeRaster(unittest.TestCase):
             with self.subTest(label):
                 want = GOLDEN_DATA["documents"][label]
                 self.assertEqual(_sha(D._native_thumbnail_rgba(shapes, 512, 512)), want["thumbnail_rgba_512"])
-                self.assertEqual(_sha(D.thumbnail_png(shapes)), want["thumbnail_png_512"])
+                # Pixels, not the file: how small zlib packs them depends on its version.
+                self.assertEqual(_png_rgba(D.thumbnail_png(shapes)), want["thumbnail_rgba_512"])
                 self.assertEqual(_sha(D._native_thumbnail_rgba(shapes, 64, 64)), want["thumbnail_rgba_64"])
                 self.assertEqual(_sha(D.preview_rgb565(shapes, page)), want["preview_rgb565"])
 
