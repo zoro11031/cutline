@@ -1,0 +1,20 @@
+"""Shared design tokens used by both Qt QSS and GTK CSS."""
+
+# Primary accent adapted to surface lightness (WCAG-checked in qt_controls.py).
+ACCENT_LIGHT = "#3d5599"
+ACCENT_DARK = "#4c64ad"
+ACCENT_FG = "#ffffff"
+
+# Semantic destructive action color.
+DESTRUCTIVE_LIGHT = "#c0392b"
+DESTRUCTIVE_DARK = "#e05c54"
+
+# Spacing scale (px).
+SPACE_XS = 4
+SPACE_SM = 8
+SPACE_MD = 12
+SPACE_LG = 16
+
+# Standard control heights (px).
+CONTROL_HEIGHT = 30
+TOOLBAR_HEIGHT = 36

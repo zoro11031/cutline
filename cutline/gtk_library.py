@@ -171,26 +171,32 @@ class LibraryDialog:
         self.entries.update_property([Gtk.AccessibleProperty.LABEL], ['Designs'])
         self.entries.connect('row-selected', lambda *_: self.update_buttons())
         self.entries.connect('row-activated', lambda *_: None if self.recycled.get_active() else self.insert())
+        self.empty = Gtk.Label(xalign=0.5, justify=Gtk.Justification.CENTER, wrap=True,
+                               margin_top=24, margin_bottom=24, margin_start=16, margin_end=16,
+                               css_classes=['dim-label'])
+        self.entries.set_placeholder(self.empty)
         scroll = Gtk.ScrolledWindow(vexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER)
         scroll.set_child(self.entries)
         body.append(scroll)
-        self.empty = Gtk.Label(xalign=0, wrap=True, css_classes=['dim-label'])
-        body.append(self.empty)
         self.feedback = Gtk.Label(xalign=0, wrap=True, visible=False, css_classes=['dim-label'])
         body.append(self.feedback)
 
         actions = Gtk.Box(spacing=6)
         self.insert_button = self.button(actions, 'Insert', self.insert, 'Add the design to the page.')
-        self.open_button = self.button(actions, 'Open', self.open, 'Open the design in place of this one.')
+        self.insert_button.add_css_class('suggested-action')
+        self.open_button = self.button(actions, 'Open', self.open, 'Replace the open design with this one.')
+        spacer = Gtk.Box(hexpand=True)
+        actions.append(spacer)
         self.delete_button = self.button(actions, 'Delete', self.delete, 'Move the design to the Recycle Bin.')
         self.restore_button = self.button(actions, 'Restore', self.restore, 'Move the design back to the library.')
         self.empty_bin_button = self.button(actions, 'Empty Recycle Bin', self.empty_bin,
-                                            'Delete everything in the Recycle Bin for good.')
+                                            'Permanently delete everything in the Recycle Bin.')
+        self.empty_bin_button.add_css_class('destructive-action')
         body.append(actions)
         more = Gtk.Box(spacing=6)
         self.save_button = self.button(more, 'Save Selection to Library…', self.save_selection,
                                        'Keep the selected objects in the library.')
-        self.button(more, 'Back Up…', self.export, 'Save the whole library as one archive.')
+        self.button(more, 'Back Up…', self.export, 'Save the library as a zip archive.')
         self.button(more, 'Restore Backup…', self.import_archive, 'Add the designs from a library archive.')
         body.append(more)
         self.shown = []
@@ -223,9 +229,11 @@ class LibraryDialog:
                       and (not query or query in ' '.join((entry.name, entry.category, *entry.tags)).lower())]
         self.entries.remove_all()
         for entry in self.shown:
+            tags = ', '.join(entry.tags)
+            tip = f'{entry.category} · {tags}' if tags else entry.category
             box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10,
                           margin_top=4, margin_bottom=4, margin_start=6, margin_end=6,
-                          tooltip_text=str(entry.file_path))
+                          tooltip_text=tip)
             box.append(_thumbnail_widget(entry))
             box.append(Gtk.Label(label=describe(entry), xalign=0, ellipsize=3, hexpand=True, valign=Gtk.Align.CENTER))
             self.entries.append(Gtk.ListBoxRow(child=box))
@@ -252,7 +260,7 @@ class LibraryDialog:
         self.restore_button.set_visible(in_bin)
         self.restore_button.set_sensitive(chosen)
         self.empty_bin_button.set_visible(in_bin)
-        self.empty_bin_button.set_sensitive(bool(self.shown))
+        self.empty_bin_button.set_sensitive(bool(library.recycled_entries(self.directory)) if in_bin else False)
         self.save_button.set_sensitive(bool(self.design.selected_indices()) and not in_bin)
 
     def report(self, text, *, level='info'):
@@ -315,9 +323,9 @@ class LibraryDialog:
             self.refresh()
 
     def empty_bin(self):
-        count = len(self.shown)
+        count = len(library.recycled_entries(self.directory))
         alert = Adw.AlertDialog(heading='Empty Recycle Bin?',
-                                body=f"Delete {count} design{'s' if count != 1 else ''} for good?")
+                                body=f"Permanently delete {count} design{'s' if count != 1 else ''}?")
         alert.add_response('cancel', 'Cancel')
         alert.add_response('discard', 'Empty Recycle Bin')
         alert.set_response_appearance('discard', Adw.ResponseAppearance.DESTRUCTIVE)
@@ -344,7 +352,7 @@ class LibraryDialog:
         fields = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         name = Gtk.Entry(placeholder_text='Name', activates_default=True)
         name.update_property([Gtk.AccessibleProperty.LABEL], ['Name'])
-        tags = Gtk.Entry(placeholder_text='Tags, separated by commas (optional)', activates_default=True)
+        tags = Gtk.Entry(placeholder_text='Tags (comma-separated, optional)', activates_default=True)
         tags.update_property([Gtk.AccessibleProperty.LABEL], ['Tags'])
         fields.append(name)
         fields.append(tags)
@@ -381,7 +389,7 @@ class LibraryDialog:
             except (OSError, ValueError) as error:
                 self.report(str(error), level='warning')
                 return
-            self.report(f'Saved the library to {path.name}.')
+            self.report(f'Saved library backup to {path.name}.')
 
         self.design.file_dialog('Back Up Library', write, save_name='cutline-library.zip')
 

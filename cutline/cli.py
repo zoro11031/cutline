@@ -275,7 +275,7 @@ def start_shift_args(p):
 
 def advanced_cut_args(p):
     p.add_argument("--holder", type=int, choices=(1, 2))
-    p.add_argument("--acceleration", type=int, choices=range(-1, 4), help="-1 uses the automatic TJ sequence")
+    p.add_argument("--acceleration", type=int, choices=range(-1, 4), help="acceleration 0-3, or -1 for automatic")
     p.add_argument("--blade-diameter-mm", type=float, choices=[i / 20 for i in range(47)], metavar="MM")
     p.add_argument("--line-segment-overcut", "--lift-head", dest="lift_head",
                    action=argparse.BooleanOptionalAction, default=None,
@@ -646,20 +646,16 @@ def cmd_layouts(args):
     if not args.all_sheets:
         others = [n for n, v in sorted(geometry.SHEETS.items())
                   if not v.stocked]
-        say(f"\nShowing only the sizes the stock comes in. "
-            f"{', '.join(others)} would also cut,\nbut ProxyJak is sold in "
-            f"Letter and A4, so a layout on anything else is advice\nabout "
-            f"paper you cannot buy. --all-sheets shows them anyway.",
+        say(f"\nShowing stocked sheet sizes only. Other supported sizes: "
+            f"{', '.join(others)}. Use --all-sheets to list all sizes.",
             style="dim")
 
     say(f"\nThe sheet this workflow uses: "
         f"{config.CARDS_PER_SHEET} cards, four across and two down, on "
         f"Letter or A4\nturned landscape, marks at the standard 10 mm "
         f"inset.", style="bold green")
-    say("Nine-up exists but needs a 3.5 mm inset and a portrait sheet, "
-        "which puts the\nmarks 3.5 mm from the paper edge with no room "
-        "for feed drift. Eight is not a\ncompromise here - it is the "
-        "layout.", style="dim")
+    say("Nine-up requires a 3.5 mm inset on a portrait sheet, leaving less "
+        "margin for feed drift. Default is eight-up.", style="dim")
     say("\nPrint settings for it:  cutline print-settings", style="dim")
     return 0
 
@@ -735,7 +731,7 @@ def cmd_print_settings(args):
     worst = max(max(abs(a.x - b.x), abs(a.y - b.y))
                 for a, b in zip(scm.cards, pp.cards))
 
-    say(f"\nPrint layout for a {sheet_name} sheet this can cut",
+    say(f"\nPrint layout for {sheet_name}",
         style="bold")
     say(f"  {pp.count} cards, {pp.cols} across and {pp.rows} down, "
         f"landscape\n")
@@ -998,7 +994,7 @@ def _testcut(args, link, options):
             args.transport, device=ts.device, **options)
     except transport.TransportError as exc:
         say(f"\n{exc}", style="bold red")
-        fail("No way to reach the cutter. Use --dry-run.")
+        fail("Cannot connect to the cutter. Check the connection or pass --dry-run.")
     with tr as cutter:
         if cutter.can_read:
             state = cutter.status()
@@ -1059,17 +1055,15 @@ How to measure it, once per machine:
 
 This corrects the fixed error between where the sensor says the marks are
 and where the tool actually lands. It is a property of the machine, so it is
-measured once and applied to every job afterwards. It is NOT a fix for a
-sheet that printed at the wrong scale - check that first, because no offset
-can correct it.""", style="dim")
+measured once and applied to every job afterwards. Offsets do not fix print
+scaling errors. Verify 100% print scale first.""", style="dim")
         say(MACHINE_STEPS, style="dim")
         return 0
     nx = dx if args.x is None else args.x
     ny = dy if args.y is None else args.y
     if max(abs(nx), abs(ny)) > 5.0:
-        warn(f"{nx:+g}, {ny:+g} mm is a very large correction. That is "
-             f"usually a sheet printed at the wrong scale, or marks that do "
-             f"not match the template, rather than a machine offset.")
+        warn(f"{nx:+g}, {ny:+g} mm is large for a machine offset. "
+             f"Check print scale and mark settings first.")
     path = config.save_cut_offset(nx, ny)
     say(f"Calibration set to {nx:+g}, {ny:+g} mm and saved to {path}",
         style="bold green")
@@ -1165,7 +1159,7 @@ def _send_calibration_job(args, plan, prompt):
                 args.transport, device=plan.device, **options)
         except transport.TransportError as exc:
             say(f"\n{exc}", style="bold red")
-            fail("No way to reach the cutter. Use --dry-run.")
+            fail("Cannot connect to the cutter. Check the connection or pass --dry-run.")
         with tr as cutter:
             errors = calibration.machine_errors(cutter.device, cutter.can_read)
             if errors:
@@ -1288,9 +1282,8 @@ def cmd_materials(args):
     varies = materials.varies_by_cutter(args.file)
     say(f"\nIdentical across every cutter class except: "
         f"{', '.join(varies) or 'none'}.", style="dim")
-    say("Nothing here is for 330 gsm black-core stock; Coverstock is the "
-        "heaviest paper\nSilhouette publishes a setting for, and this suite "
-        "prints on something heavier.", style="dim")
+    say("Coverstock is the heaviest paper in this table. "
+        "For heavier stock, start with Coverstock and run a test cut.", style="dim")
 
     if args.save:
         try:
@@ -1364,8 +1357,7 @@ def cmd_status(args):
         import usb.core  # noqa: F401
         say("  pyusb      available")
     except ImportError:
-        say("  pyusb      NOT installed - needed for a registration scan, "
-            "which has to read the cutter's reply", style="yellow")
+        say("  pyusb      not installed (required for registration scans)", style="yellow")
     lp = [p for p in (f"/dev/usb/lp{i}" for i in range(4))
           if pathlib.Path(p).exists()]
     say(f"  usblp      {', '.join(lp) if lp else 'no /dev/usb/lp* nodes'}")
@@ -1447,7 +1439,7 @@ def _cut(args, link, options):
         say()
         for reason in j.blocked:
             say(f"  {reason}", style="bold red")
-        fail("The job does not check out. Nothing was sent.")
+        fail("Job blocked by the checks above. Nothing was sent.")
 
     if args.dump:
         path = pathlib.Path(args.dump)
@@ -1462,7 +1454,7 @@ def _cut(args, link, options):
             say(f"\nDry run: the checks pass with {count} warning{'s' if count > 1 else ''} above; read "
                 f"{'them' if count > 1 else 'it'} before cutting. Nothing sent.", style="bold yellow")
         else:
-            say("\nDry run: everything checks out, nothing sent.", style="bold")
+            say("\nDry run: all checks passed. Nothing sent.", style="bold")
         return 0
 
     known_tested = config.tested_presets()
@@ -1478,7 +1470,7 @@ def _cut(args, link, options):
             args.transport, device=j.device, **options)
     except transport.TransportError as exc:
         say(f"\n{exc}", style="bold red")
-        fail("No way to reach the cutter. Check the connection or use --dry-run.")
+        fail("Cannot connect to the cutter. Check the connection or pass --dry-run.")
 
     with connection as t:
         if args.transport in bluetooth.BLUETOOTH_MODES:
@@ -1885,7 +1877,7 @@ def main(argv=None):
     mp.add_argument("--x", type=float, help="mm to move cuts right (negative moves left)")
     mp.add_argument("--y", type=float, help="mm to move cuts down (negative moves up)")
     mp.add_argument("--absolute", action="store_true",
-                   help="set the value outright, as Studio's ruler does, instead of adding to it")
+                   help="replace the stored offset with this value (matches Studio's ruler)")
     link_args(mp)
     mp = machine.add_parser("distance", help="store the measured distances between the test lines")
     mp.add_argument("--across", type=float, metavar="MM", help="measured from A to B")
@@ -1967,8 +1959,7 @@ def main(argv=None):
     c.add_argument("--dump", metavar="PATH",
                    help="also write the raw stream to a file")
     c.add_argument("--manual-registration", action="store_true",
-                   help="park the head on the first mark yourself (TB23) "
-                        "instead of an automatic search")
+                   help="position the tool head over the first mark manually before scanning")
     c.add_argument("--scan-offset", type=float, nargs=2, default=None, metavar=("RIGHT", "DOWN"),
                    help="start the mark scan this many mm right and down of its usual place, for this cut "
                         f"({graphtec.SCAN_OFFSET_MM.low:g} to {graphtec.SCAN_OFFSET_MM.high:g}; "

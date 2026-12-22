@@ -378,6 +378,7 @@ class Preview(SheetView):
         self.job = job
         self.load_toolpath()
         self.render_sheet()
+        self.toolpath_changed.emit()
 
     def load_toolpath(self):
         """Read the job's stream when the Tool Path view is on. A rebuild that
@@ -399,6 +400,7 @@ class Preview(SheetView):
                                    else self.ViewportUpdateMode.MinimalViewportUpdate)
         self.load_toolpath()
         self.render_sheet()
+        self.toolpath_changed.emit()
 
     def set_toolpath_style(self, color_by, travel):
         # Another color mode has other paths: they all start shown. Travel keeps its setting.
@@ -653,9 +655,12 @@ class ToolPathBar(QWidget):
         self.position.setToolTip(TOOL_PATH_HELP["position"])
         self.position.valueChanged.connect(self.seek)
         row.addWidget(self.position, 1)
+        sim_label = styled_label("Sim:", "caption")
+        sim_label.setToolTip(TOOL_PATH_HELP["speed"])
+        row.addWidget(sim_label)
         self.speed = QComboBox()
         set_choices(self.speed, toolpath_preview.PLAYBACK_SPEEDS, 1.0)
-        self.speed.setAccessibleName("Playback speed")
+        self.speed.setAccessibleName("Simulated playback speed")
         self.speed.setToolTip(TOOL_PATH_HELP["speed"])
         self.speed.currentIndexChanged.connect(self.change_speed)
         row.addWidget(self.speed)
@@ -670,6 +675,15 @@ class ToolPathBar(QWidget):
         self.travel.setToolTip(TOOL_PATH_HELP["travel"])
         self.travel.toggled.connect(self.change_style)
         row.addWidget(self.travel)
+        from PySide6.QtWidgets import QMenu, QToolButton
+        self.series_menu = QMenu(self)
+        self.series_button = QToolButton()
+        self.series_button.setText("Series")
+        self.series_button.setAccessibleName("Tool path series visibility")
+        self.series_button.setToolTip("Show or hide individual tool path series.")
+        self.series_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.series_button.setMenu(self.series_menu)
+        row.addWidget(self.series_button)
         self.status = styled_label(role="body")
         self.status.setAccessibleName("Tool path progress")
         rows.addWidget(self.status)
@@ -727,7 +741,18 @@ class ToolPathBar(QWidget):
         self.position.setValue(round(playback.fraction * self.STEPS))
         self.position.blockSignals(blocked)
         self.status.setText(path.describe(playback.position_mm) if path else "No job to preview.")
+        self._sync_series_menu()
         if playback.playing and not self.timer.isActive():
             self.timer.start()
         elif not playback.playing:
             self.timer.stop()
+
+    def _sync_series_menu(self):
+        rows = [(label, key) for _color, label, _style, key in self.preview.toolpath_legend() if key]
+        self.series_menu.clear()
+        self.series_button.setEnabled(bool(rows))
+        for label, key in rows:
+            action = self.series_menu.addAction(label)
+            action.setCheckable(True)
+            action.setChecked(key not in self.preview.toolpath_hidden)
+            action.triggered.connect(lambda _checked=False, k=key: self.preview.toggle_toolpath_key(k))

@@ -31,7 +31,7 @@ from .desktop_help import SCAN_OFFSET_HELP, SCAN_OFFSET_NAMES, SCAN_OFFSET_NOT_S
 from .desktop_help import START_SHIFT_HELP, START_SHIFT_NAMES, START_SHIFT_NOT_SAVED
 from .qt_canvas import PREVIEW_MODES, Preview, ToolPathBar, ZoomControls
 from .qt_controls import (AdaptiveActions, Form, Page, add_hint, SectionColumn, SettingsWheel, Tasks, ToastBanner,
-                          align_form_labels, bar, button, describe, design_divider, footer_bar_widget, set_choices,
+                          align_form_labels, bar, button, describe, design_divider, dialog_footer, footer_bar_widget, set_choices,
                           styled_label, themed_icon, workspace_header, workspace_layout, workspace_style,
                           workspace_tools)
 
@@ -225,6 +225,7 @@ class Window(QMainWindow):
         set_choices(self.preview_mode, PREVIEW_MODES, "Overlay")
         self.preview_mode.currentIndexChanged.connect(lambda: self.change_preview())
         self.preview_mode.setAccessibleName("Sheet preview mode")
+        self.preview_mode.setToolTip("Switch between cut paths, printed PDF, and overlay verification.")
         self.preview_mode.hide()
         # As a slicer's preview: the cut as the cutter is told to make it, to play and scrub.
         self.toolpath_toggle = QPushButton("Tool Path")
@@ -293,12 +294,18 @@ class Window(QMainWindow):
         split.setStretchFactor(0, 1)
 
         footer_bar, footer = footer_bar_widget(setup)
+        self.footer_warning_icon = QLabel()
+        self.footer_warning_icon.setPixmap(
+            self.style().standardIcon(QStyle.StandardPixmap.SP_MessageBoxWarning).pixmap(16, 16))
+        self.footer_warning_icon.setFixedSize(16, 16)
+        self.footer_warning_icon.hide()
         self.footer_status = styled_label(role="body")
         self.footer_status.setWordWrap(True)
         # The status gives way first: at compact widths it wraps and shrinks so
         # the actions stay visible, in order, rather than being pushed off.
         self.footer_status.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.footer_status.setMinimumWidth(0)
+        footer.addWidget(self.footer_warning_icon)
         footer.addWidget(self.footer_status, 1)
         self.review_button = button("Review Cut Job", self.follow_review, primary=True)
         self.send_button = button("Send to Cutter", self.confirm_send, primary=True)
@@ -569,7 +576,7 @@ class Window(QMainWindow):
         self.machine_x.setToolTip("+ moves cuts right, − moves left.")
         self.machine_y.setToolTip("+ moves cuts down, − moves up.")
         form.note(MACHINE_CALIBRATION["squares_hint"])
-        self.machine_absolute = form.check("Set exact total instead of adding", False, self.on_machine_mode_changed)
+        self.machine_absolute = form.check("Replace stored total", False, self.on_machine_mode_changed)
         self.machine_absolute.setToolTip("Off: added to what the cutter already has. "
                                          "On: replaces the stored offset and distance values directly.")
         self.machine_offset = button("Save Hardware Offset",
@@ -779,6 +786,18 @@ class Window(QMainWindow):
         result = page.group("PDF registration check")
         self.sheet_result_box = result.parentWidget()
         self.sheet_result = result.note("Not checked")
+        self.sheet_marks_toggle = QToolButton(
+            text="Mark coordinates", checkable=True, arrowType=Qt.ArrowType.RightArrow,
+            toolButtonStyle=Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.sheet_marks_toggle.setProperty("role", "disclosure")
+        self.sheet_marks_toggle.hide()
+        result.addRow(self.sheet_marks_toggle)
+        self.sheet_marks_details = result.note()
+        self.sheet_marks_details.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.sheet_marks_details.hide()
+        self.sheet_marks_toggle.toggled.connect(self.sheet_marks_details.setVisible)
+        self.sheet_marks_toggle.toggled.connect(lambda shown: self.sheet_marks_toggle.setArrowType(
+            Qt.ArrowType.DownArrow if shown else Qt.ArrowType.RightArrow))
         scan = page.group("Last cutter scan")
         self.scan_box = scan.parentWidget()
         self.scan_result = scan.note()
@@ -933,12 +952,15 @@ class Window(QMainWindow):
                 self.blade[key] = settings.number(label, low, low, high, step, decimals, self.rebuild,
                                                   slider=True, special_text=BLADE_VALUE_TEXT.get(key, ""))
             if key == "passes":
-                # Use a stepper for the total, keeping it aligned with the other values.
-                slider = self.blade[key].slider
-                policy = slider.sizePolicy()
-                policy.setRetainSizeWhenHidden(True)
-                slider.setSizePolicy(policy)
-                slider.hide()
+                # Keep Passes as a clean stepper, right-aligned with Force/Speed/Depth.
+                self.blade[key].slider.hide()
+                passes_layout = self.blade[key].parentWidget().layout()
+                if isinstance(passes_layout, QHBoxLayout):
+                    passes_layout.insertStretch(0, 1)
+        self.range_warning = styled_label("", "warning")
+        self.range_warning.setWordWrap(True)
+        self.range_warning.hide()
+        settings.addRow(self.range_warning)
         self.pass_stages = ()
         self.staged_passes_btn = button("Staged Passes…", self.edit_staged_passes, role="secondary")
         self.controls["staged_passes"] = self.staged_passes_btn
@@ -968,9 +990,17 @@ class Window(QMainWindow):
         self.registration_form = registration
         self.check(registration, "registration", "Scan for printed marks", True)
         self.check(registration, "auto_search", "Find marks automatically", True)
+        self.offsets_toggle = QToolButton(
+            text="Scan and Start Offsets", checkable=True, arrowType=Qt.ArrowType.RightArrow,
+            toolButtonStyle=Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.offsets_toggle.setProperty("role", "disclosure")
+        registration.addRow(self.offsets_toggle)
+        offsets_body = QWidget()
+        self.offsets_form = offsets_form = Form(offsets_body)
+        offsets_form.setContentsMargins(14, 0, 0, 4)
         self.scan_offset_fields = {}
         for key, saved in zip(("right", "down"), config.scan_offset()):
-            field = registration.number(SCAN_OFFSET_NAMES[key], saved, *graphtec.SCAN_OFFSET_MM, 0.5, 2,
+            field = offsets_form.number(SCAN_OFFSET_NAMES[key], saved, *graphtec.SCAN_OFFSET_MM, 0.5, 2,
                                         self.change_scan_offset)
             describe(field, SCAN_OFFSET_HELP[key])
             self.scan_offset_fields[key] = field
@@ -978,9 +1008,14 @@ class Window(QMainWindow):
         self.start_shift_fields = {}
         for key, saved, span in zip(("right", "down", "min_y"), self.saved_start_shift(),
                                     (graphtec.START_OFFSET_MM, graphtec.START_OFFSET_MM, graphtec.MIN_START_Y_MM)):
-            field = registration.number(START_SHIFT_NAMES[key], saved, *span, 0.5, 2, self.change_start_shift)
+            field = offsets_form.number(START_SHIFT_NAMES[key], saved, *span, 0.5, 2, self.change_start_shift)
             describe(field, START_SHIFT_HELP[key])
             self.start_shift_fields[key] = field
+        registration.addRow(offsets_body)
+        registration.setRowVisible(offsets_body, False)
+        self.offsets_toggle.toggled.connect(lambda shown: (
+            self.offsets_toggle.setArrowType(Qt.ArrowType.DownArrow if shown else Qt.ArrowType.RightArrow),
+            registration.setRowVisible(offsets_body, shown)))
         self.scan_button = button("Test Registration", lambda: self.confirm_send(scan_only=True), role="secondary")
         self.corner_button = button("Corner Test Cut…", self.confirm_corner_test, role="secondary")
         self.scan_button.setToolTip("Scan the printed marks without cutting.")
@@ -1010,7 +1045,7 @@ class Window(QMainWindow):
         self.identifier = connection.text("Bluetooth identifier")
         self.identifier.textChanged.connect(lambda: self.change_target())
         self.channel = connection.number("Channel", 1, 1, 30, changed=self.change_target)
-        self.channel.setToolTip("Bluetooth Classic usually uses channel 1.")
+        self.channel.setToolTip("Default Bluetooth Classic channel is 1.")
         # Import and restore are in the File menu; Delete Preset is beside the material's other actions.
         self.import_csv_btn = button("Import CSV…", self.choose_material_csv, role="secondary")
         self.import_folder_btn = button("Import Folder…", lambda: self.choose_material_csv(folder=True),
@@ -1032,6 +1067,8 @@ class Window(QMainWindow):
         self.guide_spot_selector.setToolTip("Or click a spot in the preview.")
         self.add_guide_slots(guide)
         self.guide_status = guide.note()
+        self.guide_history = guide.note()
+        self.guide_history.setProperty("role", "caption")
         self.guide_retry = button("Retry Spot", self.retry_guide_spot)
         self.guide_retry.setToolTip("The blade did not cut this spot. Unlock it and try again.")
         self.guide_confirm_pass = button("Count Pass", self.accept_unconfirmed_guide_pass)
@@ -1058,7 +1095,6 @@ class Window(QMainWindow):
                                               self.change_guide_registration)
         self.guide_marked_sheet = extra.push("Save Marked Test Sheet…", self.save_guide_marked_sheet)
         self.guide_reset = extra.push("New Test Sheet", self.reset_guide)
-        self.guide_history = extras.group("Passes by spot").note()
         help_form = extras.group("Troubleshooting")
         self.guide_outcome = help_form.choice("Optional symptom", starting_guide.OUTCOMES, changed=self.inspect_test_cut)
         self.guide_advice = help_form.note()
@@ -1125,7 +1161,7 @@ class Window(QMainWindow):
         body.setWordWrap(True)
         layout.addWidget(body)
         if detail:
-            note = styled_label(detail, "note")
+            note = styled_label(detail, "warning")
             note.setWordWrap(True)
             layout.addWidget(note)
         command_text = linux_usb.manual_setup_command()
@@ -1139,16 +1175,11 @@ class Window(QMainWindow):
             clipboard = QApplication.clipboard()
             if clipboard is not None:
                 clipboard.setText(command_text)
-            copy_button.setText("Copied")
+            self.message("Command copied.")
 
         copy_button = button("Copy Command", copy_command, role="primary")
         close_button = button("Close", dialog.accept, role="secondary")
-        buttons = QHBoxLayout()
-        buttons.setSpacing(8)
-        buttons.addStretch(1)
-        buttons.addWidget(close_button)
-        buttons.addWidget(copy_button)
-        layout.addLayout(buttons)
+        layout.addLayout(dialog_footer(cancel=close_button, primary=copy_button))
         dialog.command_box = command_box
         dialog.copy_button = copy_button
         return dialog
@@ -1233,8 +1264,9 @@ class Window(QMainWindow):
         dialog.rows = {}
         dialog.row_widgets = {}
         for row, (key, heading_text) in enumerate(titles.items()):
-            mark = styled_label("", "heading")
-            mark.setFixedWidth(18)
+            mark = QLabel()
+            mark.setFixedSize(18, 18)
+            mark.setAlignment(Qt.AlignmentFlag.AlignCenter)
             title = styled_label(heading_text, "heading")
             status = styled_label("", "caption")
             status.setWordWrap(True)
@@ -1248,13 +1280,9 @@ class Window(QMainWindow):
             grid.addWidget(act, row, 2, Qt.AlignmentFlag.AlignTop)
             dialog.rows[key] = (mark, status, act)
             dialog.row_widgets[key] = (mark, title, status, act)
-        footer = QHBoxLayout()
-        footer.addStretch(1)
-        footer.addWidget(button("Close", dialog.close, role="secondary"))
         dialog.send_button = button("Go to Send", lambda: (self.leave_design() if self.workspaces.currentWidget()
                                                            is self.design else None, dialog.close()), role="secondary")
-        footer.addWidget(dialog.send_button)
-        layout.addLayout(footer)
+        layout.addLayout(dialog_footer(cancel=button("Close", dialog.close, role="secondary"), primary=dialog.send_button))
         self.refresh_setup_guide()
         dialog.show()
 
@@ -1275,7 +1303,9 @@ class Window(QMainWindow):
         steps = self.setup_steps()
         by_key = {step.key: step for step in steps}
         upcoming = send_sections.next_step(steps)
-        marks = {send_sections.DONE: "✓", send_sections.ATTENTION: "!", send_sections.TODO: "", send_sections.OFF: ""}
+        style = dialog.style()
+        done_pm = style.standardIcon(QStyle.StandardPixmap.SP_DialogApplyButton).pixmap(16, 16)
+        attn_pm = style.standardIcon(QStyle.StandardPixmap.SP_MessageBoxWarning).pixmap(16, 16)
         for key, (mark, title, status, act) in dialog.row_widgets.items():
             step = by_key.get(key)
             visible = step is not None
@@ -1285,7 +1315,12 @@ class Window(QMainWindow):
             if not visible:
                 act.setVisible(False)
                 continue
-            mark.setText(marks[step.state])
+            if step.state == send_sections.DONE:
+                mark.setPixmap(done_pm)
+            elif step.state == send_sections.ATTENTION:
+                mark.setPixmap(attn_pm)
+            else:
+                mark.clear()
             mark.setAccessibleName({"done": "Done", "attention": "Check this"}.get(step.state, ""))
             status.setText(step.status)
             act.setText(step.action)
@@ -1322,13 +1357,9 @@ class Window(QMainWindow):
         advice = styled_label("", "body")
         advice.setWordWrap(True)
         layout.addWidget(advice, 1)
-        footer = QHBoxLayout()
         follow = button("", lambda: None, primary=True)
         close = button("Close", dialog.reject)
-        footer.addWidget(follow)
-        footer.addStretch(1)
-        footer.addWidget(close)
-        layout.addLayout(footer)
+        layout.addLayout(dialog_footer(cancel=close, primary=follow))
         chosen_action = [None]
 
         def update_view():
@@ -1402,6 +1433,8 @@ class Window(QMainWindow):
             self.toolpath_bar.pause()
         self.preview.set_toolpath_view(on)
         self.toolpath_bar.setVisible(on and not self.tuning)
+        if not self.preview.test_placement:
+            self.preview_title.setText("Tool Path preview (simulated)" if on else "Sheet preview")
 
     def message(self, text):
         self.last_message = text or ""
@@ -1572,6 +1605,11 @@ class Window(QMainWindow):
         cutter, name = self.choice("cutter"), self.choice("preset")
         preset = getattr(self, "materials", {}).get(name)
         note_text = presets.display_note(preset, tested=config.is_preset_tested(preset))
+        untested = bool(note_text) and ("never cut" in note_text.lower() or (
+            preset is not None and preset.origin == "derived" and not config.is_preset_tested(preset)))
+        self.material_note.setProperty("role", "warning" if untested else "caption")
+        self.material_note.style().unpolish(self.material_note)
+        self.material_note.style().polish(self.material_note)
         self.material_note.setText(note_text)
         self.material_note.setVisible(bool(note_text))
         measured = preset is not None and preset.origin == "measured"
@@ -2132,8 +2170,8 @@ class Window(QMainWindow):
         if getattr(self, "reviewed_design", None) is not None:   # Send holds a design from Design
             design, project = None, self.reviewed_design
         elif (design is None and project is None) or artwork is not self.artwork:
-            self.message("Open a Studio3 or .2mf cut file, or send a design from Design, first. "
-                         "A .2mf saves the design with its materials.")
+            self.message("Open a Studio3 or .2mf file, or send from Design first. "
+                         "A .2mf keeps materials.")
             return
         preset, settings = self.current_holder_profile()
         preset = replace(preset, settings=asdict(settings))
@@ -2375,6 +2413,16 @@ class Window(QMainWindow):
             self.skip.setEnabled(False)
         for name, upper in (("force", device.max_pressure), ("speed", device.max_speed)):
             self.blade[name].setToolTip(f"{CONTROL_HELP[name]} Range on {DEVICES[device.name]} is 1–{upper}.")
+        if hasattr(self, "range_warning"):
+            warnings = []
+            short_name = DEVICES[device.name]
+            if self.blade["force"].value() > device.max_pressure:
+                warnings.append(f"Force {self.blade['force'].value()} exceeds {short_name} maximum ({device.max_pressure}); clamped when sent.")
+            if self.blade["speed"].value() > device.max_speed:
+                warnings.append(f"Speed {self.blade['speed'].value()} exceeds {short_name} maximum ({device.max_speed}); clamped when sent.")
+            text = " ".join(warnings)
+            self.range_warning.setText(text)
+            self.range_warning.setVisible(bool(text) and not self.tuning)
         self.blade["holder"].setEnabled(device.two_tools)
         self.update_holder_labels()
         depth = self.blade["depth"]
@@ -2407,7 +2455,7 @@ class Window(QMainWindow):
         _show_row(self.media_form, self.controls["end_feed_mm"], self.choice("end_position") == "below")
         _show_row(self.registration_form, self.controls["auto_search"], self.controls["registration"].isChecked())
         for field in self.scan_offset_fields.values():
-            _show_row(self.registration_form, field, self.controls["registration"].isChecked()
+            _show_row(self.offsets_form, field, self.controls["registration"].isChecked()
                       and self.controls["auto_search"].isChecked())
         separate = self.controls["separate_insets"].isChecked()
         self.marks_form.setRowVisible(self.controls["mark_inset_mm"], not separate)
@@ -2488,6 +2536,13 @@ class Window(QMainWindow):
         return {key: (None if field.value() < 0 else field.value())
                 for key, field in self.guide_fields[name].items()}
 
+    def _refresh_guide_slot_header(self, name):
+        if not hasattr(self, "guide_headers") or name not in self.guide_headers:
+            return
+        values = self.guide_slot_values(name)
+        depth = "Manual" if values["depth"] is None else f"D{values['depth']}"
+        self.guide_headers[name].setText(f"Cut Settings {name} · F{values['force']} S{values['speed']} {depth}")
+
     def _show_guide_slot_values(self, name, values):
         for key, field in self.guide_fields[name].items():
             blocked = field.blockSignals(True)
@@ -2497,6 +2552,7 @@ class Window(QMainWindow):
                 field.slider.setValue(field.value())
                 field.slider.blockSignals(False)
             field.blockSignals(blocked)
+        self._refresh_guide_slot_header(name)
 
     def start_guide_slots(self):
         """Compare the final stage (A) with the first stage (B)."""
@@ -2515,6 +2571,7 @@ class Window(QMainWindow):
         self.set_guide_blade_values(self.guide_slot_values(self.guide_slot))
 
     def change_guide_slot(self, name):
+        self._refresh_guide_slot_header(name)
         if name == self.guide_slot:
             self.use_guide_slot()
 
@@ -2653,8 +2710,10 @@ class Window(QMainWindow):
                 self.send_button.setFocus()
 
     def send_refusal(self, plan, connection, *, scan_only=False):
-        if self.busy:
-            return send_sections.BUSY
+        if self.sending:
+            return send_sections.SENDING
+        if self.checking_status:
+            return send_sections.CHECKING_STATUS
         if self.pending_design():
             return send_sections.DESIGN_PENDING
         if self.bundle and (self.artwork is None or not self.bundle_checked):
@@ -2673,7 +2732,7 @@ class Window(QMainWindow):
         if refusal:
             return refusal
         if not connection[1]:
-            return "Select a cutter."
+            return send_sections.SELECT_CUTTER
         if refusal := cutters.wireless_refusal(connection, self.verified_wireless):
             return refusal
         if scan_only and not plan.registration_steps():
@@ -2801,21 +2860,24 @@ class Window(QMainWindow):
         self.update_guide()
         self.update_tuning_preview()
         if control is not None:
+            self.footer_warning_icon.hide()
             self.footer_status.setText(control.status_text)
         elif not self.tuning:
             display_job = self.active_job or self.job
             is_send_page = self.tabs.currentIndex() == self.tab("Send")
-            if reason == "Select a cutter." and not is_send_page:
+            if reason in send_sections.MISSING_CUTTER_REASONS and not is_send_page:
+                self.footer_warning_icon.hide()
                 self.footer_status.setProperty("role", "body")
                 self.footer_status.style().unpolish(self.footer_status)
                 self.footer_status.style().polish(self.footer_status)
                 self.footer_status.setText("No cutter connected.")
             else:
+                self.footer_warning_icon.setVisible(bool(reason))
                 self.footer_status.setProperty("role", "warning" if reason else "body")
                 self.footer_status.style().unpolish(self.footer_status)
                 self.footer_status.style().polish(self.footer_status)
                 if reason:
-                    status_text = f"⚠ {reason}"
+                    status_text = reason
                 else:
                     status_text = send_sections.footer_summary(display_job)
                     estimate = config.format_cut_estimate(display_job)
@@ -3100,6 +3162,9 @@ class Window(QMainWindow):
             if error:
                 self.pdf_check_state = sheet.RegistrationDecision.ERROR
                 self.sheet_result.setText(f"Could not check PDF marks. {error}")
+                self.sheet_marks_details.clear()
+                self.sheet_marks_details.hide()
+                self.sheet_marks_toggle.hide()
             else:
                 report, issues, png = value
                 self.report = report
@@ -3107,10 +3172,15 @@ class Window(QMainWindow):
                 self.pdf_check_state = (sheet.RegistrationDecision.FAILED if issues
                                         else sheet.RegistrationDecision.PASSED)
                 details = (["PDF marks need attention", report.diagnosis()] if issues
-                           else ["PDF marks match the template"])
+                           else ["PDF marks match the template."])
                 if report.preview_rotation in (90, 270):
                     details.append("Load the printed sheet face-up in the orientation shown in the preview.")
-                self.sheet_result.setText("\n".join([*details, *(mark.describe() for mark in report.marks), *issues]))
+                self.sheet_result.setText("\n".join([*details, *issues]))
+                mark_lines = "\n".join(mark.describe() for mark in report.marks)
+                self.sheet_marks_details.setText(mark_lines)
+                self.sheet_marks_toggle.setChecked(False)
+                self.sheet_marks_toggle.setVisible(bool(mark_lines))
+                self.sheet_marks_details.hide()
                 self.preview.show_pdf(png, (report.page_w_mm, report.page_h_mm), report)
                 self.preview_mode.show()
             self.refresh_send()
@@ -3690,6 +3760,7 @@ class Window(QMainWindow):
         # Inside the test, Cut Settings needs no way back into it.
         self.material_guide.setVisible(not self.tuning)
         if self.tuning:
+            self.footer_warning_icon.hide()
             status = f"Spot {state.spot} · Cut Settings {self.guide_slot} · {state.sheet_status}"
             if self.settings_locked():
                 status = "Waiting for the cutter to finish…"
@@ -3708,7 +3779,8 @@ class Window(QMainWindow):
         if state.resume_error:
             status += "\n" + state.resume_error
         self.guide_status.setText(status)
-        self.guide_history.setText(state.history_text() or "Completed passes appear here.")
+        self.guide_history.setText(f"Passes by spot: {state.history_text()}" if state.history_text()
+                                   else "Completed passes appear here.")
         blocked = self.guide_outcome.blockSignals(True)
         self.guide_outcome.setCurrentIndex(self.guide_outcome.findData(state.outcome))
         self.guide_outcome.blockSignals(blocked)
@@ -3773,7 +3845,13 @@ class Window(QMainWindow):
         active_rect = self.guide.spot_rect(self.guide.spot) if self.tuning else None
         self.preview.show_trial(trial, self.guide.spots if self.tuning else (), placement, active_rect,
                                 grid=self.guide.fresh_spots() if self.tuning else {})
-        self.preview_title.setText("Material test sheet" if self.preview.test_placement else "Sheet preview")
+        if self.preview.test_placement:
+            title = "Material test sheet"
+        elif self.toolpath_toggle.isChecked():
+            title = "Tool Path preview (simulated)"
+        else:
+            title = "Sheet preview"
+        self.preview_title.setText(title)
         self.preview_mode.setVisible(self.preview.test_placement is None and not self.preview.pdf.isNull())
         # The material test sheet has the preview while a material is dialled in.
         if self.tuning:

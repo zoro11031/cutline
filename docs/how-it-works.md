@@ -184,8 +184,8 @@ through the usual job checks and are cut with no Cutline offset applied.
 
 Cutline's own offset is the older, separate correction: a fixed shift added
 to every job on this computer. The verifier subtracts it again before
-measuring, and tests check that it moves the whole sheet rather than growing
-across it.
+measuring, and tests check that it shifts the whole sheet uniformly without
+scaling it.
 
 **Kerf** (2026-12-10) is a cut setting in More Cut Options: Kerf (mm) in the
 Blade group, for each tool holder, and a kerf saved for each kind of blade
@@ -306,14 +306,14 @@ Linux or Windows' built-in USB Printing Support (`usbprint.sys`) on Windows.
 `PyUsbTransport` reuses an already active USB configuration before attempting
 `set_configuration()`, and wraps `LIBUSB_ERROR_NOT_SUPPORTED`
 (`NotImplementedError`) as a `TransportError` so multi-backend and automatic
-fallback work cleanly. `WinUsbPrintTransport` opens the `usbprint.sys` device
+fallback proceed to the next backend. `WinUsbPrintTransport` opens the `usbprint.sys` device
 exclusively with `FILE_FLAG_OVERLAPPED` and keeps a single overlapped
 `ReadFile` pending on a background thread so short read timeouts never cancel
 an in-flight USB IN transfer (following the Windows USBPRINT observations in
 `inkscape-silhouette` and Silhouette Studio's overlapped read/write design).
 Status codes outside `0`/`1`/`2` (such as `3` and `4`, seen after pause/cancel
-on Cameo 3 and Cameo 4) are preserved verbatim and stop movement rather than
-being treated as ready.
+on Cameo 3 and Cameo 4) are preserved verbatim to stop movement and are not
+treated as ready.
 
 **Bluetooth Classic** is how Studio talks to a Cameo 4: RFCOMM on channel 1,
 not Bluetooth LE (established 2026-11-21 from Studio's binaries and a live

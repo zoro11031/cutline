@@ -313,7 +313,7 @@ _NATIVE_SYNTAX_MESSAGES = {
     -3: "path data does not start with a command",
 }
 _NATIVE_TOO_MANY = -4
-_UNFLATTENABLE = "geometry holds a value that cannot be flattened"
+_UNFLATTENABLE = "Path geometry contains a non-finite or invalid coordinate."
 
 
 def _too_many_points(kind: str) -> ImportError_:

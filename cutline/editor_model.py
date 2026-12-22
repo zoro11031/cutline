@@ -1500,11 +1500,9 @@ def sticker_send_refusal(project, exported, has_bundle, pdf):
     (PDF, project) of its last Print & Cut export; *pdf* is the PDF open in
     Printed Sheet."""
     if exported is None or not has_bundle or pdf != exported[0]:
-        return ("Sticker sheets need a Print & Cut export first. "
-                "Click Export Print & Cut… below, and print the exported PDF at 100%.")
+        return ("Export Print & Cut… first, then print the PDF at 100%.")
     if project != exported[1]:
-        return ("The design changed after its Print & Cut export. "
-                "Click Export Print & Cut… below, and print the new file, before cutting.")
+        return ("Design changed after export. Export Print & Cut… again and print the new PDF.")
     return ""
 
 
@@ -1931,7 +1929,7 @@ def project_from_document(document, legacy_registration=None):
         raise ValueError("Invalid project cutting mat.")
     # Older releases could emit guides and layers in v4 projects with stickers.
     if document["version"] < 4 and "guides" in document:
-        raise ValueError("Guides need template project version 5.")
+        raise ValueError("This file format version does not support guides.")
     guides_data = document.get("guides", [])
     if not isinstance(guides_data, list) or any(
             not isinstance(guide, list) or len(guide) != 2 or guide[0] not in ("h", "v") or not _number(guide[1])
@@ -2030,7 +2028,7 @@ def project_from_document(document, legacy_registration=None):
             raise ValueError(problem)
     extra = document.get("extra", "")
     if extra and (document["version"] < 13 or not valid_extra(extra)):
-        raise ValueError("Invalid project foreign-format data.")
+        raise ValueError("Invalid embedded document data.")
     return Project(*page, tuple(result), registration, mat, guides=guides, layers=layers, kerf=kerf, extra=extra)
 
 
@@ -2081,7 +2079,7 @@ def merge_design(project, other, source="the imported design"):
     added_layers = tuple(layer for layer in other.layers if layer.name not in names)
     shared = [layer.name for layer in other.layers if layer.name in names]
     if shared:
-        notes.append("Objects on layers this design already has joined them, with this design's layer settings: "
+        notes.append("Merged objects into existing layers using this design's layer settings: "
                      + ", ".join(shared) + ".")
     offset = max((shape.group for shape in base.shapes if shape.group is not None), default=0)
     first_layer = (base.layers[0].name if base.layers else "")
@@ -2106,8 +2104,8 @@ def merge_design(project, other, source="the imported design"):
             notes.append(f"This design keeps its own {project.kerf.describe()}; {source}'s "
                          f"{other.kerf.describe()} was not taken.")
     if skipped:
-        notes.append(f"{source[0].upper() + source[1:]}'s own document settings ({', '.join(skipped)}) "
-                     "were not merged; this design keeps its own, or none where it has none.")
+        notes.append(f"Skipped {source} document settings ({', '.join(skipped)}). "
+                     "Existing settings were kept.")
     start = len(base.shapes)
     return merged, tuple(range(start, start + len(shapes))), "\n".join(notes)
 
@@ -2136,7 +2134,7 @@ def import_design(project, path):
 def _document_layers(document):
     data = document.get("layers", [])
     if data and document["version"] < 12:
-        raise ValueError("Layer settings need template project version 12.")
+        raise ValueError("This file format version does not support layer settings.")
     if not isinstance(data, list):
         raise ValueError("Invalid template layers.")
     layers = []

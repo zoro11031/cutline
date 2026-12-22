@@ -1465,6 +1465,7 @@ class Canvas(SheetView):
                 snapped = canvas_hud.smart_snap_guides(
                     shifted, others, self.px(6),
                     page_size=(project.width, project.height),
+                    guides=project.guides if self.design.show_guides.isChecked() else (),
                 )
                 dx += snapped.dx
                 dy += snapped.dy
@@ -2108,6 +2109,7 @@ class Design(QWidget):
     def set_unit(self, unit: str, *, persist=True):
         if unit not in ("mm", "in"):
             return
+        previous_unit = getattr(self, "unit", "mm")
         self.unit = unit
         if hasattr(self, "unit_button"):
             with QSignalBlocker(self.unit_button):
@@ -2124,10 +2126,29 @@ class Design(QWidget):
             for key, label in (("x", "X"), ("y", "Y"), ("width", "Width"), ("height", "Height"), ("radius", "Corner radius")):
                 if key in self.fields:
                     self.fields[key].setToolTip(f"{label} ({unit})")
+        if hasattr(self, "new_radius"):
+            self._convert_unit_spin(self.new_radius, previous_unit, unit)
+        if hasattr(self, "eraser_size"):
+            self._convert_unit_spin(self.eraser_size, previous_unit, unit)
         if hasattr(self, "objects"):
             self.refresh(self.selection())
         if persist:
             self._persist_ui(units=unit)
+
+    def _convert_unit_spin(self, spin, old_unit, new_unit):
+        if old_unit == new_unit:
+            return
+        mm_val = spin.value() * design_tools.mm_per_unit(old_unit)
+        mm_min = spin.minimum() * design_tools.mm_per_unit(old_unit)
+        mm_max = spin.maximum() * design_tools.mm_per_unit(old_unit)
+        mm_step = spin.singleStep() * design_tools.mm_per_unit(old_unit)
+        factor = design_tools.mm_per_unit(new_unit)
+        with QSignalBlocker(spin):
+            spin.setDecimals(3 if new_unit == "in" else (1 if spin is getattr(self, "eraser_size", None) else 2))
+            spin.setRange(mm_min / factor, mm_max / factor)
+            spin.setSingleStep(max(0.01, mm_step / factor))
+            spin.setValue(mm_val / factor)
+            spin.setSuffix(f" {new_unit}")
 
     def _to_unit(self, mm: float) -> float:
         return mm / design_tools.mm_per_unit(self.unit)
@@ -2356,7 +2377,7 @@ class Design(QWidget):
         self.align_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         self.trace_ribbon_button = ribbon_button(COMMAND_ICONS["trace"], self.trace_sticker, label="Trace and Bleed…",
                                                  tip="Create a cut outline and print bleed for the selected image")
-        self.edit_text_ribbon_button = ribbon_button(COMMAND_ICONS["text"], self.text_dialog, label="Edit Text",
+        self.edit_text_ribbon_button = ribbon_button(COMMAND_ICONS["text"], self.text_dialog, label="Edit Text…",
                                                      tip="Edit the selected text")
         inline = QWidget()
         inline_row = QHBoxLayout(inline)
@@ -2482,7 +2503,7 @@ class Design(QWidget):
         measure = QHBoxLayout(self.measure_options)
         measure.setContentsMargins(0, 0, 0, 0)
         measure.setSpacing(8)
-        self.measure_label = styled_label("No measurement", role="body")
+        self.measure_label = styled_label("Drag to measure", role="body")
         self.measure_label.setAccessibleName("Measurement")
         self.scale_to_button = button("Scale Selection to Length…", self.scale_to_length, role="compactTool")
         self.scale_to_button.setToolTip("Scale selection so the measured distance matches the entered length.")
@@ -2547,7 +2568,8 @@ class Design(QWidget):
     def refresh_context_options(self):
         tool = self.tool.currentData()
         selection = self.selection()
-        transform = tool == "Select" and bool(selection)
+        dock_open = getattr(self, "dock", None) is not None and self.dock._active_mode == "transform"
+        transform = tool == "Select" and bool(selection) and not dock_open
         self.context_transform.setVisible(transform)
         for key, spin in self.context_fields.items():
             source = self.fields[key]
@@ -2659,6 +2681,7 @@ class Design(QWidget):
                                     alignment=Qt.AlignmentFlag.AlignLeft)
         dock.finish()
         dock.changed.connect(self.canvas.redraw)
+        dock.changed.connect(self.refresh_context_options)
         return dock
 
     def small_button(self, icon, callback):
@@ -3361,7 +3384,7 @@ class Design(QWidget):
     def offset_panel(self, panel):
         form = panel.form()
         self.offset_distance = form.number("Distance (mm)", 1, -20, 20, 0.1, 2)
-        self.offset_distance.setToolTip("Positive creates an outer offset; negative creates an internal offset.")
+        self.offset_distance.setToolTip("Positive creates an outer offset; negative creates an inner offset.")
         self.offset_join = form.choice("Corners", {"corner": "Corner", "round": "Round"})
         self.offset_button = self.dock_button("Apply Offset", self.offset_from_panel)
         self.internal_offset_button = self.dock_button("Internal Offset", lambda: self.offset_from_panel(internal=True))
@@ -3792,7 +3815,8 @@ class Design(QWidget):
             shift = button(label, lambda s=step: self.change_layers(lambda p: model.move_layer(p, self.current_layer, s)))
             shift.setToolTip(tip)
             actions_row.addWidget(shift)
-        remove = button("Delete Layer", self.delete_layer)
+        actions_row.addStretch(1)
+        remove = button("Delete Layer", self.delete_layer, role="destructive")
         remove.setToolTip("Delete the layer and its objects. Undo restores them.")
         actions_row.addWidget(remove)
         form.addRow(actions_row)
@@ -3893,7 +3917,7 @@ class Design(QWidget):
         if getattr(self, "_layer_holder_choices", None) != wanted_holders:
             self._layer_holder_choices = wanted_holders
             self.layer_holder.clear()
-            self.layer_holder.addItem("The material's", None)
+            self.layer_holder.addItem("From material", None)
             self.layer_holder.addItem("1", 1)
             if self.device.two_tools:
                 self.layer_holder.addItem("2", 2)
@@ -4672,13 +4696,14 @@ class Design(QWidget):
                 collapsed = name in self.collapsed_layers
                 color = model.layer_color(layer)
                 item = QListWidgetItem(name)
-                item.setToolTip(f"{name} · {model.layer_summary(layer)}\nDouble-click to open Layer Options. "
+                summary = model.layer_summary(layer)
+                item.setToolTip(f"{name} · {summary}\nDouble-click to open Layer Options. "
                                 "Drag objects here to move them to this layer.")
                 item.setData(Qt.ItemDataRole.UserRole, ("layer", name, members))
                 item.setData(OBJECT_META_ROLE, {
                     "is_group": True, "is_layer": True, "collapsed": collapsed, "indent": 0,
                     "visible": layer.visible, "locked": layer.locked, "kind": "Layer",
-                    "tag": model.layer_summary(layer), "layer": name, "color": color,
+                    "tag": "" if summary == "current settings" else summary, "layer": name, "color": color,
                 })
                 item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable & ~Qt.ItemFlag.ItemIsUserCheckable)
                 self.objects.addItem(item)
@@ -5139,11 +5164,11 @@ class Design(QWidget):
         self.history.commit(project)
         self.refresh(selection)
         if refusal:
-            self.message(f"New objects go on no layer: {refusal}", level="warning")
+            self.message(f"Could not assign new objects to a layer: {refusal}", level="warning")
 
     def styled(self, shape):
         """A new object takes the options bar's settings, as a Photoshop shape does."""
-        radius = self.new_radius.value() if shape.kind == "Rounded rectangle" else shape.radius
+        radius = self._from_unit(self.new_radius.value()) if shape.kind == "Rounded rectangle" else shape.radius
         return replace(shape, action=self.new_action.currentData(), radius=radius)
 
     def add_default_shape(self):
@@ -5309,7 +5334,7 @@ class Design(QWidget):
         shapes = self.project.shapes
         targets = self.selection() or range(len(shapes))
         try:
-            out, changed = model.erase(shapes, targets, stroke, self.eraser_size.value() / 2, self.project.layers)
+            out, changed = model.erase(shapes, targets, stroke, self._from_unit(self.eraser_size.value()) / 2, self.project.layers)
         except ValueError as error:
             self.message(str(error))
             return
@@ -5424,7 +5449,7 @@ class Design(QWidget):
             PaletteCommand("Open Trace", "Panel", lambda: self.dock.open("trace"), "", "image sticker vectorize"),
             PaletteCommand("Open Nest", "Panel", lambda: self.dock.open("nesting"), "", "pack layout arrange"),
             PaletteCommand("Open Grid and Guides", "Panel", lambda: self.dock.open("grid"), "", "snap rulers"),
-            PaletteCommand("Review in Send", "Workspace", self.review_all, "Ctrl+F2", "cut send"),
+            PaletteCommand("Review in Send", "Workspace", lambda: self.send_workspace.click(), "Ctrl+F2", "cut send"),
             PaletteCommand("New Design", "File", self.new_document, "Ctrl+N", "blank"),
             PaletteCommand("Open…", "File", self.open_file, "Ctrl+O", "load project"),
             PaletteCommand("Save", "File", self.save, "Ctrl+S", "write"),
@@ -5718,7 +5743,7 @@ class Design(QWidget):
             if path.suffix.casefold() not in (".scc-template", ".stencilcraft"):
                 path = path.with_name(path.name + ".scc-template")
                 if path.exists():
-                    self.message(f"Choose the full name {path.name} to confirm replacement.", level="warning")
+                    self.message(f"Select {path.name} to overwrite it.", level="warning")
                     return False
         try:
             notes = qt_stencilcraft.save_design(self, path)

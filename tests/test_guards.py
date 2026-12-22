@@ -680,7 +680,7 @@ class TestJobRefusalFires(unittest.TestCase):
             paths=(template.CutPath(((20, 20), (83, 20), (83, 108), (20, 108)), True),),
             width_mm=63.0, height_mm=88.0, source='test', scale_note='1:1')
         j = job_mod.build(preset_name="Plain paper test", imported=art, mode="cross")
-        self.assertTrue(any("mode='cross'" in e for e in j.blocked), j.blocked)
+        self.assertTrue(any("Cross-cut mode" in e for e in j.blocked), j.blocked)
 
 
 class TestMarkZonesNeedRegistration(unittest.TestCase):
@@ -851,7 +851,7 @@ class TestDryRunEndsOnItsWarnings(unittest.TestCase):
         warned = self.last_line("--mark-thickness", "1.5")      # marks never cut-tested
         self.assertIn("1 warning", warned)
         self.assertNotIn("everything checks out", warned)
-        self.assertIn("everything checks out", self.last_line())
+        self.assertIn("all checks passed", self.last_line())
 
 
 class TestLayoutPresetMarkOptions(unittest.TestCase):
@@ -2073,7 +2073,7 @@ class TestStudio3ExportRefusals(unittest.TestCase):
 
     def test_a_line_color_both_cut_and_not_cut_is_refused(self):
         from cutline import studio3_export
-        with self.assertRaisesRegex(studio3_export.ExportError, "#ff0000 are cut and not cut"):
+        with self.assertRaisesRegex(studio3_export.ExportError, "#ff0000 mixes Cut and non-Cut"):
             studio3_export.document(self.project(
                 editor_model.Shape("Rectangle", 20, 20, 30, 30, stroke="#ff0000"),
                 editor_model.Shape("Rectangle", 80, 20, 30, 30, stroke="#ff0000", action="None")))

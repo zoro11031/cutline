@@ -171,9 +171,9 @@ class TestMeasuringWithACorrectionInPlace(unittest.TestCase):
         question = calibration.store_preview("distance", dict(across=200.0, along=200.0),
                                              current=stored, absolute=True)
         self.assertIn("It holds A–B 201.0 mm, 1–2 200.0 mm now. This replaces both.", question)
-        self.assertIn("has not been read. This replaces both.",
+        self.assertIn("have not been read. This replaces both.",
                       calibration.store_preview("distance", dict(across=200.0, along=200.0), absolute=True))
-        self.assertIn("has not been read. This is added to it.",
+        self.assertIn("have not been read. This adds to them.",
                       calibration.store_preview("distance", dict(across=199.0, along=200.0)))
         self.assertIsNone(calibration.zero_offer("distance", stored))
         self.assertEqual(calibration.target_for(stored, "distance", absolute=True, across=200, along=200),

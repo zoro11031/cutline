@@ -430,7 +430,7 @@ def build(sheet: str = config.DEFAULT_SHEET,
                       if i not in skipped)
     else:
         if mode == template.CROSS and skip:
-            off.append("mode='cross' cannot skip individual slots; switch to rounded or square cuts.")
+            off.append("Cross-cut mode cannot skip individual slots. Switch to rounded or square cuts.")
         paths = template.cut_paths(grid, mode, radius_mm, skip=skip)
         if weed_border_mm or weed_lines != "none":
             raise ValueError("Open a cut template or send a Design to add a Weed Border.")
@@ -640,8 +640,8 @@ def cutting_mat_errors(device, mat: str, sheet_w: float, sheet_h: float) -> list
 def imported_mode_errors(imported, mode: str) -> list[str]:
     """Imported artwork defines explicit cut paths; cross-cuts cannot tile it."""
     if imported is not None and mode == "cross":
-        return ["mode='cross' cannot be used with imported artwork; "
-                "imported files define their own cut paths"]
+        return ["Cross-cut mode cannot be used with imported artwork. "
+                "Switch to rounded or square cuts."]
     return []
 
 

@@ -101,6 +101,8 @@ class TestQtFrontend(unittest.TestCase):
         self.assertIn("The mark scan starts 12.5 mm right of its usual place (Scan start offset).",
                       window.job.warnings)
         self.assertNotIn("scan_offset_mm", window.job_options(), "every job reads the saved one itself")
+        window.offsets_toggle.setChecked(True)
+        form = window.offsets_form
         self.assertTrue(form.isRowVisible(right) and form.isRowVisible(down))
         window.controls["auto_search"].setChecked(False)
         self.assertFalse(form.isRowVisible(right) or form.isRowVisible(down))
@@ -124,7 +126,8 @@ class TestQtFrontend(unittest.TestCase):
     def test_cut_start_offset_and_minimum_start_height_are_kept_and_move_the_next_job_without_a_scan(self):
         from cutline import verify
         window = self.window
-        fields, form = window.start_shift_fields, window.registration_form
+        fields, form = window.start_shift_fields, window.offsets_form
+        window.offsets_toggle.setChecked(True)
         right, down, min_y = (fields[key] for key in ("right", "down", "min_y"))
         self.assertEqual([field.value() for field in fields.values()], [0, 0, 0])
         self.assertEqual((right.minimum(), right.maximum()), tuple(qt_gui.graphtec.START_OFFSET_MM))
@@ -269,7 +272,8 @@ class TestQtFrontend(unittest.TestCase):
             dialog = window.build_usb_setup_dialog()
             self.assertIn("70-cutline.rules", dialog.command_box.toPlainText())
             dialog.copy_button.click()
-            self.assertEqual(dialog.copy_button.text(), "Copied")
+            self.assertEqual(dialog.copy_button.text(), "Copy Command")
+            self.assertEqual(window.last_message, "Command copied.")
             dialog.close()
 
     def test_design_windows_open_at_their_content_size_and_never_past_the_screen(self):
@@ -904,7 +908,8 @@ class TestQtFrontend(unittest.TestCase):
         window.show_setup_guide()
         guide = window.setup_guide
         self.assertEqual(guide.rows["cutter"][1].text(), "Cameo 4 · USB 1:2")
-        self.assertEqual(guide.rows["cutter"][0].text(), "✓")
+        self.assertFalse(guide.rows["cutter"][0].pixmap().isNull())
+        self.assertEqual(guide.rows["cutter"][0].accessibleName(), "Done")
         mark, status, act = guide.rows["material"]
         self.assertIn("not tested on this stock", status.text())
         self.assertTrue(act.isDefault(), "the next step's button is the one Enter presses")
@@ -1124,8 +1129,8 @@ class TestQtFrontend(unittest.TestCase):
                              (len(design.project.shapes),))
         design.send_workspace.click()
         self.assertIs(window.workspaces.currentWidget(), design)
-        self.assertIn("changed after its Print & Cut export", design.status.text())
-        self.assertIn("changed after its Print & Cut export", window.last_message)
+        self.assertIn("changed after export", design.status.text())
+        self.assertIn("changed after export", window.last_message)
 
     def test_wheel_moves_the_pane_without_changing_the_focused_setting(self):
         window = self.window
@@ -1540,7 +1545,10 @@ class TestQtFrontend(unittest.TestCase):
         for hidden in (blade["passes"], window.staged_passes_btn, blade["force"], blade["speed"]):
             self.assertFalse(hidden.isVisibleTo(window))
         a, b = window.guide_headers["A"], window.guide_headers["B"]
-        self.assertEqual((a.text(), b.text()), ("Cut Settings A", "Cut Settings B"))
+        self.assertTrue(a.text().startswith("Cut Settings A"))
+        self.assertTrue(b.text().startswith("Cut Settings B"))
+        self.assertIn("F10", a.text())
+        self.assertIn("F10", b.text())
         self.assertTrue(a.isChecked(), "A opens with the test")
         self.assertEqual(window.guide_fields["A"]["force"].value(), 10, "both start from Cut Settings")
         self.assertEqual(window.guide_fields["B"]["force"].value(), 10)
@@ -2453,12 +2461,14 @@ class TestQtFrontend(unittest.TestCase):
         window.pdf_check_state = qt_gui.sheet.RegistrationDecision.FAILED
         window.refresh_send()
         self.assertEqual(window.footer_status.property("role"), "warning")
-        self.assertTrue(window.footer_status.text().startswith("⚠"))
+        self.assertFalse(window.footer_warning_icon.isHidden())
+        self.assertFalse(window.footer_status.text().startswith("⚠"))
         self.assertIn("Registration check failed", window.footer_status.text())
 
         window.pdf_check_state = qt_gui.sheet.RegistrationDecision.PASSED
         window.refresh_send()
         self.assertEqual(window.footer_status.property("role"), "body")
+        self.assertTrue(window.footer_warning_icon.isHidden())
         self.assertFalse(window.footer_status.text().startswith("⚠"))
 
     def test_the_material_test_survives_settings_edits_and_tab_switches(self):
@@ -4016,7 +4026,11 @@ class TestQtDesignEditor(unittest.TestCase):
         dialog = design.library_dialog
         self.assertIn("library is empty", dialog.empty.text())
         self.assertTrue(dialog.save_button.isEnabled())
-        with mock.patch.object(QInputDialog, "getText", side_effect=[("Round tag", True), ("gift, circle", True)]):
+        def fill_save(dlg):
+            dialog.save_name.setText("Round tag")
+            dialog.save_tags.setText("gift, circle")
+            return 1
+        with mock.patch("PySide6.QtWidgets.QDialog.exec", fill_save):
             dialog.save_button.click()
         self.assertEqual(dialog.entries.count(), 1)
         self.assertTrue(dialog.entries.item(0).text().startswith("Round tag — User Designs · gift, circle"))

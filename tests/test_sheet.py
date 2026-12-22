@@ -144,7 +144,7 @@ class TestFoundMarkArithmetic(unittest.TestCase):
     def test_ink_of_the_wrong_size_is_not_credible(self):
         m = self._mark((10.0, 10.0), box=Rect(10, 10, 1.5, 1.5), size=5.0)
         self.assertFalse(m.is_credible)
-        self.assertIn("is not that mark", m.describe())
+        self.assertIn("expected a 5.0 mm mark", m.describe())
 
     def test_ink_of_the_right_size_is_credible(self):
         m = self._mark((10.0, 10.0), box=Rect(10, 10, 5.1, 4.9), size=5.0)
@@ -217,7 +217,7 @@ class TestEndToEnd(unittest.TestCase):
         problems = r.problems(self.grid.sheet_w_mm, self.grid.sheet_h_mm)
         self.assertTrue(problems)
         self.assertEqual(r.found, [])
-        self.assertIn("no registration marks", r.diagnosis())
+        self.assertIn("No registration marks found.", r.diagnosis())
 
     def test_a_same_size_solid_patch_is_not_a_top_right_l(self):
         out = self.dir / "replaced-top-right.pdf"

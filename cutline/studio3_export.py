@@ -104,8 +104,8 @@ def shape_problem(shape, index, cut, cut_by_color):
         return f"{_name(shape, index)} reaches above or left of the page. Move it onto the page."
     key = shape.stroke.lower() or "#000000"
     if cut_by_color.setdefault(key, cut) != cut:
-        return (f"Objects with line color {key} are cut and not cut. Studio keeps one setting per line color; "
-                "give the objects that should not cut another line color.")
+        return (f"Line color {key} mixes Cut and non-Cut objects. Studio stores one cut setting per line color; "
+                "assign a different line color to objects that should not cut.")
     return None
 
 

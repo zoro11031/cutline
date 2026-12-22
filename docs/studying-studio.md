@@ -122,7 +122,7 @@ sheet, and 1 and 2 200 mm apart along it (180 mm on `_e`, 100 mm on `_d`).
 
 **Physical check of `TB72` X sign** (Cameo 4, firmware 1.20, 2026-12-04):
 storing `X -0.50 mm` (`TB72,0,-10`) shifted cut borders further to the left on
-paper. So positive `TB72` X shifts cuts right and negative shifts cuts left —
+paper. So positive `TB72` X shifts cuts right and negative shifts cuts left:
 the value is the desired cut shift, not the error before correction. Y (the
 first `TB72` argument) and Distance Adjustment (`FB`) have not been tested on
 paper yet.
@@ -185,7 +185,7 @@ Cutline follows these findings for perforation, Cut Edge, the pause and
 Software Overcut (on by default, as in Studio). Studio's factory default was
 checked on 2026-12-10 in Studio 5.0.556.1: `Preferences_Default.software_overcut`
 returns True in the disassembly, and Preferences → Advanced shows a checked box
-labelled "Software Overcut". Silhouette's Studio 5 user guide (silhcdn.com
+labeled "Software Overcut". Silhouette's Studio 5 user guide (silhcdn.com
 Studio5.pdf, checked 2026-12-10) leaves the option out of its Preferences →
 Advanced list. Its settings take Studio's names: Line
 Segment Overcut sends `FE`, as Studio's checkbox does, and Point Overcut with

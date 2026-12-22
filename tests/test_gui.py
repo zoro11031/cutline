@@ -1178,7 +1178,7 @@ class TestDesignWorkspace(unittest.TestCase):
             self.assertEqual(win.pdf_path, Path(folder, 'print.pdf'))
             with mock.patch.object(win, 'toast') as toast:
                 win.open_any_path(Path(folder, 'notes.txt'))
-            self.assertIn("can't open notes.txt", toast.call_args.args[0])
+            self.assertIn("Cannot open notes.txt", toast.call_args.args[0])
         win.use_generated.emit('clicked')
         self.assertEqual(win.import_row.get_title(), 'Card layout')
         win.edit_in_design()
@@ -1303,10 +1303,14 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertEqual(titles[-1], '_Help')
         help_menu = model.get_item_link(model.get_n_items() - 1, 'submenu')
         labels = [help_menu.get_item_attribute_value(i, 'label').get_string() for i in range(help_menu.get_n_items())]
-        expected = ['Command Palette…', 'Setup Guide', 'Glossary', 'Troubleshoot a Cut…', 'Save Debug Log…']
+        expected = ['Setup Guide', 'Glossary', 'Troubleshoot a Cut…', 'Save Debug Log…']
         if linux_usb.is_linux():
             expected.append('USB Access…')
         self.assertEqual(labels, expected)
+        edit_idx = titles.index('_Edit')
+        edit_menu = model.get_item_link(edit_idx, 'submenu')
+        edit_labels = [edit_menu.get_item_attribute_value(i, 'label').get_string() for i in range(edit_menu.get_n_items())]
+        self.assertIn('Command Palette…', edit_labels)
         with mock.patch.object(win, 'show_setup_guide') as guide:
             win.design.menu_actions.activate_action('setup-guide', None)
         guide.assert_called_once()
@@ -2543,12 +2547,12 @@ class TestDesignWorkspace(unittest.TestCase):
 
         win.r_bluetooth.set_selected(0)
         self.assertFalse(win.guide_send.get_sensitive())
-        self.assertIn("select a cutter", win.guide_status.get_subtitle())
+        self.assertIn("Select a cutter", win.guide_status.get_subtitle())
 
         with mock.patch.object(win, "on_refresh_status"):
             win.r_bluetooth.set_selected(1)
         self.assertTrue(win.guide_send.get_sensitive())
-        self.assertNotIn("select a cutter", win.guide_status.get_subtitle())
+        self.assertNotIn("Select a cutter", win.guide_status.get_subtitle())
 
     def test_material_guide_shape_and_size_controls_move_to_fresh_stock(self):
         from cutline import testcut
@@ -2838,7 +2842,7 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertTrue(design.group_ribbon_button.get_visible())
         self.assertTrue(design.align_button.get_visible())
         self.assertEqual(design.save_state.get_label(), 'Unsaved')
-        self.assertEqual(design.shown_panels(), ['line'], 'Properties follows the selection')
+        self.assertEqual(design.shown_panels(), ['line', 'align'], 'Properties follows the selection')
         self.assertEqual(design.panel_heading.get_text(), 'Properties')
         self.assertIn('2 selected', design.tool_hint.get_label())
         self.assertTrue(design.canvas_key(None, Gdk.KEY_Escape, 0, Gdk.ModifierType(0)))
@@ -4118,7 +4122,8 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertFalse(win.corner_button.get_sensitive())
         self.assertFalse(win.scan_button.get_sensitive())
         self.assertEqual(win.send_status.get_label(),
-                         "⚠ Registration check failed. Open Printed Sheet to see the missing marks.")
+                         "Registration check failed. Open Printed Sheet to see the missing marks.")
+        self.assertTrue(win.send_warning_icon.get_visible())
         self.assertTrue(win.send_status.has_css_class("warning"))
 
         toasts = []
@@ -4138,7 +4143,8 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertFalse(win.corner_button.get_sensitive())
         self.assertFalse(win.scan_button.get_sensitive())
         self.assertEqual(win.send_status.get_label(),
-                         "⚠ Could not measure registration marks on the print file. Open Printed Sheet to review.")
+                         "Could not measure registration marks on the print file. Open Printed Sheet to review.")
+        self.assertTrue(win.send_warning_icon.get_visible())
 
         # Passed check
         win.pdf_check_state = sheet.RegistrationDecision.PASSED
@@ -4704,12 +4710,12 @@ class TestDesignWorkspace(unittest.TestCase):
             self.assertEqual(design.shown_panels(), [])
             self.assertTrue(design.properties_empty.get_visible())
             design.set_selection((0,))
-            self.assertEqual(design.shown_panels(), ['line'])
+            self.assertEqual(design.shown_panels(), ['line', 'align'])
             design.open_panel('replicate')
             self.assertEqual(design.shown_panels(), ['replicate'])
             self.assertEqual(design.panel_heading.get_text(), 'Replicate')
             design.panel_windows['replicate'].close()
-            self.assertEqual(design.shown_panels(), ['line'])
+            self.assertEqual(design.shown_panels(), ['line', 'align'])
 
             # Interactive 3x3 Origin Grid updates rotation center.
             design.origin_cells[(0.0, 0.0)].emit('clicked')

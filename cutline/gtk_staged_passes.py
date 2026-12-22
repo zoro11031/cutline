@@ -18,6 +18,7 @@ class StagedPassesDialog(Adw.Dialog):
         # Child signals must not keep the closed dialog (and its parent window) alive.
         dialog = weakref.proxy(self)
         self._final_depth = stages[-1].depth
+        self._saved_depths = None
         can_vary_depth = self._final_depth is not None
         has_different_depths = can_vary_depth and any(stage.depth != self._final_depth for stage in stages)
 
@@ -35,7 +36,7 @@ class StagedPassesDialog(Adw.Dialog):
         view.add_top_bar(header)
         self.set_child(view)
 
-        body.append(Gtk.Label(label="Cut from top to bottom. Each stage repeats for the number of passes shown.",
+        body.append(Gtk.Label(label="Stages run top to bottom.",
                               xalign=0, wrap=True))
         if not can_vary_depth:
             body.append(Gtk.Label(
@@ -61,6 +62,9 @@ class StagedPassesDialog(Adw.Dialog):
         self.depth_warning = Gtk.Label(label=DEPTH_WARNING, xalign=0, wrap=True,
                                        css_classes=["warning"], visible=has_different_depths)
         body.append(self.depth_warning)
+
+        self.unified_depth_note = Gtk.Label(xalign=0, wrap=True, css_classes=["dim-label", "caption"], visible=False)
+        body.append(self.unified_depth_note)
 
         footer = Gtk.Box(spacing=12)
         self.add_button = Gtk.Button(label="Add stage")
@@ -107,6 +111,13 @@ class StagedPassesDialog(Adw.Dialog):
         show_depth = self._show_depth_controls()
         self.depth_header.set_visible(show_depth)
         self.depth_warning.set_visible(show_depth)
+        self.set_content_width(760 if show_depth else 680)
+        if not show_depth and self._final_depth is not None and self.rows and isinstance(self.rows[-1]["depth"], Gtk.SpinButton):
+            final_depth = self.rows[-1]["depth"].get_value_as_int()
+            self.unified_depth_note.set_label(f"All stages use Stage {len(self.rows)} depth ({final_depth}).")
+            self.unified_depth_note.set_visible(True)
+        else:
+            self.unified_depth_note.set_visible(False)
         total = sum(row["passes"].get_value_as_int() for row in self.rows)
         self.total.set_label(f"Total passes: {total} of {MAX_PASSES}")
         self.add_button.set_sensitive(total < MAX_PASSES)
@@ -121,15 +132,25 @@ class StagedPassesDialog(Adw.Dialog):
             spin.set_range(1, spin.get_value_as_int() + MAX_PASSES - total)
             for key in ("force", "speed", "depth", "passes"):
                 row[key].update_property([Gtk.AccessibleProperty.LABEL], [f"Stage {number} {key}"])
-            for key, action in (("up", "Move up"), ("down", "Move down"), ("remove", "Remove")):
-                row[key].set_tooltip_text(f"{action} (Stage {number})")
+            for key, action in (("up", f"Move Stage {number} up"), ("down", f"Move Stage {number} down"),
+                                ("remove", f"Remove Stage {number}")):
+                row[key].set_tooltip_text(action)
 
     def _toggle_depths(self):
-        if not self.allow_different_depths.get_active() and self._final_depth is not None and self.rows:
-            final_depth = self.rows[-1]["depth"].get_value_as_int()
-            for row in self.rows:
-                if isinstance(row["depth"], Gtk.SpinButton):
-                    row["depth"].set_value(final_depth)
+        if self._final_depth is not None and self.rows:
+            if not self.allow_different_depths.get_active():
+                self._saved_depths = [
+                    row["depth"].get_value_as_int() if isinstance(row["depth"], Gtk.SpinButton) else None
+                    for row in self.rows
+                ]
+                final_depth = self.rows[-1]["depth"].get_value_as_int()
+                for row in self.rows:
+                    if isinstance(row["depth"], Gtk.SpinButton):
+                        row["depth"].set_value(final_depth)
+            elif self._saved_depths is not None and len(self._saved_depths) == len(self.rows):
+                for row, depth in zip(self.rows, self._saved_depths):
+                    if depth is not None and isinstance(row["depth"], Gtk.SpinButton):
+                        row["depth"].set_value(depth)
         self._refresh()
 
     def _stage(self, row, *, depth_override=None):

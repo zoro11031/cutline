@@ -20,11 +20,12 @@ class StagedPassesDialog(QDialog):
         self.setWindowTitle("Staged Passes")
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self._final_depth = stages[-1].depth
+        self._saved_depths = None
         can_vary_depth = self._final_depth is not None
         has_different_depths = can_vary_depth and any(stage.depth != self._final_depth for stage in stages)
 
         layout = QVBoxLayout(self)
-        layout.addWidget(QLabel("Stages run from top to bottom. Set the pass count for each stage."))
+        layout.addWidget(QLabel("Stages run top to bottom."))
         if not can_vary_depth:
             manual_note = QLabel(
                 "Blade depth is manual for all stages. Set an AutoBlade depth in Cut Settings to enable per-stage depth."
@@ -46,6 +47,11 @@ class StagedPassesDialog(QDialog):
         self.depth_warning.setWordWrap(True)
         self.depth_warning.setVisible(has_different_depths)
         layout.addWidget(self.depth_warning)
+
+        self.unified_depth_note = styled_label("", "caption")
+        self.unified_depth_note.setWordWrap(True)
+        self.unified_depth_note.setVisible(False)
+        layout.addWidget(self.unified_depth_note)
 
         actions = QHBoxLayout()
         self.add_stage = button("Add stage", self._add, role="secondary")
@@ -147,12 +153,23 @@ class StagedPassesDialog(QDialog):
         for row in self.rows:
             row["depth"].setVisible(show)
         self.depth_warning.setVisible(show)
+        if not show and self._final_depth is not None and self.rows:
+            final_depth = self.rows[-1]["depth"].value()
+            self.unified_depth_note.setText(f"All stages use Stage {len(self.rows)} depth ({final_depth}).")
+            self.unified_depth_note.setVisible(True)
+        else:
+            self.unified_depth_note.setVisible(False)
 
     def _toggle_depths(self, checked):
-        if not checked and self._final_depth is not None and self.rows:
-            final_depth = self.rows[-1]["depth"].value()
-            for row in self.rows:
-                row["depth"].setValue(final_depth)
+        if self._final_depth is not None and self.rows:
+            if not checked:
+                self._saved_depths = [row["depth"].value() for row in self.rows]
+                final_depth = self.rows[-1]["depth"].value()
+                for row in self.rows:
+                    row["depth"].setValue(final_depth)
+            elif self._saved_depths is not None and len(self._saved_depths) == len(self.rows):
+                for row, depth in zip(self.rows, self._saved_depths):
+                    row["depth"].setValue(depth)
         self._apply_depth_visibility()
         if checked and self.scroll.widget() is not None:
             width = self.scroll.widget().sizeHint().width() + self.scroll.verticalScrollBar().sizeHint().width()

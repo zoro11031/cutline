@@ -266,7 +266,7 @@ time, so you can verify when the blade cuts cleanly through.
    - If it barely marked the stock, raise force in **Cut Settings A** slightly
      and test a new spot.
    - If a run fails to cut or completes without updating the counter, use
-     **Didn’t Cut — Retry** or **Pass Finished — Count It**.
+     **Retry Spot** or **Count Pass**.
 7. When a spot cuts cleanly, choose **Use Tested Settings…**. Cutline copies
    each run of identical settings into **Staged Passes** (`Stage 1`,
    `Stage 2`, ...) in the order tested, and prompts for a material name. Enter

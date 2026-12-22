@@ -725,8 +725,8 @@ Send, is saved by Save Design and Material as its Cutline project (version 2),
 not as a StencilCraft document: the project keeps everything Cutline has (line
 styles, shadows, image effects, text on a path) as well as the StencilCraft data
 kept for writing back, while a StencilCraft document would drop what Cutline has
-that StencilCraft does not. Saving it to `.stencilcraft` from Design stays one
-Save As away.
+that StencilCraft does not. Use **File → Save As…** in Design to save it as
+`.stencilcraft`.
 
 A `.2mf` can carry a StencilCraft document as `design.stencilcraft`, byte for
 byte, with the materials it uses: `cutline pack design.stencilcraft out.2mf

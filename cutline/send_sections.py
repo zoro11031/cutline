@@ -19,7 +19,11 @@ SETTING = "send_collapsed"
 # Why Send refuses, worded the same in both windows.
 DESIGN_PENDING = "Design has unsent edits."
 BUSY = "The cutter connection is busy."
+SENDING = "Sending to the cutter…"
+CHECKING_STATUS = "Checking cutter status…"
 NO_PASSES = "Set at least one pass to send cut paths."
+SELECT_CUTTER = "Select a cutter."
+MISSING_CUTTER_REASONS = (SELECT_CUTTER, "Connect a cutter.", "Select a connected USB cutter.")
 
 
 def material_summary(job):

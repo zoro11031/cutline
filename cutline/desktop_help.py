@@ -262,13 +262,13 @@ MACHINE_CALIBRATION = {
     "map_saved": "Saved. Use it to check the slits; don't cut it.",
     "squares_title": "Cut the calibration squares?",
     "squares_prompt": "Load the printed sheet face up. The cutter reads the marks, then cuts 8 squares.\n"
-                      "It ends with Return to Origin, regardless of Feed Options.",
+                      "It ends with Return to Origin, regardless of Feed and Mat.",
     "squares_hint": "+ moves cuts right (X) and down (Y); − moves them left and up. Average the crosses.",
     "lines_title": "Cut the distance lines?",
     "lines_prompt": "Load a plain sheet in the mat's top-left corner. No marks are read.\n"
                     "Cuts two pairs of slits 200 mm apart: A and B across, 1 and 2 along.\n"
-                    "It ends with Return to Origin, regardless of Feed Options.",
-    "lines_hint": "Enter what you measure with no adjustment stored. 200 mm means none: saving it removes one.",
+                    "It ends with Return to Origin, regardless of Feed and Mat.",
+    "lines_hint": "Enter what you measure with no adjustment stored. Saving 200 mm clears the stored adjustment.",
     "offset_title": "Save offset to the cutter?",
     "offset_prompt": "The cutter uses it for every cut, in any program.",
     "distance_title": "Save distances to the cutter?",
@@ -348,7 +348,7 @@ GLOSSARY = (
                 ("Send order", "Sets when the group is cut. Group 1 is cut first."),
             )),
             ("Cut Settings", (
-                ("Tool Holder", "Chooses which of the cutter's two slots these settings are for. Holder 1 is on "
+                ("Tool holder", "Chooses which of the cutter's two slots these settings are for. Holder 1 is on "
                                 "the left."),
                 ("Blade", "Shows the tool in that holder. Cutline detects it when the cutter connects. If the "
                           "detection is wrong, choose the tool here."),
@@ -500,7 +500,7 @@ GLOSSARY = (
             ("Offset", (
                 ("X and Y", "How far to move the cuts onto the printed crosses. A positive X moves cuts right "
                             "and a positive Y moves them down."),
-                ("Set exact total instead of adding", "Off adds the entered values to what the cutter already "
+                ("Replace stored total", "Off adds the entered values to what the cutter already "
                                                       "has. On replaces the stored values."),
             )),
             ("Distance", (
@@ -543,9 +543,9 @@ GLOSSARY = (
             ("Layer Options", (
                 ("Name", "The layer's name, shown in the Layers panel and as its cut group in Send."),
                 ("Color", "The color the layer is marked with in the Layers panel."),
-                ("Material", "Sets the material the layer's objects are cut with. Send's current settings uses "
+                ("Material", "Sets the material the layer's objects are cut with. Current Send settings uses "
                              "whatever Cut Settings shows when the job is sent."),
-                ("Tool Holder", "Sets which holder cuts the layer. The material's uses the holder saved with "
+                ("Tool holder", "Sets which holder cuts the layer. From material uses the holder saved with "
                                 "the material."),
                 ("Cut this layer", "Includes the layer's objects in the cut."),
                 ("Lock this layer", "Stops the layer's objects from being changed."),
@@ -664,8 +664,8 @@ GLOSSARY = (
             ("Offset", (
                 ("Distance", "Sets how far the offset outline sits from the shape. A positive value draws it "
                              "outside the shape and a negative value draws it inside."),
-                ("Corners", "Sets how the offset outline turns a corner. Corner keeps it sharp and Round "
-                            "rounds it."),
+                ("Corners", "Sets how the offset outline turns a corner. Corner keeps corners sharp. "
+                            "Round curves them."),
             )),
             ("Nesting", (
                 ("Nest in", "Sets where Nest packs the selection. Cut area uses the area the cutter can reach. "
@@ -685,7 +685,7 @@ GLOSSARY = (
                                               "tool becomes the length you enter."),
             )),
         )),
-        ("Grid and View", (
+        ("Grid and Guides", (
             ("Grid", (
                 ("Show grid", "Shows a grid on the page."),
                 ("Spacing", "Sets the distance between the main grid lines."),
