@@ -195,28 +195,104 @@ def _outline(mask, keep_holes):
 
 # ---- Studio's Trace panel (user manual chapter 06) ----------------------------
 
-def trace_mask(shape, *, area=None, threshold=128, high_pass=False, smoothing=0.0):
+def _mask_box(image, area):
+    if area is None:
+        return None
+    left, top, right, bottom = area
+    box = (
+        round(left * image.width),
+        round(top * image.height),
+        round(right * image.width),
+        round(bottom * image.height),
+    )
+    if box[2] - box[0] < 2 or box[3] - box[1] < 2:
+        raise ValueError("Drag a larger trace area over the image.")
+    return box
+
+
+def _grid_to_mask_image(grid: list[list[bool]], width: int, height: int):
+    Image = sticker_assets.pillow()
+    raw = bytes(255 if cell else 0 for row in grid for cell in row)
+    return Image.frombytes("L", (width, height), raw)
+
+
+def _image_to_rgba_grid(image) -> list[list[tuple[int, int, int, int]]]:
+    if image.mode != "RGBA":
+        image = image.convert("RGBA")
+    width, height = image.size
+    raw = image.tobytes()
+    return [
+        [
+            (
+                raw[(y * width + x) * 4],
+                raw[(y * width + x) * 4 + 1],
+                raw[(y * width + x) * 4 + 2],
+                raw[(y * width + x) * 4 + 3],
+            )
+            for x in range(width)
+        ]
+        for y in range(height)
+    ]
+
+
+def trace_mask(
+    shape,
+    *,
+    area=None,
+    threshold=128,
+    high_pass=False,
+    smoothing=0.0,
+    despeckle_min_area: int = 0,
+    low_pass_radius: int = 0,
+):
     """The part of a placed image that tracing would outline, as a 0/255 mask
     at the working resolution. `area` is (left, top, right, bottom) in 0..1 of
     the image, as Studio's Select Trace Area drag; None traces all of it."""
+    despeckle_min_area = _validate_int(despeckle_min_area, "despeckle_min_area", minimum=0)
+    low_pass_radius = _validate_int(low_pass_radius, "low_pass_radius", minimum=0)
     image = shape.sticker.working_image()
-    box = None
-    if area is not None:
-        left, top, right, bottom = area
-        box = (round(left * image.width), round(top * image.height), round(right * image.width),
-               round(bottom * image.height))
-        if box[2] - box[0] < 2 or box[3] - box[1] < 2:
-            raise ValueError("Drag a larger trace area over the image.")
-    return _native_trace_panel_mask(image, threshold, high_pass, smoothing, box)
+    box = _mask_box(image, area)
+    mask = _native_trace_panel_mask(image, threshold, high_pass, smoothing, box)
+    if despeckle_min_area == 0 and low_pass_radius == 0:
+        return mask
+
+    width, height = mask.size
+    raw = mask.tobytes()
+    if low_pass_radius > 0:
+        values = [[float(raw[y * width + x]) for x in range(width)] for y in range(height)]
+        grid = low_pass_mask(values, threshold=128.0, radius=low_pass_radius)
+    else:
+        grid = [[raw[y * width + x] != 0 for x in range(width)] for y in range(height)]
+    if despeckle_min_area > 0:
+        grid = despeckle_mask(grid, min_area=despeckle_min_area)
+    return _grid_to_mask_image(grid, width, height)
 
 
-def trace_shapes(shape, *, area=None, threshold=128, high_pass=False, smoothing=0.0, style="Trace"):
+def trace_shapes(
+    shape,
+    *,
+    area=None,
+    threshold=128,
+    high_pass=False,
+    smoothing=0.0,
+    style="Trace",
+    despeckle_min_area: int = 0,
+    low_pass_radius: int = 0,
+):
     """Cut lines traced from a placed image, on the page: Studio's Trace (every
     outline), Trace Outer Edge (outer outlines only) and Trace and Detach
     (Trace, plus the image cut away from its background)."""
     if style not in ("Trace", "Trace Outer Edge", "Trace and Detach"):
         raise ValueError(f"Unknown trace style {style!r}.")
-    mask = trace_mask(shape, area=area, threshold=threshold, high_pass=high_pass, smoothing=smoothing)
+    mask = trace_mask(
+        shape,
+        area=area,
+        threshold=threshold,
+        high_pass=high_pass,
+        smoothing=smoothing,
+        despeckle_min_area=despeckle_min_area,
+        low_pass_radius=low_pass_radius,
+    )
     rings = _outline(mask, style != "Trace Outer Edge")
     if not rings:
         raise ValueError("Nothing in the trace area passes the threshold. Adjust the threshold or the area.")
@@ -249,15 +325,23 @@ TRACE_STYLES = ("Trace", "Trace Outer Edge", "Trace and Detach")
 
 
 def apply_trace(shapes, index, *, style="Trace", area=None, threshold=128, high_pass=False, smoothing=0.0,
-                styled=lambda shape: shape):
+                despeckle_min_area: int = 0, low_pass_radius: int = 0, styled=lambda shape: shape):
     """Studio's Trace panel on one placed image, as both frontends commit
     it: the image (detached when asked) stays at `index`, and the cut lines
     follow it, grouped when there are several. Returns (shapes, new indices)."""
     shape = shapes[index]
     if not shape.sticker:
         raise ValueError("Select one placed image to trace.")
-    image, traced = trace_shapes(shape, area=area, threshold=threshold, high_pass=high_pass,
-                                 smoothing=smoothing, style=style)
+    image, traced = trace_shapes(
+        shape,
+        area=area,
+        threshold=threshold,
+        high_pass=high_pass,
+        smoothing=smoothing,
+        style=style,
+        despeckle_min_area=despeckle_min_area,
+        low_pass_radius=low_pass_radius,
+    )
     shapes = list(shapes)
     shapes[index] = image
     group = model._next_group(shapes) if len(traced) > 1 else None
@@ -276,11 +360,26 @@ def area_from_box(shape, box):
     return u[0], v[0], u[1], v[1]
 
 
-def preview_png(sticker, area=None, threshold=128, high_pass=False, smoothing=0.0):
+def preview_png(
+    sticker,
+    area=None,
+    threshold=128,
+    high_pass=False,
+    smoothing=0.0,
+    despeckle_min_area: int = 0,
+    low_pass_radius: int = 0,
+):
     """Studio paints what Trace will outline in yellow: that overlay, as PNG."""
     from io import BytesIO
-    mask = trace_mask(model.Shape("Sticker", sticker=sticker), area=area, threshold=threshold,
-                      high_pass=high_pass, smoothing=smoothing)
+    mask = trace_mask(
+        model.Shape("Sticker", sticker=sticker),
+        area=area,
+        threshold=threshold,
+        high_pass=high_pass,
+        smoothing=smoothing,
+        despeckle_min_area=despeckle_min_area,
+        low_pass_radius=low_pass_radius,
+    )
     Image = sticker_assets.pillow()
     overlay = Image.new("RGBA", mask.size, (250, 214, 0, 150))
     overlay.putalpha(mask.point(lambda value: 150 if value else 0))
@@ -551,3 +650,53 @@ def color_mask(
             mask_row.append(dist_sq <= tol_sq)
         mask.append(mask_row)
     return mask
+
+
+def trace_color_mask(
+    shape,
+    target_rgb: tuple[int, int, int],
+    *,
+    tolerance: float = 24,
+    despeckle_min_area: int = 0,
+    area=None,
+):
+    """Return a 0/255 mask of opaque pixels matching `target_rgb` within `tolerance`."""
+    despeckle_min_area = _validate_int(despeckle_min_area, "despeckle_min_area", minimum=0)
+    image = shape.sticker.working_image()
+    box = _mask_box(image, area)
+    rgba_grid = _image_to_rgba_grid(image)
+    grid = color_mask(rgba_grid, target_rgb, tolerance=tolerance)
+    if box is not None:
+        left, top, right, bottom = box
+        for y in range(image.height):
+            if y < top or y >= bottom:
+                grid[y] = [False] * image.width
+            else:
+                for x in range(left):
+                    grid[y][x] = False
+                for x in range(right, image.width):
+                    grid[y][x] = False
+    if despeckle_min_area > 0:
+        grid = despeckle_mask(grid, min_area=despeckle_min_area)
+    return _grid_to_mask_image(grid, image.width, image.height)
+
+
+def palette_masks(
+    shape,
+    *,
+    max_colors: int = 8,
+    tolerance: float = 24,
+    despeckle_min_area: int = 0,
+):
+    """Extract dominant colors from `shape` and return `(rgb, 0/255 mask)` pairs."""
+    despeckle_min_area = _validate_int(despeckle_min_area, "despeckle_min_area", minimum=0)
+    image = shape.sticker.working_image()
+    rgba_grid = _image_to_rgba_grid(image)
+    colors = extract_palette(rgba_grid, max_colors=max_colors)
+    results = []
+    for color in colors:
+        grid = color_mask(rgba_grid, color, tolerance=tolerance)
+        if despeckle_min_area > 0:
+            grid = despeckle_mask(grid, min_area=despeckle_min_area)
+        results.append((color, _grid_to_mask_image(grid, image.width, image.height)))
+    return results
