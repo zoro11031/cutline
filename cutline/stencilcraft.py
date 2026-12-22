@@ -40,6 +40,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+from . import pattern_fill
 from .importer import CHORD_TOLERANCE_MM, ImportError_, Imported, _cubic, _quadratic
 from .template import CutPath
 
@@ -799,6 +800,68 @@ def _unused(doc, decisions):
     if outline:
         out.append(_outline_only(outline))
     return out
+
+
+def operation_fill_settings(op: SCOperation) -> pattern_fill.FillSettings | None:
+    """Convert a StencilCraft fill operation's settings into FillSettings, or None."""
+    if op.settings.get("strategy") != "fill":
+        return None
+    fill = op.settings.get("fill")
+    if not isinstance(fill, dict):
+        return None
+    spacing = fill.get("line_interval_mm")
+    if (isinstance(spacing, bool) or not isinstance(spacing, (int, float))
+            or not math.isfinite(spacing) or spacing <= 0):
+        return None
+    angle = fill.get("angle_deg", 0.0)
+    if angle is None:
+        angle = 0.0
+    elif isinstance(angle, bool) or not isinstance(angle, (int, float)) or not math.isfinite(angle):
+        return None
+    overscan = fill.get("overscan_mm", 0.0)
+    if overscan is None:
+        overscan = 0.0
+    elif (isinstance(overscan, bool) or not isinstance(overscan, (int, float))
+            or not math.isfinite(overscan) or overscan < 0):
+        return None
+    return pattern_fill.FillSettings(
+        line_interval_mm=float(spacing),
+        angle_deg=float(angle),
+        cross_hatch=bool(fill.get("cross_hatch", False)),
+        bidirectional=bool(fill.get("bidirectional", False)),
+        overscan_mm=float(overscan),
+    )
+
+
+def hatch_operation(
+    doc: Document,
+    op: SCOperation,
+    tolerance: float | None = None,
+) -> list[pattern_fill.Segment]:
+    """Generate clipped hatch segments for a StencilCraft fill operation."""
+    settings = operation_fill_settings(op)
+    if settings is None:
+        return []
+    if tolerance is None:
+        fill = op.settings.get("fill") or {}
+        tol = fill.get("flatten_tolerance_mm")
+        if not isinstance(tol, bool) and isinstance(tol, (int, float)) and math.isfinite(tol) and tol > 0:
+            tolerance = float(tol)
+        else:
+            tolerance = CHORD_TOLERANCE_MM
+    shapes_by_id = {shape.id: shape for shape in doc.shapes}
+    budget = [MAX_POINTS]
+    contours = []
+    for member_id in op.members:
+        shape = shapes_by_id.get(member_id)
+        if shape is None or shape.hidden:
+            continue
+        for n, (pts, closed) in enumerate(_contours(shape.elements, tolerance, budget)):
+            if closed and n not in shape.hidden_contours and len(pts) >= 3:
+                contours.append(pts)
+    if not contours:
+        return []
+    return pattern_fill.hatch_contours(contours, settings)
 
 
 def _hidden_count(shape):
@@ -1658,8 +1721,12 @@ def document(project):
             production["fill_gradient"] = {"from": shape.fill or "#000000", "to": color,
                                            "angle_deg": (-float(angle) + 180) % 360 - 180}
         if shape.pattern:
+            angle = 0.0
+            kept_pattern = leftover.get("fill_pattern")
+            if isinstance(kept_pattern, dict) and _finite(kept_pattern.get("angle_deg")):
+                angle = float(kept_pattern["angle_deg"])
             production["fill_pattern"] = {"png_base64": shape.pattern[0], "tile_mm": shape.pattern[1],
-                                          "angle_deg": 0.0}
+                                          "angle_deg": angle}
         elif isinstance(leftover.get("fill_pattern"), dict):
             production["fill_pattern"] = leftover["fill_pattern"]
         if shape.holder:
