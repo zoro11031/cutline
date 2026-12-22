@@ -58,6 +58,7 @@ from .gtk_controls import (choose_inkscape_page, disclosure, menu_item, protect_
                            workspace_tools, zoom_controls)
 from .holder_settings import HolderSettings, KerfState, for_holder  # noqa: E402
 from . import kerf as kerf_mod  # noqa: E402
+from .desktop_help import PREFERENCE_HELP, PREFERENCE_NAMES, UNIT_NAMES  # noqa: E402
 from .desktop_help import KERF_FROM_BLADE_TEXT, KERF_HELP, KERF_JOIN_LABELS, KERF_NAMES  # noqa: E402
 from .desktop_help import SCAN_OFFSET_HELP, SCAN_OFFSET_NAMES, SCAN_OFFSET_NOT_SAVED  # noqa: E402
 from .desktop_help import START_SHIFT_HELP, START_SHIFT_NAMES, START_SHIFT_NOT_SAVED  # noqa: E402
@@ -269,6 +270,24 @@ def _install_cut_settings_css(display):
         Gtk.StyleContext.add_provider_for_display(display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
         manager.connect("notify::dark", lambda mgr, _p, p=provider: p.load_from_data(_accent_css(mgr.get_dark()).encode()))
     provider.load_from_data(_accent_css(manager.get_dark()).encode())
+
+
+@lru_cache(maxsize=1)
+def _text_size_provider(display):
+    provider = Gtk.CssProvider()
+    Gtk.StyleContext.add_provider_for_display(display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1)
+    return provider
+
+
+def apply_appearance(theme, text_size):
+    """Follow the system's light or dark theme or force one, and scale the interface font."""
+    schemes = {"Light": Adw.ColorScheme.FORCE_LIGHT, "Dark": Adw.ColorScheme.FORCE_DARK}
+    Adw.StyleManager.get_default().set_color_scheme(schemes.get(theme, Adw.ColorScheme.DEFAULT))
+    display = Gdk.Display.get_default()
+    if display is not None:
+        # A percentage of the desktop's font, so a font changed there still applies.
+        css = f"window {{ font-size: {config.TEXT_SIZES[text_size] * 100:g}%; }}"
+        _text_size_provider(display).load_from_data(css.encode())
 
 
 def cut_refusal(current, confirmed, sending):
@@ -1344,7 +1363,7 @@ class Window(Adw.ApplicationWindow):
         right.append(self.toolpath_bar)
 
         self.colorblind_toggle = Gtk.CheckButton(label='Colorblind mode')
-        self.colorblind_toggle.set_tooltip_text('Use blue and orange. Failed checks also get a label or dashed outline.')
+        self.colorblind_toggle.set_tooltip_text(PREFERENCE_HELP['colorblind'])
         self.colorblind_toggle.connect('toggled', self.on_colorblind_changed)
         self.colorblind_toggle.set_active(bool(config.load_settings().get('colorblind_mode', False)))
 
@@ -1493,6 +1512,7 @@ class Window(Adw.ApplicationWindow):
         command(view, "Fit Preview", "fit-preview", self.preview.fit, "<Control>0")
         command(view, "Cut Settings", "cut-settings", self.open_cut_settings)
         command(view, "More Cut Options", "advanced-settings", self.open_send_advanced)
+        command(view, "Preferences…", "preferences", self.open_preferences, "<Control>comma")
 
         # One Cutter menu, shared with Design, whose menu bar shows this same
         # model. No shortcuts: nothing that moves the cutter is one keystroke away.
@@ -2959,6 +2979,51 @@ class Window(Adw.ApplicationWindow):
         self.toolpath_bar.set_visible(on and not self.tuning)
         if not self.preview.test_placement:
             self.preview_title.set_label("Tool Path preview (simulated)" if on else "Sheet preview")
+
+    def save_preference(self, save, value):
+        try:
+            save(value)
+        except OSError as exc:
+            self.toast(f'Could not save preference: {exc}')
+
+    def change_appearance(self, save, value):
+        self.save_preference(save, value)
+        rows = self.preference_rows
+        apply_appearance(config.THEMES[rows['theme'].get_selected()],
+                         tuple(config.TEXT_SIZES)[rows['text_size'].get_selected()])
+
+    def change_units(self, unit):
+        if self.design is not None:
+            self.design.set_unit(unit)
+        else:
+            self.save_preference(config.save_design_ui, {'units': unit})
+
+    def open_preferences(self):
+        """Each preference applies and saves as it changes."""
+        dialog = Adw.PreferencesDialog(title='Preferences')
+        page, group = Adw.PreferencesPage(), Adw.PreferencesGroup()
+        page.add(group)
+        dialog.add(page)
+        sizes, units = tuple(config.TEXT_SIZES), tuple(UNIT_NAMES)
+        unit = self.design.unit if self.design is not None else config.load_design_ui()['units']
+        self.preference_rows = rows = {}
+        for key, names, current in (('theme', config.THEMES, config.THEMES.index(config.theme())),
+                                    ('text_size', sizes, sizes.index(config.text_size())),
+                                    ('units', tuple(UNIT_NAMES.values()), units.index(unit))):
+            rows[key] = Adw.ComboRow(title=PREFERENCE_NAMES[key], subtitle=PREFERENCE_HELP[key],
+                                     model=Gtk.StringList.new(list(names)), selected=current)
+        rows['colorblind'] = Adw.SwitchRow(title=PREFERENCE_NAMES['colorblind'], subtitle=PREFERENCE_HELP['colorblind'],
+                                           active=self.colorblind_toggle.get_active())
+        for row in rows.values():
+            group.add(row)
+        rows['theme'].connect('notify::selected', lambda row, _p: self.change_appearance(
+            config.save_theme, config.THEMES[row.get_selected()]))
+        rows['text_size'].connect('notify::selected', lambda row, _p: self.change_appearance(
+            config.save_text_size, sizes[row.get_selected()]))
+        rows['units'].connect('notify::selected', lambda row, _p: self.change_units(units[row.get_selected()]))
+        rows['colorblind'].connect('notify::active', lambda row, _p: self.colorblind_toggle.set_active(row.get_active()))
+        dialog.present(self)
+        return dialog
 
     def on_colorblind_changed(self, toggle):
         self.preview.set_colorblind(toggle.get_active())
@@ -6367,7 +6432,10 @@ class Application(Adw.Application):
         Gtk.Window.set_default_icon_name(APP_ID)
 
     def do_activate(self):
-        win = self.props.active_window or Window(self)
+        win = self.props.active_window
+        if win is None:
+            apply_appearance(config.theme(), config.text_size())
+            win = Window(self)
         win.present()
 
 

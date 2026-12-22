@@ -46,6 +46,20 @@ The **Help** menu has:
 | USB Access… | Installs the Linux USB permission rule (Linux only). |
 | Check for Updates… | Checks for and installs a new version (Windows only). |
 
+### Preferences
+
+Open **View → Preferences…** (Ctrl+,) from Design or Send. Changes are applied
+and saved immediately:
+
+![Preferences with theme, text size, units, and Colorblind mode](../screenshots/preferences.png)
+
+- **Theme**: choose **System** to follow the desktop's light or dark setting,
+  or **Light** or **Dark** to keep one.
+- **Text size**: **Small**, **Default**, **Large**, or **Larger**, scaled from
+  the desktop's interface font. The design and the cut do not change.
+- **Units**: the same setting as **View → Units** in Design.
+- **Colorblind mode**: the same setting as in **Preview Options**.
+
 ## 2. Design
 
 ![Design with the eight-card sheet and one card selected](../screenshots/design-workspace.png)
@@ -72,6 +86,8 @@ marks are set in **File → Page Setup…** (see [Page Setup](#page-setup)).
 - **Show**: rulers, grid, guides, cutting mat, mat grid, cut border, print
   border and crosshairs. Drag from a ruler to add a guide; drag a guide back
   onto the ruler to remove it.
+- **Preferences…** (Ctrl+,): the theme, text size, units, and Colorblind mode.
+  See [Preferences](#preferences).
 - **Page Focus** (Ctrl+Shift+P): hides the mat and fits the view to the page.
 - **Snap to Grid** and **Smart Snapping**. Smart snapping lines up a moving
   shape with the edges and centers of nearby shapes.

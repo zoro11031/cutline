@@ -1391,7 +1391,66 @@ class TestQtFrontend(unittest.TestCase):
         # Nothing that moves the cutter is one keystroke away: these are all of them.
         self.assertEqual(sorted(action.text() for action in window.send_view.actions()),
                          ["Command Palette…", "Cut Job", "Design", "Fit Preview", "Layout",
-                          "Open…", "Printed Sheet", "Zoom In", "Zoom Out"])
+                          "Open…", "Preferences…", "Printed Sheet", "Zoom In", "Zoom Out"])
+
+    def test_preferences_apply_and_save_as_they_change(self):
+        from cutline import qt_controls
+        window, app = self.window, QApplication.instance()
+        self.addCleanup(qt_controls.apply_appearance, app, "System", "Default")
+        qt_controls.apply_appearance(app, "System", "Default")
+        normal = app.font().pointSizeF()
+
+        def lightness(widget):
+            return widget.palette().color(widget.backgroundRole()).lightnessF()
+
+        window.show()   # a hidden window takes its new palette when it is shown
+        dialog = window.open_preferences()
+        fields = window.preference_fields
+        for theme, dark in (("Dark", True), ("Light", False), ("Dark", True)):
+            fields["theme"].setCurrentText(theme)
+            self.assertEqual(lightness(window) <= 0.5, dark, theme)
+            self.assertIn(qt_controls.accent_color(app.palette()).name(), window.styleSheet(), "the sheet was redone")
+            self.assertEqual(qt_gui.config.theme(), theme)
+        fields["text_size"].setCurrentText("Larger")
+        self.assertAlmostEqual(app.font().pointSizeF(), normal * 1.33, places=3)
+        self.assertLessEqual(lightness(window), 0.5, "a new text size keeps the theme")
+        fields["text_size"].setCurrentText("Small")
+        self.assertAlmostEqual(app.font().pointSizeF(), normal * 0.83, places=3, msg="steps do not add up")
+        fields["units"].setCurrentIndex(fields["units"].findData("in"))
+        self.assertEqual(qt_gui.config.load_design_ui()["units"], "in")
+        fields["colorblind"].setChecked(True)
+        self.assertTrue(window.preview.colorblind)
+        dialog.reject()
+
+        fields = (window.open_preferences(), window.preference_fields)[1]
+        self.assertEqual([fields[key].currentText() for key in ("theme", "text_size")], ["Dark", "Small"])
+        self.assertEqual(fields["units"].currentData(), "in")
+        fields["theme"].setCurrentText("System")
+        fields["text_size"].setCurrentText("Default")
+        self.assertGreater(lightness(window), 0.5)
+        self.assertEqual(app.font().pointSizeF(), normal)
+
+    def test_preferences_open_from_design_and_change_its_units(self):
+        window = self.window
+        window.open_design()
+        self.assertIn("Preferences…", [action.text() for action in window.design.view_menu.actions()])
+        window.open_preferences()
+        units = window.preference_fields["units"]
+        units.setCurrentIndex(units.findData("in"))
+        self.assertEqual(window.design.unit, "in")
+
+    def test_the_app_starts_with_the_saved_theme_and_text_size(self):
+        qt_gui.config.save_theme("Dark")
+        qt_gui.config.save_text_size("Large")
+        order = mock.Mock()
+        order.QApplication.return_value.exec.return_value = 0
+        with mock.patch.object(qt_gui, "QApplication", order.QApplication), \
+             mock.patch.object(qt_gui, "apply_appearance", order.apply), mock.patch.object(qt_gui, "Window", order.Window), \
+             mock.patch.object(qt_gui.debug_log, "configure"), mock.patch.object(qt_gui, "_set_windows_app_id"):
+            qt_gui.main([])
+        names = [call[0] for call in order.mock_calls]
+        order.apply.assert_called_once_with(order.QApplication.return_value, "Dark", "Large")
+        self.assertLess(names.index("apply"), names.index("Window"))
 
     def test_troubleshooting_opens_the_controls_its_advice_names(self):
         window = self.window

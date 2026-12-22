@@ -533,6 +533,42 @@ def save_design_ui(updates: dict) -> pathlib.Path:
         return save_settings(data)
 
 
+# Appearance: follow the system, or always light or dark.
+THEMES = ("System", "Light", "Dark")
+# Text size: each step scales the system's interface font.
+TEXT_SIZES = {"Small": 0.83, "Default": 1.0, "Large": 1.17, "Larger": 1.33}
+
+
+def _saved_choice(key, choices, default):
+    saved = load_settings().get(key)
+    return saved if isinstance(saved, str) and saved in choices else default
+
+
+def _save_choice(key, value, choices) -> pathlib.Path:
+    if value not in choices:
+        raise ValueError(f"unknown {key.replace('_', ' ')} {value!r}; known: {', '.join(choices)}")
+    with _SETTINGS_LOCK:
+        data = load_settings()
+        data[key] = value
+        return save_settings(data)
+
+
+def theme() -> str:
+    return _saved_choice("theme", THEMES, "System")
+
+
+def save_theme(name: str) -> pathlib.Path:
+    return _save_choice("theme", name, THEMES)
+
+
+def text_size() -> str:
+    return _saved_choice("text_size", TEXT_SIZES, "Default")
+
+
+def save_text_size(name: str) -> pathlib.Path:
+    return _save_choice("text_size", name, TEXT_SIZES)
+
+
 RECENT_LIMIT = 10
 
 
