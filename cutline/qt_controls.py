@@ -458,6 +458,30 @@ QPushButton[role="secondary"]:disabled {
     color: @disabled_text;
     border-color: @hairline;
 }
+QFrame[role="stageList"] {
+    background: transparent;
+    border: 0;
+    border-top: 1px solid @hairline;
+    border-bottom: 1px solid @hairline;
+}
+QPushButton[role="stageRow"] {
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+    padding: 0;
+    text-align: left;
+}
+QPushButton[role="stageRow"]:hover, QPushButton[role="stageRow"]:focus {
+    background: @hover_surface;
+}
+QPushButton[role="stageRow"]:disabled {
+    background: transparent;
+}
+QPushButton[role="stageRow"][divider="true"] {
+    border-top: 1px solid @hairline;
+}
+QLabel[role="stageIndex"] { color: @muted_text; font-weight: 600; }
+QLabel[role="stagePasses"] { color: @muted_text; }
 QPushButton[role="destructive"] {
     background: @destructive;
     color: @destructive_text;

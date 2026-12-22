@@ -56,8 +56,45 @@ def staged_passes_button_label(stage_count: int) -> str:
     return f"Staged Passes ({stage_count} stages)…" if stage_count > 1 else "Staged Passes…"
 
 
-def staged_passes_note(stage_count: int, total_passes: int) -> str:
-    return f"{total_passes} passes; Stage {stage_count} uses the force, speed, and depth above."
+def staged_passes_summary_title(total_passes: int) -> str:
+    word = "pass" if total_passes == 1 else "passes"
+    return f"Stages · {total_passes} {word}"
+
+
+def stage_has_varying_depth(stages) -> bool:
+    return len({stage.depth for stage in stages}) > 1
+
+
+def format_stage_row(index: int, stage, *, show_depth: bool = False) -> tuple[str, str, str]:
+    """Return (stage number, settings summary, pass count) for one stage row."""
+    parts = [f"Force {stage.force}", f"Speed {stage.speed}"]
+    if show_depth:
+        parts.append("Manual" if stage.depth is None else f"Depth {stage.depth}")
+    word = "pass" if stage.passes == 1 else "passes"
+    return str(index), " · ".join(parts), f"{stage.passes} {word}"
+
+
+def format_stage_accessible_label(index: int, stage, *, show_depth: bool = False) -> str:
+    _number, settings, passes = format_stage_row(index, stage, show_depth=show_depth)
+    return f"Edit Stage {index}: {settings.replace(' · ', ', ')}, {passes}"
+
+
+def stage_range_warnings(stages, device, short_name: str) -> list[str]:
+    """Warn when any stage exceeds the selected cutter's pressure or speed range."""
+    warnings = []
+    if len(stages) <= 1:
+        stage = stages[0]
+        if stage.force > device.max_pressure:
+            warnings.append(f"Force {stage.force} exceeds {short_name} maximum ({device.max_pressure}); clamped when sent.")
+        if stage.speed > device.max_speed:
+            warnings.append(f"Speed {stage.speed} exceeds {short_name} maximum ({device.max_speed}); clamped when sent.")
+        return warnings
+    for index, stage in enumerate(stages, 1):
+        if stage.force > device.max_pressure:
+            warnings.append(f"Stage {index} force {stage.force} exceeds {short_name} maximum ({device.max_pressure}); clamped when sent.")
+        if stage.speed > device.max_speed:
+            warnings.append(f"Stage {index} speed {stage.speed} exceeds {short_name} maximum ({device.max_speed}); clamped when sent.")
+    return warnings
 
 
 def stage_note(count: int, total: int, force: int, speed: int,

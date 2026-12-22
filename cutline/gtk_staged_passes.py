@@ -13,7 +13,7 @@ DEPTH_WARNING = ("Changing depth between passes is rarely needed and not yet ver
 
 
 class StagedPassesDialog(Adw.Dialog):
-    def __init__(self, stages, apply):
+    def __init__(self, stages, apply, focus=0):
         super().__init__(title="Staged Passes", content_width=710)
         # Child signals must not keep the closed dialog (and its parent window) alive.
         dialog = weakref.proxy(self)
@@ -78,6 +78,8 @@ class StagedPassesDialog(Adw.Dialog):
         for stage in stages:
             self._append(stage)
         self._refresh()
+        if self.rows:
+            self.rows[max(0, min(focus, len(self.rows) - 1))]["force"].grab_focus()
 
     def _show_depth_controls(self) -> bool:
         return self._final_depth is not None and self.allow_different_depths.get_active()

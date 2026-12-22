@@ -186,11 +186,35 @@ _CUT_SETTINGS_CSS = """
     border-bottom: 2px solid @cutline_accent;
     background: alpha(@cutline_accent, 0.08);
 }
-button.staged-passes-active {
-    background-image: none;
-    background-color: alpha(@cutline_accent, 0.14);
-    border-color: @cutline_accent;
+.stage-list {
+    border-top: 1px solid alpha(currentColor, 0.14);
+    border-bottom: 1px solid alpha(currentColor, 0.14);
+}
+button.stage-row {
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    padding: 6px 8px;
+    min-height: 30px;
+    font-weight: normal;
+}
+button.stage-row.has-divider {
+    border-top: 1px solid alpha(currentColor, 0.12);
+}
+button.stage-row:hover {
+    background: alpha(currentColor, 0.06);
+}
+button.stage-row:focus-visible {
+    outline: 2px solid @cutline_accent;
+    outline-offset: -2px;
+}
+.stage-index {
+    color: alpha(currentColor, 0.65);
     font-weight: 600;
+}
+.stage-passes {
+    color: alpha(currentColor, 0.65);
 }
 """
 
@@ -1658,13 +1682,7 @@ class Window(Adw.ApplicationWindow):
             if key in self.send_rows:
                 self.send_rows[key].set_tooltip_text(tip)
             getattr(self, f"r_{key}").set_tooltip_text(tip)
-        warnings = []
-        force_val = int(self.r_force.get_value())
-        speed_val = int(self.r_speed.get_value())
-        if force_val > device.max_pressure:
-            warnings.append(f"Force {force_val} exceeds {short_name} maximum ({device.max_pressure}); clamped when sent.")
-        if speed_val > device.max_speed:
-            warnings.append(f"Speed {speed_val} exceeds {short_name} maximum ({device.max_speed}); clamped when sent.")
+        warnings = actions.stage_range_warnings(self._effective_stages(), device, short_name)
         text = " ".join(warnings)
         self.range_warning.set_label(text)
         self.range_warning_row.set_visible(bool(text) and not self.tuning)
@@ -1732,9 +1750,7 @@ class Window(Adw.ApplicationWindow):
             self.cancel_cut.set_sensitive(cancel_sensitive)
         # A material test cuts one pass at a time with Cut Settings A or B:
         # the job's pass count, staging and its own force, speed and depth step aside.
-        for field in ("force", "speed", "passes", "depth"):
-            self.send_rows[field].set_visible(not self.tuning)
-        self.r_staged_passes.set_visible(not self.tuning)
+        self._update_staged_passes_ui()
         self.stack.set_step_bar_visible(not self.tuning)
         self._update_range_feedback()
         if self.tuning:
@@ -2783,16 +2799,32 @@ class Window(Adw.ApplicationWindow):
                                                     selectable=False, visible=False)
         group.add(self.range_warning_row)
         self.pass_stages = ()
+        self._stage_rows_key = None
+        self.stage_row_buttons = []
         self.staged_passes_button = Gtk.Button(label="Staged Passes…", halign=Gtk.Align.START)
         self.staged_passes_button.set_tooltip_text(CONTROL_HELP["staged_passes"])
         self.staged_passes_button.connect("clicked", self.open_staged_passes)
-        self.staged_passes_note = Gtk.Label(xalign=0, wrap=True, visible=False, css_classes=["dim-label", "caption"])
         stages_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6,
                              margin_top=8, margin_bottom=8, margin_start=12, margin_end=12)
         stages_box.append(self.staged_passes_button)
-        stages_box.append(self.staged_passes_note)
         self.r_staged_passes = Adw.PreferencesRow(child=stages_box, activatable=False, selectable=False)
         group.add(self.r_staged_passes)
+        panel_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6,
+                            margin_top=8, margin_bottom=8, margin_start=12, margin_end=12)
+        panel_header = Gtk.Box(spacing=8)
+        self.staged_passes_title = Gtk.Label(xalign=0, hexpand=True, css_classes=["heading"])
+        self.edit_stages_button = Gtk.Button(label="Edit…", valign=Gtk.Align.CENTER)
+        self.edit_stages_button.set_tooltip_text(CONTROL_HELP["staged_passes"])
+        self.edit_stages_button.connect("clicked", self.open_staged_passes)
+        panel_header.append(self.staged_passes_title)
+        panel_header.append(self.edit_stages_button)
+        self.stage_list_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, css_classes=["stage-list"])
+        panel_box.append(panel_header)
+        panel_box.append(self.stage_list_box)
+        self.staged_passes_panel = panel_box
+        self.r_staged_passes_panel = Adw.PreferencesRow(child=panel_box, activatable=False,
+                                                        selectable=False, visible=False)
+        group.add(self.r_staged_passes_panel)
         toggles = Gtk.Box(spacing=16, css_classes=["cut-toggles"])
         # As in Studio's Modify Settings: Line Segment Overcut beside the blade values.
         self.r_lift = Gtk.CheckButton(label="Line Segment Overcut")
@@ -3132,19 +3164,9 @@ class Window(Adw.ApplicationWindow):
         self.r_holder.set_sensitive(device.two_tools)
         self.r_depth.set_sensitive(device.autoblade and (not device.two_tools or self.r_holder.get_value() == 1)
                                    and not self.tool_selection.manual_depth)
-        staged = bool(self.pass_stages)
-        stage_count = len(self.pass_stages) + 1 if staged else 1
-        self.staged_passes_button.set_label(actions.staged_passes_button_label(stage_count))
-        if staged:
-            self.staged_passes_button.add_css_class("staged-passes-active")
-        else:
-            self.staged_passes_button.remove_css_class("staged-passes-active")
-        self.staged_passes_note.set_visible(staged)
-        if staged:
-            if self._sends_blade_depth():
-                self.pass_stages = graphtec.stage_depths(self.pass_stages, self.r_depth.get_value_as_int())
-            self.staged_passes_note.set_label(actions.staged_passes_note(
-                stage_count, self.r_passes.get_value_as_int()))
+        if self.pass_stages and self._sends_blade_depth():
+            self.pass_stages = graphtec.stage_depths(self.pass_stages, self.r_depth.get_value_as_int())
+        self._update_staged_passes_ui()
         self.r_acceleration.set_sensitive(device.detects_tools)
         self.r_lift.set_sensitive(device.cameo3_on)
         corner_capable = device.cameo3_on and self.r_diameter.get_value() > 0
@@ -3220,9 +3242,65 @@ class Window(Adw.ApplicationWindow):
         row.add_suffix(pieces)
         return row, precision, slider
 
-    def open_staged_passes(self, *_args):
+    def _effective_stages(self):
+        return graphtec.CutSettings(
+            force=int(self.r_force.get_value()),
+            speed=int(self.r_speed.get_value()),
+            passes=int(self.r_passes.get_value()),
+            depth=int(self.r_depth.get_value()) if self._sends_blade_depth() else None,
+            pass_stages=graphtec.stage_depths(self.pass_stages, None) if not self._sends_blade_depth() else self.pass_stages,
+        ).stages()
+
+    def _populate_stage_rows(self, stages, *, show_depth: bool):
+        key = (stages, show_depth)
+        if key == self._stage_rows_key:
+            return
+        self._stage_rows_key = key
+        while (child := self.stage_list_box.get_first_child()) is not None:
+            self.stage_list_box.remove(child)
+        self.stage_row_buttons = []
+        for index, stage in enumerate(stages):
+            number, summary, passes_text = actions.format_stage_row(index + 1, stage, show_depth=show_depth)
+            classes = ["stage-row", "has-divider"] if index > 0 else ["stage-row"]
+            btn = Gtk.Button(css_classes=classes)
+            btn.set_tooltip_text(f"Edit Stage {index + 1}")
+            btn.update_property(
+                [Gtk.AccessibleProperty.LABEL],
+                [actions.format_stage_accessible_label(index + 1, stage, show_depth=show_depth)],
+            )
+            btn.connect("clicked", lambda _btn, i=index: self.open_staged_passes(focus=i))
+            row_box = Gtk.Box(spacing=8)
+            index_label = Gtk.Label(label=number, xalign=0, width_chars=2, css_classes=["stage-index"])
+            summary_label = Gtk.Label(label=summary, xalign=0, hexpand=True, wrap=True)
+            passes_label = Gtk.Label(label=passes_text, xalign=1, css_classes=["stage-passes"])
+            row_box.append(index_label)
+            row_box.append(summary_label)
+            row_box.append(passes_label)
+            btn.set_child(row_box)
+            self.stage_list_box.append(btn)
+            self.stage_row_buttons.append(btn)
+
+    def _update_staged_passes_ui(self):
+        staged = bool(self.pass_stages) and not self.tuning
+        stages = self._effective_stages() if staged else ()
+        varying_depth = actions.stage_has_varying_depth(stages) if staged else False
+        for field in ("force", "speed", "passes", "depth"):
+            if field in self.send_rows:
+                visible = not self.tuning and (not staged or (field == "depth" and not varying_depth))
+                self.send_rows[field].set_visible(visible)
+        if hasattr(self, "r_staged_passes"):
+            self.r_staged_passes.set_visible(not self.tuning and not staged)
+        if hasattr(self, "r_staged_passes_panel"):
+            self.r_staged_passes_panel.set_visible(staged)
+            if staged:
+                self.staged_passes_title.set_label(
+                    actions.staged_passes_summary_title(sum(s.passes for s in stages)))
+                self._populate_stage_rows(stages, show_depth=varying_depth)
+
+    def open_staged_passes(self, *_args, focus=0):
         from .gtk_staged_passes import StagedPassesDialog
-        dialog = StagedPassesDialog(self.current_holder_profile()[1].stages(), self._apply_staged_passes)
+        dialog = StagedPassesDialog(self.current_holder_profile()[1].stages(), self._apply_staged_passes,
+                                    focus=focus)
         self._staged_passes_dialog = dialog
         dialog.connect("closed", lambda *_: setattr(self, "_staged_passes_dialog", None))
         dialog.present(self)

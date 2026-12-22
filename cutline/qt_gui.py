@@ -12,7 +12,7 @@ import zipfile
 
 from PySide6.QtCore import QEvent, QPoint, Qt, QTimer
 from PySide6.QtGui import QIcon, QKeySequence
-from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QGroupBox, QHBoxLayout, QInputDialog, QLabel,
+from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFrame, QGroupBox, QHBoxLayout, QInputDialog, QLabel,
                                QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QPushButton,
                                QSizePolicy, QSplitter, QStackedWidget, QStyle, QToolButton, QVBoxLayout,
                                QWidget)
@@ -959,10 +959,36 @@ class Window(QMainWindow):
         self.range_warning.hide()
         settings.addRow(self.range_warning)
         self.pass_stages = ()
+        self._stage_rows_key = None
         self.staged_passes_btn = button("Staged Passes…", self.edit_staged_passes, role="secondary")
+        self.staged_passes_btn.setToolTip(CONTROL_HELP["staged_passes"])
         self.controls["staged_passes"] = self.staged_passes_btn
         settings.addRow(self.staged_passes_btn)
-        self.staged_passes_note = settings.note()
+        self.staged_passes_panel = QWidget()
+        staged_layout = QVBoxLayout(self.staged_passes_panel)
+        staged_layout.setContentsMargins(0, 4, 0, 6)
+        staged_layout.setSpacing(6)
+        staged_header = QHBoxLayout()
+        staged_header.setContentsMargins(0, 0, 0, 0)
+        staged_header.setSpacing(8)
+        self.staged_passes_title = styled_label("", "heading")
+        self.edit_stages_btn = button("Edit…", self.edit_staged_passes, role="secondary")
+        self.edit_stages_btn.setToolTip(CONTROL_HELP["staged_passes"])
+        self.edit_stages_btn.setMinimumHeight(28)
+        self.edit_stages_btn.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
+        self.controls["edit_stages"] = self.edit_stages_btn
+        staged_header.addWidget(self.staged_passes_title, 1)
+        staged_header.addWidget(self.edit_stages_btn)
+        staged_layout.addLayout(staged_header)
+        self.stage_list_frame = QFrame()
+        self.stage_list_frame.setProperty("role", "stageList")
+        self.stage_list_layout = QVBoxLayout(self.stage_list_frame)
+        self.stage_list_layout.setContentsMargins(0, 0, 0, 0)
+        self.stage_list_layout.setSpacing(0)
+        self.stage_row_buttons = []
+        staged_layout.addWidget(self.stage_list_frame)
+        self.staged_passes_panel.hide()
+        settings.addRow(self.staged_passes_panel)
         # Let Manual grow with the font, keeping the four values aligned.
         depth = self.blade["depth"]
         width = max(depth.minimumWidth(), depth.sizeHint().width())
@@ -2374,6 +2400,8 @@ class Window(QMainWindow):
         if active:
             for c in self.controls.values():
                 c.setEnabled(False)
+            for c in getattr(self, "stage_row_buttons", ()):
+                c.setEnabled(False)
             for c in self.blade.values():
                 c.setEnabled(False)
                 if hasattr(c, "slider"):
@@ -2393,6 +2421,8 @@ class Window(QMainWindow):
             c.setEnabled(True)
         for c in self.controls.values():
             c.setEnabled(True)
+        for c in getattr(self, "stage_row_buttons", ()):
+            c.setEnabled(True)
         self.cutter_model.setEnabled(not self.checking_status)
         self.link.setEnabled(not self.checking_status)
         self.identifier.setEnabled(not self.checking_status)
@@ -2411,12 +2441,8 @@ class Window(QMainWindow):
         for name, upper in (("force", device.max_pressure), ("speed", device.max_speed)):
             self.blade[name].setToolTip(f"{CONTROL_HELP[name]} Range on {DEVICES[device.name]} is 1–{upper}.")
         if hasattr(self, "range_warning"):
-            warnings = []
             short_name = DEVICES[device.name]
-            if self.blade["force"].value() > device.max_pressure:
-                warnings.append(f"Force {self.blade['force'].value()} exceeds {short_name} maximum ({device.max_pressure}); clamped when sent.")
-            if self.blade["speed"].value() > device.max_speed:
-                warnings.append(f"Speed {self.blade['speed'].value()} exceeds {short_name} maximum ({device.max_speed}); clamped when sent.")
+            warnings = actions.stage_range_warnings(self._effective_stages(), device, short_name)
             text = " ".join(warnings)
             self.range_warning.setText(text)
             self.range_warning.setVisible(bool(text) and not self.tuning)
@@ -2469,13 +2495,13 @@ class Window(QMainWindow):
             else "Already using the generated layout."
         )
 
-    def edit_staged_passes(self):
+    def edit_staged_passes(self, focus=0):
         from .qt_staged_passes import StagedPassesDialog
 
         if self.settings_locked() or self.tuning:
             return
         settings = graphtec.CutSettings(**self.blade_values())
-        dialog = StagedPassesDialog(self, settings.stages())
+        dialog = StagedPassesDialog(self, settings.stages(), focus=focus)
 
         def apply_stages():
             current = graphtec.CutSettings(**self.blade_values())
@@ -2588,22 +2614,67 @@ class Window(QMainWindow):
         once a spot has passes from both."""
         return self.guide_slot
 
+    def _effective_stages(self):
+        return graphtec.CutSettings(**self.blade_values()).stages()
+
+    def _populate_stage_rows(self, stages, *, show_depth: bool):
+        key = (stages, show_depth)
+        if key == self._stage_rows_key:
+            return
+        self._stage_rows_key = key
+        while self.stage_list_layout.count():
+            item = self.stage_list_layout.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.hide()
+                widget.setParent(None)
+                widget.deleteLater()
+        self.stage_row_buttons = []
+        locked = self.settings_locked()
+        for index, stage in enumerate(stages):
+            number, summary, passes_text = actions.format_stage_row(index + 1, stage, show_depth=show_depth)
+            row = QPushButton()
+            row.setProperty("role", "stageRow")
+            row.setProperty("divider", index > 0)
+            row.setCursor(Qt.CursorShape.PointingHandCursor)
+            row.setMinimumHeight(32)
+            row.setEnabled(not locked)
+            row.setAccessibleName(actions.format_stage_accessible_label(index + 1, stage, show_depth=show_depth))
+            row.setToolTip(f"Edit Stage {index + 1}")
+            row.clicked.connect(lambda _checked=False, i=index: self.edit_staged_passes(focus=i))
+            layout = QHBoxLayout(row)
+            layout.setContentsMargins(8, 5, 8, 5)
+            layout.setSpacing(8)
+            index_label = styled_label(number, "stageIndex")
+            index_label.setMinimumWidth(18)
+            index_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            summary_label = QLabel(summary)
+            summary_label.setTextFormat(Qt.TextFormat.PlainText)
+            summary_label.setWordWrap(True)
+            summary_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            passes_label = styled_label(passes_text, "stagePasses")
+            passes_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            passes_label.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
+            passes_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            layout.addWidget(index_label)
+            layout.addWidget(summary_label, 1)
+            layout.addWidget(passes_label)
+            self.stage_list_layout.addWidget(row)
+            self.stage_row_buttons.append(row)
+
     def update_staged_passes(self):
         # A material test uses the A/B controls and its own batch count.
-        for key in QUICK_NUMBERS:
-            _show_row(self.cut_form, self.blade[key], not self.tuning)
-        self.cut_form.setRowVisible(self.staged_passes_btn, not self.tuning)
         staged = bool(self.pass_stages) and not self.tuning
-        stage_count = len(self.pass_stages) + 1 if staged else 1
-        self.staged_passes_btn.setText(actions.staged_passes_button_label(stage_count))
-        if bool(self.staged_passes_btn.property("active")) != staged:
-            self.staged_passes_btn.setProperty("active", staged)
-            self.staged_passes_btn.style().unpolish(self.staged_passes_btn)
-            self.staged_passes_btn.style().polish(self.staged_passes_btn)
-        self.cut_form.setRowVisible(self.staged_passes_note, staged)
+        stages = self._effective_stages() if staged else ()
+        varying_depth = actions.stage_has_varying_depth(stages) if staged else False
+        for key in QUICK_NUMBERS:
+            visible = not self.tuning and (not staged or (key == "depth" and not varying_depth))
+            _show_row(self.cut_form, self.blade[key], visible)
+        self.cut_form.setRowVisible(self.staged_passes_btn, not self.tuning and not staged)
+        self.cut_form.setRowVisible(self.staged_passes_panel, staged)
         if staged:
-            self.staged_passes_note.setText(actions.staged_passes_note(stage_count,
-                                                                      self.blade["passes"].value()))
+            self.staged_passes_title.setText(actions.staged_passes_summary_title(sum(s.passes for s in stages)))
+            self._populate_stage_rows(stages, show_depth=varying_depth)
 
     def rebuild(self):
         if self.loading:

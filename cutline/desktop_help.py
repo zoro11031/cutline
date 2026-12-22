@@ -363,7 +363,8 @@ GLOSSARY = (
                 ("Staged Passes", "Each stage repeats the same cuts with its own force, speed, and pass count. "
                                   "Stages run from top to bottom (Stage 1, Stage 2, ...). For example, use a "
                                   "gentle Stage 1 to score a coating, then a stronger stage to cut through. "
-                                  "Passes is the total across stages; the other main controls edit the final stage."),
+                                  "When more than one stage is set, Cut Settings lists each stage in order "
+                                  "with the total pass count; click a stage or Edit… to change it."),
                 ("Allow different blade depths (advanced)", "Off by default. Enables per-stage AutoBlade depth in "
                                                             "Staged Passes when the final stage sets an AutoBlade "
                                                             "depth in holder 1. Changing depth between passes is "

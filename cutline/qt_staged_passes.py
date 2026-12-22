@@ -14,7 +14,7 @@ DEPTH_WARNING = ("Changing depth between passes is rarely needed and not yet ver
 
 
 class StagedPassesDialog(QDialog):
-    def __init__(self, parent, stages):
+    def __init__(self, parent, stages, focus=0):
         super().__init__(parent)
         self.settings_wheel = SettingsWheel(self)
         self.setWindowTitle("Staged Passes")
@@ -69,7 +69,7 @@ class StagedPassesDialog(QDialog):
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
 
-        self._show_stages(stages, 0)
+        self._show_stages(stages, max(0, min(focus, len(stages) - 1)))
         # Leave space for both a scrollbar and two-digit stage numbers.
         width = self.scroll.widget().sizeHint().width() + self.scroll.verticalScrollBar().sizeHint().width()
         self.scroll.setMinimumWidth(width + self.fontMetrics().height())

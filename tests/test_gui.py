@@ -3644,7 +3644,8 @@ class TestDesignWorkspace(unittest.TestCase):
         win.present()
         win.r_passes.set_value(2)
         win.r_depth.set_value(6)
-        self.assertFalse(win.staged_passes_button.has_css_class("staged-passes-active"))
+        self.assertTrue(win.r_staged_passes.get_visible())
+        self.assertFalse(win.r_staged_passes_panel.get_visible())
         win.staged_passes_button.emit("clicked")
         dialog = win.get_visible_dialog()
         # Default-off advanced depth toggle hides per-stage depths and warning.
@@ -3683,17 +3684,21 @@ class TestDesignWorkspace(unittest.TestCase):
 
         self.assertEqual(cuts(), [(23, 9, 6, 1), (9, 4, 6, 2), (15, 6, 6, 3)])
         self.assertEqual(win.r_passes.get_value(), 6)
-        self.assertTrue(win.staged_passes_button.has_css_class("staged-passes-active"))
-        self.assertTrue(win.staged_passes_note.get_visible())
+        self.assertFalse(win.r_staged_passes.get_visible())
+        self.assertTrue(win.r_staged_passes_panel.get_visible())
+        self.assertEqual(len(win.stage_row_buttons), 3)
+        for hidden in ("force", "speed", "passes"):
+            self.assertFalse(win.send_rows[hidden].get_visible())
+        self.assertTrue(win.send_rows["depth"].get_visible())
 
-        # Ordinary controls edit the final stage, and Passes adjusts the final stage count.
+        # Underlying model fields still update the final stage and enforce total pass minimum.
         win.r_passes.set_value(1)
         self.assertEqual(win.r_passes.get_value(), 4, "total cannot drop below earlier stages + 1")
         win.r_force.set_value(27)
         self.assertEqual(cuts()[-1], (27, 6, 6, 1))
 
         # Enabling the advanced toggle reveals depth controls and warning, and auto-checks on reopen.
-        dialog = win.open_staged_passes()
+        dialog = win.open_staged_passes(focus=1)
         self.assertFalse(dialog.allow_different_depths.get_active())
         dialog.allow_different_depths.set_active(True)
         self.assertTrue(dialog.depth_header.get_visible())
@@ -3704,6 +3709,7 @@ class TestDesignWorkspace(unittest.TestCase):
         dialog.rows[2]["depth"].set_value(6)
         dialog.apply_button.emit("clicked")
         self.assertEqual(cuts(), [(23, 9, 2, 1), (9, 4, 4, 2), (27, 6, 6, 1)])
+        self.assertFalse(win.send_rows["depth"].get_visible(), "varying per-stage depth hides single depth control")
 
         # Preset save and reload round-trips stages, and reopening auto-checks the toggle.
         win.on_save_blade_preset(new_name="Three staged")
@@ -3722,6 +3728,7 @@ class TestDesignWorkspace(unittest.TestCase):
         dialog.rows[0]["remove"].emit("clicked")
         dialog.apply_button.emit("clicked")
         self.assertEqual(cuts(), [(9, 4, 6, 2), (27, 6, 6, 1)])
+        self.assertTrue(win.send_rows["depth"].get_visible(), "shared depth restores single depth control")
 
         # Manual depth disables the advanced depth toggle.
         win.r_depth.set_value(-1)
@@ -3774,6 +3781,7 @@ class TestDesignWorkspace(unittest.TestCase):
         # When staged passes are configured, A inherits the final stage and B inherits Stage 1.
         win._apply_staged_passes((graphtec.PassStage(8, 12, 6, 1), graphtec.PassStage(25, 12, 6, 1)))
         win.open_material_guide()
+        self.assertFalse(win.r_staged_passes_panel.get_visible())
         self.assertEqual(win.guide_fields["A"]["force"].get_value(), 25)
         self.assertEqual(win.guide_fields["A"]["speed"].get_value(), 12)
         self.assertEqual(win.guide_fields["B"]["force"].get_value(), 8)

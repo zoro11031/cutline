@@ -1585,7 +1585,7 @@ class TestQtFrontend(unittest.TestCase):
         stage = qt_gui.graphtec.PassStage
         window.set_blade_settings(qt_gui.graphtec.CutSettings().with_stages((stage(8, 12, 6, 1), stage(25, 12, 6, 1))))
         window.open_material_guide()
-        self.assertFalse(window.staged_passes_note.isVisibleTo(window))
+        self.assertFalse(window.staged_passes_panel.isVisibleTo(window))
         self.assertEqual(window.guide_fields["A"]["force"].value(), 25)
         self.assertEqual(window.guide_fields["A"]["speed"].value(), 12)
         self.assertEqual(window.guide_fields["B"]["force"].value(), 8)
@@ -1599,8 +1599,7 @@ class TestQtFrontend(unittest.TestCase):
         window.tabs.setCurrentIndex(window.tab("Send"))
         self.assertFalse(window.send_advanced.disclosure.isChecked(), "no need to open Advanced Options")
         self.assertTrue(window.staged_passes_btn.isVisibleTo(window))
-        self.assertFalse(bool(window.staged_passes_btn.property("active")))
-        self.assertFalse(window.staged_passes_note.isVisibleTo(window))
+        self.assertFalse(window.staged_passes_panel.isVisibleTo(window))
 
         blade["passes"].setValue(2)
         blade["depth"].setValue(6)
@@ -1630,17 +1629,21 @@ class TestQtFrontend(unittest.TestCase):
 
         self.assertEqual(cuts(), [(23, 9, 6, 1), (9, 4, 6, 2), (15, 6, 6, 3)])
         self.assertEqual(blade["passes"].value(), 6)
-        self.assertTrue(bool(window.staged_passes_btn.property("active")))
-        self.assertTrue(window.staged_passes_note.isVisibleTo(window))
+        self.assertFalse(window.staged_passes_btn.isVisibleTo(window))
+        self.assertTrue(window.staged_passes_panel.isVisibleTo(window))
+        self.assertEqual(len(window.stage_row_buttons), 3)
+        for hidden in (blade["force"], blade["speed"], blade["passes"]):
+            self.assertFalse(hidden.isVisibleTo(window))
+        self.assertTrue(blade["depth"].isVisibleTo(window))
 
-        # Ordinary controls edit the final stage, and Passes adjusts the final stage count.
+        # Underlying model fields still update the final stage and enforce total pass minimum.
         blade["passes"].setValue(1)
         self.assertEqual(blade["passes"].value(), 4)
         blade["force"].setValue(27)
         self.assertEqual(cuts()[-1], (27, 6, 6, 1))
 
-        # Enabling the advanced depth toggle shows depth controls and warning, and round-trips through presets.
-        dialog = window.edit_staged_passes()
+        # Clicking a stage row opens the editor focused on that stage.
+        dialog = window.edit_staged_passes(focus=1)
         self.assertFalse(dialog.allow_different_depths.isChecked())
         dialog.allow_different_depths.setChecked(True)
         self.assertTrue(dialog.depth_header.isVisibleTo(dialog))
@@ -1651,6 +1654,7 @@ class TestQtFrontend(unittest.TestCase):
         dialog.rows[2]["depth"].setValue(6)
         dialog.apply.click()
         self.assertEqual(cuts(), [(23, 9, 2, 1), (9, 4, 4, 2), (27, 6, 6, 1)])
+        self.assertFalse(blade["depth"].isVisibleTo(window), "varying per-stage depth hides single depth control")
 
         window.save_preset("Three staged")
         self.assertEqual(presets.get("Three staged").cut_settings().stages(), (
@@ -1664,6 +1668,7 @@ class TestQtFrontend(unittest.TestCase):
         dialog.remove[0].click()
         dialog.apply.click()
         self.assertEqual(cuts(), [(9, 4, 6, 2), (27, 6, 6, 1)])
+        self.assertTrue(blade["depth"].isVisibleTo(window), "shared depth restores single depth control")
 
         # Manual depth disables the advanced depth toggle.
         blade["depth"].setValue(-1)
