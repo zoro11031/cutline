@@ -50,8 +50,9 @@ switch. The design is `design.studio3`, a Cutline design
 the manifest is `version: 1`, which older releases open, reading only the
 Studio3; a design alone is `version: 2`, which they refuse by version.
 
-File → Save Design and Material as .2mf… is offered while Send holds a
-design from Design or a Studio3 or `.2mf` file. It packs what Send shows:
+File → Save Design and Material as .2mf… is offered when a design from
+Design, a Studio3 file, or a `.2mf` file is open in Send. It packs the
+current Send configuration:
 the selected material with Send's edits, every saved material a group
 uses, and a design's layers with the material, holder, order and on/off
 switch their Send group has. A design also gets a Studio3 document beside
@@ -373,7 +374,7 @@ nightly command-line tool (`stencilcraft-nightly-cli`, SHA-256
 `61e9e31cedb6493c6628044109cee1e5c822a255931efc8b9ae0cba6bf62a6c2`); its output
 for the checks the tests repeat is in `tests/fixtures/stencilcraft/oracle/`.
 
-### Where it comes in and goes out
+### Import and export
 
 - Send: Open… and Open Cut Template… in both windows read the cut paths.
 - Design: Open… opens a document as a design (layers, curves, fills, holders,
@@ -399,7 +400,7 @@ saying so, and refuses the obsolete development version 1 as StencilCraft does.
 Unknown top-level members are ignored, as StencilCraft ignores them. Lengths are
 millimeters, origin top left, y down, as on Cutline's sheet.
 
-### What gets cut
+### Cut paths
 
 StencilCraft's own cutter output (its `cut` command, checked on a document with
 one shape per case) holds the visible members of its visible, non-Guide
@@ -464,8 +465,9 @@ A document's kerf (width and whether it applies to output) is read, kept with
 the design and written back unchanged; only `cutline export`'s `--kerf`
 options still edit it. When the
 document says it applies to output, and the width is one Cutline takes (over 0,
-up to 10 mm), opening it in Send or sending it from Design sets the override of
-both tool holders to it, with its corner join and limit, and a message says so.
+up to 10 mm), opening it in Send or sending it from Design applies it as the
+override for both tool holders, with its corner join and limit, and displays a
+message.
 That happens once per document: a value typed afterwards stays when the same
 document is sent again. Other artwork takes the document's override away again;
 a typed override lasts the session. A kerf that does not apply, or is wider
@@ -520,7 +522,7 @@ The 0.24 mm on the rosette is StencilCraft's own flattening: it draws its offset
 curves 32 straight steps to a segment, so on the 185 mm ring its chords sag up to
 0.24 mm inside the true circle, while its vertices lie on it.
 
-### What is written
+### Output format
 
 `cutline export`, and Save As in Design, write version 2 documents. Every one
 was checked by loading it in the StencilCraft nightly: none gave an error or a
@@ -586,8 +588,8 @@ path with an incremental 50 MiB decompressed limit.
 A Cutline design written and read back keeps its layers, kerf, guides, names,
 holders, actions, visibility and locks. Rectangles, rounded rectangles and
 ellipses come back as paths with the same outline. Objects with several
-contours come back as compound paths: Design keeps their curves flattened, and
-writes the exact curves back unless they are reshaped.
+contours come back as compound paths: their curves are kept flattened in
+Design, and exact curves are written back unless they are reshaped.
 
 ### Merging on Import and drop
 
@@ -705,7 +707,7 @@ test). A cutter looking for L's may not find them. Cutline's own Export Print & 
 of the same design prints whole L's at the same place and size, which the PDF
 check finds within 0.2 mm; print from Cutline until StencilCraft is fixed.
 
-### What is read but not used for cutting
+### Non-cut fields
 
 Reported in the warnings when present:
 
@@ -713,8 +715,9 @@ Reported in the warnings when present:
   never mapped onto Cutline's force, speed or depth. Passes become a layer's
   Passes override when the layer's operations agree on them and the number is in
   Cutline's range. All are kept for writing back.
-- Board mirror: when set, Send cuts the board mirrored left to right and says
-  so; Design shows it unmirrored and keeps the setting.
+- Board mirror: when set, the board is cut mirrored left to right and Send
+  reports that state; the board appears unmirrored in Design while the setting
+  is preserved.
 - Registration marks: mapped since 2026-12-10, never cut-tested (see above).
 - Material names, Attach groups and manual mats, extra pages, title and notes:
   kept for writing back, not shown in Design.
@@ -726,8 +729,8 @@ Send, is saved by Save Design and Material as its Cutline project (version 2),
 not as a StencilCraft document: the project keeps everything Cutline has (line
 styles, shadows, image effects, text on a path) as well as the StencilCraft data
 kept for writing back, while a StencilCraft document would drop what Cutline has
-that StencilCraft does not. Saving it to `.stencilcraft` from Design stays one
-Save As away.
+that StencilCraft does not. Use **File → Save As…** in Design to save it as
+`.stencilcraft`.
 
 A `.2mf` can carry a StencilCraft document as `design.stencilcraft`, byte for
 byte, with the materials it uses: `cutline pack design.stencilcraft out.2mf

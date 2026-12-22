@@ -317,7 +317,7 @@ def store_preview(kind: str, readings: dict, current: MachineCalibration | None 
                 (cx, cy), (tx, ty) = current.offset_mm, target.offset_mm
                 lines.append(f"Stored offset: X {cx:+.2f} → {tx:+.2f} mm, Y {cy:+.2f} → {ty:+.2f} mm.")
         lines.append("+ moves cuts right (X) and down (Y); − moves them left and up.")
-        lines.append("Used in every program.")
+        lines.append("Applies to every cut in every program.")
         return "\n".join(lines)
     if kind == "distance":
         across = readings.get("across", separation)
@@ -335,7 +335,7 @@ def store_preview(kind: str, readings: dict, current: MachineCalibration | None 
             if current is not None:
                 lines.append(f"It holds {current.describe_rulers()} now. This replaces both.")
             else:
-                lines.append("What it holds now has not been read. This replaces both.")
+                lines.append("Current cutter values have not been read. This replaces both.")
         else:
             lines = [f"Measured A–B (across) {across:.1f} mm, 1–2 (along) {along:.1f} mm."]
             if current is not None:
@@ -346,8 +346,8 @@ def store_preview(kind: str, readings: dict, current: MachineCalibration | None 
                 (cx, cy), (tx, ty) = current.stretch_percent, target.stretch_percent
                 lines.append(f"Stored distance: across {cx:+.2f} % → {tx:+.2f} %, along {cy:+.2f} % → {ty:+.2f} %.")
             else:
-                lines.append("What the cutter holds now has not been read. This is added to it.")
-        lines.append("The cutter adjusts scale for every cut, in every program.")
+                lines.append("Current cutter values have not been read. This adds to them.")
+        lines.append("Applies to every cut in every program.")
         return "\n".join(lines)
     raise ValueError(f"Unknown calibration step {kind!r}.")
 
@@ -401,8 +401,8 @@ def value_errors(target: MachineCalibration) -> list[str]:
     limit = int(round(OFFSET_LIMIT_MM / OFFSET_STEP_MM))
     for axis, value in (("X", target.offset_x), ("Y", target.offset_y)):
         if not isinstance(value, int) or abs(value) > limit:
-            errors.append(f"Offset {axis} must be within ±{OFFSET_LIMIT_MM:g} mm, as on Studio's ruler. "
-                          "A larger error is usually a sheet printed at the wrong scale.")
+            errors.append(f"Offset {axis} must be within ±{OFFSET_LIMIT_MM:g} mm. "
+                          "Larger errors indicate wrong print scale.")
     for axis, value in (("across", target.stretch_x), ("along", target.stretch_y)):
         if not isinstance(value, int) or abs(value) > STRETCH_LIMIT:
             errors.append(f"Distance {axis} must be within ±{STRETCH_LIMIT / 100:g} %, as on Studio's ruler.")

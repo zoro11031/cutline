@@ -46,7 +46,6 @@ jobs:
         run: sh packaging/build-flatpak.sh
 
   windows-native:
-    # The packaging script below needs the DLL; only its downloads are kept.
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7

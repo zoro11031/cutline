@@ -103,7 +103,7 @@ class TestDesignWorkspace(unittest.TestCase):
         right.set_value(12.5)
         self.assertEqual(config.scan_offset(), (12.5, 0.0))
         self.assertIn(b"TB123,3918,5188,118,368\x03", win.job.stream)
-        self.assertIn("The mark scan starts 12.5 mm right of its usual place (Scan start offset).", win.job.warnings)
+        self.assertIn("Mark scan starts 12.5 mm right from default (Scan start offset).", win.job.warnings)
         self.assertTrue(right.get_visible() and down.get_visible())
         win.r_auto.set_active(False)
         self.assertFalse(right.get_visible() or down.get_visible())
@@ -1988,7 +1988,7 @@ class TestDesignWorkspace(unittest.TestCase):
             self.assertEqual(win.pdf_path, Path(folder, 'print.pdf'))
             with mock.patch.object(win, 'toast') as toast:
                 win.open_any_path(Path(folder, 'notes.txt'))
-            self.assertIn("can't open notes.txt", toast.call_args.args[0])
+            self.assertIn("Cannot open notes.txt", toast.call_args.args[0])
         win.use_generated.emit('clicked')
         self.assertEqual(win.import_row.get_title(), 'Card layout')
         win.edit_in_design()
@@ -2413,6 +2413,10 @@ class TestDesignWorkspace(unittest.TestCase):
         if linux_usb.is_linux():
             expected.append('USB Access…')
         self.assertEqual(labels, expected)
+        edit_idx = titles.index('_Edit')
+        edit_menu = model.get_item_link(edit_idx, 'submenu')
+        edit_labels = [edit_menu.get_item_attribute_value(i, 'label').get_string() for i in range(edit_menu.get_n_items())]
+        self.assertIn('Command Palette…', edit_labels)
         with mock.patch.object(win, 'show_setup_guide') as guide:
             win.design.menu_actions.activate_action('setup-guide', None)
         guide.assert_called_once()
@@ -2777,7 +2781,7 @@ class TestDesignWorkspace(unittest.TestCase):
         design.refresh_objects((1,))
         design.menu_actions.activate_action('library', None)
         dialog = design.library_dialog
-        self.assertIn('library is empty', dialog.empty.get_text())
+        self.assertIn('Library is empty', dialog.empty.get_text())
         dialog.save_button.emit('clicked')
         dialog.name_entry.set_text('Round tag')
         dialog.tags_entry.set_text('gift, circle')
@@ -3688,12 +3692,12 @@ class TestDesignWorkspace(unittest.TestCase):
 
         win.r_bluetooth.set_selected(0)
         self.assertFalse(win.guide_send.get_sensitive())
-        self.assertIn("select a cutter", win.guide_status.get_subtitle())
+        self.assertIn("Select a cutter", win.guide_status.get_subtitle())
 
         with mock.patch.object(win, "on_refresh_status"):
             win.r_bluetooth.set_selected(1)
         self.assertTrue(win.guide_send.get_sensitive())
-        self.assertNotIn("select a cutter", win.guide_status.get_subtitle())
+        self.assertNotIn("Select a cutter", win.guide_status.get_subtitle())
 
     def test_material_guide_shape_and_size_controls_move_to_fresh_stock(self):
         from cutline import testcut
@@ -3986,7 +3990,7 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertTrue(design.group_ribbon_button.get_visible())
         self.assertTrue(design.align_button.get_visible())
         self.assertEqual(design.save_state.get_label(), 'Unsaved')
-        self.assertEqual(design.shown_panels(), ['line', 'page'], 'Properties follows the selection')
+        self.assertEqual(design.shown_panels(), ['line', 'align', 'page'], 'Properties follows the selection')
         self.assertEqual(design.dock_top.tab_text('properties'), 'Properties')
         self.assertIn('2 selected', design.tool_hint.get_label())
         self.assertTrue(design.canvas_key(None, Gdk.KEY_Escape, 0, Gdk.ModifierType(0)))
@@ -4877,7 +4881,8 @@ class TestDesignWorkspace(unittest.TestCase):
         win.present()
         win.r_passes.set_value(2)
         win.r_depth.set_value(6)
-        self.assertFalse(win.staged_passes_button.has_css_class("staged-passes-active"))
+        self.assertTrue(win.r_staged_passes.get_visible())
+        self.assertFalse(win.r_staged_passes_panel.get_visible())
         win.staged_passes_button.emit("clicked")
         dialog = win.get_visible_dialog()
         # Default-off advanced depth toggle hides per-stage depths and warning.
@@ -4916,17 +4921,21 @@ class TestDesignWorkspace(unittest.TestCase):
 
         self.assertEqual(cuts(), [(23, 9, 6, 1), (9, 4, 6, 2), (15, 6, 6, 3)])
         self.assertEqual(win.r_passes.get_value(), 6)
-        self.assertTrue(win.staged_passes_button.has_css_class("staged-passes-active"))
-        self.assertTrue(win.staged_passes_note.get_visible())
+        self.assertFalse(win.r_staged_passes.get_visible())
+        self.assertTrue(win.r_staged_passes_panel.get_visible())
+        self.assertEqual(len(win.stage_row_buttons), 3)
+        for hidden in ("force", "speed", "passes"):
+            self.assertFalse(win.send_rows[hidden].get_visible())
+        self.assertTrue(win.send_rows["depth"].get_visible())
 
-        # Ordinary controls edit the final stage, and Passes adjusts the final stage count.
+        # Underlying model fields still update the final stage and enforce total pass minimum.
         win.r_passes.set_value(1)
         self.assertEqual(win.r_passes.get_value(), 4, "total cannot drop below earlier stages + 1")
         win.r_force.set_value(27)
         self.assertEqual(cuts()[-1], (27, 6, 6, 1))
 
         # Enabling the advanced toggle reveals depth controls and warning, and auto-checks on reopen.
-        dialog = win.open_staged_passes()
+        dialog = win.open_staged_passes(focus=1)
         self.assertFalse(dialog.allow_different_depths.get_active())
         dialog.allow_different_depths.set_active(True)
         self.assertTrue(dialog.depth_header.get_visible())
@@ -4937,6 +4946,7 @@ class TestDesignWorkspace(unittest.TestCase):
         dialog.rows[2]["depth"].set_value(6)
         dialog.apply_button.emit("clicked")
         self.assertEqual(cuts(), [(23, 9, 2, 1), (9, 4, 4, 2), (27, 6, 6, 1)])
+        self.assertFalse(win.send_rows["depth"].get_visible(), "varying per-stage depth hides single depth control")
 
         # Preset save and reload round-trips stages, and reopening auto-checks the toggle.
         win.on_save_blade_preset(new_name="Three staged")
@@ -4955,6 +4965,7 @@ class TestDesignWorkspace(unittest.TestCase):
         dialog.rows[0]["remove"].emit("clicked")
         dialog.apply_button.emit("clicked")
         self.assertEqual(cuts(), [(9, 4, 6, 2), (27, 6, 6, 1)])
+        self.assertTrue(win.send_rows["depth"].get_visible(), "shared depth restores single depth control")
 
         # Manual depth disables the advanced depth toggle.
         win.r_depth.set_value(-1)
@@ -4963,6 +4974,36 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertFalse(dialog.allow_different_depths.get_active())
         self.assertFalse(dialog.depth_warning.get_visible())
         dialog.cancel_button.emit("clicked")
+
+    def test_staged_passes_collapses_excess_stages_at_four_or_more(self):
+        win = self.make_window()
+        win.present()
+        stage = graphtec.PassStage
+
+        three = tuple(stage(10 + i * 3, 6, 6, 1) for i in range(3))
+        win._apply_staged_passes(three)
+        self.assertEqual(len(win.stage_row_buttons), 3)
+        self.assertIsNone(win.stage_toggle_button)
+
+        four = tuple(stage(10 + i * 3, 6, 6, 1) for i in range(4))
+        win._apply_staged_passes(four)
+        self.assertEqual(len(win.stage_row_buttons), 3)
+        self.assertIsNotNone(win.stage_toggle_button)
+        win.stage_toggle_button.emit("clicked")
+        self.assertEqual(len(win.stage_row_buttons), 4)
+        self.assertIsNotNone(win.stage_toggle_button)
+        win.stage_toggle_button.emit("clicked")
+        self.assertEqual(len(win.stage_row_buttons), 3)
+
+        seven = tuple(stage(8 + i * 3, 6, 6, 1) for i in range(7))
+        win._apply_staged_passes(seven)
+        self.assertEqual(len(win.stage_row_buttons), 3)
+        win.stage_toggle_button.emit("clicked")
+        self.assertEqual(len(win.stage_row_buttons), 7)
+
+        win._apply_staged_passes(three)
+        self.assertIsNone(win.stage_toggle_button)
+        self.assertFalse(win._stages_expanded)
 
     def test_staged_passes_keep_first_automatic_depth_when_editing_final_stage(self):
         win = self.make_window()
@@ -5008,6 +5049,7 @@ class TestDesignWorkspace(unittest.TestCase):
         win._load_blade_settings(graphtec.CutSettings(force=25, speed=12, depth=7, passes=3,
                                                      light_passes=2, light_force=8, light_depth=2))
         win.open_material_guide()
+        self.assertFalse(win.r_staged_passes_panel.get_visible())
         self.assertEqual(win.guide_slot_values("A"), dict(force=25, speed=12, depth=7))
         self.assertEqual(win.guide_slot_values("B"), dict(force=8, speed=12, depth=2))
         self.assertEqual(win.guide_proposal().settings.stages(), (graphtec.PassStage(25, 12, 7),))
@@ -5356,7 +5398,8 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertFalse(win.corner_button.get_sensitive())
         self.assertFalse(win.scan_button.get_sensitive())
         self.assertEqual(win.send_status.get_label(),
-                         "⚠ Registration check failed. Open Printed Sheet to see the missing marks.")
+                         "Registration check failed. Open Printed Sheet to see the missing marks.")
+        self.assertTrue(win.send_warning_icon.get_visible())
         self.assertTrue(win.send_status.has_css_class("warning"))
 
         toasts = []
@@ -5376,7 +5419,8 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertFalse(win.corner_button.get_sensitive())
         self.assertFalse(win.scan_button.get_sensitive())
         self.assertEqual(win.send_status.get_label(),
-                         "⚠ Could not measure registration marks on the print file. Open Printed Sheet to review.")
+                         "Could not measure registration marks on the print file. Open Printed Sheet to review.")
+        self.assertTrue(win.send_warning_icon.get_visible())
 
         # Passed check
         win.pdf_check_state = sheet.RegistrationDecision.PASSED
@@ -6325,12 +6369,12 @@ class TestDesignWorkspace(unittest.TestCase):
             self.assertEqual(design.shown_panels(), ['page'])
             self.assertTrue(design.properties_empty.get_visible())
             design.set_selection((0,))
-            self.assertEqual(design.shown_panels(), ['line', 'page'])
+            self.assertEqual(design.shown_panels(), ['line', 'align', 'page'])
             design.open_panel('replicate')
             self.assertEqual(design.dock_tabs.current_key(), 'replicate')
-            self.assertEqual(design.shown_panels(), ['line', 'replicate'])
+            self.assertEqual(design.shown_panels(), ['line', 'align', 'replicate'])
             design.open_panel('page')
-            self.assertEqual(design.shown_panels(), ['line', 'page'])
+            self.assertEqual(design.shown_panels(), ['line', 'align', 'page'])
 
             # Interactive 3x3 Origin Grid updates rotation center.
             design.origin_cells[(0.0, 0.0)].emit('clicked')

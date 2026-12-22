@@ -46,6 +46,7 @@ from . import (actions, appearance, bluetooth, bundle, config, confirmation, cor
 _log = debug_log.get_logger("gtk")
 from . import calibration as machine_calibration  # noqa: E402
 from . import send_sections  # noqa: E402
+from . import ui_tokens  # noqa: E402
 from . import gtk_release  # noqa: E402
 from .design_tools import COMMAND_ICONS, zoom_percent  # noqa: E402
 from .desktop_help import (BLADE_VALUE_TEXT, CALIBRATE, CONTROL_HELP, CUT_PROBLEMS, CUT_SETTINGS,  # noqa: E402
@@ -68,8 +69,8 @@ APP_ID = "io.github.zoro11031.Cutline"
 PREVIEW_MODES = ("Cut paths", "Print PDF", "Overlay")
 
 _CUT_SETTINGS_CSS = """
-@define-color cutline_accent #4c64ad;
-@define-color cutline_accent_fg #ffffff;
+@define-color cutline_accent __ACCENT__;
+@define-color cutline_accent_fg __ACCENT_FG__;
 @define-color cutline_dim_text mix(@window_fg_color, @window_bg_color, 0.3);
 @define-color cutline_panel @window_bg_color;
 @define-color cutline_header @headerbar_bg_color;
@@ -87,8 +88,8 @@ _CUT_SETTINGS_CSS = """
    sliders follow the workspace toggle. Variables for libadwaita 1.6 and
    later, named colors for older runtimes. */
 :root {
-    --accent-bg-color: #4c64ad;
-    --accent-fg-color: #ffffff;
+    --accent-bg-color: __ACCENT__;
+    --accent-fg-color: __ACCENT_FG__;
 }
 @define-color accent_bg_color @cutline_accent;
 @define-color accent_fg_color @cutline_accent_fg;
@@ -257,20 +258,78 @@ notebook.scc-dock-tabs > stack { background-color: @cutline_panel; }
     border-bottom: 2px solid @cutline_accent;
     background: alpha(@cutline_accent, 0.08);
 }
-button.staged-passes-active {
-    background-image: none;
-    background-color: alpha(@cutline_accent, 0.14);
-    border-color: @cutline_accent;
+.stage-list {
+    border-top: 1px solid alpha(currentColor, 0.14);
+    border-bottom: 1px solid alpha(currentColor, 0.14);
+}
+button.stage-row {
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    padding: 6px 8px;
+    min-height: 30px;
+    font-weight: normal;
+}
+button.stage-row.has-divider {
+    border-top: 1px solid alpha(currentColor, 0.12);
+}
+button.stage-row:hover {
+    background: alpha(currentColor, 0.06);
+}
+button.stage-row:focus-visible {
+    outline: 2px solid @cutline_accent;
+    outline-offset: -2px;
+}
+button.stage-toggle {
+    background: transparent;
+    border: 0;
+    border-top: 1px solid alpha(currentColor, 0.12);
+    border-radius: 0;
+    box-shadow: none;
+    padding: 5px 8px 5px 34px;
+    min-height: 28px;
+    color: alpha(currentColor, 0.65);
+    font-weight: normal;
+}
+button.stage-toggle:hover {
+    background: alpha(currentColor, 0.06);
+    color: currentColor;
+}
+button.stage-toggle:focus-visible {
+    outline: 2px solid @cutline_accent;
+    outline-offset: -2px;
+}
+.stage-index {
+    color: alpha(currentColor, 0.65);
     font-weight: 600;
+}
+.stage-passes {
+    color: alpha(currentColor, 0.65);
 }
 """
 
 
-@lru_cache(maxsize=1)
+_theme_providers = {}
+
+
+def _accent_css(dark):
+    accent = ui_tokens.ACCENT_DARK if dark else ui_tokens.ACCENT_LIGHT
+    return (_CUT_SETTINGS_CSS
+            .replace("__ACCENT__", accent)
+            .replace("__ACCENT_FG__", ui_tokens.ACCENT_FG))
+
+
 def _install_cut_settings_css(display):
-    provider = Gtk.CssProvider()
-    provider.load_from_data(_CUT_SETTINGS_CSS.encode())
-    Gtk.StyleContext.add_provider_for_display(display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+    key = id(display)
+    manager = Adw.StyleManager.get_default()
+    provider = _theme_providers.get(key)
+    if provider is None:
+        provider = Gtk.CssProvider()
+        _theme_providers[key] = provider
+        Gtk.StyleContext.add_provider_for_display(display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        manager.connect("notify::dark", lambda mgr, _p, p=provider: p.load_from_data(_accent_css(mgr.get_dark()).encode()))
+    provider.load_from_data(_accent_css(manager.get_dark()).encode())
 
 
 _THEME_PROVIDER = {}
@@ -701,6 +760,7 @@ class Preview(Gtk.DrawingArea):
         self.toolpath_view = bool(on)
         self.load_toolpath()
         self.queue_draw()
+        self.emit("toolpath-changed")
 
     def set_toolpath_style(self, color_by, travel):
         # Another color mode has other paths: they all start shown. Travel keeps its setting.
@@ -1250,11 +1310,14 @@ class ToolPathBar(Gtk.Box):
         self.position.update_property([Gtk.AccessibleProperty.LABEL], ["Tool path position"])
         self.position_changed_id = self.position.connect("value-changed", lambda scale: self.seek(scale.get_value()))
         row.append(self.position)
+        sim_label = Gtk.Label(label="Sim:", css_classes=["dim-label", "caption"])
+        sim_label.set_tooltip_text(TOOL_PATH_HELP["speed"])
+        row.append(sim_label)
         self.speeds = tuple(toolpath_preview.PLAYBACK_SPEEDS)
         self.speed = Gtk.DropDown.new_from_strings(list(toolpath_preview.PLAYBACK_SPEEDS.values()))
         self.speed.set_selected(self.speeds.index(1.0))
         self.speed.set_tooltip_text(TOOL_PATH_HELP["speed"])
-        self.speed.update_property([Gtk.AccessibleProperty.LABEL], ["Playback speed"])
+        self.speed.update_property([Gtk.AccessibleProperty.LABEL], ["Simulated playback speed"])
         self.speed.connect("notify::selected", lambda *_: self.change_speed())
         options.append(self.speed)
         self.colors = tuple(toolpath_preview.COLOR_MODES)
@@ -1269,6 +1332,14 @@ class ToolPathBar(Gtk.Box):
         self.travel.set_tooltip_text(TOOL_PATH_HELP["travel"])
         self.travel_toggled_id = self.travel.connect("toggled", lambda _button: self.change_style())
         row.append(self.travel)
+        self.series_popover = Gtk.Popover()
+        self.series_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4,
+                                  margin_top=6, margin_bottom=6, margin_start=8, margin_end=8)
+        self.series_popover.set_child(self.series_box)
+        self.series_button = Gtk.MenuButton(label="Series", popover=self.series_popover,
+                                            tooltip_text="Show or hide individual tool path series.")
+        self.series_button.update_property([Gtk.AccessibleProperty.LABEL], ["Tool path series visibility"])
+        row.append(self.series_button)
         self.status = Gtk.Label(xalign=0, wrap=True)
         self.status.add_css_class("dim-label")
         self.append(self.status)
@@ -1328,8 +1399,19 @@ class ToolPathBar(Gtk.Box):
         with self.position.handler_block(self.position_changed_id):
             self.position.set_value(round(playback.fraction * self.STEPS))
         self.status.set_label(path.describe(playback.position_mm) if path else "No job to preview.")
+        self._sync_series_menu()
         if playback.playing and self.timer is None:
             self.timer = GLib.timeout_add(33, self.tick)
+
+    def _sync_series_menu(self):
+        while (child := self.series_box.get_first_child()) is not None:
+            self.series_box.remove(child)
+        rows = [(label, key) for _color, label, _style, key in self.preview.toolpath_legend() if key]
+        self.series_button.set_sensitive(bool(rows))
+        for label, key in rows:
+            check = Gtk.CheckButton(label=label, active=key not in self.preview.toolpath_hidden)
+            check.connect("toggled", lambda _btn, k=key: self.preview.toggle_toolpath_key(k))
+            self.series_box.append(check)
 
 
 # --------------------------------------------------------------------------
@@ -1426,6 +1508,7 @@ class Window(Adw.ApplicationWindow):
         preview_controls.append(self.preview_title)
         self.preview_mode = Gtk.DropDown.new_from_strings(PREVIEW_MODES)
         self.preview_mode.set_selected(PREVIEW_MODES.index("Overlay"))
+        self.preview_mode.set_tooltip_text("Switch between cut paths, printed PDF, and overlay verification.")
         self.preview_mode.set_visible(False)
         self.preview_mode.update_property([Gtk.AccessibleProperty.LABEL], ["Preview mode"])
         self.preview_mode.connect("notify::selected", lambda picker, *_: self.preview.set_mode(
@@ -1845,7 +1928,12 @@ class Window(Adw.ApplicationWindow):
                       margin_start=12, margin_end=12, margin_top=8, margin_bottom=10)
         # A refusal has to be readable: it wraps in the width the tab has, so it never widens the dock.
         self.send_status = Gtk.Label(xalign=0, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR, hexpand=True)
-        bar.append(self.send_status)
+        self.send_warning_icon = Gtk.Image.new_from_icon_name("dialog-warning-symbolic")
+        self.send_warning_icon.set_visible(False)
+        status_row = Gtk.Box(spacing=6)
+        status_row.append(self.send_warning_icon)
+        status_row.append(self.send_status)
+        bar.append(status_row)
         self.review_send = Gtk.Button(label="Review Cut Job")
         self.review_send.add_css_class("suggested-action")
         self.review_send.connect("clicked", self.on_review_send)
@@ -1913,6 +2001,27 @@ class Window(Adw.ApplicationWindow):
             self.design.show_send(True)
         return self.send_open
 
+    def _update_range_feedback(self):
+        if not hasattr(self, "range_warning_row") or not hasattr(self, "r_force"):
+            return
+        device = self.job.device if self.job is not None else None
+        if device is None:
+            name = self._text(self.r_cutter)
+            device = next((d for d in graphtec.DEVICES if d.name == name), None)
+        if device is None:
+            self.range_warning_row.set_visible(False)
+            return
+        short_name = device.name.removeprefix("Silhouette ")
+        for key, upper in (("force", device.max_pressure), ("speed", device.max_speed)):
+            tip = f"{CONTROL_HELP[key]} Range on {short_name} is 1–{upper}."
+            if key in self.send_rows:
+                self.send_rows[key].set_tooltip_text(tip)
+            getattr(self, f"r_{key}").set_tooltip_text(tip)
+        warnings = actions.stage_range_warnings(self._effective_stages(), device, short_name)
+        text = " ".join(warnings)
+        self.range_warning.set_label(text)
+        self.range_warning_row.set_visible(bool(text) and not self.tuning)
+
     def update_send_actions(self):
         if not hasattr(self, "send_status"):
             return
@@ -1977,10 +2086,9 @@ class Window(Adw.ApplicationWindow):
             self.cancel_cut.set_sensitive(cancel_sensitive)
         # A material test cuts one pass at a time with Cut Settings A or B:
         # the job's pass count, staging and its own force, speed and depth step aside.
-        for field in ("force", "speed", "passes", "depth"):
-            self.send_rows[field].set_visible(not self.tuning)
-        self.r_staged_passes.set_visible(not self.tuning)
+        self._update_staged_passes_ui()
         self.stack.set_step_bar_visible(not self.tuning)
+        self._update_range_feedback()
         if self.tuning:
             self.send_cutter_group.set_visible(not bool(self._connection()[1]))
             self.send_modes.set_visible(False)
@@ -1994,7 +2102,7 @@ class Window(Adw.ApplicationWindow):
         else:
             self.send_cutter_group.set_visible(True)
             self.send_modes.set_visible(self._shows_send_modes())
-            self.send_groups.set_visible(self._active_send_mode() != "simple")
+            self.send_groups.set_visible(self.imported is not None and self._active_send_mode() != "simple")
             self.registration_group.set_visible(True)
             self.cut_settings.set_visible(True)
             self.preset_tested_row.set_visible(True)
@@ -2019,8 +2127,8 @@ class Window(Adw.ApplicationWindow):
                 pdf_refusal = pdf_reason
         reason = (
             control.status_text if control is not None else
-            "Sending to the cutter…" if self._sending else
-            "Checking cutter status…" if self._checking_status else
+            send_sections.SENDING if self._sending else
+            send_sections.CHECKING_STATUS if self._checking_status else
             send_sections.DESIGN_PENDING if destination == "design" else
             send_sections.bundle_refusal(row_error=self.bundle_row_error, has_artwork=False, check_state=None)
             if self.bundle_row_error or (self.pdf_bundle and self.imported is None) else
@@ -2042,19 +2150,21 @@ class Window(Adw.ApplicationWindow):
         if not self.tuning:
             display_job = self.active_job or job
             is_send_page = self.stack.get_visible_child_name() == "cut"
-            if reason == "Connect a cutter." and not is_send_page:
+            if reason in send_sections.MISSING_CUTTER_REASONS and not is_send_page:
                 status = "No cutter connected."
+                self.send_warning_icon.set_visible(False)
                 self.send_status.set_label(status)
                 self.send_status.set_tooltip_text(status)
                 self.send_status.remove_css_class("warning")
             else:
                 if reason:
-                    status = f"⚠ {reason}"
+                    status = reason
                 else:
                     status = send_sections.footer_summary(display_job)
                     estimate = config.format_cut_estimate(display_job)
                     if estimate:
                         status = f"{status} · {estimate}"
+                self.send_warning_icon.set_visible(bool(reason))
                 self.send_status.set_label(status)
                 self.send_status.set_tooltip_text(status)
                 warned = bool(reason)
@@ -2366,6 +2476,13 @@ class Window(Adw.ApplicationWindow):
         return {key: (None if field.get_value() < 0 else int(field.get_value()))
                 for key, field in self.guide_fields[name].items()}
 
+    def _refresh_guide_slot_header(self, name):
+        if not hasattr(self, "guide_headers") or name not in self.guide_headers:
+            return
+        values = self.guide_slot_values(name)
+        depth = "Manual" if values["depth"] is None else f"D{values['depth']}"
+        self.guide_headers[name].set_title(f"Cut Settings {name} · F{values['force']} S{values['speed']} {depth}")
+
     def _show_guide_slot_values(self, name, values):
         previous, self._guide_slot_loading = getattr(self, "_guide_slot_loading", False), True
         try:
@@ -2373,6 +2490,7 @@ class Window(Adw.ApplicationWindow):
                 field.set_value(-1 if values[key] is None else values[key])
         finally:
             self._guide_slot_loading = previous
+        self._refresh_guide_slot_header(name)
 
     def _blade_slot_values(self):
         return {key: (None if field.get_value() < 0 else int(field.get_value()))
@@ -2391,6 +2509,7 @@ class Window(Adw.ApplicationWindow):
         self.set_guide_blade_values(self.guide_slot_values(self.guide_slot))
 
     def change_guide_slot(self, name):
+        self._refresh_guide_slot_header(name)
         if not getattr(self, "_guide_slot_loading", False) and name == self.guide_slot:
             self.use_guide_slot()
 
@@ -2413,7 +2532,13 @@ class Window(Adw.ApplicationWindow):
         active_rect = self.guide.spot_rect(self.guide.spot) if self.tuning else None
         self.preview.set_trial(trial, self.guide.spots if self.tuning else (), placement, active_rect,
                                grid=self.guide.fresh_spots() if self.tuning else {})
-        self.preview_title.set_label("Material test sheet" if self.preview.test_placement else "Sheet preview")
+        if self.preview.test_placement:
+            title = "Material test sheet"
+        elif self.toolpath_toggle.get_active():
+            title = "Tool Path preview (simulated)"
+        else:
+            title = "Sheet preview"
+        self.preview_title.set_label(title)
         self.preview_mode.set_visible(not self.tuning and self.preview.pdf_surface is not None)
         # The material test sheet has the preview while a material is dialled in.
         if self.tuning:
@@ -2451,15 +2576,15 @@ class Window(Adw.ApplicationWindow):
         self.import_row.set_subtitle_lines(0)
         self.import_row.set_use_markup(False)  # file names may contain "&"
         self.open_artwork_button = open_btn = Gtk.Button(label="Open…")
-        open_btn.set_tooltip_text("Open a design, a cut file (SVG, DXF, Studio3), or a printed sheet "
-                                  "(PDF, or a Print & Cut ZIP).")
+        open_btn.set_tooltip_text("Open a design, cut file (SVG, DXF, Studio3), or printed sheet "
+                                  "(PDF, Print & Cut ZIP).")
         open_btn.connect("clicked", self.on_open_any)
         self.draw_in_design_btn = draw_btn = Gtk.Button(label="Edit in Design")
-        draw_btn.set_tooltip_text("Open what Send will cut in Design.")
+        draw_btn.set_tooltip_text("Open the cut job in Design.")
         draw_btn.connect("clicked", lambda *_: self.edit_in_design())
         # Shown only when there is something else to go back from.
         self.use_generated = Gtk.Button(label="Use Card Layout", sensitive=False, visible=False)
-        self.use_generated.set_tooltip_text("Cut the card layout from the settings below instead.")
+        self.use_generated.set_tooltip_text("Cut the card layout from the settings below.")
         self.use_generated.connect("clicked", self.on_clear_artwork)
         actions = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6,
                           margin_top=6, margin_bottom=6, margin_start=12, margin_end=12)
@@ -2476,7 +2601,7 @@ class Window(Adw.ApplicationWindow):
         self.r_engine = _combo(
             "Layout engine",
             ["Silhouette Card Maker", "Centered grid"],
-            subtitle="Match how your cards were laid out on the page.")
+            subtitle="Match the printed card layout.")
         self.r_sheet = _combo("Sheet", sorted(geometry.SHEETS),
                               sorted(geometry.SHEETS).index("Letter"))
         self.r_card = _combo("Card size", [geometry.card_label(key) for key in sorted(geometry.CARDS)],
@@ -2502,10 +2627,10 @@ class Window(Adw.ApplicationWindow):
 
         g3 = Adw.PreferencesGroup(
             title="Registration marks",
-            description="Match the marks on your print.")
+            description="Match printed marks.")
         self.r_pattern = _combo(
             "Pattern", ["Type 1 (3 marks)", "4 marks"],
-            subtitle="Four marks are for Cameo 5 Alpha.")
+            subtitle="Cameo 5 Alpha uses 4 marks.")
         self.r_inset = _spin("Inset (mm)", regmarks.INSET.low, regmarks.INSET.high, 10.0, 0.5, 2)
         self.r_separate = _switch("Separate insets", False)
         self.r_side_insets = tuple(_spin(f"{side.title()} (mm)", regmarks.INSET.low, regmarks.INSET.high, 10.0, 0.5, 2)
@@ -2516,7 +2641,7 @@ class Window(Adw.ApplicationWindow):
         self.r_thickness = _spin("Thickness (mm)", regmarks.THICKNESS.low, regmarks.THICKNESS.high, 1.0, 0.05, 2)
         self.r_bleed = _spin("Bleed (mm)", 0, 5, 0.0, 0.25, 2)
         self.r_skip = Adw.EntryRow(title="Skip slots")
-        self.r_skip.set_tooltip_text("Enter card numbers to skip, such as 0, 3. The first card is 0.")
+        self.r_skip.set_tooltip_text("Zero-based card indices to skip (e.g., 0, 3).")
         for r in (self.r_pattern, self.r_inset, self.r_separate, *self.r_side_insets, self.r_length,
                   self.r_thickness, self.r_bleed, self.r_skip):
             g3.add(r)
@@ -2550,7 +2675,7 @@ class Window(Adw.ApplicationWindow):
         page = ControlPage()
         g = Adw.PreferencesGroup(title="Print file")
         self.sheet_row = Adw.ActionRow(title="No print file open",
-                                       subtitle="Open the PDF you printed.")
+                                       subtitle="Open a printed PDF.")
         self.sheet_row.set_subtitle_lines(0)
         self.sheet_row.set_use_markup(False)  # file names may contain "&"
         self.open_print_button = pick = Gtk.Button(label="Open Print File…")
@@ -2593,9 +2718,21 @@ class Window(Adw.ApplicationWindow):
         self.sheet_result = Adw.ActionRow(title="Not checked", subtitle="")
         self.sheet_result.set_subtitle_lines(0)
         g2.add(self.sheet_result)
+        self.sheet_marks_expander = Adw.ExpanderRow(title="Mark coordinates", visible=False)
+        self.sheet_marks_details = Adw.ActionRow(title="", subtitle="")
+        self.sheet_marks_details.set_subtitle_lines(0)
+        self.sheet_marks_expander.add_row(self.sheet_marks_details)
+        g2.add(self.sheet_marks_expander)
         self.scan_result = Adw.ActionRow(title="Last cutter scan")
         self.scan_result.set_subtitle_lines(0)
         self.scan_result.set_visible(False)
+        copy_scan_btn = Gtk.Button(label="Copy Details", valign=Gtk.Align.CENTER)
+        copy_scan_btn.set_tooltip_text("Copy the last cutter scan details.")
+        copy_scan_btn.connect("clicked", lambda *_: self._copy_scan_details())
+        troubleshoot_scan_btn = Gtk.Button(label="Troubleshoot…", valign=Gtk.Align.CENTER)
+        troubleshoot_scan_btn.connect("clicked", lambda *_: self.troubleshoot_cut(REGISTRATION_PROBLEM))
+        self.scan_result.add_suffix(copy_scan_btn)
+        self.scan_result.add_suffix(troubleshoot_scan_btn)
         g2.add(self.scan_result)
 
         page.add(g2)
@@ -2704,13 +2841,14 @@ class Window(Adw.ApplicationWindow):
         self.r_auto = _switch("Find marks automatically", True)
         g.add(self.r_register)
         g.add(self.r_auto)
+        offsets_expander = Adw.ExpanderRow(title="Scan and Start Offsets")
         scan_right, scan_down = config.scan_offset()
         self.r_scan_right = _spin(SCAN_OFFSET_NAMES["right"], *graphtec.SCAN_OFFSET_MM, scan_right, 0.5, 2)
         self.r_scan_down = _spin(SCAN_OFFSET_NAMES["down"], *graphtec.SCAN_OFFSET_MM, scan_down, 0.5, 2)
         for key, row in (("right", self.r_scan_right), ("down", self.r_scan_down)):
             row.set_tooltip_text(SCAN_OFFSET_HELP[key])
             row.connect("notify::value", self.on_scan_offset_changed)
-            g.add(row)
+            offsets_expander.add_row(row)
         # Shown while scanning is on too: test cuts and calibration distance lines still use them.
         self.start_shift_rows = {}
         for key, saved, span in zip(("right", "down", "min_y"), self._saved_start_shift(),
@@ -2718,8 +2856,9 @@ class Window(Adw.ApplicationWindow):
             row = _spin(START_SHIFT_NAMES[key], *span, saved, 0.5, 2)
             row.set_tooltip_text(START_SHIFT_HELP[key])
             row.connect("notify::value", self.on_start_shift_changed)
-            g.add(row)
+            offsets_expander.add_row(row)
             self.start_shift_rows[key] = row
+        g.add(offsets_expander)
         self.scan_button = Gtk.Button(label="Test Registration")
         self.scan_button.set_valign(Gtk.Align.CENTER)
         self.scan_button.set_tooltip_text("Scan the marks without cutting.")
@@ -2743,7 +2882,7 @@ class Window(Adw.ApplicationWindow):
         self.check_cutter_status = Gtk.Button(label="Check Status", valign=Gtk.Align.CENTER)
         self.check_cutter_status.connect("clicked", self.on_refresh_status)
         self.calibrate_button = Gtk.Button(label="Calibrate…", valign=Gtk.Align.CENTER,
-                                           tooltip_text="Fix cuts that land off the print.")
+                                           tooltip_text="Adjust cut offset and distance.")
         self.calibrate_button.connect("clicked", lambda *_: self.open_machine_calibration())
         # Beside the title, wrapping onto more lines in the Send tab's width.
         cutter_actions = wrapping_row(scan, self.check_cutter_status, self.calibrate_button)
@@ -2755,13 +2894,13 @@ class Window(Adw.ApplicationWindow):
         normal.prepend(g2)
         self.r_connection = _combo("Connection method", ["Automatic", *bluetooth.BLUETOOTH_MODES.values()])
         self.r_connection.set_tooltip_text(
-            "Automatic looks for USB and Bluetooth cutters. Choose a Bluetooth method to connect manually.")
+            "Automatic scans USB and Bluetooth. Select a Bluetooth mode to connect manually.")
         self.r_bluetooth = _combo("Selected cutter", ["Select a cutter"])
         # The value as the subtitle: "Silhouette Cameo 4 · USB 1:2" is cut off beside the title.
         self.r_bluetooth.set_use_subtitle(True)
         self.r_bluetooth_id = Adw.EntryRow(title="Bluetooth identifier")
         self.r_bluetooth_channel = _spin("Channel", 1, 30, 1, 1, 0)
-        self.r_bluetooth_channel.set_tooltip_text("Bluetooth Classic usually uses channel 1.")
+        self.r_bluetooth_channel.set_tooltip_text("Default Bluetooth Classic channel is 1.")
         self._bluetooth_devices = []
         self._usb_devices = {}
         self._wireless_choices = {}
@@ -2823,33 +2962,36 @@ class Window(Adw.ApplicationWindow):
         self.guide_shape = _combo("Test shape", list(testcut.TEST_SHAPES.values()))
         self.guide_size = _combo("Sample size", list(starting_guide.SAMPLE_SIZES.values()))
         for field in (self.guide_shape, self.guide_size):
-            field.set_tooltip_text("Changing the sample after a cut moves to a fresh spot.")
+            field.set_tooltip_text("Changing sample settings after a cut selects a new spot.")
             guide.add(field)
         self.guide_shape_id = self.guide_shape.connect("notify::selected", self.on_guide_sample)
         self.guide_size_id = self.guide_size.connect("notify::selected", self.on_guide_sample)
         self.guide_spot_selector = _spin("Test spot", 1, 999, 1, 1, 0)
-        self.guide_spot_selector.set_tooltip_text("Or click a spot in the preview.")
+        self.guide_spot_selector.set_tooltip_text("Select a spot here or in the preview.")
         self.guide_spot_selector.connect("notify::value", self.on_guide_spot_selected)
         guide.add(self.guide_spot_selector)
         self.add_guide_slots(guide)
         self.guide_status = Adw.ActionRow(title="Spot 1")
         self.guide_status.set_subtitle_lines(0)
         guide.add(self.guide_status)
+        self.guide_history = Adw.ActionRow(title="Pass counts by spot")
+        self.guide_history.set_subtitle_lines(0)
+        guide.add(self.guide_history)
         self.guide_retry, self.guide_confirm_pass = self.guide_buttons(
             guide,
             ("Retry Spot", self.on_guide_retry),
             ("Count Pass", self.on_guide_confirm_pass),
         )
-        self.guide_retry.set_tooltip_text("The blade did not cut this spot. Unlock it and try again.")
-        self.guide_confirm_pass.set_tooltip_text("Add the last pass to this spot's count and continue.")
+        self.guide_retry.set_tooltip_text("Unlock this spot to retry.")
+        self.guide_confirm_pass.set_tooltip_text("Record the last pass and continue.")
         self.guide_recovery_row = self.guide_retry.get_parent()
         self.guide_recovery_row.set_visible(False)
         self.guide_slot_choice = _combo("Cut with", ["Cut Settings A", "Cut Settings B"])
-        self.guide_slot_choice.set_tooltip_text("Which cut settings the next pass uses.")
+        self.guide_slot_choice.set_tooltip_text("Settings for the next pass.")
         self.guide_slot_choice.connect("notify::selected", lambda *_: self.use_guide_slot())
         guide.add(self.guide_slot_choice)
         self.guide_batch_passes = _spin("Passes to cut", 1, starting_guide.MAX_JOB_PASSES, 1, 1, 0)
-        self.guide_batch_passes.set_tooltip_text("How many passes to cut in one run on this spot.")
+        self.guide_batch_passes.set_tooltip_text("Passes per run on this spot.")
         self.guide_batch_passes_id = self.guide_batch_passes.connect("notify::value", self.on_guide_batch_changed)
         guide.add(self.guide_batch_passes)
         self.guide_next = self.guide_button(guide, "Next Spot", self.on_guide_next)
@@ -2863,9 +3005,6 @@ class Window(Adw.ApplicationWindow):
         tips.add(self.guide_registration)
         self.guide_marked_sheet = self.guide_button(tips, "Save Marked Test Sheet…", self.save_guide_marked_sheet)
         self.guide_reset = self.guide_button(tips, "New Test Sheet", self.on_guide_reset)
-        self.guide_history = Adw.ActionRow(title="Pass counts by spot")
-        self.guide_history.set_subtitle_lines(0)
-        tips.add(self.guide_history)
         extras.append(tips)
         help_group = Adw.PreferencesGroup(title="Troubleshooting")
         self.guide_outcome = _combo("Optional symptom", list(starting_guide.OUTCOMES.values()))
@@ -2884,14 +3023,14 @@ class Window(Adw.ApplicationWindow):
 
         # For cutters that cannot store a calibration: collapsed inside Calibrate Cutter, matching Qt.
         sw_group = Adw.PreferencesGroup()
-        sw_row = Adw.ExpanderRow(title="Cutter can't store a calibration? Set an offset",
+        sw_row = Adw.ExpanderRow(title="Software Offset",
                                  subtitle=MACHINE_CALIBRATION["software_offset_hint"])
         dx, dy = config.cut_offset()
         self.r_cal_x = _spin("X (mm)", -5, 5, dx, 0.05, 2, subtitle="+ moves cuts right, − moves left.")
         self.r_cal_y = _spin("Y (mm)", -5, 5, dy, 0.05, 2, subtitle="+ moves cuts down, − moves up.")
         sw_row.add_row(self.r_cal_x)
         sw_row.add_row(self.r_cal_y)
-        save_cal = Adw.ActionRow(title="Save the offset")
+        save_cal = Adw.ActionRow(title="Save offset")
         cal_btn = Gtk.Button(label="Save Software Offset")
         cal_btn.set_valign(Gtk.Align.CENTER)
         cal_btn.connect("clicked", self.on_save_calibration)
@@ -2905,7 +3044,7 @@ class Window(Adw.ApplicationWindow):
 
         gtest = Adw.PreferencesGroup(
             title="Test-Cut Matrix",
-            description="Try several settings on one blank sheet.")
+            description="Test multiple settings on one blank sheet.")
         self.r_test_shape = _combo("Shape", list(testcut.TEST_SHAPES.values()))
         gtest.add(self.r_test_shape)
         self.r_test_force = Adw.EntryRow(title="Force values")
@@ -2916,7 +3055,7 @@ class Window(Adw.ApplicationWindow):
         gtest.add(self.r_test_passes)
         test_row = Adw.ActionRow(
             title="Cut a test sheet",
-            subtitle="Registration off; put a blank offcut on the mat")
+            subtitle="Registration off; load a blank offcut.")
         test_btn = Gtk.Button(label="Test Cut…")
         test_btn.set_valign(Gtk.Align.CENTER)
         test_btn.connect("clicked", self.on_test_cut)
@@ -2937,7 +3076,7 @@ class Window(Adw.ApplicationWindow):
         self.send_holder_buttons = self.tool_holder_picker(group)
         self.r_tool_selection = _combo("Blade", ["Detect automatically"])
         self.r_tool_selection.set_tooltip_text(
-            "Choose the blade installed in this holder if detection is wrong.")
+            "Override detected blade type.")
         self.tool_picker_choices = ("",)
         self.tool_picker_id = self.r_tool_selection.connect("notify::selected", self.on_tool_selection)
         group.add(self.r_tool_selection)
@@ -2957,19 +3096,20 @@ class Window(Adw.ApplicationWindow):
         default = self._preset_names.index(chosen) if chosen in self._preset_names else 0
         self.r_preset = _combo("Material", labels, default)
         self.favorite_preset_btn = Gtk.ToggleButton(label="☆", valign=Gtk.Align.CENTER, css_classes=["flat"])
-        self.favorite_preset_btn.set_tooltip_text("Pin this material near the top of the list")
+        self.favorite_preset_btn.set_tooltip_text("Pin material to top of list")
         self.favorite_preset_btn.update_property([Gtk.AccessibleProperty.LABEL], ["Favorite material"])
         self.favorite_preset_id = self.favorite_preset_btn.connect("toggled", self.on_toggle_preset_favorite)
         self.r_preset.add_suffix(self.favorite_preset_btn)
         self.preset_changed_id = self.r_preset.connect("notify::selected", self.on_preset)
         group.add(self.r_preset)
         # Its own row, so a long provenance never truncates the material's name.
-        self.material_note = Gtk.Label(xalign=0, wrap=True, css_classes=["dim-label", "caption"],
+        self.material_note = Gtk.Label(xalign=0, wrap=True, selectable=True, css_classes=["dim-label", "caption"],
                                        margin_top=6, margin_bottom=6, margin_start=12, margin_end=12)
-        group.add(Adw.PreferencesRow(child=self.material_note, activatable=False, selectable=False))
+        self.material_note_row = Adw.PreferencesRow(child=self.material_note, activatable=False, selectable=False)
+        group.add(self.material_note_row)
         # An action row with the check as its prefix, so the title lines up with the rows around it.
         self.r_preset_tested = Gtk.CheckButton(valign=Gtk.Align.CENTER)
-        self.r_preset_tested.set_tooltip_text("Stops the untested-material warning for this material.")
+        self.r_preset_tested.set_tooltip_text("Suppress untested-material warning for this material.")
         self.preset_tested_id = self.r_preset_tested.connect("notify::active", self.on_toggle_preset_tested)
         self.preset_tested_row = Adw.ActionRow(title="Tested on this stock", activatable_widget=self.r_preset_tested)
         self.preset_tested_row.add_prefix(self.r_preset_tested)
@@ -2987,17 +3127,40 @@ class Window(Adw.ApplicationWindow):
             self.send_rows[field] = row
             if field == "passes":
                 slider.set_visible(False)
+        self.range_warning = Gtk.Label(xalign=0, wrap=True, css_classes=["warning", "caption"],
+                                       margin_top=4, margin_bottom=6, margin_start=12, margin_end=12)
+        self.range_warning_row = Adw.PreferencesRow(child=self.range_warning, activatable=False,
+                                                    selectable=False, visible=False)
+        group.add(self.range_warning_row)
         self.pass_stages = ()
+        self._stage_rows_key = None
+        self._stages_expanded = False
+        self.stage_row_buttons = []
+        self.stage_toggle_button = None
         self.staged_passes_button = Gtk.Button(label="Staged Passes…", halign=Gtk.Align.START)
         self.staged_passes_button.set_tooltip_text(CONTROL_HELP["staged_passes"])
         self.staged_passes_button.connect("clicked", self.open_staged_passes)
-        self.staged_passes_note = Gtk.Label(xalign=0, wrap=True, visible=False, css_classes=["dim-label", "caption"])
         stages_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6,
                              margin_top=8, margin_bottom=8, margin_start=12, margin_end=12)
         stages_box.append(self.staged_passes_button)
-        stages_box.append(self.staged_passes_note)
         self.r_staged_passes = Adw.PreferencesRow(child=stages_box, activatable=False, selectable=False)
         group.add(self.r_staged_passes)
+        panel_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6,
+                            margin_top=8, margin_bottom=8, margin_start=12, margin_end=12)
+        panel_header = Gtk.Box(spacing=8)
+        self.staged_passes_title = Gtk.Label(xalign=0, hexpand=True, css_classes=["heading"])
+        self.edit_stages_button = Gtk.Button(label="Edit…", valign=Gtk.Align.CENTER)
+        self.edit_stages_button.set_tooltip_text(CONTROL_HELP["staged_passes"])
+        self.edit_stages_button.connect("clicked", self.open_staged_passes)
+        panel_header.append(self.staged_passes_title)
+        panel_header.append(self.edit_stages_button)
+        self.stage_list_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, css_classes=["stage-list"])
+        panel_box.append(panel_header)
+        panel_box.append(self.stage_list_box)
+        self.staged_passes_panel = panel_box
+        self.r_staged_passes_panel = Adw.PreferencesRow(child=panel_box, activatable=False,
+                                                        selectable=False, visible=False)
+        group.add(self.r_staged_passes_panel)
         # As in Studio's Modify Settings: Line Segment Overcut beside the blade values.
         self.r_lift = Gtk.CheckButton(label="Line Segment Overcut")
         self.r_lift.connect("notify::active", self.on_changed)
@@ -3098,6 +3261,8 @@ class Window(Adw.ApplicationWindow):
             self.toolpath_bar.pause()
         self.preview.set_toolpath_view(on)
         self.toolpath_bar.set_visible(on and not self.tuning)
+        if not self.preview.test_placement:
+            self.preview_title.set_label("Tool Path preview (simulated)" if on else "Sheet preview")
 
     def design_unit(self):
         return self.design.unit if self.design is not None else config.load_design_ui()["units"]
@@ -3392,19 +3557,9 @@ class Window(Adw.ApplicationWindow):
         self.r_holder.set_sensitive(device.two_tools)
         self.r_depth.set_sensitive(device.autoblade and (not device.two_tools or self.r_holder.get_value() == 1)
                                    and not self.tool_selection.manual_depth)
-        staged = bool(self.pass_stages)
-        stage_count = len(self.pass_stages) + 1 if staged else 1
-        self.staged_passes_button.set_label(actions.staged_passes_button_label(stage_count))
-        if staged:
-            self.staged_passes_button.add_css_class("staged-passes-active")
-        else:
-            self.staged_passes_button.remove_css_class("staged-passes-active")
-        self.staged_passes_note.set_visible(staged)
-        if staged:
-            if self._sends_blade_depth():
-                self.pass_stages = graphtec.stage_depths(self.pass_stages, self.r_depth.get_value_as_int())
-            self.staged_passes_note.set_label(actions.staged_passes_note(
-                stage_count, self.r_passes.get_value_as_int()))
+        if self.pass_stages and self._sends_blade_depth():
+            self.pass_stages = graphtec.stage_depths(self.pass_stages, self.r_depth.get_value_as_int())
+        self._update_staged_passes_ui()
         self.r_acceleration.set_sensitive(device.detects_tools)
         self.r_lift.set_sensitive(device.cameo3_on)
         corner_capable = device.cameo3_on and self.r_diameter.get_value() > 0
@@ -3435,7 +3590,7 @@ class Window(Adw.ApplicationWindow):
                 self.preview.set_pdf()
             self.scan_result.set_visible(False)
             self.sheet_result.set_title('Registration settings changed')
-            self.sheet_result.set_subtitle('Check PDF Marks again.')
+            self.sheet_result.set_subtitle('Recheck after layout or mark changes.')
             self.update_send_actions()
 
     def _update_weed_controls(self):
@@ -3493,9 +3648,101 @@ class Window(Adw.ApplicationWindow):
         pieces.append(precision)
         return row, precision, slider
 
-    def open_staged_passes(self, *_args):
+    def _effective_stages(self):
+        return graphtec.CutSettings(
+            force=int(self.r_force.get_value()),
+            speed=int(self.r_speed.get_value()),
+            passes=int(self.r_passes.get_value()),
+            depth=int(self.r_depth.get_value()) if self._sends_blade_depth() else None,
+            pass_stages=graphtec.stage_depths(self.pass_stages, None) if not self._sends_blade_depth() else self.pass_stages,
+        ).stages()
+
+    def _toggle_stages_expanded(self, *_args):
+        self._stages_expanded = not self._stages_expanded
+        self._update_staged_passes_ui()
+
+    def _make_stage_row(self, index: int, stage, *, show_depth: bool, divider: bool):
+        number, summary, passes_text = actions.format_stage_row(index + 1, stage, show_depth=show_depth)
+        classes = ["stage-row", "has-divider"] if divider else ["stage-row"]
+        btn = Gtk.Button(css_classes=classes)
+        btn.set_tooltip_text(f"Edit Stage {index + 1}")
+        btn.update_property(
+            [Gtk.AccessibleProperty.LABEL],
+            [actions.format_stage_accessible_label(index + 1, stage, show_depth=show_depth)],
+        )
+        btn.connect("clicked", lambda _btn, i=index: self.open_staged_passes(focus=i))
+        row_box = Gtk.Box(spacing=8)
+        index_label = Gtk.Label(label=number, xalign=0, width_chars=2, css_classes=["stage-index"])
+        summary_label = Gtk.Label(label=summary, xalign=0, hexpand=True, wrap=True)
+        passes_label = Gtk.Label(label=passes_text, xalign=1, css_classes=["stage-passes"])
+        row_box.append(index_label)
+        row_box.append(summary_label)
+        row_box.append(passes_label)
+        btn.set_child(row_box)
+        return btn
+
+    def _populate_stage_rows(self, stages, *, show_depth: bool):
+        if len(stages) <= actions.EXCESS_STAGE_THRESHOLD:
+            self._stages_expanded = False
+        collapsible = len(stages) > actions.EXCESS_STAGE_THRESHOLD
+        key = (stages, show_depth, self._stages_expanded)
+        if key == self._stage_rows_key:
+            return
+        self._stage_rows_key = key
+        while (child := self.stage_list_box.get_first_child()) is not None:
+            self.stage_list_box.remove(child)
+        self.stage_row_buttons = []
+        self.stage_toggle_button = None
+        visible, hidden_count = actions.visible_stage_entries(stages, expanded=self._stages_expanded)
+
+        def make_toggle():
+            label = Gtk.Label(label=actions.staged_passes_toggle_label(hidden_count), xalign=0, hexpand=True)
+            toggle = Gtk.Button(child=label, css_classes=["stage-toggle"])
+            toggle.connect("clicked", self._toggle_stages_expanded)
+            self.stage_toggle_button = toggle
+            return toggle
+
+        if hidden_count > 0:
+            head = visible[:actions.HEAD_STAGE_COUNT]
+            tail = visible[actions.HEAD_STAGE_COUNT:]
+            for pos, (index, stage) in enumerate(head):
+                btn = self._make_stage_row(index, stage, show_depth=show_depth, divider=pos > 0)
+                self.stage_list_box.append(btn)
+                self.stage_row_buttons.append(btn)
+            self.stage_list_box.append(make_toggle())
+            for index, stage in tail:
+                btn = self._make_stage_row(index, stage, show_depth=show_depth, divider=True)
+                self.stage_list_box.append(btn)
+                self.stage_row_buttons.append(btn)
+        else:
+            for pos, (index, stage) in enumerate(visible):
+                btn = self._make_stage_row(index, stage, show_depth=show_depth, divider=pos > 0)
+                self.stage_list_box.append(btn)
+                self.stage_row_buttons.append(btn)
+            if collapsible:
+                self.stage_list_box.append(make_toggle())
+
+    def _update_staged_passes_ui(self):
+        staged = bool(self.pass_stages) and not self.tuning
+        stages = self._effective_stages() if staged else ()
+        varying_depth = actions.stage_has_varying_depth(stages) if staged else False
+        for field in ("force", "speed", "passes", "depth"):
+            if field in self.send_rows:
+                visible = not self.tuning and (not staged or (field == "depth" and not varying_depth))
+                self.send_rows[field].set_visible(visible)
+        if hasattr(self, "r_staged_passes"):
+            self.r_staged_passes.set_visible(not self.tuning and not staged)
+        if hasattr(self, "r_staged_passes_panel"):
+            self.r_staged_passes_panel.set_visible(staged)
+            if staged:
+                self.staged_passes_title.set_label(
+                    actions.staged_passes_summary_title(sum(s.passes for s in stages), len(stages)))
+                self._populate_stage_rows(stages, show_depth=varying_depth)
+
+    def open_staged_passes(self, *_args, focus=0):
         from .gtk_staged_passes import StagedPassesDialog
-        dialog = StagedPassesDialog(self.current_holder_profile()[1].stages(), self._apply_staged_passes)
+        dialog = StagedPassesDialog(self.current_holder_profile()[1].stages(), self._apply_staged_passes,
+                                    focus=focus)
         self._staged_passes_dialog = dialog
         dialog.connect("closed", lambda *_: setattr(self, "_staged_passes_dialog", None))
         dialog.present(self)
@@ -3716,7 +3963,7 @@ class Window(Adw.ApplicationWindow):
             self.summary_title.set_label('Layout needs attention')
             self.summary_layout.set_label(str(exc))
             self.summary_material.set_label('')
-            self.summary_note.set_label('Adjust the sheet or card layout to continue.')
+            self.summary_note.set_label('Fix layout errors to continue.')
             self.banner.set_title(str(exc))
             self.banner.set_revealed(True)
             self.update_send_actions()
@@ -3771,7 +4018,7 @@ class Window(Adw.ApplicationWindow):
             lines.append("COVER FOR THE SCAN:")
             for h in j.mask_hints:
                 lines.append(f"  {h['text']}")
-            lines.append("Uncover it before cutting. Use Test Registration to check the printed marks first.")
+            lines.append("Uncover before cutting. Run Test Registration to verify marks.")
         self.checks.set_text("\n".join(lines))
 
         blocked = j.blocked
@@ -3898,8 +4145,8 @@ class Window(Adw.ApplicationWindow):
         elif target == "cut":
             self.load_artwork_file(path)
         else:
-            self.toast(f"Cutline can't open {path.name}. Open a design, an SVG, DXF, Studio3, Ai, or EPS cut file, "
-                       "or a PDF or Print & Cut ZIP.")
+            self.toast(f"Cannot open {path.name}. Use a design, SVG, DXF, Studio3, AI, EPS, "
+                       "PDF, or Print & Cut ZIP.")
 
     def edit_in_design(self):
         """Open what Send will cut in Design: the design itself, or Send's cut
@@ -3970,8 +4217,7 @@ class Window(Adw.ApplicationWindow):
         if getattr(self, "reviewed_design", None) is not None:   # Send holds a design from Design
             design, project = None, self.reviewed_design
         elif (design is None and project is None) or artwork is not self.imported:
-            self.toast("Open a Studio3 or .2mf cut file, or send a design from Design, first. "
-                       "A .2mf saves the design with its materials.")
+            self.toast("Open a Studio3 or .2mf file, or send from Design.")
             return
         preset, settings = self.current_holder_profile()
         preset = replace(preset, settings=asdict(settings))
@@ -4072,7 +4318,7 @@ class Window(Adw.ApplicationWindow):
                 return False
             dialog = Adw.AlertDialog(
                 heading="Matched Cut Paths Locked",
-                body="Matched cut paths are locked to the printed sheet. To edit cut paths or clear the match, open Printed Sheet.")
+                body="Matched cut paths are locked to the printed sheet. Unlock or clear in Printed Sheet.")
             dialog.add_response("cancel", "Cancel")
             dialog.add_response("sheet", "Open Printed Sheet")
             dialog.set_response_appearance("sheet", Adw.ResponseAppearance.SUGGESTED)
@@ -4494,7 +4740,7 @@ class Window(Adw.ApplicationWindow):
         self.preview.set_sheet(None)
         self.preview.set_pdf()
         self.sheet_row.set_title('No print file open')
-        self.sheet_row.set_subtitle('Open the PDF you printed.')
+        self.sheet_row.set_subtitle('Open a printed PDF.')
         self.sheet_result.set_title('Not checked')
         self.sheet_result.set_subtitle('')
         self.scan_result.set_visible(False)
@@ -4726,7 +4972,18 @@ class Window(Adw.ApplicationWindow):
         self.preview.set_pdf()
         self.sheet_result.set_title("Could not check PDF marks")
         self.sheet_result.set_subtitle(message)
+        if hasattr(self, "sheet_marks_expander"):
+            self.sheet_marks_expander.set_visible(False)
         self.rebuild()
+
+    def _copy_scan_details(self):
+        text = f"{self.scan_result.get_title()}\n{self.scan_result.get_subtitle()}".strip()
+        if not text:
+            return
+        clipboard = self.get_clipboard()
+        if clipboard is not None:
+            clipboard.set(text)
+        self.send_status.set_label("Scan details copied.")
 
     def _sheet_done(self, report, problems, png, token):
         if not sheet_request_current(self._sheet_token, token):
@@ -4737,16 +4994,21 @@ class Window(Adw.ApplicationWindow):
                                 else sheet_mod.RegistrationDecision.PASSED)
         self.preview.set_sheet(report)
         self.preview.set_pdf(png, report.page_w_mm, report.page_h_mm)
-        lines = [m.describe() for m in report.marks]
+        summary_lines = []
         if getattr(report, 'preview_rotation', 0) in (90, 270):
-            lines.insert(0, 'Load the printed sheet face-up in the orientation shown in the preview.')
+            summary_lines.append('Load sheet face-up as shown in preview.')
         if problems:
-            lines.extend(("", report.diagnosis(), *problems))
+            summary_lines.extend((report.diagnosis(), *problems))
         p_unit = "problem" if len(problems) == 1 else "problems"
         self.sheet_result.set_title(
             "PDF marks match the template" if not problems
             else f"PDF marks need attention · {len(problems)} {p_unit}")
-        self.sheet_result.set_subtitle("\n".join(lines))
+        self.sheet_result.set_subtitle("\n".join(summary_lines))
+        if hasattr(self, "sheet_marks_expander"):
+            mark_lines = "\n".join(m.describe() for m in report.marks)
+            self.sheet_marks_details.set_subtitle(mark_lines)
+            self.sheet_marks_expander.set_expanded(False)
+            self.sheet_marks_expander.set_visible(bool(mark_lines))
         self.rebuild()
 
     # ---- Silhouette's own materials ----------------------------------
@@ -4815,7 +5077,14 @@ class Window(Adw.ApplicationWindow):
     def _on_select_material_preset(self, *_args):
         name, cutter = self._text(self.r_preset), self._text(self.r_cutter)
         preset = getattr(self, "_materials", {}).get(name)
-        self.material_note.set_label(presets.display_note(preset, tested=config.is_preset_tested(preset)))
+        note_text = presets.display_note(preset, tested=config.is_preset_tested(preset))
+        untested = bool(note_text) and ("never cut" in note_text.lower() or (
+            preset is not None and preset.origin == "derived" and not config.is_preset_tested(preset)))
+        self.material_note.set_label(note_text)
+        if hasattr(self, "material_note_row"):
+            self.material_note_row.set_visible(bool(note_text))
+        for css, wanted in (("warning", untested), ("dim-label", not untested)):
+            (self.material_note.add_css_class if wanted else self.material_note.remove_css_class)(css)
         measured = preset is not None and preset.origin == "measured"
         with self.r_preset_tested.handler_block(self.preset_tested_id):
             self.r_preset_tested.set_active(config.is_preset_tested(preset))
@@ -4906,7 +5175,7 @@ class Window(Adw.ApplicationWindow):
         cutter = self._text(self.r_cutter)
         saved = sorted(preset_files.exportable(cutter))
         if not saved:
-            self.toast("There are no saved presets to export. Save a preset first.")
+            self.toast("No saved presets to export.")
             return
         dialog = Adw.AlertDialog(heading="Export Presets", body="Presets to export")
         checks = []
@@ -5149,6 +5418,11 @@ class Window(Adw.ApplicationWindow):
         connected = starting_guide.has_cutter_endpoint(self._connection())
         self.guide_send.set_sensitive(not busy and not self._checking_status and self.wireless_ready() and connected and state.can_cut)
         self.guide_use.set_sensitive(not busy and state.tested_settings is not None)
+        self.guide_use.set_tooltip_text(state.mixed_reason or "Copy this spot's settings into Cut Settings, "
+                                        "and optionally save as a material.")
+        if hasattr(self, "material_guide"):
+            self.material_guide.set_label("Resume Material Test" if state.has_tests else "Dial In a Material…")
+            self.material_guide.set_visible(not self.tuning)
         show_recovery = state.can_retry_spot or state.can_confirm_pass
         self.guide_recovery_row.set_visible(show_recovery)
         self.guide_retry.set_visible(state.can_retry_spot)
@@ -5162,6 +5436,7 @@ class Window(Adw.ApplicationWindow):
         self.guide_registration.set_sensitive(not busy and not (state.spots or state.sheet_exported))
         self.guide_marked_sheet.set_sensitive(not busy and state.registered)
         if self.tuning:
+            self.send_warning_icon.set_visible(False)
             status = f"Spot {state.spot} · Cut Settings {self.guide_slot} · {state.sheet_status}"
             if busy:
                 status = "Waiting for the cutter to finish…"
@@ -5177,7 +5452,7 @@ class Window(Adw.ApplicationWindow):
         title, _, body = state.summary(differ).partition("\n")
         self.guide_status.set_title(title)
         if not connected:
-            body = "\n".join(filter(None, (body, "Go back to Send and select a cutter to run a test pass.")))
+            body = "\n".join(filter(None, (body, "Select a cutter above to run a test pass.")))
         if state.resume_error:
             body = "\n".join(filter(None, (body, state.resume_error)))
         self.guide_status.set_subtitle("Waiting for the cutter to finish…" if self._sending else body)
@@ -5247,7 +5522,7 @@ class Window(Adw.ApplicationWindow):
     def offer_tested_preset(self, settings, cutter, name="", error=None):
         dialog = Adw.AlertDialog(
             heading="Save Material Preset?",
-            body=error or "Enter the material name to save the tested settings for future cuts.")
+            body=error or "Enter a material name to save these settings.")
         entry = Gtk.Entry(text=name, placeholder_text="Material name", activates_default=True)
         dialog.set_extra_child(entry)
         dialog.add_response("skip", "Use Without Saving")
@@ -5322,7 +5597,7 @@ class Window(Adw.ApplicationWindow):
 
     def on_guide_reset(self, *_args):
         dialog = Adw.AlertDialog(heading="Start a New Test Sheet?",
-                                 body="Load a fresh test sheet to start at the first spot.")
+                                 body="Start a new test sheet at Spot 1.")
         dialog.add_response("cancel", "Cancel")
         dialog.add_response("new", "New Sheet")
         dialog.set_default_response("cancel")
@@ -5388,7 +5663,7 @@ class Window(Adw.ApplicationWindow):
                                            "Read", self.read_machine_calibration)
         # Back to no correction at all: offset and distance to zero (still asks for confirmation).
         reset = Gtk.Button(label="Reset…", valign=Gtk.Align.CENTER,
-                           tooltip_text="Set the cutter's offset and distance back to zero.")
+                           tooltip_text="Reset cutter offset and distance to zero.")
         reset.connect("clicked", lambda *_: self.store_machine_calibration("reset"))
         self.machine_status.add_suffix(reset)
         self.machine_offset_warning, _ = action(
@@ -5398,11 +5673,11 @@ class Window(Adw.ApplicationWindow):
 
         offset_group = Adw.PreferencesGroup()
         self.machine_sheet_row, _sheet = action(
-            offset_group, "1  Print the calibration sheet", "At 100%, not fit to page.",
+            offset_group, "1  Print the calibration sheet", "Print at 100% scale (no fit-to-page).",
             "Save Sheet…", self.save_calibration_sheet)
-        _, squares = action(offset_group, "2  Cut the squares", "Put the printed sheet on the mat.",
+        _, squares = action(offset_group, "2  Cut the squares", "Load the printed sheet on the mat.",
                             "Cut Squares…", self.cut_calibration_squares)
-        rulers = Adw.ActionRow(title="3  Enter how far to move the cut onto the cross",
+        rulers = Adw.ActionRow(title="3  Enter offset to align cut with cross",
                                subtitle=MACHINE_CALIBRATION["squares_hint"])
         rulers.set_subtitle_lines(0)
         offset_group.add(rulers)
@@ -5411,8 +5686,8 @@ class Window(Adw.ApplicationWindow):
         offset_group.add(self.r_machine_x)
         offset_group.add(self.r_machine_y)
         self.r_machine_absolute = Adw.SwitchRow(
-            title="Set exact total instead of adding",
-            subtitle="Off: added to what the cutter already has. On: replaces stored offset and distance.")
+            title="Replace stored total",
+            subtitle="Adds to stored values when off, or replaces stored offset and distance when on.")
         self.r_machine_absolute.connect("notify::active", self.on_machine_mode_changed)
         offset_group.add(self.r_machine_absolute)
         offset = Gtk.Button(label="Save Hardware Offset", halign=Gtk.Align.END, margin_top=8,
@@ -5423,12 +5698,12 @@ class Window(Adw.ApplicationWindow):
 
         # Cuts the wrong size: Studio's distance adjustment, rarely needed.
         more_group = Adw.PreferencesGroup()
-        distance_row = Adw.ExpanderRow(title="Wrong size? Adjust distance")
+        distance_row = Adw.ExpanderRow(title="Distance Calibration")
         more_group.add(distance_row)
         for title, subtitle, label, callback, name in (
-                ("Cut the distance lines", "On a plain sheet. Two pairs of slits, 200 mm apart.",
+                ("Cut the distance lines", "Cuts two pairs of slits 200 mm apart on a plain sheet.",
                  "Cut Lines…", self.cut_distance_lines, "lines"),
-                ("Distance map", "Shows where the slits are. Don't cut it.",
+                ("Distance map", "Reference diagram of slit positions.",
                  "Save Map…", self.save_distance_map, "map")):
             row = Adw.ActionRow(title=title, subtitle=subtitle)
             row.set_subtitle_lines(0)
@@ -6592,8 +6867,7 @@ class Window(Adw.ApplicationWindow):
             notes.insert(0, "In Printed Sheet, open the print PDF to check each mark by name.")
         if matched:
             notes.append(matched.mat_placement())
-        notes.append("Check the printed front at 100% scale. Keep all marks uncovered "
-                     "and check for glare at the corners.")
+        notes.append("Verify 100% print scale, uncovered marks, and no corner glare.")
         connection = bluetooth.BLUETOOTH_MODES.get(mode, "USB")
         scan_details = [f"{j.device.name} · {connection}"]
         if row:

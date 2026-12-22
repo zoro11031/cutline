@@ -156,7 +156,7 @@ COMMAND_ICONS = {
                    **_icon("import")),
     "align": Tool("Align", "", "Align or space the selected objects.",
                   **_icon("align")),
-    "lock": Tool("Lock object", "", "Lock or unlock the selected object.",
+    "lock": Tool("Locked object", "", "Unlock this object.",
                  **_icon("lock")),
     "unlock": Tool("Unlocked object", "", "Lock this object.",
                    **_icon("unlock")),
@@ -181,13 +181,13 @@ PANEL_ICONS = {
                   ((14, 3), (14, 7), (18, 7)),
                   ((9, 11), (11, 11)), ((9, 11), (9, 13)),
                   ((15, 17), (13, 17)), ((15, 17), (15, 15)))),
-    "transform": Tool("Transform", "", "Position, dimensions, rotate, scale, and shear.",
+    "transform": Tool("Transform", "", "Position, size, rotation, scale, and shear.",
                       (((6, 6), (18, 6), (18, 18), (6, 18), (6, 6)),
                        ((3, 3), (6, 3), (6, 6), (3, 6), (3, 3)),
                        ((18, 3), (21, 3), (21, 6), (18, 6), (18, 3)),
                        ((3, 18), (6, 18), (6, 21), (3, 21), (3, 18)),
                        ((18, 18), (21, 18), (21, 21), (18, 21), (18, 18)))),
-    "offset": Tool("Offset", "", "Create an outer or internal offset around selected shapes.",
+    "offset": Tool("Offset", "", "Create an outer or inner offset around selected shapes.",
                    (((7, 7), (17, 7), (17, 17), (7, 17), (7, 7)),
                     ((3.5, 3.5), (20.5, 3.5), (20.5, 20.5), (3.5, 20.5), (3.5, 3.5)))),
     "replicate": Tool("Replicate", "", "Duplicate in rows, columns, presets, or along a path.",
@@ -411,7 +411,7 @@ def contextual_hint(tool, *, shape_count, selected_count, is_sticker=False, is_t
             return "Click an outline to edit its points."
         if not node_selected:
             return "Use [ or ] to select a point."
-        return "Use [ or ] to select. Arrows move."
+        return "Press [ or ] to select a point, and arrow keys to move it."
     return tool.hint
 
 

@@ -404,7 +404,7 @@ class TestPointOvercut(unittest.TestCase):
                          {(True, False, preview.OVERCUT_COLOR)})
         # The key has a row for them, named as the setting is, and it switches them off alone.
         rows = {row[3]: row for row in path.legend()}
-        self.assertEqual(rows["overcut"][:3], (preview.OVERCUT_COLOR, "Point Overcut", False))
+        self.assertEqual(rows["overcut"][:3], (preview.OVERCUT_COLOR, "Point Overcut (simulated)", False))
         shown = len(preview.frame(strokes, path.total_mm))
         self.assertEqual(shown - len(preview.frame(strokes, path.total_mm, hidden={"overcut"})), 8)
         # Before the tool reaches the first corner none is drawn; just past it, that corner's two.

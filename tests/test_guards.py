@@ -681,7 +681,7 @@ class TestJobRefusalFires(unittest.TestCase):
             paths=(template.CutPath(((20, 20), (83, 20), (83, 108), (20, 108)), True),),
             width_mm=63.0, height_mm=88.0, source='test', scale_note='1:1')
         j = job_mod.build(preset_name="Plain paper test", imported=art, mode="cross")
-        self.assertTrue(any("mode='cross'" in e for e in j.blocked), j.blocked)
+        self.assertTrue(any("Cross-cut mode" in e for e in j.blocked), j.blocked)
 
 
 class TestMarkZonesNeedRegistration(unittest.TestCase):
@@ -852,7 +852,7 @@ class TestDryRunEndsOnItsWarnings(unittest.TestCase):
         warned = self.last_line("--mark-thickness", "1.5")      # marks never cut-tested
         self.assertIn("1 warning", warned)
         self.assertNotIn("everything checks out", warned)
-        self.assertIn("everything checks out", self.last_line())
+        self.assertIn("Dry run passed", self.last_line())
 
 
 class TestLayoutPresetMarkOptions(unittest.TestCase):
@@ -867,8 +867,8 @@ class TestLayoutPresetMarkOptions(unittest.TestCase):
 
     def test_mark_options_the_preset_overrides_are_named(self):
         said = self.said("--mark-square", "6", "--mark-anchor", "outer", "--mark-inset", "0")
-        self.assertIn("! --layout-preset mtg-cameo-letter cuts against the marks its sheet prints, so "
-                      "--mark-inset, --mark-square, --mark-anchor were not used.", said)
+        self.assertIn("! --layout-preset mtg-cameo-letter uses its own printed marks; "
+                      "ignored --mark-inset, --mark-square, --mark-anchor.", said)
 
     def test_no_word_when_nothing_typed_is_overridden(self):
         """PASSES ON BASE: the silent half; the base says nothing in either case. It fails when
@@ -902,7 +902,7 @@ class TestApplyKerfWidth(unittest.TestCase):
 
     def test_a_zero_width_says_it_was_asked_for(self):
         _code, said = self.said("--apply-kerf", "0")
-        self.assertIn("The document's kerf of 0.2 mm is not applied: a kerf of 0 was asked for.", said)
+        self.assertIn("Document kerf (0.2 mm) ignored: kerf set to 0.", said)
         self.assertNotIn("Kerf compensation applied", said)
         self.assertNotIn("compensated for kerf", said)
 
@@ -2083,7 +2083,7 @@ class TestStudio3ExportRefusals(unittest.TestCase):
 
     def test_a_line_color_both_cut_and_not_cut_is_refused(self):
         from cutline import studio3_export
-        with self.assertRaisesRegex(studio3_export.ExportError, "#ff0000 are cut and not cut"):
+        with self.assertRaisesRegex(studio3_export.ExportError, "#ff0000 mixes Cut and non-Cut"):
             studio3_export.document(self.project(
                 editor_model.Shape("Rectangle", 20, 20, 30, 30, stroke="#ff0000"),
                 editor_model.Shape("Rectangle", 80, 20, 30, 30, stroke="#ff0000", action="None")))

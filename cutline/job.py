@@ -401,9 +401,8 @@ def build(sheet: str = config.DEFAULT_SHEET,
             mk = sheet_marks
             if any(want is not None and want != got for want, got in zip(asked, (
                     mk.pattern, mk.inset_mm, mk.length_mm, mk.thickness_mm, mk.square_mm, mk.anchor))):
-                sheet_note = (f"The marks are the ones {pathlib.Path(imported.source).name or 'the file'} "
-                              f"prints ({mk.describe()}); "
-                              "the mark settings chosen for this job are not used.")
+                sheet_note = (f"Using marks from {pathlib.Path(imported.source).name or 'the file'} "
+                              f"({mk.describe()}); job mark settings are ignored.")
         if inkscape_marks:
             mk = regmarks.marks(grid.sheet_w_mm, grid.sheet_h_mm,
                                 inkscape_marks.inset_mm, inkscape_marks.length_mm,
@@ -430,7 +429,7 @@ def build(sheet: str = config.DEFAULT_SHEET,
                       if i not in skipped)
     else:
         if mode == template.CROSS and skip:
-            off.append("mode='cross' cannot skip individual slots; switch to rounded or square cuts.")
+            off.append("Cross-cut mode cannot skip individual slots. Switch to rounded or square cuts.")
         paths = template.cut_paths(grid, mode, radius_mm, skip=skip)
         if weed_border_mm or weed_lines != "none":
             raise ValueError("Open a cut template or send a Design to add a Weed Border.")
@@ -510,12 +509,12 @@ def build(sheet: str = config.DEFAULT_SHEET,
         else:
             start_shift = (float(start_shift_mm[0]), float(start_shift_mm[1]))
             if not (start_shift[0] == start_offset[0] and start_offset[1] <= start_shift[1] < float("inf")):
-                raise ValueError("A cut made into another job's sheet is moved as that job was: by its "
-                                 "Cut start offset, and no less far down.")
+                raise ValueError("A secondary cut must use the original job's Cut start offset "
+                                 "and cannot start higher.")
             warnings.extend(graphtec.start_shift_notes(start_offset, 0.0, start_offset))
             if start_shift[1] > start_offset[1]:
-                warnings.append(f"It is moved {round(start_shift[1] - start_offset[1], 2):g} mm further down, "
-                                "as the job it is cut into was (Minimum start height).")
+                warnings.append(f"Shifted {round(start_shift[1] - start_offset[1], 2):g} mm further down "
+                                "to match the original job (Minimum start height).")
             off += graphtec.start_height_errors(min(ys), start_shift, min_start_y)
         off += graphtec.start_shift_errors(device, mat, (grid.sheet_w_mm, grid.sheet_h_mm),
                                            (min(xs), min(ys), max(xs), max(ys)), start_offset, start_shift)
@@ -538,14 +537,14 @@ def build(sheet: str = config.DEFAULT_SHEET,
         asked = graphtec.scan_offset_text(job.scan_offset_mm)
         # Compared as distances, not digit for digit: an offset typed to any number of decimals is still itself.
         if all(math.isclose(got, want, abs_tol=1e-9) for got, want in zip(moved, job.scan_offset_mm)):
-            warnings.append(f"The mark scan starts {asked} of its usual place (Scan start offset).")
+            warnings.append(f"Mark scan starts {asked} from default (Scan start offset).")
         elif any(abs(distance) > 1e-9 for distance in moved):
             reached = tuple(round(distance, 6) for distance in moved)
-            warnings.append(f"The mark scan starts {graphtec.scan_offset_text(reached)} of its usual place, not the "
-                            f"{asked} set in Scan start offset: it cannot start off the edge of the mat.")
+            warnings.append(f"Mark scan clamped to {graphtec.scan_offset_text(reached)} "
+                            f"(requested {asked}); cannot start off the mat edge.")
         else:
-            warnings.append(f"Scan start offset ({asked}) does not move the mark scan: it already starts at "
-                            "the edge of the mat.")
+            warnings.append(f"Scan start offset ({asked}) has no effect; scan already starts at "
+                            "the mat edge.")
     pauses = {index for index, group in enumerate(groups) if group.pause_after}
     steps = tuple(job.plan_matrix([(group.settings, group.paths) for group in groups], wait_between=True,
                                   pause_after=pauses)
@@ -640,8 +639,8 @@ def cutting_mat_errors(device, mat: str, sheet_w: float, sheet_h: float) -> list
 def imported_mode_errors(imported, mode: str) -> list[str]:
     """Imported artwork defines explicit cut paths; cross-cuts cannot tile it."""
     if imported is not None and mode == "cross":
-        return ["mode='cross' cannot be used with imported artwork; "
-                "imported files define their own cut paths"]
+        return ["Cross-cut mode cannot be used with imported artwork. "
+                "Switch to rounded or square cuts."]
     return []
 
 

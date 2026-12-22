@@ -93,7 +93,7 @@ either frontend is partial.
 |---|---|---|
 | Page Setup: size, mat, registration marks | Page Setup is a tab of the dock in both frontends, reached from File → Page Setup… (Ctrl+F1); a blank design opens New Document, which sets up the same page; a Rotate objects with page tick box turns the design when the orientation differs from the one Page Setup opened with, ticked before or after the change (unticking turns it back) | ✅ |
 | Transform: move, rotate, scale, shear, mirror | Both edit numeric selection bounds, flips, and 9-point transform origin, and have Move By, Rotate By, Scale, Shear, and a draggable Center of Rotation (O) | ✅ |
-| Align and distribute | Arrange section of Properties (Qt) and Align and Space in Transform (GTK), to the selection or to the page | ✅ |
+| Align and distribute | Arrange section of Properties, to the selection or to the page | ✅ |
 | Arrange (front and back) | Object → Arrange | ✅ |
 | Group and ungroup | Both | ✅ |
 | Replicate | Both have rows and columns, Studio's presets (duplicate, mirror, row/column of 3 or 4, rotated copies), Fill Page, copies in a direction, and copies along a path; both show one method at a time and draw the copies dashed before they are made | ✅ |
@@ -129,7 +129,7 @@ either frontend is partial.
 | Import PDF (Designer edition) | Design opens, imports, or takes a dropped PDF page as vectors at true size (text as outlines, a page picker for several pages, through Poppler); a printed PDF opened in Send is checked for its registration marks | ✅ |
 | Import GSD / GST (ROBO Master) | — | ❌ |
 | Import Ai, EPS, and CDR (Business edition) | Ai files saved with PDF compatibility (Illustrator's default) and EPS files (through Ghostscript) import into Design and Send; no CDR | 🟡 |
-| Import embroidery files — PES, DST, EXP, JEF, XXX (Designer Plus) | — | ❌ |
+| Import embroidery files (PES, DST, EXP, JEF, XXX; Designer Plus) | — | ❌ |
 | Place an image (PNG, JPG, BMP, TIFF, GIF, WMF) | Place Image and drag-and-drop take PNG, JPEG, WebP, BMP, TIFF, and still GIF; no WMF, which Pillow reads only on Windows | 🟡 |
 | PixScan (file, scanner, multi-pass stitch, camera calibration) | Single-photo file import in both frontends (synthetic photos tested); no scanner import, multi-pass stitching, or camera calibration profiles | 🟡 |
 | Offline design library (folders, tags, search, backup) | File → Library in both: search by name, category, and tag, filter by category, Insert or Open, save the selection with tags, a Recycle Bin, and Back Up / Restore Backup archives; `cutline library` on the command line; no thumbnails | ✅ |

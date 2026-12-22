@@ -190,14 +190,12 @@ def common_layout_args(p, bundles=False):
     p.add_argument("--svg-page", type=int, metavar="N",
                    help="select a page in an Inkscape SVG (starting at 1)")
     p.add_argument("--kerf", action="append", default=[], metavar="[HOLDER:]MM",
-                   help="kerf to compensate cut shapes for, for both tool holders or for one as in 2:0.3; "
-                        "replaces the blade's and the document's. 0 is none")
+                   help="kerf width in mm (or HOLDER:MM, e.g. 2:0.3); overrides blade and document kerf; 0 disables")
     p.add_argument("--blade", action="append", default=[], metavar="[HOLDER:]BLADE",
-                   help="the blade in a tool holder, which brings the kerf saved for it: "
+                   help="blade type in a tool holder (selects saved kerf): "
                         + ", ".join(tooling.BLADE_TYPES))
     p.add_argument("--apply-kerf", nargs="?", type=float, const=DOCUMENT_KERF, default=None, metavar="MM",
-                   help="--kerf MM for both holders; with no width, a StencilCraft document's own kerf, "
-                        "even when the document does not apply it")
+                   help="apply kerf MM to both holders, or the document's saved kerf if omitted")
     p.add_argument("--kerf-join", choices=("miter", "round", "bevel"), help="corner join for the kerf")
     p.add_argument("--kerf-limit", type=float, metavar="N", help="miter corner limit for the kerf (default 4)")
     p.add_argument("--color", dest="color", metavar="COLOR",
@@ -210,9 +208,7 @@ def common_layout_args(p, bundles=False):
                    help="add divider lines in clear gaps between imported contours")
     p.add_argument("--skip", type=int, action="append", default=[],
                    metavar="N",
-                   help="leave card N uncut (0-based). Use it for the slot "
-                        "left empty so a card stops crowding a mark; repeat "
-                        "for more than one")
+                   help="leave card slot N uncut (0-based); repeat to skip multiple slots")
 
 
 def _pass_stage(value):
@@ -263,18 +259,18 @@ def media_handling_args(p, end_position="below", end_help="feed past the cut or 
 def start_shift_args(p):
     """Where a cut that scans no marks is put, for this run only."""
     p.add_argument("--start-offset", type=float, nargs=2, default=None, metavar=("RIGHT", "DOWN"),
-                   help="without a mark scan, start the cuts this many mm right and down of their usual place "
+                   help="shift unregistered cuts right and down in mm "
                         f"({graphtec.START_OFFSET_MM.low:g} to {graphtec.START_OFFSET_MM.high:g}; "
-                        "default: the Cut start offset saved in Send)")
+                        "default: Cut start offset saved in Send)")
     p.add_argument("--min-start-y", type=float, default=None, metavar="MM",
-                   help="without a mark scan, move the job down until its first cut starts at least this far "
-                        f"from the top ({graphtec.MIN_START_Y_MM.low:g} to {graphtec.MIN_START_Y_MM.high:g}; "
-                        "default: the Minimum start height saved in Send)")
+                   help="minimum top distance in mm for unregistered cuts "
+                        f"({graphtec.MIN_START_Y_MM.low:g} to {graphtec.MIN_START_Y_MM.high:g}; "
+                        "default: Minimum start height saved in Send)")
 
 
 def advanced_cut_args(p):
     p.add_argument("--holder", type=int, choices=(1, 2))
-    p.add_argument("--acceleration", type=int, choices=range(-1, 4), help="-1 uses the automatic TJ sequence")
+    p.add_argument("--acceleration", type=int, choices=range(-1, 4), help="acceleration 0-3, or -1 for automatic")
     p.add_argument("--blade-diameter-mm", type=float, choices=[i / 20 for i in range(47)], metavar="MM")
     p.add_argument("--line-segment-overcut", "--lift-head", dest="lift_head",
                    action=argparse.BooleanOptionalAction, default=None,
@@ -412,8 +408,8 @@ def holder_kerf(args, source, imported):
     notes = []
     zeroed = [holder for holder in (1, 2) if holder in typed and not out[holder].width_mm]
     if document is not None and zeroed:
-        notes.append(f"The document's kerf of {document[0]:g} mm is not applied"
-                     + (f" on Tool Holder {zeroed[0]}" if len(zeroed) == 1 else "") + ": a kerf of 0 was asked for.")
+        notes.append(f"Document kerf ({document[0]:g} mm) ignored"
+                     + (f" on Tool Holder {zeroed[0]}" if len(zeroed) == 1 else "") + ": kerf set to 0.")
     return out, notes
 
 
@@ -552,8 +548,8 @@ def build_from_args(args, matched=None, bundle_row=None) -> job_mod.Job:
     built = job_mod.build(**options)
     built.warnings.extend(kerf_notes)
     if overridden:
-        built.warnings.append(f"--layout-preset {selected} cuts against the marks its sheet prints, so "
-                              f"{', '.join(overridden)} {'was' if len(overridden) == 1 else 'were'} not used.")
+        built.warnings.append(f"--layout-preset {selected} uses its own printed marks; "
+                              f"ignored {', '.join(overridden)}.")
     return built
 
 
@@ -584,8 +580,8 @@ def cmd_template(args):
     for kind, path in written.items():
         say(f"{kind:6} {path}", style="bold green")
     if "proof" in written:
-        say("\nThe proof carries the registration marks for checking against "
-            "the printed sheet by eye. Do not send it to the cutter.",
+        say("\nThe proof includes registration marks for visual checking. "
+            "Do not send it to the cutter.",
             style="dim")
     if j.blocked:
         say("\nThe template was written, but this job would be refused:",
@@ -639,26 +635,20 @@ def cmd_layouts(args):
     say("'near' counts cards within a conservative 5 mm of a mark zone; "
         "it is not a required masking count.", style="dim")
     say(regmarks.MASK_GUIDANCE, style="dim")
-    say("\nA 3x3 nine-card sheet on Letter or A4 needs the 3.5 mm borderless "
-        "inset; at the\nstandard 10 mm inset the marks take the room and you "
-        "get eight.", style="dim")
+    say("\nA 3x3 nine-card sheet on Letter or A4 requires the 3.5 mm borderless "
+        "inset;\nthe standard 10 mm inset fits eight cards.", style="dim")
     if not args.all_sheets:
         others = [n for n, v in sorted(geometry.SHEETS.items())
                   if not v.stocked]
-        say(f"\nShowing only the sizes the stock comes in. "
-            f"{', '.join(others)} would also cut,\nbut ProxyJak is sold in "
-            f"Letter and A4, so a layout on anything else is advice\nabout "
-            f"paper you cannot buy. --all-sheets shows them anyway.",
+        say(f"\nShowing stocked sheet sizes only. Other supported sizes: "
+            f"{', '.join(others)}. Use --all-sheets to list all sizes.",
             style="dim")
 
-    say(f"\nThe sheet this workflow uses: "
-        f"{config.CARDS_PER_SHEET} cards, four across and two down, on "
-        f"Letter or A4\nturned landscape, marks at the standard 10 mm "
-        f"inset.", style="bold green")
-    say("Nine-up exists but needs a 3.5 mm inset and a portrait sheet, "
-        "which puts the\nmarks 3.5 mm from the paper edge with no room "
-        "for feed drift. Eight is not a\ncompromise here - it is the "
-        "layout.", style="dim")
+    say(f"\nDefault layout: "
+        f"{config.CARDS_PER_SHEET} cards (4x2), Letter or A4 landscape, "
+        f"10 mm mark inset.", style="bold green")
+    say("Nine-up requires a 3.5 mm inset on a portrait sheet, leaving less "
+        "margin for feed drift. Default is eight-up.", style="dim")
     say("\nPrint settings for it:  cutline print-settings", style="dim")
     return 0
 
@@ -733,7 +723,7 @@ def cmd_print_settings(args):
     worst = max(max(abs(a.x - b.x), abs(a.y - b.y))
                 for a, b in zip(scm.cards, pp.cards))
 
-    say(f"\nPrint layout for a {sheet_name} sheet this can cut",
+    say(f"\nPrint layout for {sheet_name}",
         style="bold")
     say(f"  {pp.count} cards, {pp.cols} across and {pp.rows} down, "
         f"landscape\n")
@@ -766,10 +756,8 @@ def cmd_print_settings(args):
     say(f"  cutline cut --layout-preset {layout_slug}")
     say(f"  Automatic arm length on {sheet_name}: {matched['mark_length_mm']:g} mm")
 
-    say(f"\nThese place every card within {worst:.3f} mm of where "
-        f"Silhouette Card Maker\nwould put it, which is the rounding "
-        f"difference between its integer-pixel\nlayout and a "
-        f"centered grid in floating point.", style="dim")
+    say(f"\nCard positions agree with Silhouette Card Maker within {worst:.3f} mm\n"
+        f"(integer-pixel vs. floating-point rounding).", style="dim")
 
     mk = regmarks.for_grid(pp, inset_mm=m["regInset"],
                            length_mm=matched['mark_length_mm'],
@@ -880,9 +868,8 @@ def cmd_check_sheet(args):
     say()
     for pr in problems:
         say(f"  {pr}", style="bold red")
-    say("\nThis measures where the ink is, not whether the sensor can read "
-        "it. A mark\nthat is gray, or printed over dark art, can pass here "
-        "and still be missed.", style="dim")
+    say("\nChecks mark position only, not sensor contrast. Gray marks or marks\n"
+        "over dark artwork can pass here and fail on the cutter.", style="dim")
     return 1
 
 
@@ -996,7 +983,7 @@ def _testcut(args, link, options):
             args.transport, device=ts.device, **options)
     except transport.TransportError as exc:
         say(f"\n{exc}", style="bold red")
-        fail("No way to reach the cutter. Use --dry-run.")
+        fail("Cannot connect to the cutter. Check the connection or pass --dry-run.")
     with tr as cutter:
         if cutter.can_read:
             state = cutter.status()
@@ -1055,19 +1042,15 @@ How to measure it, once per machine:
      + moves cuts right (X) and down (Y); - moves them left and up.
   4. cutline calibrate --x <dx> --y <dy>
 
-This corrects the fixed error between where the sensor says the marks are
-and where the tool actually lands. It is a property of the machine, so it is
-measured once and applied to every job afterwards. It is NOT a fix for a
-sheet that printed at the wrong scale - check that first, because no offset
-can correct it.""", style="dim")
+Corrects the fixed sensor-to-tool offset for this machine across all jobs.
+Offsets do not fix print scaling errors. Verify 100% print scale first.""", style="dim")
         say(MACHINE_STEPS, style="dim")
         return 0
     nx = dx if args.x is None else args.x
     ny = dy if args.y is None else args.y
     if max(abs(nx), abs(ny)) > 5.0:
-        warn(f"{nx:+g}, {ny:+g} mm is a very large correction. That is "
-             f"usually a sheet printed at the wrong scale, or marks that do "
-             f"not match the template, rather than a machine offset.")
+        warn(f"{nx:+g}, {ny:+g} mm is large for a machine offset. "
+             f"Check print scale and mark settings first.")
     path = config.save_cut_offset(nx, ny)
     say(f"Calibration set to {nx:+g}, {ny:+g} mm and saved to {path}",
         style="bold green")
@@ -1163,7 +1146,7 @@ def _send_calibration_job(args, plan, prompt):
                 args.transport, device=plan.device, **options)
         except transport.TransportError as exc:
             say(f"\n{exc}", style="bold red")
-            fail("No way to reach the cutter. Use --dry-run.")
+            fail("Cannot connect to the cutter. Check the connection or pass --dry-run.")
         with tr as cutter:
             errors = calibration.machine_errors(cutter.device, cutter.can_read)
             if errors:
@@ -1286,9 +1269,8 @@ def cmd_materials(args):
     varies = materials.varies_by_cutter(args.file)
     say(f"\nIdentical across every cutter class except: "
         f"{', '.join(varies) or 'none'}.", style="dim")
-    say("Nothing here is for 330 gsm black-core stock; Coverstock is the "
-        "heaviest paper\nSilhouette publishes a setting for, and this suite "
-        "prints on something heavier.", style="dim")
+    say("Coverstock is the heaviest paper in this table. "
+        "For heavier stock, start with Coverstock and run a test cut.", style="dim")
 
     if args.save:
         try:
@@ -1362,8 +1344,7 @@ def cmd_status(args):
         import usb.core  # noqa: F401
         say("  pyusb      available")
     except ImportError:
-        say("  pyusb      NOT installed - needed for a registration scan, "
-            "which has to read the cutter's reply", style="yellow")
+        say("  pyusb      not installed (required for registration scans)", style="yellow")
     lp = [p for p in (f"/dev/usb/lp{i}" for i in range(4))
           if pathlib.Path(p).exists()]
     say(f"  usblp      {', '.join(lp) if lp else 'no /dev/usb/lp* nodes'}")
@@ -1431,7 +1412,7 @@ def _cut(args, link, options):
             report, _ = matched.measure(row, j.marks, sheet_mod.DEFAULT_DPI)
             problems = report.problems(j.grid.sheet_w_mm, j.grid.sheet_h_mm)
             if problems:
-                fail('PDF registration check failed. Nothing was sent.\n' + '\n'.join(problems))
+                fail('PDF registration check failed; nothing was sent.\n' + '\n'.join(problems))
             say(f"Matched sheet {row['sheet']} with PDF front page {row['frontPage']}.")
             say(matched.mat_placement())
         else:
@@ -1445,7 +1426,7 @@ def _cut(args, link, options):
         say()
         for reason in j.blocked:
             say(f"  {reason}", style="bold red")
-        fail("The job does not check out. Nothing was sent.")
+        fail("Job blocked by the checks above. Nothing was sent.")
 
     if args.dump:
         path = pathlib.Path(args.dump)
@@ -1457,10 +1438,10 @@ def _cut(args, link, options):
         if j.warnings:
             # Never the all-clear when a warning stands (such as marks never cut-tested).
             count = len(j.warnings)
-            say(f"\nDry run: the checks pass with {count} warning{'s' if count > 1 else ''} above; read "
-                f"{'them' if count > 1 else 'it'} before cutting. Nothing sent.", style="bold yellow")
+            say(f"\nDry run: passed with {count} warning{'s' if count > 1 else ''} above. "
+                "Nothing sent.", style="bold yellow")
         else:
-            say("\nDry run: everything checks out, nothing sent.", style="bold")
+            say("\nDry run passed; nothing was sent.", style="bold")
         return 0
 
     known_tested = config.tested_presets()
@@ -1476,7 +1457,7 @@ def _cut(args, link, options):
             args.transport, device=j.device, **options)
     except transport.TransportError as exc:
         say(f"\n{exc}", style="bold red")
-        fail("No way to reach the cutter. Check the connection or use --dry-run.")
+        fail("Cannot connect to the cutter. Check the connection or pass --dry-run.")
 
     with connection as t:
         if args.transport in bluetooth.BLUETOOTH_MODES:
@@ -1494,7 +1475,7 @@ def _cut(args, link, options):
             say("\nPosition the cutter head over the first mark before starting the scan.")
         prompt = "Register and cut now?" if j.registration else "Cut now?"
         if not args.yes and not ask_yes(f"\n{prompt}", "n"):
-            say("Canceled. Nothing cut.")
+            say("Canceled; nothing was cut.")
             return 0
         say("\nRunning...", style="bold")
         plan = _plan(j)
@@ -1886,7 +1867,7 @@ def main(argv=None):
     mp.add_argument("--x", type=float, help="mm to move cuts right (negative moves left)")
     mp.add_argument("--y", type=float, help="mm to move cuts down (negative moves up)")
     mp.add_argument("--absolute", action="store_true",
-                   help="set the value outright, as Studio's ruler does, instead of adding to it")
+                   help="replace the stored offset with this value (matches Studio's ruler)")
     link_args(mp)
     mp = machine.add_parser("distance", help="store the measured distances between the test lines")
     mp.add_argument("--across", type=float, metavar="MM", help="measured from A to B")
@@ -1968,12 +1949,11 @@ def main(argv=None):
     c.add_argument("--dump", metavar="PATH",
                    help="also write the raw stream to a file")
     c.add_argument("--manual-registration", action="store_true",
-                   help="park the head on the first mark yourself (TB23) "
-                        "instead of an automatic search")
+                   help="position the tool head over the first mark manually before scanning")
     c.add_argument("--scan-offset", type=float, nargs=2, default=None, metavar=("RIGHT", "DOWN"),
-                   help="start the mark scan this many mm right and down of its usual place, for this cut "
+                   help="shift mark scan start right and down in mm for this cut "
                         f"({graphtec.SCAN_OFFSET_MM.low:g} to {graphtec.SCAN_OFFSET_MM.high:g}; "
-                        "default: the Scan start offset saved in Send)")
+                        "default: Scan start offset saved in Send)")
     c.add_argument("--no-registration", action="store_true",
                    help="cut without registering. Only for a blank sheet.")
     start_shift_args(c)

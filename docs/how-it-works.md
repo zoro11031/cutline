@@ -159,7 +159,7 @@ stage becomes one settings block in the grouped Send stream, so a sheet is
 registered once and any pause after a design layer occurs after its final
 stage. Path order and direction options apply within each stage. **Passes**
 stays the total count: earlier stages store their own pass counts and the
-final stage takes the remainder. Ordinary force, speed, and depth overrides
+final stage uses the remaining passes. Ordinary force, speed, and depth overrides
 apply to the final stage. Older two-stage presets expand to two stages.
 Per-stage AutoBlade depth is off by default behind **Allow different blade
 depths (advanced)**; when enabled, each stage can send its own depth only if
@@ -189,8 +189,8 @@ through the usual job checks and are cut with no Cutline offset applied.
 
 Cutline's own offset is the older, separate correction: a fixed shift added
 to every job on this computer. The verifier subtracts it again before
-measuring, and tests check that it moves the whole sheet rather than growing
-across it.
+measuring, and tests check that it shifts the whole sheet uniformly without
+scaling it.
 
 **Kerf** (2026-12-10) is a cut setting in Send: Kerf (mm) under Blade in Cut
 Settings, for each tool holder, and in More Cut Options a kerf saved for each
@@ -312,14 +312,14 @@ Linux or Windows' built-in USB Printing Support (`usbprint.sys`) on Windows.
 `PyUsbTransport` reuses an already active USB configuration before attempting
 `set_configuration()`, and wraps `LIBUSB_ERROR_NOT_SUPPORTED`
 (`NotImplementedError`) as a `TransportError` so multi-backend and automatic
-fallback work cleanly. `WinUsbPrintTransport` opens the `usbprint.sys` device
+fallback proceed to the next backend. `WinUsbPrintTransport` opens the `usbprint.sys` device
 exclusively with `FILE_FLAG_OVERLAPPED` and keeps a single overlapped
 `ReadFile` pending on a background thread so short read timeouts never cancel
 an in-flight USB IN transfer (following the Windows USBPRINT observations in
 `inkscape-silhouette` and Silhouette Studio's overlapped read/write design).
 Status codes outside `0`/`1`/`2` (such as `3` and `4`, seen after pause/cancel
-on Cameo 3 and Cameo 4) are preserved verbatim and stop movement rather than
-being treated as ready.
+on Cameo 3 and Cameo 4) are preserved verbatim to stop movement and are not
+treated as ready.
 
 **Bluetooth Classic** is how Studio talks to a Cameo 4: RFCOMM on channel 1,
 not Bluetooth LE (established 2026-11-21 from Studio's binaries and a live

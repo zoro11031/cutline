@@ -35,8 +35,8 @@ ADVICE = {
                "If the blade cannot reach through the stock, increase depth by one step.",
     "rough": "Reduce force on a fresh spot. High force can drag or tear laminate. "
              "Add a pass if needed, and check the blade for wear.",
-    "chipped": "The coating is weaker than the core. On a fresh spot, cut several passes with light Cut Settings A, "
-               "then switch to full Cut Settings B until the sample separates.",
+    "chipped": "The coating is weaker than the core. On a fresh spot, cut several passes with light Cut Settings B, "
+               "then switch to full Cut Settings A until the sample separates.",
     "fibers": "The coating is cut, and the bottom of the core still holds. Repeat one full pass here, "
               "or add a full pass on the next test. Trim remaining fibers with a hobby knife.",
     "skipped": "Wait for the cutter to stop, then power-cycle it to rehome. Confirm both rollers grip the mat "

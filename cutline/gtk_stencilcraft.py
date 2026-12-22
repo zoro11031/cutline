@@ -15,7 +15,7 @@ def import_design(design, path):
     try:
         project, added, notes = editor_model.import_design(design.project, path)
     except (OSError, ValueError) as error:
-        design.show_message(str(error), level="warning")
+        design.show_message(f"Could not import {path.name}: {error}", level="warning")
         return True
     design.history.commit(project)
     design.refresh_objects(added)

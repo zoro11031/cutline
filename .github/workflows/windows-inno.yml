@@ -13,7 +13,7 @@ on:
       - cutline/windows_update.py
 
 jobs:
-  native:
+  windows-native:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
@@ -27,7 +27,7 @@ jobs:
           if-no-files-found: error
 
   payload:
-    needs: native
+    needs: windows-native
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7

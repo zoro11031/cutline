@@ -333,7 +333,7 @@ or choose a material by name, use **Edit → Command Palette…** (Ctrl+Alt+K).
 
 ### The sheet preview
 
-The preview shows the sheet as it will be cut, with the arrow marking the
+The sheet as it will be cut is drawn in the preview, with the arrow marking the
 edge that goes into the cutter first. Use Ctrl+= and Ctrl+- to zoom, or
 **View → Send → Fit Preview** to fit the sheet.
 

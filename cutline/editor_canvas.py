@@ -514,7 +514,7 @@ class DesignCanvas(Gtk.DrawingArea):
         if len(editor.eraser_stroke) > 1:
             cr.save()
             cr.set_source_rgba(0.82, 0.13, 0.18, 0.30)
-            cr.set_line_width(editor.eraser_size.get_value())
+            cr.set_line_width(editor._from_unit(editor.eraser_size.get_value()))
             cr.set_line_cap(cairo.LINE_CAP_ROUND)
             cr.set_line_join(cairo.LINE_JOIN_ROUND)
             cr.move_to(*editor.eraser_stroke[0])
@@ -579,7 +579,12 @@ class DesignCanvas(Gtk.DrawingArea):
         moving = editor_model.bounds(draft.shapes[i] for i in drag.indices)
         others = [editor_model.bounds((shape,)) for i, shape in enumerate(draft.shapes)
                   if i not in drag.indices and editor_model.shown(draft, shape)]
-        snapped = canvas_hud.smart_snap_guides(moving, others, 0.05, page_size=(draft.width, draft.height))
+        guides = draft.guides if getattr(editor, 'show_guides', None) and editor.show_guides.get_active() else ()
+        snapped = canvas_hud.smart_snap_guides(
+            moving, others, 6.0 / max(scale, 1e-6),
+            page_size=(draft.width, draft.height),
+            guides=guides,
+        )
         if not snapped.vertical and not snapped.horizontal:
             return
         overshoot = 4.0 / scale

@@ -636,7 +636,7 @@ class TestEditorModel(unittest.TestCase):
                 editor_model.load_project(target)
             target.write_text(json.dumps(dict(version=3, page_mm=[279.4, 215.9], registration=None,
                                               mat='auto', objects=[shape], guides=[['h', 20.0]])))
-            with self.assertRaisesRegex(ValueError, 'version 5'):
+            with self.assertRaisesRegex(ValueError, 'does not support guides'):
                 editor_model.load_project(target)
             target.write_text(json.dumps(dict(version=5, page_mm=[279.4, 215.9], registration=None,
                                               mat='auto', objects=[dict(shape, layer='Crease')],

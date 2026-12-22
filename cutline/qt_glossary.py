@@ -107,7 +107,12 @@ class Glossary(QDialog):
         item = self.contents.currentItem()
         # Each group is headed by its path below the chosen part; with no part chosen, from the tab.
         start = len(item.data(0, PATH)) if item is not None else 0
-        parts = []
+        parts = [
+            "<style>"
+            "h2 { margin-top: 14px; margin-bottom: 6px; padding-bottom: 3px; border-bottom: 1px solid palette(mid); }"
+            "p { margin-top: 4px; margin-bottom: 10px; line-height: 1.35; }"
+            "</style>"
+        ]
         for path, entries in groups:
             parts.append(f"<h2>{escape(' › '.join(path[start:]) or path[-1])}</h2>")
             parts.extend(f"<p><b>{escape(term)}</b><br>{escape(text)}</p>" for term, text in entries)

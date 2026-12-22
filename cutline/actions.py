@@ -56,9 +56,69 @@ def staged_passes_button_label(stage_count: int) -> str:
     return f"Staged Passes ({stage_count} stages)…" if stage_count > 1 else "Staged Passes…"
 
 
-def staged_passes_note(stage_count: int, total_passes: int) -> str:
-    return (f"{stage_count} stages, {total_passes} passes total. "
-            "Force, speed, and blade depth here set the final stage.")
+EXCESS_STAGE_THRESHOLD = 3
+HEAD_STAGE_COUNT = 2
+
+
+def staged_passes_summary_title(total_passes: int, stage_count: int | None = None) -> str:
+    word = "pass" if total_passes == 1 else "passes"
+    if stage_count is not None:
+        return f"{stage_count} stages · {total_passes} {word}"
+    return f"Stages · {total_passes} {word}"
+
+
+def visible_stage_entries(stages, *, expanded: bool = False):
+    """Return (visible_indexed_stages, hidden_count) for the inline stage list."""
+    indexed = tuple(enumerate(stages))
+    if expanded or len(indexed) <= EXCESS_STAGE_THRESHOLD:
+        return indexed, 0
+    head = indexed[:HEAD_STAGE_COUNT]
+    tail = indexed[-1:]
+    hidden_count = len(indexed) - len(head) - len(tail)
+    return (*head, *tail), hidden_count
+
+
+def staged_passes_toggle_label(hidden_count: int) -> str:
+    if hidden_count > 0:
+        word = "stage" if hidden_count == 1 else "stages"
+        return f"▸ Show {hidden_count} more {word}"
+    return "▾ Show fewer stages"
+
+
+def stage_has_varying_depth(stages) -> bool:
+    return len({stage.depth for stage in stages}) > 1
+
+
+def format_stage_row(index: int, stage, *, show_depth: bool = False) -> tuple[str, str, str]:
+    """Return (stage number, settings summary, pass count) for one stage row."""
+    parts = [f"Force {stage.force}", f"Speed {stage.speed}"]
+    if show_depth:
+        parts.append("Manual" if stage.depth is None else f"Depth {stage.depth}")
+    word = "pass" if stage.passes == 1 else "passes"
+    return str(index), " · ".join(parts), f"{stage.passes} {word}"
+
+
+def format_stage_accessible_label(index: int, stage, *, show_depth: bool = False) -> str:
+    _number, settings, passes = format_stage_row(index, stage, show_depth=show_depth)
+    return f"Edit Stage {index}: {settings.replace(' · ', ', ')}, {passes}"
+
+
+def stage_range_warnings(stages, device, short_name: str) -> list[str]:
+    """Warn when any stage exceeds the selected cutter's pressure or speed range."""
+    warnings = []
+    if len(stages) <= 1:
+        stage = stages[0]
+        if stage.force > device.max_pressure:
+            warnings.append(f"Force {stage.force} exceeds {short_name} maximum ({device.max_pressure}); clamped when sent.")
+        if stage.speed > device.max_speed:
+            warnings.append(f"Speed {stage.speed} exceeds {short_name} maximum ({device.max_speed}); clamped when sent.")
+        return warnings
+    for index, stage in enumerate(stages, 1):
+        if stage.force > device.max_pressure:
+            warnings.append(f"Stage {index} force {stage.force} exceeds {short_name} maximum ({device.max_pressure}); clamped when sent.")
+        if stage.speed > device.max_speed:
+            warnings.append(f"Stage {index} speed {stage.speed} exceeds {short_name} maximum ({device.max_speed}); clamped when sent.")
+    return warnings
 
 
 def stage_note(count: int, total: int, force: int, speed: int,
@@ -71,12 +131,11 @@ def stage_note(count: int, total: int, force: int, speed: int,
     if not count:
         return "Every pass uses Force and Speed."
     if count >= total:
-        return f"Set Passes above {count} so at least one full pass follows the light ones."
+        return f"Set Passes above {count}."
     if (light_force, light_speed, light_depth) == (force, speed, depth):
         if depth is None:
-            return "The light passes match Force and Speed. Lower Light force or Light speed to make them lighter."
-        return ("The light passes match Force, Speed, and Blade depth. Lower Light force, Light speed, or "
-                "Light blade depth to make them lighter.")
+            return "Light passes match Force and Speed."
+        return "Light passes match Force, Speed, and Blade depth."
 
     def span(first, last, capital):
         word = "Pass" if first == last else "Passes"
@@ -146,7 +205,7 @@ def parse_assignment(value: str) -> Assignment:
     layer's overrides are."""
     key, separator, profile = value.partition("=")
     if not separator or not key.strip():
-        raise ValueError("Use --group 'GROUP=PRESET' or 'GROUP=2:PRESET', optionally ending '@force=7,passes=2'.")
+        raise ValueError("Use --group 'GROUP=PRESET' or 'GROUP=2:PRESET', with optional '@force=7,passes=2'.")
     name, at, extra = profile.rpartition("@")
     overrides = ()
     if at and "=" in extra:
@@ -192,7 +251,7 @@ def resolve(paths, mode, assignments, preset, current, device, holder_profiles=N
         if key in seen:
             raise ValueError(f"Cut group {key!r} is assigned more than once.")
         if key not in available:
-            raise ValueError(f"Cut group {item.key!r} is absent. Available groups are "
+            raise ValueError(f"Cut group {item.key!r} not found. Available: "
                              + ", ".join(available) + ".")
         seen.add(key)
         slot = next((slot for slot, label in HOLDER_SETTINGS.items() if label == item.preset), None)

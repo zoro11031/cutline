@@ -14,20 +14,21 @@ DEPTH_WARNING = ("Changing depth between passes is rarely needed and not yet ver
 
 
 class StagedPassesDialog(QDialog):
-    def __init__(self, parent, stages):
+    def __init__(self, parent, stages, focus=0):
         super().__init__(parent)
         self.settings_wheel = SettingsWheel(self)
         self.setWindowTitle("Staged Passes")
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self._final_depth = stages[-1].depth
+        self._saved_depths = None
         can_vary_depth = self._final_depth is not None
         has_different_depths = can_vary_depth and any(stage.depth != self._final_depth for stage in stages)
 
         layout = QVBoxLayout(self)
-        layout.addWidget(QLabel("Stages run from top to bottom. Set the pass count for each stage."))
+        layout.addWidget(QLabel("Stages run top to bottom."))
         if not can_vary_depth:
             manual_note = QLabel(
-                "Blade depth is manual for all stages. Set an AutoBlade depth in Cut Settings to enable per-stage depth."
+                "Blade depth is set manually on the cutter. Select an AutoBlade depth in Cut Settings to set depth per stage."
             )
             manual_note.setWordWrap(True)
             layout.addWidget(manual_note)
@@ -47,6 +48,11 @@ class StagedPassesDialog(QDialog):
         self.depth_warning.setVisible(has_different_depths)
         layout.addWidget(self.depth_warning)
 
+        self.unified_depth_note = styled_label("", "caption")
+        self.unified_depth_note.setWordWrap(True)
+        self.unified_depth_note.setVisible(False)
+        layout.addWidget(self.unified_depth_note)
+
         actions = QHBoxLayout()
         self.add_stage = button("Add stage", self._add, role="secondary")
         self.add_stage.setAutoDefault(False)
@@ -63,7 +69,7 @@ class StagedPassesDialog(QDialog):
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
 
-        self._show_stages(stages, 0)
+        self._show_stages(stages, max(0, min(focus, len(stages) - 1)))
         # Leave space for both a scrollbar and two-digit stage numbers.
         width = self.scroll.widget().sizeHint().width() + self.scroll.verticalScrollBar().sizeHint().width()
         self.scroll.setMinimumWidth(width + self.fontMetrics().height())
@@ -147,12 +153,23 @@ class StagedPassesDialog(QDialog):
         for row in self.rows:
             row["depth"].setVisible(show)
         self.depth_warning.setVisible(show)
+        if not show and self._final_depth is not None and self.rows:
+            final_depth = self.rows[-1]["depth"].value()
+            self.unified_depth_note.setText(f"All stages use Stage {len(self.rows)} depth ({final_depth}).")
+            self.unified_depth_note.setVisible(True)
+        else:
+            self.unified_depth_note.setVisible(False)
 
     def _toggle_depths(self, checked):
-        if not checked and self._final_depth is not None and self.rows:
-            final_depth = self.rows[-1]["depth"].value()
-            for row in self.rows:
-                row["depth"].setValue(final_depth)
+        if self._final_depth is not None and self.rows:
+            if not checked:
+                self._saved_depths = [row["depth"].value() for row in self.rows]
+                final_depth = self.rows[-1]["depth"].value()
+                for row in self.rows:
+                    row["depth"].setValue(final_depth)
+            elif self._saved_depths is not None and len(self._saved_depths) == len(self.rows):
+                for row, depth in zip(self.rows, self._saved_depths):
+                    row["depth"].setValue(depth)
         self._apply_depth_visibility()
         if checked and self.scroll.widget() is not None:
             width = self.scroll.widget().sizeHint().width() + self.scroll.verticalScrollBar().sizeHint().width()
