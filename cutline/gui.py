@@ -52,7 +52,7 @@ from .desktop_help import (BLADE_VALUE_TEXT, CALIBRATE, CONTROL_HELP, CUT_PROBLE
                            DIAL_IN, MACHINE_CALIBRATION, OPEN_SHEET, QUIT_BUSY, REGISTRATION_PROBLEM,
                            TOOL_PATH_HELP, WEED_VISIBILITY_HELP, AFTER_CUTTING, GROUP_HELP, GLOSSARY_TITLE,
                            CONNECTION_HELP)
-from .editor_canvas import DesignCanvas, draw_feed_arrow  # noqa: E402
+from .editor_canvas import DesignCanvas, draw_feed_arrow, draw_mat_ticks  # noqa: E402
 from .gtk_controls import (choose_inkscape_page, disclosure, menu_item, protect_settings_wheel, save_file, workspace_header,  # noqa: E402
                            workspace_tools, zoom_controls)
 from .holder_settings import HolderSettings, KerfState, for_holder  # noqa: E402
@@ -886,6 +886,7 @@ class Preview(Gtk.DrawingArea):
         cr.set_line_width(hair)
         cr.rectangle(0, 0, W, H)
         cr.stroke()
+        draw_mat_ticks(cr, W, H, (0.6, 0.6, 0.62, 1.0), (0.6, 0.6, 0.62, 140 / 255), hair=hair)
         self.draw_orientation(cr, W, scale)
         if j is None:
             return
