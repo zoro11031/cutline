@@ -5401,7 +5401,8 @@ class Window(Adw.ApplicationWindow):
                         errors = machine_calibration.machine_errors(cutter.device, cutter.can_read)
                         if errors:
                             raise ValueError(errors[0])
-                        sent = transport.run_when_ready(cutter, plan.steps)
+                        # Keep the link open until the cut ends, as other cuts do.
+                        sent = transport.run_when_ready(cutter, plan.steps, wait_done=True)
                     self._idle(self.toast, f"{success}: {sent:,} bytes")
                 except Exception as exc:          # noqa: BLE001
                     self._idle(self.toast, f"Send failed: {exc}")
@@ -5627,7 +5628,7 @@ class Window(Adw.ApplicationWindow):
         def work():
             try:
                 with cutters.open_link(connection, ts.device) as tr:
-                    sent = transport.run_when_ready(tr, ts.steps)
+                    sent = transport.run_when_ready(tr, ts.steps, wait_done=True)
                 self._idle(self.toast, f"Test cut sent: {sent:,} bytes")
             except Exception as exc:              # noqa: BLE001
                 _log.exception("Send failed: %s", exc)
