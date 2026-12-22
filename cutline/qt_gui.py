@@ -1960,7 +1960,7 @@ class Window(QMainWindow):
         prompt = f"{MACHINE_CALIBRATION[f'{kind}_prompt']}\n\n{machine_calibration.cut_summary(plan)}"
         if self.confirm(MACHINE_CALIBRATION[f"{kind}_title"], prompt, confirm_label="Cut", destructive=True):
             if not self.busy and self.connection() == connection:
-                self.send_steps(plan.device, connection, plan.steps, success, test=True)
+                self.send_steps(plan.device, connection, plan.steps, success, wait_done=True)
             else:
                 self.calibration_message("The cutter connection changed. Try again.")
 
@@ -3780,7 +3780,7 @@ class Window(QMainWindow):
         self.message("Scan details copied.")
 
     def send_steps(self, device, connection, steps, success, *, on_registration_failure=None,
-                   on_success=None, test=False, wait_done=False, controllable=False):
+                   on_success=None, wait_done=False, controllable=False):
         refusal = cutters.usb_refusal(connection, device, self.cutter_model.currentData())
         if refusal:
             self.release_job()
@@ -4183,7 +4183,7 @@ class Window(QMainWindow):
             f"{label} · {description}" for label, description in samples.map_rows())
         if self.confirm("Cut Test Samples?", prompt, confirm_label="Cut Test Samples", destructive=True):
             if not self.busy and self.connection() == connection and self.job is current:
-                self.send_steps(device, connection, samples.steps, "Test cut sent.", test=True)
+                self.send_steps(device, connection, samples.steps, "Test cut sent.", wait_done=True)
             else:
                 self.message("The settings or cutter connection changed. Review the test cut again.")
 
