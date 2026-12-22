@@ -119,10 +119,12 @@ feature.
 
 ## Thanks
 
-Thanks to Alan Cha for the card layouts and cutting guides, and to the
-Discord community for sharing what works.
+Thanks to Alan Cha for the card layouts and cutting guides, to the Discord
+community for sharing what works, and to StencilCraft for the `.stencilcraft`
+file format compatibility and design and layout references.
 [Silhouette Card Maker](https://alan-cha.github.io/silhouette-card-maker/) ·
-[Silhouette Card Makers Discord](https://discord.gg/jhsKmAgbXc)
+[Silhouette Card Makers Discord](https://discord.gg/jhsKmAgbXc) ·
+[StencilCraft](https://github.com/storytold/stencilcraft)
 
 Cutline is an independent project, unaffiliated with Silhouette America.
 It's licensed under the [MIT License](LICENSE).
