@@ -57,8 +57,10 @@ changes. Each release is built and checked by hand:
    `Cutline-<version>-Windows-x86_64-Setup.exe` attached:
    `gh release create fork-v<version> --repo zoro11031/cutline --prerelease
    --latest=false --target <commit on that branch> --title "Cutline <version>
-   alpha (CircuitBoardGames fork)" <installer>`. Never use a `v<version>` tag:
-   it starts upstream's own release workflow. The updater skips drafts.
+   alpha (CircuitBoardGames fork)" --notes-file <notes> <installer>`. Never
+   use a `v<version>` tag: it starts upstream's own release workflow. The
+   updater skips drafts and any tag that is not exactly `fork-v` and three
+   numbers. It reads the newest 100 releases on the page, upstream's included.
 
 The installer is not code-signed, so SmartScreen warns about an unknown
 publisher until signing is set up.

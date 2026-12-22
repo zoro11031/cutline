@@ -106,7 +106,8 @@ Cameo 4, then added general design tools.
    Windows 11) from
    [GitHub Releases](https://github.com/zoro11031/cutline/releases). This
    fork's builds are the prereleases tagged `fork-v…`; the others are
-   upstream's, as are the Linux AppImage, Flatpak, and Fedora RPM.
+   upstream's, as are the Linux AppImage, Flatpak, and Fedora RPM. This
+   fork's 0.5.0 and 0.5.1 cannot update themselves: run a newer installer once.
    The installer is not code-signed, so Windows SmartScreen may say "Windows
    protected your PC": choose **More info**, then **Run anyway**.
 2. On Linux, choose **Help → USB Access…** to grant USB access to the cutter

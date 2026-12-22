@@ -45,7 +45,7 @@ class UpdateDialog(QDialog):
         self.cache = config.CONFIG_DIR / "updates"
 
     def open_releases(self):
-        QDesktopServices.openUrl(QUrl(windows_update.RELEASES))
+        QDesktopServices.openUrl(QUrl(self.update_release.notes if self.update_release else windows_update.OURS))
 
     def reject(self):
         if self.running:

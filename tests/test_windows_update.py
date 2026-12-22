@@ -20,12 +20,16 @@ class WindowsUpdateTests(unittest.TestCase):
                     dict(name=f"Cutline-{tag.split('v')[-1]}-Windows-x86_64-Setup.exe", size=1, digest="sha256:" + "0" * 64)])
                 for tag in tags]).encode())
         for tags, expected in ((("v0.11.0", "v0.10.0"), None),
-                               (("v0.11.0", "fork-v0.9.0", "fork-v0.10.0", "fork-v0.12.0"), "0.10.0")):
-            with self.subTest(tags=tags), patch.object(updater, "request", return_value=listing(*tags)):
+                               # a mistyped tag of ours is passed over, not an error for every installed copy
+                               (("v0.11.0", "fork-v0.13.0-alpha", "fork-v0.9.0", "fork-v0.10.0", "fork-v0.12.0"),
+                                "0.10.0")):
+            with self.subTest(tags=tags), patch.object(updater, "request", return_value=listing(*tags)) as asked:
                 found = updater.check("0.8.0")
+                asked.assert_called_once_with("https://api.github.com/repos/zoro11031/cutline/releases?per_page=100")
                 self.assertEqual(found and found.version, expected)
         self.assertEqual(found.url, "https://github.com/zoro11031/cutline/releases/download/fork-v0.10.0/"
                                     "Cutline-0.10.0-Windows-x86_64-Setup.exe")
+        self.assertEqual(found.notes, "https://github.com/zoro11031/cutline/releases/tag/fork-v0.10.0")
 
     payload = b"installer bytes"
     name = "Cutline-0.10.0-Windows-x86_64-Setup.exe"
