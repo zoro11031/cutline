@@ -9,12 +9,15 @@ job's own user, so that user's processes are the whole subject, and a name says 
 import os
 import re
 import subprocess
+import unittest
 from pathlib import Path
 
 import pytest
 import yaml
 
-ROOT = next(p for p in Path(__file__).resolve().parents if (p / ".forgejo" / "workflows").is_dir())
+ROOT = next((p for p in Path(__file__).resolve().parents if (p / ".forgejo" / "workflows").is_dir()), None)
+if ROOT is None:   # the GitHub branch leaves the forge's CI files out
+    raise unittest.SkipTest("this copy has no .forgejo/workflows")
 WORKFLOWS = sorted((ROOT / ".forgejo" / "workflows").glob("*.yml"))
 OWN = '-u "$(id -u)"'
 

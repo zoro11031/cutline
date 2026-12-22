@@ -7,12 +7,15 @@ a newline. They reach the shell through env: instead. Same fix as the Forge-Tool
 import json
 import os
 import subprocess
+import unittest
 from pathlib import Path
 
 import pytest
 import yaml
 
-ROOT = next(p for p in Path(__file__).resolve().parents if (p / ".forgejo" / "workflows").is_dir())
+ROOT = next((p for p in Path(__file__).resolve().parents if (p / ".forgejo" / "workflows").is_dir()), None)
+if ROOT is None:   # the GitHub branch leaves the forge's CI files out
+    raise unittest.SkipTest("this copy has no .forgejo/workflows")
 WORKFLOW = ROOT / ".forgejo" / "workflows" / "python.yml"
 
 

@@ -9,12 +9,15 @@ The workflows are parsed, so a quoted or flow-style step is read as the runner r
 of another repository with no `ref:` is reported too: it follows a branch, the most movable of all.
 """
 import re
+import unittest
 from pathlib import Path
 
 import pytest
 import yaml
 
-ROOT = next(p for p in Path(__file__).resolve().parents if (p / ".forgejo" / "workflows").is_dir())
+ROOT = next((p for p in Path(__file__).resolve().parents if (p / ".forgejo" / "workflows").is_dir()), None)
+if ROOT is None:   # the GitHub branch leaves the forge's CI files out
+    raise unittest.SkipTest("this copy has no .forgejo/workflows")
 WORKFLOWS = sorted((ROOT / ".forgejo" / "workflows").glob("*.yml"))
 COMMIT = re.compile(r"[0-9a-f]{40}")
 
