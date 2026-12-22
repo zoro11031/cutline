@@ -1,4 +1,4 @@
-"""ClaudeCode#3118 (deepsec): the CI log shows this job's own processes by name, not every process on the host.
+"""deepsec: the CI log shows this job's own processes by name, not every process on the host.
 
 The runner is a host executor on a machine other users work on, and a job's log can be read by the
 author of the PR that ran it. The step that looks for processes a test left behind ran
@@ -51,21 +51,25 @@ def test_no_workflow_lists_other_users_processes_or_any_command_line():
     assert [(p.name, c, wide(c)) for p in WORKFLOWS for c in ps_calls(p.read_text()) if wide(c)] == []
 
 
-def test_the_listing_it_runs_holds_only_this_users_processes():
-    """Run the call itself: every pid it prints belongs to whoever ran it."""
-    (call,) = {c for p in WORKFLOWS for c in ps_calls(p.read_text()) if "etimes" in c}  # not the Xvfb reaper's: it prints nothing
-    out = subprocess.run(["sh", "-c", call], capture_output=True, text=True, timeout=30)
-    assert out.returncode == 0, out.stderr
-    rows = out.stdout.splitlines()
-    assert rows[0].split()[:2] == ["PID", "PPID"] and len(rows) > 1
-    assert len(rows[0].split()) == 5, "pid, ppid, age, state and a name: no column for arguments"
-    owners = set()
-    for row in rows[1:]:
-        try:
-            owners.add(os.stat(f"/proc/{row.split()[0]}").st_uid)
-        except FileNotFoundError:
-            pass  # it ended between the listing and this read
-    assert owners == {os.getuid()}
+def test_every_listing_it_runs_holds_only_this_users_processes():
+    """Run each call itself: every pid it prints belongs to whoever ran it."""
+    calls = {c for p in WORKFLOWS for c in ps_calls(p.read_text())}
+    assert len(calls) == 2, "the Xvfb reaper's, which prints no header, and the survivors step's"
+    for call in calls:
+        out = subprocess.run(["sh", "-c", call], capture_output=True, text=True, timeout=30)
+        assert out.returncode == 0, out.stderr
+        rows = out.stdout.splitlines()
+        if "etimes" in call:
+            header = rows.pop(0).split()
+            assert header[:2] == ["PID", "PPID"] and len(header) == 5, "pid, ppid, age, state and a name: no arguments"
+        assert rows, call
+        owners = set()
+        for row in rows:
+            try:
+                owners.add(os.stat(f"/proc/{row.split()[0]}").st_uid)
+            except FileNotFoundError:
+                pass  # it ended between the listing and this read
+        assert owners == {os.getuid()}, call
 
 
 @pytest.mark.parametrize("call, why", [
