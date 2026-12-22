@@ -173,6 +173,14 @@ def capture_all():
         win.toolpath_bar.position.setValue(690)
         _save(app, win, "tool-path.png")
 
+        # 8. New Design, as it first opens.
+        win = _window()
+        with mock.patch.object(win, "message", side_effect=RuntimeError):
+            win.open_design()
+        dialog = win.design.new_project()
+        _save(app, dialog, "new-design.png")
+        dialog.close()
+
 
 if __name__ == "__main__":
     capture_all()

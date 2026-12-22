@@ -117,7 +117,7 @@ and multi-pass cutting. One Cameo 3 owner reported a registered Print & Cut over
 USB (2026-12-10). Other Silhouette models are untested on hardware. Some
 Silhouette Studio features, such as text warp, rhinestones, and emboss, are
 missing. See the [Silhouette Studio parity chart](docs/studio-parity.md)
-(75.0% as of 2026-12-10) for the status of each feature.
+(75.5% as of 2026-12-22) for the status of each feature.
 
 ## Thanks
 
