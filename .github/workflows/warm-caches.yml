@@ -42,10 +42,29 @@ jobs:
           SCC_FLATPAK_DEPS_CACHE: ${{ github.workspace }}/out/flatpak-deps
         run: sh packaging/build-flatpak.sh
 
+  windows-native:
+    # The packaging script below needs the DLL; only its downloads are kept.
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build cutline_core.dll
+        shell: pwsh
+        run: cargo build --release --manifest-path rust/cutline_core/Cargo.toml
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-native-dll
+          path: rust/cutline_core/target/release/cutline_core.dll
+          if-no-files-found: error
+
   windows:
+    needs: windows-native
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: windows-native-dll
+          path: cutline
       - id: cache
         uses: actions/cache@v4
         with:
