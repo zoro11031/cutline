@@ -3637,6 +3637,7 @@ class TestDesignWorkspace(unittest.TestCase):
         win.present()
         win.r_passes.set_value(2)
         win.r_depth.set_value(6)
+        self.assertFalse(win.staged_passes_button.has_css_class("staged-passes-active"))
         win.staged_passes_button.emit("clicked")
         dialog = win.get_visible_dialog()
         # Default-off advanced depth toggle hides per-stage depths and warning.
@@ -3675,6 +3676,7 @@ class TestDesignWorkspace(unittest.TestCase):
 
         self.assertEqual(cuts(), [(23, 9, 6, 1), (9, 4, 6, 2), (15, 6, 6, 3)])
         self.assertEqual(win.r_passes.get_value(), 6)
+        self.assertTrue(win.staged_passes_button.has_css_class("staged-passes-active"))
         self.assertTrue(win.staged_passes_note.get_visible())
 
         # Ordinary controls edit the final stage, and Passes adjusts the final stage count.

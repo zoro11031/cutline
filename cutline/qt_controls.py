@@ -466,6 +466,11 @@ QPushButton[role="secondary"]:hover, QPushButton[role="secondary"]:focus {
     background: @hover_surface;
     border-color: @accent;
 }
+QPushButton[role="secondary"][active="true"] {
+    background: @design_selection;
+    border-color: @accent;
+    font-weight: 600;
+}
 QPushButton[role="secondary"]:pressed { padding-top: 7px; padding-bottom: 5px; }
 QPushButton[role="secondary"]:disabled {
     background: @disabled_button;

@@ -2540,9 +2540,15 @@ class Window(QMainWindow):
             _show_row(self.cut_form, self.blade[key], not self.tuning)
         self.cut_form.setRowVisible(self.staged_passes_btn, not self.tuning)
         staged = bool(self.pass_stages) and not self.tuning
+        stage_count = len(self.pass_stages) + 1 if staged else 1
+        self.staged_passes_btn.setText(actions.staged_passes_button_label(stage_count))
+        if bool(self.staged_passes_btn.property("active")) != staged:
+            self.staged_passes_btn.setProperty("active", staged)
+            self.staged_passes_btn.style().unpolish(self.staged_passes_btn)
+            self.staged_passes_btn.style().polish(self.staged_passes_btn)
         self.cut_form.setRowVisible(self.staged_passes_note, staged)
         if staged:
-            self.staged_passes_note.setText(actions.staged_passes_note(len(self.pass_stages) + 1,
+            self.staged_passes_note.setText(actions.staged_passes_note(stage_count,
                                                                       self.blade["passes"].value()))
 
     def rebuild(self):

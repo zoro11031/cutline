@@ -52,6 +52,10 @@ def describe_overrides(overrides) -> str:
                      for field, value in overrides)
 
 
+def staged_passes_button_label(stage_count: int) -> str:
+    return f"Staged Passes ({stage_count} stages)…" if stage_count > 1 else "Staged Passes…"
+
+
 def staged_passes_note(stage_count: int, total_passes: int) -> str:
     return (f"{stage_count} stages, {total_passes} passes total. "
             "Force, speed, and blade depth here set the final stage.")

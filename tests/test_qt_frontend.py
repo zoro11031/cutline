@@ -1591,6 +1591,7 @@ class TestQtFrontend(unittest.TestCase):
         window.tabs.setCurrentIndex(window.tab("Send"))
         self.assertFalse(window.send_advanced.disclosure.isChecked(), "no need to open Advanced Options")
         self.assertTrue(window.staged_passes_btn.isVisibleTo(window))
+        self.assertFalse(bool(window.staged_passes_btn.property("active")))
         self.assertFalse(window.staged_passes_note.isVisibleTo(window))
 
         blade["passes"].setValue(2)
@@ -1621,6 +1622,7 @@ class TestQtFrontend(unittest.TestCase):
 
         self.assertEqual(cuts(), [(23, 9, 6, 1), (9, 4, 6, 2), (15, 6, 6, 3)])
         self.assertEqual(blade["passes"].value(), 6)
+        self.assertTrue(bool(window.staged_passes_btn.property("active")))
         self.assertTrue(window.staged_passes_note.isVisibleTo(window))
 
         # Ordinary controls edit the final stage, and Passes adjusts the final stage count.

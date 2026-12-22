@@ -185,6 +185,12 @@ _CUT_SETTINGS_CSS = """
     border-bottom: 2px solid @cutline_accent;
     background: alpha(@cutline_accent, 0.08);
 }
+button.staged-passes-active {
+    background-image: none;
+    background-color: alpha(@cutline_accent, 0.14);
+    border-color: @cutline_accent;
+    font-weight: 600;
+}
 """
 
 
@@ -3015,12 +3021,19 @@ class Window(Adw.ApplicationWindow):
         self.r_holder.set_sensitive(device.two_tools)
         self.r_depth.set_sensitive(device.autoblade and (not device.two_tools or self.r_holder.get_value() == 1)
                                    and not self.tool_selection.manual_depth)
-        self.staged_passes_note.set_visible(bool(self.pass_stages))
-        if self.pass_stages:
+        staged = bool(self.pass_stages)
+        stage_count = len(self.pass_stages) + 1 if staged else 1
+        self.staged_passes_button.set_label(actions.staged_passes_button_label(stage_count))
+        if staged:
+            self.staged_passes_button.add_css_class("staged-passes-active")
+        else:
+            self.staged_passes_button.remove_css_class("staged-passes-active")
+        self.staged_passes_note.set_visible(staged)
+        if staged:
             if self._sends_blade_depth():
                 self.pass_stages = graphtec.stage_depths(self.pass_stages, self.r_depth.get_value_as_int())
             self.staged_passes_note.set_label(actions.staged_passes_note(
-                len(self.pass_stages) + 1, self.r_passes.get_value_as_int()))
+                stage_count, self.r_passes.get_value_as_int()))
         self.r_acceleration.set_sensitive(device.detects_tools)
         self.r_lift.set_sensitive(device.cameo3_on)
         corner_capable = device.cameo3_on and self.r_diameter.get_value() > 0
