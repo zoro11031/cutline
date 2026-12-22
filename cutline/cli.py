@@ -681,10 +681,8 @@ def cmd_presets(args):
         return 0
     if len(args.name) > 1:
         fail("Name one preset, or use --export to write several to a file.")
-    args.name = args.name[0] if args.name else None
-    all_p = presets.all_presets(cutter)
     if args.name:
-        p = presets.get(args.name)
+        p = presets.get(args.name[0], cutter)
         say(f"\n{p.name}", style="bold")
         say(f"  {p.description}")
         say(f"  origin: {p.origin}")
@@ -693,6 +691,7 @@ def cmd_presets(args):
         if p.note:
             say(f"\n  {p.note}")
         return 0
+    all_p = presets.all_presets(cutter)
     say("\nBlade presets:", style="bold")
     for name in sorted(all_p):
         p = all_p[name]
