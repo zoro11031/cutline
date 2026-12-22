@@ -2011,6 +2011,14 @@ class TestPresetFileImport(unittest.TestCase):
         self.assertTrue(saved.note.startswith(preset_files.IMPORT_NOTE))
         self.assertEqual(saved.cut_settings(), self.claimed.cut_settings())
 
+    def test_cli_shows_the_saved_material_for_the_selected_cutter(self):
+        from cutline import cli, presets
+        # On a cutter with a factory Cardstock, the saved copy is Cardstock · Personal.
+        presets.save(dataclasses.replace(self.claimed, name="Cardstock"))
+        with mock.patch.object(cli, "say") as say:
+            cli.main(["presets", "--cutter", "Silhouette Curio 2", "Cardstock"])
+        self.assertIn(mock.call("  Settings you saved."), say.call_args_list)
+
     def test_import_cannot_replace_a_factory_edit_or_inherit_a_tested_name(self):
         from cutline import config, preset_files, presets
         factory = presets.get("Cardstock")
