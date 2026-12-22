@@ -3659,6 +3659,27 @@ class TestQtDesignEditor(unittest.TestCase):
         self.addCleanup(design.deleteLater)
         return design
 
+    def test_the_command_palette_opens_and_runs_its_commands(self):
+        from cutline import qt_design
+
+        called = []
+        with mock.patch.multiple(qt_design.Design, **{
+                name: (lambda _self, name=name: called.append(name))
+                for name in ("new_project", "open_project", "import_art")}):
+            design = self.editor()
+            with mock.patch.object(qt_gui.QDialog, "exec"):
+                dialog = design.open_command_palette()
+            self.addCleanup(dialog.deleteLater)
+            commands = {command.label: command.callback for command in design.palette_commands()}
+            for label in ("New Design", "Open…", "Import…"):
+                commands[label]()
+        self.assertEqual(called, ["new_project", "open_project", "import_art"])
+        shown = design.show_mat.isChecked()
+        commands["Page Focus"]()
+        self.assertIs(design.show_mat.isChecked(), not shown)
+        commands["Page Focus"]()
+        self.assertIs(design.show_mat.isChecked(), shown)
+
     def test_a_click_passes_through_objects_on_a_hidden_layer(self):
         from PySide6.QtCore import QPointF
 
