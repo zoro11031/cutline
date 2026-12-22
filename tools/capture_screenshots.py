@@ -44,7 +44,17 @@ def _window():
 
 def _save(app, widget, name):
     app.processEvents()
-    widget.grab().save(str(SCREENSHOTS_DIR / name))
+    top = widget.window()
+    if top is widget:
+        top.grab().save(str(SCREENSHOTS_DIR / name))
+    else:
+        from PySide6.QtCore import QRect
+        from PySide6.QtGui import QImage
+        top_left = widget.mapTo(top, QPoint(0, 0))
+        area = QRect(top_left.x(), top_left.y(),
+                     widget.width(), widget.height()).intersected(top.rect())
+        img = top.grab(area).toImage().convertToFormat(QImage.Format.Format_RGB888)
+        img.save(str(SCREENSHOTS_DIR / name))
     print(f"Captured screenshots/{name}")
 
 
@@ -118,10 +128,15 @@ def capture_all():
 
         # 5. Lighter first passes, shown in the Cut Settings panel.
         win = _window()
+        win.resize(SIZE[0], 920)
         win.tabs.setCurrentIndex(win.tab("Send"))
         win.stage_toggle.setChecked(True)
         win.blade["light_force"].setValue(15)
-        _save(app, win.staged_form.parentWidget(), "lighter-first-passes.png")
+        scroll = win.tabs.widget(win.tab("Send"))
+        app.processEvents()
+        panel = win.staged_form.parentWidget()
+        scroll.verticalScrollBar().setValue(panel.mapTo(scroll.widget(), QPoint()).y())
+        _save(app, panel, "lighter-first-passes.png")
 
         # 6. Design's Layers list: the cards' outlines and an inner kiss cut, each layer with its material.
         win = _window()

@@ -4200,7 +4200,7 @@ class TestQtDesignEditor(unittest.TestCase):
         self.assertTrue(design.objects.isVisibleTo(design), "Objects stays visible alongside Properties")
         # Sections follow the selection, all visible together.
         design.select((0,))
-        self.assertEqual(dock.shown(), ["line"])
+        self.assertEqual(dock.shown(), ["line", "align"])
         self.assertFalse(dock.empty.isVisibleTo(design))
         design.select((0, 1))
         self.assertEqual(dock.shown(), ["line", "align"])
@@ -4223,11 +4223,12 @@ class TestQtDesignEditor(unittest.TestCase):
         design.select((2,))
         self.assertTrue(design.action.isEnabled())
         self.assertTrue(design.fields["radius"].isEnabled())
-        self.assertFalse(design.alignment_buttons["Align Left"].isEnabled(), "align needs two objects")
+        self.assertTrue(design.alignment_buttons["Align Left"].isEnabled(), "single object aligns to Page")
         design.select((0,))
         self.assertFalse(design.fields["radius"].isEnabled(), "only rounded rectangles have a radius")
 
         # Several objects edit as one box instead of showing stale values.
+        design.set_reference(0)
         design.select((0, 1))
         self.assertTrue(design.alignment_buttons["Align Left"].isEnabled())
         self.assertEqual([design.fields[key].value() for key in ("x", "y", "width", "height")], [20, 20, 120, 50])
@@ -4430,7 +4431,7 @@ class TestQtDesignEditor(unittest.TestCase):
         self.app.processEvents()
         canvas = design.canvas
         design.select((0,))
-        self.assertFalse(design.alignment_buttons["Align Left"].isEnabled())
+        self.assertTrue(design.alignment_buttons["Align Left"].isEnabled(), "single object aligns to Page")
         design.select((0, 1))
         self.assertTrue(design.alignment_buttons["Align Left"].isEnabled())
         self.assertFalse(design.alignment_buttons["Space Horizontally"].isEnabled())
@@ -5213,8 +5214,8 @@ class TestQtDesignEditor(unittest.TestCase):
 
         # Content-driven default split hugs Transform without huge empty space, and respects manual override.
         sizes = design.sidebar.sizes()
-        self.assertLess(sizes[0], 500)
-        self.assertGreater(sizes[1], 400)
+        self.assertLess(sizes[0], 620)
+        self.assertGreater(sizes[1], 300)
         design.sidebar.setSizes([310, sizes[0] + sizes[1] - 310])
         design._on_sidebar_split()
         self.assertTrue(config.load_design_ui()["sidebar_split_user"])

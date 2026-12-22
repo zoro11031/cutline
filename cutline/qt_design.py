@@ -419,7 +419,9 @@ class AdaptiveCommands(QWidget):
         return self.inline.layout().sizeHint().expandedTo(self.overflow.sizeHint())
 
     def minimumSizeHint(self):
-        return self.overflow.minimumSizeHint()
+        inline_min = self.inline.layout().sizeHint()
+        overflow_min = self.overflow.minimumSizeHint()
+        return inline_min if inline_min.width() < overflow_min.width() else overflow_min
 
     def settle(self):
         """Hide a part that Qt left visible after a switch made during show."""
@@ -431,7 +433,9 @@ class AdaptiveCommands(QWidget):
     def event(self, event):
         if event.type() in (QEvent.Type.Resize, QEvent.Type.LayoutRequest):
             self.settle()
-            inline = self.width() >= self.inline.layout().sizeHint().width()
+            inline_w = self.inline.layout().sizeHint().width()
+            overflow_w = self.overflow.minimumSizeHint().width()
+            inline = self.width() >= inline_w or inline_w <= overflow_w
             focus = QApplication.focusWidget()
             if inline != self.overflow.isHidden():
                 self.inline.setVisible(inline)
