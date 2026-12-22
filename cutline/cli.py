@@ -1593,6 +1593,46 @@ def cmd_export(args):
     return 0
 
 
+def cmd_tile(args):
+    """Split a design into tiled millimeter SVGs with overlap guides and marks."""
+    from . import importer, tiling
+
+    spec = tiling.TileSpec(
+        tile_width_mm=args.tile_width,
+        tile_height_mm=args.tile_height,
+        overlap_mm=args.overlap,
+        mark_arm_mm=args.mark_arm,
+    )
+    try:
+        tiling._validate_spec(spec)
+    except ValueError as exc:
+        fail(str(exc))
+
+    try:
+        im = importer.load(args.design)
+    except (importer.ImportError_, OSError) as exc:
+        fail(str(exc))
+
+    try:
+        pages = tiling.tile_paths(im.paths, spec)
+    except ValueError as exc:
+        fail(str(exc))
+
+    out_dir = pathlib.Path(args.out_dir)
+    try:
+        out_dir.mkdir(parents=True, exist_ok=True)
+        pad = max(2, len(str(len(pages))))
+        for idx, page in enumerate(pages, start=1):
+            tiling.tile_to_svg(page, out_dir / f"tile-{idx:0{pad}d}.svg")
+    except OSError as exc:
+        fail(str(exc))
+
+    cols = (max(p.col for p in pages) + 1) if pages else 0
+    rows = (max(p.row for p in pages) + 1) if pages else 0
+    say(f"Wrote {len(pages)} tile(s) ({cols} x {rows} grid) to {out_dir}")
+    return 0
+
+
 def cmd_library(args):
     from . import library, editor_model
     action = getattr(args, "lib_action", None) or "list"
@@ -1881,6 +1921,19 @@ def main(argv=None):
     ex.add_argument("--kerf-apply", action=argparse.BooleanOptionalAction, default=None,
                     help="whether cuts are compensated for the kerf")
     ex.set_defaults(func=cmd_export)
+
+    tl = sub.add_parser("tile", help="split a design into tiled millimeter SVGs")
+    tl.add_argument("design", help="the design file to tile")
+    tl.add_argument("out_dir", help="directory to write tile-01.svg, ... into")
+    tl.add_argument("--tile-width", type=float, required=True, metavar="MM",
+                    help="tile width in millimeters")
+    tl.add_argument("--tile-height", type=float, required=True, metavar="MM",
+                    help="tile height in millimeters")
+    tl.add_argument("--overlap", type=float, default=0.0, metavar="MM",
+                    help="overlap between adjacent tiles in millimeters (default: 0)")
+    tl.add_argument("--mark-arm", type=float, default=5.0, metavar="MM",
+                    help="registration corner-bracket arm length in millimeters (default: 5)")
+    tl.set_defaults(func=cmd_tile)
 
     ma = sub.add_parser("materials",
                         help="Silhouette's own material settings, read from "

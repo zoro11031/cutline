@@ -13,7 +13,7 @@ import dataclasses
 import math
 from typing import Iterable
 
-from .template import CutPath
+from .template import CutPath, finish_svg, svg_number
 
 _MERGE_TOL_MM = 1e-9
 _MARK_MARGIN_MM = 4.0
@@ -369,3 +369,62 @@ def tile_paths(
                 )
             )
     return pages
+
+
+def _cutpath_to_svg_d(path: CutPath) -> str:
+    commands = " ".join(
+        f"{'M' if i == 0 else 'L'} {svg_number(x)} {svg_number(y)}"
+        for i, (x, y) in enumerate(path.points)
+    )
+    if path.closed:
+        commands += " Z"
+    return commands
+
+
+def tile_to_svg(page: TilePage, path=None) -> str:
+    """Serialize one TilePage to a coordinate-locked millimeter SVG.
+
+    Cut paths go into ``<g id="cut">``; registration marks and overlap guides
+    go into separate ``*-DO-NOT-CUT`` groups so cutters do not treat them as
+    cut geometry.
+    """
+    w = svg_number(page.width_mm)
+    h = svg_number(page.height_mm)
+    ox = svg_number(page.origin_x_mm)
+    oy = svg_number(page.origin_y_mm)
+    out = [
+        '<?xml version="1.0" encoding="UTF-8"?>',
+        (
+            f'<svg xmlns="http://www.w3.org/2000/svg" version="1.1" '
+            f'width="{w}mm" height="{h}mm" viewBox="0 0 {w} {h}">'
+        ),
+        f"  <title>Cutline Tile ({page.col + 1}, {page.row + 1})</title>",
+        (
+            f"  <desc>col {page.col} row {page.row} | origin ({ox}, {oy}) mm | "
+            f"size {w} x {h} mm | 1 user unit = 1 mm</desc>"
+        ),
+    ]
+    if page.marks:
+        out.append(
+            '  <g id="registration-marks-DO-NOT-CUT" fill="none" '
+            'stroke="#000000" stroke-width="0.2" stroke-linecap="butt">'
+        )
+        for mark in page.marks:
+            if mark.points:
+                out.append(f'    <path d="{_cutpath_to_svg_d(mark)}"/>')
+        out.append("  </g>")
+    if page.guides:
+        out.append(
+            '  <g id="guides-DO-NOT-CUT" fill="none" '
+            'stroke="#0066cc" stroke-width="0.15" stroke-linecap="butt">'
+        )
+        for guide in page.guides:
+            if guide.points:
+                out.append(f'    <path d="{_cutpath_to_svg_d(guide)}"/>')
+        out.append("  </g>")
+    out.append('  <g id="cut" fill="none" stroke="#ff0000" stroke-width="0.1">')
+    for cut_path in page.paths:
+        if cut_path.points:
+            out.append(f'    <path d="{_cutpath_to_svg_d(cut_path)}"/>')
+    out.append("  </g>")
+    return finish_svg(out, path)
