@@ -4374,6 +4374,158 @@ class TestQtDesignEditor(unittest.TestCase):
         design.register.setChecked(True)
         self.assertTrue(design.inset.isVisibleTo(design))
 
+    def test_new_design_presets_create_the_page_they_name(self):
+        from cutline import new_design
+
+        design = self.editor(editor_model.Project(100, 100, ()))
+        design.resize(1100, 720)
+        design.show()
+        dialog = design.new_project()
+        self.assertTrue(dialog.isVisible())
+        self.assertIs(dialog, design.new_design_dialog)
+        self.assertEqual([dialog.tabs.tabText(i) for i in range(dialog.tabs.count())],
+                         ["Cut Mats", "Paper and Card", "Print and Cut"])
+        self.assertEqual(dialog.current_preset().key, "sheet:Letter", "Letter is the first choice")
+        # Every card makes the page it names: size, mat and marks.
+        for group in ("Cut Mats", "Paper and Card", "Print and Cut"):
+            cards = dialog.lists[group]
+            for row in range(cards.count()):
+                preset = cards.preset(cards.item(row))
+                with self.subTest(preset=preset.name):
+                    self.assertTrue(dialog.select(preset.key))
+                    self.assertEqual(dialog.current_group(), group)
+                    self.assertEqual((dialog.width.value(), dialog.height.value()), (preset.width, preset.height))
+                    project = dialog.project()
+                    self.assertEqual((project.width, project.height, project.mat), (preset.width, preset.height, preset.mat))
+                    self.assertEqual(project.registration is not None, preset.registration)
+                    self.assertEqual(project.shapes, ())
+        self.assertEqual(dialog.lists["Cut Mats"].count(), len(qt_gui.graphtec.MATS))
+        # A mat preset: the mat's own size and the mat itself.
+        dialog.select("mat:cameo-12x12")
+        self.assertEqual(dialog.mat.currentData(), "cameo-12x12")
+        self.assertEqual(dialog.project().width, 304.8)
+        # Edited details still make a page, in the unit chosen, turned as asked.
+        dialog.select("sheet:A4")
+        dialog.units.setCurrentIndex(dialog.units.findData("in"))
+        self.assertAlmostEqual(dialog.width.value(), 210 / 25.4, places=2)
+        # The box shows inches to two places; the page stays the sheet named, to the millimeter.
+        self.assertEqual((dialog.project().width, dialog.project().height), (210, 297))
+        dialog.units.setCurrentIndex(dialog.units.findData("mm"))
+        self.assertEqual((dialog.width.value(), dialog.height.value()), (210, 297), "mm, in, mm: still A4")
+        dialog.units.setCurrentIndex(dialog.units.findData("in"))
+        dialog.orientation.setCurrentIndex(dialog.orientation.findData(False))
+        self.assertAlmostEqual(dialog.width.value(), 297 / 25.4, places=2)
+        self.assertEqual((dialog.project().width, dialog.project().height), (297, 210), "turned in inches")
+        dialog.units.setCurrentIndex(dialog.units.findData("mm"))
+        dialog.width.setValue(300)
+        dialog.height.setValue(150)
+        dialog.name.setText("Banner")
+        dialog.name.textEdited.emit("Banner")
+        dialog.registration.setChecked(True)
+        self.assertEqual(dialog.orientation.currentData(), False)
+        self.assertTrue(dialog.create_button.isEnabled())
+        dialog.width.setValue(0.5)
+        self.assertFalse(dialog.create_button.isEnabled(), "out of Page Setup's range")
+        dialog.width.setValue(300)
+        # Keys: arrows move between cards, Enter creates; a double-click creates too.
+        dialog.select("sheet:Letter")
+        cards = dialog.lists["Paper and Card"]
+        QTest.keyClick(cards, Qt.Key.Key_Right)
+        self.assertEqual(dialog.current_preset().key, "sheet:A4")
+        QTest.keyClick(cards, Qt.Key.Key_Left)
+        self.assertEqual(dialog.current_preset().key, "sheet:Letter")
+        dialog.width.setValue(300)
+        dialog.height.setValue(150)
+        dialog.name.setText("Banner")
+        dialog.name.textEdited.emit("Banner")
+        dialog.registration.setChecked(True)
+        made = []
+        dialog.created.connect(made.append)
+        cards.itemDoubleClicked.emit(cards.currentItem())
+        self.assertEqual(len(made), 1)
+        self.assertFalse(dialog.isVisible(), "Create closes the dialog")
+        self.assertEqual((design.project.width, design.project.height), (300, 150))
+        self.assertIsNotNone(design.project.registration)
+        self.assertEqual(design.project.shapes, ())
+        self.assertEqual(design.source, "Banner")
+        self.assertEqual(design.document_title.text(), "Banner")
+        # Recent remembers it, newest first, and the next dialog opens on it.
+        self.assertEqual([(page.name, page.width, page.height, page.registration) for page in new_design.recent_pages()],
+                         [("Banner", 300, 150, True)])
+        again = design.new_project()
+        self.assertEqual(again.current_group(), "Recent")
+        self.assertEqual(again.current_preset().name, "Banner")
+        self.assertEqual(again.project().width, 300)
+        again.select("mat:portrait-8x12")
+        again.create()
+        recent = new_design.recent_pages()
+        self.assertEqual([page.name for page in recent], ["Portrait 8 × 12 in", "Banner"])
+        self.assertEqual(design.project.mat, "portrait-8x12")
+        # The same page again moves to the top rather than repeating.
+        third = design.new_project()
+        third.select("recent:1")
+        third.create()
+        self.assertEqual([page.name for page in new_design.recent_pages()], ["Banner", "Portrait 8 × 12 in"])
+        # A changed design asks before it is replaced; Cancel keeps it and the dialog's page is not made.
+        design.add_default_shape()
+        fourth = design.new_project()
+        fourth.select("sheet:A4")
+        fourth.name.setText("Kept")
+        fourth.name.textEdited.emit("Kept")
+        with mock.patch.object(qt_gui.QMessageBox, "question", return_value=qt_gui.QMessageBox.StandardButton.Cancel):
+            fourth.create()
+        self.assertTrue(design.project.shapes)
+        # ... and Cancel goes back to the dialog with its choices, so the page can still be made.
+        self.assertTrue(fourth.isVisible(), "the dialog is back")
+        self.assertEqual((fourth.current_preset().key, fourth.details.name), ("sheet:A4", "Kept"))
+        with mock.patch.object(qt_gui.QMessageBox, "question", return_value=qt_gui.QMessageBox.StandardButton.Discard):
+            fourth.create()
+        self.assertFalse(fourth.isVisible())
+        self.assertEqual((design.project.width, design.project.height, design.source), (210, 297, "Kept"))
+
+    def test_new_design_card_layouts_make_the_marks_their_sheets_print(self):
+        from cutline import layout_presets, new_design
+
+        design = self.editor(editor_model.Project(100, 100, ()))
+        dialog = design.new_project()
+        layouts = {**layout_presets.CARD_LAYOUTS, **layout_presets.BUILTIN}
+        # Card Maker's borderless portrait sheet has its marks at 3.5 mm; the MTG Cameo sheets have their own arms.
+        printed = {"default": (10, 8.0264), "default-portrait": (3.5, None), "mtg-cameo-letter": (10, 8.0264),
+                   "mtg-cameo-a4": (10, 9.398)}
+        for key, (inset, arm) in printed.items():
+            with self.subTest(key):
+                self.assertTrue(dialog.select(f"cards:{key}"))
+                marks = job.build(**layouts[key].options()).marks   # what Send prints for the layout
+                project = dialog.project()
+                self.assertEqual(project.registration.on_page(project.width, project.height), marks)
+                self.assertEqual(project.registration.inset_mm, inset)
+                if arm is not None:
+                    self.assertEqual(project.registration.length_mm, arm)
+                self.assertIn(f"{inset:g} mm inset", dialog.summary.text(), "the details say which marks")
+        # Without marks there are none; a sheet that is not a card layout keeps Page Setup's defaults.
+        dialog.registration.setChecked(False)
+        self.assertIsNone(dialog.project().registration)
+        dialog.select("print:Letter:portrait")
+        self.assertEqual(dialog.project().registration.inset_mm, 10)
+        # Created, the page has the layout's marks, and so does the page made again from Recent.
+        dialog.select("cards:default-portrait")
+        made = dialog.project().registration
+        dialog.create()
+        self.assertEqual(design.project.registration, made)
+        again = design.new_project()
+        self.assertEqual(again.current_preset().key, "recent:0")
+        self.assertEqual(again.project().registration, made)
+        self.assertEqual([page.layout for page in new_design.recent_pages()], ["default-portrait"])
+
+    def test_new_design_starts_on_the_designs_mat(self):
+        from cutline import qt_new_design
+
+        design = self.editor(editor_model.Project(100, 100, ()))
+        dialog = qt_new_design.NewDesignDialog(design, unit="mm", mat="cameo-12x12")
+        self.addCleanup(dialog.deleteLater)
+        self.assertEqual(dialog.mat.currentData(), "cameo-12x12")
+        self.assertEqual(dialog.project().mat, "cameo-12x12")
+
     def test_offset_and_modify_work_from_their_panels(self):
         shapes = (editor_model.Shape("Rectangle", 20, 20, 40, 40), editor_model.Shape("Rectangle", 40, 40, 40, 40))
         design = self.editor(editor_model.Project(279.4, 215.9, shapes))

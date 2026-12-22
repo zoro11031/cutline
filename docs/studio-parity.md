@@ -18,7 +18,7 @@ verified commands (such as path ordering, weed paths, test cuts, action
 filtering, and end position) count as working; options whose protocol
 commands are not yet confirmed on hardware stay partial.
 
-**Parity: 75.0%** (63 ✅, 24 🟡, 13 ❌ across 100 features; 3 ➖ not counted; ✅ counts 1, 🟡 counts ½).
+**Parity: 75.5%** (63 ✅, 25 🟡, 12 ❌ across 100 features; 3 ➖ not counted; ✅ counts 1, 🟡 counts ½).
 
 ## Design walkthrough
 
@@ -50,7 +50,7 @@ Knife, Eraser, and Eyedropper tools.
 
 | Silhouette Studio | Cutline | |
 |---|---|---|
-| Home screen and Starter / Guide mode | Setup Guide and Dial In a Material exist; no Home screen, Starter mode, or step-by-step Send Guide mode | ❌ |
+| Home screen and Starter / Guide mode | File → New opens a New Design dialog with recent sizes and presets for mats, sheets, card layouts, and Print & Cut pages; Setup Guide and Dial In a Material exist; no Home screen, Starter mode, or step-by-step Send Guide mode | 🟡 |
 | Multiple document tabs | One project per window | ❌ |
 | Merge file, Open Recent, and Save Selection | File → Import… merges SVG, DXF, `.studio3`, `.stencilcraft`, PDF, Ai, EPS, or an image onto the page; File → Open Recent lists the last 10 designs opened or saved; Save Selection writes the selected objects to a new design | ✅ |
 | Drag-and-drop files onto the canvas | Both Design canvases take dropped files: SVG, DXF, Studio3, and StencilCraft are imported, images are placed, and a design project dropped on its own opens | ✅ |

@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QApplication,
                                QListWidgetItem, QMenu, QMessageBox, QPlainTextEdit, QScrollArea, QSizePolicy, QSpinBox, QSplitter,
                                QStackedWidget, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QToolButton, QVBoxLayout, QWidget)
 
-from . import (canvas_hud, config, design_text, design_tools, editor_model as model, geometry, graphtec, importer, path_edit, perforation, pixscan, presets, regmarks,
+from . import (canvas_hud, config, design_text, design_tools, editor_model as model, geometry, graphtec, importer, new_design, path_edit, perforation, pixscan, presets, regmarks,
                transforms,
                sticker_assets,
                sticker_print, sticker_trace, twomf)
@@ -5664,9 +5664,29 @@ class Design(QWidget):
         self.canvas.fit()
 
     def new_project(self):
+        """Choose a page in the New Design dialog, then replace the open design."""
+        from .qt_new_design import NewDesignDialog
+
         self.finish_text()
-        if self.may_replace():
-            self.replace_document(replace(self.project, shapes=()))
+        dialog = getattr(self, "new_design_dialog", None)
+        if dialog is None or not dialog.isVisible():
+            if dialog is not None:
+                dialog.deleteLater()
+            dialog = self.new_design_dialog = NewDesignDialog(self, unit=self.unit, mat=self.project.mat)
+            dialog.created.connect(self.create_design)
+        dialog.open()
+        return dialog
+
+    def create_design(self, details):
+        if not self.may_replace():
+            self.new_design_dialog.open()   # Cancel goes back to the dialog with its settings unchanged
+            return
+        project = new_design.project_for(details)
+        self.replace_document(project, source=details.name or None)
+        try:
+            new_design.remember_page(details, project)
+        except OSError as error:
+            self.message(f"Could not save recent size. {error}", level="warning")
 
     def may_replace(self):
         if self.project == self.saved:

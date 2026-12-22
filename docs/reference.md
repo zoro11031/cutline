@@ -276,6 +276,15 @@ Backup…** adds the designs from one.
 
 ### Opening and saving
 
+Choose **File → New** (Ctrl+N) to open **New Design**. Select a preset under
+**Cut Mats**, **Paper and Card**, or **Print and Cut**, edit the page name, size,
+units, orientation, mat, or registration marks, then choose **Create**. The last
+eight pages created are listed under **Recent**. A card layout preset has the
+registration marks Send prints for that layout, on a blank page. Double-click a
+preset to create the design immediately.
+
+![New Design with the Letter preset selected](../screenshots/new-design.png)
+
 **File → Open…** (Ctrl+O) opens a Cutline design (`.scc-template`), a `.2mf`
 package, or artwork: SVG, DXF, Silhouette Studio `.studio3`, PDF, Ai, EPS or
 StencilCraft `.stencilcraft`. **File → Import…** adds the same files to the

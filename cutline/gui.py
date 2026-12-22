@@ -186,6 +186,17 @@ _CUT_SETTINGS_CSS = """
     border-bottom: 2px solid @cutline_accent;
     background: alpha(@cutline_accent, 0.08);
 }
+.scc-new-design flowboxchild {
+    padding: 0;
+    border-radius: 6px;
+    border: 1px solid alpha(currentColor, 0.18);
+}
+.scc-new-design flowboxchild:selected {
+    background-color: alpha(@cutline_accent, 0.12);
+    border-color: @cutline_accent;
+    box-shadow: inset 0 0 0 1px @cutline_accent;
+}
+.scc-new-design flowboxchild:focus-visible { outline: 2px solid @cutline_accent; outline-offset: 2px; }
 .stage-list {
     border-top: 1px solid alpha(currentColor, 0.14);
     border-bottom: 1px solid alpha(currentColor, 0.14);
