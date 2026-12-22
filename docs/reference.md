@@ -130,10 +130,10 @@ designs, so an outline can be copied from one design into another.
 - **Rename…**, **Lock / Unlock**, and **Tool Holder**, which sets whether the
   selected objects cut with the current settings, holder 1 or holder 2.
 
-The **Transform** panel sets position (X and Y of the top left, from the top
-left of the page), width and height, corner radius, rotation and the point it
-turns about. **Advanced Transform** moves, rotates, scales and shears by
-entered amounts.
+In the **Transform** panel, you can edit position (X and Y of the top left,
+from the top left of the page), width and height, corner radius, rotation, and
+the point it turns about. Use **Advanced Transform** to move, rotate, scale,
+and shear by entered amounts.
 
 ### Properties
 
@@ -319,7 +319,7 @@ Options**.
 
 ### The sheet preview
 
-The preview shows the sheet as it will be cut, with the arrow marking the
+The sheet as it will be cut is drawn in the preview, with the arrow marking the
 edge that goes into the cutter first. Above it are **Tool Path**, the preview
 mode, and the zoom controls (Ctrl+=, Ctrl+-, Ctrl+0 to fit).
 

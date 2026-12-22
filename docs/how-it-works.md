@@ -159,7 +159,7 @@ stage becomes one settings block in the grouped Send stream, so a sheet is
 registered once and any pause after a design layer occurs after its final
 stage. Path order and direction options apply within each stage. **Passes**
 stays the total count: earlier stages store their own pass counts and the
-final stage takes the remainder. Ordinary force, speed, and depth overrides
+final stage uses the remaining passes. Ordinary force, speed, and depth overrides
 apply to the final stage. Older two-stage presets expand to two stages.
 Per-stage AutoBlade depth is off by default behind **Allow different blade
 depths (advanced)**; when enabled, each stage can send its own depth only if

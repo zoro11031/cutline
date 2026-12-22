@@ -50,8 +50,9 @@ switch. The design is `design.studio3`, a Cutline design
 the manifest is `version: 1`, which older releases open, reading only the
 Studio3; a design alone is `version: 2`, which they refuse by version.
 
-File → Save Design and Material as .2mf… is offered while Send holds a
-design from Design or a Studio3 or `.2mf` file. It packs what Send shows:
+File → Save Design and Material as .2mf… is offered when a design from
+Design, a Studio3 file, or a `.2mf` file is open in Send. It packs the
+current Send configuration:
 the selected material with Send's edits, every saved material a group
 uses, and a design's layers with the material, holder, order and on/off
 switch their Send group has. A design also gets a Studio3 document beside
@@ -463,8 +464,9 @@ A document's kerf (width and whether it applies to output) is read, kept with
 the design and written back unchanged; only `cutline export`'s `--kerf`
 options still edit it. When the
 document says it applies to output, and the width is one Cutline takes (over 0,
-up to 10 mm), opening it in Send or sending it from Design sets the override of
-both tool holders to it, with its corner join and limit, and a message says so.
+up to 10 mm), opening it in Send or sending it from Design applies it as the
+override for both tool holders, with its corner join and limit, and displays a
+message.
 That happens once per document: a value typed afterwards stays when the same
 document is sent again. Other artwork takes the document's override away again;
 a typed override lasts the session. A kerf that does not apply, or is wider
@@ -585,8 +587,8 @@ path with an incremental 50 MiB decompressed limit.
 A Cutline design written and read back keeps its layers, kerf, guides, names,
 holders, actions, visibility and locks. Rectangles, rounded rectangles and
 ellipses come back as paths with the same outline. Objects with several
-contours come back as compound paths: Design keeps their curves flattened, and
-writes the exact curves back unless they are reshaped.
+contours come back as compound paths: their curves are kept flattened in
+Design, and exact curves are written back unless they are reshaped.
 
 ### Merging on Import and drop
 
@@ -712,8 +714,9 @@ Reported in the warnings when present:
   never mapped onto Cutline's force, speed or depth. Passes become a layer's
   Passes override when the layer's operations agree on them and the number is in
   Cutline's range. All are kept for writing back.
-- Board mirror: when set, Send cuts the board mirrored left to right and says
-  so; Design shows it unmirrored and keeps the setting.
+- Board mirror: when set, the board is cut mirrored left to right and Send
+  reports that state; the board appears unmirrored in Design while the setting
+  is preserved.
 - Registration marks: mapped since 2026-12-10, never cut-tested (see above).
 - Material names, Attach groups and manual mats, extra pages, title and notes:
   kept for writing back, not shown in Design.
