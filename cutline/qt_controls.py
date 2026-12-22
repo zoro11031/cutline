@@ -1,6 +1,8 @@
 """Small shared Qt form helpers and a main-thread result dispatcher."""
 
+import atexit
 import threading
+from contextlib import nullcontext
 
 from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRectF, QSize, Qt, QTimer, Signal, Slot
 from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath, QPalette, QPen, QPixmap, QPolygonF, QWheelEvent
@@ -905,13 +907,27 @@ _log = debug_log.get_logger("qt")
 
 
 class Results(QObject):
-    """Carries results from worker threads to the window's thread. One object serves every window and is
-    never deleted: a thread that emits on an object the window's thread is deleting crashes Cutline."""
+    """Carries results from worker threads to the window's thread. One object serves every window, because a
+    thread that emits on an object being deleted crashes Cutline. PySide deletes this one as Cutline exits,
+    while workers may still run, so `close` stops them from emitting first."""
     ready = Signal(object, object, object, object)
 
     def __init__(self):
         super().__init__()
         self.ready.connect(self.deliver)
+        self.open, self.lock, self.window_thread = True, threading.Lock(), threading.get_ident()
+        atexit.register(self.close)   # last in, first out: before PySide's handler, registered at its import
+
+    def send(self, *result):
+        # The window's thread also runs close(), so it needs no lock. Its callback runs inside emit and may
+        # wait for a worker, which would never get a lock held here.
+        with nullcontext() if threading.get_ident() == self.window_thread else self.lock:
+            if self.open:
+                self.ready.emit(*result)
+
+    def close(self):
+        with self.lock:   # waits for a worker that is emitting
+            self.open = False
 
     @Slot(object, object, object, object)
     def deliver(self, tasks, callback, value, error):
@@ -924,11 +940,12 @@ class Tasks(QObject):
 
     def __init__(self, parent):
         super().__init__(parent)
-        Tasks.results = Tasks.results or Results()
+        if Tasks.results is None or not isValid(Tasks.results):
+            Tasks.results = Results()
 
     def send(self, callback, value=None, error=None):
         """Call callback(value, error) in the window's thread, from any thread, unless the window has closed."""
-        self.results.ready.emit(self, callback, value, error)
+        self.results.send(self, callback, value, error)
 
     def run(self, work, callback):
         def execute():

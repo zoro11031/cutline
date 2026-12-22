@@ -414,6 +414,43 @@ class TestQtFrontend(unittest.TestCase):
                 self.assertEqual(seen, expected)
                 failed.assert_not_called()
 
+    def test_a_callback_in_the_windows_thread_may_wait_for_a_worker(self):
+        import threading
+        from PySide6.QtWidgets import QWidget
+        from cutline.qt_controls import Tasks
+        window, reported = QWidget(), threading.Event()
+        tasks = Tasks(window)
+
+        def wait_for_a_worker(*_):
+            threading.Thread(target=lambda: (tasks.send(lambda *_: None), reported.set()), daemon=True).start()
+            self.assertTrue(reported.wait(10), "the worker could not report while the callback ran")
+        tasks.send(wait_for_a_worker)
+        self.assertTrue(reported.is_set())
+
+    def test_a_task_that_ends_as_cutline_exits_is_dropped(self):
+        # PySide deletes its objects in an exit handler, while worker threads still run.
+        import subprocess
+        import sys
+        script = """
+import atexit, threading
+finish = threading.Event()
+def after_pyside():   # registered before PySide's handler, so it runs after it
+    print("deleted:", not isValid(Tasks.results))
+    finish.set()
+    worker.join(10)
+atexit.register(after_pyside)
+from PySide6.QtWidgets import QApplication, QWidget
+from shiboken6 import isValid
+from cutline.qt_controls import Tasks
+app, window = QApplication([]), QWidget()
+before = set(threading.enumerate())
+Tasks(window).run(lambda: finish.wait(30), print)
+worker, = set(threading.enumerate()) - before
+"""
+        ended = subprocess.run([sys.executable, "-c", script], cwd=Path(__file__).parents[1], timeout=60,
+                               env={**os.environ, "QT_QPA_PLATFORM": "offscreen"}, capture_output=True, text=True)
+        self.assertEqual((ended.returncode, ended.stdout, ended.stderr), (0, "deleted: True\n", ""))
+
     def test_a_busy_cutter_never_traps_the_window(self):
         from PySide6.QtGui import QCloseEvent
         window = self.window
