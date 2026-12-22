@@ -13,6 +13,8 @@ from .design_tools import zoom_percent
 from .qt_controls import button, set_choices, styled_label
 
 PREVIEW_MODES = ("Cut paths", "Print PDF", "Overlay")
+HALF_UNIT_TICK_PX = 4.0
+FULL_UNIT_TICK_PX = 8.0
 
 
 def rect(box):
@@ -78,6 +80,33 @@ def draw_guides(scene, page, guides):
             scene.addLine(page.left(), pos, page.right(), pos, guide_pen)
         elif orient == "v" and 0 <= pos <= page.width():
             scene.addLine(pos, page.top(), pos, page.bottom(), guide_pen)
+
+
+def mat_tick_style(index, full_color, half_color):
+    """Return (length_px, color) with longer, darker ticks on full units."""
+    if index % 2 == 0:
+        return FULL_UNIT_TICK_PX, full_color
+    return HALF_UNIT_TICK_PX, half_color
+
+
+def draw_mat_ticks(scene, width, height, full_color, half_color, *, step_mm=12.7, px_mm=1.0):
+    """Draw half-unit and full-unit ruler ticks along the top and left mat edges."""
+    if step_mm <= 0 or px_mm <= 0:
+        return
+    full_pen = pen(full_color)
+    half_pen = pen(half_color)
+    index = 1
+    while index * step_mm < width:
+        length, color = mat_tick_style(index, full_color, half_color)
+        x = index * step_mm
+        scene.addLine(x, 0.0, x, length * px_mm, full_pen if color == full_color else half_pen)
+        index += 1
+    index = 1
+    while index * step_mm < height:
+        length, color = mat_tick_style(index, full_color, half_color)
+        y = index * step_mm
+        scene.addLine(0.0, y, length * px_mm, y, full_pen if color == full_color else half_pen)
+        index += 1
 
 
 def draw_feed_arrow(scene, width, color):
@@ -483,6 +512,10 @@ class Preview(SheetView):
             bounds = page.united(QRectF(0, 0, *self.pdf_size))
         refit = self.set_page_bounds(bounds.adjusted(-12, -12, 12, 12))
         draw_paper(scene, page)
+        full_tick = self.palette().mid().color()
+        half_tick = QColor(full_tick)
+        half_tick.setAlpha(140)
+        draw_mat_ticks(scene, width, height, full_tick, half_tick)
         draw_feed_arrow(scene, width, self.palette().windowText().color())
         if image:
             item = scene.addPixmap(QPixmap.fromImage(self.pdf))

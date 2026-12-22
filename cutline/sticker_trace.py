@@ -287,3 +287,267 @@ def preview_png(sticker, area=None, threshold=128, high_pass=False, smoothing=0.
     data = BytesIO()
     overlay.save(data, "PNG")
     return data.getvalue()
+
+
+# ---- Raster mask & palette helpers -----------------------------------------
+
+_MAX_PALETTE_COLORS = 16
+_MAX_PALETTE_SAMPLES = 250_000
+_OPAQUE_ALPHA = 128
+_MIN_COLOR_SEPARATION_SQ = 48 * 48 * 3
+_MIN_COLOR_SHARE_PCT = 1
+_PALETTE_REFINE_PASSES = 4
+
+
+def _validate_grid_dimensions(grid, name: str) -> tuple[int, int]:
+    """Validate that a 2D grid has uniform row lengths and return (height, width)."""
+    height = len(grid)
+    if height == 0:
+        return 0, 0
+    width = len(grid[0])
+    for row in grid:
+        if len(row) != width:
+            raise ValueError(f"{name} rows must have equal length.")
+    return height, width
+
+
+def _validate_int(value, name: str, *, minimum: int | None = None, maximum: int | None = None) -> int:
+    """Validate an integer parameter (rejecting bool) within optional bounds."""
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError(f"{name} must be an integer.")
+    if minimum is not None and value < minimum:
+        raise ValueError(f"{name} must be at least {minimum}.")
+    if maximum is not None and value > maximum:
+        raise ValueError(f"{name} must be at most {maximum}.")
+    return value
+
+
+def _validate_number(value, name: str, *, minimum: float | None = None) -> float:
+    """Validate a finite numeric parameter (rejecting bool)."""
+    import math
+
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{name} must be a number.")
+    result = float(value)
+    if not math.isfinite(result):
+        raise ValueError(f"{name} must be finite.")
+    if minimum is not None and result < minimum:
+        raise ValueError(f"{name} must be at least {minimum}.")
+    return result
+
+
+def despeckle_mask(mask: list[list[bool]] | tuple[tuple[bool, ...], ...], *, min_area: int = 4) -> list[list[bool]]:
+    """Remove 4-connected foreground components smaller than `min_area` pixels."""
+    min_area = _validate_int(min_area, "min_area", minimum=1)
+    height, width = _validate_grid_dimensions(mask, "mask")
+    out = [[bool(cell) for cell in row] for row in mask]
+    if height == 0 or width == 0:
+        return out
+
+    seen = [[False] * width for _ in range(height)]
+    for sy in range(height):
+        for sx in range(width):
+            if seen[sy][sx] or not out[sy][sx]:
+                continue
+            component: list[tuple[int, int]] = []
+            stack = [(sx, sy)]
+            seen[sy][sx] = True
+            while stack:
+                x, y = stack.pop()
+                component.append((x, y))
+                if x > 0 and not seen[y][x - 1] and out[y][x - 1]:
+                    seen[y][x - 1] = True
+                    stack.append((x - 1, y))
+                if x + 1 < width and not seen[y][x + 1] and out[y][x + 1]:
+                    seen[y][x + 1] = True
+                    stack.append((x + 1, y))
+                if y > 0 and not seen[y - 1][x] and out[y - 1][x]:
+                    seen[y - 1][x] = True
+                    stack.append((x, y - 1))
+                if y + 1 < height and not seen[y + 1][x] and out[y + 1][x]:
+                    seen[y + 1][x] = True
+                    stack.append((x, y + 1))
+            if len(component) < min_area:
+                for cx, cy in component:
+                    out[cy][cx] = False
+    return out
+
+
+def _box_blur_pass_horizontal(grid: list[list[float]], width: int, height: int, radius: int) -> list[list[float]]:
+    """Apply a 1D clamped-edge box filter along each row."""
+    span = 2 * radius + 1
+    out: list[list[float]] = []
+    for y in range(height):
+        row = grid[y]
+        acc = sum(row[max(0, min(width - 1, i))] for i in range(-radius, radius + 1))
+        blurred_row = [0.0] * width
+        for x in range(width):
+            blurred_row[x] = acc / span
+            add_idx = min(width - 1, x + radius + 1)
+            sub_idx = max(0, x - radius)
+            acc += row[add_idx] - row[sub_idx]
+        out.append(blurred_row)
+    return out
+
+
+def _box_blur_pass_vertical(grid: list[list[float]], width: int, height: int, radius: int) -> list[list[float]]:
+    """Apply a 1D clamped-edge box filter along each column."""
+    span = 2 * radius + 1
+    out = [[0.0] * width for _ in range(height)]
+    for x in range(width):
+        acc = sum(grid[max(0, min(height - 1, j))][x] for j in range(-radius, radius + 1))
+        for y in range(height):
+            out[y][x] = acc / span
+            add_idx = min(height - 1, y + radius + 1)
+            sub_idx = max(0, y - radius)
+            acc += grid[add_idx][x] - grid[sub_idx][x]
+    return out
+
+
+def low_pass_mask(
+    values: list[list[float]] | tuple[tuple[float, ...], ...],
+    *,
+    threshold: float,
+    radius: int = 1,
+) -> list[list[bool]]:
+    """Smooth `values` with a separable box blur of `radius` pixels and threshold at `>= threshold`."""
+    threshold_val = _validate_number(threshold, "threshold")
+    radius = _validate_int(radius, "radius", minimum=0)
+    height, width = _validate_grid_dimensions(values, "values")
+    if height == 0 or width == 0:
+        return [[] for _ in range(height)]
+
+    grid = [[float(cell) for cell in row] for row in values]
+    if radius > 0:
+        for _ in range(2):
+            grid = _box_blur_pass_horizontal(grid, width, height, radius)
+            grid = _box_blur_pass_vertical(grid, width, height, radius)
+    return [[cell >= threshold_val for cell in row] for row in grid]
+
+
+def _flatten_rgb_samples(rgb_pixels) -> list[tuple[int, int, int]]:
+    """Extract opaque (r, g, b) tuples from a 1D or 2D pixel sequence."""
+    if len(rgb_pixels) == 0:
+        return []
+    first = rgb_pixels[0]
+    if isinstance(first, (list, tuple)) and (len(first) == 0 or isinstance(first[0], (tuple, list))):
+        height, width = _validate_grid_dimensions(rgb_pixels, "rgb_pixels")
+        if height == 0 or width == 0:
+            return []
+        raw_pixels = (px for row in rgb_pixels for px in row)
+    else:
+        raw_pixels = iter(rgb_pixels)
+
+    samples: list[tuple[int, int, int]] = []
+    for px in raw_pixels:
+        if len(px) not in (3, 4):
+            raise ValueError("Each pixel must have 3 (RGB) or 4 (RGBA) channels.")
+        if len(px) == 4 and px[3] < _OPAQUE_ALPHA:
+            continue
+        samples.append((int(px[0]), int(px[1]), int(px[2])))
+    return samples
+
+
+def _rgb_distance_sq(a: tuple[int, int, int], b: tuple[int, int, int]) -> int:
+    """Return squared Euclidean distance between two RGB tuples."""
+    dr = a[0] - b[0]
+    dg = a[1] - b[1]
+    db = a[2] - b[2]
+    return dr * dr + dg * dg + db * db
+
+
+def extract_palette(rgb_pixels, *, max_colors: int = 8) -> list[tuple[int, int, int]]:
+    """Extract up to `max_colors` (1..16) dominant RGB tuples from opaque pixels, darkest first."""
+    max_colors = _validate_int(max_colors, "max_colors", minimum=1, maximum=_MAX_PALETTE_COLORS)
+    samples = _flatten_rgb_samples(rgb_pixels)
+    if not samples:
+        return []
+    if len(samples) > _MAX_PALETTE_SAMPLES:
+        stride = (len(samples) + _MAX_PALETTE_SAMPLES - 1) // _MAX_PALETTE_SAMPLES
+        samples = samples[::stride]
+
+    # 4-bit-per-channel histogram (4096 buckets): [count, sum_r, sum_g, sum_b].
+    buckets: dict[int, list[int]] = {}
+    for r, g, b in samples:
+        idx = ((r >> 4) << 8) | ((g >> 4) << 4) | (b >> 4)
+        entry = buckets.get(idx)
+        if entry is None:
+            buckets[idx] = [1, r, g, b]
+        else:
+            entry[0] += 1
+            entry[1] += r
+            entry[2] += g
+            entry[3] += b
+
+    ranked = [
+        (n, (sr // n, sg // n, sb // n))
+        for n, sr, sg, sb in buckets.values()
+        if n > 0
+    ]
+    ranked.sort(key=lambda item: (-item[0], item[1]))
+
+    total_sampled = len(samples)
+    colors: list[tuple[int, int, int]] = []
+    for n, color in ranked:
+        if len(colors) == max_colors:
+            break
+        if colors and n * 100 < total_sampled * _MIN_COLOR_SHARE_PCT:
+            break
+        if all(_rgb_distance_sq(c, color) >= _MIN_COLOR_SEPARATION_SQ for c in colors):
+            colors.append(color)
+
+    # Refine centroids with k-means passes.
+    for _ in range(_PALETTE_REFINE_PASSES):
+        sums = [[0, 0, 0, 0] for _ in colors]
+        for px in samples:
+            best_idx = min(range(len(colors)), key=lambda i: _rgb_distance_sq(px, colors[i]))
+            slot = sums[best_idx]
+            slot[0] += 1
+            slot[1] += px[0]
+            slot[2] += px[1]
+            slot[3] += px[2]
+        for i, (n, sr, sg, sb) in enumerate(sums):
+            if n > 0:
+                colors[i] = (sr // n, sg // n, sb // n)
+
+    colors.sort(key=lambda c: c[0] + c[1] + c[2])
+    deduped: list[tuple[int, int, int]] = []
+    for c in colors:
+        if not deduped or deduped[-1] != c:
+            deduped.append(c)
+    return deduped
+
+
+def color_mask(
+    rgb_pixels: list[list[tuple[int, ...]]] | tuple[tuple[tuple[int, ...], ...], ...],
+    target_rgb: tuple[int, int, int],
+    *,
+    tolerance: float = 24,
+) -> list[list[bool]]:
+    """Return a boolean mask of opaque pixels within Euclidean RGB `tolerance` of `target_rgb`."""
+    if len(target_rgb) != 3:
+        raise ValueError("target_rgb must be a 3-element (R, G, B) tuple.")
+    target = (
+        _validate_int(target_rgb[0], "target_rgb[0]", minimum=0, maximum=255),
+        _validate_int(target_rgb[1], "target_rgb[1]", minimum=0, maximum=255),
+        _validate_int(target_rgb[2], "target_rgb[2]", minimum=0, maximum=255),
+    )
+    tol = _validate_number(tolerance, "tolerance", minimum=0.0)
+    tol_sq = tol * tol
+    height, width = _validate_grid_dimensions(rgb_pixels, "rgb_pixels")
+    if height == 0 or width == 0:
+        return [[] for _ in range(height)]
+
+    mask: list[list[bool]] = []
+    for row in rgb_pixels:
+        mask_row: list[bool] = []
+        for px in row:
+            if len(px) not in (3, 4):
+                raise ValueError("Each pixel must have 3 (RGB) or 4 (RGBA) channels.")
+            if len(px) == 4 and px[3] < _OPAQUE_ALPHA:
+                mask_row.append(False)
+                continue
+            dist_sq = _rgb_distance_sq((int(px[0]), int(px[1]), int(px[2])), target)
+            mask_row.append(dist_sq <= tol_sq)
+        mask.append(mask_row)
+    return mask

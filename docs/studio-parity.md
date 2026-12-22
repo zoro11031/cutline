@@ -209,10 +209,15 @@ Not counted above, since Studio has no equivalent:
   ([details](file-formats.md#stencilcraft-documents)). Non-default `strategy`,
   `fill`, and `raster` operation settings warn on load and round-trip intact.
   Compressed `.svgz` files import through the SVG importer. Offline helper
-  modules `cutline/tiling.py` (tile splitting with overlap and separate marks)
-  and `cutline/pattern_fill.py` (hatch/cross-hatch fills and wavy edges) are
-  implemented and tested, not yet wired into the desktop UI. Kerf is a cut
-  setting in Send, per blade with an override per tool holder (2026-12-10).
+  modules `cutline/tiling.py` (tile splitting with overlap and separate marks),
+  `cutline/pattern_fill.py` (hatch/cross-hatch fills and wavy edges), and
+  `cutline/stencil_bridges.py` (punch points and stencil bridge gaps) are
+  implemented and tested, not yet wired into the desktop UI. Raster trace
+  helpers (`despeckle_mask`, `low_pass_mask`, `extract_palette`, and
+  `color_mask`) are in `cutline/sticker_trace.py`, and the Qt Send preview
+  adds distinct half-unit and full-unit mat border ticks in
+  `cutline/qt_canvas.py`. Kerf is a cut setting in Send, per blade with an
+  override per tool holder (2026-12-10).
 - StencilCraft's print-and-cut marks (2026-12-10): a document set up for print
   and cut opens on StencilCraft's printed sheet with its marks in Page Setup,
   and Send registers against them. Partial: never cut-tested; checked only by
