@@ -269,11 +269,12 @@ CASES += tuple(
 
 
 CASES += tuple(
-    (actions, "light_pass_problem", stub, description,
-     ["tests.test_actions.TestStagedPasses.test_light_passes_must_leave_a_full_pass",
+    (graphtec.CutSettings, "pass_stage_problem", stub, description,
+     ["tests.test_guards.TestPassStageGuard",
+      "tests.test_actions.TestStagedPasses.test_light_passes_must_leave_a_full_pass",
       "tests.test_actions.TestStagedPasses.test_light_passes_below_the_total_are_allowed"])
-    for stub, description in ((lambda *a: None, "every light pass count accepted"),
-                              (lambda key, s: "refused", "every light pass count refused"))
+    for stub, description in ((lambda s: None, "every pass stage count accepted"),
+                              (lambda s: "refused", "every pass stage count refused"))
 )
 
 CASES += tuple(

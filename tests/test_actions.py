@@ -255,15 +255,77 @@ class TestGroupedSend(unittest.TestCase):
 
 
 class TestStagedPasses(unittest.TestCase):
-    def test_stage_note_names_passes_by_number(self):
-        note = actions.stage_note
-        self.assertEqual(note(0, 3, 25, 8, None, None), "Every pass uses Force and Speed.")
-        self.assertEqual(note(1, 2, 20, 5, 10, 3), "Pass 1 at force 10, speed 3; pass 2 at force 20, speed 5.")
-        self.assertEqual(note(2, 4, 20, 5, 10, None), "Passes 1–2 at force 10, speed 5; passes 3–4 at force 20, speed 5.")
-        self.assertIn("Set Passes above 2", note(2, 2, 20, 5, 10, 3))
-        self.assertTrue(note(1, 2, 20, 5, None, None).startswith("The light passes match Force and Speed."))
+    def test_independent_stages_repeat_the_same_paths_in_order_and_preview(self):
+        from cutline import toolpath_preview
+        stages = (graphtec.PassStage(8, 5, 2), graphtec.PassStage(24, 3, 6, 2))
+        checked = job.build(passes=4, force=14, speed=7, depth=3, offset_mm=(0, 0),
+                            blade_options=dict(pass_stages=stages))
+        self.assertEqual(checked.blocked, [])
+        self.assertEqual(checked.liveness_failures, [])
+        self.assertTrue(any("Stage 2 depth (6) is deeper than the final stage (3)" in w for w in checked.warnings))
+        states = verify._observed_motion_settings(verify.decode(checked.stream).commands)
+        runs = [(8, 5, 2), (24, 3, 6), (24, 3, 6), (14, 7, 3)]
+        self.assertEqual([state[1:4] for state in states], [run for run in runs for _ in checked.paths])
+        self.assertEqual(checked.stream.count(b"TB123,"), 1)
+        self.assertTrue(all(group.paths == checked.paths for group in checked.action_groups))
+        preview = toolpath_preview.from_job(checked)
+        self.assertEqual([(b.force, b.speed, b.depth) for b in preview.blocks], [runs[0], runs[1], runs[3]])
+        self.assertEqual(preview.max_passes, 4)
+        altered = checked.stream.replace(b"TF6,1", b"TF4,1")
+        ok, rows = verify.expectations_met(altered, checked.grid, checked.marks, checked.settings, checked.device,
+                                           cards=checked.grid.cards, offset_mm=(0, 0),
+                                           action_groups=checked.action_groups, source_paths=checked.paths)
+        self.assertFalse(ok)
+        self.assertIn("group blade settings", {row.label for row in rows if not row.ok})
 
-    """The first passes at a lighter force and speed, the rest at full, in one job."""
+    def test_group_overrides_edit_the_final_stage_and_pause_after_it(self):
+        checked = job.build(imported=importer.load_svg(StringIO(ART)), send_mode="line", offset_mm=(0, 0),
+                            passes=3, force=22, depth=6, blade_options=dict(pass_stages=(
+                                graphtec.PassStage(7, 5, 1), graphtec.PassStage(18, 6, 4))),
+                            assignments=(actions.Assignment("red", overrides=(("force", 16), ("passes", 4),
+                                                                             ("pause_after", 1))),
+                                         actions.Assignment("blue")))
+        self.assertEqual(checked.blocked, [])
+        self.assertEqual([(g.settings.force, g.settings.passes, g.pause_after) for g in checked.action_groups],
+                         [(7, 1, False), (18, 1, False), (16, 2, True),
+                          (7, 1, False), (18, 1, False), (22, 1, False)])
+        self.assertEqual(sum(step.kind == "pause" for step in checked.steps), 1)
+
+    def test_converting_old_presets_preserves_the_stream_and_sample_settings(self):
+        from cutline import testcut
+        old = graphtec.CutSettings(passes=5, force=20, depth=6, light_passes=2, light_force=10, light_depth=3)
+        new = old.with_stages(old.stages())
+        self.assertEqual(new.stages(), (graphtec.PassStage(10, 5, 3, 2), graphtec.PassStage(20, 5, 6, 3)))
+        self.assertEqual(job.build(blade_options=vars(new)).stream, job.build(blade_options=vars(old)).stream)
+        samples = testcut.build(graphtec.device_by_name(presets.DEFAULT_CUTTER), new, passes="1,2")
+        self.assertEqual([c.settings.stages() for c in samples.cells],
+                         [(graphtec.PassStage(20, 5, 6),), (graphtec.PassStage(20, 5, 6, 2),)])
+
+    def test_light_depth_is_sent_only_with_an_autoblade_full_depth(self):
+        checked = self.staged(depth=6, blade_options=dict(light_passes=2, light_force=10, light_speed=3, light_depth=2))
+        self.assertEqual(checked.blocked, [])
+        states = verify._observed_motion_settings(verify.decode(checked.stream).commands)
+        cards = checked.grid.count
+        self.assertEqual([s[1:4] for s in states], [(10, 3, 2)] * (2 * cards) + [(20, 5, 6)] * (6 * cards))
+
+        for label, extra in (
+            ("manual depth", dict(depth=None)),
+            ("holder 2", dict(depth=6, blade_options=dict(light_passes=2, light_depth=2, holder=2))),
+            ("non-autoblade", dict(cutter="Silhouette Cameo 2", depth=6)),
+            ("pen", dict(depth=6, blade_options=dict(light_passes=2, light_depth=2, blade_diameter_mm=0.0))),
+        ):
+            with self.subTest(case=label):
+                opts = dict(blade_options=dict(light_passes=2, light_depth=2))
+                opts.update(extra)
+                dropped = self.staged(**opts)
+                self.assertEqual(dropped.blocked, [])
+                self.assertNotIn(b"TF", dropped.stream)
+                self.assertTrue(any("light blade depth" in w for w in dropped.warnings))
+
+    def test_deeper_light_depth_warns(self):
+        checked = self.staged(depth=3, blade_options=dict(light_passes=2, light_force=10, light_speed=3, light_depth=6))
+        self.assertEqual(checked.blocked, [])
+        self.assertTrue(any("not lighter" in w for w in checked.warnings))
 
     def staged(self, **kwargs):
         options = dict(passes=8, force=20, speed=5, offset_mm=(0, 0),

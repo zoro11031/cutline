@@ -49,7 +49,7 @@ _PRESSURE = max(device.max_pressure for device in graphtec.DEVICES)
 _SPEED = max(device.max_speed for device in graphtec.DEVICES)
 _SETTING_RANGES = {"force": (1, _PRESSURE), "light_force": (1, _PRESSURE), "speed": (1, _SPEED),
                    "light_speed": (1, _SPEED), "passes": (1, graphtec.MAX_PASSES),
-                   "light_passes": (0, graphtec.MAX_PASSES), "depth": (0, 10), "acceleration": (0, 3),
+                   "light_passes": (0, graphtec.MAX_PASSES), "depth": (0, 10), "light_depth": (0, 10), "acceleration": (0, 3),
                    "holder": (1, 2), "blade_diameter_mm": (0, 10), "corner_start_mm": (0, 10),
                    "corner_end_mm": (0, 10), "overcut_mm": (0, 10)}
 _SETTING_CHOICES = {"path_order": set(toolpath.PATH_ORDERS), "pass_order": set(toolpath.PASS_ORDERS)}
@@ -167,7 +167,7 @@ def write(path, studio3: bytes | None, materials, selected: str, project=None, *
             if project is not None and stencilcraft is None:
                 archive.writestr(PROJECT, json.dumps(editor_model.project_document(project)) + "\n")
             for name, preset in zip(names, materials):
-                archive.writestr(name, json.dumps(dataclasses.asdict(preset), indent=2) + "\n")
+                archive.writestr(name, json.dumps(preset.document(), indent=2) + "\n")
         read(temp)  # Apply the same format and size checks before replacing an existing file.
 
 
@@ -226,10 +226,16 @@ def material(raw, name) -> presets.Preset:
     if not all(isinstance(value, str) for value in text.values()) or not isinstance(settings, dict):
         raise TwoMFError(f"{name} has a field of the wrong type.")
     for key, value in settings.items():
+        if key == "pass_stages":
+            continue  # validated with the total and the final settings below
         if key not in _SETTING_TYPES:
             raise TwoMFError(f"{name} has an unknown cut setting {key!r}.")
         if not _fits(value, _SETTING_TYPES[key]) or not _in_range(key, value):
             raise TwoMFError(f"{name} has an unusable value for {key}: {value!r}.")
+    try:
+        CutSettings(**settings).stages()
+    except ValueError as exc:
+        raise TwoMFError(f"{name} has unusable pass stages: {exc}") from exc
     return presets.Preset(raw["name"], settings=settings, **text)
 
 

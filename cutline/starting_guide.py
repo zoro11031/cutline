@@ -13,7 +13,8 @@ GUIDE_TEXT = "Load test stock of the same material. Cut one pass, inspect, and r
 TUNING_TIPS = (
     "1. Test on a fresh spot for each change. Tune passes first, then force, speed, and depth.\n\n"
     "2. Use minimum blade depth needed. Excess depth, force, or passes will score the mat.\n\n"
-    "3. On coated or foil stock, cut light first: use light Cut Settings A for coating, then full Cut Settings B for core.\n\n"
+    "3. On coated or foil stock, try less force for the coating, then more for the core. "
+    "Choose Use Tested Settings to copy the sequence to Staged Passes.\n\n"
     "4. If the carriage skips or slips, power-cycle the cutter to rehome."
 )
 OUTCOMES = {
@@ -422,9 +423,9 @@ class Guide:
 
     @staticmethod
     def _pass_settings(device, options, shape, passes=1):
-        # Staging belongs to the cut job, never to a test batch.
-        blade = dict(options["blade_options"], track_enhancing=False, light_passes=0, light_force=None,
-                     light_speed=None)
+        # Each test batch uses one setting, independent of the job's pass stages.
+        blade = dict(options["blade_options"], track_enhancing=False, pass_stages=(),
+                     light_passes=0, light_force=None, light_speed=None, light_depth=None)
         if not blade.get("blade_diameter_mm"):
             raise ValueError("Choose a blade setting for the material test.")
         settings = graphtec.CutSettings(force=options["force"], speed=options["speed"],
@@ -630,29 +631,23 @@ class Guide:
 
     @property
     def tested_settings(self):
-        """The settings this spot was cut with, as one job's settings.
-
-        Passes at one setting give that setting and the pass count. A run of
-        passes then a run at other force and speed is what staged passes
-        send, so it comes back as light passes. Anything else has no single
-        set of settings that would repeat it, and gives None."""
+        """Replay each run of confirmed passes as a stage, in the order cut."""
         if not (self.trial and not self.interrupted and 1 <= self.completed <= MAX_JOB_PASSES):
             return None
         base = replace(self.trial.settings, passes=self.completed, track_enhancing=self.trial.track_enhancing)
-        runs = pass_runs(self.pass_log)
-        if len(self.pass_log) != self.completed or len(runs) == 1:
+        if len(self.pass_log) != self.completed:  # Older histories saved only the count.
             return base
-        if len(runs) == 2 and runs[0][0].depth == runs[1][0].depth:
-            (light, count), _full = runs
-            return replace(base, light_passes=count, light_force=light.force, light_speed=light.speed)
-        return None
+        if self.mixed_reason:
+            return None
+        return base.with_stages(graphtec.PassStage(entry.force, entry.speed, entry.depth, count)
+                                for entry, count in pass_runs(self.pass_log))
 
     @property
     def mixed_reason(self):
-        """Why Use Tested Settings is unavailable for a spot that was cut."""
-        if self.tested_settings is None and self.trial and not self.interrupted and self.completed:
-            return ("These passes used more than two settings, or changed depth. To reuse them, "
-                    "cut one setting, or a light setting then a full one.")
+        """A single job cannot switch between manual and automatic depth."""
+        if self.trial and not self.interrupted and len({entry.depth is None for entry in self.pass_log}) > 1:
+            return ("These passes mixed manual and automatic blade depth. On a fresh spot, "
+                    "use manual depth throughout or set an AutoBlade depth for every pass.")
         return ""
 
     def status(self):
@@ -784,10 +779,12 @@ class Guide:
     def _log(rows, passes):
         """A saved pass log, or none when it does not account for every pass
         (files from before the log was kept)."""
-        log = tuple(PassSettings(int(row["force"]), int(row["speed"]),
-                                 None if row.get("depth") is None else int(row["depth"]), str(row.get("name", "")))
-                    for row in rows)
-        return log if len(log) == passes else ()
+        log = []
+        for row in rows:
+            depth = None if row.get("depth") is None else int(row["depth"])
+            stage = graphtec.PassStage(int(row["force"]), int(row["speed"]), depth)
+            log.append(PassSettings.of(stage, str(row.get("name", ""))))
+        return tuple(log) if len(log) == passes else ()
 
     @staticmethod
     def _trial_document(trial):

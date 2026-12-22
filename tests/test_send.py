@@ -7,7 +7,7 @@ import types
 import unittest
 from unittest import mock
 
-from cutline import calibration, cli, config, corner_test, graphtec, job, testcut, verify
+from cutline import calibration, cli, config, corner_test, graphtec, job, presets, testcut, verify
 
 try:
     from cutline import gui
@@ -414,6 +414,81 @@ class TestStudioMediaControls(unittest.TestCase):
         states = verify._observed_motion_settings(verify.decode(checked.stream).commands)
         self.assertEqual([(s[1], s[2], s[3]) for s in states],
                          [(8, 6, 5)] * 6 + [(20, 4, 5)] * 6)
+
+        multi = job.build(
+            cutter="Silhouette Portrait 4",
+            portrait=True,
+            registration=False,
+            passes=3,
+            force=20,
+            speed=4,
+            depth=5,
+            blade_options=dict(
+                track_enhancing=False,
+                pass_stages=(graphtec.PassStage(8, 6, 2), graphtec.PassStage(14, 5, 4)),
+            ),
+            offset_mm=(0, 0),
+        )
+        self.assertEqual(multi.blocked, [])
+        self.assertEqual(multi.liveness_failures, [])
+        multi_states = verify._observed_motion_settings(verify.decode(multi.stream).commands)
+        self.assertEqual([(s[1], s[2], s[3]) for s in multi_states],
+                         [(8, 6, 2)] * 6 + [(14, 5, 4)] * 6 + [(20, 4, 5)] * 6)
+
+
+class TestCliPassStages(unittest.TestCase):
+    def cut_settings(self, *args):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(cli, "say"):
+            dump = Path(folder) / "cut.bin"
+            self.assertEqual(cli.main(["cut", "--dry-run", "--dump", str(dump), *args]), 0)
+            commands = verify.decode(dump.read_bytes()).commands
+        return [state[1:4] for state in verify._observed_motion_settings(commands)]
+
+    def test_all_stages_cut_the_eight_cards_in_order_at_their_own_settings(self):
+        settings = self.cut_settings("--pass-stage", "8,6,2", "--pass-stage", "16,4,4,2",
+                                     "--pass-stage", "28,3,6,3")
+        self.assertEqual(settings, [(8, 6, 2)] * 8 + [(16, 4, 4)] * 16 + [(28, 3, 6)] * 24)
+
+    def test_manual_blade_and_holder_two_send_no_depth_on_any_pass(self):
+        manual = self.cut_settings("--pass-stage", "8,6,-1", "--pass-stage", "20,4,-1")
+        second = self.cut_settings("--holder", "2", "--pass-stage", "8,6,2", "--pass-stage", "20,4,5")
+        self.assertEqual(manual, [(8, 6, None)] * 8 + [(20, 4, None)] * 8)
+        self.assertEqual(second, manual)
+
+    def test_pass_stages_refuse_invalid_or_conflicting_settings(self):
+        valid = self.cut_settings("--pass-stage", "8,6,2", "--pass-stage", "1,2,3,49")
+        self.assertEqual(valid, [(8, 6, 2)] * 8 + [(1, 2, 3)] * (49 * 8))
+        for extra in (("--pass-stage", "1,2"), ("--pass-stage", "1,2,3,4,5"),
+                      ("--pass-stage", "x,2,3"), ("--pass-stage", "0,2,3"),
+                      ("--pass-stage", "1,31,3"), ("--pass-stage", "1,2,11"),
+                      ("--pass-stage", "1,2,3,0"), ("--pass-stage", "1,2,3,50"),
+                      ("--pass-stage", "1,2,-1"), ("--passes", "2"), ("--force", "3"),
+                      ("--speed", "3"), ("--depth", "0"), ("--light-passes", "0"),
+                      ("--light-force", "1"), ("--light-speed", "1"), ("--light-depth", "0")):
+            with self.subTest(extra=extra), contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit) as refused:
+                    cli.main(["cut", "--dry-run", "--pass-stage", "8,6,2", *extra])
+                self.assertEqual(refused.exception.code, 2)
+
+    def test_automatic_stage_depth_is_resolved_before_a_final_depth_override(self):
+        presets.save(presets.Preset("First depth", "", "derived", dict(
+            force=24, speed=3, depth=2, passes=2, pass_stages=(graphtec.PassStage(10, 5),))))
+        changed = self.cut_settings("--preset", "First depth", "--depth", "8")
+        self.assertEqual(changed, [(10, 5, 2)] * 8 + [(24, 3, 8)] * 8)
+
+    def test_total_passes_adjust_the_last_stage_but_a_new_schedule_replaces_the_saved_one(self):
+        presets.save(presets.Preset("Staged", "", "derived", dict(
+            force=24, speed=3, depth=6, passes=3, pass_stages=(graphtec.PassStage(10, 5, 2),))))
+        base = ("--preset", "Staged")
+        self.assertEqual(self.cut_settings(*base), [(10, 5, 2)] * 8 + [(24, 3, 6)] * 16)
+        self.assertEqual(self.cut_settings(*base, "--pass-stage", "12,4,3"), [(12, 4, 3)] * 8)
+        changed = self.cut_settings(*base, "--passes", "4", "--force", "20", "--depth", "-1")
+        self.assertEqual(changed, [(10, 5, None)] * 8 + [(20, 3, None)] * 24)
+        plain = self.cut_settings(*base, "--light-passes", "0", "--passes", "1")
+        self.assertEqual(plain, [(24, 3, 6)] * 8)
+        legacy = self.cut_settings(*base, "--passes", "2", "--light-passes", "1",
+                                   "--light-force", "6", "--light-speed", "7", "--light-depth", "1")
+        self.assertEqual(legacy, [(6, 7, 1)] * 8 + [(24, 3, 6)] * 8)
 
 
 class ImmediateThread:

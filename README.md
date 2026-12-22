@@ -41,13 +41,15 @@ own projects. It's a hobby project, and I'm sharing it so others can use it too.
 
 ![Dial In a Material with a test spot selected](screenshots/material-guide.png)
 
-### Lighter first passes
+### Staged Passes
 
-- Start with gentler passes and finish at your regular cut settings.
-- Choose how many passes run lighter, with separate force and speed settings
-  for those passes.
+- Cut the same paths in ordered stages (`Stage 1`, `Stage 2`, ...), each with
+  its own force, speed, and pass count.
+- Reorder stages or save the sequence in a material preset.
+- Per-stage AutoBlade depth is available behind **Allow different blade depths
+  (advanced)**, which defaults to off.
 
-![Lighter first passes in Cut Settings](screenshots/lighter-first-passes.png)
+![Staged Passes in Cut Settings](screenshots/staged-passes.png)
 
 ### Tool path preview
 

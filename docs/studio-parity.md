@@ -152,7 +152,7 @@ either frontend is partial.
 | Material list | Studio's own table, bundled, or imported from an installation | ✅ |
 | Custom materials | Save, update and delete presets; File → Export Presets… and Import Presets… (or `cutline presets --export` and `--import`) move chosen presets between machines | ✅ |
 | Material settings kept with the document | A `.2mf` carries the design (a Studio3 or StencilCraft document, a Cutline design with its layers, or a Studio3 document and a Cutline design together) with every material it cuts with and the cutter they were saved for: File → Save Design and Material as .2mf… in both frontends, or `cutline pack`. Opening it, in Send or in Design, adds the materials without changing saved ones; Both desktops and the CLI restore saved cut groups. A packaged Cutline project also supplies its page size, mat and registration settings. No physical cut from one yet | 🟡 |
-| Force, speed, passes, blade depth | All, used on real cuts | ✅ |
+| Force, speed, passes, blade depth | All used on real cuts. Staged Passes is a Cutline extra, not scored here | ✅ |
 | Cut style per object: Cut, Cut Edge, Perforate Edge, No Cut | Cut, Score, and None per object; Cut Edge per layer in Layer Options (the outline of the layer's overlapping objects, holes kept, as Studio cuts it); perforation through the dashed line styles. Cut Edge and perforations cut on a Cameo 4, 2026-12-10 | ✅ |
 | Send by line color, fill color, or layer (order, auto-weld, pauses) | Send by line or fill color; layers from SVG and CLI; per-group order and holder; a design's layers carry their material, holder, cut order and force/speed/depth/passes overrides into Send, and a hidden or no-cut layer sends nothing (saved in the project; set in either Design's Layers panel; a layer's Score lines send as their own group when it also has Cut lines); Pause after cutting per layer stops the job until Resume, sending nothing, as Studio does (cut on a Cameo 4, 2026-12-10); no per-group auto-weld or pause between tools | 🟡 |
 | Two tool holders | Tool Holder 1 and 2 per object, used on registered cuts | ✅ |
@@ -200,7 +200,12 @@ Not counted above, since Studio has no equivalent:
 - Tool Path plays the decoded stream back on the sheet: cut order, passes,
   tool settings, and the travel between cuts.
 - Dial In a Material: repeat a pass on the same spot, compare two settings,
-  and keep what worked.
+  and keep the sequence that worked.
+- Staged Passes (partial): ordered stages (`Stage 1`, `Stage 2`, ...) with
+  independent force, speed, and pass count, plus optional per-stage AutoBlade
+  depth behind **Allow different blade depths (advanced)** (default off).
+  Stream-verified; multi-stage sequences and per-stage depth changes are not
+  yet hardware-verified.
 - Help → Troubleshoot a Cut, linked to the controls each fix needs.
 - A command line for every action, including a dry run that needs no cutter.
 - StencilCraft documents (`.stencilcraft`) open, import and drop in Design,

@@ -654,9 +654,33 @@ MAX_PASSES = 50
 MAX_LIGHT_PASSES = MAX_PASSES - 1
 
 
+@dataclasses.dataclass(frozen=True)
+class PassStage:
+    """One run over the same paths. A manual blade keeps its physical depth."""
+
+    force: int
+    speed: int
+    depth: int | None = None
+    passes: int = 1
+
+    def __post_init__(self):
+        for key, value, low, high in (("force", self.force, 1, 40), ("speed", self.speed, 1, 30),
+                                      ("depth", self.depth, 0, 10), ("passes", self.passes, 1, MAX_PASSES)):
+            if key == "depth" and value is None:
+                continue
+            if type(value) is not int or not low <= value <= high:
+                raise ValueError(f"Pass stage {key} must be a whole number from {low} to {high}.")
+
+
+def stage_depths(stages: tuple[PassStage, ...], depth: int | None) -> tuple[PassStage, ...]:
+    """Manual applies throughout. On switching to automatic, initialize each unset depth once."""
+    return tuple(dataclasses.replace(stage, depth=depth) if depth is None or stage.depth is None else stage
+                 for stage in stages)
+
+
 @dataclasses.dataclass
 class CutSettings:
-    """Blade settings for one pass.
+    """Blade settings for a cut. Passes is the total across all stages.
 
     `force` and `speed` are the machine's own unitless indices, the same
     numbers Silhouette Studio shows.  There is no conversion to grams or
@@ -689,13 +713,60 @@ class CutSettings:
     interior_first: bool = False
     delicate_media: bool = False
     track_enhancing: bool = False
-    # Staged passes: the first `light_passes` of `passes` at a lighter force
-    # and speed (None keeps the full value), the rest at `force`/`speed`.
-    # No command of its own: job.build sends the stages as two setting
-    # blocks through plan_matrix, exactly as a grouped Send does.
+    # Older material files and command lines describe one optional first run.
     light_passes: int = 0
     light_force: int | None = None
     light_speed: int | None = None
+    light_depth: int | None = None      # AutoBlade only, and only when `depth` is set
+    # Earlier stages only. The final stage uses the regular fields so material
+    # overrides and single-stage cuts still have a single source of truth.
+    pass_stages: tuple[PassStage, ...] = ()
+
+    def __post_init__(self):
+        # JSON and dataclasses.asdict turn the nested records into dictionaries.
+        if not isinstance(self.pass_stages, (tuple, list)) or len(self.pass_stages) >= MAX_PASSES:
+            raise ValueError(f"Use a list of at most {MAX_PASSES - 1} preceding pass stages.")
+        try:
+            self.pass_stages = tuple(stage if isinstance(stage, PassStage) else PassStage(**stage)
+                                     for stage in self.pass_stages)
+        except TypeError as exc:
+            raise ValueError("Each pass stage needs force and speed, with optional depth and passes.") from exc
+        if self.depth is not None and self.pass_stages:
+            self.pass_stages = stage_depths(self.pass_stages, self.depth)
+
+    def pass_stage_problem(self) -> str | None:
+        if self.light_passes and self.pass_stages:
+            return "Use staged passes or light passes, not both."
+        if self.light_passes and not 0 < self.light_passes < self.passes:
+            return "Set fewer light passes than passes so at least one full pass remains."
+        if not sum(stage.passes for stage in self.pass_stages) < self.passes <= MAX_PASSES:
+            return f"Set at most {MAX_PASSES} passes and leave at least one for the final pass stage."
+        return None
+
+    def stages(self) -> tuple[PassStage, ...]:
+        """Effective stages in cutting order, including the final stage."""
+        problem = self.pass_stage_problem()
+        if problem:
+            raise ValueError(problem)
+        earlier = self.pass_stages
+        if self.light_passes:
+            earlier = (PassStage(self.force if self.light_force is None else self.light_force,
+                                 self.speed if self.light_speed is None else self.light_speed,
+                                 self.light_depth, self.light_passes),)
+        remaining = self.passes - sum(stage.passes for stage in earlier)
+        # Never set an AutoBlade depth that a later manual pass cannot undo.
+        return (*stage_depths(earlier, self.depth), PassStage(self.force, self.speed, self.depth, remaining))
+
+    def with_stages(self, stages) -> "CutSettings":
+        """Replace the entire ordered sequence without changing the tool or path options."""
+        stages = tuple(stages)
+        total = sum(stage.passes for stage in stages)
+        if not 1 <= total <= MAX_PASSES:
+            raise ValueError(f"Use between 1 and {MAX_PASSES} passes in total.")
+        final = stages[-1]
+        return dataclasses.replace(self, pass_stages=stages[:-1], passes=total, force=final.force,
+                                   speed=final.speed, depth=final.depth, light_passes=0,
+                                   light_force=None, light_speed=None, light_depth=None)
 
     @property
     def custom_toolpath(self) -> bool:
@@ -714,11 +785,23 @@ class CutSettings:
         elif out.depth is not None:
             out.depth = max(0, min(out.depth, 10))
         out.passes = max(1, min(self.passes, MAX_PASSES))
+        if self.pass_stages:
+            problem = self.pass_stage_problem()
+            if problem:
+                raise ValueError(problem)
+            out.pass_stages = tuple(dataclasses.replace(stage, force=min(stage.force, device.max_pressure),
+                                                        speed=min(stage.speed, device.max_speed),
+                                                        depth=None if out.depth is None else stage.depth)
+                                    for stage in self.pass_stages)
         out.light_passes = max(0, min(self.light_passes, MAX_LIGHT_PASSES))
         if out.light_force is not None:
             out.light_force = max(1, min(out.light_force, device.max_pressure))
         if out.light_speed is not None:
             out.light_speed = max(1, min(out.light_speed, device.max_speed))
+        if out.light_depth is not None:
+            # Only sent when the full passes also send an AutoBlade depth:
+            # otherwise the blade would stay at light_depth for the full passes.
+            out.light_depth = None if out.depth is None else max(0, min(out.light_depth, 10))
         if (self.path_order not in toolpath.PATH_ORDERS
                 or self.pass_order not in toolpath.PASS_ORDERS):
             raise ValueError("Unknown path or pass order.")
@@ -747,12 +830,21 @@ class CutSettings:
                        "will not be sent")
         elif self.depth is not None and self.blade_diameter_mm <= 0:
             out.append("AutoBlade depth only applies to a blade; it will not be sent")
+        for number, stage in enumerate(self.pass_stages, 1):
+            if stage.force > device.max_pressure or stage.speed > device.max_speed:
+                out.append(f"Stage {number} exceeds the {device.name} limits; force and speed will be "
+                           f"clamped to at most {device.max_pressure} and {device.max_speed}")
+            if stage.depth is not None and self.depth is None:
+                out.append(f"Stage {number} depth will not be sent with manual blade depth")
         if self.light_passes and self.light_force is not None and self.light_force > device.max_pressure:
             out.append(f"light force {self.light_force} is above the {device.name} "
                        f"maximum of {device.max_pressure}; it will be clamped")
         if self.light_passes and self.light_speed is not None and self.light_speed > device.max_speed:
             out.append(f"light speed {self.light_speed} is above the {device.name} "
                        f"maximum of {device.max_speed}; it will be clamped")
+        if self.light_passes and self.light_depth is not None and (
+                self.depth is None or not device.autoblade or self.holder != 1 or self.blade_diameter_mm <= 0):
+            out.append("light blade depth needs an AutoBlade depth for the full passes; it will not be sent")
         if self.sharpen_corners and (not device.cameo3_on or not self.blade_diameter_mm):
             out.append("Point Overcut requires a blade on a cutter that accepts corner extensions.")
         return out

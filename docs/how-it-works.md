@@ -153,9 +153,18 @@ saved before the option existed has no setting for it, so it gets the default,
 and the job warns about it until the preset is saved again or the option is
 turned off.
 
-**Staged passes** ("Lighter first passes") split each group into a light run
-and a full run over the same paths, using no new command bytes (2026-11-20).
-Passes stays the total.
+**Staged Passes** run each group over the same paths in ordered stages
+(`Stage 1`, `Stage 2`, ...), using no new command bytes (2026-11-20). Each
+stage becomes one settings block in the grouped Send stream, so a sheet is
+registered once and any pause after a design layer occurs after its final
+stage. Path order and direction options apply within each stage. **Passes**
+stays the total count: earlier stages store their own pass counts and the
+final stage takes the remainder. Ordinary force, speed, and depth overrides
+apply to the final stage. Older two-stage presets expand to two stages.
+Per-stage AutoBlade depth is off by default behind **Allow different blade
+depths (advanced)**; when enabled, each stage can send its own depth only if
+the final stage sends an AutoBlade depth (never with Manual depth, holder 2,
+or a non-AutoBlade tool).
 
 **Calibration.** Two corrections, as in Studio. The machine's own, under
 Machine Calibration or `cutline calibrate`, lives in the cutter: an offset

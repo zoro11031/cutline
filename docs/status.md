@@ -107,8 +107,11 @@ bytes are checked, but no cutter has done them yet:
   stream-verified (2026-12-02). No sheet with marks this close to the edge
   has been scanned, so whether the Cameo's sensor finds them, and where the
   blade lands, is open. Try it on plain paper first.
-- **Staged passes**: stream-verified; the benefit on laminated, core and foil
-  stock is users' reports.
+- **Staged Passes**: checked by decoding the settings on each cut. Sequences
+  of three or more stages and per-stage blade depth changes behind **Allow
+  different blade depths (advanced)** have not been hardware-verified. The
+  earlier two-stage sequence was stream-verified; the benefit on laminated,
+  core, and foil stock is users' reports.
 - **The test sheet and the calibration offset**: stream-verified only. On
   2026-12-17, the verifier rejected unregistered Portrait 3 and 4 samples with
   Track Enhancing off because it read two identical setup blocks as conflicting

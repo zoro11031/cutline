@@ -215,6 +215,27 @@ def common_layout_args(p, bundles=False):
                         "for more than one")
 
 
+def _pass_stage(value):
+    fields = value.split(",")
+    if len(fields) not in (3, 4):
+        raise argparse.ArgumentTypeError("expected FORCE,SPEED,DEPTH[,PASSES]")
+    try:
+        force, speed, depth, *passes = map(int, fields)
+        return graphtec.PassStage(force, speed, None if depth == -1 else depth, *passes)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from exc
+
+
+def _pass_stage_settings(args):
+    stages = args.pass_stage
+    for key in ("force", "speed", "depth", "passes", "light_force", "light_speed", "light_depth", "light_passes"):
+        if getattr(args, key) is not None:
+            raise ValueError(f"cannot be combined with --{key.replace('_', '-')}")
+    if len({stage.depth is None for stage in stages}) > 1:
+        raise ValueError("use -1 for every depth or specify an AutoBlade depth for every stage")
+    return graphtec.CutSettings().with_stages(stages)
+
+
 def common_cut_args(p):
     p.add_argument("--cutter", help="cutter model (Bluetooth detects it for live jobs; otherwise defaults to Cameo 4)")
     p.add_argument("--preset", help=f"material (default: a .2mf's own material, else {config.DEFAULT_PRESET})")
@@ -222,7 +243,11 @@ def common_cut_args(p):
     p.add_argument("--speed", type=int, default=None)
     p.add_argument("--passes", type=int, default=None)
 
-    p.add_argument("--depth", type=int, choices=range(-1, 11), help="AutoBlade depth 0–10; -1 leaves it unset")
+    p.add_argument("--depth", type=int, choices=range(-1, 11), help="AutoBlade depth 0-10; -1 leaves it unset")
+    p.add_argument("--pass-stage", type=_pass_stage, action="append", metavar="FORCE,SPEED,DEPTH[,PASSES]",
+                   help="repeat for every stage in cut order, including the last; one pass per stage by default, "
+                        f"{graphtec.MAX_PASSES} passes total at most. Use depth 0-10, or -1 on every stage "
+                        "for a manual blade. Replaces --force, --speed, --depth, --passes, and --light-*.")
     advanced_cut_args(p)
     media_handling_args(p)
 
@@ -279,9 +304,11 @@ def advanced_cut_args(p):
     p.add_argument("--software-overcut", action=argparse.BooleanOptionalAction, default=None,
                    help="start and end each closed cut 0.1 mm past its starting point (on by default)")
     p.add_argument("--light-passes", type=int, metavar="N",
-                   help="cut the first N of --passes at --light-force/--light-speed, the rest at full settings")
+                   help="cut the first N of --passes at --light-force/--light-speed/--light-depth, the rest at full settings")
     p.add_argument("--light-force", type=int, metavar="F", help="force for the light first passes")
     p.add_argument("--light-speed", type=int, metavar="S", help="speed for the light first passes")
+    p.add_argument("--light-depth", type=int, choices=range(0, 11), metavar="D",
+                   help="AutoBlade depth 0-10 for the light first passes (used only with an AutoBlade depth on the full passes)")
 
 
 def advanced_settings(args):
@@ -289,8 +316,15 @@ def advanced_settings(args):
                ("holder", "acceleration", "blade_diameter_mm", "lift_head",
                 "sharpen_corners", "corner_start_mm", "corner_end_mm", "path_order",
                 "pass_order", "alternate_direction", "overcut_mm", "software_overcut", "interior_first",
-                "delicate_media", "track_enhancing", "light_passes", "light_force", "light_speed")
+                "delicate_media", "track_enhancing", "light_passes", "light_force", "light_speed", "light_depth")
                if getattr(args, key, None) is not None}
+    # An explicit pass schedule replaces the preset's, including legacy light passes.
+    if getattr(args, "pass_stage", None):
+        settings = _pass_stage_settings(args)
+        options.update(force=settings.force, speed=settings.speed, depth=settings.depth, passes=settings.passes,
+                       pass_stages=settings.pass_stages, light_passes=0)
+    elif "light_passes" in options:
+        options["pass_stages"] = ()
     if options.get("acceleration") == -1:
         options["acceleration"] = None
     return options
@@ -1933,6 +1967,11 @@ def main(argv=None):
     lib.set_defaults(func=cmd_library)
 
     args = p.parse_args(argv)
+    if getattr(args, "pass_stage", None):
+        try:
+            _pass_stage_settings(args)  # reject conflicting options before opening a cutter connection
+        except ValueError as exc:
+            p.error(f"--pass-stage: {exc}")
     debug_log.configure(debug=args.debug, log_file=args.log_file, to_stderr=args.debug)
     try:
         _native.require()

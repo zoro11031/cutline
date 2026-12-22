@@ -35,6 +35,13 @@ class Preset:
     def cut_settings(self) -> CutSettings:
         return CutSettings(**self.settings)
 
+    def document(self) -> dict:
+        # Keep plain presets and packages readable by versions without pass stages.
+        data = dataclasses.asdict(self)
+        if data["settings"].get("pass_stages") in ((), []):
+            del data["settings"]["pass_stages"]
+        return data
+
 
 STARTING_NAME = "Silhouette starting point"
 SAVED_NOTE = "Untested."
@@ -261,11 +268,22 @@ def _parse_presets(paths):
         if not isinstance(name, str) or not isinstance(raw.get("settings", {}), dict):
             _log.warning("skipped preset %s: not a preset file", path)
             continue
+        settings = raw.get("settings", {})
+        if "pass_stages" in settings or settings.get("light_passes"):
+            # The old sliders allowed zero, which the cutter received as one.
+            for key in ("light_force", "light_speed"):
+                if type(settings.get(key)) is int and settings[key] == 0:
+                    settings[key] = 1
+            try:
+                CutSettings(**settings).stages()
+            except (TypeError, ValueError) as exc:
+                _log.warning("skipped preset %s: %s", path, exc)
+                continue
         yield path, Preset(
             name=name,
             description=raw.get("description", ""),
             origin=raw.get("origin", "derived"),
-            settings=raw.get("settings", {}),
+            settings=settings,
             note=_NOTE_WORDING.get(raw.get("note", ""), raw.get("note", "")),
             factory_id=raw.get("factory_id", ""),
             factory_group=raw.get("factory_group", ""),
@@ -384,6 +402,8 @@ def save_blade_settings(name: str, *, force: int, speed: int, depth: int | None,
     preset = get(name, cutter)
     settings = dict(preset.settings, force=force, speed=speed, depth=depth, passes=passes)
     settings.update(blade_options or {})
+    if "pass_stages" in settings:
+        CutSettings(**settings).stages()
     # Record Software Overcut, so a preset saved now is never taken for one that predates it.
     settings.setdefault("software_overcut", preset.cut_settings().software_overcut)
     if new_name is not None:
@@ -496,4 +516,4 @@ def save(preset: Preset) -> pathlib.Path:
         if path.exists():
             suffix = hashlib.sha256(identity.encode()).hexdigest()[:12]
             path = folder / f"{slug}-{suffix}.json"
-    return files.write(path, json.dumps(dataclasses.asdict(preset), indent=2) + "\n")
+    return files.write(path, json.dumps(preset.document(), indent=2) + "\n")

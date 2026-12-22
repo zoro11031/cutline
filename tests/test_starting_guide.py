@@ -65,6 +65,15 @@ class TestStartingGuide(unittest.TestCase):
         self.assertEqual(self.guide.tested_settings.force, 32)
         self.assertEqual(trial.settings.passes, 1)
 
+    def test_batches_ignore_pass_stages_from_the_cut_job(self):
+        plain = self.prepare()
+        self.options["blade_options"]["pass_stages"] = (graphtec.PassStage(10, 3, 2, 2),)
+        trial = self.prepare()
+        self.assertEqual(trial.sheet.stream, plain.sheet.stream)
+        self.assertEqual(trial.settings.pass_stages, ())
+        self.guide.record(trial)
+        self.assertEqual(self.guide.tested_settings.stages(), (graphtec.PassStage(25, 25, 7),))
+
     def test_next_spot_uses_fresh_geometry_with_different_shape_and_settings(self):
         original = self.prepare()
         self.guide.record(original)
@@ -592,7 +601,7 @@ class TestPassLog(unittest.TestCase):
         settings = self.guide.tested_settings
         self.assertEqual((settings.force, settings.passes, settings.light_passes), (10, 2, 0))
 
-    def test_light_passes_then_full_come_back_as_staged_passes(self):
+    def test_force_and_speed_changes_start_a_new_pass_stage(self):
         self.cut(2)
         self.cut(1, force=25, speed=8)
         self.assertEqual(self.guide.history_text(),
@@ -600,19 +609,28 @@ class TestPassLog(unittest.TestCase):
         self.assertIn("2 at Force 10", self.guide.status())
         settings = self.guide.tested_settings
         self.assertEqual((settings.passes, settings.force, settings.speed), (3, 25, 8))
-        self.assertEqual((settings.light_passes, settings.light_force, settings.light_speed), (2, 10, 3))
-        self.assertEqual(self.guide.mixed_reason, "")
+        self.assertEqual(settings.pass_stages, (graphtec.PassStage(10, 3, 7, 2),))
+        self.assertEqual(settings.light_passes, 0)
 
-    def test_settings_that_staged_passes_cannot_repeat_give_none_and_a_reason(self):
-        self.cut(1)
+    def test_returning_to_a_setting_keeps_both_runs_in_cut_order(self):
+        self.cut(2, depth=3)
+        self.cut(1, force=25, speed=8, depth=7)
+        self.cut(3, force=10, speed=3, depth=3)
+        settings = self.guide.tested_settings
+        self.assertEqual((settings.passes, settings.force, settings.speed, settings.depth), (6, 10, 3, 3))
+        self.assertEqual(settings.stages(), (graphtec.PassStage(10, 3, 3, 2), graphtec.PassStage(25, 8, 7),
+                                             graphtec.PassStage(10, 3, 3, 3)))
+
+    def test_manual_depth_can_repeat_many_stages_but_not_switch_to_automatic(self):
+        self.cut(1, depth=None)
         self.cut(1, force=20)
         self.cut(1, force=30)
-        self.assertIsNone(self.guide.tested_settings, "three settings")
-        self.assertIn("more than two settings", self.guide.mixed_reason)
-        self.guide.next_spot()
-        self.cut(1, force=10, depth=7)
-        self.cut(1, force=20, depth=8)
-        self.assertIsNone(self.guide.tested_settings, "depth changed between the runs")
+        self.assertEqual(self.guide.tested_settings.stages(),
+                         tuple(graphtec.PassStage(force, 3) for force in (10, 20, 30)))
+        self.cut(1, depth=7)
+        self.assertIsNone(self.guide.tested_settings)
+        self.cut(1, depth=None)
+        self.assertIsNone(self.guide.tested_settings)
 
     def test_the_log_follows_its_spot_and_survives_reopening(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -621,7 +639,7 @@ class TestPassLog(unittest.TestCase):
             self.guide.registered = True
             self.options["blade_options"] = {"blade_diameter_mm": 0.9}
             connection = ("auto", (1, 2))
-            for force in (10, 25):
+            for force in (10, 25, 10):
                 self.options["force"] = force
                 self.guide.record(self.guide.prepare(connection, self.options, None))
             first = self.guide.pass_log
@@ -635,7 +653,22 @@ class TestPassLog(unittest.TestCase):
             self.assertEqual(reopened.pass_log, (starting_guide.PassSettings(15, 3, 7),))
             reopened.select_spot(1)
             self.assertEqual(reopened.pass_log, first)
-            self.assertEqual(reopened.tested_settings.light_force, 10)
+            self.assertEqual(reopened.tested_settings.stages(),
+                             tuple(graphtec.PassStage(force, 3, 7) for force in (10, 25, 10)))
+
+    def test_invalid_saved_force_cannot_be_replayed_as_a_pass_stage(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "marked.json"
+            self.guide = starting_guide.Guide(path)
+            self.guide.registered = True
+            self.cut()
+            self.guide.persist()
+            data = json.loads(path.read_text())
+            data["pass_log"][0]["force"] = 1000
+            path.write_text(json.dumps(data))
+            reopened = starting_guide.Guide(path)
+            self.assertIsNone(reopened.tested_settings)
+            self.assertTrue(reopened.resume_error)
 
     def test_history_saved_before_the_log_still_opens_and_counts(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -660,7 +693,7 @@ class TestPassLog(unittest.TestCase):
         self.guide.record(self.guide.prepare(("auto", None), self.options, None), name="B")
         self.assertEqual(self.guide.history_text(), "Spot 1 · 3 passes: 2 at A: Force 10 · Speed 3 · Depth 7, "
                                                     "then 1 at B: Force 25 · Speed 3 · Depth 7")
-        self.assertEqual(self.guide.tested_settings.light_passes, 2)
+        self.assertEqual(self.guide.tested_settings.pass_stages, (graphtec.PassStage(10, 3, 7, 2),))
 
     def test_only_an_identical_pass_skips_the_confirmation(self):
         first = self.guide.prepare(("auto", None), self.options, None)
@@ -739,7 +772,7 @@ class TestPassLog(unittest.TestCase):
             self.assertEqual(reopened.pass_log[0].name, "A")
             self.assertTrue(reopened.can_cut)
 
-    def test_batch_passes_cut_multiple_passes_per_run_and_stage_cleanly(self):
+    def test_batch_passes_keep_their_counts_in_each_stage(self):
         self.guide.set_batch_passes(4)
         self.assertEqual(self.guide.pass_label(self.options), "Cut 4 Passes…")
         batch_a = self.guide.prepare(("auto", None), self.options, None)
@@ -751,7 +784,7 @@ class TestPassLog(unittest.TestCase):
         self.assertEqual(len(self.guide.pass_log), 4)
         self.assertEqual(self.guide.pass_label(self.options), "Repeat 4 Passes")
 
-        # Switching to Cut Settings B with a batch of 6 produces staged light/full settings
+        # Switching to Cut Settings B starts a new stage.
         self.options["force"] = 25
         self.guide.set_batch_passes(6)
         batch_b = self.guide.prepare(("auto", None), self.options, None)
@@ -760,8 +793,8 @@ class TestPassLog(unittest.TestCase):
         self.guide.record(batch_b, name="B")
         self.assertEqual(self.guide.completed, 10)
         settings = self.guide.tested_settings
-        self.assertEqual((settings.passes, settings.light_passes, settings.light_force, settings.force),
-                         (10, 4, 10, 25))
+        self.assertEqual((settings.passes, settings.light_passes), (10, 0))
+        self.assertEqual(settings.stages(), (graphtec.PassStage(10, 3, 7, 4), graphtec.PassStage(25, 3, 7, 6)))
 
         # Unconfirmed batch counts the whole batch when operator confirms it
         self.guide.set_batch_passes(3)
@@ -770,6 +803,7 @@ class TestPassLog(unittest.TestCase):
         self.assertTrue(self.guide.can_confirm_pass)
         self.guide.confirm_unconfirmed_pass()
         self.assertEqual(self.guide.completed, 13)
+        self.assertEqual(self.guide.tested_settings.stages()[-1], graphtec.PassStage(25, 3, 7, 9))
 
         # Cannot exceed MAX_JOB_PASSES (50)
         self.guide.set_batch_passes(40)

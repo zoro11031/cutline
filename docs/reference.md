@@ -432,7 +432,7 @@ cut. Group 1 is cut first.
 
 #### Cut Settings
 
-![Cut Settings with Lighter first passes turned on](../screenshots/lighter-first-passes.png)
+![Staged Passes in Cut Settings](../screenshots/staged-passes.png)
 
 - **Tool Holder 1** and **Tool Holder 2** choose which holder the settings
   below are for. Holder 1 is on the left. Holder 2 is only on cutters that
@@ -447,11 +447,21 @@ cut. Group 1 is cut first.
   delicate stock.
 - **Passes** is how many times the blade goes over every cut. Thick card often
   needs 2 to 4.
-- **Lighter first passes** cuts the first passes with less force and speed.
-  **Light passes** sets how many, and **Light force** and **Light speed** set
-  them (Same as Force and Same as Speed use the full values). The line under
-  them spells out each pass, for example "Pass 1 at force 15, speed 25; pass 2
-  at force 25, speed 25." Passes stays the total.
+- **Staged Passes** cuts the same paths through an ordered list of stages
+  (`Stage 1`, `Stage 2`, ...). Add, remove, or reorder stages and set the
+  force, speed, and pass count for each stage. For three distinct passes,
+  create three stages of one pass each. The total cannot exceed 50.
+- Outside the stage list, **Passes** remains the total count and adjusts the
+  final stage. Ordinary **Force**, **Speed**, and **Blade depth** overrides
+  edit the final stage. A material preset saves the full sequence; older
+  two-stage presets open as two stages. When sending by design layer, each
+  group finishes all of its stages before the next group starts.
+- **Allow different blade depths (advanced)** defaults to off. When enabled,
+  each stage can set its own AutoBlade depth, and Cutline warns that changing
+  depth between passes is rarely needed and not yet hardware-verified. Set
+  blade depth for the stock and adjust force and speed first. Per-stage depth
+  is sent only when the final stage sends an AutoBlade depth in holder 1.
+  Manual depth applies to every stage.
 - **Blade depth** sets how far an AutoBlade's tip sticks out, from 1 to 10.
   **Manual** leaves the depth set by hand. It is turned off when holder 1
   holds another tool.
@@ -645,8 +655,10 @@ Common `cut` options:
   print ZIP. Without it, `cut` uses the card layout. `--color` cuts one line
   color.
 - Settings: `--preset NAME`, `--force`, `--speed`, `--passes`, `--depth`,
-  `--holder`, `--light-passes`, `--light-force`, `--light-speed`, and the More
-  Cut Options settings under their own names.
+  `--holder`, and the More Cut Options settings under their own names.
+  Staged Passes can also be set from the command line; legacy `--light-passes`,
+  `--light-force`, `--light-speed`, and `--light-depth` flags migrate to a
+  two-stage sequence.
 - Groups: `--send-by simple|line|fill|layer` and `--group GROUP=PRESET`, with
   `GROUP=2:PRESET` for holder 2 and `@force=7,speed=3` to override values.
 - Output: `--dump PATH` saves the raw commands, `--wait-done` waits for the
