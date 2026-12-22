@@ -5250,7 +5250,9 @@ class TestQtDesignEditor(unittest.TestCase):
         good = Path(folder.name) / "mat.png"
         photograph(pixscan.MATS[2]).save(good)
         blank = Path(folder.name) / "blank.png"
-        QImage(400, 300, QImage.Format.Format_RGB32).save(str(blank))
+        image = QImage(400, 300, QImage.Format.Format_RGB32)
+        image.fill(0xFFFFFFFF)   # a new QImage holds whatever was in memory, sometimes enough to look like markers
+        image.save(str(blank))
         design = self.editor()
         with mock.patch.object(QFileDialog, "getOpenFileName", return_value=(str(blank), "")):
             design.import_pixscan()
