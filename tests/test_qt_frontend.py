@@ -394,6 +394,26 @@ class TestQtFrontend(unittest.TestCase):
                 self.assertEqual(len(set(found.values())), 1, f"(ribbon height, Properties top) by selection: {found}")
                 self.assertLess(found[()][0], 2 * design.tools_bar.sizeHint().height(), "the ribbon is one row")
 
+    def test_a_task_that_ends_after_its_window_is_gone_is_dropped(self):
+        # The thread used to emit on the window's own object: an error once that was deleted, a crash during it.
+        import threading
+        from PySide6.QtWidgets import QWidget
+        from cutline.qt_controls import Tasks
+        for closed, expected in ((False, [("done", None)]), (True, [])):
+            with self.subTest(closed=closed), mock.patch.object(threading, "excepthook") as failed:
+                owner, finish, seen = QWidget(), threading.Event(), []
+                before = set(threading.enumerate())
+                Tasks(owner).run(lambda: finish.wait(10) and "done", lambda *result: seen.append(result))
+                worker, = set(threading.enumerate()) - before
+                if closed:
+                    owner.deleteLater()
+                    QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+                finish.set()
+                worker.join(10)
+                QApplication.processEvents()
+                self.assertEqual(seen, expected)
+                failed.assert_not_called()
+
     def test_a_busy_cutter_never_traps_the_window(self):
         from PySide6.QtGui import QCloseEvent
         window = self.window

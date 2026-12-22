@@ -2,7 +2,7 @@
 import os
 from threading import Event
 
-from PySide6.QtCore import Qt, QUrl, Signal
+from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QDialog, QHBoxLayout, QLabel, QProgressBar, QVBoxLayout
 
@@ -11,8 +11,6 @@ from .qt_controls import button
 
 
 class UpdateDialog(QDialog):
-    progress_changed = Signal(int)
-
     def __init__(self, window):
         super().__init__(window)
         self.window = window
@@ -29,7 +27,6 @@ class UpdateDialog(QDialog):
         self.progress = QProgressBar()
         self.progress.setRange(0, 100)
         self.progress.hide()
-        self.progress_changed.connect(self.progress.setValue)
         layout.addWidget(self.progress)
         controls = QHBoxLayout()
         layout.addLayout(controls)
@@ -94,7 +91,8 @@ class UpdateDialog(QDialog):
         self.close_button.setText("Cancel Download")
         self.run("Downloading update…", lambda: windows_update.download(
             release, self.cache, self.canceled,
-            lambda received: self.progress_changed.emit(received * 100 // release.size)),
+            lambda received: self.window.tasks.send(
+                lambda percent, _: self.progress.setValue(percent), received * 100 // release.size)),
             self.downloaded)
 
     def downloaded(self, path, error):

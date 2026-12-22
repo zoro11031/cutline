@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (QAbstractScrollArea, QAbstractSpinBox, QApplicati
                                QLabel, QLineEdit, QMenu, QMenuBar, QPushButton, QScrollArea, QSizePolicy, QSlider, QSpinBox, QStackedWidget, QStyle,
                                QSplitter, QStyleOptionButton, QStyleOptionToolButton, QStylePainter, QTabBar, QToolButton, QVBoxLayout, QWidget,
                                QWidgetAction, QProxyStyle)
+from shiboken6 import isValid
 
 from . import appearance
 from .design_tools import COMMAND_ICONS, WORKSPACE_TOOL_GROUPS as TOOL_GROUPS, WORKSPACE_TOOL_NAMES as TOOL_NAMES, \
@@ -903,12 +904,31 @@ from . import debug_log
 _log = debug_log.get_logger("qt")
 
 
+class Results(QObject):
+    """Carries results from worker threads to the window's thread. One object serves every window and is
+    never deleted: a thread that emits on an object the window's thread is deleting crashes Cutline."""
+    ready = Signal(object, object, object, object)
+
+    def __init__(self):
+        super().__init__()
+        self.ready.connect(self.deliver)
+
+    @Slot(object, object, object, object)
+    def deliver(self, tasks, callback, value, error):
+        if isValid(tasks):   # else its window closed first
+            callback(value, error)
+
+
 class Tasks(QObject):
-    result = Signal(object, object, object)
+    results = None
 
     def __init__(self, parent):
         super().__init__(parent)
-        self.result.connect(self.deliver)
+        Tasks.results = Tasks.results or Results()
+
+    def send(self, callback, value=None, error=None):
+        """Call callback(value, error) in the window's thread, from any thread, unless the window has closed."""
+        self.results.ready.emit(self, callback, value, error)
 
     def run(self, work, callback):
         def execute():
@@ -916,15 +936,11 @@ class Tasks(QObject):
                 value = work()
             except Exception as error:
                 _log.exception("Background task failed: %s", error)
-                self.result.emit(callback, None, error)
+                self.send(callback, None, error)
             else:
-                self.result.emit(callback, value, None)
+                self.send(callback, value)
 
         threading.Thread(target=execute, daemon=True).start()
-
-    @Slot(object, object, object)
-    def deliver(self, callback, value, error):
-        callback(value, error)
 
 
 class PushButton(QPushButton):
