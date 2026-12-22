@@ -659,6 +659,50 @@ class TestDesignWorkspace(unittest.TestCase):
         win.follow_troubleshooting(desktop_help.CUT_SETTINGS)
         self.assertEqual(win.stack.get_visible_child_name(), 'cut')
 
+    def test_preferences_apply_and_save_as_they_change(self):
+        self.addCleanup(gui.apply_appearance, 'System', 'Default')
+        win = self.make_window()
+        manager = gui.Adw.StyleManager.get_default()
+
+        def text_height():
+            label = gui.Gtk.Label(label='Force')
+            window = gui.Gtk.Window(child=label)
+            try:
+                return label.get_pango_context().get_font_description().get_size()
+            finally:
+                window.destroy()
+
+        normal = text_height()
+        dialog = win.open_preferences()
+        rows, sizes = win.preference_rows, tuple(config.TEXT_SIZES)
+        for theme, dark in (('Dark', True), ('Light', False), ('Dark', True)):
+            rows['theme'].set_selected(config.THEMES.index(theme))
+            self.assertEqual((manager.get_dark(), config.theme()), (dark, theme))
+        for size in ('Larger', 'Small'):
+            rows['text_size'].set_selected(sizes.index(size))
+            self.assertAlmostEqual(text_height() / normal, config.TEXT_SIZES[size], delta=0.01)
+        self.assertTrue(manager.get_dark(), 'a new text size keeps the theme')
+        rows['units'].set_selected(1)
+        self.assertEqual(config.load_design_ui()['units'], 'in')
+        rows['colorblind'].set_active(True)
+        self.assertTrue(win.preview.colorblind)
+        dialog.force_close()
+
+        win.open_preferences().force_close()
+        rows = win.preference_rows
+        self.assertEqual((rows['theme'].get_selected(), rows['text_size'].get_selected(), rows['units'].get_selected()),
+                         (config.THEMES.index('Dark'), sizes.index('Small'), 1))
+
+    def test_the_app_starts_with_the_saved_theme_and_text_size(self):
+        self.addCleanup(gui.apply_appearance, 'System', 'Default')
+        self.make_window()
+        config.save_theme('Dark')
+        starting = types.SimpleNamespace(props=types.SimpleNamespace(active_window=None))
+        with mock.patch.object(gui, 'Window') as window:
+            gui.Application.do_activate(starting)
+        window.return_value.present.assert_called_once()
+        self.assertTrue(gui.Adw.StyleManager.get_default().get_dark())
+
     def test_send_workspace_has_keyboard_shortcuts(self):
         win = self.make_window()
         keys = self.shortcuts(win.send_shortcuts)
@@ -678,7 +722,7 @@ class TestDesignWorkspace(unittest.TestCase):
         # Nothing that moves the cutter is one keystroke away: these are all of them.
         self.assertEqual(sorted(a.removeprefix('action(workspace.').removesuffix(')') for a in keys.values()),
                          ['command-palette', 'cut', 'fit-preview', 'layout', 'open-any',
-                          'sheet', 'show-design', 'zoom-in', 'zoom-out'])
+                          'preferences', 'sheet', 'show-design', 'zoom-in', 'zoom-out'])
 
     def test_one_cutter_menu_in_both_workspaces_and_no_settings_menu(self):
         win = self.make_window()

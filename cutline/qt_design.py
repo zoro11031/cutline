@@ -4045,6 +4045,7 @@ class Design(QWidget):
         view.addSeparator()
         view.addAction(self.command("Show or Hide Panels", self.toggle_panels, "F9"))
         command(view, "Switch to Send", self.send_workspace.click, "Ctrl+F2")
+        self.view_menu = view
 
         objects = self.menu_bar.addMenu("&Object")
         command(objects, "Group", self.group, "Ctrl+G", canvas=True)

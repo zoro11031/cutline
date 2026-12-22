@@ -127,6 +127,13 @@ def capture_all():
         scroll.verticalScrollBar().setValue(win.guide_box.mapTo(scroll.widget(), QPoint()).y() - 12)
         _save(app, win, "material-guide.png")
 
+        # View > Preferences.
+        win = _window()
+        dialog = win.open_preferences()
+        _save(app, dialog, "preferences.png")
+        dialog.close()
+        win.close()
+
         # 5. Staged Passes: a four-pass cut in three stages.
         win = _window()
         win.tabs.setCurrentIndex(win.tab("Send"))

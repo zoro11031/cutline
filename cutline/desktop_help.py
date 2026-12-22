@@ -163,6 +163,16 @@ TOOL_PATH_HELP = {
     "travel": "Show the moves the tool makes lifted, between cuts.",
 }
 
+# View > Preferences: the same names and help in both frontends.
+PREFERENCE_NAMES = {"theme": "Theme", "text_size": "Text size", "units": "Units", "colorblind": "Colorblind mode"}
+PREFERENCE_HELP = {
+    "theme": "Choose System to follow the desktop's light or dark setting.",
+    "text_size": "Size of the interface text. The design and the cut do not change.",
+    "units": "Units for sizes and rulers in Design.",
+    "colorblind": "Use blue and orange. Failed checks also get a label or dashed outline.",
+}
+UNIT_NAMES = {"mm": "Millimeters (mm)", "in": "Inches (in)"}
+
 # Adapted from the Silhouette Card Maker cutting guide and troubleshooting pages:
 # https://alan-cha.github.io/silhouette-card-maker/tutorial/guide/
 # https://alan-cha.github.io/silhouette-card-maker/tutorial/troubleshooting/

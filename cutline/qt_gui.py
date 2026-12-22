@@ -12,7 +12,7 @@ import zipfile
 
 from PySide6.QtCore import QEvent, QPoint, Qt, QTimer
 from PySide6.QtGui import QIcon, QKeySequence
-from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFrame, QGroupBox, QHBoxLayout, QInputDialog, QLabel,
+from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QFrame, QGroupBox, QHBoxLayout, QInputDialog, QLabel,
                                QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QPushButton,
                                QSizePolicy, QSplitter, QStackedWidget, QStyle, QToolButton, QVBoxLayout,
                                QWidget)
@@ -26,12 +26,13 @@ from .desktop_help import (BLADE_VALUE_TEXT, CALIBRATE, CONTROL_HELP, CUT_PROBLE
                            GLOSSARY_TITLE, WEED_VISIBILITY_HELP, CONNECTION_HELP)
 from .holder_settings import HolderSettings, KerfState, for_holder
 from . import kerf as kerf_mod, tooling
+from .desktop_help import PREFERENCE_HELP, PREFERENCE_NAMES, UNIT_NAMES
 from .desktop_help import KERF_FROM_BLADE_TEXT, KERF_HELP, KERF_JOIN_LABELS, KERF_NAMES
 from .desktop_help import SCAN_OFFSET_HELP, SCAN_OFFSET_NAMES, SCAN_OFFSET_NOT_SAVED
 from .desktop_help import START_SHIFT_HELP, START_SHIFT_NAMES, START_SHIFT_NOT_SAVED
 from .qt_canvas import PREVIEW_MODES, Preview, ToolPathBar, ZoomControls
 from .qt_controls import (AdaptiveActions, Form, Page, add_hint, SectionColumn, SettingsWheel, Tasks, ToastBanner,
-                          align_form_labels, bar, button, describe, design_divider, dialog_footer, footer_bar_widget, set_choices,
+                          align_form_labels, apply_appearance, bar, button, describe, design_divider, dialog_footer, footer_bar_widget, set_choices,
                           styled_label, themed_icon, workspace_header, workspace_layout, workspace_style,
                           workspace_tools)
 
@@ -277,6 +278,7 @@ class Window(QMainWindow):
         self.colorblind = preview_menu.addAction("Colorblind mode")
         self.colorblind.setCheckable(True)
         self.colorblind.setChecked(self.preview.colorblind)
+        self.colorblind.setToolTip(PREFERENCE_HELP["colorblind"])
         self.colorblind.toggled.connect(self.change_palette)
         self.details_toggle = preview_menu.addAction("Job details")
         self.details_toggle.setCheckable(True)
@@ -452,6 +454,8 @@ class Window(QMainWindow):
         command(view, "Zoom In", lambda: self.preview.zoom_by(1.25), "Ctrl+=", "Ctrl++")
         command(view, "Zoom Out", lambda: self.preview.zoom_by(0.8), "Ctrl+-")
         command(view, "Fit Preview", self.preview.fit, "Ctrl+0")
+        view.addSeparator()
+        command(view, "Preferences…", self.open_preferences, "Ctrl+,")
 
         self.cutter_menu = self.menu_bar.addMenu("&Cutter")
         self.fill_cutter_menu(self.cutter_menu)
@@ -1473,6 +1477,57 @@ class Window(QMainWindow):
             config.save_settings(settings)
         except OSError as error:
             self.message(f"Could not save preference. {error}")
+
+    def save_preference(self, save, value):
+        try:
+            save(value)
+        except OSError as error:
+            self.message(f"Could not save preference. {error}")
+
+    def change_appearance(self, save, value):
+        self.save_preference(save, value)
+        theme, text_size = (field.currentText() for field in
+                            (self.preference_fields["theme"], self.preference_fields["text_size"]))
+        apply_appearance(QApplication.instance(), theme, text_size)
+        self.restyle()
+
+    def change_units(self, unit):
+        if self.design is not None:
+            self.design.set_unit(unit)
+        else:
+            self.save_preference(config.save_design_ui, {"units": unit})
+
+    def open_preferences(self):
+        """Each preference applies and saves as it changes."""
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Preferences")
+        form = QFormLayout(dialog)
+        theme, text_size, units = QComboBox(), QComboBox(), QComboBox()
+        theme.addItems(config.THEMES)
+        theme.setCurrentText(config.theme())
+        text_size.addItems(config.TEXT_SIZES)
+        text_size.setCurrentText(config.text_size())
+        for unit, name in UNIT_NAMES.items():
+            units.addItem(name, unit)
+        units.setCurrentIndex(units.findData(self.design.unit if self.design is not None
+                                             else config.load_design_ui()["units"]))
+        colorblind = QCheckBox(PREFERENCE_NAMES["colorblind"])
+        colorblind.setChecked(self.colorblind.isChecked())
+        self.preference_fields = {"theme": theme, "text_size": text_size, "units": units, "colorblind": colorblind}
+        for key, field in self.preference_fields.items():
+            field.setAccessibleName(PREFERENCE_NAMES[key])
+            form.addRow("" if key == "colorblind" else PREFERENCE_NAMES[key], field)
+            describe(field, PREFERENCE_HELP[key])
+        theme.currentTextChanged.connect(lambda name: self.change_appearance(config.save_theme, name))
+        text_size.currentTextChanged.connect(lambda name: self.change_appearance(config.save_text_size, name))
+        units.currentIndexChanged.connect(lambda _index: self.change_units(units.currentData()))
+        colorblind.toggled.connect(self.colorblind.setChecked)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        buttons.rejected.connect(dialog.reject)
+        form.addRow(buttons)
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        dialog.open()
+        return dialog
 
     def change_palette(self, enabled):
         self.preview.colorblind = enabled
@@ -4240,6 +4295,8 @@ class Window(QMainWindow):
                 project = packaged   # the design inside a .2mf, with its layers, not its cut paths
             if self.design is None:
                 self.design = Design(project, plan.device, self.send_from_design, self.review_design)
+                self.design.view_menu.addSeparator()
+                self.design.view_menu.addAction(self.design.command("Preferences…", self.open_preferences, "Ctrl+,"))
                 self.fill_cutter_menu(self.design.menu_bar.addMenu("&Cutter"), before=self.leave_design)
                 self.design.on_exported = self.open_exported_bundle
                 help_menu = self.design.menu_bar.addMenu("&Help")
@@ -4355,13 +4412,16 @@ class Window(QMainWindow):
     def changeEvent(self, event):
         super().changeEvent(event)
         if event.type() in (QEvent.Type.PaletteChange, QEvent.Type.ApplicationFontChange) and hasattr(self, "preview"):
-            self.setStyleSheet("")
-            self.workspaces.setPalette(self.palette())
-            self.setStyleSheet(workspace_style(self.palette()))
-            align_form_labels(self.tabs)
-            self.preview.render_sheet()
-            if self.design is not None:
-                self.design.canvas.redraw()
+            self.restyle()
+
+    def restyle(self):
+        self.setStyleSheet("")
+        self.workspaces.setPalette(self.palette())
+        self.setStyleSheet(workspace_style(self.palette()))
+        align_form_labels(self.tabs)
+        self.preview.render_sheet()
+        if self.design is not None:
+            self.design.canvas.redraw()
 
     def closeEvent(self, event):
         if self.busy:
@@ -4405,6 +4465,7 @@ def main(argv=None):
     icon = _app_icon()
     if not icon.isNull():
         app.setWindowIcon(icon)
+    apply_appearance(app, config.theme(), config.text_size())
     window = Window()
     window.show()
     return app.exec()

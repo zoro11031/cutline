@@ -1935,6 +1935,8 @@ class DesignWorkspace:
         view.append_submenu('Units', units)
         command(units, 'Millimeters (mm)', 'units-mm', lambda: self.set_unit('mm'))
         command(units, 'Inches (in)', 'units-in', lambda: self.set_unit('in'))
+        if callable(getattr(self.parent, 'open_preferences', None)):
+            command(view, 'Preferences…', 'preferences', lambda: self.parent.open_preferences(), '<Control>comma')
         # Qt's View menu: a Show submenu, then the snapping toggles.
         show = Gio.Menu()
         view.append_submenu('Show', show)
