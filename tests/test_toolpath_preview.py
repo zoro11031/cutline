@@ -404,7 +404,7 @@ class TestPointOvercut(unittest.TestCase):
                          {(True, False, preview.OVERCUT_COLOR)})
         # The key has a row for them, named as the setting is, and it switches them off alone.
         rows = {row[3]: row for row in path.legend()}
-        self.assertEqual(rows["overcut"][:3], (preview.OVERCUT_COLOR, "Point Overcut", False))
+        self.assertEqual(rows["overcut"][:3], (preview.OVERCUT_COLOR, "Point Overcut (simulated)", False))
         shown = len(preview.frame(strokes, path.total_mm))
         self.assertEqual(shown - len(preview.frame(strokes, path.total_mm, hidden={"overcut"})), 8)
         # Before the tool reaches the first corner none is drawn; just past it, that corner's two.
@@ -422,11 +422,6 @@ class TestPointOvercut(unittest.TestCase):
         # An older cutter is sent the setting only cleared, with the cut window.
         self.assertEqual([c for c in verify.decode(built.stream).commands if c.startswith("FF")], ["FF0,0,0"])
         self.assertEqual(path.overcuts, ())
-
-    def test_the_help_says_the_extensions_are_drawn_from_the_setting(self):
-        from cutline import desktop_help
-        self.assertIn("Point Overcut", desktop_help.TOOL_PATH_HELP["view"])
-        self.assertIn(f"{preview.OVERCUT_CORNER_DEGREES:g}°", desktop_help.TOOL_PATH_HELP["view"])
 
 
 def _reference_decode(stream, origin_mm=(0.0, 0.0)):

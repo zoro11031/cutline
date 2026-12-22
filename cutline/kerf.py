@@ -17,10 +17,12 @@ This is applied to geometry before a job is built, never inside the job.
 
 from __future__ import annotations
 
+import array
+import ctypes
 import dataclasses
 import math
 
-from . import template, vector_regions
+from . import _native, template, vector_regions
 
 JOINS = ("miter", "round", "bevel")
 DEFAULT_JOIN = "miter"
@@ -94,14 +96,74 @@ def _could_hold(reach, box):
     return reach[0] <= box[0] and box[2] <= reach[2] and reach[1] <= box[1] and box[3] <= reach[3]
 
 
-def _distinct(points):
-    out = []
+_bound_lib: object | None = None
+
+
+def _native_kerf() -> ctypes.CDLL:
+    """Return the native library with the kerf signatures set."""
+    global _bound_lib
+    lib = _native.require()
+    if lib is _bound_lib:
+        return lib
+    try:
+        c_dptr = ctypes.POINTER(ctypes.c_double)
+        c_u8ptr = ctypes.POINTER(ctypes.c_uint8)
+        c_u32ptr = ctypes.POINTER(ctypes.c_uint32)
+        c_i32ptr = ctypes.POINTER(ctypes.c_int32)
+        c_szptr = ctypes.POINTER(ctypes.c_size_t)
+
+        lib.cutline_kerf_distinct.argtypes = [
+            c_dptr, ctypes.c_size_t, c_u32ptr, ctypes.c_size_t, c_szptr,
+        ]
+        lib.cutline_kerf_distinct.restype = ctypes.c_int32
+
+        lib.cutline_kerf_depths.argtypes = [
+            c_dptr, ctypes.c_size_t, c_u32ptr, c_u8ptr, ctypes.c_size_t, c_i32ptr,
+        ]
+        lib.cutline_kerf_depths.restype = ctypes.c_int32
+
+        lib.cutline_kerf_align_contour.argtypes = [
+            c_dptr, ctypes.c_size_t, c_dptr, ctypes.c_size_t, c_u8ptr, c_szptr,
+        ]
+        lib.cutline_kerf_align_contour.restype = ctypes.c_int32
+    except AttributeError:
+        raise _native.NativeMissing(_native.MISSING_MESSAGE) from None
+    _bound_lib = lib
+    return lib
+
+
+def _pack_points(points, expected_count: int) -> array.array:
+    flat = array.array("d")
     for p in points:
-        if not out or math.dist(out[-1], p) > 1e-9:
-            out.append(tuple(p))
-    while len(out) > 1 and math.dist(out[0], out[-1]) <= 1e-9:
-        out.pop()
-    return out
+        try:
+            x, y = p
+        except (TypeError, ValueError):
+            raise ValueError("each point must be a 2D (x, y) pair") from None
+        flat.append(x)
+        flat.append(y)
+    if len(flat) != 2 * expected_count:
+        raise ValueError("each point must be a 2D (x, y) pair")
+    return flat
+
+
+def _double_ptr(buf: array.array):
+    return (ctypes.c_double * len(buf)).from_buffer(buf)
+
+
+def _distinct(points):
+    pts = points if isinstance(points, (list, tuple)) else tuple(points)
+    n = len(pts)
+    if n == 0:
+        return []
+    lib = _native_kerf()
+    flat = _pack_points(pts, n)
+    out_idx = (ctypes.c_uint32 * n)()
+    out_len = ctypes.c_size_t(0)
+    status = int(lib.cutline_kerf_distinct(
+        _double_ptr(flat), n, out_idx, n, ctypes.byref(out_len)))
+    if status != 0:
+        _native.raise_status("Kerf distinct", status, _native.NEGATIVE_STATUS_MESSAGES)
+    return [tuple(pts[i]) for i in out_idx[:out_len.value]]
 
 
 def compensate(contours, width_mm, join=DEFAULT_JOIN, limit=DEFAULT_LIMIT):
@@ -139,13 +201,36 @@ def _compensate(contours, width_mm, join, limit):
 def _depths(rings):
     """For each (points, closed) ring, how many of the others' closed contours hold it:
     odd is a hole. None for a ring that is open or has fewer than three points."""
-    solid = [i for i, (points, closed) in enumerate(rings) if closed and len(points) >= 3]
-    boxes = {j: _box(rings[j][0]) for j in solid}
-    reaches = {j: _reach(rings[j][0]) for j in solid}
-    return [None if i not in boxes else
-            sum(1 for j in solid if j != i and _could_hold(reaches[j], boxes[i])
-                and all(_inside(p, rings[j][0]) for p in rings[i][0]))
-            for i in range(len(rings))]
+    n_rings = len(rings)
+    if n_rings == 0:
+        return []
+    lib = _native_kerf()
+    counts = (ctypes.c_uint32 * n_rings)()
+    closed_arr = (ctypes.c_uint8 * n_rings)()
+    total_pts = 0
+    for i, (points, closed) in enumerate(rings):
+        m = len(points)
+        counts[i] = m
+        closed_arr[i] = 1 if closed else 0
+        total_pts += m
+    flat = array.array("d")
+    for points, _closed in rings:
+        for p in points:
+            try:
+                x, y = p
+            except (TypeError, ValueError):
+                raise ValueError("each point must be a 2D (x, y) pair") from None
+            flat.append(x)
+            flat.append(y)
+    if len(flat) != 2 * total_pts:
+        raise ValueError("each point must be a 2D (x, y) pair")
+    out_depths = (ctypes.c_int32 * n_rings)()
+    pts_ptr = _double_ptr(flat) if total_pts else None
+    status = int(lib.cutline_kerf_depths(
+        pts_ptr, total_pts, counts, closed_arr, n_rings, out_depths))
+    if status != 0:
+        _native.raise_status("Kerf depths", status, _native.NEGATIVE_STATUS_MESSAGES)
+    return [None if d < 0 else int(d) for d in out_depths]
 
 
 def compensate_paths(paths, setting, context=()):
@@ -205,7 +290,21 @@ def _like(piece, source):
     """A moved contour running the way its source ran, from the point nearest the
     source's start, as StencilCraft's are: the blade keeps its direction and entry."""
     piece = list(piece)
-    if (_area(piece) > 0) != (_area(source) > 0):
+    src = source if isinstance(source, (list, tuple)) else tuple(source)
+    n_piece = len(piece)
+    n_src = len(src)
+    lib = _native_kerf()
+    p_flat = _pack_points(piece, n_piece)
+    s_flat = _pack_points(src, n_src)
+    out_rev = ctypes.c_uint8(0)
+    out_start = ctypes.c_size_t(0)
+    status = int(lib.cutline_kerf_align_contour(
+        _double_ptr(p_flat) if n_piece else None, n_piece,
+        _double_ptr(s_flat) if n_src else None, n_src,
+        ctypes.byref(out_rev), ctypes.byref(out_start)))
+    if status != 0:
+        _native.raise_status("Kerf contour alignment", status, _native.NEGATIVE_STATUS_MESSAGES)
+    if out_rev.value:
         piece.reverse()
-    start = min(range(len(piece)), key=lambda k: math.dist(piece[k], source[0]))
+    start = int(out_start.value)
     return tuple(piece[start:] + piece[:start])

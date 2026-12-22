@@ -79,7 +79,7 @@ def build_send_confirmation(
 ) -> SendConfirmation:
     title = "Test registration?" if scan_only else "Send this cut?"
     lead = (
-        "This test ends after the cutter reports the scan result."
+        "Scans the printed marks without cutting."
         if scan_only
         else "This moves the blade."
     )
@@ -115,9 +115,6 @@ def build_send_confirmation(
 
     if artwork is not None and getattr(artwork, "studio3_page", False):
         warnings.append("Check the imported outlines and match the registration settings to the printed Studio3 sheet.")
-
-    if scan_only:
-        warnings.append("This scans the printed marks without sending cut paths.")
 
     # 2. Settings next
     settings.append(plan.grid.describe())

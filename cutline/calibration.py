@@ -238,12 +238,12 @@ def nothing_measured(kind: str, *, x=None, y=None, across=None, along=None,
 def zero_offer(kind: str, current: MachineCalibration | None) -> tuple[dict, str] | None:
     """For offset readings that add nothing: the way back to zero for the offset, or None.
 
-    Adding 0 mm leaves the offset the cutter has stored as it is. Refusing it left no way to take
-    the offset out again short of resetting the distances too, or finding the exact-total switch.
-    So Save offers it: the readings that put the offset at zero, to be stored as an exact total,
-    and the question to ask first. None when the offset is already zero, or when what is stored
-    is not known. Never for the distances: the windows store those as exact readings, so 200 mm
-    is itself the way back.
+    Adding 0 mm leaves the stored offset unchanged. Returning the zero offset
+    readings (to be stored as an exact total) and a confirmation question lets
+    a user clear only the offset without resetting distances or toggling exact
+    total mode. Returns None when the offset is already zero, the stored values
+    have not been read, or `kind` is not "offset". Distances are stored as
+    exact readings, so 200 mm clears them directly.
     """
     if current is None:
         return None
@@ -317,7 +317,7 @@ def store_preview(kind: str, readings: dict, current: MachineCalibration | None 
                 (cx, cy), (tx, ty) = current.offset_mm, target.offset_mm
                 lines.append(f"Stored offset: X {cx:+.2f} → {tx:+.2f} mm, Y {cy:+.2f} → {ty:+.2f} mm.")
         lines.append("+ moves cuts right (X) and down (Y); − moves them left and up.")
-        lines.append("Used in every program.")
+        lines.append("Applies to every cut in every program.")
         return "\n".join(lines)
     if kind == "distance":
         across = readings.get("across", separation)
@@ -331,11 +331,11 @@ def store_preview(kind: str, readings: dict, current: MachineCalibration | None 
             tx, ty = target.stretch_percent
             lines = [f"Set the cutter's distances to A–B {across:.1f} mm ({tx:+.2f} %), "
                      f"1–2 {along:.1f} mm ({ty:+.2f} %)."]
-            # Both are written, so a reading left at 200 mm takes that one's adjustment out.
+            # Both are written, so a reading left at 200 mm removes that axis's adjustment.
             if current is not None:
                 lines.append(f"It holds {current.describe_rulers()} now. This replaces both.")
             else:
-                lines.append("What it holds now has not been read. This replaces both.")
+                lines.append("Current cutter values have not been read. This replaces both.")
         else:
             lines = [f"Measured A–B (across) {across:.1f} mm, 1–2 (along) {along:.1f} mm."]
             if current is not None:
@@ -346,8 +346,8 @@ def store_preview(kind: str, readings: dict, current: MachineCalibration | None 
                 (cx, cy), (tx, ty) = current.stretch_percent, target.stretch_percent
                 lines.append(f"Stored distance: across {cx:+.2f} % → {tx:+.2f} %, along {cy:+.2f} % → {ty:+.2f} %.")
             else:
-                lines.append("What the cutter holds now has not been read. This is added to it.")
-        lines.append("The cutter adjusts scale for every cut, in every program.")
+                lines.append("Current cutter values have not been read. This adds to them.")
+        lines.append("Applies to every cut in every program.")
         return "\n".join(lines)
     raise ValueError(f"Unknown calibration step {kind!r}.")
 
@@ -359,7 +359,7 @@ def job_options(options: dict) -> dict:
     cuts default to a single-pass plain-paper preset rather than inheriting
     multi-pass heavy cardstock settings from Cut Settings.
     """
-    keys = ("cutter", "mat", "manual_depth")    # not Send's Feed Options: see END_POSITION
+    keys = ("cutter", "mat", "manual_depth")    # do not inherit Feed Options; see END_POSITION
     out = {key: options[key] for key in keys if key in options}
     out["preset_name"] = "Plain paper test"
     out["passes"] = 1
@@ -401,8 +401,8 @@ def value_errors(target: MachineCalibration) -> list[str]:
     limit = int(round(OFFSET_LIMIT_MM / OFFSET_STEP_MM))
     for axis, value in (("X", target.offset_x), ("Y", target.offset_y)):
         if not isinstance(value, int) or abs(value) > limit:
-            errors.append(f"Offset {axis} must be within ±{OFFSET_LIMIT_MM:g} mm, as on Studio's ruler. "
-                          "A larger error is usually a sheet printed at the wrong scale.")
+            errors.append(f"Offset {axis} must be within ±{OFFSET_LIMIT_MM:g} mm. "
+                          "Larger errors indicate wrong print scale.")
     for axis, value in (("across", target.stretch_x), ("along", target.stretch_y)):
         if not isinstance(value, int) or abs(value) > STRETCH_LIMIT:
             errors.append(f"Distance {axis} must be within ±{STRETCH_LIMIT / 100:g} %, as on Studio's ruler.")
@@ -555,16 +555,16 @@ def _imported(paths, width, height, source):
                              page_size_mm=(width, height), use_document_page=True)
 
 
-# How a calibration cut ends unless the caller says otherwise: Return to Origin, the trailer Send's
-# option of that name sends. Feed parks below the last cut and makes that the origin; on the distance
-# sheet that is most of the page down, and the sheet has to be driven out with the cutter's arrow key.
+# Default ending for calibration cuts: Return to Origin. Feed parks below the
+# last cut and sets a new origin, which on the distance sheet leaves the page
+# fed most of the way through the cutter.
 # Stream-verified; not run on a cutter.
 END_POSITION = "start"
 
 
 def _ending(options: dict) -> dict:
-    """The end position for a calibration cut: the one named, else Feed when a feed distance
-    is asked for (it has no other meaning), else Return to Origin."""
+    """Resolve end_position for a calibration cut: explicit value, else Feed
+    when a feed distance is asked for, else Return to Origin."""
     if options.get("end_position") is None:
         options["end_position"] = "below" if options.get("end_feed_mm") else END_POSITION
     return options

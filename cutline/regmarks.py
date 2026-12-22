@@ -23,10 +23,89 @@ templates were cut against, and it is what card-printing tools draw.
 
 from __future__ import annotations
 
+import array
+import ctypes
 import dataclasses
 import math
 
+from . import _native
 from .geometry import Grid, Rect
+
+_REGMARKS_STATUS = _native.NEGATIVE_STATUS_MESSAGES
+_OVERLAP_TOL = 1e-9
+_bound_lib: object | None = None
+
+
+def _native_regmarks() -> ctypes.CDLL:
+    """Return the native library with the regmarks signatures set."""
+    global _bound_lib
+    lib = _native.require()
+    if lib is _bound_lib:
+        return lib
+    try:
+        c_dptr = ctypes.POINTER(ctypes.c_double)
+        c_i32ptr = ctypes.POINTER(ctypes.c_int32)
+        c_u8ptr = ctypes.POINTER(ctypes.c_uint8)
+
+        lib.cutline_regmarks_clamp.argtypes = [
+            ctypes.c_double, ctypes.c_double, ctypes.c_double, c_dptr,
+        ]
+        lib.cutline_regmarks_clamp.restype = ctypes.c_int32
+
+        lib.cutline_regmarks_corner_zones.argtypes = [
+            c_dptr, ctypes.c_size_t, ctypes.c_double,
+            ctypes.c_int32, ctypes.c_double, ctypes.c_double, ctypes.c_double,
+            c_dptr,
+        ]
+        lib.cutline_regmarks_corner_zones.restype = ctypes.c_int32
+
+        lib.cutline_regmarks_collisions.argtypes = [
+            c_dptr, ctypes.c_size_t, c_dptr, ctypes.c_size_t,
+            ctypes.c_double, ctypes.c_double, ctypes.c_double, c_i32ptr,
+        ]
+        lib.cutline_regmarks_collisions.restype = ctypes.c_int32
+
+        lib.cutline_regmarks_mask_gaps.argtypes = [
+            c_dptr, ctypes.c_size_t, c_dptr, ctypes.c_size_t,
+            c_i32ptr, c_dptr,
+        ]
+        lib.cutline_regmarks_mask_gaps.restype = ctypes.c_int32
+
+        lib.cutline_regmarks_find_arm_length.argtypes = [
+            ctypes.c_double, ctypes.c_double, ctypes.c_double, ctypes.c_double,
+            c_dptr, ctypes.c_size_t,
+            ctypes.c_double, ctypes.c_double, ctypes.c_int32,
+            c_dptr, c_i32ptr,
+        ]
+        lib.cutline_regmarks_find_arm_length.restype = ctypes.c_int32
+
+        lib.cutline_regmarks_off_sheet.argtypes = [
+            ctypes.c_double, ctypes.c_double, c_dptr, ctypes.c_size_t, c_u8ptr,
+        ]
+        lib.cutline_regmarks_off_sheet.restype = ctypes.c_int32
+
+        lib.cutline_regmarks_scan_window.argtypes = [
+            ctypes.c_double, ctypes.c_double, ctypes.c_double,
+            ctypes.c_double, ctypes.c_double, c_dptr,
+        ]
+        lib.cutline_regmarks_scan_window.restype = ctypes.c_int32
+    except AttributeError:
+        raise _native.NativeMissing(_native.MISSING_MESSAGE) from None
+    _bound_lib = lib
+    return lib
+
+
+def _pack_rects(rects) -> tuple[array.array, int]:
+    flat = array.array("d")
+    count = 0
+    for r in rects:
+        flat.extend((float(r.x), float(r.y), float(r.w), float(r.h)))
+        count += 1
+    return flat, count
+
+
+def _double_ptr(buf: array.array):
+    return (ctypes.c_double * len(buf)).from_buffer(buf)
 
 
 # --------------------------------------------------------------------------
@@ -236,18 +315,34 @@ class Marks:
         corner is.
         """
         side = self.length_mm
-        zones = []
-        for e in self.ells:
-            if e.edge is not None:
-                zones.append(e._edge_square(side))
-                continue
-            x = e.corner_x if e.dx > 0 else e.corner_x - side
-            y = e.corner_y if e.dy > 0 else e.corner_y - side
-            zones.append(Rect(x, y, side, side))
-        if self.square is not None:
-            s = max(side, self.square.w)
-            zones.append(Rect(self.square.x, self.square.y, s, s))
-        return tuple(zones)
+        n_ells = len(self.ells)
+        has_square = 1 if self.square is not None else 0
+        total = n_ells + has_square
+        if total == 0:
+            return ()
+        lib = _native_regmarks()
+        if n_ells:
+            ells_flat = array.array("d")
+            for e in self.ells:
+                ax, ay = e.edge if e.edge is not None else (e.corner_x, e.corner_y)
+                ells_flat.extend((float(ax), float(ay), float(e.dx), float(e.dy)))
+            ells_ptr = _double_ptr(ells_flat)
+        else:
+            ells_ptr = None
+        sq_x = float(self.square.x) if self.square is not None else 0.0
+        sq_y = float(self.square.y) if self.square is not None else 0.0
+        sq_w = float(self.square.w) if self.square is not None else 0.0
+        out = (ctypes.c_double * (4 * total))()
+        status = int(lib.cutline_regmarks_corner_zones(
+            ells_ptr, n_ells, float(side),
+            has_square, sq_x, sq_y, sq_w, out,
+        ))
+        if status < 0:
+            _native.raise_status("Corner exclusion zones", status, _REGMARKS_STATUS)
+        return tuple(
+            Rect(out[4 * i], out[4 * i + 1], out[4 * i + 2], out[4 * i + 3])
+            for i in range(total)
+        )
 
     def describe(self) -> str:
         n = len(self.ells) + (1 if self.square else 0)
@@ -273,10 +368,14 @@ def clamp(inset_mm: float, length_mm: float,
     layouts, so a smaller inset is allowed here rather than silently raised,
     which would move every mark and invalidate the template.
     """
-    length = max(LENGTH.low, min(length_mm, LENGTH.high))
-    thickness = max(THICKNESS.low, min(thickness_mm, THICKNESS.high))
-    inset = min(inset_mm, MAX_INSET_MM)
-    return inset, length, thickness
+    lib = _native_regmarks()
+    out = (ctypes.c_double * 3)()
+    status = int(lib.cutline_regmarks_clamp(
+        float(inset_mm), float(length_mm), float(thickness_mm), out,
+    ))
+    if status < 0:
+        _native.raise_status("Registration mark clamp", status, _REGMARKS_STATUS)
+    return out[0], out[1], out[2]
 
 
 def marks(sheet_w_mm: float, sheet_h_mm: float,
@@ -376,26 +475,40 @@ def for_grid(grid: Grid, inset_mm: float = DEFAULT_INSET_MM,
         return marks(grid.sheet_w_mm, grid.sheet_h_mm, inset_mm, length_mm,
                      thickness_mm, pattern, **shape)
 
-    best = None
-    # Quarter-millimeter steps: finer than the sensor cares about, and the
-    # whole search is still a few dozen cheap tests.
-    step = 0.25
-    candidate = MIN_LENGTH_MM
-    while candidate <= MAX_LENGTH_MM + 1e-9:
-        mk = marks(grid.sheet_w_mm, grid.sheet_h_mm, inset_mm, candidate,
-                   thickness_mm, pattern, **shape)
-        if collisions(grid, mk, bleed_mm=bleed_mm):
-            break
-        best = mk
-        candidate += step
-    if best is None:
-        # Nothing clears, not even the shortest arm the machine accepts.
-        # Return it anyway: the caller's collision check will refuse the
-        # job and say which cards are in the way, which is more use than
-        # an exception from in here.
-        return marks(grid.sheet_w_mm, grid.sheet_h_mm, inset_mm,
-                     MIN_LENGTH_MM, thickness_mm, pattern, **shape)
-    return best
+    if pattern not in PATTERNS:
+        raise ValueError(
+            f"unknown pattern {pattern!r}; known: {', '.join(PATTERNS)}")
+    if anchor not in ANCHORS:
+        raise ValueError(f"unknown mark anchor {anchor!r}; known: {', '.join(ANCHORS)}")
+    if not SQUARE.allows(square_mm):
+        raise ValueError(f"Set the square from {SQUARE.range_text()}.")
+
+    if insets_mm is not None:
+        left_i, top_i, right_i, bottom_i = (min(float(side), MAX_INSET_MM) for side in insets_mm)
+        left, top, right, bottom = (
+            left_i, top_i, grid.sheet_w_mm - right_i, grid.sheet_h_mm - bottom_i,
+        )
+    else:
+        inset = min(float(inset_mm), MAX_INSET_MM)
+        left, top, right, bottom = (
+            inset, inset, grid.sheet_w_mm - inset, grid.sheet_h_mm - inset,
+        )
+
+    lib = _native_regmarks()
+    cards_flat, n_cards = _pack_rects(grid.cards)
+    cards_ptr = _double_ptr(cards_flat) if n_cards else None
+    out_length = ctypes.c_double(0.0)
+    out_found = ctypes.c_int32(0)
+    status = int(lib.cutline_regmarks_find_arm_length(
+        float(left), float(top), float(right), float(bottom),
+        cards_ptr, n_cards, float(bleed_mm), float(square_mm),
+        4 if pattern == FOUR else 3,
+        ctypes.byref(out_length), ctypes.byref(out_found),
+    ))
+    if status < 0:
+        _native.raise_status("Arm-length search", status, _REGMARKS_STATUS)
+    return marks(grid.sheet_w_mm, grid.sheet_h_mm, inset_mm, out_length.value,
+                 thickness_mm, pattern, **shape)
 
 
 # --------------------------------------------------------------------------
@@ -461,20 +574,37 @@ def collisions(grid: Grid, mk: Marks, bleed_mm: float = 0.0,
     clearance rule the layout was chosen under; raise it only to ask a
     deliberately stricter question.
     """
+    cards = grid.cards
+    if not cards:
+        return []
+    zones = mk.corner_zones()
+    if not zones:
+        return []
+    lib = _native_regmarks()
+    cards_flat, n_cards = _pack_rects(cards)
+    zones_flat, n_zones = _pack_rects(zones)
+    hits = (ctypes.c_int32 * n_cards)()
+    count = int(lib.cutline_regmarks_collisions(
+        _double_ptr(cards_flat), n_cards,
+        _double_ptr(zones_flat), n_zones,
+        float(bleed_mm), float(padding_mm), _OVERLAP_TOL, hits,
+    ))
+    if count < 0:
+        _native.raise_status("Registration mark collision check", count, _REGMARKS_STATUS)
     out: list[str] = []
-    zones = [z.grown(padding_mm) if padding_mm else z
-             for z in mk.corner_zones()]
-    for i, c in enumerate(grid.cards):
-        area = c.grown(bleed_mm)
-        for z in zones:
-            if area.overlaps(z):
-                row, col = divmod(i, grid.cols)
-                out.append(
-                    f"card {i + 1} (row {row + 1}, column {col + 1}) at "
-                    f"({c.x:.2f}, {c.y:.2f}) mm overlaps a registration-mark "
-                    f"exclusion zone at ({z.x:.2f}, {z.y:.2f}) "
-                    f"{z.w:.2f}x{z.h:.2f} mm")
-                break
+    if count == 0:
+        return out
+    for i, zone_idx in enumerate(hits):
+        if zone_idx < 0:
+            continue
+        c = cards[i]
+        z = zones[zone_idx].grown(padding_mm) if padding_mm else zones[zone_idx]
+        row, col = divmod(i, grid.cols)
+        out.append(
+            f"card {i + 1} (row {row + 1}, column {col + 1}) at "
+            f"({c.x:.2f}, {c.y:.2f}) mm overlaps a registration-mark "
+            f"exclusion zone at ({z.x:.2f}, {z.y:.2f}) "
+            f"{z.w:.2f}x{z.h:.2f} mm")
     return out
 
 
@@ -505,26 +635,36 @@ def mask_hints(grid: Grid, mk: Marks,
     Proximity is not evidence that each card needs masking. Keep these
     geometric measurements separate from the guide's bottom-left workaround.
     """
+    cards = grid.cards
     zones = mk.corner_zones()
-    corners = [(z, _zone_name(z, mk)) for z in zones]
+    if not cards or not zones:
+        return []
+    names = [_zone_name(z, mk) for z in zones]
+    lib = _native_regmarks()
+    cards_flat, n_cards = _pack_rects(cards)
+    zones_flat, n_zones = _pack_rects(zones)
+    zone_idx = (ctypes.c_int32 * n_cards)()
+    gaps = (ctypes.c_double * n_cards)()
+    status = int(lib.cutline_regmarks_mask_gaps(
+        _double_ptr(cards_flat), n_cards,
+        _double_ptr(zones_flat), n_zones,
+        zone_idx, gaps,
+    ))
+    if status < 0:
+        _native.raise_status("Mask clearance calculation", status, _REGMARKS_STATUS)
     out: list[dict] = []
-    for i, c in enumerate(grid.cards):
-        best = None
-        for z, name in corners:
-            # Separation between two rectangles: zero on an axis they overlap.
-            dx = max(z.x - c.x2, c.x - z.x2, 0.0)
-            dy = max(z.y - c.y2, c.y - z.y2, 0.0)
-            gap = max(dx, dy) if (dx == 0.0 or dy == 0.0) else (dx ** 2 + dy ** 2) ** 0.5
-            if best is None or gap < best[0]:
-                best = (gap, name)
-        if best is not None and best[0] < clearance_mm:
+    for i in range(n_cards):
+        idx = zone_idx[i]
+        gap = gaps[i]
+        if idx >= 0 and gap < clearance_mm:
             row, col = divmod(i, grid.cols)
+            name = names[idx]
             out.append({
                 "index": i, "row": row + 1, "col": col + 1,
-                "mark": best[1], "gap_mm": round(best[0], 2),
+                "mark": name, "gap_mm": round(gap, 2),
                 "text": (f"card {i + 1} (row {row + 1}, column {col + 1}) "
-                         f"clears the {best[1]} mark by only "
-                         f"{best[0]:.2f} mm"),
+                         f"clears the {name} mark by only "
+                         f"{gap:.2f} mm"),
             })
     out.sort(key=lambda h: h["gap_mm"])
     return out
@@ -541,15 +681,37 @@ def off_sheet(grid: Grid, mk: Marks, marks: bool = True) -> list[str]:
     """Marks or cards that fall outside the sheet at all. `marks` False leaves the marks
     out: a job that does not scan them has none to lose."""
     out: list[str] = []
-    page = Rect(0, 0, mk.sheet_w_mm, mk.sheet_h_mm)
-    for name, box in (("a registration mark", b) for b in mk.bboxes() if marks):
-        if (box.x < 0 or box.y < 0 or box.x2 > page.x2 or box.y2 > page.y2):
-            out.append(f"{name} at ({box.x:.2f}, {box.y:.2f}) mm "
-                       f"falls off the {mk.sheet_w_mm:g}x{mk.sheet_h_mm:g} mm sheet")
-    for i, c in enumerate(grid.cards):
-        if c.x < 0 or c.y < 0 or c.x2 > page.x2 or c.y2 > page.y2:
-            out.append(f"card {i + 1} at ({c.x:.2f}, {c.y:.2f}) mm falls off "
-                       f"the sheet")
+    lib = _native_regmarks()
+    if marks:
+        mark_boxes = mk.bboxes()
+        if mark_boxes:
+            m_flat, n_m = _pack_rects(mark_boxes)
+            m_flags = (ctypes.c_uint8 * n_m)()
+            status = int(lib.cutline_regmarks_off_sheet(
+                float(mk.sheet_w_mm), float(mk.sheet_h_mm),
+                _double_ptr(m_flat), n_m, m_flags,
+            ))
+            if status < 0:
+                _native.raise_status("Off-sheet check", status, _REGMARKS_STATUS)
+            for box, outside in zip(mark_boxes, m_flags):
+                if outside:
+                    out.append(f"a registration mark at ({box.x:.2f}, {box.y:.2f}) mm "
+                               f"falls off the {mk.sheet_w_mm:g}x{mk.sheet_h_mm:g} mm sheet")
+    cards = grid.cards
+    if cards:
+        c_flat, n_c = _pack_rects(cards)
+        c_flags = (ctypes.c_uint8 * n_c)()
+        status = int(lib.cutline_regmarks_off_sheet(
+            float(mk.sheet_w_mm), float(mk.sheet_h_mm),
+            _double_ptr(c_flat), n_c, c_flags,
+        ))
+        if status < 0:
+            _native.raise_status("Off-sheet check", status, _REGMARKS_STATUS)
+        for i, outside in enumerate(c_flags):
+            if outside:
+                c = cards[i]
+                out.append(f"card {i + 1} at ({c.x:.2f}, {c.y:.2f}) mm falls off "
+                           f"the sheet")
     return out
 
 
@@ -561,12 +723,23 @@ def scan_window(mk: Marks, search_mm: float = 10.0) -> dict:
     is reproduced here.
     """
     ox, oy = mk.origin_mm
+    top_right = mk.ells[0] if mk.square is not None else mk.ells[1]
+    bottom_left = mk.ells[1] if mk.square is not None else mk.ells[2]
+    lib = _native_regmarks()
+    out = (ctypes.c_double * 6)()
+    status = int(lib.cutline_regmarks_scan_window(
+        float(ox), float(oy),
+        float(top_right.corner_x), float(bottom_left.corner_y),
+        float(search_mm), out,
+    ))
+    if status < 0:
+        _native.raise_status("Scan window calculation", status, _REGMARKS_STATUS)
     return {
-        "origin_x_mm": ox,
-        "origin_y_mm": oy,
-        "reg_width_mm": mk.reg_width_mm,
-        "reg_length_mm": mk.reg_length_mm,
-        "search_top_mm": max(oy - search_mm, 0.0),
-        "search_left_mm": max(ox - search_mm, 0.0),
+        "origin_x_mm": out[0],
+        "origin_y_mm": out[1],
+        "reg_width_mm": out[2],
+        "reg_length_mm": out[3],
+        "search_top_mm": out[4],
+        "search_left_mm": out[5],
         "quad": mk.pattern == FOUR,
     }

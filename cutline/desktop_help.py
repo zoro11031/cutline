@@ -4,12 +4,12 @@ BLADE_VALUE_TEXT = {"depth": "Manual", "acceleration": "Auto"}
 
 # One line under each group of More Cut Options, saying what the group is for.
 GROUP_HELP = {
-    "Blade": "How the blade moves and steers.",
-    "Overcut": "Extra cutting past corners and start points, so shapes come free cleanly.",
-    "Cut Order": "Which shapes are cut first, and in which direction.",
-    "Feed and Mat": "The cutting mat, and where the sheet goes when the cut is done.",
-    "Weed Settings": "Extra cuts in the waste around vinyl and sticker shapes, so it peels away easily.",
-    "Connection": "How Cutline reaches the cutter.",
+    "Blade": "Blade steering and movement.",
+    "Overcut": "Extra travel past corners and start points.",
+    "Cut Order": "Path order and pass direction.",
+    "Feed and Mat": "Cutting mat and post-cut sheet position.",
+    "Weed Settings": "Waste-removal cuts around vinyl and stickers.",
+    "Connection": "USB and Bluetooth connection.",
 }
 
 # Design's Page tab: the mark shape (with the registration marks), each control's help,
@@ -29,37 +29,31 @@ KERF_NAMES = {
 }
 KERF_FROM_BLADE_TEXT = "Blade's kerf"
 KERF_HELP = {
-    "kerf": "The width of material the blade removes. Outlines move out by half of it and holes move in, so "
-            "cut parts come out at their drawn size. Blade's kerf uses the kerf saved for the blade in this "
-            "holder, and 0 cuts on the lines as drawn.",
-    "blade_kerf": "The kerf saved for each kind of blade. A tool holder uses it when Kerf is set to Blade's kerf.",
-    "kerf_join": "How a moved outline turns a corner. Miter keeps the point, Round rounds it, and Bevel cuts it off.",
-    "kerf_limit": "With Miter, a corner whose point would reach further than this many times the offset is "
-                  "beveled instead.",
+    "kerf": "Width of material the blade removes. Outlines expand and holes shrink by half the kerf. "
+            "Blade's kerf uses the saved value for this holder's blade; 0 cuts on the drawn lines.",
+    "blade_kerf": "Saved kerf per blade type. Used when Kerf is set to Blade's kerf.",
+    "kerf_join": "Corner style for offset outlines: Miter (sharp), Round, or Bevel (flat).",
+    "kerf_limit": "Maximum miter extension as a multiple of the offset; sharper corners bevel.",
 }
 
-# Where the mark scan starts, for a sheet that does not lie where the cutter starts looking. One
-# saved pair, used with whichever cutter is selected, set under Registration in Send in both frontends.
+# Saved mark scan start offset, shown under Registration in Send in both frontends.
 SCAN_OFFSET_NAMES = {"right": "Scan start offset right (mm)", "down": "Scan start offset down (mm)"}
 SCAN_OFFSET_HELP = {
-    "right": "Starts the mark scan this far to the right. Raise it when the cutter starts too far left and "
-             "misses the first mark. Below 0 starts it further left.",
-    "down": "Starts the mark scan this far down the sheet. Below 0 starts it further up.",
+    "right": "Moves the mark scan start right in mm. Negative values move it left.",
+    "down": "Moves the mark scan start down in mm. Negative values move it up.",
 }
 SCAN_OFFSET_NOT_SAVED = "Scan start offset was not saved"
 
-# Where a cut that scans no marks is put, for a sheet that does not lie at the corner the cutter
-# measures from. One saved set, used with whichever cutter is selected, under Registration in Send
-# in both frontends, whether or not Scan for printed marks is on.
-START_SHIFT_NAMES = {"right": "Cut start offset right (mm)", "down": "Cut start offset down (mm)",
-                     "min_y": "Minimum start height (mm)"}
+# Saved cut placement for jobs without a mark scan, shown under Registration in Send in both frontends.
+START_SHIFT_NAMES = {
+    "right": "Cut start offset right (mm)",
+    "down": "Cut start offset down (mm)",
+    "min_y": "Minimum start height (mm)",
+}
 START_SHIFT_HELP = {
-    "right": "Starts every cut this far to the right when no marks are scanned. Below 0 starts them "
-             "further left.",
-    "down": "Starts every cut this far down the sheet when no marks are scanned. Raise it when cuts "
-            "start too high. Below 0 starts them further up.",
-    "min_y": "The least distance from the top at which a job without a mark scan may start. A job that "
-             "would start above it is moved down, whole, until its first cut is there. 0 turns it off.",
+    "right": "Moves cuts right in mm when no marks are scanned. Negative values move them left.",
+    "down": "Moves cuts down in mm when no marks are scanned. Negative values move them up.",
+    "min_y": "Minimum distance from the top edge for cuts without a mark scan. 0 turns this off.",
 }
 START_SHIFT_NOT_SAVED = "Cut start offset was not saved"
 
@@ -120,16 +114,16 @@ LAYER_HELP = {
 CONTROL_HELP = {
     "force": "How hard the tool presses.",
     "speed": "How fast the tool moves.",
-    "passes": "Total passes over each cut. Changing this adjusts the final pass layer.",
-    "depth": "How far the AutoBlade tip sticks out. Manual keeps the depth set by hand.",
-    "holder": "The slot the tool is in.",
+    "passes": "Number of passes over each cut; updates the final stage when staged passes are enabled.",
+    "depth": "AutoBlade tip extension. Manual keeps the hand-set depth.",
+    "holder": "Tool holder slot.",
     "acceleration": "How quickly the cutter speeds up and slows down.",
     "blade_diameter_mm": "How far the blade tip sits off center, for steering around corners.",
-    "lift_head": "Lifts the blade at sharp corners so it turns above the material.",
+    "lift_head": "Lifts the blade at sharp corners to turn above the material.",
     "sharpen_corners": "Runs straight cuts slightly past their corners.",
     "corner_start_mm": "How far each straight cut starts before its corner.",
     "corner_end_mm": "How far each straight cut runs past its corner.",
-    "track_enhancing": "Rolls the sheet back and forth first so it can't slip between passes.",
+    "track_enhancing": "Rolls the sheet back and forth first to prevent slipping between passes.",
     "path_order": "Drawing order, shortest travel, or top to bottom.",
     "pass_order": "Repeat the whole sheet, or finish each shape.",
     "interior_first": "Cuts holes before outer edges.",
@@ -139,12 +133,12 @@ CONTROL_HELP = {
     "alternate_direction": "Cuts every second pass in reverse.",
     "weed_border_mm": "How far out to cut a frame around the design. 0 for none.",
     "weed_lines": "Cuts lines through the waste between shapes.",
-    "pass_layers": "Cut the same paths in order with different force, speed, depth and pass counts.",
+    "staged_passes": "Cut the same paths in order across stages with independent force, speed, and pass counts.",
     "registration": "Use printed marks to line up the cut.",
-    "auto_search": "Let the cutter find the first mark on its own.",
+    "auto_search": "Detect the first mark automatically.",
     "mark_inset_mm": "Distance from the paper edge to the marks.",
-    "separate_insets": "Set the left, top, right and bottom insets one by one.",
-    "mark_length_mm": "Length of the marks. Auto fits them around your cards.",
+    "separate_insets": "Set left, top, right, and bottom insets separately.",
+    "mark_length_mm": "Length of the marks. Auto fits them around the cards.",
     "mark_thickness_mm": "Width of the printed mark lines.",
     "bleed_mm": "How far the artwork extends past each card edge.",
     "mat": "Automatic picks the mat from the page size.",
@@ -155,21 +149,17 @@ CONTROL_HELP = {
 # Design controls, shared by both Designs (CONTROL_HELP is Send's).
 DESIGN_HELP = {
     "object_layer": "The layer the selected objects are on. Its material and settings decide how they cut.",
-    "rotate_objects": "Turn the design with the page when its orientation differs from the one Page Setup opened "
-                      "with: clockwise into landscape, back into portrait.",
+    "rotate_objects": "Rotate objects with the page when orientation changes: "
+                      "clockwise into landscape, counterclockwise into portrait.",
 }
 
 # The Tool Path view of the sheet preview: the same words in both frontends.
 TOOL_PATH_HELP = {
-    "view": "Show the cut as the cutter is told to make it: each cut in order, and the travel between cuts. "
-            "Play it, or drag to any point. With Point Overcut on, its extensions are drawn at each corner of "
-            "30° or more, and each such corner is ringed.",
-    "play": "Play the cut from the scrubber's position. At the end, Play starts over. "
-            "The tool marker is a crosshair while the blade is down and a triangle while the tool is lifted.",
+    "view": "Preview the cut order, travel moves, and overcut extensions.",
+    "play": "Play or restart from the current position. Crosshair = cutting, triangle = lifted.",
     "position": "Drag to any point in the cut.",
-    "speed": "How fast the cut plays back. It is a viewing speed: the same for every move, and not the cutter's.",
-    "color": "What the colors of the cuts show: their order, which pass each is, or the tool and settings. "
-             "Click a path's box in the key on the sheet to hide it or show it again.",
+    "speed": "Playback speed for the preview only.",
+    "color": "Color cuts by order, pass, or tool settings. Click a legend box to toggle visibility.",
     "travel": "Show the moves the tool makes lifted, between cuts.",
 }
 
@@ -193,7 +183,7 @@ CUT_SETTINGS = "Cut Settings"
 CALIBRATE = "Calibrate Cutter…"
 TRACK_OFF = "If Track Enhancing is on in Cut Settings, try once with it off."
 CUT_PROBLEMS = {
-    "Registration marks won’t scan": (
+    "Registration marks won't scan": (
         "1. Print at Actual size (100%) and align paper edges to the preview.\n"
         "2. If nearby dark artwork confuses the sensor, mask it with a light sticky note.\n"
         "3. Reduce glare with diffuse light, or close the cutter lid.\n"
@@ -218,14 +208,14 @@ CUT_PROBLEMS = {
         "1. Cut light first: the printed coating is weaker than the core.\n"
         "2. Run gentle first passes to cut the coating, then full-force passes to finish.\n"
         "3. In Dial In a Material, test light Settings A then full Settings B.\n"
-        "4. In Cut Settings, open Pass layers and set a gentler first layer.", DIAL_IN),
+        "4. In Cut Settings, open Staged Passes and set a gentler Stage 1.", DIAL_IN),
     "Fibers left on the back of the card": (
         "1. Coating cut cleanly but core base is holding: add one full pass.\n"
         "2. Or increase force slightly on full passes only (keep light passes low).\n"
         "3. Trim any stray fibers with a hobby knife.\n"
         "4. If dull cuts persist, install a fresh blade.", DIAL_IN),
     "Carriage skips during a cut": (
-        "1. Power-cycle the cutter after motion stops so it can rehome.\n"
+        "1. Power-cycle the cutter after motion stops to rehome it.\n"
         "2. Reduce force or speed on a fresh spot (blade is catching).\n"
         "3. Reduce blade depth to the minimum exposure needed for your stock.\n"
         "4. Add a pass if the lighter cut stays attached.", DIAL_IN),
@@ -242,9 +232,9 @@ CUT_PROBLEMS = {
         + TRACK_OFF, CALIBRATE),
     "Front and back are offset": (
         "1. Check printer duplex settings: Card Maker layouts use long-edge flip.\n"
-        "2. To measure and align back offset, follow Silhouette Card Maker’s alignment guide: "
+        "2. To measure and align back offset, follow Silhouette Card Maker's alignment guide: "
         "https://alan-cha.github.io/silhouette-card-maker/docs/offset/\n"
-        "3. If both sides shift against the cut, compare registration and template placement instead.",
+        "3. If both sides shift against the cut, check registration and template placement.",
         OPEN_SHEET),
     "Cards print or cut at the wrong size": (
         "1. Print at Actual size (100%) and verify selected sheet size matches.\n"
@@ -274,17 +264,17 @@ MACHINE_CALIBRATION = {
     "unsupported": "This cutter can't store a calibration yet.",
     "reading": "Reading…",
     "storing": "Saving…",
-    "sheet_saved": "Saved. Print it at 100 %, not fit to page.",
+    "sheet_saved": "Saved. Print at 100% scale (disable fit to page).",
     "map_saved": "Saved. Use it to check the slits; don't cut it.",
     "squares_title": "Cut the calibration squares?",
     "squares_prompt": "Load the printed sheet face up. The cutter reads the marks, then cuts 8 squares.\n"
-                      "It ends with Return to Origin, whatever Feed Options says.",
+                      "It ends with Return to Origin, regardless of Feed and Mat.",
     "squares_hint": "+ moves cuts right (X) and down (Y); − moves them left and up. Average the crosses.",
     "lines_title": "Cut the distance lines?",
     "lines_prompt": "Load a plain sheet in the mat's top-left corner. No marks are read.\n"
                     "Cuts two pairs of slits 200 mm apart: A and B across, 1 and 2 along.\n"
-                    "It ends with Return to Origin, whatever Feed Options says.",
-    "lines_hint": "Enter what you measure with no adjustment stored. 200 mm means none: saving it removes one.",
+                    "It ends with Return to Origin, regardless of Feed and Mat.",
+    "lines_hint": "Enter what you measure with no adjustment stored. Saving 200 mm clears the stored adjustment.",
     "offset_title": "Save offset to the cutter?",
     "offset_prompt": "The cutter uses it for every cut, in any program.",
     "distance_title": "Save distances to the cutter?",
@@ -364,7 +354,7 @@ GLOSSARY = (
                 ("Send order", "Sets when the group is cut. Group 1 is cut first."),
             )),
             ("Cut Settings", (
-                ("Tool Holder", "Chooses which of the cutter's two slots these settings are for. Holder 1 is on "
+                ("Tool holder", "Chooses which of the cutter's two slots these settings are for. Holder 1 is on "
                                 "the left."),
                 ("Blade", "Shows the tool in that holder. Cutline detects it when the cutter connects. If the "
                           "detection is wrong, choose the tool here."),
@@ -378,11 +368,17 @@ GLOSSARY = (
                           "cleanly."),
                 ("Passes", "Sets how many times the blade goes over every cut. Thick card often needs 2 to 4 "
                            "passes."),
-                ("Pass layers", "Each layer repeats the same cuts with its own force, speed, AutoBlade depth "
-                                "and pass count. Layers run from top to bottom. For example, use a gentle "
-                                "first layer to score a coating, then a stronger layer to cut through. "
-                                "Manual depth applies to all layers. Passes is the total across layers; "
-                                "the other main controls edit the final layer."),
+                ("Staged Passes", "Each stage repeats the same cuts with its own force, speed, and pass count. "
+                                  "Stages run from top to bottom (Stage 1, Stage 2, ...). For example, use a "
+                                  "gentle Stage 1 to score a coating, then a stronger stage to cut through. "
+                                  "When more than one stage is set, Cut Settings lists each stage in order "
+                                  "with the total pass count; click a stage or Edit… to change it."),
+                ("Allow different blade depths (advanced)", "Off by default. Enables per-stage AutoBlade depth in "
+                                                            "Staged Passes when the final stage sets an AutoBlade "
+                                                            "depth in holder 1. Changing depth between passes is "
+                                                            "rarely needed and not yet verified on hardware; set "
+                                                            "depth for the stock and adjust force and speed first. "
+                                                            "Manual depth applies to all stages."),
                 ("Kerf", KERF_HELP["kerf"]),
                 ("Blade depth", "Sets how far the tip of an AutoBlade sticks out, from 1 to 10. Manual leaves "
                                 "the depth that was set by hand on the blade."),
@@ -395,34 +391,24 @@ GLOSSARY = (
             ("Registration", (
                 ("Scan for printed marks", "The cutter reads the marks printed on the sheet and lines up the "
                                            "cuts with the print."),
-                ("Find marks automatically", "The cutter looks for the first mark by itself. Turn it off to "
-                                             "move the blade over the first mark yourself before the scan."),
-                ("Scan start offset right", "Moves the place where the cutter starts looking for the first "
-                                            "mark, to the right. Raise it when the cutter starts too far left "
-                                            "and misses the mark, for example with a mat Cutline has no setting "
-                                            "for. Below 0 moves the start left. It is saved with Cutline's settings, and "
-                                            "every cut, test and calibration that scans marks uses it, on "
-                                            "whichever cutter is selected."),
-                ("Scan start offset down", "The same, down the sheet. Below 0 moves the start up. The scan "
-                                           "cannot start off the top or the left edge of the mat."),
-                ("Cut start offset right", "Moves every cut to the right when no marks are scanned. A cut "
-                                           "without a mark scan is measured from the corner the cutter takes "
-                                           "for the top left of the sheet, and a sheet does not always sit "
-                                           "there. Below 0 moves the cuts left. It is saved with Cutline's "
-                                           "settings, and every cut, test cut and calibration line that scans "
-                                           "no marks uses it, on whichever cutter is selected. A cut that "
-                                           "scans marks is measured from the marks and does not."),
-                ("Cut start offset down", "The same, down the sheet. Raise it when cuts start too high. "
-                                          "Below 0 moves them up. A job moved past an edge of the cutting "
-                                          "area is not sent."),
-                ("Minimum start height", "The least distance from the top at which a job without a mark scan "
-                                         "may start. A job whose first cut would be above it is moved down, "
-                                         "whole, until that cut is there, so nothing moves within the job. "
-                                         "A job that already starts lower is left alone. 0 turns it off. "
-                                         "The job is moved within its sheet: one that would be moved past the "
-                                         "end of the sheet is not sent. A numbered test spot is not moved by "
-                                         "it, and a corner test is moved exactly as its job was: either is "
-                                         "refused where it would start above the minimum."),
+                ("Find marks automatically", "The cutter locates the first mark automatically. Turn off to "
+                                             "position the blade over the first mark manually."),
+                ("Scan start offset right", "Moves the mark scan start right in mm when Find marks "
+                                            "automatically is on. Negative values move it left. Saved "
+                                            "for every cut, test cut, and calibration that scans marks."),
+                ("Scan start offset down", "Moves the mark scan start down in mm when Find marks "
+                                           "automatically is on. Negative values move it up. The scan "
+                                           "cannot start past the top or left edge of the mat."),
+                ("Cut start offset right", "Moves cuts right in mm when no marks are scanned. Negative "
+                                           "values move them left. Saved for every unregistered cut, "
+                                           "test cut, and calibration distance line. Cuts that scan "
+                                           "marks ignore this setting."),
+                ("Cut start offset down", "Moves cuts down in mm when no marks are scanned. Negative "
+                                          "values move them up. Jobs moved past an edge of the cutting "
+                                          "area are blocked."),
+                ("Minimum start height", "Minimum distance in mm from the top edge for a job without "
+                                         "a mark scan. Jobs above this height shift down as a whole. "
+                                         "Jobs that already start lower do not move. 0 turns this off."),
             )),
         )),
         ("More Cut Options", (
@@ -471,8 +457,8 @@ GLOSSARY = (
                 ("Feed Distance", "Sets how far past the last cut the sheet is fed out."),
             )),
             ("Weed Settings", (
-                ("Weeding", "Weeding is peeling the waste away after you cut vinyl or stickers. These settings "
-                            "add cuts in the waste to make that easier."),
+                ("Weeding", "Removing waste material after cutting vinyl or stickers. These settings "
+                            "add cuts inside the waste area."),
                 ("Show Weed Settings", "Sets when Weed Border Padding and Weed Lines appear. Auto shows them for "
                                        "imported artwork and designs. Always and Never override that."),
                 ("Weed Border Padding", "Cuts a rectangle this far around the whole design, so the waste comes "
@@ -492,7 +478,7 @@ GLOSSARY = (
             ("Test Spot", (
                 ("Test shape", "Sets the shape that is cut. Changing it after a cut moves to a fresh spot."),
                 ("Sample size", "Sets the size of the test shape."),
-                ("Test spot", "Chooses the spot on the sheet to cut. You can also click a spot in the preview."),
+                ("Test spot", "Selects the spot on the sheet to cut, or click a spot in the preview."),
                 ("Cut Settings A and B", "Two sets of Force, Speed and Blade depth to compare on one spot."),
                 ("Cut with", "Sets whether the next pass uses Cut Settings A or B."),
                 ("Passes to cut", "Sets how many passes are cut on the spot in one run."),
@@ -521,7 +507,7 @@ GLOSSARY = (
             ("Offset", (
                 ("X and Y", "How far to move the cuts onto the printed crosses. A positive X moves cuts right "
                             "and a positive Y moves them down."),
-                ("Set exact total instead of adding", "Off adds the entered values to what the cutter already "
+                ("Replace stored total", "Off adds the entered values to what the cutter already "
                                                       "has. On replaces the stored values."),
             )),
             ("Distance", (
@@ -564,16 +550,16 @@ GLOSSARY = (
             ("Layer Options", (
                 ("Name", "The layer's name, shown in the Layers panel and as its cut group in Send."),
                 ("Color", "The color the layer is marked with in the Layers panel."),
-                ("Material", "Sets the material the layer's objects are cut with. Send's current settings uses "
-                             "whatever Cut Settings shows when the job is sent."),
-                ("Tool Holder", "Sets which holder cuts the layer. The material's uses the holder saved with "
+                ("Material", "Sets the material for this layer. Current Send settings uses "
+                             "the active Cut Settings values."),
+                ("Tool holder", "Sets which holder cuts the layer. From material uses the holder saved with "
                                 "the material."),
                 ("Cut this layer", "Includes the layer's objects in the cut."),
                 ("Lock this layer", "Stops the layer's objects from being changed."),
                 ("Cut Edge", LAYER_HELP["cut_edge"]),
                 ("Pause after cutting", LAYER_HELP["pause_after"]),
-                ("Force, Speed, Blade depth and Passes", "A ticked value is used for this layer in place of "
-                                                         "the material's."),
+                ("Force, Speed, Blade depth and Passes", "Checked values override the material preset for "
+                                                         "this layer."),
             )),
         )),
         ("Properties", (
@@ -601,13 +587,13 @@ GLOSSARY = (
                            "never cut."),
                 ("X offset and Y offset", "Set how far the shadow sits from the object."),
                 ("Color", "Sets the color of the shadow."),
-                ("Opacity", "Sets how solid the shadow is. 100 % hides what is under it."),
+                ("Opacity", "Sets how solid the shadow is. 100% hides what is under it."),
             )),
         )),
         ("Text", (
             ("Text Style", (
                 ("Font", "Sets the typeface. Bold and Italic use that font's bold and italic styles."),
-                ("Justification", "Lines up the lines of text on the left, the center or the right."),
+                ("Justification", "Aligns text left, center, or right."),
                 ("Size", "Sets the text height in points. 72 pt is about 25 mm."),
                 ("Character spacing", "Sets the space between letters, as a percentage of the normal spacing."),
                 ("Line spacing", "Sets the space between lines, as a percentage of the normal spacing."),
@@ -632,8 +618,7 @@ GLOSSARY = (
                                "traces all of it."),
                 ("Threshold", "Sets which parts of the image are traced. Pixels darker than this level are "
                               "traced, so a higher value takes in lighter areas."),
-                ("High pass filter", "Traces the edges in the image, where the shade changes, in place of its "
-                                     "dark areas."),
+                ("High pass filter", "Traces brightness edges (contrast transitions) in the image."),
                 ("Scale (smoothing)", "Blurs the image before tracing. A higher value gives smoother outlines "
                                       "with less detail."),
                 ("Show trace preview", "Shows on the image the area that will be traced."),
@@ -667,8 +652,8 @@ GLOSSARY = (
                 ("Step", "Sets how far the arrow buttons move the selection."),
                 ("Move By", "Moves the selection by the X and Y distances entered."),
                 ("Rotate By", "Turns the selection by the angle entered."),
-                ("Center of rotation", "Shows a crosshair you can drag. Rotations turn about it."),
-                ("Scale", "Resizes the selection by the percentage entered. 100 % keeps its size."),
+                ("Center of rotation", "Shows a draggable crosshair used as the rotation pivot."),
+                ("Scale", "Resizes the selection by the percentage entered. 100% keeps its size."),
                 ("Shear", "Slants the selection by the Horizontal and Vertical angles."),
             )),
         )),
@@ -690,8 +675,8 @@ GLOSSARY = (
             ("Offset", (
                 ("Distance", "Sets how far the offset outline sits from the shape. A positive value draws it "
                              "outside the shape and a negative value draws it inside."),
-                ("Corners", "Sets how the offset outline turns a corner. Corner keeps it sharp and Round "
-                            "rounds it."),
+                ("Corners", "Sets how the offset outline turns a corner. Corner keeps corners sharp. "
+                            "Round curves them."),
             )),
             ("Nesting", (
                 ("Nest in", "Sets where Nest packs the selection. Cut area uses the area the cutter can reach. "
@@ -711,7 +696,7 @@ GLOSSARY = (
                                               "tool becomes the length you enter."),
             )),
         )),
-        ("Grid and View", (
+        ("Grid and Guides", (
             ("Grid", (
                 ("Show grid", "Shows a grid on the page."),
                 ("Spacing", "Sets the distance between the main grid lines."),

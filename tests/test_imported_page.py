@@ -49,9 +49,9 @@ class ImportedPage(unittest.TestCase):
 
     def test_cross_mode_is_refused_for_imported(self):
         built = job.build(**dict(self.options, mode='cross'), imported=self.art)
-        self.assertTrue(any("mode='cross'" in e for e in built.blocked), built.blocked)
+        self.assertTrue(any("Cross-cut mode cannot be used" in e for e in built.blocked), built.blocked)
         normal = job.build(**dict(self.options, mode='rounded'), imported=self.art)
-        self.assertFalse(any("mode='cross'" in e for e in normal.blocked), normal.blocked)
+        self.assertFalse(any("Cross-cut mode cannot be used" in e for e in normal.blocked), normal.blocked)
 
     def test_cli_refuses_before_opening_transport(self):
         from unittest.mock import patch

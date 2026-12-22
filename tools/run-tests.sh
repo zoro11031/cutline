@@ -14,5 +14,5 @@ fi
 ./tools/build-native.sh >/dev/null
 # One pass: the suite runs under the assertion audit, which also reports any
 # test that passes without asserting anything (usually a loop that iterated
-# zero times). Arguments: -k PATTERN to run only matching tests.
+# zero times). Arguments: -k PATTERN, -j N, --fast (skip GUI & discrimination).
 ./tools/audit_tests.py "$@"

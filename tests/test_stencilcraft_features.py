@@ -309,8 +309,8 @@ class TestMerging(Scratch):
         # features.stencilcraft has grid and snap settings; the stencil frame has neither.
         frame, _notes = stencilcraft.to_project(FRAME)
         _merged, _added, notes = editor_model.import_design(frame, FEATURES)
-        self.assertIn("Features.stencilcraft's own document settings (grid, snap) were not merged; this design "
-                      "keeps its own, or none where it has none.", notes)
+        self.assertIn("Skipped features.stencilcraft document settings (grid, snap). Existing settings were kept.",
+                      notes)
 
     def test_import_adds_the_whole_design_on_its_own_layers(self):
         own = editor_model.Project(279.4, 215.9, (editor_model.Shape("Rectangle", 5, 5, 10, 10, layer="Mine", group=1),),

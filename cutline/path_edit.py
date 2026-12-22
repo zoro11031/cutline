@@ -10,15 +10,104 @@ curves for everything downstream.
 
 from __future__ import annotations
 
+import array
+import ctypes
 import dataclasses
+import itertools
 import math
 from dataclasses import replace
 
+from . import _native
 from . import editor_model as model
-from .geometry import cubic_point
 
 KAPPA = 0.5522847498  # handle length for a quarter circle, as a fraction of the radius
 EDITABLE_KINDS = ("Path", "Line", "Rectangle", "Rounded rectangle", "Ellipse")
+
+_bound_lib = None
+
+
+def _native_path_edit():
+    global _bound_lib
+    lib = _native.require()
+    if lib is _bound_lib:
+        return lib
+    try:
+        c_dptr = ctypes.POINTER(ctypes.c_double)
+        c_u8ptr = ctypes.POINTER(ctypes.c_uint8)
+        c_szptr = ctypes.POINTER(ctypes.c_size_t)
+        c_i32ptr = ctypes.POINTER(ctypes.c_int32)
+
+        lib.cutline_path_edit_cubic_point.argtypes = [
+            ctypes.c_double, ctypes.c_double, ctypes.c_double, ctypes.c_double,
+            ctypes.c_double, ctypes.c_double, ctypes.c_double, ctypes.c_double,
+            ctypes.c_double, c_dptr,
+        ]
+        lib.cutline_path_edit_cubic_point.restype = ctypes.c_int32
+
+        lib.cutline_path_edit_split_cubic.argtypes = [
+            ctypes.c_double, ctypes.c_double, ctypes.c_double, ctypes.c_double,
+            ctypes.c_double, ctypes.c_double, ctypes.c_double, ctypes.c_double,
+            ctypes.c_double, c_dptr,
+        ]
+        lib.cutline_path_edit_split_cubic.restype = ctypes.c_int32
+
+        lib.cutline_path_edit_nearest_segment.argtypes = [
+            c_dptr, c_dptr, ctypes.c_int32, ctypes.c_size_t, ctypes.c_int32,
+            ctypes.c_double, ctypes.c_double, c_dptr, c_szptr, c_dptr,
+        ]
+        lib.cutline_path_edit_nearest_segment.restype = ctypes.c_int32
+
+        lib.cutline_path_edit_nearest_node.argtypes = [
+            c_dptr, c_dptr, ctypes.c_int32, c_u8ptr, ctypes.c_size_t,
+            ctypes.c_double, ctypes.c_double, c_dptr, c_i32ptr, c_szptr, c_i32ptr,
+        ]
+        lib.cutline_path_edit_nearest_node.restype = ctypes.c_int32
+
+        lib.cutline_path_edit_smooth_handles.argtypes = [
+            c_dptr, ctypes.c_size_t, ctypes.c_int32, c_dptr,
+        ]
+        lib.cutline_path_edit_smooth_handles.restype = ctypes.c_int32
+
+        lib.cutline_path_edit_regular_polygon.argtypes = [
+            ctypes.c_double, ctypes.c_double, ctypes.c_double, ctypes.c_double,
+            ctypes.c_int32, c_dptr, ctypes.c_size_t,
+        ]
+        lib.cutline_path_edit_regular_polygon.restype = ctypes.c_int32
+    except AttributeError:
+        raise _native.NativeMissing(_native.MISSING_MESSAGE) from None
+    _bound_lib = lib
+    return lib
+
+
+def _double_ptr(buf: array.array):
+    return (ctypes.c_double * len(buf)).from_buffer(buf)
+
+
+def _pack_points(points) -> array.array:
+    flat = array.array("d")
+    for p in points:
+        if len(p) != 2:
+            raise ValueError("Each point must be a 2D (x, y) pair.")
+        flat.append(p[0])
+        flat.append(p[1])
+    return flat
+
+
+def _pack_handles(nodes):
+    if not nodes.handles:
+        return None
+    if len(nodes.handles) != len(nodes.points):
+        raise ValueError("Handle count must match point count.")
+    flat = array.array("d")
+    for p, entry in zip(nodes.points, nodes.handles):
+        if entry:
+            h_in, h_out = entry[0], entry[1]
+            if len(h_in) != 2 or len(h_out) != 2:
+                raise ValueError("Each handle must be a 2D (x, y) pair.")
+            flat.extend((h_in[0], h_in[1], h_out[0], h_out[1]))
+        else:
+            flat.extend((p[0], p[1], p[0], p[1]))
+    return flat
 
 
 @dataclasses.dataclass(frozen=True)
@@ -126,17 +215,19 @@ def from_clicks(points, *, closed, smooth=True) -> Nodes:
     count = len(points)
     if not smooth or count < 3:
         return Nodes(points, (), closed)
-    handles = []
-    for i, p in enumerate(points):
-        if not closed and i in (0, count - 1):
-            neighbor = points[1] if i == 0 else points[-2]
-            tx, ty = (neighbor[0] - p[0], neighbor[1] - p[1]) if i == 0 else (p[0] - neighbor[0], p[1] - neighbor[1])
-            tx, ty = tx / 3, ty / 3
-        else:
-            before, after = points[(i - 1) % count], points[(i + 1) % count]
-            tx, ty = (after[0] - before[0]) / 6, (after[1] - before[1]) / 6
-        handles.append(((p[0] - tx, p[1] - ty), (p[0] + tx, p[1] + ty), True))
-    return Nodes(points, tuple(handles), closed)
+    lib = _native_path_edit()
+    pts_buf = _pack_points(points)
+    out_buf = array.array("d", [0.0]) * (4 * count)
+    ok = lib.cutline_path_edit_smooth_handles(
+        _double_ptr(pts_buf), count, 1 if closed else 0, _double_ptr(out_buf),
+    )
+    if ok != 1:
+        raise ValueError("The points must contain finite coordinates.")
+    handles = tuple(
+        ((out_buf[4 * i], out_buf[4 * i + 1]), (out_buf[4 * i + 2], out_buf[4 * i + 3]), True)
+        for i in range(count)
+    )
+    return Nodes(points, handles, closed)
 
 
 # ---- the Point Editing toolbar ---------------------------------------------
@@ -182,41 +273,35 @@ def move_handle(nodes, i, side, position):
 
 
 def _point_on(curve, t):
-    return cubic_point(*curve, t)
+    a, c1, c2, b = curve
+    lib = _native_path_edit()
+    out = (ctypes.c_double * 2)()
+    ok = lib.cutline_path_edit_cubic_point(
+        a[0], a[1], c1[0], c1[1], c2[0], c2[1], b[0], b[1], t, out,
+    )
+    if ok != 1:
+        raise ValueError("Curve point inputs must be finite.")
+    return (out[0], out[1])
 
 
 def nearest_segment(nodes, position):
     """(distance, segment, t) of the outline point closest to `position`."""
-    best = None
-    px, py = position
-    for i in nodes.segments():
-        curve = nodes.curve(i)
-        if best is not None:
-            # A cubic lies inside the box of its control points, so the distance
-            # to that box bounds every sample on it from below.
-            xs, ys = [c[0] for c in curve], [c[1] for c in curve]
-            dx = max(min(xs) - px, 0.0, px - max(xs))
-            dy = max(min(ys) - py, 0.0, py - max(ys))
-            if math.hypot(dx, dy) > best[0] + 1e-9:
-                continue
-        steps = 64
-        for step in range(steps + 1):
-            t = step / steps
-            d = math.dist(_point_on(curve, t), position)
-            if best is None or d < best[0]:
-                best = (d, i, t)
-    d, i, t = best
-    # Refine t by halving the bracket around the coarse best.
-    lo, hi = max(0.0, t - 1 / 64), min(1.0, t + 1 / 64)
-    curve = nodes.curve(i)
-    for _ in range(24):
-        m1, m2 = lo + (hi - lo) / 3, hi - (hi - lo) / 3
-        if math.dist(_point_on(curve, m1), position) < math.dist(_point_on(curve, m2), position):
-            hi = m2
-        else:
-            lo = m1
-    t = (lo + hi) / 2
-    return math.dist(_point_on(curve, t), position), i, t
+    count = len(nodes.points)
+    lib = _native_path_edit()
+    pts_buf = _pack_points(nodes.points)
+    handles_buf = _pack_handles(nodes)
+    has_handles = 1 if handles_buf is not None else 0
+    handles_ptr = _double_ptr(handles_buf) if handles_buf is not None else None
+    out_dist = ctypes.c_double()
+    out_seg = ctypes.c_size_t()
+    out_t = ctypes.c_double()
+    ok = lib.cutline_path_edit_nearest_segment(
+        _double_ptr(pts_buf), handles_ptr, has_handles, count, 1 if nodes.closed else 0,
+        position[0], position[1], ctypes.byref(out_dist), ctypes.byref(out_seg), ctypes.byref(out_t),
+    )
+    if ok != 1:
+        raise ValueError("The path has no editable segments or contains non-finite coordinates.")
+    return out_dist.value, out_seg.value, out_t.value
 
 
 def insert_point(nodes, position, tolerance):
@@ -226,10 +311,18 @@ def insert_point(nodes, position, tolerance):
         raise ValueError("Click on the outline, between two points, to add a point.")
     a, c1, c2, b = nodes.curve(i)
     j = (i + 1) % len(nodes.points)
-    lerp = lambda p, q: (p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t)  # noqa: E731
-    ab, bc, cd = lerp(a, c1), lerp(c1, c2), lerp(c2, b)
-    abc, bcd = lerp(ab, bc), lerp(bc, cd)
-    new = lerp(abc, bcd)
+    lib = _native_path_edit()
+    split = (ctypes.c_double * 12)()
+    ok = lib.cutline_path_edit_split_cubic(
+        a[0], a[1], c1[0], c1[1], c2[0], c2[1], b[0], b[1], t, split,
+    )
+    if ok != 1:
+        raise ValueError("The segment contains non-finite coordinates.")
+    ab = (split[0], split[1])
+    cd = (split[4], split[5])
+    abc = (split[6], split[7])
+    bcd = (split[8], split[9])
+    new = (split[10], split[11])
     handles = _full(nodes)
     straight = c1 == a and c2 == b
     if straight:
@@ -368,19 +461,38 @@ def adjacent_points(outline, index):
 
 def nearest_node(nodes, position, *, handle_indices=None):
     """(distance, kind, index, side): kind is "point" or "handle"."""
-    best = (math.inf, None, None, None)
-    for i, p in enumerate(nodes.points):
-        d = math.dist(p, position)
-        if d < best[0]:
-            best = (d, "point", i, None)
-        if nodes.handles and nodes.handles[i] and (handle_indices is None or i in handle_indices):
-            for side in (0, 1):
-                q = nodes.handles[i][side]
-                if q != p:
-                    d = math.dist(q, position)
-                    if d < best[0]:
-                        best = (d, "handle", i, side)
-    return best
+    count = len(nodes.points)
+    if count == 0:
+        return (math.inf, None, None, None)
+    lib = _native_path_edit()
+    pts_buf = _pack_points(nodes.points)
+    handles_buf = _pack_handles(nodes)
+    has_handles = 1 if handles_buf is not None else 0
+    handles_ptr = _double_ptr(handles_buf) if handles_buf is not None else None
+    flags_ptr = None
+    if has_handles:
+        flags = (ctypes.c_uint8 * count)(
+            *(1 if (entry and (handle_indices is None or i in handle_indices)) else 0
+              for i, entry in enumerate(nodes.handles))
+        )
+        flags_ptr = flags
+    out_dist = ctypes.c_double()
+    out_kind = ctypes.c_int32()
+    out_index = ctypes.c_size_t()
+    out_side = ctypes.c_int32()
+    ok = lib.cutline_path_edit_nearest_node(
+        _double_ptr(pts_buf), handles_ptr, has_handles, flags_ptr, count,
+        position[0], position[1],
+        ctypes.byref(out_dist), ctypes.byref(out_kind),
+        ctypes.byref(out_index), ctypes.byref(out_side),
+    )
+    if ok != 1:
+        raise ValueError("Node coordinates must be finite.")
+    if out_kind.value < 0:
+        return (math.inf, None, None, None)
+    if out_kind.value == 0:
+        return (out_dist.value, "point", out_index.value, None)
+    return (out_dist.value, "handle", out_index.value, out_side.value)
 
 
 # ---- shapes the drawing tools make ----------------------------------------------
@@ -397,9 +509,12 @@ def arc(start, end) -> Nodes:
 def regular_polygon(left, top, width, height, sides) -> Nodes:
     """Studio's Regular Polygon: `sides` corners on the ellipse in the box, the first at the top."""
     sides = max(3, min(int(sides), 64))
-    cx, cy, rx, ry = left + width / 2, top + height / 2, width / 2, height / 2
-    points = tuple((cx + rx * math.cos(-math.pi / 2 + 2 * math.pi * k / sides),
-                    cy + ry * math.sin(-math.pi / 2 + 2 * math.pi * k / sides)) for k in range(sides))
+    lib = _native_path_edit()
+    out = (ctypes.c_double * 128)()
+    count = lib.cutline_path_edit_regular_polygon(left, top, width, height, sides, out, 64)
+    if count <= 0:
+        raise ValueError("Polygon bounds must be finite.")
+    points = tuple((out[2 * k], out[2 * k + 1]) for k in range(count))
     return Nodes(points, (), True)
 
 

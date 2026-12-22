@@ -434,7 +434,6 @@ class TestEditorModel(unittest.TestCase):
         self.assertEqual(len(built.paths), 1)
         self.assertEqual(built.blocked, [])
 
-
     def test_center_on_page_moves_the_selection_as_one_block(self):
         shapes = (editor_model.Shape('Rectangle', 10, 10, 20, 10), editor_model.Shape('Rectangle', 50, 30, 10, 10),
                   editor_model.Shape('Ellipse', 150, 150, 10, 10))
@@ -451,19 +450,19 @@ class TestEditorModel(unittest.TestCase):
         self.assertAlmostEqual(box.y + box.h / 2, 50)
         self.assertEqual(editor_model.center_on_page(shapes, (), 200, 100), shapes)
 
-    def test_align_to_page_meets_the_page_and_one_object_alone_always_does(self):
-        shapes = (editor_model.Shape('Rectangle', 30, 40, 20, 10), editor_model.Shape('Rectangle', 90, 70, 10, 30))
+    def test_align_to_the_page_moves_one_object_or_each_of_several(self):
+        shapes = (editor_model.Shape('Rectangle', 20, 30, 10, 15), editor_model.Shape('Rectangle', 80, 70, 20, 10))
         page = (200, 100)
-        left = editor_model.align(shapes, (0, 1), 'Align Left', page)
-        self.assertEqual([s.x for s in left], [0, 0], "each object meets the page's edge, not the other's")
-        self.assertEqual([s.y for s in left], [40, 70])
-        self.assertEqual([s.x for s in editor_model.align(shapes, (0, 1), 'Align Right', page)], [180, 190])
-        self.assertEqual([s.y for s in editor_model.align(shapes, (0, 1), 'Center Vertically', page)], [45, 35])
-        self.assertEqual([s.y for s in editor_model.align(shapes, (0, 1), 'Align Bottom', page)], [90, 70])
-        self.assertEqual(editor_model.align(shapes, (0,), 'Center Horizontally', page)[0].x, 90,
-                         'one object is enough against the page')
-        self.assertEqual(editor_model.align(shapes, (0,), 'Center Horizontally'), shapes,
-                         'and moves nowhere against itself')
+        self.assertEqual([(s.x, s.y) for s in editor_model.align(shapes, (0,), 'Align Left', page)],
+                         [(0, 30), (80, 70)])
+        self.assertEqual([(s.x, s.y) for s in editor_model.align(shapes, (0,), 'Center Horizontally', page)],
+                         [(95, 30), (80, 70)])
+        self.assertEqual([(s.x, s.y) for s in editor_model.align(shapes, (0,), 'Align Bottom', page)],
+                         [(20, 85), (80, 70)])
+        self.assertEqual([(s.x, s.y) for s in editor_model.align(shapes, (0, 1), 'Align Right', page)],
+                         [(190, 30), (180, 70)], 'each object meets the page edge, not the selection edge')
+        self.assertEqual([(s.x, s.y) for s in editor_model.align(shapes, (0, 1), 'Center Vertically', page)],
+                         [(20, 42.5), (80, 45)])
         self.assertEqual(editor_model.align_target(shapes, (0,), 'Selection'), 'Page')
         self.assertEqual(editor_model.align_target(shapes, (0, 1), 'Selection'), 'Selection')
         self.assertEqual(editor_model.align_target(shapes, (0, 1), 'Page'), 'Page')
@@ -531,6 +530,27 @@ class TestEditorModel(unittest.TestCase):
         self.assertEqual([shape.group for shape in grouped], [2, 2], "one group, and not the design's own")
         self.assertEqual([replace(shape, group=None) for shape in grouped], list(drawing), 'nothing else changes')
         self.assertEqual(editor_model.import_as_group(design, drawing[:1]), drawing[:1], 'one object needs no group')
+
+    def test_align_to_page_meets_the_page_and_one_object_alone_always_does(self):
+        shapes = (editor_model.Shape('Rectangle', 30, 40, 20, 10), editor_model.Shape('Rectangle', 90, 70, 10, 30))
+        page = (200, 100)
+        left = editor_model.align(shapes, (0, 1), 'Align Left', page)
+        self.assertEqual([s.x for s in left], [0, 0], "each object meets the page's edge, not the other's")
+        self.assertEqual([s.y for s in left], [40, 70])
+        self.assertEqual([s.x for s in editor_model.align(shapes, (0, 1), 'Align Right', page)], [180, 190])
+        self.assertEqual([s.y for s in editor_model.align(shapes, (0, 1), 'Center Vertically', page)], [45, 35])
+        self.assertEqual([s.y for s in editor_model.align(shapes, (0, 1), 'Align Bottom', page)], [90, 70])
+        self.assertEqual(editor_model.align(shapes, (0,), 'Center Horizontally', page)[0].x, 90,
+                         'one object is enough against the page')
+        self.assertEqual(editor_model.align(shapes, (0,), 'Center Horizontally'), shapes,
+                         'and moves nowhere against itself')
+        self.assertEqual(editor_model.align_target(shapes, (0,), 'Selection'), 'Page')
+        self.assertEqual(editor_model.align_target(shapes, (0, 1), 'Selection'), 'Selection')
+        self.assertEqual(editor_model.align_target(shapes, (0, 1), 'Page'), 'Page')
+        grouped = editor_model.group_selection(shapes, (0, 1))
+        self.assertEqual(editor_model.align_target(grouped, (0, 1), 'Selection'), 'Page', 'a group is one object')
+        moved = editor_model.align(grouped, (0, 1), 'Align Left', page)
+        self.assertEqual([s.x for s in moved], [0, 60], 'and moves to the page as one')
 
     def test_grouped_objects_align_together_and_copies_remain_separate_groups(self):
         objects = tuple(editor_model.Shape('Rectangle', x=x, y=y, width=10, height=15)
@@ -616,7 +636,7 @@ class TestEditorModel(unittest.TestCase):
                 editor_model.load_project(target)
             target.write_text(json.dumps(dict(version=3, page_mm=[279.4, 215.9], registration=None,
                                               mat='auto', objects=[shape], guides=[['h', 20.0]])))
-            with self.assertRaisesRegex(ValueError, 'version 5'):
+            with self.assertRaisesRegex(ValueError, 'does not support guides'):
                 editor_model.load_project(target)
             target.write_text(json.dumps(dict(version=5, page_mm=[279.4, 215.9], registration=None,
                                               mat='auto', objects=[dict(shape, layer='Crease')],

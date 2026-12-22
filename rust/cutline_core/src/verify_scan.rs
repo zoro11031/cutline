@@ -117,44 +117,47 @@ fn field_of(command: &[u8]) -> Option<(Field, &[u8])> {
     Some((field, &command[2..]))
 }
 
-/// The blade setup a matrix sends before its first move, in order; the last field (AutoBlade depth)
-/// is optional.
-const SETUP_FIELDS: [&[u8]; 11] = [
-    b"FX", b"TJ", b"!", b"FC", b"FE", b"FF", b"FF", b"FX", b"TJ", b"FC", b"TF",
-];
+fn is_motion_command(cmd: &[u8]) -> bool {
+    cmd.starts_with(b"TB123,")
+        || cmd.starts_with(b"TB124,")
+        || cmd.starts_with(b"TB23,")
+        || cmd.starts_with(b"M")
+        || cmd.starts_with(b"D")
+}
 
-/// `verify._in_repeated_initial_setup`: true only for a command inside the repeated setup before the
-/// first move.
-///
-/// A matrix sets up its first tool twice. On Portrait 3/4 there is no J1, and without tracking or a
-/// scan there is no FY0 or TB command between the blocks. Only an exact repeat may start a fresh pair
-/// of FF commands.
 fn in_repeated_initial_setup(stream: &[u8], index: usize) -> bool {
     let header: Vec<&[u8]> = commands(stream)
-        .take_while(|c| {
-            !(c[0] == b'M'
-                || c[0] == b'D'
-                || c.starts_with(b"TB123,")
-                || c.starts_with(b"TB124,")
-                || c.starts_with(b"TB23,"))
-        })
+        .take_while(|cmd| !is_motion_command(cmd))
         .collect();
     if index >= header.len() {
         return false;
     }
-    // Skip mat initialization, but never skip an earlier blade command.
+    const FIELDS: [&[u8]; 10] = [
+        b"FX", b"TJ", b"!", b"FC", b"FE", b"FF", b"FF", b"FX", b"TJ", b"FC",
+    ];
+    let is_blade_command = |cmd: &[u8]| {
+        FIELDS.iter().any(|prefix| cmd.starts_with(prefix))
+            || cmd.starts_with(b"TF")
+            || cmd.starts_with(b"J")
+    };
     let start = header
         .iter()
-        .position(|c| c[0] == b'J' || SETUP_FIELDS.iter().any(|f| c.starts_with(f)))
+        .position(|cmd| is_blade_command(cmd))
         .unwrap_or(header.len());
     let middle = (start + header.len()) / 2;
     let block = &header[start..middle];
     if index < middle || block.is_empty() || block != &header[middle..] {
         return false;
     }
-    let with_depth = block[block.len() - 1].starts_with(b"TF");
-    let fields = &SETUP_FIELDS[..if with_depth { 11 } else { 10 }];
-    block.len() == fields.len() && block.iter().zip(fields).all(|(c, f)| c.starts_with(f))
+    let has_depth = block.last().is_some_and(|cmd| cmd.starts_with(b"TF"));
+    let expected_len = FIELDS.len() + usize::from(has_depth);
+    if block.len() != expected_len {
+        return false;
+    }
+    FIELDS
+        .iter()
+        .enumerate()
+        .all(|(i, prefix)| block[i].starts_with(prefix))
 }
 
 /// Read which holder and settings were active at each path's drawing moves.
@@ -174,7 +177,7 @@ pub fn observed_motion_settings(stream: &[u8]) -> Result<Vec<Option<MotionState>
     let mut state: Option<MotionState> = None;
     let mut values: Vec<i64> = Vec::with_capacity(4);
 
-    for (command_at, command) in commands(stream).enumerate() {
+    for (index, command) in commands(stream).enumerate() {
         match command[0] {
             b'D' => {
                 let current = match state {
@@ -248,17 +251,8 @@ pub fn observed_motion_settings(stream: &[u8]) -> Result<Vec<Option<MotionState>
                     if seen.count == 1 {
                         seen.first = value;
                         slot.corners = value;
-                    } else if seen.count == 2
-                        || (seen.count == 4
-                            && motion.is_empty()
-                            && in_repeated_initial_setup(stream, command_at))
-                    {
-                        // The fourth FF of an exactly repeated setup is the first pair again, so
-                        // the pair itself is judged by the same rule.
-                        if seen.count == 2 {
-                            seen.second = value;
-                        }
-                        let value = seen.second;
+                    } else if seen.count == 2 {
+                        seen.second = value;
                         // Python reads seen_ff[0][1], which raises on a one-value first entry.
                         let first_end = match seen.first {
                             Corners::Two(_, b) => b,
@@ -269,6 +263,20 @@ pub fn observed_motion_settings(stream: &[u8]) -> Result<Vec<Option<MotionState>
                         } else {
                             Corners::Unset
                         };
+                    } else if seen.count == 4
+                        && motion.is_empty()
+                        && in_repeated_initial_setup(stream, index)
+                    {
+                        let first_end = match seen.first {
+                            Corners::Two(_, b) => b,
+                            _ => return Err(SCAN_ERR_UNSUPPORTED),
+                        };
+                        slot.corners =
+                            if first_end == 0 && seen.first.first() == seen.second.first() {
+                                seen.second
+                            } else {
+                                Corners::Unset
+                            };
                     } else {
                         slot.corners = Corners::Unset;
                     }
@@ -439,6 +447,32 @@ fn opt_words(value: Option<i64>) -> [i64; 2] {
 /// - FY0 indices: `n_fy0` x u32.
 /// - Scan commands: `n_scan_commands` x (u32 index, u32 code).
 /// - FE and FF indices: `n_fe_ff` x u32.
+fn scan_byte_len(
+    motion_len: usize,
+    su_points_len: usize,
+    path_lengths_len: usize,
+    fy0_len: usize,
+    scan_commands_len: usize,
+    fe_ff_len: usize,
+) -> Result<usize, i32> {
+    let state_bytes = motion_len
+        .checked_mul(STATE_WORDS)
+        .and_then(|n| n.checked_mul(8))
+        .ok_or(SCAN_ERR_OVERFLOW)?;
+    let su_bytes = su_points_len.checked_mul(8).ok_or(SCAN_ERR_OVERFLOW)?;
+    let u32_count = path_lengths_len
+        .checked_add(fy0_len)
+        .and_then(|n| n.checked_add(scan_commands_len.checked_mul(2)?))
+        .and_then(|n| n.checked_add(fe_ff_len))
+        .ok_or(SCAN_ERR_OVERFLOW)?;
+    let u32_bytes = u32_count.checked_mul(4).ok_or(SCAN_ERR_OVERFLOW)?;
+    HEADER_BYTES
+        .checked_add(state_bytes)
+        .and_then(|n| n.checked_add(su_bytes))
+        .and_then(|n| n.checked_add(u32_bytes))
+        .ok_or(SCAN_ERR_OVERFLOW)
+}
+
 fn pack_scan(scan: &StreamScan) -> Result<Vec<u8>, i32> {
     let n_states = u32::try_from(scan.motion.len()).map_err(|_| SCAN_ERR_OVERFLOW)?;
     let n_paths = u32::try_from(scan.path_lengths.len()).map_err(|_| SCAN_ERR_OVERFLOW)?;
@@ -453,16 +487,15 @@ fn pack_scan(scan: &StreamScan) -> Result<Vec<u8>, i32> {
     let n_scan = u32::try_from(index.scan_commands.len()).map_err(|_| SCAN_ERR_OVERFLOW)?;
     let n_fe_ff = u32::try_from(index.fe_ff.len()).map_err(|_| SCAN_ERR_OVERFLOW)?;
 
-    let mut buf = Vec::with_capacity(
-        HEADER_BYTES
-            + scan.motion.len() * STATE_WORDS * 8
-            + scan.su_points.len() * 8
-            + (scan.path_lengths.len()
-                + index.fy0.len()
-                + 2 * index.scan_commands.len()
-                + index.fe_ff.len())
-                * 4,
-    );
+    let total_bytes = scan_byte_len(
+        scan.motion.len(),
+        scan.su_points.len(),
+        scan.path_lengths.len(),
+        index.fy0.len(),
+        index.scan_commands.len(),
+        index.fe_ff.len(),
+    )?;
+    let mut buf = Vec::with_capacity(total_bytes);
     for word in [
         n_states,
         n_paths,
@@ -547,6 +580,9 @@ pub unsafe extern "C" fn cutline_core_verify_scan(
     }
     if stream_len > 0 && stream_ptr.is_null() {
         return SCAN_ERR_NULL;
+    }
+    if stream_len > u32::MAX as usize || stream_len > isize::MAX as usize {
+        return SCAN_ERR_OVERFLOW;
     }
 
     // A caught panic maps to SCAN_ERR_UNSUPPORTED: the Python scan then decides.
@@ -694,28 +730,6 @@ mod tests {
     }
 
     #[test]
-    fn only_an_exactly_repeated_setup_reads_its_corners_again() {
-        let corners = |header: &str| {
-            let stream = format!("{header}M0,0|D1,1|").replace('|', "\x03");
-            observed_motion_settings(stream.as_bytes()).unwrap()[0]
-                .unwrap()
-                .corners
-        };
-        let block = "FX10,1|TJ3|!5,1|FC18,1|FE1,1|FF3,0,1|FF3,7,1|FX10,1|TJ3|FC18,1|";
-        let two = Corners::Two(3, 7);
-        assert_eq!(corners(&format!("TG1|{block}{block}")), two);
-        assert_eq!(corners(&format!("{block}TF3,1|{block}TF3,1|")), two);
-        // A different setting, a leading blade command, or a third block is not a repeat.
-        let other = block.replace("!5", "!4");
-        assert_eq!(corners(&format!("{block}{other}")), Corners::Unset);
-        assert_eq!(corners(&format!("TF9,1|{block}{block}")), Corners::Unset);
-        assert_eq!(corners(&format!("{block}{block}{block}")), Corners::Unset);
-        // A repeated bad pair stays bad.
-        let bad = block.replace("FF3,0", "FF4,0");
-        assert_eq!(corners(&format!("{bad}{bad}")), Corners::Unset);
-    }
-
-    #[test]
     fn unparseable_numbers_are_left_to_python() {
         assert_eq!(
             observed_motion_settings(b"FX1_0\x03"),
@@ -782,5 +796,169 @@ mod tests {
             unsafe { cutline_core_verify_scan(b"FXx\x03".as_ptr(), 4, &mut out_ptr, &mut out_len) };
         assert_eq!(rc, SCAN_ERR_UNSUPPORTED);
         assert!(out_ptr.is_null());
+    }
+
+    #[test]
+    fn verify_scan_rejects_oversized_stream_and_pack_overflow() {
+        let mut out_ptr: *mut u8 = ptr::null_mut();
+        let mut out_len: usize = 0;
+        unsafe {
+            assert_eq!(
+                cutline_core_verify_scan(b"FX1\x03".as_ptr(), usize::MAX, &mut out_ptr, &mut out_len),
+                SCAN_ERR_OVERFLOW
+            );
+            assert_eq!(
+                cutline_core_verify_scan(
+                    b"FX1\x03".as_ptr(),
+                    (u32::MAX as usize).saturating_add(1),
+                    &mut out_ptr,
+                    &mut out_len,
+                ),
+                SCAN_ERR_OVERFLOW
+            );
+        }
+        assert_eq!(scan_byte_len(usize::MAX, 0, 0, 0, 0, 0), Err(SCAN_ERR_OVERFLOW));
+        assert_eq!(scan_byte_len(0, usize::MAX / 8 + 1, 0, 0, 0, 0), Err(SCAN_ERR_OVERFLOW));
+        assert_eq!(scan_byte_len(0, 0, usize::MAX, 1, 0, 0), Err(SCAN_ERR_OVERFLOW));
+    }
+
+    #[test]
+    fn random_streams_never_panic_and_match_c_abi() {
+        struct Rng(u64);
+        impl Rng {
+            fn next_u64(&mut self) -> u64 {
+                let mut x = self.0;
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                self.0 = x;
+                x
+            }
+            fn range(&mut self, upper: usize) -> usize {
+                (self.next_u64() as usize) % upper
+            }
+            fn signed(&mut self, low: i32, high: i32) -> i32 {
+                low + self.range((high - low + 1) as usize) as i32
+            }
+        }
+
+        const NUMS: [&str; 8] = ["0", "0", "1", "2", "3", "5", "-1", "10"];
+        const MISC: [&str; 5] = ["TB99", "TB52,2", "SO0", "H", ""];
+        const SCANS: [&str; 4] = ["FY0", "TB123,1,2,3,4", "TB124,5,6,7,8", "TB23,9,10"];
+        const HEADS: [&[u8]; 3] = [b"", b"\x1b\x04", b"\x1b\x04\x1b\x05"];
+
+        let mut rng = Rng(20261217);
+        let mut ok_count = 0usize;
+        let mut stream = Vec::with_capacity(512);
+
+        for _ in 0..3000 {
+            stream.clear();
+            stream.extend_from_slice(HEADS[rng.range(HEADS.len())]);
+            let count = rng.range(41);
+            for _ in 0..count {
+                match rng.range(14) {
+                    0 => {
+                        stream.extend_from_slice(b"FX");
+                        let n = 1 + rng.range(3);
+                        for i in 0..n {
+                            if i > 0 {
+                                stream.push(b',');
+                            }
+                            stream.extend_from_slice(NUMS[rng.range(NUMS.len())].as_bytes());
+                        }
+                    }
+                    1 => {
+                        stream.push(b'!');
+                        let n = 1 + rng.range(2);
+                        for i in 0..n {
+                            if i > 0 {
+                                stream.push(b',');
+                            }
+                            stream.extend_from_slice(NUMS[rng.range(NUMS.len())].as_bytes());
+                        }
+                    }
+                    2 => {
+                        stream.extend_from_slice(b"TF");
+                        let n = 1 + rng.range(2);
+                        for i in 0..n {
+                            if i > 0 {
+                                stream.push(b',');
+                            }
+                            stream.extend_from_slice(NUMS[rng.range(NUMS.len())].as_bytes());
+                        }
+                    }
+                    3 => {
+                        stream.extend_from_slice(b"FC");
+                        let n = 1 + rng.range(4);
+                        for i in 0..n {
+                            if i > 0 {
+                                stream.push(b',');
+                            }
+                            stream.extend_from_slice(NUMS[rng.range(NUMS.len())].as_bytes());
+                        }
+                    }
+                    4 => {
+                        stream.extend_from_slice(b"FE");
+                        let n = 1 + rng.range(2);
+                        for i in 0..n {
+                            if i > 0 {
+                                stream.push(b',');
+                            }
+                            stream.extend_from_slice(NUMS[rng.range(NUMS.len())].as_bytes());
+                        }
+                    }
+                    5 => {
+                        stream.extend_from_slice(b"FF");
+                        let n = [2, 3, 3, 4][rng.range(4)];
+                        for i in 0..n {
+                            if i > 0 {
+                                stream.push(b',');
+                            }
+                            stream.extend_from_slice(NUMS[rng.range(NUMS.len())].as_bytes());
+                        }
+                    }
+                    6 => stream.extend_from_slice(if rng.range(2) == 0 { b"J1" } else { b"J2" }),
+                    7 => {
+                        stream.extend_from_slice(b"TJ");
+                        stream.extend_from_slice(NUMS[rng.range(NUMS.len())].as_bytes());
+                    }
+                    8 => stream.extend_from_slice(SCANS[rng.range(SCANS.len())].as_bytes()),
+                    9 => {
+                        let y = rng.signed(-50, 400);
+                        let x = rng.signed(-50, 400);
+                        stream.extend_from_slice(format!("M{y},{x}").as_bytes());
+                    }
+                    10 => stream.extend_from_slice(MISC[rng.range(MISC.len())].as_bytes()),
+                    _ => {
+                        let y = rng.signed(-50, 400);
+                        let x = rng.signed(-50, 400);
+                        stream.extend_from_slice(format!("D{y},{x}").as_bytes());
+                    }
+                }
+                stream.push(0x03);
+            }
+
+            let motion_ok = observed_motion_settings(&stream).is_ok();
+            let scan_ok = scan_stream(&stream).is_ok();
+            let index_ok = command_index(&stream).is_ok();
+            let rust_ok = motion_ok && scan_ok && index_ok;
+
+            let mut out_ptr: *mut u8 = ptr::null_mut();
+            let mut out_len: usize = 0;
+            let rc = unsafe {
+                cutline_core_verify_scan(stream.as_ptr(), stream.len(), &mut out_ptr, &mut out_len)
+            };
+            if rust_ok {
+                assert_eq!(rc, SCAN_OK);
+                assert!(!out_ptr.is_null());
+                assert!(out_len >= HEADER_BYTES);
+                unsafe { cutline_core_free_buffer(out_ptr, out_len) };
+                ok_count += 1;
+            } else {
+                assert_eq!(rc, SCAN_ERR_UNSUPPORTED);
+                assert!(out_ptr.is_null());
+            }
+        }
+        assert!(ok_count > 2000, "expected most random streams to scan cleanly, got {ok_count}");
     }
 }

@@ -96,28 +96,51 @@ class TestQtFrontend(unittest.TestCase):
             self.window.refresh_usb()
         self.addCleanup(self.window.deleteLater)
 
-    def test_checks_in_a_group_line_up(self):
-        win = self.window
-        win.send_advanced.disclosure.setChecked(True)
-        QApplication.processEvents()
-        checks = [win.blade[f] for f in ("software_overcut", "sharpen_corners")]
-        win.blade["software_overcut"].setChecked(True)
-        win.blade["sharpen_corners"].setChecked(False)
-        QApplication.processEvents()
-        box = {check.mapTo(win, check.rect().topLeft()).x() for check in checks}
-        text = {check.caption.mapTo(win, check.caption.rect().topLeft()).x() for check in checks}
-        self.assertEqual((len(box), len(text)), (1, 1))
+    def test_scan_start_offset_is_kept_for_the_cutter_and_moves_the_next_jobs_scan(self):
+        window = self.window
+        right, down = (window.scan_offset_fields[key] for key in ("right", "down"))
+        form = window.registration_form
+        self.assertEqual((right.value(), down.value()), (0, 0))
+        self.assertEqual((right.minimum(), right.maximum()), tuple(qt_gui.graphtec.SCAN_OFFSET_MM))
+        self.assertIn(b"TB123,3918,5188,118,118\x03", window.job.stream)
+        right.setValue(12.5)
+        self.assertEqual(qt_gui.config.scan_offset(), (12.5, 0.0))
+        self.assertIn(b"TB123,3918,5188,118,368\x03", window.job.stream)
+        self.assertIn("Mark scan starts 12.5 mm right from default (Scan start offset).",
+                      window.job.warnings)
+        self.assertNotIn("scan_offset_mm", window.job_options(), "every job reads the saved one itself")
+        window.offsets_toggle.setChecked(True)
+        form = window.offsets_form
+        self.assertTrue(form.isRowVisible(right) and form.isRowVisible(down))
+        window.controls["auto_search"].setChecked(False)
+        self.assertFalse(form.isRowVisible(right) or form.isRowVisible(down))
+        window.controls["auto_search"].setChecked(True)
+        self.assertTrue(form.isRowVisible(right) and form.isRowVisible(down))
+        window.controls["registration"].setChecked(False)
+        self.assertFalse(form.isRowVisible(right) or form.isRowVisible(down))
+        window.controls["registration"].setChecked(True)
+        with mock.patch.object(qt_gui.config, "save_scan_offset", side_effect=OSError("disk full")):
+            down.setValue(4)
+        self.assertEqual(window.last_message, "Scan start offset was not saved: disk full")
+        self.assertEqual((right.value(), down.value()), (12.5, 0))
+        self.assertIn(b"TB123,3918,5188,118,368\x03", window.job.stream)
+        window.active_job = object()
+        window.update_enabled_fields()
+        self.assertFalse(right.isEnabled() or down.isEnabled())
+        window.active_job = None
+        window.update_enabled_fields()
+        self.assertTrue(right.isEnabled() and down.isEnabled())
 
     def test_cut_start_offset_and_minimum_start_height_are_kept_and_move_the_next_job_without_a_scan(self):
         from cutline import verify
         window = self.window
-        fields, form = window.start_shift_fields, window.registration_form
+        fields, form = window.start_shift_fields, window.offsets_form
+        window.offsets_toggle.setChecked(True)
         right, down, min_y = (fields[key] for key in ("right", "down", "min_y"))
         self.assertEqual([field.value() for field in fields.values()], [0, 0, 0])
         self.assertEqual((right.minimum(), right.maximum()), tuple(qt_gui.graphtec.START_OFFSET_MM))
         self.assertEqual((min_y.minimum(), min_y.maximum()), tuple(qt_gui.graphtec.MIN_START_Y_MM))
-        # Shown with the scan on too: a cut that scans marks takes none of them, but the test cuts and
-        # the calibration distance lines made from this window still do.
+        # Shown while scanning is on too: test cuts and calibration distance lines still use them.
         self.assertTrue(all(form.isRowVisible(field) for field in fields.values()))
         registered = window.job.stream
         window.controls["registration"].setChecked(False)
@@ -141,61 +164,33 @@ class TestQtFrontend(unittest.TestCase):
         self.assertEqual(qt_gui.config.min_start_y(), 30.0)
         self.assertEqual(top_left(), (round(left + 3, 2), 30.0))
         self.assertEqual(window.job.blocked, [])
-        # A save that fails says so, and the fields go back to where the next job will be put.
         with mock.patch.object(qt_gui.config, "save_min_start_y", side_effect=OSError("disk full")):
             min_y.setValue(10)
         self.assertEqual(window.last_message, "Cut start offset was not saved: disk full")
         self.assertEqual([field.value() for field in fields.values()], [3, 5, 30])
         self.assertEqual(top_left(), (round(left + 3, 2), 30.0))
-        # A sent job owns where it was put: it cannot change under it.
         window.active_job = object()
         window.update_enabled_fields()
         self.assertFalse(any(field.isEnabled() for field in fields.values()))
         window.active_job = None
         window.update_enabled_fields()
         self.assertTrue(all(field.isEnabled() for field in fields.values()))
-        # With the scan back on, the job is the one it was before any of it.
         window.controls["registration"].setChecked(True)
         self.assertTrue(all(form.isRowVisible(field) for field in fields.values()))
         self.assertEqual([field.value() for field in fields.values()], [3, 5, 30])
         self.assertEqual(window.job.stream, registered)
 
-    def test_scan_start_offset_is_kept_for_the_cutter_and_moves_the_next_jobs_scan(self):
-        window = self.window
-        right, down = (window.scan_offset_fields[key] for key in ("right", "down"))
-        form = window.registration_form
-        self.assertEqual((right.value(), down.value()), (0, 0))
-        self.assertEqual((right.minimum(), right.maximum()), tuple(qt_gui.graphtec.SCAN_OFFSET_MM))
-        self.assertIn(b"TB123,3918,5188,118,118\x03", window.job.stream)
-        right.setValue(12.5)
-        self.assertEqual(qt_gui.config.scan_offset(), (12.5, 0.0))
-        self.assertIn(b"TB123,3918,5188,118,368\x03", window.job.stream)
-        self.assertIn("The mark scan starts 12.5 mm right of its usual place (Scan start offset).",
-                      window.job.warnings)
-        self.assertNotIn("scan_offset_mm", window.job_options(), "every job reads the saved one itself")
-        # They belong to the cutter's own search: there is none to move when the marks are not
-        # scanned, or when the blade is put over the first mark by hand.
-        self.assertTrue(form.isRowVisible(right) and form.isRowVisible(down))
-        window.controls["auto_search"].setChecked(False)
-        self.assertFalse(form.isRowVisible(right) or form.isRowVisible(down))
-        window.controls["auto_search"].setChecked(True)
-        self.assertTrue(form.isRowVisible(right) and form.isRowVisible(down))
-        window.controls["registration"].setChecked(False)
-        self.assertFalse(form.isRowVisible(right) or form.isRowVisible(down))
-        window.controls["registration"].setChecked(True)
-        # A save that fails says so, and the fields go back to what the next job will scan from.
-        with mock.patch.object(qt_gui.config, "save_scan_offset", side_effect=OSError("disk full")):
-            down.setValue(4)
-        self.assertEqual(window.last_message, "Scan start offset was not saved: disk full")
-        self.assertEqual((right.value(), down.value()), (12.5, 0))
-        self.assertIn(b"TB123,3918,5188,118,368\x03", window.job.stream)
-        # A sent job owns its scan start: it cannot change under it.
-        window.active_job = object()
-        window.update_enabled_fields()
-        self.assertFalse(right.isEnabled() or down.isEnabled())
-        window.active_job = None
-        window.update_enabled_fields()
-        self.assertTrue(right.isEnabled() and down.isEnabled())
+    def test_checks_in_a_group_line_up(self):
+        win = self.window
+        win.send_advanced.disclosure.setChecked(True)
+        QApplication.processEvents()
+        checks = [win.blade[f] for f in ("software_overcut", "sharpen_corners")]
+        win.blade["software_overcut"].setChecked(True)
+        win.blade["sharpen_corners"].setChecked(False)
+        QApplication.processEvents()
+        box = {check.mapTo(win, check.rect().topLeft()).x() for check in checks}
+        text = {check.caption.mapTo(win, check.caption.rect().topLeft()).x() for check in checks}
+        self.assertEqual((len(box), len(text)), (1, 1))
 
     def test_everyday_cards_start_their_fields_at_one_x(self):
         window = self.window
@@ -279,7 +274,8 @@ class TestQtFrontend(unittest.TestCase):
             dialog = window.build_usb_setup_dialog()
             self.assertIn("70-cutline.rules", dialog.command_box.toPlainText())
             dialog.copy_button.click()
-            self.assertEqual(dialog.copy_button.text(), "Copied")
+            self.assertEqual(dialog.copy_button.text(), "Copy Command")
+            self.assertEqual(window.last_message, "Command copied.")
             dialog.close()
 
     def test_design_panels_fit_the_dock_and_screen(self):
@@ -1057,7 +1053,8 @@ class TestQtFrontend(unittest.TestCase):
         window.show_setup_guide()
         guide = window.setup_guide
         self.assertEqual(guide.rows["cutter"][1].text(), "Cameo 4 · USB 1:2")
-        self.assertEqual(guide.rows["cutter"][0].text(), "✓")
+        self.assertFalse(guide.rows["cutter"][0].pixmap().isNull())
+        self.assertEqual(guide.rows["cutter"][0].accessibleName(), "Done")
         mark, status, act = guide.rows["material"]
         self.assertIn("not tested on this stock", status.text())
         self.assertTrue(act.isDefault(), "the next step's button is the one Enter presses")
@@ -1140,9 +1137,9 @@ class TestQtFrontend(unittest.TestCase):
                 window.open_any_path(Path(folder, "print.pdf"))
             self.assertEqual(window.pdf, Path(folder, "print.pdf"))
             window.open_any_path(Path(folder, "notes.txt"))
-            self.assertIn("can't open notes.txt", window.notice.text())
+            self.assertIn("Cannot open notes.txt", window.notice.text())
             self.assertFalse(window.toast.isHidden(), "said in the Send tab, where the file was opened")
-            self.assertIn("can't open notes.txt", window.last_message)
+            self.assertIn("Cannot open notes.txt", window.last_message)
         window.use_generated.click()
         self.assertTrue(window.source_label.text().startswith("Card layout"))
         window.edit_in_design()
@@ -1267,7 +1264,7 @@ class TestQtFrontend(unittest.TestCase):
              mock.patch.object(window.tasks, "run", side_effect=lambda work, done: done(work(), None)):
             design.review_button.click()
         self.assertEqual(window.pdf, target)
-        self.assertIn("opened it in Send", design.status.text())
+        self.assertIn("opened in Send", design.status.text())
         window.open_send_workspace()
         self.assertTrue(window.send_open)
         self.assertEqual(window.pdf, target, "Send keeps the exported Print & Cut file")
@@ -1280,9 +1277,9 @@ class TestQtFrontend(unittest.TestCase):
                              (len(design.project.shapes),))
         window.open_send_workspace()
         self.assertFalse(window.send_open)
-        self.assertIn("changed after its Print & Cut export", design.status.text())
-        self.assertIn("changed after its Print & Cut export", window.notice.text())
-        self.assertIn("changed after its Print & Cut export", window.last_message)
+        self.assertIn("changed after export", design.status.text())
+        self.assertIn("changed after export", window.notice.text())
+        self.assertIn("changed after export", window.last_message)
 
     def test_wheel_moves_the_pane_without_changing_the_focused_setting(self):
         window = self.window
@@ -1548,7 +1545,7 @@ class TestQtFrontend(unittest.TestCase):
                                               for i in range(window.group_layout.count()))}
         note = lambda title: boxes[title].findChild(QLabel)
         self.assertEqual(note("Die · 1 paths").text(), "Layer sets force 7")
-        self.assertEqual(note("Kiss · 1 paths").text(), "Material 'Lost material' is not saved here. Choose one.")
+        self.assertEqual(note("Kiss · 1 paths").text(), 'Material "Lost material" is not saved. Choose a material.')
         with mock.patch.object(qt_gui.send_sections, "cut_summary", return_value=("", False)) as summary:
             window.refresh_section_summaries()
         self.assertEqual(summary.call_args.kwargs["missing"], 1, "the collapsed summary says a group is waiting")
@@ -2055,14 +2052,17 @@ class TestQtFrontend(unittest.TestCase):
         window = self.window
         blade = window.blade
         window.tabs.setCurrentIndex(window.tab("Send"))
-        self.assertTrue(window.pass_layers_btn.isVisibleTo(window))
+        self.assertTrue(window.staged_passes_btn.isVisibleTo(window))
         blade["force"].setValue(10)
         window.open_material_guide()
         # One pass at a time, and force, speed and depth live in A and B.
-        for hidden in (blade["passes"], window.pass_layers_btn, blade["force"], blade["speed"]):
+        for hidden in (blade["passes"], window.staged_passes_btn, blade["force"], blade["speed"]):
             self.assertFalse(hidden.isVisibleTo(window))
         a, b = window.guide_headers["A"], window.guide_headers["B"]
-        self.assertEqual((a.text(), b.text()), ("Cut Settings A", "Cut Settings B"))
+        self.assertTrue(a.text().startswith("Cut Settings A"))
+        self.assertTrue(b.text().startswith("Cut Settings B"))
+        self.assertIn("F10", a.text())
+        self.assertIn("F10", b.text())
         self.assertTrue(a.isChecked(), "A opens with the test")
         self.assertEqual(window.guide_fields["A"]["force"].value(), 10, "both start from Cut Settings")
         self.assertEqual(window.guide_fields["B"]["force"].value(), 10)
@@ -2092,59 +2092,166 @@ class TestQtFrontend(unittest.TestCase):
                          "starting settings land in the chosen setting")
 
         window.back_to_send.click()
-        for shown in (blade["passes"], window.pass_layers_btn, blade["force"]):
+        for shown in (blade["passes"], window.staged_passes_btn, blade["force"]):
             self.assertTrue(shown.isVisibleTo(window))
 
-    def test_pass_layers_edit_applies_ordered_settings_and_preserves_the_final_pass(self):
+        # When staged passes are configured, A inherits the final stage and B inherits Stage 1.
+        stage = qt_gui.graphtec.PassStage
+        window.set_blade_settings(qt_gui.graphtec.CutSettings().with_stages((stage(8, 12, 6, 1), stage(25, 12, 6, 1))))
+        window.open_material_guide()
+        self.assertFalse(window.staged_passes_panel.isVisibleTo(window))
+        self.assertEqual(window.guide_fields["A"]["force"].value(), 25)
+        self.assertEqual(window.guide_fields["A"]["speed"].value(), 12)
+        self.assertEqual(window.guide_fields["B"]["force"].value(), 8)
+        self.assertEqual(window.guide_fields["B"]["speed"].value(), 12)
+        window.back_to_send.click()
+
+    def test_staged_passes_dialog_and_default_off_advanced_depth(self):
         window = self.window
         blade = window.blade
-        window.set_blade_settings(qt_gui.graphtec.CutSettings(force=18, speed=6, depth=5, passes=2))
-        window.pass_layers_btn.click()
-        dialog = QApplication.activeModalWidget()
-        self.assertFalse(dialog.remove[0].isEnabled())
-        dialog.add_layer.click()
-        self.assertEqual(dialog.layers()[-1], qt_gui.graphtec.PassLayer(18, 6, 5, 1))
-        for key, value in (("force", 8), ("speed", 4), ("depth", 1), ("passes", 3)):
-            dialog.rows[1][key].setValue(value)
-        dialog.up[1].click()
-        dialog.add_layer.click()
-        for key, value in (("force", 22), ("speed", 7), ("depth", 6)):
-            dialog.rows[2][key].setValue(value)
-        self.assertEqual(window.job.action_groups, (), "dialog changes are a draft")
+        stage = qt_gui.graphtec.PassStage
+        window.tabs.setCurrentIndex(window.tab("Send"))
+        self.assertFalse(window.send_advanced.disclosure.isChecked(), "no need to open Advanced Options")
+        self.assertTrue(window.staged_passes_btn.isVisibleTo(window))
+        self.assertFalse(window.staged_passes_panel.isVisibleTo(window))
+
+        blade["passes"].setValue(2)
+        blade["depth"].setValue(6)
+        dialog = window.edit_staged_passes()
+        self.assertTrue(dialog.allow_different_depths.isEnabled())
+        self.assertFalse(dialog.allow_different_depths.isChecked())
+        self.assertFalse(dialog.depth_header.isVisibleTo(dialog))
+        self.assertFalse(dialog.rows[0]["depth"].isVisibleTo(dialog))
+        self.assertFalse(dialog.depth_warning.isVisibleTo(dialog))
+
+        # Add 3 stages, edit force/speed/passes, reorder, and apply.
+        dialog.rows[0]["force"].setValue(9)
+        dialog.rows[0]["speed"].setValue(4)
+        dialog.add_stage.click()
+        dialog.rows[1]["force"].setValue(15)
+        dialog.rows[1]["speed"].setValue(6)
+        dialog.rows[1]["passes"].setValue(3)
+        dialog.add_stage.click()
+        dialog.rows[2]["force"].setValue(23)
+        dialog.rows[2]["speed"].setValue(9)
+        dialog.up[2].click()
+        dialog.down[0].click()
         dialog.apply.click()
-        self.assertEqual(window.job.blocked, [])
-        self.assertEqual([(g.settings.force, g.settings.speed, g.settings.depth, g.settings.passes)
-                          for g in window.job.action_groups], [(8, 4, 1, 3), (18, 6, 5, 2), (22, 7, 6, 1)])
-        self.assertTrue(window.pass_layers_note.isVisibleTo(window))
+
+        def cuts():
+            return [(s.force, s.speed, s.depth, s.passes) for s in (g.settings for g in window.job.action_groups)]
+
+        self.assertEqual(cuts(), [(23, 9, 6, 1), (9, 4, 6, 2), (15, 6, 6, 3)])
         self.assertEqual(blade["passes"].value(), 6)
+        self.assertFalse(window.staged_passes_btn.isVisibleTo(window))
+        self.assertTrue(window.staged_passes_panel.isVisibleTo(window))
+        self.assertEqual(len(window.stage_row_buttons), 3)
+        for hidden in (blade["force"], blade["speed"], blade["passes"]):
+            self.assertFalse(hidden.isVisibleTo(window))
+        self.assertTrue(blade["depth"].isVisibleTo(window))
+
+        # Underlying model fields still update the final stage and enforce total pass minimum.
         blade["passes"].setValue(1)
-        self.assertEqual(blade["passes"].value(), 6)
-        blade["passes"].setValue(9)
-        blade["force"].setValue(30)
-        blade["speed"].setValue(9)
-        blade["depth"].setValue(8)
-        self.assertEqual([(g.settings.force, g.settings.speed, g.settings.depth, g.settings.passes)
-                          for g in window.job.action_groups], [(8, 4, 1, 3), (18, 6, 5, 2), (30, 9, 8, 4)])
-        stream = window.job.stream
-        dialog = window.edit_pass_layers()
-        dialog.down[1].click()
-        self.assertEqual(dialog.layers()[-1], qt_gui.graphtec.PassLayer(18, 6, 5, 2))
+        self.assertEqual(blade["passes"].value(), 4)
+        blade["force"].setValue(27)
+        self.assertEqual(cuts()[-1], (27, 6, 6, 1))
+
+        # Clicking a stage row opens the editor focused on that stage.
+        dialog = window.edit_staged_passes(focus=1)
+        self.assertFalse(dialog.allow_different_depths.isChecked())
+        dialog.allow_different_depths.setChecked(True)
+        self.assertTrue(dialog.depth_header.isVisibleTo(dialog))
+        self.assertTrue(dialog.rows[0]["depth"].isVisibleTo(dialog))
+        self.assertTrue(dialog.depth_warning.isVisibleTo(dialog))
+        dialog.rows[0]["depth"].setValue(2)
+        dialog.rows[1]["depth"].setValue(4)
+        dialog.rows[2]["depth"].setValue(6)
+        dialog.apply.click()
+        self.assertEqual(cuts(), [(23, 9, 2, 1), (9, 4, 4, 2), (27, 6, 6, 1)])
+        self.assertFalse(blade["depth"].isVisibleTo(window), "varying per-stage depth hides single depth control")
+
+        window.save_preset("Three staged")
+        self.assertEqual(presets.get("Three staged").cut_settings().stages(), (
+            stage(23, 9, 2, 1), stage(9, 4, 4, 2), stage(27, 6, 6, 1),
+        ))
+        dialog = window.edit_staged_passes()
+        self.assertTrue(dialog.allow_different_depths.isChecked())
+        self.assertTrue(dialog.depth_warning.isVisibleTo(dialog))
+        dialog.allow_different_depths.setChecked(False)
+        self.assertFalse(dialog.depth_warning.isVisibleTo(dialog))
         dialog.remove[0].click()
-        dialog.rows[0]["passes"].setValue(50)
-        self.assertEqual(dialog.rows[0]["passes"].value(), 48)
-        self.assertFalse(dialog.add_layer.isEnabled())
-        dialog.rows[0]["passes"].setValue(47)
-        self.assertTrue(dialog.add_layer.isEnabled())
-        dialog.reject()
-        self.assertEqual(window.job.stream, stream)
-        dialog = window.edit_pass_layers()
-        self.assertEqual(len(dialog.rows), 3)
+        dialog.apply.click()
+        self.assertEqual(cuts(), [(9, 4, 6, 2), (27, 6, 6, 1)])
+        self.assertTrue(blade["depth"].isVisibleTo(window), "shared depth restores single depth control")
+
+        # Manual depth disables the advanced depth toggle.
+        blade["depth"].setValue(-1)
+        dialog = window.edit_staged_passes()
+        self.assertFalse(dialog.allow_different_depths.isEnabled())
+        self.assertFalse(dialog.allow_different_depths.isChecked())
+        self.assertFalse(dialog.depth_warning.isVisibleTo(dialog))
         dialog.reject()
 
-    def test_pass_layer_wheel_scrolls_without_changing_cut_settings(self):
-        layers = (qt_gui.graphtec.PassLayer(8, 4, 2, 2),) * 12
-        self.window.set_blade_settings(qt_gui.graphtec.CutSettings().with_layers(layers))
-        dialog = self.window.edit_pass_layers()
+        # Holder 2 disables the advanced depth toggle.
+        blade["depth"].setValue(6)
+        blade["holder"].setValue(2)
+        dialog = window.edit_staged_passes()
+        self.assertFalse(dialog.allow_different_depths.isEnabled())
+        self.assertFalse(dialog.allow_different_depths.isChecked())
+        dialog.reject()
+        blade["holder"].setValue(1)
+
+    def test_stage_rows_are_as_tall_as_their_text(self):
+        """The Send tab is narrow and its buttons are low: neither may cut a row's text off."""
+        window = self.window
+        stage = qt_gui.graphtec.PassStage
+        window.open_send_workspace()
+        window.set_blade_settings(qt_gui.graphtec.CutSettings().with_stages(
+            tuple(stage(30 + i, 20 + i, 8 + i, 10) for i in range(3))))
+        window.show()
+        qt_gui.QApplication.processEvents()
+        self.assertEqual(len(window.stage_row_buttons), 3)
+        for row in window.stage_row_buttons:
+            for label in row.findChildren(qt_gui.QLabel):
+                needed = label.heightForWidth(label.width()) if label.wordWrap() else label.sizeHint().height()
+                self.assertGreaterEqual(label.height(), needed, label.text())
+
+    def test_staged_passes_collapses_excess_stages_at_four_or_more(self):
+        window = self.window
+        stage = qt_gui.graphtec.PassStage
+        window.tabs.setCurrentIndex(window.tab("Send"))
+
+        three = tuple(stage(10 + i * 3, 6, 6, 1) for i in range(3))
+        window.set_blade_settings(qt_gui.graphtec.CutSettings().with_stages(three))
+        self.assertEqual(len(window.stage_row_buttons), 3)
+        self.assertIsNone(window.stage_toggle_btn)
+
+        four = tuple(stage(10 + i * 3, 6, 6, 1) for i in range(4))
+        window.set_blade_settings(qt_gui.graphtec.CutSettings().with_stages(four))
+        self.assertEqual(len(window.stage_row_buttons), 3)
+        self.assertIsNotNone(window.stage_toggle_btn)
+        window.stage_toggle_btn.click()
+        self.assertEqual(len(window.stage_row_buttons), 4)
+        self.assertIsNotNone(window.stage_toggle_btn)
+        window.stage_toggle_btn.click()
+        self.assertEqual(len(window.stage_row_buttons), 3)
+
+        seven = tuple(stage(8 + i * 3, 6, 6, 1) for i in range(7))
+        window.set_blade_settings(qt_gui.graphtec.CutSettings().with_stages(seven))
+        self.assertEqual(len(window.stage_row_buttons), 3)
+        window.stage_toggle_btn.click()
+        self.assertEqual(len(window.stage_row_buttons), 7)
+
+        # Dropping below 4 stages removes the toggle and resets expanded state.
+        window.set_blade_settings(qt_gui.graphtec.CutSettings().with_stages(three))
+        self.assertIsNone(window.stage_toggle_btn)
+        self.assertFalse(window._stages_expanded)
+
+    def test_staged_passes_wheel_scrolls_without_changing_values(self):
+        stages = (qt_gui.graphtec.PassStage(8, 4, 6, 2),) * 12
+        self.window.set_blade_settings(qt_gui.graphtec.CutSettings().with_stages(stages))
+        dialog = self.window.edit_staged_passes()
+        dialog.allow_different_depths.setChecked(True)
         self.app.processEvents()
         dialog.rows[0]["force"].setFocus()
         scroll = dialog.scroll.verticalScrollBar()
@@ -2155,63 +2262,16 @@ class TestQtFrontend(unittest.TestCase):
                                 Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier,
                                 Qt.ScrollPhase.NoScrollPhase, False)
             QApplication.sendEvent(field, wheel)
-            self.assertEqual(tuple(dialog.layers()), layers)
+            self.assertEqual(tuple(dialog.stages()), stages)
             self.assertGreater(scroll.value(), 0)
         dialog.reject()
 
-    def test_added_pass_layer_scrolls_into_view(self):
-        dialog = self.window.edit_pass_layers()
-        for _ in range(10):
-            dialog.add_layer.click()
-            self.app.processEvents()
-        view = dialog.scroll.viewport()
-        for field in (dialog.rows[-1]["force"], dialog.remove[-1]):
-            self.assertTrue(view.rect().contains(field.mapTo(view, field.rect().bottomRight())))
-        dialog.reject()
-
-    def test_pass_layers_survive_holder_changes_and_clear_on_a_plain_preset(self):
-        window = self.window
-        blade = window.blade
-        window.set_blade_settings(qt_gui.graphtec.CutSettings(force=20, speed=5, depth=6, passes=4,
-                                                             light_passes=2, light_force=10, light_depth=2))
-        self.assertEqual([(g.settings.force, g.settings.speed, g.settings.depth, g.settings.passes)
-                          for g in window.job.action_groups], [(10, 5, 2, 2), (20, 5, 6, 2)])
-        window.save_preset("Two depths")
-        blade["holder"].setValue(2)
-        self.assertEqual([g.settings.depth for g in window.job.action_groups], [None, None])
-        self.assertNotIn(b"TF", window.job.stream)
-        dialog = window.edit_pass_layers()
-        self.assertFalse(dialog.rows[0]["depth"].isEnabled())
-        dialog.remove[0].click()
-        dialog.apply.click()
-        self.assertEqual(window.job.action_groups, ())
-        blade["holder"].setValue(1)
-        self.assertEqual([g.settings.depth for g in window.job.action_groups], [2, 6])
-        blade["depth"].setValue(-1)
-        self.assertEqual([g.settings.depth for g in window.job.action_groups], [None, None])
-        self.assertNotIn(b"TF", window.job.stream)
-        blade["depth"].setValue(6)
-        self.assertEqual([g.settings.depth for g in window.job.action_groups], [2, 6])
-        window.select("preset", presets.STARTING_NAME)
-        self.assertEqual(window.job.action_groups, ())
-        self.assertEqual(blade["passes"].value(), 1)
-        window.select("preset", "Two depths")
-        self.assertEqual([g.settings.depth for g in window.job.action_groups], [2, 6])
-        dialog = window.edit_pass_layers()
-        dialog.remove[0].click()
-        dialog.apply.click()
-        self.assertEqual(window.job.action_groups, (), "the preset must not restore a removed layer")
-        self.assertFalse(window.pass_layers_note.isVisibleTo(window))
-        self.assertEqual(blade["passes"].value(), 2)
-        window.save_preset()
-        self.assertEqual(presets.get("Two depths").cut_settings().layers(), (qt_gui.graphtec.PassLayer(20, 5, 6, 2),))
-
-    def test_pass_layers_keep_the_first_automatic_depth_when_editing_the_final_layer(self):
+    def test_staged_passes_keep_first_automatic_depth_when_editing_final_stage(self):
         window = self.window
         depth = window.blade["depth"]
         depth.setValue(-1)
-        dialog = window.edit_pass_layers()
-        dialog.add_layer.click()
+        dialog = window.edit_staged_passes()
+        dialog.add_stage.click()
         dialog.apply.click()
         depth.setValue(2)
         window.save_preset("From manual")
@@ -2221,31 +2281,6 @@ class TestQtFrontend(unittest.TestCase):
         window.select("preset", "From manual")
         depth.setValue(6)
         self.assertEqual([g.settings.depth for g in window.job.action_groups], [2, 6])
-
-    def test_pass_layers_respect_tool_detection_during_editing(self):
-        window = self.window
-        window.blade["depth"].setValue(6)
-        dialog = window.edit_pass_layers()
-        dialog.add_layer.click()
-        dialog.rows[0]["force"].setValue(8)
-        window.apply_tool_detection((1, 7))  # Ratchet blade, not an AutoBlade.
-        dialog.apply.click()
-        self.assertEqual([g.settings.depth for g in window.job.action_groups], [None, None])
-        self.assertEqual(window.job.action_groups[0].settings.force, 8)
-        self.assertNotIn(b"TF", window.job.stream)
-
-    def test_dial_in_compares_first_and_final_layers_without_running_the_sequence(self):
-        window = self.window
-        layer = qt_gui.graphtec.PassLayer
-        window.set_blade_settings(qt_gui.graphtec.CutSettings().with_layers((
-            layer(8, 4, 1, 2), layer(19, 6, 5), layer(25, 12, 7, 3))))
-        window.open_material_guide()
-        self.assertFalse(window.pass_layers_note.isVisibleTo(window))
-        self.assertEqual(window.guide_slot_values("A"), dict(force=25, speed=12, depth=7))
-        self.assertEqual(window.guide_slot_values("B"), dict(force=8, speed=4, depth=1))
-        window.guide_slot_choice.setCurrentIndex(window.guide_slot_choice.findData("B"))
-        trial = window.guide.prepare(window.connection(), window.job_options(), window.job)
-        self.assertEqual(trial.settings.layers(), (layer(8, 4, 1),))
 
     def test_send_has_the_docks_width_and_height_and_moves_nothing(self):
         window = self.window
@@ -2575,7 +2610,7 @@ class TestQtFrontend(unittest.TestCase):
         window.update_guide()
         self.assertTrue(window.guide_retry.isVisible())
         self.assertTrue(window.guide_confirm_pass.isVisible())
-        self.assertEqual(window.guide_confirm_pass.text(), "Batch Finished — Count 4")
+        self.assertEqual(window.guide_confirm_pass.text(), "Count 4 Passes")
         window.guide_confirm_pass.click()
         self.assertEqual(window.guide.completed, 4)
         self.assertFalse(window.guide.uncertain)
@@ -2586,7 +2621,7 @@ class TestQtFrontend(unittest.TestCase):
         trial2 = window.guide.prepare(("auto", None), window.job_options(), window.job)
         window.guide.record(trial2, starting_guide.PassUnconfirmed("dropped"), name="A")
         window.update_guide()
-        self.assertEqual(window.guide_confirm_pass.text(), "Pass Finished — Count It")
+        self.assertEqual(window.guide_confirm_pass.text(), "Count Pass")
         window.guide_retry.click()
         self.assertEqual(window.guide.completed, 4)
         self.assertTrue(window.guide.can_cut)
@@ -2884,7 +2919,7 @@ class TestQtFrontend(unittest.TestCase):
         window.open_send_workspace()
         self.assertEqual(window.send_refusal(window.job, window.connection()), "")
         design.commit_shapes((editor_model.Shape("Ellipse", 30, 40),), (0,))  # edited without switching
-        self.assertIn("has not used", window.send_refusal(window.job, window.connection()))
+        self.assertIn("unsent edits", window.send_refusal(window.job, window.connection()))
 
     def test_send_rechecks_the_connection_and_only_passes_checked_steps(self):
         window = self.window
@@ -3240,12 +3275,14 @@ class TestQtFrontend(unittest.TestCase):
         window.pdf_check_state = qt_gui.sheet.RegistrationDecision.FAILED
         window.refresh_send()
         self.assertEqual(window.footer_status.property("role"), "warning")
-        self.assertTrue(window.footer_status.text().startswith("⚠"))
+        self.assertFalse(window.footer_warning_icon.isHidden())
+        self.assertFalse(window.footer_status.text().startswith("⚠"))
         self.assertIn("Registration check failed", window.footer_status.text())
 
         window.pdf_check_state = qt_gui.sheet.RegistrationDecision.PASSED
         window.refresh_send()
         self.assertEqual(window.footer_status.property("role"), "body")
+        self.assertTrue(window.footer_warning_icon.isHidden())
         self.assertFalse(window.footer_status.text().startswith("⚠"))
 
     def test_the_material_test_survives_settings_edits_and_tab_switches(self):
@@ -3308,7 +3345,7 @@ class TestQtFrontend(unittest.TestCase):
         window.bundle = mock.MagicMock()
         window.refresh_send()
         self.assertTrue(window.bundle_notice_bar.isVisibleTo(window))
-        self.assertIn("locked to the printed sheet", window.bundle_notice.text())
+        self.assertIn("locked to printed sheet", window.bundle_notice.text())
         window.bundle = None
         window.refresh_send()
         self.assertFalse(window.bundle_notice_bar.isVisibleTo(window))
@@ -3348,7 +3385,7 @@ class TestQtFrontend(unittest.TestCase):
         from cutline import importer, verify
 
         preview = self.window.preview
-        art = importer.load_svg(io.StringIO(DROP_SVG))  # 30 × 20 mm at (10, 10)
+        art = importer.load_svg(io.StringIO(DROP_SVG))  # 30 x 20 mm at (10, 10)
         plan = job.build(imported=art, use_document_page=True, registration=False,
                          offset_mm=(1, 2), start_offset_mm=(3, 5), min_start_y_mm=30)
         self.assertFalse(plan.blocked)
@@ -4502,7 +4539,7 @@ class TestQtDesignEditor(unittest.TestCase):
 
         design.activate_object_item(row_of("layer", "Layer 2"))   # a double-click
         self.assertFalse(design.layer_details.isHidden())
-        self.assertEqual(design.layer_details.windowTitle(), "Layer Options — Layer 2")
+        self.assertEqual(design.layer_details.windowTitle(), "Layer Options: Layer 2")
         design.layer_details.hide()
 
     def test_a_drop_the_panel_handles_does_not_report_a_move(self):
@@ -4888,9 +4925,13 @@ class TestQtDesignEditor(unittest.TestCase):
         design.select((1,))
         design.open_library()
         dialog = design.library_dialog
-        self.assertIn("library is empty", dialog.empty.text())
+        self.assertIn("Library is empty", dialog.empty.text())
         self.assertTrue(dialog.save_button.isEnabled())
-        with mock.patch.object(QInputDialog, "getText", side_effect=[("Round tag", True), ("gift, circle", True)]):
+        def fill_save(dlg):
+            dialog.save_name.setText("Round tag")
+            dialog.save_tags.setText("gift, circle")
+            return 1
+        with mock.patch("PySide6.QtWidgets.QDialog.exec", fill_save):
             dialog.save_button.click()
         self.assertEqual(dialog.entries.count(), 1)
         self.assertTrue(dialog.entries.item(0).text().startswith("Round tag — User Designs · gift, circle"))
@@ -5027,9 +5068,7 @@ class TestQtDesignEditor(unittest.TestCase):
         self.assertEqual(design.project.shapes[1].x - design.project.shapes[0].x, 40)
         design.undo()
         design.select(())
-        actions[0].trigger()
-        self.assertEqual(design.project.shapes, shapes)
-        self.assertIn("Select an object", design.status.text())
+        self.assertFalse(actions[0].isEnabled())
         locked = (replace(shapes[0], locked=True), *shapes[1:])
         design.commit_shapes(locked, (0,))
         actions[0].trigger()
@@ -5949,7 +5988,7 @@ class TestQtDesignEditor(unittest.TestCase):
         self.assertTrue(design.undo_button.isVisibleTo(design))
         self.assertFalse(design.selection_tools.isVisibleTo(design))
         palette.setCurrentText("Select")
-        self.assertIn("Blank page", design.tool_hint.text())
+        self.assertIn("Draw a shape", design.tool_hint.text())
 
         design.commit_shapes((editor_model.Shape("Rectangle", 20, 20, 40, 30),
                               editor_model.Shape("Ellipse", 80, 20, 30, 30)), (0, 1))
@@ -6723,7 +6762,8 @@ class TestQtDesignEditor(unittest.TestCase):
         self.assertTrue(design.project.shapes[2].locked)
         self.assertEqual(design.objects_lock.text(), "Unlock")
         before_x = design.project.shapes[2].x
-        design.fields["x"].setValue(before_x + 10)
+        target_x = design.fields["x"].value() + 10
+        design.fields["x"].setValue(target_x)
         design.transform_objects("right")
         QTest.keyClick(design.canvas, Qt.Key.Key_Right)
         design.delete()

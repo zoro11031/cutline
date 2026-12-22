@@ -9,10 +9,11 @@ import zipfile
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import QBrush, QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFileDialog, QHBoxLayout, QInputDialog, QLabel,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFileDialog, QFormLayout, QHBoxLayout, QLabel,
                                QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPushButton, QVBoxLayout)
 
 from . import config, editor_model as model, library
+from .qt_controls import button as styled_button, dialog_footer
 
 ALL = library.ALL_CATEGORIES
 describe = library.describe
@@ -118,7 +119,7 @@ class LibraryDialog(QDialog):
         self.category.setAccessibleName("Category")
         self.category.currentIndexChanged.connect(self.refresh)
         self.recycled = QCheckBox("Recycle Bin")
-        self.recycled.setToolTip("Designs deleted from the library, until the bin is emptied.")
+        self.recycled.setToolTip("Deleted designs kept until emptied.")
         self.recycled.toggled.connect(self.refresh)
         filters.addWidget(self.search, 1)
         filters.addWidget(self.category)
@@ -133,26 +134,32 @@ class LibraryDialog(QDialog):
         layout.addWidget(self.entries, 1)
         self.empty = QLabel()
         self.empty.setWordWrap(True)
-        layout.addWidget(self.empty)
+        self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.empty.setProperty("role", "caption")
+        self.empty.setContentsMargins(16, 24, 16, 24)
+        self.empty.hide()
+        layout.addWidget(self.empty, 1)
         self.feedback = QLabel()
         self.feedback.setWordWrap(True)
         self.feedback.hide()
         layout.addWidget(self.feedback)
 
         actions = QHBoxLayout()
-        self.insert_button = self.button(actions, "Insert", self.insert, "Add the design to the page.")
-        self.open_button = self.button(actions, "Open", self.open, "Open the design in place of this one.")
-        self.delete_button = self.button(actions, "Delete", self.delete, "Move the design to the Recycle Bin.")
-        self.restore_button = self.button(actions, "Restore", self.restore, "Move the design back to the library.")
-        self.empty_bin_button = self.button(actions, "Empty Recycle Bin", self.empty_bin,
-                                            "Delete everything in the Recycle Bin for good.")
+        self.insert_button = self.button(actions, "Insert", self.insert, "Add design to page")
+        self.insert_button.setProperty("role", "primary")
+        self.open_button = self.button(actions, "Open", self.open, "Replace open design")
         actions.addStretch(1)
+        self.delete_button = self.button(actions, "Delete", self.delete, "Move to Recycle Bin")
+        self.restore_button = self.button(actions, "Restore", self.restore, "Move back to library")
+        self.empty_bin_button = self.button(actions, "Empty Recycle Bin", self.empty_bin,
+                                            "Permanently delete all items")
+        self.empty_bin_button.setProperty("role", "destructive")
         layout.addLayout(actions)
         more = QHBoxLayout()
         self.save_button = self.button(more, "Save Selection to Library…", self.save_selection,
-                                       "Keep the selected objects in the library.")
-        self.button(more, "Back Up…", self.export, "Save the whole library as one archive.")
-        self.button(more, "Restore Backup…", self.import_archive, "Add the designs from a library archive.")
+                                       "Save selected objects")
+        self.button(more, "Back Up…", self.export, "Save library as ZIP")
+        self.button(more, "Restore Backup…", self.import_archive, "Import from library ZIP")
         more.addStretch(1)
         self.button(more, "Close", self.accept, "")
         layout.addLayout(more)
@@ -186,16 +193,21 @@ class LibraryDialog(QDialog):
         for entry in shown:
             item = QListWidgetItem(thumbnail_icon(entry), describe(entry))
             item.setData(Qt.ItemDataRole.UserRole, entry)
-            item.setToolTip(str(entry.file_path))
+            tags = ", ".join(entry.tags)
+            tip = f"{entry.category} · {tags}" if tags else entry.category
+            item.setToolTip(tip)
             self.entries.addItem(item)
-        if shown:
+        has_shown = bool(shown)
+        self.entries.setVisible(has_shown)
+        self.empty.setVisible(not has_shown)
+        if has_shown:
             self.empty.setText("")
         elif in_bin:
-            self.empty.setText("The Recycle Bin is empty.")
+            self.empty.setText("Recycle Bin is empty.")
         elif entries:
-            self.empty.setText("No designs match. Clear the search or choose All categories.")
+            self.empty.setText("No designs match.")
         else:
-            self.empty.setText("The library is empty. Select objects and choose Save Selection to Library.")
+            self.empty.setText("Library is empty.")
         self.update_buttons()
 
     def selected(self):
@@ -211,7 +223,7 @@ class LibraryDialog(QDialog):
         self.restore_button.setVisible(in_bin)
         self.restore_button.setEnabled(chosen)
         self.empty_bin_button.setVisible(in_bin)
-        self.empty_bin_button.setEnabled(self.entries.count() > 0)
+        self.empty_bin_button.setEnabled(bool(library.recycled_entries(self.directory)) if in_bin else False)
         self.save_button.setEnabled(bool(self.design.selection()) and not in_bin)
 
     def report(self, text, *, level="info"):
@@ -270,11 +282,17 @@ class LibraryDialog(QDialog):
             self.refresh()
 
     def empty_bin(self):
-        count = self.entries.count()
-        answer = QMessageBox.question(
-            self, "Empty Recycle Bin?", f"Delete {count} design{'s' if count != 1 else ''} for good?",
-            QMessageBox.StandardButton.Discard | QMessageBox.StandardButton.Cancel, QMessageBox.StandardButton.Cancel)
-        if answer == QMessageBox.StandardButton.Discard:
+        count = len(library.recycled_entries(self.directory))
+        dialog = QMessageBox(self)
+        dialog.setIcon(QMessageBox.Icon.Question)
+        dialog.setWindowTitle("Empty Recycle Bin?")
+        dialog.setText(f"Permanently delete {count} design{'s' if count != 1 else ''}?")
+        delete_button = dialog.addButton("Empty Recycle Bin", QMessageBox.ButtonRole.DestructiveRole)
+        delete_button.setProperty("role", "destructive")
+        cancel_button = dialog.addButton(QMessageBox.StandardButton.Cancel)
+        dialog.setDefaultButton(cancel_button)
+        dialog.exec()
+        if dialog.clickedButton() is delete_button:
             try:
                 library.empty_recycle_bin(self.directory)
             except OSError as error:
@@ -287,16 +305,43 @@ class LibraryDialog(QDialog):
         except ValueError as error:
             self.report(str(error), level="warning")
             return
-        name, ok = QInputDialog.getText(self, "Save to Library", "Name")
-        if not ok or not name.strip():
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Save to Library")
+        dialog.setMinimumWidth(360)
+        outer = QVBoxLayout(dialog)
+        outer.setContentsMargins(16, 14, 16, 14)
+        outer.setSpacing(10)
+        form = QFormLayout()
+        name_edit = QLineEdit(dialog)
+        name_edit.setPlaceholderText("Name")
+        name_edit.setAccessibleName("Name")
+        tags_edit = QLineEdit(dialog)
+        tags_edit.setPlaceholderText("Tags (comma-separated, optional)")
+        tags_edit.setAccessibleName("Tags")
+        form.addRow("Name", name_edit)
+        form.addRow("Tags", tags_edit)
+        outer.addLayout(form)
+        cancel_btn = styled_button("Cancel", dialog.reject, role="secondary")
+        save_btn = styled_button("Save", dialog.accept, primary=True)
+        save_btn.setDefault(True)
+        save_btn.setEnabled(False)
+        name_edit.textChanged.connect(lambda text: save_btn.setEnabled(bool(text.strip())))
+        outer.addLayout(dialog_footer(cancel=cancel_btn, primary=save_btn))
+        self.save_dialog = dialog
+        self.save_name = name_edit
+        self.save_tags = tags_edit
+        self.save_confirm = save_btn
+        name_edit.setFocus()
+        if dialog.exec() != QDialog.DialogCode.Accepted:
             return
-        tags, ok = QInputDialog.getText(self, "Save to Library", "Tags, separated by commas (optional)")
-        if not ok:
+        name = name_edit.text().strip()
+        if not name:
             return
+        tags = tags_edit.text()
         chosen = self.category.currentText()
         category = chosen if chosen != ALL else "User Designs"
         try:
-            library.save_to_library(name.strip(), project, category=category, directory=self.directory,
+            library.save_to_library(name, project, category=category, directory=self.directory,
                                     tags=library.parse_tags(tags),
                                     width=project.width, height=project.height)
         except (OSError, ValueError) as error:
@@ -315,7 +360,7 @@ class LibraryDialog(QDialog):
             except (OSError, ValueError) as error:
                 self.report(str(error), level="warning")
                 return
-            self.report(f"Saved the library to {Path(value).name}.")
+            self.report(f"Saved library backup to {Path(value).name}.")
 
     def import_archive(self):
         value, _ = QFileDialog.getOpenFileName(self, "Restore Library Backup", "", "Zip archives (*.zip)")

@@ -196,7 +196,6 @@ class TestConfig(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     config.save_cut_offset(0.0, bad)
 
-
 class TestBladePresets(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -219,29 +218,6 @@ class TestBladePresets(unittest.TestCase):
                     self.assertEqual((decoded.force, decoded.speed, decoded.depth,
                                       len(decoded.paths)), (force, 25, 7, len(cut.paths) * 4))
                 self.assertEqual(presets.get(name).cut_settings().force, 35)
-
-    def test_legacy_zero_light_sliders_load_as_the_minimum_not_as_inherited(self):
-        folder = presets.user_dir()
-        folder.mkdir()
-        settings = dict(force=20, speed=4, depth=6, passes=2, light_passes=1,
-                        light_force=0, light_speed=0, light_depth=0)
-        (folder / "old.json").write_text(json.dumps(dict(name="Old coating", settings=settings)))
-        layers = presets.get("Old coating").cut_settings().layers()
-        self.assertEqual([(s.force, s.speed, s.depth) for s in layers], [(1, 1, 0), (20, 4, 6)])
-        saved = job.build(preset_name="Old coating")
-        self.assertEqual(saved.blocked, [])
-        states = verify._observed_motion_settings(verify.decode(saved.stream).commands)
-        self.assertEqual([state[1:4] for state in states], [(1, 1, 0)] * 8 + [(20, 4, 6)] * 8)
-
-    def test_cli_pass_layers_reach_the_checked_plan_without_main(self):
-        parser = argparse.ArgumentParser()
-        cli.common_layout_args(parser)
-        cli.common_cut_args(parser)
-        args = parser.parse_args("--pass-layer 8,6,2 --pass-layer 16,4,4,2 --pass-layer 28,3,6".split())
-        checked = cli.build_from_args(args)
-        self.assertEqual(checked.blocked, [])
-        self.assertEqual([(g.settings.force, g.settings.passes) for g in checked.action_groups],
-                         [(8, 1), (16, 2), (28, 1)])
 
     def test_cli_overrides_reach_selected_holder_in_checked_stream(self):
         parser = argparse.ArgumentParser()
@@ -280,6 +256,37 @@ class TestBladePresets(unittest.TestCase):
         self.assertIsNone(verify.decode(job.build(preset_name=name, depth=None).stream).depth)
         presets.save_blade_settings(name, force=35, speed=25, depth=None, passes=4)
         self.assertIsNone(verify.decode(job.build(preset_name=name).stream).depth)
+
+    def test_legacy_zero_light_sliders_load_as_the_minimum_not_as_inherited(self):
+        folder = presets.user_dir()
+        folder.mkdir()
+        settings = dict(force=20, speed=4, depth=6, passes=2, light_passes=1,
+                        light_force=0, light_speed=0, light_depth=0)
+        (folder / "old.json").write_text(json.dumps(dict(name="Old coating", settings=settings)))
+        stages = presets.get("Old coating").cut_settings().stages()
+        self.assertEqual([(s.force, s.speed, s.depth) for s in stages], [(1, 1, 0), (20, 4, 6)])
+        saved = job.build(preset_name="Old coating")
+        self.assertEqual(saved.blocked, [])
+        states = verify._observed_motion_settings(verify.decode(saved.stream).commands)
+        self.assertEqual([state[1:4] for state in states], [(1, 1, 0)] * 8 + [(20, 4, 6)] * 8)
+
+    def test_a_preset_saved_with_pass_layers_opens_as_stages(self):
+        folder = presets.user_dir()
+        folder.mkdir()
+        settings = dict(force=20, speed=4, depth=6, passes=3, pass_layers=[dict(force=8, speed=5, depth=2, passes=2)])
+        (folder / "fork.json").write_text(json.dumps(dict(name="Fork coating", settings=settings)))
+        stages = presets.get("Fork coating").cut_settings().stages()
+        self.assertEqual([(s.force, s.speed, s.depth, s.passes) for s in stages], [(8, 5, 2, 2), (20, 4, 6, 1)])
+
+    def test_cli_pass_stages_reach_the_checked_plan_without_main(self):
+        parser = argparse.ArgumentParser()
+        cli.common_layout_args(parser)
+        cli.common_cut_args(parser)
+        args = parser.parse_args("--pass-stage 8,6,2 --pass-stage 16,4,4,2 --pass-stage 28,3,6".split())
+        checked = cli.build_from_args(args)
+        self.assertEqual(checked.blocked, [])
+        self.assertEqual([(g.settings.force, g.settings.passes) for g in checked.action_groups],
+                         [(8, 1), (16, 2), (28, 1)])
 
 
     def test_restore_defaults_backs_up_shipped_overrides_and_keeps_custom_presets(self):
@@ -477,6 +484,17 @@ class TestTestedPresetsPersistence(unittest.TestCase):
             config.set_preset_tested("Custom Cardstock", False)
             self.assertEqual(config.tested_presets(), set())
             self.assertNotIn("tested_presets", config.load_settings())
+
+    def test_display_note_hides_untested_note_once_marked_tested(self):
+        from cutline import presets
+        derived = presets.Preset("310 GSM Green Blade", "Settings you saved.", "derived",
+                                 {"force": 25}, note=presets.SAVED_NOTE)
+        measured = presets.Preset("Measured Stock", "Tested on Cameo 4.", "measured",
+                                  {"force": 25}, note="Clean cut checked on 2026-12-21 with Cameo 4.")
+        self.assertEqual(presets.display_note(derived, tested=False), presets.SAVED_NOTE)
+        self.assertEqual(presets.display_note(derived, tested=True), "")
+        self.assertEqual(presets.display_note(measured, tested=True), measured.note)
+        self.assertEqual(presets.display_note(None, tested=False), "")
 
 
 class TestKnownWirelessCuttersPersistence(unittest.TestCase):

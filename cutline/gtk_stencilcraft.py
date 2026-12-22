@@ -15,16 +15,17 @@ def import_design(design, path):
     try:
         project, added, notes = editor_model.import_design(design.project, path)
     except (OSError, ValueError) as error:
-        design.show_message(str(error), level="warning")
+        design.show_message(f"Could not import {path.name}: {error}", level="warning")
         return True
     design.history.commit(project)
     design.refresh_objects(added)
     design.refresh_page()
     design.refresh_status()
+    unit = "object" if len(added) == 1 else "objects"
     if notes:
         design.show_message(notes, kind="import")
     else:
-        design.show_message(f"Imported {len(added)} object(s) from {path.name}.")
+        design.show_message(f"Imported {len(added)} {unit} from {path.name}.")
     return True
 
 

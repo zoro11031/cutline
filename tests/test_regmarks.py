@@ -225,6 +225,51 @@ class TestClearance(unittest.TestCase):
         self.assertEqual((grid.cols, grid.rows), (3, 3))
         self.assertEqual(regmarks.collisions(grid, mk), [])
 
+    def test_outer_anchor_exclusion_zones_anchor_at_outer_edge(self):
+        mk = regmarks.marks(279.4, 215.9, inset_mm=10.0, length_mm=6.0,
+                            thickness_mm=1.5, pattern=regmarks.FOUR,
+                            anchor=regmarks.OUTER)
+        zones = mk.corner_zones()
+        self.assertEqual(zones[0], geometry.Rect(10.0, 10.0, 6.0, 6.0))
+        self.assertEqual(zones[1], geometry.Rect(279.4 - 16.0, 10.0, 6.0, 6.0))
+        self.assertEqual(zones[2], geometry.Rect(10.0, 215.9 - 16.0, 6.0, 6.0))
+        self.assertEqual(zones[3], geometry.Rect(279.4 - 16.0, 215.9 - 16.0, 6.0, 6.0))
+
+    def test_for_grid_falls_back_to_min_arm_when_nothing_clears(self):
+        grid = geometry.Grid(
+            engine="scm", sheet_name="Letter", portrait=False,
+            sheet_w_mm=279.4, sheet_h_mm=215.9,
+            card=geometry.CARDS["standard"], cols=1, rows=1,
+            cards=(geometry.Rect(12.0, 12.0, 63.0, 88.0),),
+            card_distance_mm=1.25, max_mark_length_mm=5.0,
+        )
+        mk = regmarks.for_grid(grid, inset_mm=10.0)
+        self.assertEqual(mk.length_mm, regmarks.MIN_LENGTH_MM)
+        self.assertTrue(regmarks.collisions(grid, mk))
+
+    def test_mask_hints_orders_nearest_first_and_computes_diagonal_gap(self):
+        grid = geometry.Grid(
+            engine="scm", sheet_name="Letter", portrait=False,
+            sheet_w_mm=279.4, sheet_h_mm=215.9,
+            card=geometry.CARDS["standard"], cols=2, rows=1,
+            cards=(
+                geometry.Rect(18.0, 19.0, 63.0, 88.0),  # dx=3, dy=4 from [10, 10, 5, 5] -> gap 5.0
+                geometry.Rect(17.0, 10.0, 63.0, 88.0),  # axis gap 2.0 from [10, 10, 5, 5]
+            ),
+            card_distance_mm=1.25, max_mark_length_mm=5.0,
+        )
+        mk = regmarks.marks(279.4, 215.9, inset_mm=10.0, length_mm=5.0, pattern=regmarks.THREE)
+        hints = regmarks.mask_hints(grid, mk, clearance_mm=5.5)
+        self.assertEqual(len(hints), 2)
+        self.assertEqual(hints[0]["index"], 1)
+        self.assertAlmostEqual(hints[0]["gap_mm"], 2.0, places=2)
+        self.assertEqual(hints[1]["index"], 0)
+        self.assertAlmostEqual(hints[1]["gap_mm"], 5.0, places=2)
+
+    def test_non_finite_clamp_input_raises_value_error(self):
+        with self.assertRaises(ValueError):
+            regmarks.clamp(float("nan"), 8.0, 1.0)
+
 
 if __name__ == "__main__":
     unittest.main()

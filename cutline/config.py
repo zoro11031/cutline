@@ -408,7 +408,7 @@ def estimate_cut_job(job) -> tuple[int, float, int] | None:
         total_cut_mm += pass_cut_mm * passes
         total_travel_mm += group_travel_mm
         speed_idx = max(1, int(getattr(settings, "speed", 5) or 5))
-        # job.build has already expanded each pass layer into its own group.
+        # job.build has already expanded each pass stage into its own group.
         cut_time_s = pass_cut_mm * passes / (speed_idx * 10.0)
         total_seconds += cut_time_s + (group_travel_mm / travel_mm_per_s) + (group_moves * pen_overhead_s)
     total_mm = total_cut_mm + total_travel_mm

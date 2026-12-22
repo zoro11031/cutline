@@ -14,6 +14,8 @@ from .design_tools import COMMAND_ICONS, zoom_percent
 from .qt_controls import button, paint_icon, set_choices, styled_label
 
 PREVIEW_MODES = ("Cut paths", "Print PDF", "Overlay")
+HALF_UNIT_TICK_PX = 4.0
+FULL_UNIT_TICK_PX = 8.0
 
 
 def rect(box):
@@ -81,6 +83,33 @@ def draw_guides(scene, page, guides):
             scene.addLine(page.left(), pos, page.right(), pos, guide_pen)
         elif orient == "v" and 0 <= pos <= page.width():
             scene.addLine(pos, page.top(), pos, page.bottom(), guide_pen)
+
+
+def mat_tick_style(index, full_color, half_color):
+    """Return (length_px, color) with longer, darker ticks on full units."""
+    if index % 2 == 0:
+        return FULL_UNIT_TICK_PX, full_color
+    return HALF_UNIT_TICK_PX, half_color
+
+
+def draw_mat_ticks(scene, width, height, full_color, half_color, *, step_mm=12.7, px_mm=1.0):
+    """Draw half-unit and full-unit ruler ticks along the top and left mat edges."""
+    if step_mm <= 0 or px_mm <= 0:
+        return
+    full_pen = pen(full_color)
+    half_pen = pen(half_color)
+    index = 1
+    while index * step_mm < width:
+        length, color = mat_tick_style(index, full_color, half_color)
+        x = index * step_mm
+        scene.addLine(x, 0.0, x, length * px_mm, full_pen if color == full_color else half_pen)
+        index += 1
+    index = 1
+    while index * step_mm < height:
+        length, color = mat_tick_style(index, full_color, half_color)
+        y = index * step_mm
+        scene.addLine(0.0, y, length * px_mm, y, full_pen if color == full_color else half_pen)
+        index += 1
 
 
 def draw_feed_arrow(scene, width, color):
@@ -426,6 +455,10 @@ class Preview(SheetView):
             draw_paper(scene, page)
         elif self.backdrop(scene, page):
             return
+        full_tick = self.palette().mid().color()
+        half_tick = QColor(full_tick)
+        half_tick.setAlpha(140)
+        draw_mat_ticks(scene, page.width(), page.height(), full_tick, half_tick)
         draw_feed_arrow(scene, page.width(), self.palette().windowText().color())
 
     @property
@@ -469,6 +502,7 @@ class Preview(SheetView):
         self.job = job
         self.load_toolpath()
         self.render_sheet()
+        self.toolpath_changed.emit()
 
     def load_toolpath(self):
         """Read the job's stream when the Tool Path view is on. A rebuild that
@@ -491,6 +525,7 @@ class Preview(SheetView):
                                    else self.ViewportUpdateMode.MinimalViewportUpdate)
         self.load_toolpath()
         self.render_sheet()
+        self.toolpath_changed.emit()
 
     def set_toolpath_style(self, color_by, travel):
         # Another color mode has other paths: they all start shown. Travel keeps its setting.
@@ -681,8 +716,7 @@ class Preview(SheetView):
                             item = scene.addRect(rect(box), QPen(Qt.PenStyle.NoPen), QBrush(tint))
                         # Say what the tint means where it is: this card sits by the
                         # bottom-left mark and is covered while the cutter scans.
-                        item.setToolTip("Next to the bottom-left mark: cover this card while the cutter scans, "
-                                        "then uncover it before cutting.")
+                        item.setToolTip("Near bottom-left mark: cover during scan, then uncover before cutting.")
                         note = scene.addSimpleText("Cover during scan")
                         note.setBrush(QColor("#8a4410"))
                         note.setScale(0.42)
@@ -749,11 +783,14 @@ class ToolPathBar(QWidget):
         self.position.setToolTip(TOOL_PATH_HELP["position"])
         self.position.valueChanged.connect(self.seek)
         row.addWidget(self.position, 1)
+        sim_label = styled_label("Sim:", "caption")
+        sim_label.setToolTip(TOOL_PATH_HELP["speed"])
+        row.addWidget(sim_label)
         self.speed = QComboBox()
         set_choices(self.speed, toolpath_preview.PLAYBACK_SPEEDS, 1.0)
         self.speed.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.speed.setMinimumContentsLength(3)
-        self.speed.setAccessibleName("Playback speed")
+        self.speed.setAccessibleName("Simulated playback speed")
         self.speed.setToolTip(TOOL_PATH_HELP["speed"])
         self.speed.currentIndexChanged.connect(self.change_speed)
         options.addWidget(self.speed)
@@ -770,6 +807,15 @@ class ToolPathBar(QWidget):
         self.travel.setToolTip(TOOL_PATH_HELP["travel"])
         self.travel.toggled.connect(self.change_style)
         row.addWidget(self.travel)
+        from PySide6.QtWidgets import QMenu, QToolButton
+        self.series_menu = QMenu(self)
+        self.series_button = QToolButton()
+        self.series_button.setText("Series")
+        self.series_button.setAccessibleName("Tool path series visibility")
+        self.series_button.setToolTip("Show or hide individual tool path series.")
+        self.series_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.series_button.setMenu(self.series_menu)
+        row.addWidget(self.series_button)
         self.status = styled_label(role="body")
         self.status.setAccessibleName("Tool path progress")
         self.status.setWordWrap(True)
@@ -828,7 +874,18 @@ class ToolPathBar(QWidget):
         self.position.setValue(round(playback.fraction * self.STEPS))
         self.position.blockSignals(blocked)
         self.status.setText(path.describe(playback.position_mm) if path else "No job to preview.")
+        self._sync_series_menu()
         if playback.playing and not self.timer.isActive():
             self.timer.start()
         elif not playback.playing:
             self.timer.stop()
+
+    def _sync_series_menu(self):
+        rows = [(label, key) for _color, label, _style, key in self.preview.toolpath_legend() if key]
+        self.series_menu.clear()
+        self.series_button.setEnabled(bool(rows))
+        for label, key in rows:
+            action = self.series_menu.addAction(label)
+            action.setCheckable(True)
+            action.setChecked(key not in self.preview.toolpath_hidden)
+            action.triggered.connect(lambda _checked=False, k=key: self.preview.toggle_toolpath_key(k))

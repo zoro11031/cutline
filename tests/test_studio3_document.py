@@ -420,3 +420,29 @@ class BatchedGeometry(unittest.TestCase):
                                         Vertex((4.0, 5.5), (1.0, 1.0), (-1.0, 0.5)))),
                  Outline("Path", False, (Vertex((0.0, 0.0), None, None), Vertex((9.0, 8.0), None, None))))
         self.assertEqual(doc._local_geometry_fast(shape), doc._local_geometry_slow(shape))
+
+    def test_native_packing_bounds_and_transforms_match_reference(self):
+        from cutline.studio3_paths import encode_path
+
+        for shape in SHAPES:
+            with self.subTest(shape=len(shape)):
+                self.assertEqual(W._local_geometry_fast(shape), W._local_geometry_slow(shape))
+                self.assertEqual(W._page_path(shape), encode_path(shape))
+                ref_box = D.bounds(W._plain([shape]))
+                self.assertEqual(W._bounds(shape), ref_box)
+                x0, y0, x1, y1 = ref_box
+                ref_xf = (struct.pack("<9f", 1, 0, 0, 0, -1, 0, 0, 0, 1)
+                          + struct.pack("<6f", (x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0) / 2, 0, 0, -(y1 - y0) / 2))
+                self.assertEqual(W._transform(shape), ref_xf)
+
+        # Root bbox matches studio3_derived.root_bbox for both populated and empty cut lists
+        for cut_shapes in (SHAPES, []):
+            buf = bytearray(W.ROOT_OBJ + D.ROOT_BBOX_OFFSET + 60)
+            W._root_bbox(buf, cut_shapes)
+            got = bytes(buf[W.ROOT_OBJ + D.ROOT_BBOX_OFFSET:W.ROOT_OBJ + D.ROOT_BBOX_OFFSET + 60])
+            self.assertEqual(got, D.root_bbox(W._plain(cut_shapes)))
+
+        # Float32 packing matches struct.pack and rejects non-finite / f32-overflow inputs
+        self.assertEqual(W._packed([0.0, -0.0, 1.5, -279.4]), struct.pack("<4f", 0.0, -0.0, 1.5, -279.4))
+        self.assertIsNone(W._packed([1.0, float("nan")]))
+        self.assertIsNone(W._packed([1.0, 1e39]))

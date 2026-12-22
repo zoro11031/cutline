@@ -215,8 +215,8 @@ fn nest_pack_units(
         units.push(UnitInfo {
             points: unit_pts,
             area: w * h,
-            cx: bounds.0 + w * 0.5,
-            cy: bounds.1 + h * 0.5,
+            cx: if w.is_finite() { bounds.0 + w * 0.5 } else { bounds.0 * 0.5 + bounds.2 * 0.5 },
+            cy: if h.is_finite() { bounds.1 + h * 0.5 } else { bounds.1 * 0.5 + bounds.3 * 0.5 },
             bounds,
         });
     }
@@ -267,9 +267,18 @@ fn nest_pack_units(
             };
             let w = (rmax_x - rmin_x) + padding;
             let h = (rmax_y - rmin_y) + padding;
+            if !rmin_x.is_finite()
+                || !rmin_y.is_finite()
+                || !w.is_finite()
+                || !h.is_finite()
+                || w < 0.0
+                || h < 0.0
+            {
+                continue;
+            }
 
             'y_loop: for &y in &ys {
-                if y + h > max_y_limit {
+                if !max_y_limit.is_finite() || !(y + h <= max_y_limit) {
                     break;
                 }
                 if let Some(ref cur) = best {
@@ -285,7 +294,7 @@ fn nest_pack_units(
                         continue;
                     }
                     let x = xs[i];
-                    if x + w > max_x_limit {
+                    if !max_x_limit.is_finite() || !(x + w <= max_x_limit) {
                         continue;
                     }
                     if let Some(ref cur) = best {
@@ -371,6 +380,9 @@ pub unsafe extern "C" fn cutline_nest_pack(
             || !area_w.is_finite()
             || !area_h.is_finite()
             || !padding.is_finite()
+            || area_w < 0.0
+            || area_h < 0.0
+            || padding < 0.0
         {
             return STATUS_NON_FINITE;
         }
@@ -855,5 +867,63 @@ mod hostile_tests {
         assert_eq!(call(8, &offsets, usize::MAX, 4, 100.0), STATUS_INVALID_OFFSETS);
         assert_eq!(call(8, &offsets, 1, 4, f64::INFINITY), STATUS_NON_FINITE);
         assert_eq!(call(8, &offsets, 1, 4, 1e308), STATUS_OK);
+    }
+
+    #[test]
+    fn rejects_negative_area_or_padding_and_skips_overflowing_bounds() {
+        let coords = [0.0_f64, 0.0, 10.0, 0.0, 10.0, 10.0, 0.0, 10.0];
+        let offsets = [0_u32, 4];
+        let mut placed = [0_u8; 1];
+        let mut angles = [0.0_f64; 1];
+        let mut rects = [0.0_f64; 4];
+        unsafe {
+            assert_eq!(
+                cutline_nest_pack(
+                    coords.as_ptr(), coords.len(), offsets.as_ptr(), 1,
+                    0.0, 0.0, -10.0, 10.0, 0.0, 1,
+                    placed.as_mut_ptr(), angles.as_mut_ptr(), rects.as_mut_ptr(),
+                ),
+                STATUS_NON_FINITE
+            );
+            assert_eq!(
+                cutline_nest_pack(
+                    coords.as_ptr(), coords.len(), offsets.as_ptr(), 1,
+                    0.0, 0.0, 10.0, -10.0, 0.0, 1,
+                    placed.as_mut_ptr(), angles.as_mut_ptr(), rects.as_mut_ptr(),
+                ),
+                STATUS_NON_FINITE
+            );
+            assert_eq!(
+                cutline_nest_pack(
+                    coords.as_ptr(), coords.len(), offsets.as_ptr(), 1,
+                    0.0, 0.0, 10.0, 10.0, -1.0, 1,
+                    placed.as_mut_ptr(), angles.as_mut_ptr(), rects.as_mut_ptr(),
+                ),
+                STATUS_NON_FINITE
+            );
+        }
+
+        // Extreme unit spanning [-1e308, 1e308] must not overflow center or place with NaN/inf.
+        let huge = [-1e308_f64, 0.0, 1e308, 0.0, 1e308, 1.0, -1e308, 1.0];
+        unsafe {
+            let status = cutline_nest_pack(
+                huge.as_ptr(), huge.len(), offsets.as_ptr(), 1,
+                0.0, 0.0, 100.0, 100.0, 0.0, 4,
+                placed.as_mut_ptr(), angles.as_mut_ptr(), rects.as_mut_ptr(),
+            );
+            assert_eq!(status, STATUS_OK);
+            assert_eq!(placed, [0]);
+        }
+
+        // Overflowing area limit must not place a unit.
+        unsafe {
+            let status = cutline_nest_pack(
+                coords.as_ptr(), coords.len(), offsets.as_ptr(), 1,
+                1e308, 0.0, 1e308, 100.0, 0.0, 1,
+                placed.as_mut_ptr(), angles.as_mut_ptr(), rects.as_mut_ptr(),
+            );
+            assert_eq!(status, STATUS_OK);
+            assert_eq!(placed, [0]);
+        }
     }
 }

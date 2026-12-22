@@ -117,7 +117,7 @@ class TestRegistrationOnly(unittest.TestCase):
         self.assertEqual(standing.blocked, [])
         self.assertEqual(standing.scan_offset_mm, (12.5, -3.0))
         self.assertIn(b"TB123,3918,5188,58,368\x03", standing.stream)
-        self.assertIn("The mark scan starts 12.5 mm right and 3 mm up of its usual place (Scan start offset).",
+        self.assertIn("Mark scan starts 12.5 mm right and 3 mm up from default (Scan start offset).",
                       standing.warnings)
         self.assertIn(b"TB123,3918,5188,118,118\x03", given.stream)
         # Nothing is said where no scan start is sent: the head is parked by hand, or there is no scan.
@@ -147,7 +147,7 @@ class TestRegistrationOnly(unittest.TestCase):
                 self.assertIn(command + b",3918,5188,60,250\x03", moved.stream)
                 self.assertEqual(moved.stream.replace(command + b",3918,5188,60,250", command + b",3918,5188,0,0"),
                                  plain.stream)
-                self.assertIn("The mark scan starts 12.5 mm right and 3 mm down of its usual place "
+                self.assertIn("Mark scan starts 12.5 mm right and 3 mm down from default "
                               "(Scan start offset).", moved.warnings)
                 ok, rows = verify.expectations_met(plain.stream, moved.grid, moved.marks, moved.settings,
                                                    moved.device, scan_offset_mm=(12.5, 3))
@@ -159,15 +159,15 @@ class TestRegistrationOnly(unittest.TestCase):
         # From the corner of the mat there is no further left or up to go.
         stopped = job.build(scan_offset_mm=(-5, -5), **options)
         self.assertEqual(stopped.stream, job.build(scan_offset_mm=(0, 0), **options).stream)
-        self.assertIn("Scan start offset (5 mm left and 5 mm up) does not move the mark scan: it already starts at "
-                      "the edge of the mat.", stopped.warnings)
+        self.assertIn("Scan start offset (5 mm left and 5 mm up) has no effect; scan already starts at "
+                      "the mat edge.", stopped.warnings)
         part = job.build(scan_offset_mm=(-5, 12), **options)
         self.assertIn(b"TB123,3918,5188,240,0\x03", part.stream)
-        self.assertIn("The mark scan starts 12 mm down of its usual place, not the 5 mm left and 12 mm down set in "
-                      "Scan start offset: it cannot start off the edge of the mat.", part.warnings)
+        self.assertIn("Mark scan clamped to 12 mm down (requested 5 mm left and 12 mm down); "
+                      "cannot start off the mat edge.", part.warnings)
         # An offset typed to more decimals than the settings file keeps is still the offset that was applied.
         fine = job.build(scan_offset_mm=(12.3456, 0), **options)
-        self.assertIn("The mark scan starts 12.3456 mm right of its usual place (Scan start offset).", fine.warnings)
+        self.assertIn("Mark scan starts 12.3456 mm right from default (Scan start offset).", fine.warnings)
         self.assertFalse([line for line in part.warnings + stopped.warnings if "(Scan start offset)" in line])
 
     def test_a_stream_that_leaves_the_scan_start_offset_out_is_caught_by_the_job_that_built_it(self):
@@ -196,8 +196,8 @@ class TestRegistrationOnly(unittest.TestCase):
             none_for_this_cut = cut("--scan-offset", "0", "0")
             too_far = cut("--scan-offset", "500", "0")
         self.assertEqual((saved[0], for_this_cut[0], none_for_this_cut[0], too_far[0]), (0, 0, 0, 1))
-        self.assertIn("The mark scan starts 20 mm right of its usual place (Scan start offset).", saved[1])
-        self.assertIn("The mark scan starts 12.5 mm right and 3 mm down of its usual place (Scan start offset).",
+        self.assertIn("Mark scan starts 20 mm right from default (Scan start offset).", saved[1])
+        self.assertIn("Mark scan starts 12.5 mm right and 3 mm down from default (Scan start offset).",
                       for_this_cut[1])
         self.assertNotIn("Scan start offset", none_for_this_cut[1])
         self.assertIn("Set each scan start offset from -50 to 100 mm.", too_far[1])
@@ -392,6 +392,104 @@ class TestStudioMediaControls(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Select Feed"):
             job.build(end_position="start", end_feed_mm=4)
 
+    def test_portrait_staged_passes_without_tracking_verify_each_group(self):
+        checked = job.build(
+            cutter="Silhouette Portrait 4",
+            portrait=True,
+            registration=False,
+            passes=2,
+            force=20,
+            speed=4,
+            depth=5,
+            blade_options=dict(
+                track_enhancing=False,
+                light_passes=1,
+                light_force=8,
+                light_speed=6,
+            ),
+            offset_mm=(0, 0),
+        )
+        self.assertEqual(checked.blocked, [])
+        self.assertEqual(checked.liveness_failures, [])
+        states = verify._observed_motion_settings(verify.decode(checked.stream).commands)
+        self.assertEqual([(s[1], s[2], s[3]) for s in states],
+                         [(8, 6, 5)] * 6 + [(20, 4, 5)] * 6)
+
+        multi = job.build(
+            cutter="Silhouette Portrait 4",
+            portrait=True,
+            registration=False,
+            passes=3,
+            force=20,
+            speed=4,
+            depth=5,
+            blade_options=dict(
+                track_enhancing=False,
+                pass_stages=(graphtec.PassStage(8, 6, 2), graphtec.PassStage(14, 5, 4)),
+            ),
+            offset_mm=(0, 0),
+        )
+        self.assertEqual(multi.blocked, [])
+        self.assertEqual(multi.liveness_failures, [])
+        multi_states = verify._observed_motion_settings(verify.decode(multi.stream).commands)
+        self.assertEqual([(s[1], s[2], s[3]) for s in multi_states],
+                         [(8, 6, 2)] * 6 + [(14, 5, 4)] * 6 + [(20, 4, 5)] * 6)
+
+
+class TestCliPassStages(unittest.TestCase):
+    def cut_settings(self, *args):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(cli, "say"):
+            dump = Path(folder) / "cut.bin"
+            self.assertEqual(cli.main(["cut", "--dry-run", "--dump", str(dump), *args]), 0)
+            commands = verify.decode(dump.read_bytes()).commands
+        return [state[1:4] for state in verify._observed_motion_settings(commands)]
+
+    def test_all_stages_cut_the_eight_cards_in_order_at_their_own_settings(self):
+        settings = self.cut_settings("--pass-stage", "8,6,2", "--pass-stage", "16,4,4,2",
+                                     "--pass-stage", "28,3,6,3")
+        self.assertEqual(settings, [(8, 6, 2)] * 8 + [(16, 4, 4)] * 16 + [(28, 3, 6)] * 24)
+
+    def test_manual_blade_and_holder_two_send_no_depth_on_any_pass(self):
+        manual = self.cut_settings("--pass-stage", "8,6,-1", "--pass-stage", "20,4,-1")
+        second = self.cut_settings("--holder", "2", "--pass-stage", "8,6,2", "--pass-stage", "20,4,5")
+        self.assertEqual(manual, [(8, 6, None)] * 8 + [(20, 4, None)] * 8)
+        self.assertEqual(second, manual)
+
+    def test_pass_stages_refuse_invalid_or_conflicting_settings(self):
+        valid = self.cut_settings("--pass-stage", "8,6,2", "--pass-stage", "1,2,3,49")
+        self.assertEqual(valid, [(8, 6, 2)] * 8 + [(1, 2, 3)] * (49 * 8))
+        for extra in (("--pass-stage", "1,2"), ("--pass-stage", "1,2,3,4,5"),
+                      ("--pass-stage", "x,2,3"), ("--pass-stage", "0,2,3"),
+                      ("--pass-stage", "1,31,3"), ("--pass-stage", "1,2,11"),
+                      ("--pass-stage", "1,2,3,0"), ("--pass-stage", "1,2,3,50"),
+                      ("--pass-stage", "1,2,-1"), ("--passes", "2"), ("--force", "3"),
+                      ("--speed", "3"), ("--depth", "0"), ("--light-passes", "0"),
+                      ("--light-force", "1"), ("--light-speed", "1"), ("--light-depth", "0")):
+            with self.subTest(extra=extra), contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit) as refused:
+                    cli.main(["cut", "--dry-run", "--pass-stage", "8,6,2", *extra])
+                self.assertEqual(refused.exception.code, 2)
+
+    def test_automatic_stage_depth_is_resolved_before_a_final_depth_override(self):
+        presets.save(presets.Preset("First depth", "", "derived", dict(
+            force=24, speed=3, depth=2, passes=2, pass_stages=(graphtec.PassStage(10, 5),))))
+        changed = self.cut_settings("--preset", "First depth", "--depth", "8")
+        self.assertEqual(changed, [(10, 5, 2)] * 8 + [(24, 3, 8)] * 8)
+
+    def test_total_passes_adjust_the_last_stage_but_a_new_schedule_replaces_the_saved_one(self):
+        presets.save(presets.Preset("Staged", "", "derived", dict(
+            force=24, speed=3, depth=6, passes=3, pass_stages=(graphtec.PassStage(10, 5, 2),))))
+        base = ("--preset", "Staged")
+        self.assertEqual(self.cut_settings(*base), [(10, 5, 2)] * 8 + [(24, 3, 6)] * 16)
+        self.assertEqual(self.cut_settings(*base, "--pass-stage", "12,4,3"), [(12, 4, 3)] * 8)
+        changed = self.cut_settings(*base, "--passes", "4", "--force", "20", "--depth", "-1")
+        self.assertEqual(changed, [(10, 5, None)] * 8 + [(20, 3, None)] * 24)
+        plain = self.cut_settings(*base, "--light-passes", "0", "--passes", "1")
+        self.assertEqual(plain, [(24, 3, 6)] * 8)
+        legacy = self.cut_settings(*base, "--passes", "2", "--light-passes", "1",
+                                   "--light-force", "6", "--light-speed", "7", "--light-depth", "1")
+        self.assertEqual(legacy, [(6, 7, 1)] * 8 + [(24, 3, 6)] * 8)
+
 
 class ImmediateThread:
     def __init__(self, target, **kwargs):
@@ -415,66 +513,6 @@ class TestCliCheckedPlan(unittest.TestCase):
         j = job.build(registration=False, offset_mm=(0, 0))
         self.assertFalse(j.blocked)
         self.assertEqual(writes(cli._plan(j)), j.stream)
-
-
-class TestCliPassLayers(unittest.TestCase):
-    def cut_settings(self, *args):
-        with tempfile.TemporaryDirectory() as folder, mock.patch.object(cli, "say"):
-            dump = Path(folder) / "cut.bin"
-            self.assertEqual(cli.main(["cut", "--dry-run", "--dump", str(dump), *args]), 0)
-            commands = verify.decode(dump.read_bytes()).commands
-        return [state[1:4] for state in verify._observed_motion_settings(commands)]
-
-    def test_all_layers_cut_the_eight_cards_in_order_at_their_own_settings(self):
-        settings = self.cut_settings("--pass-layer", "8,6,2", "--pass-layer", "16,4,4,2",
-                                     "--pass-layer", "28,3,6,3")
-        self.assertEqual(settings, [(8, 6, 2)] * 8 + [(16, 4, 4)] * 16 + [(28, 3, 6)] * 24)
-
-    def test_portrait_pass_layers_without_tracking_verify_each_group(self):
-        settings = self.cut_settings("--cutter", "Silhouette Portrait 4", "--portrait", "--no-registration",
-                                     "--no-track-enhancing", "--pass-layer", "8,6,2", "--pass-layer", "20,4,5")
-        self.assertEqual(settings, [(8, 6, 2)] * 6 + [(20, 4, 5)] * 6)
-
-    def test_manual_blade_and_holder_two_send_no_depth_on_any_pass(self):
-        manual = self.cut_settings("--pass-layer", "8,6,-1", "--pass-layer", "20,4,-1")
-        second = self.cut_settings("--holder", "2", "--pass-layer", "8,6,2", "--pass-layer", "20,4,5")
-        self.assertEqual(manual, [(8, 6, None)] * 8 + [(20, 4, None)] * 8)
-        self.assertEqual(second, manual)
-
-    def test_pass_layers_refuse_invalid_or_conflicting_settings(self):
-        valid = self.cut_settings("--pass-layer", "8,6,2", "--pass-layer", "1,2,3,49")
-        self.assertEqual(valid, [(8, 6, 2)] * 8 + [(1, 2, 3)] * (49 * 8))
-        for extra in (("--pass-layer", "1,2"), ("--pass-layer", "1,2,3,4,5"),
-                      ("--pass-layer", "x,2,3"), ("--pass-layer", "0,2,3"),
-                      ("--pass-layer", "1,31,3"), ("--pass-layer", "1,2,11"),
-                      ("--pass-layer", "1,2,3,0"), ("--pass-layer", "1,2,3,50"),
-                      ("--pass-layer", "1,2,-1"), ("--passes", "2"), ("--force", "3"),
-                      ("--speed", "3"), ("--depth", "0"), ("--light-passes", "0"),
-                      ("--light-force", "1"), ("--light-speed", "1"), ("--light-depth", "0")):
-            with self.subTest(extra=extra), contextlib.redirect_stderr(io.StringIO()):
-                with self.assertRaises(SystemExit) as refused:
-                    cli.main(["cut", "--dry-run", "--pass-layer", "8,6,2", *extra])
-                self.assertEqual(refused.exception.code, 2)
-
-    def test_automatic_layer_depth_is_resolved_before_a_final_depth_override(self):
-        presets.save(presets.Preset("First depth", "", "derived", dict(
-            force=24, speed=3, depth=2, passes=2, pass_layers=(graphtec.PassLayer(10, 5),))))
-        changed = self.cut_settings("--preset", "First depth", "--depth", "8")
-        self.assertEqual(changed, [(10, 5, 2)] * 8 + [(24, 3, 8)] * 8)
-
-    def test_total_passes_adjust_the_last_layer_but_a_new_schedule_replaces_the_saved_one(self):
-        presets.save(presets.Preset("Staged", "", "derived", dict(
-            force=24, speed=3, depth=6, passes=3, pass_layers=(graphtec.PassLayer(10, 5, 2),))))
-        base = ("--preset", "Staged")
-        self.assertEqual(self.cut_settings(*base), [(10, 5, 2)] * 8 + [(24, 3, 6)] * 16)
-        self.assertEqual(self.cut_settings(*base, "--pass-layer", "12,4,3"), [(12, 4, 3)] * 8)
-        changed = self.cut_settings(*base, "--passes", "4", "--force", "20", "--depth", "-1")
-        self.assertEqual(changed, [(10, 5, None)] * 8 + [(20, 3, None)] * 24)
-        plain = self.cut_settings(*base, "--light-passes", "0", "--passes", "1")
-        self.assertEqual(plain, [(24, 3, 6)] * 8)
-        legacy = self.cut_settings(*base, "--passes", "2", "--light-passes", "1",
-                                   "--light-force", "6", "--light-speed", "7", "--light-depth", "1")
-        self.assertEqual(legacy, [(6, 7, 1)] * 8 + [(24, 3, 6)] * 8)
 
 
 class TestCliLightDepth(unittest.TestCase):
@@ -668,7 +706,7 @@ class TestCutStartShift(unittest.TestCase):
                 self.assertAlmostEqual(on_sheet + source.start_offset_mm[1], top, delta=0.11)
                 for note in (line for line in source.warnings if "(Cut start offset)" in line):
                     self.assertIn(note, corner.describe())
-                self.assertEqual("further down, as the job it is cut into was (Minimum start height)."
+                self.assertEqual("further down to match the original job (Minimum start height)."
                                  in corner.describe(), dy > source.start_offset_mm[1])
         # Given a place above the minimum, it is refused rather than moved again.
         source = job.build(registration=False, min_start_y_mm=30, **self.options)
@@ -679,7 +717,7 @@ class TestCutStartShift(unittest.TestCase):
         self.assertLess(spot.y + source.start_shift_mm[1], 35)
         # A move that is not its job's is not taken.
         for wrong in ((10, 0), (0, -5), (float("nan"), 0), (0, float("inf"))):
-            with self.subTest(wrong=wrong), self.assertRaisesRegex(ValueError, "is moved as that job was"):
+            with self.subTest(wrong=wrong), self.assertRaisesRegex(ValueError, "must use the original job's Cut start offset"):
                 job.build(registration=False, start_shift_mm=wrong, **self.options)
         with mock.patch.object(corner_test, "_find_spot", return_value=("top left", Rect(1, 1, 3, 3))), \
                 self.assertRaisesRegex(ValueError, "could not be verified"):

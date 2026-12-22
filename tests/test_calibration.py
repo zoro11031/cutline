@@ -157,30 +157,27 @@ class TestMeasuringWithACorrectionInPlace(unittest.TestCase):
         self.assertIn("A–B 201.0 mm", stored.describe_rulers())
 
     def test_offset_readings_that_add_nothing_offer_the_offset_back_to_zero(self):
-        # Reported 2026-12-13: with 0 mm in the fields Save Offset refused, although the cutter
-        # held an offset, and Reset takes the distances too.
         stored = MachineCalibration(10, 0, -50, 0)
         readings, question = calibration.zero_offer("offset", stored)
-        self.assertTrue(calibration.nothing_measured("offset", **readings))     # as an addition, nothing
+        self.assertTrue(calibration.nothing_measured("offset", **readings))
         self.assertIn("distance adjustment is kept", question)
         self.assertIn("X +0.50 mm, Y +0.00 mm", question)
         self.assertEqual(calibration.target_for(stored, "offset", absolute=True, **readings),
                          MachineCalibration(0, 0, -50, 0))
-        self.assertIsNone(calibration.zero_offer("offset", MachineCalibration(0, 0, -50, 76)))    # already zero
-        self.assertIsNone(calibration.zero_offer("offset", None))                                 # not read yet
+        self.assertIsNone(calibration.zero_offer("offset", MachineCalibration(0, 0, -50, 76)))
+        self.assertIsNone(calibration.zero_offer("offset", None))
         self.assertIsNone(calibration.zero_offer("reset", stored))
-        # The distances have no offer: the windows store them as exact readings, so 200 mm is the way back.
-        # The question says what that replaces, in the rulers' own millimetres, or that it is not known.
-        question = calibration.store_preview("distance", dict(across=200.0, along=200.0), current=stored, absolute=True)
+        # Distance readings are exact, so 200 mm clears them directly without zero_offer.
+        question = calibration.store_preview("distance", dict(across=200.0, along=200.0),
+                                             current=stored, absolute=True)
         self.assertIn("It holds A–B 201.0 mm, 1–2 200.0 mm now. This replaces both.", question)
-        self.assertIn("has not been read. This replaces both.",
+        self.assertIn("have not been read. This replaces both.",
                       calibration.store_preview("distance", dict(across=200.0, along=200.0), absolute=True))
-        self.assertIn("has not been read. This is added to it.",
+        self.assertIn("have not been read. This adds to them.",
                       calibration.store_preview("distance", dict(across=199.0, along=200.0)))
         self.assertIsNone(calibration.zero_offer("distance", stored))
         self.assertEqual(calibration.target_for(stored, "distance", absolute=True, across=200, along=200),
                          MachineCalibration(10, 0, 0, 0))
-        # As exact totals the same readings are a change, so that mode never needed the offer.
         self.assertFalse(calibration.nothing_measured("offset", x=0, y=0, absolute=True, current=stored))
         self.assertFalse(calibration.nothing_measured("distance", across=200, along=200, absolute=True,
                                                       current=stored))
@@ -245,9 +242,9 @@ class TestSheets(unittest.TestCase):
         self.assertIn("Holder 2", heavy_summary)
         self.assertIn("3 passes", heavy_summary)
         self.assertIn("Note:", heavy_summary)
-        layered = calibration.build_calibration_job(215.9, 279.4, passes=4, force=25, blade_options={
-            "pass_layers": (graphtec.PassLayer(8, 4, 2), graphtec.PassLayer(16, 3, 4, 2))})
-        summary = calibration.cut_summary(layered)
+        staged = calibration.build_calibration_job(215.9, 279.4, passes=4, force=25, blade_options={
+            "pass_stages": (graphtec.PassStage(8, 4, 2), graphtec.PassStage(16, 3, 4, 2))})
+        summary = calibration.cut_summary(staged)
         self.assertIn("4 passes are active", summary)
         for force in (8, 16, 25):
             self.assertIn(f"force {force},", summary)
@@ -281,12 +278,12 @@ class TestSheets(unittest.TestCase):
         self.assertAlmostEqual(two[0][1] - one[0][1], 200.0, places=2)
         self.assertAlmostEqual(lines.paths()[1].points[0][0] - lines.paths()[0].points[0][0], 200.0)
 
-    def test_a_calibration_cut_hands_the_sheet_back_where_it_was_loaded(self):
-        # Reported on a Cameo 5 Alpha: after the cut the sheet stayed fed through, parked below the last
-        # line, and had to be driven out with the cutter's arrow key. That is Send's Feed, the default.
+    def test_a_calibration_cut_returns_to_origin_by_default(self):
         send = {"cutter": "Silhouette Cameo 4", "mat": "auto", "end_position": "below", "end_feed_mm": 12.0}
         from_a_window = calibration.job_options(send)
         self.assertEqual(from_a_window["cutter"], "Silhouette Cameo 4")
+        self.assertNotIn("end_position", from_a_window)
+        self.assertNotIn("end_feed_mm", from_a_window)
         plans = {"squares": calibration.build_calibration_job(215.9, 279.4, **from_a_window),
                  "lines": calibration.build_distance_job(215.9, 279.4, **from_a_window)[1]}
         for name, plan in plans.items():
@@ -295,9 +292,8 @@ class TestSheets(unittest.TestCase):
                 home = graphtec.frame(graphtec.return_to_start_commands(plan.device))
                 self.assertTrue(plan.stream.endswith(home), plan.stream[-40:])
                 self.assertNotIn(b"SO0", plan.stream)
-        # Feed asked for is still Feed, by name or by a feed distance, which means nothing else. The
-        # command line can ask; a distance with Return to Origin named is refused as it is for any job.
-        for asked in ({"end_position": "below"}, {"end_feed_mm": 5.0}, {"end_position": None, "end_feed_mm": 5.0}):
+        for asked in ({"end_position": "below"}, {"end_feed_mm": 5.0},
+                      {"end_position": None, "end_feed_mm": 5.0}):
             with self.subTest(asked=asked):
                 for fed in (calibration.build_calibration_job(215.9, 279.4, **asked),
                             calibration.build_distance_job(215.9, 279.4, **asked)[1]):

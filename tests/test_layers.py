@@ -35,7 +35,7 @@ class TestLayerFile(unittest.TestCase):
         document = editor_model.project_document(design(Layer('Die')))
         good = document['layers'][0]
         cases = {
-            'version 12': dict(document, version=11),
+            'does not support layer settings': dict(document, version=11),
             'invalid override name': dict(document, layers=[dict(good, overrides=[[[], 2]])]),
             'cannot override': dict(document, layers=[dict(good, overrides=[['blade', 3]])]),
             'from 1 to 40': dict(document, layers=[dict(good, overrides=[['force', 41]])]),

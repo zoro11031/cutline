@@ -50,6 +50,7 @@ import math
 import struct
 
 MAGIC = b"silhouette05;"
+MAGIC_V2 = b"silhouette04;"
 
 #: Every card record is this long, in every template sampled.
 CARD_STRIDE = 1233

@@ -36,9 +36,9 @@ class TestCanvasHudFormatting(unittest.TestCase):
         self.assertEqual(canvas_hud.format_size(-12.34, 0.0, "mm"), "12.3 × 0.0 mm")
 
     def test_format_delta_respects_units_and_normalizes_negative_zero(self):
-        self.assertEqual(canvas_hud.format_delta(12.5, -4.0, "mm"), "Δ +12.5, -4.0 mm")
-        self.assertEqual(canvas_hud.format_delta(25.4, -12.7, "in"), "Δ +1.00, -0.50 in")
-        self.assertEqual(canvas_hud.format_delta(-0.0001, 0.0, "mm"), "Δ +0.0, +0.0 mm")
+        self.assertEqual(canvas_hud.format_delta(12.5, -4.0, "mm"), "dX +12.5, dY -4.0 mm")
+        self.assertEqual(canvas_hud.format_delta(25.4, -12.7, "in"), "dX +1.00, dY -0.50 in")
+        self.assertEqual(canvas_hud.format_delta(-0.0001, 0.0, "mm"), "dX +0.0, dY +0.0 mm")
 
     def test_format_angle_and_radius(self):
         self.assertEqual(canvas_hud.format_angle(45.0), "45.0°")
@@ -134,7 +134,7 @@ class TestQtCanvasHud(unittest.TestCase):
         self.assertTrue(any(abs(x - 10.0) < 1e-3 for x, _, _ in vertical))
         hud = self.canvas.hud_text_and_anchor()
         self.assertIsNotNone(hud)
-        self.assertEqual(hud[0], "Δ +0.0, +5.0 mm")
+        self.assertEqual(hud[0], "dX +0.0, dY +5.0 mm")
         self._render_canvas()
 
         # Ending or canceling the drag clears both guides and HUD.
@@ -208,7 +208,7 @@ class TestGtkCanvasHud(unittest.TestCase):
 
             hud = editor.canvas.hud_text_and_anchor(20.0, 20.0, 2.0)
             self.assertIsNotNone(hud)
-            self.assertEqual(hud[0], "Δ +0.0, +5.0 mm")
+            self.assertEqual(hud[0], "dX +0.0, dY +5.0 mm")
 
             surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, 640, 480)
             cr = cairo.Context(surface)

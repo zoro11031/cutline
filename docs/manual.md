@@ -268,10 +268,11 @@ time, so you can verify when the blade cuts cleanly through.
    - If it barely marked the stock, raise force in **Cut Settings A** slightly
      and test a new spot.
    - If a run fails to cut or completes without updating the counter, use
-     **Didn’t Cut — Retry** or **Pass Finished — Count It**.
+     **Retry Spot** or **Count Pass**.
 7. When a spot cuts cleanly, choose **Use Tested Settings…**. Cutline copies
-   each run of identical settings into **Pass layers**, in the order tested.
-   Enter the stock name and choose **Save Preset**.
+   each run of identical settings into **Staged Passes** (`Stage 1`,
+   `Stage 2`, ...) in the order tested, and prompts for a material name. Enter
+   the stock name and choose **Save Preset**.
 8. Choose **Exit Material Test** to return to the job.
 
 Expand **Test Options** to access additional controls:
@@ -283,7 +284,7 @@ Expand **Test Options** to access additional controls:
   adjustment advice for a given cut result.
 - **Test-Cut Matrix** runs a grid of force and pass combinations.
 
-### Pass layers and notes for coated stock
+### Staged Passes and notes for coated stock
 
 The following notes come from community reports and were not measured in
 Cutline:
@@ -292,11 +293,14 @@ Cutline:
   dent the back edge and drag the sheet.
 - Change one parameter at a time: passes first, then force, then speed, then
   blade depth.
-- Printed or laminated surfaces can chip under full initial force. In **Cut
-  Settings → Pass layers**, set a gentle first layer to score the surface, then
-  add a layer with more force to cut through. Check the total before sending.
-- Fibers remaining on the back of the card usually indicate one more full pass
-  is needed.
+- Printed or laminated surfaces can chip under full initial force. In
+  **Cut Settings**, add an initial stage in **Staged Passes** (`Stage 1`)
+  with lower force to score the surface, then a later stage with higher force
+  to cut through. Leave **Allow different blade depths (advanced)** off unless
+  you specifically need to test depth changes between passes; set blade depth
+  for the stock and adjust force and speed first.
+- Fibers remaining on the back of the card usually indicate one more pass is
+  needed on the final stage.
 
 ## 8. Make a design
 
@@ -408,12 +412,13 @@ with buttons that open the corresponding controls.
    card core.
 2. In **Dial In a Material**, test light **Cut Settings A** followed by full
    **Cut Settings B**.
-3. In **Cut Settings → Pass layers**, put a gentle layer before the full one.
+3. In **Cut Settings**, configure **Staged Passes** with a gentle `Stage 1`
+   followed by a higher-force final stage.
 
 ### Fibers left on the back of the card
 
-1. Add one full pass, or increase force slightly on the full passes only while
-   keeping gentle first layers low.
+1. Add one pass to the final stage, or increase force slightly on the final
+   stage only while keeping earlier stages low.
 2. Trim stray fibers with a hobby knife.
 3. Replace the blade if dull cuts persist.
 

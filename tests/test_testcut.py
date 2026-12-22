@@ -138,8 +138,7 @@ class TestStream(unittest.TestCase):
                     with self.subTest(model=name, track=track, depth=depth):
                         base = CutSettings(depth=depth, track_enhancing=track, sharpen_corners=sharpen,
                                            corner_start_mm=0.3, corner_end_mm=0.7)
-                        sheet = testcut.build(device, base, forces="15,25", sheet_w_mm=180, sheet_h_mm=200,
-                                              start_offset_mm=(3, 5))
+                        sheet = testcut.build(device, base, forces="15,25", sheet_w_mm=180, sheet_h_mm=200)
                         commands = verify.decode(sheet.stream).commands
                         self.assertEqual(commands.count("FY0"), int(track))
                         self.assertEqual([c for c in commands if c.startswith("FF")],

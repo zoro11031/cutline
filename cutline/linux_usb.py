@@ -118,7 +118,7 @@ def install_udev_rules(*, method: str = "auto") -> InstallResult:
         argv = ["/bin/sh", "-eu", "-c", script]
     elif method == "pkexec":
         if shutil.which("pkexec") is None:
-            return InstallResult("error", "pkexec is not available on this system.")
+            return InstallResult("error", "Automatic permission setup is unavailable. Run the setup command in a terminal.")
         elevator = "pkexec"
         argv = ["pkexec", "/bin/sh", "-eu", "-c", script]
     elif method == "sudo":
@@ -134,7 +134,7 @@ def install_udev_rules(*, method: str = "auto") -> InstallResult:
             elevator = "sudo"
             argv = ["sudo", "/bin/sh", "-eu", "-c", script]
         else:
-            return InstallResult("error", "Neither pkexec nor sudo is available to install USB rules.")
+            return InstallResult("error", "No privilege tool (pkexec or sudo) is installed to add USB rules.")
     else:
         raise ValueError(f"Unknown USB setup method: {method!r}")
 

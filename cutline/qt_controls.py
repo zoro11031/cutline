@@ -13,13 +13,14 @@ from PySide6.QtWidgets import (QAbstractScrollArea, QAbstractSpinBox, QApplicati
 from . import appearance
 from .design_tools import COMMAND_ICONS, WORKSPACE_TOOL_GROUPS as TOOL_GROUPS, WORKSPACE_TOOL_NAMES as TOOL_NAMES, \
     WORKSPACE_TOOLS as TOOLS
+from . import ui_tokens
 
 # Shared sizing and spacing tokens (logical pixels; scaled by Qt HiDPI and OS fonts).
 UI_TOKENS = {
-    "spacing_xs": 4,
-    "spacing_sm": 8,
-    "spacing_md": 12,
-    "spacing_lg": 16,
+    "spacing_xs": ui_tokens.SPACE_XS,
+    "spacing_sm": ui_tokens.SPACE_SM,
+    "spacing_md": ui_tokens.SPACE_MD,
+    "spacing_lg": ui_tokens.SPACE_LG,
     "primary_tool": 32,
     "primary_icon": 18,
     "toolbar_btn": 34,
@@ -28,7 +29,7 @@ UI_TOKENS = {
     "panel_icon": 20,
     "secondary_btn": 32,
     "secondary_icon": 17,
-    "input_height": 30,
+    "input_height": ui_tokens.CONTROL_HEIGHT,
     "object_row_height": 32,
     "tool_rail_width": 40,
     "panel_rail_width": 46,
@@ -191,26 +192,6 @@ QTabWidget[role="settings"] QTabBar::tab:selected {
     font-weight: 650;
 }
 QTabWidget[role="settings"] QTabBar::tab:hover:!selected { background: @hover_surface; }
-QGroupBox[role="card"] {
-    background: @card;
-    border: 1px solid @hairline;
-    border-radius: 6px;
-    margin-top: 10px;
-    font-weight: 650;
-}
-QGroupBox[role="card"]::title {
-    subcontrol-origin: margin;
-    subcontrol-position: top left;
-    background: @card;
-    border-radius: 3px;
-    left: 12px;
-    padding: 1px 6px;
-}
-QGroupBox[role="card"] QLabel { font-weight: normal; }
-QGroupBox[role="card"] QLabel[role="heading"] { font-weight: 650; }
-QGroupBox[role="card"] QLabel[role="warning"] { font-weight: 600; }
-QGroupBox[role="card"] QAbstractSpinBox, QGroupBox[role="card"] QComboBox,
-QGroupBox[role="card"] QLineEdit, QGroupBox[role="card"] QPushButton,
 QFrame[role="sectionBlock"] QAbstractSpinBox, QFrame[role="sectionBlock"] QComboBox,
 QFrame[role="sectionBlock"] QLineEdit, QFrame[role="sectionBlock"] QPushButton { min-height: @field_min; }
 QFrame[role="sectionBlock"] {
@@ -480,12 +461,55 @@ QPushButton[role="secondary"]:hover, QPushButton[role="secondary"]:focus {
     background: @hover_surface;
     border-color: @accent;
 }
+QPushButton[role="secondary"][active="true"] {
+    background: @design_selection;
+    border-color: @accent;
+    font-weight: 600;
+}
 QPushButton[role="secondary"]:pressed { padding-top: 3px; padding-bottom: 1px; }
 QPushButton[role="secondary"]:disabled {
     background: @disabled_button;
     color: @disabled_text;
     border-color: @hairline;
 }
+QFrame[role="stageList"] {
+    background: transparent;
+    border: 0;
+    border-top: 1px solid @hairline;
+    border-bottom: 1px solid @hairline;
+}
+QPushButton[role="stageRow"] {
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+    padding: 0;
+    text-align: left;
+}
+QFrame[role="stageList"] QPushButton { min-height: 0; }   /* StageRow is as tall as its text */
+QPushButton[role="stageRow"]:hover, QPushButton[role="stageRow"]:focus {
+    background: @hover_surface;
+}
+QPushButton[role="stageRow"]:disabled {
+    background: transparent;
+}
+QPushButton[role="stageRow"][divider="true"] {
+    border-top: 1px solid @hairline;
+}
+QPushButton[role="stageToggle"] {
+    background: transparent;
+    border: 0;
+    border-top: 1px solid @hairline;
+    border-radius: 0;
+    padding: 5px 8px 5px 34px;
+    color: @muted_text;
+    text-align: left;
+}
+QPushButton[role="stageToggle"]:hover, QPushButton[role="stageToggle"]:focus {
+    background: @hover_surface;
+    color: palette(text);
+}
+QLabel[role="stageIndex"] { color: @muted_text; font-weight: 600; }
+QLabel[role="stagePasses"] { color: @muted_text; }
 QPushButton[role="destructive"] {
     background: @destructive;
     color: @destructive_text;
@@ -589,7 +613,7 @@ def accent_color(palette):
     if _THEME["accent"]:
         return QColor(_THEME["accent"])
     window = palette.color(QPalette.ColorGroup.Active, QPalette.ColorRole.Window)
-    return QColor("#3d5599") if window.lightnessF() > 0.5 else QColor("#4c64ad")
+    return QColor(ui_tokens.ACCENT_LIGHT) if window.lightnessF() > 0.5 else QColor(ui_tokens.ACCENT_DARK)
 
 
 def _accent_label(palette):
@@ -821,6 +845,30 @@ def workspace_style(palette, base_pt=None):
             .replace("@check_edge", _control_edge(input_bg, palette.color(active, role.Text), window).name())
             .replace("@disabled_button", button.name())
             .replace("@disabled_text", disabled.name()))
+
+
+class StageRow(QPushButton):
+    """A button as tall as the labels laid out in it, at any text size and when they wrap."""
+
+    def sizeHint(self):
+        return self.layout().sizeHint()
+
+    def minimumSizeHint(self):
+        return self.layout().minimumSize()
+
+
+def dialog_footer(*, primary=None, cancel=None, left=(), spacing=None):
+    """Standard dialog footer: [left utilities...] [stretch] [Cancel/Close] [Primary]."""
+    row = QHBoxLayout()
+    row.setSpacing(UI_TOKENS["spacing_sm"] if spacing is None else spacing)
+    for widget in left:
+        row.addWidget(widget)
+    row.addStretch(1)
+    if cancel is not None:
+        row.addWidget(cancel)
+    if primary is not None:
+        row.addWidget(primary)
+    return row
 
 
 class SettingsWheel(QObject):
@@ -2127,7 +2175,7 @@ class OriginGrid(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setAccessibleName("Reference point")
-        self.setToolTip("Choose the 9-point bounding-box reference point for rotation and transforms")
+        self.setToolTip("Reference point for rotation and transforms")
         self._active = (0.5, 0.5)
         self.buttons = {}
         self.setFixedSize(64, 64)
@@ -2346,7 +2394,7 @@ class Inspector(QFrame):
         self.empty_layout = QVBoxLayout(self.empty)
         self.empty_layout.setContentsMargins(12, 10, 12, 10)
         self.empty_layout.setSpacing(8)
-        hint = styled_label("Select an object to see its properties.", role="caption")
+        hint = styled_label("Select an object to view its properties.", role="caption")
         hint.setWordWrap(True)
         self.empty_layout.addWidget(hint)
         self.column.addWidget(self.empty)
@@ -2768,9 +2816,20 @@ class CommandPaletteDialog(QDialog):
         self._visible = self._palette_mod.filter_commands(query, self._commands)
         self.results.clear()
         for cmd in self._visible:
-            suffix = f"   [{cmd.category}]" + (f"   {cmd.shortcut}" if cmd.shortcut else "")
-            item = QListWidgetItem(f"{cmd.label}{suffix}")
+            meta = f"{cmd.category} · {cmd.shortcut}" if cmd.shortcut else cmd.category
+            item = QListWidgetItem(f"{cmd.label} ({meta})")
+            row = QWidget()
+            row_layout = QHBoxLayout(row)
+            row_layout.setContentsMargins(8, 4, 8, 4)
+            row_layout.setSpacing(12)
+            name_lbl = QLabel(cmd.label)
+            meta_lbl = styled_label(meta, "caption")
+            meta_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            row_layout.addWidget(name_lbl, 1)
+            row_layout.addWidget(meta_lbl)
+            item.setSizeHint(row.sizeHint())
             self.results.addItem(item)
+            self.results.setItemWidget(item, row)
         has_items = bool(self._visible)
         self.results.setVisible(has_items)
         self.empty_label.setVisible(not has_items)

@@ -23,11 +23,11 @@ from cutline import (presets, ble, calibration, config, corner_test, design_tool
                          starting_guide, stencilcraft, sticker_print, testcut, tooling, transport, twomf, studio3_export, verify)
 
 
-def _run(class_paths):
+def _run(class_paths, failfast=False):
     loader = unittest.TestLoader()
     suite = unittest.TestSuite(
         [loader.loadTestsFromName(p) for p in class_paths])
-    return unittest.TextTestRunner(stream=io.StringIO()).run(suite)
+    return unittest.TextTestRunner(stream=io.StringIO(), failfast=failfast).run(suite)
 
 
 # (module, attribute, stub, description, the classes that must object)
@@ -173,6 +173,41 @@ CASES += tuple(
     for allowed in (True, False)
 )
 
+CASES += (
+    (graphtec, "start_shift_errors", lambda *args: [], "a cut moved past an edge by its start shift never refused",
+     ["tests.test_guards.TestStartShiftGuard"]),
+    (graphtec, "start_shift_errors", lambda *args: ["Cut start offset moves the cuts past an edge."],
+     "every cut without a mark scan refused for its start shift", ["tests.test_guards.TestStartShiftGuard"]),
+    (graphtec, "start_height_errors", lambda *args: [], "a cut that keeps its place never refused above the minimum",
+     ["tests.test_guards.TestStartShiftGuard"]),
+    (graphtec, "start_height_errors", lambda *args: ["This cut would start above Minimum start height."],
+     "every cut that keeps its place refused for the minimum", ["tests.test_guards.TestStartShiftGuard"]),
+    (graphtec, "start_shift_mm", lambda top_mm, start_offset_mm=(0.0, 0.0), min_start_y_mm=0.0: (0.0, 0.0),
+     "Cut start offset and Minimum start height never move a cut", ["tests.test_send.TestCutStartShift"]),
+)
+
+CASES += tuple(
+    (verify, "legacy_cut_window", lambda *args, ok=allowed: verify.Row("legacy cut window", "", "", ok),
+     f"legacy cut window on samples always {'allows' if allowed else 'refuses'}",
+     ["tests.test_guards.TestStartShiftGuard.test_legacy_samples_and_dial_in_require_a_shifted_cut_window"])
+    for allowed in (True, False)
+)
+
+CASES += tuple(
+    (verify, "expectations_met", _force_verification_row("legacy cut window", allowed),
+     f"legacy cut window always {'allows' if allowed else 'refuses'}",
+     ["tests.test_guards.TestLegacyCutWindowGuard.test_legacy_cut_window_must_match_the_sheet",
+      "tests.test_guards.TestStartShiftGuard.test_legacy_cut_window_must_match_the_shifted_sheet"])
+    for allowed in (True, False)
+)
+
+CASES += tuple(
+    (verify, "expectations_met", _force_verification_row("cuts inside the sheet", allowed),
+     f"cuts inside the sheet, moved by a start shift, always {'allows' if allowed else 'refuses'}",
+     ["tests.test_send.TestCutStartShift.test_the_sheet_check_follows_the_move_and_never_passes_the_cutters_corner"])
+    for allowed in (True, False)
+)
+
 CASES += tuple(
     (verify, "expectations_met", _force_verification_row(label, allowed),
      f"{label} always {'allows' if allowed else 'refuses'}",
@@ -268,12 +303,12 @@ CASES += tuple(
 
 
 CASES += tuple(
-    (graphtec.CutSettings, "pass_layer_problem", stub, description,
-     ["tests.test_guards.TestPassLayerGuard",
+    (graphtec.CutSettings, "pass_stage_problem", stub, description,
+     ["tests.test_guards.TestPassStageGuard",
       "tests.test_actions.TestStagedPasses.test_light_passes_must_leave_a_full_pass",
       "tests.test_actions.TestStagedPasses.test_light_passes_below_the_total_are_allowed"])
-    for stub, description in ((lambda s: None, "every pass layer count accepted"),
-                              (lambda s: "refused", "every pass layer count refused"))
+    for stub, description in ((lambda s: None, "every pass stage count accepted"),
+                              (lambda s: "refused", "every pass stage count refused"))
 )
 
 CASES += tuple(
@@ -497,7 +532,7 @@ class TestGuardsDiscriminate(unittest.TestCase):
                 real = getattr(module, attr)
                 setattr(module, attr, stub)
                 try:
-                    result = _run(classes)
+                    result = _run(classes, failfast=True)
                 finally:
                     setattr(module, attr, real)
                 broken = len(result.failures) + len(result.errors)

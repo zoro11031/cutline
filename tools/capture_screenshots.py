@@ -44,7 +44,18 @@ def _window():
 
 def _save(app, widget, name):
     app.processEvents()
-    widget.grab().save(str(SCREENSHOTS_DIR / name))
+    from PySide6.QtCore import QRect
+    from PySide6.QtGui import QImage
+    top = widget.window()
+    if top is widget:
+        img = top.grab().toImage().convertToFormat(QImage.Format.Format_RGB888)
+        img.save(str(SCREENSHOTS_DIR / name))
+    else:
+        top_left = widget.mapTo(top, QPoint(0, 0))
+        area = QRect(top_left.x(), top_left.y(),
+                     widget.width(), widget.height()).intersected(top.rect())
+        img = top.grab(area).toImage().convertToFormat(QImage.Format.Format_RGB888)
+        img.save(str(SCREENSHOTS_DIR / name))
     print(f"Captured screenshots/{name}")
 
 
@@ -118,13 +129,13 @@ def capture_all():
         scroll.verticalScrollBar().setValue(win.guide_box.mapTo(scroll.widget(), QPoint()).y() - 12)
         _save(app, win, "material-guide.png")
 
-        # 5. A four-pass cut in three layers.
+        # 5. Staged Passes: a four-pass cut in three stages.
         win = _window()
         win.tabs.setCurrentIndex(win.tab("Send"))
-        win.set_blade_settings(graphtec.CutSettings().with_layers((
-            graphtec.PassLayer(8, 6, 2), graphtec.PassLayer(16, 4, 4, 2), graphtec.PassLayer(28, 3, 6))))
-        dialog = win.edit_pass_layers()
-        _save(app, dialog, "pass-layers.png")
+        win.set_blade_settings(graphtec.CutSettings().with_stages((
+            graphtec.PassStage(8, 6, 6), graphtec.PassStage(16, 4, 6, 2), graphtec.PassStage(28, 3, 6))))
+        dialog = win.edit_staged_passes()
+        _save(app, dialog, "staged-passes.png")
         dialog.close()
 
         # 6. Design's Layers list: the cards' outlines and an inner kiss cut, each layer with its material.

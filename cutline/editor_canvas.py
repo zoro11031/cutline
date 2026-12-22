@@ -110,6 +110,46 @@ def _grid(cr, width, height, spacing):
     cr.stroke()
 
 
+HALF_UNIT_TICK_PX = 4.0
+FULL_UNIT_TICK_PX = 8.0
+
+
+def mat_tick_style(index, full_color, half_color):
+    """Return (length_px, color) with longer, darker ticks on full units."""
+    if index % 2 == 0:
+        return FULL_UNIT_TICK_PX, full_color
+    return HALF_UNIT_TICK_PX, half_color
+
+
+def draw_mat_ticks(cr, width, height, full_color, half_color, *, step_mm=12.7, px_mm=1.0, hair=1.0):
+    """Draw half-unit and full-unit ruler ticks along the top and left mat edges."""
+    if step_mm <= 0 or px_mm <= 0:
+        return
+    cr.save()
+    cr.set_line_width(hair)
+    for is_full, target in ((True, full_color), (False, half_color)):
+        rgba = (*target, 1.0) if len(target) == 3 else target
+        cr.set_source_rgba(*rgba)
+        index = 1
+        while index * step_mm < width:
+            length, _ = mat_tick_style(index, full_color, half_color)
+            if (index % 2 == 0) == is_full:
+                x = index * step_mm
+                cr.move_to(x, 0.0)
+                cr.line_to(x, length * px_mm)
+            index += 1
+        index = 1
+        while index * step_mm < height:
+            length, _ = mat_tick_style(index, full_color, half_color)
+            if (index % 2 == 0) == is_full:
+                y = index * step_mm
+                cr.move_to(0.0, y)
+                cr.line_to(length * px_mm, y)
+            index += 1
+        cr.stroke()
+    cr.restore()
+
+
 def draw_feed_arrow(cr, width, color, unit=1):
     center = width / 2
     cr.set_source_rgb(*color)
@@ -474,7 +514,7 @@ class DesignCanvas(Gtk.DrawingArea):
         if len(editor.eraser_stroke) > 1:
             cr.save()
             cr.set_source_rgba(0.82, 0.13, 0.18, 0.30)
-            cr.set_line_width(editor.eraser_size.get_value())
+            cr.set_line_width(editor._from_unit(editor.eraser_size.get_value()))
             cr.set_line_cap(cairo.LINE_CAP_ROUND)
             cr.set_line_join(cairo.LINE_JOIN_ROUND)
             cr.move_to(*editor.eraser_stroke[0])
@@ -539,7 +579,12 @@ class DesignCanvas(Gtk.DrawingArea):
         moving = editor_model.bounds(draft.shapes[i] for i in drag.indices)
         others = [editor_model.bounds((shape,)) for i, shape in enumerate(draft.shapes)
                   if i not in drag.indices and editor_model.shown(draft, shape)]
-        snapped = canvas_hud.smart_snap_guides(moving, others, 0.05, page_size=(draft.width, draft.height))
+        guides = draft.guides if getattr(editor, 'show_guides', None) and editor.show_guides.get_active() else ()
+        snapped = canvas_hud.smart_snap_guides(
+            moving, others, 6.0 / max(scale, 1e-6),
+            page_size=(draft.width, draft.height),
+            guides=guides,
+        )
         if not snapped.vertical and not snapped.horizontal:
             return
         overshoot = 4.0 / scale

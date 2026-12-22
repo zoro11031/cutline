@@ -8,7 +8,9 @@ import hashlib
 import io
 import json
 import math
+import struct
 import unittest
+import zlib
 
 from PIL import Image
 
@@ -71,9 +73,29 @@ def _sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def _png_rgba(png):
-    with Image.open(io.BytesIO(png)) as image:
-        return _sha(image.convert("RGBA").tobytes())
+def _decode_png_rgba(png):
+    """Parse Cutline's uncompressed-filter RGBA PNG so zlib version changes do not break the golden check."""
+    assert png.startswith(b"\x89PNG\r\n\x1a\n")
+    pos = 8
+    chunks = {}
+    while pos < len(png):
+        length = struct.unpack(">I", png[pos:pos + 4])[0]
+        tag = png[pos + 4:pos + 8]
+        body = png[pos + 8:pos + 8 + length]
+        crc = struct.unpack(">I", png[pos + 8 + length:pos + 12 + length])[0]
+        assert (zlib.crc32(tag + body) & 0xffffffff) == crc
+        chunks.setdefault(tag, []).append(body)
+        pos += 12 + length
+    width, height, bit_depth, color_type, comp, filt, interlace = struct.unpack(">IIBBBBB", chunks[b"IHDR"][0])
+    assert (width, height, bit_depth, color_type, comp, filt, interlace) == (512, 512, 8, 6, 0, 0, 0)
+    assert chunks[b"pHYs"] == [struct.pack(">IIB", 2835, 2835, 1)]
+    assert chunks[b"IEND"] == [b""]
+    raw = zlib.decompress(b"".join(chunks[b"IDAT"]))
+    stride = width * 4 + 1
+    assert len(raw) == height * stride
+    rows = [raw[y * stride + 1:(y + 1) * stride] for y in range(height)]
+    assert all(raw[y * stride] == 0 for y in range(height))
+    return b"".join(rows)
 
 
 class TestNativeRaster(unittest.TestCase):
@@ -95,8 +117,8 @@ class TestNativeRaster(unittest.TestCase):
             with self.subTest(label):
                 want = GOLDEN_DATA["documents"][label]
                 self.assertEqual(_sha(D._native_thumbnail_rgba(shapes, 512, 512)), want["thumbnail_rgba_512"])
-                # Pixels, not the file: how small zlib packs them depends on its version.
-                self.assertEqual(_png_rgba(D.thumbnail_png(shapes)), want["thumbnail_rgba_512"])
+                # Compare decoded PNG pixels and headers so zlib version differences do not fail the test.
+                self.assertEqual(_sha(_decode_png_rgba(D.thumbnail_png(shapes))), want["thumbnail_rgba_512"])
                 self.assertEqual(_sha(D._native_thumbnail_rgba(shapes, 64, 64)), want["thumbnail_rgba_64"])
                 self.assertEqual(_sha(D.preview_rgb565(shapes, page)), want["preview_rgb565"])
 

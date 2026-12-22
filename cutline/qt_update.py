@@ -33,7 +33,7 @@ class UpdateDialog(QDialog):
         layout.addWidget(self.progress)
         controls = QHBoxLayout()
         layout.addLayout(controls)
-        controls.addWidget(button("GitHub Releases", self.open_releases))
+        controls.addWidget(button("Release Notes", self.open_releases))
         controls.addStretch()
         self.close_button = button("Close", self.reject)
         self.primary = button("Check Again", lambda: self.action(), primary=True)
@@ -79,11 +79,11 @@ class UpdateDialog(QDialog):
         self.action = self.check
         self.primary.setText("Check Again")
         if error:
-            self.status.setText(f"Couldn’t check for updates. {error}")
+            self.status.setText(f"Could not check for updates. {error}")
         elif release is None:
-            self.status.setText("You’re up to date.")
+            self.status.setText("Up to date.")
         else:
-            self.status.setText(f"Cutline {release.version} is available. Download size {release.size / 1024**2:.1f} MiB.")
+            self.status.setText(f"Cutline {release.version} is available. Download size {release.size / 1024**2:.1f} MB.")
             self.primary.setText("Download Update")
             self.action = self.download
 
@@ -99,7 +99,7 @@ class UpdateDialog(QDialog):
 
     def downloaded(self, path, error):
         if error or path is None:
-            self.status.setText(f"Couldn’t download the update. {error}" if error else "Download canceled.")
+            self.status.setText(f"Could not download the update. {error}" if error else "Download canceled.")
             return
         self.path = path
         self.status.setText(f"Cutline {self.update_release.version} is ready to install.")

@@ -62,10 +62,10 @@ class TestConfirmation(unittest.TestCase):
             scan_only=True,
         )
         self.assertEqual(conf.title, "Test registration?")
-        self.assertEqual(conf.lead, "This test ends after the cutter reports the scan result.")
+        self.assertEqual(conf.lead, "Scans the printed marks without cutting.")
         self.assertEqual(conf.confirm_label, "Scan")
         self.assertFalse(conf.destructive)
-        self.assertIn("This scans the printed marks without sending cut paths.", conf.warnings)
+        self.assertEqual(conf.warnings, ())
         self.assertIn("Connection: Silhouette Cameo 4 · USB printer /dev/usb/lp0", conf.body)
         self.assertIn(self.plan.grid.describe(), conf.body)
 

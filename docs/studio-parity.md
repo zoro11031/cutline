@@ -93,7 +93,7 @@ either frontend is partial.
 |---|---|---|
 | Page Setup: size, mat, registration marks | Page Setup is a tab of the dock in both frontends, reached from File → Page Setup… (Ctrl+F1); a blank design opens New Document, which sets up the same page; a Rotate objects with page tick box turns the design when the orientation differs from the one Page Setup opened with, ticked before or after the change (unticking turns it back) | ✅ |
 | Transform: move, rotate, scale, shear, mirror | Both edit numeric selection bounds, flips, and 9-point transform origin, and have Move By, Rotate By, Scale, Shear, and a draggable Center of Rotation (O) | ✅ |
-| Align and distribute | Arrange section of Properties (Qt) and Align and Space in Transform (GTK), to the selection or to the page | ✅ |
+| Align and distribute | Arrange section of Properties, to the selection or to the page | ✅ |
 | Arrange (front and back) | Object → Arrange | ✅ |
 | Group and ungroup | Both | ✅ |
 | Replicate | Both have rows and columns, Studio's presets (duplicate, mirror, row/column of 3 or 4, rotated copies), Fill Page, copies in a direction, and copies along a path; both show one method at a time and draw the copies dashed before they are made | ✅ |
@@ -129,7 +129,7 @@ either frontend is partial.
 | Import PDF (Designer edition) | Design opens, imports, or takes a dropped PDF page as vectors at true size (text as outlines, a page picker for several pages, through Poppler); a printed PDF opened in Send is checked for its registration marks | ✅ |
 | Import GSD / GST (ROBO Master) | — | ❌ |
 | Import Ai, EPS, and CDR (Business edition) | Ai files saved with PDF compatibility (Illustrator's default) and EPS files (through Ghostscript) import into Design and Send; no CDR | 🟡 |
-| Import embroidery files — PES, DST, EXP, JEF, XXX (Designer Plus) | — | ❌ |
+| Import embroidery files (PES, DST, EXP, JEF, XXX; Designer Plus) | — | ❌ |
 | Place an image (PNG, JPG, BMP, TIFF, GIF, WMF) | Place Image and drag-and-drop take PNG, JPEG, WebP, BMP, TIFF, and still GIF; no WMF, which Pillow reads only on Windows | 🟡 |
 | PixScan (file, scanner, multi-pass stitch, camera calibration) | Single-photo file import in both frontends (synthetic photos tested); no scanner import, multi-pass stitching, or camera calibration profiles | 🟡 |
 | Offline design library (folders, tags, search, backup) | File → Library in both: search by name, category, and tag, filter by category, Insert or Open, save the selection with tags, a Recycle Bin, and Back Up / Restore Backup archives; `cutline library` on the command line; no thumbnails | ✅ |
@@ -154,7 +154,7 @@ either frontend is partial.
 | Material list | Studio's own table, bundled, or imported from an installation | ✅ |
 | Custom materials | Save, update and delete presets; File → Export Presets… and Import Presets… (or `cutline presets --export` and `--import`) move chosen presets between machines | ✅ |
 | Material settings kept with the document | A `.2mf` carries the design (a Studio3 or StencilCraft document, a Cutline design with its layers, or a Studio3 document and a Cutline design together) with every material it cuts with and the cutter they were saved for: File → Save Design and Material as .2mf… in both frontends, or `cutline pack`. Opening it, in Send or in Design, adds the materials without changing saved ones; Both desktops and the CLI restore saved cut groups. A packaged Cutline project also supplies its page size, mat and registration settings. No physical cut from one yet | 🟡 |
-| Force, speed, passes, blade depth | All used on real cuts. Independent pass layers are a Cutline extra, not scored here. | ✅ |
+| Force, speed, passes, blade depth | All used on real cuts. Staged Passes is a Cutline extra, not scored here | ✅ |
 | Cut style per object: Cut, Cut Edge, Perforate Edge, No Cut | Cut, Score, and None per object; Cut Edge per layer in Layer Options (the outline of the layer's overlapping objects, holes kept, as Studio cuts it); perforation through the dashed line styles. Cut Edge and perforations cut on a Cameo 4, 2026-12-10 | ✅ |
 | Send by line color, fill color, or layer (order, auto-weld, pauses) | Send by line or fill color; layers from SVG and CLI; per-group order and holder; a design's layers carry their material, holder, cut order and force/speed/depth/passes overrides into Send, and a hidden or no-cut layer sends nothing (saved in the project; set in either Design's Layers panel; a layer's Score lines send as their own group when it also has Cut lines); Pause after cutting per layer stops the job until Resume, sending nothing, as Studio does (cut on a Cameo 4, 2026-12-10); no per-group auto-weld or pause between tools | 🟡 |
 | Two tool holders | Tool Holder 1 and 2 per object, used on registered cuts | ✅ |
@@ -203,15 +203,28 @@ Not counted above, since Studio has no equivalent:
   tool settings, and the travel between cuts.
 - Dial In a Material: repeat a pass on the same spot, compare two settings,
   and keep the sequence that worked.
-- Pass layers (partial): independent force, speed, AutoBlade depth and pass
-  count per layer, verified in the stream but not on a cutter.
+- Staged Passes (partial): ordered stages (`Stage 1`, `Stage 2`, ...) with
+  independent force, speed, and pass count, plus optional per-stage AutoBlade
+  depth behind **Allow different blade depths (advanced)** (default off).
+  Stream-verified; multi-stage sequences and per-stage depth changes are not
+  yet hardware-verified.
 - Help → Troubleshoot a Cut, linked to the controls each fix needs.
 - A command line for every action, including a dry run that needs no cutter.
 - StencilCraft documents (`.stencilcraft`) open, import and drop in Design,
   open in Send, and save from Design and `cutline export`, with their board
   size, curves, layers, placed images, text and kerf; a `.2mf` can carry one
-  ([details](file-formats.md#stencilcraft-documents)). Kerf is a cut setting in Send, per blade
-  with an override per tool holder (2026-12-10).
+  ([details](file-formats.md#stencilcraft-documents)). Non-default `strategy`,
+  `fill`, and `raster` operation settings warn on load and round-trip intact.
+  Compressed `.svgz` files import through the SVG importer. Offline helper
+  modules `cutline/tiling.py` (tile splitting with overlap and separate marks),
+  `cutline/pattern_fill.py` (hatch/cross-hatch fills and wavy edges), and
+  `cutline/stencil_bridges.py` (punch points and stencil bridge gaps) are
+  implemented and tested, not yet wired into the desktop UI. Raster trace
+  helpers (`despeckle_mask`, `low_pass_mask`, `extract_palette`, and
+  `color_mask`) are in `cutline/sticker_trace.py`, and the Qt Send preview
+  adds distinct half-unit and full-unit mat border ticks in
+  `cutline/qt_canvas.py`. Kerf is a cut setting in Send, per blade with an
+  override per tool holder (2026-12-10).
 - StencilCraft's print-and-cut marks (2026-12-10): a document set up for print
   and cut opens on StencilCraft's printed sheet with its marks in Page Setup,
   and Send registers against them. Partial: never cut-tested; checked only by

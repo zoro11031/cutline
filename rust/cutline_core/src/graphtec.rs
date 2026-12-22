@@ -439,6 +439,9 @@ pub unsafe extern "C" fn cutline_core_decode_gpgl(
         if stream_len > 0 && stream_ptr.is_null() {
             return DECODE_ERR_NULL;
         }
+        if stream_len > u32::MAX as usize || stream_len > isize::MAX as usize {
+            return DECODE_ERR_OVERFLOW;
+        }
 
         let result = (|| {
             let stream: &[u8] = if stream_len == 0 {
@@ -596,6 +599,8 @@ mod hostile_tests {
         unsafe {
             assert_eq!(cutline_core_decode_gpgl(ptr::null(), 4, &mut out, &mut len), DECODE_ERR_NULL);
             assert_eq!(cutline_core_decode_gpgl(b"M0,0".as_ptr(), 4, ptr::null_mut(), &mut len), DECODE_ERR_NULL);
+            assert_eq!(cutline_core_decode_gpgl(b"M0,0".as_ptr(), usize::MAX, &mut out, &mut len), DECODE_ERR_OVERFLOW);
+            assert_eq!(cutline_core_decode_gpgl(b"M0,0".as_ptr(), (u32::MAX as usize).saturating_add(1), &mut out, &mut len), DECODE_ERR_OVERFLOW);
             assert_eq!(cutline_core_decode_gpgl(ptr::null(), 0, &mut out, &mut len), DECODE_OK);
             cutline_core_free_buffer(out, len);
         }

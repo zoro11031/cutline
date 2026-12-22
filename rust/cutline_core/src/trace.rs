@@ -251,6 +251,9 @@ pub fn build_panel_mask(
     if smoothing > MAX_SMOOTHING_RADIUS {
         return Err(ERR_LIMIT);
     }
+    if pixel_count == 0 {
+        return Ok(Vec::new());
+    }
 
     let mut gray = vec![0_u8; pixel_count];
     for (dst, px) in gray.iter_mut().zip(rgba.chunks_exact(4)) {
@@ -304,10 +307,12 @@ pub fn build_panel_mask(
     }
 
     if let Some((box_left, box_top, box_right, box_bottom)) = area_box {
-        let x0 = box_left.clamp(0, width as i32) as usize;
-        let y0 = box_top.clamp(0, height as i32) as usize;
-        let x1 = box_right.clamp(0, width as i32) as usize;
-        let y1 = box_bottom.clamp(0, height as i32) as usize;
+        let w_i64 = width as i64;
+        let h_i64 = height as i64;
+        let x0 = i64::from(box_left).clamp(0, w_i64) as usize;
+        let y0 = i64::from(box_top).clamp(0, h_i64) as usize;
+        let x1 = i64::from(box_right).clamp(0, w_i64) as usize;
+        let y1 = i64::from(box_bottom).clamp(0, h_i64) as usize;
 
         for y in 0..height {
             let row = &mut mask[y * width..(y + 1) * width];
@@ -372,24 +377,28 @@ pub fn outline_mask(
 
     let cw = right - left;
     let ch = bottom - top;
-    let stride = cw + 2;
-    let padded_h = ch + 2;
-    let mut padded = vec![0_u8; stride * padded_h];
-    for y in 0..ch {
-        let src_start = (top + y) * width + left;
-        let dst_start = (y + 1) * stride + 1;
-        padded[dst_start..dst_start + cw].copy_from_slice(&mask[src_start..src_start + cw]);
-    }
+    let stride = cw.checked_add(2).ok_or(ERR_OVERFLOW)?;
+    let padded_h = ch.checked_add(2).ok_or(ERR_OVERFLOW)?;
+    let padded_len = stride.checked_mul(padded_h).ok_or(ERR_OVERFLOW)?;
 
     // Flat edge table:
     // Vertical edges (edges 0 and 2): (cw + 1) * ch slots.
     // Horizontal edges (edges 1 and 3): cw * (ch + 1) slots.
-    let v_stride = cw + 1;
+    let v_stride = cw.checked_add(1).ok_or(ERR_OVERFLOW)?;
     let v_count = v_stride.checked_mul(ch).ok_or(ERR_OVERFLOW)?;
-    let h_count = cw.checked_mul(ch + 1).ok_or(ERR_OVERFLOW)?;
+    let h_count = cw
+        .checked_mul(ch.checked_add(1).ok_or(ERR_OVERFLOW)?)
+        .ok_or(ERR_OVERFLOW)?;
     let total_edges = v_count.checked_add(h_count).ok_or(ERR_OVERFLOW)?;
     if total_edges >= u32::MAX as usize {
         return Err(ERR_OVERFLOW);
+    }
+
+    let mut padded = vec![0_u8; padded_len];
+    for y in 0..ch {
+        let src_start = (top + y) * width + left;
+        let dst_start = (y + 1) * stride + 1;
+        padded[dst_start..dst_start + cw].copy_from_slice(&mask[src_start..src_start + cw]);
     }
 
     let empty = u32::MAX;
@@ -490,9 +499,16 @@ pub fn outline_mask(
     Ok((offsets, coords))
 }
 
-fn pack_contours(offsets: &[u64], coords: &[f64]) -> Box<[u8]> {
+fn contour_byte_len(offsets_len: usize, coords_len: usize) -> Result<usize, i32> {
+    8usize
+        .checked_add(offsets_len.checked_mul(8).ok_or(ERR_OVERFLOW)?)
+        .and_then(|n| n.checked_add(coords_len.checked_mul(8)?))
+        .ok_or(ERR_OVERFLOW)
+}
+
+fn pack_contours(offsets: &[u64], coords: &[f64]) -> Result<Box<[u8]>, i32> {
     let ring_count = offsets.len().saturating_sub(1) as u64;
-    let total_bytes = 8 + offsets.len() * 8 + coords.len() * 8;
+    let total_bytes = contour_byte_len(offsets.len(), coords.len())?;
     let mut buf = Vec::with_capacity(total_bytes);
     buf.extend_from_slice(&ring_count.to_ne_bytes());
     for &off in offsets {
@@ -501,7 +517,7 @@ fn pack_contours(offsets: &[u64], coords: &[f64]) -> Box<[u8]> {
     for &c in coords {
         buf.extend_from_slice(&c.to_ne_bytes());
     }
-    buf.into_boxed_slice()
+    Ok(buf.into_boxed_slice())
 }
 
 unsafe fn write_out_buffer(
@@ -562,11 +578,13 @@ pub unsafe extern "C" fn cutline_trace_outline_mask(
             unsafe { slice::from_raw_parts(mask_ptr, pixel_count) }
         };
         match outline_mask(mask, w, h, keep_holes != 0) {
-            Ok((offsets, coords)) => {
-                let packed = pack_contours(&offsets, &coords);
-                unsafe { write_out_buffer(packed, out_ptr, out_len) };
-                0
-            }
+            Ok((offsets, coords)) => match pack_contours(&offsets, &coords) {
+                Ok(packed) => {
+                    unsafe { write_out_buffer(packed, out_ptr, out_len) };
+                    0
+                }
+                Err(code) => code,
+            },
             Err(code) => code,
         }
     })
@@ -618,11 +636,13 @@ pub unsafe extern "C" fn cutline_trace_rgba(
             Err(code) => return code,
         };
         match outline_mask(&mask, w, h, keep_holes != 0) {
-            Ok((offsets, coords)) => {
-                let packed = pack_contours(&offsets, &coords);
-                unsafe { write_out_buffer(packed, out_ptr, out_len) };
-                0
-            }
+            Ok((offsets, coords)) => match pack_contours(&offsets, &coords) {
+                Ok(packed) => {
+                    unsafe { write_out_buffer(packed, out_ptr, out_len) };
+                    0
+                }
+                Err(code) => code,
+            },
             Err(code) => code,
         }
     })
@@ -930,5 +950,41 @@ mod hostile_tests {
             assert_eq!(cutline_trace_rgba(rgba.as_ptr(), 4, 4, 0, i32::MIN, 1, &mut out, &mut len), 0);
             cutline_core_free_buffer(out, len);
         }
+    }
+
+    #[test]
+    fn panel_mask_zero_height_with_huge_width_and_area_box_does_not_panic() {
+        let mask = build_panel_mask(&[], u32::MAX as usize, 0, 128, false, 0.0, Some((0, 0, 10, 10)))
+            .unwrap();
+        assert!(mask.is_empty());
+        let mut out: *mut u8 = ptr::null_mut();
+        let mut len = 0usize;
+        let rc = unsafe {
+            cutline_trace_panel_mask(
+                ptr::null(),
+                u32::MAX,
+                0,
+                128,
+                0,
+                0.0,
+                1,
+                0,
+                0,
+                10,
+                10,
+                &mut out,
+                &mut len,
+            )
+        };
+        assert_eq!(rc, 0);
+        assert_eq!(len, 0);
+        unsafe { cutline_core_free_buffer(out, len) };
+    }
+
+    #[test]
+    fn contour_byte_len_rejects_overflow() {
+        assert_eq!(contour_byte_len(usize::MAX, 0), Err(ERR_OVERFLOW));
+        assert_eq!(contour_byte_len(0, usize::MAX / 8 + 1), Err(ERR_OVERFLOW));
+        assert_eq!(contour_byte_len(2, 4), Ok(8 + 16 + 32));
     }
 }

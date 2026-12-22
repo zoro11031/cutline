@@ -200,16 +200,16 @@ def _send(value):
         mode, rows = value
         rows = tuple(tuple(row) for row in rows)
     except (TypeError, ValueError):
-        raise TwoMFError("The package's Send groups are not usable.") from None
+        raise TwoMFError("Invalid Send group entries in manifest.json.") from None
     if mode not in SEND_MODES or len(rows) > 500:
-        raise TwoMFError("The package's Send groups are not usable.")
+        raise TwoMFError("Invalid Send group entries in manifest.json.")
     keys = set()
     for row in rows:
         if (len(row) != 5 or not isinstance(row[0], str) or not 0 < len(row[0]) <= 200 or row[0] in keys
                 or not isinstance(row[1], str) or len(row[1]) > 100
                 or not (row[2] is None or (type(row[2]) is int and row[2] in (1, 2)))
                 or type(row[3]) is not bool or type(row[4]) is not int or not 1 <= row[4] <= len(rows)):
-            raise TwoMFError("The package's Send groups are not usable.")
+            raise TwoMFError("Invalid Send group entries in manifest.json.")
         keys.add(row[0])
     return mode, rows
 
@@ -222,19 +222,22 @@ def material(raw, name) -> presets.Preset:
     text = {key: raw.get(key, default) for key, default in
             (("description", ""), ("origin", "derived"), ("note", ""))}
     settings = raw.get("settings", {})
-    if not all(isinstance(value, str) for value in text.values()) or not isinstance(settings, dict):
-        raise TwoMFError(f"{name} has a field of the wrong type.")
+    if not all(isinstance(value, str) for value in text.values()):
+        raise TwoMFError(f"{name}: description, origin, and note must be strings.")
+    if not isinstance(settings, dict):
+        raise TwoMFError(f"{name}: settings must be an object.")
+    settings = presets.with_stage_names(settings)
     for key, value in settings.items():
-        if key == "pass_layers":
+        if key == "pass_stages":
             continue  # validated with the total and the final settings below
         if key not in _SETTING_TYPES:
             raise TwoMFError(f"{name} has an unknown cut setting {key!r}.")
         if not _fits(value, _SETTING_TYPES[key]) or not _in_range(key, value):
             raise TwoMFError(f"{name} has an unusable value for {key}: {value!r}.")
     try:
-        CutSettings(**settings).layers()
+        CutSettings(**settings).stages()
     except ValueError as exc:
-        raise TwoMFError(f"{name} has unusable pass layers: {exc}") from exc
+        raise TwoMFError(f"{name} has unusable pass stages: {exc}") from exc
     return presets.Preset(raw["name"], settings=settings, **text)
 
 
@@ -280,10 +283,10 @@ def read(path) -> Package:
                     or not all(isinstance(n, (str, type(None))) for n in (design_name, project_name))
                     or (version == VERSION and not design_name) or (version == PROJECT_VERSION and not project_name)
                     or (version == STENCILCRAFT_VERSION and not stencilcraft_name)):
-                raise TwoMFError("The package's list of materials is not usable.")
+                raise TwoMFError("Invalid material list in manifest.json (expected 1 to 64 unique paths).")
             parts = [name for name in (MANIFEST, design_name, project_name, stencilcraft_name, *names) if name]
             if sum(sizes.get(name, 0) for name in parts) > MAX_BYTES:
-                raise TwoMFError("The package is too large.")
+                raise TwoMFError(f"Package exceeds the {MAX_BYTES // (1024 * 1024)} MiB limit.")
             design = member(design_name) if design_name else None
             project = _project(member(project_name)) if project_name else None
             stencilcraft = None
@@ -319,7 +322,7 @@ def read(path) -> Package:
     send = manifest.get("send")
     if send is not None:
         if not isinstance(send, dict):
-            raise TwoMFError("The package's Send groups are not usable.")
+            raise TwoMFError("Invalid Send group entries in manifest.json.")
         send = _send((send.get("mode"), send.get("groups")))
     missing = sorted({layer.material for layer in getattr(project, "layers", ()) if layer.material}
                      - {preset.name for preset in materials})

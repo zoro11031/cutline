@@ -311,7 +311,7 @@ class TestWhereItApplies(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertAlmostEqual(widest, 100.0, delta=0.06)
         self.assertNotIn("compensated for kerf", said)
-        self.assertIn("The document's kerf of 0.2 mm is not applied: a kerf of 0 was asked for.", said)
+        self.assertIn("Document kerf (0.2 mm) ignored: kerf set to 0.", said)
         # There is no tool holder 3, and a width is a number from 0 to 10.
         for extra, why in ((["--kerf", "3:1"], "--kerf 3:1: the tool holder is 1 or 2."),
                            (["--kerf", "wide"], "--kerf wide: 'wide' is not usable here."),

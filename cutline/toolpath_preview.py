@@ -380,7 +380,7 @@ class ToolPath:
             rows = [(_ramp(0), f"Cuts, first to last ({self.cuts})", RAMP, "cuts")]
         if self.overcuts:
             # Said in the row: these are not moves the job sends.
-            rows.append((OVERCUT_COLOR, "Point Overcut", False, "overcut"))
+            rows.append((OVERCUT_COLOR, "Point Overcut (simulated)", False, "overcut"))
         if self.travel_mm:
             rows.append((TRAVEL_COLOR, "Travel, tool up", True, "travel"))
         rows += [(HEAD_COLOR, "Tool, blade down", MARKER_DOWN, None), (LIFTED_HEAD_COLOR, "Tool, lifted", MARKER_UP, None)]
@@ -457,7 +457,12 @@ def decode(stream: bytes, origin_mm=(0.0, 0.0)) -> ToolPath:
 _PREVIEW_HEADER = struct.Struct("<IIIIdd")
 _PREVIEW_BLOCK = struct.Struct("<8q")
 _preview_fns = None
-_PREVIEW_STATUS = {1: "a pointer was null", 2: "the stream is malformed", 3: "the stream is too large"}
+_PREVIEW_STATUS = {
+    0: "the native library returned no output",
+    1: "internal decoding error",
+    2: "the stream is malformed",
+    3: "the stream is too large",
+}
 
 
 def _preview_native():

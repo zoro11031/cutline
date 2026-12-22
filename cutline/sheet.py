@@ -126,9 +126,8 @@ class FoundMark:
             return f"{self.name}: nearby ink does not have the expected mark shape"
         if not self.is_credible:
             b = self.ink_box
-            return (f"{self.name}: found ink {b.w:.1f} x {b.h:.1f} mm where "
-                    f"a {self.expected_size_mm:.1f} mm mark was expected - "
-                    f"this is not that mark")
+            return (f"{self.name}: found {b.w:.1f} x {b.h:.1f} mm ink; "
+                    f"expected a {self.expected_size_mm:.1f} mm mark")
         dx, dy = self.delta_mm
         return (f"{self.name}: expected ({self.expected[0]:.2f}, "
                 f"{self.expected[1]:.2f}) found ({self.measured[0]:.2f}, "
@@ -201,9 +200,8 @@ class SheetReport:
         """One line on what the measurements look like, if anything."""
         if not self.found:
             if self.wrong_shape:
-                return ("no registration marks on this sheet - the ink near "
-                        "the corners is the wrong size and shape for a mark, "
-                        "most likely card art")
+                return ("No registration marks found. Ink near the corners "
+                        "does not match mark size or shape.")
             return "no marks found"
         dxs = [m.delta_mm[0] for m in self.found]
         dys = [m.delta_mm[1] for m in self.found]
@@ -368,7 +366,7 @@ def _check_dpi(dpi) -> None:
 def _check_threshold(threshold) -> None:
     if (not isinstance(threshold, int) or isinstance(threshold, bool)
             or threshold < -(2**31) or threshold >= 2**31):
-        raise ValueError("The ink threshold must be a whole number in the 32-bit range.")
+        raise ValueError("Ink threshold must be an integer from -2147483648 to 2147483647.")
 
 
 def _ink_blobs_native(crop, left: int, top: int, dpi: int,

@@ -37,10 +37,12 @@ Silhouette Card Maker is credited for its layouts and guides.
   bundled `condition.csv` only with a complete snapshot from a named Studio
   release. Imported user copies take priority. Vendor presets must still
   match the snapshot.
-- Lighter first passes do not need a separate depth option. Changing depth
-  between light first passes and full passes is not meaningful; set depth for
-  the paper and adjust force and speed as needed. This fork's Pass layers do
-  keep a depth for each layer: do not remove it on the strength of this rule.
+- Staged Passes allows an ordered sequence of stages (`Stage 1`, `Stage 2`,
+  ...) with independent force, speed, and pass count. Per-stage AutoBlade
+  depth is gated behind `"Allow different blade depths (advanced)"` (off by
+  default) and warns that changing depth between passes is rarely needed and
+  not yet hardware-verified. Set depth for the stock and adjust force and
+  speed first.
 
 ## Geometry and desktop
 
@@ -61,6 +63,75 @@ Silhouette Card Maker is credited for its layouts and guides.
   A cutting option stays partial until it has been used for a physical cut.
   State facts where needed in code, tests, and UI. Keep research citations
   and explanations in the docs.
+
+## UI and copy
+
+Design and write UI, docs, and release notes for busy users giving partial
+attention who skim controls and headings. Use American spelling and a dry,
+literal technical-textbook voice with no em dashes in prose.
+
+### Interface design
+
+- Keep one primary action per screen or decision point, one or two secondary
+  actions, and move remaining actions into menus. Group related controls with
+  whitespace before borders, keep needed context visible, and use standard
+  controls.
+- Make defaults safe. Confirm only irreversible actions or actions with real
+  regret (data loss, sending, deleting); prefer undo over confirmation dialogs.
+  Name the action in both the message and the button (`Discard`, `Keep editing`).
+- Implement loading, empty, error, disabled, and success states for every view,
+  plus long content and no-results cases.
+- Maintain readable contrast (at least 4.5:1 for body text), visible keyboard
+  focus, and clear hierarchy. Cut decoration, borders, badges, gradients, and
+  animations that do not show state, location, or priority.
+- Avoid context leakage (build tools, architecture, prompt phrasing, internal
+  field names, or server state in user-facing labels), fake telemetry
+  (perpetual `ACTIVE`, `LIVE`, `VERIFIED`, or `SYSTEM READY` badges and
+  pulsing indicators when nothing is running), and emoji chrome.
+
+### Interface strings
+
+- Use the fewest words that state what happened and what to do next. Remove
+  filler (`please`, `thank you`, hedges, and parenthetical asides).
+- Name actions on buttons (`Save draft`, `Delete 3 files`). Avoid generic
+  labels (`OK`, `Submit`, `Yes`/`No`) and instructions on disabled buttons.
+- If a button or screen needs an explanatory paragraph, fix the label, control,
+  or default.
+- After UI changes, inspect the rendered window or screenshots at shipped
+  sizes.
+
+### Prose and release notes
+
+- Open with the most useful fact and ground claims in concrete, verifiable
+  details (versions, measured results, actual behavior). Keep technical
+  explanations literal and repeat exact terms; avoid rotating synonyms.
+- Write release notes and tag bodies for end users. Group changes by what users
+  see and do, and leave out developer context such as module or function names,
+  file paths, environment variables, FFI or library internals, test changes, and
+  commit-level refactoring.
+- Introduce features with plain context before naming previous equivalents or
+  edge-case behavior.
+
+Avoid these anti-patterns in UI copy, release notes, docs, and tag bodies:
+
+- Negation-first reveal (`"It is not X. It is Y."`)
+- Significance designation (`"This is the change that actually matters."`)
+- Abstraction agency or inanimate-subject active verbs (`"Send adds..."`,
+  `"Each stage sets..."`, `"Staged Passes replaces..."`, `"The table shows..."`)
+- Deferred noun (referring to `"extras"`, `"the sixth"`, or `"it"` before
+  naming the thing)
+- Coy or thesis-shaped headers (`"What 'foo' means"`, `"The one gap that clears the bar"`)
+- Aphoristic closers (punchline sentences summarizing a paragraph)
+- Straw-man knockdowns (`"'X' is the obvious reading, and it is wrong."`)
+- Fragment cadence (staccato sentence fragments for dramatic rhythm)
+- Dressed metaphors (figurative framing for plain behavior)
+- Label-first framing (leading with a label or tag before stating the fact)
+- Slop tells: AI vocabulary clusters (`delve`, `tapestry`, `intricate`,
+  `pivotal`, `robust`, `seamless`, `vibrant`, `leverage`, `elevate`,
+  `supercharge`, `unleash`, `empower`), copula avoidance (`serves as`,
+  `stands as`, `boasts`), significance inflation (trailing `, highlighting...`
+  or `, ensuring...`), `"Here's why"` lead-ins, bold-label bullets, forced
+  enthusiasm, reflexive triads, and vapid transitions (`Additionally,`)
 
 ## Checks and commits
 
@@ -104,10 +175,12 @@ permission rules are generated from `cutline/linux_usb.py`: shipped inside
 RPM/Arch packages, installed in-app via `pkexec` (AppImage/native) or shown as
 a copyable terminal command (Flatpak), and available via `cutline setup-usb`.
 
+Follow `## UI and copy` when writing release notes and tag bodies.
+
 1. Bump the version in `cutline/__init__.py`, `packaging/cutline.spec`, and
    `packaging/aur/PKGBUILD`.
 2. Push `release/vX.Y.Z` and wait for every release-branch check to pass.
 3. Squash release work, fast-forward `main`, and push an annotated
-   `vX.Y.Z` tag. Put a short, user-facing changelog in the tag body.
+   `vX.Y.Z` tag. Put a user-facing changelog in the tag body.
 4. Wait for the tagged workflow to publish, verify the notes and downloads
    on GitHub, and remove the release branch.

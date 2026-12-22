@@ -40,6 +40,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+from . import pattern_fill
 from .importer import CHORD_TOLERANCE_MM, ImportError_, Imported, _cubic, _quadratic
 from .template import CutPath
 
@@ -72,7 +73,8 @@ CUT_KINDS = ("cut", "kiss-cut", "die-cut", "print-then-cut")
 NOT_CUT_KINDS = ("draw", "engrave", "perforate", "punch")
 SHEET_KEY = "cutline-print-sheet"   # in a design's kept document: the print-and-cut margin it opened with
 _DEFAULT_SETTINGS = {"power": 0, "speed_mm_per_min": 0, "passes": 1, "focus_mm": 0, "kerf_mm": 0,
-                     "tabs": [], "tip": None, "deboss": False, "punch_diameter_mm": None}
+                     "tabs": [], "tip": None, "deboss": False, "punch_diameter_mm": None,
+                     "strategy": None, "fill": None, "raster": None}
 # Why a shape is left out of the cut, as the Send note names such shapes: (one, several).
 _LEFT_OUT = {"hidden": ("hidden shape", "hidden shapes"),
              "hidden layer": ("shape on a hidden layer", "shapes on hidden layers"),
@@ -790,10 +792,76 @@ def _unused(doc, decisions):
     out = []
     if any(op.changed for op in doc.operations):
         out.append("The file's operation settings are not used. The cut uses the material chosen in Send.")
+    if any("fill" in op.changed or "raster" in op.changed
+           or ("strategy" in op.changed and op.settings.get("strategy") in ("fill", "raster"))
+           for op in doc.operations):
+        out.append("The file's fill and raster settings are not used. Cutline cuts outlines only.")
     outline = sum(1 for d in decisions if not d.out and d.shape.send in ("tool1-outline", "tool2-outline"))
     if outline:
         out.append(_outline_only(outline))
     return out
+
+
+def operation_fill_settings(op: SCOperation) -> pattern_fill.FillSettings | None:
+    """Convert a StencilCraft fill operation's settings into FillSettings, or None."""
+    if op.settings.get("strategy") != "fill":
+        return None
+    fill = op.settings.get("fill")
+    if not isinstance(fill, dict):
+        return None
+    spacing = fill.get("line_interval_mm")
+    if (isinstance(spacing, bool) or not isinstance(spacing, (int, float))
+            or not math.isfinite(spacing) or spacing <= 0):
+        return None
+    angle = fill.get("angle_deg", 0.0)
+    if angle is None:
+        angle = 0.0
+    elif isinstance(angle, bool) or not isinstance(angle, (int, float)) or not math.isfinite(angle):
+        return None
+    overscan = fill.get("overscan_mm", 0.0)
+    if overscan is None:
+        overscan = 0.0
+    elif (isinstance(overscan, bool) or not isinstance(overscan, (int, float))
+            or not math.isfinite(overscan) or overscan < 0):
+        return None
+    return pattern_fill.FillSettings(
+        line_interval_mm=float(spacing),
+        angle_deg=float(angle),
+        cross_hatch=bool(fill.get("cross_hatch", False)),
+        bidirectional=bool(fill.get("bidirectional", False)),
+        overscan_mm=float(overscan),
+    )
+
+
+def hatch_operation(
+    doc: Document,
+    op: SCOperation,
+    tolerance: float | None = None,
+) -> list[pattern_fill.Segment]:
+    """Generate clipped hatch segments for a StencilCraft fill operation."""
+    settings = operation_fill_settings(op)
+    if settings is None:
+        return []
+    if tolerance is None:
+        fill = op.settings.get("fill") or {}
+        tol = fill.get("flatten_tolerance_mm")
+        if not isinstance(tol, bool) and isinstance(tol, (int, float)) and math.isfinite(tol) and tol > 0:
+            tolerance = float(tol)
+        else:
+            tolerance = CHORD_TOLERANCE_MM
+    shapes_by_id = {shape.id: shape for shape in doc.shapes}
+    budget = [MAX_POINTS]
+    contours = []
+    for member_id in op.members:
+        shape = shapes_by_id.get(member_id)
+        if shape is None or shape.hidden:
+            continue
+        for n, (pts, closed) in enumerate(_contours(shape.elements, tolerance, budget)):
+            if closed and n not in shape.hidden_contours and len(pts) >= 3:
+                contours.append(pts)
+    if not contours:
+        return []
+    return pattern_fill.hatch_contours(contours, settings)
 
 
 def _hidden_count(shape):
@@ -1606,7 +1674,12 @@ def document(project):
         unchanged = ident in whole and isinstance(extra.get("path"), list)
         if shape.sticker is not None:
             image_unchanged = isinstance(extra.get("fp"), list) and extra["fp"][:1] == [_fingerprint(shape)]
-            images.append(_image_entry(on_board(shape), extra, image_unchanged, notes))
+            entry = _image_entry(on_board(shape), extra, image_unchanged, notes)
+            raw_img = extra.get("image") if isinstance(extra.get("image"), dict) else {}
+            img_id = raw_img.get("id")
+            if not (isinstance(img_id, int) and not isinstance(img_id, bool)):
+                img_id = ident if isinstance(ident, int) and not isinstance(ident, bool) else None
+            images.append((img_id, entry))
             if not shape.contours:
                 continue
             # A traced sticker: its image above, and its cut outline as a shape of its own.
@@ -1648,8 +1721,12 @@ def document(project):
             production["fill_gradient"] = {"from": shape.fill or "#000000", "to": color,
                                            "angle_deg": (-float(angle) + 180) % 360 - 180}
         if shape.pattern:
+            angle = 0.0
+            kept_pattern = leftover.get("fill_pattern")
+            if isinstance(kept_pattern, dict) and _finite(kept_pattern.get("angle_deg")):
+                angle = float(kept_pattern["angle_deg"])
             production["fill_pattern"] = {"png_base64": shape.pattern[0], "tile_mm": shape.pattern[1],
-                                          "angle_deg": 0.0}
+                                          "angle_deg": angle}
         elif isinstance(leftover.get("fill_pattern"), dict):
             production["fill_pattern"] = leftover["fill_pattern"]
         if shape.holder:
@@ -1759,10 +1836,44 @@ def document(project):
             doc.pop("board-setup", None)
     notes.extend(_not_written(project, margin))
     next_id = len(shapes) + 1
-    for image in [*images, *(i for i in kept.get("images", []) if isinstance(i, dict))]:
+    image_id_map = {}
+    image_entries = [
+        *images,
+        *((i.get("id") if isinstance(i.get("id"), int) and not isinstance(i.get("id"), bool) else None, i)
+          for i in kept.get("images", []) if isinstance(i, dict)),
+    ]
+    for old_id, image in image_entries:
         images_out = doc.setdefault("images", [])
         images_out.append(dict(image, id=next_id))
+        if old_id is not None:
+            image_id_map.setdefault(old_id, next_id)
         next_id += 1
+    if "images" in kept and "images" not in doc:
+        doc["images"] = []
+    # Preserve image-targeted and empty-member operations (for example raster engraves)
+    # that have no vector shape members in Design.
+    for p in preserved_ops:
+        listed = p.get("members") if isinstance(p.get("members"), list) else []
+        mapped_images = [image_id_map[m] for m in dict.fromkeys(listed)
+                         if isinstance(m, int) and not isinstance(m, bool) and m in image_id_map]
+        if mapped_images:
+            # Keep any shape members already mapped as well, without duplicating written ops.
+            mapped_shapes = [original_to_new[m] for m in dict.fromkeys(listed)
+                             if isinstance(m, int) and not isinstance(m, bool) and m in original_to_new]
+            members = list(dict.fromkeys([*mapped_shapes, *mapped_images]))
+            kind = p.get("kind")
+            if not any(m in written.get(kind, ()) for m in mapped_images):
+                operations.append({"id": len(operations) + 1,
+                                   **{k: v for k, v in p.items() if k not in ("id", "members")},
+                                   "members": members})
+                written.setdefault(kind, set()).update(members)
+        elif isinstance(p.get("members"), list) and not listed and p.get("kind") in (*CUT_KINDS, "score", *NOT_CUT_KINDS, "guide"):
+            # Empty-member op (e.g., raster op awaiting an image): preserve verbatim.
+            if not any(op.get("name") == p.get("name") and op.get("kind") == p.get("kind") and not op.get("members")
+                       for op in operations):
+                operations.append({"id": len(operations) + 1,
+                                   **{k: v for k, v in p.items() if k not in ("id", "members")},
+                                   "members": []})
     doc["next-shape-id"] = next_id
     extension = {}
     if names:

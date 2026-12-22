@@ -966,12 +966,17 @@ class Row:
     ok: bool
 
 
+_MOTION_FIELDS = {"FX": "force", "!": "speed", "TF": "depth", "FC": "diameter",
+                  "FE": "lift", "FF": "corners"}
+_MOTION_KEYS = tuple(_MOTION_FIELDS.values())
+
+
 def _first_motion(commands):
     return next((i for i, command in enumerate(commands)
                  if command.startswith(("TB123,", "TB124,", "TB23,", "M", "D"))), len(commands))
 
 
-def legacy_cut_window(commands, sheet_size_mm, start_offset_mm) -> Row:
+def legacy_cut_window(commands, sheet_size_mm, start_offset_mm=(0.0, 0.0)) -> Row:
     """The offset moves the whole sheet; the minimum only moves paths within it."""
     width = graphtec.su(sheet_size_mm[0] + start_offset_mm[0])
     length = graphtec.su(sheet_size_mm[1] + start_offset_mm[1])
@@ -1001,11 +1006,6 @@ def _in_repeated_initial_setup(commands, index: int) -> bool:
     if block[-1].startswith("TF"):  # optional AutoBlade depth
         fields += ("TF",)
     return len(block) == len(fields) and all(cmd.startswith(field) for cmd, field in zip(block, fields))
-
-
-_MOTION_FIELDS = {"FX": "force", "!": "speed", "TF": "depth", "FC": "diameter",
-                  "FE": "lift", "FF": "corners"}
-_MOTION_KEYS = tuple(_MOTION_FIELDS.values())
 
 
 def _observed_motion_settings(commands):
@@ -1523,11 +1523,11 @@ def expectations_met(stream: bytes, grid: Grid, mk, settings, device,
             "matches" if wanted == got else "path coordinates differ", wanted == got)
 
     if not registration and n_paths:
-        # Every point is inside exactly when the extremes are. Inside the sheet where Cut start offset
-        # says it lies, and never above or left of the cutter's corner. What Minimum start height adds
-        # moves the job within the sheet, not the sheet.
-        min_x, max_x, min_y, max_y = extrema()
+        # Inside the sheet where Cut start offset says it lies, and never above or left of the cutter's
+        # corner. What Minimum start height adds moves the job within the sheet, not the sheet.
+        # Every point is inside exactly when the extremes are.
         sheet_x, sheet_y = start_offset_mm
+        min_x, max_x, min_y, max_y = extrema()
         inside = (-0.05 <= min_x and -0.05 <= min_x - sheet_x and max_x - sheet_x <= grid.sheet_w_mm + 0.05
                   and -0.05 <= min_y and -0.05 <= min_y - sheet_y and max_y - sheet_y <= grid.sheet_h_mm + 0.05)
         row("cuts inside the sheet", "inside", "inside" if inside else "outside", inside)
