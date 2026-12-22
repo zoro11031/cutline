@@ -375,6 +375,8 @@ class TestQtFrontend(unittest.TestCase):
             design.objects.clearSelection()
             for row in rows:
                 design.objects.item(row).setSelected(True)
+            # Before any event runs: controls hidden just now must not count, or the strip stacks for a moment.
+            self.assertTrue(design.commands.side_by_side(design.commands.width()), rows)
             QTest.qWait(50)
             self.assertEqual(len(design.selection()), len(rows), "the panel's selection reached the design")
             return design.commands.height(), design.dock.mapTo(window, QPoint()).y()
