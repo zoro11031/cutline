@@ -558,8 +558,12 @@ def _gap_cases():
 
 
 class TestGapMatchesOldGap(unittest.TestCase):
+    ENGRAVE_ONLY = {"sweep-fill.stencilcraft", "sweep-crosshatch.stencilcraft"}
+
     def fixture_paths(self):
         for path in sorted(FIXTURES.rglob("*.stencilcraft")):
+            if path.name in self.ENGRAVE_ONLY:
+                continue
             yield path.name, [list(p.points) for p in stencilcraft.load(path).paths]
 
     def test_every_contour_pair_in_each_fixture_matches_the_old_gap(self):

@@ -576,6 +576,11 @@ larger one as a project, which it could not open again, and says to save it as
 `.stencilcraft`. Checked 2026-12-09 with all five StencilCraft examples (the four fixtures
 and editor-herbs-label): opened in Design, saved, and loaded in the StencilCraft
 nightly without warnings, each exported the same SVG paths as the original.
+Operation settings `strategy`, `fill`, and `raster` (StencilCraft commit
+`ff90aab4`) are tracked as unused settings when present, trigger a warning in
+`load()` stating that Cutline cuts outlines only, and round-trip in the kept
+`operations` list. Compressed SVG (`.svgz`) files import through the same SVG
+path with an incremental 50 MiB decompressed limit.
 
 A Cutline design written and read back keeps its layers, kerf, guides, names,
 holders, actions, visibility and locks. Rectangles, rounded rectangles and

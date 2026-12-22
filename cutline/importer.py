@@ -32,11 +32,13 @@ import array
 import ctypes
 import dataclasses
 import functools
+import gzip
 from collections import defaultdict
 from itertools import chain, islice
 import math
 import re
 import xml.etree.ElementTree as ET
+import zlib
 
 from . import _native
 from .geometry import MM_PER_INCH, Rect, cubic_point
@@ -821,6 +823,16 @@ def _parse_css_rules(root):
     return rules, unsupported
 
 
+_SVGZ_CHUNK_BYTES = 64 * 1024
+
+
+def _validate_svg_bytes(raw: bytes) -> bytes:
+    probe = raw.decode("utf-16", "ignore") if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else raw.decode("latin-1")
+    if _UNSAFE_XML_DTD.search(probe):
+        raise ImportError_("SVG files with XML entity declarations are not supported.")
+    return raw
+
+
 def _read_svg_bytes(path) -> bytes:
     if hasattr(path, "read"):
         raw = path.read(MAX_SVG_BYTES + 1)
@@ -831,16 +843,51 @@ def _read_svg_bytes(path) -> bytes:
             raw = stream.read(MAX_SVG_BYTES + 1)
     if len(raw) > MAX_SVG_BYTES:
         raise ImportError_(f"SVG file exceeds the {MAX_SVG_BYTES // (1024 * 1024)} MiB size limit.")
-    probe = raw.decode("utf-16", "ignore") if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else raw.decode("latin-1")
-    if _UNSAFE_XML_DTD.search(probe):
-        raise ImportError_("SVG files with XML entity declarations are not supported.")
-    return raw
+    return _validate_svg_bytes(raw)
+
+
+def _read_bounded_gzip(stream) -> bytes:
+    chunks: list[bytes] = []
+    total = 0
+    while True:
+        remaining = MAX_SVG_BYTES + 1 - total
+        chunk = stream.read(min(_SVGZ_CHUNK_BYTES, remaining))
+        if not chunk:
+            break
+        chunks.append(chunk)
+        total += len(chunk)
+        if total > MAX_SVG_BYTES:
+            raise ImportError_(
+                f"SVGZ file exceeds the {MAX_SVG_BYTES // (1024 * 1024)} MiB decompressed size limit."
+            )
+    return _validate_svg_bytes(b"".join(chunks))
+
+
+def _read_svgz_bytes(path) -> bytes:
+    try:
+        if hasattr(path, "read"):
+            with gzip.GzipFile(fileobj=path, mode="rb") as stream:
+                return _read_bounded_gzip(stream)
+        with gzip.open(path, "rb") as stream:
+            return _read_bounded_gzip(stream)
+    except (gzip.BadGzipFile, EOFError, zlib.error) as exc:
+        raise ImportError_(f"not a readable SVGZ: {exc}") from None
 
 
 def load_svg(path, tolerance: float = CHORD_TOLERANCE_MM, *,
              page: int | None = None) -> Imported:
     """Read an SVG into cut paths in millimeters."""
-    raw = _read_svg_bytes(path)
+    return _load_svg_bytes(_read_svg_bytes(path), str(path), tolerance, page=page)
+
+
+def load_svgz(path, tolerance: float = CHORD_TOLERANCE_MM, *,
+              page: int | None = None) -> Imported:
+    """Read a gzip-compressed SVG (.svgz) into cut paths in millimeters."""
+    return _load_svg_bytes(_read_svgz_bytes(path), str(path), tolerance, page=page)
+
+
+def _load_svg_bytes(raw: bytes, source: str, tolerance: float = CHORD_TOLERANCE_MM, *,
+                    page: int | None = None) -> Imported:
     try:
         root = ET.fromstring(raw)
     except ET.ParseError as exc:
@@ -1180,7 +1227,7 @@ def load_svg(path, tolerance: float = CHORD_TOLERANCE_MM, *,
     if not all(all(map(math.isfinite, chain.from_iterable(path.points))) for path in paths):
         raise ImportError_("the SVG has coordinates that are not finite numbers")
 
-    return Imported(tuple(paths), w_mm or 0.0, h_mm or 0.0, str(path), note,
+    return Imported(tuple(paths), w_mm or 0.0, h_mm or 0.0, source, note,
                     warnings, page_size_mm=page_size, inkscape_marks=inkscape_marks,
                     inkscape_mark_error=mark_error)
 
@@ -1517,11 +1564,13 @@ def load_studio3(path, tolerance: float = CHORD_TOLERANCE_MM, data: bytes | None
 
 def load(path, tolerance: float = CHORD_TOLERANCE_MM, *,
          page: int | None = None) -> Imported:
-    """Read an SVG, DXF, Studio3, StencilCraft, or PDF file, chosen by extension.
+    """Read an SVG, SVGZ, DXF, Studio3, StencilCraft, or PDF file, chosen by extension.
     The paths are as drawn: a kerf is applied when the job is built (job.build)."""
     name = str(path).lower()
     if name.endswith(".svg"):
         return load_svg(path, tolerance, page=page)
+    if name.endswith(".svgz"):
+        return load_svgz(path, tolerance, page=page)
     if name.endswith(".pdf"):
         return load_pdf(path, tolerance, page=page)
     if name.endswith(".ai"):
@@ -1544,7 +1593,7 @@ def load(path, tolerance: float = CHORD_TOLERANCE_MM, *,
         except twomf.TwoMFError as exc:
             raise ImportError_(str(exc)) from exc
         return package_artwork(path, package, tolerance)
-    raise ImportError_(f"Unsupported cut file {path}. Expected SVG, DXF, Studio3, StencilCraft, 2MF, PDF, Ai, or EPS.")
+    raise ImportError_(f"Unsupported cut file {path}. Expected SVG, SVGZ, DXF, Studio3, StencilCraft, 2MF, PDF, Ai, or EPS.")
 
 
 def package_artwork(path, package, tolerance=CHORD_TOLERANCE_MM):

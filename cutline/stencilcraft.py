@@ -72,7 +72,8 @@ CUT_KINDS = ("cut", "kiss-cut", "die-cut", "print-then-cut")
 NOT_CUT_KINDS = ("draw", "engrave", "perforate", "punch")
 SHEET_KEY = "cutline-print-sheet"   # in a design's kept document: the print-and-cut margin it opened with
 _DEFAULT_SETTINGS = {"power": 0, "speed_mm_per_min": 0, "passes": 1, "focus_mm": 0, "kerf_mm": 0,
-                     "tabs": [], "tip": None, "deboss": False, "punch_diameter_mm": None}
+                     "tabs": [], "tip": None, "deboss": False, "punch_diameter_mm": None,
+                     "strategy": None, "fill": None, "raster": None}
 # Why a shape is left out of the cut, as the Send note names such shapes: (one, several).
 _LEFT_OUT = {"hidden": ("hidden shape", "hidden shapes"),
              "hidden layer": ("shape on a hidden layer", "shapes on hidden layers"),
@@ -790,6 +791,10 @@ def _unused(doc, decisions):
     out = []
     if any(op.changed for op in doc.operations):
         out.append("The file's operation settings are not used. The cut uses the material chosen in Send.")
+    if any("fill" in op.changed or "raster" in op.changed
+           or ("strategy" in op.changed and op.settings.get("strategy") in ("fill", "raster"))
+           for op in doc.operations):
+        out.append("The file's fill and raster settings are not used. Cutline cuts outlines only.")
     outline = sum(1 for d in decisions if not d.out and d.shape.send in ("tool1-outline", "tool2-outline"))
     if outline:
         out.append(_outline_only(outline))

@@ -206,8 +206,13 @@ Not counted above, since Studio has no equivalent:
 - StencilCraft documents (`.stencilcraft`) open, import and drop in Design,
   open in Send, and save from Design and `cutline export`, with their board
   size, curves, layers, placed images, text and kerf; a `.2mf` can carry one
-  ([details](file-formats.md#stencilcraft-documents)). Kerf is a cut setting in Send, per blade
-  with an override per tool holder (2026-12-10).
+  ([details](file-formats.md#stencilcraft-documents)). Non-default `strategy`,
+  `fill`, and `raster` operation settings warn on load and round-trip intact.
+  Compressed `.svgz` files import through the SVG importer. Offline helper
+  modules `cutline/tiling.py` (tile splitting with overlap and separate marks)
+  and `cutline/pattern_fill.py` (hatch/cross-hatch fills and wavy edges) are
+  implemented and tested, not yet wired into the desktop UI. Kerf is a cut
+  setting in Send, per blade with an override per tool holder (2026-12-10).
 - StencilCraft's print-and-cut marks (2026-12-10): a document set up for print
   and cut opens on StencilCraft's printed sheet with its marks in Page Setup,
   and Send registers against them. Partial: never cut-tested; checked only by
