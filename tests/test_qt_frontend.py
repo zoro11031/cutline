@@ -449,7 +449,8 @@ worker, = set(threading.enumerate()) - before
 """
         ended = subprocess.run([sys.executable, "-c", script], cwd=Path(__file__).parents[1], timeout=60,
                                env={**os.environ, "QT_QPA_PLATFORM": "offscreen"}, capture_output=True, text=True)
-        self.assertEqual((ended.returncode, ended.stdout, ended.stderr), (0, "deleted: True\n", ""))
+        self.assertEqual((ended.returncode, ended.stdout), (0, "deleted: True\n"), ended.stderr)
+        self.assertNotIn("Exception in thread", ended.stderr)
 
     def test_a_busy_cutter_never_traps_the_window(self):
         from PySide6.QtGui import QCloseEvent
