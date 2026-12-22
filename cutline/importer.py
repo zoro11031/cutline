@@ -1581,7 +1581,7 @@ def load(path, tolerance: float = CHORD_TOLERANCE_MM, *,
         raise ImportError_("Page selection requires an Inkscape SVG.")
     if name.endswith(".dxf"):
         return load_dxf(path, tolerance)
-    if name.endswith(".studio3"):
+    if name.endswith((".studio3", ".studio")):
         return load_studio3(path, tolerance)
     if name.endswith(".stencilcraft"):
         from . import stencilcraft
