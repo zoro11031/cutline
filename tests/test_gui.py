@@ -85,6 +85,194 @@ class TestDesignWorkspace(unittest.TestCase):
             win.refresh_usb()
         return win
 
+    def test_new_design_presets_create_the_page_they_name(self):
+        from cutline import new_design
+        win = self.make_window()
+        win.on_edit_template(blank=True)
+        design = win.design
+        dialog = design.new_project(None)
+        self.assertTrue(dialog.get_visible())
+        self.assertEqual(list(dialog.boxes), ['Cut Mats', 'Paper and Card', 'Print and Cut'])
+        self.assertEqual(dialog.current_preset().key, 'sheet:Letter', 'Letter is the first choice')
+        # Every card makes the page it names: size, mat and marks.
+        for group in ('Cut Mats', 'Paper and Card', 'Print and Cut'):
+            for preset in new_design.presets()[group]:
+                with self.subTest(preset=preset.name):
+                    self.assertTrue(dialog.select(preset.key))
+                    self.assertEqual(dialog.current_group(), group)
+                    self.assertEqual((dialog.width.get_value(), dialog.height.get_value()), (preset.width, preset.height))
+                    project = dialog.project()
+                    self.assertEqual((project.width, project.height, project.mat), (preset.width, preset.height, preset.mat))
+                    self.assertEqual(project.registration is not None, preset.registration)
+                    self.assertEqual(project.shapes, ())
+        dialog.select('mat:cameo-12x12')
+        self.assertEqual(dialog.mat_keys[dialog.mat.get_selected()], 'cameo-12x12')
+        self.assertEqual(dialog.project().width, 304.8)
+        # Edited details still make a page, in the unit chosen, turned as asked.
+        dialog.select('sheet:A4')
+        dialog.units.set_selected(1)
+        self.assertAlmostEqual(dialog.width.get_value(), 210 / 25.4, places=2)
+        # The box shows inches to two places; the page stays the sheet named, to the millimeter.
+        self.assertEqual((dialog.project().width, dialog.project().height), (210, 297))
+        dialog.units.set_selected(0)
+        self.assertEqual((dialog.project().width, dialog.project().height), (210, 297), 'mm, in, mm: still A4')
+        self.assertAlmostEqual(dialog.width.get_value(), 210, places=6)
+        dialog.units.set_selected(1)
+        dialog.orientation.set_selected(1)
+        self.assertAlmostEqual(dialog.width.get_value(), 297 / 25.4, places=2)
+        self.assertEqual((dialog.project().width, dialog.project().height), (297, 210), 'turned in inches')
+        dialog.units.set_selected(0)
+        dialog.width.set_value(300)
+        dialog.height.set_value(150)
+        dialog.name.set_text('Banner')
+        dialog.registration.set_active(True)
+        self.assertEqual(dialog.orientation.get_selected(), 1)
+        self.assertTrue(dialog.create_button.get_sensitive())
+        dialog.width.set_value(0.5)
+        self.assertFalse(dialog.create_button.get_sensitive(), "out of Page Setup's range")
+        dialog.width.set_value(300)
+        # A double-click or Enter on a card creates (child-activated); Create does the same.
+        dialog.boxes['Paper and Card'].emit('child-activated', dialog.cards['sheet:A4'].get_parent())
+        self.assertFalse(dialog.get_visible(), 'Create closes the dialog')
+        self.assertEqual((design.project.width, design.project.height), (300, 150))
+        self.assertIsNotNone(design.project.registration)
+        self.assertEqual(design.project.shapes, ())
+        self.assertEqual(design.source_name, 'Banner')
+        # Recent remembers it, newest first, and the next dialog opens on it.
+        self.assertEqual([(page.name, page.width, page.height, page.registration) for page in new_design.recent_pages()],
+                         [('Banner', 300, 150, True)])
+        again = design.new_project(None)
+        self.assertEqual(again.current_group(), 'Recent')
+        self.assertEqual(again.current_preset().name, 'Banner')
+        self.assertEqual(again.project().width, 300)
+        again.select('mat:portrait-8x12')
+        again.create()
+        self.assertEqual([page.name for page in new_design.recent_pages()], ['Portrait 8 × 12 in', 'Banner'])
+        self.assertEqual(design.project.mat, 'portrait-8x12')
+        third = design.new_project(None)
+        third.select('recent:1')
+        third.create()
+        self.assertEqual([page.name for page in new_design.recent_pages()], ['Banner', 'Portrait 8 × 12 in'])
+        # A changed design asks before it is replaced.
+        design.commit((editor_model.Shape('Rectangle', 20, 20, 40, 30),), (0,))
+        fourth = design.new_project(None)
+        fourth.select('sheet:A4')
+        fourth.name.set_text('Kept')
+        asked = []
+        with mock.patch.object(gui.Adw.AlertDialog, 'present', lambda alert, _parent: asked.append(alert)):
+            fourth.create()
+            self.assertEqual(len(asked), 1)
+            self.assertTrue(design.project.shapes)
+            # Cancel keeps the design and goes back to the dialog with its choices.
+            asked[0].emit('response', 'cancel')
+            self.assertTrue(design.project.shapes)
+            self.assertTrue(fourth.get_visible(), 'the dialog is back')
+            self.assertEqual((fourth.current_preset().key, fourth.details.name), ('sheet:A4', 'Kept'))
+            fourth.create()
+            asked[1].emit('response', 'discard')
+        self.assertFalse(fourth.get_visible())
+        self.assertEqual((design.project.width, design.project.height, design.source_name), (210, 297, 'Kept'))
+
+    def test_new_design_answered_save_closes_the_dialog_before_the_save_runs(self):
+        win = self.make_window()
+        win.on_edit_template(blank=True)
+        design = win.design
+        design.commit((editor_model.Shape('Rectangle', 20, 20, 40, 30),), (0,))
+        dialog = design.new_project(None)
+        dialog.select('sheet:A4')
+        dialog.name.set_text('Kept')
+        asked = []
+        # Save answered, then the file chooser cancelled (or the save failed): the save never
+        # calls its continuation.
+        with mock.patch.object(gui.Adw.AlertDialog, 'present', lambda alert, _parent: asked.append(alert)), \
+                mock.patch.object(design, 'save') as save:
+            dialog.create()
+            asked[0].emit('response', 'save')
+        save.assert_called_once()
+        # Closed for good, not left hidden and not shown beside the save's file chooser, where a
+        # second Create could put the blank page under the save.
+        self.assertFalse(dialog.get_visible())
+        self.assertIsNone(design.new_design_dialog)
+        self.assertTrue(design.project.shapes)
+        # New Design opens a fresh dialog if the save was cancelled.
+        again = design.new_project(None)
+        self.assertIsNot(again, dialog)
+        self.assertTrue(again.get_visible())
+        again.close()
+        # A save that completes makes the page.
+        save.call_args.kwargs['continuation']()
+        self.assertEqual((design.project.width, design.project.height, design.source_name), (210, 297, 'Kept'))
+
+    def test_new_design_card_layouts_make_the_marks_their_sheets_print(self):
+        from cutline import layout_presets, new_design
+        win = self.make_window()
+        win.on_edit_template(blank=True)
+        design = win.design
+        dialog = design.new_project(None)
+        layouts = {**layout_presets.CARD_LAYOUTS, **layout_presets.BUILTIN}
+        # Card Maker's borderless portrait sheet has its marks at 3.5 mm; the MTG Cameo sheets have their own arms.
+        printed = {'default': (10, 8.0264), 'default-portrait': (3.5, None), 'mtg-cameo-letter': (10, 8.0264),
+                   'mtg-cameo-a4': (10, 9.398)}
+        for key, (inset, arm) in printed.items():
+            with self.subTest(key):
+                self.assertTrue(dialog.select(f'cards:{key}'))
+                marks = job.build(**layouts[key].options()).marks   # what Send prints for the layout
+                project = dialog.project()
+                self.assertEqual(project.registration.on_page(project.width, project.height), marks)
+                self.assertEqual(project.registration.inset_mm, inset)
+                if arm is not None:
+                    self.assertEqual(project.registration.length_mm, arm)
+                self.assertIn(f'{inset:g} mm inset', dialog.summary.get_label(), 'the details say which marks')
+        dialog.registration.set_active(False)
+        self.assertIsNone(dialog.project().registration)
+        dialog.select('print:Letter:portrait')
+        self.assertEqual(dialog.project().registration.inset_mm, 10)
+        # Created, the page has the layout's marks, and so does the page made again from Recent.
+        dialog.select('cards:default-portrait')
+        made = dialog.project().registration
+        dialog.create()
+        self.assertEqual(design.project.registration, made)
+        again = design.new_project(None)
+        self.assertEqual(again.current_preset().key, 'recent:0')
+        self.assertEqual(again.project().registration, made)
+        self.assertEqual([page.layout for page in new_design.recent_pages()], ['default-portrait'])
+        again.close()
+
+    def test_new_design_starts_on_the_designs_mat(self):
+        from cutline.gtk_new_design import NewDesignDialog
+        win = self.make_window()
+        dialog = NewDesignDialog(win, lambda _details: None, unit='mm', mat='cameo-12x12')
+        self.addCleanup(dialog.destroy)
+        self.assertEqual(dialog.mat_keys[dialog.mat.get_selected()], 'cameo-12x12')
+        self.assertEqual(dialog.project().mat, 'cameo-12x12')
+
+    def test_new_design_keeps_the_exact_size_when_focus_passes_through_a_box(self):
+        """GTK sets a spin button to the value on view when focus leaves it: A4 in inches shows
+        8.27 in, and passing through the box must not make the page 210.058 mm wide."""
+        from cutline.gtk_new_design import NewDesignDialog
+        win = self.make_window()
+        dialog = NewDesignDialog(win, lambda _details: None, unit='mm')
+        self.addCleanup(dialog.destroy)
+        dialog.present()
+        dialog.select('sheet:A4')
+        dialog.units.set_selected(1)
+
+        def settle():
+            for _ in range(50):
+                gui.GLib.MainContext.default().iteration(False)
+
+        for box in (dialog.width, dialog.height):
+            box.grab_focus()
+            settle()
+            dialog.name.grab_focus()
+            settle()
+        # Focus did pass through: each box now holds the two places it shows.
+        self.assertEqual((round(dialog.width.get_value(), 9), round(dialog.height.get_value(), 9)), (8.27, 11.69))
+        self.assertEqual((dialog.project().width, dialog.project().height), (210, 297))
+        dialog.units.set_selected(0)
+        self.assertAlmostEqual(dialog.width.get_value(), 210, places=6)
+        self.assertAlmostEqual(dialog.height.get_value(), 297, places=6)
+
     def test_scan_start_offset_is_kept_for_the_cutter_and_moves_the_next_jobs_scan(self):
         from cutline import config
         win = self.make_window()

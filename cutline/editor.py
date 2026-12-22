@@ -9,7 +9,7 @@ import threading
 import cairo
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango
 
-from . import config, design_text, design_tools, editor_model, geometry, graphtec, importer, linux_usb, path_edit, pixscan, presets, regmarks, sticker_assets, sticker_print, sticker_trace, transforms, twomf
+from . import config, design_text, design_tools, editor_model, geometry, graphtec, importer, linux_usb, new_design, path_edit, pixscan, presets, regmarks, sticker_assets, sticker_print, sticker_trace, transforms, twomf
 from .design_tools import (ALIGNMENT_ROWS, CLICK_PATH_TOOLS, COMMAND_ICONS, DRAWING_TOOLS, OBJECT_ICONS,
                            PANEL_ICONS, PANEL_ORDER, GTK_TOOL_GROUPS as TOOL_GROUPS, GTK_TOOL_KEYS as TOOL_KEYS,
                            GTK_TOOL_NAMES as TOOL_NAMES, GTK_TOOLS as TOOLS, TRANSFORM_FIELDS, TRANSFORM_ICONS,
@@ -4898,7 +4898,7 @@ class DesignWorkspace:
             return True
         return False
 
-    def confirm_discard(self, continuation):
+    def confirm_discard(self, continuation, *, canceled=None, saving=None):
         if not self.dirty:
             continuation()
             return
@@ -4913,9 +4913,13 @@ class DesignWorkspace:
 
         def respond(_dialog, response):
             if response == 'save':
+                if saving is not None:
+                    saving()   # a save canceled in its file chooser is not reported
                 self.save(None, continuation=continuation)
             elif response == 'discard':
                 continuation()
+            elif canceled is not None:
+                canceled()
 
         alert.connect('response', respond)
         alert.present(self.parent)
@@ -5103,7 +5107,34 @@ class DesignWorkspace:
         self.refresh_objects((0,) if project.shapes else ())
 
     def new_project(self, _button):
-        self.confirm_discard(lambda: self.replace_document(replace(self.project, shapes=())))
+        """Choose a page in the New Design dialog, then replace the open design."""
+        from .gtk_new_design import NewDesignDialog
+
+        dialog = getattr(self, 'new_design_dialog', None)
+        if dialog is None:
+            dialog = self.new_design_dialog = NewDesignDialog(self.parent, self.create_design, unit=self.unit,
+                                                              mat=self.project.mat)
+            dialog.connect('close-request', self._new_design_closed)
+        dialog.present()
+        return dialog
+
+    def _new_design_closed(self, _dialog):
+        self.new_design_dialog = None
+        return False
+
+    def create_design(self, details):
+        dialog = self.new_design_dialog
+
+        def make():
+            project = new_design.project_for(details)
+            self.replace_document(project, source=details.name or None)
+            dialog.close()
+            try:
+                new_design.remember_page(details, project)
+            except OSError as error:
+                self.show_message(f'Could not save recent size. {error}', level='warning')
+
+        self.confirm_discard(make, canceled=dialog.present, saving=dialog.close)
 
     def save(self, _button, *, continuation=None):
         if self.project_path is None:
