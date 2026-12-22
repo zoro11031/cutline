@@ -111,6 +111,19 @@ see and do, and leave out developer context such as module or function names,
 file paths, environment variables, FFI or library internals, test changes, and
 commit-level refactoring.
 
+Avoid these prose anti-patterns in release notes, docs, and user-facing copy:
+
+- Negation-first reveal (`"It is not X. It is Y."`)
+- Significance designation (`"This is the change that actually matters."`)
+- Abstraction agency (`"Send adds..."`, `"Each stage sets..."`, `"The table shows..."`)
+- Deferred noun (referring to `"extras"`, `"the sixth"`, or `"it"` before naming the thing)
+- Coy or thesis-shaped headers (`"What 'foo' means"`, `"The one gap that clears the bar"`)
+- Aphoristic closers (punchline sentences summarizing a paragraph)
+- Straw-man knockdowns (`"'X' is the obvious reading, and it is wrong."`)
+- Fragment cadence (staccato sentence fragments for dramatic rhythm)
+- Dressed metaphors (figurative framing for plain behavior)
+- Label-first framing (leading with a label or tag before stating the fact)
+
 1. Bump the version in `cutline/__init__.py`, `packaging/cutline.spec`, and
    `packaging/aur/PKGBUILD`.
 2. Push `release/vX.Y.Z` and wait for every release-branch check to pass.
