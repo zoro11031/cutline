@@ -242,8 +242,8 @@ def combinations(base: CutSettings, forces=None, speeds=None, passes=None,
     rather than a special case.
     """
     # A sample tests one combination, not the whole production sequence.
-    if base.pass_layers:
-        base = base.with_layers((base.layers()[-1],))
+    if base.pass_stages:
+        base = base.with_stages((base.stages()[-1],))
     f = _parse_list(forces) or [base.force]
     s = _parse_list(speeds) or [base.speed]
     p = _parse_list(passes) or [base.passes]

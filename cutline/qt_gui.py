@@ -255,10 +255,10 @@ class Window(QMainWindow):
         self.bundle_notice_bar, bundle_notice_row = footer_bar_widget(setup, (12, 8, 12, 8))
         self.bundle_notice = styled_label(role="body")
         self.bundle_notice.setWordWrap(True)
-        self.bundle_notice.setText("The cut paths are locked to the printed sheet. "
-                                   "Open Sheet to review the match or clear it.")
+        self.bundle_notice.setText("Cut paths are locked to the printed sheet. "
+                                   "Open Printed Sheet to review or clear the match.")
         bundle_notice_row.addWidget(self.bundle_notice, 1)
-        bundle_notice_row.addWidget(button("Open Sheet", lambda: self.tabs.setCurrentIndex(self.tab("Sheet")),
+        bundle_notice_row.addWidget(button("Open Printed Sheet", lambda: self.tabs.setCurrentIndex(self.tab("Sheet")),
                                            role="secondary"))
         self.bundle_notice_bar.hide()
         content.addWidget(self.bundle_notice_bar)
@@ -328,18 +328,6 @@ class Window(QMainWindow):
         self.tabs.setCurrentIndex(self.tab("Send"))
         for field, description in CONTROL_HELP.items():
             describe(self.blade.get(field) or self.controls.get(field), description)
-        # In More Cut Options every setting also shows what it does, under its row.
-        for form, keys in ((self.blade_form, ("acceleration", "blade_diameter_mm")),
-                           (self.overcut_form, ("software_overcut", "sharpen_corners", "corner_start_mm",
-                                                "corner_end_mm", "overcut_mm")),
-                           (self.order_form, ("path_order", "interior_first", "delicate_media", "pass_order",
-                                              "alternate_direction")),
-                           (self.media_form, ("mat", "end_position", "end_feed_mm")),
-                           (self.weed_form, ("weed_border_mm", "weed_lines"))):
-            for key in keys:
-                add_hint(form, self.blade.get(key) or self.controls.get(key), CONTROL_HELP[key])
-        add_hint(self.weed_form, self.weed_visibility, WEED_VISIBILITY_HELP)
-        add_hint(self.advanced_connection_form, self.link, CONNECTION_HELP)
         self.update_enabled_fields()
         describe(self.weed_visibility, WEED_VISIBILITY_HELP)
         self.skip.setToolTip("Comma-separated slot numbers, starting at 0 in the top-left. Skipped slots are left uncut.")
@@ -663,7 +651,7 @@ class Window(QMainWindow):
         distance = disclosure("Wrong size? Adjust distance")
         self.machine_lines = button("Cut Lines…", self.cut_distance_lines)
         self.machine_map = button("Save Map…", self.save_distance_map)
-        self.machine_map.setToolTip("Shows where the slits are. Don't cut it.")
+        self.machine_map.setToolTip("Reference map of the slit positions. Do not cut.")
         distance.actions(self.machine_lines, self.machine_map)
         self.machine_across = distance.number("A to B (mm)", 200, 196, 204, 0.1, 1,
                                               self.update_machine_distance_preview)
@@ -689,7 +677,7 @@ class Window(QMainWindow):
         self.machine_refine = refine.push(
             "Add to Distance", lambda *_: self.store_machine_calibration("distance", refine=True))
         # For cutters that cannot store a calibration: a shift Cutline adds to every job on this computer.
-        offset = disclosure("Cutter can't store a calibration? Set an offset")
+        offset = disclosure("Software offset (when the cutter cannot store calibration)")
         offset.note(MACHINE_CALIBRATION["software_offset_hint"])
         dx, dy = config.cut_offset()
         self.cal_x = offset.number("X (mm)", dx, -5, 5, 0.05, 2, self.rebuild)
@@ -835,13 +823,13 @@ class Window(QMainWindow):
         self.number(marks, "mark_thickness_mm", "Thickness (mm)", 1, regmarks.MIN_THICKNESS_MM, regmarks.MAX_THICKNESS_MM, 0.05, 2)
         self.number(marks, "bleed_mm", "Bleed (mm)", 0, 0, 5, 0.25, 3)
         self.skip = marks.text("Skip slots (0-based)", changed=self.rebuild)
-        advanced.group("Templates").push("Export SVG, DXF and Proof…", self.export_job)
+        advanced.group("Templates").push("Export Cut Templates…", self.export_job)
         self.install_page("Layout", page)
 
     def sheet_page(self):
         page = Page()
         form = page.group("Print file")
-        self.sheet_file = form.note("Open the PDF you printed.")
+        self.sheet_file = form.note("No print file open.")
         self.close_print = button("Close File", self.close_printed_sheet)
         self.open_print_button = button("Open Print File…", self.open_sheet)
         form.actions(self.open_print_button, self.close_print)
@@ -855,7 +843,7 @@ class Window(QMainWindow):
         self.sheet_form = form
         result = page.group("PDF registration check")
         self.sheet_result_box = result.parentWidget()
-        self.sheet_result = result.note("Not measured")
+        self.sheet_result = result.note("Not checked")
         scan = page.group("Last cutter scan")
         self.scan_box = scan.parentWidget()
         self.scan_result = scan.note()
@@ -1017,11 +1005,11 @@ class Window(QMainWindow):
                 policy.setRetainSizeWhenHidden(True)
                 slider.setSizePolicy(policy)
                 slider.hide()
-        self.pass_layers = ()
-        self.pass_layers_btn = button("Pass layers…", self.edit_pass_layers, role="secondary")
-        self.controls["pass_layers"] = self.pass_layers_btn
-        settings.addRow(self.pass_layers_btn)
-        self.pass_layers_note = settings.note()
+        self.pass_stages = ()
+        self.staged_passes_btn = button("Staged Passes…", self.edit_staged_passes, role="secondary")
+        self.controls["staged_passes"] = self.staged_passes_btn
+        settings.addRow(self.staged_passes_btn)
+        self.staged_passes_note = settings.note()
         # Let Manual grow with the font, keeping the four values aligned.
         depth = self.blade["depth"]
         width = max(depth.minimumWidth(), depth.sizeHint().width())
@@ -1047,16 +1035,13 @@ class Window(QMainWindow):
         self.registration_form = registration
         self.check(registration, "registration", "Scan for printed marks", True)
         self.check(registration, "auto_search", "Find marks automatically", True)
-        # Where the scan starts, kept in the settings file (one pair, whichever cutter): every job reads it there,
-        # so these two are not among the controls a job's options are gathered from.
         self.scan_offset_fields = {}
         for key, saved in zip(("right", "down"), config.scan_offset()):
             field = registration.number(SCAN_OFFSET_NAMES[key], saved, *graphtec.SCAN_OFFSET_MM, 0.5, 2,
                                         self.change_scan_offset)
             describe(field, SCAN_OFFSET_HELP[key])
             self.scan_offset_fields[key] = field
-        # Where a cut that scans no marks is put, kept the same way. Always shown: with the scan on they
-        # still move the test cuts and the calibration distance lines.
+        # Shown while scanning is on too: test cuts and calibration distance lines still use them.
         self.start_shift_fields = {}
         for key, saved, span in zip(("right", "down", "min_y"), self.saved_start_shift(),
                                     (graphtec.START_OFFSET_MM, graphtec.START_OFFSET_MM, graphtec.MIN_START_Y_MM)):
@@ -1108,16 +1093,16 @@ class Window(QMainWindow):
         self.guide_size = guide.choice("Sample size", starting_guide.SAMPLE_SIZES, self.guide.size_mm,
                                       self.change_guide_sample)
         for field in (self.guide_shape, self.guide_size):
-            field.setToolTip("Changing the sample after a cut moves to a fresh spot.")
+            field.setToolTip("Changing sample size after a cut selects a fresh spot.")
         self.guide_spot_selector = guide.number("Test spot", 1, 1, 999, 1, 0,
                                                 self.on_guide_spot_selected)
         self.guide_spot_selector.setToolTip("Or click a spot in the preview.")
         self.add_guide_slots(guide)
         self.guide_status = guide.note()
-        self.guide_retry = button("Didn’t Cut — Retry", self.retry_guide_spot)
+        self.guide_retry = button("Retry Spot", self.retry_guide_spot)
         self.guide_retry.setToolTip("The blade did not cut this spot. Unlock it and try again.")
-        self.guide_confirm_pass = button("Pass Finished — Count It", self.accept_unconfirmed_guide_pass)
-        self.guide_confirm_pass.setToolTip("The last pass finished cleanly. Add it to this spot’s pass count and continue.")
+        self.guide_confirm_pass = button("Count Pass", self.accept_unconfirmed_guide_pass)
+        self.guide_confirm_pass.setToolTip("Add the last pass to this spot's count and continue.")
         self.guide_recovery = AdaptiveActions((self.guide_retry, self.guide_confirm_pass))
         guide.addRow(self.guide_recovery)
         self.guide_recovery.hide()
@@ -1129,10 +1114,9 @@ class Window(QMainWindow):
         self.guide_next = button("Next Spot", self.next_guide_spot)
         self.guide_next.setToolTip("Move to untouched stock.")
         self.guide_use = button("Use Tested Settings…", self.use_guide_settings)
-        self.guide_use.setToolTip("Copy what this spot was cut with into Cut Settings, and optionally save it "
-                                  "as a material.")
+        self.guide_use.setToolTip("Copy these settings to Cut Settings, with an option to save a material preset.")
         self.guide_apply = button("Use Starting Settings", self.apply_guide_start)
-        self.guide_apply.setToolTip("Reset Cut Settings to a known starting point for this blade.")
+        self.guide_apply.setToolTip("Set Cut Settings to the starting values for this blade.")
         self.guide_more = AdaptiveActions((self.guide_next, self.guide_use, self.guide_apply))
         guide.addRow(self.guide_more)
         extras = self.guide_page.advanced("Test Options")
@@ -1677,7 +1661,6 @@ class Window(QMainWindow):
             config.save_start_offset(right, down)
             config.save_min_start_y(min_y)
         except (OSError, ValueError) as error:
-            # The job is built from what is saved, so the fields go back to showing that.
             self.message(f"{START_SHIFT_NOT_SAVED}: {error}")
             with self.editing():
                 for field, value in zip(self.start_shift_fields.values(), self.saved_start_shift()):
@@ -1691,7 +1674,6 @@ class Window(QMainWindow):
         try:
             config.save_scan_offset(right, down)
         except (OSError, ValueError) as error:
-            # The job is built from what is saved, so the fields go back to showing that.
             self.message(f"{SCAN_OFFSET_NOT_SAVED}: {error}")
             with self.editing():
                 for field, value in zip(self.scan_offset_fields.values(), config.scan_offset()):
@@ -1735,9 +1717,9 @@ class Window(QMainWindow):
 
     def set_blade_settings(self, settings):
         with self.editing():
-            self.pass_layers = settings.layers()[:-1] if settings.light_passes else settings.pass_layers
+            self.pass_stages = settings.stages()[:-1] if settings.light_passes else settings.pass_stages
             # Reset the old minimum before loading a shorter sequence or a plain preset.
-            self.blade["passes"].setMinimum(1 + sum(layer.passes for layer in self.pass_layers))
+            self.blade["passes"].setMinimum(1 + sum(stage.passes for stage in self.pass_stages))
             for key, *_ in BLADE_NUMBERS:
                 value = getattr(settings, key)
                 self.blade[key].setValue(-1 if value is None else value)
@@ -1751,7 +1733,9 @@ class Window(QMainWindow):
     def update_material_details(self):
         cutter, name = self.choice("cutter"), self.choice("preset")
         preset = getattr(self, "materials", {}).get(name)
-        self.material_note.setText((preset.note or preset.description) if preset else "")
+        note_text = presets.display_note(preset, tested=config.is_preset_tested(preset))
+        self.material_note.setText(note_text)
+        self.material_note.setVisible(bool(note_text))
         measured = preset is not None and preset.origin == "measured"
         with self.editing():
             self.tested_preset_check.setChecked(config.is_preset_tested(preset))
@@ -1766,12 +1750,12 @@ class Window(QMainWindow):
         if hasattr(self.tested_preset_check, "caption"):
             self.tested_preset_check.caption.setToolTip(tip)
         action = presets.removal_action(name, cutter) if preset else ""
-        self.delete_preset_btn.setText(f"Revert ‘{name}’ to Default" if action == "restore"
-                                       else f"Delete ‘{name}’")
+        self.delete_preset_btn.setText(f"Revert '{name}' to Default" if action == "restore"
+                                       else f"Delete '{name}'")
         self.delete_preset_btn.setEnabled(bool(action) and not self.settings_locked())
         self.delete_preset_btn.setVisible(bool(action))
         self.delete_preset_btn.setToolTip("" if action else "Built-in presets cannot be deleted.")
-        self.save_preset_btn.setToolTip(f"Save the current values to ‘{name}’.")
+        self.save_preset_btn.setToolTip(f"Save current values to '{name}'.")
 
     def toggle_preset_tested(self):
         if self.loading:
@@ -1820,7 +1804,7 @@ class Window(QMainWindow):
         if not self.confirm(prompt.title, prompt.body, confirm_label=prompt.confirm, destructive=True):
             return
         if not presets.delete_preset(name, cutter):
-            self.message(f"Could not remove ‘{name}’.")
+            self.message(f"Could not remove '{name}'.")
             return
         if not restore:
             config.set_preset_tested(name, False)
@@ -2263,8 +2247,8 @@ class Window(QMainWindow):
         elif target == "cut":
             self.load_artwork(path)
         else:
-            self.message(f"Cutline can't open {path.name}. Open a design, an SVG, DXF, Studio3, Ai, or EPS cut file, "
-                         "or a PDF or Print & Cut ZIP.")
+            self.message(f"Cannot open {path.name}. Supported formats: design, SVG, DXF, Studio3, Ai, EPS, "
+                         "PDF, or Print & Cut ZIP.")
 
     def edit_in_design(self):
         """Open what Send will cut in Design: the design itself, or Send's
@@ -2473,7 +2457,7 @@ class Window(QMainWindow):
         if (not device.autoblade or self.holder_state.active != 1 or self.tool_selection.manual_depth
                 or values["blade_diameter_mm"] <= 0 or values["depth"] is None):
             values["depth"] = None
-        values["pass_layers"] = graphtec.layer_depths(self.pass_layers, values["depth"])
+        values["pass_stages"] = graphtec.stage_depths(self.pass_stages, values["depth"])
         values.update(light_passes=0, light_force=None, light_speed=None, light_depth=None)
         return values
 
@@ -2625,25 +2609,25 @@ class Window(QMainWindow):
             else "Already using the generated layout."
         )
 
-    def edit_pass_layers(self):
-        from .qt_pass_layers import PassLayersDialog
+    def edit_staged_passes(self):
+        from .qt_staged_passes import StagedPassesDialog
 
         if self.settings_locked() or self.tuning:
             return
         settings = graphtec.CutSettings(**self.blade_values())
-        dialog = PassLayersDialog(self, settings.layers())
+        dialog = StagedPassesDialog(self, settings.stages())
 
-        def apply_layers():
+        def apply_stages():
             current = graphtec.CutSettings(**self.blade_values())
             if self.settings_locked() or current.holder != settings.holder:
                 return
-            layers = dialog.layers()
+            stages = dialog.stages()
             # A tool reply can switch the blade to Manual while this dialog is open.
             if current.depth is None:
-                layers = [replace(layer, depth=None) for layer in layers]
-            self.set_blade_settings(current.with_layers(layers))
+                stages = [replace(stage, depth=None) for stage in stages]
+            self.set_blade_settings(current.with_stages(stages))
 
-        dialog.accepted.connect(apply_layers)
+        dialog.accepted.connect(apply_stages)
         dialog.open()
         return dialog
 
@@ -2700,10 +2684,10 @@ class Window(QMainWindow):
             field.blockSignals(blocked)
 
     def start_guide_slots(self):
-        """Compare the final layer (A) with the first layer (B)."""
-        layers = graphtec.CutSettings(**self.blade_values()).layers()
-        for name, layer in (("A", layers[-1]), ("B", layers[0])):
-            self._show_guide_slot_values(name, {key: getattr(layer, key) for key in self.GUIDE_SLOT_KEYS})
+        """Compare the final stage (A) with the first stage (B)."""
+        stages = graphtec.CutSettings(**self.blade_values()).stages()
+        for name, stage in (("A", stages[-1]), ("B", stages[0])):
+            self._show_guide_slot_values(name, {key: getattr(stage, key) for key in self.GUIDE_SLOT_KEYS})
         self.guide_headers["A"].setChecked(True)
         self.guide_slot_choice.setCurrentIndex(self.guide_slot_choice.findData("A"))
 
@@ -2735,16 +2719,22 @@ class Window(QMainWindow):
         once a spot has passes from both."""
         return self.guide_slot
 
-    def update_pass_layers(self):
+    def update_staged_passes(self):
         # A material test uses the A/B controls and its own batch count.
         for key in QUICK_NUMBERS:
             _show_row(self.cut_form, self.blade[key], not self.tuning)
-        self.cut_form.setRowVisible(self.pass_layers_btn, not self.tuning)
-        layered = bool(self.pass_layers) and not self.tuning
-        self.cut_form.setRowVisible(self.pass_layers_note, layered)
-        if layered:
-            self.pass_layers_note.setText(actions.pass_layers_note(len(self.pass_layers) + 1,
-                                                                 self.blade["passes"].value()))
+        self.cut_form.setRowVisible(self.staged_passes_btn, not self.tuning)
+        staged = bool(self.pass_stages) and not self.tuning
+        stage_count = len(self.pass_stages) + 1 if staged else 1
+        self.staged_passes_btn.setText(actions.staged_passes_button_label(stage_count))
+        if bool(self.staged_passes_btn.property("active")) != staged:
+            self.staged_passes_btn.setProperty("active", staged)
+            self.staged_passes_btn.style().unpolish(self.staged_passes_btn)
+            self.staged_passes_btn.style().polish(self.staged_passes_btn)
+        self.cut_form.setRowVisible(self.staged_passes_note, staged)
+        if staged:
+            self.staged_passes_note.setText(actions.staged_passes_note(stage_count,
+                                                                      self.blade["passes"].value()))
 
     def rebuild(self):
         if self.loading:
@@ -2756,15 +2746,15 @@ class Window(QMainWindow):
         self.update_enabled_fields()
         self.correct_detected_depth()
         depth = self.blade["depth"]
-        if self.pass_layers and depth.isEnabled() and depth.value() >= 0 and self.blade["blade_diameter_mm"].value() > 0:
-            self.pass_layers = graphtec.layer_depths(self.pass_layers, depth.value())
+        if self.pass_stages and depth.isEnabled() and depth.value() >= 0 and self.blade["blade_diameter_mm"].value() > 0:
+            self.pass_stages = graphtec.stage_depths(self.pass_stages, depth.value())
         self.job = None
         problems = []
         title = "Layout checked"
         if self.bundle and self.artwork is None:
-            title = "Cut paths unavailable" if self.bundle_row_error else "Legacy cut file"
+            title = "Cut paths unavailable" if self.bundle_row_error else "Cut file missing"
             summary = (self.bundle_row_error or
-                       "Save the legacy cut file from Printed Sheet. A cut SVG is required for direct cutting.")
+                       "Save the cut SVG from Printed Sheet before cutting directly.")
         else:
             try:
                 options = self.job_options()
@@ -2805,7 +2795,7 @@ class Window(QMainWindow):
         if (self.pdf and not self.bundle and self.checked_marks is not None
                 and (self.checked_marks != marks or orientation_changed)):
             self.invalidate_measurement(clear_image=orientation_changed)
-            self.sheet_result.setText("Registration geometry changed. Measure the PDF again.")
+            self.sheet_result.setText("Registration settings changed. Check PDF Marks again.")
         self.set_summary_title(title)
         self.summary.setText(summary)
         diagnostics = ([f"{key}: {value}" for key, value in self.job.summary()] +
@@ -2919,7 +2909,7 @@ class Window(QMainWindow):
         self.tested_preset_row.setVisible(not self.tuning)
         self.preset_actions.setVisible(not self.tuning)
         self.guide_page.setVisible(self.tuning)
-        self.update_pass_layers()
+        self.update_staged_passes()
         # One column: the primary button is Send to Cutter, unless a step must
         # come first (an unchecked printed sheet, unsent Design changes); then
         # it names that step and takes you to it.
@@ -3059,7 +3049,7 @@ class Window(QMainWindow):
             self.message("Build the layout before exporting.")
             return
         plan = self.job
-        folder = QFileDialog.getExistingDirectory(self, "Export Templates", str(config.template_dir()))
+        folder = QFileDialog.getExistingDirectory(self, "Export Cut Templates", str(config.template_dir()))
         if folder:
             try:
                 job.write_templates(plan, self.job_name(plan), Path(folder))
@@ -3077,7 +3067,7 @@ class Window(QMainWindow):
             self.message("Build the layout before exporting.")
             return
         plan = self.job
-        path = self.choose_output("Save Verified Stream", self.job_name(plan) + ".bin")
+        path = self.choose_output("Save Cutter Commands", self.job_name(plan) + ".bin")
         if path:
             try:
                 path.write_bytes(plan.stream)
@@ -3143,8 +3133,8 @@ class Window(QMainWindow):
     def clear_printed_sheet(self):
         self.pdf = self.bundle_row_error = None
         self.invalidate_measurement(clear_image=True)
-        self.sheet_file.setText("Open the PDF you printed.")
-        self.sheet_result.setText("Not measured")
+        self.sheet_file.setText("No print file open.")
+        self.sheet_result.setText("Not checked")
         with self.editing():
             self.sheet_page_number.setRange(1, 999)
             self.sheet_page_number.setValue(1)
@@ -3715,7 +3705,7 @@ class Window(QMainWindow):
                 config.set_presets_tested(conf.untested_presets, True)
                 self.update_material_details()
 
-            confirm_kwargs["checkbox_label"] = "I have tested these settings on this stock (don’t warn again)"
+            confirm_kwargs["checkbox_label"] = "Mark these settings as tested on this stock"
             confirm_kwargs["on_checked"] = mark_tested
         if self.confirm(conf.title, conf.summary, **confirm_kwargs):
             self.start_send(plan, connection, scan_only=scan_only)
@@ -3833,7 +3823,7 @@ class Window(QMainWindow):
                 on_registration_failure(error)
             elif error is None and on_success:
                 on_success()
-            self.message(str(error) if error else f"{success} {sent:,} bytes.")
+            self.message(str(error) if error else success)
 
         self.tasks.run(work, done)
 
@@ -3875,9 +3865,9 @@ class Window(QMainWindow):
         self.guide_confirm_pass.setVisible(state.can_confirm_pass)
         self.guide_confirm_pass.setEnabled(not self.settings_locked() and state.can_confirm_pass)
         if state.trial and state.trial.passes > 1:
-            self.guide_confirm_pass.setText(f"Batch Finished — Count {state.trial.passes}")
+            self.guide_confirm_pass.setText(f"Count {state.trial.passes} Passes")
         else:
-            self.guide_confirm_pass.setText("Pass Finished — Count It")
+            self.guide_confirm_pass.setText("Count Pass")
         self.guide_registration.setEnabled(not self.settings_locked() and not (state.spots or state.sheet_exported))
         self.guide_marked_sheet.setEnabled(not self.settings_locked() and state.registered)
         guide_options = self.job_options(holder_profiles=False) if state.completed and state.trial else {}
@@ -4010,7 +4000,7 @@ class Window(QMainWindow):
             self.message("Select the tested cutter and tool holder first.")
             return
         self.set_blade_settings(settings)
-        staged = f" in {len(self.pass_layers) + 1} layers" if self.pass_layers else ""
+        staged = f" in {len(self.pass_stages) + 1} stages" if self.pass_stages else ""
         self.message(f"Applied the tested settings with {settings.passes} "
                      f"{'pass' if settings.passes == 1 else 'passes'}{staged}.")
         self.offer_tested_preset(settings, device.name)
@@ -4018,7 +4008,7 @@ class Window(QMainWindow):
     def offer_tested_preset(self, settings, cutter):
         dialog = QInputDialog(self)
         dialog.setWindowTitle("Save Material Preset?")
-        dialog.setLabelText("Enter the material name to save the tested settings for future cuts.")
+        dialog.setLabelText("Material name for the saved preset:")
         dialog.setOkButtonText("Save Preset")
         dialog.setCancelButtonText("Use Without Saving")
         while dialog.exec():
@@ -4513,7 +4503,7 @@ class Window(QMainWindow):
                 try:
                     launch(self.update_setup)
                 except OSError as error:
-                    self.message(f"Couldn’t open Setup. {error}")
+                    self.message(f"Could not open Setup. {error}")
                     event.ignore()
                     return
             super().closeEvent(event)

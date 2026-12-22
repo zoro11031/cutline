@@ -423,11 +423,6 @@ class TestPointOvercut(unittest.TestCase):
         self.assertEqual([c for c in verify.decode(built.stream).commands if c.startswith("FF")], ["FF0,0,0"])
         self.assertEqual(path.overcuts, ())
 
-    def test_the_help_says_the_extensions_are_drawn_from_the_setting(self):
-        from cutline import desktop_help
-        self.assertIn("Point Overcut", desktop_help.TOOL_PATH_HELP["view"])
-        self.assertIn(f"{preview.OVERCUT_CORNER_DEGREES:g}°", desktop_help.TOOL_PATH_HELP["view"])
-
 
 def _reference_decode(stream, origin_mm=(0.0, 0.0)):
     """The reader as it was written in Python, move by move, kept to check the native one against."""

@@ -151,8 +151,8 @@ def refresh_reads(connection, verified):
     report it answers is "Connection is busy" about every 30 s with no job
     running (Cameo 5 Alpha, Bluetooth LE, Windows, 2026-12-12).
 
-    So a verified LE cutter is not noticed going away by the timer, nor by Scan
-    or Refresh Cutters, which end in the same refresh. Check Status and choosing
+    A verified LE cutter is not noticed going away by the timer, Scan, or
+    Refresh Cutters, which end in the same refresh. Check Status and choosing
     the cutter read it, and every send reads its status first.
     """
     return connection != verified or connection[0] in HELD_MODES

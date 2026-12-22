@@ -146,8 +146,15 @@ pub fn extract_segments_in_place(
         pixels.clear();
         stack.push(start);
 
+        let mut oversized = false;
         while let Some(index) = stack.pop() {
-            pixels.push(index);
+            if !oversized {
+                if pixels.len() >= MAX_COMPONENT_PIXELS {
+                    oversized = true;
+                } else {
+                    pixels.push(index);
+                }
+            }
             let x = index % width;
             let y = index / width;
             if x + 1 < width {
@@ -178,11 +185,11 @@ pub fn extract_segments_in_place(
                     stack.push(other);
                 }
             }
-            if pixels.len() > MAX_COMPONENT_PIXELS {
-                break;
-            }
         }
 
+        if oversized {
+            continue;
+        }
         let count = pixels.len();
         if !(MIN_COMPONENT_PIXELS..=MAX_COMPONENT_PIXELS).contains(&count) {
             continue;
@@ -782,6 +789,28 @@ mod tests {
         assert!((seg.ay - 11.5).abs() < 1e-6);
         assert!((seg.by - 11.5).abs() < 1e-6);
         assert!((seg.width - 3.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn oversized_component_is_fully_cleared_without_emitting_slivers() {
+        let w = 250;
+        let h = 260;
+        let mut mask = vec![0_u8; w * h];
+        // Solid 250x245 block (61,250 pixels > MAX_COMPONENT_PIXELS = 60,000).
+        for y in 0..245 {
+            for x in 0..250 {
+                mask[y * w + x] = 255;
+            }
+        }
+        // Thin bar attached to the bottom-right corner of the oversized block.
+        for y in 245..247 {
+            for x in 200..250 {
+                mask[y * w + x] = 255;
+            }
+        }
+        let segs = extract_segments_in_place(&mut mask, w, h).unwrap();
+        assert!(segs.is_empty());
+        assert!(mask.iter().all(|&v| v == 0));
     }
 
     #[test]

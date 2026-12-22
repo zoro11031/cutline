@@ -37,10 +37,12 @@ Silhouette Card Maker is credited for its layouts and guides.
   bundled `condition.csv` only with a complete snapshot from a named Studio
   release. Imported user copies take priority. Vendor presets must still
   match the snapshot.
-- Lighter first passes do not need a separate depth option. Changing depth
-  between light first passes and full passes is not meaningful; set depth for
-  the paper and adjust force and speed as needed. This fork's Pass layers do
-  keep a depth for each layer: do not remove it on the strength of this rule.
+- Staged Passes allows an ordered sequence of stages (`Stage 1`, `Stage 2`,
+  ...) with independent force, speed, and pass count. Per-stage AutoBlade
+  depth is gated behind `"Allow different blade depths (advanced)"` (off by
+  default) and warns that changing depth between passes is rarely needed and
+  not yet hardware-verified. Set depth for the stock and adjust force and
+  speed first.
 
 ## Geometry and desktop
 

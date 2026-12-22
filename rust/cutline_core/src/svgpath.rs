@@ -127,6 +127,12 @@ fn vector_norm(vec: &mut [f64], max: f64, found_nan: bool) -> f64 {
         }
         return f64::MIN_POSITIVE * vector_norm(vec, max / f64::MIN_POSITIVE, found_nan);
     }
+    if max_e >= 1023 {
+        for v in vec.iter_mut() {
+            *v *= 0.25;
+        }
+        return 4.0 * vector_norm(vec, max * 0.25, found_nan);
+    }
     // 2^-max_e is exact: -max_e is in -1023..=1023.
     let scale = f64::from_bits(((1023 - max_e) as u64) << 52);
     let mut csum = 1.0_f64;
@@ -832,6 +838,13 @@ mod tests {
     #[test]
     fn neumaier_sum_matches_python_example() {
         assert_eq!(py_sum(&[0.1, 0.2, 0.3]), 0.6);
+    }
+
+    #[test]
+    fn large_span_subpath_is_kept() {
+        let subs = parse_path_d(b"M0 0 L5e307 0", 0.1).unwrap();
+        assert_eq!(subs.len(), 1);
+        assert_eq!(subs[0].pts, vec![(0.0, 0.0), (5e307, 0.0)]);
     }
 }
 

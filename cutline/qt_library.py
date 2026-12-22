@@ -118,7 +118,7 @@ class LibraryDialog(QDialog):
         self.category.setAccessibleName("Category")
         self.category.currentIndexChanged.connect(self.refresh)
         self.recycled = QCheckBox("Recycle Bin")
-        self.recycled.setToolTip("Designs deleted from the library, until the bin is emptied.")
+        self.recycled.setToolTip("Deleted designs kept until the bin is emptied.")
         self.recycled.toggled.connect(self.refresh)
         filters.addWidget(self.search, 1)
         filters.addWidget(self.category)
@@ -141,18 +141,18 @@ class LibraryDialog(QDialog):
 
         actions = QHBoxLayout()
         self.insert_button = self.button(actions, "Insert", self.insert, "Add the design to the page.")
-        self.open_button = self.button(actions, "Open", self.open, "Open the design in place of this one.")
+        self.open_button = self.button(actions, "Open", self.open, "Replace the open design with this one.")
         self.delete_button = self.button(actions, "Delete", self.delete, "Move the design to the Recycle Bin.")
         self.restore_button = self.button(actions, "Restore", self.restore, "Move the design back to the library.")
         self.empty_bin_button = self.button(actions, "Empty Recycle Bin", self.empty_bin,
-                                            "Delete everything in the Recycle Bin for good.")
+                                            "Permanently delete everything in the Recycle Bin.")
         actions.addStretch(1)
         layout.addLayout(actions)
         more = QHBoxLayout()
         self.save_button = self.button(more, "Save Selection to Library…", self.save_selection,
                                        "Keep the selected objects in the library.")
-        self.button(more, "Back Up…", self.export, "Save the whole library as one archive.")
-        self.button(more, "Restore Backup…", self.import_archive, "Add the designs from a library archive.")
+        self.button(more, "Back Up…", self.export, "Save the library as a zip archive.")
+        self.button(more, "Restore Backup…", self.import_archive, "Add designs from a library archive.")
         more.addStretch(1)
         self.button(more, "Close", self.accept, "")
         layout.addLayout(more)
@@ -186,7 +186,9 @@ class LibraryDialog(QDialog):
         for entry in shown:
             item = QListWidgetItem(thumbnail_icon(entry), describe(entry))
             item.setData(Qt.ItemDataRole.UserRole, entry)
-            item.setToolTip(str(entry.file_path))
+            tags = ", ".join(entry.tags)
+            tip = f"{entry.category} · {tags}" if tags else entry.category
+            item.setToolTip(tip)
             self.entries.addItem(item)
         if shown:
             self.empty.setText("")
@@ -271,10 +273,15 @@ class LibraryDialog(QDialog):
 
     def empty_bin(self):
         count = self.entries.count()
-        answer = QMessageBox.question(
-            self, "Empty Recycle Bin?", f"Delete {count} design{'s' if count != 1 else ''} for good?",
-            QMessageBox.StandardButton.Discard | QMessageBox.StandardButton.Cancel, QMessageBox.StandardButton.Cancel)
-        if answer == QMessageBox.StandardButton.Discard:
+        dialog = QMessageBox(self)
+        dialog.setIcon(QMessageBox.Icon.Question)
+        dialog.setWindowTitle("Empty Recycle Bin?")
+        dialog.setText(f"Permanently delete {count} design{'s' if count != 1 else ''}?")
+        delete_button = dialog.addButton("Delete", QMessageBox.ButtonRole.DestructiveRole)
+        cancel_button = dialog.addButton(QMessageBox.StandardButton.Cancel)
+        dialog.setDefaultButton(cancel_button)
+        dialog.exec()
+        if dialog.clickedButton() is delete_button:
             try:
                 library.empty_recycle_bin(self.directory)
             except OSError as error:
@@ -290,7 +297,7 @@ class LibraryDialog(QDialog):
         name, ok = QInputDialog.getText(self, "Save to Library", "Name")
         if not ok or not name.strip():
             return
-        tags, ok = QInputDialog.getText(self, "Save to Library", "Tags, separated by commas (optional)")
+        tags, ok = QInputDialog.getText(self, "Save to Library", "Tags (comma-separated, optional)")
         if not ok:
             return
         chosen = self.category.currentText()
@@ -315,7 +322,7 @@ class LibraryDialog(QDialog):
             except (OSError, ValueError) as error:
                 self.report(str(error), level="warning")
                 return
-            self.report(f"Saved the library to {Path(value).name}.")
+            self.report(f"Saved library backup to {Path(value).name}.")
 
     def import_archive(self):
         value, _ = QFileDialog.getOpenFileName(self, "Restore Library Backup", "", "Zip archives (*.zip)")

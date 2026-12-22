@@ -215,25 +215,25 @@ def common_layout_args(p, bundles=False):
                         "for more than one")
 
 
-def _pass_layer(value):
+def _pass_stage(value):
     fields = value.split(",")
     if len(fields) not in (3, 4):
         raise argparse.ArgumentTypeError("expected FORCE,SPEED,DEPTH[,PASSES]")
     try:
         force, speed, depth, *passes = map(int, fields)
-        return graphtec.PassLayer(force, speed, None if depth == -1 else depth, *passes)
+        return graphtec.PassStage(force, speed, None if depth == -1 else depth, *passes)
     except ValueError as exc:
         raise argparse.ArgumentTypeError(str(exc)) from exc
 
 
-def _pass_layer_settings(args):
-    layers = args.pass_layer
+def _pass_stage_settings(args):
+    stages = args.pass_stage
     for key in ("force", "speed", "depth", "passes", "light_force", "light_speed", "light_depth", "light_passes"):
         if getattr(args, key) is not None:
             raise ValueError(f"cannot be combined with --{key.replace('_', '-')}")
-    if len({layer.depth is None for layer in layers}) > 1:
-        raise ValueError("use -1 for every depth or specify an AutoBlade depth for every layer")
-    return graphtec.CutSettings().with_layers(layers)
+    if len({stage.depth is None for stage in stages}) > 1:
+        raise ValueError("use -1 for every depth or specify an AutoBlade depth for every stage")
+    return graphtec.CutSettings().with_stages(stages)
 
 
 def common_cut_args(p, **media):
@@ -243,11 +243,11 @@ def common_cut_args(p, **media):
     p.add_argument("--speed", type=int, default=None)
     p.add_argument("--passes", type=int, default=None)
 
-    p.add_argument("--depth", type=int, choices=range(-1, 11), help="AutoBlade depth 0–10; -1 leaves it unset")
-    p.add_argument("--pass-layer", type=_pass_layer, action="append", metavar="FORCE,SPEED,DEPTH[,PASSES]",
-                   help="repeat for every layer in cut order, including the last; one pass per layer by default, "
-                        f"{graphtec.MAX_PASSES} passes total at most. Use depth 0–10, or -1 on every layer "
-                        "for a manual blade. Replaces --force, --speed, --depth, --passes and --light-*.")
+    p.add_argument("--depth", type=int, choices=range(-1, 11), help="AutoBlade depth 0-10; -1 leaves it unset")
+    p.add_argument("--pass-stage", type=_pass_stage, action="append", metavar="FORCE,SPEED,DEPTH[,PASSES]",
+                   help="repeat for every stage in cut order, including the last; one pass per stage by default, "
+                        f"{graphtec.MAX_PASSES} passes total at most. Use depth 0-10, or -1 on every stage "
+                        "for a manual blade. Replaces --force, --speed, --depth, --passes, and --light-*.")
     advanced_cut_args(p)
     media_handling_args(p, **media)
 
@@ -307,8 +307,7 @@ def advanced_cut_args(p):
     p.add_argument("--light-force", type=int, metavar="F", help="force for the light first passes")
     p.add_argument("--light-speed", type=int, metavar="S", help="speed for the light first passes")
     p.add_argument("--light-depth", type=int, choices=range(0, 11), metavar="D",
-                   help="AutoBlade depth 0–10 for the light first passes; sent only when the full passes have a depth, "
-                        "from --depth or the preset")
+                   help="AutoBlade depth 0-10 for the light first passes (used only with an AutoBlade depth on the full passes)")
 
 
 def advanced_settings(args):
@@ -319,12 +318,12 @@ def advanced_settings(args):
                 "delicate_media", "track_enhancing", "light_passes", "light_force", "light_speed", "light_depth")
                if getattr(args, key, None) is not None}
     # An explicit pass schedule replaces the preset's, including legacy light passes.
-    if getattr(args, "pass_layer", None):
-        settings = _pass_layer_settings(args)
+    if getattr(args, "pass_stage", None):
+        settings = _pass_stage_settings(args)
         options.update(force=settings.force, speed=settings.speed, depth=settings.depth, passes=settings.passes,
-                       pass_layers=settings.pass_layers, light_passes=0)
+                       pass_stages=settings.pass_stages, light_passes=0)
     elif "light_passes" in options:
-        options["pass_layers"] = ()
+        options["pass_stages"] = ()
     if options.get("acceleration") == -1:
         options["acceleration"] = None
     return options
@@ -1592,6 +1591,46 @@ def cmd_export(args):
     return 0
 
 
+def cmd_tile(args):
+    """Split a design into tiled millimeter SVGs with overlap guides and marks."""
+    from . import importer, tiling
+
+    spec = tiling.TileSpec(
+        tile_width_mm=args.tile_width,
+        tile_height_mm=args.tile_height,
+        overlap_mm=args.overlap,
+        mark_arm_mm=args.mark_arm,
+    )
+    try:
+        tiling._validate_spec(spec)
+    except ValueError as exc:
+        fail(str(exc))
+
+    try:
+        im = importer.load(args.design)
+    except (importer.ImportError_, OSError) as exc:
+        fail(str(exc))
+
+    try:
+        pages = tiling.tile_paths(im.paths, spec)
+    except ValueError as exc:
+        fail(str(exc))
+
+    out_dir = pathlib.Path(args.out_dir)
+    try:
+        out_dir.mkdir(parents=True, exist_ok=True)
+        pad = max(2, len(str(len(pages))))
+        for idx, page in enumerate(pages, start=1):
+            tiling.tile_to_svg(page, out_dir / f"tile-{idx:0{pad}d}.svg")
+    except OSError as exc:
+        fail(str(exc))
+
+    cols = (max(p.col for p in pages) + 1) if pages else 0
+    rows = (max(p.row for p in pages) + 1) if pages else 0
+    say(f"Wrote {len(pages)} tile(s) ({cols} x {rows} grid) to {out_dir}")
+    return 0
+
+
 def cmd_library(args):
     from . import library, editor_model
     action = getattr(args, "lib_action", None) or "list"
@@ -1884,6 +1923,19 @@ def main(argv=None):
                     help="whether cuts are compensated for the kerf")
     ex.set_defaults(func=cmd_export)
 
+    tl = sub.add_parser("tile", help="split a design into tiled millimeter SVGs")
+    tl.add_argument("design", help="the design file to tile")
+    tl.add_argument("out_dir", help="directory to write tile-01.svg, ... into")
+    tl.add_argument("--tile-width", type=float, required=True, metavar="MM",
+                    help="tile width in millimeters")
+    tl.add_argument("--tile-height", type=float, required=True, metavar="MM",
+                    help="tile height in millimeters")
+    tl.add_argument("--overlap", type=float, default=0.0, metavar="MM",
+                    help="overlap between adjacent tiles in millimeters (default: 0)")
+    tl.add_argument("--mark-arm", type=float, default=5.0, metavar="MM",
+                    help="registration corner-bracket arm length in millimeters (default: 5)")
+    tl.set_defaults(func=cmd_tile)
+
     ma = sub.add_parser("materials",
                         help="Silhouette's own material settings, read from "
                              "a Studio installation")
@@ -1969,11 +2021,11 @@ def main(argv=None):
     lib.set_defaults(func=cmd_library)
 
     args = p.parse_args(argv)
-    if getattr(args, "pass_layer", None):
+    if getattr(args, "pass_stage", None):
         try:
-            _pass_layer_settings(args)  # reject conflicting options before opening a cutter connection
+            _pass_stage_settings(args)  # reject conflicting options before opening a cutter connection
         except ValueError as exc:
-            p.error(f"--pass-layer: {exc}")
+            p.error(f"--pass-stage: {exc}")
     debug_log.configure(debug=args.debug, log_file=args.log_file, to_stderr=args.debug)
     try:
         _native.require()

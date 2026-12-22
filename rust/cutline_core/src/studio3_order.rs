@@ -24,6 +24,9 @@ pub fn py_hypot(a: f64, b: f64) -> f64 {
         return a.hypot(b);
     }
     let e = ((max.to_bits() >> 52) & 0x7ff) as i32 - 1022; // frexp exponent
+    if e >= 1023 {
+        return 4.0 * py_hypot(a * 0.25, b * 0.25);
+    }
     let scale = f64::from_bits(((1023 - e) as u64) << 52); // ldexp(1.0, -e)
     let mut csum = 1.0_f64;
     let mut frac1 = 0.0_f64;
@@ -192,6 +195,9 @@ pub unsafe extern "C" fn cutline_core_studio3_encloses(
             return STATUS_INVALID_INPUT;
         }
         let total = pstart[n];
+        if total > isize::MAX as usize / std::mem::size_of::<f64>() {
+            return STATUS_OVERFLOW;
+        }
         if total > 0 && (xs.is_null() || ys.is_null()) {
             return STATUS_NULL_PTR;
         }
@@ -285,17 +291,26 @@ impl Walk<'_> {
     fn reach(&self, i: usize, px: f64, py: f64, w: f64) -> (f64, i32) {
         let r = self.verts(i);
         if self.closed[i] != 0 {
-            let mut best: Option<(f64, i64, i64, usize)> = None;
+            let mut best: Option<(f64, std::cmp::Reverse<i64>, i64, usize)> = None;
+            let cw = self.cw[i];
             for v in r.clone() {
                 let c = py_hypot(self.xs[v] - px, w * (self.ys[v] - py));
-                let kx = if self.cw[i] { -self.cux[v] } else { self.cux[v] };
-                let key = (c, -self.cuy[v], kx, v);
+                let cx = self.cux[v];
+                let cy = std::cmp::Reverse(self.cuy[v]);
                 let better = match best {
                     None => true,
-                    Some(b) => (key.0, key.1, key.2) < (b.0, b.1, b.2),
+                    Some(b) => {
+                        if (c, cy) != (b.0, b.1) {
+                            (c, cy) < (b.0, b.1)
+                        } else if cw {
+                            std::cmp::Reverse(cx) < std::cmp::Reverse(b.2)
+                        } else {
+                            cx < b.2
+                        }
+                    }
                 };
                 if better {
-                    best = Some(key);
+                    best = Some((c, cy, cx, v));
                 }
             }
             let v = best.unwrap().3;
@@ -372,31 +387,43 @@ pub unsafe extern "C" fn cutline_core_studio3_walk(
             return STATUS_OVERFLOW;
         }
         let vstart = slice::from_raw_parts(vstart, n + 1);
-        let total = vstart[n];
         let waits_off = slice::from_raw_parts(waits_off, n + 1);
         let loose_off = slice::from_raw_parts(loose_off, n + 1);
-        if vstart[0] != 0 || waits_off[0] != 0 || loose_off[0] != 0 || waits_off.windows(2).any(|w| w[1] < w[0])
+        if vstart[0] != 0
+            || waits_off[0] != 0
+            || loose_off[0] != 0
+            || vstart.windows(2).any(|w| w[1] <= w[0])
+            || waits_off.windows(2).any(|w| w[1] < w[0])
             || loose_off.windows(2).any(|w| w[1] < w[0])
         {
             return STATUS_INVALID_INPUT;
         }
-        if (waits_off[n] > 0 && waits.is_null()) || (loose_off[n] > 0 && loose.is_null()) {
+        let total = vstart[n];
+        let waits_len = waits_off[n];
+        let loose_len = loose_off[n];
+        if total > isize::MAX as usize / std::mem::size_of::<f64>()
+            || waits_len > isize::MAX as usize / std::mem::size_of::<u32>()
+            || loose_len > isize::MAX as usize / std::mem::size_of::<u32>()
+        {
+            return STATUS_OVERFLOW;
+        }
+        if (waits_len > 0 && waits.is_null()) || (loose_len > 0 && loose.is_null()) {
             return STATUS_NULL_PTR;
         }
         let closed = slice::from_raw_parts(closed, n);
         let xs = slice::from_raw_parts(xs, total);
         let ys = slice::from_raw_parts(ys, total);
-        let waits = if waits_off[n] > 0 { slice::from_raw_parts(waits, waits_off[n]) } else { &[] };
-        let loose = if loose_off[n] > 0 { slice::from_raw_parts(loose, loose_off[n]) } else { &[] };
+        let waits = if waits_len > 0 { slice::from_raw_parts(waits, waits_len) } else { &[] };
+        let loose = if loose_len > 0 { slice::from_raw_parts(loose, loose_len) } else { &[] };
         let out_index = slice::from_raw_parts_mut(out_index, n);
         let out_start = slice::from_raw_parts_mut(out_start, n);
         if xs.iter().chain(ys.iter()).any(|v| !v.is_finite()) {
             return STATUS_NON_FINITE;
         }
-        if vstart.windows(2).any(|w| w[1] <= w[0]) {
+        if waits.iter().chain(loose.iter()).any(|&j| j as usize >= n) {
             return STATUS_INVALID_INPUT;
         }
-        if waits.iter().chain(loose.iter()).any(|&j| j as usize >= n) {
+        if (0..n).any(|i| loose[loose_off[i]..loose_off[i + 1]].iter().any(|&j| j as usize == i)) {
             return STATUS_INVALID_INPUT;
         }
 
@@ -529,5 +556,121 @@ mod tests {
         };
         assert_eq!(status, STATUS_OK);
         assert_eq!(idx, [1, 0]);
+    }
+
+    #[test]
+    fn hypot_handles_large_finite_exponents() {
+        let h = py_hypot(5e307, 1e308);
+        assert!(h.is_finite(), "expected finite hypot, got {h}");
+        assert!((h - 5e307_f64.hypot(1e308)).abs() / h < 1e-15);
+        assert_eq!(py_hypot(f64::MAX, 0.0), f64::MAX);
+    }
+
+    #[test]
+    fn walk_rejects_self_reference_in_loose() {
+        let closed = [1u8, 1];
+        let vstart = [0usize, 4, 8];
+        let xs = [0.0, 10.0, 10.0, 0.0, 20.0, 30.0, 30.0, 20.0];
+        let ys = [0.0, 0.0, 10.0, 10.0, 0.0, 0.0, 10.0, 10.0];
+        let waits_off = [0usize, 0, 0];
+        let loose_off = [0usize, 1, 1];
+        let loose = [0u32];
+        let (mut idx, mut st) = ([0u32; 2], [0i32; 2]);
+        let status = unsafe {
+            cutline_core_studio3_walk(
+                2,
+                closed.as_ptr(),
+                vstart.as_ptr(),
+                xs.as_ptr(),
+                ys.as_ptr(),
+                waits_off.as_ptr(),
+                std::ptr::null(),
+                loose_off.as_ptr(),
+                loose.as_ptr(),
+                idx.as_mut_ptr(),
+                st.as_mut_ptr(),
+            )
+        };
+        assert_eq!(status, STATUS_INVALID_INPUT);
+    }
+
+    #[test]
+    fn encloses_and_walk_validate_offsets_and_overflow() {
+        let mut out = [0u8; 1];
+        let outer = [0u32];
+        let inner = [0u32];
+        let bad_pstart = [0usize, usize::MAX];
+        let status = unsafe {
+            cutline_core_studio3_encloses(
+                1,
+                bad_pstart.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                1,
+                outer.as_ptr(),
+                inner.as_ptr(),
+                out.as_mut_ptr(),
+            )
+        };
+        assert_eq!(status, STATUS_OVERFLOW);
+
+        let closed = [1u8, 1];
+        let non_mono_vstart = [0usize, 5, 3];
+        let off = [0usize, 0, 0];
+        let xs = [0.0; 5];
+        let ys = [0.0; 5];
+        let (mut idx, mut st) = ([0u32; 2], [0i32; 2]);
+        let status = unsafe {
+            cutline_core_studio3_walk(
+                2,
+                closed.as_ptr(),
+                non_mono_vstart.as_ptr(),
+                xs.as_ptr(),
+                ys.as_ptr(),
+                off.as_ptr(),
+                std::ptr::null(),
+                off.as_ptr(),
+                std::ptr::null(),
+                idx.as_mut_ptr(),
+                st.as_mut_ptr(),
+            )
+        };
+        assert_eq!(status, STATUS_INVALID_INPUT);
+
+        let overflow_vstart = [0usize, usize::MAX / 4, usize::MAX / 2];
+        let status = unsafe {
+            cutline_core_studio3_walk(
+                2,
+                closed.as_ptr(),
+                overflow_vstart.as_ptr(),
+                xs.as_ptr(),
+                ys.as_ptr(),
+                off.as_ptr(),
+                std::ptr::null(),
+                off.as_ptr(),
+                std::ptr::null(),
+                idx.as_mut_ptr(),
+                st.as_mut_ptr(),
+            )
+        };
+        assert_eq!(status, STATUS_OVERFLOW);
+    }
+
+    #[test]
+    fn reach_handles_i64_min_without_overflow() {
+        let w = Walk {
+            closed: &[1],
+            vstart: &[0, 2],
+            xs: &[0.0, 0.0],
+            ys: &[0.0, 0.0],
+            cux: vec![i64::MIN, 0],
+            cuy: vec![i64::MIN, i64::MIN],
+            cw: vec![true],
+            bbox: vec![[0.0, 0.0, 0.0, 0.0]],
+        };
+        let (cost, start) = w.reach(0, 0.0, 0.0, START_WEIGHT);
+        assert_eq!(cost, 0.0);
+        // cw=true prefers larger x (0 > i64::MIN), so vertex index 1.
+        assert_eq!(start, 1);
     }
 }

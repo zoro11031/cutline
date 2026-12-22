@@ -52,7 +52,7 @@ from .desktop_help import (BLADE_VALUE_TEXT, CALIBRATE, CONTROL_HELP, CUT_PROBLE
                            DIAL_IN, GLOSSARY_TITLE, MACHINE_CALIBRATION, OPEN_SHEET, QUIT_BUSY, REGISTRATION_PROBLEM,
                            TOOL_PATH_HELP, WEED_VISIBILITY_HELP, AFTER_CUTTING, GROUP_HELP, CONNECTION_HELP)
 from .desktop_help import COLORBLIND_HELP, TEXT_SIZE_HELP, TEXT_SIZE_NAME  # noqa: E402
-from .editor_canvas import DesignCanvas, draw_feed_arrow, draw_icon  # noqa: E402
+from .editor_canvas import DesignCanvas, draw_feed_arrow, draw_icon, draw_mat_ticks  # noqa: E402
 from .gtk_controls import (choose_inkscape_page, disclosure, menu_item, protect_settings_wheel, save_file,  # noqa: E402
                            wrapping_row)
 from .holder_settings import HolderSettings, KerfState, for_holder  # noqa: E402
@@ -256,6 +256,12 @@ notebook.scc-dock-tabs > stack { background-color: @cutline_panel; }
 .scc-send-step:checked {
     border-bottom: 2px solid @cutline_accent;
     background: alpha(@cutline_accent, 0.08);
+}
+button.staged-passes-active {
+    background-image: none;
+    background-color: alpha(@cutline_accent, 0.14);
+    border-color: @cutline_accent;
+    font-weight: 600;
 }
 """
 
@@ -1090,6 +1096,7 @@ class Preview(Gtk.DrawingArea):
             cr.set_line_width(hair)
             cr.rectangle(0, 0, W, H)
             cr.stroke()
+            draw_mat_ticks(cr, W, H, (0.6, 0.6, 0.62, 1.0), (0.6, 0.6, 0.62, 140 / 255), hair=hair)
         if not mat:
             self.draw_orientation(cr, W, scale)
         if j is None:
@@ -1972,7 +1979,7 @@ class Window(Adw.ApplicationWindow):
         # the job's pass count, staging and its own force, speed and depth step aside.
         for field in ("force", "speed", "passes", "depth"):
             self.send_rows[field].set_visible(not self.tuning)
-        self.r_pass_layers.set_visible(not self.tuning)
+        self.r_staged_passes.set_visible(not self.tuning)
         self.stack.set_step_bar_visible(not self.tuning)
         if self.tuning:
             self.send_cutter_group.set_visible(not bool(self._connection()[1]))
@@ -2372,9 +2379,9 @@ class Window(Adw.ApplicationWindow):
                 for key, field in (("force", self.r_force), ("speed", self.r_speed), ("depth", self.r_depth))}
 
     def start_guide_slots(self):
-        """Start A from the final layer and B from the first, with A open."""
+        """Start A from the final stage and B from the first, with A open."""
         main = self._blade_slot_values()
-        first = self.current_holder_profile()[1].layers()[0]
+        first = self.current_holder_profile()[1].stages()[0]
         self._show_guide_slot_values("A", main)
         self._show_guide_slot_values("B", dict(force=first.force, speed=first.speed, depth=first.depth))
         self.guide_headers["A"].set_expanded(True)
@@ -2583,7 +2590,7 @@ class Window(Adw.ApplicationWindow):
         page.add(g)
 
         self.sheet_result_group = g2 = Adw.PreferencesGroup(title="PDF registration check")
-        self.sheet_result = Adw.ActionRow(title="Not measured", subtitle="")
+        self.sheet_result = Adw.ActionRow(title="Not checked", subtitle="")
         self.sheet_result.set_subtitle_lines(0)
         g2.add(self.sheet_result)
         self.scan_result = Adw.ActionRow(title="Last cutter scan")
@@ -2697,7 +2704,6 @@ class Window(Adw.ApplicationWindow):
         self.r_auto = _switch("Find marks automatically", True)
         g.add(self.r_register)
         g.add(self.r_auto)
-        # Where the scan starts, kept in the settings file (one pair, whichever cutter): every job reads it there.
         scan_right, scan_down = config.scan_offset()
         self.r_scan_right = _spin(SCAN_OFFSET_NAMES["right"], *graphtec.SCAN_OFFSET_MM, scan_right, 0.5, 2)
         self.r_scan_down = _spin(SCAN_OFFSET_NAMES["down"], *graphtec.SCAN_OFFSET_MM, scan_down, 0.5, 2)
@@ -2705,8 +2711,7 @@ class Window(Adw.ApplicationWindow):
             row.set_tooltip_text(SCAN_OFFSET_HELP[key])
             row.connect("notify::value", self.on_scan_offset_changed)
             g.add(row)
-        # Where a cut that scans no marks is put, kept the same way. Always shown: with the scan on they
-        # still move the test cuts and the calibration distance lines.
+        # Shown while scanning is on too: test cuts and calibration distance lines still use them.
         self.start_shift_rows = {}
         for key, saved, span in zip(("right", "down", "min_y"), self._saved_start_shift(),
                                     (graphtec.START_OFFSET_MM, graphtec.START_OFFSET_MM, graphtec.MIN_START_Y_MM)):
@@ -2832,11 +2837,11 @@ class Window(Adw.ApplicationWindow):
         guide.add(self.guide_status)
         self.guide_retry, self.guide_confirm_pass = self.guide_buttons(
             guide,
-            ("Didn’t Cut — Retry", self.on_guide_retry),
-            ("Pass Finished — Count It", self.on_guide_confirm_pass),
+            ("Retry Spot", self.on_guide_retry),
+            ("Count Pass", self.on_guide_confirm_pass),
         )
         self.guide_retry.set_tooltip_text("The blade did not cut this spot. Unlock it and try again.")
-        self.guide_confirm_pass.set_tooltip_text("The last pass finished cleanly. Add it to this spot’s pass count and continue.")
+        self.guide_confirm_pass.set_tooltip_text("Add the last pass to this spot's count and continue.")
         self.guide_recovery_row = self.guide_retry.get_parent()
         self.guide_recovery_row.set_visible(False)
         self.guide_slot_choice = _combo("Cut with", ["Cut Settings A", "Cut Settings B"])
@@ -2982,17 +2987,17 @@ class Window(Adw.ApplicationWindow):
             self.send_rows[field] = row
             if field == "passes":
                 slider.set_visible(False)
-        self.pass_layers = ()
-        self.pass_layers_button = Gtk.Button(label="Pass layers…", halign=Gtk.Align.START)
-        self.pass_layers_button.set_tooltip_text(CONTROL_HELP["pass_layers"])
-        self.pass_layers_button.connect("clicked", self.open_pass_layers)
-        self.pass_layers_note = Gtk.Label(xalign=0, wrap=True, visible=False, css_classes=["dim-label", "caption"])
-        layers = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6,
-                         margin_top=8, margin_bottom=8, margin_start=12, margin_end=12)
-        layers.append(self.pass_layers_button)
-        layers.append(self.pass_layers_note)
-        self.r_pass_layers = Adw.PreferencesRow(child=layers, activatable=False, selectable=False)
-        group.add(self.r_pass_layers)
+        self.pass_stages = ()
+        self.staged_passes_button = Gtk.Button(label="Staged Passes…", halign=Gtk.Align.START)
+        self.staged_passes_button.set_tooltip_text(CONTROL_HELP["staged_passes"])
+        self.staged_passes_button.connect("clicked", self.open_staged_passes)
+        self.staged_passes_note = Gtk.Label(xalign=0, wrap=True, visible=False, css_classes=["dim-label", "caption"])
+        stages_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6,
+                             margin_top=8, margin_bottom=8, margin_start=12, margin_end=12)
+        stages_box.append(self.staged_passes_button)
+        stages_box.append(self.staged_passes_note)
+        self.r_staged_passes = Adw.PreferencesRow(child=stages_box, activatable=False, selectable=False)
+        group.add(self.r_staged_passes)
         # As in Studio's Modify Settings: Line Segment Overcut beside the blade values.
         self.r_lift = Gtk.CheckButton(label="Line Segment Overcut")
         self.r_lift.connect("notify::active", self.on_changed)
@@ -3387,12 +3392,19 @@ class Window(Adw.ApplicationWindow):
         self.r_holder.set_sensitive(device.two_tools)
         self.r_depth.set_sensitive(device.autoblade and (not device.two_tools or self.r_holder.get_value() == 1)
                                    and not self.tool_selection.manual_depth)
-        self.pass_layers_note.set_visible(bool(self.pass_layers))
-        if self.pass_layers:
+        staged = bool(self.pass_stages)
+        stage_count = len(self.pass_stages) + 1 if staged else 1
+        self.staged_passes_button.set_label(actions.staged_passes_button_label(stage_count))
+        if staged:
+            self.staged_passes_button.add_css_class("staged-passes-active")
+        else:
+            self.staged_passes_button.remove_css_class("staged-passes-active")
+        self.staged_passes_note.set_visible(staged)
+        if staged:
             if self._sends_blade_depth():
-                self.pass_layers = graphtec.layer_depths(self.pass_layers, self.r_depth.get_value_as_int())
-            self.pass_layers_note.set_label(actions.pass_layers_note(
-                len(self.pass_layers) + 1, self.r_passes.get_value_as_int()))
+                self.pass_stages = graphtec.stage_depths(self.pass_stages, self.r_depth.get_value_as_int())
+            self.staged_passes_note.set_label(actions.staged_passes_note(
+                stage_count, self.r_passes.get_value_as_int()))
         self.r_acceleration.set_sensitive(device.detects_tools)
         self.r_lift.set_sensitive(device.cameo3_on)
         corner_capable = device.cameo3_on and self.r_diameter.get_value() > 0
@@ -3423,7 +3435,7 @@ class Window(Adw.ApplicationWindow):
                 self.preview.set_pdf()
             self.scan_result.set_visible(False)
             self.sheet_result.set_title('Registration settings changed')
-            self.sheet_result.set_subtitle('Measure the PDF again to compare the marks.')
+            self.sheet_result.set_subtitle('Check PDF Marks again.')
             self.update_send_actions()
 
     def _update_weed_controls(self):
@@ -3481,27 +3493,29 @@ class Window(Adw.ApplicationWindow):
         pieces.append(precision)
         return row, precision, slider
 
-    def open_pass_layers(self, *_args):
-        from .gtk_pass_layers import PassLayersDialog
-        dialog = PassLayersDialog(self.current_holder_profile()[1].layers(), self._apply_pass_layers)
+    def open_staged_passes(self, *_args):
+        from .gtk_staged_passes import StagedPassesDialog
+        dialog = StagedPassesDialog(self.current_holder_profile()[1].stages(), self._apply_staged_passes)
+        self._staged_passes_dialog = dialog
+        dialog.connect("closed", lambda *_: setattr(self, "_staged_passes_dialog", None))
         dialog.present(self)
         return dialog
 
-    def _apply_pass_layers(self, layers):
+    def _apply_staged_passes(self, stages):
         if self._job_locked or self._sending:
             return
         # A late tool detection can switch to Manual while the editor is open.
         if not self._sends_blade_depth():
-            layers = tuple(replace(layer, depth=None) for layer in layers)
+            stages = tuple(replace(stage, depth=None) for stage in stages)
         previous, self._suppress = self._suppress, True
         try:
-            self._load_pass_layers(graphtec.CutSettings().with_layers(layers))
+            self._load_pass_stages(graphtec.CutSettings().with_stages(stages))
         finally:
             self._suppress = previous
         self.on_changed()
 
     def _sends_blade_depth(self):
-        """Whether the final layer sends a blade depth: an AutoBlade in holder 1, with Blade depth off Manual.
+        """Whether the final stage sends a blade depth: an AutoBlade in holder 1, with Blade depth off Manual.
         Asked of the cutter and the values, not of a control's state, which a running job changes."""
         device = graphtec.device_by_name(self._text(self.r_cutter))
         return (device.autoblade and (not device.two_tools or self.r_holder.get_value() == 1)
@@ -3510,9 +3524,9 @@ class Window(Adw.ApplicationWindow):
 
     def _blade_options(self):
         acceleration = int(self.r_acceleration.get_value())
-        layers = self.pass_layers
+        stages = self.pass_stages
         if not self._sends_blade_depth():
-            layers = graphtec.layer_depths(layers, None)
+            stages = graphtec.stage_depths(stages, None)
         return dict(holder=int(self.r_holder.get_value()) if self.r_holder.get_sensitive() else 1,
                     acceleration=acceleration if acceleration >= 0 else None,
                     blade_diameter_mm=round(self.r_diameter.get_value(), 2),
@@ -3527,7 +3541,7 @@ class Window(Adw.ApplicationWindow):
                     interior_first=self.r_interiors.get_active(),
                     delicate_media=self.r_delicate.get_active(),
                     track_enhancing=self.r_track.get_active(),
-                    pass_layers=layers, light_passes=0, light_force=None, light_speed=None, light_depth=None)
+                    pass_stages=stages, light_passes=0, light_force=None, light_speed=None, light_depth=None)
 
     def current_holder_profile(self):
         preset = presets.get(self._text(self.r_preset), self._text(self.r_cutter))
@@ -3542,11 +3556,11 @@ class Window(Adw.ApplicationWindow):
         fresh = slot not in self.holder_state.drafts
         saved = None
         if slot != self.holder_state.active:
-            # The controls already name the new holder. Keep the old holder’s AutoBlade values.
+            # The controls already name the new holder. Keep the old holder's AutoBlade values.
             preset, settings = self.current_holder_profile()
             depth = int(self.r_depth.get_value())
             saved = self.holder_state.switch(slot, preset, replace(
-                settings, depth=depth if depth >= 0 else None, pass_layers=self.pass_layers))
+                settings, depth=depth if depth >= 0 else None, pass_stages=self.pass_stages))
         self._suppress = True
         try:
             if saved:
@@ -3565,16 +3579,16 @@ class Window(Adw.ApplicationWindow):
         finally:
             self._suppress = False
 
-    def _load_pass_layers(self, settings):
-        self.pass_layers = settings.layers()[:-1]
-        self.r_passes.set_range(1 + sum(layer.passes for layer in self.pass_layers), graphtec.MAX_PASSES)
+    def _load_pass_stages(self, settings):
+        self.pass_stages = settings.stages()[:-1]
+        self.r_passes.set_range(1 + sum(stage.passes for stage in self.pass_stages), graphtec.MAX_PASSES)
         self.r_force.set_value(settings.force)
         self.r_speed.set_value(settings.speed)
         self.r_passes.set_value(settings.passes)
         self.r_depth.set_value(-1 if settings.depth is None else settings.depth)
 
     def _load_blade_settings(self, settings):
-        self._load_pass_layers(settings)
+        self._load_pass_stages(settings)
         self.r_holder.set_value(settings.holder)
         self.r_acceleration.set_value(-1 if settings.acceleration is None else settings.acceleration)
         self.r_diameter.set_value(settings.blade_diameter_mm)
@@ -3674,7 +3688,7 @@ class Window(Adw.ApplicationWindow):
             self.job = None
             self.preview.set_job(None)
             self.summary_icon.set_state('open')
-            self.summary_title.set_label('Cut paths unavailable' if self.bundle_row_error else 'Legacy cut file')
+            self.summary_title.set_label('Cut paths unavailable' if self.bundle_row_error else 'Older cut file')
             self.summary_layout.set_label(self.bundle_row_error or 'Use Sheet → Save Paired Cut File.')
             self.summary_material.set_label('')
             self.summary_note.set_label('' if self.bundle_row_error else
@@ -3810,7 +3824,7 @@ class Window(Adw.ApplicationWindow):
             else:
                 self.toast(f"Wrote {len(stream):,} bytes")
 
-        save_file(self, "Save Verified Stream", "cut-stream.bin", chosen)
+        save_file(self, "Save Cutter Commands", "cut-stream.bin", chosen)
 
     # ---- imported artwork --------------------------------------------
     def on_open_artwork(self, *_a):
@@ -4481,7 +4495,7 @@ class Window(Adw.ApplicationWindow):
         self.preview.set_pdf()
         self.sheet_row.set_title('No print file open')
         self.sheet_row.set_subtitle('Open the PDF you printed.')
-        self.sheet_result.set_title('Not measured')
+        self.sheet_result.set_title('Not checked')
         self.sheet_result.set_subtitle('')
         self.scan_result.set_visible(False)
         self.r_sheet_page.set_title('PDF page')
@@ -4801,7 +4815,7 @@ class Window(Adw.ApplicationWindow):
     def _on_select_material_preset(self, *_args):
         name, cutter = self._text(self.r_preset), self._text(self.r_cutter)
         preset = getattr(self, "_materials", {}).get(name)
-        self.material_note.set_label((preset.note or preset.description) if preset else "")
+        self.material_note.set_label(presets.display_note(preset, tested=config.is_preset_tested(preset)))
         measured = preset is not None and preset.origin == "measured"
         with self.r_preset_tested.handler_block(self.preset_tested_id):
             self.r_preset_tested.set_active(config.is_preset_tested(preset))
@@ -4816,7 +4830,7 @@ class Window(Adw.ApplicationWindow):
             else "Stops the untested-material warning for this material."
         )
         action = presets.removal_action(name, cutter) if preset else ""
-        self.delete_preset_btn.set_label(f"Revert ‘{name}’ to Default" if action == "restore" else f"Delete ‘{name}’")
+        self.delete_preset_btn.set_label(f"Revert '{name}' to Default" if action == "restore" else f"Delete '{name}'")
         # It names the material, whatever its length: the label shortens instead of widening the
         # tab, and the tooltip has it whole.
         self.delete_preset_btn.get_child().set_ellipsize(Pango.EllipsizeMode.MIDDLE)
@@ -4824,7 +4838,7 @@ class Window(Adw.ApplicationWindow):
         self.delete_preset_btn.set_sensitive(bool(action) and not (self._job_locked or self._sending))
         self.delete_preset_btn.set_visible(bool(action))
         self.delete_preset_btn.set_tooltip_text(None if action else "Built-in presets cannot be deleted.")
-        self.save_preset_btn.set_tooltip_text(f"Save the current values to ‘{name}’.")
+        self.save_preset_btn.set_tooltip_text(f"Save the current values to '{name}'.")
 
     def on_toggle_preset_tested(self, *_args):
         if self._suppress:
@@ -4870,7 +4884,7 @@ class Window(Adw.ApplicationWindow):
             if response != "delete":
                 return
             if not presets.delete_preset(name, cutter):
-                self.toast(f"Could not remove ‘{name}’.")
+                self.toast(f"Could not remove '{name}'.")
                 return
             if not restore:
                 config.set_preset_tested(name, False)
@@ -5004,16 +5018,14 @@ class Window(Adw.ApplicationWindow):
         return (*config.start_offset(), config.min_start_y())
 
     def on_start_shift_changed(self, *_a):
-        """Keep Cut start offset and Minimum start height. The next job reads them from the settings file."""
+        """Save Cut start offset and Minimum start height. The next job reads them from config."""
         asked = tuple(round(self.start_shift_rows[key].get_value(), 3) for key in ("right", "down", "min_y"))
-        # A spin row can announce one change twice: the second time there is nothing left to keep.
         if self._suppress or asked == self._saved_start_shift():
             return
         try:
             config.save_start_offset(*asked[:2])
             config.save_min_start_y(asked[2])
         except (OSError, ValueError) as error:
-            # The job is built from what is saved, so the rows go back to showing that.
             self.toast(f"{START_SHIFT_NOT_SAVED}: {error}")
             was, self._suppress = self._suppress, True
             try:
@@ -5024,15 +5036,13 @@ class Window(Adw.ApplicationWindow):
         self.on_changed()
 
     def on_scan_offset_changed(self, *_a):
-        """Keep Scan start offset right and down. The next job reads them from the settings file."""
+        """Save Scan start offset right and down. The next job reads them from config."""
         asked = round(self.r_scan_right.get_value(), 3), round(self.r_scan_down.get_value(), 3)
-        # A spin row can announce one change twice: the second time there is nothing left to keep.
         if self._suppress or asked == config.scan_offset():
             return
         try:
             config.save_scan_offset(*asked)
         except (OSError, ValueError) as error:
-            # The job is built from what is saved, so the rows go back to showing that.
             self.toast(f"{SCAN_OFFSET_NOT_SAVED}: {error}")
             was, self._suppress = self._suppress, True
             try:
@@ -5146,9 +5156,9 @@ class Window(Adw.ApplicationWindow):
         self.guide_confirm_pass.set_visible(state.can_confirm_pass)
         self.guide_confirm_pass.set_sensitive(not busy and state.can_confirm_pass)
         if state.trial and state.trial.passes > 1:
-            self.guide_confirm_pass.set_label(f"Batch Finished — Count {state.trial.passes}")
+            self.guide_confirm_pass.set_label(f"Count {state.trial.passes} Passes")
         else:
-            self.guide_confirm_pass.set_label("Pass Finished — Count It")
+            self.guide_confirm_pass.set_label("Count Pass")
         self.guide_registration.set_sensitive(not busy and not (state.spots or state.sheet_exported))
         self.guide_marked_sheet.set_sensitive(not busy and state.registered)
         if self.tuning:
@@ -5535,7 +5545,7 @@ class Window(Adw.ApplicationWindow):
             button.set_sensitive(not reason)
             button.set_tooltip_text(reason or None)
         if hasattr(self, "machine_sheet_row"):
-            self.machine_sheet_row.set_subtitle("At 100 %, not fit to page.")
+            self.machine_sheet_row.set_subtitle("At 100%, not fit to page.")
         if hasattr(self, "machine_offset_warning"):
             dx, dy = config.cut_offset()
             has_offset = bool(dx or dy)
@@ -6484,7 +6494,7 @@ class Window(Adw.ApplicationWindow):
         tested_check = None
         if conf.untested_presets:
             tested_check = Gtk.CheckButton(
-                label="I have tested these settings on this stock (don’t warn again)"
+                label="Tested on this stock (do not warn again)"
             )
             extra = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
             extra.append(tested_check)

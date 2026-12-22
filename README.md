@@ -46,13 +46,15 @@ own projects. It's a hobby project, and I'm sharing it so others can use it too.
 
 ![Dial In a Material with a test spot selected](screenshots/material-guide.png)
 
-### Pass layers
+### Staged Passes
 
-- Cut the same paths in several steps. Set force, speed, AutoBlade depth and
-  the number of passes independently for each layer.
-- Change the order or save the whole sequence as a material.
+- Cut the same paths in ordered stages (`Stage 1`, `Stage 2`, ...), each with
+  its own force, speed, and pass count.
+- Reorder stages or save the sequence in a material preset.
+- Per-stage AutoBlade depth is available behind **Allow different blade depths
+  (advanced)**, which defaults to off.
 
-![Three pass layers in Cut Settings](screenshots/pass-layers.png)
+![Staged Passes in Cut Settings](screenshots/staged-passes.png)
 
 ### Tool path preview
 
@@ -136,10 +138,12 @@ feature.
 
 ## Thanks
 
-Thanks to Alan Cha for the card layouts and cutting guides, and to the
-Discord community for sharing what works.
+Thanks to Alan Cha for the card layouts and cutting guides, to the Discord
+community for sharing what works, and to StencilCraft for the `.stencilcraft`
+file format compatibility and design and layout references.
 [Silhouette Card Maker](https://alan-cha.github.io/silhouette-card-maker/) ·
-[Silhouette Card Makers Discord](https://discord.gg/jhsKmAgbXc)
+[Silhouette Card Makers Discord](https://discord.gg/jhsKmAgbXc) ·
+[StencilCraft](https://github.com/storytold/stencilcraft)
 
 Cutline's icons are those of the ArtCraft Craft apps: VectorCraft's own icons
 (MIT OR Apache-2.0, © VectorCraft contributors) and the

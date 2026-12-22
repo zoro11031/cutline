@@ -246,3 +246,15 @@ leaf,c,g,,portrait,12,2,off,1,,
                 with self.assertRaises(ValueError):
                     materials.select_condition_csv(root)
                 self.assertEqual(materials.load(), rows)
+
+
+class TestRefreshReads(unittest.TestCase):
+    def test_a_verified_cutter_is_read_again_only_on_a_held_link(self):
+        # LE has no held link: each read is a new session, and the window is busy while it lasts.
+        le = ("ble", "C0:00:00:00:00:01", None)
+        classic = ("bluetooth", "AA:BB:CC:00:11:22", None)
+        self.assertFalse(cutters.refresh_reads(le, le))
+        self.assertTrue(cutters.refresh_reads(classic, classic))
+        for connection in (le, classic):                     # one that has not answered is read
+            self.assertTrue(cutters.refresh_reads(connection, None))
+            self.assertTrue(cutters.refresh_reads(connection, ("ble", "C0:00:00:00:00:02", None)))

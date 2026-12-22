@@ -158,7 +158,7 @@ COMMAND_ICONS = {
                   **_icon("align")),
     "lock": Tool("Lock object", "", "Lock or unlock the selected object.",
                  **_icon("lock")),
-    "unlock": Tool("Unlocked object", "", "Lock this object to prevent accidental edits.",
+    "unlock": Tool("Unlocked object", "", "Lock this object.",
                    **_icon("unlock")),
     "path": Tool("Path", "", "", **_icon("path")),
     "expand": Tool("Expand", "", "Show what is inside.", **_icon("chevron_right")),
@@ -220,7 +220,7 @@ def _tool(name):
 # GTK retains its separate Transform tools and shares the drawing tools it supports.
 SELECT_TOOL = Tool("Select", "V", "Drag to move, corner to scale, top grip to rotate. Shift-click adds.",
                    **_icon("select"))
-TYPE_TOOL = Tool("Type", "T", "Click to place text, or click text to edit it.",
+TYPE_TOOL = Tool("Type", "T", "Click to place text, or click existing text to edit.",
                  **_icon("type"))
 POINT_EDIT_TOOL = Tool("Point Edit", "A", "Drag a point or handle. Click the outline to add a point. Use [ or ] to choose a point.",
                        **_icon("point_edit"))
@@ -239,19 +239,19 @@ CURVE_TOOL = Tool("Curve", "C", "Click points for a smooth curve; double-click o
                   **_icon("curve"))
 ARC_TOOL = Tool("Arc", "", "Drag from one end of the arc to the other.",
                 **_icon("arc"))
-FREEHAND_TOOL = Tool("Freehand", "N", "Drag to draw. End where you started to close the shape.",
+FREEHAND_TOOL = Tool("Freehand", "N", "Drag to draw. End at the start point to close.",
                      **_icon("freehand"))
-SMOOTH_FREEHAND_TOOL = Tool("Smooth Freehand", "", "Drag to draw a smooth line. End where you started to close.",
+SMOOTH_FREEHAND_TOOL = Tool("Smooth Freehand", "", "Drag to draw a smooth line. End at the start point to close.",
                             **_icon("smooth_freehand"))
 KNIFE_TOOL = Tool("Knife", "K", "Drag across shapes to split them into separate pieces.",
                   **_icon("knife"))
-ERASER_TOOL = Tool("Eraser", "E", "Drag over shapes to erase parts of them. Set size above.",
+ERASER_TOOL = Tool("Eraser", "E", "Drag over shapes to erase.",
                    **_icon("eraser"))
 EYEDROPPER_TOOL = Tool("Eyedropper", "I", "Click a shape to copy its action, line, and fill to the selection.",
                        **_icon("eyedropper"))
 MEASURE_TOOL = Tool("Measure", "", "Drag across a known distance, then scale the selection to match.",
                     **_icon("measure"))
-HAND_TOOL = Tool("Hand", "H", "Drag to scroll the page. Hold Space with any tool to do the same.",
+HAND_TOOL = Tool("Hand", "H", "Drag to pan the page. Hold Space with any tool to pan.",
                  **_icon("hand"))
 ZOOM_TOOL = Tool("Zoom", "Z", "Click to zoom in; Alt-click to zoom out.",
                  **_icon("zoom"))
@@ -396,14 +396,16 @@ def contextual_hint(tool, *, shape_count, selected_count, is_sticker=False, is_t
     """Short next-step cue for the options bar based on document and tool state."""
     if tool.name == "Select":
         if shape_count == 0:
-            return "Blank page — draw with a tool, click Add Shape, or Import."
+            return "Draw a shape, click Add Shape, or import artwork."
+        if selected_count == 0:
+            return "Click an object to select, or drag to select multiple."
         if selected_count == 1 and is_sticker:
-            return ("Image selected — click Trace and Bleed… to make its cut outline."
-                    if needs_trace else "Image selected — drag to place, or Trace and Bleed… to adjust.")
+            return ("Image selected. Click Trace and Bleed… to create a cut outline."
+                    if needs_trace else "Image selected. Drag to place, or Trace and Bleed… to adjust.")
         if selected_count == 1 and is_text:
-            return "Text selected — click Edit Text… or double-click to edit."
+            return "Text selected. Click Edit Text or double-click to edit."
         if selected_count >= 2:
-            return f"{selected_count} selected — use Group or Align above, or drag together."
+            return f"{selected_count} selected. Group, align, or drag to move."
     elif tool.name == "Point Edit":
         if selected_count != 1:
             return "Click an outline to edit its points."
@@ -454,8 +456,7 @@ class Drop:
         if not self.skipped:
             return ""
         names = ", ".join(path.name for path in self.skipped)
-        return (f"Skipped {names}. Drop SVG, DXF, Studio3, StencilCraft, PDF, Ai, or EPS artwork, a PNG, JPEG, "
-                "WebP, BMP, TIFF, or GIF image, or one design project or .2mf.")
+        return f"Skipped {names}. Unsupported file type. Drop vector artwork, an image, or a design file."
 
 
 def drop_refusal(projects, others):

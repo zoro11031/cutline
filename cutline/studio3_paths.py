@@ -12,7 +12,7 @@ import math
 import struct
 
 from . import _native
-from .studio3 import MAGIC, Studio3Error
+from .studio3 import MAGIC, MAGIC_V2, Studio3Error
 
 
 @dataclasses.dataclass(frozen=True)
@@ -182,8 +182,20 @@ REG_ENABLED, REG_INSETS, REG_KIND, REG_LENGTH, REG_THICKNESS, PAGE_INVERTED = 0x
 
 
 def _page_block(data):
+    if data.startswith(MAGIC_V2):
+        # Legacy .studio (v2): bare silhouette04; header followed directly by the root record.
+        first, root_end = _require_block(data, len(MAGIC_V2), len(data))
+        _, first_end = _require_block(data, first, root_end)
+        page_block, page_end = _require_block(data, first_end, root_end)
+        return page_block, page_end, root_end
+    if data.startswith(MAGIC) and data[len(MAGIC):len(MAGIC) + 1] == b"\x01":
+        # Bare silhouette05; body without the 0x400 section table.
+        first, root_end = _require_block(data, len(MAGIC), len(data))
+        _, first_end = _require_block(data, first, root_end)
+        page_block, page_end = _require_block(data, first_end, root_end)
+        return page_block, page_end, root_end
     if len(data) < 0x400 or not data.startswith(MAGIC):
-        raise Studio3Error("Expected a .studio3 document with the silhouette05 header.")
+        raise Studio3Error("Expected a .studio or .studio3 document with the silhouette04/silhouette05 header.")
     document_end = 0x400 + struct.unpack_from("<Q", data, 0x10)[0]
     if document_end > len(data) or data[0x400:0x40D] != MAGIC:
         raise Studio3Error("Invalid or truncated Studio3 document section.")
@@ -249,13 +261,12 @@ def scan_shapes(data):
     if status != 0:
         _native.raise_status("Studio3 scan", status, _SCAN_MESSAGES)
     try:
-        words = memoryview(ctypes.string_at(ptr, size.value)).cast("Q") if size.value else ()
+        raw = ctypes.string_at(ptr, size.value) if size.value else b""
     finally:
         if ptr:
             lib.cutline_core_free_buffer(ptr, size.value)
     result = []
-    for i in range(0, len(words), 9):
-        marker, properties_end, start, end, name_at, name_size, key_at, key_size, _ = words[i:i + 9]
+    for marker, properties_end, start, end, name_at, name_size, key_at, key_size, _ in struct.iter_unpack("<9Q", raw):
         try:
             name = data[name_at:name_at + name_size].decode("utf-8")
         except UnicodeDecodeError:

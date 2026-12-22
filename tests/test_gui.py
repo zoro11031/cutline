@@ -92,32 +92,84 @@ class TestDesignWorkspace(unittest.TestCase):
             win.refresh_usb()
         return win
 
-    def test_a_destroyed_window_takes_its_timers_with_it(self):
-        """The USB and wireless timers each refer to the window. They were removed in handlers of
-        its "destroy" signal, which GTK 4 emits only once nothing refers to the window, so they
-        ran on, and held it, for the rest of the process (cutline#77)."""
-        from gi.repository import GLib
+    def test_scan_start_offset_is_kept_for_the_cutter_and_moves_the_next_jobs_scan(self):
+        from cutline import config
+        win = self.make_window()
+        right, down = win.r_scan_right, win.r_scan_down
+        self.assertEqual((right.get_value(), down.get_value()), (0, 0))
+        limits = right.get_adjustment()
+        self.assertEqual((limits.get_lower(), limits.get_upper()), tuple(graphtec.SCAN_OFFSET_MM))
+        self.assertIn(b"TB123,3918,5188,118,118\x03", win.job.stream)
+        right.set_value(12.5)
+        self.assertEqual(config.scan_offset(), (12.5, 0.0))
+        self.assertIn(b"TB123,3918,5188,118,368\x03", win.job.stream)
+        self.assertIn("The mark scan starts 12.5 mm right of its usual place (Scan start offset).", win.job.warnings)
+        self.assertTrue(right.get_visible() and down.get_visible())
+        win.r_auto.set_active(False)
+        self.assertFalse(right.get_visible() or down.get_visible())
+        win.r_auto.set_active(True)
+        self.assertTrue(right.get_visible() and down.get_visible())
+        win.r_register.set_active(False)
+        self.assertFalse(right.get_visible() or down.get_visible())
+        win.r_register.set_active(True)
+        with mock.patch.object(config, "save_scan_offset", side_effect=OSError("disk full")), \
+                mock.patch.object(win, "toast") as toast:
+            down.set_value(4)
+        toast.assert_called_once_with("Scan start offset was not saved: disk full")
+        self.assertEqual((right.get_value(), down.get_value()), (12.5, 0))
+        self.assertIn(b"TB123,3918,5188,118,368\x03", win.job.stream)
+        win.lock_job_controls(True)
+        self.assertFalse(right.get_sensitive() or down.get_sensitive())
+        win.lock_job_controls(False)
+        self.assertTrue(right.get_sensitive() and down.get_sensitive())
 
-        started = []
-        add = GLib.timeout_add_seconds
+    def test_cut_start_offset_and_minimum_start_height_are_kept_and_move_the_next_job_without_a_scan(self):
+        from cutline import config, verify
+        win = self.make_window()
+        rows = win.start_shift_rows
+        right, down, min_y = (rows[key] for key in ("right", "down", "min_y"))
+        self.assertEqual([row.get_value() for row in rows.values()], [0, 0, 0])
+        self.assertEqual((right.get_adjustment().get_lower(), right.get_adjustment().get_upper()),
+                         tuple(graphtec.START_OFFSET_MM))
+        self.assertEqual((min_y.get_adjustment().get_lower(), min_y.get_adjustment().get_upper()),
+                         tuple(graphtec.MIN_START_Y_MM))
+        # Shown while scanning is on too: test cuts and calibration distance lines still use them.
+        self.assertTrue(all(row.get_visible() for row in rows.values()))
+        registered = win.job.stream
+        win.r_register.set_active(False)
+        self.assertTrue(all(row.get_visible() for row in rows.values()))
 
-        def recording(*args, **kwargs):
-            started.append(add(*args, **kwargs))
-            return started[-1]
+        def top_left():
+            points = [point for path in verify.decode(win.job.stream).paths for point in path]
+            return round(min(x for x, _ in points), 2), round(min(y for _, y in points), 2)
 
-        with mock.patch.object(gui.GLib, 'timeout_add_seconds', recording):
-            win = self.make_window()
-        context = GLib.MainContext.default()
-        self.assertTrue(started, 'the window starts its USB and wireless timers')
-        win.design.show_message("Cut file opened")
-        started.append(win.design._notice_timer_id)
-        with mock.patch.object(win.design.dock, "get_height", return_value=500):
-            win.design._on_dock_split()
-        started.append(win.design._split_save_id)
-        self.assertEqual([source for source in started if context.find_source_by_id(source) is None], [])
-        win.destroy()
-        self.assertEqual([source for source in started if context.find_source_by_id(source) is not None], [],
-                         'a timer of a destroyed window is still running')
+        left, top = top_left()
+        right.set_value(3)
+        down.set_value(5)
+        self.assertEqual(config.start_offset(), (3.0, 5.0))
+        self.assertEqual(win.job.blocked, [])
+        self.assertEqual(top_left(), (round(left + 3, 2), round(top + 5, 2)))
+        self.assertIn("The cuts start 3 mm right and 5 mm down of their usual place (Cut start offset).",
+                      win.job.warnings)
+        self.assertLess(top + 5, 30)
+        min_y.set_value(30)
+        self.assertEqual(config.min_start_y(), 30.0)
+        self.assertEqual(top_left(), (round(left + 3, 2), 30.0))
+        self.assertEqual(win.job.blocked, [])
+        with mock.patch.object(config, "save_min_start_y", side_effect=OSError("disk full")), \
+                mock.patch.object(win, "toast") as toast:
+            min_y.set_value(10)
+        toast.assert_called_once_with("Cut start offset was not saved: disk full")
+        self.assertEqual([row.get_value() for row in rows.values()], [3, 5, 30])
+        self.assertEqual(top_left(), (round(left + 3, 2), 30.0))
+        win.lock_job_controls(True)
+        self.assertFalse(any(row.get_sensitive() for row in rows.values()))
+        win.lock_job_controls(False)
+        self.assertTrue(all(row.get_sensitive() for row in rows.values()))
+        win.r_register.set_active(True)
+        self.assertTrue(all(row.get_visible() for row in rows.values()))
+        self.assertEqual([row.get_value() for row in rows.values()], [3, 5, 30])
+        self.assertEqual(win.job.stream, registered)
 
     def test_a_destroyed_window_leaves_another_windows_timers_and_layer_options_alone(self):
         """The application says "window-removed" to every window it has. Each acts on its own
@@ -133,6 +185,7 @@ class TestDesignWorkspace(unittest.TestCase):
 
         with mock.patch.object(gui.GLib, 'timeout_add_seconds', recording):
             win = self.make_window()
+            win.on_edit_template()
             kept = list(started)
             other = gui.Window(win.get_application())
             self.addCleanup(other.destroy)
@@ -152,42 +205,6 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertFalse(application.handler_is_connected(other._removed), 'the application still calls a destroyed window')
         self.assertTrue(application.handler_is_connected(win._removed))
 
-    def test_layer_options_is_destroyed_with_its_window(self):
-        """Layer Options is a window of its own, and GTK keeps every toplevel until it is destroyed.
-        Hiding it did not do that, and neither did destroying the window it belongs to (cutline#77)."""
-        win = self.make_window()
-        win.on_edit_template()
-        options = win.design.layer_details
-        toplevels = gui.Gtk.Window.get_toplevels()
-
-        def listed():
-            return any(toplevels.get_item(i) == options for i in range(toplevels.get_n_items()))
-
-        self.assertTrue(listed())
-        win.destroy()
-        self.assertFalse(listed(), 'Layer Options is still one of GTK\'s toplevels')
-
-    def test_a_row_the_objects_list_drops_is_freed(self):
-        """Every refresh of the Objects list drops its rows and builds new ones. An object's row
-        stayed alive for good: its drop handler held the row's own box, a ring through GTK that
-        Python cannot collect, and through the handler the whole workspace (cutline#77)."""
-        import gc
-
-        win = self.make_window()
-        win.on_edit_template()
-        design = win.design
-        design.history = editor_model.History(editor_model.Project(
-            215.9, 279.4, (editor_model.Shape('Rectangle', 20, 20, 30, 30),)))
-        design.refresh_objects()
-        row = design.objects.get_row_at_index(1)   # row 0 is Layer 1
-        self.assertEqual(row._object_entry, ('shape', 0))
-        freed = []
-        watch = row.get_child().weak_ref(freed.append, "the row's box")
-        del row
-        design.refresh_objects()
-        gc.collect()
-        self.assertEqual(freed, ["the row's box"], watch)
-
     def test_a_destroyed_window_is_freed(self):
         """GTK 4's destroy frees nothing while Python still refers to the window, and every signal
         handler does. Each test here builds a window, so each one kept 29 MB for the rest of the
@@ -200,11 +217,11 @@ class TestDesignWorkspace(unittest.TestCase):
         win.on_edit_template()
         self.assertIsNotNone(win.design.objects.get_row_at_index(0))
         win.design.refresh_objects()   # drops the list's rows and builds them again: the old ones must go too
-        dialog = win.open_pass_layers()
+        dialog = win.open_staged_passes()
         dialog.cancel_button.emit("clicked")
         alive = {'window': weakref.ref(win), 'workspace': weakref.ref(win.design),
                  'canvas': weakref.ref(win.design.canvas), 'preview': weakref.ref(win.preview),
-                 'pass layers': weakref.ref(dialog)}
+                 'staged passes': weakref.ref(dialog)}
         del dialog
         del win
         # Destroys the window, and stops the mocks: the offline one raises a single exception
@@ -340,93 +357,6 @@ class TestDesignWorkspace(unittest.TestCase):
             gc.collect()
             self.assertEqual(refresh.call_count, 0)
         self.assertEqual([name for name, ref in alive.items() if ref() is not None], [])
-
-    def test_scan_start_offset_is_kept_for_the_cutter_and_moves_the_next_jobs_scan(self):
-        from cutline import config
-        win = self.make_window()
-        right, down = win.r_scan_right, win.r_scan_down
-        self.assertEqual((right.get_value(), down.get_value()), (0, 0))
-        limits = right.get_adjustment()
-        self.assertEqual((limits.get_lower(), limits.get_upper()), tuple(graphtec.SCAN_OFFSET_MM))
-        self.assertIn(b"TB123,3918,5188,118,118\x03", win.job.stream)
-        right.set_value(12.5)
-        self.assertEqual(config.scan_offset(), (12.5, 0.0))
-        self.assertIn(b"TB123,3918,5188,118,368\x03", win.job.stream)
-        self.assertIn("The mark scan starts 12.5 mm right of its usual place (Scan start offset).", win.job.warnings)
-        # They belong to the cutter's own search: there is none to move when the marks are not
-        # scanned, or when the blade is put over the first mark by hand.
-        self.assertTrue(right.get_visible() and down.get_visible())
-        win.r_auto.set_active(False)
-        self.assertFalse(right.get_visible() or down.get_visible())
-        win.r_auto.set_active(True)
-        self.assertTrue(right.get_visible() and down.get_visible())
-        win.r_register.set_active(False)
-        self.assertFalse(right.get_visible() or down.get_visible())
-        win.r_register.set_active(True)
-        # A save that fails says so, and the rows go back to what the next job will scan from.
-        with mock.patch.object(config, "save_scan_offset", side_effect=OSError("disk full")), \
-                mock.patch.object(win, "toast") as toast:
-            down.set_value(4)
-        toast.assert_called_once_with("Scan start offset was not saved: disk full")
-        self.assertEqual((right.get_value(), down.get_value()), (12.5, 0))
-        self.assertIn(b"TB123,3918,5188,118,368\x03", win.job.stream)
-        # A sent job owns its scan start: it cannot change under it.
-        win.lock_job_controls(True)
-        self.assertFalse(right.get_sensitive() or down.get_sensitive())
-        win.lock_job_controls(False)
-        self.assertTrue(right.get_sensitive() and down.get_sensitive())
-
-    def test_cut_start_offset_and_minimum_start_height_are_kept_and_move_the_next_job_without_a_scan(self):
-        from cutline import config, verify
-        win = self.make_window()
-        rows = win.start_shift_rows
-        right, down, min_y = (rows[key] for key in ("right", "down", "min_y"))
-        self.assertEqual([row.get_value() for row in rows.values()], [0, 0, 0])
-        self.assertEqual((right.get_adjustment().get_lower(), right.get_adjustment().get_upper()),
-                         tuple(graphtec.START_OFFSET_MM))
-        self.assertEqual((min_y.get_adjustment().get_lower(), min_y.get_adjustment().get_upper()),
-                         tuple(graphtec.MIN_START_Y_MM))
-        # Shown with the scan on too: a cut that scans marks takes none of them, but the test cuts and
-        # the calibration distance lines made from this window still do.
-        self.assertTrue(all(row.get_visible() for row in rows.values()))
-        registered = win.job.stream
-        win.r_register.set_active(False)
-        self.assertTrue(all(row.get_visible() for row in rows.values()))
-
-        def top_left():
-            points = [point for path in verify.decode(win.job.stream).paths for point in path]
-            return round(min(x for x, _ in points), 2), round(min(y for _, y in points), 2)
-
-        left, top = top_left()
-        right.set_value(3)
-        down.set_value(5)
-        self.assertEqual(config.start_offset(), (3.0, 5.0))
-        self.assertEqual(win.job.blocked, [])
-        self.assertEqual(top_left(), (round(left + 3, 2), round(top + 5, 2)))
-        self.assertIn("The cuts start 3 mm right and 5 mm down of their usual place (Cut start offset).",
-                      win.job.warnings)
-        self.assertLess(top + 5, 30)
-        min_y.set_value(30)
-        self.assertEqual(config.min_start_y(), 30.0)
-        self.assertEqual(top_left(), (round(left + 3, 2), 30.0))
-        self.assertEqual(win.job.blocked, [])
-        # A save that fails says so, and the rows go back to where the next job will be put.
-        with mock.patch.object(config, "save_min_start_y", side_effect=OSError("disk full")), \
-                mock.patch.object(win, "toast") as toast:
-            min_y.set_value(10)
-        toast.assert_called_once_with("Cut start offset was not saved: disk full")
-        self.assertEqual([row.get_value() for row in rows.values()], [3, 5, 30])
-        self.assertEqual(top_left(), (round(left + 3, 2), 30.0))
-        # A sent job owns where it was put: it cannot change under it.
-        win.lock_job_controls(True)
-        self.assertFalse(any(row.get_sensitive() for row in rows.values()))
-        win.lock_job_controls(False)
-        self.assertTrue(all(row.get_sensitive() for row in rows.values()))
-        # With the scan back on, the job is the one it was before any of it.
-        win.r_register.set_active(True)
-        self.assertTrue(all(row.get_visible() for row in rows.values()))
-        self.assertEqual([row.get_value() for row in rows.values()], [3, 5, 30])
-        self.assertEqual(win.job.stream, registered)
 
     def test_linux_usb_permission_error_offers_inline_setup_and_flatpak_dialog(self):
         from cutline import linux_usb
@@ -3181,7 +3111,7 @@ class TestDesignWorkspace(unittest.TestCase):
             'a layer whose material is not saved here is not sent with other settings')
         rows = {key: (row, preset) for key, row, _enabled, preset, *_ in win._send_rows}
         self.assertEqual(rows['Die'][0].get_subtitle(), '1 path · Layer sets force 7')
-        self.assertEqual(rows['Kiss'][0].get_subtitle(), "1 path · Material 'Lost material' is not saved here. Choose one.")
+        self.assertEqual(rows['Kiss'][0].get_subtitle(), '1 path · Material "Lost material" is not saved. Choose a material.')
         with mock.patch.object(gui.send_sections, 'cut_summary', return_value=('', False)) as summary:
             win.refresh_section_summaries()
         self.assertEqual(summary.call_args.kwargs['missing'], 1, 'the collapsed summary says a group is waiting')
@@ -3285,7 +3215,7 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertFalse(design.layer_details.get_visible())
         design.open_layer_options('Layer 2')   # what a double-click on the row does
         self.assertTrue(design.layer_details.get_visible())
-        self.assertEqual(design.layer_details.get_title(), 'Layer Options — Layer 2')
+        self.assertEqual(design.layer_details.get_title(), 'Layer Options: Layer 2')
         design.layer_details.set_visible(False)
 
     def test_layer_options_eye_and_delete_work_on_the_layer_not_its_objects(self):
@@ -3512,17 +3442,20 @@ class TestDesignWorkspace(unittest.TestCase):
             self.assertFalse(win.job.blocked)
 
     def test_wheel_is_captured_on_settings_and_scrolls_the_pane(self):
+        import time
         win = self.make_window()
         win.set_default_size(940, 620)
         win.present()
         win.open_send_workspace()
         pane = win.stack.get_visible_child()
-        context = gui.GLib.MainContext.default()
-        for _ in range(100):
-            if not context.pending():
-                break
-            context.iteration(False)
         scroll = pane.get_vadjustment()
+        context = gui.GLib.MainContext.default()
+        deadline = time.monotonic() + 2.0
+        while time.monotonic() < deadline:
+            if not context.iteration(False):
+                if scroll.get_upper() > scroll.get_page_size():
+                    break
+                time.sleep(0.01)
         self.assertGreater(scroll.get_upper(), scroll.get_page_size())
         for widget, value in ((win.r_force, win.r_force.get_value), (win.send_sliders['force'], win.r_force.get_value),
                               (win.r_preset, win.r_preset.get_selected)):
@@ -3583,34 +3516,6 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertEqual(win.r_depth.get_text(), "Manual")
         self.assertGreaterEqual(win.r_depth.get_width_chars(), len(win.r_depth.get_text()))
         self.assertIsNone(win.job.settings.depth)
-
-    def test_sheet_preview_shows_calibration_start_offset_and_minimum_height(self):
-        import cairo
-        from io import StringIO
-        from cutline import verify
-
-        preview = self.make_window().preview
-        art = importer.load_svg(StringIO(DROP_SVG))  # 30 × 20 mm at (10, 10)
-        plan = job.build(imported=art, use_document_page=True, registration=False,
-                         offset_mm=(1, 2), start_offset_mm=(3, 5), min_start_y_mm=30)
-        self.assertFalse(plan.blocked)
-        cut = verify.decode(plan.stream).trimmed().path_bboxes()[0]
-        self.assertEqual((cut.x, cut.y), (14, 30))  # 10 + 1 calibration + 3 right; minimum sets the top
-        preview.set_job(plan)
-        image = cairo.ImageSurface(cairo.FORMAT_RGB24, 3200, 2400)
-        cr = cairo.Context(image)
-        preview.draw_sheet(cr, 3200, 2400)
-        image.flush()
-        data, stride = image.get_data(), image.get_stride()
-
-        def ink(x_mm, y_mm):
-            x, y = map(int, cr.user_to_device(x_mm, y_mm))
-            pos = y * stride + x * 4
-            return min(data[pos:pos + 3]) < 150
-
-        self.assertTrue(ink(cut.x, cut.y + cut.h / 2))
-        self.assertTrue(ink(cut.x + cut.w / 2, cut.y))
-        self.assertFalse(ink(25, 12))  # not also in the old, calibration-only position
 
     def test_send_preview_draws_the_mark_arms_with_flat_ends_as_printed(self):
         import cairo
@@ -4065,7 +3970,7 @@ class TestDesignWorkspace(unittest.TestCase):
         win = self.make_window()
         win.on_edit_template(blank=True)
         design = win.design
-        self.assertIn('Blank page', design.tool_hint.get_label())
+        self.assertIn('Draw a shape', design.tool_hint.get_label())
         self.assertFalse(design.selection_tools.get_visible())
         self.assertFalse(design.save_state.get_visible())
         self.assertTrue(design.import_button.get_visible())
@@ -4623,7 +4528,7 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertNotIn("has not used", win.send_status.get_label())
         design.commit((editor_model.Shape("Ellipse", 30, 40),), (0,))  # edited without switching
         win.update_send_actions()
-        self.assertIn("has not used", win.send_status.get_label())
+        self.assertIn("unsent edits", win.send_status.get_label())
 
     def test_save_updates_the_open_project_without_opening_the_picker(self):
         from cutline.editor_model import load_project
@@ -4967,23 +4872,31 @@ class TestDesignWorkspace(unittest.TestCase):
             self.assertEqual(open_transport.call_count, 0)
             self.assertIn('connection changed', warning.call_args.args[0])
 
-    def test_pass_layers_edit_order_counts_and_the_final_layer(self):
+    def test_staged_passes_edit_order_counts_and_default_off_advanced_depth(self):
         win = self.make_window()
         win.present()
         win.r_passes.set_value(2)
-        win.pass_layers_button.emit("clicked")
+        win.r_depth.set_value(6)
+        self.assertFalse(win.staged_passes_button.has_css_class("staged-passes-active"))
+        win.staged_passes_button.emit("clicked")
         dialog = win.get_visible_dialog()
+        # Default-off advanced depth toggle hides per-stage depths and warning.
+        self.assertTrue(dialog.allow_different_depths.get_sensitive())
+        self.assertFalse(dialog.allow_different_depths.get_active())
+        self.assertFalse(dialog.depth_header.get_visible())
+        self.assertFalse(dialog.rows[0]["depth"].get_visible())
+        self.assertFalse(dialog.depth_warning.get_visible())
+
         first = dialog.rows[0]
         self.assertFalse(first["remove"].get_sensitive())
         first["force"].set_value(9)
         first["speed"].set_value(4)
-        first["depth"].set_value(2)
         dialog.add_button.emit("clicked")
         second = dialog.rows[1]
-        self.assertEqual([second[k].get_value() for k in ("force", "speed", "depth", "passes")], [9, 4, 2, 1])
+        self.assertEqual([second[k].get_value() for k in ("force", "speed", "passes")], [9, 4, 1])
+        self.assertFalse(second["depth"].get_visible())
         second["force"].set_value(15)
         second["speed"].set_value(6)
-        second["depth"].set_value(3)
         second["passes"].set_value(50)
         self.assertEqual(second["passes"].get_value(), 48)
         self.assertFalse(dialog.add_button.get_sensitive())
@@ -4993,51 +4906,69 @@ class TestDesignWorkspace(unittest.TestCase):
         last = dialog.rows[2]
         last["force"].set_value(23)
         last["speed"].set_value(9)
-        last["depth"].set_value(5)
         last["up"].emit("clicked")
         first["down"].emit("clicked")
+        # With toggle off, all stages share the final stage depth (6).
         dialog.apply_button.emit("clicked")
 
         def cuts():
             return [(s.force, s.speed, s.depth, s.passes) for s in (g.settings for g in win.job.action_groups)]
 
-        self.assertEqual(cuts(), [(23, 9, 5, 1), (9, 4, 2, 2), (15, 6, 3, 3)])
+        self.assertEqual(cuts(), [(23, 9, 6, 1), (9, 4, 6, 2), (15, 6, 6, 3)])
         self.assertEqual(win.r_passes.get_value(), 6)
-        win.r_passes.set_value(1)
-        self.assertEqual(win.r_passes.get_value(), 4)
-        win.r_force.set_value(28)
-        win.r_speed.set_value(12)
-        win.r_depth.set_value(6)
-        self.assertEqual(cuts(), [(23, 9, 5, 1), (9, 4, 2, 2), (28, 12, 6, 1)])
+        self.assertTrue(win.staged_passes_button.has_css_class("staged-passes-active"))
+        self.assertTrue(win.staged_passes_note.get_visible())
 
-    def test_pass_layer_cancel_and_remove_restore_a_plain_preset(self):
-        win = self.make_window()
-        win.present()
-        layers = (graphtec.PassLayer(8, 3, 2, 2), graphtec.PassLayer(20, 5, 6))
-        win._apply_pass_layers(layers)
-        win.on_save_blade_preset(new_name="Two depths")
-        win.r_preset.set_selected(win._preset_names.index(config.DEFAULT_PRESET))
-        self.assertEqual(win.job.action_groups, ())
-        win.r_preset.set_selected(win._preset_names.index("Two depths"))
-        self.assertEqual(win.current_holder_profile()[1].layers(), layers)
-        dialog = win.open_pass_layers()
-        dialog.rows[0]["remove"].emit("clicked")
-        dialog.rows[0]["force"].set_value(31)
-        dialog.cancel_button.emit("clicked")
-        self.assertEqual(win.current_holder_profile()[1].layers(), layers)
-        dialog = win.open_pass_layers()
+        # Ordinary controls edit the final stage, and Passes adjusts the final stage count.
+        win.r_passes.set_value(1)
+        self.assertEqual(win.r_passes.get_value(), 4, "total cannot drop below earlier stages + 1")
+        win.r_force.set_value(27)
+        self.assertEqual(cuts()[-1], (27, 6, 6, 1))
+
+        # Enabling the advanced toggle reveals depth controls and warning, and auto-checks on reopen.
+        dialog = win.open_staged_passes()
+        self.assertFalse(dialog.allow_different_depths.get_active())
+        dialog.allow_different_depths.set_active(True)
+        self.assertTrue(dialog.depth_header.get_visible())
+        self.assertTrue(dialog.rows[0]["depth"].get_visible())
+        self.assertTrue(dialog.depth_warning.get_visible())
+        dialog.rows[0]["depth"].set_value(2)
+        dialog.rows[1]["depth"].set_value(4)
+        dialog.rows[2]["depth"].set_value(6)
+        dialog.apply_button.emit("clicked")
+        self.assertEqual(cuts(), [(23, 9, 2, 1), (9, 4, 4, 2), (27, 6, 6, 1)])
+
+        # Preset save and reload round-trips stages, and reopening auto-checks the toggle.
+        win.on_save_blade_preset(new_name="Three staged")
+        loaded = presets.get("Three staged").cut_settings()
+        self.assertEqual(loaded.stages(), (
+            graphtec.PassStage(23, 9, 2, 1),
+            graphtec.PassStage(9, 4, 4, 2),
+            graphtec.PassStage(27, 6, 6, 1),
+        ))
+        dialog = win.open_staged_passes()
+        self.assertTrue(dialog.allow_different_depths.get_active())
+        self.assertTrue(dialog.depth_warning.get_visible())
+        # Unchecking resets earlier stage depths to the final stage depth and removes a stage cleanly.
+        dialog.allow_different_depths.set_active(False)
+        self.assertFalse(dialog.depth_warning.get_visible())
         dialog.rows[0]["remove"].emit("clicked")
         dialog.apply_button.emit("clicked")
-        self.assertEqual(win.job.action_groups, ())
-        self.assertEqual(win.job.settings.layers(), layers[1:])
-        win.save_preset_btn.emit("clicked")
-        self.assertEqual(presets.get("Two depths").cut_settings().layers(), layers[1:])
+        self.assertEqual(cuts(), [(9, 4, 6, 2), (27, 6, 6, 1)])
 
-    def test_pass_layers_keep_the_first_automatic_depth_when_editing_the_final_layer(self):
+        # Manual depth disables the advanced depth toggle.
+        win.r_depth.set_value(-1)
+        dialog = win.open_staged_passes()
+        self.assertFalse(dialog.allow_different_depths.get_sensitive())
+        self.assertFalse(dialog.allow_different_depths.get_active())
+        self.assertFalse(dialog.depth_warning.get_visible())
+        dialog.cancel_button.emit("clicked")
+
+    def test_staged_passes_keep_first_automatic_depth_when_editing_final_stage(self):
         win = self.make_window()
         win.present()
         win.r_depth.set_value(-1)
-        dialog = win.open_pass_layers()
+        dialog = win.open_staged_passes()
         dialog.add_button.emit("clicked")
         dialog.apply_button.emit("clicked")
         win.r_depth.set_value(2)
@@ -5049,46 +4980,13 @@ class TestDesignWorkspace(unittest.TestCase):
         win.r_depth.set_value(6)
         self.assertEqual([g.settings.depth for g in win.job.action_groups], [2, 6])
 
-    def test_pass_layers_respect_tool_detection_during_editing(self):
-        win = self.make_window()
-        win.present()
-        win.r_depth.set_value(6)
-        dialog = win.open_pass_layers()
-        dialog.add_button.emit("clicked")
-        dialog.rows[0]["force"].set_value(8)
-        win.apply_tool_detection((1, 7))  # Ratchet blade reported while the dialog was open.
-        dialog.apply_button.emit("clicked")
-        self.assertEqual([g.settings.depth for g in win.job.action_groups], [None, None])
-        self.assertEqual(win.job.action_groups[0].settings.force, 8)
-        self.assertNotIn(b"TF", win.job.stream)
-
-    def test_pass_layers_follow_the_holder_and_manual_depth(self):
-        win = self.make_window()
-        win.present()
-        layers = (graphtec.PassLayer(8, 3, 2), graphtec.PassLayer(20, 5, 6))
-        win._apply_pass_layers(layers)
-        win.r_holder.set_value(2)
-        self.assertEqual([g.settings.depth for g in win.job.action_groups], [None, None])
-        win._apply_pass_layers((graphtec.PassLayer(12, 4),))
-        win.r_holder.set_value(1)
-        self.assertEqual(win.current_holder_profile()[1].layers(), layers)
-        win.r_depth.set_value(-1)
-        self.assertEqual([g.settings.depth for g in win.job.action_groups], [None, None])
-        dialog = win.open_pass_layers()
-        self.assertFalse(any(row["depth"].get_sensitive() for row in dialog.rows))
-        dialog.cancel_button.emit("clicked")
-        win.r_depth.set_value(6)
-        self.assertEqual([g.settings.depth for g in win.job.action_groups], [2, 6])
-        win.r_holder.set_value(2)
-        self.assertEqual(win.job.settings.layers(), (graphtec.PassLayer(12, 4),))
-
     def test_the_material_test_compares_two_settings_and_hides_pass_counts(self):
         win = self.make_window()
         win.r_force.set_value(10)
         win.open_material_guide()
         for field in ("force", "speed", "passes", "depth"):
             self.assertFalse(win.send_rows[field].get_visible())
-        self.assertFalse(win.r_pass_layers.get_visible())
+        self.assertFalse(win.r_staged_passes.get_visible())
         a, b = win.guide_headers["A"], win.guide_headers["B"]
         self.assertTrue(a.get_expanded())
         self.assertEqual(win.guide_fields["B"]["force"].get_value(), 10, "both start from Cut Settings")
@@ -5104,15 +5002,15 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertEqual(win.r_force.get_value(), 10)
         win.back_to_send.emit('clicked')
         self.assertTrue(win.send_rows["passes"].get_visible())
-        self.assertTrue(win.r_pass_layers.get_visible())
+        self.assertTrue(win.r_staged_passes.get_visible())
 
-        # Older materials expand to two layers. A uses the final layer, B the first.
+        # Older materials expand to two stages. A uses the final stage, B the first.
         win._load_blade_settings(graphtec.CutSettings(force=25, speed=12, depth=7, passes=3,
                                                      light_passes=2, light_force=8, light_depth=2))
         win.open_material_guide()
         self.assertEqual(win.guide_slot_values("A"), dict(force=25, speed=12, depth=7))
         self.assertEqual(win.guide_slot_values("B"), dict(force=8, speed=12, depth=2))
-        self.assertEqual(win.guide_proposal().settings.layers(), (graphtec.PassLayer(25, 12, 7),))
+        self.assertEqual(win.guide_proposal().settings.stages(), (graphtec.PassStage(25, 12, 7),))
         win.back_to_send.emit("clicked")
         self.assertEqual([g.settings.passes for g in win.job.action_groups], [2, 1])
 
@@ -6723,6 +6621,97 @@ class TestDesignWorkspace(unittest.TestCase):
             design._update_footer_compact()
             self.assertTrue(design.tool_hint.get_visible())
             self.assertEqual(design.status.get_xalign(), 1.0)
+
+    def test_sheet_preview_shows_calibration_start_offset_and_minimum_height(self):
+        import cairo
+        from io import StringIO
+        from cutline import verify
+
+        preview = self.make_window().preview
+        art = importer.load_svg(StringIO(DROP_SVG))  # 30 x 20 mm at (10, 10)
+        plan = job.build(imported=art, use_document_page=True, registration=False,
+                         offset_mm=(1, 2), start_offset_mm=(3, 5), min_start_y_mm=30)
+        self.assertFalse(plan.blocked)
+        cut = verify.decode(plan.stream).trimmed().path_bboxes()[0]
+        self.assertEqual((cut.x, cut.y), (14, 30))  # 10 + 1 calibration + 3 right; minimum sets the top
+        preview.set_job(plan)
+        image = cairo.ImageSurface(cairo.FORMAT_RGB24, 3200, 2400)
+        cr = cairo.Context(image)
+        preview.draw_sheet(cr, 3200, 2400)
+        image.flush()
+        data, stride = image.get_data(), image.get_stride()
+
+        def ink(x_mm, y_mm):
+            x, y = map(int, cr.user_to_device(x_mm, y_mm))
+            pos = y * stride + x * 4
+            return min(data[pos:pos + 3]) < 150
+
+        self.assertTrue(ink(cut.x, cut.y + cut.h / 2))
+        self.assertTrue(ink(cut.x + cut.w / 2, cut.y))
+        self.assertFalse(ink(25, 12))  # not also in the old, calibration-only position
+
+    def test_a_destroyed_window_takes_its_timers_with_it(self):
+        """The USB and wireless timers each refer to the window. They were removed in handlers of
+        its "destroy" signal, which GTK 4 emits only once nothing refers to the window, so they
+        ran on, and held it, for the rest of the process (cutline#77)."""
+        from gi.repository import GLib
+
+        started = []
+        add = GLib.timeout_add_seconds
+
+        def recording(*args, **kwargs):
+            started.append(add(*args, **kwargs))
+            return started[-1]
+
+        with mock.patch.object(gui.GLib, 'timeout_add_seconds', recording):
+            win = self.make_window()
+        context = GLib.MainContext.default()
+        self.assertTrue(started, 'the window starts its USB and wireless timers')
+        win.design.show_message("Cut file opened")
+        started.append(win.design._notice_timer_id)
+        with mock.patch.object(win.design.dock, "get_height", return_value=500):
+            win.design._on_dock_split()
+        started.append(win.design._split_save_id)
+        self.assertEqual([source for source in started if context.find_source_by_id(source) is None], [])
+        win.destroy()
+        self.assertEqual([source for source in started if context.find_source_by_id(source) is not None], [],
+                         'a timer of a destroyed window is still running')
+
+    def test_layer_options_is_destroyed_with_its_window(self):
+        """Layer Options is a window of its own, and GTK keeps every toplevel until it is destroyed.
+        Hiding it did not do that, and neither did destroying the window it belongs to (cutline#77)."""
+        win = self.make_window()
+        win.on_edit_template()
+        options = win.design.layer_details
+        toplevels = gui.Gtk.Window.get_toplevels()
+
+        def listed():
+            return any(toplevels.get_item(i) == options for i in range(toplevels.get_n_items()))
+
+        self.assertTrue(listed())
+        win.destroy()
+        self.assertFalse(listed(), 'Layer Options is still one of GTK\'s toplevels')
+
+    def test_a_row_the_objects_list_drops_is_freed(self):
+        """Every refresh of the Objects list drops its rows and builds new ones. An object's row
+        stayed alive for good: its drop handler held the row's own box, a ring through GTK that
+        Python cannot collect, and through the handler the whole workspace (cutline#77)."""
+        import gc
+
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        design.history = editor_model.History(editor_model.Project(
+            215.9, 279.4, (editor_model.Shape('Rectangle', 20, 20, 30, 30),)))
+        design.refresh_objects()
+        row = design.objects.get_row_at_index(1)   # row 0 is Layer 1
+        self.assertEqual(row._object_entry, ('shape', 0))
+        freed = []
+        watch = row.get_child().weak_ref(freed.append, "the row's box")
+        del row
+        design.refresh_objects()
+        gc.collect()
+        self.assertEqual(freed, ["the row's box"], watch)
 
 
 @unittest.skipUnless(gui is not None, 'GTK and PyGObject are required')

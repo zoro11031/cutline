@@ -62,7 +62,7 @@ class TestSendSectionSummaries(unittest.TestCase):
 
     def test_group_notes_put_layer_values_before_a_missing_material(self):
         self.assertEqual(send_sections.group_notes((("force", 7),), "Lost"),
-                         ["Layer sets force 7", "Material 'Lost' is not saved here. Choose one."])
+                         ['Layer sets force 7', 'Material "Lost" is not saved. Choose a material.'])
         self.assertEqual(send_sections.group_notes(), [])
 
     def test_saved_state_keeps_only_known_sections(self):
@@ -86,7 +86,7 @@ class TestSetupSteps(unittest.TestCase):
         self.assertEqual([s.key for s in steps], ["source", "cutter", "material", "sheet", "marks"])
         self.assertEqual(steps[0].state, send_sections.DONE, "there is always something to cut")
         self.assertEqual(send_sections.next_step(steps).key, "cutter")
-        self.assertEqual(steps[3].status, "Print it at 100%, then open the PDF")
+        self.assertEqual(steps[3].status, "Print at 100%, then open the PDF")
 
     def test_an_untested_material_asks_for_a_look_and_a_test_in_progress_resumes(self):
         steps = send_sections.setup_steps(layout="x", cutter="Cameo 4", material="Cardstock", has_tests=True)

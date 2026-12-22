@@ -61,7 +61,7 @@ struct Tool {
     overcut: Option<(i64, i64)>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct Block {
     holder: i64,
     force: Option<i64>,
@@ -100,9 +100,15 @@ fn su_to_mm(units: i64) -> f64 {
 /// CPython uses, so lengths match the Python reader to the last bit.
 fn py_dist(x: f64, y: f64) -> f64 {
     let (ax, ay) = (x.abs(), y.abs());
+    if ax.is_infinite() || ay.is_infinite() {
+        return f64::INFINITY;
+    }
+    if x.is_nan() || y.is_nan() {
+        return f64::NAN;
+    }
     let max = ax.max(ay);
-    if max == 0.0 || !max.is_finite() {
-        return if max.is_finite() { 0.0 } else { max };
+    if max == 0.0 {
+        return 0.0;
     }
     let exponent = frexp_exponent(max);
     if exponent < -1000 || exponent > 1000 {
@@ -234,6 +240,7 @@ pub fn decode_preview(stream: &[u8], ox: f64, oy: f64) -> Result<Preview, i32> {
     out.cut.reserve(capacity);
 
     let mut tools: HashMap<i64, Tool> = HashMap::new();
+    let mut block_indices: HashMap<Block, usize> = HashMap::new();
     let mut selected = 1i64;
     for raw in stream[offset..].split(|&b| b == CMD_ETX) {
         if raw.is_empty() {
@@ -281,11 +288,13 @@ pub fn decode_preview(stream: &[u8], ox: f64, oy: f64) -> Result<Preview, i32> {
                     depth: tool.depth,
                     overcut: tool.overcut.unwrap_or((0, 0)),
                 };
-                let index = match reader.out.blocks.iter().position(|b| *b == state) {
-                    Some(index) => index,
+                let index = match block_indices.get(&state) {
+                    Some(&index) => index,
                     None => {
+                        let index = reader.out.blocks.len();
                         reader.out.blocks.push(state);
-                        reader.out.blocks.len() - 1
+                        block_indices.insert(state, index);
+                        index
                     }
                 };
                 reader.current_block = index as u32;
@@ -299,9 +308,17 @@ pub fn decode_preview(stream: &[u8], ox: f64, oy: f64) -> Result<Preview, i32> {
     Ok(reader.out)
 }
 
-fn pack(p: &Preview) -> Vec<u8> {
+fn preview_byte_len(blocks_len: usize, moves_len: usize) -> Result<usize, i32> {
+    32usize
+        .checked_add(blocks_len.checked_mul(64).ok_or(PREVIEW_ERR_OVERFLOW)?)
+        .and_then(|n| n.checked_add(moves_len.checked_mul(45)?))
+        .ok_or(PREVIEW_ERR_OVERFLOW)
+}
+
+fn pack(p: &Preview) -> Result<Vec<u8>, i32> {
     let n = p.moves();
-    let mut buf = Vec::with_capacity(32 + p.blocks.len() * 64 + n * 45);
+    let total = preview_byte_len(p.blocks.len(), n)?;
+    let mut buf = Vec::with_capacity(total);
     buf.extend_from_slice(&(n as u32).to_le_bytes());
     buf.extend_from_slice(&(p.blocks.len() as u32).to_le_bytes());
     buf.extend_from_slice(&p.cuts.to_le_bytes());
@@ -334,7 +351,7 @@ fn pack(p: &Preview) -> Vec<u8> {
         }
     }
     buf.extend_from_slice(&p.cut);
-    buf
+    Ok(buf)
 }
 
 /// C-ABI entry point: decode a stream into the packed buffer described in the module comment.
@@ -375,17 +392,20 @@ pub unsafe extern "C" fn cutline_core_preview_decode(
             unsafe { slice::from_raw_parts(stream_ptr, stream_len) }
         };
         match decode_preview(stream, origin_x, origin_y) {
-            Ok(p) => {
-                let boxed = pack(&p).into_boxed_slice();
-                let len = boxed.len();
-                let raw = Box::into_raw(boxed) as *mut u8;
-                // Safety: caller guarantees both pointers are writable.
-                unsafe {
-                    *out_ptr = raw;
-                    *out_len = len;
+            Ok(p) => match pack(&p) {
+                Ok(packed) => {
+                    let boxed = packed.into_boxed_slice();
+                    let len = boxed.len();
+                    let raw = Box::into_raw(boxed) as *mut u8;
+                    // Safety: caller guarantees both pointers are writable.
+                    unsafe {
+                        *out_ptr = raw;
+                        *out_len = len;
+                    }
+                    PREVIEW_OK
                 }
-                PREVIEW_OK
-            }
+                Err(code) => code,
+            },
             Err(code) => code,
         }
     })
@@ -413,6 +433,20 @@ mod tests {
     fn dist_matches_exact_cases() {
         assert_eq!(py_dist(3.0, 4.0), 5.0);
         assert_eq!(py_dist(0.0, 0.0), 0.0);
+        assert!(py_dist(f64::NAN, 0.0).is_nan());
+        assert!(py_dist(0.0, f64::NAN).is_nan());
+        assert_eq!(py_dist(f64::INFINITY, f64::NAN), f64::INFINITY);
+        assert_eq!(py_dist(f64::NAN, f64::NEG_INFINITY), f64::INFINITY);
+    }
+
+    #[test]
+    fn preview_deduplicates_blocks_and_checks_pack_overflow() {
+        let stream = b"FX10,1\x03D0,20\x03H\x03FX20,1\x03D0,40\x03H\x03FX10,1\x03D0,60\x03H\x03";
+        let p = decode_preview(stream, 0.0, 0.0).unwrap();
+        assert_eq!(p.blocks.len(), 2);
+        assert_eq!(p.block, vec![0, 0, 1, 1, 0, 0]);
+        assert_eq!(preview_byte_len(usize::MAX, 0), Err(PREVIEW_ERR_OVERFLOW));
+        assert_eq!(preview_byte_len(0, usize::MAX / 45 + 1), Err(PREVIEW_ERR_OVERFLOW));
     }
 
     #[test]

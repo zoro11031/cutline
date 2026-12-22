@@ -224,17 +224,18 @@ def material(raw, name) -> presets.Preset:
     settings = raw.get("settings", {})
     if not all(isinstance(value, str) for value in text.values()) or not isinstance(settings, dict):
         raise TwoMFError(f"{name} has a field of the wrong type.")
+    settings = presets.with_stage_names(settings)
     for key, value in settings.items():
-        if key == "pass_layers":
+        if key == "pass_stages":
             continue  # validated with the total and the final settings below
         if key not in _SETTING_TYPES:
             raise TwoMFError(f"{name} has an unknown cut setting {key!r}.")
         if not _fits(value, _SETTING_TYPES[key]) or not _in_range(key, value):
             raise TwoMFError(f"{name} has an unusable value for {key}: {value!r}.")
     try:
-        CutSettings(**settings).layers()
+        CutSettings(**settings).stages()
     except ValueError as exc:
-        raise TwoMFError(f"{name} has unusable pass layers: {exc}") from exc
+        raise TwoMFError(f"{name} has unusable pass stages: {exc}") from exc
     return presets.Preset(raw["name"], settings=settings, **text)
 
 

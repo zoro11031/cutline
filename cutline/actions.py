@@ -52,33 +52,70 @@ def describe_overrides(overrides) -> str:
                      for field, value in overrides)
 
 
-def pass_layers_note(layer_count, total_passes):
-    return (f"{layer_count} layers, {total_passes} passes total. "
-            "Force, speed and blade depth here set the final layer.")
+def staged_passes_button_label(stage_count: int) -> str:
+    return f"Staged Passes ({stage_count} stages)…" if stage_count > 1 else "Staged Passes…"
+
+
+def staged_passes_note(stage_count: int, total_passes: int) -> str:
+    return (f"{stage_count} stages, {total_passes} passes total. "
+            "Force, speed, and blade depth here set the final stage.")
+
+
+def stage_note(count: int, total: int, force: int, speed: int,
+               light_force: int | None, light_speed: int | None,
+               depth: int | None = None, light_depth: int | None = None) -> str:
+    """Legacy two-stage note helper retained until frontends switch to staged_passes_note."""
+    light_force = force if light_force is None else light_force
+    light_speed = speed if light_speed is None else light_speed
+    light_depth = depth if depth is None or light_depth is None else light_depth
+    if not count:
+        return "Every pass uses Force and Speed."
+    if count >= total:
+        return f"Set Passes above {count} so at least one full pass follows the light ones."
+    if (light_force, light_speed, light_depth) == (force, speed, depth):
+        if depth is None:
+            return "The light passes match Force and Speed. Lower Light force or Light speed to make them lighter."
+        return ("The light passes match Force, Speed, and Blade depth. Lower Light force, Light speed, or "
+                "Light blade depth to make them lighter.")
+
+    def span(first, last, capital):
+        word = "Pass" if first == last else "Passes"
+        word = word if capital else word.lower()
+        return f"{word} {first}" if first == last else f"{word} {first}-{last}"
+    light_at, full_at = f"force {light_force}, speed {light_speed}", f"force {force}, speed {speed}"
+    if light_depth != depth:
+        light_at, full_at = f"{light_at}, depth {light_depth}", f"{full_at}, depth {depth}"
+    return f"{span(1, count, True)} at {light_at}; {span(count + 1, total, False)} at {full_at}."
 
 
 def stage_passes(groups, *, device=None) -> tuple[CutGroup, ...]:
-    """Send each layer over the same paths; a design pause follows the last one."""
+    """Send each stage over the same paths; a design pause follows the last one."""
     staged = []
     for group in groups:
         s = group.settings.clamped(device) if device is not None else group.settings
-        if not (s.pass_layers or s.light_passes):
+        if not (s.pass_stages or s.light_passes):
             staged.append(dataclasses.replace(group, settings=s))
             continue
-        layers = s.layers()
+        stages = s.stages()
         warnings = group.warnings
         if s.light_passes:
-            light, full = layers
+            light, full = stages
             if (light.force > full.force or light.speed > full.speed
-                    or (light.depth is not None and light.depth > full.depth)):
+                    or (light.depth is not None and full.depth is not None and light.depth > full.depth)):
                 warnings += ("the light passes are not lighter than the full passes",)
-        for index, layer in enumerate(layers, 1):
-            label = f"pass layer {index}"
+        else:
+            final = stages[-1]
+            if final.depth is not None:
+                for number, stage in enumerate(stages[:-1], 1):
+                    if stage.depth is not None and stage.depth > final.depth:
+                        warnings += (f"Stage {number} depth ({stage.depth}) is deeper than the final stage ({final.depth})",)
+        for index, stage in enumerate(stages, 1):
+            label = f"Stage {index}"
             if s.light_passes:
                 label = "light passes" if index == 1 else "full passes"
-            staged.append(CutGroup(f"{group.key} · {label}", group.preset, s.with_layers((layer,)),
+            staged.append(CutGroup(f"{group.key} · {label}", group.preset, s.with_stages((stage,)),
                                    group.paths, warnings if index == 1 else (),
-                                   pause_after=group.pause_after and index == len(layers)))
+                                   pause_after=group.pause_after and index == len(stages)))
     return tuple(staged)
 
 

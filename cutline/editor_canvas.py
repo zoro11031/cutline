@@ -110,6 +110,46 @@ def _grid(cr, width, height, spacing):
     cr.stroke()
 
 
+HALF_UNIT_TICK_PX = 4.0
+FULL_UNIT_TICK_PX = 8.0
+
+
+def mat_tick_style(index, full_color, half_color):
+    """Return (length_px, color) with longer, darker ticks on full units."""
+    if index % 2 == 0:
+        return FULL_UNIT_TICK_PX, full_color
+    return HALF_UNIT_TICK_PX, half_color
+
+
+def draw_mat_ticks(cr, width, height, full_color, half_color, *, step_mm=12.7, px_mm=1.0, hair=1.0):
+    """Draw half-unit and full-unit ruler ticks along the top and left mat edges."""
+    if step_mm <= 0 or px_mm <= 0:
+        return
+    cr.save()
+    cr.set_line_width(hair)
+    for is_full, target in ((True, full_color), (False, half_color)):
+        rgba = (*target, 1.0) if len(target) == 3 else target
+        cr.set_source_rgba(*rgba)
+        index = 1
+        while index * step_mm < width:
+            length, _ = mat_tick_style(index, full_color, half_color)
+            if (index % 2 == 0) == is_full:
+                x = index * step_mm
+                cr.move_to(x, 0.0)
+                cr.line_to(x, length * px_mm)
+            index += 1
+        index = 1
+        while index * step_mm < height:
+            length, _ = mat_tick_style(index, full_color, half_color)
+            if (index % 2 == 0) == is_full:
+                y = index * step_mm
+                cr.move_to(0.0, y)
+                cr.line_to(length * px_mm, y)
+            index += 1
+        cr.stroke()
+    cr.restore()
+
+
 def draw_feed_arrow(cr, width, color, unit=1):
     center = width / 2
     cr.set_source_rgb(*color)

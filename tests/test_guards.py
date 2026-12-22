@@ -23,31 +23,47 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from cutline import (calibration, cutters, editor_model, geometry, graphtec, job as job_mod, regmarks,
+from cutline import (calibration, config, cutters, editor_model, geometry, graphtec, job as job_mod, regmarks,
                          template, transport)
 from cutline import importer
 from cutline.graphtec import CutSettings, Step
 
 
+def setUpModule():
+    # Every job reads the saved Scan start offset, Cut start offset, and Minimum start height.
+    # Guard tests must not depend on what this machine has saved.
+    folder = tempfile.TemporaryDirectory()
+    unittest.addModuleCleanup(folder.cleanup)
+    patcher = mock.patch.object(config, "CONFIG_DIR", Path(folder.name))
+    patcher.start()
+    unittest.addModuleCleanup(patcher.stop)
 
-class TestPassLayerGuard(unittest.TestCase):
-    def test_layers_must_leave_room_for_the_final_pass(self):
-        options = dict(pass_layers=(graphtec.PassLayer(10, 5, 2, 2),))
+
+class TestPassStageGuard(unittest.TestCase):
+    def test_stages_must_leave_room_for_the_final_pass(self):
+        options = dict(pass_stages=(graphtec.PassStage(10, 5, 2, 2),))
         for count in (2, 51):
-            with self.subTest(count=count), self.assertRaisesRegex(ValueError, "final pass layer"):
+            with self.subTest(count=count), self.assertRaisesRegex(ValueError, "final pass stage"):
                 job_mod.build(passes=count, blade_options=options)
         with self.assertRaisesRegex(ValueError, "not both"):
             job_mod.build(passes=4, blade_options=dict(options, light_passes=1))
         self.assertEqual(job_mod.build(passes=3, blade_options=options).blocked, [])
 
-    def test_device_limits_and_manual_depth_apply_to_every_layer(self):
-        built = job_mod.build(passes=3, depth=None, blade_options=dict(pass_layers=(
-            graphtec.PassLayer(40, 6, 2), graphtec.PassLayer(20, 4, 3))))
+    def test_device_limits_and_manual_depth_apply_to_every_stage(self):
+        built = job_mod.build(passes=3, depth=None, blade_options=dict(pass_stages=(
+            graphtec.PassStage(40, 6, 2), graphtec.PassStage(20, 4, 3))))
         self.assertEqual(built.blocked, [])
         self.assertNotIn(b"TF", built.stream)
         self.assertEqual(built.action_groups[0].settings.force, built.device.max_pressure)
-        self.assertTrue(any("pass layer 1" in w and "clamped" in w for w in built.warnings))
-        self.assertTrue(any("pass layer 2" in w and "manual" in w for w in built.warnings))
+        self.assertTrue(any("Stage 1" in w and "clamped" in w for w in built.warnings))
+        self.assertTrue(any("Stage 2" in w and "manual" in w for w in built.warnings))
+
+    def test_deeper_earlier_stage_warns(self):
+        built = job_mod.build(passes=3, depth=3, blade_options=dict(pass_stages=(
+            graphtec.PassStage(10, 5, 5), graphtec.PassStage(15, 4, 2))))
+        self.assertEqual(built.blocked, [])
+        self.assertTrue(any("Stage 1 depth (5) is deeper than the final stage (3)" in w for w in built.warnings))
+        self.assertFalse(any("Stage 2 depth" in w for w in built.warnings))
 
 
 class TestStartShiftGuard(unittest.TestCase):
@@ -73,7 +89,7 @@ class TestStartShiftGuard(unittest.TestCase):
                 self.assertEqual([r.label for r in rows if not r.ok], ["legacy cut window"])
 
     def test_legacy_samples_and_dial_in_require_a_shifted_cut_window(self):
-        from cutline import config, starting_guide, testcut, verify
+        from cutline import starting_guide, testcut, verify
         options = dict(sheet_w_mm=180, sheet_h_mm=200, mat="auto", start_offset_mm=(3, 5), min_start_y_mm=30)
         for device in graphtec.DEVICES:
             if device.cameo3_on:
@@ -103,7 +119,6 @@ class TestStartShiftGuard(unittest.TestCase):
                 guide.prepare(("auto", None), options, None)
 
     def test_scanning_warns_only_for_nonzero_start_settings_after_job_overrides(self):
-        from cutline import config
         unused = "Cut start offset and Minimum start height are not used: this cut is measured from its marks."
         with mock.patch.object(config, "start_offset", return_value=(5, 0)), \
                 mock.patch.object(config, "min_start_y", return_value=20):
@@ -197,6 +212,27 @@ class TestStartShiftGuard(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "the cutting area ends at 304.8 × 304.8 mm"):
             testcut.build(device, settings, mat="cameo-12x12", sheet_w_mm=279.4,
                           forces="1,3,5,7,9,11,13,15,17,19,21,23", start_offset_mm=(100, 0))
+
+
+
+class TestLegacyCutWindowGuard(unittest.TestCase):
+    """Unregistered legacy jobs must set Z to the sheet size before motion."""
+
+    def test_legacy_cut_window_must_match_the_sheet(self):
+        from cutline import verify
+        options = dict(registration=False, offset_mm=(0, 0), mat="auto")
+        built = job_mod.build(cutter="Silhouette Cameo 2", **options)
+        self.assertEqual(built.blocked, [])
+        window = b"Z4318,5588\x03"
+        self.assertIn(window, built.stream)
+        missing = built.stream.replace(window, b"")
+        late = missing.replace(b"\x03D", b"\x03" + window + b"D", 1)
+        for broken in (missing, late, built.stream.replace(window, window * 2),
+                       built.stream.replace(window, b"Z4418,5648\x03")):
+            with self.subTest(window=broken.find(window)):
+                _, rows = verify.expectations_met(broken, built.grid, built.marks,
+                                                  built.settings, built.device, **options)
+                self.assertEqual([r.label for r in rows if not r.ok], ["legacy cut window"])
 
 
 class TestMissingNativeLibrary(unittest.TestCase):

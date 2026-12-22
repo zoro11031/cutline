@@ -139,15 +139,14 @@ bytes are checked, but no cutter has done them yet:
   stream-verified (2026-12-02). No sheet with marks this close to the edge
   has been scanned, so whether the Cameo's sensor finds them, and where the
   blade lands, is open. Try it on plain paper first.
-- **Pass layers**: checked by decoding the settings on each cut. Sequences
-  of three or more layers have not been physically tested. The earlier
-  two-stage feature cut once with a Light blade depth on a Cameo 5 Alpha
-  (see above); the benefit on laminated, core and foil stock is users’ reports.
-- **The test sheet and the calibration offset**: stream-verified. A test
-  sheet of two and three depths has been cut on a Cameo 5 Alpha (see above);
-  its other axes and the calibration offset have not. On 2026-12-17 the
-  verifier rejected unregistered Portrait 3 and 4 samples with Track
-  Enhancing off: it counted two identical setup blocks as conflicting
+- **Staged Passes**: checked by decoding the settings on each cut. Sequences
+  of three or more stages and per-stage blade depth changes behind **Allow
+  different blade depths (advanced)** have not been hardware-verified. The
+  earlier two-stage sequence was stream-verified; the benefit on laminated,
+  core, and foil stock is users' reports.
+- **The test sheet and the calibration offset**: stream-verified only. On
+  2026-12-17, the verifier rejected unregistered Portrait 3 and 4 samples with
+  Track Enhancing off because it read two identical setup blocks as conflicting
   Point Overcut settings. Offline tests now accept the repeated setup and
   reject a changed pair in either block. No Portrait cut was made.
 - **Machine calibration on paper**: `TB72` X sign was confirmed on paper on
@@ -202,6 +201,13 @@ bytes are checked, but no cutter has done them yet:
 - **Separate registration-mark insets** (2026-12-08): the marks, the scan window
   and the verifier follow each side's inset in decoded jobs and proofs, but no
   sheet with separate insets has been printed, scanned or cut.
+- **Scan start offset** (partial): one run on a cutter is listed under Verified
+  (7 mm right on a Cameo 5 Alpha). Open: Scan start offset down, values below
+  0, and any other cutter, including the Cameo 4's captured Letter scan (the
+  argument order comes from inkscape-silhouette, and Studio's one captured scan
+  sent 5.9, 5.9); and what Studio sends to configure an electrostatic mat,
+  which has not been captured, so Cutline configures only the mats it knows.
+  Try Test Registration on scrap first.
 - **Written `.studio3` documents** open in Studio 5.0.414 and survive its re-save
   (2026-12-03; with a line color's cut switched off, 2026-12-05), but none has been
   cut, and only that Studio version was used. Export Studio3 File from Design

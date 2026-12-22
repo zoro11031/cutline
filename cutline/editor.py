@@ -239,10 +239,10 @@ class DesignWorkspace:
         self.selected_node = None
         self.measurement = None
         self.rotation_center = None
-        # VectorCraft's Align To and reference point: for this session only, as there, so not in config.
+        # Align To and the reference point are session-only state.
         self.align_to = 'Selection'
         self.reference = editor_model.CENTER_REFERENCE
-        self.shown_fields = {}   # what select_shape last put in each Transform field
+        self.shown_fields = {}
         self.guide_preview = None
         self.refreshing_effects = False  # true while the Image Effects fields follow the selection
         self.trace_area = None        # (left, top, right, bottom) in 0..1 of the selected image
@@ -324,7 +324,6 @@ class DesignWorkspace:
                 item.add_css_class('flat')
                 align_list.append(item)
                 self.ribbon_align_buttons[icon.name] = item
-        # What Object > Align has and the eight alignments are not: Center on Page and Align To.
         align_list.append(Gtk.Separator())
 
         def run_center(_btn):
@@ -1107,9 +1106,7 @@ class DesignWorkspace:
     LAYER_HOLDERS = (None, 1, 2)
 
     def destroy_windows(self):
-        """Destroy the windows this workspace opened beside its own. GTK keeps a
-        toplevel until it is destroyed, whoever else lets go of it, so Layer
-        Options outlived the window it belongs to (cutline#77)."""
+        """Destroy windows opened beside the main window so GTK releases them."""
         if getattr(self, "_notice_timer_id", None) is not None:
             GLib.source_remove(self._notice_timer_id)
             self._notice_timer_id = None
@@ -1337,7 +1334,7 @@ class DesignWorkspace:
         previous, self.loading = self.loading, True
         try:
             self.refresh_layer_materials()
-            self.layer_details.set_title(f'Layer Options — {current.name}')
+            self.layer_details.set_title(f'Layer Options: {current.name}')
             self.layer_name.set_text(current.name)
             color = editor_model.layer_color(current)
             if color not in self.layer_colors:   # from a file: show it as it is
@@ -1684,7 +1681,7 @@ class DesignWorkspace:
         ref_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         ref_col.append(Gtk.Label(label='Reference point', xalign=0, css_classes=['dim-label', 'caption']))
         self.origin_grid = self.build_origin_grid()
-        self.origin_grid.set_tooltip_text('Rotation center: sets the point of the selection that rotation turns about.')
+        self.origin_grid.set_tooltip_text('Reference point for X, Y, typed sizes, and rotation.')
         ref_col.append(self.origin_grid)
         rot_ref.append(ref_col)
         inspector.append(rot_ref)
@@ -1700,7 +1697,6 @@ class DesignWorkspace:
                 btn = self.icon_button(row, icon, lambda _button, option=icon.name: self.align_objects(option))
                 btn.set_size_request(32, 32)
                 self.alignment_buttons[icon.name] = btn
-        # VectorCraft's Align To: the box round the selection, or the page.
         row = Gtk.Box(spacing=8)
         row.append(Gtk.Label(label='Align To', xalign=0, hexpand=True))
         self.align_to_choice = Gtk.DropDown.new_from_strings(editor_model.ALIGN_TO)
@@ -1767,7 +1763,7 @@ class DesignWorkspace:
         rotate = number('Rotate By (°)', -360, 360, 0, 5, 2)
         row(rotate, action('Rotate By', transforms.rotate_by, rotate.get_value, center))
         self.center_check = Gtk.CheckButton(label='Center of rotation (O)')
-        self.center_check.set_tooltip_text('Show a crosshair you can drag; rotations turn about it.')
+        self.center_check.set_tooltip_text('Show a draggable crosshair used as the rotation pivot.')
         self.center_check.connect('toggled', lambda check: self.set_rotation_center(check.get_active()))
         advanced.append(self.center_check)
 
@@ -1860,7 +1856,7 @@ class DesignWorkspace:
         self.canvas.queue_draw()
 
     def mark_origin(self, x, y):
-        """Show (x, y), fractions of the box, as the chosen cell of the reference point grid."""
+        """Highlight (x, y), as fractions of the box, on the reference point grid."""
         self._active_origin = (x, y)
         if hasattr(self, 'origin_cells'):
             for point, cell in self.origin_cells.items():
@@ -1870,16 +1866,13 @@ class DesignWorkspace:
                     cell.remove_css_class('active')
 
     def set_rotation_origin(self, x, y, popover=None):
-        """The reference point grid's cell: what rotation turns about, and (as VectorCraft's locator)
-        the point X and Y are and a typed size or angle keeps."""
+        """Set both the rotation pivot and the X/Y reference point from the grid."""
         if popover is not None:
             popover.popdown()
         self.mark_origin(x, y)
         self.reference = round(y * 2) * 3 + round(x * 2)
         selection = self.selected_indices()
         if selection:
-            # The same point X and Y show: one turned object's box turns with it, so its corner is the
-            # object's corner, not a corner of the upright box round it.
             self.rotation_center = editor_model.reference_point(self.project.shapes, selection, self.reference)
             self.canvas.queue_draw()
         self.select_shape()
@@ -1968,7 +1961,6 @@ class DesignWorkspace:
         for index, label in enumerate(ALIGNMENTS):
             command(align, label, f'align-{index}', lambda option=label: self.align_objects(option))
         command(align, editor_model.CENTER_ON_PAGE, 'center-on-page', self.center_on_page)
-        # Align To as two checked items, one action each, so each has the name Qt's twin gives it.
         align_to = Gio.Menu()
         align.append_section(None, align_to)
         for choice in editor_model.ALIGN_TO:
@@ -2237,7 +2229,6 @@ class DesignWorkspace:
         if self.refuse_locked(indices):
             return
         project = self.project
-        # One object alone aligns to the page, whatever Align To says.
         page = ((project.width, project.height)
                 if editor_model.align_target(project.shapes, indices, self.align_to) == 'Page' else None)
         try:
@@ -2841,7 +2832,7 @@ class DesignWorkspace:
             return
         self.trace_area = None
         self.commit(shapes, made)
-        self.show_message(f'{style}: {len(made)} cut line object(s) made.')
+        self.show_message(f"{style}: {len(made)} cut line {'object' if len(made) == 1 else 'objects'} created.")
 
     def begin_trace_area(self):
         if self.traced_image() is None:
@@ -3354,10 +3345,6 @@ class DesignWorkspace:
                            Gdk.ContentProvider.new_for_value(index))
             box.add_controller(source)
             target = Gtk.DropTarget.new(GObject.TYPE_INT, Gdk.DragAction.MOVE)
-            # The handler asks the controller for its row. Holding the box here, as a default argument,
-            # made a ring that runs through GTK, which Python cannot collect: the box owns this
-            # controller, the controller owns the handler, and the handler owned the box. Every row
-            # the list dropped stayed alive for good, and the workspace with it (cutline#77).
             target.connect('drop', lambda controller, value, _x, y:
                            bool(controller.get_current_drop().get_drag())
                            and self.drop_objects(controller.get_widget(), value, y))
@@ -3579,7 +3566,6 @@ class DesignWorkspace:
         self.menu_actions.lookup_action('save-selection').set_enabled(bool(indices))
         self.loading = True
         box = editor_model.bounds(shapes[i] for i in indices) if len(indices) > 1 else None
-        # X and Y are where the chosen reference point of the selection's box is, one object or several.
         point = dict(zip('xy', editor_model.reference_point(shapes, indices, self.reference))) if indices else {}
         bounds_fields = {**point, 'width': box.w, 'height': box.h} if box else {}
         for field, spin in self.fields.items():
@@ -3722,7 +3708,6 @@ class DesignWorkspace:
         self.menu_actions.lookup_action('ungroup').set_enabled(can_ungroup)
         units = len(editor_model.selected_units(shapes, indices))
         any_grouped = any(shapes[i].group is not None for i in indices)
-        # One object can be aligned (to the page), so Align shows from one; Group still needs two.
         show_selection_bar = units >= 1 or any_grouped or can_trace or bool(obj and obj.text) or len(indices) >= 2
         self.path_tools.set_visible(len(indices) >= 2)
         self.selection_separator.set_visible(show_selection_bar)
@@ -3798,9 +3783,8 @@ class DesignWorkspace:
 
     def change_field(self, spin, field):
         raw = spin.get_value()
-        # The refresh sets the spin inside this very handler, and GTK runs the handler again with that
-        # value once it returns, after `loading` is cleared (a handler_block does not stop it): the value
-        # it already shows is no edit, else an edit the field shows differently repeats until a limit.
+        # GTK re-emits value-changed after select_shape updates the spin inside this handler;
+        # skip values already displayed so edits do not repeat or warn twice.
         if self.loading or raw == self.shown_fields.get(field):
             return
         value = raw if field == 'rotation' else self._from_unit(raw)
@@ -3830,7 +3814,6 @@ class DesignWorkspace:
                 value = max(minimum, min(value, 1000 / ratio))
                 values = {field: value, other: value * ratio}
         if len(indices) == 1 and field in ('x', 'y', 'width', 'height', 'rotation'):
-            # X and Y are where the reference point is; a typed size or angle leaves it where it is.
             before = self.project.shapes
             after = (editor_model.place_reference(before, indices, self.reference, **{field: value})
                      if field in ('x', 'y') else editor_model.keep_reference(
@@ -3841,15 +3824,13 @@ class DesignWorkspace:
         self.change_properties(**values)
 
     def refresh_alignment(self):
-        """Align and Space against what they would measure against: one object alone aligns to the page,
-        so one is enough for an edge or the middle. Align To shows that without forgetting the choice."""
+        """Update Align and Space sensitivity and Align To indicators for the selection."""
         shapes, indices = self.project.shapes, self.selected_indices()
         units = len(editor_model.selected_units(shapes, indices))
         target = editor_model.align_target(shapes, indices, self.align_to)
         for option, command in self.alignment_buttons.items():
             space = option.startswith('Space ')
             sensitive = units >= editor_model.alignment_needs(option, target)
-            # What would make it work: one object to align, two or three to space as Align To says.
             need = editor_model.alignment_needs(option, self.align_to if space else 'Page')
             tip = (f"{option}\nSelect {('an object', 'two objects', 'three objects')[need - 1]} to "
                    f"{'space' if space else 'align'}." if not sensitive else option)
@@ -4642,10 +4623,7 @@ class DesignWorkspace:
             region = self.marquee
             selected = set(self.drag.indices)
             for i, shape in enumerate(self.project.shapes):
-                # What the box touches, as in VectorCraft: an object it holds, and one whose outline it
-                # only crosses. (It used to need the object whole.) A locked object, or one on a locked
-                # layer, is passed over: a box that crossed a locked background would take it along, and
-                # nothing in a selection that holds one can be moved. A click still selects it.
+                # Skip hidden or locked objects and layers so a marquee drag does not lock selection edits.
                 if (editor_model.shown(self.project, shape) and not editor_model.locked(self.project, shape)
                         and editor_model.touched(shape, region.x, region.y, region.x2, region.y2)):
                     selected.update(editor_model.group_members(self.project.shapes, i))
@@ -5137,7 +5115,7 @@ class DesignWorkspace:
                 self.show_message(f'Could not save {path.name}. {error}', level='warning')
                 return
             self.remember_design(path)
-            self.show_message(f'Saved {len(project.shapes)} object(s) to {path.name}.')
+            self.show_message(f"Saved {len(project.shapes)} {'object' if len(project.shapes) == 1 else 'objects'} to {path.name}.")
 
         self.file_dialog('Save Selection', write, save_name='selection.scc-template')
 

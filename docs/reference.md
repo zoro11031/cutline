@@ -446,7 +446,7 @@ cut. Group 1 is cut first.
 
 #### Cut Settings
 
-![Editing three pass layers](../screenshots/pass-layers.png)
+![Staged Passes in Cut Settings](../screenshots/staged-passes.png)
 
 - **Tool Holder 1** and **Tool Holder 2** choose which holder the settings
   below are for. Holder 1 is on the left. Holder 2 is only on cutters that
@@ -461,17 +461,21 @@ cut. Group 1 is cut first.
   delicate stock.
 - **Passes** is how many times the blade goes over every cut. Thick card often
   needs 2 to 4.
-- **Pass layers** repeats the same paths from top to bottom in the list.
-  Add, remove or move layers and set the force, speed, AutoBlade depth and
-  number of passes for each. For three different passes, make three layers
-  of one pass each. The total cannot exceed 50.
-- Outside the list, **Passes** changes the total by adjusting the final
-  layer. **Force**, **Speed** and **Blade depth** edit the final layer.
-  Manual depth applies to every layer. To vary depth use an AutoBlade in
-  holder 1; try a scrap before using good stock.
-- A material remembers the sequence. Older **Lighter first passes** presets
-  open as two layers. When sending by design layer, each group finishes
-  its own sequence before the next group starts.
+- **Staged Passes** cuts the same paths through an ordered list of stages
+  (`Stage 1`, `Stage 2`, ...). Add, remove, or reorder stages and set the
+  force, speed, and pass count for each stage. For three distinct passes,
+  create three stages of one pass each. The total cannot exceed 50.
+- Outside the stage list, **Passes** remains the total count and adjusts the
+  final stage. Ordinary **Force**, **Speed**, and **Blade depth** overrides
+  edit the final stage. A material preset saves the full sequence; older
+  two-stage presets open as two stages. When sending by design layer, each
+  group finishes all of its stages before the next group starts.
+- **Allow different blade depths (advanced)** defaults to off. When enabled,
+  each stage can set its own AutoBlade depth, and Cutline warns that changing
+  depth between passes is rarely needed and not yet hardware-verified. Set
+  blade depth for the stock and adjust force and speed first. Per-stage depth
+  is sent only when the final stage sends an AutoBlade depth in holder 1.
+  Manual depth applies to every stage.
 - **Blade depth** sets how far an AutoBlade's tip sticks out, from 1 to 10.
   **Manual** leaves the depth set by hand. It is turned off when holder 1
   holds another tool.
@@ -495,55 +499,49 @@ will not scan.
 **Scan start offset right** and **Scan start offset down** move the place
 where the cutter starts looking for the first mark, in millimeters. Raise the
 first when the cutter starts too far left and passes the first mark by, for
-example with a mat Cutline has no setting for. A value below 0 moves the start left or up.
-The two values are saved with Cutline's settings, one pair for whichever
-cutter is selected, not one per cutter or per mat: every cut, Test
-Registration, test cut and calibration cut that scans marks starts there. The scan cannot start
-off the top or the left edge of the mat, and the job says so when a value has
-no effect. Both show only while the two switches above are on. They have been
-run once on a cutter (7 mm right, on a Cameo 5 Alpha with an electrostatic
-mat); try Test Registration on scrap first.
+example with a mat Cutline has no setting for. A value below 0 moves the start
+left or up. The two values are saved with Cutline's settings, one pair for
+whichever cutter is selected, not one per cutter or per mat: every cut, Test
+Registration, test cut, and calibration cut that scans marks starts there. The
+scan cannot start off the top or the left edge of the mat, and the job says so
+when a value has no effect. Both show only while the two switches above are
+on. Try Test Registration on scrap first.
 
-**Cut start offset right**, **Cut start offset down** and **Minimum start
-height** say where a cut that scans no marks is put, in millimeters. Such a
+**Cut start offset right**, **Cut start offset down**, and **Minimum start
+height** set where a cut that scans no marks is placed, in millimeters. Such a
 cut is measured from the corner the cutter takes for the top left of the
 sheet, and a sheet does not always lie there.
 
-- The two offsets say where the sheet lies: every cut is moved that far right
-  and down, and the sheet's own end is taken to lie that much further too.
-  Raise the second when cuts start too high. A value below 0 moves the cuts
-  left or up.
+- The two offsets say where the sheet lies: every cut moves that far right
+  and down, and the sheet's own end moves that much further too. Raise the
+  second when cuts start too high. A value below 0 moves the cuts left or up.
 - Minimum start height is the least distance from the top at which a job may
-  start. Cutline moves the whole job down until its topmost outline clears
-  the minimum. A job already below it stays where it is. The offset
-  is applied first, and 0 turns the minimum off. This moves the job within its
+  start. A job whose first cut would be above it moves down, whole, until that
+  cut is there; a job that already starts lower is left alone. The offset is
+  applied first, and 0 turns the minimum off. This moves the job within its
   sheet, so a job it would push past the end of the sheet is not sent: lower
   the minimum or move the design up. The height is measured on the shapes'
   outlines; a cut that runs on past its last corner can end a fraction of a
   millimeter above it.
-- A numbered test spot in Dial In a Material and a Corner Test Cut keep
-  their place beside what else is on the sheet, or two spots would land on
-  each other and the corner test on its job. On an unmarked sheet, Dial In
-  skips fresh spots above the minimum or shifted outside the cutting area.
-  For closed shapes it reserves space for Software Overcut even when off,
-  so turning it on for another pass does not change the spot numbers.
-  The picker shows spots on the sheet; the scrap prompt gives their position
-  on the mat. Once you cut a spot, the sheet keeps its offset until you start
-  a new sheet. Raising the minimum can still prevent a repeat. A corner test
-  moves with its job and needs a clear corner at or below the minimum.
+- A numbered test spot in Dial In a Material and a Corner Test Cut keep their
+  place beside what else is on the sheet, or two spots would land on each
+  other and the corner test on its job. On an unmarked sheet, Dial In skips
+  fresh spots above the minimum or shifted outside the cutting area. For
+  closed shapes it reserves space for Software Overcut even when off, so
+  turning it on for another pass does not change the spot numbers. The picker
+  shows spots on the sheet; the scrap prompt gives their position on the mat.
+  Once you cut a spot, the sheet keeps its offset until you start a new sheet.
+  Raising the minimum can still prevent a repeat. A corner test moves as the
+  job it is cut into did, and looks for a corner that is still on the sheet
+  and not above the minimum.
 
 The three values are saved with Cutline's settings, one set for whichever
 cutter is selected: every cut without a mark scan uses them, test cuts, the
-material test and the calibration distance lines included, and each says how
+material test, and the calibration distance lines included, and each says how
 far it was moved. A cut that scans marks is measured from the marks and takes
 none of them. If any value is nonzero, the job warns that it is ignored.
-The controls stay visible because unmarked test cuts and calibration lines
-still use them. Cutline refuses a move above or left of the cutter's origin
-or past the far edge of the mat or cutter.
-
-Sheet Preview moves the cut outlines, not the page or printed artwork.
-Tool Path shows the moves decoded from the cutter commands.
-None of this has been cut yet; try it on scrap.
+Cutline refuses a move above or left of the cutter's origin or past the far
+edge of the mat or cutter.
 
 ### More Cut Options
 
@@ -674,10 +672,10 @@ Common `cut` options:
   color.
 - Settings: `--preset NAME`, `--force`, `--speed`, `--passes`, `--depth`,
   `--holder` and the More Cut Options settings under their own names.
-- To replace the whole sequence, repeat `--pass-layer FORCE,SPEED,DEPTH[,PASSES]`
-  in cut order. For example, `cutline cut --dry-run --pass-layer 8,6,2
-  --pass-layer 16,4,4,2 --pass-layer 28,3,6` makes four passes in three
-  layers. Omit the count for one pass. Use `-1` for depth on every layer
+- To replace the whole sequence, repeat `--pass-stage FORCE,SPEED,DEPTH[,PASSES]`
+  in cut order. For example, `cutline cut --dry-run --pass-stage 8,6,2
+  --pass-stage 16,4,4,2 --pass-stage 28,3,6` makes four passes in three
+  stages. Omit the count for one pass. Use `-1` for depth on every stage
   for a manual blade. Do not combine this with `--force`, `--speed`,
   `--passes`, `--depth` or the older `--light-*` options.
 - Groups: `--send-by simple|line|fill|layer` and `--group GROUP=PRESET`, with

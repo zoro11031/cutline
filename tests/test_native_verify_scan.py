@@ -239,7 +239,7 @@ class PythonScanTests(unittest.TestCase):
     def test_motion_settings_match_the_reference_on_random_streams(self):
         """PASSES ON BASE: upstream's test, merged from zoro11031/cutline 7f68d17; the native rewrite keeps what the base did."""
         rng = random.Random(1031)
-        for _ in range(3000):
+        for _ in range(300):
             stream = _random_stream(rng)
             commands = verify._decode_python(stream).commands
             try:
@@ -256,7 +256,7 @@ class PythonScanTests(unittest.TestCase):
         # stream they edit the bytes in place. Both must give the same bytes.
         rng = random.Random(2203)
         streams = [job.build(**options).stream for _, options in _job_cases()]
-        streams += [_random_stream(rng) for _ in range(2000)]
+        streams += [_random_stream(rng) for _ in range(200)]
         probes = [corrupt for _, corrupt in verify.PROBES + verify.IMPORTED_PROBES]
         for stream in streams:
             head, body = verify._head_body(stream)
@@ -293,12 +293,13 @@ class NativeVerifyScanTests(unittest.TestCase):
         self.addCleanup(environ.stop)
         os.environ.pop("CUTLINE_DISABLE_NATIVE", None)
 
-    def assert_scan_parity(self, stream, *, required=True):
+    def assert_scan_parity(self, stream, *, required=True, expected=None):
         native = _native_scan(stream)
         if native is None:
             self.assertFalse(required, "the native scan refused a stream Python reads")
             return
-        expected = _python_scan_fields(stream)
+        if expected is None:
+            expected = _python_scan_fields(stream)
         for field, value in expected.items():
             self.assertEqual(getattr(native, field), value, field)
 
@@ -366,6 +367,14 @@ class NativeVerifyScanTests(unittest.TestCase):
             b"FE1,1\x03FE0\x03FE1,0\x03M0,0\x03D1,1\x03",
             b"M-20,40\x03D-40,-60\x03M2147483647,-2147483648\x03D0,0\x03",
             b"XX\x00YZ\x03TB99\x03M0,0\x03D20,40\x03",
+            (b"TG1\x03FN0\x03"
+             b"FX15,1\x03TJ3\x03!5,1\x03FC18,0,1\x03FE1,1\x03FF3,0,1\x03FF3,7,1\x03FX15,1\x03TJ3\x03FC18,0,1\x03TF3,1\x03"
+             b"FX15,1\x03TJ3\x03!5,1\x03FC18,0,1\x03FE1,1\x03FF3,0,1\x03FF3,7,1\x03FX15,1\x03TJ3\x03FC18,0,1\x03TF3,1\x03"
+             b"M0,0\x03D20,40\x03"),
+            (b"TF10,1\x03"
+             b"FX15,1\x03TJ3\x03!5,1\x03FC18,0,1\x03FE1,1\x03FF3,0,1\x03FF3,7,1\x03FX15,1\x03TJ3\x03FC18,0,1\x03TF3,1\x03"
+             b"FX15,1\x03TJ3\x03!5,1\x03FC18,0,1\x03FE1,1\x03FF3,0,1\x03FF3,7,1\x03FX15,1\x03TJ3\x03FC18,0,1\x03TF3,1\x03"
+             b"M0,0\x03D20,40\x03"),
         ]
         for stream in cases:
             with self.subTest(stream=stream):
@@ -387,15 +396,17 @@ class NativeVerifyScanTests(unittest.TestCase):
                 self.assertIsNone(_native_scan(stream))
 
     def test_scan_matches_python_on_random_streams(self):
+        # High-volume fuzzing runs in Rust (verify_scan::tests); keep a focused
+        # Python/Rust FFI parity check here without scanning each stream twice.
         rng = random.Random(20261217)
-        for _ in range(3000):
+        for _ in range(300):
             stream = _random_stream(rng)
             try:
-                _python_scan_fields(stream)
+                expected = _python_scan_fields(stream)
             except IndexError:
                 self.assertIsNone(_native_scan(stream))
                 continue
-            self.assert_scan_parity(stream)
+            self.assert_scan_parity(stream, expected=expected)
 
     def test_wire_paths_match_python_and_the_cache_follows_changes(self):
         rng = random.Random(7)

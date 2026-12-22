@@ -480,6 +480,11 @@ QPushButton[role="secondary"]:hover, QPushButton[role="secondary"]:focus {
     background: @hover_surface;
     border-color: @accent;
 }
+QPushButton[role="secondary"][active="true"] {
+    background: @design_selection;
+    border-color: @accent;
+    font-weight: 600;
+}
 QPushButton[role="secondary"]:pressed { padding-top: 3px; padding-bottom: 1px; }
 QPushButton[role="secondary"]:disabled {
     background: @disabled_button;
@@ -2127,7 +2132,7 @@ class OriginGrid(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setAccessibleName("Reference point")
-        self.setToolTip("Choose the 9-point bounding-box reference point for rotation and transforms")
+        self.setToolTip("Reference point for rotation and transforms")
         self._active = (0.5, 0.5)
         self.buttons = {}
         self.setFixedSize(64, 64)
