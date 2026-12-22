@@ -306,6 +306,7 @@ jobs:
         uses: actions/download-artifact@v8
         with:
           path: dist
+          pattern: '{linux,flatpak,rpm,windows}'
           merge-multiple: true
       - name: Take the packages from the release branch run
         if: needs.reuse.outputs.run_id != ''
