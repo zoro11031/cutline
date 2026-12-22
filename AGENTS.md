@@ -106,10 +106,15 @@ permission rules are generated from `cutline/linux_usb.py`: shipped inside
 RPM/Arch packages, installed in-app via `pkexec` (AppImage/native) or shown as
 a copyable terminal command (Flatpak), and available via `cutline setup-usb`.
 
+Write release notes and tag bodies for end users. Group changes by what users
+see and do, and leave out developer context such as module or function names,
+file paths, environment variables, FFI or library internals, test changes, and
+commit-level refactoring.
+
 1. Bump the version in `cutline/__init__.py`, `packaging/cutline.spec`, and
    `packaging/aur/PKGBUILD`.
 2. Push `release/vX.Y.Z` and wait for every release-branch check to pass.
 3. Squash release work, fast-forward `main`, and push an annotated
-   `vX.Y.Z` tag. Put a short, user-facing changelog in the tag body.
+   `vX.Y.Z` tag. Put a user-facing changelog in the tag body.
 4. Wait for the tagged workflow to publish, verify the notes and downloads
    on GitHub, and remove the release branch.
