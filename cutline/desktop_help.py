@@ -114,7 +114,7 @@ LAYER_HELP = {
 CONTROL_HELP = {
     "force": "How hard the tool presses.",
     "speed": "How fast the tool moves.",
-    "passes": "Total passes over each cut. Changing this adjusts the final stage.",
+    "passes": "Number of passes over each cut; updates the final stage when staged passes are enabled.",
     "depth": "AutoBlade tip extension. Manual keeps the hand-set depth.",
     "holder": "Tool holder slot.",
     "acceleration": "How quickly the cutter speeds up and slows down.",

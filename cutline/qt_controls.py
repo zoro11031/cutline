@@ -1875,7 +1875,7 @@ class Inspector(QFrame):
         self.empty_layout = QVBoxLayout(self.empty)
         self.empty_layout.setContentsMargins(12, 10, 12, 10)
         self.empty_layout.setSpacing(8)
-        hint = styled_label("No selection.", role="caption")
+        hint = styled_label("Select an object to view its properties.", role="caption")
         hint.setWordWrap(True)
         self.empty_layout.addWidget(hint)
         self.column.addWidget(self.empty)

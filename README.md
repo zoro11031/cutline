@@ -6,7 +6,7 @@ own projects. It's a hobby project, and I'm sharing it so others can use it too.
 
 ![A proxy sheet ready to cut](screenshots/send-workspace.png)
 
-## What you can do
+## Features
 
 - Lay out eight proxies on a Letter or A4 sheet and cut them after printing.
 - Make stickers, gift tags, or other designs with your own artwork, shapes, and

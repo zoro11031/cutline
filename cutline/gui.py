@@ -5043,7 +5043,7 @@ class Window(Adw.ApplicationWindow):
         offset_group.add(self.r_machine_y)
         self.r_machine_absolute = Adw.SwitchRow(
             title="Replace stored total",
-            subtitle="Off: added to what the cutter already has. On: replaces stored offset and distance.")
+            subtitle="Adds to stored values when off, or replaces stored offset and distance when on.")
         self.r_machine_absolute.connect("notify::active", self.on_machine_mode_changed)
         offset_group.add(self.r_machine_absolute)
         offset = Gtk.Button(label="Save Hardware Offset", halign=Gtk.Align.END, margin_top=8,

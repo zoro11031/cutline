@@ -576,7 +576,7 @@ class Window(QMainWindow):
         self.machine_y.setToolTip("+ moves cuts down, − moves up.")
         form.note(MACHINE_CALIBRATION["squares_hint"])
         self.machine_absolute = form.check("Replace stored total", False, self.on_machine_mode_changed)
-        self.machine_absolute.setToolTip("Off: adds to stored values. On: replaces stored values.")
+        self.machine_absolute.setToolTip("Adds to stored values when off, or replaces them when on.")
         self.machine_offset = button("Save Hardware Offset",
                                      lambda *_: self.store_machine_calibration("offset"), primary=True)
         offset_row = QHBoxLayout()
@@ -903,7 +903,7 @@ class Window(QMainWindow):
         self.choose(mode, "send_mode", "Mode", {**actions.SEND_MODES, "simple": "Standard"},
                     changed=self.change_group_mode)
         self.controls["send_mode"].setToolTip(
-            "Standard: single settings. Line, Fill, Layer: per-group settings.")
+            "Use one setting for the job (Standard) or separate settings per Line, Fill, or Layer.")
 
         groups = normal.group("Cut groups")
         self.group_box = groups.parentWidget()

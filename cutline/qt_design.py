@@ -1210,7 +1210,7 @@ class Canvas(SheetView):
             editor.change_cursor()
             index = self.shape_at(self.mapToScene(event.position().toPoint()))
             if index is None:
-                editor.message("No object at that point. Color unchanged.")
+                editor.message("No object at that point; color was not changed.")
             else:
                 source = editor.project.shapes[index]
                 if callable(channel):
@@ -1218,7 +1218,7 @@ class Canvas(SheetView):
                     if picked:
                         channel(picked)
                     else:
-                        editor.message("Selected object has no color. Color unchanged.")
+                        editor.message("Selected object has no color; color was not changed.")
                 else:
                     editor.change_selected(**{channel: getattr(source, channel)})
             event.accept()
@@ -5377,7 +5377,7 @@ class Design(QWidget):
             menu.addAction(self.show_grid)
 
     def type_at(self, point):
-        """Type tool: click text to edit it, anywhere else to start new text there."""
+        """Click existing text to edit it, or click elsewhere to create new text."""
         shapes = self.project.shapes
         tolerance = 5 / max(0.02, self.canvas.transform().m11())
         for index in range(len(shapes) - 1, -1, -1):
@@ -5420,7 +5420,7 @@ class Design(QWidget):
         self.eraser_options.setVisible(tool.name == "Eraser")
         point_edit = tool.name == "Point Edit"
         self.adaptive_points.setVisible(point_edit)
-        cue = "Use [ or ] to select. Arrows move."
+        cue = "Press [ or ] to select a point, and arrow keys to move it."
         self.tool_hint.setMinimumWidth(self.tool_hint.fontMetrics().horizontalAdvance(cue) + 24 if point_edit else 0)
         self.measure_options.setVisible(tool.name == "Measure")
         self.canvas.measure = None

@@ -373,7 +373,7 @@ nightly command-line tool (`stencilcraft-nightly-cli`, SHA-256
 `61e9e31cedb6493c6628044109cee1e5c822a255931efc8b9ae0cba6bf62a6c2`); its output
 for the checks the tests repeat is in `tests/fixtures/stencilcraft/oracle/`.
 
-### Where it comes in and goes out
+### Import and export
 
 - Send: Open… and Open Cut Template… in both windows read the cut paths.
 - Design: Open… opens a document as a design (layers, curves, fills, holders,
@@ -398,7 +398,7 @@ saying so, and refuses the obsolete development version 1 as StencilCraft does.
 Unknown top-level members are ignored, as StencilCraft ignores them. Lengths are
 millimeters, origin top left, y down, as on Cutline's sheet.
 
-### What gets cut
+### Cut paths
 
 StencilCraft's own cutter output (its `cut` command, checked on a document with
 one shape per case) holds the visible members of its visible, non-Guide
@@ -519,7 +519,7 @@ The 0.24 mm on the rosette is StencilCraft's own flattening: it draws its offset
 curves 32 straight steps to a segment, so on the 185 mm ring its chords sag up to
 0.24 mm inside the true circle, while its vertices lie on it.
 
-### What is written
+### Output format
 
 `cutline export`, and Save As in Design, write version 2 documents. Every one
 was checked by loading it in the StencilCraft nightly: none gave an error or a
@@ -704,7 +704,7 @@ test). A cutter looking for L's may not find them. Cutline's own Export Print & 
 of the same design prints whole L's at the same place and size, which the PDF
 check finds within 0.2 mm; print from Cutline until StencilCraft is fixed.
 
-### What is read but not used for cutting
+### Non-cut fields
 
 Reported in the warnings when present:
 

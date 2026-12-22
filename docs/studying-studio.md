@@ -52,7 +52,7 @@ the radio, decoded down to RFCOMM (2026-11-21). These captures can include
 other devices on the bus and pairing keys, so they are filtered at once and
 kept private.
 
-## What Studio does
+## Studio behavior
 
 All of this concerns Studio 5.0.556.1 (`Silhouette Studio.exe` SHA-256
 `4871EDB7…14A47B`). Other versions may differ.

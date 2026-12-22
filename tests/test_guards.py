@@ -851,7 +851,7 @@ class TestDryRunEndsOnItsWarnings(unittest.TestCase):
         warned = self.last_line("--mark-thickness", "1.5")      # marks never cut-tested
         self.assertIn("1 warning", warned)
         self.assertNotIn("everything checks out", warned)
-        self.assertIn("all checks passed", self.last_line())
+        self.assertIn("Dry run passed", self.last_line())
 
 
 class TestLayoutPresetMarkOptions(unittest.TestCase):

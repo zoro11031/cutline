@@ -457,7 +457,7 @@ def contextual_hint(tool, *, shape_count, selected_count, is_sticker=False, is_t
             return "Click an outline to edit its points."
         if not node_selected:
             return "Use [ or ] to select a point."
-        return "Use [ or ] to select. Arrows move."
+        return "Press [ or ] to select a point, and arrow keys to move it."
     return tool.hint
 
 

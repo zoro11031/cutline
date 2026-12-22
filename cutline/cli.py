@@ -1414,7 +1414,7 @@ def _cut(args, link, options):
             report, _ = matched.measure(row, j.marks, sheet_mod.DEFAULT_DPI)
             problems = report.problems(j.grid.sheet_w_mm, j.grid.sheet_h_mm)
             if problems:
-                fail('PDF registration check failed. Nothing was sent.\n' + '\n'.join(problems))
+                fail('PDF registration check failed; nothing was sent.\n' + '\n'.join(problems))
             say(f"Matched sheet {row['sheet']} with PDF front page {row['frontPage']}.")
             say(matched.mat_placement())
         else:
@@ -1443,7 +1443,7 @@ def _cut(args, link, options):
             say(f"\nDry run: passed with {count} warning{'s' if count > 1 else ''} above. "
                 "Nothing sent.", style="bold yellow")
         else:
-            say("\nDry run: all checks passed. Nothing sent.", style="bold")
+            say("\nDry run passed; nothing was sent.", style="bold")
         return 0
 
     known_tested = config.tested_presets()
@@ -1477,7 +1477,7 @@ def _cut(args, link, options):
             say("\nPosition the cutter head over the first mark before starting the scan.")
         prompt = "Register and cut now?" if j.registration else "Cut now?"
         if not args.yes and not ask_yes(f"\n{prompt}", "n"):
-            say("Canceled. Nothing cut.")
+            say("Canceled; nothing was cut.")
             return 0
         say("\nRunning...", style="bold")
         plan = _plan(j)

@@ -57,8 +57,7 @@ def staged_passes_button_label(stage_count: int) -> str:
 
 
 def staged_passes_note(stage_count: int, total_passes: int) -> str:
-    return (f"{total_passes} passes total. "
-            "Force, speed, and depth edit the final stage.")
+    return f"{total_passes} passes; Stage {stage_count} uses the force, speed, and depth above."
 
 
 def stage_note(count: int, total: int, force: int, speed: int,
