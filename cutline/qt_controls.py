@@ -3,7 +3,7 @@
 import threading
 
 from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRectF, QSize, Qt, QTimer, Signal, Slot
-from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPalette, QPen, QPixmap, QPolygonF, QWheelEvent
+from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath, QPalette, QPen, QPixmap, QPolygonF, QWheelEvent
 from PySide6.QtWidgets import (QAbstractScrollArea, QAbstractSpinBox, QApplication, QBoxLayout, QButtonGroup, QCheckBox,
                                QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QFrame, QGridLayout, QGroupBox, QHBoxLayout, QLayout,
                                QLabel, QLineEdit, QMenu, QMenuBar, QPushButton, QScrollArea, QSizePolicy, QSlider, QSpinBox, QStyle,
@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (QAbstractScrollArea, QAbstractSpinBox, QApplicati
                                QWidgetAction)
 from shiboken6 import isValid
 
+from . import config
 from .design_tools import WORKSPACE_TOOL_GROUPS as TOOL_GROUPS, WORKSPACE_TOOL_NAMES as TOOL_NAMES, \
     WORKSPACE_TOOLS as TOOLS
 from . import ui_tokens
@@ -631,6 +632,49 @@ def _card_surface(base, text):
     fields inside it in light and dark themes alike."""
     step = 0.035 if base.lightnessF() > 0.5 else 0.07
     return QColor.fromRgbF(*(a + (b - a) * step for a, b in zip(base.getRgbF()[:3], text.getRgbF()[:3])))
+
+
+def _forced_palette(dark):
+    """A light or dark palette for a desktop whose Qt theme cannot be switched."""
+    window, base, button, text, muted, accent = (
+        ("#2b2d31", "#1f2124", "#383b40", "#eceef1", "#9a9ea6", "#4c64ad") if dark else
+        ("#f3f4f6", "#ffffff", "#ffffff", "#1b1e24", "#686d76", "#3d5599"))
+    role = QPalette.ColorRole
+    palette = QPalette(QColor(button), QColor(window))
+    for which, color in ((role.Window, window), (role.WindowText, text), (role.Base, base), (role.AlternateBase, window),
+                         (role.Text, text), (role.Button, button), (role.ButtonText, text),
+                         (role.ToolTipBase, button), (role.ToolTipText, text), (role.PlaceholderText, muted),
+                         (role.Highlight, accent), (role.HighlightedText, "#ffffff"),
+                         (role.Link, "#9db0ea" if dark else accent)):
+        palette.setColor(which, QColor(color))
+    for which in (role.WindowText, role.Text, role.ButtonText):
+        palette.setColor(QPalette.ColorGroup.Disabled, which, QColor(muted))
+    return palette
+
+
+# The font the desktop gave, which every text size scales.
+_DESKTOP = {}
+
+
+def apply_appearance(app, theme, text_size):
+    """Follow the system's light or dark theme or force one, and scale the interface font."""
+    if not _DESKTOP:
+        _DESKTOP["font"] = QFont(app.font())
+    app.setPalette(QPalette())
+    wanted = {"Light": Qt.ColorScheme.Light, "Dark": Qt.ColorScheme.Dark}.get(theme, Qt.ColorScheme.Unknown)
+    hints = app.styleHints()
+    if hasattr(hints, "setColorScheme"):  # Qt 6.8 and later; also switches title bars and native dialogs
+        hints.setColorScheme(wanted)
+    if wanted != Qt.ColorScheme.Unknown:
+        dark = wanted == Qt.ColorScheme.Dark
+        if (app.palette().color(QPalette.ColorRole.Window).lightnessF() <= 0.5) != dark:
+            app.setPalette(_forced_palette(dark))
+    font, scale = QFont(_DESKTOP["font"]), config.TEXT_SIZES[text_size]
+    if font.pointSizeF() > 0:
+        font.setPointSizeF(font.pointSizeF() * scale)
+    else:  # a desktop font given in pixels
+        font.setPixelSize(max(1, round(font.pixelSize() * scale)))
+    app.setFont(font)
 
 
 def workspace_style(palette, base_pt=None):

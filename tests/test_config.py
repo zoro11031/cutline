@@ -67,6 +67,18 @@ class TestConfig(unittest.TestCase):
             sheets.rmdir()
             self.assertEqual(config.save_folder(), home / 'Téléchargements', 'a deleted folder falls back')
 
+    def test_theme_and_text_size_keep_a_saved_choice_and_ignore_a_damaged_one(self):
+        self.assertEqual((config.theme(), config.text_size()), ('System', 'Default'))
+        config.save_theme('Dark')
+        config.save_text_size('Larger')
+        self.assertEqual((config.theme(), config.text_size()), ('Dark', 'Larger'))
+        for damaged in ('Neon', 1.33, None, ['Dark'], {'Dark': 1}):
+            config.save_settings({'theme': damaged, 'text_size': damaged})
+            self.assertEqual((config.theme(), config.text_size()), ('System', 'Default'), damaged)
+        for save in (config.save_theme, config.save_text_size):
+            with self.assertRaises(ValueError):
+                save('Neon')
+
     def test_load_settings_missing_file(self):
         self.assertEqual(config.load_settings(), {})
 
