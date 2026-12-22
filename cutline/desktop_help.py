@@ -1,7 +1,6 @@
 """Help shared by the native desktop frontends."""
 
-BLADE_VALUE_TEXT = {"depth": "Manual", "acceleration": "Auto", "light_passes": "Off",
-                    "light_force": "Same as Force", "light_speed": "Same as Speed"}
+BLADE_VALUE_TEXT = {"depth": "Manual", "acceleration": "Auto"}
 
 # One line under each group of More Cut Options, saying what the group is for.
 GROUP_HELP = {
@@ -117,7 +116,7 @@ LAYER_HELP = {
 CONTROL_HELP = {
     "force": "How hard the tool presses.",
     "speed": "How fast the tool moves.",
-    "passes": "How many times the tool goes over each cut.",
+    "passes": "Total passes over each cut. Changing this adjusts the final stage.",
     "depth": "How far the AutoBlade tip sticks out. Manual keeps the depth set by hand.",
     "holder": "The slot the tool is in.",
     "acceleration": "How quickly the cutter speeds up and slows down.",
@@ -136,9 +135,7 @@ CONTROL_HELP = {
     "alternate_direction": "Cuts every second pass in reverse.",
     "weed_border_mm": "How far out to cut a frame around the design. 0 for none.",
     "weed_lines": "Cuts lines through the waste between shapes.",
-    "light_passes": "How many of the passes are cut lighter first.",
-    "light_force": "Force for the lighter passes.",
-    "light_speed": "Speed for the lighter passes.",
+    "staged_passes": "Cut the same paths in order across stages with independent force, speed, and pass counts.",
     "registration": "Use printed marks to line up the cut.",
     "auto_search": "Let the cutter find the first mark on its own.",
     "mark_inset_mm": "Distance from the paper edge to the marks.",
@@ -205,7 +202,7 @@ CUT_PROBLEMS = {
         "1. Cut light first: the printed coating is weaker than the core.\n"
         "2. Run gentle first passes to cut the coating, then full-force passes to finish.\n"
         "3. In Dial In a Material, test light Settings A then full Settings B.\n"
-        "4. In Cut Settings, enable Lighter first passes under Passes.", DIAL_IN),
+        "4. In Cut Settings, open Staged Passes and set a gentler Stage 1.", DIAL_IN),
     "Fibers left on the back of the card": (
         "1. Coating cut cleanly but core base is holding: add one full pass.\n"
         "2. Or increase force slightly on full passes only (keep light passes low).\n"
@@ -365,11 +362,16 @@ GLOSSARY = (
                           "cleanly."),
                 ("Passes", "Sets how many times the blade goes over every cut. Thick card often needs 2 to 4 "
                            "passes."),
-                ("Lighter first passes", "Cuts the first passes with less force and speed than the rest. This "
-                                         "scores a coating or laminate before the blade cuts through it."),
-                ("Light passes", "Sets how many of the passes are cut lighter."),
-                ("Light force", "Sets the force of the lighter passes. Same as Force uses Force."),
-                ("Light speed", "Sets the speed of the lighter passes. Same as Speed uses Speed."),
+                ("Staged Passes", "Each stage repeats the same cuts with its own force, speed, and pass count. "
+                                  "Stages run from top to bottom (Stage 1, Stage 2, ...). For example, use a "
+                                  "gentle Stage 1 to score a coating, then a stronger stage to cut through. "
+                                  "Passes is the total across stages; the other main controls edit the final stage."),
+                ("Allow different blade depths (advanced)", "Off by default. Enables per-stage AutoBlade depth in "
+                                                            "Staged Passes when the final stage sets an AutoBlade "
+                                                            "depth in holder 1. Changing depth between passes is "
+                                                            "rarely needed and not yet verified on hardware; set "
+                                                            "depth for the stock and adjust force and speed first. "
+                                                            "Manual depth applies to all stages."),
                 ("Blade depth", "Sets how far the tip of an AutoBlade sticks out, from 1 to 10. Manual leaves "
                                 "the depth that was set by hand on the blade."),
                 ("Line Segment Overcut", "Lifts the blade at sharp corners and lowers it again facing the new "

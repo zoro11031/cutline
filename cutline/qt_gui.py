@@ -53,13 +53,7 @@ BLADE_NUMBERS = (
     ("corner_start_mm", "Start Point Overcut (mm)", 0, 0.9, 0.1, 1),
     ("corner_end_mm", "End Point Overcut (mm)", 0, 0.9, 0.1, 1),
     ("overcut_mm", "Seam Overcut (mm)", 0, 1000, 0.1, 2),
-    # In the same order as Force, Speed and Passes above them.
-    ("light_force", "Light force", -1, 40, 1, 0),
-    ("light_speed", "Light speed", -1, 30, 1, 0),
-    ("light_passes", "Light passes", 0, graphtec.MAX_LIGHT_PASSES, 1, 0),
 )
-# Staged passes: the first passes lighter, the rest at full settings.
-STAGE_NUMBERS = ("light_force", "light_speed", "light_passes")
 BLADE_SWITCHES = (
     ("lift_head", "Line Segment Overcut"), ("sharpen_corners", "Point Overcut"), ("track_enhancing", "Track Enhancing"),
     ("interior_first", "Sort Interior Contours First"), ("delicate_media", "Delicate Media Path"),
@@ -904,6 +898,7 @@ class Window(QMainWindow):
 
         self.material_guide = button("Dial In a Material…", self.open_material_guide, role="secondary")
         settings = normal.group("Cut Settings", action=self.material_guide)
+        self.cut_form = settings
         self.settings_box = settings.parentWidget()
         self.blade["holder"] = settings.holders(self.rebuild)
         self.tool_picker = settings.choice("Blade", (), changed=self.change_tool_selection)
@@ -938,21 +933,22 @@ class Window(QMainWindow):
                 self.blade[key] = settings.number(label, low, low, high, step, decimals, self.rebuild,
                                                   slider=True, special_text=BLADE_VALUE_TEXT.get(key, ""))
             if key == "passes":
-                # A whole count from 1 to 10: steppers, not a slider. The
-                # slider keeps its space so the value box lines up with the rest.
+                # Use a stepper for the total, keeping it aligned with the other values.
                 slider = self.blade[key].slider
                 policy = slider.sizePolicy()
                 policy.setRetainSizeWhenHidden(True)
                 slider.setSizePolicy(policy)
                 slider.hide()
-                self.add_stage_controls(settings)
-        # One width for every value box, so the sliders beside them line up
-        # even when a box reads "Same as Speed".
-        values = [self.blade[key] for key, *_ in BLADE_NUMBERS if key in EVERYDAY_NUMBERS or key in STAGE_NUMBERS]
-        widest = max(field.sizeHint().width() for field in values)
-        for field in values:
-            field.setFixedWidth(widest)
-        self.update_stages(rebuild=False)
+        self.pass_stages = ()
+        self.staged_passes_btn = button("Staged Passes…", self.edit_staged_passes, role="secondary")
+        self.controls["staged_passes"] = self.staged_passes_btn
+        settings.addRow(self.staged_passes_btn)
+        self.staged_passes_note = settings.note()
+        # Let Manual grow with the font, keeping the four values aligned.
+        depth = self.blade["depth"]
+        width = max(depth.minimumWidth(), depth.sizeHint().width())
+        for key in EVERYDAY_NUMBERS:
+            self.blade[key].setMinimumWidth(width)
         self.automatic_depth_maximum = self.blade["depth"].maximum()
         self.blade["lift_head"] = settings.check("Line Segment Overcut", changed=self.rebuild)
         self.blade["track_enhancing"] = settings.check("Track Enhancing", changed=self.rebuild)
@@ -1443,10 +1439,7 @@ class Window(QMainWindow):
             with self.editing():
                 self.select("preset", selected.name)
         self.update_material_details()
-        settings = for_holder(selected.cut_settings(), slot)
-        if settings.light_passes == 0:
-            self._saved_stages.pop(slot, None)
-        self.set_blade_settings(settings)
+        self.set_blade_settings(for_holder(selected.cut_settings(), slot))
         if self.settings.get("last_preset") != selected.name:
             self.settings["last_preset"] = selected.name
             self.save_settings("last_preset", selected.name)
@@ -1561,13 +1554,10 @@ class Window(QMainWindow):
         self.update_material_details()
 
     def set_blade_settings(self, settings):
-        if settings.light_passes > 0:
-            self._saved_stages[settings.holder] = (
-                settings.light_passes,
-                -1 if settings.light_force is None else settings.light_force,
-                -1 if settings.light_speed is None else settings.light_speed,
-            )
         with self.editing():
+            self.pass_stages = settings.stages()[:-1] if settings.light_passes else settings.pass_stages
+            # Reset the old minimum before loading a shorter sequence or a plain preset.
+            self.blade["passes"].setMinimum(1 + sum(stage.passes for stage in self.pass_stages))
             for key, *_ in BLADE_NUMBERS:
                 value = getattr(settings, key)
                 self.blade[key].setValue(-1 if value is None else value)
@@ -2274,9 +2264,16 @@ class Window(QMainWindow):
         values = {key: self.blade[key].value() for key, *_ in BLADE_NUMBERS}
         values.update({key: self.blade[key].isChecked() for key, _ in BLADE_SWITCHES})
         values.update({key: self.blade[key].currentData() for key, _, _ in BLADE_CHOICES})
-        for name in ("depth", "acceleration", "light_force", "light_speed"):
+        for name in ("depth", "acceleration"):
             if values[name] < 0:
                 values[name] = None
+        device = graphtec.device_by_name(self.choice("cutter"))
+        # While switching holders the controls still describe the outgoing draft.
+        if (not device.autoblade or self.holder_state.active != 1 or self.tool_selection.manual_depth
+                or values["blade_diameter_mm"] <= 0 or values["depth"] is None):
+            values["depth"] = None
+        values["pass_stages"] = graphtec.stage_depths(self.pass_stages, values["depth"])
+        values.update(light_passes=0, light_force=None, light_speed=None, light_depth=None)
         return values
 
     def job_options(self, *, holder_profiles=True):
@@ -2300,11 +2297,7 @@ class Window(QMainWindow):
         device = graphtec.device_by_name(options["cutter"])
         if not device.two_tools:
             values["holder"] = 1
-        if not device.autoblade or values["holder"] != 1:
-            options["depth"] = None
         options["manual_depth"] = self.tool_selection.manual_depth
-        if options["manual_depth"] and values["holder"] == 1:
-            options["depth"] = None
         options["blade_options"] = values
         portrait = self.choice("portrait")
         source_sheet = self.choice("sheet")
@@ -2431,18 +2424,27 @@ class Window(QMainWindow):
             else "Already using the generated layout."
         )
 
-    def add_stage_controls(self, form):
-        """Staged passes, under Passes: a box that opens the light pass settings."""
-        self._saved_stages = {}
-        self.stage_toggle = form.check("Lighter first passes", changed=self.toggle_stages)
-        self.stage_toggle.setToolTip("Cut initial passes at lower force or speed, then finish at Force and Speed.")
-        self.staged_form = form
-        for key, label, lo, hi, step, decimals in BLADE_NUMBERS:
-            if key in STAGE_NUMBERS:
-                self.blade[key] = form.number(label, lo, lo, hi, step, decimals, self.update_stages,
-                                              slider=True, special_text=BLADE_VALUE_TEXT[key])
-                self.blade[key].setToolTip(CONTROL_HELP[key])
-        self.stage_note = form.note()
+    def edit_staged_passes(self):
+        from .qt_staged_passes import StagedPassesDialog
+
+        if self.settings_locked() or self.tuning:
+            return
+        settings = graphtec.CutSettings(**self.blade_values())
+        dialog = StagedPassesDialog(self, settings.stages())
+
+        def apply_stages():
+            current = graphtec.CutSettings(**self.blade_values())
+            if self.settings_locked() or current.holder != settings.holder:
+                return
+            stages = dialog.stages()
+            # A tool reply can switch the blade to Manual while this dialog is open.
+            if current.depth is None:
+                stages = [replace(stage, depth=None) for stage in stages]
+            self.set_blade_settings(current.with_stages(stages))
+
+        dialog.accepted.connect(apply_stages)
+        dialog.open()
+        return dialog
 
     GUIDE_SLOT_KEYS = ("force", "speed", "depth")
 
@@ -2497,17 +2499,10 @@ class Window(QMainWindow):
             field.blockSignals(blocked)
 
     def start_guide_slots(self):
-        """A new test starts A from Cut Settings and B from light pass settings, with A open."""
-        main = {key: (None if self.blade[key].value() < 0 else self.blade[key].value())
-                for key in self.GUIDE_SLOT_KEYS}
-        light = dict(main)
-        if self.blade["light_passes"].value() > 0:
-            for key, stage_key in (("force", "light_force"), ("speed", "light_speed")):
-                value = self.blade[stage_key].value()
-                if value >= 0:
-                    light[key] = value
-        self._show_guide_slot_values("A", main)
-        self._show_guide_slot_values("B", light)
+        """Compare the final stage (A) with the first stage (B)."""
+        stages = graphtec.CutSettings(**self.blade_values()).stages()
+        for name, stage in (("A", stages[-1]), ("B", stages[0])):
+            self._show_guide_slot_values(name, {key: getattr(stage, key) for key in self.GUIDE_SLOT_KEYS})
         self.guide_headers["A"].setChecked(True)
         self.guide_slot_choice.setCurrentIndex(self.guide_slot_choice.findData("A"))
 
@@ -2539,75 +2534,16 @@ class Window(QMainWindow):
         once a spot has passes from both."""
         return self.guide_slot
 
-    def _row_of(self, widget):
-        """The widget a form row was added with: sliders and wrapped
-        checkboxes sit inside a row widget of their own."""
-        container = self.staged_form.parentWidget()
-        while widget.parentWidget() is not None and widget.parentWidget() is not container:
-            widget = widget.parentWidget()
-        return widget
-
-    def toggle_stages(self):
-        """Turning staging on restores the last light-pass settings (or starts
-        at one light pass) and makes room for a full pass after it; turning it
-        off pauses staging without losing those values."""
-        if self.loading:
-            return
-        on = self.stage_toggle.isChecked()
-        holder = self.blade["holder"].value()
-        with self.editing():
-            if on:
-                saved = self._saved_stages.get(holder)
-                if saved is not None:
-                    light_passes, light_force, light_speed = saved
-                    self.blade["light_passes"].setValue(max(1, light_passes))
-                    self.blade["light_force"].setValue(light_force)
-                    self.blade["light_speed"].setValue(light_speed)
-                else:
-                    self.blade["light_passes"].setValue(max(1, self.blade["light_passes"].value()))
-                if self.blade["passes"].value() <= self.blade["light_passes"].value():
-                    self.blade["passes"].setValue(self.blade["light_passes"].value() + 1)
-            else:
-                if self.blade["light_passes"].value() > 0:
-                    self._saved_stages[holder] = (
-                        self.blade["light_passes"].value(),
-                        self.blade["light_force"].value(),
-                        self.blade["light_speed"].value(),
-                    )
-                self.blade["light_passes"].setValue(0)
-        self.update_stages()
-
-    def update_stages(self, rebuild=True):
-        """Show the light pass settings only while light passes are on, and
-        spell out what the blade will do."""
-        if not hasattr(self, "stage_note"):
-            return
-        count = self.blade["light_passes"].value()
-        light_force = self.blade["light_force"].value()
-        light_speed = self.blade["light_speed"].value()
-        if count > 0 and not self.loading:
-            self._saved_stages[self.blade["holder"].value()] = (count, light_force, light_speed)
-        blocked = self.stage_toggle.blockSignals(True)
-        self.stage_toggle.setChecked(count > 0)
-        self.stage_toggle.blockSignals(blocked)
-        # A material test cuts one pass at a time: pass counts and staging
-        # belong to the cut job, not to the test.
-        testing = getattr(self, "tuning", False)
-        form = self.staged_form
-        for widget in (self.blade["passes"], self.stage_toggle):
-            form.setRowVisible(self._row_of(widget), not testing)
-        # Cut Settings A and B hold force, speed and depth during the test.
-        for key in self.GUIDE_SLOT_KEYS:
-            form.setRowVisible(self._row_of(self.blade[key]), not testing)
-        for key in STAGE_NUMBERS:
-            form.setRowVisible(self._row_of(self.blade[key]), count > 0 and not testing)
-        form.setRowVisible(self.stage_note, count > 0 and not testing)
-        total, force, speed = (self.blade[key].value() for key in ("passes", "force", "speed"))
-        self.stage_note.setText(actions.stage_note(count, total, force, speed,
-                                                   None if light_force < 0 else light_force,
-                                                   None if light_speed < 0 else light_speed))
-        if rebuild:
-            self.rebuild()
+    def update_staged_passes(self):
+        # A material test uses the A/B controls and its own batch count.
+        for key in QUICK_NUMBERS:
+            _show_row(self.cut_form, self.blade[key], not self.tuning)
+        self.cut_form.setRowVisible(self.staged_passes_btn, not self.tuning)
+        staged = bool(self.pass_stages) and not self.tuning
+        self.cut_form.setRowVisible(self.staged_passes_note, staged)
+        if staged:
+            self.staged_passes_note.setText(actions.staged_passes_note(len(self.pass_stages) + 1,
+                                                                      self.blade["passes"].value()))
 
     def rebuild(self):
         if self.loading:
@@ -2617,8 +2553,10 @@ class Window(QMainWindow):
             return
         self.restore_holder()
         self.update_enabled_fields()
-        self.update_stages(rebuild=False)
         self.correct_detected_depth()
+        depth = self.blade["depth"]
+        if self.pass_stages and depth.isEnabled() and depth.value() >= 0 and self.blade["blade_diameter_mm"].value() > 0:
+            self.pass_stages = graphtec.stage_depths(self.pass_stages, depth.value())
         self.job = None
         problems = []
         title = "Layout checked"
@@ -2640,9 +2578,7 @@ class Window(QMainWindow):
             else:
                 current = self.job
                 problems = current.blocked
-                passes = "pass" if current.settings.passes == 1 else "passes"
-                caption = f"{len(current.action_groups)} Send groups" if current.action_groups else (
-                    f"{current.preset.name} · {current.settings.passes} {passes}")
+                caption = send_sections.material_summary(current)
                 estimate = config.format_cut_estimate(current, include_paths=True)
                 if estimate:
                     caption = f"{caption} · {estimate}"
@@ -2783,7 +2719,7 @@ class Window(QMainWindow):
         self.tested_preset_row.setVisible(not self.tuning)
         self.preset_actions.setVisible(not self.tuning)
         self.guide_page.setVisible(self.tuning)
-        self.update_stages(rebuild=False)
+        self.update_staged_passes()
         # One column: the primary button is Send to Cutter, unless a step must
         # come first (an unchecked printed sheet, unsent Design changes); then
         # it names that step and takes you to it.
@@ -3866,7 +3802,7 @@ class Window(QMainWindow):
             self.message("Select the tested cutter and tool holder first.")
             return
         self.set_blade_settings(settings)
-        staged = f", the first {settings.light_passes} lighter" if settings.light_passes else ""
+        staged = f" in {len(self.pass_stages) + 1} stages" if self.pass_stages else ""
         self.message(f"Applied the tested settings with {settings.passes} "
                      f"{'pass' if settings.passes == 1 else 'passes'}{staged}.")
         self.offer_tested_preset(settings, device.name)

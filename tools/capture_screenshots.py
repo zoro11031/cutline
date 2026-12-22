@@ -44,12 +44,13 @@ def _window():
 
 def _save(app, widget, name):
     app.processEvents()
+    from PySide6.QtCore import QRect
+    from PySide6.QtGui import QImage
     top = widget.window()
     if top is widget:
-        top.grab().save(str(SCREENSHOTS_DIR / name))
+        img = top.grab().toImage().convertToFormat(QImage.Format.Format_RGB888)
+        img.save(str(SCREENSHOTS_DIR / name))
     else:
-        from PySide6.QtCore import QRect
-        from PySide6.QtGui import QImage
         top_left = widget.mapTo(top, QPoint(0, 0))
         area = QRect(top_left.x(), top_left.y(),
                      widget.width(), widget.height()).intersected(top.rect())
@@ -126,17 +127,14 @@ def capture_all():
         scroll.verticalScrollBar().setValue(win.guide_box.mapTo(scroll.widget(), QPoint()).y() - 12)
         _save(app, win, "material-guide.png")
 
-        # 5. Lighter first passes, shown in the Cut Settings panel.
+        # 5. Staged Passes: a four-pass cut in three stages.
         win = _window()
-        win.resize(SIZE[0], 920)
         win.tabs.setCurrentIndex(win.tab("Send"))
-        win.stage_toggle.setChecked(True)
-        win.blade["light_force"].setValue(15)
-        scroll = win.tabs.widget(win.tab("Send"))
-        app.processEvents()
-        panel = win.staged_form.parentWidget()
-        scroll.verticalScrollBar().setValue(panel.mapTo(scroll.widget(), QPoint()).y())
-        _save(app, panel, "lighter-first-passes.png")
+        win.set_blade_settings(graphtec.CutSettings().with_stages((
+            graphtec.PassStage(8, 6, 6), graphtec.PassStage(16, 4, 6, 2), graphtec.PassStage(28, 3, 6))))
+        dialog = win.edit_staged_passes()
+        _save(app, dialog, "staged-passes.png")
+        dialog.close()
 
         # 6. Design's Layers list: the cards' outlines and an inner kiss cut, each layer with its material.
         win = _window()

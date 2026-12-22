@@ -210,8 +210,12 @@ class TestDesignWorkspace(unittest.TestCase):
         win.on_edit_template()
         self.assertIsNotNone(win.design.objects.get_row_at_index(0))
         win.design.refresh_objects()   # drops the list's rows and builds them again: the old ones must go too
+        dialog = win.open_staged_passes()
+        dialog.cancel_button.emit("clicked")
         alive = {'window': weakref.ref(win), 'workspace': weakref.ref(win.design),
-                 'canvas': weakref.ref(win.design.canvas), 'preview': weakref.ref(win.preview)}
+                 'canvas': weakref.ref(win.design.canvas), 'preview': weakref.ref(win.preview),
+                 'staged passes': weakref.ref(dialog)}
+        del dialog
         del win
         # Destroys the window, and stops the mocks: the offline one raises a single exception
         # object, whose traceback keeps every frame it passed through, the window's among them.
@@ -3628,36 +3632,111 @@ class TestDesignWorkspace(unittest.TestCase):
             self.assertEqual(open_transport.call_count, 0)
             self.assertIn('connection changed', warning.call_args.args[0])
 
-    def test_staged_passes_open_from_a_switch_under_passes(self):
+    def test_staged_passes_edit_order_counts_and_default_off_advanced_depth(self):
         win = self.make_window()
-        self.assertFalse(win.r_stage.get_enable_expansion())
-        self.assertEqual(win._blade_options()["light_passes"], 0)
+        win.present()
+        win.r_passes.set_value(2)
+        win.r_depth.set_value(6)
+        win.staged_passes_button.emit("clicked")
+        dialog = win.get_visible_dialog()
+        # Default-off advanced depth toggle hides per-stage depths and warning.
+        self.assertTrue(dialog.allow_different_depths.get_sensitive())
+        self.assertFalse(dialog.allow_different_depths.get_active())
+        self.assertFalse(dialog.depth_header.get_visible())
+        self.assertFalse(dialog.rows[0]["depth"].get_visible())
+        self.assertFalse(dialog.depth_warning.get_visible())
+
+        first = dialog.rows[0]
+        self.assertFalse(first["remove"].get_sensitive())
+        first["force"].set_value(9)
+        first["speed"].set_value(4)
+        dialog.add_button.emit("clicked")
+        second = dialog.rows[1]
+        self.assertEqual([second[k].get_value() for k in ("force", "speed", "passes")], [9, 4, 1])
+        self.assertFalse(second["depth"].get_visible())
+        second["force"].set_value(15)
+        second["speed"].set_value(6)
+        second["passes"].set_value(50)
+        self.assertEqual(second["passes"].get_value(), 48)
+        self.assertFalse(dialog.add_button.get_sensitive())
+        second["passes"].set_value(3)
+        self.assertTrue(dialog.add_button.get_sensitive())
+        dialog.add_button.emit("clicked")
+        last = dialog.rows[2]
+        last["force"].set_value(23)
+        last["speed"].set_value(9)
+        last["up"].emit("clicked")
+        first["down"].emit("clicked")
+        # With toggle off, all stages share the final stage depth (6).
+        dialog.apply_button.emit("clicked")
+
+        def cuts():
+            return [(s.force, s.speed, s.depth, s.passes) for s in (g.settings for g in win.job.action_groups)]
+
+        self.assertEqual(cuts(), [(23, 9, 6, 1), (9, 4, 6, 2), (15, 6, 6, 3)])
+        self.assertEqual(win.r_passes.get_value(), 6)
+        self.assertTrue(win.staged_passes_note.get_visible())
+
+        # Ordinary controls edit the final stage, and Passes adjusts the final stage count.
         win.r_passes.set_value(1)
-        win.r_stage.set_enable_expansion(True)
-        self.assertTrue(win.r_stage.get_expanded())
-        self.assertEqual(win.r_passes.get_value(), 2, "room for a full pass after the light one")
-        for key, value in (("light_force", 10), ("light_speed", 3)):
-            win.stage_fields[key].set_value(value)
-        win.r_force.set_value(20)
-        win.r_speed.set_value(5)
-        options = win._blade_options()
-        self.assertEqual((options["light_passes"], options["light_force"], options["light_speed"]), (1, 10, 3))
-        self.assertEqual(win.stage_note.get_label(), "Pass 1 at force 10, speed 3; pass 2 at force 20, speed 5.")
-        self.assertEqual([(g.settings.passes, g.settings.force) for g in win.job.action_groups], [(1, 10), (1, 20)])
-        win.r_stage.set_enable_expansion(False)
-        self.assertEqual(win._blade_options()["light_passes"], 0)
-        self.assertEqual(win.job.action_groups, ())
-        # Re-enabling keeps the user's configured light passes, force, and speed intact.
-        win.r_passes.set_value(8)
-        win.stage_fields["light_passes"].set_value(3)
-        win.r_stage.set_enable_expansion(True)
-        options = win._blade_options()
-        self.assertEqual((options["light_passes"], options["light_force"], options["light_speed"]), (3, 10, 3))
-        win.r_stage.set_enable_expansion(False)
-        self.assertEqual(win._blade_options()["light_passes"], 0)
-        win.r_stage.set_enable_expansion(True)
-        options = win._blade_options()
-        self.assertEqual((options["light_passes"], options["light_force"], options["light_speed"]), (3, 10, 3))
+        self.assertEqual(win.r_passes.get_value(), 4, "total cannot drop below earlier stages + 1")
+        win.r_force.set_value(27)
+        self.assertEqual(cuts()[-1], (27, 6, 6, 1))
+
+        # Enabling the advanced toggle reveals depth controls and warning, and auto-checks on reopen.
+        dialog = win.open_staged_passes()
+        self.assertFalse(dialog.allow_different_depths.get_active())
+        dialog.allow_different_depths.set_active(True)
+        self.assertTrue(dialog.depth_header.get_visible())
+        self.assertTrue(dialog.rows[0]["depth"].get_visible())
+        self.assertTrue(dialog.depth_warning.get_visible())
+        dialog.rows[0]["depth"].set_value(2)
+        dialog.rows[1]["depth"].set_value(4)
+        dialog.rows[2]["depth"].set_value(6)
+        dialog.apply_button.emit("clicked")
+        self.assertEqual(cuts(), [(23, 9, 2, 1), (9, 4, 4, 2), (27, 6, 6, 1)])
+
+        # Preset save and reload round-trips stages, and reopening auto-checks the toggle.
+        win.on_save_blade_preset(new_name="Three staged")
+        loaded = presets.get("Three staged").cut_settings()
+        self.assertEqual(loaded.stages(), (
+            graphtec.PassStage(23, 9, 2, 1),
+            graphtec.PassStage(9, 4, 4, 2),
+            graphtec.PassStage(27, 6, 6, 1),
+        ))
+        dialog = win.open_staged_passes()
+        self.assertTrue(dialog.allow_different_depths.get_active())
+        self.assertTrue(dialog.depth_warning.get_visible())
+        # Unchecking resets earlier stage depths to the final stage depth and removes a stage cleanly.
+        dialog.allow_different_depths.set_active(False)
+        self.assertFalse(dialog.depth_warning.get_visible())
+        dialog.rows[0]["remove"].emit("clicked")
+        dialog.apply_button.emit("clicked")
+        self.assertEqual(cuts(), [(9, 4, 6, 2), (27, 6, 6, 1)])
+
+        # Manual depth disables the advanced depth toggle.
+        win.r_depth.set_value(-1)
+        dialog = win.open_staged_passes()
+        self.assertFalse(dialog.allow_different_depths.get_sensitive())
+        self.assertFalse(dialog.allow_different_depths.get_active())
+        self.assertFalse(dialog.depth_warning.get_visible())
+        dialog.cancel_button.emit("clicked")
+
+    def test_staged_passes_keep_first_automatic_depth_when_editing_final_stage(self):
+        win = self.make_window()
+        win.present()
+        win.r_depth.set_value(-1)
+        dialog = win.open_staged_passes()
+        dialog.add_button.emit("clicked")
+        dialog.apply_button.emit("clicked")
+        win.r_depth.set_value(2)
+        win.on_save_blade_preset(new_name="From manual")
+        win.r_depth.set_value(8)
+        self.assertEqual([g.settings.depth for g in win.job.action_groups], [2, 8])
+        win.r_preset.set_selected(win._preset_names.index(config.DEFAULT_PRESET))
+        win.r_preset.set_selected(win._preset_names.index("From manual"))
+        win.r_depth.set_value(6)
+        self.assertEqual([g.settings.depth for g in win.job.action_groups], [2, 6])
 
     def test_the_material_test_compares_two_settings_and_hides_pass_counts(self):
         win = self.make_window()
@@ -3665,7 +3744,7 @@ class TestDesignWorkspace(unittest.TestCase):
         win.open_material_guide()
         for field in ("force", "speed", "passes", "depth"):
             self.assertFalse(win.send_rows[field].get_visible())
-        self.assertFalse(win.r_stage.get_visible())
+        self.assertFalse(win.r_staged_passes.get_visible())
         a, b = win.guide_headers["A"], win.guide_headers["B"]
         self.assertTrue(a.get_expanded())
         self.assertEqual(win.guide_fields["B"]["force"].get_value(), 10, "both start from Cut Settings")
@@ -3681,15 +3760,10 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertEqual(win.r_force.get_value(), 10)
         win.back_to_send.emit('clicked')
         self.assertTrue(win.send_rows["passes"].get_visible())
-        self.assertTrue(win.r_stage.get_visible())
+        self.assertTrue(win.r_staged_passes.get_visible())
 
-        # When light passes are enabled, A inherits main settings and B inherits light pass settings.
-        win.r_force.set_value(25)
-        win.r_speed.set_value(12)
-        win.r_stage.set_enable_expansion(True)
-        win.stage_fields["light_passes"].set_value(1)
-        win.stage_fields["light_force"].set_value(8)
-        win.stage_fields["light_speed"].set_value(-1)
+        # When staged passes are configured, A inherits the final stage and B inherits Stage 1.
+        win._apply_staged_passes((graphtec.PassStage(8, 12, 6, 1), graphtec.PassStage(25, 12, 6, 1)))
         win.open_material_guide()
         self.assertEqual(win.guide_fields["A"]["force"].get_value(), 25)
         self.assertEqual(win.guide_fields["A"]["speed"].get_value(), 12)
