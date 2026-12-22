@@ -104,11 +104,11 @@ Cameo 4, then added general design tools.
 
 1. Download the Windows installer (Windows 10 version 1903 or later, or
    Windows 11) from
-   [GitHub Releases](https://github.com/CircuitBoardGames/cutline/releases).
-   It is not code-signed, so Windows SmartScreen may say "Windows protected
-   your PC": choose **More info**, then **Run anyway**. The Linux AppImage,
-   Flatpak, and Fedora RPM are on
-   [upstream's releases](https://github.com/zoro11031/cutline/releases).
+   [GitHub Releases](https://github.com/zoro11031/cutline/releases). This
+   fork's builds are the prereleases tagged `fork-v…`; the others are
+   upstream's, as are the Linux AppImage, Flatpak, and Fedora RPM.
+   The installer is not code-signed, so Windows SmartScreen may say "Windows
+   protected your PC": choose **More info**, then **Run anyway**.
 2. On Linux, choose **Help → USB Access…** to grant USB access to the cutter
    (on Flatpak, run the displayed terminal command), then unplug and reconnect
    the cutter. The RPM package includes the USB rules.

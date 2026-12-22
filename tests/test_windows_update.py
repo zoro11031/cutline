@@ -11,11 +11,21 @@ from cutline import windows_update as updater
 
 
 class WindowsUpdateTests(unittest.TestCase):
-    def test_updates_come_from_this_forks_releases(self):
-        # an installer built here must not update itself to upstream's build, which lacks this fork's work
-        self.assertEqual(updater.RELEASES, "https://github.com/CircuitBoardGames/cutline/releases")
-        self.assertEqual(updater.LATEST, "https://api.github.com/repos/CircuitBoardGames/cutline/releases/latest")
-        self.assertTrue(updater.Update("0.5.0", "x.exe", 1, "d").url.startswith(updater.RELEASES + "/download/v0.5.0/"))
+    def test_updates_come_from_this_forks_alphas(self):
+        # Both kinds of release share one page. An installer built here must not update itself to upstream's
+        # build, which lacks this fork's work, however new that is.
+        def listing(*tags):
+            return io.BytesIO(json.dumps([
+                dict(tag_name=tag, prerelease=tag.startswith("fork-"), draft=tag == "fork-v0.12.0", assets=[
+                    dict(name=f"Cutline-{tag.split('v')[-1]}-Windows-x86_64-Setup.exe", size=1, digest="sha256:" + "0" * 64)])
+                for tag in tags]).encode())
+        for tags, expected in ((("v0.11.0", "v0.10.0"), None),
+                               (("v0.11.0", "fork-v0.9.0", "fork-v0.10.0", "fork-v0.12.0"), "0.10.0")):
+            with self.subTest(tags=tags), patch.object(updater, "request", return_value=listing(*tags)):
+                found = updater.check("0.8.0")
+                self.assertEqual(found and found.version, expected)
+        self.assertEqual(found.url, "https://github.com/zoro11031/cutline/releases/download/fork-v0.10.0/"
+                                    "Cutline-0.10.0-Windows-x86_64-Setup.exe")
 
     payload = b"installer bytes"
     name = "Cutline-0.10.0-Windows-x86_64-Setup.exe"
@@ -28,10 +38,10 @@ class WindowsUpdateTests(unittest.TestCase):
                                           ("1.0.0", [], None)):
             with self.subTest(current=current), patch.object(
                 updater, "request", return_value=io.BytesIO(json.dumps(
-                    dict(tag_name="v0.10.0", assets=assets)).encode())
+                    [dict(tag_name="fork-v0.10.0", assets=assets)]).encode())
             ):
                 self.assertEqual(updater.check(current), expected)
-        with patch.object(updater, "request", return_value=io.BytesIO(b'{"tag_name":"v0.10.0"}')):
+        with patch.object(updater, "request", return_value=io.BytesIO(b'[{"tag_name":"fork-v0.10.0"}]')):
             with self.assertRaisesRegex(ValueError, "no verifiable Windows installer"):
                 updater.check("0.9.0")
 

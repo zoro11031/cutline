@@ -28,11 +28,11 @@ The release workflow still publishes the NSIS installer.
 
 ## Releasing this fork
 
-This fork publishes its own Windows installers on
-[CircuitBoardGames/cutline's releases](https://github.com/CircuitBoardGames/cutline/releases),
-and its updater reads them, so an installation never updates itself to an
-upstream build without this fork's changes. Upstream's GitHub Actions
-workflows do not run here. Each release is built and checked by hand:
+This fork publishes its own Windows installers as alpha prereleases on
+[upstream's releases page](https://github.com/zoro11031/cutline/releases),
+tagged `fork-v<version>`. Its updater reads only those tags, so an
+installation never updates itself to an upstream build without this fork's
+changes. Each release is built and checked by hand:
 
 1. Set the version in `cutline/__init__.py`, `packaging/cutline.spec` and
    `packaging/aur/PKGBUILD`, then merge it.
@@ -52,10 +52,13 @@ workflows do not run here. Each release is built and checked by hand:
    later.
 5. On a real Windows PC, run the installer over an existing installation and
    open Cutline. Wine is not Windows, so this step decides the release.
-6. Tag `v<version>` on the forge, and once the mirror has pushed the tag,
-   publish a GitHub release on it with
-   `Cutline-<version>-Windows-x86_64-Setup.exe` attached. The updater takes
-   only a release that is neither a draft nor a prerelease.
+6. Once the mirror has pushed the commit to `circuitboardgames/fork`, publish
+   a GitHub prerelease there with
+   `Cutline-<version>-Windows-x86_64-Setup.exe` attached:
+   `gh release create fork-v<version> --repo zoro11031/cutline --prerelease
+   --latest=false --target <commit on that branch> --title "Cutline <version>
+   alpha (CircuitBoardGames fork)" <installer>`. Never use a `v<version>` tag:
+   it starts upstream's own release workflow. The updater skips drafts.
 
 The installer is not code-signed, so SmartScreen warns about an unknown
 publisher until signing is set up.

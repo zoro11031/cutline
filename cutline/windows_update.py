@@ -8,8 +8,11 @@ import re
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-RELEASES = "https://github.com/CircuitBoardGames/cutline/releases"
-LATEST = "https://api.github.com/repos/CircuitBoardGames/cutline/releases/latest"
+RELEASES = "https://github.com/zoro11031/cutline/releases"
+LISTING = "https://api.github.com/repos/zoro11031/cutline/releases?per_page=100"
+# This fork's builds are alpha prereleases among upstream's own releases. Their tags must not start with "v":
+# upstream's release workflow runs on every v* tag.
+TAG = "fork-v"
 ASSET_HOSTS = {"github.com", "release-assets.githubusercontent.com"}
 
 
@@ -22,7 +25,7 @@ class Update:
 
     @property
     def url(self):
-        return f"{RELEASES}/download/v{self.version}/{self.filename}"
+        return f"{RELEASES}/download/{TAG}{self.version}/{self.filename}"
 
 
 class ReleaseRedirect(HTTPRedirectHandler):
@@ -46,18 +49,17 @@ def version(text):
 
 
 def check(current):
-    with request(LATEST) as response:
-        release = json.loads(response.read(2 * 1024 * 1024))
-    if not isinstance(release, dict):
+    with request(LISTING) as response:
+        releases = json.loads(response.read(8 * 1024 * 1024))
+    if not isinstance(releases, list) or not all(isinstance(release, dict) for release in releases):
         raise ValueError("GitHub returned invalid release details.")
-    tag = release.get("tag_name")
-    if release.get("draft") or release.get("prerelease"):
+    ours = [(version(release["tag_name"].removeprefix(TAG)), release) for release in releases
+            if str(release.get("tag_name")).startswith(TAG) and not release.get("draft")]
+    newest, release = max(ours, key=lambda pair: pair[0], default=(None, None))
+    if newest is None or newest <= version(current):
         return None
-    if not isinstance(tag, str) or not tag.startswith("v"):
-        raise ValueError("GitHub returned an invalid release version.")
-    if version(tag[1:]) <= version(current):
-        return None
-    name = f"Cutline-{tag[1:]}-Windows-x86_64-Setup.exe"
+    number = ".".join(map(str, newest))
+    name = f"Cutline-{number}-Windows-x86_64-Setup.exe"
     assets = release.get("assets", [])
     if not isinstance(assets, list):
         raise ValueError("GitHub returned invalid release assets.")
@@ -67,7 +69,7 @@ def check(current):
         size, digest = asset.get("size"), asset.get("digest")
         if (type(size) is int and size > 0 and isinstance(digest, str)
                 and re.fullmatch(r"sha256:[a-fA-F0-9]{64}", digest)):
-            return Update(tag[1:], name, size, digest[7:].lower())
+            return Update(number, name, size, digest[7:].lower())
     raise ValueError("This release has no verifiable Windows installer.")
 
 

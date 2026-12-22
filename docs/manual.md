@@ -48,10 +48,10 @@ Cutline, open **Help → Glossary**, which includes a search box. The
 
 ## 3. Install Cutline
 
-Download the Windows installer from this fork's
-[releases page](https://github.com/CircuitBoardGames/cutline/releases). The
-Linux AppImage, Flatpak, and RPM are on
-[upstream's releases](https://github.com/zoro11031/cutline/releases).
+Download Cutline from the
+[releases page](https://github.com/zoro11031/cutline/releases). This fork's
+Windows installers are the prereleases tagged `fork-v…`. The others are
+upstream's, as are the Linux AppImage, Flatpak, and RPM.
 
 ### Windows
 
