@@ -821,4 +821,144 @@ mod tests {
         assert_eq!(scan_byte_len(0, usize::MAX / 8 + 1, 0, 0, 0, 0), Err(SCAN_ERR_OVERFLOW));
         assert_eq!(scan_byte_len(0, 0, usize::MAX, 1, 0, 0), Err(SCAN_ERR_OVERFLOW));
     }
+
+    #[test]
+    fn random_streams_never_panic_and_match_c_abi() {
+        struct Rng(u64);
+        impl Rng {
+            fn next_u64(&mut self) -> u64 {
+                let mut x = self.0;
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                self.0 = x;
+                x
+            }
+            fn range(&mut self, upper: usize) -> usize {
+                (self.next_u64() as usize) % upper
+            }
+            fn signed(&mut self, low: i32, high: i32) -> i32 {
+                low + self.range((high - low + 1) as usize) as i32
+            }
+        }
+
+        const NUMS: [&str; 8] = ["0", "0", "1", "2", "3", "5", "-1", "10"];
+        const MISC: [&str; 5] = ["TB99", "TB52,2", "SO0", "H", ""];
+        const SCANS: [&str; 4] = ["FY0", "TB123,1,2,3,4", "TB124,5,6,7,8", "TB23,9,10"];
+        const HEADS: [&[u8]; 3] = [b"", b"\x1b\x04", b"\x1b\x04\x1b\x05"];
+
+        let mut rng = Rng(20261217);
+        let mut ok_count = 0usize;
+        let mut stream = Vec::with_capacity(512);
+
+        for _ in 0..3000 {
+            stream.clear();
+            stream.extend_from_slice(HEADS[rng.range(HEADS.len())]);
+            let count = rng.range(41);
+            for _ in 0..count {
+                match rng.range(14) {
+                    0 => {
+                        stream.extend_from_slice(b"FX");
+                        let n = 1 + rng.range(3);
+                        for i in 0..n {
+                            if i > 0 {
+                                stream.push(b',');
+                            }
+                            stream.extend_from_slice(NUMS[rng.range(NUMS.len())].as_bytes());
+                        }
+                    }
+                    1 => {
+                        stream.push(b'!');
+                        let n = 1 + rng.range(2);
+                        for i in 0..n {
+                            if i > 0 {
+                                stream.push(b',');
+                            }
+                            stream.extend_from_slice(NUMS[rng.range(NUMS.len())].as_bytes());
+                        }
+                    }
+                    2 => {
+                        stream.extend_from_slice(b"TF");
+                        let n = 1 + rng.range(2);
+                        for i in 0..n {
+                            if i > 0 {
+                                stream.push(b',');
+                            }
+                            stream.extend_from_slice(NUMS[rng.range(NUMS.len())].as_bytes());
+                        }
+                    }
+                    3 => {
+                        stream.extend_from_slice(b"FC");
+                        let n = 1 + rng.range(4);
+                        for i in 0..n {
+                            if i > 0 {
+                                stream.push(b',');
+                            }
+                            stream.extend_from_slice(NUMS[rng.range(NUMS.len())].as_bytes());
+                        }
+                    }
+                    4 => {
+                        stream.extend_from_slice(b"FE");
+                        let n = 1 + rng.range(2);
+                        for i in 0..n {
+                            if i > 0 {
+                                stream.push(b',');
+                            }
+                            stream.extend_from_slice(NUMS[rng.range(NUMS.len())].as_bytes());
+                        }
+                    }
+                    5 => {
+                        stream.extend_from_slice(b"FF");
+                        let n = [2, 3, 3, 4][rng.range(4)];
+                        for i in 0..n {
+                            if i > 0 {
+                                stream.push(b',');
+                            }
+                            stream.extend_from_slice(NUMS[rng.range(NUMS.len())].as_bytes());
+                        }
+                    }
+                    6 => stream.extend_from_slice(if rng.range(2) == 0 { b"J1" } else { b"J2" }),
+                    7 => {
+                        stream.extend_from_slice(b"TJ");
+                        stream.extend_from_slice(NUMS[rng.range(NUMS.len())].as_bytes());
+                    }
+                    8 => stream.extend_from_slice(SCANS[rng.range(SCANS.len())].as_bytes()),
+                    9 => {
+                        let y = rng.signed(-50, 400);
+                        let x = rng.signed(-50, 400);
+                        stream.extend_from_slice(format!("M{y},{x}").as_bytes());
+                    }
+                    10 => stream.extend_from_slice(MISC[rng.range(MISC.len())].as_bytes()),
+                    _ => {
+                        let y = rng.signed(-50, 400);
+                        let x = rng.signed(-50, 400);
+                        stream.extend_from_slice(format!("D{y},{x}").as_bytes());
+                    }
+                }
+                stream.push(0x03);
+            }
+
+            let motion_ok = observed_motion_settings(&stream).is_ok();
+            let scan_ok = scan_stream(&stream).is_ok();
+            let index_ok = command_index(&stream).is_ok();
+            let rust_ok = motion_ok && scan_ok && index_ok;
+
+            let mut out_ptr: *mut u8 = ptr::null_mut();
+            let mut out_len: usize = 0;
+            let rc = unsafe {
+                cutline_core_verify_scan(stream.as_ptr(), stream.len(), &mut out_ptr, &mut out_len)
+            };
+            if rust_ok {
+                assert_eq!(rc, SCAN_OK);
+                assert!(!out_ptr.is_null());
+                assert!(out_len >= HEADER_BYTES);
+                unsafe { cutline_core_free_buffer(out_ptr, out_len) };
+                ok_count += 1;
+            } else {
+                assert_eq!(rc, SCAN_ERR_UNSUPPORTED);
+                assert!(out_ptr.is_null());
+            }
+        }
+        assert!(ok_count > 2000, "expected most random streams to scan cleanly, got {ok_count}");
+    }
 }

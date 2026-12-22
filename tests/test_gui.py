@@ -2335,17 +2335,20 @@ class TestDesignWorkspace(unittest.TestCase):
             self.assertFalse(win.job.blocked)
 
     def test_wheel_is_captured_on_settings_and_scrolls_the_pane(self):
+        import time
         win = self.make_window()
         win.set_default_size(940, 620)
         win.present()
         win.send_workspace.emit('clicked')
         pane = win.stack.get_visible_child()
-        context = gui.GLib.MainContext.default()
-        for _ in range(100):
-            if not context.pending():
-                break
-            context.iteration(False)
         scroll = pane.get_vadjustment()
+        context = gui.GLib.MainContext.default()
+        deadline = time.monotonic() + 2.0
+        while time.monotonic() < deadline:
+            if not context.iteration(False):
+                if scroll.get_upper() > scroll.get_page_size():
+                    break
+                time.sleep(0.01)
         self.assertGreater(scroll.get_upper(), scroll.get_page_size())
         for widget, value in ((win.r_force, win.r_force.get_value), (win.send_sliders['force'], win.r_force.get_value),
                               (win.r_preset, win.r_preset.get_selected)):

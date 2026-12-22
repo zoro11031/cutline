@@ -23,11 +23,11 @@ from cutline import (actions, presets, ble, calibration, config, corner_test, de
                          starting_guide, stencilcraft, sticker_print, testcut, tooling, transport, twomf, studio3_export, verify)
 
 
-def _run(class_paths):
+def _run(class_paths, failfast=False):
     loader = unittest.TestLoader()
     suite = unittest.TestSuite(
         [loader.loadTestsFromName(p) for p in class_paths])
-    return unittest.TextTestRunner(stream=io.StringIO()).run(suite)
+    return unittest.TextTestRunner(stream=io.StringIO(), failfast=failfast).run(suite)
 
 
 # (module, attribute, stub, description, the classes that must object)
@@ -498,7 +498,7 @@ class TestGuardsDiscriminate(unittest.TestCase):
                 real = getattr(module, attr)
                 setattr(module, attr, stub)
                 try:
-                    result = _run(classes)
+                    result = _run(classes, failfast=True)
                 finally:
                     setattr(module, attr, real)
                 broken = len(result.failures) + len(result.errors)
