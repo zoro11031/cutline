@@ -1611,7 +1611,12 @@ def document(project):
         unchanged = ident in whole and isinstance(extra.get("path"), list)
         if shape.sticker is not None:
             image_unchanged = isinstance(extra.get("fp"), list) and extra["fp"][:1] == [_fingerprint(shape)]
-            images.append(_image_entry(on_board(shape), extra, image_unchanged, notes))
+            entry = _image_entry(on_board(shape), extra, image_unchanged, notes)
+            raw_img = extra.get("image") if isinstance(extra.get("image"), dict) else {}
+            img_id = raw_img.get("id")
+            if not (isinstance(img_id, int) and not isinstance(img_id, bool)):
+                img_id = ident if isinstance(ident, int) and not isinstance(ident, bool) else None
+            images.append((img_id, entry))
             if not shape.contours:
                 continue
             # A traced sticker: its image above, and its cut outline as a shape of its own.
@@ -1764,10 +1769,44 @@ def document(project):
             doc.pop("board-setup", None)
     notes.extend(_not_written(project, margin))
     next_id = len(shapes) + 1
-    for image in [*images, *(i for i in kept.get("images", []) if isinstance(i, dict))]:
+    image_id_map = {}
+    image_entries = [
+        *images,
+        *((i.get("id") if isinstance(i.get("id"), int) and not isinstance(i.get("id"), bool) else None, i)
+          for i in kept.get("images", []) if isinstance(i, dict)),
+    ]
+    for old_id, image in image_entries:
         images_out = doc.setdefault("images", [])
         images_out.append(dict(image, id=next_id))
+        if old_id is not None:
+            image_id_map.setdefault(old_id, next_id)
         next_id += 1
+    if "images" in kept and "images" not in doc:
+        doc["images"] = []
+    # Preserve image-targeted and empty-member operations (for example raster engraves)
+    # that have no vector shape members in Design.
+    for p in preserved_ops:
+        listed = p.get("members") if isinstance(p.get("members"), list) else []
+        mapped_images = [image_id_map[m] for m in dict.fromkeys(listed)
+                         if isinstance(m, int) and not isinstance(m, bool) and m in image_id_map]
+        if mapped_images:
+            # Keep any shape members already mapped as well, without duplicating written ops.
+            mapped_shapes = [original_to_new[m] for m in dict.fromkeys(listed)
+                             if isinstance(m, int) and not isinstance(m, bool) and m in original_to_new]
+            members = list(dict.fromkeys([*mapped_shapes, *mapped_images]))
+            kind = p.get("kind")
+            if not any(m in written.get(kind, ()) for m in mapped_images):
+                operations.append({"id": len(operations) + 1,
+                                   **{k: v for k, v in p.items() if k not in ("id", "members")},
+                                   "members": members})
+                written.setdefault(kind, set()).update(members)
+        elif isinstance(p.get("members"), list) and not listed and p.get("kind") in (*CUT_KINDS, "score", *NOT_CUT_KINDS, "guide"):
+            # Empty-member op (e.g., raster op awaiting an image): preserve verbatim.
+            if not any(op.get("name") == p.get("name") and op.get("kind") == p.get("kind") and not op.get("members")
+                       for op in operations):
+                operations.append({"id": len(operations) + 1,
+                                   **{k: v for k, v in p.items() if k not in ("id", "members")},
+                                   "members": []})
     doc["next-shape-id"] = next_id
     extension = {}
     if names:

@@ -131,3 +131,100 @@ class TestPhase6RoundTrip(unittest.TestCase):
         by_kind = {op["kind"]: op for op in written["operations"]}
         self.assertEqual(by_kind["cut"]["settings"], fill_settings)
         self.assertEqual(by_kind["engrave"]["settings"], raster_settings)
+
+    def test_image_targeted_raster_op_survives_round_trip(self):
+        # 1x1 white PNG
+        png_b64 = (
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8"
+            "z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+        )
+        raster_settings = {
+            "power": 60.0,
+            "speed_mm_per_min": 2000.0,
+            "passes": 1,
+            "strategy": "raster",
+            "raster": {"line_interval_mm": 2.0, "mode": "grayscale"},
+        }
+        doc = {
+            "stencilcraft": {"name": "stencilcraft", "version": 2},
+            "board": {"width_mm": 100.0, "height_mm": 150.0},
+            "kerf": {"apply_to_exports": False, "width_mm": 0.0},
+            "layers": [{"name": "base", "visible": True, "members": []}],
+            "operations": [
+                {
+                    "id": 2,
+                    "name": "gradient",
+                    "kind": "engrave",
+                    "members": [1],
+                    "settings": raster_settings,
+                }
+            ],
+            "shapes": [],
+            "next-shape-id": 3,
+            "images": [
+                {
+                    "id": 1,
+                    "name": "gradient",
+                    "x_mm": 10.0,
+                    "y_mm": 10.0,
+                    "width_mm": 16.0,
+                    "height_mm": 16.0,
+                    "width_px": 1,
+                    "height_px": 1,
+                    "png_base64": png_b64,
+                }
+            ],
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            src = pathlib.Path(tmp) / "src.stencilcraft"
+            dst = pathlib.Path(tmp) / "dst.stencilcraft"
+            src.write_text(json.dumps(doc))
+            project, _notes = editor_model.open_design(src)
+            editor_model.save_design(dst, project)
+            written = json.loads(dst.read_text())
+
+        self.assertEqual(len(written["images"]), 1)
+        self.assertEqual(len(written["operations"]), 1)
+        op = written["operations"][0]
+        self.assertEqual(op["kind"], "engrave")
+        self.assertEqual(op["members"], [written["images"][0]["id"]])
+        self.assertEqual(op["settings"], raster_settings)
+
+    def test_empty_member_raster_op_survives_round_trip(self):
+        raster_settings = {
+            "power": 50.0,
+            "speed_mm_per_min": 1500.0,
+            "passes": 1,
+            "strategy": "raster",
+            "raster": {"line_interval_mm": 1.0, "mode": "grayscale"},
+        }
+        doc = {
+            "stencilcraft": {"name": "stencilcraft", "version": 2},
+            "board": {"width_mm": 100.0, "height_mm": 150.0},
+            "kerf": {"apply_to_exports": False, "width_mm": 0.0},
+            "layers": [{"name": "base", "visible": True, "members": []}],
+            "operations": [
+                {
+                    "id": 1,
+                    "name": "no image",
+                    "kind": "engrave",
+                    "members": [],
+                    "settings": raster_settings,
+                }
+            ],
+            "shapes": [],
+            "next-shape-id": 1,
+            "images": [],
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            src = pathlib.Path(tmp) / "src.stencilcraft"
+            dst = pathlib.Path(tmp) / "dst.stencilcraft"
+            src.write_text(json.dumps(doc))
+            project, _notes = editor_model.open_design(src)
+            editor_model.save_design(dst, project)
+            written = json.loads(dst.read_text())
+
+        self.assertEqual(len(written["operations"]), 1)
+        self.assertEqual(written["operations"][0]["members"], [])
+        self.assertEqual(written["operations"][0]["settings"], raster_settings)
+        self.assertEqual(written.get("images", []), [])
