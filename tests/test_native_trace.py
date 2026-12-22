@@ -159,9 +159,16 @@ class TestWorkingImageReuse(unittest.TestCase):
                     golden.check(self, GROUP, f"artwork/{source}/{threshold}/holes={keep_holes}", digest)
 
     def test_preview_bytes_across_settings(self):
+        from PIL import Image
+
         for threshold, high_pass, smoothing in ((128, False, 0.0), (90, True, 0.0), (160, False, 2.5)):
             png = sticker_trace.preview_png(self.sticker, None, threshold, high_pass, smoothing)
-            golden.check(self, GROUP, f"preview/{threshold}/{high_pass}/{smoothing}", golden.sha(png))
+            # Hash decoded RGBA pixels and size so zlib version differences do not fail the test.
+            img = Image.open(io.BytesIO(png))
+            self.assertEqual(img.format, "PNG")
+            self.assertEqual(img.mode, "RGBA")
+            pixel_sha = golden.sha(f"{img.size[0]}x{img.size[1]}:".encode() + img.tobytes())
+            golden.check(self, GROUP, f"preview/{threshold}/{high_pass}/{smoothing}", pixel_sha)
 
 
 if __name__ == "__main__":
