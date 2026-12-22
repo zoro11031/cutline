@@ -235,6 +235,26 @@ def nothing_measured(kind: str, *, x=None, y=None, across=None, along=None,
     return False
 
 
+def zero_offer(kind: str, current: MachineCalibration | None) -> tuple[dict, str] | None:
+    """For offset readings that add nothing: the way back to zero for the offset, or None.
+
+    Adding 0 mm leaves the stored offset unchanged. Returning the zero offset
+    readings (to be stored as an exact total) and a confirmation question lets
+    a user clear only the offset without resetting distances or toggling exact
+    total mode. Returns None when the offset is already zero, the stored values
+    have not been read, or `kind` is not "offset". Distances are stored as
+    exact readings, so 200 mm clears them directly.
+    """
+    if current is None:
+        return None
+    if kind == "offset" and (current.offset_x or current.offset_y):
+        ox, oy = current.offset_mm
+        return (dict(x=0.0, y=0.0, across=None, along=None),
+                f"These readings add nothing to the cutter's offset, which is X {ox:+.2f} mm, Y {oy:+.2f} mm.\n"
+                "Set it back to X +0.00 mm, Y +0.00 mm instead? The distance adjustment is kept.")
+    return None
+
+
 def cut_summary(plan) -> str:
     """Summary of the active sheet and blade settings for cut confirmations."""
     s = plan.settings
@@ -305,11 +325,13 @@ def store_preview(kind: str, readings: dict, current: MachineCalibration | None 
             if errors:
                 raise ValueError(errors[0])
             tx, ty = target.stretch_percent
-            lines = [f"Set distance adjustment directly from A–B {across:.1f} mm ({tx:+.2f} %), "
+            lines = [f"Set the cutter's distances to A–B {across:.1f} mm ({tx:+.2f} %), "
                      f"1–2 {along:.1f} mm ({ty:+.2f} %)."]
+            # Both are written, so a reading left at 200 mm removes that axis's adjustment.
             if current is not None:
-                cx, cy = current.stretch_percent
-                lines.append(f"Previous distance: across {cx:+.2f} %, along {cy:+.2f} %.")
+                lines.append(f"It holds {current.describe_rulers()} now. This replaces both.")
+            else:
+                lines.append("What it holds now has not been read. This replaces both.")
         else:
             lines = [f"Measured A–B (across) {across:.1f} mm, 1–2 (along) {along:.1f} mm."]
             if current is not None:
@@ -319,6 +341,8 @@ def store_preview(kind: str, readings: dict, current: MachineCalibration | None 
                     raise ValueError(errors[0])
                 (cx, cy), (tx, ty) = current.stretch_percent, target.stretch_percent
                 lines.append(f"Stored distance: across {cx:+.2f} % → {tx:+.2f} %, along {cy:+.2f} % → {ty:+.2f} %.")
+            else:
+                lines.append("What the cutter holds now has not been read. This is added to it.")
         lines.append("The cutter adjusts scale for every cut, in every program.")
         return "\n".join(lines)
     raise ValueError(f"Unknown calibration step {kind!r}.")
@@ -331,7 +355,7 @@ def job_options(options: dict) -> dict:
     cuts default to a single-pass plain-paper preset rather than inheriting
     multi-pass heavy cardstock settings from Cut Settings.
     """
-    keys = ("cutter", "mat", "end_position", "end_feed_mm", "manual_depth")
+    keys = ("cutter", "mat", "manual_depth")    # do not inherit Feed Options; see END_POSITION
     out = {key: options[key] for key in keys if key in options}
     out["preset_name"] = "Plain paper test"
     out["passes"] = 1
@@ -527,12 +551,28 @@ def _imported(paths, width, height, source):
                              page_size_mm=(width, height), use_document_page=True)
 
 
+# Default ending for calibration cuts: Return to Origin. Feed parks below the
+# last cut and sets a new origin, which on the distance sheet leaves the page
+# fed most of the way through the cutter.
+# Stream-verified; not run on a cutter.
+END_POSITION = "start"
+
+
+def _ending(options: dict) -> dict:
+    """Resolve end_position for a calibration cut: explicit value, else Feed
+    when a feed distance is asked for, else Return to Origin."""
+    if options.get("end_position") is None:
+        options["end_position"] = "below" if options.get("end_feed_mm") else END_POSITION
+    return options
+
+
 def build_calibration_job(width: float, height: float, **options):
     """The registered calibration cut, through the normal job checks.
 
     No standing offset is applied: the sheet measures the machine itself.
     """
     from . import job
+    options = _ending(options)
     return job.build(imported=_imported(calibration_paths(width, height), width, height,
                                         "Calibration sheet"),
                      use_document_page=True, registration=True, offset_mm=(0.0, 0.0), **options)
@@ -541,6 +581,7 @@ def build_calibration_job(width: float, height: float, **options):
 def build_distance_job(width: float, height: float, separation: float = SEPARATION_MM, **options):
     """The unregistered A–B and 1–2 test lines, through the normal job checks."""
     from . import job
+    options = _ending(options)
     lines = distance_lines(width, height, separation)
     return lines, job.build(imported=_imported(lines.paths(), width, height, "Distance test lines"),
                             use_document_page=True, registration=False, offset_mm=(0.0, 0.0),

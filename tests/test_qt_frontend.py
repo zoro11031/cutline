@@ -2498,6 +2498,23 @@ class TestQtFrontend(unittest.TestCase):
         self.assertIn(window.scan_result.text(), self.app.clipboard().text())
         self.assertIn("Commands sent before the reply", self.app.clipboard().text())
 
+    def test_sheet_preview_shows_calibration_start_offset_and_minimum_height(self):
+        from PySide6.QtWidgets import QGraphicsPathItem
+        from cutline import importer, verify
+
+        preview = self.window.preview
+        art = importer.load_svg(io.StringIO(DROP_SVG))  # 30 x 20 mm at (10, 10)
+        plan = job.build(imported=art, use_document_page=True, registration=False,
+                         offset_mm=(1, 2), start_offset_mm=(3, 5), min_start_y_mm=30)
+        self.assertFalse(plan.blocked)
+        cut = verify.decode(plan.stream).trimmed().path_bboxes()[0]
+        self.assertEqual((cut.x, cut.y), (14, 30))  # 10 + 1 calibration + 3 right; minimum sets the top
+        preview.show_job(plan)
+        boxes = [item.mapRectToScene(item.path().boundingRect()).getRect()
+                 for item in preview.scene().items() if isinstance(item, QGraphicsPathItem)]
+        self.assertIn((cut.x, cut.y, cut.w, cut.h), boxes)
+        self.assertNotIn((11, 12, 30, 20), boxes)
+
     def test_qt_preview_produces_a_nonempty_render(self):
         window = self.window
         window.show()

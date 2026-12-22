@@ -264,12 +264,14 @@ MACHINE_CALIBRATION = {
     "sheet_saved": "Saved. Print at 100%, not fit to page.",
     "map_saved": "Saved. Use it to check the slits; don't cut it.",
     "squares_title": "Cut the calibration squares?",
-    "squares_prompt": "Load the printed sheet face up. The cutter reads the marks, then cuts 8 squares.",
+    "squares_prompt": "Load the printed sheet face up. The cutter reads the marks, then cuts 8 squares.\n"
+                      "It ends with Return to Origin, regardless of Feed Options.",
     "squares_hint": "+ moves cuts right (X) and down (Y); − moves them left and up. Average the crosses.",
     "lines_title": "Cut the distance lines?",
     "lines_prompt": "Load a plain sheet in the mat's top-left corner. No marks are read.\n"
-                    "Cuts two pairs of slits 200 mm apart: A and B across, 1 and 2 along.",
-    "lines_hint": "Measure A to B and 1 to 2. Both should be 200 mm.",
+                    "Cuts two pairs of slits 200 mm apart: A and B across, 1 and 2 along.\n"
+                    "It ends with Return to Origin, regardless of Feed Options.",
+    "lines_hint": "Enter what you measure with no adjustment stored. 200 mm means none: saving it removes one.",
     "offset_title": "Save offset to the cutter?",
     "offset_prompt": "The cutter uses it for every cut, in any program.",
     "distance_title": "Save distances to the cutter?",
@@ -277,6 +279,10 @@ MACHINE_CALIBRATION = {
     "reset_title": "Reset the cutter's calibration?",
     "reset_prompt": "Sets offset and distance back to zero.",
     "nothing_measured": "Enter a change first.",
+    "distance_unchanged": "The cutter already has these distances.",
+    "refine_title": "Still off? Add an adjusted measurement",
+    "refine_confirm": "Add to the cutter's distances?",
+    "refine_hint": "Measured with the adjustment already stored. The difference from 200 mm is added to it.",
     "stored": "Saved to the cutter. Cut again to check.",
     "reset_done": "Calibration reset.",
     "read": "Read from the cutter.",

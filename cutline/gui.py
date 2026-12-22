@@ -934,13 +934,12 @@ class Preview(Gtk.DrawingArea):
                 cr.fill()
 
         if self.toolpath_shown():
-            # The moves come from the stream, which already carries the calibration offset.
+            # The stream already carries the calibration and start shift.
             cr.save()
             self.draw_toolpath(cr, hair)
             cr.restore()
-        # The physical placement includes the same correction as the stream.
         cr.save()
-        cr.translate(*j.offset_mm)
+        cr.translate(*j.preview_offset_mm)
         bad = bool(j.blocked)
         cr.set_line_width(max(hair, 0.25))
         for p in () if self.toolpath_shown() else j.paths:

@@ -4,7 +4,7 @@ import types
 import unittest
 from unittest import mock
 
-from cutline import graphtec, job, transport
+from cutline import calibration, cli, graphtec, job, transport
 
 
 class TestUsbTransfers(unittest.TestCase):
@@ -97,10 +97,48 @@ class TestPathBatches(unittest.TestCase):
         self.cutter.status.side_effect = lambda: events.append("status") or "ready"
         self.assertEqual(self.cutter.run([graphtec.Step("write", park)], wait_done=True), len(park))
         self.assertEqual(events, [park, "status"])
+
+    def test_wait_done_waits_after_each_short_path_write_before_the_next(self):
+        # A test sheet is a dozen short groups. Waited for only at the end, that one wait had to
+        # cover the whole sheet's cutting inside PATH_READY_TIMEOUT.
+        events = []
+        self.cutter.can_read = True
+        setup, park = graphtec.frame("FX10"), graphtec.frame("SO0")
+        paths = graphtec.frame("M0,0") + graphtec.frame("D10,10")
+        steps = [graphtec.Step("write", setup), graphtec.Step("write", paths, pace=True),
+                 graphtec.Step("write", setup), graphtec.Step("write", paths, pace=True),
+                 graphtec.Step("write", park)]
+        self.cutter.write.side_effect = lambda data: events.append(data) or len(data)
+        self.cutter.status.side_effect = lambda: events.append("status") or "ready"
+        self.assertEqual(self.cutter.run(steps, wait_done=True), 2 * len(setup + paths) + len(park))
+        self.assertEqual(events, [setup, paths, "status", setup, paths, "status", park, "status"])
+        events.clear()
+        self.cutter.can_read = False
+        self.cutter.run(steps)                               # sent without waiting, nothing is read
+        self.assertEqual(events, [setup, paths, setup, paths, park])
         self.cutter.can_read = False
         with self.assertRaisesRegex(transport.TransportError, "readable"):
             self.cutter.run([graphtec.Step("write", park)], wait_done=True)
         self.assertEqual(events, [park, "status"])
+
+    def test_wait_done_waits_after_each_short_path_write_before_the_next(self):
+        # A test sheet is a dozen short groups. Waited for only at the end, that one wait had to
+        # cover the whole sheet's cutting inside PATH_READY_TIMEOUT.
+        events = []
+        self.cutter.can_read = True
+        setup, park = graphtec.frame("FX10"), graphtec.frame("SO0")
+        paths = graphtec.frame("M0,0") + graphtec.frame("D10,10")
+        steps = [graphtec.Step("write", setup), graphtec.Step("write", paths, pace=True),
+                 graphtec.Step("write", setup), graphtec.Step("write", paths, pace=True),
+                 graphtec.Step("write", park)]
+        self.cutter.write.side_effect = lambda data: events.append(data) or len(data)
+        self.cutter.status.side_effect = lambda: events.append("status") or "ready"
+        self.assertEqual(self.cutter.run(steps, wait_done=True), 2 * len(setup + paths) + len(park))
+        self.assertEqual(events, [setup, paths, "status", setup, paths, "status", park, "status"])
+        events.clear()
+        self.cutter.can_read = False
+        self.cutter.run(steps)                               # sent without waiting, nothing is read
+        self.assertEqual(events, [setup, paths, setup, paths, park])
 
     def test_paused_path_batches_resume_without_replay_or_cancel_without_more_writes(self):
         for resume in (True, False):
@@ -607,3 +645,57 @@ class TestCutControlButtons(unittest.TestCase):
             with self.subTest(state=state):
                 control._state = state
                 self.assertEqual(control.buttons, buttons)
+
+
+class TestCliWaitDone(unittest.TestCase):
+    def test_cut_and_testcut_wait_on_a_readable_link(self):
+        model = graphtec.device_by_name("Silhouette Cameo 4 Plus")
+        for command in (["cut"], ["testcut", "--cutter", model.name]):
+            for can_read in (True, False):
+                with self.subTest(command=command[0], can_read=can_read):
+                    cutter = mock.MagicMock(device=model, identifier="local-id", can_read=can_read)
+                    cutter.__enter__.return_value = cutter
+                    cutter.status.return_value = "ready"
+                    cutter.run.return_value = 99
+                    with mock.patch.object(transport, "open_transport", return_value=cutter), \
+                         mock.patch.object(cli, "say"):
+                        self.assertEqual(
+                            cli.main([*command, "--transport", "ble", "--bluetooth-id", "local-id", "-y"]), 0)
+                    self.assertEqual(cutter.run.call_count, 1)
+                    self.assertIs(cutter.run.call_args.kwargs.get("wait_done"), can_read)
+
+    def test_calibrate_distance_cut_waits_for_completion(self):
+        model = graphtec.device_by_name("Silhouette Cameo 4")
+        cutter = mock.MagicMock(device=model, can_read=True)
+        cutter.__enter__.return_value = cutter
+        cutter.status.return_value = "ready"
+        cutter.run.return_value = 99
+        with mock.patch.object(transport, "open_transport", return_value=cutter), \
+             mock.patch.object(cli, "say"):
+            self.assertEqual(cli.main(["calibrate", "distance-cut", "--sheet", "A4", "-y"]), 0)
+        self.assertEqual(cutter.run.call_count, 1)
+        self.assertIs(cutter.run.call_args.kwargs.get("wait_done"), True)
+
+    def test_calibrate_noop_relative_values_hint_to_add_absolute(self):
+        model = graphtec.device_by_name("Silhouette Cameo 4")
+        cutter = mock.MagicMock(device=model, can_read=True)
+        cutter.__enter__.return_value = cutter
+        cases = (
+            (calibration.MachineCalibration(10, 0, -50, 0), ["calibrate", "offset", "--x", "0", "--y", "0", "-y"], True),
+            (calibration.MachineCalibration(10, 0, -50, 0), ["calibrate", "distance", "--across", "200", "--along", "200", "-y"], True),
+            (calibration.MachineCalibration(0, 0, -50, 0), ["calibrate", "offset", "--x", "0", "-y"], False),
+            (calibration.MachineCalibration(0, 0, -50, 0), ["calibrate", "distance", "--across", "201", "--absolute", "-y"], False),
+        )
+        for stored, args, expect_hint in cases:
+            with self.subTest(args=args):
+                messages = []
+                with mock.patch.object(transport, "open_transport", return_value=cutter), \
+                     mock.patch.object(calibration, "read", return_value=stored), \
+                     mock.patch.object(cli, "say", side_effect=lambda msg="", **_: messages.append(msg)):
+                    self.assertEqual(cli.main(args), 0)
+                output = "\n".join(messages)
+                self.assertIn("Nothing to change.", output)
+                if expect_hint:
+                    self.assertIn("add --absolute", output)
+                else:
+                    self.assertNotIn("--absolute", output)

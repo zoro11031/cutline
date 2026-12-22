@@ -4921,6 +4921,34 @@ class TestDesignWorkspace(unittest.TestCase):
             self.assertTrue(design.tool_hint.get_visible())
             self.assertEqual(design.status.get_xalign(), 1.0)
 
+    def test_sheet_preview_shows_calibration_start_offset_and_minimum_height(self):
+        import cairo
+        from io import StringIO
+        from cutline import verify
+
+        preview = self.make_window().preview
+        art = importer.load_svg(StringIO(DROP_SVG))  # 30 x 20 mm at (10, 10)
+        plan = job.build(imported=art, use_document_page=True, registration=False,
+                         offset_mm=(1, 2), start_offset_mm=(3, 5), min_start_y_mm=30)
+        self.assertFalse(plan.blocked)
+        cut = verify.decode(plan.stream).trimmed().path_bboxes()[0]
+        self.assertEqual((cut.x, cut.y), (14, 30))  # 10 + 1 calibration + 3 right; minimum sets the top
+        preview.set_job(plan)
+        image = cairo.ImageSurface(cairo.FORMAT_RGB24, 3200, 2400)
+        cr = cairo.Context(image)
+        preview.draw_sheet(cr, 3200, 2400)
+        image.flush()
+        data, stride = image.get_data(), image.get_stride()
+
+        def ink(x_mm, y_mm):
+            x, y = map(int, cr.user_to_device(x_mm, y_mm))
+            pos = y * stride + x * 4
+            return min(data[pos:pos + 3]) < 150
+
+        self.assertTrue(ink(cut.x, cut.y + cut.h / 2))
+        self.assertTrue(ink(cut.x + cut.w / 2, cut.y))
+        self.assertFalse(ink(25, 12))  # not also in the old, calibration-only position
+
 
 @unittest.skipUnless(gui is not None, 'GTK and PyGObject are required')
 class TestMachineCalibrationGtk(unittest.TestCase):

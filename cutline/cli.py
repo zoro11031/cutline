@@ -976,7 +976,9 @@ def _testcut(args, link, options):
             say("Canceled.")
             return 0
         try:
-            sent = cutter.run(ts.steps, log=lambda m: say("  " + m))
+            # Keep the link until the cutter has finished, as the windows do: let go behind the
+            # last write, a Cameo 5 Alpha on Bluetooth LE stopped part-way through a job.
+            sent = cutter.run(ts.steps, log=lambda m: say("  " + m), wait_done=cutter.can_read)
         except transport.TransportError as exc:
             fail(str(exc))
         say(f"Sent {sent:,} bytes.", style="bold green")
@@ -1142,7 +1144,7 @@ def _send_calibration_job(args, plan, prompt):
                 say("Canceled.")
                 return 0
             try:
-                sent = cutter.run(plan.steps, log=lambda m: say("  " + m))
+                sent = cutter.run(plan.steps, log=lambda m: say("  " + m), wait_done=cutter.can_read)
             except transport.TransportError as exc:
                 fail(str(exc))
             say(f"Sent {sent:,} bytes.", style="bold green")
@@ -1195,9 +1197,9 @@ def _calibrate_write(args):
         try:
             current = calibration.read(cutter)
             readings = {key: getattr(args, key, None) for key in ("x", "y", "across", "along")}
-            target = calibration.target_for(
-                current, args.cal_action, separation=getattr(args, "separation", calibration.SEPARATION_MM),
-                absolute=getattr(args, "absolute", False), **readings)
+            readings["separation"] = getattr(args, "separation", calibration.SEPARATION_MM)
+            absolute = getattr(args, "absolute", False)
+            target = calibration.target_for(current, args.cal_action, absolute=absolute, **readings)
         except (transport.TransportError, ValueError) as exc:
             fail(str(exc))
         errors = calibration.value_errors(target)
@@ -1207,6 +1209,10 @@ def _calibrate_write(args):
         say(f"Write:      {target.describe()}", style="bold")
         if target == current:
             say("Nothing to change.")
+            # Adding 0 mm, or the distance that was cut, cannot take a stored value out again.
+            if args.cal_action != "reset" and not absolute and calibration.target_for(
+                    current, args.cal_action, absolute=True, **readings) != current:
+                say("These are applied on top of what is stored. To replace what is stored, add --absolute.")
             return 0
         if args.dry_run:
             say(f"\nDry run: would send {', '.join(target.commands())}.", style="bold")
@@ -1461,7 +1467,7 @@ def _cut(args, link, options):
         say("\nRunning...", style="bold")
         plan = _plan(j)
         try:
-            sent = t.run(plan, log=lambda m: say("  " + m), wait_done=args.wait_done,
+            sent = t.run(plan, log=lambda m: say("  " + m), wait_done=args.wait_done or t.can_read,
                          control=_resume_on_enter() if any(step.kind == "pause" for step in plan) else None)
         except transport.RegistrationFailed as exc:
             notes = j.registration_notes(report, matched.near_marks(row) if matched else None)
@@ -1883,7 +1889,8 @@ def main(argv=None):
     c.add_argument("--no-registration", action="store_true",
                    help="cut without registering. Only for a blank sheet.")
     start_shift_args(c)
-    c.add_argument("--wait-done", action="store_true", help="wait for the cutter to report ready after sending")
+    c.add_argument("--wait-done", action="store_true",
+                   help="kept for scripts: a cut already waits for the cutter to report ready")
     c.add_argument("-y", "--yes", action="store_true")
     c.set_defaults(func=cmd_cut)
 
