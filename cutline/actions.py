@@ -56,9 +56,33 @@ def staged_passes_button_label(stage_count: int) -> str:
     return f"Staged Passes ({stage_count} stages)…" if stage_count > 1 else "Staged Passes…"
 
 
-def staged_passes_summary_title(total_passes: int) -> str:
+EXCESS_STAGE_THRESHOLD = 3
+HEAD_STAGE_COUNT = 2
+
+
+def staged_passes_summary_title(total_passes: int, stage_count: int | None = None) -> str:
     word = "pass" if total_passes == 1 else "passes"
+    if stage_count is not None:
+        return f"{stage_count} stages · {total_passes} {word}"
     return f"Stages · {total_passes} {word}"
+
+
+def visible_stage_entries(stages, *, expanded: bool = False):
+    """Return (visible_indexed_stages, hidden_count) for the inline stage list."""
+    indexed = tuple(enumerate(stages))
+    if expanded or len(indexed) <= EXCESS_STAGE_THRESHOLD:
+        return indexed, 0
+    head = indexed[:HEAD_STAGE_COUNT]
+    tail = indexed[-1:]
+    hidden_count = len(indexed) - len(head) - len(tail)
+    return (*head, *tail), hidden_count
+
+
+def staged_passes_toggle_label(hidden_count: int) -> str:
+    if hidden_count > 0:
+        word = "stage" if hidden_count == 1 else "stages"
+        return f"▸ Show {hidden_count} more {word}"
+    return "▾ Show fewer stages"
 
 
 def stage_has_varying_depth(stages) -> bool:

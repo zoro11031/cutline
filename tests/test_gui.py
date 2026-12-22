@@ -3738,6 +3738,36 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertFalse(dialog.depth_warning.get_visible())
         dialog.cancel_button.emit("clicked")
 
+    def test_staged_passes_collapses_excess_stages_at_four_or_more(self):
+        win = self.make_window()
+        win.present()
+        stage = graphtec.PassStage
+
+        three = tuple(stage(10 + i * 3, 6, 6, 1) for i in range(3))
+        win._apply_staged_passes(three)
+        self.assertEqual(len(win.stage_row_buttons), 3)
+        self.assertIsNone(win.stage_toggle_button)
+
+        four = tuple(stage(10 + i * 3, 6, 6, 1) for i in range(4))
+        win._apply_staged_passes(four)
+        self.assertEqual(len(win.stage_row_buttons), 3)
+        self.assertIsNotNone(win.stage_toggle_button)
+        win.stage_toggle_button.emit("clicked")
+        self.assertEqual(len(win.stage_row_buttons), 4)
+        self.assertIsNotNone(win.stage_toggle_button)
+        win.stage_toggle_button.emit("clicked")
+        self.assertEqual(len(win.stage_row_buttons), 3)
+
+        seven = tuple(stage(8 + i * 3, 6, 6, 1) for i in range(7))
+        win._apply_staged_passes(seven)
+        self.assertEqual(len(win.stage_row_buttons), 3)
+        win.stage_toggle_button.emit("clicked")
+        self.assertEqual(len(win.stage_row_buttons), 7)
+
+        win._apply_staged_passes(three)
+        self.assertIsNone(win.stage_toggle_button)
+        self.assertFalse(win._stages_expanded)
+
     def test_staged_passes_keep_first_automatic_depth_when_editing_final_stage(self):
         win = self.make_window()
         win.present()

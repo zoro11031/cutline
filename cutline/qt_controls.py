@@ -480,6 +480,19 @@ QPushButton[role="stageRow"]:disabled {
 QPushButton[role="stageRow"][divider="true"] {
     border-top: 1px solid @hairline;
 }
+QPushButton[role="stageToggle"] {
+    background: transparent;
+    border: 0;
+    border-top: 1px solid @hairline;
+    border-radius: 0;
+    padding: 5px 8px 5px 34px;
+    color: @muted_text;
+    text-align: left;
+}
+QPushButton[role="stageToggle"]:hover, QPushButton[role="stageToggle"]:focus {
+    background: @hover_surface;
+    color: palette(text);
+}
 QLabel[role="stageIndex"] { color: @muted_text; font-weight: 600; }
 QLabel[role="stagePasses"] { color: @muted_text; }
 QPushButton[role="destructive"] {

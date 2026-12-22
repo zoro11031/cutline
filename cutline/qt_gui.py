@@ -960,6 +960,8 @@ class Window(QMainWindow):
         settings.addRow(self.range_warning)
         self.pass_stages = ()
         self._stage_rows_key = None
+        self._stages_expanded = False
+        self.stage_toggle_btn = None
         self.staged_passes_btn = button("Staged Passes…", self.edit_staged_passes, role="secondary")
         self.staged_passes_btn.setToolTip(CONTROL_HELP["staged_passes"])
         self.controls["staged_passes"] = self.staged_passes_btn
@@ -2617,8 +2619,45 @@ class Window(QMainWindow):
     def _effective_stages(self):
         return graphtec.CutSettings(**self.blade_values()).stages()
 
+    def _toggle_stages_expanded(self):
+        self._stages_expanded = not self._stages_expanded
+        self.update_staged_passes()
+
+    def _make_stage_row(self, index: int, stage, *, show_depth: bool, divider: bool, locked: bool):
+        number, summary, passes_text = actions.format_stage_row(index + 1, stage, show_depth=show_depth)
+        row = QPushButton()
+        row.setProperty("role", "stageRow")
+        row.setProperty("divider", divider)
+        row.setCursor(Qt.CursorShape.PointingHandCursor)
+        row.setMinimumHeight(32)
+        row.setEnabled(not locked)
+        row.setAccessibleName(actions.format_stage_accessible_label(index + 1, stage, show_depth=show_depth))
+        row.setToolTip(f"Edit Stage {index + 1}")
+        row.clicked.connect(lambda _checked=False, i=index: self.edit_staged_passes(focus=i))
+        layout = QHBoxLayout(row)
+        layout.setContentsMargins(8, 5, 8, 5)
+        layout.setSpacing(8)
+        index_label = styled_label(number, "stageIndex")
+        index_label.setMinimumWidth(18)
+        index_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        summary_label = QLabel(summary)
+        summary_label.setTextFormat(Qt.TextFormat.PlainText)
+        summary_label.setWordWrap(True)
+        summary_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        passes_label = styled_label(passes_text, "stagePasses")
+        passes_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        passes_label.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
+        passes_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        layout.addWidget(index_label)
+        layout.addWidget(summary_label, 1)
+        layout.addWidget(passes_label)
+        return row
+
     def _populate_stage_rows(self, stages, *, show_depth: bool):
-        key = (stages, show_depth)
+        if len(stages) <= actions.EXCESS_STAGE_THRESHOLD:
+            self._stages_expanded = False
+        collapsible = len(stages) > actions.EXCESS_STAGE_THRESHOLD
+        key = (stages, show_depth, self._stages_expanded)
         if key == self._stage_rows_key:
             return
         self._stage_rows_key = key
@@ -2630,37 +2669,38 @@ class Window(QMainWindow):
                 widget.setParent(None)
                 widget.deleteLater()
         self.stage_row_buttons = []
+        self.stage_toggle_btn = None
         locked = self.settings_locked()
-        for index, stage in enumerate(stages):
-            number, summary, passes_text = actions.format_stage_row(index + 1, stage, show_depth=show_depth)
-            row = QPushButton()
-            row.setProperty("role", "stageRow")
-            row.setProperty("divider", index > 0)
-            row.setCursor(Qt.CursorShape.PointingHandCursor)
-            row.setMinimumHeight(32)
-            row.setEnabled(not locked)
-            row.setAccessibleName(actions.format_stage_accessible_label(index + 1, stage, show_depth=show_depth))
-            row.setToolTip(f"Edit Stage {index + 1}")
-            row.clicked.connect(lambda _checked=False, i=index: self.edit_staged_passes(focus=i))
-            layout = QHBoxLayout(row)
-            layout.setContentsMargins(8, 5, 8, 5)
-            layout.setSpacing(8)
-            index_label = styled_label(number, "stageIndex")
-            index_label.setMinimumWidth(18)
-            index_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-            summary_label = QLabel(summary)
-            summary_label.setTextFormat(Qt.TextFormat.PlainText)
-            summary_label.setWordWrap(True)
-            summary_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-            passes_label = styled_label(passes_text, "stagePasses")
-            passes_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-            passes_label.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
-            passes_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-            layout.addWidget(index_label)
-            layout.addWidget(summary_label, 1)
-            layout.addWidget(passes_label)
-            self.stage_list_layout.addWidget(row)
-            self.stage_row_buttons.append(row)
+        visible, hidden_count = actions.visible_stage_entries(stages, expanded=self._stages_expanded)
+
+        def make_toggle():
+            toggle = QPushButton(actions.staged_passes_toggle_label(hidden_count))
+            toggle.setProperty("role", "stageToggle")
+            toggle.setCursor(Qt.CursorShape.PointingHandCursor)
+            toggle.setMinimumHeight(28)
+            toggle.clicked.connect(self._toggle_stages_expanded)
+            self.stage_toggle_btn = toggle
+            return toggle
+
+        if hidden_count > 0:
+            head = visible[:actions.HEAD_STAGE_COUNT]
+            tail = visible[actions.HEAD_STAGE_COUNT:]
+            for pos, (index, stage) in enumerate(head):
+                row = self._make_stage_row(index, stage, show_depth=show_depth, divider=pos > 0, locked=locked)
+                self.stage_list_layout.addWidget(row)
+                self.stage_row_buttons.append(row)
+            self.stage_list_layout.addWidget(make_toggle())
+            for index, stage in tail:
+                row = self._make_stage_row(index, stage, show_depth=show_depth, divider=True, locked=locked)
+                self.stage_list_layout.addWidget(row)
+                self.stage_row_buttons.append(row)
+        else:
+            for pos, (index, stage) in enumerate(visible):
+                row = self._make_stage_row(index, stage, show_depth=show_depth, divider=pos > 0, locked=locked)
+                self.stage_list_layout.addWidget(row)
+                self.stage_row_buttons.append(row)
+            if collapsible:
+                self.stage_list_layout.addWidget(make_toggle())
 
     def update_staged_passes(self):
         # A material test uses the A/B controls and its own batch count.
@@ -2673,7 +2713,8 @@ class Window(QMainWindow):
         self.cut_form.setRowVisible(self.staged_passes_btn, not self.tuning and not staged)
         self.cut_form.setRowVisible(self.staged_passes_panel, staged)
         if staged:
-            self.staged_passes_title.setText(actions.staged_passes_summary_title(sum(s.passes for s in stages)))
+            self.staged_passes_title.setText(
+                actions.staged_passes_summary_title(sum(s.passes for s in stages), len(stages)))
             self._populate_stage_rows(stages, show_depth=varying_depth)
 
     def rebuild(self):

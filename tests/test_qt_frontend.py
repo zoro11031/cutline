@@ -1687,6 +1687,37 @@ class TestQtFrontend(unittest.TestCase):
         dialog.reject()
         blade["holder"].setValue(1)
 
+    def test_staged_passes_collapses_excess_stages_at_four_or_more(self):
+        window = self.window
+        stage = qt_gui.graphtec.PassStage
+        window.tabs.setCurrentIndex(window.tab("Send"))
+
+        three = tuple(stage(10 + i * 3, 6, 6, 1) for i in range(3))
+        window.set_blade_settings(qt_gui.graphtec.CutSettings().with_stages(three))
+        self.assertEqual(len(window.stage_row_buttons), 3)
+        self.assertIsNone(window.stage_toggle_btn)
+
+        four = tuple(stage(10 + i * 3, 6, 6, 1) for i in range(4))
+        window.set_blade_settings(qt_gui.graphtec.CutSettings().with_stages(four))
+        self.assertEqual(len(window.stage_row_buttons), 3)
+        self.assertIsNotNone(window.stage_toggle_btn)
+        window.stage_toggle_btn.click()
+        self.assertEqual(len(window.stage_row_buttons), 4)
+        self.assertIsNotNone(window.stage_toggle_btn)
+        window.stage_toggle_btn.click()
+        self.assertEqual(len(window.stage_row_buttons), 3)
+
+        seven = tuple(stage(8 + i * 3, 6, 6, 1) for i in range(7))
+        window.set_blade_settings(qt_gui.graphtec.CutSettings().with_stages(seven))
+        self.assertEqual(len(window.stage_row_buttons), 3)
+        window.stage_toggle_btn.click()
+        self.assertEqual(len(window.stage_row_buttons), 7)
+
+        # Dropping below 4 stages removes the toggle and resets expanded state.
+        window.set_blade_settings(qt_gui.graphtec.CutSettings().with_stages(three))
+        self.assertIsNone(window.stage_toggle_btn)
+        self.assertFalse(window._stages_expanded)
+
     def test_staged_passes_wheel_scrolls_without_changing_values(self):
         stages = (qt_gui.graphtec.PassStage(8, 4, 6, 2),) * 12
         self.window.set_blade_settings(qt_gui.graphtec.CutSettings().with_stages(stages))

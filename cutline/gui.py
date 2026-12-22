@@ -209,6 +209,25 @@ button.stage-row:focus-visible {
     outline: 2px solid @cutline_accent;
     outline-offset: -2px;
 }
+button.stage-toggle {
+    background: transparent;
+    border: 0;
+    border-top: 1px solid alpha(currentColor, 0.12);
+    border-radius: 0;
+    box-shadow: none;
+    padding: 5px 8px 5px 34px;
+    min-height: 28px;
+    color: alpha(currentColor, 0.65);
+    font-weight: normal;
+}
+button.stage-toggle:hover {
+    background: alpha(currentColor, 0.06);
+    color: currentColor;
+}
+button.stage-toggle:focus-visible {
+    outline: 2px solid @cutline_accent;
+    outline-offset: -2px;
+}
 .stage-index {
     color: alpha(currentColor, 0.65);
     font-weight: 600;
@@ -2800,7 +2819,9 @@ class Window(Adw.ApplicationWindow):
         group.add(self.range_warning_row)
         self.pass_stages = ()
         self._stage_rows_key = None
+        self._stages_expanded = False
         self.stage_row_buttons = []
+        self.stage_toggle_button = None
         self.staged_passes_button = Gtk.Button(label="Staged Passes…", halign=Gtk.Align.START)
         self.staged_passes_button.set_tooltip_text(CONTROL_HELP["staged_passes"])
         self.staged_passes_button.connect("clicked", self.open_staged_passes)
@@ -3251,34 +3272,70 @@ class Window(Adw.ApplicationWindow):
             pass_stages=graphtec.stage_depths(self.pass_stages, None) if not self._sends_blade_depth() else self.pass_stages,
         ).stages()
 
+    def _toggle_stages_expanded(self, *_args):
+        self._stages_expanded = not self._stages_expanded
+        self._update_staged_passes_ui()
+
+    def _make_stage_row(self, index: int, stage, *, show_depth: bool, divider: bool):
+        number, summary, passes_text = actions.format_stage_row(index + 1, stage, show_depth=show_depth)
+        classes = ["stage-row", "has-divider"] if divider else ["stage-row"]
+        btn = Gtk.Button(css_classes=classes)
+        btn.set_tooltip_text(f"Edit Stage {index + 1}")
+        btn.update_property(
+            [Gtk.AccessibleProperty.LABEL],
+            [actions.format_stage_accessible_label(index + 1, stage, show_depth=show_depth)],
+        )
+        btn.connect("clicked", lambda _btn, i=index: self.open_staged_passes(focus=i))
+        row_box = Gtk.Box(spacing=8)
+        index_label = Gtk.Label(label=number, xalign=0, width_chars=2, css_classes=["stage-index"])
+        summary_label = Gtk.Label(label=summary, xalign=0, hexpand=True, wrap=True)
+        passes_label = Gtk.Label(label=passes_text, xalign=1, css_classes=["stage-passes"])
+        row_box.append(index_label)
+        row_box.append(summary_label)
+        row_box.append(passes_label)
+        btn.set_child(row_box)
+        return btn
+
     def _populate_stage_rows(self, stages, *, show_depth: bool):
-        key = (stages, show_depth)
+        if len(stages) <= actions.EXCESS_STAGE_THRESHOLD:
+            self._stages_expanded = False
+        collapsible = len(stages) > actions.EXCESS_STAGE_THRESHOLD
+        key = (stages, show_depth, self._stages_expanded)
         if key == self._stage_rows_key:
             return
         self._stage_rows_key = key
         while (child := self.stage_list_box.get_first_child()) is not None:
             self.stage_list_box.remove(child)
         self.stage_row_buttons = []
-        for index, stage in enumerate(stages):
-            number, summary, passes_text = actions.format_stage_row(index + 1, stage, show_depth=show_depth)
-            classes = ["stage-row", "has-divider"] if index > 0 else ["stage-row"]
-            btn = Gtk.Button(css_classes=classes)
-            btn.set_tooltip_text(f"Edit Stage {index + 1}")
-            btn.update_property(
-                [Gtk.AccessibleProperty.LABEL],
-                [actions.format_stage_accessible_label(index + 1, stage, show_depth=show_depth)],
-            )
-            btn.connect("clicked", lambda _btn, i=index: self.open_staged_passes(focus=i))
-            row_box = Gtk.Box(spacing=8)
-            index_label = Gtk.Label(label=number, xalign=0, width_chars=2, css_classes=["stage-index"])
-            summary_label = Gtk.Label(label=summary, xalign=0, hexpand=True, wrap=True)
-            passes_label = Gtk.Label(label=passes_text, xalign=1, css_classes=["stage-passes"])
-            row_box.append(index_label)
-            row_box.append(summary_label)
-            row_box.append(passes_label)
-            btn.set_child(row_box)
-            self.stage_list_box.append(btn)
-            self.stage_row_buttons.append(btn)
+        self.stage_toggle_button = None
+        visible, hidden_count = actions.visible_stage_entries(stages, expanded=self._stages_expanded)
+
+        def make_toggle():
+            label = Gtk.Label(label=actions.staged_passes_toggle_label(hidden_count), xalign=0, hexpand=True)
+            toggle = Gtk.Button(child=label, css_classes=["stage-toggle"])
+            toggle.connect("clicked", self._toggle_stages_expanded)
+            self.stage_toggle_button = toggle
+            return toggle
+
+        if hidden_count > 0:
+            head = visible[:actions.HEAD_STAGE_COUNT]
+            tail = visible[actions.HEAD_STAGE_COUNT:]
+            for pos, (index, stage) in enumerate(head):
+                btn = self._make_stage_row(index, stage, show_depth=show_depth, divider=pos > 0)
+                self.stage_list_box.append(btn)
+                self.stage_row_buttons.append(btn)
+            self.stage_list_box.append(make_toggle())
+            for index, stage in tail:
+                btn = self._make_stage_row(index, stage, show_depth=show_depth, divider=True)
+                self.stage_list_box.append(btn)
+                self.stage_row_buttons.append(btn)
+        else:
+            for pos, (index, stage) in enumerate(visible):
+                btn = self._make_stage_row(index, stage, show_depth=show_depth, divider=pos > 0)
+                self.stage_list_box.append(btn)
+                self.stage_row_buttons.append(btn)
+            if collapsible:
+                self.stage_list_box.append(make_toggle())
 
     def _update_staged_passes_ui(self):
         staged = bool(self.pass_stages) and not self.tuning
@@ -3294,7 +3351,7 @@ class Window(Adw.ApplicationWindow):
             self.r_staged_passes_panel.set_visible(staged)
             if staged:
                 self.staged_passes_title.set_label(
-                    actions.staged_passes_summary_title(sum(s.passes for s in stages)))
+                    actions.staged_passes_summary_title(sum(s.passes for s in stages), len(stages)))
                 self._populate_stage_rows(stages, show_depth=varying_depth)
 
     def open_staged_passes(self, *_args, focus=0):
