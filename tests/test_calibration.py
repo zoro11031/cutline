@@ -428,6 +428,18 @@ class TestCli(unittest.TestCase):
                 self.run_cli("cut", "--dry-run", "--cutter", "Silhouette Cameo 3")
         self.assertEqual(opened.call_count, 0)
 
+    def test_both_cuts_return_to_origin_unless_asked_to_feed(self):
+        home = graphtec.frame(graphtec.return_to_start_commands(graphtec.device_by_name("Silhouette Cameo 4")))
+        feed = graphtec.frame("SO0")
+        with tempfile.TemporaryDirectory() as folder:
+            dump = Path(folder) / "cut.bin"
+            for cut in ("cut", "distance-cut"):
+                for extra, ending in (((), home), (("--end-position", "start"), home),
+                                      (("--end-position", "below"), feed), (("--feed-mm", "5"), feed)):
+                    with self.subTest(cut=cut, extra=extra):
+                        self.assertEqual(self.run_cli(cut, "--dry-run", "--dump", str(dump), *extra)[0], 0)
+                        self.assertTrue(dump.read_bytes().endswith(ending), dump.read_bytes()[-40:])
+
     def test_offset_dry_run_reads_but_does_not_write(self):
         cutter = SimulatedCutter(stored=MachineCalibration(4, 0, 0, 0))
         code, out = self.run_cli("offset", "--x", "0.3", "--dry-run", cutter=cutter)
