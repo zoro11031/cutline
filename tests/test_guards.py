@@ -866,8 +866,8 @@ class TestLayoutPresetMarkOptions(unittest.TestCase):
 
     def test_mark_options_the_preset_overrides_are_named(self):
         said = self.said("--mark-square", "6", "--mark-anchor", "outer", "--mark-inset", "0")
-        self.assertIn("! --layout-preset mtg-cameo-letter cuts against the marks its sheet prints, so "
-                      "--mark-inset, --mark-square, --mark-anchor were not used.", said)
+        self.assertIn("! --layout-preset mtg-cameo-letter uses its own printed marks; "
+                      "ignored --mark-inset, --mark-square, --mark-anchor.", said)
 
     def test_no_word_when_nothing_typed_is_overridden(self):
         """PASSES ON BASE: the silent half; the base says nothing in either case. It fails when
@@ -901,7 +901,7 @@ class TestApplyKerfWidth(unittest.TestCase):
 
     def test_a_zero_width_says_it_was_asked_for(self):
         _code, said = self.said("--apply-kerf", "0")
-        self.assertIn("The document's kerf of 0.2 mm is not applied: a kerf of 0 was asked for.", said)
+        self.assertIn("Document kerf (0.2 mm) ignored: kerf set to 0.", said)
         self.assertNotIn("compensated for kerf", said)
 
 

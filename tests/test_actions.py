@@ -248,7 +248,7 @@ class TestGroupedSend(unittest.TestCase):
                 ((actions.Assignment("blue", "Pen, no blade"),
                   actions.Assignment("red", "Plain paper test")), "different tools"),
                 ((actions.Assignment("blue"), actions.Assignment("#00F")), "more than once"),
-                ((actions.Assignment("yellow"),), "absent"),
+                ((actions.Assignment("yellow"),), "not found"),
                 ((), "at least one")):
             with self.subTest(message=message), self.assertRaisesRegex(ValueError, message):
                 self.grouped(assignments=assignments)

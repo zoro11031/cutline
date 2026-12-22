@@ -2223,15 +2223,15 @@ class Window(Adw.ApplicationWindow):
         self.import_row.set_subtitle_lines(0)
         self.import_row.set_use_markup(False)  # file names may contain "&"
         self.open_artwork_button = open_btn = Gtk.Button(label="Open…")
-        open_btn.set_tooltip_text("Open a design, a cut file (SVG, DXF, Studio3), or a printed sheet "
-                                  "(PDF, or a Print & Cut ZIP).")
+        open_btn.set_tooltip_text("Open a design, cut file (SVG, DXF, Studio3), or printed sheet "
+                                  "(PDF, Print & Cut ZIP).")
         open_btn.connect("clicked", self.on_open_any)
         self.draw_in_design_btn = draw_btn = Gtk.Button(label="Edit in Design")
-        draw_btn.set_tooltip_text("Open what Send will cut in Design.")
+        draw_btn.set_tooltip_text("Open the cut job in Design.")
         draw_btn.connect("clicked", lambda *_: self.edit_in_design())
         # Shown only when there is something else to go back from.
         self.use_generated = Gtk.Button(label="Use Card Layout", sensitive=False, visible=False)
-        self.use_generated.set_tooltip_text("Cut the card layout from the settings below instead.")
+        self.use_generated.set_tooltip_text("Cut the card layout from the settings below.")
         self.use_generated.connect("clicked", self.on_clear_artwork)
         actions = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6,
                           margin_top=6, margin_bottom=6, margin_start=12, margin_end=12)
@@ -2250,7 +2250,7 @@ class Window(Adw.ApplicationWindow):
         self.r_engine = _combo(
             "Layout engine",
             ["Silhouette Card Maker", "Centered grid"],
-            subtitle="Match how your cards were laid out on the page.")
+            subtitle="Match the printed card layout.")
         self.r_sheet = _combo("Sheet", sorted(geometry.SHEETS),
                               sorted(geometry.SHEETS).index("Letter"))
         self.r_card = _combo("Card size", [geometry.card_label(key) for key in sorted(geometry.CARDS)],
@@ -2276,10 +2276,10 @@ class Window(Adw.ApplicationWindow):
 
         g3 = Adw.PreferencesGroup(
             title="Registration marks",
-            description="Match the marks on your print.")
+            description="Match printed marks.")
         self.r_pattern = _combo(
             "Pattern", ["Type 1 (3 marks)", "4 marks"],
-            subtitle="Four marks are for Cameo 5 Alpha.")
+            subtitle="Cameo 5 Alpha uses 4 marks.")
         self.r_inset = _spin("Inset (mm)", regmarks.INSET.low, regmarks.INSET.high, 10.0, 0.5, 2)
         self.r_separate = _switch("Separate insets", False)
         self.r_side_insets = tuple(_spin(f"{side.title()} (mm)", regmarks.INSET.low, regmarks.INSET.high, 10.0, 0.5, 2)
@@ -2290,7 +2290,7 @@ class Window(Adw.ApplicationWindow):
         self.r_thickness = _spin("Thickness (mm)", regmarks.THICKNESS.low, regmarks.THICKNESS.high, 1.0, 0.05, 2)
         self.r_bleed = _spin("Bleed (mm)", 0, 5, 0.0, 0.25, 2)
         self.r_skip = Adw.EntryRow(title="Skip slots")
-        self.r_skip.set_tooltip_text("Enter card numbers to skip, such as 0, 3. The first card is 0.")
+        self.r_skip.set_tooltip_text("Zero-based card indices to skip (e.g., 0, 3).")
         for r in (self.r_pattern, self.r_inset, self.r_separate, *self.r_side_insets, self.r_length,
                   self.r_thickness, self.r_bleed, self.r_skip):
             g3.add(r)
@@ -2324,7 +2324,7 @@ class Window(Adw.ApplicationWindow):
         page = ControlPage()
         g = Adw.PreferencesGroup(title="Print file")
         self.sheet_row = Adw.ActionRow(title="No print file open",
-                                       subtitle="Open the PDF you printed.")
+                                       subtitle="Open a printed PDF.")
         self.sheet_row.set_subtitle_lines(0)
         self.sheet_row.set_use_markup(False)  # file names may contain "&"
         self.open_print_button = pick = Gtk.Button(label="Open Print File…")
@@ -2542,7 +2542,7 @@ class Window(Adw.ApplicationWindow):
         self.check_cutter_status.connect("clicked", self.on_refresh_status)
         # Status is read when a cutter is chosen; Check Status stays in the Cutter menu.
         self.calibrate_button = Gtk.Button(label="Calibrate…", valign=Gtk.Align.CENTER,
-                                           tooltip_text="Fix cuts that land off the print.")
+                                           tooltip_text="Adjust cut offset and distance.")
         self.calibrate_button.connect("clicked", lambda *_: self.open_machine_calibration())
         cutter_actions.append(self.calibrate_button)
         self.r_send_cutter = _combo("Cutter model", list(cutters.MODELS.values()))
@@ -2551,7 +2551,7 @@ class Window(Adw.ApplicationWindow):
         normal.prepend(g2)
         self.r_connection = _combo("Connection method", ["Automatic", *bluetooth.BLUETOOTH_MODES.values()])
         self.r_connection.set_tooltip_text(
-            "Automatic looks for USB and Bluetooth cutters. Choose a Bluetooth method to connect manually.")
+            "Automatic scans USB and Bluetooth. Select a Bluetooth mode to connect manually.")
         self.r_bluetooth = _combo("Selected cutter", ["Select a cutter"])
         # The value as the subtitle: "Silhouette Cameo 4 · USB 1:2" is cut off beside the title.
         self.r_bluetooth.set_use_subtitle(True)
@@ -2620,12 +2620,12 @@ class Window(Adw.ApplicationWindow):
         self.guide_shape = _combo("Test shape", list(testcut.TEST_SHAPES.values()))
         self.guide_size = _combo("Sample size", list(starting_guide.SAMPLE_SIZES.values()))
         for field in (self.guide_shape, self.guide_size):
-            field.set_tooltip_text("Changing the sample after a cut moves to a fresh spot.")
+            field.set_tooltip_text("Changing sample settings after a cut selects a new spot.")
             guide.add(field)
         self.guide_shape_id = self.guide_shape.connect("notify::selected", self.on_guide_sample)
         self.guide_size_id = self.guide_size.connect("notify::selected", self.on_guide_sample)
         self.guide_spot_selector = _spin("Test spot", 1, 999, 1, 1, 0)
-        self.guide_spot_selector.set_tooltip_text("Or click a spot in the preview.")
+        self.guide_spot_selector.set_tooltip_text("Select a spot here or in the preview.")
         self.guide_spot_selector.connect("notify::value", self.on_guide_spot_selected)
         guide.add(self.guide_spot_selector)
         self.add_guide_slots(guide)
@@ -2640,16 +2640,16 @@ class Window(Adw.ApplicationWindow):
             ("Retry Spot", self.on_guide_retry),
             ("Count Pass", self.on_guide_confirm_pass),
         )
-        self.guide_retry.set_tooltip_text("The blade did not cut this spot. Unlock it and try again.")
-        self.guide_confirm_pass.set_tooltip_text("Add the last pass to this spot's count and continue.")
+        self.guide_retry.set_tooltip_text("Unlock this spot to retry.")
+        self.guide_confirm_pass.set_tooltip_text("Record the last pass and continue.")
         self.guide_recovery_row = self.guide_retry.get_parent()
         self.guide_recovery_row.set_visible(False)
         self.guide_slot_choice = _combo("Cut with", ["Cut Settings A", "Cut Settings B"])
-        self.guide_slot_choice.set_tooltip_text("Which cut settings the next pass uses.")
+        self.guide_slot_choice.set_tooltip_text("Settings for the next pass.")
         self.guide_slot_choice.connect("notify::selected", lambda *_: self.use_guide_slot())
         guide.add(self.guide_slot_choice)
         self.guide_batch_passes = _spin("Passes to cut", 1, starting_guide.MAX_JOB_PASSES, 1, 1, 0)
-        self.guide_batch_passes.set_tooltip_text("How many passes to cut in one run on this spot.")
+        self.guide_batch_passes.set_tooltip_text("Passes per run on this spot.")
         self.guide_batch_passes_id = self.guide_batch_passes.connect("notify::value", self.on_guide_batch_changed)
         guide.add(self.guide_batch_passes)
         self.guide_next = self.guide_button(guide, "Next Spot", self.on_guide_next)
@@ -2681,14 +2681,14 @@ class Window(Adw.ApplicationWindow):
 
         # For cutters that cannot store a calibration: collapsed inside Calibrate Cutter, matching Qt.
         sw_group = Adw.PreferencesGroup()
-        sw_row = Adw.ExpanderRow(title="Cutter can't store a calibration? Set an offset",
+        sw_row = Adw.ExpanderRow(title="Software Offset",
                                  subtitle=MACHINE_CALIBRATION["software_offset_hint"])
         dx, dy = config.cut_offset()
         self.r_cal_x = _spin("X (mm)", -5, 5, dx, 0.05, 2, subtitle="+ moves cuts right, − moves left.")
         self.r_cal_y = _spin("Y (mm)", -5, 5, dy, 0.05, 2, subtitle="+ moves cuts down, − moves up.")
         sw_row.add_row(self.r_cal_x)
         sw_row.add_row(self.r_cal_y)
-        save_cal = Adw.ActionRow(title="Save the offset")
+        save_cal = Adw.ActionRow(title="Save offset")
         cal_btn = Gtk.Button(label="Save Software Offset")
         cal_btn.set_valign(Gtk.Align.CENTER)
         cal_btn.connect("clicked", self.on_save_calibration)
@@ -2702,7 +2702,7 @@ class Window(Adw.ApplicationWindow):
 
         gtest = Adw.PreferencesGroup(
             title="Test-Cut Matrix",
-            description="Try several settings on one blank sheet.")
+            description="Test multiple settings on one blank sheet.")
         self.r_test_shape = _combo("Shape", list(testcut.TEST_SHAPES.values()))
         gtest.add(self.r_test_shape)
         self.r_test_force = Adw.EntryRow(title="Force values")
@@ -2713,7 +2713,7 @@ class Window(Adw.ApplicationWindow):
         gtest.add(self.r_test_passes)
         test_row = Adw.ActionRow(
             title="Cut a test sheet",
-            subtitle="Registration off; put a blank offcut on the mat")
+            subtitle="Registration off; load a blank offcut.")
         test_btn = Gtk.Button(label="Test Cut…")
         test_btn.set_valign(Gtk.Align.CENTER)
         test_btn.connect("clicked", self.on_test_cut)
@@ -2734,7 +2734,7 @@ class Window(Adw.ApplicationWindow):
         self.send_holder_buttons = self.tool_holder_picker(group)
         self.r_tool_selection = _combo("Blade", ["Detect automatically"])
         self.r_tool_selection.set_tooltip_text(
-            "Choose the blade installed in this holder if detection is wrong.")
+            "Override detected blade type.")
         self.tool_picker_choices = ("",)
         self.tool_picker_id = self.r_tool_selection.connect("notify::selected", self.on_tool_selection)
         group.add(self.r_tool_selection)
@@ -2747,7 +2747,7 @@ class Window(Adw.ApplicationWindow):
         default = self._preset_names.index(chosen) if chosen in self._preset_names else 0
         self.r_preset = _combo("Material", labels, default)
         self.favorite_preset_btn = Gtk.ToggleButton(label="☆", valign=Gtk.Align.CENTER, css_classes=["flat"])
-        self.favorite_preset_btn.set_tooltip_text("Pin this material near the top of the list")
+        self.favorite_preset_btn.set_tooltip_text("Pin material to top of list")
         self.favorite_preset_btn.update_property([Gtk.AccessibleProperty.LABEL], ["Favorite material"])
         self.favorite_preset_id = self.favorite_preset_btn.connect("toggled", self.on_toggle_preset_favorite)
         self.r_preset.add_suffix(self.favorite_preset_btn)
@@ -2760,7 +2760,7 @@ class Window(Adw.ApplicationWindow):
         group.add(self.material_note_row)
         # An action row with the check as its prefix, so the title lines up with the rows around it.
         self.r_preset_tested = Gtk.CheckButton(valign=Gtk.Align.CENTER)
-        self.r_preset_tested.set_tooltip_text("Stops the untested-material warning for this material.")
+        self.r_preset_tested.set_tooltip_text("Suppress untested-material warning for this material.")
         self.preset_tested_id = self.r_preset_tested.connect("notify::active", self.on_toggle_preset_tested)
         self.preset_tested_row = Adw.ActionRow(title="Tested on this stock", activatable_widget=self.r_preset_tested)
         self.preset_tested_row.add_prefix(self.r_preset_tested)
@@ -3175,7 +3175,7 @@ class Window(Adw.ApplicationWindow):
                 self.preview.set_pdf()
             self.scan_result.set_visible(False)
             self.sheet_result.set_title('Registration settings changed')
-            self.sheet_result.set_subtitle('Check PDF Marks again.')
+            self.sheet_result.set_subtitle('Recheck after layout or mark changes.')
             self.update_send_actions()
 
     def _update_weed_controls(self):
@@ -3443,7 +3443,7 @@ class Window(Adw.ApplicationWindow):
             self.summary_title.set_label('Layout needs attention')
             self.summary_layout.set_label(str(exc))
             self.summary_material.set_label('')
-            self.summary_note.set_label('Adjust the sheet or card layout to continue.')
+            self.summary_note.set_label('Fix layout errors to continue.')
             self.banner.set_title(str(exc))
             self.banner.set_revealed(True)
             self.update_send_actions()
@@ -3499,7 +3499,7 @@ class Window(Adw.ApplicationWindow):
             lines.append("COVER FOR THE SCAN:")
             for h in j.mask_hints:
                 lines.append(f"  {h['text']}")
-            lines.append("Uncover it before cutting. Use Test Registration to check the printed marks first.")
+            lines.append("Uncover before cutting. Run Test Registration to verify marks.")
         self.checks.set_text("\n".join(lines))
 
         blocked = j.blocked
@@ -3689,8 +3689,7 @@ class Window(Adw.ApplicationWindow):
         if getattr(self, "reviewed_design", None) is not None:   # Send holds a design from Design
             design, project = None, self.reviewed_design
         elif (design is None and project is None) or artwork is not self.imported:
-            self.toast("Open a Studio3 or .2mf file, or send from Design first. "
-                       "A .2mf keeps materials.")
+            self.toast("Open a Studio3 or .2mf file, or send from Design.")
             return
         preset, settings = self.current_holder_profile()
         preset = replace(preset, settings=asdict(settings))
@@ -3743,7 +3742,7 @@ class Window(Adw.ApplicationWindow):
         if self.pdf_bundle:
             dialog = Adw.AlertDialog(
                 heading="Matched Cut Paths Locked",
-                body="Matched cut paths are locked to the printed sheet. To edit cut paths or clear the match, open Printed Sheet.")
+                body="Matched cut paths are locked to the printed sheet. Unlock or clear in Printed Sheet.")
             dialog.add_response("cancel", "Cancel")
             dialog.add_response("sheet", "Open Printed Sheet")
             dialog.set_response_appearance("sheet", Adw.ResponseAppearance.SUGGESTED)
@@ -4108,7 +4107,7 @@ class Window(Adw.ApplicationWindow):
         self.preview.set_sheet(None)
         self.preview.set_pdf()
         self.sheet_row.set_title('No print file open')
-        self.sheet_row.set_subtitle('Open the PDF you printed.')
+        self.sheet_row.set_subtitle('Open a printed PDF.')
         self.sheet_result.set_title('Not checked')
         self.sheet_result.set_subtitle('')
         self.scan_result.set_visible(False)
@@ -4363,7 +4362,7 @@ class Window(Adw.ApplicationWindow):
         self.preview.set_pdf(png, report.page_w_mm, report.page_h_mm)
         summary_lines = []
         if getattr(report, 'preview_rotation', 0) in (90, 270):
-            summary_lines.append('Load the printed sheet face-up in the orientation shown in the preview.')
+            summary_lines.append('Load sheet face-up as shown in preview.')
         if problems:
             summary_lines.extend((report.diagnosis(), *problems))
         p_unit = "problem" if len(problems) == 1 else "problems"
@@ -4534,7 +4533,7 @@ class Window(Adw.ApplicationWindow):
         cutter = self._text(self.r_cutter)
         saved = sorted(preset_files.exportable(cutter))
         if not saved:
-            self.toast("There are no saved presets to export. Save a preset first.")
+            self.toast("No saved presets to export.")
             return
         dialog = Adw.AlertDialog(heading="Export Presets", body="Presets to export")
         checks = []
@@ -4775,8 +4774,8 @@ class Window(Adw.ApplicationWindow):
         connected = starting_guide.has_cutter_endpoint(self._connection())
         self.guide_send.set_sensitive(not busy and not self._checking_status and self.wireless_ready() and connected and state.can_cut)
         self.guide_use.set_sensitive(not busy and state.tested_settings is not None)
-        self.guide_use.set_tooltip_text(state.mixed_reason or "Copy what this spot was cut with into Cut Settings, "
-                                        "and optionally save it as a material.")
+        self.guide_use.set_tooltip_text(state.mixed_reason or "Copy this spot's settings into Cut Settings, "
+                                        "and optionally save as a material.")
         if hasattr(self, "material_guide"):
             self.material_guide.set_label("Resume Material Test" if state.has_tests else "Dial In a Material…")
             self.material_guide.set_visible(not self.tuning)
@@ -4879,7 +4878,7 @@ class Window(Adw.ApplicationWindow):
     def offer_tested_preset(self, settings, cutter, name="", error=None):
         dialog = Adw.AlertDialog(
             heading="Save Material Preset?",
-            body=error or "Enter the material name to save the tested settings for future cuts.")
+            body=error or "Enter a material name to save these settings.")
         entry = Gtk.Entry(text=name, placeholder_text="Material name", activates_default=True)
         dialog.set_extra_child(entry)
         dialog.add_response("skip", "Use Without Saving")
@@ -4954,7 +4953,7 @@ class Window(Adw.ApplicationWindow):
 
     def on_guide_reset(self, *_args):
         dialog = Adw.AlertDialog(heading="Start a New Test Sheet?",
-                                 body="Load a fresh test sheet to start at the first spot.")
+                                 body="Start a new test sheet at Spot 1.")
         dialog.add_response("cancel", "Cancel")
         dialog.add_response("new", "New Sheet")
         dialog.set_default_response("cancel")
@@ -5020,7 +5019,7 @@ class Window(Adw.ApplicationWindow):
                                            "Read", self.read_machine_calibration)
         # Back to no correction at all: offset and distance to zero (still asks for confirmation).
         reset = Gtk.Button(label="Reset…", valign=Gtk.Align.CENTER,
-                           tooltip_text="Set the cutter's offset and distance back to zero.")
+                           tooltip_text="Reset cutter offset and distance to zero.")
         reset.connect("clicked", lambda *_: self.store_machine_calibration("reset"))
         self.machine_status.add_suffix(reset)
         self.machine_offset_warning, _ = action(
@@ -5030,11 +5029,11 @@ class Window(Adw.ApplicationWindow):
 
         offset_group = Adw.PreferencesGroup()
         self.machine_sheet_row, _sheet = action(
-            offset_group, "1  Print the calibration sheet", "At 100%, not fit to page.",
+            offset_group, "1  Print the calibration sheet", "Print at 100% scale (no fit-to-page).",
             "Save Sheet…", self.save_calibration_sheet)
-        _, squares = action(offset_group, "2  Cut the squares", "Put the printed sheet on the mat.",
+        _, squares = action(offset_group, "2  Cut the squares", "Load the printed sheet on the mat.",
                             "Cut Squares…", self.cut_calibration_squares)
-        rulers = Adw.ActionRow(title="3  Enter how far to move the cut onto the cross",
+        rulers = Adw.ActionRow(title="3  Enter offset to align cut with cross",
                                subtitle=MACHINE_CALIBRATION["squares_hint"])
         rulers.set_subtitle_lines(0)
         offset_group.add(rulers)
@@ -5055,12 +5054,12 @@ class Window(Adw.ApplicationWindow):
 
         # Cuts the wrong size: Studio's distance adjustment, rarely needed.
         more_group = Adw.PreferencesGroup()
-        distance_row = Adw.ExpanderRow(title="Wrong size? Adjust distance")
+        distance_row = Adw.ExpanderRow(title="Distance Calibration")
         more_group.add(distance_row)
         for title, subtitle, label, callback, name in (
-                ("Cut the distance lines", "On a plain sheet. Two pairs of slits, 200 mm apart.",
+                ("Cut the distance lines", "Cuts two pairs of slits 200 mm apart on a plain sheet.",
                  "Cut Lines…", self.cut_distance_lines, "lines"),
-                ("Distance map", "Shows where the slits are. Don't cut it.",
+                ("Distance map", "Reference diagram of slit positions.",
                  "Save Map…", self.save_distance_map, "map")):
             row = Adw.ActionRow(title=title, subtitle=subtitle)
             row.set_subtitle_lines(0)
@@ -6174,8 +6173,7 @@ class Window(Adw.ApplicationWindow):
             notes.insert(0, "In Printed Sheet, open the print PDF to check each mark by name.")
         if matched:
             notes.append(matched.mat_placement())
-        notes.append("Check the printed front at 100% scale. Keep all marks uncovered "
-                     "and check for glare at the corners.")
+        notes.append("Verify 100% print scale, uncovered marks, and no corner glare.")
         connection = bluetooth.BLUETOOTH_MODES.get(mode, "USB")
         scan_details = [f"{j.device.name} · {connection}"]
         if row:

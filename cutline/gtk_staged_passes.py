@@ -40,7 +40,7 @@ class StagedPassesDialog(Adw.Dialog):
                               xalign=0, wrap=True))
         if not can_vary_depth:
             body.append(Gtk.Label(
-                label="Blade depth is manual for all stages. Set an AutoBlade depth in Cut Settings to enable per-stage depth.",
+                label="Manual depth for all stages. Set an AutoBlade depth in Cut Settings to vary per stage.",
                 xalign=0, wrap=True, css_classes=["dim-label"]))
 
         self.grid = Gtk.Grid(column_spacing=6, row_spacing=8, valign=Gtk.Align.START)

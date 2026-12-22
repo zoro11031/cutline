@@ -225,7 +225,7 @@ class Window(QMainWindow):
         set_choices(self.preview_mode, PREVIEW_MODES, "Overlay")
         self.preview_mode.currentIndexChanged.connect(lambda: self.change_preview())
         self.preview_mode.setAccessibleName("Sheet preview mode")
-        self.preview_mode.setToolTip("Switch between cut paths, printed PDF, and overlay verification.")
+        self.preview_mode.setToolTip("Cut paths, printed PDF, or overlay")
         self.preview_mode.hide()
         # As a slicer's preview: the cut as the cutter is told to make it, to play and scrub.
         self.toolpath_toggle = QPushButton("Tool Path")
@@ -249,8 +249,7 @@ class Window(QMainWindow):
         self.bundle_notice_bar, bundle_notice_row = bar(preview_panel, (12, 8, 12, 8))
         self.bundle_notice = styled_label(role="body")
         self.bundle_notice.setWordWrap(True)
-        self.bundle_notice.setText("Cut paths are locked to the printed sheet. "
-                                   "Open Printed Sheet to review or clear the match.")
+        self.bundle_notice.setText("Cut paths locked to printed sheet. Review or clear in Printed Sheet.")
         bundle_notice_row.addWidget(self.bundle_notice, 1)
         bundle_notice_row.addWidget(button("Open Printed Sheet", lambda: self.tabs.setCurrentIndex(self.tab("Sheet")),
                                            role="secondary"))
@@ -339,7 +338,7 @@ class Window(QMainWindow):
             describe(self.blade.get(field) or self.controls.get(field), description)
         self.update_enabled_fields()
         describe(self.weed_visibility, WEED_VISIBILITY_HELP)
-        self.skip.setToolTip("Comma-separated slot numbers, starting at 0 in the top-left. Skipped slots are left uncut.")
+        self.skip.setToolTip("Comma-separated 0-based slot numbers from top-left.")
         align_form_labels(self.tabs)
         self.rebuild()
 
@@ -548,7 +547,7 @@ class Window(QMainWindow):
         # Back to no correction at all: offset and distance to zero (still asks for confirmation).
         self.machine_reset = button("Reset…", lambda *_: self.store_machine_calibration("reset"),
                                     role="secondary")
-        self.machine_reset.setToolTip("Set the cutter's offset and distance back to zero.")
+        self.machine_reset.setToolTip("Reset cutter offset and distance to zero")
         status.addWidget(self.machine_read)
         status.addWidget(self.machine_reset)
         outer.addLayout(status)
@@ -577,8 +576,7 @@ class Window(QMainWindow):
         self.machine_y.setToolTip("+ moves cuts down, − moves up.")
         form.note(MACHINE_CALIBRATION["squares_hint"])
         self.machine_absolute = form.check("Replace stored total", False, self.on_machine_mode_changed)
-        self.machine_absolute.setToolTip("Off: added to what the cutter already has. "
-                                         "On: replaces the stored offset and distance values directly.")
+        self.machine_absolute.setToolTip("Off: adds to stored values. On: replaces stored values.")
         self.machine_offset = button("Save Hardware Offset",
                                      lambda *_: self.store_machine_calibration("offset"), primary=True)
         offset_row = QHBoxLayout()
@@ -731,14 +729,13 @@ class Window(QMainWindow):
         self.source_kind, self.source_name = sources.CARD, ""
         self.source_label = source.note(sources.headline(sources.CARD))
         self.open_artwork_button = button("Open…", self.open_any)
-        self.open_artwork_button.setToolTip("Open a design, a cut file (SVG, DXF, Studio3), or a printed sheet "
-                                            "(PDF, or a Print & Cut ZIP).")
+        self.open_artwork_button.setToolTip("Open design, cut file (SVG, DXF, Studio3), or print file (PDF, ZIP)")
         self.draw_in_design_btn = button("Edit in Design", self.edit_in_design)
-        self.draw_in_design_btn.setToolTip("Open what Send will cut in Design.")
+        self.draw_in_design_btn.setToolTip("Open active cut paths in Design")
         source.actions(self.open_artwork_button, self.draw_in_design_btn)
         # Shown only when there is something else to go back from.
         self.use_generated = source.push("Use Card Layout", self.reset_artwork)
-        self.use_generated.setToolTip("Cut the card layout from the settings below instead.")
+        self.use_generated.setToolTip("Use generated card layout")
         self.use_generated.hide()
         layout = page.group("Media and cards")
         self.choose(layout, "layout_preset", "Layout preset",
@@ -897,7 +894,7 @@ class Window(QMainWindow):
         self.discover = button("Refresh Cutters", self.find_cutters)
         self.refresh_cutter = button("Check Status", lambda: self.check_device())
         self.calibrate_button = button("Calibrate…", self.open_machine_calibration)
-        self.calibrate_button.setToolTip("Fix cuts that land off the print.")
+        self.calibrate_button.setToolTip("Adjust print-to-cut alignment")
         # Status is read when a cutter is chosen; Check Status stays in the Cutter menu.
         cutter.actions(self.discover, self.calibrate_button)
 
@@ -906,7 +903,7 @@ class Window(QMainWindow):
         self.choose(mode, "send_mode", "Mode", {**actions.SEND_MODES, "simple": "Standard"},
                     changed=self.change_group_mode)
         self.controls["send_mode"].setToolTip(
-            "Standard uses your current settings. Line, Fill and Layer assign settings to groups of paths.")
+            "Standard: single settings. Line, Fill, Layer: per-group settings.")
 
         groups = normal.group("Cut groups")
         self.group_box = groups.parentWidget()
@@ -921,7 +918,7 @@ class Window(QMainWindow):
         self.settings_box = settings.parentWidget()
         self.blade["holder"] = settings.holders(self.rebuild)
         self.tool_picker = settings.choice("Blade", (), changed=self.change_tool_selection)
-        self.tool_picker.setToolTip("Choose the blade installed in this holder if detection is wrong.")
+        self.tool_picker.setToolTip("Override detected blade for this holder")
         preset_combo = QComboBox()
         preset_combo.setMinimumContentsLength(11)
         preset_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
@@ -933,7 +930,7 @@ class Window(QMainWindow):
         self.favorite_preset_btn.setProperty("role", "panelAction")
         self.favorite_preset_btn.setFixedSize(28, 28)
         self.favorite_preset_btn.setAccessibleName("Favorite material")
-        self.favorite_preset_btn.setToolTip("Pin this material near the top of the list")
+        self.favorite_preset_btn.setToolTip("Pin material to top of list")
         self.favorite_preset_btn.setText("☆")
         self.favorite_preset_btn.toggled.connect(self.toggle_preset_favorite)
         material_row = QWidget()
@@ -1018,8 +1015,8 @@ class Window(QMainWindow):
             registration.setRowVisible(offsets_body, shown)))
         self.scan_button = button("Test Registration", lambda: self.confirm_send(scan_only=True), role="secondary")
         self.corner_button = button("Corner Test Cut…", self.confirm_corner_test, role="secondary")
-        self.scan_button.setToolTip("Scan the printed marks without cutting.")
-        self.corner_button.setToolTip("Cut a single 3 mm square outside the artwork in a clear corner.")
+        self.scan_button.setToolTip("Scan marks without cutting")
+        self.corner_button.setToolTip("Cut a 3 mm square in a clear corner")
         registration.actions(self.scan_button, self.corner_button)
 
         self.send_advanced = advanced = normal.advanced("More Cut Options")
@@ -1041,7 +1038,7 @@ class Window(QMainWindow):
         self.advanced_connection_form = connection
         self.link = connection.choice("Connection method", {"auto": "Automatic", **bluetooth.BLUETOOTH_MODES},
                                       changed=self.change_connection)
-        self.link.setToolTip("Automatic looks for USB and Bluetooth cutters. Choose a Bluetooth method to connect manually.")
+        self.link.setToolTip("Automatic searches USB and Bluetooth; select a Bluetooth method to connect manually.")
         self.identifier = connection.text("Bluetooth identifier")
         self.identifier.textChanged.connect(lambda: self.change_target())
         self.channel = connection.number("Channel", 1, 1, 30, changed=self.change_target)
@@ -1061,18 +1058,18 @@ class Window(QMainWindow):
         self.guide_size = guide.choice("Sample size", starting_guide.SAMPLE_SIZES, self.guide.size_mm,
                                       self.change_guide_sample)
         for field in (self.guide_shape, self.guide_size):
-            field.setToolTip("Changing sample size after a cut selects a fresh spot.")
+            field.setToolTip("Changing size after a cut picks a new spot")
         self.guide_spot_selector = guide.number("Test spot", 1, 1, 999, 1, 0,
                                                 self.on_guide_spot_selected)
-        self.guide_spot_selector.setToolTip("Or click a spot in the preview.")
+        self.guide_spot_selector.setToolTip("Click a spot in preview to select")
         self.add_guide_slots(guide)
         self.guide_status = guide.note()
         self.guide_history = guide.note()
         self.guide_history.setProperty("role", "caption")
         self.guide_retry = button("Retry Spot", self.retry_guide_spot)
-        self.guide_retry.setToolTip("The blade did not cut this spot. Unlock it and try again.")
+        self.guide_retry.setToolTip("Unlock spot to cut again")
         self.guide_confirm_pass = button("Count Pass", self.accept_unconfirmed_guide_pass)
-        self.guide_confirm_pass.setToolTip("Add the last pass to this spot's count and continue.")
+        self.guide_confirm_pass.setToolTip("Count last pass and continue")
         self.guide_recovery = AdaptiveActions((self.guide_retry, self.guide_confirm_pass))
         guide.addRow(self.guide_recovery)
         self.guide_recovery.hide()
@@ -1080,13 +1077,13 @@ class Window(QMainWindow):
         guide.addRow("Cut with", self.guide_slot_choice)
         self.guide_batch_passes = guide.number("Passes to cut", 1, 1, starting_guide.MAX_JOB_PASSES, 1, 0,
                                                self.on_guide_batch_changed)
-        self.guide_batch_passes.setToolTip("How many passes to cut in one run on this spot.")
+        self.guide_batch_passes.setToolTip("Passes per run on this spot")
         self.guide_next = button("Next Spot", self.next_guide_spot)
-        self.guide_next.setToolTip("Move to untouched stock.")
+        self.guide_next.setToolTip("Select next untouched spot")
         self.guide_use = button("Use Tested Settings…", self.use_guide_settings)
-        self.guide_use.setToolTip("Copy these settings to Cut Settings, with an option to save a material preset.")
+        self.guide_use.setToolTip("Apply spot settings to Cut Settings")
         self.guide_apply = button("Use Starting Settings", self.apply_guide_start)
-        self.guide_apply.setToolTip("Set Cut Settings to the starting values for this blade.")
+        self.guide_apply.setToolTip("Apply starting values for this blade")
         self.guide_more = AdaptiveActions((self.guide_next, self.guide_use, self.guide_apply))
         guide.addRow(self.guide_more)
         extras = self.guide_page.advanced("Test Options")
@@ -2467,7 +2464,7 @@ class Window(QMainWindow):
         self.use_generated.setEnabled(can_reset)
         self.use_generated.setVisible(can_reset)
         self.use_generated.setToolTip(
-            "Discard the custom cut template and restore the generated card layout."
+            "Discard custom template and use generated layout"
             if can_reset
             else "Already using the generated layout."
         )
@@ -2525,7 +2522,7 @@ class Window(QMainWindow):
         self.guide_slot_choice = QComboBox()
         set_choices(self.guide_slot_choice, {"A": "Cut Settings A", "B": "Cut Settings B"}, "A")
         self.guide_slot_choice.setAccessibleName("Settings for the next pass")
-        self.guide_slot_choice.setToolTip("Which cut settings the next pass uses.")
+        self.guide_slot_choice.setToolTip("Cut settings for next pass")
         self.guide_slot_choice.currentIndexChanged.connect(lambda _i: self.use_guide_slot())
 
     @property
@@ -4102,7 +4099,7 @@ class Window(QMainWindow):
             dialog = QMessageBox(self)
             dialog.setWindowTitle("Matched Cut Paths Locked")
             dialog.setText("Matched cut paths are locked to the printed sheet.")
-            dialog.setInformativeText("To edit cut paths or clear the match, open Printed Sheet.")
+            dialog.setInformativeText("Edit or clear the match in Printed Sheet.")
             open_sheet = dialog.addButton("Open Printed Sheet", QMessageBox.ButtonRole.ActionRole)
             dialog.addButton("Cancel", QMessageBox.ButtonRole.RejectRole)
             dialog.exec()

@@ -119,7 +119,7 @@ class LibraryDialog(QDialog):
         self.category.setAccessibleName("Category")
         self.category.currentIndexChanged.connect(self.refresh)
         self.recycled = QCheckBox("Recycle Bin")
-        self.recycled.setToolTip("Deleted designs kept until the bin is emptied.")
+        self.recycled.setToolTip("Deleted designs kept until emptied.")
         self.recycled.toggled.connect(self.refresh)
         filters.addWidget(self.search, 1)
         filters.addWidget(self.category)
@@ -145,21 +145,21 @@ class LibraryDialog(QDialog):
         layout.addWidget(self.feedback)
 
         actions = QHBoxLayout()
-        self.insert_button = self.button(actions, "Insert", self.insert, "Add the design to the page.")
+        self.insert_button = self.button(actions, "Insert", self.insert, "Add design to page")
         self.insert_button.setProperty("role", "primary")
-        self.open_button = self.button(actions, "Open", self.open, "Replace the open design with this one.")
+        self.open_button = self.button(actions, "Open", self.open, "Replace open design")
         actions.addStretch(1)
-        self.delete_button = self.button(actions, "Delete", self.delete, "Move the design to the Recycle Bin.")
-        self.restore_button = self.button(actions, "Restore", self.restore, "Move the design back to the library.")
+        self.delete_button = self.button(actions, "Delete", self.delete, "Move to Recycle Bin")
+        self.restore_button = self.button(actions, "Restore", self.restore, "Move back to library")
         self.empty_bin_button = self.button(actions, "Empty Recycle Bin", self.empty_bin,
-                                            "Permanently delete everything in the Recycle Bin.")
+                                            "Permanently delete all items")
         self.empty_bin_button.setProperty("role", "destructive")
         layout.addLayout(actions)
         more = QHBoxLayout()
         self.save_button = self.button(more, "Save Selection to Library…", self.save_selection,
-                                       "Keep the selected objects in the library.")
-        self.button(more, "Back Up…", self.export, "Save the library as a zip archive.")
-        self.button(more, "Restore Backup…", self.import_archive, "Add designs from a library archive.")
+                                       "Save selected objects")
+        self.button(more, "Back Up…", self.export, "Save library as ZIP")
+        self.button(more, "Restore Backup…", self.import_archive, "Import from library ZIP")
         more.addStretch(1)
         self.button(more, "Close", self.accept, "")
         layout.addLayout(more)
@@ -203,11 +203,11 @@ class LibraryDialog(QDialog):
         if has_shown:
             self.empty.setText("")
         elif in_bin:
-            self.empty.setText("The Recycle Bin is empty.")
+            self.empty.setText("Recycle Bin is empty.")
         elif entries:
-            self.empty.setText("No designs match. Clear the search or choose All categories.")
+            self.empty.setText("No designs match.")
         else:
-            self.empty.setText("The library is empty. Select objects and choose Save Selection to Library.")
+            self.empty.setText("Library is empty.")
         self.update_buttons()
 
     def selected(self):

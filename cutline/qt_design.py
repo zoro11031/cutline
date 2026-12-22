@@ -2265,7 +2265,7 @@ class Design(QWidget):
         self.save_button = DesignIconButton(COMMAND_ICONS["save"], action=self.save_action, size=btn_sz, icon_size=ico_sz)
         row.addWidget(self.save_button)
         self.import_button = DesignIconButton(COMMAND_ICONS["import"], size=btn_sz, icon_size=ico_sz)
-        self.import_button.setToolTip("Import… (Ctrl+I)\nAdd artwork or an image to the page.")
+        self.import_button.setToolTip("Import… (Ctrl+I)")
         self.import_button.clicked.connect(lambda _checked=False: self.import_art())
         row.addWidget(self.import_button)
 
@@ -2376,7 +2376,7 @@ class Design(QWidget):
         self.align_button.setMenu(align_menu)
         self.align_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         self.trace_ribbon_button = ribbon_button(COMMAND_ICONS["trace"], self.trace_sticker, label="Trace and Bleed…",
-                                                 tip="Create a cut outline and print bleed for the selected image")
+                                                 tip="Create cut outline and print bleed")
         self.edit_text_ribbon_button = ribbon_button(COMMAND_ICONS["text"], self.text_dialog, label="Edit Text…",
                                                      tip="Edit the selected text")
         inline = QWidget()
@@ -2431,7 +2431,6 @@ class Design(QWidget):
         self.new_action = QComboBox()
         set_choices(self.new_action, ACTION_LABELS, "Cut")
         self.new_action.setAccessibleName("Action for new objects")
-        self.new_action.setToolTip("Cut action for new objects.")
         caption = styled_label("Action", role="fieldLabel")
         caption.setBuddy(self.new_action)
         draw.addWidget(caption)
@@ -2460,7 +2459,7 @@ class Design(QWidget):
         draw.addWidget(self.sides_option)
         self.close_polygon = button("Close Shape", lambda: self.canvas.finish_polygon(closed=True),
                                     role="compactTool")
-        self.close_polygon.setToolTip("Close the outline. Double-click or Enter stops with it open.")
+        self.close_polygon.setToolTip("Double-click or Enter leaves outline open.")
         draw.addWidget(self.close_polygon)
         row.addWidget(self.draw_options)
 
@@ -2506,7 +2505,7 @@ class Design(QWidget):
         self.measure_label = styled_label("Drag to measure", role="body")
         self.measure_label.setAccessibleName("Measurement")
         self.scale_to_button = button("Scale Selection to Length…", self.scale_to_length, role="compactTool")
-        self.scale_to_button.setToolTip("Scale selection so the measured distance matches the entered length.")
+        self.scale_to_button.setToolTip("Scale selection to match entered length")
         measure.addWidget(self.measure_label)
         measure.addWidget(self.scale_to_button)
         row.addWidget(self.measure_options)
@@ -2711,10 +2710,10 @@ class Design(QWidget):
         self.media_height = media.number("Height (mm)", 100, 1, 1000, 0.1, 3, self.change_dimensions)
         self.mat = media.choice("Cutting mat", graphtec.MAT_OPTIONS, changed=self.change_mat)
         self.reveal_mat = media.number("Reveal cutting mat (%)", 0, 0, 100, 5, 0, self.canvas.redraw, slider=True)
-        self.reveal_mat.setToolTip("Show the cutting mat through the paper.")
+        self.reveal_mat.setToolTip("Show cutting mat through paper")
         printing = panel.form("Print")
         self.print_margin = printing.number("Print margin (mm)", 5, 0, 25, 0.5, 2, self.canvas.redraw)
-        self.print_margin.setToolTip("Printer margin shown by View → Show → Print Border.")
+        self.print_margin.setToolTip("Shown by View → Show → Print Border")
         marks = panel.form("Registration marks")
         self.marks_form = marks
         self.register = marks.check("Add registration marks", changed=self.change_marks)
@@ -2777,10 +2776,10 @@ class Design(QWidget):
 
         path = panel.form("Text to path")
         self.path_offset = path.number("Offset (mm)", 0, -100, 100, 0.5, 2, self.apply_text_style)
-        self.path_offset.setToolTip("Positive lifts the text above the line; negative drops it below.")
+        self.path_offset.setToolTip("Positive above line; negative below.")
         self.path_start = path.number("Start (mm)", 0, 0, 10000, 1, 1, self.apply_text_style)
         self.text_to_path_button = self.dock_button("Text to Path", self.text_to_path)
-        self.text_to_path_button.setToolTip("Select the text and the line to set it on.")
+        self.text_to_path_button.setToolTip("Select text and target line.")
         self.release_path_button = self.dock_button("Release Path", self.release_text_path)
         panel.row(self.text_to_path_button, self.release_path_button)
         self.text_button = self.dock_button("Edit Text", lambda: self.begin_text(index=self.selection()[0]))
@@ -2929,12 +2928,11 @@ class Design(QWidget):
         cutting = panel.form()
         self.style_cutting_form = cutting
         self.action = cutting.choice("Action", ACTION_LABELS, changed=self.change_action)
-        self.action.setToolTip("Cut, score, or skip this object.")
+        self.action.setToolTip("Cut, score, or skip object")
         self.object_layer = cutting.choice("Layer", {}, changed=self.change_object_layer)
         self.object_layer.setToolTip(DESIGN_HELP["object_layer"])
         self.prop_radius = cutting.number("Corner radius", 3, 0, 50, 0.5, 2,
                                           lambda: self.fields["radius"].setValue(self.prop_radius.value()))
-        self.prop_radius.setToolTip("Corner radius of the selected rounded rectangle.")
         cutting.setRowVisible(self.prop_radius, False)
         line = panel.form("Line")
         self.line_color = self.color_field(line, "Line color", "stroke")
@@ -2948,7 +2946,7 @@ class Design(QWidget):
         self.fill_form = fill
         self.fill_color = self.color_field(fill, "Fill color", "fill")
         self.fill_kind = fill.choice("Fill type", FILL_KINDS, changed=self.change_fill_kind)
-        self.fill_kind.setToolTip("Solid color, gradient, or tiled pattern. Printed on Print & Cut sheets.")
+        self.fill_kind.setToolTip("Printed on Print & Cut sheets.")
         self.gradient_end = ColorSwatch("Gradient end color")
         self.gradient_end.set_color("#ffffff")
         self.gradient_end.picked.connect(lambda _value: self.change_gradient())
@@ -2963,8 +2961,7 @@ class Design(QWidget):
         shadow = panel.form()
         self.shadow_form = shadow
         self.shadow_check = shadow.check("Shadow", changed=self.change_shadow)
-        self.shadow_check.setToolTip("Offset shadow copy in one color, printed under filled "
-                                     "shapes and images. Never cut.")
+        self.shadow_check.setToolTip("Printed under filled shapes and images; never cut.")
         self.shadow_x = shadow.number("X offset (mm)", 1.5, -50, 50, 0.5, 2, self.change_shadow)
         self.shadow_y = shadow.number("Y offset (mm)", 1.5, -50, 50, 0.5, 2, self.change_shadow)
         self.shadow_color = ColorSwatch("Shadow color")
@@ -3171,7 +3168,7 @@ class Design(QWidget):
         ref_lbl.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         ref_col.addWidget(ref_lbl)
         self.origin_grid = OriginGrid()
-        self.origin_grid.setToolTip("Reference point for X, Y, typed sizes, and rotation.")
+        self.origin_grid.setToolTip("Reference point for position, size, and rotation")
         self.origin_grid.picked.connect(self.set_rotation_origin)
         ref_col.addWidget(self.origin_grid, 0, Qt.AlignmentFlag.AlignLeft)
         ref_col.addStretch(1)
@@ -3225,7 +3222,7 @@ class Design(QWidget):
             transforms.rotate_by, self.rotate_by.value(), self.canvas.rotation_center))
         panel.row(self.rotate_by, self.rotate_by_button)
         self.center_check = QCheckBox("Center of rotation (O)")
-        self.center_check.setToolTip("Show a draggable crosshair used as the rotation pivot.")
+        self.center_check.setToolTip("Draggable rotation pivot crosshair")
         self.center_check.toggled.connect(self.canvas.set_rotation_center)
         panel.row(self.center_check)
         scale = panel.form("Scale")
@@ -3272,7 +3269,7 @@ class Design(QWidget):
         self.align_to_choice = panel.form().choice(
             "Align To", {choice: choice for choice in model.ALIGN_TO}, self.align_to,
             lambda: self.set_align_to(self.align_to_choice.currentData()))
-        self.align_to_choice.setToolTip("Target for Align and Space. One selected object aligns to the page.")
+        self.align_to_choice.setToolTip("Single selection aligns to page.")
 
     def add_align_to_actions(self, menu):
         """Add Align to Selection / Align to Page checkable actions to a menu."""
@@ -3306,7 +3303,6 @@ class Design(QWidget):
         start = panel.layout_.count()
         gap = panel.form()
         self.replicate_gap = gap.number("Spacing (mm)", 1, 0, 1000, 0.5, 2)
-        self.replicate_gap.setToolTip("Spacing between preset copies.")
         # Studio's presets, from the list GTK uses too, in one picker rather
         # than a wall of buttons.
         presets = panel.form()
@@ -3342,7 +3338,7 @@ class Design(QWidget):
         self.path_copies = along.number("Copies", 6, 1, 200)
         self.path_rotate = along.check("Turn to follow the path", True)
         self.path_button = self.dock_button("Place on Path", self.place_on_path)
-        self.path_button.setToolTip("Select the object, then Shift-click the path last.")
+        self.path_button.setToolTip("Select object, then Shift-click path.")
         panel.row(self.path_button)
         bodies["path"] = self.gather_body(panel, start)
         self.replicate_bodies = bodies
@@ -3384,7 +3380,7 @@ class Design(QWidget):
     def offset_panel(self, panel):
         form = panel.form()
         self.offset_distance = form.number("Distance (mm)", 1, -20, 20, 0.1, 2)
-        self.offset_distance.setToolTip("Positive creates an outer offset; negative creates an inner offset.")
+        self.offset_distance.setToolTip("Positive: outer offset; negative: inner offset.")
         self.offset_join = form.choice("Corners", {"corner": "Corner", "round": "Round"})
         self.offset_button = self.dock_button("Apply Offset", self.offset_from_panel)
         self.internal_offset_button = self.dock_button("Internal Offset", lambda: self.offset_from_panel(internal=True))
@@ -3428,7 +3424,7 @@ class Design(QWidget):
             (style, lambda style=style: self.trace_image(style))
             for style in ("Trace", "Trace Outer Edge", "Trace and Detach")), columns=2)
         self.trace_button = self.dock_button("Trace and Bleed…", self.trace_sticker)
-        self.trace_button.setToolTip("Trace a cut outline and add print bleed for Print & Cut.")
+        self.trace_button.setToolTip("Create cut outline and print bleed")
         panel.row(self.trace_button)
         self.trace_body = self.gather_body(panel, start)
 
@@ -3473,7 +3469,7 @@ class Design(QWidget):
     def nesting_panel(self, panel):
         form = panel.form()
         self.nest_area = form.choice("Nest in", transforms.NEST_AREAS)
-        self.nest_area.setToolTip("Selected border: the front-most selected shape is the area to nest into.")
+        self.nest_area.setToolTip("Front-most selected shape is the nest area.")
         self.nest_rotations = form.choice("Rotations", transforms.NEST_ROTATIONS, 4)
         self.nest_padding = form.number("Padding (mm)", 1, 0, 50, 0.5, 2)
         self.nest_button = self.dock_button("Nest", self.nest_selection)
@@ -3677,7 +3673,7 @@ class Design(QWidget):
         header.addStretch(1)
         # Labeled, so the button that makes layers stands out among the icon-only ones.
         self.new_layer_button = ribbon_button(COMMAND_ICONS["new_layer"], lambda: self.change_layers(self.new_layer),
-                                              tip="New Layer: added on top; new objects go on it")
+                                              tip="New Layer")
         header.addWidget(self.new_layer_button)
 
         options = DesignIconButton(COMMAND_ICONS["more"], size=28, icon_size=16)
@@ -3730,7 +3726,7 @@ class Design(QWidget):
         self.objects.addAction(rename_shortcut)
         self.objects.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.objects.customContextMenuRequested.connect(lambda at: self.open_objects_menu(at, menu))
-        empty = styled_label("No objects. Draw a shape, click Add Shape, or Import.", role="caption")
+        empty = styled_label("No objects.", role="caption")
         empty.setWordWrap(True)
         empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.object_list = QStackedWidget()
@@ -3817,7 +3813,7 @@ class Design(QWidget):
             actions_row.addWidget(shift)
         actions_row.addStretch(1)
         remove = button("Delete Layer", self.delete_layer, role="destructive")
-        remove.setToolTip("Delete the layer and its objects. Undo restores them.")
+        remove.setToolTip("Delete layer and its objects")
         actions_row.addWidget(remove)
         form.addRow(actions_row)
         close = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
@@ -4697,8 +4693,7 @@ class Design(QWidget):
                 color = model.layer_color(layer)
                 item = QListWidgetItem(name)
                 summary = model.layer_summary(layer)
-                item.setToolTip(f"{name} · {summary}\nDouble-click to open Layer Options. "
-                                "Drag objects here to move them to this layer.")
+                item.setToolTip(f"{name} · {summary}\nDouble-click for Layer Options; drag objects to move.")
                 item.setData(Qt.ItemDataRole.UserRole, ("layer", name, members))
                 item.setData(OBJECT_META_ROLE, {
                     "is_group": True, "is_layer": True, "collapsed": collapsed, "indent": 0,
@@ -5301,7 +5296,7 @@ class Design(QWidget):
             self.message("Click a shape to copy its properties.")
             return
         if not selection:
-            self.message("Select target shapes first, then click a source shape with the Eyedropper.")
+            self.message("Select target shapes, then click source shape.")
             return
         shape = self.project.shapes[source]
         self.change_selected(action=shape.action, stroke=shape.stroke, fill=shape.fill, line_style=shape.line_style,
@@ -5325,7 +5320,7 @@ class Design(QWidget):
             self.message(str(error))
             return
         if not made:
-            self.message("Draw the knife line completely across a closed shape to split it.")
+            self.message("Drag across a closed shape to split it.")
             self.canvas.redraw()
             return
         self.commit_shapes(out, made)

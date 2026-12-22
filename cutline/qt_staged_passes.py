@@ -28,7 +28,7 @@ class StagedPassesDialog(QDialog):
         layout.addWidget(QLabel("Stages run top to bottom."))
         if not can_vary_depth:
             manual_note = QLabel(
-                "Blade depth is manual for all stages. Set an AutoBlade depth in Cut Settings to enable per-stage depth."
+                "Manual depth for all stages. Set an AutoBlade depth in Cut Settings to vary per stage."
             )
             manual_note.setWordWrap(True)
             layout.addWidget(manual_note)

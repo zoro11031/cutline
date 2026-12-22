@@ -161,7 +161,7 @@ class LibraryDialog:
         self.category.update_property([Gtk.AccessibleProperty.LABEL], ['Category'])
         self.category_signal = self.category.connect('notify::selected', lambda *_: self.refresh())
         self.recycled = Gtk.CheckButton(label='Recycle Bin')
-        self.recycled.set_tooltip_text('Designs deleted from the library, until the bin is emptied.')
+        self.recycled.set_tooltip_text('Deleted designs, until emptied.')
         self.recycled.connect('toggled', lambda *_: self.refresh())
         for widget in (self.search, self.category, self.recycled):
             filters.append(widget)
@@ -182,22 +182,22 @@ class LibraryDialog:
         body.append(self.feedback)
 
         actions = Gtk.Box(spacing=6)
-        self.insert_button = self.button(actions, 'Insert', self.insert, 'Add the design to the page.')
+        self.insert_button = self.button(actions, 'Insert', self.insert, 'Add to the page.')
         self.insert_button.add_css_class('suggested-action')
-        self.open_button = self.button(actions, 'Open', self.open, 'Replace the open design with this one.')
+        self.open_button = self.button(actions, 'Open', self.open, 'Replace the open design.')
         spacer = Gtk.Box(hexpand=True)
         actions.append(spacer)
-        self.delete_button = self.button(actions, 'Delete', self.delete, 'Move the design to the Recycle Bin.')
-        self.restore_button = self.button(actions, 'Restore', self.restore, 'Move the design back to the library.')
+        self.delete_button = self.button(actions, 'Delete', self.delete, 'Move to Recycle Bin.')
+        self.restore_button = self.button(actions, 'Restore', self.restore, 'Restore to library.')
         self.empty_bin_button = self.button(actions, 'Empty Recycle Bin', self.empty_bin,
-                                            'Permanently delete everything in the Recycle Bin.')
+                                            'Permanently delete all items in the Recycle Bin.')
         self.empty_bin_button.add_css_class('destructive-action')
         body.append(actions)
         more = Gtk.Box(spacing=6)
         self.save_button = self.button(more, 'Save Selection to Library…', self.save_selection,
-                                       'Keep the selected objects in the library.')
-        self.button(more, 'Back Up…', self.export, 'Save the library as a zip archive.')
-        self.button(more, 'Restore Backup…', self.import_archive, 'Add the designs from a library archive.')
+                                       'Save selected objects to the library.')
+        self.button(more, 'Back Up…', self.export, 'Export library as a zip archive.')
+        self.button(more, 'Restore Backup…', self.import_archive, 'Import designs from a library archive.')
         body.append(more)
         self.shown = []
         self.refresh()
@@ -242,9 +242,9 @@ class LibraryDialog:
         elif in_bin:
             self.empty.set_text('The Recycle Bin is empty.')
         elif entries:
-            self.empty.set_text('No designs match. Clear the search or choose All categories.')
+            self.empty.set_text('No designs match.')
         else:
-            self.empty.set_text('The library is empty. Select objects and choose Save Selection to Library.')
+            self.empty.set_text('Library is empty.')
         self.update_buttons()
 
     def selected(self):

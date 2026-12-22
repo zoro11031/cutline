@@ -98,7 +98,7 @@ class TestQtFrontend(unittest.TestCase):
         right.setValue(12.5)
         self.assertEqual(qt_gui.config.scan_offset(), (12.5, 0.0))
         self.assertIn(b"TB123,3918,5188,118,368\x03", window.job.stream)
-        self.assertIn("The mark scan starts 12.5 mm right of its usual place (Scan start offset).",
+        self.assertIn("Mark scan starts 12.5 mm right from default (Scan start offset).",
                       window.job.warnings)
         self.assertNotIn("scan_offset_mm", window.job_options(), "every job reads the saved one itself")
         window.offsets_toggle.setChecked(True)
@@ -2531,7 +2531,7 @@ class TestQtFrontend(unittest.TestCase):
         window.bundle = mock.MagicMock()
         window.refresh_send()
         self.assertTrue(window.bundle_notice_bar.isVisibleTo(window))
-        self.assertIn("locked to the printed sheet", window.bundle_notice.text())
+        self.assertIn("locked to printed sheet", window.bundle_notice.text())
         window.bundle = None
         window.refresh_send()
         self.assertFalse(window.bundle_notice_bar.isVisibleTo(window))
@@ -4024,7 +4024,7 @@ class TestQtDesignEditor(unittest.TestCase):
         design.select((1,))
         design.open_library()
         dialog = design.library_dialog
-        self.assertIn("library is empty", dialog.empty.text())
+        self.assertIn("Library is empty", dialog.empty.text())
         self.assertTrue(dialog.save_button.isEnabled())
         def fill_save(dlg):
             dialog.save_name.setText("Round tag")

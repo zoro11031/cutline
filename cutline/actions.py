@@ -57,8 +57,8 @@ def staged_passes_button_label(stage_count: int) -> str:
 
 
 def staged_passes_note(stage_count: int, total_passes: int) -> str:
-    return (f"{stage_count} stages, {total_passes} passes total. "
-            "Force, speed, and blade depth here set the final stage.")
+    return (f"{total_passes} passes total. "
+            "Force, speed, and depth edit the final stage.")
 
 
 def stage_note(count: int, total: int, force: int, speed: int,
@@ -71,12 +71,11 @@ def stage_note(count: int, total: int, force: int, speed: int,
     if not count:
         return "Every pass uses Force and Speed."
     if count >= total:
-        return f"Set Passes above {count} so at least one full pass follows the light ones."
+        return f"Set Passes above {count}."
     if (light_force, light_speed, light_depth) == (force, speed, depth):
         if depth is None:
-            return "The light passes match Force and Speed. Lower Light force or Light speed to make them lighter."
-        return ("The light passes match Force, Speed, and Blade depth. Lower Light force, Light speed, or "
-                "Light blade depth to make them lighter.")
+            return "Light passes match Force and Speed."
+        return "Light passes match Force, Speed, and Blade depth."
 
     def span(first, last, capital):
         word = "Pass" if first == last else "Passes"
@@ -146,7 +145,7 @@ def parse_assignment(value: str) -> Assignment:
     layer's overrides are."""
     key, separator, profile = value.partition("=")
     if not separator or not key.strip():
-        raise ValueError("Use --group 'GROUP=PRESET' or 'GROUP=2:PRESET', optionally ending '@force=7,passes=2'.")
+        raise ValueError("Use --group 'GROUP=PRESET' or 'GROUP=2:PRESET', with optional '@force=7,passes=2'.")
     name, at, extra = profile.rpartition("@")
     overrides = ()
     if at and "=" in extra:
@@ -192,7 +191,7 @@ def resolve(paths, mode, assignments, preset, current, device, holder_profiles=N
         if key in seen:
             raise ValueError(f"Cut group {key!r} is assigned more than once.")
         if key not in available:
-            raise ValueError(f"Cut group {item.key!r} is absent. Available groups are "
+            raise ValueError(f"Cut group {item.key!r} not found. Available: "
                              + ", ".join(available) + ".")
         seen.add(key)
         slot = next((slot for slot, label in HOLDER_SETTINGS.items() if label == item.preset), None)

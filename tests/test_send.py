@@ -117,7 +117,7 @@ class TestRegistrationOnly(unittest.TestCase):
         self.assertEqual(standing.blocked, [])
         self.assertEqual(standing.scan_offset_mm, (12.5, -3.0))
         self.assertIn(b"TB123,3918,5188,58,368\x03", standing.stream)
-        self.assertIn("The mark scan starts 12.5 mm right and 3 mm up of its usual place (Scan start offset).",
+        self.assertIn("Mark scan starts 12.5 mm right and 3 mm up from default (Scan start offset).",
                       standing.warnings)
         self.assertIn(b"TB123,3918,5188,118,118\x03", given.stream)
         # Nothing is said where no scan start is sent: the head is parked by hand, or there is no scan.
@@ -147,7 +147,7 @@ class TestRegistrationOnly(unittest.TestCase):
                 self.assertIn(command + b",3918,5188,60,250\x03", moved.stream)
                 self.assertEqual(moved.stream.replace(command + b",3918,5188,60,250", command + b",3918,5188,0,0"),
                                  plain.stream)
-                self.assertIn("The mark scan starts 12.5 mm right and 3 mm down of its usual place "
+                self.assertIn("Mark scan starts 12.5 mm right and 3 mm down from default "
                               "(Scan start offset).", moved.warnings)
                 ok, rows = verify.expectations_met(plain.stream, moved.grid, moved.marks, moved.settings,
                                                    moved.device, scan_offset_mm=(12.5, 3))
@@ -159,15 +159,15 @@ class TestRegistrationOnly(unittest.TestCase):
         # From the corner of the mat there is no further left or up to go.
         stopped = job.build(scan_offset_mm=(-5, -5), **options)
         self.assertEqual(stopped.stream, job.build(scan_offset_mm=(0, 0), **options).stream)
-        self.assertIn("Scan start offset (5 mm left and 5 mm up) does not move the mark scan: it already starts at "
-                      "the edge of the mat.", stopped.warnings)
+        self.assertIn("Scan start offset (5 mm left and 5 mm up) has no effect; scan already starts at "
+                      "the mat edge.", stopped.warnings)
         part = job.build(scan_offset_mm=(-5, 12), **options)
         self.assertIn(b"TB123,3918,5188,240,0\x03", part.stream)
-        self.assertIn("The mark scan starts 12 mm down of its usual place, not the 5 mm left and 12 mm down set in "
-                      "Scan start offset: it cannot start off the edge of the mat.", part.warnings)
+        self.assertIn("Mark scan clamped to 12 mm down (requested 5 mm left and 12 mm down); "
+                      "cannot start off the mat edge.", part.warnings)
         # An offset typed to more decimals than the settings file keeps is still the offset that was applied.
         fine = job.build(scan_offset_mm=(12.3456, 0), **options)
-        self.assertIn("The mark scan starts 12.3456 mm right of its usual place (Scan start offset).", fine.warnings)
+        self.assertIn("Mark scan starts 12.3456 mm right from default (Scan start offset).", fine.warnings)
         self.assertFalse([line for line in part.warnings + stopped.warnings if "(Scan start offset)" in line])
 
     def test_a_stream_that_leaves_the_scan_start_offset_out_is_caught_by_the_job_that_built_it(self):
@@ -196,8 +196,8 @@ class TestRegistrationOnly(unittest.TestCase):
             none_for_this_cut = cut("--scan-offset", "0", "0")
             too_far = cut("--scan-offset", "500", "0")
         self.assertEqual((saved[0], for_this_cut[0], none_for_this_cut[0], too_far[0]), (0, 0, 0, 1))
-        self.assertIn("The mark scan starts 20 mm right of its usual place (Scan start offset).", saved[1])
-        self.assertIn("The mark scan starts 12.5 mm right and 3 mm down of its usual place (Scan start offset).",
+        self.assertIn("Mark scan starts 20 mm right from default (Scan start offset).", saved[1])
+        self.assertIn("Mark scan starts 12.5 mm right and 3 mm down from default (Scan start offset).",
                       for_this_cut[1])
         self.assertNotIn("Scan start offset", none_for_this_cut[1])
         self.assertIn("Set each scan start offset from -50 to 100 mm.", too_far[1])
@@ -687,7 +687,7 @@ class TestCutStartShift(unittest.TestCase):
                 self.assertAlmostEqual(on_sheet + source.start_offset_mm[1], top, delta=0.11)
                 for note in (line for line in source.warnings if "(Cut start offset)" in line):
                     self.assertIn(note, corner.describe())
-                self.assertEqual("further down, as the job it is cut into was (Minimum start height)."
+                self.assertEqual("further down to match the original job (Minimum start height)."
                                  in corner.describe(), dy > source.start_offset_mm[1])
         # Given a place above the minimum, it is refused rather than moved again.
         source = job.build(registration=False, min_start_y_mm=30, **self.options)
@@ -698,7 +698,7 @@ class TestCutStartShift(unittest.TestCase):
         self.assertLess(spot.y + source.start_shift_mm[1], 35)
         # A move that is not its job's is not taken.
         for wrong in ((10, 0), (0, -5), (float("nan"), 0), (0, float("inf"))):
-            with self.subTest(wrong=wrong), self.assertRaisesRegex(ValueError, "is moved as that job was"):
+            with self.subTest(wrong=wrong), self.assertRaisesRegex(ValueError, "must use the original job's Cut start offset"):
                 job.build(registration=False, start_shift_mm=wrong, **self.options)
         with mock.patch.object(corner_test, "_find_spot", return_value=("top left", Rect(1, 1, 3, 3))), \
                 self.assertRaisesRegex(ValueError, "could not be verified"):

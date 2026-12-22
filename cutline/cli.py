@@ -190,14 +190,12 @@ def common_layout_args(p, bundles=False):
     p.add_argument("--svg-page", type=int, metavar="N",
                    help="select a page in an Inkscape SVG (starting at 1)")
     p.add_argument("--kerf", action="append", default=[], metavar="[HOLDER:]MM",
-                   help="kerf to compensate cut shapes for, for both tool holders or for one as in 2:0.3; "
-                        "replaces the blade's and the document's. 0 is none")
+                   help="kerf width in mm (or HOLDER:MM, e.g. 2:0.3); overrides blade and document kerf; 0 disables")
     p.add_argument("--blade", action="append", default=[], metavar="[HOLDER:]BLADE",
-                   help="the blade in a tool holder, which brings the kerf saved for it: "
+                   help="blade type in a tool holder (selects saved kerf): "
                         + ", ".join(tooling.BLADE_TYPES))
     p.add_argument("--apply-kerf", nargs="?", type=float, const=DOCUMENT_KERF, default=None, metavar="MM",
-                   help="--kerf MM for both holders; with no width, a StencilCraft document's own kerf, "
-                        "even when the document does not apply it")
+                   help="apply kerf MM to both holders, or the document's saved kerf if omitted")
     p.add_argument("--kerf-join", choices=("miter", "round", "bevel"), help="corner join for the kerf")
     p.add_argument("--kerf-limit", type=float, metavar="N", help="miter corner limit for the kerf (default 4)")
     p.add_argument("--color", dest="color", metavar="COLOR",
@@ -210,9 +208,7 @@ def common_layout_args(p, bundles=False):
                    help="add divider lines in clear gaps between imported contours")
     p.add_argument("--skip", type=int, action="append", default=[],
                    metavar="N",
-                   help="leave card N uncut (0-based). Use it for the slot "
-                        "left empty so a card stops crowding a mark; repeat "
-                        "for more than one")
+                   help="leave card slot N uncut (0-based); repeat to skip multiple slots")
 
 
 def _pass_stage(value):
@@ -264,13 +260,13 @@ def media_handling_args(p):
 def start_shift_args(p):
     """Where a cut that scans no marks is put, for this run only."""
     p.add_argument("--start-offset", type=float, nargs=2, default=None, metavar=("RIGHT", "DOWN"),
-                   help="without a mark scan, start the cuts this many mm right and down of their usual place "
+                   help="shift unregistered cuts right and down in mm "
                         f"({graphtec.START_OFFSET_MM.low:g} to {graphtec.START_OFFSET_MM.high:g}; "
-                        "default: the Cut start offset saved in Send)")
+                        "default: Cut start offset saved in Send)")
     p.add_argument("--min-start-y", type=float, default=None, metavar="MM",
-                   help="without a mark scan, move the job down until its first cut starts at least this far "
-                        f"from the top ({graphtec.MIN_START_Y_MM.low:g} to {graphtec.MIN_START_Y_MM.high:g}; "
-                        "default: the Minimum start height saved in Send)")
+                   help="minimum top distance in mm for unregistered cuts "
+                        f"({graphtec.MIN_START_Y_MM.low:g} to {graphtec.MIN_START_Y_MM.high:g}; "
+                        "default: Minimum start height saved in Send)")
 
 
 def advanced_cut_args(p):
@@ -413,8 +409,8 @@ def holder_kerf(args, source, imported):
     notes = []
     zeroed = [holder for holder in (1, 2) if holder in typed and not out[holder].width_mm]
     if document is not None and zeroed:
-        notes.append(f"The document's kerf of {document[0]:g} mm is not applied"
-                     + (f" on Tool Holder {zeroed[0]}" if len(zeroed) == 1 else "") + ": a kerf of 0 was asked for.")
+        notes.append(f"Document kerf ({document[0]:g} mm) ignored"
+                     + (f" on Tool Holder {zeroed[0]}" if len(zeroed) == 1 else "") + ": kerf set to 0.")
     return out, notes
 
 
@@ -553,8 +549,8 @@ def build_from_args(args, matched=None, bundle_row=None) -> job_mod.Job:
     built = job_mod.build(**options)
     built.warnings.extend(kerf_notes)
     if overridden:
-        built.warnings.append(f"--layout-preset {selected} cuts against the marks its sheet prints, so "
-                              f"{', '.join(overridden)} {'was' if len(overridden) == 1 else 'were'} not used.")
+        built.warnings.append(f"--layout-preset {selected} uses its own printed marks; "
+                              f"ignored {', '.join(overridden)}.")
     return built
 
 
@@ -585,8 +581,8 @@ def cmd_template(args):
     for kind, path in written.items():
         say(f"{kind:6} {path}", style="bold green")
     if "proof" in written:
-        say("\nThe proof carries the registration marks for checking against "
-            "the printed sheet by eye. Do not send it to the cutter.",
+        say("\nThe proof includes registration marks for visual checking. "
+            "Do not send it to the cutter.",
             style="dim")
     if j.blocked:
         say("\nThe template was written, but this job would be refused:",
@@ -640,9 +636,8 @@ def cmd_layouts(args):
     say("'near' counts cards within a conservative 5 mm of a mark zone; "
         "it is not a required masking count.", style="dim")
     say(regmarks.MASK_GUIDANCE, style="dim")
-    say("\nA 3x3 nine-card sheet on Letter or A4 needs the 3.5 mm borderless "
-        "inset; at the\nstandard 10 mm inset the marks take the room and you "
-        "get eight.", style="dim")
+    say("\nA 3x3 nine-card sheet on Letter or A4 requires the 3.5 mm borderless "
+        "inset;\nthe standard 10 mm inset fits eight cards.", style="dim")
     if not args.all_sheets:
         others = [n for n, v in sorted(geometry.SHEETS.items())
                   if not v.stocked]
@@ -650,10 +645,9 @@ def cmd_layouts(args):
             f"{', '.join(others)}. Use --all-sheets to list all sizes.",
             style="dim")
 
-    say(f"\nThe sheet this workflow uses: "
-        f"{config.CARDS_PER_SHEET} cards, four across and two down, on "
-        f"Letter or A4\nturned landscape, marks at the standard 10 mm "
-        f"inset.", style="bold green")
+    say(f"\nDefault layout: "
+        f"{config.CARDS_PER_SHEET} cards (4x2), Letter or A4 landscape, "
+        f"10 mm mark inset.", style="bold green")
     say("Nine-up requires a 3.5 mm inset on a portrait sheet, leaving less "
         "margin for feed drift. Default is eight-up.", style="dim")
     say("\nPrint settings for it:  cutline print-settings", style="dim")
@@ -764,10 +758,8 @@ def cmd_print_settings(args):
     say(f"  cutline cut --layout-preset {layout_slug}")
     say(f"  Automatic arm length on {sheet_name}: {matched['mark_length_mm']:g} mm")
 
-    say(f"\nThese place every card within {worst:.3f} mm of where "
-        f"Silhouette Card Maker\nwould put it, which is the rounding "
-        f"difference between its integer-pixel\nlayout and a "
-        f"centered grid in floating point.", style="dim")
+    say(f"\nCard positions agree with Silhouette Card Maker within {worst:.3f} mm\n"
+        f"(integer-pixel vs. floating-point rounding).", style="dim")
 
     mk = regmarks.for_grid(pp, inset_mm=m["regInset"],
                            length_mm=matched['mark_length_mm'],
@@ -878,9 +870,8 @@ def cmd_check_sheet(args):
     say()
     for pr in problems:
         say(f"  {pr}", style="bold red")
-    say("\nThis measures where the ink is, not whether the sensor can read "
-        "it. A mark\nthat is gray, or printed over dark art, can pass here "
-        "and still be missed.", style="dim")
+    say("\nChecks mark position only, not sensor contrast. Gray marks or marks\n"
+        "over dark artwork can pass here and fail on the cutter.", style="dim")
     return 1
 
 
@@ -1053,10 +1044,8 @@ How to measure it, once per machine:
      + moves cuts right (X) and down (Y); - moves them left and up.
   4. cutline calibrate --x <dx> --y <dy>
 
-This corrects the fixed error between where the sensor says the marks are
-and where the tool actually lands. It is a property of the machine, so it is
-measured once and applied to every job afterwards. Offsets do not fix print
-scaling errors. Verify 100% print scale first.""", style="dim")
+Corrects the fixed sensor-to-tool offset for this machine across all jobs.
+Offsets do not fix print scaling errors. Verify 100% print scale first.""", style="dim")
         say(MACHINE_STEPS, style="dim")
         return 0
     nx = dx if args.x is None else args.x
@@ -1451,8 +1440,8 @@ def _cut(args, link, options):
         if j.warnings:
             # Never the all-clear when a warning stands (such as marks never cut-tested).
             count = len(j.warnings)
-            say(f"\nDry run: the checks pass with {count} warning{'s' if count > 1 else ''} above; read "
-                f"{'them' if count > 1 else 'it'} before cutting. Nothing sent.", style="bold yellow")
+            say(f"\nDry run: passed with {count} warning{'s' if count > 1 else ''} above. "
+                "Nothing sent.", style="bold yellow")
         else:
             say("\nDry run: all checks passed. Nothing sent.", style="bold")
         return 0
@@ -1961,9 +1950,9 @@ def main(argv=None):
     c.add_argument("--manual-registration", action="store_true",
                    help="position the tool head over the first mark manually before scanning")
     c.add_argument("--scan-offset", type=float, nargs=2, default=None, metavar=("RIGHT", "DOWN"),
-                   help="start the mark scan this many mm right and down of its usual place, for this cut "
+                   help="shift mark scan start right and down in mm for this cut "
                         f"({graphtec.SCAN_OFFSET_MM.low:g} to {graphtec.SCAN_OFFSET_MM.high:g}; "
-                        "default: the Scan start offset saved in Send)")
+                        "default: Scan start offset saved in Send)")
     c.add_argument("--no-registration", action="store_true",
                    help="cut without registering. Only for a blank sheet.")
     start_shift_args(c)

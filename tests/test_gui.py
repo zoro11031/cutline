@@ -96,7 +96,7 @@ class TestDesignWorkspace(unittest.TestCase):
         right.set_value(12.5)
         self.assertEqual(config.scan_offset(), (12.5, 0.0))
         self.assertIn(b"TB123,3918,5188,118,368\x03", win.job.stream)
-        self.assertIn("The mark scan starts 12.5 mm right of its usual place (Scan start offset).", win.job.warnings)
+        self.assertIn("Mark scan starts 12.5 mm right from default (Scan start offset).", win.job.warnings)
         self.assertTrue(right.get_visible() and down.get_visible())
         win.r_auto.set_active(False)
         self.assertFalse(right.get_visible() or down.get_visible())
@@ -1675,7 +1675,7 @@ class TestDesignWorkspace(unittest.TestCase):
         design.refresh_objects((1,))
         design.menu_actions.activate_action('library', None)
         dialog = design.library_dialog
-        self.assertIn('library is empty', dialog.empty.get_text())
+        self.assertIn('Library is empty', dialog.empty.get_text())
         dialog.save_button.emit('clicked')
         dialog.name_entry.set_text('Round tag')
         dialog.tags_entry.set_text('gift, circle')
