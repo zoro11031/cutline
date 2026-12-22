@@ -3788,7 +3788,7 @@ class Window(QMainWindow):
             return
         self.guide.moved()
         control = self.cut_control = (transport.CutControl(
-            lambda: self.tasks.result.emit(lambda *_: self.refresh_send(), None, None))
+            lambda: self.tasks.send(lambda *_: self.refresh_send()))
             if controllable else None)
         self.sending = True
         self.update_enabled_fields()
