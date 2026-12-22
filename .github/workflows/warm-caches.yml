@@ -35,6 +35,9 @@ jobs:
           sudo apt-get install -y flatpak librsvg2-common
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
           flatpak install --user -y --noninteractive flathub org.gnome.Sdk//50 org.gnome.Platform//50
+      - name: Build the Rust native core
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: ./tools/build-native.sh
       - name: Build poppler and GEOS (and the Flatpak, which checks them)
         if: steps.cache.outputs.cache-hit != 'true'
         env:
