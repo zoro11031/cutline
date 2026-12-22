@@ -251,6 +251,7 @@ leaf,c,g,,portrait,12,2,off,1,,
 class TestRefreshReads(unittest.TestCase):
     def test_a_verified_cutter_is_read_again_only_on_a_held_link(self):
         # LE has no held link: each read is a new session, and the window is busy while it lasts.
+        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline fc10a0a; the fork already behaved this way."""
         le = ("ble", "C0:00:00:00:00:01", None)
         classic = ("bluetooth", "AA:BB:CC:00:11:22", None)
         self.assertFalse(cutters.refresh_reads(le, le))

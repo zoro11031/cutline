@@ -302,6 +302,7 @@ class TestStagedPasses(unittest.TestCase):
                          [(graphtec.PassStage(20, 5, 6),), (graphtec.PassStage(20, 5, 6, 2),)])
 
     def test_light_depth_is_sent_only_with_an_autoblade_full_depth(self):
+        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline fc10a0a; the fork already behaved this way."""
         checked = self.staged(depth=6, blade_options=dict(light_passes=2, light_force=10, light_speed=3, light_depth=2))
         self.assertEqual(checked.blocked, [])
         states = verify._observed_motion_settings(verify.decode(checked.stream).commands)
@@ -323,6 +324,7 @@ class TestStagedPasses(unittest.TestCase):
                 self.assertTrue(any("light blade depth" in w for w in dropped.warnings))
 
     def test_deeper_light_depth_warns(self):
+        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline fc10a0a; the fork already behaved this way."""
         checked = self.staged(depth=3, blade_options=dict(light_passes=2, light_force=10, light_speed=3, light_depth=6))
         self.assertEqual(checked.blocked, [])
         self.assertTrue(any("not lighter" in w for w in checked.warnings))

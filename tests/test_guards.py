@@ -219,6 +219,7 @@ class TestLegacyCutWindowGuard(unittest.TestCase):
     """Unregistered legacy jobs must set Z to the sheet size before motion."""
 
     def test_legacy_cut_window_must_match_the_sheet(self):
+        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline fc10a0a; the fork already behaved this way."""
         from cutline import verify
         options = dict(registration=False, offset_mm=(0, 0), mat="auto")
         built = job_mod.build(cutter="Silhouette Cameo 2", **options)

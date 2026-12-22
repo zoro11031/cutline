@@ -196,6 +196,7 @@ class TestStartingGuide(unittest.TestCase):
         self.assertLess(next_row.y, first.y)
 
     def test_sync_cutter_updates_active_cutter_without_clearing_loaded_sheet(self):
+        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline fc10a0a; the fork already behaved this way."""
         self.options["cutter"] = "Silhouette Cameo 4"
         self.guide.placement = self.guide.make_placement(None, self.options)
         trial = self.prepare()
@@ -206,6 +207,7 @@ class TestStartingGuide(unittest.TestCase):
         self.assertEqual(self.guide.trial, trial)
 
     def test_spot_picker_reserves_closed_path_lead_clearance(self):
+        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline fc10a0a; the fork already behaved this way."""
         self.options["offset_mm"] = (-15.0, 0.0)
         self.guide.placement = self.guide.make_placement(None, self.options)
         self.assertEqual(self.guide.spot_rect(1).x, 35)
@@ -285,6 +287,7 @@ class TestStartingGuide(unittest.TestCase):
             self.assertEqual(self.prepare().sheet.start_shift_mm, (-40, 0))
 
     def test_record_ignores_non_unconfirmed_error(self):
+        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline fc10a0a; the fork already behaved this way."""
         trial = self.prepare()
         self.guide.record(trial, error=ValueError("refused before send"))
         self.assertIsNone(self.guide.trial)
@@ -663,6 +666,7 @@ class TestPassLog(unittest.TestCase):
                              tuple(graphtec.PassStage(force, 3, 7) for force in (10, 25, 10)))
 
     def test_invalid_saved_force_cannot_be_replayed_as_a_pass_stage(self):
+        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline fc10a0a; the fork already behaved this way."""
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "marked.json"
             self.guide = starting_guide.Guide(path)

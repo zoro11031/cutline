@@ -226,6 +226,7 @@ class TestClearance(unittest.TestCase):
         self.assertEqual(regmarks.collisions(grid, mk), [])
 
     def test_outer_anchor_exclusion_zones_anchor_at_outer_edge(self):
+        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline fc10a0a; the fork already behaved this way."""
         mk = regmarks.marks(279.4, 215.9, inset_mm=10.0, length_mm=6.0,
                             thickness_mm=1.5, pattern=regmarks.FOUR,
                             anchor=regmarks.OUTER)
@@ -236,6 +237,7 @@ class TestClearance(unittest.TestCase):
         self.assertEqual(zones[3], geometry.Rect(279.4 - 16.0, 215.9 - 16.0, 6.0, 6.0))
 
     def test_for_grid_falls_back_to_min_arm_when_nothing_clears(self):
+        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline fc10a0a; the fork already behaved this way."""
         grid = geometry.Grid(
             engine="scm", sheet_name="Letter", portrait=False,
             sheet_w_mm=279.4, sheet_h_mm=215.9,
@@ -248,6 +250,7 @@ class TestClearance(unittest.TestCase):
         self.assertTrue(regmarks.collisions(grid, mk))
 
     def test_mask_hints_orders_nearest_first_and_computes_diagonal_gap(self):
+        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline fc10a0a; the fork already behaved this way."""
         grid = geometry.Grid(
             engine="scm", sheet_name="Letter", portrait=False,
             sheet_w_mm=279.4, sheet_h_mm=215.9,

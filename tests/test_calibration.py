@@ -279,6 +279,7 @@ class TestSheets(unittest.TestCase):
         self.assertAlmostEqual(lines.paths()[1].points[0][0] - lines.paths()[0].points[0][0], 200.0)
 
     def test_a_calibration_cut_returns_to_origin_by_default(self):
+        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline fc10a0a; the fork already behaved this way."""
         send = {"cutter": "Silhouette Cameo 4", "mat": "auto", "end_position": "below", "end_feed_mm": 12.0}
         from_a_window = calibration.job_options(send)
         self.assertEqual(from_a_window["cutter"], "Silhouette Cameo 4")

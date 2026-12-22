@@ -626,6 +626,7 @@ class TestCutControlButtons(unittest.TestCase):
 
 class TestCliWaitDone(unittest.TestCase):
     def test_cut_and_testcut_wait_on_a_readable_link(self):
+        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline fc10a0a; the fork already behaved this way."""
         model = graphtec.device_by_name("Silhouette Cameo 4 Plus")
         for command in (["cut"], ["testcut", "--cutter", model.name]):
             for can_read in (True, False):
@@ -642,6 +643,7 @@ class TestCliWaitDone(unittest.TestCase):
                     self.assertIs(cutter.run.call_args.kwargs.get("wait_done"), can_read)
 
     def test_calibrate_distance_cut_waits_for_completion(self):
+        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline fc10a0a; the fork already behaved this way."""
         model = graphtec.device_by_name("Silhouette Cameo 4")
         cutter = mock.MagicMock(device=model, can_read=True)
         cutter.__enter__.return_value = cutter
@@ -654,6 +656,7 @@ class TestCliWaitDone(unittest.TestCase):
         self.assertIs(cutter.run.call_args.kwargs.get("wait_done"), True)
 
     def test_calibrate_noop_relative_values_hint_to_add_absolute(self):
+        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline fc10a0a; the fork already behaved this way."""
         model = graphtec.device_by_name("Silhouette Cameo 4")
         cutter = mock.MagicMock(device=model, can_read=True)
         cutter.__enter__.return_value = cutter

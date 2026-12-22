@@ -451,6 +451,7 @@ class TestEditorModel(unittest.TestCase):
         self.assertEqual(editor_model.center_on_page(shapes, (), 200, 100), shapes)
 
     def test_align_to_the_page_moves_one_object_or_each_of_several(self):
+        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline fc10a0a; the fork already behaved this way."""
         shapes = (editor_model.Shape('Rectangle', 20, 30, 10, 15), editor_model.Shape('Rectangle', 80, 70, 20, 10))
         page = (200, 100)
         self.assertEqual([(s.x, s.y) for s in editor_model.align(shapes, (0,), 'Align Left', page)],

@@ -39,6 +39,7 @@ class TestPhase6Examples(unittest.TestCase):
                     stencilcraft.load(fixture(name))
 
     def test_image_only_document_reads_and_refuses_load(self):
+        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline fc10a0a; the fork already behaved this way."""
         raw = json.loads(fixture("starter").read_text())
         raw["shapes"] = []
         raw["images"] = [{"id": 1, "x_mm": 10.0, "y_mm": 10.0, "width_mm": 20.0, "height_mm": 20.0}]
@@ -71,6 +72,7 @@ class TestOperationSettingsDetection(unittest.TestCase):
                 self.assertIn("fill and raster settings are not used", text)
 
     def test_explicit_none_strategy_fill_raster_are_not_changed(self):
+        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline fc10a0a; the fork already behaved this way."""
         raw = json.loads(fixture("starter").read_text())
         raw["operations"][0]["settings"] = {"strategy": None, "fill": None, "raster": None}
         data = json.dumps(raw).encode()
@@ -84,6 +86,7 @@ class TestOperationSettingsDetection(unittest.TestCase):
 
 class TestPhase6RoundTrip(unittest.TestCase):
     def test_strategy_fill_and_raster_settings_survive_round_trip(self):
+        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline fc10a0a; the fork already behaved this way."""
         raw = json.loads(fixture("starter").read_text())
         fill_settings = {
             "power": 40.0,
