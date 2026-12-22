@@ -509,6 +509,7 @@ class TestQtFrontend(unittest.TestCase):
                 window.cut_calibration_squares()
                 window.cut_distance_lines()
             self.assertEqual(send.call_count, 2)
+            self.assertEqual([call.kwargs.get("wait_done") for call in send.call_args_list], [True, True])
             self.assertEqual(confirm.call_args.kwargs.get("confirm_label"), "Cut")
             self.assertTrue(confirm.call_args.kwargs.get("destructive"))
             self.assertIn("Force", confirm.call_args.args[1])
@@ -533,6 +534,15 @@ class TestQtFrontend(unittest.TestCase):
             window.cut_calibration_squares()
         self.assertEqual(refused_confirm.call_count, 0)
         self.assertIn("can't store a calibration", refused_msg.call_args.args[0])
+
+    def test_a_test_cut_waits_for_the_cutter_to_finish(self):
+        window = self.window
+        with mock.patch.object(window, "connection", return_value=("auto", (1, 2), None)), \
+             mock.patch.object(window, "confirm", return_value=True), \
+             mock.patch.object(window, "send_steps") as send:
+            window.confirm_test_cut()
+        self.assertEqual(send.call_count, 1, window.last_message)
+        self.assertIs(send.call_args.kwargs.get("wait_done"), True)
 
     def test_calibration_sheet_and_distance_map_are_saved_where_chosen(self):
         with TemporaryDirectory() as folder:

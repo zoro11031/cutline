@@ -5126,8 +5126,10 @@ class TestMachineCalibrationGtk(unittest.TestCase):
             win.store_machine_calibration("reset")
             self.assertEqual(cutter.stored, MachineCalibration())
             self.assertEqual(toast.call_args.args[0], gui.MACHINE_CALIBRATION["reset_done"])
-            win.cut_calibration_squares()
-            win.cut_distance_lines()
+            with mock.patch.object(cutter, "run", wraps=cutter.run) as run:
+                win.cut_calibration_squares()
+                win.cut_distance_lines()
+            self.assertEqual([call.kwargs for call in run.call_args_list], [{"wait_done": True}] * 2)
             self.assertEqual(confirmed[-2][1], "Cut")
             self.assertTrue(confirmed[-2][3])
             self.assertIn("Force", confirmed[-2][2])
@@ -5138,6 +5140,32 @@ class TestMachineCalibrationGtk(unittest.TestCase):
             win.cut_calibration_squares()
             self.assertEqual(len(confirmed), count_before)
             self.assertIn("can't store a calibration", toast.call_args.args[0])
+
+    def test_a_test_cut_waits_for_the_cutter_to_finish(self):
+        win = self.make_window()
+        cutter = mock.MagicMock(can_read=True)
+        cutter.status.return_value = "ready"
+        cutter.run.return_value = 12
+        link = mock.MagicMock()
+        link.__enter__.return_value = cutter
+        samples = mock.Mock(steps=("steps",), device=gui.graphtec.device_by_name("Silhouette Cameo 4"))
+
+        class Now:
+            def __init__(self, target, daemon=None):
+                self.target = target
+
+            def start(self):
+                self.target()
+
+        with mock.patch.object(gui.threading, "Thread", Now), \
+             mock.patch.object(gui.GLib, "idle_add", lambda fn, *a: fn(*a)), \
+             mock.patch.object(gui.cutters, "open_link", return_value=link), \
+             mock.patch.object(gui.cutters, "usb_refusal", return_value=""), \
+             mock.patch.object(win, "wireless_ready", return_value=True), \
+             mock.patch.object(win, "toast") as toast:
+            win._test_cut_response(None, "cut", samples, ("auto", (1, 2)))
+        cutter.run.assert_called_once_with(samples.steps, wait_done=True)
+        self.assertEqual(toast.call_args.args[0], "Test cut sent: 12 bytes")
 
     def test_software_offset_warning_and_clear(self):
         win = self.make_window()
