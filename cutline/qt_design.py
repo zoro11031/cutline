@@ -318,6 +318,12 @@ class CommandStrip(QFrame):
         # selection only stacks the strip, pushing every panel down, when even that cannot fit.
         return self.document.sizeHint().width() + self.options.minimumSizeHint().width() <= width
 
+    def settle(self):
+        """Update the options' size hints now. Qt does it a level at a time as events arrive, and until it is
+        done a control hidden a moment ago still takes room, so the strip could stack for a moment."""
+        for layout in reversed(self.options.findChildren(QLayout)):   # inner layouts first
+            layout.activate()
+
     def heightForWidth(self, width):
         first, second = self.document.sizeHint(), self.options.sizeHint()
         if self.side_by_side(width):
@@ -2586,6 +2592,7 @@ class Design(QWidget):
                 self.context_lock_ratio.setEnabled(self.lock_ratio.isEnabled())
                 self.context_lock_ratio.setChecked(self.lock_ratio.isChecked())
         self.context_text.setVisible(tool == "Type")
+        self.commands.settle()
         if tool != "Type":
             return
         with QSignalBlocker(self.context_font), QSignalBlocker(self.context_text_size), QSignalBlocker(
