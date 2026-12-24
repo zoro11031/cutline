@@ -1024,8 +1024,9 @@ class Window(QMainWindow):
                 passes_layout = self.blade[key].parentWidget().layout()
                 if isinstance(passes_layout, QHBoxLayout):
                     passes_layout.insertStretch(0, 1)
-        self.depth_sliders = []
-        self.add_depth_slider(self.blade["depth"].slider)
+        self.depth_fields = []
+        self.add_depth_field(self.blade["depth"])
+        QApplication.instance().focusChanged.connect(self.settle_stage_depths)
         self.range_warning = styled_label("", "warning")
         self.range_warning.setWordWrap(True)
         self.range_warning.hide()
@@ -2739,7 +2740,7 @@ class Window(QMainWindow):
                                           slider=True, special_text=BLADE_VALUE_TEXT.get(key, ""))
                     field.setAccessibleName(f"Cut Settings {name} {label}")
                     self.guide_fields[name][key] = field
-            self.add_depth_slider(self.guide_fields[name]["depth"].slider)
+            self.add_depth_field(self.guide_fields[name]["depth"])
             form.addRow(header)
             form.addRow(body)
             form.setRowVisible(body, False)
@@ -2900,13 +2901,24 @@ class Window(QMainWindow):
             if collapsible:
                 self.stage_list_layout.addWidget(make_toggle())
 
-    def add_depth_slider(self, slider):
-        """Stages keep the depth a drag ends on, not one it passes through."""
-        self.depth_sliders.append(slider)
-        slider.sliderReleased.connect(self.rebuild)
+    def add_depth_field(self, field):
+        self.depth_fields.append(field)
+        field.slider.sliderReleased.connect(self.rebuild)
 
     def depth_held(self):
-        return any(slider.isSliderDown() for slider in self.depth_sliders)
+        return any(field.slider.isSliderDown() for field in self.depth_fields)
+
+    def depth_in_use(self):
+        """Whether Blade depth is being set: its slider is held, or it has the focus."""
+        return self.depth_held() or any(
+            field.window().focusWidget() in (field, field.slider) for field in self.depth_fields)
+
+    def settle_stage_depths(self, *_focus):
+        """Stages with no depth follow Blade depth while it is being set, and keep the one it is left at."""
+        if self.pass_stages and not self.loading and not self.depth_in_use():
+            values = self.blade_values()
+            if values["depth"] is not None:
+                self.pass_stages = values["pass_stages"]
 
     def update_staged_passes(self):
         # A material test uses the A/B controls and its own batch count.
@@ -2914,9 +2926,9 @@ class Window(QMainWindow):
         stages = self._effective_stages() if staged else ()
         varying_depth = actions.stage_has_varying_depth(stages) if staged else False
         for key in QUICK_NUMBERS:
-            # The depth row is never hidden from under the mouse: it goes when its slider is let go.
+            # The depth row is never hidden while it is in use.
             visible = not self.tuning and (
-                not staged or (key == "depth" and (not varying_depth or self.depth_held())))
+                not staged or (key == "depth" and (not varying_depth or self.depth_in_use())))
             _show_row(self.cut_form, self.blade[key], visible)
         self.cut_form.setRowVisible(self.staged_passes_btn, not self.tuning and not staged)
         self.cut_form.setRowVisible(self.staged_passes_panel, staged)
@@ -2934,10 +2946,7 @@ class Window(QMainWindow):
         self.restore_holder()
         self.update_enabled_fields()
         self.correct_detected_depth()
-        depth = self.blade["depth"]
-        if (self.pass_stages and not self.depth_held() and depth.isEnabled() and depth.value() >= 0
-                and self.blade["blade_diameter_mm"].value() > 0):
-            self.pass_stages = graphtec.stage_depths(self.pass_stages, depth.value())
+        self.settle_stage_depths()
         self.job = None
         problems = []
         title = "Layout checked"

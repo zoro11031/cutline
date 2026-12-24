@@ -5072,8 +5072,28 @@ class TestDesignWorkspace(unittest.TestCase):
         win.open_material_guide()
         self.addCleanup(win.close_material_guide)
         adjustment = win.guide_fields["A"]["depth"].get_adjustment()
-        drag(next(s for s in win.depth_sliders if s.get_adjustment() == adjustment), 0, 1, 5)
+        drag(next(s for _field, s in win.depth_controls if s.get_adjustment() == adjustment), 0, 1, 5)
         self.assertEqual([s.depth for s in win._effective_stages()], [5, 5])
+
+    def test_stepping_depth_gives_unset_stages_the_depth_it_is_left_at(self):
+        win = self.make_window()
+        win.present()
+        stage = gui.graphtec.PassStage
+        depths = lambda: [g.settings.depth for g in win.job.action_groups]
+        for control in (win.r_depth, win.send_sliders["depth"]):
+            with self.subTest(control=type(control).__name__):
+                win.r_preset.grab_focus()
+                win.r_depth.set_value(-1)
+                win._apply_staged_passes((stage(8, 12, None, 1), stage(25, 12, None, 1)))
+                control.grab_focus()
+                for value in (0, 1, 2):
+                    win.r_depth.set_value(value)
+                    self.assertEqual(depths(), [value, value])
+                    self.assertTrue(win.send_rows["depth"].get_visible())
+                win.r_preset.grab_focus()
+                win.r_depth.set_value(4)
+                self.assertEqual(depths(), [2, 4], "left once, a later change is the last stage's")
+                self.assertFalse(win.send_rows["depth"].get_visible())
 
     def test_the_material_test_compares_two_settings_and_hides_pass_counts(self):
         win = self.make_window()

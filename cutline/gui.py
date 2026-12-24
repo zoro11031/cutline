@@ -1441,7 +1441,7 @@ class Window(Adw.ApplicationWindow):
         self._machine_cal = None
         self._machine_cal_connection = None
         self._machine_readings_connection = None   # the cutter the distance fields were typed for
-        self.depth_sliders = []
+        self.depth_controls = []        # (the number, its slider)
         self._bundle_locked = False
         self._job_locked = False
         self._job_control_states = {}
@@ -2462,7 +2462,7 @@ class Window(Adw.ApplicationWindow):
                 row, precision, slider = self._slider_row(field, title, low, high, low if low > 0 else -1,
                                                           lambda *_a, name=name: self.change_guide_slot(name))
                 if field == "depth":
-                    self.add_depth_slider(slider)
+                    self.add_depth_control(precision, slider)
                 header.add_row(row)
                 self.guide_fields[name][field] = precision
             group.add(header)
@@ -3132,13 +3132,14 @@ class Window(Adw.ApplicationWindow):
             if field == "passes":
                 slider.set_visible(False)
             elif field == "depth":
-                self.add_depth_slider(slider)
+                self.add_depth_control(precision, slider)
         self.range_warning = Gtk.Label(xalign=0, wrap=True, css_classes=["warning", "caption"],
                                        margin_top=4, margin_bottom=6, margin_start=12, margin_end=12)
         self.range_warning_row = Adw.PreferencesRow(child=self.range_warning, activatable=False,
                                                     selectable=False, visible=False)
         group.add(self.range_warning_row)
         self.pass_stages = ()
+        self.connect("notify::focus-widget", lambda *_: self.settle_stage_depths())
         self._stage_rows_key = None
         self._stages_expanded = False
         self.stage_row_buttons = []
@@ -3563,8 +3564,7 @@ class Window(Adw.ApplicationWindow):
         self.r_holder.set_sensitive(device.two_tools)
         self.r_depth.set_sensitive(device.autoblade and (not device.two_tools or self.r_holder.get_value() == 1)
                                    and not self.tool_selection.manual_depth)
-        if self.pass_stages and not self._depth_held() and self._sends_blade_depth():
-            self.pass_stages = graphtec.stage_depths(self.pass_stages, self.r_depth.get_value_as_int())
+        self.settle_stage_depths()
         self._update_staged_passes_ui()
         self.r_acceleration.set_sensitive(device.detects_tools)
         self.r_lift.set_sensitive(device.cameo3_on)
@@ -3729,14 +3729,24 @@ class Window(Adw.ApplicationWindow):
             if collapsible:
                 self.stage_list_box.append(make_toggle())
 
-    def add_depth_slider(self, slider):
-        """Stages keep the depth a drag ends on, not one it passes through."""
-        self.depth_sliders.append(slider)
+    def add_depth_control(self, field, slider):
+        self.depth_controls.append((field, slider))
         slider.connect("state-flags-changed", self._on_depth_slider_state)
 
     def _depth_held(self):
         # GTK marks a widget active while the mouse button is down on it.
-        return any(slider.get_state_flags() & Gtk.StateFlags.ACTIVE for slider in self.depth_sliders)
+        return any(slider.get_state_flags() & Gtk.StateFlags.ACTIVE for _field, slider in self.depth_controls)
+
+    def _depth_in_use(self):
+        """Whether Blade depth is being set: its slider is held, or it has the focus."""
+        focus = self.get_focus()
+        return self._depth_held() or (focus is not None and any(
+            focus == widget or focus.is_ancestor(widget) for pair in self.depth_controls for widget in pair))
+
+    def settle_stage_depths(self):
+        """Stages with no depth follow Blade depth while it is being set, and keep the one it is left at."""
+        if self.pass_stages and not self._depth_in_use() and self._sends_blade_depth():
+            self.pass_stages = graphtec.stage_depths(self.pass_stages, int(self.r_depth.get_value()))
 
     def _on_depth_slider_state(self, _slider, previous):
         if previous & Gtk.StateFlags.ACTIVE and not self._depth_held():
@@ -3748,9 +3758,9 @@ class Window(Adw.ApplicationWindow):
         varying_depth = actions.stage_has_varying_depth(stages) if staged else False
         for field in ("force", "speed", "passes", "depth"):
             if field in self.send_rows:
-                # The depth row is never hidden from under the mouse: it goes when its slider is let go.
+                # The depth row is never hidden while it is in use.
                 visible = not self.tuning and (
-                    not staged or (field == "depth" and (not varying_depth or self._depth_held())))
+                    not staged or (field == "depth" and (not varying_depth or self._depth_in_use())))
                 self.send_rows[field].set_visible(visible)
         if hasattr(self, "r_staged_passes"):
             self.r_staged_passes.set_visible(not self.tuning and not staged)
@@ -3793,7 +3803,7 @@ class Window(Adw.ApplicationWindow):
 
     def _blade_options(self):
         acceleration = int(self.r_acceleration.get_value())
-        # Stages not yet given a depth (its slider is held) are cut at the one shown, not at the preset's.
+        # Stages not yet given a depth (it is still being set) are cut at the one shown, not at the preset's.
         stages = graphtec.stage_depths(
             self.pass_stages, int(self.r_depth.get_value()) if self._sends_blade_depth() else None)
         return dict(holder=int(self.r_holder.get_value()) if self.r_holder.get_sensitive() else 1,

@@ -2408,6 +2408,29 @@ worker, = set(threading.enumerate()) - before
         depth.setValue(6)
         self.assertEqual([g.settings.depth for g in window.job.action_groups], [2, 6])
 
+    def test_stepping_depth_gives_unset_stages_the_depth_it_is_left_at(self):
+        window = self.window
+        window.show()
+        window.activateWindow()
+        self.assertTrue(QTest.qWaitForWindowActive(window))
+        stage = qt_gui.graphtec.PassStage
+        manual = qt_gui.graphtec.CutSettings().with_stages((stage(8, 12, None, 1), stage(25, 12, None, 1)))
+        depth, elsewhere = window.blade["depth"], window.controls["preset"]
+        depths = lambda: [g.settings.depth for g in window.job.action_groups]
+        for control, key in ((depth, Qt.Key.Key_Up), (depth.slider, Qt.Key.Key_Right)):
+            with self.subTest(control=type(control).__name__):
+                elsewhere.setFocus()
+                window.set_blade_settings(manual)
+                control.setFocus()
+                for value in (0, 1, 2):
+                    QTest.keyClick(control, key)
+                    self.assertEqual(depths(), [value, value])
+                    self.assertTrue(depth.isVisibleTo(window))
+                elsewhere.setFocus()
+                depth.setValue(4)
+                self.assertEqual(depths(), [2, 4], "left once, a later change is the last stage's")
+                self.assertFalse(depth.isVisibleTo(window))
+
     def test_dragging_depth_gives_unset_stages_the_depth_it_ends_on(self):
         window = self.window
         stage = qt_gui.graphtec.PassStage

@@ -476,6 +476,8 @@ cut. Group 1 is cut first.
   blade depth for the stock and adjust force and speed first. Per-stage depth
   is sent only when the final stage sends an AutoBlade depth in holder 1.
   Manual depth applies to every stage.
+  Stages left on Manual follow **Blade depth** while you set it, and keep the
+  depth it has when you leave the control. Later changes edit the final stage.
 - **Blade depth** sets how far an AutoBlade's tip sticks out, from 1 to 10.
   **Manual** leaves the depth set by hand. It is turned off when holder 1
   holds another tool.
