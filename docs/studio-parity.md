@@ -40,7 +40,8 @@ Studio3 export still needs complete files checked in Studio.
 
 Document actions and tool options share a row when they fit and wrap at compact widths.
 The canvas sits between the drawing rail and the independently collapsible
-Properties and Objects panels. Paper and mat grids have separate toggles. Both
+Properties and Objects panels. Section headings inside a panel fold their section
+away. Paper and mat grids have separate toggles. Both
 frontends support custom object names, locking, collapsible group rows, visibility,
 and drag reordering in the undo history, persisted in version 7 template projects.
 Both offer a nine-point transform origin, Shift/Alt drawing constraints, and the
