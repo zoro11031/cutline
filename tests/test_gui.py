@@ -2334,6 +2334,57 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertFalse(win.r_register.get_active(), 'nothing is printed to scan for')
         self.assertFalse(win.job.registration)
 
+    def test_copies_on_several_sheets_wait_for_each_one_to_be_loaded(self):
+        from contextlib import nullcontext
+        from cutline import cutters, matrix_copy, transport
+        win = self.make_window()
+        project = editor_model.Project(215.9, 279.4, (editor_model.Shape('Rectangle', 20, 20, 30, 40),))
+        win.set_artwork(project.artwork('Cut'), 'part.svg')
+        dialog = win.open_matrix_copy()
+        self.assertFalse(dialog.show_sheet.get_visible())
+        dialog.several.set_active(True)
+        dialog.total.set_value(10)   # 2 x 2 on a sheet
+        self.assertEqual(dialog.show_sheet.get_model().get_n_items(), 3)
+        self.assertEqual(len(dialog.preview.scene.paths), 4)
+        dialog.show_sheet.set_selected(2)
+        self.assertEqual(len(dialog.preview.scene.paths), 2)
+        dialog.apply_button.emit('clicked')
+        self.assertTrue(win.copy_sheet.get_visible())
+        self.assertEqual((win.copy_sheet.get_selected(), len(win.job.paths)), (0, 4), 'starts at the first')
+        win.copy_sheet.set_selected(2)
+        self.assertEqual(len(win.job.paths), 2)
+        win.copy_sheet.set_selected(0)
+        sent, errors = [], []
+
+        def cut(_link, steps, **_options):
+            if errors:
+                raise errors.pop()
+            sent.append(steps)
+
+        def answer():
+            win._cut_response(None, 'cut', win.job, win._connection())
+            self.run_until(lambda: not win._sending)
+            self.run_until(lambda: not gui.GLib.MainContext.default().pending())
+
+        with mock.patch.object(cutters, 'open_link', return_value=nullcontext(None)), \
+             mock.patch.object(cutters, 'usb_refusal', return_value=''), \
+             mock.patch.object(win, 'wireless_ready', return_value=True), \
+             mock.patch.object(transport, 'run_when_ready', side_effect=cut), \
+             mock.patch.object(win, 'on_cut') as ask:
+            answer()
+            self.assertEqual((len(sent), win.job.copies.sheet, ask.call_count), (1, 2, 1), 'asked, and nothing sent yet')
+            errors.append(transport.CutCanceled('Cut canceled.'))
+            answer()
+            self.assertEqual((len(sent), win.job.copies.sheet, ask.call_count), (1, 2, 1), 'still to be cut')
+            answer()
+            answer()
+            self.assertEqual((len(sent), win.job.copies.sheet, ask.call_count), (3, 1, 2), 'the last asks for nothing')
+            win.set_matrix_copy(matrix_copy.Options(2, 2))
+            win.rebuild()
+            self.assertFalse(win.copy_sheet.get_visible())
+            answer()
+            self.assertEqual((len(sent), ask.call_count), (4, 2))
+
     def test_open_recent_and_save_selection(self):
         win = self.make_window()
         win.on_edit_template()

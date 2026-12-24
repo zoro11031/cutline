@@ -197,13 +197,13 @@ def capture_all():
         _save(app, dialog, "tile-design.png")
         dialog.close()
 
-        # 10. Matrix Copy: a gift tag repeated across a Letter sheet.
+        # 10. Matrix Copy: gift tags spread over several Letter sheets.
         from cutline import matrix_copy
         from cutline.qt_matrix_copy import MatrixCopyDialog
         tag = editor_model.Project(215.9, 279.4, (
             editor_model.Shape("Rounded rectangle", 10, 10, 45, 70, radius=6),
             editor_model.Shape("Ellipse", 29.5, 16, 6, 6))).artwork(editor_model.ALL_ACTIONS)
-        dialog = MatrixCopyDialog(tag, (215.9, 279.4), win, options=matrix_copy.Options(fill=True))
+        dialog = MatrixCopyDialog(tag, (215.9, 279.4), win, options=matrix_copy.Options(fill=True, total=40))
         dialog.show()
         _save(app, dialog, "matrix-copy.png")
         dialog.close()
