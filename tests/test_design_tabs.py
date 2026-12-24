@@ -3,13 +3,14 @@ closed without asking, and Send only ever cuts the design in the open tab.
 
 The same checks run on both frontends. No cutter is reached: the link is a stand-in."""
 
+import contextlib
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 from unittest import mock
 
-from cutline import cutters, editor_model, open_designs, send_sections
+from cutline import editor_model, open_designs, send_sections
 from cutline.editor_model import Layer, Project, Shape
 
 try:
@@ -18,6 +19,12 @@ try:
     import tests.test_qt_frontend as qt_base
 except ImportError:
     qt_gui = None
+
+try:
+    from cutline import gui
+    import tests.test_gui as gtk_base
+except (ImportError, ValueError):
+    gui = None
 
 
 def page(*shapes, **values):
@@ -186,6 +193,13 @@ class TabChecks:
         self.answer("discard", then="discard")
         self.assertTrue(self.close_window())
 
+    def test_a_line_still_being_drawn_counts_as_unsaved(self):
+        self.two()
+        self.draw_points([(10, 10), (60, 10), (60, 50)])
+        self.answer("cancel")
+        self.assertFalse(self.close_window())
+        self.assertEqual((self.asked, len(self.design.project.shapes)), (1, 2))
+
     def test_send_cuts_the_design_in_the_open_tab(self):
         self.two()
         self.send()
@@ -329,6 +343,9 @@ class QtTabTests(TabChecks, unittest.TestCase):
     def zoom(self):
         return self.design.canvas.transform().m11()
 
+    def draw_points(self, points):
+        self.design.canvas.polygon[:] = points
+
     def undo(self):
         self.design.undo()
 
@@ -442,6 +459,177 @@ class QtTabTests(TabChecks, unittest.TestCase):
         tabs.tabCloseRequested.emit(0)
         self.assertEqual((self.names(), self.tab_labels()), (["square.svg"], ["square.svg"]))
         self.assertFalse(tabs.isVisibleTo(self.design), "one design has its name in the header")
+
+
+@unittest.skipUnless(gui is not None, "GTK and PyGObject are required")
+class GtkTabTests(TabChecks, unittest.TestCase):
+    def setUp(self):
+        gtk_base.TestDesignWorkspace.setUp(self)     # its own settings folder
+        self.window = gtk_base.TestDesignWorkspace.make_window(self)
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+        self.window.on_edit_template(blank=True)
+        self.design = self.window.design
+        self.asked = 0
+
+    def commit(self, shapes, selection):
+        self.design.commit(shapes, selection)
+
+    def select(self, indices):
+        self.design.set_selection(indices)
+
+    def selection(self):
+        return self.design.selected_indices()
+
+    def zoom_in(self):
+        self.design.canvas.zoom_by(1.25)
+
+    def zoom(self):
+        return self.design.canvas.zoom
+
+    def draw_points(self, points):
+        self.design.polygon[:] = points
+
+    def undo(self):
+        self.design.change_history(self.design.history.undo)
+
+    def copy(self):
+        self.design.menu_actions.lookup_action("copy").activate(None)
+
+    def paste(self):
+        self.design.menu_actions.lookup_action("paste").activate(None)
+
+    def tab_labels(self):
+        view = self.design.tab_view
+        return [view.get_nth_page(at).get_title() for at in range(view.get_n_pages())]
+
+    def save_as(self, path):
+        self.design.write_design(path, None)
+
+    def answer(self, choice, path=None, then=None):
+        self.asked = 0
+        answers = [name for name in (choice, then) if name]
+
+        def present(alert, _parent):
+            self.asked += 1
+            alert.emit("response", answers.pop(0))
+
+        for patch in (mock.patch.object(gui.Adw.AlertDialog, "present", present),
+                      mock.patch.object(self.design, "file_dialog", side_effect=lambda _t, chosen, **_k: chosen(path))):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def close_window(self, quit_cut=False):
+        window = self.window
+        asked = gui.Adw.AlertDialog.present
+        with mock.patch.object(window, "close") as close:
+            if quit_cut:
+                alerts = []
+                with mock.patch.object(gui.Adw.AlertDialog, "present", lambda alert, _parent: alerts.append(alert)):
+                    self.assertTrue(window.confirm_window_close())
+                self.assertIs(gui.Adw.AlertDialog.present, asked)
+                alerts[0].emit("response", "quit")
+                return close.called
+            return not window.confirm_window_close() or close.called
+
+    def artwork(self):
+        return self.window.imported
+
+    def send(self):
+        self.window.send_from_design()
+
+    def back_to_design(self):
+        self.window.on_edit_template()
+
+    def show_design_view(self):
+        self.window.workspaces.set_visible_child(self.design.view)
+
+    def design_shown(self):
+        return self.window.workspaces.get_visible_child() is self.design.view
+
+    def refusal(self):
+        return gui.sheet_refusal(self.window)
+
+    def use_cut_file(self, project):
+        self.window.set_artwork(project.artwork("Cut"), "part.svg", kind=gui.sources.CUT_FILE)
+
+    def hold_bundle(self, path):
+        self.window.pdf_bundle, self.window.pdf_path = mock.Mock(rows=[{}]), path
+        self.addCleanup(setattr, self.window, "pdf_bundle", None)
+
+    def handoff(self):
+        with mock.patch.object(self.window, "review_design") as review, mock.patch.object(self.window, "leave_design"):
+            self.window.send_from_design()
+        return ("apply" if review.called else "keep",)
+
+    def start_cut(self, before=lambda: None, expect=True, force=False):
+        """Press Send to Cutter and Cut. Returns what lets the cut finish, which returns what was sent."""
+        window, cutter, alerts = self.window, mock.MagicMock(can_read=False), []
+        window._checking_status = False
+        cutter.__enter__.return_value = cutter
+        connection = ("auto", (1, 2), None)
+        patches = [mock.patch.object(window, "wireless_ready", return_value=True),
+                   mock.patch.object(window, "_connection", return_value=connection),
+                   mock.patch.object(gui.cutters, "usb_refusal", return_value=""),
+                   mock.patch.object(gui.Adw.AlertDialog, "present", lambda alert, _parent: alerts.append(alert)),
+                   mock.patch.object(gui.threading, "Thread")]
+        if force:
+            patches.append(mock.patch.object(gui, "sheet_refusal", return_value=""))
+        with contextlib.ExitStack() as stack:
+            thread = [stack.enter_context(patch) for patch in patches][4]
+            window.on_cut()
+            if alerts:
+                before()
+                alerts[0].emit("response", "cut")
+
+        def finish():
+            with mock.patch.object(gui.cutters, "open_link", return_value=cutter), \
+                    mock.patch.object(window, "_idle", side_effect=lambda call, *args: call(*args)):
+                if thread.called:
+                    thread.call_args.kwargs["target"]()
+            return [call.args[0] for call in cutter.run.call_args_list]
+
+        self.assertEqual(thread.called, expect)
+        return finish if expect else finish()
+
+    def test_tabs_are_clicked_moved_and_closed(self):
+        self.two()
+        view = self.design.tab_view
+        view.set_selected_page(view.get_nth_page(0))
+        self.assertIs(self.design.document, self.square)
+        view.reorder_last(view.get_nth_page(0))
+        self.assertEqual(self.names(), ["circle.svg", "square.svg"])
+        self.assertIs(self.design.document, self.square)
+        view.close_page(view.get_nth_page(0))
+        self.assertEqual((self.names(), self.tab_labels()), (["square.svg"], ["square.svg"]))
+        self.edit()
+        self.answer("cancel")
+        view.close_page(view.get_nth_page(0))
+        self.assertEqual((self.asked, self.names(), view.get_n_pages()), (1, ["square.svg"], 1))
+
+    def test_a_file_dialog_answers_the_design_it_was_opened_from(self):
+        self.two()
+        target = self.folder / "circle.scc-template"
+
+        class Chooser:
+            def __init__(self, **_values):
+                pass
+
+            def save(self, _parent, _cancel, finish):
+                Chooser.finish = lambda: finish(self, None)
+
+            def save_finish(self, _result):
+                return gui.Gio.File.new_for_path(str(target))
+
+            set_initial_name = set_initial_folder = set_filters = lambda *_: None
+
+        with mock.patch.object(gui.Gtk, "FileDialog", Chooser):
+            self.design.save_as(None)
+            self.design.show_design(self.square)
+            Chooser.finish()
+        self.assertEqual(editor_model.load_project(target), CIRCLE)
+        self.assertEqual((self.circle.path, self.square.path), (target, None))
 
 
 if __name__ == "__main__":

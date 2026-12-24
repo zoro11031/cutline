@@ -45,6 +45,7 @@ from . import (actions, bluetooth, bundle, config, confirmation, corner_test, de
 
 _log = debug_log.get_logger("gtk")
 from . import calibration as machine_calibration  # noqa: E402
+from . import open_designs  # noqa: E402
 from . import send_sections  # noqa: E402
 from . import ui_tokens  # noqa: E402
 from . import gtk_release  # noqa: E402
@@ -318,14 +319,15 @@ def sheet_request_current(current, returned):
 
 
 def design_review_pending(window):
-    reviewed = getattr(window, "reviewed_design", None)
-    return reviewed is not None and window.design is not None and window.design.project != reviewed
+    """Why Design must be reviewed before Send's job is cut, or "": it has unsent edits, or shows another design."""
+    return open_designs.pending_reason(getattr(window, "design", None), getattr(window, "reviewed_design", None),
+                                       getattr(window, "reviewed_document", None))
 
 
 def sheet_refusal(window):
     """Why Design or Printed Sheet must be reviewed before sending, or ""."""
-    if design_review_pending(window):
-        return send_sections.DESIGN_PENDING
+    if reason := design_review_pending(window):
+        return reason
     pdf_state = getattr(window, "pdf_check_state", sheet_mod.RegistrationDecision.NONE)
     if getattr(window, "pdf_bundle", None) and not getattr(window, "bundle_checked", False):
         return send_sections.bundle_refusal(row_error=False, has_artwork=True, check_state=pdf_state)
@@ -1275,6 +1277,8 @@ class Window(Adw.ApplicationWindow):
         self.design = None
         self.exported_design = None  # (bundle path, design project) from Design's last Print & Cut export
         self.reviewed_design = self.design_origin = None
+        # The Design tabs that Send's job, Send's own artwork, and that export were taken from or seen with.
+        self.reviewed_document = self.origin_document = self.exported_document = None
         self._close_confirmed = False
         self._building = False
         self._sending = False
@@ -3861,6 +3865,7 @@ class Window(Adw.ApplicationWindow):
         paths as a new design."""
         if self.source_kind == sources.DESIGN and self.design is not None:
             self.on_edit_template()
+            self.show_open_design(self.reviewed_document)
         else:
             self.on_edit_template(replace_design=True)
 
@@ -3974,6 +3979,7 @@ class Window(Adw.ApplicationWindow):
             # The bundle is this design's own export: go back to the design.
             # Send says to export again if it changes.
             self.workspaces.set_visible_child_name('design')
+            self.show_open_design(self.exported_document)
             return
         if self.pdf_bundle:
             dialog = Adw.AlertDialog(
@@ -4018,29 +4024,34 @@ class Window(Adw.ApplicationWindow):
             project = packaged   # the design inside a .2mf, with its layers, not its cut paths
         device = self.job.device
 
-        def open_document():
-            if self.design is not None:
-                self.design.replace_document(project)
-                self.design.cutter = device
-                self.design.menu_actions.lookup_action('holder-2').set_enabled(device.two_tools)
-            else:
-                self.design = DesignWorkspace(self, project, self.send_from_design, self.review_design, cutter=device)
-                self.workspaces.add_named(self.design.view, 'design')
-            self.forget_sent_design()
-            self.workspaces.set_visible_child(self.design.view)
-            if problem := editor_model.unsaveable(project):   # a cut file's page may be longer than a design's
-                self.design.show_message(f"This design cannot be saved. {problem}", level="warning")
-
-        if self.design is None:
-            open_document()
+        if self.design is not None:
+            self.design.open_document(project)
+            self.design.cutter = device
+            self.design.menu_actions.lookup_action('holder-2').set_enabled(device.two_tools)
         else:
-            self.design.confirm_discard(open_document)
+            self.design = DesignWorkspace(self, project, self.send_from_design, self.review_design, cutter=device)
+            self.design.on_tab_chosen = self.forget_design_origin
+            self.design.document.placeholder = not (blank or self.imported or self.template_shapes)
+            self.workspaces.add_named(self.design.view, 'design')
+        self.forget_sent_design()
+        self.workspaces.set_visible_child(self.design.view)
+        if problem := editor_model.unsaveable(project):   # a cut file's page may be longer than a design's
+            self.design.show_message(f"This design cannot be saved. {problem}", level="warning")
 
     def send_from_design(self, *_args):
         """Hand off the current design or explain why it cannot be sent."""
-        from .editor_model import send_handoff, sticker_send_refusal
+        from .editor_model import sticker_send_refusal
 
-        verdict, detail = send_handoff(self.design.project, self.design_origin, self.reviewed_design)
+        verdict, detail = open_designs.handoff(
+            self.design, origin=self.design_origin, origin_document=self.origin_document,
+            sent=self.reviewed_design, sent_document=self.reviewed_document,
+            exported=self.held_export(), exported_document=self.exported_document)
+        if self._sending or self._job_locked:
+            # A running job keeps its artwork, and its Pause and Cancel buttons are in Send.
+            self.leave_design()
+            if verdict != "keep":
+                self.toast("Wait for the cutter to finish, then send the design again.")
+            return
         if verdict == "invalid":
             self.design.show_message(detail, level='warning')
             return
@@ -4061,8 +4072,20 @@ class Window(Adw.ApplicationWindow):
     def forget_sent_design(self):
         """Send has artwork of its own now: the design as it stands counts as
         seen, so only later edits replace that artwork."""
-        self.reviewed_design = None
-        self.design_origin = self.design.project if getattr(self, "design", None) is not None else None
+        self.reviewed_design = self.reviewed_document = None
+        design = getattr(self, "design", None)
+        self.design_origin = design.project if design is not None else None
+        self.origin_document = design.document if design is not None else None
+
+    def forget_design_origin(self):
+        """The person went to another open design: going to Send from it sends it, edited or not."""
+        self.design_origin = self.origin_document = None
+        self.update_send_actions()
+
+    def show_open_design(self, document):
+        """Go to a design's tab, if it is still open."""
+        if document is not None and document in self.design.designs:
+            self.design.show_design(document)
 
     def leave_design(self, *_args):
         self.workspaces.set_visible_child_name('tools')
@@ -4080,7 +4103,7 @@ class Window(Adw.ApplicationWindow):
             self.design = None
             self.update_send_actions()
 
-        self.design.confirm_discard(discard)
+        self.design.confirm_close(discard)
 
     def _idle(self, callback, *args):
         """GLib.idle_add for the window's own callbacks, most of them a worker thread's report. A
@@ -4139,27 +4162,37 @@ class Window(Adw.ApplicationWindow):
             dialog.set_default_response("keep")
             dialog.set_close_response("keep")
 
+            def quit_now():
+                if self.cut_control is not None:
+                    try:
+                        self.cut_control.cancel()
+                    except Exception:  # noqa: BLE001 - quitting anyway
+                        pass
+                self._close_confirmed = True
+                self.close()
+
             def answered(_dialog, response):
                 if response == "quit":
-                    if self.cut_control is not None:
-                        try:
-                            self.cut_control.cancel()
-                        except Exception:  # noqa: BLE001 - quitting anyway
-                            pass
-                    self._close_confirmed = True
-                    self.close()
+                    if self.design is None:
+                        quit_now()
+                    else:
+                        self.design.settle_edits()
+                        self.design.confirm_close(quit_now)
 
             dialog.connect("response", answered)
             dialog.present(self)
             return True
-        if self._close_confirmed or self.design is None or not self.design.dirty:
+        if self._close_confirmed or self.design is None:
+            return False
+        self.design.settle_edits()
+        if not self.design.designs.unsaved():
             return False
 
         def discard():
             self._close_confirmed = True
             self.close()
 
-        self.design.confirm_discard(discard)
+        self.design.confirm_close(discard)
         return True
 
     def apply_project_page(self, project):
@@ -4197,11 +4230,9 @@ class Window(Adw.ApplicationWindow):
             self.apply_project_page(project)
         finally:
             self._suppress = False
-        design_path = getattr(self.design, 'project_path', None)
-        design_name = design_path.name if design_path else (getattr(self.design, 'source_name', None) or 'Untitled')
-        self.set_artwork(artwork, design_name, group_defaults, kind=sources.DESIGN,
+        self.set_artwork(artwork, self.design.document.name, group_defaults, kind=sources.DESIGN,
                          group_overrides=send_overrides(project, artwork))
-        self.reviewed_design = project
+        self.reviewed_design, self.reviewed_document = project, self.design.document
         self.leave_design()
         self.stack.set_visible_child_name("cut")
 
@@ -4516,12 +4547,19 @@ class Window(Adw.ApplicationWindow):
         self.measure_sheet()
         self.stack.set_visible_child_name("sheet")
 
-    def open_exported_bundle(self, path, project):
+    def held_export(self):
+        """The project of Design's last Print & Cut export while Send holds it, or None."""
+        path, project = self.exported_design or (None, None)
+        return project if self.pdf_bundle is not None and self.pdf_path == path else None
+
+    def open_exported_bundle(self, path, project, document=None):
         """Export Print & Cut from Design: open it in Printed Sheet straight
         away instead of a trip through the file manager. Returns whether it opened."""
         if self._job_locked or self._sending or not self.load_bundle_path(path):
             return False
         self.exported_design = (path, project)
+        # The design it was exported from, which may no longer be the one in the open tab.
+        self.exported_document = document or (self.design.document if self.design is not None else None)
         self.update_send_actions()
         return True
 
