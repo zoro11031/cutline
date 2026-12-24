@@ -1109,6 +1109,13 @@ class DesignWorkspace:
 
     def destroy_windows(self):
         """Destroy windows opened beside the main window so GTK releases them."""
+        if getattr(self, '_notice_timer_id', None) is not None:
+            GLib.source_remove(self._notice_timer_id)
+            self._notice_timer_id = None
+        if getattr(self, '_split_save_id', None) is not None:
+            GLib.source_remove(self._split_save_id)
+            self._split_save_id = None
+            self._persist_ui(properties_ratio=self._pending_split_ratio, sidebar_split_user=True)
         self.layer_details.destroy()
 
     def layer_options_window(self):
@@ -1615,6 +1622,9 @@ class DesignWorkspace:
             return
         index, spec = self.context_text_spec()
         if spec is None:
+            return
+        if self.refuse_locked((index,)):
+            self.select_shape()
             return
         family_index = self.text_font.get_selected()
         if family_index >= len(self.text_panel_families):
@@ -2754,6 +2764,8 @@ class DesignWorkspace:
 
     def text_to_path_dialog(self):
         """Studio's Text to Path: the selected text set on the selected line."""
+        if self.refuse_locked():
+            return
         dialog = Adw.AlertDialog(heading='Text to Path',
                                  body='Positive moves text above path; negative moves below.')
         options = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
@@ -2782,6 +2794,8 @@ class DesignWorkspace:
         dialog.present(self.parent)
 
     def release_text_path(self):
+        if self.refuse_locked():
+            return
         try:
             shapes, selected = design_text.release_path(self.project.shapes, self.selected_indices())
         except ValueError as error:
