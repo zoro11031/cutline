@@ -501,9 +501,17 @@ def _special_value(row, value, text):
             return True
         return False
 
+    def typed(spin):
+        # GTK reads its box again when the focus leaves, and would take the word for 0: text
+        # without a number changes nothing.
+        spin.set_update_policy(Gtk.SpinButtonUpdatePolicy.ALWAYS if any(map(str.isdigit, spin.get_text()))
+                               else Gtk.SpinButtonUpdatePolicy.IF_VALID)
+
     row.set_width_chars(max(row.get_width_chars(), len(text)))
+    row.connect("changed", typed)
     row.connect("output", display)
     display(row)
+    typed(row)
     return row
 
 
@@ -3140,7 +3148,7 @@ class Window(Adw.ApplicationWindow):
         group.add(self.range_warning_row)
         self.pass_stages = ()
         self.connect("notify::focus-widget", lambda *_: self.settle_stage_depths())
-        self._stage_rows_key = None
+        self._stage_rows_key = self._stage_rows_layout = None
         self._stages_expanded = False
         self.stage_row_buttons = []
         self.stage_toggle_button = None
@@ -3669,24 +3677,28 @@ class Window(Adw.ApplicationWindow):
         self._update_staged_passes_ui()
 
     def _make_stage_row(self, index: int, stage, *, show_depth: bool, divider: bool):
-        number, summary, passes_text = actions.format_stage_row(index + 1, stage, show_depth=show_depth)
         classes = ["stage-row", "has-divider"] if divider else ["stage-row"]
         btn = Gtk.Button(css_classes=classes)
         btn.set_tooltip_text(f"Edit Stage {index + 1}")
+        btn.connect("clicked", lambda _btn, i=index: self.open_staged_passes(focus=i))
+        row_box = Gtk.Box(spacing=8)
+        btn.labels = (Gtk.Label(xalign=0, width_chars=2, css_classes=["stage-index"]),
+                      Gtk.Label(xalign=0, hexpand=True, wrap=True),
+                      Gtk.Label(xalign=1, css_classes=["stage-passes"]))
+        for label in btn.labels:
+            row_box.append(label)
+        btn.set_child(row_box)
+        self._show_stage(btn, index, stage, show_depth=show_depth)
+        return btn
+
+    @staticmethod
+    def _show_stage(btn, index, stage, *, show_depth):
+        for label, text in zip(btn.labels, actions.format_stage_row(index + 1, stage, show_depth=show_depth)):
+            label.set_label(text)
         btn.update_property(
             [Gtk.AccessibleProperty.LABEL],
             [actions.format_stage_accessible_label(index + 1, stage, show_depth=show_depth)],
         )
-        btn.connect("clicked", lambda _btn, i=index: self.open_staged_passes(focus=i))
-        row_box = Gtk.Box(spacing=8)
-        index_label = Gtk.Label(label=number, xalign=0, width_chars=2, css_classes=["stage-index"])
-        summary_label = Gtk.Label(label=summary, xalign=0, hexpand=True, wrap=True)
-        passes_label = Gtk.Label(label=passes_text, xalign=1, css_classes=["stage-passes"])
-        row_box.append(index_label)
-        row_box.append(summary_label)
-        row_box.append(passes_label)
-        btn.set_child(row_box)
-        return btn
 
     def _populate_stage_rows(self, stages, *, show_depth: bool):
         if len(stages) <= actions.EXCESS_STAGE_THRESHOLD:
@@ -3696,11 +3708,19 @@ class Window(Adw.ApplicationWindow):
         if key == self._stage_rows_key:
             return
         self._stage_rows_key = key
+        visible, hidden_count = actions.visible_stage_entries(stages, expanded=self._stages_expanded)
+        layout = (tuple(index for index, _stage in visible), hidden_count, self._stages_expanded)
+        if layout == self._stage_rows_layout:
+            # The same rows with new values. A click on a row can be what sets a typed number, and
+            # GTK never returns from that click if its button is removed.
+            for btn, (index, stage) in zip(self.stage_row_buttons, visible):
+                self._show_stage(btn, index, stage, show_depth=show_depth)
+            return
+        self._stage_rows_layout = layout
         while (child := self.stage_list_box.get_first_child()) is not None:
             self.stage_list_box.remove(child)
         self.stage_row_buttons = []
         self.stage_toggle_button = None
-        visible, hidden_count = actions.visible_stage_entries(stages, expanded=self._stages_expanded)
 
         def make_toggle():
             label = Gtk.Label(label=actions.staged_passes_toggle_label(hidden_count), xalign=0, hexpand=True)

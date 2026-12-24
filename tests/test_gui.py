@@ -5075,6 +5075,34 @@ class TestDesignWorkspace(unittest.TestCase):
         drag(next(s for _field, s in win.depth_controls if s.get_adjustment() == adjustment), 0, 1, 5)
         self.assertEqual([s.depth for s in win._effective_stages()], [5, 5])
 
+    def test_leaving_a_value_box_that_shows_a_word_keeps_its_value(self):
+        # GTK reads the box again when the focus leaves it.
+        win = self.make_window()
+        for row, special in ((win.r_depth, -1), (win.r_acceleration, -1), (win.r_kerf, gui.KERF_FROM_BLADE)):
+            row.set_value(special)
+            word = row.get_text()
+            self.assertFalse(any(c.isdigit() for c in word), word)
+            row.update()
+            self.assertEqual((row.get_value(), row.get_text()), (special, word))
+            row.set_text("1")
+            row.update()
+            self.assertEqual(row.get_value(), 1)
+            row.set_text("999")
+            row.update()
+            self.assertEqual(row.get_value(), row.get_adjustment().get_upper(), "a number too high is still the highest")
+
+    def test_stage_rows_keep_their_buttons_when_a_value_changes(self):
+        # Removing the button under a click, as a typed depth did, left GTK in an endless loop.
+        win = self.make_window()
+        stage = gui.graphtec.PassStage
+        win.r_depth.set_value(3)
+        win._apply_staged_passes((stage(8, 12, 3, 1), stage(25, 12, 3, 1)))
+        before = list(win.stage_row_buttons)
+        win.r_depth.set_value(7)
+        self.assertEqual(win.stage_row_buttons, before)
+        self.assertIn("Depth 7", before[-1].labels[1].get_label())
+        self.assertIn("Depth 3", before[0].labels[1].get_label())
+
     def test_stepping_depth_gives_unset_stages_the_depth_it_is_left_at(self):
         win = self.make_window()
         win.present()
