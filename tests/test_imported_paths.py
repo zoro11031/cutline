@@ -2,7 +2,7 @@ import pathlib
 import tempfile
 import unittest
 
-from cutline import importer, job, verify
+from cutline import editor_model, importer, job, verify
 
 
 class TestImportedPaths(unittest.TestCase):
@@ -33,6 +33,15 @@ class TestImportedPaths(unittest.TestCase):
             altered, j.grid, j.marks, j.settings, j.device, expected_paths=j.paths)
         self.assertFalse(ok)
         self.assertIn("imported path geometry", {r.label for r in rows if not r.ok})
+
+    def test_a_cut_near_the_top_of_a_long_page_is_checked_and_accepted(self):
+        def build(offset):
+            shape = editor_model.Shape("Rectangle", 60, 60)
+            return job.build(imported=editor_model.Project(300, 1000, (shape,)).artwork(), offset_mm=offset,
+                             use_document_page=True, registration=False)
+
+        self.assertEqual(build((0, 0)).blocked, [])
+        self.assertIn("cuts inside the sheet", {r.label for r in build((-65, 0)).rows if not r.ok})
 
     def test_unregistered_import_checks_calibrated_sheet_bounds(self):
         valid = job.build(imported=self.design, registration=False, offset_mm=(0, 0))
