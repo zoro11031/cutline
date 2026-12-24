@@ -799,8 +799,8 @@ italic style, no letter nudges, vertical text, underline, weld, kerning off or
 turn since layout, and Cutline's own outline of it (Pango) lands within 0.1 mm of
 StencilCraft's stored outline (StencilCraft's example "Cut me" in DejaVu Sans
 36 pt: 0.07 mm; "Ab" in DejaVu Serif Bold 48 pt: 0.02 mm). Otherwise it stays an
-outline and the notes say why. Underlined Cutline text is
-written as its outline. Unchanged text is written back exactly. Text
+outline and the notes say why. Cutline text that is underlined
+or in mixed styles is written as its outline. Unchanged text is written back exactly. Text
 edited in Cutline is written as StencilCraft live text (string, font, size,
 spacing, alignment, and the anchor at the first line's baseline, computed from
 Cutline's layout: an edit of "Cut me" to "Cut you" kept the anchor at 15, 120 mm

@@ -621,6 +621,8 @@ GLOSSARY = (
         ("Text", (
             ("Text Style", (
                 ("Font", "Sets the typeface. Bold and Italic use that font's bold and italic styles."),
+                ("Selected letters", "Take a change of font, size, bold, italic, or underline on their own. "
+                                     "Edit the text and select the letters first."),
                 ("Underline", "Draws a line under the text. The line is joined to any letter it touches, so "
                               "they cut as one outline."),
                 ("Justification", "Aligns text left, center, or right."),

@@ -11,7 +11,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QEvent, QSignalBlocker, QPoint, QPointF, QRect, QRectF, QSize, Qt, Signal, QTimer
 from PySide6.QtGui import (QAction, QActionGroup, QBrush, QColor, QFont, QIcon, QImage, QKeySequence, QLinearGradient, QPainter, QPainterPath, QPen,
-                           QPixmap, QPolygonF, QTransform)
+                           QPixmap, QPolygonF, QSyntaxHighlighter, QTextCharFormat, QTransform)
 from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
                                QFileDialog, QFormLayout, QFrame, QGridLayout, QHBoxLayout, QInputDialog, QLabel, QLayout, QLineEdit, QListWidget,
                                QListWidgetItem, QMenu, QMessageBox, QPlainTextEdit, QScrollArea, QSizePolicy, QSpinBox, QSplitter,
@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QApplication,
 from . import (canvas_hud, config, design_text, design_tools, editor_model as model, geometry, graphtec, importer, new_design, path_edit, perforation, pixscan, presets, regmarks,
                transforms,
                sources, sticker_assets,
-               sticker_print, sticker_trace, twomf)
+               sticker_print, sticker_trace, text_runs, twomf)
 from .desktop_help import CONTROL_HELP, DESIGN_HELP, LAYER_HELP
 from .design_tools import (ALIGNMENT_ROWS, CLICK_PATH_TOOLS, COMMAND_ICONS, DRAWING_TOOLS, OBJECT_ICONS, PREVIEW_COLOR,
                            UNSENT_OUTLINE_COLOR, IMAGE_EFFECTS, TRANSFORM_FIELDS, TRANSFORM_ICONS, TURN_RIGHT, WORKSPACE_KEYS, WORKSPACE_TOOLS, contextual_hint,
@@ -462,24 +462,91 @@ class TextBox(QPlainTextEdit):
     dashed frame. Escape or a click elsewhere finishes it."""
 
     finished = Signal()
+    style_key = Signal(str)
 
-    def __init__(self, parent):
+    def __init__(self, parent, style_controls=()):
         super().__init__(parent)
+        self.style_controls = style_controls
+        self.highlighter = TextStyles(self.document())
         self.setAccessibleName("Text")
         self.setFrameShape(QFrame.Shape.NoFrame)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setStyleSheet("QPlainTextEdit { background: rgba(255, 255, 255, 232); color: #1b1f26; "
                            "border: 1px dashed #2e9b4f; border-radius: 2px; }")
 
+    @staticmethod
+    def style_for(event):
+        """The style Ctrl+B, Ctrl+I or Ctrl+U stands for, or None."""
+        return next((name for sequence, name in ((QKeySequence.StandardKey.Bold, "bold"),
+                                                 (QKeySequence.StandardKey.Italic, "italic"),
+                                                 (QKeySequence.StandardKey.Underline, "underline"))
+                     if event.matches(sequence)), None)
+
+    def event(self, event):
+        if event.type() == QEvent.Type.ShortcutOverride and self.style_for(event):
+            event.accept()  # while typing, Ctrl+I is Italic and not Import
+            return True
+        return super().event(event)
+
     def keyPressEvent(self, event):
         if event.key() == Qt.Key.Key_Escape:
             self.finished.emit()
-            return
-        super().keyPressEvent(event)
+        elif name := self.style_for(event):
+            self.style_key.emit(name)
+        else:
+            super().keyPressEvent(event)
 
     def focusOutEvent(self, event):
         super().focusOutEvent(event)
-        self.finished.emit()
+        if not self.keeps_open(QApplication.focusWidget()):
+            self.finished.emit()
+
+    def keeps_open(self, widget):
+        """Whether `widget` sets the style of the text, so that the box and its selected letters stay."""
+        while widget is not None and widget not in self.style_controls:
+            widget = widget.parentWidget()
+        return widget is not None
+
+    def letters(self):
+        """The selected letters as (start, end), or None. Qt counts in UTF-16 units."""
+        cursor, text = self.textCursor(), self.toPlainText()
+        if not cursor.hasSelection():
+            return None
+        return tuple(from_utf16(text, at) for at in (cursor.selectionStart(), cursor.selectionEnd()))
+
+    def caret(self):
+        return from_utf16(self.toPlainText(), self.textCursor().position())
+
+    def show_styles(self, spec):
+        """Draw each letter in its style, without touching the text or its undo history."""
+        with QSignalBlocker(self):
+            self.highlighter.spec = spec
+            self.highlighter.rehighlight()
+
+
+class TextStyles(QSyntaxHighlighter):
+    """The font, bold, italic and underline of each letter in the text box."""
+
+    spec = None
+
+    def highlightBlock(self, text):
+        if self.spec is None:
+            return
+        value, block = self.spec.value, self.currentBlock().position()
+        for start, end, (family, _, bold, italic, underline) in text_runs.sections(self.spec):
+            first, last = (len(value[:at].encode("utf-16-le")) // 2 - block for at in (start, end))
+            first, last = max(first, 0), min(last, len(text.encode("utf-16-le")) // 2)
+            if first < last:
+                shown = QTextCharFormat()
+                shown.setFontFamilies([family])
+                shown.setFontWeight(QFont.Weight.Bold if bold else QFont.Weight.Normal)
+                shown.setFontItalic(italic)
+                shown.setFontUnderline(underline)
+                self.setFormat(first, last - first, shown)
+
+
+def from_utf16(text, position):
+    return len(text.encode("utf-16-le")[:2 * position].decode("utf-16-le", "ignore"))
 
 
 @lru_cache(maxsize=8)
@@ -2823,6 +2890,11 @@ class Design(QWidget):
         self.line_spacing = form.number("Line spacing (%)", 100, 10, 500, 5, 0, self.apply_text_style)
         self.wrap_width = form.number("Box width (mm)", 0, 0, 1000, 5, 1, self.apply_text_style)
         self.wrap_width.setSpecialValueText("No wrap")
+        # Using one of these keeps the text box open, with the letters selected in it.
+        self.text_style_controls = (self.font_search, self.font_list, *self.text_style_buttons.values(),
+                                    self.text_align, self.text_size, self.char_spacing, self.line_spacing,
+                                    self.wrap_width)
+        QApplication.instance().focusChanged.connect(self.leave_text_controls)
 
         path = panel.form("Text to path")
         self.path_offset = path.number("Offset (mm)", 0, -100, 100, 0.5, 2, self.apply_text_style)
@@ -2855,7 +2927,8 @@ class Design(QWidget):
             path=base.path if base else (), path_offset=self.path_offset.value(), path_start=self.path_start.value(),
             underline=self.text_style_buttons["underline"].isChecked())
 
-    def show_text_settings(self, spec):
+    def show_text_settings(self, spec, span=None):
+        spec = text_runs.shown(spec, span)
         prev, self.loading = self.loading, True
         matches = self.font_list.findItems(spec.family, Qt.MatchFlag.MatchExactly)
         if matches:
@@ -2877,7 +2950,9 @@ class Design(QWidget):
         if self.loading:
             return
         if self.text_box is not None:
-            self.preview_text()
+            self.preview_text(restyle=True)
+            if QApplication.focusWidget() in self.text_style_buttons.values():
+                self.text_box.setFocus()
             return
         selection = self.selection()
         if len(selection) != 1 or not self.project.shapes[selection[0]].text:
@@ -2888,8 +2963,8 @@ class Design(QWidget):
             self.show_text_settings(old.text)
             return
         try:
-            updated = design_text.shape(replace(self.text_settings(old.text.value, old.text), value=old.text.value),
-                                        old.x, old.y, old)
+            wanted = self.text_settings(old.text.value, old.text)
+            updated = design_text.shape(text_runs.restyled(old.text, wanted), old.x, old.y, old)
         except ValueError as error:
             self.message(str(error))
             return
@@ -2907,25 +2982,46 @@ class Design(QWidget):
             at = (original.x, original.y)
         if at is None:
             at = (self.project.width / 3, self.project.height / 3)
-        self.text_session = {"index": index, "at": at, "base": shapes}
-        box = TextBox(self.canvas.viewport())
+        spec = original.text if original is not None and original.text else self.text_settings("")
+        self.text_session = {"index": index, "at": at, "base": shapes, "spec": spec}
+        box = TextBox(self.canvas.viewport(), self.text_style_controls)
         corner = self.canvas.mapFromScene(QPointF(*at))
         box.move(corner.x(), corner.y() - 4)
         box.resize(260, 64)
         box.setPlainText(original.text.value if original is not None and original.text else "")
         box.textChanged.connect(self.preview_text)
         box.finished.connect(self.finish_text)
+        box.selectionChanged.connect(self.show_letter_style)
+        box.style_key.connect(lambda name: self.text_style_buttons[name].click())
         self.text_box = box
         box.show()
         box.setFocus()
         box.moveCursor(box.textCursor().MoveOperation.End)
+        box.show_styles(spec)
         self.dock.open("text")
 
-    def preview_text(self):
+    def leave_text_controls(self, _old, new):
+        """Focus going from the text style controls to anything but the text box finishes the text."""
+        box = self.text_box
+        if box is not None and new is not None and new is not box and not box.keeps_open(new):
+            self.finish_text()
+
+    def show_letter_style(self):
+        if self.text_session is not None and self.text_box is not None:
+            spec = self.text_session["spec"]
+            if spec.value == self.text_box.toPlainText():
+                self.show_text_settings(spec, self.text_box.letters())
+
+    def preview_text(self, restyle=False):
         session = self.text_session
         if session is None or self.text_box is None:
             return
         value = self.text_box.toPlainText()
+        spec = text_runs.retyped(session["spec"], value, self.text_box.caret())
+        if restyle:
+            spec = text_runs.restyled(spec, self.text_settings(value, spec), self.text_box.letters())
+        session["spec"] = spec
+        self.text_box.show_styles(spec)
         base, index = session["base"], session["index"]
         if not value.strip():
             self.canvas.draft = base[:index] + base[index + 1:] if index is not None else base
@@ -2933,7 +3029,6 @@ class Design(QWidget):
             return
         original = base[index] if index is not None else None
         try:
-            spec = self.text_settings(value, original.text if original is not None else None)
             shape = design_text.shape(spec, *session["at"], original)
         except ValueError as error:
             self.message(str(error))
