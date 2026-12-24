@@ -1,12 +1,16 @@
 """Editable cutter shapes and versioned template projects in millimeters."""
 
+import array
+import ctypes
 from dataclasses import asdict, dataclass, replace
+import itertools
 import json
 import math
 import re
+import struct
 import zlib
 
-from . import actions, files, geometry, graphtec, importer, perforation, regmarks, template, toolpath, vector_regions
+from . import _native, actions, files, geometry, graphtec, importer, perforation, regmarks, template, toolpath, vector_regions
 from .sticker_assets import Sticker
 from . import sketch
 
@@ -84,6 +88,68 @@ def valid_text(spec):
                 isinstance(p, tuple) and len(p) == 2 and all(_number(v) for v in p) for p in spec.path))))
 
 
+# The modes of cutline_editor_outline: page points, points in the shape's 0..1 frame, and an ellipse.
+_PAGE, _FRAME, _ELLIPSE = 0, 1, 2
+_NATIVE_STATUS = {
+    1: "a required pointer was null",
+    2: "the geometry is invalid or not finite",
+    3: "the geometry is too large",
+    4: "the native library hit an internal error",
+}
+_UINT_PTR = "Q" if array.array("Q").itemsize == ctypes.sizeof(ctypes.c_size_t) else "L"
+_FRAME_PARAMS = struct.Struct("10d")  # x, y, width, height, then the turn (see Shape._params)
+# Turning or measuring this few points is quicker here than through the library.
+_FEW_TURNED, _FEW_STRAIGHT = 12, 24
+_bound_lib = None
+
+
+def _native_editor():
+    global _bound_lib
+    lib = _native.require()
+    if lib is _bound_lib:
+        return lib
+    try:
+        pointer, size, real, flag = ctypes.c_void_p, ctypes.c_size_t, ctypes.c_double, ctypes.c_int32
+        lib.cutline_editor_outline.argtypes = [flag, pointer, size, pointer, size, pointer, flag,
+                                               pointer, flag, pointer, size, pointer]
+        lib.cutline_editor_outline.restype = ctypes.c_int64
+        lib.cutline_editor_hit.argtypes = [pointer, pointer, size, size, flag, real, real, real]
+        lib.cutline_editor_hit.restype = ctypes.c_int64
+        lib.cutline_editor_touched.argtypes = [pointer, pointer, size, size, flag, real, real, real, real]
+        lib.cutline_editor_touched.restype = ctypes.c_int64
+    except AttributeError:
+        raise _native.NativeMissing(_native.MISSING_MESSAGE) from None
+    _bound_lib = lib
+    return lib
+
+
+def _checked(result):
+    if result < 0:
+        _native.raise_status("The shape geometry", -result, _NATIVE_STATUS)
+    return result
+
+
+def _address(buffer):
+    return None if buffer is None else buffer.buffer_info()[0]
+
+
+def _pack(points):
+    values = tuple(itertools.chain.from_iterable(points))
+    if len(values) != 2 * len(points):
+        raise ValueError("Each point must be a 2D (x, y) pair.")
+    # Much quicker than array.array("d", values).
+    return array.array("d", struct.pack(f"{len(values)}d", *values))
+
+
+def _offsets(rings):
+    return array.array(_UINT_PTR, itertools.accumulate(map(len, rings), initial=0))
+
+
+def _pairs(flat):
+    values = iter(flat.tolist())
+    return tuple(zip(values, values))
+
+
 @dataclass(frozen=True)
 class Shape:
     kind: str
@@ -138,32 +204,98 @@ class Shape:
         if cached is None:
             if self.kind not in MULTI_CONTOUR_KINDS:
                 cached = (self.path(),)
+            elif (self.rotation or self.flip_x or self.flip_y) and sum(map(len, self.contours)) > _FEW_TURNED:
+                flat, offsets = self._outline()
+                points = _pairs(flat)
+                cached = tuple(self._labeled(points[a:b], True) for a, b in zip(offsets, offsets[1:]))
             else:
                 cached = tuple(self._cut_path(tuple((self.x + x * self.width, self.y + y * self.height)
-                                                    for x, y in ring), closed=True) for ring in self.contours)
+                                                    for x, y in ring), True) for ring in self.contours)
             object.__setattr__(self, "_paths", cached)
         return cached
 
     def path(self):
         if self.kind in MULTI_CONTOUR_KINDS:
             raise ValueError("Use paths() to retrieve every contour of a compound object.")
+        closed = self.closed if self.kind == "Path" else self.kind != "Line"
+        turned = self.rotation or self.flip_x or self.flip_y
+        if self.kind == "Ellipse" or (self.kind == "Path" and (
+                self.handles or (turned and len(self.points) > _FEW_TURNED))):
+            return self._labeled(_pairs(self._outline()[0]), closed)
+        if self.kind == "Path":  # straight, and unturned or short
+            return self._cut_path(tuple((self.x + p[0] * self.width, self.y + p[1] * self.height)
+                                        for p in self.points), closed)
         rect = geometry.Rect(self.x, self.y, self.width, self.height)
-        if self.kind == "Path":
-            points = self._flattened_points()
-        elif self.kind == "Line":
+        if self.kind == "Line":
             points = ((rect.x, rect.y), (rect.x2, rect.y2))
-        elif self.kind == "Ellipse":
-            rx, ry = rect.w / 2, rect.h / 2
-            max_radius = max(rx, ry)
-            count = 4 * template._arc_segments(max_radius)
-            angles = (2 * math.pi * i / count for i in range(count))
-            points = tuple((rect.x + rx * (1 + math.cos(a)),
-                            rect.y + ry * (1 + math.sin(a))) for a in angles)
         else:
             radius = self.radius if self.kind == "Rounded rectangle" else 0
             points = template.rounded_rect_points(rect, radius)
-        closed = self.closed if self.kind == "Path" else self.kind != "Line"
         return self._cut_path(points, closed)
+
+    def _floats(self):
+        """Whether every coordinate of the outline is a float, as the library returns them."""
+        return bool(self.kind == "Ellipse" or self.rotation or self.flip_x or self.flip_y
+                    or (float in (type(self.x), type(self.width)) and float in (type(self.y), type(self.height))))
+
+    def _local(self):
+        """The library's input: (mode, points, offsets, handles, point count, ring count). None of it
+        depends on the shape's position, so move() hands it to the shape it makes."""
+        cached = self.__dict__.get("_input")
+        if cached is None:
+            flat = offsets = handles = None
+            rings = 0
+            if self.kind == "Ellipse":
+                count = 4 * template._arc_segments(max(self.width / 2, self.height / 2))
+                return _ELLIPSE, None, None, None, count, 0  # depends on the size only, and is cheap
+            if self.kind == "Path":
+                count = len(self.points)
+                flat = _pack(self.points)
+                if self.handles:
+                    # A point without a handle stands for its own handles.
+                    ends = []
+                    for i, p in enumerate(self.points):
+                        entry = self.handles[i]
+                        ends += (entry[0], entry[1]) if entry else (p, p)
+                    handles = _pack(ends)
+            else:
+                flat = _pack(tuple(itertools.chain.from_iterable(self.contours)))
+                offsets = _offsets(self.contours)
+                count, rings = len(flat) // 2, len(self.contours)
+            cached = _FRAME, flat, offsets, handles, count, rings
+            object.__setattr__(self, "_input", cached)
+        return cached
+
+    def _params(self):
+        """The frame, and the turn and flip as (center x, center y, cos * flip x, sin * flip y,
+        sin * flip x, cos * flip y); and whether there is a turn or flip."""
+        if not (self.rotation or self.flip_x or self.flip_y):
+            return _FRAME_PARAMS.pack(self.x, self.y, self.width, self.height, 0, 0, 0, 0, 0, 0), False
+        r = math.radians(self.rotation)
+        c, s = math.cos(r), math.sin(r)
+        fx, fy = (-1 if self.flip_x else 1), (-1 if self.flip_y else 1)
+        return _FRAME_PARAMS.pack(self.x, self.y, self.width, self.height, self.x + self.width / 2,
+                                  self.y + self.height / 2, c * fx, s * fy, s * fx, c * fy), True
+
+    def _call(self, source, out, cap, extent):
+        mode, flat, offsets, handles, count, rings = source
+        params, turned = self._params()
+        return _checked(_native_editor().cutline_editor_outline(
+            mode, _address(flat), count, _address(offsets), rings, _address(handles), self.closed,
+            params, turned, _address(out), cap, extent))
+
+    def _outline(self):
+        """The outline from the library, flat: (x, y, x, y, ...) and each ring's first point."""
+        source = self._local()
+        _, _, offsets, handles, count, _ = source
+        extent = (ctypes.c_double * 4)()
+        if handles is not None:
+            # A segment gives at most 64 points. Long paths are counted first.
+            count = 1 + 64 * count if count <= 16 else self._call(source, None, 0, extent)
+        out = array.array("d", bytes(16 * count))
+        written = self._call(source, out, count, extent)
+        del out[2 * written:]
+        return out, offsets if offsets is not None else array.array(_UINT_PTR, (0, written))
 
     def local_point(self, point):
         """A page point in the shape's own unrotated, unflipped frame."""
@@ -176,30 +308,6 @@ class Shape:
         lx, ly = c * dx - s * dy, s * dx + c * dy
         fx, fy = (-1 if self.flip_x else 1), (-1 if self.flip_y else 1)
         return cx + fx * lx, cy + fy * ly
-
-    def _flattened_points(self):
-        """A Path's points on the page, with any curved segments flattened."""
-        place = lambda p: (self.x + p[0] * self.width, self.y + p[1] * self.height)  # noqa: E731
-        anchors = [place(p) for p in self.points]
-        if not self.handles:
-            return tuple(anchors)
-        count = len(anchors)
-        out = [anchors[0]]
-        segments = count if self.closed else count - 1
-        for i in range(segments):
-            j = (i + 1) % count
-            a, b = anchors[i], anchors[j]
-            first, second = self.handles[i], self.handles[j]
-            c1 = place(first[1]) if first else a
-            c2 = place(second[0]) if second else b
-            if c1 == a and c2 == b:
-                out.append(b)
-                continue
-            steps = max(8, min(64, round((math.dist(a, c1) + math.dist(c1, c2) + math.dist(c2, b)) / 0.4)))
-            out.extend(geometry.cubic_point(a, c1, c2, b, step / steps) for step in range(1, steps + 1))
-        if self.closed and len(out) > 1 and out[-1] == out[0]:
-            out.pop()
-        return tuple(out)
 
     def frame(self):
         """Transformed image frame in top-left, top-right, bottom-right, bottom-left order."""
@@ -216,9 +324,19 @@ class Shape:
         return lambda x, y: (cx + c * fx * (x - cx) - s * fy * (y - cy), cy + s * fx * (x - cx) + c * fy * (y - cy))
 
     def _cut_path(self, points, closed):
+        """The path of unturned page points, turned and flipped with the shape."""
         if self.rotation or self.flip_x or self.flip_y:
-            orient = self.orienter()
-            points = tuple(orient(x, y) for x, y in points)
+            if len(points) <= _FEW_TURNED:
+                orient = self.orienter()
+                points = tuple(orient(x, y) for x, y in points)
+            else:
+                out = array.array("d", bytes(16 * len(points)))
+                self._call((_PAGE, _pack(points), None, None, len(points), 0), out, len(points),
+                           (ctypes.c_double * 4)())
+                points = _pairs(out)
+        return self._labeled(points, closed)
+
+    def _labeled(self, points, closed):
         return template.CutPath(points, closed=closed,
                                 label=f"{self.kind}|{self.stroke}" if self.stroke else self.kind,
                                 fill=self.fill)
@@ -229,13 +347,52 @@ def _extent(shape):
     points. A shape never changes, so this is worked out once and kept."""
     cached = shape.__dict__.get("_extent", False)
     if cached is False:
-        xs, ys = [], []
-        for path in _selection_paths(shape):
-            for x, y in path.points:
-                xs.append(x)
-                ys.append(y)
-        cached = (min(xs), min(ys), max(xs), max(ys)) if xs else None
+        if _measured_natively(shape):
+            # Measured by the library without building the paths.
+            out = (ctypes.c_double * 4)()
+            cached = tuple(out) if shape._call(shape._local(), None, 0, out) else None
+        else:
+            xs, ys = [], []
+            for path in _selection_paths(shape):
+                for x, y in path.points:
+                    xs.append(x)
+                    ys.append(y)
+            cached = (min(xs), min(ys), max(xs), max(ys)) if xs else None
         object.__setattr__(shape, "_extent", cached)
+    return cached
+
+
+def _measured_natively(shape):
+    """Whether the library measures the shape sooner than its paths can be built and read."""
+    kind = shape.kind
+    if kind == "Ellipse":
+        return True
+    if shape.sticker or not (kind == "Path" or kind in MULTI_CONTOUR_KINDS) or not shape._floats():
+        return False
+    if shape.handles:
+        return True
+    count = len(shape.points) if kind == "Path" else sum(map(len, shape.contours))
+    return count > (_FEW_TURNED if shape.rotation or shape.flip_x or shape.flip_y else _FEW_STRAIGHT)
+
+
+def _packed(shape):
+    """The selection paths as the library reads them for hit() and touched():
+    (points, offsets, ring count, point count, closed). Kept, as the paths are."""
+    cached = shape.__dict__.get("_packed")
+    if cached is None:
+        if "_paths" not in shape.__dict__ and _measured_natively(shape):
+            flat, offsets = shape._outline()
+            closed = shape.closed if shape.kind == "Path" else True
+        else:
+            paths = _selection_paths(shape)
+            if len(paths) == 1:
+                flat, offsets = _pack(paths[0].points), array.array(_UINT_PTR, (0, len(paths[0].points)))
+            else:
+                flat = _pack(tuple(itertools.chain.from_iterable(path.points for path in paths)))
+                offsets = _offsets([path.points for path in paths])
+            closed = bool(paths) and paths[0].closed  # one shape's paths are all open or all closed
+        cached = flat, offsets, len(offsets) - 1, offsets[-1], closed
+        object.__setattr__(shape, "_packed", cached)
     return cached
 
 
@@ -257,18 +414,9 @@ def hit(shape, point, tolerance):
     if point[0] < box[0] - margin or point[0] > box[2] + margin \
             or point[1] < box[1] - margin or point[1] > box[3] + margin:
         return False
-    paths = _selection_paths(shape)
-    closed_edges = [edge for path in paths if path.closed for edge in toolpath._edges(path.points, True)]
-    if toolpath._inside(point, closed_edges):
-        return True
-    open_edges = [edge for path in paths if not path.closed for edge in toolpath._edges(path.points, False)]
-    for a, b in (*closed_edges, *open_edges):
-        dx, dy = b[0] - a[0], b[1] - a[1]
-        t = ((point[0] - a[0]) * dx + (point[1] - a[1]) * dy) / (dx*dx + dy*dy) if a != b else 0
-        t = max(0, min(1, t))
-        if math.dist(point, (a[0] + t*dx, a[1] + t*dy)) <= tolerance:
-            return True
-    return False
+    flat, offsets, rings, count, closed = _packed(shape)
+    return bool(_checked(_native_editor().cutline_editor_hit(
+        _address(flat), _address(offsets), rings, count, closed, point[0], point[1], tolerance)))
 
 
 def touched(shape, left, top, right, bottom):
@@ -276,30 +424,9 @@ def touched(shape, left, top, right, bottom):
     segment of it crosses the box. VectorCraft's rule, and its default. A box that holds the object
     whole touches it; a box drawn wholly inside a shape, reaching none of its outline, does not, and
     neither does one that only overlaps the empty corner of its bounds."""
-    for path in _selection_paths(shape):
-        points = tuple(path.points)
-        if any(left <= x <= right and top <= y <= bottom for x, y in points):
-            return True
-        if any(_meets_box(a, b, left, top, right, bottom) for a, b in toolpath._edges(points, path.closed)):
-            return True
-    return False
-
-
-def _meets_box(a, b, left, top, right, bottom):
-    """Liang-Barsky: is any part of the segment a-b inside the box?"""
-    dx, dy = b[0] - a[0], b[1] - a[1]
-    enter, leave = 0.0, 1.0
-    for step, room in ((-dx, a[0] - left), (dx, right - a[0]), (-dy, a[1] - top), (dy, bottom - a[1])):
-        if step == 0:
-            if room < 0:
-                return False
-        elif step < 0:
-            enter = max(enter, room / step)
-        else:
-            leave = min(leave, room / step)
-        if enter > leave:
-            return False
-    return True
+    flat, offsets, rings, count, closed = _packed(shape)
+    return bool(_checked(_native_editor().cutline_editor_touched(
+        _address(flat), _address(offsets), rings, count, closed, left, top, right, bottom)))
 
 
 def _selection_paths(shape):
@@ -314,27 +441,43 @@ def move(shapes, indices, dx, dy):
     dy = max(-SHAPE_LIMIT - min(s.y for s in selected), min(dy, SHAPE_LIMIT - max(s.y for s in selected)))
     # Clamped again: x + (limit - x) can round to just past the limit, which a saved project may not hold.
     clamp = lambda value: max(-SHAPE_LIMIT, min(SHAPE_LIMIT, value))  # noqa: E731
-    return tuple(replace(shape, x=clamp(shape.x + dx), y=clamp(shape.y + dy)) if i in indices else shape
+    return tuple(_at(shape, clamp(shape.x + dx), clamp(shape.y + dy)) if i in indices else shape
                  for i, shape in enumerate(shapes))
+
+
+def _at(shape, x, y):
+    """replace(shape, x=x, y=y), which is slow for thousands of shapes. The library's input does
+    not depend on position and is kept; everything worked out on the page is dropped."""
+    moved = object.__new__(type(shape))
+    state = moved.__dict__
+    state.update(shape.__dict__)
+    for name in ("_paths", "_extent", "_packed"):
+        state.pop(name, None)
+    state["x"], state["y"] = x, y
+    return moved
 
 
 def snap_move(shapes, indices, dx, dy, width, height, tolerance, guides=(), hidden=frozenset()):
     selection = bounds(shapes[i] for i in indices)
-    others = [bounds((shape,)) for i, shape in enumerate(shapes)  # per-shape extents are cached
+    others = [_extent(shape) for i, shape in enumerate(shapes)  # per-shape extents are cached
               if shape.visible and shape.layer.strip() not in hidden and i not in indices]
+    if None in others:
+        raise ValueError("not enough values to unpack (expected 2, got 0)")
     targets = ([0, width / 2, width], [0, height / 2, height])
     for orient, pos in guides:
         if orient == "v":
             targets[0].append(pos)
         elif orient == "h":
             targets[1].append(pos)
-    for box in others:
-        targets[0].extend((box.x, box.x + box.w / 2, box.x2))
-        targets[1].extend((box.y, box.y + box.h / 2, box.y2))
+    for x0, y0, x1, y1 in others:
+        w, h = x1 - x0, y1 - y0
+        targets[0].extend((x0, x0 + w / 2, x0 + w))
+        targets[1].extend((y0, y0 + h / 2, y0 + h))
     moves = []
     for axis, size, delta, candidates in zip(("x", "y"), ("w", "h"), (dx, dy), targets):
         start, length = getattr(selection, axis) + delta, getattr(selection, size)
-        shift = min((guide - (start + length * anchor) for guide in candidates for anchor in (0, 0.5, 1)), key=abs)
+        anchors = tuple(start + length * anchor for anchor in (0, 0.5, 1))
+        shift = min([guide - anchor for guide in candidates for anchor in anchors], key=abs)
         moves.append(delta + shift if abs(shift) <= tolerance else delta)
     return tuple(moves)
 

@@ -7,12 +7,57 @@ import random
 import unittest
 
 from cutline import studio3_derived as D
-from cutline.studio3_derived import (PICK_WEIGHT, START_WEIGHT, _area, _bbox, _outline, _q, _rev, cu)
+from cutline.geometry import cubic_point
+from cutline.studio3_derived import cu, f32
 
 from tests.test_studio3_derived import FIXTURES, SAMPLES, geometry
 
 
 GOLDEN = json.loads((FIXTURES.parents[1] / "golden" / "studio3" / "cut_order.json").read_text())
+
+
+PICK_WEIGHT, START_WEIGHT = 2.04, 1.79
+
+
+def _q(shapes):
+    pair = lambda h: None if h is None else (f32(h[0]), f32(h[1]))
+    return [[(bool(closed), [(f32(x), f32(y), pair(hi), pair(ho)) for x, y, hi, ho in vs]) for closed, vs in shape]
+            for shape in shapes]
+
+
+def _rev(vs):
+    """An open subpath walked from its other end: vertices reversed, handles swapped."""
+    return [(x, y, ho, hi) for x, y, hi, ho in reversed(vs)]
+
+
+def _area(vs):
+    n = len(vs)
+    return abs(sum(vs[i][0] * vs[(i + 1) % n][1] - vs[(i + 1) % n][0] * vs[i][1] for i in range(n))) / 2
+
+
+def _outline(closed, vs, steps=16):
+    pts = [(vs[0][0], vs[0][1])]
+    walk = vs + ([vs[0]] if closed else [])
+    for a, b in zip(walk, walk[1:]):
+        if a[3] is not None or b[2] is not None:
+            (ox, oy), (ix, iy) = a[3] or (0, 0), b[2] or (0, 0)
+            pts += [cubic_point(a[:2], (a[0] + ox, a[1] + oy), (b[0] + ix, b[1] + iy), b[:2], i / steps)
+                    for i in range(1, steps + 1)]
+        else:
+            pts.append((b[0], b[1]))
+    return pts
+
+
+def _bbox(pts):
+    xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+    return min(xs), min(ys), max(xs), max(ys)
+
+
+def cut_order(shapes):
+    """D.cut_order as (closed, vertices in the direction cut, start), the form the reference returns."""
+    subs = [sp for shape in _q(shapes) for sp in shape]
+    return [(True, subs[i][1], k) if subs[i][0] else (False, _rev(subs[i][1]) if k < 0 else subs[i][1], 0)
+            for i, k in D.cut_order(shapes)]
 
 
 def _inside(pt, poly, eps=1e-3):
@@ -164,11 +209,11 @@ class CutOrderMatchesReference(unittest.TestCase):
         for name in names:
             with self.subTest(name):
                 _, shapes = geometry((FIXTURES / (name + ".studio3")).read_bytes())
-                self.assertEqual(D.cut_order(shapes), reference_cut_order(shapes))
+                self.assertEqual(cut_order(shapes), reference_cut_order(shapes))
 
     def test_synthetic_design(self):
         shapes = synthetic_shapes(100)
-        order = D.cut_order(shapes)
+        order = cut_order(shapes)
         self.assertGreater(len(order), 100)
         self.assertEqual(order, reference_cut_order(shapes))
 
@@ -180,37 +225,35 @@ class CutOrderMatchesGolden(unittest.TestCase):
         for name in SAMPLES:
             with self.subTest(name):
                 _, shapes = geometry((FIXTURES / (name + ".studio3")).read_bytes())
-                self.assertEqual(encode(D.cut_order(shapes)), GOLDEN["fixture:" + name])
+                self.assertEqual(encode(cut_order(shapes)), GOLDEN["fixture:" + name])
 
     def test_synthetic_designs(self):
         for n, seed in ((100, 1), (300, 2)):
             with self.subTest(n=n):
-                self.assertEqual(encode(D.cut_order(synthetic_shapes(n, seed))), GOLDEN[f"synthetic:{n}:{seed}"])
+                self.assertEqual(encode(cut_order(synthetic_shapes(n, seed))), GOLDEN[f"synthetic:{n}:{seed}"])
 
 
-class NativeEncloses(unittest.TestCase):
-    def test_matches_the_python_inside_test(self):
+class Enclosure(unittest.TestCase):
+    def test_crossing_and_touching_polygons_match_the_reference(self):
         rng = random.Random(5)
         outlines = [[(rng.uniform(0, 30), rng.uniform(0, 30)) for _ in range(rng.randint(3, 9))] for _ in range(14)]
         outlines += [[(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)],
                      [(0.0, 5.0), (10.0005, 5.0), (5.0, 9.9995)],     # on and within eps of the boundary
                      [(2.0, 2.0), (4.0, 2.0), (4.0, 4.0)]]
-        pairs = [(i, j) for i in range(len(outlines)) for j in range(len(outlines)) if i != j]
-        want = [_encloses(outlines[i], outlines[j]) for i, j in pairs]
-        self.assertIn(True, want)
-        self.assertEqual(D._encloses(outlines, pairs), want)
+        shapes = [[_poly(points)] for points in outlines]
+        self.assertEqual(cut_order(shapes), reference_cut_order(shapes))
 
     def test_non_finite_point_raises_value_error(self):
         with self.assertRaises(ValueError):
-            D._encloses([[(0.0, 0.0), (1.0, 0.0), (1.0, 1.0)], [(float("nan"), 0.0), (0.5, 0.5)]], [(0, 1)])
+            D.cut_order([[_poly([(float("nan"), 0.0), (0.5, 0.5)])]])
 
 
 class NativeHypot(unittest.TestCase):
     def test_equals_math_hypot_bit_for_bit(self):
-        lib = D._native_order_lib()
+        lib = D.native_lib()
         rng = random.Random(7)
         pairs = [(rng.uniform(-400, 400), rng.uniform(-400, 400) * w)
-                 for w in (1.0, D.START_WEIGHT, D.PICK_WEIGHT) for _ in range(20000)]
+                 for w in (1.0, START_WEIGHT, PICK_WEIGHT) for _ in range(20000)]
         pairs += [(D.f32(rng.uniform(0, 300)) - D.f32(rng.uniform(0, 300)), 0.0) for _ in range(2000)]
         pairs += [(3.0, 4.0), (0.0, 0.0), (5e-324 * 1e300, 1e-5), (1.0, 1.0), (D.f32(0.1), -D.f32(0.1))]
         for a, b in pairs:

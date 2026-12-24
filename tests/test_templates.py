@@ -5,6 +5,7 @@ disagrees with its viewBox, or a DXF with no units, will import at some
 fraction of the right size and cut a sheet of slightly wrong cards.
 """
 
+import json
 import re
 import tempfile
 import unittest
@@ -102,6 +103,15 @@ class TestDxf(unittest.TestCase):
     def setUp(self):
         self.grid = geometry.scm_layout("Letter", "standard", False, 10.0)
         self.dxf = template.write_dxf(None, self.grid)
+
+    def test_imported_paths_match_golden_output(self):
+        fixture = pathlib.Path(__file__).parent / "fixtures" / "golden" / "dxf_write" / "paths.json"
+        case = json.loads(fixture.read_text())
+        paths = [template.CutPath(tuple(map(tuple, points)), closed)
+                 for closed, points in case["paths"]]
+        grid = job_mod.build().grid
+        self.assertEqual([grid.sheet_w_mm, grid.sheet_h_mm], case["sheet"])
+        self.assertEqual(template.write_dxf(None, grid, paths=paths), case["dxf"])
 
     def test_units_are_declared_as_millimeters(self):
         self.assertIn("$INSUNITS", self.dxf)

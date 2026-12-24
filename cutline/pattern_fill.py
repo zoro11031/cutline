@@ -1,4 +1,4 @@
-"""Pattern fill and wavy edge geometry in pure Python.
+"""Pattern fill and wavy edge geometry.
 
 Generates clipped hatch/cross-hatch scanlines inside even-odd contours and
 sinusoidal normal-displaced polylines along open or closed edges. All lengths
@@ -7,9 +7,15 @@ are in millimeters and angles in degrees.
 
 from __future__ import annotations
 
+import array
+import ctypes
 import dataclasses
+import itertools
 import math
+import sys
 from typing import Iterable, Sequence
+
+from . import _native
 
 Point = tuple[float, float]
 Segment = list[Point]
@@ -61,99 +67,27 @@ def _check_finite(value: float, name: str) -> float:
     return val
 
 
-def _bounds(polys: Sequence[Sequence[Point]]) -> tuple[float, float, float, float] | None:
-    x0 = math.inf
-    y0 = math.inf
-    x1 = -math.inf
-    y1 = -math.inf
-    any_pt = False
-    for poly in polys:
-        for x, y in poly:
-            any_pt = True
-            if x < x0:
-                x0 = x
-            if y < y0:
-                y0 = y
-            if x > x1:
-                x1 = x
-            if y > y1:
-                y1 = y
-    if not any_pt:
-        return None
-    return (x0, y0, x1, y1)
+# Status codes of cutline_core_hatch.
+_HATCH_STATUS = {
+    1: "a required pointer was null",
+    2: "the input was invalid",
+    3: "a size or count overflowed",
+    4: "the native library hit an internal error",
+}
 
 
-def _inside(polys: Sequence[Sequence[Point]], px: float, py: float) -> bool:
-    """Even-odd point-in-polygon test over a set of closed contours."""
-    odd = False
-    for poly in polys:
-        n = len(poly)
-        for i in range(n):
-            ax, ay = poly[i]
-            bx, by = poly[(i + 1) % n]
-            if (ay > py) != (by > py) and px < ax + (py - ay) / (by - ay) * (bx - ax):
-                odd = not odd
-    return odd
-
-
-def _crossings(
-    polys: Sequence[Sequence[Point]],
-    ax: float,
-    ay: float,
-    bx: float,
-    by: float,
-) -> list[float]:
-    dx = bx - ax
-    dy = by - ay
-    ts: list[float] = []
-    for poly in polys:
-        n = len(poly)
-        for i in range(n):
-            px, py = poly[i]
-            qx, qy = poly[(i + 1) % n]
-            ex = qx - px
-            ey = qy - py
-            den = dx * ey - dy * ex
-            if abs(den) < 1e-15:
-                continue
-            wx = px - ax
-            wy = py - ay
-            t = (wx * ey - wy * ex) / den
-            u = (wx * dy - wy * dx) / den
-            if 0.0 < t < 1.0 and 0.0 <= u < 1.0:
-                ts.append(t)
-    return ts
-
-
-def _clip_scanline(
-    polys: Sequence[Sequence[Point]],
-    x_start: float,
-    x_end: float,
-    y: float,
-) -> list[tuple[Point, Point]]:
-    ts = [0.0]
-    ts.extend(_crossings(polys, x_start, y, x_end, y))
-    ts.append(1.0)
-    ts.sort()
-
-    dx = x_end - x_start
-    segments: list[tuple[Point, Point]] = []
-    for i in range(len(ts) - 1):
-        t0 = ts[i]
-        t1 = ts[i + 1]
-        if t1 - t0 < 1e-12:
-            continue
-        t_mid = 0.5 * (t0 + t1)
-        mx = x_start + dx * t_mid
-        if _inside(polys, mx, y):
-            p0 = (x_start + dx * t0, y)
-            p1 = (x_start + dx * t1, y)
-            if segments and math.hypot(p0[0] - segments[-1][1][0], p0[1] - segments[-1][1][1]) <= 1e-9:
-                prev_start, _ = segments[-1]
-                segments[-1] = (prev_start, p1)
-            else:
-                segments.append((p0, p1))
-    return segments
+def _hatch_error(status: int, spacing: float) -> Exception:
+    if status == 5:
+        return ValueError(f"line_interval_mm {spacing} would need more than {MAX_ITEMS} lines")
+    if status == 6:
+        return ValueError("Contours are too detailed for this line_interval_mm")
+    if status == 7:
+        return ValueError(f"Hatch exceeded {MAX_ITEMS} segments")
+    if status == 8:
+        return ValueError("cannot convert float NaN to integer")
+    if status == 9:
+        return OverflowError("cannot convert float infinity to integer")
+    _native.raise_status("Hatching", status, _HATCH_STATUS)
 
 
 def _hatch_single_angle(
@@ -163,52 +97,38 @@ def _hatch_single_angle(
     bidirectional: bool,
     overscan_mm: float,
 ) -> list[Segment]:
-    rad = math.radians(angle_deg)
-    cos_a = math.cos(rad)
-    sin_a = math.sin(rad)
-
-    local: list[list[Point]] = [
-        [(x * cos_a + y * sin_a, -x * sin_a + y * cos_a) for x, y in poly]
-        for poly in polys
+    lib = _native.require()
+    hatch_fn = lib.cutline_core_hatch
+    hatch_fn.argtypes = [
+        ctypes.c_void_p, ctypes.c_size_t, ctypes.c_void_p, ctypes.c_size_t,
+        ctypes.c_double, ctypes.c_double, ctypes.c_double, ctypes.c_uint8, ctypes.c_double,
+        ctypes.c_size_t, ctypes.c_size_t,
+        ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(ctypes.c_size_t),
     ]
-    bbox = _bounds(local)
-    if bbox is None:
-        return []
-    x0, y0, x1, y1 = bbox
-    height = y1 - y0
-    if height <= 0.0 or x1 <= x0:
-        return []
+    hatch_fn.restype = ctypes.c_int32
 
-    rows = max(1, math.floor(height / spacing))
-    if rows > MAX_ITEMS:
-        raise ValueError(f"line_interval_mm {spacing} would need more than {MAX_ITEMS} lines")
-    edge_count = sum(len(p) for p in local)
-    if rows * edge_count > 50 * MAX_POINTS:
-        raise ValueError("Contours are too detailed for this line_interval_mm")
-
-    start_y = y0 + (height - (rows - 1) * spacing) / 2.0
-    out: list[Segment] = []
-
-    for k in range(rows):
-        y = start_y + k * spacing
-        pieces = _clip_scanline(local, x0 - 1.0, x1 + 1.0, y)
-        if overscan_mm > 0.0:
-            pieces = [
-                ((p0[0] - overscan_mm, p0[1]), (p1[0] + overscan_mm, p1[1]))
-                for p0, p1 in pieces
-            ]
-        if bidirectional and (k % 2 == 1):
-            pieces.reverse()
-            pieces = [(p1, p0) for p0, p1 in pieces]
-
-        for p0, p1 in pieces:
-            w0 = (p0[0] * cos_a - p0[1] * sin_a, p0[0] * sin_a + p0[1] * cos_a)
-            w1 = (p1[0] * cos_a - p1[1] * sin_a, p1[0] * sin_a + p1[1] * cos_a)
-            out.append([w0, w1])
-        if len(out) > MAX_ITEMS:
-            raise ValueError(f"Hatch exceeded {MAX_ITEMS} segments")
-
-    return out
+    coords = array.array("d", itertools.chain.from_iterable(itertools.chain.from_iterable(polys)))
+    counts = array.array("I", map(len, polys))
+    rad = math.radians(angle_deg)
+    out_ptr = ctypes.c_void_p()
+    out_len = ctypes.c_size_t()
+    status = hatch_fn(
+        coords.buffer_info()[0], len(coords) // 2,
+        counts.buffer_info()[0], len(counts),
+        spacing, math.cos(rad), math.sin(rad), bool(bidirectional), overscan_mm,
+        MAX_ITEMS, 50 * MAX_POINTS,
+        ctypes.byref(out_ptr), ctypes.byref(out_len),
+    )
+    if status != 0:
+        raise _hatch_error(status, spacing)
+    try:
+        values = array.array("d", ctypes.string_at(out_ptr.value, out_len.value))
+    finally:
+        lib.cutline_core_free_buffer(out_ptr, out_len)
+    if sys.byteorder == "big":
+        values.byteswap()
+    v = iter(values)
+    return [[(x0, y0), (x1, y1)] for x0, y0, x1, y1 in zip(v, v, v, v)]
 
 
 def hatch_contours(
