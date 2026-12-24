@@ -32,7 +32,7 @@ from .desktop_help import SCAN_OFFSET_HELP, SCAN_OFFSET_NAMES, SCAN_OFFSET_NOT_S
 from .desktop_help import START_SHIFT_HELP, START_SHIFT_NAMES, START_SHIFT_NOT_SAVED
 from .qt_canvas import PREVIEW_MODES, Preview, ToolPathBar, ZoomControls
 from .qt_controls import (AdaptiveActions, Form, Page, add_hint, SectionColumn, SettingsWheel, Tasks, ToastBanner,
-                          align_form_labels, apply_appearance, bar, button, describe, design_divider, dialog_footer, footer_bar_widget, set_choices,
+                          align_form_labels, apply_appearance, install_indicator_style, bar, button, describe, design_divider, dialog_footer, footer_bar_widget, set_choices,
                           styled_label, themed_icon, workspace_header, workspace_layout, workspace_style,
                           workspace_tools)
 
@@ -4561,6 +4561,7 @@ def main(argv=None):
     icon = _app_icon()
     if not icon.isNull():
         app.setWindowIcon(icon)
+    install_indicator_style(app)
     apply_appearance(app, config.theme(), config.text_size())
     window = Window()
     window.show()

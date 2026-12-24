@@ -695,6 +695,61 @@ worker, = set(threading.enumerate()) - before
                     window._wireless_done({endpoint: label}, None)
                 self.assertEqual(check.call_count, 1)
 
+    def indicator_contrast(self, widget, element):
+        """The strongest contrast with the panel along the indicator's outermost two
+        pixels (its edge), and inside them (its tick or dot)."""
+        from PySide6.QtWidgets import QStyle, QStyleOptionButton
+        from cutline import qt_controls
+        option = QStyleOptionButton()
+        widget.initStyleOption(option)
+        box = widget.style().subElementRect(element, option, widget)
+        image = widget.grab().toImage()
+        panel = image.pixelColor(widget.width() - 2, widget.height() - 2)
+        depth = {(x, y): min(x - box.left(), box.right() - x, y - box.top(), box.bottom() - y)
+                 for x in range(box.left(), box.right() + 1) for y in range(box.top(), box.bottom() + 1)}
+        ring = [point for point, inside in depth.items() if inside < 2]
+        middle = [point for point, inside in depth.items() if inside >= 3]
+        self.assertGreater(len(ring), 20, "the indicator was found")
+
+        def strongest(points):
+            return max(qt_controls._contrast(image.pixelColor(x, y), panel) for x, y in points)
+
+        return strongest(ring), strongest(middle)
+
+    def test_ticked_and_unticked_check_boxes_have_a_visible_edge_in_dark_and_light(self):
+        from PySide6.QtWidgets import QCheckBox, QStyle, QVBoxLayout, QWidget
+        from cutline import qt_controls
+
+        def restore(style=self.app.style().name()):
+            self.app.setStyle(style)
+            qt_controls.apply_appearance(self.app, "System", "Default")
+
+        self.addCleanup(restore)
+        self.app.setStyle("Fusion")
+        qt_controls.install_indicator_style(self.app)
+        for theme in ("Dark", "Light"):
+            qt_controls.apply_appearance(self.app, theme, "Default")
+            panel = QWidget()
+            self.addCleanup(panel.deleteLater)
+            panel.setObjectName("workspace")   # as the app's workspaces are styled
+            panel.setStyleSheet(qt_controls.workspace_style(self.app.palette()))
+            column = QVBoxLayout(panel)
+            boxes = {ticked: QCheckBox("Option") for ticked in (True, False)}
+            for ticked, box in boxes.items():
+                box.setChecked(ticked)
+                column.addWidget(box)
+            panel.show()
+            self.app.processEvents()
+            for ticked, box in boxes.items():
+                with self.subTest(theme=theme, ticked=ticked):
+                    edge, middle = self.indicator_contrast(box, QStyle.SubElement.SE_CheckBoxIndicator)
+                    self.assertGreaterEqual(edge, 3.0, "the box shows")
+                    if ticked:
+                        self.assertGreaterEqual(middle, 3.0, "the tick shows")
+                    else:
+                        self.assertLess(middle, 3.0, "an unticked box is empty")
+            panel.hide()
+
     def test_choosing_a_cutter_reads_its_status_and_pairs_an_unpaired_one(self):
         # As in Studio: selecting a cutter reads it, and pairs one the search found.
         window = self.window
