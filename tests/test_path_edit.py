@@ -265,10 +265,10 @@ class TestCompoundPaths(unittest.TestCase):
         shape, index = self.curved()
         project = model.Project(100, 100, (shape,))
         document = json.loads(json.dumps(model.project_document(project)))
-        self.assertEqual(document["version"], 19)
+        self.assertEqual(document["version"], 20)
         self.assertEqual(model.project_from_document(document), project)
         self.assertEqual(model.project_version(model.Project(100, 100, (self.shape,))), 9, "straight ones are as before")
-        for change in ({"version": 18}, {"objects": [{**document["objects"][0], "handles": [[]]}]}):
+        for change in ({"version": 19}, {"objects": [{**document["objects"][0], "handles": [[]]}]}):
             with self.assertRaises(ValueError):
                 model.project_from_document({**document, **change})
         released, _ = model.modify_selection((shape,), (0,), "Release Compound Path")

@@ -130,6 +130,9 @@ class Imported:
     # join, corner limit): a StencilCraft document's, when it says the kerf applies to
     # output. The paths are as drawn; Send takes this as its tool holders' kerf override.
     kerf: tuple[float, str, float] | None = None
+    # A design flipped left to right for embossing from the back (cutline/emboss.py). Printed marks
+    # would not match it, so it cannot be cut with registration.
+    mirrored: bool = False
 
     def colors(self) -> dict[str, int]:
         """Stroke colors present, and how many paths each has."""

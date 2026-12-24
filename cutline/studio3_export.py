@@ -268,6 +268,8 @@ def document(project, *, images=True):
         notes.append("Shadows and pattern or gradient fills are left out.")
     if any(shape.sketch for _, shape in chosen):
         notes.append("Sketch fills are left out. Only the outlines are saved.")
+    if project.mirrored:
+        notes.append("Mirror when sent is not saved. In Studio, choose Emboss in its Emboss panel.")
     if project.layers or any(shape.layer.strip() for _, shape in chosen):
         notes.append("Layers and their materials are not saved; a .2mf keeps them.")
     return data, notes

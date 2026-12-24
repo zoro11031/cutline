@@ -271,6 +271,20 @@ it crosses, so they cut as one outline.
   - **Place Single Stones** adds one stone where you click the page, and removes
     a stone you click. A click too close to another stone adds nothing. Escape,
     another tool or another panel stops it.
+- **Emboss…**: adds lines for an embossing tool, which presses the sheet into
+  a soft embossing mat. **Fill** is None (the outline alone), Lines,
+  Crosshatch, Concentric (the outline repeated inward) or Spiral.
+  **Score the edge first** scores the outline with the blade in Tool Holder 1,
+  then presses inside it with the tool in Tool Holder 2. Choose the
+  **Embossing tip** in the holder, 1 or 3 mm wide, and how many **Edge lines**
+  to press. A scored shape is grouped with its lines; otherwise the shape's
+  Action becomes None, so only the lines are pressed. In Send, set a light
+  score for Tool Holder 1, or the blade cuts through, and give the embossing
+  tool's holder a preset without a blade, such as **Pen, no blade**. Cutline
+  has no tested force for an embossing tool, so try it on scrap. **Mirror when
+  sent** flips the whole design left to right in Send: load the sheet face
+  down, and the design is raised on its front. A mirrored design cannot use
+  registration marks.
 - **Simplify** (Ctrl+J): removes points that do not change the shape much.
 - **Convert to Path**: turns a rectangle, ellipse or text into an editable
   path.

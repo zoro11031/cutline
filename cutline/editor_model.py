@@ -1061,6 +1061,14 @@ def preview_shapes(before, after):
                  if index >= len(before) or (shape is not before[index] and shape != before[index]))
 
 
+def preview_paths(shape):
+    """What the canvas draws for a previewed shape: its outline and the lines of its sketch fill."""
+    try:
+        return *shape.paths(), *sketch_lines(shape)
+    except ValueError:      # a fill too dense to draw, which is refused when it is applied
+        return shape.paths()
+
+
 SHADOW_DEFAULT = (1.5, 1.5, "#000000", 50)
 
 
@@ -1709,12 +1717,17 @@ class Project:
     # Document-level content of a foreign document Cutline has no field for,
     # kept as JSON text for saving back (see Shape.extra).
     extra: str = ""
+    # Send the page flipped left to right, to emboss from the back (cutline/emboss.py). Drawn as designed.
+    mirrored: bool = False
 
     def artwork(self, action="Cut"):
         drawing = artwork(self.shapes, self.width, self.height, action, self.layers, kerf=self.kerf)
         if self.registration is not None and not self.registration.card_maker_shape:
             # Send's mark settings cannot describe these marks, so the cut carries them.
             drawing = replace(drawing, sheet_marks=self.registration.on_page(self.width, self.height))
+        if self.mirrored:
+            from . import emboss
+            drawing = emboss.mirrored(drawing)
         return drawing
 
 
@@ -1848,8 +1861,10 @@ def project_version(project):
         version = 17
     if any(shape.text and shape.text.runs for shape in project.shapes):
         version = 18
-    if any(shape.kind == "Compound" and shape.handles for shape in project.shapes):
+    if project.mirrored:
         version = 19
+    if any(shape.kind == "Compound" and shape.handles for shape in project.shapes):
+        version = 20
     return version
 
 
@@ -1923,6 +1938,8 @@ def project_document(project):
             if key not in ("color", "cut_edge", "pause_after") or value} for layer in project.layers]
     if project.kerf is not None:
         document["kerf"] = asdict(project.kerf)
+    if project.mirrored:
+        document["mirrored"] = True
     if project.extra:
         document["extra"] = project.extra
     return document
@@ -2157,7 +2174,7 @@ def load_project(path, legacy_registration=None):
 
 def project_from_document(document, legacy_registration=None):
     """A project from its saved JSON, every field checked (a .2mf carries one)."""
-    if not isinstance(document, dict) or document.get("version") not in range(1, 20):
+    if not isinstance(document, dict) or document.get("version") not in range(1, 21):
         raise ValueError("Unsupported template project version.")
     page = document.get("page_mm")
     if not isinstance(page, list) or len(page) != 2 or not all(_number(v, 1) for v in page):
@@ -2269,7 +2286,7 @@ def project_from_document(document, legacy_registration=None):
                     spec = None
                 if shape.handles:
                     handles = _valid_handles(shape.handles, sum(map(len, rings)))
-                    valid = valid and handles is not None and document["version"] >= 19
+                    valid = valid and handles is not None and document["version"] >= 20
                     shape = replace(shape, handles=handles or ())
                 valid = valid and (valid_text(spec) if spec else shape.text is None)
                 shape = replace(shape, contours=rings, text=spec)
@@ -2300,7 +2317,11 @@ def project_from_document(document, legacy_registration=None):
     extra = document.get("extra", "")
     if extra and (document["version"] < 13 or not valid_extra(extra)):
         raise ValueError("Invalid embedded document data.")
-    return Project(*page, tuple(result), registration, mat, guides=guides, layers=layers, kerf=kerf, extra=extra)
+    mirrored = document.get("mirrored", False)
+    if type(mirrored) is not bool or (mirrored and document["version"] < 19):
+        raise ValueError("Invalid project mirror setting.")
+    return Project(*page, tuple(result), registration, mat, guides=guides, layers=layers, kerf=kerf,
+                   mirrored=mirrored, extra=extra)
 
 
 # Kept foreign data is bounded like the documents it came from.
