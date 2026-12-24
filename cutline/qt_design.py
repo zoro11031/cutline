@@ -3873,7 +3873,8 @@ class Design(QWidget):
         if key == "nesting":
             return transforms.nest_selection, (self.nest_area.currentData(), self.cut_area()), {
                 "padding": self.nest_padding.value(), "rotations": self.nest_rotations.currentData(),
-                "interlock": self.nest_interlock.isChecked()}
+                "interlock": self.nest_interlock.isChecked(),
+                "page": (self.project.width, self.project.height), "layers": self.project.layers}
         return self.replicate_call(self.replicate_method.currentData()) if key == "replicate" else None
 
     def replicate_call(self, method):

@@ -125,7 +125,7 @@ class TestNesting(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "border to nest them in"):
             transforms.nest_selection((piece, line), (1,), "selected", (0, 0, 1, 1))
         self.assertEqual(transforms.nest_report((1, 2), (3,)),
-                         "Nested 2 object(s); 1 did not fit and stayed where they were.")
+                         "Nested 2 object(s); 1 did not fit and was moved beside the page.")
 
 class TestModifyAndOffset(unittest.TestCase):
     pair = (model.Shape("Rectangle", 0, 0, 40, 40), model.Shape("Rectangle", 20, 20, 40, 40))

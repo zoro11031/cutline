@@ -13,7 +13,7 @@ import ctypes
 import math
 from dataclasses import replace
 
-from . import _native, editor_model as model, matrix_copy, nesting, path_edit, perforation, template
+from . import _native, editor_model as model, matrix_copy, nesting, path_edit, perforation, sketch_edge, template
 
 SIDES = ("left", "right", "above", "below")
 
@@ -300,53 +300,94 @@ def _native_nest_pack(lib, shapes, units, area, *, padding, rotations):
         if out_placed[u] else None for u in range(unit_count)])
 
 
-def _moved(shapes, units, places):
-    """`shapes` with each unit turned and moved to its (angle, x, y), as (shapes, placed, left out)."""
+def _moved(shapes, units, places, grounds=None):
+    """`shapes` with each unit turned and moved to its (angle, x, y), as (shapes, placed, left out).
+    `grounds` are the Parts that were packed, where they reach past the shapes' own bounds."""
     out = list(shapes)
     placed, left_out = [], []
-    for unit, place in zip(units, places):
+    for number, (unit, place) in enumerate(zip(units, places)):
         if place is None:
             left_out.extend(unit)
             continue
         angle, x, y = place
-        turned = model.rotate_selection(tuple(out[i] for i in unit), range(len(unit)), angle)
-        box = model.bounds(turned)
-        for i, shape in zip(unit, model.move(turned, range(len(turned)), x - box.x, y - box.y)):
+        center = None
+        if grounds:
+            angle, center, (dx, dy) = nesting.move(grounds[number], place)
+        turned = model.rotate_selection(tuple(out[i] for i in unit), range(len(unit)), angle, center=center)
+        if not grounds:
+            box = model.bounds(turned)
+            dx, dy = x - box.x, y - box.y
+        for i, shape in zip(unit, model.move(turned, range(len(turned)), dx, dy)):
             out[i] = shape
         placed.extend(unit)
     return tuple(out), tuple(sorted(placed)), tuple(sorted(left_out))
+
+
+def _reach(shape):
+    """How far a sketch edge can stray from the shape's outline."""
+    return sketch_edge.reach(shape.edge) if shape.edge and model.edgeable(shape) else 0
 
 
 def _part(shape):
     """The ground a shape takes on the material. Only a cut leaves a hole to use."""
     holes = (shape.action == "Cut" and not shape.sticker and model.outline_cut(shape)
              and perforation.pattern(shape.line_style) is None)
+    if reach := _reach(shape):
+        return nesting.Part((*((path.points, True) for path in shape.paths() if path.closed),
+                             *nesting.around(shape.paths(), reach)))
     return nesting.part(model._selection_paths(shape), holes)
 
 
-def nest(shapes, indices, area, *, padding=1.0, rotations=4, interlock=False, border=None):
+def nest(shapes, indices, area, *, padding=1.0, rotations=4, interlock=False, border=None, avoid=()):
     """Studio's Nesting: pack the selection into `area` (x, y, w, h), trying
     `rotations` evenly spaced turns of each object. Objects are packed by their
     bounding boxes, largest first, each at the lowest then leftmost place it
     fits. With `interlock` they are packed by their outlines, so small objects
     can sit in the gaps and holes of larger ones. `border` is a closed shape to
-    stay inside. Returns (shapes, placed indices, indices that did not fit)."""
+    stay inside, and `avoid` holds shapes to keep clear of. Returns
+    (shapes, placed indices, indices that did not fit)."""
     units = list(model.selected_units(shapes, indices).values())
     if not units:
         raise ValueError("Select the objects to nest.")
-    boxed = None
+    avoid = [shape for shape in avoid if _in_the_way(shape, area, padding)]
+    strays = [border] if border and _reach(border) else []   # its edge strays into the area too
+    plain = not (avoid or strays or any(_reach(shapes[i]) for unit in units for i in unit))
+    results = []
     if border is None or _fills_its_box(border):
-        boxed = _native_nest_pack(_native_nest(), shapes, units, area, padding=padding, rotations=rotations)
-        if not interlock:
-            return boxed
         border = None
+        if plain:
+            results.append(_native_nest_pack(_native_nest(), shapes, units, area, padding=padding, rotations=rotations))
     parts = [[part for part in (_part(shapes[i]) for i in unit) if part] for unit in units]
     if not all(parts):
         raise ValueError("Nesting failed: an object has no outline to place.")
-    fitted = _moved(shapes, units, nesting.pack(parts, area, padding=padding, rotations=rotations,
-                                                border=border and _part(border), boxes=not interlock))
     # Outlines take their rows in small steps, so boxes that fit exactly can beat them.
-    return boxed if boxed and _rank(boxed) < _rank(fitted) else fitted
+    for boxes in ((False,) if interlock else ()) + (() if results else (True,)):
+        fixed = [part for part in (_box_part(shape) if boxes else _part(shape) for shape in avoid) if part]
+        fixed.extend(nesting.Part(nesting.around(shape.paths(), _reach(shape))) for shape in strays)
+        results.append(_moved(shapes, units, nesting.pack(
+            parts, area, padding=padding, rotations=rotations, border=border and _part(border), fixed=fixed,
+            boxes=boxes), parts))
+    return min(results, key=_rank)
+
+
+def _in_the_way(shape, area, padding):
+    """Whether a shape's outline comes near what is nested in `area`. One that runs round the
+    whole area does not: the area's own edges keep everything clear of it."""
+    x, y, w, h = area
+    reach = _reach(shape)
+    inside, near = padding / 2 + 1e-6 - reach, padding + reach
+    if model.touched(shape, x + inside, y + inside, x + w - inside, y + h - inside):
+        return True
+    box = model.bounds((shape,))
+    around = box.x <= x and box.y <= y and box.x + box.w >= x + w and box.y + box.h >= y + h
+    return not around and model.touched(shape, x - near, y - near, x + w + near, y + h + near)
+
+
+def _box_part(shape):
+    box = model.bounds((shape,))
+    reach = _reach(shape)
+    x, y, right, bottom = box.x - reach, box.y - reach, box.x + box.w + reach, box.y + box.h + reach
+    return nesting.Part(((((x, y), (right, y), (right, bottom), (x, bottom)), True),))
 
 
 def _rank(result):
@@ -406,11 +447,18 @@ INTERLOCK_TIP = "Fits small shapes into the gaps and holes of larger ones."
 
 
 def nest_selection(shapes, selection, where, cut_area_box, *, padding=1.0, rotations=4,
-                   interlock=False):
+                   interlock=False, page=(0, 0), layers=()):
     """Studio's Nesting: the selection packed into the cut area, or into the
-    front-most selected closed shape when `where` is "selected".
+    front-most selected closed shape when `where` is "selected". Unselected
+    shapes that Send would cut are kept clear of. What does not fit goes beside
+    the `page` (width, height), unless nothing fits and nothing moves.
     Returns (shapes, placed, left over)."""
     selection = list(selection)
+    chosen = set(selection)
+    live = {id(shape) for shape in model.live_shapes(shapes, layers)}
+    avoid = [shape for i, shape in enumerate(shapes)
+             if i not in chosen and id(shape) in live and shape.visible and shape.action != "None"
+             and model._selection_paths(shape)]
     edge = None
     if where == "selected":
         def closed(shape):
@@ -426,9 +474,51 @@ def nest_selection(shapes, selection, where, cut_area_box, *, padding=1.0, rotat
         edge = shapes[border]
     else:
         area = cut_area_box
-    return nest(shapes, selection, area, padding=padding, rotations=rotations, interlock=interlock, border=edge)
+    out, placed, left = nest(shapes, selection, area, padding=padding, rotations=rotations, interlock=interlock,
+                             border=edge, avoid=avoid)
+    return (_set_aside(out, left, area, page, padding) if placed and left else out), placed, left
+
+
+ASIDE_MM = 5.0   # between the page and what did not fit on it
+
+
+def _set_aside(shapes, left, area, page, padding):
+    """`shapes` with the `left` ones moved off the page, clear of everything else."""
+    right, bottom = max(page[0], area[0] + area[2]), max(page[1], area[1] + area[3])
+    top_left = min(0, area[0]), min(0, area[1])
+    outside = set(left)
+    fixed = [part for part in (_box_part(shape) for i, shape in enumerate(shapes)
+                               if i not in outside and model._selection_paths(shape)) if part]
+    fixed.append(nesting.Part(((((top_left[0], top_left[1]), (right, top_left[1]), (right, bottom),
+                                 (top_left[0], bottom)), True),)))
+    limit = model.SHAPE_LIMIT
+    units = list(model.selected_units(shapes, left).values())
+    for x, y in ((right + ASIDE_MM, top_left[1]), (top_left[0], bottom + ASIDE_MM), (-limit, -limit)):
+        if not units or x >= limit or y >= limit:
+            continue
+        parts = [[_box_part(shapes[i]) for i in unit] for unit in units]
+        places = nesting.pack(parts, (x, y, limit - x, limit - y), padding=max(padding, 1.0), rotations=1,
+                              fixed=fixed, boxes=True)
+        shapes, _placed, _left = _moved(shapes, units, places, parts)
+        for unit, place in zip(units, places):
+            if place is not None:
+                box = nesting.bounds([_box_part(shapes[i]) for i in unit])
+                if math.dist(box[:2], place[1:]) > 1e-3:
+                    raise ValueError(NO_ROOM_ASIDE)
+                fixed.extend(_box_part(shapes[i]) for i in unit)
+        units = [unit for unit, place in zip(units, places) if place is None]
+    if units:
+        raise ValueError(NO_ROOM_ASIDE)
+    return shapes
+
+
+NO_ROOM_ASIDE = "The shapes that do not fit have no room beside the page. Select fewer shapes."
 
 
 def nest_report(placed, left):
-    return f"Nested {len(placed)} object(s)" + (f"; {len(left)} did not fit and stayed where they were."
-                                                if left else ".")
+    if not left:
+        return f"Nested {len(placed)} object(s)."
+    if not placed:
+        return f"{len(left)} object(s) did not fit. Nothing was moved."
+    return f"Nested {len(placed)} object(s); {len(left)} did not fit and {'was' if len(left) == 1 else 'were'} " \
+           "moved beside the page."

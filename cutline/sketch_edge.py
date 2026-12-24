@@ -53,6 +53,12 @@ def fields(kind):
     return not dotted, not dotted, dotted, dotted
 
 
+def reach(edge):
+    """The farthest a stroke or dot can be from the outline."""
+    kind, first, second = edge
+    return second if kind not in DOTTED else second / 2 + (first / 2 if kind == "stipple" else 0)
+
+
 def problem(spacing, size):
     """Why dots this large and this close cannot be drawn apart from each other, or ""."""
     return OVERLAP if size > spacing else ""

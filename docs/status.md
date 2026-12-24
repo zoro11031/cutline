@@ -116,7 +116,7 @@ bytes are checked, but no cutter has done them yet:
   their lines are 0.2 mm, under the 0.5 mm Cutline uses for printed marks, so
   do not register on them.
 - **Nest Job** and **Interlock shapes** (added 2026-12-24, never cut-tested):
-  about 30,000 random layouts were checked for overlaps, spacing, and the edge
+  about 35,000 random layouts were checked for overlaps, spacing, and the edge
   of the area with a separate geometry library. No nested sheet has been cut.
 - **Matrix Copy** (added 2026-12-24, never cut-tested): every copy is decoded
   and measured like any other path. No sheet of copies has been cut, and the
