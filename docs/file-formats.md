@@ -704,10 +704,10 @@ warning.
 | Cutline | StencilCraft |
 |---|---|
 | Page size | board |
-| Rectangles, lines, compound paths, text outlines, traced outlines | straight lines |
+| Rectangles, lines, straight compound paths, text outlines, traced outlines | straight lines |
 | Rounded rectangles | lines and exact quarter-circle cubics |
 | Ellipses | four cubic arcs (within 0.03 % of the radius) |
-| Paths with curves | their own cubics; rotation and flips carried exactly |
+| Paths and compound paths with curves | their own cubics; rotation and flips carried exactly |
 | Layers, their order, visibility and locks | layers |
 | Each layer's Cut objects, Score lines | a cut operation, a score operation; a layer whose Cut is off writes them hidden, and its objects open again with their actions (only those Cutline hid: an object in a hidden operation of the document's own stays None) |
 | Passes override | the operation's passes |

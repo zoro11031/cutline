@@ -127,14 +127,15 @@ unsafe fn ring_offsets<'a>(offsets: *const usize, rings: usize, n: usize, one: &
 /// The outline of a shape on the page. Writes up to `cap` points to `out` (which may be null with `cap`
 /// zero) and, when there is at least one point, (min x, min y, max x, max y) to `extent`. Returns the
 /// number of points, which may exceed `cap`, or a negated status. Without handles each ring of the
-/// result has as many points as its input.
+/// result has as many points as its input; with them, `starts` tells where each ring begins.
 ///
 /// # Safety
 ///
 /// `xy` holds `2 * n` values (unused for `MODE_ELLIPSE`), `offsets` is null or holds `rings + 1` values,
 /// `handles` is null or holds `4 * n` values, `params` holds 10 values (x, y, width and height of the
 /// frame, then center x and y, cos * flip x, sin * flip y, sin * flip x and cos * flip y, which are read
-/// only when `turned`), `out` holds `2 * cap` values and `extent` 4.
+/// only when `turned`), `out` holds `2 * cap` values and `extent` 4. `starts` is null or holds `rings + 1`
+/// values, and is written only when `handles` and `offsets` are given.
 #[no_mangle]
 pub unsafe extern "C" fn cutline_editor_outline(
     mode: i32,
@@ -149,6 +150,7 @@ pub unsafe extern "C" fn cutline_editor_outline(
     out: *mut f64,
     cap: usize,
     extent: *mut f64,
+    starts: *mut usize,
 ) -> i64 {
     crate::ffi_guard(-STATUS_INTERNAL, || unsafe {
         if extent.is_null() || params.is_null() || (out.is_null() && cap > 0) || (mode != MODE_ELLIPSE && xy.is_null() && n > 0) {
@@ -173,12 +175,25 @@ pub unsafe extern "C" fn cutline_editor_outline(
                 sink.push((x + rx * (1.0 + angle.cos()), y + ry * (1.0 + angle.sin())));
             }
         } else if !handles.is_null() {
-            if mode != MODE_FRAME || !offsets.is_null() || n == 0 {
+            let mut one = [0; 2];
+            let Some(ends) = ring_offsets(offsets, rings, n, &mut one) else {
+                return -STATUS_INVALID_INPUT;
+            };
+            if mode != MODE_FRAME || ends.windows(2).any(|w| w[0] == w[1]) {
                 return -STATUS_INVALID_INPUT;
             }
             let handles = slice::from_raw_parts(handles, 4 * n);
-            if !flatten(xy, handles, closed != 0, place, &mut sink) {
-                return -STATUS_INVALID_INPUT;
+            let starts = if offsets.is_null() { std::ptr::null_mut() } else { starts };
+            for (i, w) in ends.windows(2).enumerate() {
+                if !starts.is_null() {
+                    *starts.add(i) = sink.count;
+                }
+                if !flatten(&xy[2 * w[0]..2 * w[1]], &handles[4 * w[0]..4 * w[1]], closed != 0, place, &mut sink) {
+                    return -STATUS_INVALID_INPUT;
+                }
+            }
+            if !starts.is_null() {
+                *starts.add(ends.len() - 1) = sink.count;
             }
         } else {
             // The rings lie end to end, so their bounds need no separate pass.
@@ -337,7 +352,7 @@ mod tests {
         let mut extent = [0.0; 4];
         unsafe {
             cutline_editor_outline(MODE_FRAME, xy.as_ptr(), 3, std::ptr::null(), 0, handles.as_ptr(), 1,
-                                   params.as_ptr(), 0, out.as_mut_ptr(), cap, extent.as_mut_ptr())
+                                   params.as_ptr(), 0, out.as_mut_ptr(), cap, extent.as_mut_ptr(), std::ptr::null_mut())
         }
     }
 
@@ -348,6 +363,30 @@ mod tests {
         let count = outline(&handles, 2, &mut out);
         assert!(count > 3);
         assert_eq!(&out[4..], &[7.0, 7.0]);
+    }
+
+    #[test]
+    fn each_curved_ring_closes_on_itself_and_reports_its_start() {
+        // Two triangles, the second with one curved side.
+        let xy = [0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0];
+        let mut handles: Vec<f64> = xy.chunks_exact(2).flat_map(|p| [p[0], p[1], p[0], p[1]]).collect();
+        handles[14] = 0.5;
+        handles[15] = -0.5;
+        let params = [0.0, 0.0, 10.0, 10.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+        let run = |offsets: &[usize]| {
+            let (mut out, mut extent, mut starts) = ([0.0; 512], [0.0; 4], [9usize; 3]);
+            let count = unsafe {
+                cutline_editor_outline(MODE_FRAME, xy.as_ptr(), 6, offsets.as_ptr(), offsets.len() - 1,
+                                       handles.as_ptr(), 1, params.as_ptr(), 0, out.as_mut_ptr(), 256,
+                                       extent.as_mut_ptr(), starts.as_mut_ptr())
+            };
+            (count, out, starts)
+        };
+        let (count, out, starts) = run(&[0, 3, 6]);
+        assert_eq!(starts, [0, 3, count as usize]);
+        assert!(count > 9);
+        assert_eq!(&out[..8], &[0.0, 0.0, 10.0, 0.0, 10.0, 10.0, 0.0, 0.0]);
+        assert_eq!(run(&[0, 0, 6]).0, -STATUS_INVALID_INPUT);
     }
 
     #[test]

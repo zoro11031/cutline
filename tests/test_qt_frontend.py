@@ -6038,6 +6038,35 @@ class TestQtDesignEditor(unittest.TestCase):
         QTest.mouseDClick(canvas.viewport(), Qt.MouseButton.LeftButton, pos=canvas.mapFromScene(QPointF(200, 180)))
         self.assertEqual(design.tool.currentData(), "Select")
 
+    def test_a_hole_takes_new_points_and_curves_without_releasing_the_compound_path(self):
+        shape = editor_model.compound_shape((((40, 40), (100, 40), (100, 100), (40, 100)),
+                                             ((55, 55), (85, 55), (85, 85), (55, 85))))
+        design = self.editor(editor_model.Project(279.4, 215.9, (shape,)))
+        design.resize(900, 640)
+        design.show()
+        design.tool.setCurrentText("Point Edit")
+        design.select((0,))
+        self.app.processEvents()
+        canvas = design.canvas
+        self.click(canvas, (70, 55.3))
+        self.assertEqual([len(ring) for ring in design.project.shapes[0].contours], [4, 5])
+        self.assertEqual(canvas.node_point, 5)
+        design.point_buttons["Smooth"].click()
+        self.drag(canvas, (70, 55), (70, 47))
+        curved, = design.project.shapes
+        self.assertEqual((curved.kind, len(curved.contours)), ("Compound", 2))
+        self.assertLess(min(y for _, y in curved.paths()[1].points), 48)
+        self.assertFalse(canvas.grab().isNull())   # the points and handles paint
+        design.point_buttons["Break Path"].click()
+        self.assertEqual(design.project.shapes, (curved,))
+        self.assertIn("Release Compound Path", design.status.text())
+        QTest.keyClick(canvas, Qt.Key.Key_Delete)
+        self.assertEqual([len(ring) for ring in design.project.shapes[0].contours], [4, 4])
+        self.assertEqual(canvas.node_point, 4)
+        for _ in range(3):
+            design.undo()
+        self.assertEqual([len(ring) for ring in design.project.shapes[0].contours], [4, 5])
+
     def test_drawing_tools_and_their_modifier_keys(self):
         design = self.editor()
         design.resize(900, 640)

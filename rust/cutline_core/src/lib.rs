@@ -26,7 +26,7 @@ pub mod verify_scan;
 use std::panic::{self, AssertUnwindSafe};
 use std::ptr;
 
-pub const ABI_VERSION: u32 = 4;
+pub const ABI_VERSION: u32 = 5;
 
 /// Runs the body of an `extern "C"` function and returns `on_panic` if it panics.
 ///

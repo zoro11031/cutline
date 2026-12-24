@@ -431,9 +431,6 @@ class DesignCanvas(Gtk.DrawingArea):
                 drag = editor.drag
                 chosen = drag.node[2] if drag and drag.node else editor.active_node(shape)
                 self.draw_nodes(cr, outline, chosen, scale)
-            elif editor_model.shown(project, shape) and shape.kind in editor_model.POINT_EDIT_KINDS:
-                for path in shape.paths():
-                    self.draw_vertices(cr, path.points, scale)
         if editor.rotation_center:
             rx, ry = editor.rotation_center
             cr.save()

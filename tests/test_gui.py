@@ -4094,6 +4094,32 @@ class TestDesignWorkspace(unittest.TestCase):
         design.change_history(design.history.undo)
         self.assertEqual(design.project.shapes, (shape,))
 
+    def test_a_hole_takes_new_points_and_curves_without_releasing_the_compound_path(self):
+        from gi.repository import Gdk
+
+        win = self.make_window()
+        win.present()
+        win.on_edit_template(blank=True)
+        design = win.design
+        shape = editor_model.compound_shape((((40, 40), (100, 40), (100, 100), (40, 100)),
+                                             ((55, 55), (85, 55), (85, 85), (55, 85))))
+        design.commit((shape,), (0,))
+        design.tool.set_selected(design.tools.index('Point Edit'))
+        design.begin_point_edit(70, 55, 4)
+        design.drag_end(None, 0, -32)
+        self.assertEqual([len(ring) for ring in design.project.shapes[0].contours], [4, 5])
+        self.assertEqual(design.active_node(design.project.shapes[0]), 5)
+        design.point_action('Smooth')
+        curved, = design.project.shapes
+        self.assertEqual((curved.kind, len(curved.contours)), ('Compound', 2))
+        self.assertAlmostEqual(min(y for _, y in curved.paths()[1].points), 47, delta=0.2)
+        design.point_action('Break Path')
+        self.assertEqual(design.project.shapes, (curved,))
+        design.point_action('Corner')
+        design.canvas_key(None, Gdk.KEY_Delete, 0, Gdk.ModifierType(0))
+        self.assertEqual([len(ring) for ring in design.project.shapes[0].contours], [4, 4])
+        self.assertEqual(design.active_node(design.project.shapes[0]), 4)
+
     def test_pointer_point_edit_moves_a_handle_and_inserts_one_undoable_node(self):
         from cutline import path_edit
 

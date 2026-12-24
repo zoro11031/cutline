@@ -72,9 +72,8 @@ def _map_shape(shape, mapping):
     """Apply a point mapping to a shape, returning a path (or a compound for text and compounds)."""
     if path_edit.editable(shape):
         nodes = path_edit.nodes(shape)
-        moved = path_edit.Nodes(tuple(mapping(p) for p in nodes.points),
-                                tuple((mapping(e[0]), mapping(e[1]), e[2]) if e else () for e in nodes.handles),
-                                nodes.closed)
+        moved = replace(nodes, points=tuple(mapping(p) for p in nodes.points),
+                        handles=tuple((mapping(e[0]), mapping(e[1]), e[2]) if e else () for e in nodes.handles))
         return path_edit.to_shape(moved, shape)
     if shape.kind in ("Compound", "Text"):
         paths = tuple(template.CutPath(tuple(mapping(p) for p in path.points), True) for path in shape.paths())
