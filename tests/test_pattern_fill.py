@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import math
+import pathlib
 import unittest
 
 from cutline.pattern_fill import FillSettings, hatch_contours, wavy_edge
@@ -18,6 +20,21 @@ def _square(x0: float, y0: float, size: float) -> list[tuple[float, float]]:
 
 
 class TestPatternFill(unittest.TestCase):
+    def test_matches_golden_output(self) -> None:
+        cases = pathlib.Path(__file__).parent / "fixtures" / "golden" / "hatch" / "cases.json"
+        for case in json.loads(cases.read_text()):
+            with self.subTest(case["name"]):
+                settings = FillSettings(*case["settings"])
+                if "error" in case:
+                    with self.assertRaises((ValueError, OverflowError)) as caught:
+                        hatch_contours(case["contours"], settings)
+                    self.assertEqual([type(caught.exception).__name__, str(caught.exception)],
+                                     case["error"])
+                    continue
+                got = hatch_contours(case["contours"], settings)
+                # repr also tells -0.0 from 0.0.
+                self.assertEqual(repr([[list(p) for p in s] for s in got]), repr(case["segments"]))
+
     def test_horizontal_hatch_on_square(self) -> None:
         sq = _square(0.0, 0.0, 10.0)
         segs = hatch_contours([sq], FillSettings(line_interval_mm=1.0))

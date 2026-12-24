@@ -27,10 +27,13 @@ what gets streamed and what gets written are generated once, from one source.
 
 from __future__ import annotations
 
+import array
+import ctypes
 import dataclasses
+import itertools
 import math
 
-from . import files
+from . import _native, files
 from .geometry import Grid, Rect
 from .regmarks import Marks
 
@@ -324,6 +327,45 @@ def _dxf_pair(code: int, value) -> str:
     return f"{code:>3}\n{value}\n"
 
 
+# Status codes of cutline_core_dxf_polylines.
+_DXF_STATUS = {
+    1: "a required pointer was null",
+    2: "the input was invalid",
+    3: "the file is too large",
+    4: "the native library hit an internal error",
+}
+
+
+def _dxf_paths(paths, height: float) -> str:
+    """Each path as a POLYLINE, with y measured up from `height`."""
+    lib = _native.require()
+    write_fn = lib.cutline_core_dxf_polylines
+    write_fn.argtypes = [
+        ctypes.c_void_p, ctypes.c_size_t, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t,
+        ctypes.c_double, ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(ctypes.c_size_t),
+    ]
+    write_fn.restype = ctypes.c_int32
+
+    paths = list(paths)
+    coords = array.array("d", itertools.chain.from_iterable(
+        itertools.chain.from_iterable(p.points for p in paths)))
+    counts = array.array("I", (len(p.points) for p in paths))
+    closed = array.array("B", (1 if p.closed else 0 for p in paths))
+    out_ptr = ctypes.c_void_p()
+    out_len = ctypes.c_size_t()
+    status = write_fn(
+        coords.buffer_info()[0], len(coords) // 2,
+        counts.buffer_info()[0], closed.buffer_info()[0], len(paths),
+        height, ctypes.byref(out_ptr), ctypes.byref(out_len),
+    )
+    if status != 0:
+        _native.raise_status("Writing the DXF", status, _DXF_STATUS)
+    try:
+        return ctypes.string_at(out_ptr.value, out_len.value).decode("ascii")
+    finally:
+        lib.cutline_core_free_buffer(out_ptr, out_len)
+
+
 def write_dxf(path, grid: Grid, mode: str = ROUNDED,
               radius_mm: float | None = None,
               skip: "frozenset[int] | tuple[int, ...]" = (),
@@ -345,16 +387,7 @@ def write_dxf(path, grid: Grid, mode: str = ROUNDED,
     body: list[str] = []
 
     if paths is not None:
-        for p in paths:
-            body.append(_dxf_pair(0, 'POLYLINE') + _dxf_pair(8, 'CUT')
-                        + _dxf_pair(66, 1) + _dxf_pair(70, int(p.closed))
-                        + _dxf_pair(10, '0.0') + _dxf_pair(20, '0.0')
-                        + _dxf_pair(30, '0.0'))
-            for x, y in p.points:
-                body.append(_dxf_pair(0, 'VERTEX') + _dxf_pair(8, 'CUT')
-                            + _dxf_pair(10, _n(x)) + _dxf_pair(20, _n(fy(y)))
-                            + _dxf_pair(30, '0.0'))
-            body.append(_dxf_pair(0, 'SEQEND') + _dxf_pair(8, 'CUT'))
+        body.append(_dxf_paths(paths, H))
     elif mode == CROSS:
         for p in _cross_paths(grid):
             (x1, y1), (x2, y2) = p.points[0], p.points[-1]
