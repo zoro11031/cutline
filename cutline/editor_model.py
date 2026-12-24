@@ -1960,12 +1960,21 @@ def sent_registration(plan, drawing, *, paused=False):
     """The marks a design drawn from Send's job gets, or None. `paused`: Matrix Copy took the mark scan off
     this job, not off the design. The job then does not hold the marks `drawing` has itself, which
     job.build puts before Send's settings."""
-    if plan.registration:
-        return Registration.from_marks(plan.marks)
-    if not paused:
+    if not (plan.registration or paused):
         return None
     if drawing is not None and (own := drawing.inkscape_marks) is not None:
-        return Registration(own.inset_mm, own.length_mm, own.thickness_mm, own.pattern, own.insets_mm)
+        inset, insets = own.inset_mm, own.insets_mm
+        if own.window_mm is not None:   # a design has no window for its marks: say how far each side is from the edge
+            left, top, right, bottom = own.window_mm
+            sides = (left, top, plan.grid.sheet_w_mm - right, plan.grid.sheet_h_mm - bottom)
+            if max(sides) - min(sides) > 0.01:
+                if max(sides) > regmarks.MAX_INSET_MM:
+                    raise ValueError(f"This file's registration marks are more than {regmarks.MAX_INSET_MM:g} mm from the "
+                                     "page edge. A design cannot keep them there. Send the file as it is.")
+                inset, insets = max(sides), sides
+        return Registration(inset, own.length_mm, own.thickness_mm, own.pattern, insets)
+    if plan.registration:
+        return Registration.from_marks(plan.marks)
     if drawing is not None and drawing.sheet_marks is not None:
         return Registration.from_marks(drawing.sheet_marks)
     return Registration.from_marks(plan.marks)

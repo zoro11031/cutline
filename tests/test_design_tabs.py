@@ -332,6 +332,33 @@ class TabChecks:
         self.assertTrue(self.window.job.registration)
         self.assertEqual(editor_model.Registration.from_marks(self.window.job.marks), marks)
 
+    def test_inkscape_marks_at_uneven_distances_stay_where_they_are_printed(self):
+        own = InkscapeMarks(12, "three", 18, 0.5, window_mm=(12, 14, 200, 262))
+        for copied in (False, True):
+            self.use_cut_file(page(Shape("Rectangle", 60, 60, 10, 10)), inkscape_marks=own)
+            self.choose_marks()
+            printed = self.window.job.marks
+            if copied:
+                self.copies(matrix_copy.Options(2, 1))
+            self.window.edit_in_design()
+            self.edit(Shape("Rectangle", 100, 100, 10, 10))
+            self.send()
+            marks = self.window.job.marks
+            self.assertTrue(self.window.job.registration)
+            for ours, theirs in zip(marks.ells, printed.ells):
+                self.assertAlmostEqual(ours.corner_x, theirs.corner_x)
+                self.assertAlmostEqual(ours.corner_y, theirs.corner_y)
+            self.assertAlmostEqual(marks.square.x, printed.square.x)
+            self.assertAlmostEqual(marks.square.y, printed.square.y)
+
+    def test_inkscape_marks_further_in_than_a_design_can_hold_are_refused(self):
+        self.two()
+        self.use_cut_file(page(Shape("Rectangle", 90, 90, 10, 10)), inkscape_marks=InkscapeMarks(
+            12, "three", 18, 0.5, window_mm=(12, 14, 215.9 - regmarks.MAX_INSET_MM - 5, 262)))
+        self.choose_marks()
+        self.window.edit_in_design()
+        self.assertEqual(self.names(), ["square.svg", "circle.svg"], "no design with its marks in another place")
+
     def test_save_design_and_material_writes_the_page_chosen_in_send(self):
         self.open_layered()
         self.choose_page()
