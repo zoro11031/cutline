@@ -43,26 +43,9 @@ jobs:
           echo "Release branch run to publish from: ${run_id:-none, building}"
 
   tests:
-    # Arch carries current Qt, GTK 4 and libadwaita, so both windows' tests run.
     needs: reuse
     if: needs.reuse.outputs.run_id == ''
-    runs-on: ubuntu-24.04
-    container: archlinux:latest
-    steps:
-      - name: Install test dependencies
-        run: |
-          pacman -Syu --noconfirm --needed git python pyside6 python-gobject python-cairo \
-            python-pillow python-pyusb gtk4 libadwaita geos poppler librsvg ttf-dejavu \
-            xorg-server-xvfb rust
-      - uses: actions/checkout@v7
-      - name: Test and build the Rust native core
-        run: |
-          cargo test --manifest-path rust/cutline_core/Cargo.toml
-          ./tools/build-native.sh
-      - name: Run the offline tests
-        env:
-          QT_QPA_PLATFORM: offscreen
-        run: xvfb-run -a tools/run-tests.sh
+    uses: ./.github/workflows/tests.yml
 
   linux:
     # Build the AppImage with Arch's Qt and GTK libraries.

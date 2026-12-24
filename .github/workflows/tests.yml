@@ -1,0 +1,54 @@
+name: Tests
+
+# Runs the Rust and Python tests on every pull request and every push to main. The Release and Debug Build
+# workflows call this file too, so all of them test in the same container.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+# A newer push to a pull request replaces its run in progress. Each commit on main keeps its own run.
+concurrency:
+  group: tests-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    # Arch carries current Qt, GTK 4 and libadwaita, so both windows' tests run.
+    runs-on: ubuntu-24.04
+    container: archlinux:latest
+    timeout-minutes: 20
+    steps:
+      - name: Install test dependencies
+        run: |
+          pacman -Syu --noconfirm --needed git python pyside6 python-gobject python-cairo \
+            python-pillow python-pyusb gtk4 libadwaita geos poppler librsvg ttf-dejavu \
+            xorg-server-xvfb rust
+      - uses: actions/checkout@v7
+      - name: Test and build the Rust native core
+        run: |
+          cargo test --manifest-path rust/cutline_core/Cargo.toml
+          ./tools/build-native.sh
+      - name: Check that Qt, GTK and Cairo load
+        # Tests skip when a toolkit is missing, so a broken package would otherwise pass.
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          xvfb-run -a python - <<'EOF'
+          import cairo, gi
+          gi.require_version("Gtk", "4.0")
+          gi.require_version("Adw", "1")
+          from gi.repository import Adw, Gtk
+          from PySide6 import QtWidgets
+          assert Gtk.init_check(), "GTK could not open the display"
+          import cutline.gui, cutline.qt_gui
+          EOF
+      - name: Run the offline tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: xvfb-run -a tools/run-tests.sh
