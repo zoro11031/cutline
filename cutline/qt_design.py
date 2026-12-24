@@ -28,6 +28,7 @@ from .design_tools import (ALIGNMENT_ROWS, CLICK_PATH_TOOLS, COMMAND_ICONS, DRAW
                            scale_from_corner, segment_measurement, stretch_factor)
 from .qt_canvas import (SheetView, ZoomControls, draw_contours, draw_feed_arrow, draw_guides, draw_marks, draw_paper,
                         draw_path, pen, rect)
+from . import qt_emboss
 from . import open_designs, qt_regmarks, qt_rhinestone, qt_stencilcraft, sketch, stipple
 from . import warp
 from .open_designs import Document, OpenDesigns, document_field
@@ -1155,7 +1156,7 @@ class Canvas(SheetView):
             else:
                 draw_contours(scene, shape.paths(), line, fill)
         for shape in editor.preview():
-            draw_contours(scene, shape.paths(), pen(PREVIEW_COLOR, self.px(1.5), dashed=True))
+            draw_contours(scene, model.preview_paths(shape), pen(PREVIEW_COLOR, self.px(1.5), dashed=True))
         if point_edit and len(selection) == 1:
             shape = project.shapes[selection[0]]
             if shape.kind in model.POINT_EDIT_KINDS and not path_edit.editable(shape) and model.shown(project, shape):
@@ -2860,6 +2861,7 @@ class Design(QWidget):
                 ("offset", "Offset", self.offset_panel, True),
                 ("warp", "Warp", self.warp_panel, True),
                 ("rhinestone", "Rhinestones", lambda panel: qt_rhinestone.build(self, panel), True),
+                ("emboss", "Emboss", lambda panel: qt_emboss.build(self, panel), True),
                 ("trace", "Trace", self.trace_panel, True),
                 ("nesting", "Nest", self.nesting_panel, True)):
             panel = dock.add(key, title, window=window)
@@ -3843,6 +3845,8 @@ class Design(QWidget):
             return warp.warp_selection, (self.warp_style.currentData(), self.warp_amount.value()), {}
         if key == "rhinestone":
             return qt_rhinestone.call(self)
+        if key == "emboss":
+            return qt_emboss.call(self)
         if key == "nesting":
             return transforms.nest_selection, (self.nest_area.currentData(), self.cut_area()), {
                 "padding": self.nest_padding.value(), "rotations": self.nest_rotations.currentData()}
@@ -3873,7 +3877,8 @@ class Design(QWidget):
         """What the active Offset, Warp, Replicate or Nest panel would run now, or None."""
         key = self.dock.active_tool_panel()
         check = {"offset": "offset_preview", "warp": "warp_preview", "replicate": "replicate_preview",
-                 "nesting": "nest_preview", "rhinestone": "stone_preview"}.get(key)
+                 "nesting": "nest_preview", "rhinestone": "stone_preview",
+                 "emboss": "emboss_preview"}.get(key)
         selection = tuple(self.selection())
         if not (check and getattr(self, check).isChecked() and selection):
             return None
@@ -4418,6 +4423,7 @@ class Design(QWidget):
         command(paths, "Offset…", lambda: self.dock.open("offset"))
         command(paths, "Warp…", lambda: self.dock.open("warp"))
         command(paths, "Rhinestones…", lambda: self.dock.open("rhinestone"))
+        command(paths, "Emboss…", lambda: self.dock.open("emboss"))
         command(paths, "Simplify", lambda: self.convert_selection(True), "Ctrl+J")
         command(paths, "Convert to Path", self.convert_selection)
         paths.addSeparator()
@@ -5223,6 +5229,7 @@ class Design(QWidget):
                        self.preset_button, self.direction_button, self.nest_button, self.warp_button):
             widget.setEnabled(bool(indices))
         qt_rhinestone.refresh(self)
+        qt_emboss.refresh(self)
         self.path_button.setEnabled(len(indices) >= 2)
         image = bool(shape and shape.sticker)
         for widget in (*self.trace_styles.values(), self.trace_area_button, self.trace_area_clear,
@@ -5861,6 +5868,7 @@ class Design(QWidget):
             PaletteCommand("Open Offset", "Panel", lambda: self.dock.open("offset"), "", "outline inset contour"),
             PaletteCommand("Open Warp", "Panel", lambda: self.dock.open("warp"), "", "arc arch bulge wave bend text"),
             PaletteCommand("Open Rhinestones", "Panel", lambda: self.dock.open("rhinestone"), "", "stones gems hotfix template"),
+            PaletteCommand("Open Emboss", "Panel", lambda: self.dock.open("emboss"), "", "deboss score press mirror"),
             PaletteCommand("Open Replicate", "Panel", lambda: self.dock.open("replicate"), "", "grid copy mirror fill"),
             PaletteCommand("Open Path Operations", "Panel", lambda: self.dock.open("modify"), "", "weld subtract boolean"),
             PaletteCommand("Open Trace", "Panel", lambda: self.dock.open("trace"), "", "image sticker vectorize"),

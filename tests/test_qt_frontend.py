@@ -287,7 +287,7 @@ class TestQtFrontend(unittest.TestCase):
         window.resize(1200, 760)
         window.show()
         self.app.processEvents()
-        for key in ("offset", "warp", "rhinestone", "replicate", "nesting", "page"):
+        for key in ("offset", "warp", "rhinestone", "emboss", "replicate", "nesting", "page"):
             with self.subTest(key=key):
                 design.dock.open(key)
                 self.app.processEvents()
@@ -5380,7 +5380,7 @@ class TestQtDesignEditor(unittest.TestCase):
         self.app.processEvents()
         dock = design.dock
         self.assertEqual(list(dock.panels), ["line", "text", "effects", "align", "page", "grid", "transform",
-                                             "replicate", "modify", "offset", "warp", "rhinestone", "trace", "nesting"])
+                                             "replicate", "modify", "offset", "warp", "rhinestone", "emboss", "trace", "nesting"])
         # Nothing selected: Properties says so and offers Page Setup.
         self.assertEqual(dock.shown(), [])
         self.assertTrue(dock.empty.isVisibleTo(design))
@@ -6344,6 +6344,32 @@ class TestQtDesignEditor(unittest.TestCase):
         self.assertEqual(rhinestone.saved_stones(), {})
         self.assertEqual((design.stone_size.currentData(), design.stone_hole.value()), ("SS10", 3.3))
         self.assertEqual(design.project.shapes, shown)
+
+    def test_emboss_applies_what_it_previewed_and_mirroring_is_undoable(self):
+        shapes = (editor_model.Shape("Rectangle", 30, 40, 60, 40),)
+        design = self.editor(editor_model.Project(279.4, 215.9, shapes))
+        design.select(())
+        design.dock.open("emboss")
+        self.assertFalse(design.emboss_button.isEnabled())
+        design.select((0,))
+        self.assertTrue(design.preview())
+        design.emboss_score.setChecked(True)
+        design.emboss_passes.setValue(2)
+        design.emboss_pattern.setCurrentIndex(design.emboss_pattern.findData("spiral"))
+        self.assertFalse(design.emboss_form.isRowVisible(design.emboss_angle))
+        self.assertTrue(design.emboss_form.isRowVisible(design.emboss_passes))
+        shown = design.preview()
+        self.assertEqual(design.project.shapes, shapes, "a preview never enters the design")
+        design.emboss_button.click()
+        self.assertEqual(design.project.shapes, shown)
+        self.assertEqual([shape.holder for shape in shown], [1, 2, 2])
+        design.undo()
+        self.assertEqual(design.project.shapes, shapes)
+        design.emboss_mirror.setChecked(True)
+        self.assertTrue(design.project.mirrored)
+        design.undo()
+        self.assertFalse(design.project.mirrored)
+        self.assertFalse(design.emboss_mirror.isChecked())
 
     def test_modify_offset_and_nesting_panels(self):
         shapes = (editor_model.Shape("Rectangle", 0, 0, 40, 40), editor_model.Shape("Rectangle", 20, 20, 40, 40))

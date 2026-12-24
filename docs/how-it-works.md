@@ -297,6 +297,21 @@ which are 2.6, 3.3, 4.5 and 5.3 mm. Those are 0.4 to 0.5 mm wider than the
 stones, so the other sizes add 0.5 mm. Silhouette Studio's own hole sizes have
 not been read.
 
+**Embossing** (Silhouette Studio manuals, read 2026-12-24; not tried here).
+The [Studio 5.0 manual](https://www.silhcdn.com/m/d/software-guides/ss-en.pdf)
+(chapter 12) gives the tips as 1 mm (Fine) and 3 mm (Wide), the fills as None,
+Line, Concentric, Cross hatched and Spiral, and Score & Emboss as an AutoBlade
+in holder 1 and the embossing tool in holder 2. An older V4 manual adds that
+Fine presses closer to the scored line than Wide, that a higher Passes number
+adds emboss lines inside it, and that Emboss mirrors the whole page for a sheet
+loaded face down, while Deboss does not. The distances are not published, so
+Cutline's are its own: the first line is half a tip inside the scored edge and
+each further line is half a tip farther in. Studio's material table has no
+embossing entry, so Cutline has no preset for one. Print & Emboss cuts out the
+registration marks, turns the sheet over, and scans the marks through the
+holes. Studio offers it on Curio models only, and the marks it scans on the
+turned sheet have not been captured, so Cutline leaves it out.
+
 **Coated, core and foil stock** (community report, 2026-11-20; not cut here).
 The printed coating is weaker than the core, so a few light passes should come
 first and fewer full passes finish the cut. One example: 4 passes at force 10,
