@@ -24,8 +24,8 @@ from .editor_canvas import DesignCanvas, draw_strokes
 from .editor_model import (ACTIONS, ALIGNMENTS,
                            Registration, Shape,
                            load_project, save_project)
-from .gtk_controls import (choose_inkscape_page, disclosure, menu_item, protect_settings_wheel, workspace_header, workspace_tools,
-                           zoom_controls)
+from .gtk_controls import (PanelColumn, Section, choose_inkscape_page, disclosure, menu_item, protect_settings_wheel,
+                           workspace_header, workspace_tools, zoom_controls)
 
 
 ACTION_LABELS = {'Cut': 'Cut', 'Score': 'Score', 'None': 'None (not cut)'}
@@ -67,10 +67,9 @@ class Drag:
     scale_anchor: tuple | None = None  # a corner, or (anchor, axis) for a side stretch
 
 
-def panel(width):
+def panel(width, title):
     scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, vexpand=True)
-    body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8,
-                   margin_top=8, margin_bottom=12, margin_start=12, margin_end=12)
+    body = PanelColumn(title, margin_top=8, margin_bottom=12, margin_start=12, margin_end=12)
     scroll.set_size_request(width, -1)
     scroll.set_child(body)
     return scroll, body
@@ -491,7 +490,7 @@ class DesignWorkspace:
         inspector_scroll.set_child(self.inspector)
         self.inspector_stack.add_named(inspector_scroll, 'properties')
         for key, label, build, docked_tool in self._panels:
-            scroll, content = panel(260)
+            scroll, content = panel(260, label)
             build(content)
             self.panel_scrolls[key] = scroll
             self.panel_titles[key] = label
@@ -502,9 +501,9 @@ class DesignWorkspace:
                 scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.NEVER)
                 scroll.set_vexpand(False)
                 section = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, visible=False)
-                section.append(Gtk.Label(label=label, xalign=0, margin_start=12, margin_top=8,
-                                         css_classes=['heading']))
-                section.append(scroll)
+                section.fold = Section(label, scroll, owner='Properties', margin_top=8)
+                section.fold.add_css_class('scc-panel-section')
+                section.append(section.fold)
                 section.append(Gtk.Separator())
                 self.panel_sections[key] = section
                 self.inspector.append(section)
@@ -721,6 +720,7 @@ class DesignWorkspace:
             self.panel_back_button.set_visible(False)
             self.operation_key = None
             self._pinned_panel = key
+            self.panel_sections[key].fold.set_expanded(True)
             self._sidebar_open = True
             self.dock.set_visible(True)
             self.set_panel_context(self._panel_context)
@@ -1408,8 +1408,12 @@ class DesignWorkspace:
         return spin
 
     @staticmethod
-    def heading(parent, label):
-        parent.append(Gtk.Label(label=label, xalign=0, css_classes=['heading'], margin_top=4))
+    def heading(parent, label, *, folds=True):
+        # The only heading of a panel does not fold: the panel would open from its menu with nothing in it.
+        if folds and isinstance(parent, PanelColumn):
+            parent.section(label, margin_top=4)
+        else:
+            parent.append(Gtk.Label(label=label, xalign=0, css_classes=['heading'], margin_top=4))
 
     def page_panel(self, inspector):
         self.page_options = inspector
@@ -1695,7 +1699,7 @@ class DesignWorkspace:
             return spin
 
         def _pair_section(title, specs):
-            inspector.append(Gtk.Label(label=title, xalign=0, css_classes=['dim-label', 'caption']))
+            inspector.section(title, css_classes=['dim-label', 'caption'])
             row = Gtk.Grid(column_spacing=8, row_spacing=6, css_classes=['scc-transform-grid'])
             for col_idx, (field, short, label) in enumerate(specs):
                 cell = Gtk.Box(spacing=6, hexpand=True)
@@ -1716,6 +1720,7 @@ class DesignWorkspace:
                                  if hasattr(self, 'context_lock_aspect') and self.context_lock_aspect.get_active() != sw.get_active() else None)
         lock_row.append(self.lock_aspect)
         inspector.append(lock_row)
+        inspector.end_section()
 
         rot_ref = Gtk.Box(spacing=12, margin_top=4, margin_bottom=2)
         rot_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, hexpand=True)
@@ -1749,7 +1754,9 @@ class DesignWorkspace:
             self.flips[field] = toggle
         self.fields['radius'] = self.spin(advanced, 'Corner radius (mm)', 0, 1000, 0, digits=3)
         self.fields['radius'].connect('value-changed', self.change_field, 'radius')
-        self.build_advanced_transform(advanced)
+        column = PanelColumn('Advanced transformation')
+        advanced.append(column)
+        self.build_advanced_transform(column)
 
     def align_panel(self, inspector):
         self.alignment_buttons = {}
@@ -2627,7 +2634,7 @@ class DesignWorkspace:
 
     def replicate_panel(self, inspector):
         """Studio's Replicate, as in Qt: one method at a time, chosen at the top."""
-        self.heading(inspector, 'Replicate')
+        self.heading(inspector, 'Replicate', folds=False)
         methods = {'preset': 'Preset', 'grid': 'Grid', 'direction': 'In a direction', 'path': 'Along a path'}
         self.replicate_methods = tuple(methods)
         method_row = Gtk.Box(spacing=6)
@@ -2830,7 +2837,7 @@ class DesignWorkspace:
     def effects_panel(self, inspector):
         """Studio's Image Effects, as in Qt: changes to how a placed image looks
         and prints, kept as settings so the original is never altered."""
-        self.heading(inspector, 'Image Effects')
+        self.heading(inspector, 'Image Effects', folds=False)
         # Until an image is selected the panel is this one line.
         self.effects_hint = Gtk.Label(label=design_tools.EFFECTS_HINT, xalign=0, wrap=True,
                                       css_classes=['dim-label', 'caption'])
@@ -2871,7 +2878,7 @@ class DesignWorkspace:
     def nesting_panel(self, inspector):
         """Studio's Nesting, as in Qt: pack the selection into the cut area
         or into a selected border shape."""
-        self.heading(inspector, 'Nesting')
+        self.heading(inspector, 'Nesting', folds=False)
         self.nest_area = Gtk.DropDown.new_from_strings(list(transforms.NEST_AREAS.values()))
         self.nest_area.update_property([Gtk.AccessibleProperty.LABEL], ['Nest in'])
         self.nest_area.set_tooltip_text('Nests into front-most selected shape.')
@@ -2898,7 +2905,7 @@ class DesignWorkspace:
     def trace_panel(self, inspector):
         """Studio's Trace panel, as in Qt: what to trace, how, and a yellow
         preview of what the trace will outline."""
-        self.heading(inspector, 'Trace')
+        self.heading(inspector, 'Trace', folds=False)
         # Until an image is selected the panel is this one line.
         self.trace_hint = Gtk.Label(label=design_tools.TRACE_HINT, xalign=0, wrap=True,
                                     css_classes=['dim-label', 'caption'])
@@ -3086,6 +3093,7 @@ class DesignWorkspace:
         self.object_layer.update_property([Gtk.AccessibleProperty.LABEL], ['Layer'])
         self.object_layer.connect('notify::selected', self.change_object_layer)
         inspector.append(self.object_layer)
+        inspector.end_section()
         # One tick box; its settings appear only while it is on.
         self.shadow_check = Gtk.CheckButton(label='Shadow', margin_top=6)
         self.shadow_check.set_tooltip_text("Single-color offset shadow printed under fills and images (not cut).")

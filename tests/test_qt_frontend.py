@@ -5273,6 +5273,61 @@ class TestQtDesignEditor(unittest.TestCase):
         self.assertEqual(dialog.mat.currentData(), "cameo-12x12")
         self.assertEqual(dialog.project().mat, "cameo-12x12")
 
+    def test_a_section_heading_folds_its_section_and_the_next_window_keeps_it(self):
+        from PySide6.QtWidgets import QToolButton
+        from cutline import qt_controls
+        states = getattr(qt_controls, "SECTION_STATE", {})
+        states.clear()
+        self.addCleanup(states.clear)
+
+        def heading(design, title):
+            found = [item for item in design.dock.findChildren(QToolButton) if item.text() == title]
+            self.assertEqual(len(found), 1, f"{title} is not a heading that folds")
+            return found[0]
+
+        rounded = editor_model.Shape("Rounded rectangle", 20, 20, 40, 30, radius=3)
+        design = self.editor(editor_model.Project(279.4, 215.9, (rounded, replace(rounded, kind="Rectangle", radius=0))))
+        design.resize(1100, 900)
+        design.show()
+        design.select((1,))
+        design.dock.open("transform")
+        self.app.processEvents()
+        dimensions = heading(design, "Dimensions")
+        width, radius, rotation = (design.fields[key] for key in ("width", "radius", "rotation"))
+        content = design.dock.window("transform").widget()
+        tall, layers = content.sizeHint().height(), design.sidebar.sizes()[1]
+        self.assertFalse(radius.isVisibleTo(design))
+        dimensions.setFocus()
+        QTest.keyClick(dimensions, Qt.Key.Key_Space)
+        self.assertFalse(width.isVisibleTo(design))
+        self.assertTrue(rotation.isVisibleTo(design), "a control under no heading folded with the section above it")
+        self.assertLess(content.sizeHint().height(), tall)
+        self.assertGreater(design.sidebar.sizes()[1], layers, "Layers did not get the height")
+        QTest.keyClick(dimensions, Qt.Key.Key_Space)
+        self.assertTrue(width.isVisibleTo(design))
+        self.assertEqual((content.sizeHint().height(), design.sidebar.sizes()[1]), (tall, layers))
+        QTest.mouseClick(dimensions, Qt.MouseButton.LeftButton)
+        self.assertFalse(width.isVisibleTo(design))
+        design.select((0,))
+        self.assertFalse(radius.isVisibleTo(design), "a new selection unfolded the section")
+        QTest.mouseClick(dimensions, Qt.MouseButton.LeftButton)
+        self.assertTrue(radius.isVisibleTo(design))
+        design.select((1,))
+        self.assertFalse(radius.isVisibleTo(design))
+
+        design.dock.open("properties")
+        heading(design, "Cut and Fill").click()
+        self.assertFalse(design.action.isVisibleTo(design))
+        design.select(())
+        self.assertFalse(heading(design, "Cut and Fill").isVisibleTo(design))
+        design.select((0,))
+        self.assertTrue(heading(design, "Cut and Fill").isVisibleTo(design))
+        self.assertFalse(design.action.isVisibleTo(design))
+        later = type(design)(design.project, design.device, lambda *_: None, lambda *_: None)
+        self.assertFalse(heading(later, "Cut and Fill").isChecked(), "a new window lost the fold")
+        design.dock.open("line")
+        self.assertTrue(design.action.isVisibleTo(design), "a panel opened by name stayed folded")
+
     def test_offset_and_modify_work_from_their_panels(self):
         shapes = (editor_model.Shape("Rectangle", 20, 20, 40, 40), editor_model.Shape("Rectangle", 40, 40, 40, 40))
         design = self.editor(editor_model.Project(279.4, 215.9, shapes))

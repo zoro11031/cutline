@@ -31,7 +31,7 @@ from .qt_canvas import (SheetView, ZoomControls, draw_contours, draw_feed_arrow,
 from . import open_designs, qt_regmarks, qt_rhinestone, qt_stencilcraft, sketch, stipple
 from . import warp
 from .open_designs import Document, OpenDesigns, document_field
-from .qt_controls import (ColorSwatch, DesignIconButton, DockPanel, Inspector, OriginGrid, Tasks, ToggleSwitch,
+from .qt_controls import (ColorSwatch, DesignIconButton, DockPanel, Inspector, OriginGrid, Section, Tasks, ToggleSwitch,
                           ToolStrip, UI_TOKENS, accent_color, align_form_labels, bar, button, design_divider, design_icon,
                           footer_bar_widget, icon_outline, rail_scroll, ribbon_button, set_choices, styled_label,
                           workspace_header, workspace_layout)
@@ -2084,6 +2084,16 @@ class Design(QWidget):
         top = max(120, min(wanted, max_top))
         self.sidebar.setSizes([top, max(120, total - top)])
 
+    def _fit_sidebar_to(self, section):
+        """A folded section gives its height to Layers. The panel reports its
+        new height only once every layout around the section has settled."""
+        widget = section
+        while widget is not self.dock:
+            if widget.layout() is not None:
+                widget.layout().activate()
+            widget = widget.parentWidget()
+        self._apply_default_sidebar_split()
+
     def _apply_sidebar_width(self):
         if not hasattr(self, "panes") or not self.sidebar.isVisible():
             return
@@ -2723,11 +2733,14 @@ class Design(QWidget):
             panel = dock.add(key, title, window=window)
             build(panel)
             align_form_labels(panel)
+            panel.end_section()
             if window:
                 panel.layout_.addStretch(1)
         dock.empty_layout.addWidget(self.dock_button("Page Setup…", self.open_page_setup),
                                     alignment=Qt.AlignmentFlag.AlignLeft)
         dock.finish()
+        for section in dock.findChildren(Section):
+            section.header.toggled.connect(lambda _open, section=section: self._fit_sidebar_to(section))
         dock.changed.connect(self.canvas.redraw)
         dock.changed.connect(self.refresh_context_options)
         return dock
@@ -2832,6 +2845,7 @@ class Design(QWidget):
         self.text_to_path_button.setToolTip("Select text and target line.")
         self.release_path_button = self.dock_button("Release Path", self.release_text_path)
         panel.row(self.text_to_path_button, self.release_path_button)
+        panel.end_section()
         self.text_button = self.dock_button("Edit Text", lambda: self.begin_text(index=self.selection()[0]))
         panel.row(self.text_button)
         self.text_box = None
@@ -3037,6 +3051,7 @@ class Design(QWidget):
                                             self.change_sketch)
         self.sketch_outline = sketched.check("Include outline", True, changed=self.change_sketch)
         self.sketch_outline.setToolTip(DESIGN_HELP["sketch_outline"])
+        panel.end_section()
         shadow = panel.form()
         self.shadow_form = shadow
         self.shadow_check = shadow.check("Shadow", changed=self.change_shadow)
@@ -3174,8 +3189,7 @@ class Design(QWidget):
             return spin
 
         def _pair_grid(section_title, first_spec, second_spec):
-            section = styled_label(section_title, role="dockSection")
-            panel.layout_.addWidget(section)
+            panel.section(section_title)
             holder = QWidget()
             grid = QGridLayout(holder)
             grid.setContentsMargins(0, 0, 0, 0)
@@ -3230,6 +3244,7 @@ class Design(QWidget):
         lock_layout.addWidget(lock_label, 1)
         lock_layout.addWidget(self.lock_ratio)
         panel.layout_.addWidget(lock_row)
+        panel.end_section()
 
         # Two-column block: Rotation + Rotate/Flip actions on left, Reference point on right
         rot_ref = QWidget()
@@ -3308,7 +3323,7 @@ class Design(QWidget):
             transforms.move_by, self.move_by_x.value(), self.move_by_y.value()))
         panel.row(self.move_by_x, self.move_by_y, self.move_by_button)
 
-        panel.layout_.addWidget(styled_label("Rotate", role="dockSection"))
+        panel.section("Rotate")
         self.rotate_buttons = self.text_button_row(panel, *(
             (f"{value:+g}°", lambda value=value: self.apply_transform(
                 transforms.rotate_by, value, self.canvas.rotation_center)) for value in (-90, -45, 45, 90, 180)),

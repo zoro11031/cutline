@@ -324,6 +324,10 @@ object. **Action** determines how the cutter treats the object:
   lines.
 - None prints the object without cutting it.
 
+Click a section heading with an arrow in a panel to fold that section away, and
+click it again to bring it back. From the keyboard, press Tab to reach the heading and
+Space to fold it. Sections stay folded until you close Cutline.
+
 ### Add images and trace stickers
 
 Choose **Image → Place Image…** to insert a PNG, JPEG, WebP, BMP, TIFF, or GIF

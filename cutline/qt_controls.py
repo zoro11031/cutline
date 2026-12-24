@@ -356,6 +356,21 @@ QToolButton[role="sendSection"]:hover, QToolButton[role="sendSection"]:focus {
     background: @hover_surface;
 }
 QLabel[role="dockSection"] { font-size: @section_pt; font-weight: 600; padding-top: 3px; padding-bottom: 1px; color: @muted_text; }
+QToolButton[role="sectionHeader"] {
+    border: 1px solid transparent;
+    border-radius: 4px;
+    padding: 2px;
+    background: transparent;
+    color: @muted_text;
+    font-size: @section_pt;
+    font-weight: 600;
+    text-align: left;
+}
+QToolButton[role="sectionHeader"]:hover, QToolButton[role="sectionHeader"]:focus {
+    border-color: @hairline;
+    background: @hover_surface;
+    color: palette(window-text);
+}
 QWidget[role="dockBody"] QAbstractSpinBox, QWidget[role="dockBody"] QComboBox,
 QWidget[role="dockBody"] QLineEdit, QWidget[role="dockBody"] QPushButton,
 QFrame#designCommands QAbstractSpinBox, QFrame#designCommands QComboBox,
@@ -1825,11 +1840,48 @@ class ToolStrip(QFrame):
             return -1
 
 
+# Whether each section is open, by (panel title, section title). It lasts until
+# Cutline closes, so a new window starts with the sections as they were left.
+SECTION_STATE = {}
+
+
+class Section(QWidget):
+    """A heading that folds the controls under it away."""
+
+    def __init__(self, title, body, *, owner, inset=0):
+        super().__init__()
+        self.body = body
+        self.header = QToolButton(text=title, checkable=True,
+                                  toolButtonStyle=Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.header.setProperty("role", "sectionHeader")
+        self.header.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.header.setIconSize(QSize(10, 10))
+        column = QVBoxLayout(self)
+        column.setContentsMargins(0, 0, 0, 0)
+        column.setSpacing(4)
+        row = QHBoxLayout()
+        row.setContentsMargins(inset, 0, inset, 0)
+        row.addWidget(self.header)
+        column.addLayout(row)
+        column.addWidget(body)
+
+        def show(expanded):
+            SECTION_STATE[owner, title] = expanded
+            self.header.setArrowType(Qt.ArrowType.DownArrow if expanded else Qt.ArrowType.RightArrow)
+            body.setVisible(expanded)
+
+        self.header.setChecked(SECTION_STATE.get((owner, title), True))
+        show(self.header.isChecked())
+        self.header.toggled.connect(show)
+
+
 class DockPanel(QFrame):
-    """One inspector page whose heading sits in the dock header."""
+    """One inspector page whose heading sits in the dock header. After
+    section(), new controls go in that section until end_section()."""
 
     def __init__(self, title, parent=None):
         super().__init__(parent)
+        self.title = title
         self.setAccessibleName(title)
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -1838,13 +1890,23 @@ class DockPanel(QFrame):
         self.layout_ = QVBoxLayout(self.body)
         self.layout_.setContentsMargins(12, 4, 12, 10)
         self.layout_.setSpacing(8)
+        self.root = self.layout_
         outer.addWidget(self.body)
 
+    def section(self, title):
+        body = QWidget()
+        self.layout_ = QVBoxLayout(body)
+        self.layout_.setContentsMargins(0, 0, 0, 0)
+        self.layout_.setSpacing(self.root.spacing())
+        self.root.addWidget(Section(title, body, owner=self.title))
+
+    def end_section(self):
+        self.layout_ = self.root
+
     def form(self, title=None):
-        """A well-spaced form, optionally under a section heading."""
+        """A well-spaced form, in its own section when titled."""
         if title:
-            caption = styled_label(title, role="dockSection")
-            self.layout_.addWidget(caption)
+            self.section(title)
         holder = QWidget()
         form = Form(holder)
         form.setContentsMargins(0, 0, 0, 0)
@@ -2163,10 +2225,8 @@ class Inspector(QFrame):
             column = QVBoxLayout(section)
             column.setContentsMargins(0, 8, 0, 0)
             column.setSpacing(0)
-            heading = styled_label(title, role="dockSection")
-            heading.setContentsMargins(12, 0, 12, 0)
-            column.addWidget(heading)
-            column.addWidget(panel)
+            section.fold = Section(title, panel, owner="Properties", inset=8)
+            column.addWidget(section.fold)
             column.addWidget(design_divider())
             section.hide()
             self.column.insertWidget(self.column.count() - 1, section)
@@ -2231,6 +2291,7 @@ class Inspector(QFrame):
             self._pinned = key
             self._update()
             section = self._sections[key]
+            section.fold.header.setChecked(True)
             QTimer.singleShot(0, self, lambda: self.pages.ensureWidgetVisible(section, 0, 0))
         self._sync_rail()
         self.changed.emit()

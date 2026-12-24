@@ -129,6 +129,8 @@ def protect_settings_wheel(widget):
         controller.connect("scroll", _scroll_settings_pane)
         widget.add_controller(controller)
         return
+    if isinstance(widget, Gtk.Expander) and not widget.get_expanded():
+        protect_settings_wheel(widget.get_child())   # not a child widget until it opens
     child = widget.get_first_child()
     while child is not None:
         protect_settings_wheel(child)
@@ -156,6 +158,45 @@ def disclosure(parent, title="Advanced Options"):
     toggle.set_child(body)
     parent.append(toggle)
     return body, toggle
+
+
+# Whether each section is open, by (panel title, section title). It lasts until
+# Cutline closes, so a new window starts with the sections as they were left.
+SECTION_STATE = {}
+
+
+class Section(Gtk.Expander):
+    """A heading that folds the controls under it away."""
+
+    def __init__(self, title, body, *, owner, css_classes=('heading',), **properties):
+        super().__init__(label=title, child=body, hexpand=True,
+                         expanded=SECTION_STATE.get((owner, title), True), **properties)
+        self.get_label_widget().set_css_classes(css_classes)
+        self.connect("notify::expanded", lambda *_: SECTION_STATE.update({(owner, title): self.get_expanded()}))
+
+
+class PanelColumn(Gtk.Box):
+    """A Design panel's column of controls. After section(), appended controls
+    go in that section until end_section()."""
+
+    def __init__(self, title, **properties):
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=8, **properties)
+        self.title = title
+        self.current = None
+
+    def section(self, title, **properties):
+        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin_top=6)
+        super().append(Section(title, body, owner=self.title, **properties))
+        self.current = body
+
+    def end_section(self):
+        self.current = None
+
+    def append(self, child):
+        if self.current is None:
+            super().append(child)
+        else:
+            self.current.append(child)
 
 
 def save_file(parent, title, name, chosen):
