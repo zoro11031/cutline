@@ -36,7 +36,7 @@ try:
     from PySide6.QtTest import QTest
     from PySide6.QtWidgets import (QApplication, QDialog, QDialogButtonBox, QFileDialog, QLabel,
                                    QInputDialog, QMenu, QPushButton)
-    from cutline import qt_gui
+    from cutline import qt_controls, qt_gui
 except ImportError:
     qt_gui = None
 
@@ -62,6 +62,10 @@ class TestQtFrontend(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def setUp(self):
+        # A step is never slow here, however busy the machine: a slow one waits for the handle to rest.
+        steps = mock.patch.object(qt_controls.FormSlider, "SLOW", 1000)
+        steps.start()
+        self.addCleanup(steps.stop)
         folder = TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.config_path = Path(folder.name)
@@ -1047,6 +1051,13 @@ worker, = set(threading.enumerate()) - before
         self.assertEqual(window.blade["force"].value(), 22)
         self.assertEqual(window.job.settings.force, 22)
         self.assertEqual(window.job.settings.passes, 3)
+        # The number and the job follow the handle before the mouse is let go.
+        window.blade["force"].slider.setSliderDown(True)
+        window.blade["force"].slider.setSliderPosition(17)
+        QApplication.processEvents()
+        self.assertEqual(window.blade["force"].value(), 17)
+        self.assertEqual(window.job.settings.force, 17)
+        window.blade["force"].slider.setSliderDown(False)
         window.blade["track_enhancing"].setChecked(False)
         self.assertFalse(window.job.settings.track_enhancing)
         cut_job = window.tabs.widget(window.tab("Send"))
@@ -2105,6 +2116,38 @@ worker, = set(threading.enumerate()) - before
         window.select("preset", "From manual")
         depth.setValue(6)
         self.assertEqual([g.settings.depth for g in window.job.action_groups], [2, 6])
+
+    def test_dragging_depth_gives_unset_stages_the_depth_it_ends_on(self):
+        window = self.window
+        stage = qt_gui.graphtec.PassStage
+        manual = qt_gui.graphtec.CutSettings().with_stages((stage(8, 12, None, 1), stage(25, 12, None, 1)))
+        window.set_blade_settings(manual)
+        depth = window.blade["depth"]
+
+        def drag(slider, *values):
+            slider.setSliderDown(True)
+            for value in values:
+                slider.setSliderPosition(value)
+                QApplication.processEvents()
+                self.assertEqual([s.depth for s in window._effective_stages()], [value, value])
+            slider.setSliderDown(False)
+
+        drag(depth.slider, 1, 5)
+        self.assertEqual([g.settings.depth for g in window.job.action_groups], [5, 5])
+        # Its row goes once the stages differ, but only after the handle is let go.
+        depth.slider.setSliderDown(True)
+        depth.slider.setSliderPosition(7)
+        QApplication.processEvents()
+        self.assertTrue(depth.slider.isVisibleTo(window))
+        depth.slider.setSliderDown(False)
+        self.assertFalse(depth.slider.isVisibleTo(window))
+        self.assertEqual([g.settings.depth for g in window.job.action_groups], [5, 7])
+
+        window.set_blade_settings(manual)
+        window.open_material_guide()
+        self.addCleanup(window.close_material_guide)
+        drag(window.guide_fields["A"]["depth"].slider, 1, 5)
+        self.assertEqual([s.depth for s in window._effective_stages()], [5, 5])
 
     def test_wide_workspace_keeps_the_settings_pane_readable_and_resizable(self):
         window = self.window
@@ -4265,6 +4308,10 @@ class TestQtDesignEditor(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def setUp(self):
+        # A step is never slow here, however busy the machine: a slow one waits for the handle to rest.
+        steps = mock.patch.object(qt_controls.FormSlider, "SLOW", 1000)
+        steps.start()
+        self.addCleanup(steps.stop)
         delete_windows_after(self)
 
     def editor(self, project=None):
@@ -4770,6 +4817,15 @@ class TestQtDesignEditor(unittest.TestCase):
         design.reveal_mat.setValue(60)
         self.assertEqual(paper_alpha(), round(255 * 0.4))
 
+        # The number and the paper follow the handle before the mouse is let go.
+        slider = design.reveal_mat.slider
+        slider.setSliderDown(True)
+        slider.setSliderPosition(20)
+        QApplication.processEvents()
+        self.assertEqual(design.reveal_mat.value(), 20)
+        self.assertEqual(paper_alpha(), round(255 * 0.8))
+        slider.setSliderDown(False)
+
     def test_orientation_turns_objects_with_the_page_only_when_ticked(self):
         project = editor_model.Project(215.9, 279.4, (editor_model.Shape("Rectangle", 10, 20, 30, 40),))
         design = self.editor(project)
@@ -4932,6 +4988,96 @@ class TestQtDesignEditor(unittest.TestCase):
         self.assertEqual(design.effect_fields["brightness"].value(), 40)
         design.effects_reset.click()
         self.assertEqual(design.project.shapes[1].sticker.effects, (0, 0, 0, 0))
+
+    def test_dragging_an_image_effect_slider_shows_each_value_and_is_one_undo_step(self):
+        design = self.editor(editor_model.Project(279.4, 215.9, ()))
+        with TemporaryDirectory() as folder:
+            image = Path(folder, "sticker.png")
+            make_image(image)
+            design.place_image_path(image)
+        before = design.project
+        steps = len(design.history.past)
+        slider = design.effect_fields["brightness"].slider
+        slider.setSliderDown(True)
+        for value in (10, 25, 40):
+            slider.setSliderPosition(value)
+            QApplication.processEvents()
+            self.assertEqual(design.effect_fields["brightness"].value(), value)
+            self.assertEqual(design.project.shapes[0].sticker.effects[0], value, "the image follows the handle")
+        slider.setSliderDown(False)
+        self.assertEqual(design.project.shapes[0].sticker.effects[0], 40)
+        self.assertEqual(len(design.history.past), steps + 1, "one drag, one undo step")
+        design.undo()
+        self.assertEqual(design.project, before)
+        # A drag that ends where it began leaves nothing to undo.
+        slider.setSliderDown(True)
+        slider.setSliderPosition(30)
+        QApplication.processEvents()
+        slider.setSliderPosition(0)
+        slider.setSliderDown(False)
+        self.assertEqual(design.project, before)
+        self.assertEqual(len(design.history.past), steps)
+        # Two drags are two steps.
+        for value in (15, 35):
+            slider.setSliderDown(True)
+            slider.setSliderPosition(value)
+            slider.setSliderDown(False)
+        self.assertEqual(len(design.history.past), steps + 2)
+        # Another edit while the handle is held stays its own step, and is not merged away.
+        slider.setSliderDown(True)
+        design.add_default_shape()
+        design.select((0,))
+        edited = len(design.history.past)
+        for value in (45, 55, 65):
+            slider.setSliderPosition(value)
+            QApplication.processEvents()
+        slider.setSliderDown(False)
+        self.assertEqual(len(design.history.past), edited + 1)
+        design.undo()
+        self.assertEqual([len(design.project.shapes), design.project.shapes[0].sticker.effects[0]], [2, 35])
+
+    def test_a_slider_whose_steps_are_slow_waits_for_the_handle_to_rest(self):
+        from PySide6.QtWidgets import QWidget
+        seen = []
+        host = QWidget()
+        field = qt_controls.Form(host).number("Value", 0, 0, 100, 1, 0, lambda: seen.append(field.value()), slider=True)
+        slider = field.slider
+        slider.setSliderDown(True)
+        for value in (10, 20):
+            slider.setSliderPosition(value)
+            QApplication.processEvents()
+        self.assertEqual(seen, [10, 20])
+        slider.slow = True
+        for value in (30, 40):
+            slider.setSliderPosition(value)
+            QApplication.processEvents()
+        self.assertEqual(seen, [10, 20])
+        QTest.qWait(3 * slider.REST_MS)
+        self.assertEqual(seen, [10, 20, 40])
+        slider.slow = True
+        slider.setSliderPosition(50)
+        slider.setSliderDown(False)
+        self.assertEqual(seen, [10, 20, 40, 50], "letting go applies the last value at once, and only once")
+        slider.setValue(60)
+        self.assertEqual(seen[-1], 60)
+
+    def test_an_effect_drag_that_outlives_its_selection_leaves_the_first_image_as_dragged(self):
+        design = self.editor(editor_model.Project(279.4, 215.9, ()))
+        with TemporaryDirectory() as folder:
+            for name in ("one.png", "two.png"):
+                make_image(Path(folder, name))
+                design.place_image_path(Path(folder, name))
+        design.select((0,))
+        slider = design.effect_fields["brightness"].slider
+        slider.setSliderDown(True)
+        slider.setSliderPosition(30)
+        QApplication.processEvents()
+        self.assertEqual(design.project.shapes[0].sticker.effects[0], 30)
+        design.select((1,))            # the selection moves while the handle is still held
+        slider.setSliderPosition(50)
+        slider.setSliderDown(False)
+        self.assertEqual(design.project.shapes[0].sticker.effects[0], 30, "the first image keeps its drag")
+        self.assertEqual(design.project.shapes[1].sticker.effects[0], 50)
 
     def test_shadow_is_set_shown_and_cleared_from_line_and_fill(self):
         from PySide6.QtWidgets import QGraphicsPathItem
