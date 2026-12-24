@@ -119,6 +119,7 @@ _CUT_SETTINGS_CSS = """
     background: mix(@window_bg_color, @view_bg_color, 0.35);
 }
 .scc-design-options { border: 0; }
+.scc-panel-section > box > title { margin: 0 8px 4px 8px; }
 .scc-design-commands entry, .scc-design-commands spinbutton {
     min-height: 30px;
     padding: 0 6px;

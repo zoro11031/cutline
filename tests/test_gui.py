@@ -1910,6 +1910,76 @@ class TestDesignWorkspace(unittest.TestCase):
             self.assertEqual(saved, out)
             self.assertIn('Frontend: gtk', out.read_text(encoding='utf-8'))
 
+    def test_a_section_heading_folds_its_section_and_the_next_window_keeps_it(self):
+        from cutline import gtk_controls
+        Gtk = gui.Gtk
+        states = getattr(gtk_controls, 'SECTION_STATE', {})
+        states.clear()
+        self.addCleanup(states.clear)
+
+        def heading(field):
+            found = field.get_ancestor(Gtk.Expander)
+            self.assertIsNotNone(found, 'the heading does not fold')
+            self.assertTrue(found.get_focusable())
+            return found
+
+        def height(widget):
+            return widget.measure(Gtk.Orientation.VERTICAL, 300)[1]
+
+        def wheel_guarded(field):
+            return any(isinstance(item, Gtk.EventControllerScroll)
+                       and item.get_propagation_phase() == Gtk.PropagationPhase.CAPTURE
+                       for item in field.observe_controllers())
+
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        rounded = editor_model.Shape('Rounded rectangle', 20, 20, 40, 30, radius=3)
+        design.commit((rounded, replace(rounded, kind='Rectangle', radius=0)), (1,))
+        column = design.panel_scrolls['line'].get_child()
+        action, line = heading(design.action), heading(design.line_style)
+        tall = height(column)
+        self.assertFalse(design.prop_radius.get_parent().get_visible())
+        action.activate()   # what Enter and Space do
+        self.assertFalse(design.action.is_ancestor(design.dock))
+        self.assertTrue(design.line_style.is_ancestor(design.dock))
+        self.assertLess(height(column), tall)
+        design.set_selection((0,))
+        self.assertFalse(design.prop_radius.is_ancestor(design.dock), 'a new selection unfolded the section')
+        action.activate()
+        self.assertTrue(design.prop_radius.is_ancestor(design.dock))
+        self.assertTrue(design.prop_radius.get_parent().get_visible())
+        design.set_selection((1,))
+        self.assertFalse(design.prop_radius.get_parent().get_visible())
+        self.assertEqual(height(column), tall)
+
+        cut = heading(line.get_parent())
+        line.activate()
+        cut.activate()
+        self.assertFalse(line.is_ancestor(design.dock))
+        design.set_selection(())
+        self.assertFalse(design.panel_sections['line'].get_visible())
+        design.set_selection((0,))
+        self.assertTrue(design.panel_sections['line'].get_visible())
+        self.assertFalse(line.is_ancestor(design.dock))
+        later = self.make_window()
+        later.on_edit_template()
+        self.assertFalse(later.design.line_width.is_ancestor(later.design.dock), 'a new window lost the fold')
+        self.assertTrue(wheel_guarded(later.design.line_width), 'the wheel changes a value in a section built folded')
+        design.open_panel('line')
+        self.assertTrue(line.is_ancestor(design.dock), 'a panel opened by name stayed folded')
+        # A panel whose controls are all under one heading would open from its menu empty.
+        for key, scroll in design.panel_scrolls.items():
+            column, children = scroll.get_child(), []
+            if isinstance(column, Gtk.Viewport):
+                column = column.get_child()
+            child = column.get_first_child()
+            while child is not None:
+                children.append(child)
+                child = child.get_next_sibling()
+            sections = [child for child in children if isinstance(child, gtk_controls.Section)]
+            self.assertFalse(len(sections) == 1 and len(children) == 1, f'{key} folds away whole')
+
     def test_advanced_transform_matches_studio_and_qt(self):
         from cutline import transforms
         win = self.make_window()
