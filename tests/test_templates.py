@@ -9,6 +9,7 @@ import re
 import tempfile
 import unittest
 import pathlib
+from unittest import mock
 
 from cutline import (geometry, graphtec, importer, job as job_mod, regmarks,
                          template, verify)
@@ -424,6 +425,24 @@ class TestPresets(unittest.TestCase):
                          (33, 25, 7, 4))
         self.assertEqual(ref.origin, "guide")
         self.assertEqual(presets.get("cardstock + laminate"), ref)
+
+
+class TestFailedExport(unittest.TestCase):
+    def test_a_failed_export_keeps_the_old_file(self):
+        j = job_mod.build(card="standard", sheet="letter")
+        with tempfile.TemporaryDirectory() as folder:
+            for write, name in ((template.write_svg, "old.svg"), (template.write_dxf, "old.dxf")):
+                target = pathlib.Path(folder) / name
+                target.write_text("old")
+                extra = (j.paths,) if write is template.write_svg else ()
+                with self.subTest(name=name):
+                    # The disk fills up as the new file is moved into place.
+                    with mock.patch("cutline.files.os.replace", side_effect=OSError(28, "No space left on device")), \
+                            self.assertRaises(OSError):
+                        write(target, j.grid, *extra)
+                    self.assertEqual(target.read_text(), "old")
+                    write(target, j.grid, *extra)
+                    self.assertGreater(len(importer.load(target).paths), 0)
 
 
 if __name__ == "__main__":

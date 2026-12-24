@@ -10,8 +10,11 @@ same drawing written out in both formats, read back by two completely
 independent parsers, must land on the same millimeters.
 """
 
+import io
 import math
 import pathlib
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -834,3 +837,69 @@ class TestRealWorldSvgSyntax(unittest.TestCase):
                 art = load_text(svg(
                     f'<style>{css}</style><rect class="a moved" x="10" y="10" width="20" height="20"/>'))
                 self.assertTrue(any("uses CSS" in w for w in art.warnings), art.warnings)
+
+
+class TestDamagedNumbers(unittest.TestCase):
+    """Values that overflow are refused as import errors, which both windows show."""
+
+    def test_svg_values_too_large_to_compute_are_refused(self):
+        rect = '<rect x="10" y="10" width="20" height="20"/>'
+        self.assertEqual(len(load_text(svg(f'<g transform="scale(1e3)">{rect}</g>')).paths), 1)
+        with self.assertRaisesRegex(ImportError_, "scale that is too large"):
+            load_text(svg(f'<g transform="scale(1e200)">{rect}</g>'))
+        for w in ("-100mm", "1e999mm"):
+            with self.subTest(width=w), self.assertRaisesRegex(ImportError_, "page size"):
+                load_text(svg(rect, w=w))
+
+    def test_an_overlong_color_channel_is_clamped(self):
+        self.assertEqual(importer.normalize_color("rgb(300, 20,30)"), "#ff141e")
+        self.assertEqual(importer.normalize_color(f"rgb({'9' * 400} 20 30)"), "#ff141e")
+
+    def test_an_infinite_dxf_polyline_flag_leaves_the_line_open(self):
+        def load(flag):
+            points = "".join(f"0\nVERTEX\n10\n{x}\n20\n{y}\n" for x, y in ((0, 0), (9, 0), (9, 9)))
+            return load_text(f"0\nSECTION\n2\nENTITIES\n0\nPOLYLINE\n70\n{flag}\n{points}0\nSEQEND\n0\nENDSEC\n0\nEOF\n",
+                             ".dxf").paths[0].closed
+        self.assertTrue(load("1"))
+        self.assertFalse(load("1e999"))
+
+    def test_long_damaged_attributes_are_read_in_linear_time(self):
+        # Each of these took minutes or more: the patterns that read them rescanned the text from every character.
+        # A child process, so a regression fails here instead of hanging the run.
+        code = """if True:
+            import io
+            from cutline import importer
+            n = 200_000
+            read = 0
+            for attribute in (f'transform="{"a" * n}"', f'transform="{"a(" * n}"', f'style="fill:x{" " * n}y"',
+                              f'stroke="rgb(1{" " * n}1{" " * n}x"'):
+                read += len(importer.load_svg(io.BytesIO(
+                    f'<svg xmlns="http://www.w3.org/2000/svg"><path {attribute} d="M0 0L9 9"/></svg>'.encode())).paths)
+            read += len(importer.load_svg(io.BytesIO(('<svg xmlns="http://www.w3.org/2000/svg"><style>' + "/* " * n
+                                          + '</style><path d="M0 0L9 9"/></svg>').encode())).paths)
+            print(read)
+            """
+        done = subprocess.run([sys.executable, "-c", code], check=True, timeout=30, capture_output=True, text=True,
+                              cwd=pathlib.Path(__file__).resolve().parent.parent)
+        self.assertEqual(done.stdout.strip(), "5", "the path is read from every file")
+
+    def test_entities_are_refused_in_utf16_without_a_byte_order_mark(self):
+        plain = '<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0L9 9"/></svg>'
+        entity = plain.replace("<svg", '<!DOCTYPE svg [<!ENTITY a "M0 0L9 9">]><svg').replace('d="M0 0L9 9"', 'd="&a;"')
+        for encoding in ("utf-16-le", "utf-16-be"):
+            with self.subTest(encoding=encoding):
+                self.assertEqual(len(importer.load_svg(io.BytesIO(plain.encode(encoding))).paths), 1)
+                with self.assertRaisesRegex(ImportError_, "entity"):
+                    importer.load_svg(io.BytesIO(entity.encode(encoding)))
+
+    def test_a_pdf_page_that_cannot_be_read_is_refused(self):
+        try:
+            import cairo  # noqa: F401
+        except ImportError:
+            self.skipTest("needs pycairo")
+        document = mock.Mock()
+        document.get_n_pages.return_value = 1
+        document.get_page.return_value = None
+        with mock.patch.object(importer, "_poppler_document", return_value=document), \
+                self.assertRaisesRegex(ImportError_, "Could not read page 1 of damaged.pdf"):
+            importer.load_pdf("damaged.pdf")

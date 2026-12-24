@@ -30,6 +30,7 @@ from __future__ import annotations
 import dataclasses
 import math
 
+from . import files
 from .geometry import Grid, Rect
 from .regmarks import Marks
 
@@ -315,8 +316,7 @@ def finish_svg(out: list[str], path=None) -> str:
     """Close an SVG built as a list of lines, write it to *path* if given, and return the text."""
     text = "\n".join([*out, "</svg>"]) + "\n"
     if path is not None:
-        with open(path, "w", encoding="utf-8") as fh:
-            fh.write(text)
+        files.write(path, text)
     return text
 
 
@@ -388,8 +388,7 @@ def write_dxf(path, grid: Grid, mode: str = ROUNDED,
     out.append(_dxf_pair(0, "EOF"))
     text = "".join(out)
     if path is not None:
-        with open(path, "w", encoding="ascii", newline="\n") as fh:
-            fh.write(text)
+        files.write(path, text.encode("ascii"))
     return text
 
 

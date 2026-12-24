@@ -113,7 +113,7 @@ def list_entries(
 
     for path in folder.glob("*.json"):
         try:
-            doc = json.loads(path.read_text(encoding="utf-8"))
+            doc = files.parse_json(path.read_text(encoding="utf-8"))
             if not isinstance(doc, dict) or "objects" not in doc:
                 continue
             name = str(doc.get("name", path.stem))
@@ -140,7 +140,7 @@ def list_entries(
                 height=float(page[1]),
                 file_path=path,
             ))
-        except (OSError, ValueError, TypeError, LookupError):
+        except (OSError, ValueError, TypeError, LookupError, OverflowError):
             continue
 
     return sorted(results, key=lambda e: (e.modified, e.name), reverse=True)
@@ -160,7 +160,10 @@ def _resolve_entry_path(
         if not candidate.is_file():
             candidate = folder / f"{str_id}.json"
         if not candidate.is_file():
-            matches = sorted(folder.glob(f"{str_id}_*.json"))
+            # A saved design's file name: its id and when it was saved. The whole id
+            # must match, or "card" would find (and delete) "card_box".
+            saved = re.compile(re.escape(str_id) + r"_\d{8}_\d{6}(_\d+)?")
+            matches = sorted(path for path in folder.glob("*.json") if saved.fullmatch(path.stem))
             if matches:
                 candidate = matches[0]
         if not candidate.is_file():
@@ -250,10 +253,10 @@ def import_library(
                 if len(content) > MAX_ENTRY_BYTES:
                     raise ValueError(f"Library entry {safe_name} exceeds the {MAX_ENTRY_BYTES // (1024 * 1024)} MiB size limit.")
                 try:
-                    doc = json.loads(content)
+                    doc = files.parse_json(content)
                     if not isinstance(doc, dict) or "objects" not in doc:
                         continue
-                except (json.JSONDecodeError, ValueError):
+                except ValueError:
                     continue
                 target = _free_import_name(folder / safe_name, content)
                 if target is None:
@@ -265,7 +268,7 @@ def import_library(
                 except (OSError, ValueError):
                     continue
                 imported_count += 1
-    except zipfile.BadZipFile as exc:
+    except files.ARCHIVE_ERRORS as exc:
         raise ValueError("Not a valid library zip archive.") from exc
 
     return imported_count
