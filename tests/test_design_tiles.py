@@ -9,7 +9,7 @@ import tempfile
 import unittest
 import zipfile
 
-from cutline import bundle, design_tiles, editor_model, job, regmarks, sticker_print
+from cutline import bundle, design_tiles, editor_model, job, regmarks, stencilcraft, sticker_print
 from cutline.editor_model import Layer, Project, Registration, Shape
 
 CAMEO = "Silhouette Cameo 4"
@@ -226,6 +226,23 @@ class TestFiles(unittest.TestCase):
         self.assertNotEqual(again, folder)
         self.assertEqual(sorted(path.name for path in self.folder.iterdir()), sorted((folder.name, again.name)))
 
+    def test_kiss_cut_lines_stay_kiss_cut_on_every_sheet(self):
+        design = json.loads((Path(__file__).parent / "fixtures" / "stencilcraft" / "stencil-frame.stencilcraft").read_text())
+        design["operations"][0].update(kind="kiss-cut", settings={"force": 7})
+        with tempfile.TemporaryDirectory() as scratch:
+            source = Path(scratch) / "kiss.stencilcraft"
+            source.write_text(json.dumps(design))
+            project, _notes = stencilcraft.to_project(source)
+        small = replace(LETTER, width=80, height=80, registration=False)
+        plan = design_tiles.plan(project, small)
+        self.assertGreater(len(plan.sheets), 1)
+        for sheet in plan.sheets:
+            saved, _notes = stencilcraft.document(design_tiles.sheet_project(plan, sheet))
+            self.assertEqual([(op["kind"], op["settings"]) for op in saved["operations"]], [("kiss-cut", {"force": 7})])
+        self.assertFalse(any("kiss cut" in note for note in plan.notes), plan.notes)
+        marked = design_tiles.plan(project, LETTER)
+        self.assertTrue(any("kiss cut" in note for note in marked.notes), "a Print & Cut file cannot hold it")
+
     def test_sketch_fill_lines_are_split_once_and_kept_on_whole_objects(self):
         project = Project(500, 400, (Shape("Rectangle", 20, 20, 440, 350, sketch=(10, 45, False, False)),
                                      Shape("Ellipse", 40, 40, 50, 50, sketch=(5, 0, True, True))))
@@ -244,6 +261,23 @@ class TestFiles(unittest.TestCase):
         self.assertAlmostEqual(cut_length(path for sheet in sheets for path in sheet.artwork().paths),
                                cut_length(project.artwork().paths), places=3)
         self.assertTrue(all(shape.holder == 1 and shape.layer == "Edge" for sheet in sheets for shape in sheet.shapes))
+
+    def test_a_welded_edge_keeps_the_cut_its_objects_share(self):
+        kiss = Shape("Rectangle", 20, 20, 300, 200, layer="Edge", extra='{"id":1,"kind":"kiss-cut"}')
+        operations = json.dumps({"operations": [{"id": 1, "kind": "kiss-cut", "members": [1, 2], "settings": {"force": 7}},
+                                                {"id": 2, "kind": "kiss-cut", "members": [3], "settings": {"force": 9}}]})
+        for other, kind, noted in (('{"id":2,"kind":"kiss-cut"}', "kiss-cut", False), ("", "cut", True),
+                                   ('{"id":3,"kind":"kiss-cut"}', "cut", True)):
+            project = Project(500, 400, (kiss, Shape("Rectangle", 200, 100, 250, 250, layer="Edge", extra=other)),
+                              layers=(Layer("Edge", cut_edge=True),), extra=operations)
+            plan = design_tiles.plan(project, replace(LETTER, registration=False))
+            with self.subTest(other):
+                self.assertEqual(any("joins different StencilCraft cuts" in note for note in plan.notes), noted)
+                for sheet in plan.sheets:
+                    saved, _notes = stencilcraft.document(design_tiles.sheet_project(plan, sheet))
+                    self.assertEqual([op["kind"] for op in saved["operations"]], [kind])
+                    if kind == "kiss-cut":
+                        self.assertEqual(saved["operations"][0]["settings"], {"force": 7})
 
 
 class TestWindowedPrint(unittest.TestCase):
