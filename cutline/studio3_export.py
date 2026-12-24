@@ -2,13 +2,17 @@
 
 Turns a project's objects into the shapes and styles `studio3_document.write_document` takes. Paths keep their
 cubic curves and ellipses are written as four curves, both exact through the object's rotation and flips (an affine
-map keeps a Bezier a Bezier); other objects go as the outlines Cutline cuts. What the writer cannot represent yet is
-refused by name rather than approximated: Score, a line color that is cut on some objects and not others (Studio
-keeps cut per line color), objects above or left of the page, and mats other than the CAMEO 12x12 and 12x24.
+map keeps a Bezier a Bezier); other objects go as the outlines Cutline cuts. Score lines go with cutting off, in a
+line color no other object uses: how Studio stores a scoring action is not known, so a note asks for it to be
+chosen in Send. What the writer cannot represent yet is refused by name rather than approximated: a line color that
+is cut on some objects and not others (Studio keeps cut per line color), objects above or left of the page, and mats
+other than the CAMEO 12x12 and 12x24.
 """
 
 from __future__ import annotations
 
+import dataclasses
+import itertools
 import math
 from pathlib import Path
 
@@ -18,6 +22,10 @@ from .studio3_paths import Outline, Vertex
 
 KAPPA = 4 * (math.sqrt(2) - 1) / 3   # a quarter ellipse as one cubic
 MATS = {"cameo-12x12": "12x12", "cameo-12x24": "12x24"}   # Cutline's mat keys -> Studio's mat names
+
+
+# Line colors for Score lines whose own color another object uses. Not red, which Studio's cut table always lists as cut.
+SCORE_COLORS = ("#0000ff", "#00c000", "#ff00ff", "#00c0c0", "#ff8000", "#8000ff")
 
 
 class ExportError(ValueError):
@@ -94,15 +102,38 @@ def _name(shape, index):
     return shape.name or f"{shape.kind} {index + 1}"
 
 
+def _line_color(shape):
+    return shape.stroke.lower() or "#000000"
+
+
+def score_colors(scores, others):
+    """{a Score line's color in the design: its color in the file}, given the Score lines and the other objects.
+    Studio picks an action per line color, so a color another object uses is replaced by one nothing uses."""
+    others = {_line_color(shape) for shape in others}
+    scored = dict.fromkeys(_line_color(shape) for shape in scores)
+    used, colors = others | set(scored), {}
+    for color in scored:
+        if color in others:
+            colors[color] = next(c for c in itertools.chain(SCORE_COLORS, map("#{:06x}".format, range(1, 1 << 24)))
+                                 if c not in used)
+            used.add(colors[color])
+        else:
+            colors[color] = color
+    return colors
+
+
+def has_score(project):
+    """Whether a visible object is a Score line."""
+    return any(shape.action == "Score" and editor_model.shown(project, shape) for shape in project.shapes)
+
+
 def shape_problem(shape, index, cut, cut_by_color):
     """Why this object cannot go in a .studio3 yet, or None. `cut_by_color` collects each line color's cut
     setting as objects are checked, since Studio keeps one per line color."""
-    if shape.action == "Score":
-        return f"{_name(shape, index)} is set to Score, which Studio files cannot hold yet. Set it to Cut or None."
     box = editor_model.bounds((shape,))
     if box.x < 0 or box.y < 0:
         return f"{_name(shape, index)} reaches above or left of the page. Move it onto the page."
-    key = shape.stroke.lower() or "#000000"
+    key = _line_color(shape)
     if cut_by_color.setdefault(key, cut) != cut:
         return (f"Line color {key} mixes Cut and non-Cut objects. Studio stores one cut setting per line color; "
                 "assign a different line color to objects that should not cut.")
@@ -145,10 +176,16 @@ def document(project):
     # Hidden objects and layers stay out, as on the canvas; a layer set not to cut keeps its objects, uncut.
     chosen = [(i, shape) for i, shape in enumerate(project.shapes) if editor_model.shown(project, shape)]
     no_cut = {layer.name for layer in project.layers if not layer.cut}
-    for index, shape in chosen:
-        geometry = outlines(shape)
-        if not geometry:
-            continue
+    drawn = [(index, shape, geometry) for index, shape in chosen if (geometry := outlines(shape))]
+
+    def scores(shape):
+        return shape.action == "Score" and shape.layer.strip() not in no_cut
+
+    scored = score_colors([shape for _, shape, _ in drawn if scores(shape)],
+                          [shape for _, shape, _ in drawn if not scores(shape)])
+    for index, shape, geometry in drawn:
+        if scores(shape):
+            shape = dataclasses.replace(shape, stroke=scored[_line_color(shape)])
         cut = shape.action == "Cut" and shape.layer.strip() not in no_cut
         if problem := shape_problem(shape, index, cut, cut_by_color):
             raise ExportError(problem)
@@ -164,6 +201,10 @@ def document(project):
     except Studio3Error as error:
         raise ExportError(str(error)) from error
     notes = [mark_note] if mark_note else []
+    if scored:
+        colors = " and ".join(color.upper() for color in dict.fromkeys(scored.values()))
+        notes.append(f"Score lines are saved with cutting off, in line color {colors}. In Studio's Send, choose "
+                     "Line, turn that color on and pick a scoring action.")
     if any(shape.kind in ("Text", "Sticker") or shape.gradient or shape.pattern for _, shape in chosen):
         notes.append("Text is saved as outlines, and images and pattern or gradient fills are left out.")
     if any(shape.sketch for _, shape in chosen):

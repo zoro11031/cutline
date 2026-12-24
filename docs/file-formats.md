@@ -57,7 +57,9 @@ current Send configuration:
 the selected material with Send's edits, every saved material a group
 uses, and a design's layers with the material, holder, order and on/off
 switch their Send group has. A design also gets a Studio3 document beside
-it when Export Studio3 File can write one, so the package stays version 1.
+it when Export Studio3 File can write one, so the package stays version 1. A
+design with Score lines does not, because earlier releases cut every outline in
+a Studio3 document.
 `cutline pack DESIGN OUT.2mf --material NAME` writes one from the command
 line, from a Studio3 file or a Cutline design.
 
@@ -129,7 +131,10 @@ and `cutline export-studio3 DESIGN OUT.studio3` use it through
 curves, exactly through rotation and flips; other objects go as the outlines
 Cutline cuts. Line color, width and fill carry over, Cut and None become cut
 on or off per line color, hidden objects and layers stay out, and a no-cut
-layer's objects go uncut. Score, a line color both cut and not cut, objects
+layer's objects go uncut. Score lines go with cutting off, in a line color no
+other object uses, and the export names that color so the scoring action can be
+chosen in Studio's Send (see [Score lines](#score-lines-2026-12-24)). A line
+color both cut and not cut, objects
 above or left of the page, and mats other than the CAMEO 12×12 and 12×24 are
 refused by name. Registration marks, text as text, images, fills other than a
 plain color, and layers are not written yet; the export says which it left
@@ -334,6 +339,14 @@ writer writes. The square's re-save is committed and tested. No such document ha
 
 The writer leaves the map alone unless some Style has `cut=False`, so documents where everything is cut are
 unchanged.
+
+#### Score lines (2026-12-24)
+
+Each entry of the table holds an action beside its material and tool, twice, right after `auto`: `no_action`, or
+`unknown` in saves by some other releases. Those two are the only values in the repository's 74 Studio files and 7
+public Card Maker templates, so what Studio writes for a Score action is not known, and the writer does not guess
+one. It switches the Score lines' color off instead, which leaves them uncut until someone turns the color on and
+picks an action. A Studio save with one color set to a scoring action would settle it.
 
 ### Per-save identifiers
 

@@ -150,7 +150,9 @@ bytes are checked, but no cutter has done them yet:
   (2026-12-03; with a line color's cut switched off, 2026-12-05), but none has been
   cut, and only that Studio version was used. Export Studio3 File from Design
   (2026-12-08) goes through the same writer, but no exported design has been
-  opened in Studio yet.
+  opened in Studio yet. That includes Score lines (2026-12-24), saved with
+  cutting off in a line color of their own: Studio has not been seen listing
+  that color in Send, and how it stores a scoring action is not known.
 - **Registration marks in exported `.studio3` files** (2026-12-11): written
   into all three page-setup copies at the offsets read from ten Studio
   5.0.556.1 saves, and read back by Cutline's own reader. Studio has not yet

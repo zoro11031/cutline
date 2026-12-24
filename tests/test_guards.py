@@ -2161,10 +2161,16 @@ class TestStudio3ExportRefusals(unittest.TestCase):
     def project(self, *shapes, **changes):
         return editor_model.Project(279.4, 215.9, shapes, **changes)
 
-    def test_score_is_refused(self):
-        from cutline import studio3_export
-        with self.assertRaisesRegex(studio3_export.ExportError, "Score"):
-            studio3_export.document(self.project(editor_model.Shape("Rectangle", 20, 20, 30, 30, action="Score")))
+    def test_a_score_line_never_shares_a_color_that_cuts(self):
+        from cutline import studio3_document, studio3_export
+        with mock.patch.object(studio3_document, "write_document", wraps=studio3_document.write_document) as write:
+            _, notes = studio3_export.document(self.project(
+                editor_model.Shape("Rectangle", 20, 20, 30, 30),
+                editor_model.Shape("Rectangle", 80, 20, 30, 30, action="Score")))
+        cut, score = write.call_args.kwargs["styles"]
+        self.assertEqual((cut.cut, score.cut), (True, False))
+        self.assertNotEqual(cut.line_rgba, score.line_rgba)
+        self.assertTrue(any("Score lines are saved with cutting off" in note for note in notes))
 
     def test_a_line_color_both_cut_and_not_cut_is_refused(self):
         from cutline import studio3_export
