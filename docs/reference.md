@@ -216,7 +216,8 @@ Layers take effect in Send when **Send By** is set to **Layer**.
 Choose the **Type** tool and click the page, or choose **Object → Add or Edit
 Text…**. The **Text Style** section of Properties sets the font, bold, italic
 and underline, size in points (72 pt is about 25 mm), justification, character and
-line spacing, and a box width at which lines wrap.
+line spacing, and a box width at which lines wrap. The green handle to the right
+of a selected text drags the box width. Set **Box width** to 0 to stop wrapping.
 
 **Path → Text to Path** sets selected text along a selected line or shape.
 **Offset** lifts the text above the line or drops it below, and **Start** sets
