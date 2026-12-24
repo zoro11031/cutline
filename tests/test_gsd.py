@@ -221,6 +221,12 @@ class TestRefusals(GsdCase):
         self.refused("outside its stored bounds", shape(0, ((0, 0), (9, 9)), *points((0, 0), (90, 9))))
         self.refused("knots", curve([(0, 0), (1, 1), (2, 2), (3, 3)], [0, 0, 0, 0, 1, 1, 1, 0.5]))
         self.refused("not a number", shape(0, ((0, 0), (9, 9)), *points((0, 0), (math.nan, 9))))
+        self.refused("too large", shape(0, ((0, 0), (1e308, 9)), *points((-1e308, 0), (1e308, 9))))
+        self.refused("too large", curve([(0, 0), (1e308, 1), (-1e308, 2), (3, 3)], [0] * 4 + [1] * 4))
+        for tag in (0x0415, 0x0414):   # an arc's ratio and angle
+            data = document(arc((50, 50), (9, 0), 0.5, 0, 1))
+            number = struct.pack("<HBB", tag, 4, 1)
+            self.refused("text in place of a number", data=data.replace(number, struct.pack("<HBB", tag, 5, 8)))
         self.refused("page size", good, page=(0.0, 210.0))
         self.refused("page size", good, page=(1e9, 210.0))
         self.refused("radius or angle", arc((9, 9), (0, 0), 1.0, 0, 1))
