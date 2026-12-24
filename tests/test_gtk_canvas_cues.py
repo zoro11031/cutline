@@ -1,9 +1,9 @@
 """Focused tests for GTK canvas visual cues (half-unit and full-unit mat border ticks)."""
 
-from io import StringIO
+from io import BytesIO, StringIO
 import unittest
 
-from cutline import importer, job
+from cutline import importer, job, sheet, ui_tokens
 
 try:
     import cairo
@@ -105,3 +105,38 @@ class GtkCanvasCuesTests(unittest.TestCase):
         self.assertGreater(pixel_luma(12.7, 6.0), 250.0)
         self.assertLess(pixel_luma(25.4, 6.0), 220.0)
         self.assertLess(pixel_luma(12.7, 2.0), 240.0)
+
+    def marked_sheet(self):
+        """A job and a report on its print: the first mark in place, the second missing."""
+        plan = job.build()
+        marks = plan.marks
+        square, ell = marks.square, marks.ells[0]
+        found = [sheet.FoundMark("top-left square", (square.x, square.y), (square.x, square.y), square, "square", square.w),
+                 sheet.FoundMark("top-right L", (ell.corner_x, ell.corner_y), None, None, "ell", ell.length)]
+        size = plan.grid.sheet_w_mm, plan.grid.sheet_h_mm
+        return plan, sheet.SheetReport("print.pdf", 1, *size, 200, found)
+
+    def test_a_missing_mark_is_flagged_on_the_sheet(self):
+        plan, report = self.marked_sheet()
+        png = BytesIO()
+        blank = cairo.ImageSurface(cairo.FORMAT_RGB24, 20, 20)
+        cr = cairo.Context(blank)
+        cr.set_source_rgb(1, 1, 1)
+        cr.paint()
+        blank.write_to_png(png)
+        preview = gui.Preview()
+        preview.set_job(plan)
+        preview.set_sheet(report)
+        preview.set_pdf(png.getvalue(), report.page_w_mm, report.page_h_mm)
+        surface = cairo.ImageSurface(cairo.FORMAT_RGB24, 1000, 800)
+        cr = cairo.Context(surface)
+        preview.draw_sheet(cr, 1000, 800)
+        surface.flush()
+        data, stride = surface.get_data(), surface.get_stride()
+        for mark in report.marks:
+            box, (right, down) = mark.expected_box, mark.outward
+            x, y = cr.user_to_device(box.x2 if right > 0 else box.x, box.y)
+            # Inside the badge's disc, left of its symbol.
+            at = round(y + 11 * down) * stride + round(x + 11 * right - 7) * 4
+            color = "#" + bytes(reversed(data[at:at + 3])).hex()
+            self.assertEqual(color, ui_tokens.check_color(mark.matches))

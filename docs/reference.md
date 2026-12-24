@@ -501,7 +501,9 @@ orientation with how many cards fit.
   File** closes it.
 - **PDF page** chooses the page when the PDF has several.
 - **Check PDF Marks** measures the marks in the PDF and compares them with the
-  layout. On the test print they were within 0.03 mm.
+  layout. On the test print they were within 0.03 mm. A mark that matches gets
+  a tick on the sheet. A missing or misplaced mark gets an exclamation mark and
+  a dashed box where the layout puts it.
 - **More Sheet Options** has **Measurement resolution** (150, 200 or 300
   ppi), the resolution Check PDF Marks reads the PDF at.
 - **Save Paired Cut File…** saves the cut file that matches the open print

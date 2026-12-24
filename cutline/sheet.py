@@ -83,6 +83,7 @@ class FoundMark:
     kind: str                       # "square" or "ell"
     expected_size_mm: float = 0.0   # the mark's footprint, w and h
     shape_matches: bool = True      # correct silhouette within that footprint
+    outset_mm: float = 0.0          # how far the ink reaches past `expected` toward the page corner
 
     @property
     def shape_error_mm(self) -> float | None:
@@ -118,6 +119,25 @@ class FoundMark:
         err = self.shape_error_mm
         return self.measured is not None and self.shape_matches and (
             err is None or err <= SHAPE_TOLERANCE_MM)
+
+    @property
+    def matches(self) -> bool:
+        """Whether this is the right mark in the right place."""
+        return self.is_credible and self.error_mm <= POSITION_TOLERANCE_MM
+
+    @property
+    def outward(self) -> tuple[int, int]:
+        """The direction from this mark to its corner of the page, as (x, y) signs."""
+        return (-1 if "left" in self.name else 1, -1 if "top" in self.name else 1)
+
+    @property
+    def expected_box(self) -> Rect:
+        """Where the template puts this mark, whether or not ink was found there."""
+        right, down = self.outward
+        # A square's size includes its outline; an L's is its arm length, without the line width.
+        size = self.expected_size_mm + (self.outset_mm if self.kind == "ell" else 0)
+        x, y = self.expected[0] + right * self.outset_mm, self.expected[1] + down * self.outset_mm
+        return Rect(x - size if right > 0 else x, y - size if down > 0 else y, size, size)
 
     def describe(self) -> str:
         if self.measured is None:
@@ -195,6 +215,21 @@ class SheetReport:
                     f"PDF mark displacement varies by {spread:.2f} mm. "
                     "A single X/Y offset cannot correct the scaling or rotation mismatch.")
         return out
+
+    def result(self, problems: list[str]) -> tuple[str, str]:
+        """The check's outcome for the desktop windows: a title and its details."""
+        lines = []
+        if self.preview_rotation in (90, 270):
+            lines.append("Load the printed sheet face-up in the orientation shown in the preview.")
+        if not problems:
+            offset = f" Largest offset: {self.worst_error_mm:.2f} mm." if self.found else ""
+            return "PDF marks match the template", "\n".join(
+                [f"{len(self.found)} of {len(self.marks)} marks aligned.{offset}", *lines])
+        # With every mark that was found in place, the diagnosis says that all is well.
+        if self.found and self.worst_error_mm > POSITION_TOLERANCE_MM:
+            lines.append(self.diagnosis())
+        lines.extend(problems)
+        return "PDF marks need attention", "\n".join(line[:1].upper() + line[1:] for line in lines)
 
     def diagnosis(self) -> str:
         """One line on what the measurements look like, if anything."""
@@ -559,7 +594,7 @@ def measure(pdf, mk: Marks, page: int = 1, dpi: int = DEFAULT_DPI,
             expected=(s.x, s.y),
             measured=(box.x+pad, box.y+pad) if box else None,
             ink_box=box, kind="square", expected_size_mm=s.w+2*pad,
-            shape_matches=box is None or square_shape(box)))
+            shape_matches=box is None or square_shape(box), outset_mm=pad))
 
     for ell in mk.ells:
         cx, cy = ell.corner_x, ell.corner_y
@@ -588,7 +623,8 @@ def measure(pdf, mk: Marks, page: int = 1, dpi: int = DEFAULT_DPI,
         found.append(FoundMark(
             name=corner_name(cx, cy) + " L",
             expected=(cx, cy), measured=measured, ink_box=box, kind="ell",
-            expected_size_mm=ell.length, shape_matches=box is None or ell_shape(box)))
+            expected_size_mm=ell.length, shape_matches=box is None or ell_shape(box),
+            outset_mm=ell.thickness / 2))
 
     return SheetReport(pdf=str(pdf), page=page, page_w_mm=page_w,
                        page_h_mm=page_h, dpi=dpi, marks=found)

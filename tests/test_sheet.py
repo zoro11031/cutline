@@ -150,6 +150,26 @@ class TestFoundMarkArithmetic(unittest.TestCase):
         m = self._mark((10.0, 10.0), box=Rect(10, 10, 5.1, 4.9), size=5.0)
         self.assertTrue(m.is_credible)
 
+    def test_a_mark_past_the_position_tolerance_does_not_match(self):
+        box = Rect(10, 10, 5, 5)
+        self.assertTrue(self._mark((10.4, 10.0), box=box).matches)
+        self.assertFalse(self._mark((10.6, 10.0), box=box).matches)
+        self.assertFalse(self._mark(None).matches)
+
+    def test_the_expected_box_is_the_ink_of_a_correct_print(self):
+        edged = sheet.FoundMark("top-left square", (10, 10), (10, 10), Rect(9.5, 9.5, 6, 6), "square", 6.0, outset_mm=0.5)
+        ell = sheet.FoundMark("top-right L", (269, 10), (269, 10), Rect(261, 9.5, 8.5, 8.5), "ell", 8.0, outset_mm=0.5)
+        for mark in (edged, ell):
+            self.assertEqual(mark.expected_box, mark.ink_box)
+
+    def test_a_missing_mark_is_reported_without_calling_the_others_wrong(self):
+        good = self._mark((10.0, 10.0), box=Rect(10, 10, 5, 5))
+        report = sheet.SheetReport("print.pdf", 1, 279.4, 215.9, 200, [good, self._mark(None)])
+        title, detail = report.result(report.problems(279.4, 215.9))
+        self.assertEqual(title, "PDF marks need attention")
+        self.assertIn("no ink found", detail)
+        self.assertNotIn("where the template expects them", detail)
+
 
 def _render_pdf(svg_text, out):
     with tempfile.NamedTemporaryFile("w", suffix=".svg", delete=False) as fh:

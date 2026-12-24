@@ -175,7 +175,8 @@ Expected outcome: a printed sheet whose mark spacing matches the PDF.
 3. In **Printed Sheet**, choose **Open Print File…** and select the PDF or
    print ZIP you printed.
 4. Choose **Check PDF Marks**. Cutline measures the marks in the PDF and
-   reports whether they match the layout.
+   reports whether they match the layout. Each mark on the sheet gets a tick
+   if it matches or an exclamation mark if it is missing or out of place.
 5. Confirm that the preview mode above the sheet is set to **Overlay** (the
    default). Check that each cut outline sits directly on its printed card.
 

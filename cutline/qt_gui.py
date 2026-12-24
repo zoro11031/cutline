@@ -802,7 +802,8 @@ class Window(QMainWindow):
         self.sheet_form = form
         result = page.group("PDF registration check")
         self.sheet_result_box = result.parentWidget()
-        self.sheet_result = result.note("Not checked")
+        self.sheet_result = result.check_result("Not checked")
+        self.sheet_result.set_colorblind(self.preview.colorblind)
         self.sheet_marks_toggle = QToolButton(
             text="Mark coordinates", checkable=True, arrowType=Qt.ArrowType.RightArrow,
             toolButtonStyle=Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
@@ -1548,6 +1549,7 @@ class Window(QMainWindow):
     def change_palette(self, enabled):
         self.preview.colorblind = enabled
         self.preview.render_sheet()
+        self.sheet_result.set_colorblind(enabled)
         self.save_settings("colorblind_mode", enabled)
 
     def update_weed_preference(self):
@@ -2894,7 +2896,7 @@ class Window(QMainWindow):
         if (self.pdf and not self.bundle and self.checked_marks is not None
                 and (self.checked_marks != marks or orientation_changed)):
             self.invalidate_measurement(clear_image=orientation_changed)
-            self.sheet_result.setText("Registration settings changed. Check PDF Marks again.")
+            self.sheet_result.show_result(None, "Registration settings changed", "Check PDF Marks again.")
         self.set_summary_title(title)
         self.summary.setText(summary)
         diagnostics = ([f"{key}: {value}" for key, value in self.job.summary()] +
@@ -3242,7 +3244,7 @@ class Window(QMainWindow):
         self.pdf = self.bundle_row_error = None
         self.invalidate_measurement(clear_image=True)
         self.sheet_file.setText("No print file open.")
-        self.sheet_result.setText("Not checked")
+        self.sheet_result.show_result(None, "Not checked")
         with self.editing():
             self.sheet_page_number.setRange(1, 999)
             self.sheet_page_number.setValue(1)
@@ -3337,7 +3339,7 @@ class Window(QMainWindow):
                          kind=sources.PRINT_AND_CUT)
         self.update_sheet_controls()
         if error:
-            self.sheet_result.setText(error)
+            self.sheet_result.show_result(False, "Could not open cut paths", error)
         else:
             self.measure_sheet()
 
@@ -3377,7 +3379,7 @@ class Window(QMainWindow):
         self.invalidate_measurement(clear_image=True)
         self.pdf_check_state = sheet.RegistrationDecision.CHECKING
         token = self.sheet_token = object()
-        self.sheet_result.setText("Checking PDF marks…")
+        self.sheet_result.show_result(None, "Checking PDF marks…")
         self.refresh_send()
         row = self.current_bundle_row()
         marks = matched.marks() if matched else current.marks
@@ -3400,7 +3402,7 @@ class Window(QMainWindow):
                 return
             if error:
                 self.pdf_check_state = sheet.RegistrationDecision.ERROR
-                self.sheet_result.setText(f"Could not check PDF marks. {error}")
+                self.sheet_result.show_result(False, "Could not check PDF marks", str(error))
                 self.sheet_marks_details.clear()
                 self.sheet_marks_details.hide()
                 self.sheet_marks_toggle.hide()
@@ -3410,11 +3412,7 @@ class Window(QMainWindow):
                 self.bundle_checked = bool(matched) and not issues
                 self.pdf_check_state = (sheet.RegistrationDecision.FAILED if issues
                                         else sheet.RegistrationDecision.PASSED)
-                details = (["PDF marks need attention", report.diagnosis()] if issues
-                           else ["PDF marks match the template."])
-                if report.preview_rotation in (90, 270):
-                    details.append("Load the printed sheet face-up in the orientation shown in the preview.")
-                self.sheet_result.setText("\n".join([*details, *issues]))
+                self.sheet_result.show_result(not issues, *report.result(issues))
                 mark_lines = "\n".join(mark.describe() for mark in report.marks)
                 self.sheet_marks_details.setText(mark_lines)
                 self.sheet_marks_toggle.setChecked(False)
