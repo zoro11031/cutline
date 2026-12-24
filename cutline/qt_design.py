@@ -28,7 +28,7 @@ from .design_tools import (ALIGNMENT_ROWS, CLICK_PATH_TOOLS, COMMAND_ICONS, DRAW
                            scale_from_corner, segment_measurement, stretch_factor)
 from .qt_canvas import (SheetView, ZoomControls, draw_contours, draw_feed_arrow, draw_guides, draw_marks, draw_paper,
                         draw_path, pen, rect)
-from . import qt_regmarks, qt_stencilcraft, sketch, stipple
+from . import qt_regmarks, qt_rhinestone, qt_stencilcraft, sketch, stipple
 from . import warp
 from .qt_controls import (ColorSwatch, DesignIconButton, DockPanel, Inspector, OriginGrid, Tasks, ToggleSwitch,
                           ToolStrip, UI_TOKENS, accent_color, align_form_labels, bar, button, design_divider, design_icon,
@@ -1965,7 +1965,8 @@ class Design(QWidget):
         panes.setStretchFactor(0, 1)
         panes.setStretchFactor(1, 0)
         panes.setSizes([900, self._saved_sidebar_width])
-        self.panel_rail = self.dock.build_panel_rail(design_tools.PANEL_ICONS, design_tools.PANEL_ORDER)
+        self.panel_rail = rail_scroll(self.dock.build_panel_rail(design_tools.PANEL_ICONS, design_tools.PANEL_ORDER),
+                                      UI_TOKENS["panel_rail_width"])
         workspace.addWidget(self.panel_rail)
         body.addLayout(workspace, 1)
 
@@ -2691,6 +2692,7 @@ class Design(QWidget):
                 ("modify", "Path Operations", self.modify_panel, True),
                 ("offset", "Offset", self.offset_panel, True),
                 ("warp", "Warp", self.warp_panel, True),
+                ("rhinestone", "Rhinestones", lambda panel: qt_rhinestone.build(self, panel), True),
                 ("trace", "Trace", self.trace_panel, True),
                 ("nesting", "Nest", self.nesting_panel, True)):
             panel = dock.add(key, title, window=window)
@@ -3615,6 +3617,8 @@ class Design(QWidget):
             return model.offset_copies, (self.offset_distance.value(), self.offset_join.currentData()), {}
         if key == "warp":
             return warp.warp_selection, (self.warp_style.currentData(), self.warp_amount.value()), {}
+        if key == "rhinestone":
+            return qt_rhinestone.call(self)
         if key == "nesting":
             return transforms.nest_selection, (self.nest_area.currentData(), self.cut_area()), {
                 "padding": self.nest_padding.value(), "rotations": self.nest_rotations.currentData()}
@@ -3645,7 +3649,7 @@ class Design(QWidget):
         """What the active Offset, Warp, Replicate or Nest panel would run now, or None."""
         key = self.dock.active_tool_panel()
         check = {"offset": "offset_preview", "warp": "warp_preview", "replicate": "replicate_preview",
-                 "nesting": "nest_preview"}.get(key)
+                 "nesting": "nest_preview", "rhinestone": "stone_preview"}.get(key)
         selection = tuple(self.selection())
         if not (check and getattr(self, check).isChecked() and selection):
             return None
@@ -4179,6 +4183,7 @@ class Design(QWidget):
         paths.addSeparator()
         command(paths, "Offset…", lambda: self.dock.open("offset"))
         command(paths, "Warp…", lambda: self.dock.open("warp"))
+        command(paths, "Rhinestones…", lambda: self.dock.open("rhinestone"))
         command(paths, "Simplify", lambda: self.convert_selection(True), "Ctrl+J")
         command(paths, "Convert to Path", self.convert_selection)
         paths.addSeparator()
@@ -4982,6 +4987,7 @@ class Design(QWidget):
                        self.scale_button, self.shear_button, *self.shear_buttons.values(), self.move_by_button,
                        self.preset_button, self.direction_button, self.nest_button, self.warp_button):
             widget.setEnabled(bool(indices))
+        qt_rhinestone.refresh(self)
         self.path_button.setEnabled(len(indices) >= 2)
         image = bool(shape and shape.sticker)
         for widget in (*self.trace_styles.values(), self.trace_area_button, self.trace_area_clear,
@@ -5608,6 +5614,7 @@ class Design(QWidget):
             PaletteCommand("Open Transform", "Panel", lambda: self.dock.open("transform"), "", "scale rotate shear move"),
             PaletteCommand("Open Offset", "Panel", lambda: self.dock.open("offset"), "", "outline inset contour"),
             PaletteCommand("Open Warp", "Panel", lambda: self.dock.open("warp"), "", "arc arch bulge wave bend text"),
+            PaletteCommand("Open Rhinestones", "Panel", lambda: self.dock.open("rhinestone"), "", "stones gems hotfix template"),
             PaletteCommand("Open Replicate", "Panel", lambda: self.dock.open("replicate"), "", "grid copy mirror fill"),
             PaletteCommand("Open Path Operations", "Panel", lambda: self.dock.open("modify"), "", "weld subtract boolean"),
             PaletteCommand("Open Trace", "Panel", lambda: self.dock.open("trace"), "", "image sticker vectorize"),

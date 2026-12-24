@@ -1399,6 +1399,34 @@ class TestWarpImageGuard(unittest.TestCase):
         self.assertIs(out[1], photo)
 
 
+class TestRhinestoneGuards(unittest.TestCase):
+    def refuses(self, message, shapes, **settings):
+        from cutline import rhinestone
+        with self.assertRaisesRegex(ValueError, message):
+            rhinestone.add_stones(shapes, range(len(shapes)), rhinestone.Settings(**settings))
+
+    def test_stones_that_cannot_be_placed_are_refused_and_others_are_not(self):
+        from cutline import rhinestone, sticker_assets
+        box = editor_model.Shape("Rectangle", 10, 10, 40, 40)
+        line = editor_model.Shape("Line", 10, 10, 40, 40)
+        photo = editor_model.Shape("Sticker", 0, 0, 10, 10, sticker=sticker_assets.Sticker("", "photo.png"))
+        out, made = rhinestone.add_stones((box, line), (0, 1), rhinestone.Settings())
+        self.assertEqual(len(made), 2)
+        self.refuses("Select a shape", ())
+        self.refuses("Select a shape", (out[made[0]],))
+        self.refuses("placed image", (box, photo))
+        self.refuses("closed shape", (line,), place="linear")
+        self.refuses("No stone fits", (editor_model.Shape("Rectangle", 0, 0, 2, 40),), place="linear")
+        self.refuses("No stone fits", (editor_model.Shape("Rectangle", 0, 0, 2, 40),), place="radial")
+        self.refuses("hole diameter", (box,), hole_mm=0)
+        self.refuses("hole diameter", (box,), hole_mm=float("nan"))
+        self.refuses("spacing", (box,), spacing_mm=0.1)
+        big = editor_model.Shape("Rectangle", 0, 0, 900, 900)
+        rhinestone.add_stones((big,), (0,), rhinestone.Settings(hole_mm=1))
+        for place in ("linear", "radial"):
+            self.refuses("more than", (big,), hole_mm=1, place=place)
+
+
 class TestLayerDropGuard(unittest.TestCase):
     """Objects dragged in the Layers panel never land on a hidden or locked layer."""
 

@@ -2564,6 +2564,33 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertEqual(design.project.shapes, shapes)
         design.panel_windows['warp'].close()
 
+    def test_rhinestones_apply_what_they_previewed_as_one_undo_step(self):
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        shapes = (editor_model.Shape('Rectangle', 30, 40, 60, 40),)
+        design.history = editor_model.History(editor_model.Project(215.9, 279.4, shapes))
+        design.refresh_objects(())
+        design.open_panel('rhinestone')
+        self.assertFalse(design.stone_button.get_sensitive())
+        design.refresh_objects((0,))
+        self.assertTrue(design.stone_button.get_sensitive())
+        first = design.preview()
+        self.assertTrue(first)
+        design.stone_size.set_selected(4)
+        self.assertEqual(design.stone_hole.get_value(), 4.5, 'the hole follows the stone size')
+        design.stone_place.set_selected(1)
+        shown = design.preview()
+        self.assertNotEqual(shown, first)
+        self.assertEqual(design.project.shapes, shapes, 'a preview never enters the design')
+        design.stone_button.emit('clicked')
+        self.assertEqual(design.project.shapes, shown)
+        self.assertEqual(design.preview(), (), 'no preview right after Add Stones')
+        self.assertIn(f'{len(shown[1].contours)} SS16', design.stone_summary.get_label())
+        design.history.undo()
+        self.assertEqual(design.project.shapes, shapes)
+        design.panel_windows['rhinestone'].close()
+
     def test_undo_and_redo_follow_shift_whatever_caps_lock_does(self):
         from gi.repository import Gdk
         win = self.make_window()
