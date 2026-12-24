@@ -375,7 +375,8 @@ For a design larger than one sheet, choose **File → Tile Design…**. See
 
 For cut-only jobs such as vinyl, choose **Review in Send**, select the
 material, and choose **Send to Cutter**. To cut the job several times on one
-sheet, choose **Matrix Copy…** under **What to cut** first. See
+sheet, choose **Matrix Copy…** under **What to cut** first. To save material,
+choose **Nest Job…**, which packs the objects onto the sheet. See
 [Layout](reference.md#layout).
 
 ## 9. Troubleshooting
