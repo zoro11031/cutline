@@ -768,6 +768,10 @@ class Window(QMainWindow):
         self.matrix_copy_button = source.push(matrix_copy.button_label(None), self.open_matrix_copy)
         self.matrix_copy_button.setToolTip("Cut the whole job several times on one sheet, in rows and columns")
         self.matrix_copy_button.hide()
+        self.copy_sheet = source.choice("Sheet to cut", ())
+        self.copy_sheet.currentIndexChanged.connect(self.choose_copy_sheet)
+        self.copy_sheet_form = source
+        source.setRowVisible(self.copy_sheet, False)
         # Shown only when there is something else to go back from.
         self.use_generated = source.push("Use Card Layout", self.reset_artwork)
         self.use_generated.setToolTip("Use generated card layout")
@@ -2394,7 +2398,7 @@ class Window(QMainWindow):
         copies = matrix_copy.in_force(copies)
         marks = self.controls["registration"]
         with self.editing():
-            if copies and marks.isChecked():
+            if copies and matrix_copy.moves_copies(copies) and marks.isChecked():
                 self.copies_hid_marks = True
                 marks.setChecked(False)
             elif not copies:
@@ -2403,6 +2407,24 @@ class Window(QMainWindow):
                 self.copies_hid_marks = False
         self.matrix_copy = copies
         self.last_matrix_copy = copies or self.last_matrix_copy
+
+    def choose_copy_sheet(self, index):
+        """Show and cut another of the sheets the copies are spread over."""
+        if self.matrix_copy and not self.settings_locked() and 0 <= index != self.matrix_copy.sheet - 1:
+            self.matrix_copy = replace(self.matrix_copy, sheet=index + 1)
+            with self.editing():
+                self.skip.clear()   # skipped paths were on the other sheet
+            self.rebuild()
+
+    def finish_copy_sheet(self, copies, layout):
+        """A sheet of copies is cut: go to the next and ask for it. Only that answer sends it."""
+        following = matrix_copy.next_sheet(copies, layout)
+        if following is None or self.matrix_copy is not copies:
+            return False
+        self.choose_copy_sheet(following.sheet - 1)
+        if following.sheet > 1:
+            QTimer.singleShot(0, self, self.confirm_send)
+        return True
 
     def open_matrix_copy(self):
         """Repeat the whole job in rows and columns on the sheet."""
@@ -3090,6 +3112,10 @@ class Window(QMainWindow):
         self.matrix_copy_button.setEnabled(self.can_matrix_copy())
         self.matrix_copy_button.setVisible(self.artwork is not None and self.bundle is None)
         self.matrix_copy_button.setText(matrix_copy.button_label(self.matrix_copy))
+        if self.job is not None or self.matrix_copy is None:   # a refused job keeps the sheets it had
+            from .qt_matrix_copy import show_sheets
+            self.copy_sheet_form.setRowVisible(self.copy_sheet, show_sheets(self.copy_sheet, self.job and self.job.copies))
+        self.copy_sheet.setEnabled(self.can_matrix_copy())
         self.back_to_send.setText("Exit Material Test")
         self.back_to_send.setVisible(self.tuning)
         self.guide_send.setVisible(self.tuning)
@@ -3932,12 +3958,14 @@ class Window(QMainWindow):
             ) if line)
             self.show_scan_result("\n\n".join((str(error), *notes)), diagnostics=detail, reveal=True)
 
-        success = ("Corner test sent." if corner else "Registration scan passed." if scan_only else "Cut sent.")
+        copies = self.matrix_copy
+        success = ("Corner test sent." if corner else "Registration scan passed." if scan_only else
+                   matrix_copy.sheet_cut_message(plan.copies) if plan.copies and plan.copies.sheets > 1 else "Cut sent.")
         self.send_steps(checked.device, connection, steps, success,
                         on_registration_failure=failed, wait_done=corner is not None,
                         controllable=not scan_only and corner is None,
                         on_success=(lambda: self.show_scan_result("Registration passed. No cut paths were sent."))
-                        if scan_only else None)
+                        if scan_only else None if corner else (lambda: self.finish_copy_sheet(copies, plan.copies)))
 
     def release_job(self):
         """Return the window to an editable state after a send ends, however it ended."""

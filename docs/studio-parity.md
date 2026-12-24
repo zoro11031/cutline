@@ -183,7 +183,7 @@ either frontend is partial.
 | Cut over Bluetooth | Tested on a Cameo 4 | ✅ |
 | Firmware updates | Out of scope: the update protocol is undocumented and a bad write could brick the cutter; use Studio | ➖ |
 | Several cutters at once and machine naming (Business edition) | One at a time; no custom machine names | ❌ |
-| Media Layout View and Matrix Copy (Business edition) | Matrix Copy in Send repeats the whole job in columns and rows with horizontal and vertical spacing, or fills the page inside an edge margin, with a preview and without registration marks, as in Studio; the design keeps one original. Copies stay on one sheet; there is no split across mats and no separate Media Layout view; not yet tried on a cutter | 🟡 |
+| Media Layout View and Matrix Copy (Business edition) | Matrix Copy in Send repeats the whole job in columns and rows with horizontal and vertical spacing, or fills the page inside an edge margin, with a preview and without registration marks, as in Studio; the design keeps one original. A total number of copies spreads across as many mats as it needs, with a preview of each and a prompt to load the next before anything is sent. No separate Media Layout view; not yet tried on a cutter | 🟡 |
 | Tiling a large design (Business edition) | File → Tile Design splits a design across sheets with overlap, a preview, and registration marks or plain cut files; not yet tried on a cutter | 🟡 |
 | Other cutters (Portrait, Curio) | Portrait 1–4 and every Cameo are known; a Cameo 4 and a Cameo 3 have cut registered Print & Cut sheets over USB (the Cameo 3 by a user report, 2026-12-10); no Portrait tried yet; no Curio | 🟡 |
 | Windows and macOS | Linux; a Windows installer for Windows 10 version 1903 or later (unsigned); no macOS package | 🟡 |

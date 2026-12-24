@@ -158,10 +158,11 @@ def _copies(text):
 
 def copy_options(args):
     """--copies, --copy-gap and --copy-margin as matrix_copy.Options, or None."""
-    copies, gap, margin = (getattr(args, name, None) for name in ("copies", "copy_gap", "copy_margin"))
+    copies, gap, margin, total, sheet = (getattr(args, name, None) for name in (
+        "copies", "copy_gap", "copy_margin", "copy_total", "copy_sheet"))
     if copies is None:
-        if gap is not None or margin is not None:
-            fail("--copy-gap and --copy-margin need --copies.")
+        if any(value is not None for value in (gap, margin, total, sheet)):
+            fail("--copy-gap, --copy-margin, --copy-total and --copy-sheet need --copies.")
         return None
     if gap is not None and len(gap) > 2:
         fail("--copy-gap takes one distance, or one for columns and one for rows.")
@@ -172,6 +173,12 @@ def copy_options(args):
         chosen.update(gap_x=gap[0], gap_y=gap[-1])
     if margin is not None:
         chosen["margin"] = margin
+    if sheet is not None and total is None:
+        fail("--copy-sheet needs --copy-total.")
+    if total is not None:
+        if total < 1:
+            fail("--copy-total must be 1 or more.")
+        chosen.update(total=total, sheet=1 if sheet is None else sheet)
     return matrix_copy.Options(**chosen)
 
 
@@ -242,6 +249,10 @@ def common_layout_args(p, bundles=False):
     p.add_argument("--copies", type=_copies, metavar="COLUMNSxROWS",
                    help="cut the --from file in a grid, as in 3x4, or 'fill' for as many copies as fit "
                         "the sheet; needs --no-registration")
+    p.add_argument("--copy-total", type=int, metavar="N",
+                   help="cut N copies in all, on as many sheets as they need; each run cuts one sheet")
+    p.add_argument("--copy-sheet", type=int, metavar="K",
+                   help="with --copy-total, the sheet to cut (default 1)")
     p.add_argument("--copy-gap", type=float, nargs="+", default=None, metavar="MM",
                    help="space between the copies, or between columns and then rows "
                         f"(default {matrix_copy.Options.gap_x:g})")
@@ -1556,6 +1567,9 @@ def _cut(args, link, options):
         except transport.TransportError as exc:
             fail(str(exc))
         say(f"Sent {sent:,} bytes.", style="bold green")
+        if j.copies and j.copies.sheet < j.copies.sheets:
+            say(f"Sheet {j.copies.sheet} of {j.copies.sheets}. Load the next sheet, then run this again with "
+                f"--copy-sheet {j.copies.sheet + 1}.")
     return 0
 
 

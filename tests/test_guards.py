@@ -709,6 +709,10 @@ class TestMatrixCopyRegistration(unittest.TestCase):
         self.assertIn(matrix_copy.REGISTRATION_ERROR, self.build(two, True).blocked)
         self.assertEqual(self.build(two, False).blocked, [])
         self.assertEqual(self.build(matrix_copy.Options(1, 1), True).blocked, [])
+        self.assertEqual(self.build(matrix_copy.Options(1, 1, total=3, sheet=3), True).blocked, [],
+                         "the same printed sheet, three times")
+        self.assertEqual(self.build(matrix_copy.Options(2, 2, total=1), True).blocked, [], "one copy, left in place")
+        self.assertIn(matrix_copy.REGISTRATION_ERROR, self.build(matrix_copy.Options(2, 1, total=3, sheet=2), True).blocked)
         self.assertEqual(self.build(None, True).blocked, [])
         moved = matrix_copy.Options(gap_x=200, gap_y=200, fill=True)   # one copy, moved to the margin
         self.assertIn(matrix_copy.REGISTRATION_ERROR, self.build(moved, True).blocked)

@@ -4119,6 +4119,82 @@ worker, = set(threading.enumerate()) - before
         self.assertFalse(window.controls["registration"].isChecked(), "nothing is printed to scan for")
         self.assertFalse(window.job.registration)
 
+    def test_copies_on_several_sheets_wait_for_each_one_to_be_loaded(self):
+        from contextlib import nullcontext
+        from cutline import matrix_copy
+
+        window = self.window
+        project = editor_model.Project(215.9, 279.4, (editor_model.Shape("Rectangle", 20, 20, 30, 40),))
+        window.use_artwork(project.artwork("Cut"), "part.svg", kind=qt_gui.sources.CUT_FILE)
+        dialog = window.open_matrix_copy()
+        dialog.show()
+        self.assertFalse(dialog.show_sheet.isVisible())
+        dialog.several.setChecked(True)
+        dialog.total.setValue(10)   # 2 x 2 on a sheet
+        self.assertEqual(dialog.show_sheet.count(), 3)
+        first = dialog.preview.grab().toImage()
+        dialog.show_sheet.setCurrentIndex(2)
+        self.assertNotEqual(dialog.preview.grab().toImage(), first)
+        dialog.apply_button.click()
+        self.assertEqual((window.copy_sheet.count(), window.copy_sheet.currentIndex()), (3, 0), "starts at the first")
+        self.assertEqual(len(window.job.paths), 4)
+        window.copy_sheet.setCurrentIndex(2)
+        self.assertEqual(len(window.job.paths), 2)
+        window.copy_sheet.setCurrentIndex(0)
+
+        window.detected.setCurrentIndex(1)
+        sent, asked, answers, errors = [], [], [], []
+
+        def confirm(title, _prompt, **options):
+            asked.append((title, options["confirm_label"], len(sent)))
+            return answers.pop(0)
+
+        def cut(_link, steps, **_options):
+            if errors:
+                raise errors.pop()
+            sent.append(steps)
+
+        def run_now(work, done):
+            try:
+                value = work()
+            except Exception as error:      # noqa: BLE001
+                done(None, error)
+            else:
+                done(value, None)
+
+        with mock.patch.object(window, "confirm", side_effect=confirm), \
+             mock.patch.object(window.tasks, "run", side_effect=run_now), \
+             mock.patch.object(window, "open_link", return_value=nullcontext(None)), \
+             mock.patch.object(transport, "run_when_ready", side_effect=cut):
+            answers[:] = [True, False]
+            window.confirm_send()
+            self.app.processEvents()
+            self.assertEqual(asked, [("Cut sheet 1 of 3?", "Cut", 0),
+                                     ("Cut sheet 2 of 3?", "Sheet Is Loaded, Cut", 1)])
+            self.assertEqual(len(sent), 1, "sheet 2 was declined, so nothing more was sent")
+            self.assertEqual(window.job.copies.sheet, 2)
+
+            answers[:], errors[:] = [True], [transport.CutCanceled("Cut canceled.")]
+            window.confirm_send()
+            self.app.processEvents()
+            self.assertEqual((len(sent), window.job.copies.sheet), (1, 2), "a canceled sheet is still to be cut")
+
+            answers[:] = [True, True]
+            window.confirm_send()
+            self.app.processEvents()
+            self.assertEqual(asked[-1], ("Cut sheet 3 of 3?", "Sheet Is Loaded, Cut", 2))
+            self.assertEqual((len(sent), answers), (3, []))
+            self.assertEqual(window.job.copies.sheet, 1, "ready for another run, and nothing asked for it")
+            asked.clear()
+
+            window.set_matrix_copy(matrix_copy.Options(2, 2))
+            window.rebuild()
+            self.assertFalse(window.copy_sheet_form.isRowVisible(window.copy_sheet))
+            answers[:] = [True]
+            window.confirm_send()
+            self.app.processEvents()
+            self.assertEqual(len(asked), 1, "a single sheet asks once")
+
     def test_every_send_palette_command_runs(self):
         window = self.window
         self.assertIsNone(window.pdf)

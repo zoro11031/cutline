@@ -476,14 +476,25 @@ menu.
 - **Fill page** cuts as many copies as fit on the sheet, starting at its top
   left. **Edge margin** is how far they stay from the edge of the sheet. The
   number of copies changes with the sheet size.
+- **Use more sheets** cuts **Total copies** on as many sheets as they need, each
+  laid out the same way. The list above the preview shows each sheet. The last
+  one holds what is left.
 
 ![Matrix Copy filling a Letter sheet](../screenshots/matrix-copy.png)
 
 Copies are cut without registration marks, so **Scan for printed marks** is
-turned off when they are applied, and back on when they are removed. A Print &
-Cut file cannot be copied. **Remove Copies** goes back to one, and so does
-opening another file or sending a design again. **Edit in Design** opens the
-original, not the copies.
+turned off when they are applied, and back on when they are removed. Marks stay
+on for one column and one row on several sheets, which cuts the same printed
+page once per sheet. A Print & Cut file cannot be copied. **Remove Copies** goes
+back to one, and so does opening another file or sending a design again. **Edit
+in Design** opens the original, not the copies.
+
+With more than one sheet, **Sheet to cut** under **What to cut** shows and
+chooses the sheet. Every sheet is checked as a job of its own. When the cutter
+reports that a sheet is finished, Cutline moves to the next one and asks for it.
+Nothing is sent until you load it and choose **Sheet Is Loaded, Cut**. After
+**Cancel**, a canceled cut, or an error, load the sheet and choose **Send to
+Cutter** to go on from the sheet shown.
 
 To repeat only part of a design, select it in Design and choose **Object →
 Replicate…**. To split a design that is larger than a sheet, choose **File →
@@ -771,7 +782,8 @@ Common `cut` options:
   `--skip N` to leave card N uncut.
 - Copies of a `--from` file: `--copies COLUMNSxROWS` or `--copies fill`, with
   `--copy-gap MM` (or one distance for columns and one for rows) and
-  `--copy-margin MM`. Copies need `--no-registration`.
+  `--copy-margin MM`. Copies need `--no-registration`. `--copy-total N` uses as
+  many sheets as N copies need. Each run cuts one, chosen with `--copy-sheet K`.
 - Marks: `--pattern three|four`, `--mark-inset MM` or `--mark-insets LEFT TOP
   RIGHT BOTTOM`, `--mark-length`, `--mark-thickness`,
   `--manual-registration`, `--no-registration` (blank sheets only),
