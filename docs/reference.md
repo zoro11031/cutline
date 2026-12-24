@@ -238,7 +238,9 @@ it crosses, so they cut as one outline.
 - **Weld**, **Subtract**, **Subtract All**, **Intersect**, **Divide** and
   **Crop** for combining shapes.
 - **Make Compound Path** and **Release Compound Path**. A compound path is
-  one object made of several outlines, such as a letter with a hole.
+  one object made of several outlines, such as a letter with a hole. Point
+  Edit works on all of its outlines at once. Each one stays closed, so
+  **Break Path** needs Release Compound Path first.
 - **Offset…**: an outline a set distance outside a shape (positive) or inside
   it (negative), with sharp or rounded corners. The result is drawn dashed
   before it is applied.

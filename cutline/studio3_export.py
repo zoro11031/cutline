@@ -53,16 +53,19 @@ def _offset(tip, anchor):
     return None if tip is None else (tip[0] - anchor[0], tip[1] - anchor[1])
 
 
-def _path_outline(shape):
+def _curved_outline(shape):
+    return tuple(_ring_outline(shape, points, handles) for points, handles in shape.rings())
+
+
+def _ring_outline(shape, points, handles):
     place = _placer(shape)
-    anchors = [place(p) for p in shape.points]
-    handles = shape.handles or ((),) * len(anchors)
+    anchors = [place(p) for p in points]
     vertices = []
     for anchor, handle in zip(anchors, handles):
         incoming = place(handle[0]) if handle else None
         outgoing = place(handle[1]) if handle else None
         vertices.append(Vertex(anchor, _offset(incoming, anchor), _offset(outgoing, anchor)))
-    return (Outline("Path", bool(shape.closed), tuple(vertices)),)
+    return Outline(shape.kind, bool(shape.closed), tuple(vertices))
 
 
 def _ellipse_outline(shape):
@@ -86,8 +89,8 @@ def _outline_from_paths(shape):
 
 def outlines(shape):
     """The object's geometry as studio3 subpaths in page mm."""
-    if shape.kind == "Path" and shape.handles:
-        return _path_outline(shape)
+    if shape.handles:
+        return _curved_outline(shape)
     if shape.kind == "Ellipse":
         return _ellipse_outline(shape)
     return _outline_from_paths(shape)

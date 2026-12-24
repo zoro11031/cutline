@@ -18,7 +18,7 @@ verified commands (such as path ordering, weed paths, test cuts, action
 filtering, and end position) count as working; options whose protocol
 commands are not yet confirmed on hardware stay partial.
 
-**Parity: 82.0%** (66 ✅, 32 🟡, 2 ❌ across 100 features; 3 ➖ not counted; ✅ counts 1, 🟡 counts ½).
+**Parity: 82.5%** (67 ✅, 31 🟡, 2 ❌ across 100 features; 3 ➖ not counted; ✅ counts 1, 🟡 counts ½).
 
 ## Design walkthrough
 
@@ -67,7 +67,7 @@ either frontend is partial.
 | Silhouette Studio | Cutline | |
 |---|---|---|
 | Select, move, scale and rotate | Both move, scale from a corner, stretch from a side, rotate, and drag a rounded rectangle's red radius point, all from the Select tool's handles | ✅ |
-| Point editing | Both support keyboard and pointer node edits, Bézier handles, node commands, and joining open ends. Compound paths' vertices drag in place; inserting, deleting, or curving their points needs Release Compound Path first | 🟡 |
+| Point editing | Both support keyboard and pointer node edits, Bézier handles, node commands, and joining open ends, on single and compound paths. Break Path needs Release Compound Path first, since a compound path's outlines stay closed | ✅ |
 | Line | Both draw lines with Shift 45° angle constraints | ✅ |
 | Rectangle and rounded rectangle | Both draw rectangles and rounded rectangles with Shift and Alt modifiers | ✅ |
 | Ellipse | Both draw ellipses with Shift circle and Alt center modifiers | ✅ |

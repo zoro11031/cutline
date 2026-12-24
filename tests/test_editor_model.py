@@ -4,7 +4,7 @@ import pathlib
 import tempfile
 import unittest
 
-from cutline import actions, editor_model, job, regmarks, sticker_assets
+from cutline import actions, editor_model, job, path_edit, regmarks, sticker_assets
 from tests.test_sticker_print import make_image
 
 
@@ -410,7 +410,7 @@ class TestEditorModel(unittest.TestCase):
                                   action='Score', stroke='#ff0000')
         self.assertFalse(editor_model.hit(line, (20, 44), 1))
         self.assertTrue(editor_model.hit(line, (40, 40), 1))
-        edited = editor_model.move_vertex(line, 1, (60, 54))
+        edited = path_edit.to_shape(path_edit.move_point(path_edit.nodes(line), 1, (60, 54)), line)
         self.assertEqual(edited.path().points, ((20, 20), (60, 54)))
         self.assertFalse(edited.closed)
         self.assertEqual((edited.action, edited.stroke), ('Score', '#ff0000'))
