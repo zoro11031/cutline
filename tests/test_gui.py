@@ -403,54 +403,15 @@ class TestDesignWorkspace(unittest.TestCase):
         third.select('recent:1')
         third.create()
         self.assertEqual([page.name for page in new_design.recent_pages()], ['Banner', 'Portrait 8 × 12 in'])
-        # A changed design asks before it is replaced.
+        # A changed design keeps its tab, and the new page opens in another.
         design.commit((editor_model.Shape('Rectangle', 20, 20, 40, 30),), (0,))
+        changed = design.project
         fourth = design.new_project(None)
         fourth.select('sheet:A4')
         fourth.name.set_text('Kept')
-        asked = []
-        with mock.patch.object(gui.Adw.AlertDialog, 'present', lambda alert, _parent: asked.append(alert)):
-            fourth.create()
-            self.assertEqual(len(asked), 1)
-            self.assertTrue(design.project.shapes)
-            # Cancel keeps the design and goes back to the dialog with its choices.
-            asked[0].emit('response', 'cancel')
-            self.assertTrue(design.project.shapes)
-            self.assertTrue(fourth.get_visible(), 'the dialog is back')
-            self.assertEqual((fourth.current_preset().key, fourth.details.name), ('sheet:A4', 'Kept'))
-            fourth.create()
-            asked[1].emit('response', 'discard')
+        fourth.create()
         self.assertFalse(fourth.get_visible())
-        self.assertEqual((design.project.width, design.project.height, design.source_name), (210, 297, 'Kept'))
-
-    def test_new_design_answered_save_closes_the_dialog_before_the_save_runs(self):
-        win = self.make_window()
-        win.on_edit_template(blank=True)
-        design = win.design
-        design.commit((editor_model.Shape('Rectangle', 20, 20, 40, 30),), (0,))
-        dialog = design.new_project(None)
-        dialog.select('sheet:A4')
-        dialog.name.set_text('Kept')
-        asked = []
-        # Save answered, then the file chooser cancelled (or the save failed): the save never
-        # calls its continuation.
-        with mock.patch.object(gui.Adw.AlertDialog, 'present', lambda alert, _parent: asked.append(alert)), \
-                mock.patch.object(design, 'save') as save:
-            dialog.create()
-            asked[0].emit('response', 'save')
-        save.assert_called_once()
-        # Closed for good, not left hidden and not shown beside the save's file chooser, where a
-        # second Create could put the blank page under the save.
-        self.assertFalse(dialog.get_visible())
-        self.assertIsNone(design.new_design_dialog)
-        self.assertTrue(design.project.shapes)
-        # New Design opens a fresh dialog if the save was cancelled.
-        again = design.new_project(None)
-        self.assertIsNot(again, dialog)
-        self.assertTrue(again.get_visible())
-        again.close()
-        # A save that completes makes the page.
-        save.call_args.kwargs['continuation']()
+        self.assertIn(changed, [document.history.current for document in design.designs])
         self.assertEqual((design.project.width, design.project.height, design.source_name), (210, 297, 'Kept'))
 
     def test_new_design_card_layouts_make_the_marks_their_sheets_print(self):
@@ -1040,7 +1001,7 @@ class TestDesignWorkspace(unittest.TestCase):
             self.assertIsNone(win._connection()[1])
             self.assertFalse(win.cut_button.get_sensitive())
 
-    def test_draw_in_design_starts_blank_and_prompts_before_replacing(self):
+    def test_a_blank_design_from_send_opens_beside_the_edited_one(self):
         win = self.make_window()
         original = win.job
         win.on_edit_template(blank=True)
@@ -1054,28 +1015,18 @@ class TestDesignWorkspace(unittest.TestCase):
         design.add_shape(None)
         design.send_workspace.emit('clicked')
         project = design.project
-
-        def respond(response):
-            with mock.patch.object(gui.Adw.AlertDialog, 'present',
-                                   lambda dialog, _parent: dialog.emit('response', response)):
-                win.on_edit_template(blank=True)
-
-        respond('cancel')
-        self.assertEqual(design.project, project)
         self.assertIsNot(win.workspaces.get_visible_child(), design.view)
         win.on_edit_template()
         self.assertEqual(design.project, project)
-        with tempfile.TemporaryDirectory() as folder:
-            path = Path(folder) / 'saved.scc-template'
-            with mock.patch.object(design, 'file_dialog', side_effect=lambda _title, save, **_: save(path)):
-                respond('save')
-            self.assertEqual(editor_model.load_project(path), project)
+        with mock.patch.object(gui.Adw.AlertDialog, 'present') as asked:
+            win.on_edit_template(blank=True)
+            asked.assert_not_called()
         self.assertEqual(design.project.shapes, ())
+        self.assertEqual([document.history.current for document in design.designs], [project, design.project])
         design.add_shape(None)
-        respond('discard')
-        self.assertEqual(design.project.shapes, ())
         win.on_edit_template(replace_design=True)
         self.assertTrue(design.project.shapes)
+        self.assertEqual(next(iter(design.designs)).history.current, project)
 
     def test_send_does_not_reuse_deleted_design_paths(self):
         window = self.make_window()
@@ -1361,7 +1312,6 @@ class TestDesignWorkspace(unittest.TestCase):
             self.assertTrue(any('saved for the Cameo 5' in call.args[0] for call in toast.call_args_list))
             win.edit_in_design()
             self.assertEqual(win.design.project.layers, project.layers, 'Edit in Design opens the packaged design')
-            win.design.confirm_discard = lambda then: then()
             win.design.open_path(package)
             self.assertEqual(win.design.project.layers, project.layers, "Design's Open takes a .2mf")
 
@@ -1594,8 +1544,7 @@ class TestDesignWorkspace(unittest.TestCase):
             win.job = job.build(imported=editor_model.Project(300, height, (shape,)).artwork(),
                                 use_document_page=True, registration=False)
             from cutline.editor import DesignWorkspace
-            with mock.patch.object(DesignWorkspace, "show_message") as shown, \
-                 mock.patch.object(DesignWorkspace, "confirm_discard", lambda _self, go, **_k: go()):
+            with mock.patch.object(DesignWorkspace, "show_message") as shown:
                 win.on_edit_template(replace_design=True)
             self.assertEqual(any("cannot be saved" in str(call) for call in shown.call_args_list), reported)
 
@@ -3621,14 +3570,11 @@ class TestDesignWorkspace(unittest.TestCase):
                 self.assertEqual(len(design.project.shapes), 1)
                 self.assertAlmostEqual(design.project.shapes[0].x, 50)
                 self.assertEqual(len(design.history.past), 1)
-                with mock.patch.object(design, 'confirm_discard') as confirm:
-                    design.view.activate_action('design.open', None)
-                    picker = win.get_visible_dialog()
-                    picker.get_extra_child().set_value(2)
-                    picker.emit('response', 'open')
-                    picker.force_close()
-                    self.assertEqual(len(design.history.past), 1)
-                    confirm.call_args.args[0]()
+                design.view.activate_action('design.open', None)
+                picker = win.get_visible_dialog()
+                picker.get_extra_child().set_value(2)
+                picker.emit('response', 'open')
+                picker.force_close()
                 self.assertAlmostEqual(design.project.width, 215.9)
                 self.assertAlmostEqual(design.project.shapes[0].x, 50)
                 self.assertFalse(design.history.past)
@@ -5165,9 +5111,14 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertNotIn(win._text(win.r_preset), material.label)
         material.callback()
         win.design.commit((*win.design.project.shapes, Shape("Rectangle", 40, 40)), ())
+        running = win.active_job
         win.send_from_design()
+        self.assertIs(win.active_job, running)
+        self.assertIsNone(win.imported, "the running job keeps its artwork")
         win.release_job()
         self.assertEqual(win.job.settings.force, int(win.r_force.get_value()))
+        win.send_from_design()
+        self.assertIsNotNone(win.imported)
         self.assertEqual(len(win.job.paths), len(win.imported.paths))
         self.assertEqual(win.job.preset.name, win._text(win.r_preset))
 

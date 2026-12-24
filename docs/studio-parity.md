@@ -18,7 +18,7 @@ verified commands (such as path ordering, weed paths, test cuts, action
 filtering, and end position) count as working; options whose protocol
 commands are not yet confirmed on hardware stay partial.
 
-**Parity: 80%** (63 ✅, 34 🟡, 3 ❌ across 100 features; 3 ➖ not counted; ✅ counts 1, 🟡 counts ½).
+**Parity: 80.5%** (64 ✅, 33 🟡, 3 ❌ across 100 features; 3 ➖ not counted; ✅ counts 1, 🟡 counts ½).
 
 ## Design walkthrough
 
@@ -51,7 +51,7 @@ Knife, Eraser, and Eyedropper tools.
 | Silhouette Studio | Cutline | |
 |---|---|---|
 | Home screen and Starter / Guide mode | File → New opens a New Design dialog with recent sizes and presets for mats, sheets, card layouts, and Print & Cut pages; Setup Guide and Dial In a Material exist; no Home screen, Starter mode, or step-by-step Send Guide mode | 🟡 |
-| Multiple document tabs | The Qt window opens each design in a tab with its own undo history, selection, view, and unsaved changes; copied objects keep their layer settings in another tab; Send cuts the design in the open tab. The GTK window still holds one design | 🟡 |
+| Multiple document tabs | Both windows open each design in a tab with its own undo history, selection, view, and unsaved changes; copied objects keep their layer settings in another tab; Send cuts the design in the open tab | ✅ |
 | Merge file, Open Recent, and Save Selection | File → Import… merges SVG, DXF, GSD, `.studio3`, `.stencilcraft`, PDF, Ai, EPS, embroidery, or an image onto the page; File → Open Recent lists the last 10 designs opened or saved; Save Selection writes the selected objects to a new design | ✅ |
 | Drag-and-drop files onto the canvas | Both Design canvases take dropped files: SVG, DXF, GSD, Studio3, StencilCraft, and embroidery files are imported, images are placed, and a design project dropped on its own opens | ✅ |
 | Reveal Cutting Mat transparency and Rotate View | Both have a Reveal cutting mat slider in Page Setup and separate paper and mat grid toggles; no Rotate View | 🟡 |

@@ -17,11 +17,12 @@ from .design_tools import (ALIGNMENT_ROWS, CLICK_PATH_TOOLS, COMMAND_ICONS, DRAW
                            contextual_hint, radius_at, radius_handle, rotation_handle, scale_from_corner,
                            segment_measurement, stretch_factor)
 from .desktop_help import CONTROL_HELP, DESIGN_HELP, GLOSSARY_TITLE, LAYER_HELP
-from . import gtk_regmarks, gtk_rhinestone, gtk_stencilcraft, sketch, stipple
+from . import gtk_regmarks, gtk_rhinestone, gtk_stencilcraft, open_designs, sketch, stipple
 from . import warp
+from .open_designs import Document, OpenDesigns, document_field
 from .editor_canvas import DesignCanvas, draw_strokes
 from .editor_model import (ACTIONS, ALIGNMENTS,
-                           History, Registration, Shape,
+                           Registration, Shape,
                            load_project, save_project)
 from .gtk_controls import (choose_inkscape_page, disclosure, menu_item, protect_settings_wheel, workspace_header, workspace_tools,
                            zoom_controls)
@@ -239,13 +240,22 @@ class GtkToolStrip(Gtk.Box):
 
 
 class DesignWorkspace:
+    # What belongs to the design in the open tab, not to the window.
+    history = document_field('history')
+    saved = document_field('saved')
+    project_path = document_field('path')
+    source_name = document_field('source')
+    collapsed_groups = document_field('collapsed_groups')
+    collapsed_layers = document_field('collapsed_layers')
+    current_layer = document_field('current_layer')
+    custom_page = document_field('custom_page')
+    last_registration = document_field('last_marks')
+
     def __init__(self, parent, project, open_send, on_review, *, cutter=None):
+        self.designs = OpenDesigns(Document(project))
+        self.on_tab_chosen = None   # set by the window: the person went to another open design
         self.view = Adw.ToolbarView()
         self.parent = parent
-        self.history = History(project)
-        self.saved = project
-        self.project_path = None
-        self.source_name = None
         self.on_review = on_review
         self.loading = False
         self._restoring_ui = True
@@ -258,7 +268,6 @@ class DesignWorkspace:
         self.draft = None
         self.marquee = None
         self.drawing = False
-        self.custom_page = False
         self.polygon = []
         self.selected_node = None
         self.measurement = None
@@ -273,16 +282,21 @@ class DesignWorkspace:
         self.tracing_area = False
         self.knife = None
         self.eraser_stroke = []
-        self.collapsed_groups = set()
         self.cutter = cutter or graphtec.device_by_name(presets.DEFAULT_CUTTER)
-        self.last_registration = project.registration or Registration.from_marks(
-            regmarks.marks(project.width, project.height))
 
         header, self.design_workspace, self.send_workspace = workspace_header(
             lambda *_: self.canvas.grab_focus(), open_send, active="Design")
         self.view.add_top_bar(header)
         self.shortcuts = shortcuts = Gtk.ShortcutController(scope=Gtk.ShortcutScope.MANAGED)
         self.view.add_controller(shortcuts)
+        # GTK moves the focus with Ctrl+Tab, so the tabs take it on the way in.
+        tab_keys = Gtk.ShortcutController(scope=Gtk.ShortcutScope.MANAGED,
+                                          propagation_phase=Gtk.PropagationPhase.CAPTURE)
+        for keys, name in (('<Control>Tab', 'next-design'),
+                           ('<Control><Shift>Tab|<Control><Shift>ISO_Left_Tab', 'previous-design')):
+            tab_keys.add_shortcut(Gtk.Shortcut.new(Gtk.ShortcutTrigger.parse_string(keys),
+                                                   Gtk.NamedAction.new(f'design.{name}')))
+        self.view.add_controller(tab_keys)
 
         command_style = dict(margin_start=0, margin_end=0, margin_bottom=0, css_classes=['scc-design-commands'])
         if hasattr(Adw, 'WrapBox'):
@@ -429,7 +443,7 @@ class DesignWorkspace:
                 self.project.shapes + (design_tools.basic_shape(name, self.project.width, self.project.height),),
                 (len(self.project.shapes),))))
             shape_list.append(item)
-        self.clipboard = ()
+        self.clipboard = open_designs.Clipboard()
         self.options_bar = self.tool_options_bar()
         self.commands.append(self.options_bar)
         self.tile_options = None   # what Tile Design last saved with
@@ -556,6 +570,7 @@ class DesignWorkspace:
         notice_row.append(self.notice_text)
         notice_row.reorder_child_after(self.notice_text, None)
         self.notice_bar.set_child(notice_row)
+        canvas_box.append(self.tab_strip())
         canvas_box.append(self.notice_bar)
         self.canvas.set_vexpand(True)
         canvas_box.append(self.canvas)
@@ -1073,7 +1088,6 @@ class DesignWorkspace:
         header.append(options)
         panel.append(header)
         self.layer_options_window()
-        self.collapsed_layers = set()
         self.objects = Gtk.ListBox(selection_mode=Gtk.SelectionMode.MULTIPLE, css_classes=['scc-objects-list'])
         self.objects.update_property([Gtk.AccessibleProperty.LABEL], ['Layers and objects'])
         placeholder = Gtk.Label(label='No objects.',
@@ -1947,6 +1961,7 @@ class DesignWorkspace:
         command(files, 'Export Print & Cut…', 'export-stickers', self.export_stickers)
         command(files, 'Tile Design…', 'tile-design', self.open_tiles)
         command(files, 'Export Studio3 File…', 'export-studio3', self.export_studio3)
+        command(files, 'Close Design', 'close-design', self.close_shown_design, '<Control>w')
         edit = Gio.Menu()
         command(edit, 'Undo', 'undo', lambda: self.change_history(self.history.undo), '<Control>z', canvas=True)
         command(edit, 'Redo', 'redo', lambda: self.change_history(self.history.redo), '<Control><Shift>z', canvas=True)
@@ -1968,6 +1983,9 @@ class DesignWorkspace:
         command(edit, 'Command Palette…', 'command-palette', self.open_command_palette, '<Control>k')
 
         view = Gio.Menu()
+        command(view, 'Next Design', 'next-design', lambda: self.step_tab(1), '<Control>Tab|<Control>Page_Down')
+        command(view, 'Previous Design', 'previous-design', lambda: self.step_tab(-1),
+                '<Control><Shift>Tab|<Control><Shift>ISO_Left_Tab|<Control>Page_Up')
         command(view, 'Show or Hide Panels', 'panels-toggle', self.toggle_panels, 'F9')
         zoom = Gio.Menu()
         view.append_submenu('Zoom', zoom)
@@ -2518,6 +2536,7 @@ class DesignWorkspace:
 
     def run_print_export(self, project, write, message):
         """Write a Print & Cut file in the background, open it in Send, and show message(path, opened)."""
+        document = self.document   # another design may be open by the time the file is written
         self.exporting_stickers = True
         self.refresh_status()
 
@@ -2525,7 +2544,7 @@ class DesignWorkspace:
             self.exporting_stickers = False
             self.refresh_status()
             opener = getattr(self.parent, 'open_exported_bundle', None)
-            return message(result, callable(opener) and opener(result, project))
+            return message(result, callable(opener) and opener(result, project, document))
 
         def failed():
             self.exporting_stickers = False
@@ -3181,6 +3200,10 @@ class DesignWorkspace:
         return widget
 
     @property
+    def document(self):
+        return self.designs.active
+
+    @property
     def project(self):
         return self.draft or self.history.current
 
@@ -3621,7 +3644,7 @@ class DesignWorkspace:
         except ValueError as error:   # paths Cut Edge cannot weld; Send refuses them with the same reason
             problem = str(error)
         self.status.set_text(problem or editor_model.document_summary(p, count, len(self.selected_indices()), unit=self.unit))
-        name = self.project_path.name if self.project_path else self.source_name or "Untitled"
+        name = self.document.name
         self.document_title.update_property([Gtk.AccessibleProperty.LABEL], [name])
         self.document_title.set_text(name)
         self.document_title.set_tooltip_text(f'{name} (unsaved changes)' if self.dirty else name)
@@ -3634,6 +3657,7 @@ class DesignWorkspace:
             self.save_state.remove_css_class('warning')
         if action and self.notice_bar.get_visible() and self.notice_bar.has_css_class('scc-notice-warning'):
             self.notice_bar.set_visible(False)
+        self.refresh_tabs()
         self.save_button.set_sensitive(self.dirty or self.project_path is None)
         self.undo_button.set_sensitive(bool(self.history.past))
         self.redo_button.set_sensitive(bool(self.history.future))
@@ -4190,7 +4214,7 @@ class DesignWorkspace:
             return
         if cut and self.refuse_locked(indices):
             return
-        self.clipboard = tuple(self.project.shapes[i] for i in indices)
+        self.clipboard = open_designs.copy(self.document, self.project, indices)
         if cut:
             self.delete_shape(None)
         else:
@@ -4198,9 +4222,18 @@ class DesignWorkspace:
 
     def paste(self, *, in_front=False):
         if self.clipboard:
-            shapes = self.project.shapes
-            pasted = editor_model.paste(shapes, self.clipboard, offset=not in_front)
-            self.commit(pasted, range(len(shapes), len(pasted)))
+            count = len(self.project.shapes)
+            try:
+                project, layered = open_designs.paste(self.document, self.project, self.clipboard, offset=not in_front)
+            except ValueError as error:
+                self.show_message(str(error), level='warning')
+                return
+            added = range(count, len(project.shapes))
+            if layered:
+                self.history.commit(project)
+                self.refresh_objects(added)
+            else:
+                self.commit(project.shapes, added)
 
     def delete_shape(self, _button):
         shapes, indices = self.project.shapes, self.selected_indices()
@@ -5110,11 +5143,11 @@ class DesignWorkspace:
             return True
         return False
 
-    def confirm_discard(self, continuation, *, canceled=None, saving=None):
+    def confirm_discard(self, continuation):
         if not self.dirty:
             continuation()
             return
-        alert = Adw.AlertDialog(heading='Save changes to this design?')
+        alert = Adw.AlertDialog(heading=f'Save changes to {self.document.name}?')
         alert.add_response('cancel', 'Cancel')
         alert.add_response('discard', 'Discard')
         alert.add_response('save', 'Save')
@@ -5125,18 +5158,24 @@ class DesignWorkspace:
 
         def respond(_dialog, response):
             if response == 'save':
-                if saving is not None:
-                    saving()   # a save canceled in its file chooser is not reported
                 self.save(None, continuation=continuation)
             elif response == 'discard':
                 continuation()
-            elif canceled is not None:
-                canceled()
 
         alert.connect('response', respond)
         alert.present(self.parent)
 
+    def back_to(self, document):
+        """Before a file dialog's answer is used: the design it was opened from, which some desktops let the
+        person leave while the dialog is up. False if that design has been closed."""
+        if document not in self.designs:
+            self.show_message('That design was closed.', level='warning')
+            return False
+        self.show_design(document)
+        return True
+
     def folder_dialog(self, title, callback, *, parent=None):
+        document = self.document
         dialog = Gtk.FileDialog(title=title, initial_folder=Gio.File.new_for_path(str(config.save_folder())))
 
         def finish(d, result):
@@ -5148,11 +5187,13 @@ class DesignWorkspace:
                 self.show_message('Choose a local folder.', level='warning')
                 return
             config.remember_save_folder(Path(folder) / 'sheet')
-            callback(Path(folder))
+            if self.back_to(document):
+                callback(Path(folder))
 
         dialog.select_folder(parent or self.parent, None, finish)
 
     def file_dialog(self, title, callback, *, filters=(), save_name=None, parent=None):
+        document = self.document
         dialog = Gtk.FileDialog(title=title)
         if filters:
             file_filter = Gtk.FileFilter()
@@ -5177,7 +5218,8 @@ class DesignWorkspace:
                     raise ValueError('Choose a local file.')
                 if save_name and not is_design:
                     config.remember_save_folder(filename)
-                callback(Path(filename))
+                if self.back_to(document):
+                    callback(Path(filename))
             except GLib.Error:
                 return
             except (OSError, ValueError) as error:
@@ -5201,6 +5243,10 @@ class DesignWorkspace:
                          '*.stencilcraft', '*.STENCILCRAFT', *sources.EMBROIDERY_PATTERNS))
 
     def open_path(self, path):
+        if (opened := self.designs.holding(path)) is not None:
+            self.show_design(opened)
+            self.show_message(open_designs.already_open(path.name))
+            return
         native_project = path.suffix.lower() == '.scc-template'
         package, package_note = None, ''
         if path.suffix.lower() == '.2mf':
@@ -5208,15 +5254,13 @@ class DesignWorkspace:
             names = twomf.install_all(package, self.cutter.name, path.stem)
             package_note = twomf.cutter_note(package, self.cutter.name)
 
-        def replace_project(project, details=''):
-            def confirmed():
-                self.replace_document(project, path if native_project else None, path.name)
-                gtk_stencilcraft.opened(self, path)
-                self.remember_design(path)
-                notice = ' '.join(filter(None, (design_text.unavailable_fonts(project) or details, package_note)))
-                if notice:
-                    self.show_message(notice)
-            self.confirm_discard(confirmed)
+        def show(project, details=''):
+            self.open_document(project, path if native_project else None, path.name)
+            gtk_stencilcraft.opened(self, path)
+            self.remember_design(path)
+            notice = ' '.join(filter(None, (design_text.unavailable_fonts(project) or details, package_note)))
+            if notice:
+                self.show_message(notice)
 
         def vector(drawing):
             shapes, details = editor_model.editable_import(drawing)
@@ -5224,15 +5268,15 @@ class DesignWorkspace:
             if not all(1 <= mm <= editor_model.SHAPE_LIMIT for mm in size):
                 raise ValueError('Design supports page dimensions from 1 to 1,000 mm.')
             registration, mark_note = editor_model.document_registration(drawing)
-            replace_project(editor_model.Project(*size, shapes, registration, mat=self.project.mat),
-                            ' '.join(filter(None, (details, mark_note))))
+            show(editor_model.Project(*size, shapes, registration, mat=self.project.mat),
+                 ' '.join(filter(None, (details, mark_note))))
 
         if package is not None and package.project is not None:
-            replace_project(twomf.project_for(package, names))
+            show(twomf.project_for(package, names))
         elif native_project:
-            replace_project(load_project(path, legacy_registration=self.project.registration))
+            show(load_project(path, legacy_registration=self.project.registration))
         elif path.suffix.lower() == '.stencilcraft':
-            replace_project(*editor_model.open_design(path))
+            show(*editor_model.open_design(path))
         else:
             self.load_vector(path, vector)
 
@@ -5324,24 +5368,190 @@ class DesignWorkspace:
         self.file_dialog('Save Selection', write, save_name='selection.scc-template')
 
     def replace_document(self, project, path=None, source=None):
-        self.cancel_drag()
-        self.measurement = None
-        self.rotation_center = None
-        self.collapsed_groups.clear()
+        """Put a design in the open tab, in place of the one there."""
+        self._leave_design()
+        self.designs.replace(Document(project, path, source))
+        self._enter_design((0,) if project.shapes else ())
+
+    def open_document(self, project, path=None, source=None):
+        """Open a design in a tab of its own, or in the open tab if nobody has touched it."""
+        self._leave_design()
+        self.designs.add(Document(project, path, source))
+        self._enter_design((0,) if project.shapes else ())
+
+    def show_design(self, document):
+        """Go to another open design; its undo history, selection, and view are as they were left."""
+        if document is self.document:
+            return
+        self._leave_design()
+        self.designs.active = document
+        self._enter_design(document.view.get('selection', ()))
+        if self.on_tab_chosen is not None:
+            self.on_tab_chosen()
+
+    def dialog_open(self):
+        """Whether a question or form about the design on screen is up. Shortcuts still arrive behind one."""
+        visible = getattr(self.parent, 'get_visible_dialog', None)
+        return callable(visible) and visible() is not None
+
+    def step_tab(self, step):
+        if not self.dialog_open():
+            self.show_design(self.designs.neighbor(step))
+
+    def settle_edits(self):
+        """Finish what is being typed or drawn, in the design it belongs to."""
+        if self.layer_details.get_visible():
+            self.edit_layer(name=self.layer_name.get_text())
+            self.layer_details.set_visible(False)
+        focus = self.parent.get_focus() if hasattr(self.parent, 'get_focus') else None
+        if focus is not None and focus.is_ancestor(self.view):
+            spin = focus.get_ancestor(Gtk.SpinButton)
+            if spin is not None:
+                spin.update()
+            label = focus if isinstance(focus, Gtk.EditableLabel) else focus.get_ancestor(Gtk.EditableLabel)
+            if label is not None and label.get_editing():
+                label.stop_editing(True)
+            self.canvas.grab_focus()
+        if len(set(self.polygon)) > 1:
+            self.finish_polygon(closed=False)
+
+    def _grid_controls(self):
+        return ((self.grid_spacing.get_value, self.grid_spacing.set_value),
+                (self.grid_divisions.get_value, self.grid_divisions.set_value),
+                (self.grid_style.get_selected, self.grid_style.set_selected),
+                (self.show_grid.get_active, self.show_grid.set_active),
+                (self.snap.get_active, self.snap.set_active),
+                (self.smart_snap.get_active, self.smart_snap.set_active))
+
+    def _leave_design(self):
+        self.settle_edits()
+        self.drop_drag()
         self.polygon.clear()
+        self.measurement = self.rotation_center = self.trace_area = self.selected_node = None
+        self.refresh_measurement()
         self.notice_bar.set_visible(False)
         self.notice_label.set_text('')
-        self.history = History(project)
-        self.saved = project
-        self.project_path, self.source_name = path, source
-        self.custom_page = False
-        if project.registration is not None:
-            self.last_registration = project.registration
-        self.fit(None)
-        self.refresh_objects((0,) if project.shapes else ())
+        self.document.view = {'selection': self.selected_indices(), 'zoom': (self.canvas.zoom, self.canvas.pan),
+                              'grid': tuple(read() for read, _write in self._grid_controls())}
+
+    def _enter_design(self, selection):
+        document = self.document
+        for (read, write), value in zip(self._grid_controls(), document.view.get('grid', ())):
+            if read() != value:
+                write(value)
+        # The selection is the one this design had, not a new one that would change its current layer.
+        self._layer_selection = tuple(selection)
+        if (zoom := document.view.get('zoom')) is None:
+            self.fit(None)
+        else:
+            self.canvas.zoom, self.canvas.pan = zoom
+            self.canvas.show_zoom()
+        self.refresh_objects(selection)
+
+    def tab_strip(self):
+        """A tab for each open design, shown when there are two or more. The canvas is one widget, so the
+        pages are empty and the view that holds them stays hidden."""
+        self.tab_view = Adw.TabView(visible=False, shortcuts=Adw.TabViewShortcuts.NONE)
+        self.design_tabs = Adw.TabBar(view=self.tab_view, autohide=True, expand_tabs=False,
+                                      css_classes=['inline'])
+        self.design_tabs.update_property([Gtk.AccessibleProperty.LABEL], ['Open designs'])
+        self.tab_pages = {}   # document: its Adw.TabPage
+        self.syncing_tabs = False
+        self.tab_view.connect('notify::selected-page', self._tab_clicked)
+        self.tab_view.connect('close-page', self._tab_close_clicked)
+        self.tab_view.connect('page-reordered', self._tab_moved)
+        self.tab_view.connect('create-window', lambda *_: None)
+        strip = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        strip.append(self.design_tabs)
+        strip.append(self.tab_view)
+        return strip
+
+    def refresh_tabs(self):
+        designs = self.designs
+        previous, self.syncing_tabs = self.syncing_tabs, True
+        try:
+            for at, document in enumerate(designs):
+                if document not in self.tab_pages:
+                    self.tab_pages[document] = self.tab_view.insert(Gtk.Box(), at)
+            self.tab_view.set_selected_page(self.tab_pages[designs.active])
+            for document in [document for document in self.tab_pages if document not in designs]:
+                self.tab_view.close_page(self.tab_pages.pop(document))
+            for document, label, tip in zip(designs, designs.labels(), designs.tooltips()):
+                page = self.tab_pages[document]
+                if page.get_title() != label:
+                    page.set_title(label)
+                page.set_tooltip(GLib.markup_escape_text(tip))
+        finally:
+            self.syncing_tabs = previous
+        for name in ('next-design', 'previous-design'):
+            self.menu_actions.lookup_action(name).set_enabled(len(designs) > 1)
+
+    def _tab_document(self, page):
+        return next((document for document, own in self.tab_pages.items() if own == page), None)
+
+    def _tab_clicked(self, view, _param):
+        document = self._tab_document(view.get_selected_page())
+        if not self.syncing_tabs and document is not None:
+            self.show_design(document)
+
+    def _tab_moved(self, _view, page, position):
+        document = self._tab_document(page)
+        if not self.syncing_tabs and document is not None:
+            self.designs.move(self.designs.documents.index(document), position)
+
+    def _tab_close_clicked(self, view, page):
+        # The tab goes when its design does, which may be after a question.
+        view.close_page_finish(page, self.syncing_tabs)
+        if not self.syncing_tabs and (document := self._tab_document(page)) is not None:
+            self.close_design(document)
+        return True
+
+    def close_shown_design(self):
+        if not self.dialog_open():
+            self.close_design()
+
+    def close_design(self, document=None):
+        """Close a tab, asking first if it has unsaved changes. Closing the last one leaves a blank design."""
+        document, shown = document or self.document, self.document
+        if document is shown:
+            self.settle_edits()
+
+        def close():
+            if document not in self.designs:
+                return
+            if len(self.designs) == 1:
+                project = self.project
+                self.replace_document(editor_model.Project(project.width, project.height, (), project.registration,
+                                                           project.mat))
+                return
+            if document is self.document:
+                self._leave_design()
+            self.designs.remove(document)
+            if shown is not document and shown in self.designs:
+                self.show_design(shown)
+                self.refresh_tabs()
+            else:
+                self._enter_design(self.document.view.get('selection', ()))
+                if self.on_tab_chosen is not None:
+                    self.on_tab_chosen()
+
+        if document.dirty:
+            self.show_design(document)   # the question is about the design on screen
+            self.confirm_discard(close)
+        else:
+            close()
+
+    def confirm_close(self, continuation, answered=()):
+        """Ask about every design with unsaved changes, one after another, then continue."""
+        waiting = [document for document in self.designs.unsaved() if document not in answered]
+        if not waiting:
+            continuation()
+            return
+        self.show_design(waiting[0])
+        self.confirm_discard(lambda: self.confirm_close(continuation, (*answered, waiting[0])))
 
     def new_project(self, _button):
-        """Choose a page in the New Design dialog, then replace the open design."""
+        """Choose a page in the New Design dialog, then open it in a tab."""
         from .gtk_new_design import NewDesignDialog
 
         dialog = getattr(self, 'new_design_dialog', None)
@@ -5357,18 +5567,13 @@ class DesignWorkspace:
         return False
 
     def create_design(self, details):
-        dialog = self.new_design_dialog
-
-        def make():
-            project = new_design.project_for(details)
-            self.replace_document(project, source=details.name or None)
-            dialog.close()
-            try:
-                new_design.remember_page(details, project)
-            except OSError as error:
-                self.show_message(f'Could not save recent size. {error}', level='warning')
-
-        self.confirm_discard(make, canceled=dialog.present, saving=dialog.close)
+        project = new_design.project_for(details)
+        self.new_design_dialog.close()
+        self.open_document(project, source=details.name or None)
+        try:
+            new_design.remember_page(details, project)
+        except OSError as error:
+            self.show_message(f'Could not save recent size. {error}', level='warning')
 
     def source_stem(self):
         """A file name for the unsaved design: its source file's, or the name typed in New Design, which
@@ -5396,6 +5601,9 @@ class DesignWorkspace:
             if path.exists():
                 self.show_message(f'Select {path.name} to overwrite it.', level='warning')
                 return
+        if self.designs.holding(path, besides=self.document) is not None:
+            self.show_message(open_designs.path_in_use(path), level='warning')
+            return
         try:
             notes = gtk_stencilcraft.save_design(self, path)
         except (OSError, ValueError) as error:

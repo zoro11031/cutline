@@ -184,7 +184,7 @@ class LibraryDialog:
         actions = Gtk.Box(spacing=6)
         self.insert_button = self.button(actions, 'Insert', self.insert, 'Add to the page.')
         self.insert_button.add_css_class('suggested-action')
-        self.open_button = self.button(actions, 'Open', self.open, 'Replace the open design.')
+        self.open_button = self.button(actions, 'Open', self.open, 'Open the design in a tab.')
         spacer = Gtk.Box(hexpand=True)
         actions.append(spacer)
         self.delete_button = self.button(actions, 'Delete', self.delete, 'Move to Recycle Bin.')
@@ -298,12 +298,8 @@ class LibraryDialog:
         project, entry = self.load(), self.selected()
         if project is None:
             return
-
-        def replace():
-            self.design.replace_document(project, None, entry.name)
-            self.dialog.close()
-
-        self.design.confirm_discard(replace)
+        self.design.open_document(project, None, entry.name)
+        self.dialog.close()
 
     def delete(self):
         entry = self.selected()
