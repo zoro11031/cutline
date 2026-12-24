@@ -294,6 +294,7 @@ MACHINE_CALIBRATION = {
     "refine_title": "Still off? Add an adjusted measurement",
     "refine_confirm": "Add to the cutter's distances?",
     "refine_hint": "Measured with the adjustment already stored. The difference from 200 mm is added to it.",
+    "changed": "The cutter's values have changed. Choose Read, then try again.",
     "stored": "Saved to the cutter. Cut again to check.",
     "reset_done": "Calibration reset.",
     "read": "Read from the cutter.",
@@ -526,8 +527,9 @@ GLOSSARY = (
                                                       "has. On replaces the stored values."),
             )),
             ("Distance", (
-                ("A to B and 1 to 2", "The measured distances between the cut slits. Both should be 200 mm. "
-                                      "Saving them corrects the cutter's distance scale."),
+                ("A to B and 1 to 2", "The distances between the cut slits, measured with no adjustment stored. "
+                                      "Saving them replaces the stored distances, and 200 mm clears them."),
+                ("Add to Distance", "Adds a measurement of lines that were cut with the adjustment stored."),
             )),
             ("Software Offset", (
                 ("Software offset", MACHINE_CALIBRATION["software_offset_hint"]),

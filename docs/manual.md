@@ -516,9 +516,8 @@ Choose **Cutter → Calibrate Cutter…** to open the calibration dialog.
    average values:
    - Positive **X (mm)** moves cuts right; negative moves them left.
    - Positive **Y (mm)** moves cuts down; negative moves them up.
-   - By default, entered values are added to the stored offset. Turn on **Set
-     exact total instead of adding** to replace the stored offset and distance
-     values directly.
+   - By default, entered values are added to the stored offset. Turn on
+     **Replace stored total** to replace the stored offset directly.
 4. Choose **Save Hardware Offset**.
 
 ### Distance adjustment
@@ -531,7 +530,11 @@ If cuts come out the wrong size even after confirming a 100% printout, expand
    where the slits are (do not cut the map).
 2. Measure the two 200 mm intervals and enter them in **A to B (mm)** and
    **1 to 2 (mm)**.
-3. Choose **Save Distance**.
+3. Choose **Save Distance**. This replaces the stored distances, so enter
+   measurements taken with no adjustment stored. Saving 200 mm clears them.
+4. If lines cut again with the adjustment stored are still off, enter the new
+   measurements under **Still off? Add an adjusted measurement** and choose
+   **Add to Distance**.
 
 The cutter stores offset and distance values internally, so Silhouette Studio
 shares them. Use **Reset…** to clear both values back to zero.
