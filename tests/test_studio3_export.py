@@ -78,6 +78,47 @@ class TestStyles(unittest.TestCase):
         self.assertEqual((red.line_rgba, red.line_width_mm, red.fill_rgba, red.cut), ((1, 0, 0, 1), 0.5, None, True))
         self.assertEqual((blue.line_rgba, blue.fill_rgba, blue.cut), ((0, 0, 1, 1), (0, 1, 0, 1), False))
 
+    def styles(self, *shapes, **changes):
+        with mock.patch.object(studio3_document, "write_document", wraps=studio3_document.write_document) as write:
+            _, notes = export.document(project(*shapes, **changes))
+        return write.call_args.kwargs["styles"], notes
+
+    def test_score_lines_keep_a_color_of_their_own(self):
+        styles, notes = self.styles(em.Shape("Rectangle", 20, 20, 30, 30),
+                                    em.Shape("Rectangle", 80, 20, 30, 30, stroke="#123456", action="Score"))
+        self.assertEqual((export._rgba("#123456", None), False), (styles[1].line_rgba, styles[1].cut))
+        self.assertTrue(any("#123456" in note and "scoring action" in note for note in notes))
+
+    def test_a_shared_color_is_replaced_by_one_nothing_uses(self):
+        shapes = [em.Shape("Rectangle", 20, 20, 30, 30, stroke=color) for color in ("", "#00ff00", export.SCORE_COLORS[0])]
+        shapes += [em.Shape("Rectangle", 80, 20, 30, 30, stroke=color, action="Score")
+                   for color in ("", "#00ff00", export.SCORE_COLORS[1], "")]
+        styles, notes = self.styles(*shapes)
+        colors = [style.line_rgba for style in styles]
+        self.assertEqual(colors[5], export._rgba(export.SCORE_COLORS[1], None), "its own color is kept")
+        self.assertEqual(colors[3], colors[6], "lines of one color stay one row in Studio's Send")
+        self.assertEqual(len(set(colors)), 6)
+        self.assertEqual([style.cut for style in styles], [True] * 3 + [False] * 4)
+        self.assertEqual(sum("Score lines" in note for note in notes), 1)
+
+    def test_every_listed_color_taken_still_finds_one(self):
+        taken = [em.Shape("Rectangle", 20, 20, 30, 30, stroke=color) for color in ("", *export.SCORE_COLORS)]
+        colors = export.score_colors([em.Shape("Rectangle", 80, 20, 30, 30, action="Score")], taken)
+        self.assertNotIn(colors["#000000"], {shape.stroke or "#000000" for shape in taken})
+
+    def test_a_score_line_on_a_no_cut_layer_is_only_drawn(self):
+        styles, notes = self.styles(em.Shape("Rectangle", 20, 20, 30, 30, action="Score", layer="Print"),
+                                    layers=(em.Layer("Print", cut=False),))
+        self.assertEqual((styles[0].line_rgba, styles[0].cut), ((0, 0, 0, 1), False))
+        self.assertFalse(any("Score" in note for note in notes))
+
+    def test_score_lines_stay_out_of_the_cut_data(self):
+        cut = em.Shape("Rectangle", 20, 20, 30, 30)
+        score = em.Shape("Rectangle", 80, 20, 30, 30, action="Score")
+        both, alone = (studio3_document._sections(bytearray(export.document(project(*shapes))[0]))
+                       for shapes in ((cut, score), (cut,)))
+        self.assertEqual(both[4:7], alone[4:7])   # content box and the two cut-command streams
+
     def test_hidden_objects_stay_out_and_a_no_cut_layer_keeps_its_objects_uncut(self):
         shapes = (em.Shape("Rectangle", 20, 20, 30, 30, visible=False),
                   em.Shape("Rectangle", 80, 20, 30, 30, layer="Print", stroke="#0000ff"),
