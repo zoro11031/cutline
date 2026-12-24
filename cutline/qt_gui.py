@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDia
                                QWidget)
 
 from . import (actions, bluetooth, bundle, config, confirmation, corner_test, debug_log, editor_model, geometry, graphtec, importer, job,
-               layout_presets, linux_usb, materials, matrix_copy, preset_files, presets, regmarks, sheet, sources, starting_guide, template, testcut, toolpath,
+               layout_presets, linux_usb, materials, matrix_copy, nest_job, preset_files, presets, regmarks, sheet, sources, starting_guide, template, testcut, toolpath,
                transport, twomf)
 from . import calibration as machine_calibration
 from .desktop_help import (BLADE_VALUE_TEXT, CALIBRATE, CONTROL_HELP, CUT_PROBLEMS, CUT_SETTINGS, DIAL_IN, MACHINE_CALIBRATION, QUIT_BUSY,
@@ -165,6 +165,7 @@ class Window(QMainWindow):
         self.bundle_row_error = None
         self.matrix_copy = self.last_matrix_copy = None   # copies in this job, and the last ones applied
         self.copies_hid_marks = False   # applying them turned the mark scan off
+        self.job_nest = self.last_job_nest = None         # Nest Job's options in this job, and the last ones applied
         self.bundle_checked = self.loading = False
         self.sending = self.checking_status = False
         self.pdf_check_state = sheet.RegistrationDecision.NONE
@@ -438,6 +439,7 @@ class Window(QMainWindow):
         files.addSeparator()
         # The same two choices as Send's "What to cut", by the same names.
         command(files, "Edit in Design", self.edit_in_design)
+        self.nest_job_action = command(files, "Nest Job…", self.open_nest_job)
         self.matrix_copy_action = command(files, "Matrix Copy…", self.open_matrix_copy)
         self.reset_layout_action = command(files, "Use Card Layout", self.reset_artwork)
         files.addSeparator()
@@ -491,6 +493,7 @@ class Window(QMainWindow):
             PaletteCommand("Open File…", "File", self.open_any, "Ctrl+O", "svg dxf pdf zip 2mf"),
             PaletteCommand("Open Print File…", "File", self.open_sheet, "", "pdf sheet"),
             PaletteCommand("Check PDF Marks", "Printed Sheet", self.measure_sheet, "", "registration align"),
+            PaletteCommand("Nest Job…", "Send", self.open_nest_job, "", "pack layout media interlock material"),
             PaletteCommand("Matrix Copy…", "Send", self.open_matrix_copy, "", "repeat grid rows columns fill page"),
             PaletteCommand("Toggle Tool Path", "View", self.toolpath_toggle.click, "", "preview animation"),
             PaletteCommand("Dial In a Material…", "Cutter", self.open_material_guide, "", "test pass stock"),
@@ -765,6 +768,9 @@ class Window(QMainWindow):
         self.draw_in_design_btn = button("Edit in Design", self.edit_in_design)
         self.draw_in_design_btn.setToolTip("Open active cut paths in Design")
         source.actions(self.open_artwork_button, self.draw_in_design_btn)
+        self.nest_job_button = source.push(nest_job.button_label(None), self.open_nest_job)
+        self.nest_job_button.setToolTip("Pack the objects of this job onto the sheet. The design stays as drawn")
+        self.nest_job_button.hide()
         self.matrix_copy_button = source.push(matrix_copy.button_label(None), self.open_matrix_copy)
         self.matrix_copy_button.setToolTip("Cut the whole job several times on one sheet, in rows and columns")
         self.matrix_copy_button.hide()
@@ -2360,6 +2366,7 @@ class Window(QMainWindow):
     def use_artwork(self, drawing, label, send_mode="simple", group_defaults=None, *, kind=None,
                     group_overrides=None):
         self.artwork = drawing
+        self.job_nest = None
         self.set_matrix_copy(None, restore_marks=kind != sources.DESIGN)   # a design brings its own setting
         self.group_overrides = group_overrides or {}
         self.source_kind = kind or (sources.CARD if drawing is None else sources.CUT_FILE)
@@ -2394,19 +2401,46 @@ class Window(QMainWindow):
         return self.artwork is not None and self.bundle is None and not self.tuning and not self.settings_locked()
 
     def set_matrix_copy(self, copies, *, restore_marks=True):
-        """Copies are cut without the mark scan. Taking them away turns it back on if they turned it off."""
-        copies = matrix_copy.in_force(copies)
+        self.matrix_copy = matrix_copy.in_force(copies)
+        self.last_matrix_copy = self.matrix_copy or self.last_matrix_copy
+        self.sync_layout_marks(restore_marks)
+
+    def sync_layout_marks(self, restore=True):
+        """Copied and nested jobs are cut without the mark scan. Taking both away turns it back on
+        if they turned it off."""
         marks = self.controls["registration"]
         with self.editing():
-            if copies and matrix_copy.moves_copies(copies) and marks.isChecked():
+            moved = self.job_nest or (self.matrix_copy and matrix_copy.moves_copies(self.matrix_copy))
+            if moved and marks.isChecked():
                 self.copies_hid_marks = True
                 marks.setChecked(False)
-            elif not copies:
-                if self.copies_hid_marks and restore_marks:
+            elif not (self.matrix_copy or self.job_nest):
+                if self.copies_hid_marks and restore:
                     marks.setChecked(True)
                 self.copies_hid_marks = False
-        self.matrix_copy = copies
-        self.last_matrix_copy = copies or self.last_matrix_copy
+
+    def open_nest_job(self):
+        """Pack the job's objects onto the sheet, leaving the design as it is."""
+        from .qt_nest_job import NestJobDialog
+
+        if not self.can_matrix_copy():
+            self.message("Open a cut file or send a design first. Printed sheets cannot be nested.")
+            return None
+        options = self.job_options()
+
+        def chosen(nest):
+            if not self.can_matrix_copy():
+                return
+            self.job_nest, self.last_job_nest = nest, nest or self.last_job_nest
+            self.sync_layout_marks()
+            self.rebuild()
+
+        dialog = self.nest_job_dialog = NestJobDialog(
+            options["imported"], job.sheet_size_mm(**options), self, active=self.job_nest is not None,
+            options=self.job_nest or self.last_job_nest, registration=options["registration"])
+        dialog.chosen.connect(chosen)
+        dialog.open()
+        return dialog
 
     def choose_copy_sheet(self, index):
         """Show and cut another of the sheets the copies are spread over."""
@@ -2434,6 +2468,12 @@ class Window(QMainWindow):
             self.message("Open a cut file or send a design first. Printed sheets cannot be copied.")
             return None
         options = self.job_options()
+        sheet_mm = job.sheet_size_mm(**options)
+        try:
+            artwork = nest_job.in_job(options["imported"], self.job_nest, sheet_mm)
+        except ValueError as error:
+            self.message(str(error))
+            return None
 
         def chosen(copies):
             if not self.can_matrix_copy():
@@ -2444,7 +2484,7 @@ class Window(QMainWindow):
             self.rebuild()
 
         dialog = self.matrix_copy_dialog = MatrixCopyDialog(
-            options["imported"], job.sheet_size_mm(**options), self, active=self.matrix_copy is not None,
+            artwork, sheet_mm, self, active=self.matrix_copy is not None,
             options=matrix_copy.starting_options(self.last_matrix_copy, self.matrix_copy),
             registration=options["registration"])
         dialog.chosen.connect(chosen)
@@ -2552,7 +2592,7 @@ class Window(QMainWindow):
                        portrait=portrait if type(portrait) is bool else None, skip=skip,
                        use_document_page=source_sheet == "Document Size", offset_mm=(self.cal_x.value(), self.cal_y.value()),
                        send_mode=mode, assignments=self.group_assignments() if mode != "simple" else (),
-                       copies=self.matrix_copy)
+                       copies=self.matrix_copy, nest=self.job_nest)
         if holder_profiles and mode != "simple":
             options["holder_profiles"] = self.holder_state.profiles(*self.current_holder_profile())
         self.kerf_built = options["holder_kerf"] = self.kerf_state.settings(
@@ -3108,6 +3148,10 @@ class Window(QMainWindow):
         self.reset_layout_action.setEnabled(can_reset)
         self.use_generated.setEnabled(can_reset)
         self.use_generated.setVisible(self.artwork is not None or self.bundle is not None)
+        for control in (self.nest_job_action, self.nest_job_button):
+            control.setEnabled(self.can_matrix_copy())
+        self.nest_job_button.setVisible(self.artwork is not None and self.bundle is None)
+        self.nest_job_button.setText(nest_job.button_label(self.job_nest))
         self.matrix_copy_action.setEnabled(self.can_matrix_copy())
         self.matrix_copy_button.setEnabled(self.can_matrix_copy())
         self.matrix_copy_button.setVisible(self.artwork is not None and self.bundle is None)

@@ -18,7 +18,7 @@ verified commands (such as path ordering, weed paths, test cuts, action
 filtering, and end position) count as working; options whose protocol
 commands are not yet confirmed on hardware stay partial.
 
-**Parity: 81.5%** (65 ✅, 33 🟡, 2 ❌ across 100 features; 3 ➖ not counted; ✅ counts 1, 🟡 counts ½).
+**Parity: 82.0%** (66 ✅, 32 🟡, 2 ❌ across 100 features; 3 ➖ not counted; ✅ counts 1, 🟡 counts ½).
 
 ## Design walkthrough
 
@@ -100,7 +100,7 @@ either frontend is partial.
 | Compound paths | Make and release compound paths | ✅ |
 | Offset and internal offset | Both have Apply Offset and Internal Offset with Corner or Round joins; open lines in a mixed selection are skipped; both draw the offset dashed before it is applied | ✅ |
 | Trace: threshold, high pass, outer edge, detach | Both have Image → Trace…: threshold, high pass, smoothing, a dragged trace area, the yellow preview, Trace, Trace Outer Edge, Trace and Detach, and Trace and Bleed | ✅ |
-| Nesting (Designer / Business) | Both nest to the cut area or a selected border with padding and None, 180° (Studio's Maintain Grain), 90°, or 45° rotations; groups and texts stay whole (Maintain Groups, Whole Words); both draw the nested positions dashed before Nest is applied; no non-destructive Media Layout preview or Interlock Shapes | 🟡 |
+| Nesting (Designer / Business) | Both nest to the cut area or a selected border with padding and None, 180° (Studio's Maintain Grain), 90°, or 45° rotations; groups and texts stay whole (Maintain Groups, Whole Words); Interlock Shapes fits small shapes into the gaps and holes of larger ones; both draw the nested positions dashed before Nest is applied, and Nest Job in Send nests only the job and leaves the design as drawn. How tightly shapes pack was not compared with Studio | ✅ |
 | Text Style: fonts, size, bold, italic, underline, spacing, justification | Both set font, size, bold, italic, underline, alignment, character and line spacing, and box width (Qt in the Text section of Properties, GTK in Properties and the text dialog); an underline is joined to the letters it crosses and follows Text to Path; font, size, bold, italic and underline can differ within one text; a handle beside the selected text drags the box width where lines wrap | ✅ |
 | Text on a path | Both have Text to Path (offset and start) and Release Path; Qt also adjusts offset and start live in Text Style | ✅ |
 | Text warp | Both warp the selected text and shapes together with Path → Warp…: Arc, Arch, Dome, Bowl, Bulge, Wave, Rise, or Taper by an amount from -100 to 100%, drawn dashed before it is applied; warped text becomes a path and cannot be retyped; no draggable warp grid or cone warp for tumblers | 🟡 |
@@ -183,7 +183,7 @@ either frontend is partial.
 | Cut over Bluetooth | Tested on a Cameo 4 | ✅ |
 | Firmware updates | Out of scope: the update protocol is undocumented and a bad write could brick the cutter; use Studio | ➖ |
 | Several cutters at once and machine naming (Business edition) | One at a time; no custom machine names | ❌ |
-| Media Layout View and Matrix Copy (Business edition) | Matrix Copy in Send repeats the whole job in columns and rows with horizontal and vertical spacing, or fills the page inside an edge margin, with a preview and without registration marks, as in Studio; the design keeps one original. A total number of copies spreads across as many mats as it needs, with a preview of each and a prompt to load the next before anything is sent. No separate Media Layout view; not yet tried on a cutter | 🟡 |
+| Media Layout View and Matrix Copy (Business edition) | Matrix Copy in Send repeats the whole job in columns and rows with horizontal and vertical spacing, or fills the page inside an edge margin, with a preview and without registration marks, as in Studio; the design keeps one original. Nest Job in Send previews the job packed onto the sheet, without changing the design. A total number of copies spreads across as many mats as it needs, with a preview of each and a prompt to load the next before anything is sent. No Media Layout view beside the design; not yet tried on a cutter | 🟡 |
 | Tiling a large design (Business edition) | File → Tile Design splits a design across sheets with overlap, a preview, and registration marks or plain cut files; not yet tried on a cutter | 🟡 |
 | Other cutters (Portrait, Curio) | Portrait 1–4 and every Cameo are known; a Cameo 4 and a Cameo 3 have cut registered Print & Cut sheets over USB (the Cameo 3 by a user report, 2026-12-10); no Portrait tried yet; no Curio | 🟡 |
 | Windows and macOS | Linux; a Windows installer for Windows 10 version 1903 or later (unsigned); no macOS package | 🟡 |

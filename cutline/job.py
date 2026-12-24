@@ -21,7 +21,7 @@ import dataclasses
 import pathlib
 import math
 
-from . import actions, config, emboss, geometry, graphtec, layout_presets, matrix_copy, presets, regmarks, template, toolpath, verify
+from . import actions, config, emboss, geometry, graphtec, layout_presets, matrix_copy, nest_job, presets, regmarks, template, toolpath, verify
 
 
 @dataclasses.dataclass
@@ -73,6 +73,8 @@ class Job:
     action_groups: tuple[actions.CutGroup, ...] = ()
     # Matrix Copy's rows and columns. The paths above already hold every copy.
     copies: matrix_copy.Layout | None = None
+    # Nest Job's layout. The paths above are already where it puts them.
+    nest: nest_job.Layout | None = None
 
     # ---- reporting ---------------------------------------------------
     @property
@@ -190,6 +192,7 @@ class Job:
             ("Grid", self.grid.describe()),
             ("Source", "imported file" if self.grid.engine == "imported"
              else "generated layout"),
+            *([("Nest Job", self.nest.describe())] if self.nest else []),
             *([("Matrix Copy", self.copies.describe())] if self.copies else []),
             ("Card", f"{self.grid.card.width_mm:g} x "
                      f"{self.grid.card.height_mm:g} mm, "
@@ -275,14 +278,16 @@ def build(sheet: str = config.DEFAULT_SHEET,
           start_offset_mm: tuple[float, float] | None = None,
           min_start_y_mm: float | None = None,
           start_shift_mm: tuple[float, float] | None = None,
-          copies: matrix_copy.Options | None = None) -> Job:
+          copies: matrix_copy.Options | None = None,
+          nest: nest_job.Options | None = None) -> Job:
     """Build and check a job.  Raises only on things that cannot be reported.
 
     `holder_kerf` maps a tool holder to the kerf (kerf.Setting) its cuts are compensated
     for: imported and Design paths only, never the generated card layout.
 
     `copies` repeats imported paths in rows and columns. Everything after it, `skip` and the
-    checks included, sees each copy as paths of its own."""
+    checks included, sees each copy as paths of its own. `nest` packs them onto the sheet
+    first, so copies repeat the nested layout."""
     device = graphtec.device_by_name(cutter)
     preset = presets.get(preset_name, cutter)
     requested = dataclasses.replace(preset.cut_settings(), **(blade_options or {}))
@@ -314,13 +319,17 @@ def build(sheet: str = config.DEFAULT_SHEET,
         # The layout clears the largest inset; the marks then sit at each side's own.
         mark_insets_mm, mark_inset_mm = (sides[0], sides[1], sides[2], sides[3]), max(sides)
 
-    copied = None
-    if copies is not None:
+    copied = nested = None
+    if copies is not None or nest is not None:
         if imported is None:
-            raise ValueError("Matrix Copy needs an opened cut file or a design.")
-        copied = matrix_copy.arrange(imported, copies, sheet_size_mm(
+            raise ValueError(f"{'Matrix Copy' if copies else 'Nest Job'} needs an opened cut file or a design.")
+        sheet_mm = sheet_size_mm(
             imported=imported, use_document_page=use_document_page, sheet=sheet, card=card, portrait=portrait,
-            engine=engine, mark_inset_mm=mark_inset_mm, mark_insets_mm=mark_insets_mm))
+            engine=engine, mark_inset_mm=mark_inset_mm, mark_insets_mm=mark_insets_mm)
+    if nest is not None:
+        imported, nested = nest_job.nested(imported, nest, sheet_mm)
+    if copies is not None:
+        copied = matrix_copy.arrange(imported, copies, sheet_mm)
         imported = matrix_copy.apply(imported, copied)
 
     groups = ()
@@ -453,6 +462,7 @@ def build(sheet: str = config.DEFAULT_SHEET,
             off += inkscape_registration_errors(imported, device)
             off += matrix_copy.registration_errors(copied)
             off += emboss.registration_errors(imported)
+            off += nest_job.registration_errors(nested)
     skip = tuple(sorted({i for i in skip if 0 <= i < grid.count}))
     skipped = frozenset(skip)
     if radius_mm is not None and imported is None:
@@ -635,7 +645,7 @@ def build(sheet: str = config.DEFAULT_SHEET,
                auto_search=auto_search, mat=mat, end_position=end_position, end_feed_mm=end_feed_mm,
                send_mode=send_mode, action_groups=groups, scan_offset_mm=job.scan_offset_mm,
                start_shift_mm=job.start_shift_mm, start_offset_mm=job.start_offset_mm,
-               min_start_y_mm=0.0 if registration else min_start_y, copies=copied)
+               min_start_y_mm=0.0 if registration else min_start_y, copies=copied, nest=nested)
 
 
 def _with_kerf(paths, holder_kerf, holder, notes, context=()):

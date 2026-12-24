@@ -13,7 +13,7 @@ import ctypes
 import math
 from dataclasses import replace
 
-from . import _native, editor_model as model, matrix_copy, path_edit, template
+from . import _native, editor_model as model, matrix_copy, nesting, path_edit, perforation, template
 
 SIDES = ("left", "right", "above", "below")
 
@@ -258,23 +258,16 @@ def _native_nest_pack(lib, shapes, units, area, *, padding, rotations):
     ax, ay, aw, ah = area
     coords = array.array("d")
     offsets = [0]
-    initial_boxes = []
     for unit in units:
-        min_x = math.inf
-        min_y = math.inf
+        start = len(coords)
         for i in unit:
             for path in model._selection_paths(shapes[i]):
                 for px, py in path.points:
                     coords.append(px)
                     coords.append(py)
-                    if px < min_x:
-                        min_x = px
-                    if py < min_y:
-                        min_y = py
-        if math.isinf(min_x):
+        if len(coords) == start:
             raise ValueError("Nesting failed: an object has no outline to place.")
         offsets.append(len(coords) // 2)
-        initial_boxes.append((min_x, min_y))
 
     unit_count = len(units)
     coords_buf = (ctypes.c_double * len(coords)).from_buffer(coords)
@@ -301,41 +294,74 @@ def _native_nest_pack(lib, shapes, units, area, *, padding, rotations):
     if status != 0:
         _native.raise_status("Nesting", status, _NEST_STATUS)
 
+    half_pad = padding / 2
+    return _moved(shapes, units, [
+        (float(out_angles[u]), float(out_rects[4 * u]) + half_pad, float(out_rects[4 * u + 1]) + half_pad)
+        if out_placed[u] else None for u in range(unit_count)])
+
+
+def _moved(shapes, units, places):
+    """`shapes` with each unit turned and moved to its (angle, x, y), as (shapes, placed, left out)."""
     out = list(shapes)
     placed, left_out = [], []
-    half_pad = padding / 2
-    for u, unit in enumerate(units):
-        if not out_placed[u]:
+    for unit, place in zip(units, places):
+        if place is None:
             left_out.extend(unit)
             continue
-        angle = float(out_angles[u])
-        best_x = float(out_rects[4 * u])
-        best_y = float(out_rects[4 * u + 1])
-        if angle:
-            turned = model.rotate_selection(tuple(out[i] for i in unit), range(len(unit)), angle)
-            box = model.bounds(turned)
-            box_x, box_y = box.x, box.y
-        else:
-            turned = tuple(out[i] for i in unit)
-            box_x, box_y = initial_boxes[u]
-        moved = model.move(turned, range(len(turned)),
-                           best_x + half_pad - box_x,
-                           best_y + half_pad - box_y)
-        for i, shape in zip(unit, moved):
+        angle, x, y = place
+        turned = model.rotate_selection(tuple(out[i] for i in unit), range(len(unit)), angle)
+        box = model.bounds(turned)
+        for i, shape in zip(unit, model.move(turned, range(len(turned)), x - box.x, y - box.y)):
             out[i] = shape
         placed.extend(unit)
     return tuple(out), tuple(sorted(placed)), tuple(sorted(left_out))
 
 
-def nest(shapes, indices, area, *, padding=1.0, rotations=4):
+def _part(shape):
+    """The ground a shape takes on the material. Only a cut leaves a hole to use."""
+    holes = (shape.action == "Cut" and not shape.sticker and model.outline_cut(shape)
+             and perforation.pattern(shape.line_style) is None)
+    return nesting.part(model._selection_paths(shape), holes)
+
+
+def nest(shapes, indices, area, *, padding=1.0, rotations=4, interlock=False, border=None):
     """Studio's Nesting: pack the selection into `area` (x, y, w, h), trying
     `rotations` evenly spaced turns of each object. Objects are packed by their
     bounding boxes, largest first, each at the lowest then leftmost place it
-    fits. Returns (shapes, placed indices, indices that did not fit)."""
+    fits. With `interlock` they are packed by their outlines, so small objects
+    can sit in the gaps and holes of larger ones. `border` is a closed shape to
+    stay inside. Returns (shapes, placed indices, indices that did not fit)."""
     units = list(model.selected_units(shapes, indices).values())
     if not units:
         raise ValueError("Select the objects to nest.")
-    return _native_nest_pack(_native_nest(), shapes, units, area, padding=padding, rotations=rotations)
+    boxed = None
+    if border is None or _fills_its_box(border):
+        boxed = _native_nest_pack(_native_nest(), shapes, units, area, padding=padding, rotations=rotations)
+        if not interlock:
+            return boxed
+        border = None
+    parts = [[part for part in (_part(shapes[i]) for i in unit) if part] for unit in units]
+    if not all(parts):
+        raise ValueError("Nesting failed: an object has no outline to place.")
+    fitted = _moved(shapes, units, nesting.pack(parts, area, padding=padding, rotations=rotations,
+                                                border=border and _part(border), boxes=not interlock))
+    # Outlines take their rows in small steps, so boxes that fit exactly can beat them.
+    return boxed if boxed and _rank(boxed) < _rank(fitted) else fitted
+
+
+def _rank(result):
+    """Sorts nesting results: the fewest objects left over, then the least length of material."""
+    shapes, placed, left = result
+    box = model.bounds(shapes[i] for i in placed) if placed else None
+    return len(left), round(box.y + box.h, 3) if box else 0
+
+
+def _fills_its_box(shape):
+    """Whether a border is an upright rectangle with square corners, which its bounds describe."""
+    paths, box = shape.paths(), model.bounds((shape,))
+    points = paths[0].points
+    area = abs(sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(points, (*points[1:], points[0])))) / 2
+    return len(paths) == 1 and area >= box.w * box.h * (1 - 1e-9)
 
 
 # Studio's Replicate panel presets, in Studio's order, shared by both
@@ -375,13 +401,17 @@ def cut_area(project, device):
 
 NEST_AREAS = {"cut": "Cut area", "selected": "Selected border"}
 NEST_ROTATIONS = {1: "None", 2: "180°", 4: "90°", 8: "45°"}
+INTERLOCK_LABEL = "Interlock shapes"
+INTERLOCK_TIP = "Fits small shapes into the gaps and holes of larger ones."
 
 
-def nest_selection(shapes, selection, where, cut_area_box, *, padding=1.0, rotations=4):
+def nest_selection(shapes, selection, where, cut_area_box, *, padding=1.0, rotations=4,
+                   interlock=False):
     """Studio's Nesting: the selection packed into the cut area, or into the
     front-most selected closed shape when `where` is "selected".
     Returns (shapes, placed, left over)."""
     selection = list(selection)
+    edge = None
     if where == "selected":
         def closed(shape):
             paths = shape.paths()
@@ -393,9 +423,10 @@ def nest_selection(shapes, selection, where, cut_area_box, *, padding=1.0, rotat
         box = model.bounds((shapes[border],))
         area = (box.x, box.y, box.w, box.h)
         selection.remove(border)
+        edge = shapes[border]
     else:
         area = cut_area_box
-    return nest(shapes, selection, area, padding=padding, rotations=rotations)
+    return nest(shapes, selection, area, padding=padding, rotations=rotations, interlock=interlock, border=edge)
 
 
 def nest_report(placed, left):

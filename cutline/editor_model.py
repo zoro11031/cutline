@@ -1290,18 +1290,18 @@ def artwork(shapes, width, height, action="Cut", layers=(), *, kerf=None):
         layer_tuple = ((base_layer, *scored, actions.HOLDER_SETTINGS[shape.holder])
                        if shape.holder else (base_layer, *scored))
         moves = shape.action == "Cut" and kerf_applies(shape)
-        paths.extend(replace(path, layer=layer_tuple, shape=number) for path in sketch_lines(shape))
+        paths.extend(replace(path, layer=layer_tuple, shape=number, group=shape.group) for path in sketch_lines(shape))
         if not outline_cut(shape):
             continue
         if home in edged and shape.action == "Cut" and perforation.pattern(shape.line_style) is None:
             rings = [path.points for path in shape.paths() if path.closed]
             if rings:
                 edges.setdefault((layer_tuple, shape.stroke), []).append(rings)
-            paths.extend(replace(path, layer=layer_tuple, shape=number, kerf=moves)
+            paths.extend(replace(path, layer=layer_tuple, shape=number, group=shape.group, kerf=moves)
                          for path in shape.paths() if not path.closed)
             continue
         for path in drawn_paths(shape):
-            paths.append(replace(path, layer=layer_tuple, shape=number, kerf=moves))
+            paths.append(replace(path, layer=layer_tuple, shape=number, group=shape.group, kerf=moves))
     for (layer_tuple, stroke), objects in edges.items():
         # Welded outlines belong to no one object; the kerf takes them together.
         label = f"Cut Edge|{stroke}" if stroke else "Cut Edge"

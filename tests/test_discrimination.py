@@ -20,7 +20,7 @@ import math
 import unittest
 from unittest import mock
 
-from cutline import (actions, presets, ble, calibration, config, corner_test, design_tools, emboss, importer, materials, matrix_copy, pixscan, cutters, editor_model, graphtec, job, regmarks, rfcomm, sheet, sketch, stipple,
+from cutline import (actions, presets, ble, calibration, config, corner_test, design_tools, emboss, importer, materials, matrix_copy, nest_job, pixscan, cutters, editor_model, graphtec, job, regmarks, rfcomm, sheet, sketch, stipple,
                          starting_guide, stencilcraft, sticker_print, testcut, tooling, transport, twomf, studio3_export, verify)
 
 
@@ -429,6 +429,10 @@ CASES += (
     (emboss, "registration_errors", lambda _drawing: ["refused"], "every registered design refused as mirrored",
      ["tests.test_guards.TestEmbossGuards"]),
     (emboss, "MAX_RINGS", 1, "every emboss fill has too many lines", ["tests.test_guards.TestEmbossGuards"]),
+    (nest_job, "registration_errors", lambda _layout: [], "a nested job that scans marks is cut",
+     ["tests.test_guards.TestNestJobRegistration"]),
+    (nest_job, "registration_errors", lambda _layout: ["refused"], "every registered job refused as nested",
+     ["tests.test_guards.TestNestJobRegistration"]),
     (editor_model, "unsaveable", lambda *a: "", "every project written, whether it opens again or not",
      ["tests.test_guards.TestUnopenableProjectGuard"]),
     (editor_model, "unsaveable", lambda *a: "refused", "every project refused",

@@ -23,7 +23,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from cutline import (calibration, config, cutters, editor_model, geometry, graphtec, job as job_mod, matrix_copy, regmarks,
+from cutline import (calibration, config, cutters, editor_model, geometry, graphtec, job as job_mod, matrix_copy, nest_job, regmarks,
                          template, transport)
 from cutline import importer
 from cutline.graphtec import CutSettings, Step
@@ -719,6 +719,19 @@ class TestMatrixCopyRegistration(unittest.TestCase):
 
     def test_a_copy_that_runs_off_the_sheet_is_refused(self):
         self.assertTrue(self.build(matrix_copy.Options(20, 1), False).blocked)
+
+
+class TestNestJobRegistration(unittest.TestCase):
+    """Nesting moves the cuts away from where they were printed."""
+
+    def test_a_nested_job_with_marks_is_refused(self):
+        path = template.CutPath(((60, 60), (80, 60), (80, 80), (60, 80)), True)
+        artwork = importer.Imported((path,), 100, 100, "part.svg", "mm")
+        blocked = [job_mod.build(imported=artwork, nest=nest, registration=marks).blocked
+                   for nest, marks in ((nest_job.Options(margin=60), True), (nest_job.Options(margin=60), False),
+                                       (None, True))]
+        self.assertIn(nest_job.REGISTRATION_ERROR, blocked[0])
+        self.assertEqual(blocked[1:], [[], []])
 
 
 class TestMarkZonesNeedRegistration(unittest.TestCase):

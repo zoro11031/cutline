@@ -322,6 +322,13 @@ border shape, with padding between shapes. **Rotations** sets which turns Nest
 may use: none, 180°, 90° or 45°. Groups and text stay together. The packed
 positions are drawn dashed before **Nest** is applied.
 
+With **Interlock shapes** on, shapes are packed by their outlines instead of
+the boxes around them, so small shapes can sit in the gaps and holes of larger
+ones. A hole is used only when it is cut out: a compound shape or letter with a
+solid Cut line. Shapes that do not fit stay where they were, and unselected
+shapes are not avoided, so check the page for overlaps before cutting. To nest
+without moving the design, use [**Nest Job…**](#layout) in Send.
+
 ### Page Setup
 
 **File → Page Setup…** sets:
@@ -488,6 +495,24 @@ speed and depth, and the distance covered so far.
 Layout**) and an opened cut file. **Edit in Design** opens the current cut in
 Design. **File → Open…** in Send opens designs in Design, cut files in Send,
 and PDFs and print ZIPs as the printed sheet.
+
+**Nest Job…** packs the objects of the job onto the sheet and leaves the design
+as drawn. It is under **What to cut** once a cut file or a design is in Send,
+and in the **File** menu.
+
+- **Rotations** sets the angles objects may be turned by.
+- **Padding** is the space between objects, and **Edge margin** the space to
+  the edge of the sheet.
+- **Interlock shapes** fits small shapes into the gaps and holes of larger ones.
+
+![Nest Job packing a design onto a Letter sheet](../screenshots/nest-job.png)
+
+Groups stay together, and so do objects that touch or are drawn inside one
+another. The layout can be applied only when every object fits. A nested job is
+cut without registration marks, so **Scan for printed marks** is turned off
+until the layout is removed. **Matrix Copy…** then repeats the nested layout.
+**Remove Layout** goes back to the design's own positions, and so does opening
+another file or sending a design again.
 
 **Matrix Copy…** cuts the whole job several times on one sheet. It is under
 **What to cut** once a cut file or a design is in Send, and in the **File**
