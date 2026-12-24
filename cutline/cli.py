@@ -546,6 +546,11 @@ def build_from_args(args, matched=None, bundle_row=None) -> job_mod.Job:
                        engine='scm', mode=template.ROUNDED, bleed_mm=0)
     options["holder_kerf"], kerf_notes = holder_kerf(args, source, options.get("imported"))
     built = job_mod.build(**options)
+    if missing := sorted(set(options["skip"]) - set(built.skip)):
+        # The job leaves out only slots it has, so a mistyped number would cut the card meant to be skipped.
+        slots = len(options["imported"].paths) if options.get("imported") else built.grid.count
+        if any(not 0 <= slot < slots for slot in missing):
+            raise ValueError(f"--skip {missing[0]}: slots are numbered 0 to {slots - 1}.")
     built.warnings.extend(kerf_notes)
     if overridden:
         built.warnings.append(f"--layout-preset {selected} uses its own printed marks; "
@@ -657,9 +662,15 @@ def cmd_layouts(args):
 # presets
 # --------------------------------------------------------------------------
 
+def _material_cutter(name):
+    """The cutter whose material list was asked for, including models Cutline has materials for but does not drive."""
+    from . import cutters
+    return name if name in cutters.LEGACY else graphtec.device_by_name(name or presets.DEFAULT_CUTTER).name
+
+
 def cmd_presets(args):
     from . import preset_files
-    cutter = args.cutter or presets.DEFAULT_CUTTER
+    cutter = _material_cutter(args.cutter)
     if args.import_file:
         try:
             result = preset_files.import_file(args.import_file, cutter)
@@ -920,6 +931,16 @@ def cut_connection(args):
         yield link, options
 
 
+def _number_list(text):
+    """A comma-separated axis as typed. testcut.combinations drops an entry that is not a number."""
+    try:
+        for item in filter(None, map(str.strip, text.replace(";", ",").split(","))):
+            int(float(item))
+    except (ValueError, OverflowError):
+        raise argparse.ArgumentTypeError(f"not a number: {item!r}") from None
+    return text
+
+
 def cmd_testcut(args):
     with cut_connection(args) as (link, options):
         return _testcut(args, link, options)
@@ -1051,7 +1072,10 @@ Offsets do not fix print scaling errors. Verify 100% print scale first.""", styl
     if max(abs(nx), abs(ny)) > 5.0:
         warn(f"{nx:+g}, {ny:+g} mm is large for a machine offset. "
              f"Check print scale and mark settings first.")
-    path = config.save_cut_offset(nx, ny)
+    try:
+        path = config.save_cut_offset(nx, ny)
+    except ValueError as exc:
+        fail(str(exc))
     say(f"Calibration set to {nx:+g}, {ny:+g} mm and saved to {path}",
         style="bold green")
     return 0
@@ -1078,12 +1102,11 @@ def _calibrate_show(args):
     with _machine_link(args) as cutter:
         try:
             current = calibration.read(cutter)
+            across, along = (calibration.measured_distance(v) for v in (current.stretch_x, current.stretch_y))
         except (transport.TransportError, ValueError) as exc:
             fail(str(exc))
     say(f"\n{cutter.device.name}: {current.describe()}", style="bold")
-    sx, sy = current.stretch_x, current.stretch_y
-    say(f"  Studio's rulers would read A-B {calibration.measured_distance(sx):.1f} mm, "
-        f"1-2 {calibration.measured_distance(sy):.1f} mm.", style="dim")
+    say(f"  Studio's rulers would read A-B {across:.1f} mm, 1-2 {along:.1f} mm.", style="dim")
     dx, dy = config.cut_offset()
     if dx or dy:
         warn(f"Cutline also adds its own offset of {dx:+g}, {dy:+g} mm to every job. "
@@ -1503,7 +1526,7 @@ def cmd_pack(args):
     from . import twomf
     if not args.output.lower().endswith(".2mf"):
         fail("Name the output file .2mf.")
-    cutter = args.cutter or presets.DEFAULT_CUTTER
+    cutter = _material_cutter(args.cutter)
     try:
         if args.design.lower().endswith(".studio3"):
             studio3, project = pathlib.Path(args.design).read_bytes(), None
@@ -1613,6 +1636,13 @@ def cmd_tile(args):
 
 
 def cmd_library(args):
+    try:
+        return _library(args)
+    except ValueError as exc:   # an unusable name, design or archive
+        fail(str(exc))
+
+
+def _library(args):
     from . import library, editor_model
     action = getattr(args, "lib_action", None) or "list"
     if action == "list":
@@ -1794,12 +1824,12 @@ def main(argv=None):
     tc.add_argument("--preset", default=config.DEFAULT_PRESET,
                     help="the baseline; any axis you do not vary keeps its "
                          "value from here")
-    tc.add_argument("--force", help="comma-separated, e.g. 25,29,33")
-    tc.add_argument("--speed", help="comma-separated")
-    tc.add_argument("--passes", help="comma-separated")
+    tc.add_argument("--force", type=_number_list, help="comma-separated, e.g. 25,29,33")
+    tc.add_argument("--speed", type=_number_list, help="comma-separated")
+    tc.add_argument("--passes", type=_number_list, help="comma-separated")
     advanced_cut_args(tc)
     media_handling_args(tc)
-    tc.add_argument("--depth", help="comma-separated, AutoBlade only")
+    tc.add_argument("--depth", type=_number_list, help="comma-separated, AutoBlade only")
     tc.add_argument("--shape", choices=testcut.TEST_SHAPES, default="square",
                     help="a plain square or Studio's square-and-triangle cut")
     tc.add_argument("--size", type=float, metavar="MM",
@@ -2019,7 +2049,13 @@ def main(argv=None):
             p.print_help()
             return 0
         return launch_gui()
-    return args.func(args)
+    try:
+        return args.func(args)
+    except (OSError, transport.TransportError, geometry.UnknownName) as exc:
+        fail(str(exc))
+    except KeyboardInterrupt:
+        say("Interrupted.", style="bold yellow")
+        return 130
 
 
 if __name__ == "__main__":

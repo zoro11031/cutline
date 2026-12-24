@@ -1,4 +1,5 @@
 import concurrent.futures
+import os
 import threading
 import types
 import unittest
@@ -57,6 +58,19 @@ class TestUsbTransfers(unittest.TestCase):
         with self.assertRaisesRegex(transport.TransportError, "USB read failed: disconnected"):
             self.cutter.read()
         self.cutter._in.read.assert_called_once()
+
+
+    def test_a_closed_link_refuses_instead_of_claiming_the_cutter_again(self):
+        out, reader = self.cutter._out, self.cutter._in
+        self.cutter._dev, self.cutter._util, self.cutter._detached_driver = mock.Mock(), mock.Mock(), False
+        self.cutter.close()
+        self.cutter.close()
+        with self.assertRaisesRegex(transport.TransportError, "closed"):
+            self.cutter.write(b"SO0\x03")
+        with self.assertRaisesRegex(transport.TransportError, "closed"):
+            self.cutter.read()
+        out.write.assert_not_called()
+        reader.read.assert_not_called()
 
 
 class TestPathBatches(unittest.TestCase):
@@ -240,6 +254,19 @@ class TestPathBatches(unittest.TestCase):
 
 
 class TestUsbLpReplies(unittest.TestCase):
+    def test_closing_twice_leaves_a_reused_file_number_open(self):
+        cutter = transport.UsbLpTransport.__new__(transport.UsbLpTransport)
+        cutter.path, cutter._reply_buffer = "/dev/usb/lp0", bytearray()
+        reader, cutter._fd = os.pipe()
+        self.addCleanup(os.close, reader)
+        cutter.close()
+        reused = os.open(os.devnull, os.O_RDONLY)
+        cutter.close()
+        os.fstat(reused)
+        os.close(reused)
+        with self.assertRaises(transport.TransportError):
+            cutter.write(b"SO0\x03")
+
     def test_lp_preserves_frames_across_fragmented_and_coalesced_reads(self):
         cutter = transport.UsbLpTransport.__new__(transport.UsbLpTransport)
         cutter._fd = 5
@@ -409,6 +436,12 @@ class TestPyUsbInitAndCameo3(unittest.TestCase):
 
 
 class TestWinUsbPrintTransport(unittest.TestCase):
+    def test_a_write_after_close_is_a_transport_error(self):
+        cutter = transport.WinUsbPrintTransport.__new__(transport.WinUsbPrintTransport)
+        cutter._io = None
+        with self.assertRaisesRegex(transport.TransportError, "closed"):
+            cutter.write(b"SO0\x03")
+
     def test_parse_usbprint_vid_pid_matches_cameo3(self):
         path = r"\\?\usb#vid_0b4d&pid_112f#12345678#{28d78fad-5a12-11d1-ae5b-0000f803a8c2}"
         self.assertEqual(transport._parse_usbprint_vid_pid(path), (0x0B4D, 0x112F))
