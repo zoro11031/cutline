@@ -322,6 +322,14 @@ GLOSSARY_TITLE = "Glossary"
 # a group's children are (term, text) pairs. Terms use the names the controls show.
 GLOSSARY = (
     ("Send", (
+        ("Nest Job", (
+            ("Rotations", "Sets the angles objects may be turned by to fit them. None keeps the grain of the "
+                          "material."),
+            ("Padding", "Sets the space left between objects."),
+            ("Edge margin", "Sets how far the objects stay from the edge of the sheet."),
+            ("Interlock shapes", "Fits small shapes into the gaps and holes of larger ones. Off keeps the "
+                                 "boxes around objects apart."),
+        )),
         ("Matrix Copy", (
             ("Columns and Rows", "Set how many copies of the whole job are cut across and down."),
             ("Horizontal spacing and Vertical spacing", "Set the gaps between copies, measured between the "
@@ -785,6 +793,8 @@ GLOSSARY = (
                 ("Rotations", "Sets the angles Nest may turn shapes by to fit them. None keeps them as they "
                               "are."),
                 ("Padding", "Sets the space Nest leaves between shapes."),
+                ("Interlock shapes", "Fits small shapes into the gaps and holes of larger ones. Off keeps the "
+                                     "boxes around shapes apart."),
             )),
         )),
         ("Drawing Tools", (

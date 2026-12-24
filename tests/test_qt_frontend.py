@@ -4103,6 +4103,47 @@ worker, = set(threading.enumerate()) - before
         self.assertIsNone(window.matrix_copy, "another file is not copied unasked")
         self.assertTrue(window.controls["registration"].isChecked())
 
+    def test_nest_job_packs_the_job_and_gives_it_back(self):
+        from cutline import nest_job
+
+        window, marks = self.window, self.window.controls["registration"]
+        self.assertIsNone(window.open_nest_job())
+        project = editor_model.Project(900, 900, tuple(
+            editor_model.Shape("Rectangle", 200 * i, 150 * i, 30, 40) for i in range(5)))
+        artwork = project.artwork("Cut")
+        window.use_artwork(artwork, "part.svg", kind=qt_gui.sources.CUT_FILE)
+        window.select("sheet", "Letter")
+        self.assertTrue(marks.isChecked())
+        dialog = window.open_nest_job()
+        dialog.show()
+        self.assertTrue(dialog.marks_note.isVisible())
+        self.assertFalse(dialog.remove_button.isVisible())
+        dialog.margin.setValue(100)
+        self.assertFalse(dialog.apply_button.isEnabled(), "five do not fit in 16 mm")
+        dialog.margin.setValue(6)
+        dialog.apply_button.click()
+        self.assertEqual(window.job.blocked, [])
+        self.assertLess(max(y for p in window.job.paths for _, y in p.points), 100)
+        self.assertIs(window.artwork, artwork, "Edit in Design still opens the original")
+        self.assertFalse(marks.isChecked())
+        marks.setChecked(True)
+        self.assertIn(nest_job.REGISTRATION_ERROR, window.job.blocked)
+        marks.setChecked(False)
+
+        dialog = window.open_matrix_copy()
+        dialog.columns.setValue(1)
+        dialog.apply_button.click()
+        self.assertEqual(len(window.job.paths), 10)
+        window.open_matrix_copy().remove_button.click()
+        self.assertEqual(len(window.job.paths), 5)
+        window.open_nest_job().remove_button.click()
+        self.assertIsNone(window.job_nest)
+        self.assertTrue(marks.isChecked(), "the scan it turned off is back on")
+        window.open_nest_job().apply_button.click()
+        window.use_artwork(artwork, "next.svg", kind=qt_gui.sources.CUT_FILE)
+        self.assertIsNone(window.job_nest, "another file is not nested unasked")
+        self.assertTrue(marks.isChecked())
+
     def test_a_package_without_marks_stays_without_them_after_matrix_copy(self):
         from cutline import twomf
 

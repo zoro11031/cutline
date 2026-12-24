@@ -9,6 +9,7 @@ pub mod graphtec;
 pub mod hatch;
 pub mod kerf;
 pub mod nest;
+pub mod nest_outline;
 pub mod path_edit;
 pub mod pixscan;
 pub mod preview;
@@ -26,7 +27,7 @@ pub mod verify_scan;
 use std::panic::{self, AssertUnwindSafe};
 use std::ptr;
 
-pub const ABI_VERSION: u32 = 5;
+pub const ABI_VERSION: u32 = 6;
 
 /// Runs the body of an `extern "C"` function and returns `on_panic` if it panics.
 ///

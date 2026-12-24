@@ -2753,7 +2753,8 @@ class DesignWorkspace:
                 list(transforms.NEST_AREAS)[self.nest_area.get_selected()],
                 transforms.cut_area(self.project, self.cutter)), {
                 'padding': self.nest_padding.get_value(),
-                'rotations': list(transforms.NEST_ROTATIONS)[self.nest_rotations.get_selected()]}
+                'rotations': list(transforms.NEST_ROTATIONS)[self.nest_rotations.get_selected()],
+                'interlock': self.nest_interlock.get_active()}
         if key == 'replicate':
             return self.replicate_call(self.replicate_methods[self.replicate_method.get_selected()])
         return None
@@ -2919,8 +2920,11 @@ class DesignWorkspace:
         self.nest_rotations.set_selected(list(transforms.NEST_ROTATIONS).index(4))
         inspector.append(self.nest_rotations)
         self.nest_padding = self.spin(inspector, 'Padding (mm)', 0, 50, 1, step=0.5)
+        self.nest_interlock = Gtk.CheckButton(label=transforms.INTERLOCK_LABEL, tooltip_text=transforms.INTERLOCK_TIP)
+        inspector.append(self.nest_interlock)
         self.nest_button = self.button(inspector, 'Nest', lambda *_: self.nest_selection())
-        self.nest_preview = self.preview_check(inspector, (self.nest_area, self.nest_rotations, self.nest_padding))
+        self.nest_preview = self.preview_check(inspector, (self.nest_area, self.nest_rotations, self.nest_padding,
+                                                            self.nest_interlock))
 
     def nest_selection(self):
         function, args, kwargs = self.operation_call('nesting')

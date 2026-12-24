@@ -3749,6 +3749,8 @@ class Design(QWidget):
         self.nest_area.setToolTip("Front-most selected shape is the nest area.")
         self.nest_rotations = form.choice("Rotations", transforms.NEST_ROTATIONS, 4)
         self.nest_padding = form.number("Padding (mm)", 1, 0, 50, 0.5, 2)
+        self.nest_interlock = form.check(transforms.INTERLOCK_LABEL, False, self.canvas.redraw)
+        self.nest_interlock.setToolTip(transforms.INTERLOCK_TIP)
         self.nest_button = self.dock_button("Nest", self.nest_selection)
         panel.row(self.nest_button)
         self.nest_preview = self.preview_check(panel, (self.nest_area, self.nest_rotations, self.nest_padding))
@@ -3822,7 +3824,8 @@ class Design(QWidget):
             return qt_emboss.call(self)
         if key == "nesting":
             return transforms.nest_selection, (self.nest_area.currentData(), self.cut_area()), {
-                "padding": self.nest_padding.value(), "rotations": self.nest_rotations.currentData()}
+                "padding": self.nest_padding.value(), "rotations": self.nest_rotations.currentData(),
+                "interlock": self.nest_interlock.isChecked()}
         return self.replicate_call(self.replicate_method.currentData()) if key == "replicate" else None
 
     def replicate_call(self, method):
