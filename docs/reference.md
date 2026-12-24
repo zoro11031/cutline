@@ -171,9 +171,12 @@ and shear by entered amounts.
   an angle, or a pattern tiled from an image. Fills print on the Print & Cut
   sheet and are never cut.
 - **Sketch fill**: lines or dots inside a closed shape, cut or drawn with the
-  object's action, layer and tool holder. For **Lines** and **Crosshatch**, set
-  the line spacing and line angle. For **Stipple**, set the dots per cm² and
-  the dot size; each dot is a small circle. Clear **Include outline** to send
+  object's action, layer and tool holder. **Lines**, **Crosshatch**,
+  **Dashes**, **Waves** and **Zigzag** have a line spacing and a line angle.
+  **Concentric** repeats the outline inward and **Spiral** joins those turns
+  into as few lines as it can; both have a line spacing. **Stipple** (scattered),
+  **Staggered dots** and **Dot grid** have a number of dots per cm² and a dot
+  size; each dot is a small circle. Clear **Include outline** to send
   only the fill. A blade cuts the fill, so choose a pen in Send to draw it. To
   cut the outline and draw the fill, use **Detach Lines** and give each object
   its own tool.

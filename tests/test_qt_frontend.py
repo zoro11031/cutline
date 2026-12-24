@@ -5262,8 +5262,15 @@ class TestQtDesignEditor(unittest.TestCase):
         self.assertEqual(design.project.shapes[0].sketch, ("stipple", 10, 0.8, True), "dots that overlap are refused")
         self.assertEqual(design.stipple_size.value(), 0.8)
         self.assertIn("too large", design.notice_label.text())
+        design.sketch_pattern.setCurrentIndex(design.sketch_pattern.findData("spiral"))
+        self.assertEqual(design.project.shapes[0].sketch, ("spiral", 2, 0, True))
+        self.assertTrue(design.sketch_form.isRowVisible(design.sketch_spacing))
+        self.assertFalse(design.sketch_form.isRowVisible(design.sketch_angle), "a spiral has no angle")
+        design.sketch_pattern.setCurrentIndex(design.sketch_pattern.findData("waves"))
+        design.sketch_angle.setValue(30)
+        self.assertEqual(design.project.shapes[0].sketch, ("waves", 2, 30, True))
         design.sketch_pattern.setCurrentIndex(design.sketch_pattern.findData("lines"))
-        self.assertEqual(design.project.shapes[0].sketch, (2.0, 45, False, True))
+        self.assertEqual(design.project.shapes[0].sketch, (2.0, 30, False, True))
 
     def test_a_sketch_fill_with_too_many_lines_is_not_applied(self):
         from cutline import sketch

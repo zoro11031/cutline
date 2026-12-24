@@ -628,12 +628,13 @@ GLOSSARY = (
                                 "letter. The fill uses the object's action, layer and tool holder. A blade cuts "
                                 "them, so choose a pen in Send to draw them. To cut the outline and draw the "
                                 "lines, use Detach Lines and give each object its own tool."),
-                ("Pattern", "Sets lines in one direction, Crosshatch for lines in two, or Stipple for "
-                            "scattered dots."),
-                ("Line spacing", "Sets the distance between the lines."),
+                ("Pattern", "Lines, Dashes, Waves and Zigzag run in one direction, and Crosshatch in two. "
+                            "Concentric repeats the outline inward, and Spiral joins those turns into as few "
+                            "lines as it can. Stipple scatters dots. Staggered dots and Dot grid line them up."),
+                ("Line spacing", "Sets the distance between the lines. Dashes and waves grow with it."),
                 ("Line angle", "Sets the direction of the lines, in degrees."),
-                ("Dots per cm²", "Sets how many stipple dots fill each square centimeter."),
-                ("Dot size", "Sets the width of a stipple dot. Each dot is drawn or cut as a small circle."),
+                ("Dots per cm²", "Sets how many dots fill each square centimeter."),
+                ("Dot size", "Sets the width of a dot. Each dot is drawn or cut as a small circle."),
                 ("Include outline", DESIGN_HELP["sketch_outline"]),
             )),
             ("Shadow", (
