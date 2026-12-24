@@ -387,7 +387,7 @@ SCAN_OFFSET_MM = _Span(-50.0, 100.0)
 
 
 def _in_span(value, span: _Span) -> bool:
-    return (isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+    return (isinstance(value, (int, float)) and not isinstance(value, bool)
             and span.low <= value <= span.high)
 
 

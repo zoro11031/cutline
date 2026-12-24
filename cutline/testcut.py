@@ -228,7 +228,7 @@ def _parse_list(value, cast=int) -> list:
             continue
         try:
             out.append(cast(float(item)) if cast is int else cast(item))
-        except ValueError:
+        except (ValueError, OverflowError):
             continue
     return out
 
