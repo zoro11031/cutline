@@ -4369,7 +4369,7 @@ class Window(Adw.ApplicationWindow):
 
     def describe_bundle_sheet(self, row):
         self.sheet_row.set_subtitle(
-            f'Sheet {row["sheet"]} · PDF front page {row["frontPage"]}\n'
+            f'{self.pdf_bundle.describe(row)}\n'
             + self.pdf_bundle.mat_placement())
 
     def on_save_bundle_file(self, *_args):
@@ -4463,7 +4463,8 @@ class Window(Adw.ApplicationWindow):
         """A matched Print & Cut file as Send's printed sheet and cut paths."""
         try:
             matched = bundle.load(path)
-            row = matched.rows[0]
+            first = matched.first_cut
+            row = matched.rows[first]
             artwork = matched.artwork(row) if 'svg' in row else None
         except bundle.BundleError as exc:
             self.toast(str(exc))
@@ -4481,7 +4482,7 @@ class Window(Adw.ApplicationWindow):
         self.r_sheet_page.set_title('Matched sheet')
         self.r_sheet_page.set_subtitle('which matched sheet to check and cut')
         self.r_sheet_page.get_adjustment().set_upper(len(matched.rows))
-        self.r_sheet_page.set_value(1)
+        self.r_sheet_page.set_value(first + 1)
         self._suppress = False
         self.describe_bundle_sheet(row)
         self.update_sheet_controls()

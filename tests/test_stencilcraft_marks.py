@@ -320,7 +320,7 @@ class TestPrintExport(unittest.TestCase):
 
     def test_the_manifest_carries_the_square_and_placement(self):
         with tempfile.TemporaryDirectory() as folder, \
-                mock.patch.object(sticker_print.sticker_pdf, "write",
+                mock.patch.object(sticker_print.sticker_pdf, "write_pages",
                                   side_effect=lambda path, *a: Path(path).write_bytes(b"%PDF-1.4 stub")), \
                 mock.patch.object(sticker_print.bundle, "load"):
             archive = sticker_print.export(Path(folder, "sheet.zip"), self.design(), cutter=CAMEO_4)

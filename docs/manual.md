@@ -361,6 +361,9 @@ For Print & Cut:
 4. Continue from
    [Choose the cutter and material](#4-choose-the-cutter-and-material).
 
+For a design larger than one sheet, choose **File → Tile Design…**. See
+[Tiling a large design](reference.md#tiling-a-large-design).
+
 For cut-only jobs such as vinyl, choose **Review in Send**, select the
 material, and choose **Send to Cutter**.
 

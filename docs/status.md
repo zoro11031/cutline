@@ -107,6 +107,14 @@ bytes are checked, but no cutter has done them yet:
   stream-verified (2026-12-02). No sheet with marks this close to the edge
   has been scanned, so whether the Cameo's sensor finds them, and where the
   blade lands, is open. Try it on plain paper first.
+- **Tiled Print & Cut sheets** (added 2026-12-24, never cut-tested): each sheet
+  has the same marks and scan command as an ordinary Print & Cut page, and its
+  printed page and command stream were checked offline. Open: whether every
+  sheet of a set registers, and how closely the cuts and the print of
+  neighboring sheets line up when they are joined. The corner brackets that
+  `cutline tile` draws are a guide for the eye. They have no filled square and
+  their lines are 0.2 mm, under the 0.5 mm Cutline uses for printed marks, so
+  do not register on them.
 - **Staged Passes**: checked by decoding the settings on each cut. Sequences
   of three or more stages and per-stage blade depth changes behind **Allow
   different blade depths (advanced)** have not been hardware-verified. The

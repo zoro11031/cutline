@@ -1,6 +1,7 @@
 """Export matched sticker artwork and checked cut geometry."""
 
 from collections import deque
+from dataclasses import replace
 import json
 import math
 from pathlib import Path
@@ -80,8 +81,20 @@ def _extend_color(image, cut, outer):
     return image
 
 
-def stamp(shape):
-    """Rasterize one transformed sticker in physical page space, with bleed."""
+def _within(left, top, right, bottom, window, spare_mm=0.0):
+    """Pixel bounds cut down to a page window (a geometry.Rect), or as they were without one."""
+    if window is None:
+        return left, top, right, bottom
+    spare = math.ceil(spare_mm * _SCALE) + 2
+    left, top = max(left, math.floor(window.x * _SCALE) - spare), max(top, math.floor(window.y * _SCALE) - spare)
+    right = min(right, math.ceil(window.x2 * _SCALE) + spare)
+    bottom = min(bottom, math.ceil(window.y2 * _SCALE) + spare)
+    return left, top, max(right, left + 1), max(bottom, top + 1)
+
+
+def stamp(shape, window=None):
+    """Rasterize one transformed sticker in physical page space, with bleed. `window`
+    limits the work to that part of the page, for a design larger than one sheet."""
     from PIL import ImageChops
 
     Image = sticker_assets.pillow()
@@ -93,6 +106,7 @@ def stamp(shape):
     xs, ys = zip(*(p for ring in (outer or (frame,)) for p in ring))
     left, top = math.floor(min(xs) * _SCALE) - 1, math.floor(min(ys) * _SCALE) - 1
     right, bottom = math.ceil(max(xs) * _SCALE) + 1, math.ceil(max(ys) * _SCALE) + 1
+    left, top, right, bottom = _within(left, top, right, bottom, window, shape.sticker.bleed_mm)
     size = right - left, bottom - top
     if math.prod(size) > 30_000_000:
         raise ValueError(f"{shape.sticker.name} is too large to print. Resize it on the page.")
@@ -129,26 +143,29 @@ def prints(shape):
     return (bool(shape.fill) or bool(shape.pattern)) and bool(paths) and all(path.closed for path in paths)
 
 
-def fill_paint(shape, size, origin):
+def fill_paint(shape, size, origin, part=None):
     """The fill as an RGB image of `size` pixels whose top-left is at `origin`
     (mm): a plain color, Studio's linear gradient from the fill color to
     the end color at an angle (0° runs left to right), or a pattern tiled
-    from the shape's top-left corner."""
+    from the shape's top-left corner. `part` is the (left, top, right, bottom)
+    of those pixels to paint, or None for all of them."""
     Image = sticker_assets.pillow()
+    x0, y0, x1, y1 = part or (0, 0, *size)
+    painted = x1 - x0, y1 - y0
     if shape.pattern:
         encoded, tile_mm = shape.pattern
         tile = editor_model.pattern_image(encoded).convert("RGBA")
         width = max(1, round(tile_mm * _SCALE))
         height = max(1, round(width * tile.height / tile.width))
         tile = tile.resize((width, height), Image.Resampling.LANCZOS)
-        paint = Image.new("RGBA", size, (255, 255, 255, 0))
-        for top in range(0, size[1], height):
-            for left in range(0, size[0], width):
+        paint = Image.new("RGBA", painted, (255, 255, 255, 0))
+        for top in range(-(y0 % height), painted[1], height):
+            for left in range(-(x0 % width), painted[0], width):
                 paint.paste(tile, (left, top))
         return paint
     start = tuple(int(shape.fill[i:i + 2], 16) for i in (1, 3, 5))
     if not shape.gradient:
-        return Image.new("RGBA", size, (*start, 255))
+        return Image.new("RGBA", painted, (*start, 255))
     color, angle = shape.gradient
     end = tuple(int(color[i:i + 2], 16) for i in (1, 3, 5))
     cos, sin = math.cos(math.radians(angle)), math.sin(math.radians(angle))
@@ -156,16 +173,17 @@ def fill_paint(shape, size, origin):
     low, span = min(corners), max(max(corners) - min(corners), 1e-9)
     strip = Image.linear_gradient("L").rotate(90, expand=True).resize((256, 1))
     scale = 255 / span
-    mask = strip.transform(size, Image.Transform.AFFINE, (cos * scale, sin * scale, -low * scale, 0, 0, 0),
+    begin = x0 * cos + y0 * sin - low
+    mask = strip.transform(painted, Image.Transform.AFFINE, (cos * scale, sin * scale, begin * scale, 0, 0, 0),
                            resample=Image.Resampling.BILINEAR)
-    paint = Image.composite(Image.new("RGB", size, end), Image.new("RGB", size, start), mask)
+    paint = Image.composite(Image.new("RGB", painted, end), Image.new("RGB", painted, start), mask)
     paint.putalpha(255)
     return paint
 
 
-def stamp_fill(shape):
+def stamp_fill(shape, window=None):
     """Rasterize one filled shape in physical page space at the print
-    resolution, holes cut by the even-odd rule."""
+    resolution, holes cut by the even-odd rule. `window` as in stamp."""
     from PIL import ImageChops, ImageDraw
 
     Image = sticker_assets.pillow()
@@ -173,6 +191,8 @@ def stamp_fill(shape):
     xs, ys = zip(*(point for ring in rings for point in ring))
     left, top = math.floor(min(xs) * _SCALE) - 1, math.floor(min(ys) * _SCALE) - 1
     right, bottom = math.ceil(max(xs) * _SCALE) + 1, math.ceil(max(ys) * _SCALE) + 1
+    whole, corner = (right - left, bottom - top), (left, top)
+    left, top, right, bottom = _within(left, top, right, bottom, window)
     size = (right - left, bottom - top)
     if math.prod(size) > 30_000_000:
         raise ValueError(f"{shape.name or shape.kind} is too large to print. Resize it on the page.")
@@ -181,7 +201,8 @@ def stamp_fill(shape):
         single = Image.new("1", size, 0)
         ImageDraw.Draw(single).polygon([(x * _SCALE - left, y * _SCALE - top) for x, y in ring], fill=1)
         mask = ImageChops.logical_xor(mask, single)
-    pixels = fill_paint(shape, size, (left / _SCALE, top / _SCALE))
+    pixels = fill_paint(shape, whole, (corner[0] / _SCALE, corner[1] / _SCALE),
+                        (left - corner[0], top - corner[1], right - corner[0], bottom - corner[1]))
     coverage = mask.convert("L").point(lambda value: 255 if value else 0)
     pixels.putalpha(ImageChops.multiply(pixels.getchannel("A"), coverage))
     return pixels, left / _SCALE, top / _SCALE, _SCALE
@@ -221,8 +242,7 @@ def check_print_area(name, placed, marks):
 def export_readiness(project):
     """Return what will print (placed images and filled shapes), the first
     image to trace, and any prerequisite."""
-    hidden = editor_model.hidden_layers(project)
-    shapes = tuple(shape for shape in project.shapes if shape.layer.strip() not in hidden)
+    shapes = tuple(shape for shape in project.shapes if editor_model.shown(project, shape))
     printed = tuple(shape for shape in shapes if prints(shape))
     if not printed:
         return printed, None, "Place an image or fill a shape before exporting Print & Cut."
@@ -248,46 +268,67 @@ def export(path, project, *, cutter):
     if plan.blocked:
         raise ValueError("Fix these cut checks before exporting.\n" + "\n".join(plan.blocked[:4]))
     marks = plan.marks
-    orientation = "portrait" if project.width <= project.height else "landscape"
-    size = dict(width=project.width, height=project.height, orientation=orientation)
-    # Version 2 carries separate insets, version 3 the square's size and the L placement: a
-    # release that reads only `inset` must refuse them, not mis-cut.
-    shaped = not registration.card_maker_shape
-    manifest = {"format": bundle.STICKER_FORMAT, "version": 3 if shaped else 2 if marks.insets_mm else 1,
-                "units": "mm", "origin": "top left",
-                "pdf": "print.pdf", "pdfPage": size, "mat": size, "cuttingMat": project.mat,
-                "registration": dict(inset=marks.inset_mm, armLength=marks.length_mm,
-                                     thickness=marks.thickness_mm, pattern=3 if marks.square else 4,
-                                     **({"insets": dict(zip(regmarks.INSET_SIDES, marks.insets_mm))}
-                                        if marks.insets_mm else {}),
-                                     **({"square": marks.square_mm, "anchor": marks.anchor} if shaped else {})),
-                "sheets": [dict(sheet=1, frontPage=1, backPage=None, cards=len(drawing.paths), svg="sheet-1.svg")]}
+    rows = [dict(sheet=1, frontPage=1, backPage=None, cards=len(drawing.paths), svg="sheet-1.svg")]
 
     def print_images():
         # In stacking order, so a fill under an image prints under it.
         for shape in printed:
-            placed = stamp(shape) if shape.sticker else stamp_fill(shape)
             name = shape.sticker.name if shape.sticker else shape.name or shape.kind
-            if shape.shadow:
-                shade = stamp_shadow(placed, shape.shadow)
-                check_print_area(f"The shadow of {name}", shade, marks)
-                yield shade
-            check_print_area(name, placed, marks)
-            yield placed
+            for label, placed in placed_images(shape, name):
+                check_print_area(label, placed, marks)
+                yield placed
 
-    target = Path(path)
+    return write_archive(Path(path), manifest(marks, registration, project.mat, rows), [(marks, print_images())],
+                         {"sheet-1.svg": template.write_svg(None, plan.grid, drawing.paths)})
+
+
+def placed_images(shape, name, window=None):
+    """(name, pixels and place) for what one object prints: its shadow, then the object."""
+    placed = stamp(shape, window) if shape.sticker else stamp_fill(shape, window)
+    if shape.shadow:
+        source = placed
+        if window is not None:   # the part of the object whose shadow falls in the window
+            behind = replace(window, x=window.x - shape.shadow[0], y=window.y - shape.shadow[1])
+            source = stamp(shape, behind) if shape.sticker else stamp_fill(shape, behind)
+        yield f"The shadow of {name}", stamp_shadow(source, shape.shadow)
+    yield name, placed
+
+
+def manifest(marks, registration, mat, rows):
+    """registration.json for sheets of one size that share these marks."""
+    width, height = marks.sheet_w_mm, marks.sheet_h_mm
+    size = dict(width=width, height=height, orientation="portrait" if width <= height else "landscape")
+    # Version 2 carries separate insets, version 3 the square's size and the L placement: a
+    # release that reads only `inset` must refuse them, not mis-cut.
+    shaped = not registration.card_maker_shape
+    return {"format": bundle.STICKER_FORMAT, "version": 3 if shaped else 2 if marks.insets_mm else 1,
+            "units": "mm", "origin": "top left",
+            "pdf": "print.pdf", "pdfPage": size, "mat": size, "cuttingMat": mat,
+            "registration": dict(inset=marks.inset_mm, armLength=marks.length_mm,
+                                 thickness=marks.thickness_mm, pattern=3 if marks.square else 4,
+                                 **({"insets": dict(zip(regmarks.INSET_SIDES, marks.insets_mm))}
+                                    if marks.insets_mm else {}),
+                                 **({"square": marks.square_mm, "anchor": marks.anchor} if shaped else {})),
+            "sheets": rows}
+
+
+def write_archive(target, manifest, pages, cut_files):
+    """Save a Print & Cut file. `pages` are (marks, images) for each PDF page, `cut_files`
+    the SVG text by name."""
     with tempfile.TemporaryDirectory(dir=target.parent) as folder:
         folder = Path(folder)
         pdf = folder / manifest["pdf"]
-        sticker_pdf.write(pdf, marks, print_images())
-        cut_svg = template.write_svg(None, plan.grid, drawing.paths)
+        sticker_pdf.write_pages(pdf, pages)
         archive = folder / "matched.zip"
         with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as output:
             output.writestr("registration.json", json.dumps(manifest, indent=2) + "\n")
             output.write(pdf, manifest["pdf"])
-            output.writestr("sheet-1.svg", cut_svg)
+            for name, text in cut_files.items():
+                output.writestr(name, text)
         # Check the written geometry through the same entry point used in Send.
         loaded = bundle.load(archive)
-        loaded.artwork(loaded.row())
+        for row in loaded.rows:
+            if row["cards"]:
+                loaded.artwork(row)
         archive.replace(target)
     return target

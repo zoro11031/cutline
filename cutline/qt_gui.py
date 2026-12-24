@@ -3254,7 +3254,8 @@ class Window(QMainWindow):
 
     def load_bundle(self, path):
         matched = bundle.load(path)
-        row = matched.rows[0]
+        first = matched.first_cut
+        row = matched.rows[first]
         drawing = matched.artwork(row) if "svg" in row else None
         self.clear_bundle()
         self.bundle, self.pdf = matched, path
@@ -3266,14 +3267,14 @@ class Window(QMainWindow):
         with self.editing():
             self.select("layout_preset", "")
             self.sheet_page_number.setRange(1, len(matched.rows))
-            self.sheet_page_number.setValue(1)
+            self.sheet_page_number.setValue(first + 1)
         self.use_bundle_row(row, drawing)
 
     def use_bundle_row(self, row, drawing, error=None):
         self.invalidate_measurement(clear_image=True)
         self.bundle_row_error = error
         self.sheet_file.setText(
-            f"{self.pdf.name} · Sheet {row['sheet']} · PDF front page {row['frontPage']}\n"
+            f"{self.pdf.name} · {self.bundle.describe(row)}\n"
             + self.bundle.mat_placement())
         self.use_artwork(drawing, self.pdf.name if self.pdf else (row.get("svg") or row["cutFile"]),
                          kind=sources.PRINT_AND_CUT)

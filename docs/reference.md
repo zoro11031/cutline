@@ -344,6 +344,36 @@ registration marks from Page Setup, and the matching cut file. Cutline opens
 it in Send's **Printed Sheet** at once. Print the `print.pdf` inside it at
 **Actual size (100%)**, then cut from Send.
 
+### Tiling a large design
+
+**File → Tile Design…** splits a design that is larger than one sheet. Choose
+the **Sheet size**, **Orientation** and **Overlap**. **Show** switches the
+preview between the whole design, with each sheet numbered, and one sheet as it
+is printed and cut. Sheets with nothing on them are left out. A design can use
+up to 100 sheets.
+
+![Tile Design with a poster split across numbered sheets](../screenshots/tile-design.png)
+
+With **Registration marks** on, **Export Print & Cut…** saves one ZIP with a PDF
+page and a cut file for each sheet, and opens it in Send. The marks are the ones
+from Page Setup, or the standard three marks if the page has none. Print the PDF
+at **Actual size (100%)**, load a printed page, choose the same sheet in
+**Printed Sheet**, and cut it. Repeat for each sheet. A sheet that only prints
+says it has nothing to cut. Score lines are left out, as in Export Print & Cut.
+
+With **Registration marks** off, **Save Cut Files…** saves a Cutline design for
+each sheet in a new folder, for vinyl and other unprinted material. Layers keep
+their materials and settings. **Edge margin** is how far cuts stay from the edge
+of the sheet.
+
+Shapes that cross from one sheet to the next are left open there: no cut is
+added along the join, so trim it by hand. The overlap is printed and cut on both
+sheets. Tiled files hold lines as drawn. A kerf set in Send moves only outlines
+that are whole on one sheet, so set the kerf to 0 for tiled sheets.
+
+Tiled sheets with registration marks have not been tried on a cutter. Try one
+sheet on scrap first.
+
 ## 3. Send
 
 ![Send with the eight-card layout ready to cut](../screenshots/send-workspace.png)
@@ -731,7 +761,7 @@ File types Cutline reads and writes:
 | Silhouette Studio `.studio3` | Design, Send | Design (Export Studio3 File…) |
 | StencilCraft `.stencilcraft` | Design, Send | Design (Save As) |
 | `.2mf` package | Design, Send | Send (Save Design and Material as .2mf…) |
-| Print ZIP (PDF with cut file) | Printed Sheet | Design (Export Print & Cut…) |
+| Print ZIP (PDF with cut file) | Printed Sheet | Design (Export Print & Cut…, Tile Design…) |
 | Silhouette material table (`condition.csv`) | File → Import Materials… | |
 | Cutline presets file (`.json`) | File → Import Presets…, `presets --import` | File → Export Presets…, `presets --export` |
 
