@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from dataclasses import replace
 
-from cutline import editor_model as model, path_edit, stencilcraft, studio3_export
+from cutline import editor_model as model, path_edit, stencilcraft, studio3_export, transforms
 
 
 def outline(shape):
@@ -278,6 +278,12 @@ class TestCompoundPaths(unittest.TestCase):
         for part, path in zip(released, shape.paths(), strict=True):
             for p, q in zip(part.path().points, path.points, strict=True):
                 self.assertLess(math.dist(p, q), 1e-9)
+
+    def test_shear_keeps_the_curves_of_a_hidden_compound_path(self):
+        hidden = replace(self.curved()[0], visible=False)
+        sheared, = transforms.shear((hidden,), (0,), 10, 0)
+        self.assertEqual((sheared.visible, [len(ring) for ring in sheared.contours]), (False, [4, 5, 3]))
+        self.assertTrue(sheared.handles)
 
     def test_curves_reach_studio3_and_stencilcraft_files(self):
         shape, index = self.curved()
