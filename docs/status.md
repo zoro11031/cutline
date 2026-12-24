@@ -115,6 +115,8 @@ bytes are checked, but no cutter has done them yet:
   `cutline tile` draws are a guide for the eye. They have no filled square and
   their lines are 0.2 mm, under the 0.5 mm Cutline uses for printed marks, so
   do not register on them.
+- **Matrix Copy** (added 2026-12-24, never cut-tested): every copy is decoded
+  and measured like any other path. No sheet of copies has been cut.
 - **Staged Passes**: checked by decoding the settings on each cut. Sequences
   of three or more stages and per-stage blade depth changes behind **Allow
   different blade depths (advanced)** have not been hardware-verified. The

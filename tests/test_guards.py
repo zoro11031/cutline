@@ -23,7 +23,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from cutline import (calibration, config, cutters, editor_model, geometry, graphtec, job as job_mod, regmarks,
+from cutline import (calibration, config, cutters, editor_model, geometry, graphtec, job as job_mod, matrix_copy, regmarks,
                          template, transport)
 from cutline import importer
 from cutline.graphtec import CutSettings, Step
@@ -681,6 +681,27 @@ class TestJobRefusalFires(unittest.TestCase):
             width_mm=63.0, height_mm=88.0, source='test', scale_note='1:1')
         j = job_mod.build(preset_name="Plain paper test", imported=art, mode="cross")
         self.assertTrue(any("Cross-cut mode" in e for e in j.blocked), j.blocked)
+
+
+class TestMatrixCopyRegistration(unittest.TestCase):
+    """One printed sheet has one printed design: the other copies would cut where nothing is printed."""
+
+    def build(self, copies, registration):
+        path = template.CutPath(((60, 60), (80, 60), (80, 80), (60, 80)), True)
+        return job_mod.build(imported=importer.Imported((path,), 100, 100, "part.svg", "mm"), copies=copies,
+                             registration=registration)
+
+    def test_only_several_copies_with_marks_are_refused(self):
+        two = matrix_copy.Options(2, 1)
+        self.assertIn(matrix_copy.REGISTRATION_ERROR, self.build(two, True).blocked)
+        self.assertEqual(self.build(two, False).blocked, [])
+        self.assertEqual(self.build(matrix_copy.Options(1, 1), True).blocked, [])
+        self.assertEqual(self.build(None, True).blocked, [])
+        moved = matrix_copy.Options(gap_x=200, gap_y=200, fill=True)   # one copy, moved to the margin
+        self.assertIn(matrix_copy.REGISTRATION_ERROR, self.build(moved, True).blocked)
+
+    def test_a_copy_that_runs_off_the_sheet_is_refused(self):
+        self.assertTrue(self.build(matrix_copy.Options(20, 1), False).blocked)
 
 
 class TestMarkZonesNeedRegistration(unittest.TestCase):

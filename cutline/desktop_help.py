@@ -305,6 +305,13 @@ GLOSSARY_TITLE = "Glossary"
 # a group's children are (term, text) pairs. Terms use the names the controls show.
 GLOSSARY = (
     ("Send", (
+        ("Matrix Copy", (
+            ("Columns and Rows", "Set how many copies of the whole job are cut across and down."),
+            ("Horizontal spacing and Vertical spacing", "Set the gaps between copies, measured between the "
+                                                        "outermost cut lines."),
+            ("Fill page", "Cuts as many copies as fit on the sheet, starting at its top left."),
+            ("Edge margin", "Sets how far the copies stay from the edge of the sheet when Fill page is on."),
+        )),
         ("Card Layout", (
             ("Media and Cards", (
                 ("Layout preset", "A saved set of the sheet, orientation, card size and mark settings. Custom "

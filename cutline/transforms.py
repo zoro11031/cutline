@@ -13,7 +13,7 @@ import ctypes
 import math
 from dataclasses import replace
 
-from . import _native, editor_model as model, path_edit, template
+from . import _native, editor_model as model, matrix_copy, path_edit, template
 
 SIDES = ("left", "right", "above", "below")
 
@@ -167,8 +167,7 @@ def fill_page(shapes, indices, area, gap=0.0):
     with the original moved into the first place."""
     box = _box(shapes, indices)
     ax, ay, aw, ah = area
-    columns = int((aw + gap + 1e-9) // (box.w + gap)) if box.w + gap > 0 else 0
-    rows = int((ah + gap + 1e-9) // (box.h + gap)) if box.h + gap > 0 else 0
+    columns, rows = matrix_copy.fits(aw, box.w, gap), matrix_copy.fits(ah, box.h, gap)
     if columns < 1 or rows < 1:
         raise ValueError("The selection is larger than the cutting area.")
     moved = model.move(shapes, indices, ax - box.x, ay - box.y)

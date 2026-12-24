@@ -24,6 +24,7 @@ import sys
 
 from . import _native
 from . import (actions, bluetooth, config, debug_log, geometry, graphtec, job as job_mod, layout_presets,
+               matrix_copy,
                presets, regmarks, template, testcut, tooling, toolpath, transport, verify)
 
 # rich is optional and is imported on first use, so `cutline --help` does not pay for it.
@@ -145,6 +146,35 @@ CLI_INSET = regmarks.Limit(regmarks.INSET.name, regmarks.INSET.low, regmarks.MAX
 DOCUMENT_KERF = object()
 
 
+def _copies(text):
+    """'3x4' as (columns, rows), or 'fill'."""
+    if text.lower() == "fill":
+        return "fill"
+    columns, x, rows = text.lower().replace("×", "x").partition("x")
+    if not (x and columns.isdecimal() and rows.isdecimal()):
+        raise argparse.ArgumentTypeError("use COLUMNSxROWS, as in 3x4, or fill")
+    return int(columns), int(rows)
+
+
+def copy_options(args):
+    """--copies, --copy-gap and --copy-margin as matrix_copy.Options, or None."""
+    copies, gap, margin = (getattr(args, name, None) for name in ("copies", "copy_gap", "copy_margin"))
+    if copies is None:
+        if gap is not None or margin is not None:
+            fail("--copy-gap and --copy-margin need --copies.")
+        return None
+    if gap is not None and len(gap) > 2:
+        fail("--copy-gap takes one distance, or one for columns and one for rows.")
+    if margin is not None and copies != "fill":
+        fail("--copy-margin needs --copies fill.")
+    chosen = dict(fill=True) if copies == "fill" else dict(columns=copies[0], rows=copies[1])
+    if gap is not None:
+        chosen.update(gap_x=gap[0], gap_y=gap[-1])
+    if margin is not None:
+        chosen["margin"] = margin
+    return matrix_copy.Options(**chosen)
+
+
 def common_layout_args(p, bundles=False):
     p.add_argument('--layout-preset', choices=tuple(layout_presets.available()),
                    help='apply a complete printed-sheet layout; overrides layout '
@@ -209,6 +239,15 @@ def common_layout_args(p, bundles=False):
     p.add_argument("--skip", type=int, action="append", default=[],
                    metavar="N",
                    help="leave card slot N uncut (0-based); repeat to skip multiple slots")
+    p.add_argument("--copies", type=_copies, metavar="COLUMNSxROWS",
+                   help="cut the --from file in a grid, as in 3x4, or 'fill' for as many copies as fit "
+                        "the sheet; needs --no-registration")
+    p.add_argument("--copy-gap", type=float, nargs="+", default=None, metavar="MM",
+                   help="space between the copies, or between columns and then rows "
+                        f"(default {matrix_copy.Options.gap_x:g})")
+    p.add_argument("--copy-margin", type=float, default=None, metavar="MM",
+                   help="space from the edge of the sheet to the copies with --copies fill "
+                        f"(default {matrix_copy.Options.margin:g})")
 
 
 def _pass_stage(value):
@@ -505,6 +544,7 @@ def build_from_args(args, matched=None, bundle_row=None) -> job_mod.Job:
         start_offset_mm=tuple(args.start_offset) if getattr(args, "start_offset", None) else None,
         min_start_y_mm=getattr(args, "min_start_y", None),
         skip=tuple(getattr(args, "skip", []) or ()),
+        copies=copy_options(args),
     )
     if project is not None:
         if options["mat"] == "auto":
@@ -549,6 +589,8 @@ def build_from_args(args, matched=None, bundle_row=None) -> job_mod.Job:
     if missing := sorted(set(options["skip"]) - set(built.skip)):
         # The job leaves out only slots it has, so a mistyped number would cut the card meant to be skipped.
         slots = len(options["imported"].paths) if options.get("imported") else built.grid.count
+        if built.copies:
+            slots *= built.copies.count
         if any(not 0 <= slot < slots for slot in missing):
             raise ValueError(f"--skip {missing[0]}: slots are numbered 0 to {slots - 1}.")
     built.warnings.extend(kerf_notes)
