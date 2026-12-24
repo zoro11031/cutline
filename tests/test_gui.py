@@ -116,11 +116,13 @@ class TestDesignWorkspace(unittest.TestCase):
                 command.callback()
 
     def test_every_send_palette_command_runs(self):
+        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline 4581401; the fork already behaved this way."""
         win = self.make_window()
         self.run_threads_inline(win)
         self.run_palette([command for command in win.palette_commands() if command.category != 'Material'])
 
     def test_every_design_palette_command_runs(self):
+        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline 4581401; the fork already behaved this way."""
         win = self.make_window()
         win.on_edit_template(blank=True)
         self.run_palette(win.design.palette_commands())
@@ -455,6 +457,7 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertTrue(application.handler_is_connected(win._removed))
 
     def test_a_destroyed_window_takes_its_design_timers_and_saves_the_dock_split(self):
+        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline 4581401; the fork already behaved this way."""
         from gi.repository import GLib
 
         win = self.make_window()
@@ -1975,6 +1978,7 @@ class TestDesignWorkspace(unittest.TestCase):
             self.assertIn('Open a Studio3', toast.call_args.args[0])
 
     def test_presets_chosen_after_a_send_has_started_are_not_imported(self):
+        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline 4581401; the fork already behaved this way."""
         win = self.make_window()
         with mock.patch.object(gui.Gtk, "FileDialog") as dialog, \
              mock.patch.object(gui.preset_files, "import_file") as import_file:
@@ -1990,6 +1994,7 @@ class TestDesignWorkspace(unittest.TestCase):
             import_file.assert_called_once()
 
     def test_kerf_corners_that_cannot_be_saved_are_reported(self):
+        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline 4581401; the fork already behaved this way."""
         win = self.make_window()
         with mock.patch.object(config, "save_kerf_corners", side_effect=OSError("disk full")), \
              mock.patch.object(win, "toast") as toast:
@@ -2999,6 +3004,7 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertIsNone(design.trace_area)
 
     def test_export_studio3_writes_the_design_and_refuses_objects_off_the_page_by_name(self):
+        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline 4581401; the fork already behaved this way."""
         from cutline import importer
         win = self.make_window()
         win.on_edit_template()
@@ -7018,6 +7024,7 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertTrue(changed.history.current.shapes)
 
     def test_a_send_setting_keeps_the_focus_while_the_design_is_drawn_again(self):
+        """PASSES ON BASE: written for the merge of zoro11031/cutline 4581401, which must keep what the fork already did."""
         win = self.make_window()
         win.present()
         win.stack.set_visible_child_name('layout')

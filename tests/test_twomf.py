@@ -373,6 +373,7 @@ class TestSendAndCutter(unittest.TestCase):
         self.assertTrue(studio3.startswith(b"silhouette05;"), "a Studio3 beside the project when one can be written")
 
     def test_a_design_with_score_lines_has_no_studio3_that_older_releases_would_cut(self):
+        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline 4581401; the fork already behaved this way."""
         import dataclasses
         score = dataclasses.replace(LAYERED, shapes=(dataclasses.replace(LAYERED.shapes[0], action="Score"),
                                                      *LAYERED.shapes[1:]))

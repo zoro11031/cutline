@@ -153,6 +153,7 @@ class TestReference(unittest.TestCase):
             self.assertEqual(path_edit.nearest_segment(same, q), old_nearest_segment(same, q))
 
     def test_curves_and_turns(self):
+        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline 4581401; the fork already behaved this way."""
         rng = random.Random(3)
         for _ in range(120):
             count = rng.choice((1, 2, 5, 20, 40))

@@ -244,6 +244,7 @@ class Enclosure(unittest.TestCase):
         self.assertEqual(cut_order(shapes), reference_cut_order(shapes))
 
     def test_non_finite_point_raises_value_error(self):
+        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline 4581401; the fork already behaved this way."""
         with self.assertRaises(ValueError):
             D.cut_order([[_poly([(float("nan"), 0.0), (0.5, 0.5)])]])
 

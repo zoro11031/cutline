@@ -430,6 +430,7 @@ class TestCli(unittest.TestCase):
         self.assertEqual(opened.call_count, 0)
 
     def test_both_cuts_return_to_origin_unless_asked_to_feed(self):
+        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline 4581401; the fork already behaved this way."""
         home = graphtec.frame(graphtec.return_to_start_commands(graphtec.device_by_name("Silhouette Cameo 4")))
         feed = graphtec.frame("SO0")
         with tempfile.TemporaryDirectory() as folder:

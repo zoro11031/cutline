@@ -80,6 +80,7 @@ class TestBulgeExpansion(unittest.TestCase):
                 self.assertEqual(got, _pts(case["out"]))
 
     def test_zero_tolerance_is_refused(self):
+        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline 4581401; the fork already behaved this way."""
         self.assertIsNone(_expand_bulges([(0.0, 0.0), (10.0, 0.0)], [1.0], False, 0.0))
 
 
