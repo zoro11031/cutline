@@ -5850,8 +5850,8 @@ class TestOpenDialogs(unittest.TestCase):
         filters = dialog.return_value.set_filters.call_args.args[0]
         self.assertEqual(filters.get_n_items(), 1)
         filt = filters.get_item(0)
-        self.assertEqual(filt.get_name(), 'Cut templates (SVG, DXF, Studio3, 2MF, StencilCraft)')
-        for name, accepted in (('tokens.svg', True), ('TOKENS.SVG', True), ('pack.2MF', True),
+        self.assertEqual(filt.get_name(), 'Cut templates (SVG, DXF, GSD, Studio3, 2MF, StencilCraft)')
+        for name, accepted in (('tokens.svg', True), ('TOKENS.SVG', True), ('pack.2MF', True), ('CARD.GSD', True),
                                ('rosette.StencilCraft', True), ('notes.txt', False)):
             entry = gui.Gio.FileInfo()
             entry.set_display_name(name)

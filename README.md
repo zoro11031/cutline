@@ -15,7 +15,7 @@ Cameo 4, then added general design tools.
   and text.
 - Trace images, offset, weld, subtract, and nest shapes, and draw dashed lines
   that cut as perforations.
-- Open SVG, DXF, PDF, Ai, EPS, image, and Silhouette Studio `.studio3` files.
+- Open SVG, DXF, PDF, Ai, EPS, GSD, image, and Silhouette Studio `.studio3` files.
 - Open, edit, and save StencilCraft `.stencilcraft` designs, including board
   size, layers, placed images, text, and kerf
   ([supported fields](docs/file-formats.md#stencilcraft-documents)).

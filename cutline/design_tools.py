@@ -467,7 +467,7 @@ def contextual_hint(tool, *, shape_count, selected_count, is_sticker=False, is_t
 
 PROJECT_SUFFIX = ".scc-template"
 PROJECT_SUFFIXES = (PROJECT_SUFFIX, ".2mf")   # opened (replacing the design), never imported
-ARTWORK_SUFFIXES = (".svg", ".dxf", ".studio3", ".pdf", ".ai", ".eps", ".stencilcraft")
+ARTWORK_SUFFIXES = (".svg", ".dxf", ".gsd", ".studio3", ".pdf", ".ai", ".eps", ".stencilcraft")
 from .sticker_assets import SUFFIXES as IMAGE_SUFFIXES  # noqa: E402
 
 
