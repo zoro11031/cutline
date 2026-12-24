@@ -1580,9 +1580,9 @@ def _live_text(shape, extra, notes):
     line's baseline at its alignment point), or None, saying why, when it cannot be."""
     from . import design_text
     spec = shape.text
-    if spec.path or shape.rotation or shape.flip_x or shape.flip_y:
-        notes.append(f"Text {spec.value[:30]!r} is saved as its outline, because it is on a path, turned or "
-                     "flipped.")
+    if spec.path or spec.underline or shape.rotation or shape.flip_x or shape.flip_y:
+        notes.append(f"Text {spec.value[:30]!r} is saved as its outline, because it is underlined, on a path, "
+                     "turned or flipped.")
         return None
     try:
         dx, dy, width, height = design_text.anchor(spec)

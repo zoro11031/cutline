@@ -26,14 +26,14 @@ class TestTextSpec(unittest.TestCase):
         self.assertFalse(plain.styled)
         for change in ({"bold": True}, {"italic": True}, {"align": "center"}, {"char_spacing": 150.0},
                        {"line_spacing": 80.0}, {"wrap_mm": 40.0}, {"path": ((0, 0), (10, 0))},
-                       {"path_offset": 1.0}, {"path_start": 2.0}):
+                       {"path_offset": 1.0}, {"path_start": 2.0}, {"underline": True}):
             self.assertTrue(replace(plain, **change).styled, change)
 
     def test_valid_text_bounds_the_new_options(self):
         plain = model.TextSpec("A", FAMILY, 10)
         self.assertTrue(model.valid_text(plain))
         self.assertTrue(model.valid_text(replace(plain, char_spacing=10, line_spacing=500, path_offset=-100)))
-        for bad in ({"align": "justify"}, {"bold": 1}, {"char_spacing": 9}, {"line_spacing": 501},
+        for bad in ({"align": "justify"}, {"bold": 1}, {"underline": 1}, {"char_spacing": 9}, {"line_spacing": 501},
                     {"wrap_mm": -1}, {"path_offset": 101}, {"path": ((0, 0),)},
                     {"path": ((0, 0), (1, float("nan")))}, {"path": ((0, 0, 0), (1, 1))}):
             self.assertFalse(model.valid_text(replace(plain, **bad)), bad)
@@ -74,6 +74,17 @@ class TestTextProjectVersion(unittest.TestCase):
             model.load_project(target)
 
 
+    def test_underlined_text_needs_version_17_and_other_text_is_written_without_the_field(self):
+        target, project = self.save(model.TextSpec("Ab", FAMILY, 10, underline=True))
+        self.assertEqual(json.loads(target.read_text())["version"], 17)
+        self.assertEqual(model.load_project(target).shapes[0].text, project.shapes[0].text)
+        target, _ = self.save(model.TextSpec("Ab", FAMILY, 10, underline=True), version=16)
+        with self.assertRaises(ValueError):
+            model.load_project(target)
+        target, _ = self.save(model.TextSpec("Ab", FAMILY, 10, bold=True))
+        self.assertNotIn("underline", json.loads(target.read_text())["objects"][0]["text"])
+
+
 class TestTextOutlines(unittest.TestCase):
     def setUp(self):
         _font_or_skip(self)
@@ -111,6 +122,25 @@ class TestTextOutlines(unittest.TestCase):
         later = self.outline(path=((10, 50), (110, 50)), path_start=20.0)
         self.assertAlmostEqual(later.x, level.x + 20, delta=0.05)
 
+    def page_contours(self, value, **options):
+        return [path.points for path in design_text.shape(model.TextSpec(value, FAMILY, 10, **options), 0, 0).paths()]
+
+    def test_an_underline_is_one_bar_joined_to_the_letters_it_crosses(self):
+        self.assertEqual(len(self.page_contours("HH")), 2)
+        apart = self.page_contours("HH", underline=True)
+        self.assertEqual(len(apart), 3, "a bar under letters it does not touch is an outline of its own")
+        self.assertEqual(len(self.page_contours("H H", underline=True)), 3, "the bar runs under the space")
+        # The stem of a p crosses the bar: one outline, with the bowl as its only hole.
+        crossed = self.page_contours("p", underline=True)
+        self.assertEqual(len(crossed), 2)
+
+    def test_an_underline_on_a_path_follows_the_guide_without_a_break(self):
+        guide = ((0, 50), (20, 50), (40, 70), (80, 70))
+        self.assertEqual(len(self.page_contours("HHHHHHH", path=guide)), 7)
+        contours = self.page_contours("HHHHHHH", path=guide, underline=True)
+        bar = max(contours, key=lambda points: max(x for x, _ in points) - min(x for x, _ in points))
+        self.assertGreater(max(x for x, _ in bar) - min(x for x, _ in bar), 30)
+        self.assertGreater(max(y for _, y in bar) - min(y for _, y in bar), 19)
 
 
 class TestTextToPathCommands(unittest.TestCase):

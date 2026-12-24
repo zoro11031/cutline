@@ -66,6 +66,7 @@ class TextSpec:
     path: tuple = ()                # Text to Path: the guide line's points on the page
     path_offset: float = 0.0        # mm above (+) or below (-) the guide line
     path_start: float = 0.0         # mm along the guide line where the text begins
+    underline: bool = False
 
     @property
     def styled(self):
@@ -80,7 +81,8 @@ def valid_text(spec):
     return (isinstance(spec.value, str) and 1 <= len(spec.value) <= 2048 and bool(spec.value.strip())
             and "\0" not in spec.value and isinstance(spec.family, str) and 1 <= len(spec.family) <= 200
             and "\0" not in spec.family and _number(spec.size_mm, 1, 100)
-            and type(spec.bold) is bool and type(spec.italic) is bool and spec.align in TEXT_ALIGNMENTS
+            and type(spec.bold) is bool and type(spec.italic) is bool and type(spec.underline) is bool
+            and spec.align in TEXT_ALIGNMENTS
             and _number(spec.char_spacing, 10, 500) and _number(spec.line_spacing, 10, 500)
             and _number(spec.wrap_mm, 0, SHAPE_LIMIT) and _number(spec.path_offset, -100, 100)
             and _number(spec.path_start, 0, 10 * SHAPE_LIMIT) and isinstance(spec.path, tuple)
@@ -1813,6 +1815,8 @@ def project_version(project):
         version = 15
     if any(shape.sketch and shape.sketch[0] == stipple.KIND for shape in project.shapes):
         version = 16
+    if any(shape.text and shape.text.underline for shape in project.shapes):
+        version = 17
     return version
 
 
@@ -1863,6 +1867,8 @@ def project_document(project):
                               ("gradient", ()), ("pattern", ()), ("sketch", ()), ("extra", "")):
             if fields[name] == default:
                 del fields[name]
+        if fields.get("text") and not fields["text"]["underline"]:
+            del fields["text"]["underline"]  # so older releases still open the file
         if fields.get("sticker"):
             # Unused image effects stay out, so older releases still open the file.
             for effect in ("brightness", "contrast", "saturation", "hue"):
@@ -2129,7 +2135,7 @@ def load_project(path, legacy_registration=None):
 
 def project_from_document(document, legacy_registration=None):
     """A project from its saved JSON, every field checked (a .2mf carries one)."""
-    if not isinstance(document, dict) or document.get("version") not in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16):
+    if not isinstance(document, dict) or document.get("version") not in range(1, 18):
         raise ValueError("Unsupported template project version.")
     page = document.get("page_mm")
     if not isinstance(page, list) or len(page) != 2 or not all(_number(v, 1) for v in page):
@@ -2233,7 +2239,8 @@ def project_from_document(document, legacy_registration=None):
                     fields = dict(shape.text)
                     fields["path"] = tuple(tuple(point) for point in fields.get("path", ()))
                     spec = TextSpec(**fields)
-                    valid = valid and (not spec.styled or document["version"] >= 6)
+                    valid = (valid and (not spec.styled or document["version"] >= 6) and
+                             (not spec.underline or document["version"] >= 17))
                 else:
                     spec = None
                 valid = valid and (valid_text(spec) if spec else shape.text is None)

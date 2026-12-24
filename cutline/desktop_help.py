@@ -621,6 +621,8 @@ GLOSSARY = (
         ("Text", (
             ("Text Style", (
                 ("Font", "Sets the typeface. Bold and Italic use that font's bold and italic styles."),
+                ("Underline", "Draws a line under the text. The line is joined to any letter it touches, so "
+                              "they cut as one outline."),
                 ("Justification", "Aligns text left, center, or right."),
                 ("Size", "Sets the text height in points. 72 pt is about 25 mm."),
                 ("Character spacing", "Sets the space between letters, as a percentage of the normal spacing."),
