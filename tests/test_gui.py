@@ -2141,6 +2141,57 @@ class TestDesignWorkspace(unittest.TestCase):
             self.run_until(lambda: 'Saving' not in design.status.get_text())
             self.assertEqual(len(list(Path(folder).glob('*/*.scc-template'))), count)
 
+    def test_matrix_copy_repeats_the_job_and_gives_it_back(self):
+        from cutline import matrix_copy
+        win = self.make_window()
+        self.assertFalse(win.matrix_copy_action.get_enabled(), 'the card layout has nothing to copy')
+        self.assertIsNone(win.open_matrix_copy())
+        project = editor_model.Project(215.9, 279.4, (editor_model.Shape('Rectangle', 20, 20, 30, 40),))
+        win.set_artwork(project.artwork('Cut'), 'part.svg')
+        self.assertTrue(win.matrix_copy_action.get_enabled())
+        self.assertTrue(win.r_register.get_active())
+        win.r_skip.set_text('0')
+
+        dialog = win.open_matrix_copy()
+        self.assertTrue(dialog.marks_note.get_visible())
+        self.assertFalse(dialog.remove_button.get_visible())
+        dialog.columns.set_value(9)
+        self.assertFalse(dialog.apply_button.get_sensitive(), 'nine columns run off the sheet')
+        dialog.columns.set_value(3)
+        dialog.apply_button.emit('clicked')
+        self.assertEqual(win.job.blocked, [])
+        self.assertEqual(len(win.job.paths), 6)
+        self.assertEqual(len(win.imported.paths), 1, 'Edit in Design still opens one')
+        self.assertFalse(win.r_register.get_active())
+        self.assertIn('3 × 2', win.matrix_copy_button.get_label())
+
+        win.r_register.set_active(True)
+        self.assertIn(matrix_copy.REGISTRATION_ERROR, win.job.blocked)
+        win.r_register.set_active(False)
+
+        dialog = win.open_matrix_copy()
+        dialog.fill.set_active(True)
+        self.assertFalse(dialog.columns.get_sensitive())
+        dialog.apply_button.emit('clicked')
+        self.assertGreater(len(win.job.paths), 6)
+        win.open_matrix_copy().remove_button.emit('clicked')
+        self.assertEqual(len(win.job.paths), 1)
+        self.assertTrue(win.r_register.get_active(), 'the scan it turned off is back on')
+
+        dialog = win.open_matrix_copy()
+        dialog.fill.set_active(False)
+        dialog.columns.set_value(1)
+        dialog.rows.set_value(1)
+        dialog.apply_button.emit('clicked')
+        self.assertTrue(win.r_register.get_active(), "one copy leaves the scan on")
+        self.assertIsNone(win.matrix_copy)
+
+        win.open_matrix_copy().apply_button.emit('clicked')
+        self.assertGreater(len(win.job.paths), 1)
+        win.set_artwork(project.artwork('Cut'), 'next.svg')
+        self.assertIsNone(win.matrix_copy, 'another file is not copied unasked')
+        self.assertTrue(win.r_register.get_active())
+
     def test_open_recent_and_save_selection(self):
         win = self.make_window()
         win.on_edit_template()

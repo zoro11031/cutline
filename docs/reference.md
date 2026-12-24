@@ -430,6 +430,31 @@ Layout**) and an opened cut file. **Edit in Design** opens the current cut in
 Design. **File → Open…** in Send opens designs in Design, cut files in Send,
 and PDFs and print ZIPs as the printed sheet.
 
+**Matrix Copy…** cuts the whole job several times on one sheet. It is under
+**What to cut** once a cut file or a design is in Send, and in the **File**
+menu.
+
+- **Columns** and **Rows** set how many copies are cut. The original stays
+  where it is, and the copies go to its right and below it.
+- **Horizontal spacing** and **Vertical spacing** set the gaps between copies,
+  measured between the outermost cut lines. With no spacing, a shared edge is
+  cut twice.
+- **Fill page** cuts as many copies as fit on the sheet, starting at its top
+  left. **Edge margin** is how far they stay from the edge of the sheet. The
+  number of copies changes with the sheet size.
+
+![Matrix Copy filling a Letter sheet](../screenshots/matrix-copy.png)
+
+Copies are cut without registration marks, so **Scan for printed marks** is
+turned off when they are applied, and back on when they are removed. A Print &
+Cut file cannot be copied. **Remove Copies** goes back to one, and so does
+opening another file or sending a design again. **Edit in Design** opens the
+original, not the copies.
+
+To repeat only part of a design, select it in Design and choose **Object →
+Replicate…**. To split a design that is larger than a sheet, choose **File →
+Tile Design…** in Design.
+
 For the card layout:
 
 - **Media and Cards**: **Layout preset** (a saved sheet, orientation, card
@@ -708,6 +733,9 @@ Common `cut` options:
 - Layout: `--layout-preset`, `--sheet`, `--card`, `--portrait` or
   `--landscape`, `--engine scm|centered`, `--mode rounded|square|cross`,
   `--skip N` to leave card N uncut.
+- Copies of a `--from` file: `--copies COLUMNSxROWS` or `--copies fill`, with
+  `--copy-gap MM` (or one distance for columns and one for rows) and
+  `--copy-margin MM`. Copies need `--no-registration`.
 - Marks: `--pattern three|four`, `--mark-inset MM` or `--mark-insets LEFT TOP
   RIGHT BOTTOM`, `--mark-length`, `--mark-thickness`,
   `--manual-registration`, `--no-registration` (blank sheets only),

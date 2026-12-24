@@ -40,7 +40,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango  # noqa: E402
 
-from . import (actions, bluetooth, bundle, config, confirmation, corner_test, debug_log, geometry, graphtec, job as job_mod, layout_presets, linux_usb, preset_files, presets, regmarks, sources,
+from . import (actions, bluetooth, bundle, config, confirmation, corner_test, debug_log, geometry, graphtec, job as job_mod, layout_presets, linux_usb, matrix_copy, preset_files, presets, regmarks, sources,
                sheet as sheet_mod, starting_guide, template, testcut, toolpath, toolpath_preview, tooling, transport, twomf)  # noqa: E402
 
 _log = debug_log.get_logger("gtk")
@@ -1261,6 +1261,8 @@ class Window(Adw.ApplicationWindow):
         self.active_job = None
         self._sheet_token = None
         self.imported = None
+        self.matrix_copy = self.last_matrix_copy = None   # copies in this job, and the last ones applied
+        self.copies_hid_marks = False   # applying them turned the mark scan off
         self._send_source = None
         self._send_mode = "simple"
         self._send_profiles = ()
@@ -1492,6 +1494,7 @@ class Window(Adw.ApplicationWindow):
         self.package_action = command(files, "Save Design and Material as .2mf…", "save-2mf", self.on_save_package)
         # The same two choices as Send's "What to cut", by the same names.
         command(files, "Edit in Design", "design", lambda: self.edit_in_design())
+        self.matrix_copy_action = command(files, "Matrix Copy…", "matrix-copy", self.open_matrix_copy)
         self.reset_layout_action = command(files, "Use Card Layout", "reset-layout", self.on_clear_artwork)
         command(files, "Export Cut Templates…", "export-templates", self.on_export)
         command(files, "Import Materials…", "import-materials", self.on_choose_material_csv)
@@ -1553,6 +1556,7 @@ class Window(Adw.ApplicationWindow):
             PaletteCommand("Open File…", "File", self.on_open_any, "Ctrl+O", "svg dxf pdf zip 2mf"),
             PaletteCommand("Open Print File…", "File", self.on_pick_pdf, "", "pdf sheet"),
             PaletteCommand("Check PDF Marks", "Printed Sheet", self.measure_sheet, "", "registration align"),
+            PaletteCommand("Matrix Copy…", "Send", self.open_matrix_copy, "", "repeat grid rows columns fill page"),
             PaletteCommand("Toggle Tool Path", "View", lambda: self.toolpath_toggle.set_active(not self.toolpath_toggle.get_active()), "", "preview animation"),
             PaletteCommand("Dial In a Material…", "Cutter", self.open_material_guide, "", "test pass stock"),
             PaletteCommand("Calibrate Cutter…", "Cutter", self.open_machine_calibration, "", "offset distance"),
@@ -1775,6 +1779,10 @@ class Window(Adw.ApplicationWindow):
         self.reset_layout_action.set_enabled(editable and can_reset_layout)
         self.use_generated.set_sensitive(editable and can_reset_layout)
         self.use_generated.set_visible(can_reset_layout)
+        self.matrix_copy_action.set_enabled(self.can_matrix_copy())
+        self.matrix_copy_button.set_sensitive(self.can_matrix_copy())
+        self.matrix_copy_button.set_visible(self.imported is not None and self.pdf_bundle is None)
+        self.matrix_copy_button.set_label(matrix_copy.button_label(self.matrix_copy))
         self.use_generated.set_tooltip_text(
             "Discard the custom cut template and restore the generated card layout."
             if can_reset_layout
@@ -2305,6 +2313,10 @@ class Window(Adw.ApplicationWindow):
         pair.append(open_btn)
         pair.append(draw_btn)
         actions.append(pair)
+        self.matrix_copy_button = Gtk.Button(label=matrix_copy.button_label(None), visible=False)
+        self.matrix_copy_button.set_tooltip_text("Cut the whole job several times on one sheet, in rows and columns.")
+        self.matrix_copy_button.connect("clicked", lambda *_: self.open_matrix_copy())
+        actions.append(self.matrix_copy_button)
         actions.append(self.use_generated)
         gsrc.add(self.import_row)
         gsrc.add(Adw.PreferencesRow(child=actions, activatable=False, selectable=False))
@@ -3050,6 +3062,7 @@ class Window(Adw.ApplicationWindow):
         options = profile.options()
         was, self._suppress = self._suppress, True
         self.imported = None
+        self.set_matrix_copy(None)
         self.forget_sent_design()
         self.template_shapes = ()
         self.source_kind, self.source_name = sources.CARD, ""
@@ -3132,6 +3145,7 @@ class Window(Adw.ApplicationWindow):
             weed_border_mm=self.r_weed_border.get_value() if self.imported else 0,
             weed_lines=(list(toolpath.WEED_LINES)[self.r_weed_lines.get_selected()]
                         if self.imported and self.r_weed_border.get_value() else "none"),
+            copies=self.matrix_copy,
         )
         if holder_profiles and send_mode != "simple":
             options["holder_profiles"] = self.holder_state.profiles(*self.current_holder_profile())
@@ -4187,6 +4201,7 @@ class Window(Adw.ApplicationWindow):
     def set_artwork(self, artwork, name, group_defaults=None, *, kind=None, group_overrides=None):
         self.forget_sent_design()
         self.imported = artwork
+        self.set_matrix_copy(None, restore_marks=kind != sources.DESIGN)   # a design brings its own setting
         self.source_kind = kind or (sources.CARD if artwork is None else sources.CUT_FILE)
         self.source_name = name if artwork is not None else ""
         self._send_defaults = group_defaults or {}
@@ -4206,6 +4221,50 @@ class Window(Adw.ApplicationWindow):
         self.r_color.set_selected(0)
         self._suppress = was
         self.on_changed()
+
+    def can_matrix_copy(self):
+        return (self.imported is not None and self.pdf_bundle is None and not self.tuning
+                and not self._job_locked and not self._sending)
+
+    def set_matrix_copy(self, copies, *, restore_marks=True):
+        """Copies are cut without the mark scan. Taking them away turns it back on if they turned it off."""
+        copies = matrix_copy.in_force(copies)
+        was, self._suppress = self._suppress, True
+        if copies and self.r_register.get_active():
+            self.copies_hid_marks = True
+            self.r_register.set_active(False)
+        elif not copies:
+            if self.copies_hid_marks and restore_marks:
+                self.r_register.set_active(True)
+            self.copies_hid_marks = False
+        self._suppress = was
+        self.matrix_copy = copies
+        self.last_matrix_copy = copies or self.last_matrix_copy
+
+    def open_matrix_copy(self):
+        """Repeat the whole job in rows and columns on the sheet."""
+        from .gtk_matrix_copy import MatrixCopyDialog
+
+        if not self.can_matrix_copy():
+            self.toast("Open a cut file or send a design first. Printed sheets cannot be copied.")
+            return None
+        options = self.options()
+
+        def chosen(copies):
+            if not self.can_matrix_copy():
+                return
+            self.set_matrix_copy(copies)
+            was, self._suppress = self._suppress, True
+            self.r_skip.set_text("")   # the numbers belonged to the paths as they were
+            self._suppress = was
+            self.on_changed()
+
+        dialog = self.matrix_copy_dialog = MatrixCopyDialog(
+            self, options["imported"], job_mod.sheet_size_mm(**options), chosen, active=self.matrix_copy is not None,
+            options=matrix_copy.starting_options(self.last_matrix_copy, self.matrix_copy),
+            registration=options["registration"])
+        dialog.present()
+        return dialog
 
     def _update_document_sheet(self, artwork):
         sheets = sorted(geometry.SHEETS)
@@ -4227,6 +4286,7 @@ class Window(Adw.ApplicationWindow):
             return
         self.clear_bundle()
         self.imported = None
+        self.set_matrix_copy(None)
         self.forget_sent_design()
         self.template_shapes = ()
         was, self._suppress = self._suppress, True
