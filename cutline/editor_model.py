@@ -308,7 +308,9 @@ def move(shapes, indices, dx, dy):
         return shapes
     dx = max(-SHAPE_LIMIT - min(s.x for s in selected), min(dx, SHAPE_LIMIT - max(s.x for s in selected)))
     dy = max(-SHAPE_LIMIT - min(s.y for s in selected), min(dy, SHAPE_LIMIT - max(s.y for s in selected)))
-    return tuple(replace(shape, x=shape.x + dx, y=shape.y + dy) if i in indices else shape
+    # Clamped again: x + (limit - x) can round to just past the limit, which a saved project may not hold.
+    clamp = lambda value: max(-SHAPE_LIMIT, min(SHAPE_LIMIT, value))  # noqa: E731
+    return tuple(replace(shape, x=clamp(shape.x + dx), y=clamp(shape.y + dy)) if i in indices else shape
                  for i, shape in enumerate(shapes))
 
 
@@ -1606,7 +1608,9 @@ def _registration_document(registration):
 
 def unsaveable(project):
     """Why a Cutline project file of this design would be refused when opened again
-    (project_from_document's kerf and kept-data checks), or "" when it would open."""
+    (project_from_document's page, kerf and kept-data checks), or "" when it would open."""
+    if not (_number(project.width, 1) and _number(project.height, 1)):
+        return f"Its page must be from 1 to {SHAPE_LIMIT:,} mm on each side."
     if project.kerf is not None and (problem := project.kerf.problem()):
         return f"Its kerf cannot be kept in a project: {problem}"
     kept = [text for text in (project.extra, *(shape.extra for shape in project.shapes)) if text]
@@ -1732,7 +1736,9 @@ def image_shapes(images):
         flip = a * d - b * c < 0
         sign = -1 if flip else 1
         rotation = round(math.degrees(math.atan2(sign * c, sign * a)), 6) % 360
-        sticker, _size = sticker_assets.load_bytes(image.data, image.name)
+        if not (_number(tx - half_w) and _number(ty - half_h) and _number(2 * half_w, 0.1) and _number(2 * half_h, 0.1)):
+            raise ValueError("The image positions are outside the design workspace's editable range.")
+        sticker, _size = sticker_assets.load_bytes(image.data, image.name[:255] or "Image")
         shapes.append(Shape("Sticker", tx - half_w, ty - half_h, 2 * half_w, 2 * half_h,
                             rotation=rotation if rotation < 359.999999 else 0.0, flip_x=flip, sticker=sticker))
     return tuple(shapes), skipped
@@ -1891,7 +1897,7 @@ def _valid_handles(handles, count):
 
 
 def load_project(path, legacy_registration=None):
-    return project_from_document(json.loads(path.read_text(encoding="utf-8")), legacy_registration)
+    return project_from_document(files.parse_json(path.read_text(encoding="utf-8")), legacy_registration)
 
 
 def project_from_document(document, legacy_registration=None):
@@ -1922,7 +1928,7 @@ def project_from_document(document, legacy_registration=None):
                     registration.anchor not in regmarks.ANCHORS or
                     (not registration.card_maker_shape and document['version'] < 14)):
                 raise ValueError('Invalid project registration settings.')
-        except TypeError as error:
+        except (TypeError, OverflowError) as error:
             raise ValueError('Invalid project registration settings.') from error
     mat = document.get("mat", "auto")
     if not isinstance(mat, str) or mat not in graphtec.MAT_OPTIONS:

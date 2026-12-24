@@ -49,6 +49,7 @@ from __future__ import annotations
 
 import csv
 import dataclasses
+import math
 import pathlib
 
 from . import config, files
@@ -103,7 +104,7 @@ class Material:
         """
         if self.depth_mm is None or self.offset_su == 0 or self.tool.lower().startswith("pen"):
             return None
-        return max(0, min(10, round(self.depth_mm * 10)))
+        return round(max(0, min(10, self.depth_mm * 10)))
 
     def cut_settings(self) -> CutSettings:
         return CutSettings(
@@ -175,7 +176,10 @@ def load(path=None) -> list[Material]:
         raise FileNotFoundError(
             "No Silhouette condition.csv found. Choose a local copy in Blade or pass --file.")
     with open(path, encoding="utf-8-sig", newline="") as fh:
-        rows = list(csv.reader(fh))
+        try:
+            rows = list(csv.reader(fh))
+        except csv.Error as exc:
+            raise ValueError(f"{path} is not a readable CSV file: {exc}") from exc
     if len(rows) < 3:
         raise ValueError(f"{path} is not a Studio condition.csv")
     idx = {h: i for i, h in enumerate(rows[0])}
@@ -193,9 +197,10 @@ def load(path=None) -> list[Material]:
         if raw in ("", "-"):
             return None
         try:
-            return cast(float(raw))
-        except (ValueError, OverflowError):
+            value = float(raw)
+        except ValueError:
             return None
+        return cast(value) if math.isfinite(value) else None
 
     parents = {_cell(row, idx, "uuid"): _cell(row, idx, "parent_uuid") for row in body}
 

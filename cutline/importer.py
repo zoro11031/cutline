@@ -63,7 +63,7 @@ MAX_STUDIO3_BYTES = 50 * 1024 * 1024
 # Flattened points across one import, as StencilCraft's MAX_POINTS. The native
 # path parser stops at the same count (MAX_PATH_POINTS in svgpath.rs).
 MAX_IMPORT_POINTS = 1_000_000
-_UNSAFE_XML_DTD = re.compile(r"<!ENTITY\b|<!DOCTYPE\b[^>]*\[", re.IGNORECASE)
+_UNSAFE_XML_DTD = re.compile(r"<!ENTITY\b|<!DOCTYPE\b[^<>]*\[", re.IGNORECASE)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -245,7 +245,8 @@ def parse_transform(text: str | None):
     return out
 
 
-_TRANSFORM_CALL = re.compile(r"(\w+)\s*\(([^)]*)\)")
+# Each name and argument list is scanned once, so a damaged attribute cannot take quadratic time.
+_TRANSFORM_CALL = re.compile(r"\b(\w+)\s*\(([^()]*)\)")
 _TRANSFORM_ARGS = {"translate": (1, 2), "scale": (1, 2), "rotate": (1, 3),
                    "matrix": (6, 6), "skewX": (1, 1), "skewY": (1, 1)}
 
@@ -510,18 +511,19 @@ _NAMED = {
 
 _HEX_DIGITS = re.compile(r"[0-9a-f]+")
 _RGB_CHAN = r"([-+]?(?:\d*\.\d+|\d+\.?)(?:%)?)"
+_RGB_GAP = r"(?:\s*,\s*|\s+)"
 _RGB_RE = re.compile(
-    rf"rgba?\(\s*{_RGB_CHAN}\s*[,\s]\s*{_RGB_CHAN}\s*[,\s]\s*{_RGB_CHAN}"
+    rf"rgba?\(\s*{_RGB_CHAN}{_RGB_GAP}{_RGB_CHAN}{_RGB_GAP}{_RGB_CHAN}"
     rf"(?:\s*[,/]\s*{_RGB_CHAN})?\s*\)"
 )
 
 
 def _rgb_byte(token: str) -> int:
     if token.endswith("%"):
-        val = round(float(token[:-1]) * 2.55)
+        val = float(token[:-1]) * 2.55
     else:
-        val = round(float(token))
-    return max(0, min(255, val))
+        val = float(token)
+    return round(max(0.0, min(255.0, val)))
 
 
 @functools.lru_cache(maxsize=1024)
@@ -737,12 +739,13 @@ def _parse_declarations(text: str):
         val = raw_val.strip()
         if not prop or not val:
             continue
-        important = bool(re.search(r"!\s*important$", val, re.I))
-        val = re.sub(r"\s*!\s*important$", "", val, flags=re.I).strip()
+        important = re.search(r"!\s*important$", val, re.I)
+        if important:
+            val = val[:important.start()].rstrip()
         if prop in _CSS_UNSUPPORTED_PROPS:
             unsupported = True
         elif prop in _CSS_SUPPORTED_PROPS:
-            decls.append((prop, val, important))
+            decls.append((prop, val, bool(important)))
     return decls, unsupported
 
 
@@ -759,7 +762,7 @@ def _parse_css_rules(root):
     for element in root.iter():
         if _tag(element) != "style":
             continue
-        raw = re.sub(r"/\*.*?\*/", "", "".join(element.itertext()), flags=re.S).strip()
+        raw = re.sub(r"/\*.*?(?:\*/|\Z)", "", "".join(element.itertext()), flags=re.S).strip()
         if not raw:
             continue
         pos = 0
@@ -827,7 +830,14 @@ _SVGZ_CHUNK_BYTES = 64 * 1024
 
 
 def _validate_svg_bytes(raw: bytes) -> bytes:
-    probe = raw.decode("utf-16", "ignore") if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else raw.decode("latin-1")
+    # The XML parser also reads UTF-16 without a byte order mark, which it knows by the zero byte.
+    if raw[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        encoding = "utf-16"
+    elif b"\0" in raw[:2]:
+        encoding = "utf-16-be" if raw[0] == 0 else "utf-16-le"
+    else:
+        encoding = "latin-1"
+    probe = raw.decode(encoding, "ignore")
     if _UNSAFE_XML_DTD.search(probe):
         raise ImportError_("SVG files with XML entity declarations are not supported.")
     return raw
@@ -948,6 +958,9 @@ def _load_svg_bytes(raw: bytes, source: str, tolerance: float = CHORD_TOLERANCE_
         pre = IDENTITY
         viewport = (w_mm / _UNITS_MM["px"] if w_mm else None,
                     h_mm / _UNITS_MM["px"] if h_mm else None)
+
+    if not all(map(math.isfinite, (w_mm, h_mm, sx, sy))) or min(w_mm, h_mm) < 0:
+        raise ImportError_("the SVG has a page size that is negative or too large to read")
 
     tx = ty = 0.0
     if has_vb:
@@ -1154,6 +1167,8 @@ def _load_svg_bytes(raw: bytes, source: str, tolerance: float = CHORD_TOLERANCE_
         # including unequal scales and shear. Flatten in final millimeters.
         a, b, c, d = mat[:4]
         norm2 = a*a + b*b + c*c + d*d
+        if not math.isfinite(norm2*norm2):
+            raise ImportError_("the SVG has a scale that is too large to read")
         stretch = math.sqrt((norm2 + math.sqrt(max(0.0, norm2*norm2 - 4*(a*d-b*c)**2))) / 2)
         subpaths = (_shape_subpaths(el, tolerance / max(stretch, 1e-9), viewport)
                     if visibility == "visible" else ())
@@ -1438,7 +1453,7 @@ def load_dxf(path, tolerance: float = CHORD_TOLERANCE_MM) -> Imported:
             if code == 70 and entity == "POLYLINE":
                 try:
                     poly_closed = int(float(value)) & 1 == 1
-                except ValueError:
+                except (ValueError, OverflowError):
                     pass
         i += 1
     if entity is not None:
@@ -1682,6 +1697,8 @@ def load_pdf(path, tolerance: float = CHORD_TOLERANCE_MM, *, page: int | None = 
     if not 1 <= page <= count:
         raise ImportError_(f"Choose a page from 1 to {count}.")
     source = document.get_page(page - 1)
+    if source is None:
+        raise ImportError_(f"Could not read page {page} of {Path(path).name}.")
     width, height = source.get_size()
     with tempfile.TemporaryDirectory() as folder:
         svg = Path(folder) / "page.svg"

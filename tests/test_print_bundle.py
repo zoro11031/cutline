@@ -194,3 +194,55 @@ class ExportedBundles(unittest.TestCase):
                     report, _ = matched.measure(row, j.marks, sheet.DEFAULT_DPI)
                     self.assertEqual(report.page, row['frontPage'])
                     self.assertFalse(report.problems(j.grid.sheet_w_mm, j.grid.sheet_h_mm))
+
+
+class DamagedBundles(unittest.TestCase):
+    setUp, write = BundleRules.setUp, BundleRules.write
+
+    def rewrite(self, change):
+        """The sample file with *change* applied to its raw bytes."""
+        self.write()
+        data = bytearray(self.path.read_bytes())
+        change(data)
+        self.path.write_bytes(data)
+
+    @staticmethod
+    def set_headers(data, member, local, central, value):
+        """Set one byte in both of a member's ZIP headers."""
+        entry = data.rindex(member.encode()) - 46
+        data[int.from_bytes(data[entry + 42:entry + 46], 'little') + local] = value
+        data[entry + central] = value
+
+    def test_encrypted_and_unknown_compression_members_are_refused(self):
+        for local, central, value in ((6, 8, 1), (8, 10, 99)):   # the encrypted flag, the compression method
+            with self.subTest(value=value, member="registration.json"):
+                self.rewrite(lambda data: self.set_headers(data, "registration.json", local, central, value))
+                with self.assertRaises(bundle.BundleError):
+                    bundle.load(self.path)
+            with self.subTest(value=value, member="sheet-2.svg"):
+                self.rewrite(lambda data: self.set_headers(data, "sheet-2.svg", local, central, value))
+                loaded = bundle.load(self.path)
+                with self.assertRaises(bundle.BundleError):
+                    loaded.artwork(loaded.row())
+            with self.subTest(value=value, member="cards.pdf"):
+                self.rewrite(lambda data: self.set_headers(data, "cards.pdf", local, central, value))
+                loaded = bundle.load(self.path)
+                target = self.path.with_name("out.pdf")
+                target.write_text("old")
+                with self.assertRaises(bundle.BundleError):
+                    loaded.save_print_pdf(target)
+                self.assertEqual(target.read_text(), "old")
+                with self.assertRaises(bundle.BundleError):
+                    loaded.measure(loaded.row(), loaded.marks(), 200)
+
+    def test_a_number_too_large_for_a_float_is_refused(self):
+        self.manifest['mat']['width'] = 10 ** 400
+        self.write()
+        with self.assertRaises(bundle.BundleError):
+            bundle.load(self.path)
+
+    def test_a_deeply_nested_manifest_is_refused(self):
+        with zipfile.ZipFile(self.path, 'w') as z:
+            z.writestr('registration.json', '[' * 200_000)
+        with self.assertRaisesRegex(bundle.BundleError, 'nested too deeply'):
+            bundle.load(self.path)
