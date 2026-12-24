@@ -2153,7 +2153,7 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertGreater(len(design.project.shapes), before)
         self.assertIsNone(design.trace_area)
 
-    def test_export_studio3_writes_the_design_and_refuses_score_by_name(self):
+    def test_export_studio3_writes_the_design_and_refuses_objects_off_the_page_by_name(self):
         from cutline import importer
         win = self.make_window()
         win.on_edit_template()
@@ -2167,12 +2167,12 @@ class TestDesignWorkspace(unittest.TestCase):
                 actions.activate_action('export-studio3', None)
             self.assertEqual(len(importer.load(target).paths), 1)
         design.history = editor_model.History(editor_model.Project(279.4, 215.9, (
-            editor_model.Shape('Ellipse', 20, 20, 40, 30, action='Score'),)))
+            editor_model.Shape('Ellipse', -20, 20, 40, 30),)))
         with mock.patch.object(design, 'file_dialog') as dialog, \
                 mock.patch.object(design, 'show_message') as message:
             actions.activate_action('export-studio3', None)
         dialog.assert_not_called()
-        self.assertIn('Score', message.call_args.args[0])
+        self.assertIn('above or left of the page', message.call_args.args[0])
 
     def tile_poster(self):
         win = self.make_window()

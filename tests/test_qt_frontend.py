@@ -4445,13 +4445,12 @@ class TestQtDesignEditor(unittest.TestCase):
             self.assertEqual(len(qt_gui.importer.load(target).paths), 1)
             self.assertIn("Saved design.studio3", design.status.text())
 
-    def test_export_studio3_refuses_score_by_name_before_asking_where(self):
-        design = self.editor(editor_model.Project(279.4, 215.9, (editor_model.Shape("Ellipse", 20, 20, 40, 30,
-                                                                                   action="Score"),)))
+    def test_export_studio3_refuses_an_object_off_the_page_before_asking_where(self):
+        design = self.editor(editor_model.Project(279.4, 215.9, (editor_model.Shape("Ellipse", -20, 20, 40, 30),)))
         with mock.patch.object(QFileDialog, "getSaveFileName") as dialog:
             design.export_studio3()
         dialog.assert_not_called()
-        self.assertIn("Score", design.status.text())
+        self.assertIn("above or left of the page", design.status.text())
 
     def test_a_hidden_or_locked_layer_takes_no_objects_and_locks_arrange_and_group(self):
         layers = (editor_model.Layer("Kiss", visible=False), editor_model.Layer("Die", locked=True))

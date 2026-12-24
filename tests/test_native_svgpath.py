@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ctypes
 import json
 import math
 import unittest
@@ -14,6 +15,20 @@ GOLDEN = Path(__file__).parent / "fixtures" / "golden" / "svgpath"
 
 def _pts(rows):
     return [tuple(p) for p in rows]
+
+
+def _expand_bulges(pts, bulges, closed, tolerance):
+    """The points of a polyline with bulges, or None when they cannot be flattened."""
+    lib = importer._native_svgpath()
+    ptr, n = ctypes.POINTER(ctypes.c_double)(), ctypes.c_size_t()
+    status = lib.cutline_svgpath_expand_bulges(
+        (ctypes.c_double * (2 * len(pts)))(*(c for p in pts for c in p)), len(pts),
+        (ctypes.c_double * len(bulges))(*bulges), len(bulges), closed, tolerance,
+        ctypes.byref(ptr), ctypes.byref(n))
+    if status != 1:
+        return None
+    vals = iter(importer._take_buffer(lib, ptr, n.value))
+    return list(zip(vals, vals))
 
 
 class TestParsePathD(unittest.TestCase):
@@ -58,14 +73,12 @@ class TestBulgeExpansion(unittest.TestCase):
         cases = json.loads((GOLDEN / "bulges.json").read_text())
         for i, case in enumerate(cases):
             with self.subTest(case=i):
-                got = importer._expand_bulges(
+                got = _expand_bulges(
                     _pts(case["pts"]), case["bulges"], case["closed"], case["tol"])
                 self.assertEqual(got, _pts(case["out"]))
 
-    def test_zero_tolerance_raises_import_error(self):
-        pts = [(0.0, 0.0), (10.0, 0.0)]
-        with self.assertRaises(importer.ImportError_):
-            importer._expand_bulges(pts, [1.0], False, 0.0)
+    def test_zero_tolerance_is_refused(self):
+        self.assertIsNone(_expand_bulges([(0.0, 0.0), (10.0, 0.0)], [1.0], False, 0.0))
 
 
 if __name__ == "__main__":

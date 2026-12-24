@@ -340,9 +340,11 @@ Selection…** saves only the selected objects as a new design.
 
 **File → Export Studio3 File…** writes a Silhouette Studio document with the
 shapes, their curves, line and fill colors, the page and mat, which line
-colors are cut, and three-mark registration marks. Score, text as text, images,
-layers and the four-mark pattern are not written; the export lists what it
-left out.
+colors are cut, and three-mark registration marks. Score lines are saved with
+cutting off in a line color of their own, which the export names: in Studio's
+Send, choose **Line**, turn that color on and pick a scoring action. Text as
+text, images, layers and the four-mark pattern are not written; the export
+lists what it left out.
 
 To save a design together with the materials it cuts with, open it in Send and
 choose **File → Save Design and Material as .2mf…** there. Opening the `.2mf`
