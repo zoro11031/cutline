@@ -105,7 +105,8 @@ def workspace_tools(**properties):
     return Gtk.Box(spacing=8, **properties)
 
 
-def zoom_controls(zoom_by, fit, *, fit_button=None):
+def zoom_controls(zoom_by, fit, *, fit_button=None, slider=None, center=None):
+    """Zoom out, percentage, zoom in and Fit. Design adds its slider and a Center button."""
     box = Gtk.Box(spacing=4)
     level = Gtk.Label(label="100%", width_chars=5)
     for label, tip, action in (("−", "Zoom out", lambda: zoom_by(0.8)),
@@ -118,6 +119,14 @@ def zoom_controls(zoom_by, fit, *, fit_button=None):
         fit_button = Gtk.Button(label="Fit", tooltip_text="Fit to view")
         fit_button.connect("clicked", lambda _button: fit())
     box.append(fit_button)
+    if slider is not None:
+        box.insert_child_after(slider, box.get_first_child())
+        box.reorder_child_after(level, fit_button.get_prev_sibling())
+    if center is not None:
+        center_button = Gtk.Button(label="Center", tooltip_text="Center the page")
+        center_button.connect("clicked", lambda _button: center())
+        box.append(center_button)
+        box.center_button = center_button
     return box, level
 
 
