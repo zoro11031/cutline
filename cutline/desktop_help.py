@@ -153,6 +153,10 @@ DESIGN_HELP = {
                       "clockwise into landscape, counterclockwise into portrait.",
     "sketch_fill": "Fill closed shapes with lines or dots, cut or drawn with the object's action, layer and tool.",
     "sketch_outline": "Cut or draw the outline as well as the fill inside it.",
+    "stone_hole": "The diameter cut for each stone. Follows the stone size until changed. "
+                  "Make it larger if stones do not drop in.",
+    "stone_spacing": "The least material left between two holes.",
+    "stone_add": "Adds the holes and sets the selected shapes to None, so only the holes cut.",
 }
 
 # The Tool Path view of the sheet preview: the same words in both frontends.
@@ -676,7 +680,7 @@ GLOSSARY = (
                 ("Shear", "Slants the selection by the Horizontal and Vertical angles."),
             )),
         )),
-        ("Replicate, Offset, Warp and Nesting", (
+        ("Replicate, Offset, Warp, Rhinestones and Nesting", (
             ("Replicate", (
                 ("Method", "Sets how copies are placed: from a preset, in a grid, in a direction, or along a "
                            "path."),
@@ -702,6 +706,23 @@ GLOSSARY = (
                           "turn. Arch, Wave and Rise move it up or down along a curve. Dome moves only the top "
                           "edge, Bowl only the bottom edge and Bulge both. Taper narrows the top."),
                 ("Amount", "Sets how far the selection bends. A negative value bends it the other way."),
+            )),
+            ("Rhinestones", (
+                ("Rhinestones", "Cuts a template of round holes that hold rhinestones for pressing onto fabric. "
+                                "The new holes keep the spacing from stones already in the design, so an edge "
+                                "can be filled with a second size. Release Compound Path separates the holes, "
+                                "so single stones can be moved or deleted."),
+                ("Place", "Sets where the stones go. Edge follows the outline, with a stone on each sharp "
+                          "corner. Linear Fill makes straight rows inside the shape. Radial Fill makes rows "
+                          "that follow the outline inward."),
+                ("Stone size", "The SS size on the packet, with the widest stone usually sold as that size."),
+                ("Hole", "Sets the diameter of the holes, a little wider than the stone. Stones vary by brand, so "
+                         "cut a few holes and try the stones first. A kerf in the design widens the holes by "
+                         "its width."),
+                ("Spacing", "Sets the least material left between two holes. Edge and Radial Fill spread the "
+                            "stones evenly, so the space can be wider."),
+                ("Add Stones", "Adds the holes and sets the Action of the selected shapes to None, so only the "
+                               "holes are cut."),
             )),
             ("Nesting", (
                 ("Nest in", "Sets where Nest packs the selection. Cut area uses the area the cutter can reach. "

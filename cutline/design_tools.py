@@ -218,6 +218,12 @@ PANEL_ICONS = {
                  (((3, 9), (7.5, 5.5), (12, 4.5), (16.5, 5.5), (21, 9), (21, 19), (16.5, 15.5), (12, 14.5),
                    (7.5, 15.5), (3, 19), (3, 9)),
                   ((12, 4.5), (12, 14.5)))),
+    "rhinestone": Tool("Rhinestones", "", "Place rhinestone holes along an edge or as a fill.",
+                       (((14.5, 5.0), (13.8, 6.8), (12.0, 7.5), (10.2, 6.8), (9.5, 5.0), (10.2, 3.2), (12.0, 2.5), (13.8, 3.2), (14.5, 5.0)),
+                        ((8.0, 10.0), (7.3, 11.8), (5.5, 12.5), (3.7, 11.8), (3.0, 10.0), (3.7, 8.2), (5.5, 7.5), (7.3, 8.2), (8.0, 10.0)),
+                        ((21.0, 10.0), (20.3, 11.8), (18.5, 12.5), (16.7, 11.8), (16.0, 10.0), (16.7, 8.2), (18.5, 7.5), (20.3, 8.2), (21.0, 10.0)),
+                        ((10.5, 18.0), (9.8, 19.8), (8.0, 20.5), (6.2, 19.8), (5.5, 18.0), (6.2, 16.2), (8.0, 15.5), (9.8, 16.2), (10.5, 18.0)),
+                        ((18.5, 18.0), (17.8, 19.8), (16.0, 20.5), (14.2, 19.8), (13.5, 18.0), (14.2, 16.2), (16.0, 15.5), (17.8, 16.2), (18.5, 18.0)))),
     "replicate": Tool("Replicate", "", "Duplicate in rows, columns, presets, or along a path.",
                       (((4, 4), (10, 4), (10, 10), (4, 10), (4, 4)),
                        ((14, 4), (20, 4), (20, 10), (14, 10), (14, 4)),
@@ -236,7 +242,7 @@ PANEL_ICONS = {
     "grid": Tool("Grid and Guides", "", "Grid spacing, style, snapping, rulers, and borders.",
                  COMMAND_ICONS["grid"].strokes),
 }
-PANEL_ORDER = ("properties", "page", "transform", "offset", "warp", "replicate", "modify", "trace", "nesting", "grid")
+PANEL_ORDER = ("properties", "page", "transform", "offset", "warp", "rhinestone", "replicate", "modify", "trace", "nesting", "grid")
 
 def _tool(name):
     return TOOLS[TOOL_NAMES.index(name)]
@@ -724,7 +730,7 @@ SHARED_DESIGN_COMMANDS = frozenset((
     'Intersect', 'Left', 'Library', 'Line Color', 'Lock / Unlock', 'Make Compound Path', 'Mat Grid',
     'Millimeters (mm)', 'Nest', 'New', 'Octagon', 'Offset', 'Open', 'Page Focus', 'Page Setup', 'Paper Grid', 'Paste',
     'Paste in Front', 'Pentagon', 'Place Image', 'Print Border', 'Redo',
-    'Release Compound Path', 'Release Path', 'Rename', 'Replicate', 'Right', 'Right Triangle',
+    'Release Compound Path', 'Release Path', 'Rename', 'Replicate', 'Rhinestones', 'Right', 'Right Triangle',
     'Rotate 90° Clockwise', 'Rotate 90° Counterclockwise', 'Rulers', 'Save', 'Save As', 'Save Selection',
     'Select All', 'Send Backward', 'Send to Back', 'Show or Hide Panels', 'Simplify', 'Smart Snapping',
     'Snap to Grid', 'Space Horizontally', 'Space Vertically', 'Star', 'Subtract', 'Subtract All',
