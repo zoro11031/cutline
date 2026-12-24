@@ -316,6 +316,10 @@ GLOSSARY = (
                                                         "outermost cut lines."),
             ("Fill page", "Cuts as many copies as fit on the sheet, starting at its top left."),
             ("Edge margin", "Sets how far the copies stay from the edge of the sheet when Fill page is on."),
+            ("Use more sheets", "Cuts the total number of copies on as many sheets as they need. Cutline asks for "
+                                "each sheet before cutting it."),
+            ("Total copies", "Sets how many copies are cut on all sheets together."),
+            ("Sheet to cut", "Chooses which of those sheets is shown and cut next."),
         )),
         ("Card Layout", (
             ("Media and Cards", (

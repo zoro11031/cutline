@@ -1789,6 +1789,12 @@ class Window(Adw.ApplicationWindow):
         self.matrix_copy_button.set_sensitive(self.can_matrix_copy())
         self.matrix_copy_button.set_visible(self.imported is not None and self.pdf_bundle is None)
         self.matrix_copy_button.set_label(matrix_copy.button_label(self.matrix_copy))
+        if self.job is not None or self.matrix_copy is None:   # a refused job keeps the sheets it had
+            from .gtk_matrix_copy import show_sheets
+            was, self._suppress = self._suppress, True
+            self.copy_sheet.set_visible(show_sheets(self.copy_sheet, self.job and self.job.copies))
+            self._suppress = was
+        self.copy_sheet.set_sensitive(self.can_matrix_copy())
         self.use_generated.set_tooltip_text(
             "Discard the custom cut template and restore the generated card layout."
             if can_reset_layout
@@ -2326,6 +2332,10 @@ class Window(Adw.ApplicationWindow):
         actions.append(self.use_generated)
         gsrc.add(self.import_row)
         gsrc.add(Adw.PreferencesRow(child=actions, activatable=False, selectable=False))
+        self.copy_sheet = _combo("Sheet to cut", [])
+        self.copy_sheet.set_visible(False)
+        self.copy_sheet.connect("notify::selected", lambda *_: self.choose_copy_sheet(self.copy_sheet.get_selected()))
+        gsrc.add(self.copy_sheet)
         self.r_color = _combo("Line color", ["All colors"], subtitle="Cut only lines of this color.")
         self.r_color.connect("notify::selected", self.on_changed)
         page.add(gsrc)
@@ -4271,7 +4281,7 @@ class Window(Adw.ApplicationWindow):
         """Copies are cut without the mark scan. Taking them away turns it back on if they turned it off."""
         copies = matrix_copy.in_force(copies)
         was, self._suppress = self._suppress, True
-        if copies and self.r_register.get_active():
+        if copies and matrix_copy.moves_copies(copies) and self.r_register.get_active():
             self.copies_hid_marks = True
             self.r_register.set_active(False)
         elif not copies:
@@ -4281,6 +4291,25 @@ class Window(Adw.ApplicationWindow):
         self._suppress = was
         self.matrix_copy = copies
         self.last_matrix_copy = copies or self.last_matrix_copy
+
+    def choose_copy_sheet(self, index):
+        """Show and cut another of the sheets the copies are spread over."""
+        if (self.matrix_copy and not self._suppress and self.can_matrix_copy()
+                and index not in (Gtk.INVALID_LIST_POSITION, self.matrix_copy.sheet - 1)):
+            self.matrix_copy = replace(self.matrix_copy, sheet=index + 1)
+            was, self._suppress = self._suppress, True
+            self.r_skip.set_text("")   # skipped paths were on the other sheet
+            self._suppress = was
+            self.on_changed()
+
+    def finish_copy_sheet(self, copies, layout):
+        """A sheet of copies is cut: go to the next and ask for it. Only that answer sends it."""
+        following = matrix_copy.next_sheet(copies, layout)
+        if following is None or self.matrix_copy is not copies:
+            return
+        self.choose_copy_sheet(following.sheet - 1)
+        if following.sheet > 1:
+            self.on_cut()
 
     def open_matrix_copy(self):
         """Repeat the whole job in rows and columns on the sheet."""
@@ -6524,14 +6553,19 @@ class Window(Adw.ApplicationWindow):
         row = matched.rows[int(self.r_sheet_page.get_value()) - 1] if matched else None
         report = self.sheet_report if matched else None
 
+        copies, finished = self.matrix_copy, False
+
         def work():
+            nonlocal finished
             mode = connection[0]
             try:
                 with cutters.open_link(connection, j.device) as t:
                     started = time.monotonic()
                     transport.run_when_ready(t, steps, control=control, wait_done=bool(corner))
                 message = ("Corner test sent." if corner else "Registration scan passed. No cut paths were sent."
-                           if scan_only else "Cut sent.")
+                           if scan_only else matrix_copy.sheet_cut_message(j.copies)
+                           if j.copies and j.copies.sheets > 1 else "Cut sent.")
+                finished = not scan_only and corner is None
                 self._idle(self._set_usb_access_needed, False)
                 self._idle(self.toast, message)
             except transport.UsbPermissionError as exc:
@@ -6547,6 +6581,8 @@ class Window(Adw.ApplicationWindow):
                 _log.exception("Send failed: %s", exc)
                 self._idle(self.toast, f"Send failed: {exc}")
             self._idle(self._send_done)
+            if finished:
+                self._idle(self.finish_copy_sheet, copies, j.copies)
 
         threading.Thread(target=work, daemon=True).start()
 

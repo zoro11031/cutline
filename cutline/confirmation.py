@@ -83,6 +83,15 @@ def build_send_confirmation(
         if scan_only
         else "This moves the blade."
     )
+    confirm_label = "Scan" if scan_only else "Cut"
+    copies = plan.copies
+    if copies and copies.sheets > 1 and not scan_only:
+        title = f"Cut sheet {copies.sheet} of {copies.sheets}?"
+        if copies.sheet > 1:
+            lead = f"Take the finished sheet off the mat and load sheet {copies.sheet}. {lead}"
+            confirm_label = "Sheet Is Loaded, Cut"
+        if copies.sheet < copies.sheets:
+            lead += " Cutline asks for the next sheet when this one is finished."
     verification = verification_statement(plan)
 
     warnings: list[str] = []
@@ -136,7 +145,6 @@ def build_send_confirmation(
     if len(connection) > 1 and connection[1]:
         conn_text = f"{plan.device.name} · {endpoint_text(connection[0], connection[1])}"
 
-    confirm_label = "Scan" if scan_only else "Cut"
     destructive = not scan_only
 
     return SendConfirmation(
