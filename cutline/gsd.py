@@ -23,6 +23,7 @@ MAX_BYTES = 20 * 1024 * 1024
 MAX_SHAPES = 100_000
 MAX_PAGE_MM = 10_000.0
 BOX_SLACK_MM = 0.5    # a shape may leave its stored box by this much; real files stay within 0.04 mm
+MAX_COORDINATE = 1e6  # far past any page, and small enough that no sum or square overflows
 JOIN_MM = 0.001       # grid on which two line ends count as touching
 
 # Value type -> (struct code, bytes). Type 0 keeps its one value in the count byte.
@@ -66,6 +67,8 @@ def _records(data: bytes):
         values = struct.unpack_from(f"<{count}{code}", data, at)
         if kind == 4 and not all(map(math.isfinite, values)):
             raise _damaged("a coordinate is not a number")
+        if kind == 4 and tag not in (_PAGE_MIN, _PAGE_MAX) and any(abs(value) > MAX_COORDINATE for value in values):
+            raise _damaged("a coordinate is too large")
         yield tag, values
         at += size * count
 
@@ -80,14 +83,20 @@ class _Shape:
     def type(self) -> int:
         return self.one(_TYPE)
 
-    def one(self, tag, size: int = 1):
+    def _numbers(self, tag):
         rows = self.fields.get(tag, ())
+        if any(isinstance(value, bytes) for row in rows for value in row):
+            raise _damaged(f"a shape has text in place of a number for field {tag:#06x}")
+        return rows
+
+    def one(self, tag, size: int = 1):
+        rows = self._numbers(tag)
         if len(rows) != 1 or len(rows[0]) != size:
             raise _damaged(f"a shape has no single value for field {tag:#06x}")
         return rows[0][0] if size == 1 else rows[0]
 
     def rows(self, tag, size: int, least: int, most: int | None = None):
-        rows = self.fields.get(tag, ())
+        rows = self._numbers(tag)
         if len(rows) < least or (most is not None and len(rows) > most) or any(len(row) != size for row in rows):
             raise _damaged(f"a shape has the wrong number of values for field {tag:#06x}")
         return rows
