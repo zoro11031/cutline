@@ -342,6 +342,8 @@ def _image_table(data):
     """{key: (file name, bytes)} from the section after the document (Studio 5.0.556.1 saves, 2026-12-10):
     01, u64 length, i64 entries - 1, then per entry u64 length, a u64-prefixed key, a u64, a u64-prefixed file
     name, the pixel size and resolution, and the image file itself after its u64 length."""
+    if data[0x400:0x40D] != MAGIC:
+        return {}   # a bare document (_page_block) has no section table, so no images
     sizes = struct.unpack_from("<14Q", data, 0x10)
     start = 0x400 + sizes[0]
     end = start + sizes[1]

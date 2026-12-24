@@ -378,3 +378,35 @@ class TestLibrary(unittest.TestCase):
             rendered[entry.name] = raw
 
         self.assertNotEqual(rendered["Colored Box"], rendered["Empty Design"])
+
+    def test_one_damaged_design_does_not_stop_the_list(self):
+        project = model.Project(200, 200, (model.Shape("Rectangle"),))
+        library.save_to_library("Good", project, directory=self.folder)
+        (self.folder / "deep.json").write_text("[" * 200_000)
+        document = model.project_document(project)
+        (self.folder / "huge.json").write_text(json.dumps(dict(document, page_mm=[10 ** 400, 200])))
+        self.assertEqual([entry.name for entry in library.list_entries(self.folder)], ["Good"])
+        self.assertTrue(library.thumbnail_data(self.folder / "deep.json").is_empty)
+
+    def test_a_damaged_archive_is_refused(self):
+        source, target = self.folder / "source", self.folder / "target"
+        library.save_to_library("Good", model.Project(200, 200, (model.Shape("Rectangle"),)), directory=source)
+        archive = library.export_library(self.folder / "library.zip", source)
+        data = bytearray(archive.read_bytes())
+        self.assertEqual(library.import_library(archive, target), 1)
+        name = next(source.glob("*.json")).name.encode()
+        data[data.index(name) - 30 + 6] |= 1      # both headers say the member is encrypted
+        data[data.rindex(name) - 46 + 8] |= 1
+        archive.write_bytes(data)
+        with self.assertRaisesRegex(ValueError, "Not a valid library zip archive"):
+            library.import_library(archive, self.folder / "other")
+
+    def test_an_id_never_matches_a_longer_one(self):
+        project = model.Project(200, 200, (model.Shape("Rectangle"),))
+        kept = library.save_to_library("card_box", project, directory=self.folder)
+        for name in ("card", "*", "/no/such/design"):
+            with self.subTest(name=name):
+                self.assertFalse(library.delete_entry(name, self.folder))
+        self.assertTrue(kept.is_file())
+        self.assertTrue(library.delete_entry("card_box", self.folder))
+        self.assertFalse(kept.exists())

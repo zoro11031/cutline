@@ -189,7 +189,10 @@ def along_path(shapes, indices, path_index, count, *, rotate=True):
     carried = [i for i in indices if i != path_index]
     if not carried:
         raise ValueError("Select the object to place, then the path to place it on.")
-    line = shapes[path_index].paths()[0]
+    lines = shapes[path_index].paths()
+    if not lines:
+        raise ValueError("Trace the image before placing objects along its outline.")
+    line = lines[0]
     points = list(line.points) + ([line.points[0]] if line.closed else [])
     lengths = [0.0]
     for a, b in zip(points, points[1:]):

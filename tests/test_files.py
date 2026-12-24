@@ -32,6 +32,28 @@ class TestReplacing(unittest.TestCase):
         self.assertEqual(target.read_text(), "old")
         self.assertEqual(os.listdir(self.folder), ["design.json"])
 
+    @unittest.skipIf(sys.platform == "win32", "symbolic links need rights on Windows")
+    def test_saving_through_a_link_updates_the_linked_file(self):
+        (self.folder / "real.json").write_text("old")
+        link = self.folder / "link.json"
+        link.symlink_to("real.json")
+        files.write(link, "new")
+        self.assertTrue(link.is_symlink())
+        self.assertEqual((self.folder / "real.json").read_text(), "new")
+
+    @unittest.skipIf(sys.platform == "win32", "Windows limits the whole path")
+    def test_a_name_near_the_length_limit_can_be_saved(self):
+        target = self.folder / ("n" * 245 + ".json")
+        files.write(target, "data")
+        self.assertEqual(target.read_text(), "data")
+
+
+class TestParseJson(unittest.TestCase):
+    def test_deep_nesting_is_a_value_error(self):
+        self.assertEqual(files.parse_json(b'{"a": [1]}'), {"a": [1]})
+        with self.assertRaisesRegex(ValueError, "nested too deeply"):
+            files.parse_json("[" * 200_000)
+
 
 if __name__ == "__main__":
     unittest.main()
