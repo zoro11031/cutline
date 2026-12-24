@@ -2167,6 +2167,30 @@ worker, = set(threading.enumerate()) - before
             self.assertEqual(window.choice("send_mode"), "line")
             self.assertEqual(window.group_rows[red][1].currentData(), "Cardstock")
 
+    def test_package_marks_apply_immediately_and_do_not_follow_a_plain_cut_file(self):
+        from cutline import regmarks, twomf
+
+        window = self.window
+        marks = editor_model.Registration.from_marks(window.job.marks)
+        material = window.job.preset
+        project = editor_model.Project(279.4, 215.9, (editor_model.Shape("Rectangle", 40, 40, 30, 30),),
+                                       registration=replace(marks, square_mm=6, anchor=regmarks.OUTER))
+        with TemporaryDirectory() as folder:
+            package = Path(folder, "marks.2mf")
+            twomf.write(package, None, [material], material.name, project)
+            # A later preset refresh can repair the preview after an incorrect first build.
+            window.controls["registration"].setChecked(False)
+            with mock.patch.object(job, "build", wraps=job.build) as build:
+                window.load_artwork(package)
+            first = next(call.kwargs for call in build.call_args_list if call.kwargs.get("imported") is not None)
+            self.assertTrue(first["registration"])
+            self.assertEqual((first["mark_square_mm"], first["mark_anchor"]), (6, regmarks.OUTER))
+            self.assertEqual((window.job.marks.square_mm, window.job.marks.anchor), (6, regmarks.OUTER))
+            svg = Path(folder, "plain.svg")
+            svg.write_text(DROP_SVG)
+            window.load_artwork(svg)
+            self.assertEqual((window.job.marks.square_mm, window.job.marks.anchor), (regmarks.SQUARE_MM, regmarks.CENTER))
+
     def test_a_2mf_opens_with_its_material_and_saves_the_settings_as_set(self):
         from cutline import twomf
         source = Path(__file__).parent / "fixtures" / "studio3" / "letter-catan-v2.studio3"

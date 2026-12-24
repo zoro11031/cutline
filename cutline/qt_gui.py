@@ -2238,15 +2238,15 @@ class Window(QMainWindow):
         self.forget_sent_design()
         with self.editing():
             self.select("layout_preset", "")
-        self.use_artwork(drawing, path.name + (f" · Page {page}" if page else ""), kind=sources.CUT_FILE)
+            if package and project is not None:
+                self.apply_project_page(project)
+        # Kept with the artwork it came from: Save offers it only while that artwork is open.
         self.package_design = (drawing, design_bytes, project)
+        self.use_artwork(drawing, path.name + (f" · Page {page}" if page else ""), kind=sources.CUT_FILE)
         if package:
             self.refresh_preset_choices(name)
             self.load_materials()
             self.load_preset()
-            if project is not None:
-                with self.editing():
-                    self.apply_project_page(project)
             if project is not None and project.layers and package.send is None:
                 self.use_artwork(drawing, path.name, "layer", editor_model.send_defaults(project, drawing),
                                  kind=sources.CUT_FILE, group_overrides=editor_model.send_overrides(project, drawing))

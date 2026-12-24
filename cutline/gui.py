@@ -3883,6 +3883,14 @@ class Window(Adw.ApplicationWindow):
         self.clear_bundle()
         self.template_shapes = ()
         name = f"{path.name} · Page {page}" if page is not None else path.name
+        self.design_mark_shape = None
+        if package and project is not None:
+            # The first build must use the package’s marks, even if only the square or anchor differs.
+            was, self._suppress = self._suppress, True
+            try:
+                self.apply_project_page(project)
+            finally:
+                self._suppress = was
         self.set_artwork(artwork, name)
         self.package_name = path.stem
         self.package_design = (artwork, design_bytes, project)
@@ -3890,8 +3898,6 @@ class Window(Adw.ApplicationWindow):
             self.refresh_preset_choices(material)
             self._load_materials()
             self.on_preset()
-            if project is not None:
-                self.apply_project_page(project)
             if project is not None and project.layers and package.send is None:
                 from .editor_model import send_defaults, send_overrides
                 self.package_design = (artwork, self.package_design[1], project)
