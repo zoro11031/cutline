@@ -230,10 +230,11 @@ class TabChecks:
         self.assertTrue(self.design_shown(), "Design says why and stays open")
         self.assertEqual(self.refusal(), send_sections.OTHER_DESIGN)
 
-    def test_a_layered_cut_file_sent_from_another_tab_keeps_its_layers(self):
+    def open_layered(self):
+        """A .2mf without marks in Send, whose two layers cut at forces of their own."""
         package = self.folder / "layers.2mf"
         layered = page(Shape("Rectangle", 20, 20, 30, 30, layer="Kiss"), Shape("Ellipse", 80, 20, 30, 30, layer="Die"),
-                       layers=(Layer("Die"), Layer("Kiss")))
+                       layers=(Layer("Die", overrides=(("force", 30),)), Layer("Kiss", overrides=(("force", 12),))))
         vinyl = presets.Preset("Tab test vinyl", "Settings you saved.", "derived",
                                dict(force=11, speed=4, passes=1, depth=2, blade_diameter_mm=0.9))
         saved = mock.patch.object(presets, "user_dir", return_value=self.folder / "presets")
@@ -241,6 +242,13 @@ class TabChecks:
         self.addCleanup(saved.stop)
         twomf.write(package, None, [vinyl], vinyl.name, layered)
         self.open_cut_file(package)
+        self.assertEqual(self.forces(), [30, 12])
+
+    def forces(self):
+        return [group.settings.force for group in self.window.job.action_groups]
+
+    def test_a_layered_cut_file_sent_from_another_tab_keeps_its_layers(self):
+        self.open_layered()
         self.window.edit_in_design()
         document, layers = self.design.document, self.design.project.layers
         self.assertEqual([layer.name for layer in layers], ["Die", "Kiss"])
@@ -251,8 +259,49 @@ class TabChecks:
             self.assertIs(self.design.document, document)
             self.assertEqual(self.design.project.layers, layers)
             self.assertNotIn(self.refusal(), (send_sections.DESIGN_PENDING, send_sections.OTHER_DESIGN))
-            self.assertEqual({path.layer for path in self.artwork().paths}, {("Die",), ("Kiss",)})
+            self.assertEqual(self.forces(), [30, 12])
             self.back_to_design()
+
+    def test_marks_sheet_and_mat_chosen_in_send_stay_with_a_layered_cut_file(self):
+        for chosen in ("before", "after"):
+            with self.subTest(f"chosen {chosen} Edit in Design"):
+                self.open_layered()
+                if chosen == "before":
+                    self.choose_page()
+                self.window.edit_in_design()
+                if chosen == "after":
+                    self.choose_page()
+                self.show_design_view()
+                self.edit(Shape("Rectangle", 120, 150, 25, 25, layer="Die"))
+                self.send()
+                job = self.window.job
+                self.assertEqual((round(job.grid.sheet_w_mm), round(job.grid.sheet_h_mm)), (297, 210))
+                self.assertTrue(job.registration, "the mark scan was switched on in Send")
+                self.assertEqual(job.mat, "none")
+                self.assertEqual(self.forces(), [30, 12])
+
+    def test_a_layered_cut_file_keeps_its_layers_when_design_is_reached_by_its_tab(self):
+        self.fresh_window()
+        self.open_layered()
+        self.window.choose_workspace(False)
+        self.design = self.window.design
+        self.assertEqual([layer.name for layer in self.design.project.layers], ["Die", "Kiss"])
+        self.edit(Shape("Rectangle", 120, 150, 25, 25, layer="Die"))
+        self.send()
+        self.assertEqual(self.forces(), [30, 12])
+
+    def test_a_layered_cut_file_opened_twice_cuts_with_its_layers_settings(self):
+        self.open_layered()
+        self.open_layered()     # Send's mode is Layer already
+
+    def test_a_design_is_sent_again_after_send_went_back_to_its_card_layout(self):
+        self.two()
+        self.send()
+        self.clear_send()
+        self.assertIsNone(self.artwork())
+        self.back_to_design()
+        self.send()
+        self.assertEqual(self.sending(), self.outline(CIRCLE))
 
     def test_a_blank_page_started_from_send_does_not_hide_later_edits(self):
         self.two()
@@ -480,6 +529,22 @@ class QtTabTests(TabChecks, unittest.TestCase):
         self.window.forget_sent_design()
         self.window.use_artwork(project.artwork("Cut"), "part.svg", kind=qt_gui.sources.CUT_FILE)
 
+    def fresh_window(self):
+        self.window = qt_gui.Window()
+        with mock.patch.object(self.window, "check_device"):
+            self.window.refresh_usb()
+
+    def clear_send(self):
+        self.window.reset_artwork()
+
+    def choose_page(self):
+        window = self.window
+        window.select("sheet", "A4")
+        window.select("portrait", "landscape")
+        window.select("mat", "none")
+        window.controls["registration"].setChecked(True)
+        window.rebuild()
+
     def open_cut_file(self, path):
         self.window.load_artwork(path)
 
@@ -664,6 +729,20 @@ class GtkTabTests(TabChecks, unittest.TestCase):
 
     def use_cut_file(self, project):
         self.window.set_artwork(project.artwork("Cut"), "part.svg", kind=gui.sources.CUT_FILE)
+
+    def fresh_window(self):
+        self.window = gtk_base.TestDesignWorkspace.make_window(self)
+
+    def clear_send(self):
+        self.window.on_clear_artwork()
+
+    def choose_page(self):
+        window = self.window
+        names = [window.r_sheet.get_model().get_string(at) for at in range(window.r_sheet.get_model().get_n_items())]
+        window.r_sheet.set_selected(names.index("A4"))
+        window.r_orient.set_selected(2)
+        window.r_mat.set_selected(list(gui.graphtec.MAT_OPTIONS).index("none"))
+        window.r_register.set_active(True)
 
     def open_cut_file(self, path):
         self.window.load_artwork_file(path)

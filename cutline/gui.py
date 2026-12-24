@@ -4266,9 +4266,10 @@ class Window(Adw.ApplicationWindow):
                 self.apply_project_page(project)
             finally:
                 self._suppress = was
-        self.set_artwork(artwork, name)
+        # Before the job is built, which draws an unedited design from the package.
         self.package_name = path.stem
         self.package_design = (artwork, design_bytes, project)
+        self.set_artwork(artwork, name)
         if package:
             self.refresh_preset_choices(material)
             self._load_materials()
@@ -4278,8 +4279,10 @@ class Window(Adw.ApplicationWindow):
                 self.package_design = (artwork, self.package_design[1], project)
                 self._send_defaults = send_defaults(project, artwork)
                 self._send_overrides = send_overrides(project, artwork)
+                self._send_choices.pop("layer", None)
+                self._send_mode = None   # rebuild from the package's layers, not the rows on screen
                 self.r_send_mode.set_selected(list(actions.SEND_MODES).index("layer"))
-                self._refresh_send_groups()
+                self.on_changed()   # the mode may have been Layer already
             elif (saved := twomf.send_rows(package, names)) is not None:
                 mode, rows = saved
                 if project is not None:
@@ -4290,7 +4293,7 @@ class Window(Adw.ApplicationWindow):
                                             for key, (on, material, holder, order) in rows.items()}
                 self._send_mode = None   # rebuild from the package's rows, not the rows on screen
                 self.r_send_mode.set_selected(list(actions.SEND_MODES).index(mode))
-                self._refresh_send_groups()
+                self.on_changed()   # the mode may have been this one already
             if note := twomf.cutter_note(package, self._text(self.r_cutter)):
                 self.toast(f"Opened {path.name}. {note}")
 
@@ -4424,14 +4427,15 @@ class Window(Adw.ApplicationWindow):
 
     def job_project(self, plan, *, blank=False):
         """Send's job as a design: its sheet, mat and marks, and its cut paths as shapes. A .2mf
-        open in Send is the design inside it, with its layers, not its cut paths."""
+        open in Send gives the shapes and layers of the design inside it, not its cut paths."""
         from .editor_model import Project, Registration, card_shapes, editable_import
 
+        registration = Registration.from_marks(plan.marks) if plan.registration else None
         if not blank and (packaged := self.packaged_project()) is not None:
-            return packaged
+            return replace(packaged, width=plan.grid.sheet_w_mm, height=plan.grid.sheet_h_mm,
+                           registration=registration, mat=plan.mat)
         shapes = () if blank else (self.template_shapes or (
             editable_import(self.imported)[0] if self.imported else card_shapes(plan.paths, len(plan.grid.cards))))
-        registration = Registration.from_marks(plan.marks) if plan.registration else None
         return Project(plan.grid.sheet_w_mm, plan.grid.sheet_h_mm, shapes, registration, plan.mat)
 
     def give_design(self, project, plan, *, follows=True, keep_view=False, own_tab=False):
@@ -4823,6 +4827,8 @@ class Window(Adw.ApplicationWindow):
         self.imported = None
         self.set_matrix_copy(None)
         self.forget_sent_design()
+        if self.design is not None and self.design.project.shapes and not self.design_untouched():
+            self.forget_design_origin()   # the card layout is not this design: Send takes the design when next chosen
         self.template_shapes = ()
         was, self._suppress = self._suppress, True
         self.r_layout_preset.set_selected(0)

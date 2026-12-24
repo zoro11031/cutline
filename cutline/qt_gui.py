@@ -2449,6 +2449,9 @@ class Window(QMainWindow):
         self.project_shapes = None
         self.design_mark_shape = None
         self.forget_sent_design()
+        if self.design is not None and self.design.project.shapes and not self.design_untouched():
+            # The card layout is not this design: Send takes the design when next chosen.
+            self.design_origin = self.origin_document = None
         with self.editing():
             self.select("layout_preset", "")
         self.use_artwork(None, "", kind=sources.CARD)
@@ -4591,13 +4594,14 @@ class Window(QMainWindow):
 
     def job_project(self, plan, *, blank=False):
         """Send's job as a design: its sheet, mat and marks, and its cut paths as shapes. A .2mf
-        open in Send is the design inside it, with its layers, not its cut paths."""
+        open in Send gives the shapes and layers of the design inside it, not its cut paths."""
+        registration = editor_model.Registration.from_marks(plan.marks) if plan.registration else None
         if not blank and (packaged := self.packaged_project()) is not None:
-            return packaged
+            return replace(packaged, width=plan.grid.sheet_w_mm, height=plan.grid.sheet_h_mm,
+                           registration=registration, mat=plan.mat)
         shapes = () if blank else (self.project_shapes or (
             editor_model.editable_import(self.artwork)[0] if self.artwork else
             editor_model.card_shapes(plan.paths, len(plan.grid.cards))))
-        registration = editor_model.Registration.from_marks(plan.marks) if plan.registration else None
         return editor_model.Project(plan.grid.sheet_w_mm, plan.grid.sheet_h_mm, shapes, registration, plan.mat)
 
     def own_layout(self):
