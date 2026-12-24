@@ -1,5 +1,6 @@
 """GUI handlers and a display-backed Design button smoke test."""
 from dataclasses import replace
+import math
 import os
 import tempfile
 import time
@@ -634,6 +635,25 @@ class TestDesignWorkspace(unittest.TestCase):
         application = win.get_application()
         self.assertFalse(application.handler_is_connected(other._removed), 'the application still calls a destroyed window')
         self.assertTrue(application.handler_is_connected(win._removed))
+
+    def test_a_destroyed_window_takes_its_design_timers_and_saves_the_dock_split(self):
+        from gi.repository import GLib
+
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        design.show_message("Cut file opened")
+        with mock.patch.object(design.dock, "get_height", return_value=500), \
+             mock.patch.object(design.dock, "get_visible", return_value=True):
+            design._on_dock_split()
+        timers = [design._notice_timer_id, design._split_save_id]
+        context = GLib.MainContext.default()
+        self.assertEqual([source for source in timers if context.find_source_by_id(source) is None], [])
+        with mock.patch.object(design, "_persist_ui") as persist:
+            win.destroy()
+        self.assertEqual([source for source in timers if context.find_source_by_id(source) is not None], [],
+                         'a timer of a destroyed window is still running')
+        persist.assert_called_once()
 
     def test_a_destroyed_window_is_freed(self):
         """GTK 4's destroy frees nothing while Python still refers to the window, and every signal
@@ -1472,6 +1492,28 @@ class TestDesignWorkspace(unittest.TestCase):
             svg.write_text(DROP_SVG)
             win.open_any_path(svg)
             self.assertEqual((win.job.marks.square_mm, win.job.marks.anchor), (regmarks.SQUARE_MM, regmarks.CENTER))
+
+    def test_presets_chosen_after_a_send_has_started_are_not_imported(self):
+        win = self.make_window()
+        with mock.patch.object(gui.Gtk, "FileDialog") as dialog, \
+             mock.patch.object(gui.preset_files, "import_file") as import_file:
+            win.on_import_presets()
+            done = dialog.return_value.open.call_args.args[2]
+            dialog.return_value.open_finish.return_value.get_path.return_value = "/tmp/presets.json"
+            win._sending = True
+            done(dialog.return_value, mock.Mock())
+            import_file.assert_not_called()
+            win._sending = False
+            import_file.side_effect = ValueError("not a preset file")
+            done(dialog.return_value, mock.Mock())
+            import_file.assert_called_once()
+
+    def test_kerf_corners_that_cannot_be_saved_are_reported(self):
+        win = self.make_window()
+        with mock.patch.object(config, "save_kerf_corners", side_effect=OSError("disk full")), \
+             mock.patch.object(win, "toast") as toast:
+            win.on_kerf_corners()
+        toast.assert_called_once_with("Kerf corner settings were not saved: disk full")
 
     def test_a_running_job_locks_the_material_and_its_library(self):
         win = self.make_window()
@@ -2474,6 +2516,55 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertEqual((spec.bold, spec.italic, spec.align), (True, True, 'center'))
         self.assertEqual((spec.char_spacing, spec.line_spacing, spec.wrap_mm), (150, 120, 30))
         self.assertEqual(spec.value, 'Hi there')
+
+    def test_locked_text_refuses_the_text_panel_and_the_path_commands(self):
+        from cutline import design_text
+
+        family = design_text.installed_families()[0]
+        text = replace(design_text.shape(editor_model.TextSpec("Hi", family, 10), 30, 30), locked=True)
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        design.commit((text,), (0,))
+        before = design.project
+        design.text_bold.set_active(True)
+        self.assertEqual(design.project, before)
+        self.assertEqual(design.notice_label.get_text(), editor_model.LOCKED_MESSAGE)
+        self.assertFalse(design.text_bold.get_active(), "the panel shows the text as it is")
+        with mock.patch.object(design_text, "release_path") as release:
+            design.release_text_path()
+        release.assert_not_called()
+
+    def test_send_preview_draws_the_mark_arms_with_flat_ends_as_printed(self):
+        import cairo
+
+        win = self.make_window()
+        preview = win.preview
+        job_ = preview.job
+        self.assertTrue(job_.registration)
+        image = cairo.ImageSurface(cairo.FORMAT_RGB24, 3200, 2400)
+        cr = cairo.Context(image)
+        preview.draw_sheet(cr, 3200, 2400)   # leaves the sheet's millimetres as the user space
+        image.flush()
+        data, stride = image.get_data(), image.get_stride()
+
+        def dark(x_mm, y_mm):
+            x, y = (round(value) for value in cr.user_to_device(x_mm, y_mm))
+            blue, green, red = data[y * stride + x * 4:y * stride + x * 4 + 3]
+            return max(red, green, blue) < 90
+
+        marks = job_.marks
+        step = marks.thickness_mm * 0.3   # inside a round cap (half a line), past a flat end
+        for ell in marks.ells:
+            for x1, y1, x2, y2 in ell.arms():
+                # The arm's free end: the one away from the corner, where the other arm does not cross.
+                if math.hypot(x1 - ell.corner_x, y1 - ell.corner_y) > math.hypot(x2 - ell.corner_x, y2 - ell.corner_y):
+                    x1, y1, x2, y2 = x2, y2, x1, y1
+                length = math.hypot(x2 - x1, y2 - y1)
+                ux, uy = (x2 - x1) / length, (y2 - y1) / length
+                with self.subTest(arm=(x1, y1, x2, y2)):
+                    self.assertTrue(dark(x2 - ux * step, y2 - uy * step), 'the arm is drawn up to its end')
+                    self.assertFalse(dark(x2 + ux * step, y2 + uy * step), 'and stops there: no cap past it')
 
     def test_text_can_be_set_on_a_path_and_released(self):
         from cutline import design_text

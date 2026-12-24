@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest import mock
 
-from cutline import actions, cli, desktop_help, corner_test, cutters, editor_model, job, materials, path_edit, presets, sticker_trace, transport
+from cutline import actions, cli, config, corner_test, desktop_help, cutters, editor_model, job, materials, path_edit, presets, sticker_trace, transport
 from tests.test_vector_editing import compound_project
 from tests.test_sticker_print import make_image
 
@@ -3239,6 +3239,11 @@ worker, = set(threading.enumerate()) - before
         self.assertTrue(window.controls["mark_inset_mm"].isEnabled())
         self.assertTrue(window.skip.isEnabled())
 
+    def test_kerf_corners_that_cannot_be_saved_are_reported(self):
+        with mock.patch.object(config, "save_kerf_corners", side_effect=OSError("disk full")):
+            self.window.change_kerf_corners()
+        self.assertEqual(self.window.last_message, "Kerf corner settings were not saved: disk full")
+
     def test_a_running_job_locks_the_material_and_its_library(self):
         window = self.window
         with TemporaryDirectory() as folder, \
@@ -5938,6 +5943,24 @@ class TestQtDesignEditor(unittest.TestCase):
         QTest.keyClick(design.text_box, Qt.Key.Key_Escape)
         self.assertEqual(len(design.project.shapes), 1)
         self.assertEqual(design.project.shapes[0].text.value, "AB")
+
+    def test_locked_text_refuses_the_text_panel_and_the_path_commands(self):
+        from cutline import design_text
+
+        family = design_text.installed_families()[0]
+        text = replace(design_text.shape(editor_model.TextSpec("Hi", family, 10), 30, 30), locked=True)
+        design = self.editor(editor_model.Project(279.4, 215.9, (text,)))
+        design.select((0,))
+        before = design.project
+        design.text_style_buttons["bold"].click()
+        self.assertEqual(design.project, before)
+        self.assertFalse(design.text_style_buttons["bold"].isChecked(), "the panel shows the text as it is")
+        with mock.patch.object(design_text, "release_path") as release, \
+             mock.patch.object(design_text, "set_on_path") as set_on_path:
+            design.release_text_path()
+            design.text_to_path()
+        release.assert_not_called()
+        set_on_path.assert_not_called()
 
     def test_text_style_panel_restyles_text_and_sets_it_on_a_path(self):
         from cutline import design_text
