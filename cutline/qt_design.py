@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QApplication,
 
 from . import (canvas_hud, config, design_text, design_tools, editor_model as model, geometry, graphtec, importer, new_design, path_edit, perforation, pixscan, presets, regmarks,
                transforms,
-               sticker_assets,
+               sources, sticker_assets,
                sticker_print, sticker_trace, twomf)
 from .desktop_help import CONTROL_HELP, DESIGN_HELP, LAYER_HELP
 from .design_tools import (ALIGNMENT_ROWS, CLICK_PATH_TOOLS, COMMAND_ICONS, DRAWING_TOOLS, OBJECT_ICONS, PREVIEW_COLOR,
@@ -2895,14 +2895,20 @@ class Design(QWidget):
         self.canvas.draft = base[:index] + (shape,) + base[index + 1:] if index is not None else base + (shape,)
         self.canvas.redraw()
 
-    def finish_text(self):
-        box, session = self.text_box, self.text_session
-        if box is None or session is None:
-            return
-        self.text_box = self.text_session = None
+    def close_text_box(self):
+        """Take the text box off the page. Returns the shapes it was showing, not committed."""
+        box, self.text_box, self.text_session = self.text_box, None, None
+        box.finished.disconnect(self.finish_text)   # it loses focus later, maybe to the next box, which stays open
         box.hide()
         box.deleteLater()
         shapes, self.canvas.draft = self.canvas.draft, None
+        return shapes
+
+    def finish_text(self):
+        session = self.text_session
+        if self.text_box is None or session is None:
+            return
+        shapes = self.close_text_box()
         if shapes is None or shapes == session["base"]:
             self.refresh(self.selection())
             return
@@ -4374,7 +4380,7 @@ class Design(QWidget):
         except studio3_export.ExportError as error:
             self.message(str(error), level="warning")
             return
-        stem = self.path.stem if getattr(self, "path", None) else (self.source or "design").rsplit(".", 1)[0]
+        stem = self.path.stem if getattr(self, "path", None) else self.source_stem()
         name, _ = QFileDialog.getSaveFileName(self, "Export Studio3 File", str(config.save_folder() / f"{stem}.studio3"),
                                               "Silhouette Studio files (*.studio3)")
         if not name:
@@ -4679,7 +4685,17 @@ class Design(QWidget):
         updated = tuple(replace(shape, visible=visible) if i in targets else shape for i, shape in enumerate(shapes))
         self.commit_shapes(updated, self.selection())
 
+    _listed = None   # the design the object list was last built from
+
     def refresh(self, selection):
+        if self.text_session is not None and self.history.current.shapes != self.text_session["base"]:
+            # A command ran while text was being typed (Ctrl+D, a toolbar button). It worked on the page as
+            # shown, text included, so what the box holds is already committed and older than the design.
+            self.close_text_box()
+        elif self.canvas.start is not None and self.history.current is not self._listed:
+            # A key or shortcut edited the design during a drag, whose shapes are now the older ones.
+            self.canvas.cancel()
+        self._listed = self.history.current
         prev, self.loading = self.loading, True
         self.objects.clear()
         project = self.project
@@ -4803,6 +4819,8 @@ class Design(QWidget):
         elif chosen and chosen != getattr(self, "_layer_selection", ()):
             # A newly selected object makes its layer the current one, as in Illustrator.
             self.set_current_layer(model.layer_of(self.project, self.project.shapes[chosen[0]]))
+        if chosen != getattr(self, "_layer_selection", ()):
+            self.canvas.trace_area = None   # it is a part of the image that was selected
         self._layer_selection = chosen
         self.loading = True
         indices = self.selection()
@@ -4999,7 +5017,11 @@ class Design(QWidget):
     def refresh_status(self):
         project = self.project
         action = model.send_action(project.shapes)
-        count = len(project.artwork(action).paths) if action else 0
+        count, problem = 0, ""
+        try:
+            count = len(project.artwork(action).paths) if action else 0
+        except ValueError as error:   # paths Cut Edge cannot weld; Send refuses them with the same reason
+            problem = str(error)
         self.refresh_sticker_actions()
         self.undo_action.setEnabled(bool(self.history.past))
         self.redo_action.setEnabled(bool(self.history.future))
@@ -5017,7 +5039,7 @@ class Design(QWidget):
         self.save_state.setVisible(dirty and bool(badge))
         if action and self.notice_bar.isVisible() and self.notice_bar.property("level") == "warning":
             self.notice_bar.hide()
-        self.status.setText(model.document_summary(project, count, len(self.selection()), unit=self.unit))
+        self.status.setText(problem or model.document_summary(project, count, len(self.selection()), unit=self.unit))
         self.refresh_tool_hint()
 
     def change_size(self):
@@ -5609,7 +5631,7 @@ class Design(QWidget):
         if self.may_replace():
             self.replace_document(project, path if native else None, path.name)
             qt_stencilcraft.opened(self, path)
-            config.remember_design(path)
+            self.remember_design(path)
             notice = " ".join(filter(None, (design_text.unavailable_fonts(project) or details, package_note)))
             if notice:
                 self.message(notice)
@@ -5657,6 +5679,7 @@ class Design(QWidget):
         self.finish_text()
         self.canvas.cancel()
         self.canvas.polygon.clear()
+        self.canvas.trace_area = None
         self.notice_bar.hide()
         self.notice_label.setText("")
         self.path, self.source = path, source
@@ -5714,6 +5737,20 @@ class Design(QWidget):
         self.library_dialog = LibraryDialog(self)
         self.library_dialog.open()
 
+    @staticmethod
+    def remember_design(path):
+        """Open Recent only: the design itself is already open or saved."""
+        try:
+            config.remember_design(path)
+        except OSError:
+            pass
+
+    def clear_recent(self):
+        try:
+            config.clear_recent_designs()
+        except OSError as error:
+            self.message(f"Could not clear recent designs. {error}", level="warning")
+
     def fill_recent_menu(self):
         """Studio's Open Recent: designs opened or saved, newest first."""
         menu = self.recent_menu
@@ -5724,7 +5761,7 @@ class Design(QWidget):
             action.setToolTip(str(path))
         if recent:
             menu.addSeparator()
-        clear = menu.addAction("Clear Recent", config.clear_recent_designs)
+        clear = menu.addAction("Clear Recent", self.clear_recent)
         clear.setEnabled(bool(recent))
 
     def save_selection(self):
@@ -5748,16 +5785,25 @@ class Design(QWidget):
         except (OSError, ValueError) as error:
             self.message(str(error), level="warning")
             return
-        config.remember_design(path)
+        self.remember_design(path)
         saved_unit = "object" if len(project.shapes) == 1 else "objects"
         self.message(f"Saved {len(project.shapes)} {saved_unit} to {path.name}.")
+
+    def source_stem(self):
+        """A file name for the unsaved design: its source file's, or the name typed in New Design, which
+        may hold a period or a slash."""
+        name = self.source or ""
+        path = Path(name)
+        if f"*{path.suffix.lower()}" in sources.OPEN_PATTERNS:
+            name = path.stem
+        return name.replace("/", "-").strip(". ") or "design"
 
     def save(self, *, as_new=False):
         self.finish_text()
         path = self.path
         if path is None or as_new:
             default = str(path) if path else str(
-                config.design_folder() / Path(self.source or "design").with_suffix(".scc-template").name)
+                config.design_folder() / f"{self.source_stem()}.scc-template")
             value, _ = QFileDialog.getSaveFileName(self, "Save Design", default, "Design projects (*.scc-template);;"
                                                    "StencilCraft documents (*.stencilcraft)")
             if not value:
@@ -5774,7 +5820,7 @@ class Design(QWidget):
             self.message(str(error), level="warning")
             return False
         self.path, self.saved = path, self.project
-        config.remember_design(path)
+        self.remember_design(path)
         self.refresh_status()
         self.message(" ".join([f"Saved {path.name}.", *(notes or ())]))
         return True

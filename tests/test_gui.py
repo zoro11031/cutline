@@ -85,6 +85,254 @@ class TestDesignWorkspace(unittest.TestCase):
             win.refresh_usb()
         return win
 
+    def run_threads_inline(self, win):
+        """Run a window's worker threads, and what they report, before the call that started them returns."""
+        def thread(target, daemon=None, **_kwargs):
+            return types.SimpleNamespace(start=target)
+        for patcher in (mock.patch.object(gui.threading, 'Thread', thread),
+                        mock.patch.object(win, '_idle', lambda callback, *args: callback(*args))):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def run_palette(self, commands):
+        """Every command's callback, with no dialog shown and no cutter link."""
+        dialogs = [mock.patch.object(gui.Gtk.FileDialog, name) for name in ('open', 'save', 'select_folder', 'open_multiple')]
+        dialogs += [mock.patch.object(gui.Adw.Dialog, 'present'), mock.patch.object(gui.Gtk.Window, 'present'),
+                    mock.patch.object(cutters, 'discover_desktop', return_value=[]),
+                    mock.patch.object(cutters, 'open_link', side_effect=gui.transport.NotFound('offline test'))]
+        for patcher in dialogs:
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        for command in commands:
+            with self.subTest(command=command.label):
+                command.callback()
+
+    def test_every_send_palette_command_runs(self):
+        win = self.make_window()
+        self.run_threads_inline(win)
+        self.run_palette([command for command in win.palette_commands() if command.category != 'Material'])
+
+    def test_every_design_palette_command_runs(self):
+        win = self.make_window()
+        win.on_edit_template(blank=True)
+        self.run_palette(win.design.palette_commands())
+
+    def test_manual_bluetooth_scan_runs_without_a_button(self):
+        win = self.make_window()
+        self.run_threads_inline(win)
+        for found in ([('AA:BB', 'CAMEO 4')], gui.transport.TransportError('radio off')):
+            with self.subTest(found=found), mock.patch.object(win, '_connection_mode', return_value='bluetooth'), \
+                    mock.patch.object(cutters, 'discover_desktop', side_effect=[found]):
+                win._scan_bluetooth(None)
+                self.assertFalse(win._manual_scanning)
+        self.assertEqual(win._bluetooth_devices, [('AA:BB', 'CAMEO 4')])
+
+    def test_library_category_choice_keeps_the_list_it_was_made_in(self):
+        """GTK crashes when a drop-down's list is replaced inside its own notify::selected."""
+        from cutline import library
+        from cutline.editor_model import Shape
+        from cutline.gtk_library import LibraryDialog
+        win = self.make_window()
+        win.on_edit_template(blank=True)
+        for name, category in (('Star', 'Shapes'), ('Card', 'Cards')):
+            library.save_to_library(name, (Shape('Rectangle', 1, 1, 10, 10),), category=category)
+        dialog = LibraryDialog(win.design)
+        self.assertEqual(dialog.category_names[1:], ['Cards', 'Shapes'])
+        with mock.patch.object(dialog.category, 'set_model') as replaced:
+            dialog.category.set_selected(1)
+        replaced.assert_not_called()
+        self.assertEqual([entry.name for entry in dialog.shown], ['Card'])
+
+    def test_layer_material_choice_keeps_the_list_it_was_made_in(self):
+        """A layer whose material is not saved here has an extra row, so its list differs from a fresh one."""
+        from cutline.editor_model import Layer, Project, Shape
+        win = self.make_window()
+        win.on_edit_template(blank=True)
+        design = win.design
+        design.replace_document(Project(200, 200, (Shape('Rectangle', 20, 20, 20, 20),),
+                                        layers=(Layer('Layer 1', material='Not saved here'),)))
+        design.current_layer = 'Layer 1'
+        design.load_layer_options()
+        chosen = design.layer_materials[1]
+        with mock.patch.object(design.layer_material, 'set_model') as replaced:
+            design.layer_material.set_selected(1)
+        replaced.assert_not_called()
+        self.assertEqual(design.project.layers[0].material, chosen)
+
+    def test_tool_holder_choice_keeps_the_list_it_was_made_in(self):
+        from cutline.editor_model import Layer, Project, Shape
+        win = self.make_window()
+        win.on_edit_template(blank=True)
+        design = win.design
+        design.cutter = graphtec.device_by_name('Silhouette Portrait 3')
+        design.replace_document(Project(200, 200, (Shape('Rectangle', 20, 20, 20, 20),),
+                                        layers=(Layer('Layer 1', holder=2),)))
+        design.current_layer = 'Layer 1'
+        design.load_layer_options()
+        with mock.patch.object(design.layer_holder, 'set_model') as replaced:
+            design.layer_holder.set_selected(1)
+        replaced.assert_not_called()
+        self.assertEqual(design.project.layers[0].holder, 1)
+
+    def test_edit_during_a_drag_ends_the_drag(self):
+        from cutline.editor import Drag
+        from cutline.editor_model import Shape
+        win = self.make_window()
+        win.on_edit_template(blank=True)
+        design = win.design
+        gesture = mock.Mock()
+        gesture.get_current_event_state.return_value = gui.Gdk.ModifierType(0)
+        for mode in ('move', 'scale'):
+            with self.subTest(mode=mode):
+                design.commit((Shape('Rectangle', 20, 20, 20, 20), Shape('Rectangle', 60, 20, 20, 20)), (0, 1))
+                design.drag = Drag(mode, 30, 30, 2, (0, 1), scale_anchor=(20, 20))
+                design.drag_update(gesture, 10, 10)
+                self.assertIsNotNone(design.draft)
+                design.delete_shape(None)
+                design.drag_update(gesture, 20, 20)
+                design.drag_end(gesture, 20, 20)
+                design.cancel_drag()
+                self.assertEqual(design.project.shapes, ())
+
+    def test_damaged_design_opened_from_send_is_reported(self):
+        win = self.make_window()
+        win.on_edit_template(blank=True)
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'bad.scc-template'
+            path.write_text('{not json')
+            with mock.patch.object(win, 'on_edit_template'), mock.patch.object(win.design, 'show_message') as message:
+                win.workspaces.set_visible_child(win.design.view)
+                win.open_any_path(path)
+        self.assertIn('bad.scc-template', message.call_args.args[0])
+
+    def test_unsaved_design_name_makes_a_file_name(self):
+        win = self.make_window()
+        win.on_edit_template(blank=True)
+        design = win.design
+        for name, expected in (('.', 'design'), ('/', '-'), ('A/B', 'A-B'), ('Card 2.5 in', 'Card 2.5 in'),
+                               ('art.svg', 'art'), (None, 'design')):
+            with self.subTest(name=name), mock.patch.object(design, 'file_dialog') as dialog:
+                design.source_name = name
+                design.save_as(None)
+                self.assertEqual(dialog.call_args.kwargs['save_name'], f'{expected}.scc-template')
+
+    def test_leaving_an_inline_rename_keeps_the_object_name(self):
+        from cutline.editor_model import Shape
+        win = self.make_window()
+        win.on_edit_template(blank=True)
+        design = win.design
+        design.commit((Shape('Rectangle', 20, 20, 20, 20, name='Foo', holder=2),), (0,))
+
+        def labels(widget):
+            if isinstance(widget, gui.Gtk.EditableLabel):
+                yield widget
+            child = widget.get_first_child()
+            while child is not None:
+                yield from labels(child)
+                child = child.get_next_sibling()
+
+        for text, expected in ((None, 'Foo'), ('Bar', 'Bar')):
+            label = next(labels(design.objects))
+            label.start_editing()
+            if text:
+                label.set_text(text)
+            label.stop_editing(True)
+            self.assertEqual(design.project.shapes[0].name, expected)
+
+    def test_trace_area_is_dropped_when_another_image_is_selected(self):
+        from cutline.editor_model import Shape
+        win = self.make_window()
+        win.on_edit_template(blank=True)
+        design = win.design
+        with tempfile.TemporaryDirectory() as folder:
+            from PIL import Image
+
+            from cutline import sticker_trace
+            path = Path(folder) / 'a.png'
+            Image.new('RGBA', (40, 30), (200, 0, 0, 255)).save(path)
+            image = sticker_trace.place(path, 200, 200)
+            design.commit((image, image, Shape('Rectangle', 1, 1, 5, 5)), (0,))
+            design.trace_area = area = object()
+            design.select_shape()
+            self.assertIs(design.trace_area, area, 'the same image keeps its area')
+            design.set_selection((1,))
+            self.assertIsNone(design.trace_area)
+
+    def test_error_text_with_markup_characters_is_shown(self):
+        win = self.make_window()
+
+        def labels(widget):
+            if isinstance(widget, gui.Gtk.Label):
+                yield widget.get_text()
+            child = widget.get_first_child()
+            while child is not None:
+                yield from labels(child)
+                child = child.get_next_sibling()
+
+        text = 'Could not read <3f> & more'
+        for row in (win.sheet_result, win.scan_result, win.connection_status, win.machine_status):
+            row.set_subtitle(text)
+            self.assertIn(text, list(labels(row)))
+        win.banner.set_title(text)
+        self.assertIn(text, list(labels(win.banner)))
+
+    def test_cleared_artwork_leaves_no_design_to_save(self):
+        from cutline.editor_model import Project, Shape
+        win = self.make_window()
+        win.on_edit_template(blank=True)
+        win.design.replace_document(Project(200, 200, (Shape('Rectangle', 20, 20, 20, 20),)))
+        win.send_from_design()
+        self.assertTrue(win.can_save_package())
+        win.on_clear_artwork()
+        self.assertFalse(win.can_save_package())
+
+    def test_canceled_pattern_choice_restores_the_fill_kind(self):
+        from cutline.editor_model import Shape
+        win = self.make_window()
+        win.on_edit_template(blank=True)
+        design = win.design
+        design.commit((Shape('Rectangle', 20, 20, 20, 20),), (0,))
+        with mock.patch.object(gui.Gtk.FileDialog, 'open'):
+            design.fill_kind.set_selected(design.fill_kinds.index('pattern'))
+        self.assertEqual(design.fill_kind.get_selected(), 0)
+
+    def test_cut_edge_on_a_path_it_cannot_weld_leaves_the_editor_working(self):
+        from cutline.template import CutPath
+        win = self.make_window()
+        win.on_edit_template(blank=True)
+        design = win.design
+        line = editor_model.editable_import(importer.Imported(
+            (CutPath(((10, 10), (40, 10)), closed=True, label='line'),), 100, 100, 'test', 'note', []))[0]
+        design.commit(tuple(line), (0,))
+        design.change_layers(lambda project: replace(
+            editor_model.with_layers(project),
+            layers=tuple(replace(layer, cut_edge=True) for layer in editor_model.layer_list(project))))
+        self.assertTrue(design.undo_button.get_sensitive())
+        self.assertIn('closed contours', design.status.get_text())
+
+    def test_skip_slots_ignores_digits_int_cannot_read(self):
+        win = self.make_window()
+        win.r_skip.set_text('1, \u00b2, 3')
+        self.assertEqual(win._skip_indices(), (1, 3))
+
+    def test_settings_that_cannot_be_saved_are_reported(self):
+        from cutline import config
+        win = self.make_window()
+        win.on_edit_template(blank=True)
+        design = win.design
+        with mock.patch.object(config, 'save_settings', side_effect=OSError('read-only')), \
+                mock.patch.object(win, 'toast') as toast, mock.patch.object(design, 'show_message') as message:
+            for action in (win.on_save_calibration, win.clear_software_offset, win.on_toggle_preset_favorite,
+                           win.on_toggle_preset_tested):
+                toast.reset_mock()
+                action()
+                toast.assert_called_once()
+                self.assertIn('read-only', toast.call_args.args[0])
+            design.remember_design(Path('x.scc-template'))   # the design itself is open or saved: nothing to report
+            message.assert_not_called()
+            design.clear_recent()
+            self.assertIn('read-only', message.call_args.args[0])
+
     def test_new_design_presets_create_the_page_they_name(self):
         from cutline import new_design
         win = self.make_window()
@@ -1231,6 +1479,18 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertIsNone(win.imported)
         self.assertEqual(win.r_layout_preset.get_selected(), 0)
         self.assertTrue(win.r_card.get_sensitive())
+
+    def test_a_page_too_long_to_save_is_reported_when_it_opens_in_design(self):
+        win = self.make_window()
+        for height, reported in ((900, False), (1200, True)):
+            shape = editor_model.Shape("Rectangle", 60, 60)
+            win.job = job.build(imported=editor_model.Project(300, height, (shape,)).artwork(),
+                                use_document_page=True, registration=False)
+            from cutline.editor import DesignWorkspace
+            with mock.patch.object(DesignWorkspace, "show_message") as shown, \
+                 mock.patch.object(DesignWorkspace, "confirm_discard", lambda _self, go, **_k: go()):
+                win.on_edit_template(replace_design=True)
+            self.assertEqual(any("cannot be saved" in str(call) for call in shown.call_args_list), reported)
 
     def test_generated_cards_open_in_design_as_named_cards(self):
         win = self.make_window()
@@ -4505,6 +4765,43 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertTrue(win.r_force.get_sensitive())
         win.lock_bundle_layout(False)
         self.assertTrue(win.r_pattern.get_sensitive())
+
+    def test_a_plain_design_after_a_print_and_cut_file_does_not_use_its_marks(self):
+        from cutline.editor_model import Project, Shape
+
+        win = self.make_window()
+        exported = Project(279.4, 215.9, (Shape("Rectangle", 40, 40),))
+        matched = mock.Mock(rows=[dict(sheet=1, frontPage=1, svg="sheet-1.svg")],
+                            layout={"sheet": "Letter", "portrait": False})
+        matched.mat_placement.return_value = "Load the print face-up."
+        matched.artwork.return_value = exported.artwork("Cut")
+        win.on_edit_template()
+        with mock.patch.object(gui.bundle, "load", return_value=matched), \
+             mock.patch.object(win, "measure_sheet"):
+            self.assertTrue(win.open_exported_bundle(Path("project.zip"), exported))
+        win.on_edit_template()
+        win.design.replace_document(Project(150, 150, (Shape("Rectangle", 40, 40),)))
+        win.send_from_design()
+        self.assertIsNone(win.pdf_bundle)
+        self.assertFalse(win.job.registration)
+        self.assertEqual((win.job.grid.sheet_w_mm, win.job.grid.sheet_h_mm), (150, 150))
+
+    def test_the_job_matches_the_window_after_a_change_made_during_a_cut(self):
+        from cutline.editor_model import Shape
+
+        win = self.make_window()
+        win.on_edit_template()
+        win.active_job, win._sending = win.job, True
+        win.lock_job_controls(True)
+        material = [c for c in win.palette_commands() if c.category == "Material"][7]
+        self.assertNotIn(win._text(win.r_preset), material.label)
+        material.callback()
+        win.design.commit((*win.design.project.shapes, Shape("Rectangle", 40, 40)), ())
+        win.send_from_design()
+        win.release_job()
+        self.assertEqual(win.job.settings.force, int(win.r_force.get_value()))
+        self.assertEqual(len(win.job.paths), len(win.imported.paths))
+        self.assertEqual(win.job.preset.name, win._text(win.r_preset))
 
     def test_a_job_without_steps_is_refused_without_claiming_the_window(self):
         win = self.make_window()
