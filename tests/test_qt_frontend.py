@@ -664,6 +664,37 @@ worker, = set(threading.enumerate()) - before
             run.call_args.args[0]()
             self.assertEqual(choices.call_args, mock.call(search=True))
 
+    def test_the_refresh_timer_reads_a_verified_cutter_again_only_on_a_held_link(self):
+        # LE has no held link: each read is a new session, and the window is busy, refusing to cut, while it lasts.
+        device = qt_gui.graphtec.device_by_name("Silhouette Cameo 4")
+
+        def answers(work, done):
+            done((device, "Silhouette Cameo 4 · ready", ()), None)
+
+        for endpoint, label, again in (
+                (("ble", "C0:00:00:00:00:01"), "CAMEO 5 ALPHA · Bluetooth LE · C0:00:00:00:00:01", False),
+                (("bluetooth", "AA:BB:CC:00:11:22"), "CAMEO 4-1234 · Bluetooth Classic · AA:BB:CC:00:11:22", True)):
+            with self.subTest(mode=endpoint[0]), \
+                 mock.patch.object(transport, "usb_endpoints", return_value=[]), \
+                 mock.patch.object(cutters, "unpaired", return_value=False):
+                window = qt_gui.Window()                                      # its own: the first cutter stays preferred
+                self.addCleanup(window.deleteLater)
+                window._wireless_done({}, None)
+                window._wireless_done({endpoint: label}, None)
+                with mock.patch.object(window.tasks, "run", side_effect=answers):
+                    window.detected.setCurrentIndex(window.detected.findData(endpoint))
+                self.assertEqual(window.verified_wireless, (*endpoint, None))
+                with mock.patch.object(window, "check_device") as check:
+                    window._wireless_done({endpoint: label}, None)          # the 30 s timer
+                self.assertEqual(check.call_count, 1 if again else 0)
+                with mock.patch.object(window, "check_device") as check:      # found again under another name: not a new choice
+                    window._wireless_done({endpoint: "Unknown Silhouette cutter" + label[label.index(" · "):]}, None)
+                self.assertEqual(check.call_count, 1 if again else 0)
+                window.verified_wireless = None                               # one that has not answered is read
+                with mock.patch.object(window, "check_device") as check:
+                    window._wireless_done({endpoint: label}, None)
+                self.assertEqual(check.call_count, 1)
+
     def test_choosing_a_cutter_reads_its_status_and_pairs_an_unpaired_one(self):
         # As in Studio: selecting a cutter reads it, and pairs one the search found.
         window = self.window
