@@ -129,7 +129,9 @@ or more shapes are selected it also shows **Weld**, **Subtract** and
 **Edit** has Undo and Redo, Select All (Ctrl+A), Deselect (Ctrl+Shift+A),
 **Select Same** (Line Color or Fill Color), Cut, Copy, Paste, Paste in Front
 (Ctrl+Shift+V), Duplicate (Ctrl+D) and Delete. The clipboard is shared between
-designs, so an outline can be copied from one design into another.
+designs, so an outline can be copied from one design into another. Objects from
+a design with layers bring any layer the other design lacks, with its material,
+overrides, and cut setting. A layer of the same name keeps its own settings.
 
 **Object** has:
 
@@ -309,7 +311,7 @@ been cut-tested; Cutline warns about them wherever the job is shown. Run
 
 **File → Library…** (Ctrl+L) keeps designs on this computer for reuse. Search
 by name, category or tag. **Insert** adds a design to the page and **Open**
-opens it in place of the current one. **Save Selection to Library…** keeps the
+opens it in a tab. **Save Selection to Library…** keeps the
 selected objects. Deleted designs go to the **Recycle Bin** until it is
 emptied. **Back Up…** saves the whole library as one archive and **Restore
 Backup…** adds the designs from one.
@@ -330,6 +332,13 @@ package, or artwork: SVG, DXF, Silhouette Studio `.studio3`, PDF, Ai, EPS,
 ROBO Master `.gsd`, StencilCraft `.stencilcraft`, or embroidery (PES, DST, EXP, JEF, XXX). **File → Import…** adds the same files to the
 open design. Files can also be dropped on the canvas. A PDF with several pages
 asks which page to use. **Open Recent** lists the last 10 designs.
+
+New and opened designs each get a tab above the canvas when two or more are open.
+Each tab has its own undo history, selection, view, and unsaved changes, which are
+marked with a dot. Change tabs with Ctrl+Tab and Ctrl+Shift+Tab, or Ctrl+Page Down
+and Ctrl+Page Up. **File → Close Design** (Ctrl+W) closes a tab. Closing a tab or
+the window asks about unsaved changes first. **Send** cuts the design in the open
+tab. If Send holds a job from another tab, go to Send from the design to cut.
 
 When Cutline imports an SVG it reports the scale it used. Check it: a file
 imported at the wrong scale looks right and cuts at the wrong size.
