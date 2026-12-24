@@ -2247,6 +2247,21 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertIsNone(win.matrix_copy, 'another file is not copied unasked')
         self.assertTrue(win.r_register.get_active())
 
+    def test_a_package_without_marks_stays_without_them_after_matrix_copy(self):
+        from cutline import twomf
+        win = self.make_window()
+        project = editor_model.Project(215.9, 279.4, (editor_model.Shape('Rectangle', 20, 20, 30, 40),))
+        win.set_artwork(project.artwork('Cut'), 'part.svg')
+        win.open_matrix_copy().apply_button.emit('clicked')
+        self.assertFalse(win.r_register.get_active())
+        material = win.job.preset
+        with tempfile.TemporaryDirectory() as folder:
+            package = Path(folder, 'unmarked.2mf')
+            twomf.write(package, None, [material], material.name, project)
+            win.open_any_path(package)
+        self.assertFalse(win.r_register.get_active(), 'nothing is printed to scan for')
+        self.assertFalse(win.job.registration)
+
     def test_open_recent_and_save_selection(self):
         win = self.make_window()
         win.on_edit_template()

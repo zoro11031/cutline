@@ -4198,6 +4198,7 @@ class Window(Adw.ApplicationWindow):
     def apply_project_page(self, project):
         self.r_mat.set_selected(list(graphtec.MAT_OPTIONS).index(project.mat))
         self.r_register.set_active(project.registration is not None)
+        self.copies_hid_marks = False   # the project says whether to scan, not the job before it
         self.r_separate.set_active(False)
         self.design_mark_shape = None
         if (marks := project.registration) is not None:

@@ -3921,6 +3921,22 @@ worker, = set(threading.enumerate()) - before
         self.assertIsNone(window.matrix_copy, "another file is not copied unasked")
         self.assertTrue(window.controls["registration"].isChecked())
 
+    def test_a_package_without_marks_stays_without_them_after_matrix_copy(self):
+        from cutline import twomf
+
+        window = self.window
+        project = editor_model.Project(215.9, 279.4, (editor_model.Shape("Rectangle", 20, 20, 30, 40),))
+        window.use_artwork(project.artwork("Cut"), "part.svg", kind=qt_gui.sources.CUT_FILE)
+        window.open_matrix_copy().apply_button.click()
+        self.assertFalse(window.controls["registration"].isChecked())
+        material = window.job.preset
+        with TemporaryDirectory() as folder:
+            package = Path(folder, "unmarked.2mf")
+            twomf.write(package, None, [material], material.name, project)
+            window.load_artwork(package)
+        self.assertFalse(window.controls["registration"].isChecked(), "nothing is printed to scan for")
+        self.assertFalse(window.job.registration)
+
     def test_every_send_palette_command_runs(self):
         window = self.window
         self.assertIsNone(window.pdf)
