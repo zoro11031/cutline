@@ -323,6 +323,19 @@ class TestEmptyDesignHandoff(unittest.TestCase):
         origin = editor_model.Project(279.4, 215.9, (editor_model.Shape("Line", 30, 30, 10, 0),))
         self.assertEqual(editor_model.send_handoff(blank, origin, None), ("empty", None))
 
+    def test_another_tabs_design_in_send_is_refused_even_when_the_two_are_equal(self):
+        from types import SimpleNamespace
+        from cutline import open_designs, send_sections
+
+        project = editor_model.Project(279.4, 215.9, (editor_model.Shape("Line", 30, 30, 10, 0),))
+        shown, other = open_designs.Document(project), open_designs.Document(project)
+        design = SimpleNamespace(document=shown, project=project)
+        for document, reason, verdict in ((other, send_sections.OTHER_DESIGN, "apply"), (shown, "", "keep")):
+            with self.subTest(reason=reason):
+                self.assertEqual(open_designs.pending_reason(design, project, document), reason)
+                self.assertEqual(open_designs.handoff(design, origin=project, origin_document=shown, sent=project,
+                                                      sent_document=document)[0], verdict)
+
 
 class TestWirelessVerification(unittest.TestCase):
     def test_refuses_bluetooth_until_this_target_answers(self):

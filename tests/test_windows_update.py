@@ -69,7 +69,7 @@ class UpdateHandoffTests(unittest.TestCase):
                 window = SimpleNamespace(busy=busy, active_job=active_job, update_setup=Path("Setup.exe"),
                                          design=Mock(exporting_stickers=False), message=Mock(),
                                          confirm=Mock(return_value=False))
-                window.design.may_replace.return_value = not keep_editing
+                window.design.may_close.return_value = not keep_editing
                 event = QCloseEvent()
                 with patch.object(qt_update, "launch") as launch:
                     qt_gui.Window.closeEvent(window, event)
