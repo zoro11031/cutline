@@ -560,6 +560,11 @@ def _corrupt_size(stream: bytes) -> bytes | None:
     return _rejoin(head, cmds)
 
 
+# Past the end of every sheet: longer than any cutter's longest cut. A shorter
+# shift can leave the moved cut on a long page, and the check then has nothing to catch.
+OUTSIDE_SHIFT_MM = 2 * max(device.length_mm for device in graphtec.DEVICES)
+
+
 def _corrupt_outside(stream: bytes) -> bytes | None:
     """Push one card right off the registered area.
 
@@ -572,7 +577,7 @@ def _corrupt_outside(stream: bytes) -> bytes | None:
     if span is None:
         return None
     start, end = span
-    shift = graphtec.su(500.0)
+    shift = graphtec.su(OUTSIDE_SHIFT_MM)
     for i in range(start, end):
         c = cmds[i]
         y, _, x = c[1:].partition(b",")
