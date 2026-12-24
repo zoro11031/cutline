@@ -1944,7 +1944,8 @@ def main(argv=None):
     tl.add_argument("--overlap", type=float, default=0.0, metavar="MM",
                     help="overlap between adjacent tiles in millimeters (default: 0)")
     tl.add_argument("--mark-arm", type=float, default=5.0, metavar="MM",
-                    help="registration corner-bracket arm length in millimeters (default: 5)")
+                    help="arm length in millimeters of the corner brackets, a guide for the eye that "
+                         "the cutter cannot register on (default: 5)")
     tl.set_defaults(func=cmd_tile)
 
     ma = sub.add_parser("materials",

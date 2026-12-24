@@ -432,6 +432,7 @@ class DesignWorkspace:
         self.clipboard = ()
         self.options_bar = self.tool_options_bar()
         self.commands.append(self.options_bar)
+        self.tile_options = None   # what Tile Design last saved with
         self.exporting_stickers = False
 
         self.canvas = DesignCanvas(self)
@@ -1932,6 +1933,7 @@ class DesignWorkspace:
         command(files, 'Library…', 'library', self.open_library, '<Control>l')
         command(files, 'Page Setup…', 'page-options', self.open_page_setup)
         command(files, 'Export Print & Cut…', 'export-stickers', self.export_stickers)
+        command(files, 'Tile Design…', 'tile-design', self.open_tiles)
         command(files, 'Export Studio3 File…', 'export-studio3', self.export_studio3)
         edit = Gio.Menu()
         command(edit, 'Undo', 'undo', lambda: self.change_history(self.history.undo), '<Control>z', canvas=True)
@@ -2128,6 +2130,7 @@ class DesignWorkspace:
             PaletteCommand('Import…', 'File', lambda: self.import_vector(None), 'Ctrl+I', 'svg dxf pdf studio3'),
             PaletteCommand('Library…', 'File', self.open_library, 'Ctrl+L', 'saved shapes'),
             PaletteCommand('Export Print & Cut…', 'File', self.export_stickers, '', 'pdf zip sticker'),
+            PaletteCommand('Tile Design…', 'File', self.open_tiles, '', 'split oversized large sheets poster banner'),
             PaletteCommand('Export Studio3 File…', 'File', self.export_studio3, '', 'silhouette'),
             PaletteCommand('Place Image…', 'Image', self.place_sticker, '', 'png jpg photo'),
             PaletteCommand('Trace and Bleed…', 'Image', self.trace_sticker, '', 'sticker outline'),
@@ -2490,35 +2493,99 @@ class DesignWorkspace:
                 self.show_message(str(error), level='warning')
                 return
             project, cutter = self.project, self.cutter.name
-            self.exporting_stickers = True
-            self.refresh_status()
-            self.status.set_text('Exporting Print & Cut…')
 
-            def done(message, result):
-                self.exporting_stickers = False
-                self.refresh_status()
-                opener = getattr(self.parent, 'open_exported_bundle', None)
-                if result is not None and callable(opener) and opener(result, project):
-                    message = f'Saved {result.name} and opened it in Send. Print at 100% scale before cutting.'
-                self.status.set_text(message)
-                return GLib.SOURCE_REMOVE
+            def message(result, opened):
+                return (f'Saved {result.name} and opened it in Send. Print at 100% scale before cutting.' if opened
+                        else f'Saved {result.name}. Open it in Send → Printed Sheet.')
 
-            def write():
-                message, result = 'Export failed.', None
-                try:
-                    result = sticker_print.export(target, project, cutter=cutter)
-                except (OSError, ValueError) as error:
-                    message, result = str(error), None
-                except Exception as error:
-                    message, result = f'Export failed: {error}', None
-                else:
-                    message = f'Saved {result.name}. Open it in Send → Printed Sheet.'
-                finally:
-                    GLib.idle_add(done, message, result)
-
-            threading.Thread(target=write, daemon=True).start()
+            self.run_print_export(project, lambda: sticker_print.export(target, project, cutter=cutter), message)
 
         self.file_dialog('Export Print & Cut', chosen, save_name='stickers.zip')
+
+    def run_print_export(self, project, write, message):
+        """Write a Print & Cut file in the background, open it in Send, and show message(path, opened)."""
+        self.exporting_stickers = True
+        self.refresh_status()
+
+        def done(result):
+            self.exporting_stickers = False
+            self.refresh_status()
+            opener = getattr(self.parent, 'open_exported_bundle', None)
+            return message(result, callable(opener) and opener(result, project))
+
+        def failed():
+            self.exporting_stickers = False
+            self.refresh_status()
+
+        self._save_in_background('Exporting Print & Cut…', write, done, failed)
+
+    def _save_in_background(self, busy, write, done, failed=lambda: None):
+        """Run write() off the main loop, then show done(result), or the error after failed()."""
+        self.status.set_text(busy)
+
+        def finish(result, error):
+            if error:
+                failed()
+                self.status.set_text(error)
+            else:
+                self.status.set_text(done(result))
+            return GLib.SOURCE_REMOVE
+
+        def work():
+            result, error = None, 'Export failed.'
+            try:
+                result, error = write(), None
+            except (OSError, ValueError) as reason:
+                error = str(reason) or error
+            except Exception as reason:
+                error = f'Export failed: {reason}'
+            finally:
+                GLib.idle_add(finish, result, error)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def open_tiles(self):
+        """Split the design across several sheets, with a preview."""
+        from .gtk_design_tiles import TileDialog
+        dialog = self.tile_dialog = TileDialog(self.parent, self.project, lambda plan: self.export_tiles(plan, dialog),
+                                               unit=self.unit, options=self.tile_options)
+        dialog.present()
+        return dialog
+
+    def export_tiles(self, plan, dialog):
+        """Ask where the sheets go, then save them. Canceling returns to the Tile Design window."""
+        from . import design_tiles
+        if self.exporting_stickers:
+            return
+        stem = design_tiles.file_stem(self.project_path.name if self.project_path else self.source_name)
+        cutter, count = self.cutter.name, len(plan.sheets)
+
+        def refused(error):
+            alert = Gtk.AlertDialog(message='Could not export', detail=str(error))
+            alert.show(dialog)
+
+        def bundle_chosen(path):
+            try:
+                target = sticker_print.destination(path)
+            except ValueError as error:
+                refused(error)
+                return
+            self.tile_options = plan.options
+            dialog.close()
+            self.run_print_export(plan.project, lambda: design_tiles.export_print_and_cut(target, plan, cutter=cutter),
+                                  lambda result, opened: design_tiles.exported_message(result.name, count, opened))
+
+        def folder_chosen(folder):
+            self.tile_options = plan.options
+            dialog.close()
+            self._save_in_background('Saving cut files…',
+                                     lambda: design_tiles.export_cut_files(folder, stem, plan, cutter=cutter),
+                                     lambda result: design_tiles.cut_files_message(result, count))
+
+        if plan.marks is not None:
+            self.file_dialog('Export Print & Cut', bundle_chosen, save_name=f'{stem}-tiles.zip', parent=dialog)
+        else:
+            self.folder_dialog('Save Cut Files', folder_chosen, parent=dialog)
 
     def replicate_panel(self, inspector):
         """Studio's Replicate, as in Qt: one method at a time, chosen at the top."""
@@ -5039,7 +5106,23 @@ class DesignWorkspace:
         alert.connect('response', respond)
         alert.present(self.parent)
 
-    def file_dialog(self, title, callback, *, filters=(), save_name=None):
+    def folder_dialog(self, title, callback, *, parent=None):
+        dialog = Gtk.FileDialog(title=title, initial_folder=Gio.File.new_for_path(str(config.save_folder())))
+
+        def finish(d, result):
+            try:
+                folder = d.select_folder_finish(result).get_path()
+            except GLib.Error:
+                return
+            if folder is None:
+                self.show_message('Choose a local folder.', level='warning')
+                return
+            config.remember_save_folder(Path(folder) / 'sheet')
+            callback(Path(folder))
+
+        dialog.select_folder(parent or self.parent, None, finish)
+
+    def file_dialog(self, title, callback, *, filters=(), save_name=None, parent=None):
         dialog = Gtk.FileDialog(title=title)
         if filters:
             file_filter = Gtk.FileFilter()
@@ -5070,7 +5153,7 @@ class DesignWorkspace:
             except (OSError, ValueError) as error:
                 self.show_message(str(error), level='warning')
 
-        (dialog.save if save_name else dialog.open)(self.parent, None, finish)
+        (dialog.save if save_name else dialog.open)(parent or self.parent, None, finish)
 
     def load_vector(self, path, opened, page=None):
         try:

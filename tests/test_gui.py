@@ -2,6 +2,7 @@
 from dataclasses import replace
 import os
 import tempfile
+import time
 from pathlib import Path
 import unittest
 import types
@@ -2059,6 +2060,79 @@ class TestDesignWorkspace(unittest.TestCase):
         dialog.assert_not_called()
         self.assertIn('Score', message.call_args.args[0])
 
+    def tile_poster(self):
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        design.history = editor_model.History(editor_model.Project(500, 400, (
+            editor_model.Shape('Rectangle', 20, 20, 440, 350, fill='#cfe3f5'),
+            editor_model.Shape('Ellipse', 60, 60, 200, 150))))
+        dialog = design.open_tiles()
+        self.addCleanup(dialog.destroy)
+        return win, design, dialog
+
+    @staticmethod
+    def run_until(done):
+        """Turn the main loop until done(), for at most 20 seconds."""
+        context, end = gui.GLib.MainContext.default(), time.monotonic() + 20
+        while not done() and time.monotonic() < end:
+            context.iteration(False)
+            time.sleep(0.002)
+
+    def test_tile_design_previews_and_opens_every_sheet_in_send(self):
+        import cairo
+        win, design, dialog = self.tile_poster()
+        self.assertTrue(dialog.registration.get_active(), 'a design that prints starts with marks')
+        count = len(dialog.plan.sheets)
+        self.assertEqual(dialog.show_names.get_n_items(), count + 1)
+
+        def drawn():
+            surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, 400, 300)
+            dialog.preview.draw(dialog.preview, cairo.Context(surface), 400, 300)
+            return bytes(surface.get_data())
+
+        whole = drawn()
+        dialog.show_sheet.set_selected(2)
+        self.assertNotEqual(drawn(), whole)
+        with tempfile.TemporaryDirectory() as folder:
+            target = Path(folder, 'poster.zip')
+            with mock.patch.object(design, 'file_dialog', side_effect=lambda _title, write, **_: write(target)):
+                dialog.export_button.emit('clicked')
+            self.run_until(lambda: not design.exporting_stickers)
+            self.assertIn(f'{count} sheets', design.status.get_text())
+            self.assertEqual(len(win.pdf_bundle.rows), count)
+            first = win.imported.paths
+            win.r_sheet_page.set_value(2)
+            self.assertEqual(win.imported.paths, win.pdf_bundle.artwork(win.pdf_bundle.rows[1]).paths)
+            self.assertNotEqual(win.imported.paths, first)
+            self.assertIn('row 1, column 2', win.sheet_row.get_subtitle())
+            win.on_edit_template()
+            win.send_from_design()
+            self.assertEqual(len(win.pdf_bundle.rows), count, 'going back to Send keeps the tiled file')
+            self.assertEqual(win.r_sheet_page.get_value(), 2)
+
+    def test_tile_design_settings_plan_again_and_save_cut_files(self):
+        _win, design, dialog = self.tile_poster()
+        before = len(dialog.plan.sheets)
+        dialog.size_box.set_selected(dialog.size_names.index('Cameo Pro 24 × 24 in'))
+        self.assertEqual((dialog.options.width, dialog.options.height), (609.6, 609.6))
+        self.assertLess(len(dialog.plan.sheets), before)
+        dialog.registration.set_active(False)
+        self.assertIsNone(dialog.plan.marks)
+        self.assertTrue(dialog.margin.get_sensitive())
+        dialog.width_box.set_value(60)
+        dialog.height_box.set_value(60)
+        dialog.overlap.set_value(50)   # all of the room on the sheet
+        self.assertIsNone(dialog.plan)
+        self.assertFalse(dialog.export_button.get_sensitive())
+        dialog.size_box.set_selected(0)
+        count = len(dialog.plan.sheets)
+        with tempfile.TemporaryDirectory() as folder:
+            with mock.patch.object(design, 'folder_dialog', side_effect=lambda _title, write, **_: write(Path(folder))):
+                dialog.export_button.emit('clicked')
+            self.run_until(lambda: 'Saving' not in design.status.get_text())
+            self.assertEqual(len(list(Path(folder).glob('*/*.scc-template'))), count)
+
     def test_open_recent_and_save_selection(self):
         win = self.make_window()
         win.on_edit_template()
@@ -3002,7 +3076,7 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertFalse(win.use_generated.get_sensitive())
         rows = [dict(sheet=n, frontPage=n, svg=f"sheet-{n}.svg") for n in (1, 2)]
         drawing = Project(279.4, 215.9, (Shape("Rectangle", 40, 40),)).artwork("Cut")
-        matched = mock.Mock(rows=rows, layout={"sheet": "Letter", "portrait": False})
+        matched = mock.Mock(rows=rows, first_cut=0, layout={"sheet": "Letter", "portrait": False})
         matched.mat_placement.return_value = "Load the print face-up."
         matched.artwork.side_effect = [drawing, gui.bundle.BundleError("Unreadable SVG"), drawing]
         with mock.patch.object(gui.bundle, "load", return_value=matched), \
@@ -4824,7 +4898,7 @@ class TestDesignWorkspace(unittest.TestCase):
 
         win = self.make_window()
         exported = Project(279.4, 215.9, (Shape("Rectangle", 40, 40),))
-        matched = mock.Mock(rows=[dict(sheet=1, frontPage=1, svg="sheet-1.svg")],
+        matched = mock.Mock(rows=[dict(sheet=1, frontPage=1, svg="sheet-1.svg")], first_cut=0,
                             layout={"sheet": "Letter", "portrait": False})
         matched.mat_placement.return_value = "Load the print face-up."
         matched.artwork.return_value = exported.artwork("Cut")

@@ -1925,7 +1925,7 @@ worker, = set(threading.enumerate()) - before
         window.show()
         rows = [dict(sheet=n, frontPage=n, svg=f"sheet-{n}.svg") for n in (1, 2)]
         project = editor_model.Project(279.4, 215.9, (editor_model.Shape("Rectangle", 40, 40),))
-        matched = mock.Mock(rows=rows, layout={"sheet": "Letter", "portrait": False})
+        matched = mock.Mock(rows=rows, first_cut=0, layout={"sheet": "Letter", "portrait": False})
         matched.mat_placement.return_value = "Load the print face-up."
         matched.artwork.side_effect = [project.artwork("Cut"), qt_gui.bundle.BundleError("Unreadable SVG"),
                                        project.artwork("Cut")]
@@ -3718,6 +3718,42 @@ worker, = set(threading.enumerate()) - before
         self.assertTrue(estimate)
         self.assertIn(estimate, window.summary.text())
 
+    def test_send_opens_a_tiled_file_at_its_first_sheet_with_cuts(self):
+        from cutline import design_tiles
+
+        # The rectangle prints on every sheet; the only cut is on the last one.
+        project = editor_model.Project(500, 400, (
+            editor_model.Shape("Rectangle", 20, 20, 440, 350, fill="#cfe3f5", action="None"),
+            editor_model.Shape("Ellipse", 420, 330, 30, 30)))
+        plan = design_tiles.plan(project, design_tiles.Options(215.9, 279.4))
+        cutting = [sheet.number for sheet in plan.sheets if sheet.paths]
+        self.assertGreater(cutting[0], 1)
+        window = self.window
+        with TemporaryDirectory() as folder, mock.patch.object(window, "measure_sheet"):
+            path = design_tiles.export_print_and_cut(Path(folder, "tiles.zip"), plan, cutter="Silhouette Cameo 4")
+            window.load_bundle(path)
+            self.assertEqual(window.sheet_page_number.value(), cutting[0])
+            self.assertEqual(len(window.artwork.paths), 1)
+            window.sheet_page_number.setValue(1)
+            self.assertIsNone(window.artwork)
+            self.assertIn("nothing to cut", window.sheet_result.text())
+
+    def test_going_back_to_send_keeps_a_tiled_file_of_a_design_that_only_cuts(self):
+        from cutline import design_tiles
+
+        window = self.window
+        window.open_design()
+        project = editor_model.Project(500, 400, (editor_model.Shape("Rectangle", 20, 20, 440, 350),))
+        window.design.replace_document(project)
+        plan = design_tiles.plan(project, design_tiles.Options(215.9, 279.4))
+        with TemporaryDirectory() as folder, mock.patch.object(window, "measure_sheet"):
+            path = design_tiles.export_print_and_cut(Path(folder, "tiles.zip"), plan, cutter="Silhouette Cameo 4")
+            self.assertTrue(window.open_exported_bundle(path, project))
+            window.open_design()
+            window.send_from_design()
+            self.assertIsNotNone(window.bundle)
+            self.assertEqual(len(window.bundle.rows), len(plan.sheets))
+
 
     def test_every_send_palette_command_runs(self):
         window = self.window
@@ -3813,7 +3849,7 @@ worker, = set(threading.enumerate()) - before
     def test_a_plain_design_after_a_print_and_cut_file_does_not_use_its_marks(self):
         window = self.window
         exported = editor_model.Project(279.4, 215.9, (editor_model.Shape("Rectangle", 40, 40),))
-        matched = mock.Mock(rows=[dict(sheet=1, frontPage=1, svg="sheet-1.svg")],
+        matched = mock.Mock(rows=[dict(sheet=1, frontPage=1, svg="sheet-1.svg")], first_cut=0,
                             layout={"sheet": "Letter", "portrait": False})
         matched.mat_placement.return_value = "Load the print face-up."
         matched.artwork.return_value = exported.artwork("Cut")
@@ -4980,6 +5016,72 @@ class TestQtDesignEditor(unittest.TestCase):
         self.assertEqual(again.current_preset().key, "recent:0")
         self.assertEqual(again.project().registration, made)
         self.assertEqual([page.layout for page in new_design.recent_pages()], ["default-portrait"])
+
+    def tile_poster(self):
+        return self.editor(editor_model.Project(500, 400, (
+            editor_model.Shape("Rectangle", 20, 20, 440, 350, fill="#cfe3f5"),
+            editor_model.Shape("Ellipse", 60, 60, 200, 150))))
+
+    def test_tile_design_previews_and_exports_every_sheet(self):
+        from cutline import bundle, qt_design
+
+        design = self.tile_poster()
+        design.export_tasks.run = lambda work, done: done(work(), None)
+        design.on_exported = mock.Mock(return_value=True)
+        dialog = design.open_tiles()
+        self.assertTrue(dialog.registration.isChecked(), "a design that prints starts with marks")
+        count = len(dialog.plan.sheets)
+        self.assertEqual(dialog.show_sheet.count(), count + 1)
+        whole = dialog.preview.grab().toImage()
+        dialog.show_sheet.setCurrentIndex(2)
+        self.assertNotEqual(dialog.preview.grab().toImage(), whole)
+        with TemporaryDirectory() as folder:
+            target = Path(folder, "poster.zip")
+            with mock.patch.object(qt_design.QFileDialog, "getSaveFileName", return_value=("", "")):
+                dialog.export_button.click()
+            self.assertTrue(dialog.isVisible(), "canceling returns to the window")
+            with mock.patch.object(qt_design.QFileDialog, "getSaveFileName", return_value=(str(target), "")):
+                dialog.export_button.click()
+            self.assertEqual(len(bundle.load(target).rows), count)
+        design.on_exported.assert_called_once_with(target, design.project)
+        self.assertIn(f"{count} sheets", design.status.text())
+
+    def test_tile_design_settings_plan_again_and_save_cut_files(self):
+        from cutline import qt_design
+
+        design = self.tile_poster()
+        design.export_tasks.run = lambda work, done: done(work(), None)
+        dialog = design.open_tiles()
+        before = len(dialog.plan.sheets)
+        dialog.size_box.setCurrentText("Cameo Pro 24 × 24 in")
+        self.assertEqual((dialog.options.width, dialog.options.height), (609.6, 609.6))
+        self.assertLess(len(dialog.plan.sheets), before)
+        dialog.registration.setChecked(False)
+        self.assertIsNone(dialog.plan.marks)
+        self.assertTrue(dialog.margin.isEnabled())
+        dialog.width_box.setValue(60)
+        dialog.height_box.setValue(60)
+        dialog.overlap.setValue(50)   # all of the room on the sheet
+        self.assertIsNone(dialog.plan)
+        self.assertFalse(dialog.export_button.isEnabled())
+        dialog.size_box.setCurrentText("Letter")
+        count = len(dialog.plan.sheets)
+        with TemporaryDirectory() as folder:
+            with mock.patch.object(qt_design.QFileDialog, "getExistingDirectory", return_value=folder):
+                dialog.export_button.click()
+            self.assertEqual(len(list(Path(folder).glob("*/*.scc-template"))), count)
+        self.assertFalse(design.open_tiles().options.registration, "the last settings are kept")
+
+    def test_tile_design_in_inches_keeps_the_exact_sheet(self):
+        from cutline.qt_design_tiles import TileDialog
+
+        design = self.tile_poster()
+        dialog = TileDialog(design.project, design, unit="in")
+        self.addCleanup(dialog.deleteLater)
+        dialog.size_box.setCurrentText("A4")
+        dialog.overlap.setValue(0.5)
+        self.assertEqual(sorted((dialog.options.width, dialog.options.height)), [210, 297])
+        self.assertAlmostEqual(dialog.options.overlap, 12.7)
 
     def test_new_design_starts_on_the_designs_mat(self):
         from cutline import qt_new_design
