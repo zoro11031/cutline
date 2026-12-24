@@ -4306,6 +4306,42 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertEqual([len(ring) for ring in design.project.shapes[0].contours], [4, 4])
         self.assertEqual(design.active_node(design.project.shapes[0]), 4)
 
+    def test_line_corners_ends_and_print_line_follow_the_selection(self):
+        import cairo
+        from cutline import sticker_print
+
+        win = self.make_window()
+        win.present()
+        win.on_edit_template(blank=True)
+        design = win.design
+        shapes = (editor_model.Shape('Line', 40, 60, 40, 0),
+                  editor_model.Shape('Rectangle', 40, 90, 60, 40, line_width_mm=2))
+        design.commit(shapes, (0,))
+        self.assertFalse(design.print_line.get_active())
+        design.line_cap.set_selected(2)
+        design.line_corner.set_selected(1)
+        design.print_line.set_active(True)
+        line = design.project.shapes[0]
+        self.assertEqual((line.line_cap, line.line_corner, line.print_line, line.line_width_mm),
+                         ('round', 'round', True, editor_model.PRINTED_LINE_MM))
+        self.assertEqual(design.project.shapes[1], shapes[1])
+        self.assertAlmostEqual(design.line_width.get_value(), editor_model.PRINTED_LINE_MM)
+        design.set_selection((0, 1))
+        self.assertEqual((design.line_cap.get_selected(), design.print_line.get_active()),
+                         (gui.Gtk.INVALID_LIST_POSITION, False))
+        # The canvas covers what the sheet prints.
+        for cap in editor_model.LINE_CAPS:
+            shape = replace(line, line_cap=cap, line_width_mm=4)
+            surface = cairo.ImageSurface(cairo.FORMAT_A8, 1200, 1200)
+            cr = cairo.Context(surface)
+            cr.scale(10, 10)
+            design.canvas.draw_shape(cr, shape, None, 10)
+            surface.flush()
+            drawn = sum(bytes(surface.get_data())) / 255 / 100
+            pixels, _, _, scale = sticker_print.stamp_line(shape)
+            printed = sum(k * n for k, n in enumerate(pixels.getchannel('A').histogram())) / 255 / scale ** 2
+            self.assertAlmostEqual(drawn, printed, delta=0.02 * printed)
+
     def test_pointer_point_edit_moves_a_handle_and_inserts_one_undoable_node(self):
         from cutline import path_edit
 
