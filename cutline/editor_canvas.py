@@ -10,7 +10,7 @@ import cairo
 from gi.repository import Adw, Gdk, Gtk
 
 from . import canvas_hud, editor_model, path_edit, perforation, sticker_print, sticker_trace
-from .design_tools import (DRAWING_TOOLS, HANDLE_ROTATE_MODES, HANDLE_SCALE_MODES, PREVIEW_COLOR, TRANSFORM_MODES, TURN_RIGHT, grid_lines, radius_handle, ruler_scale,
+from .design_tools import (DRAWING_TOOLS, HANDLE_ROTATE_MODES, HANDLE_SCALE_MODES, PREVIEW_COLOR, TRANSFORM_MODES, TURN_RIGHT, UNSENT_OUTLINE_COLOR, grid_lines, radius_handle, ruler_scale,
                            rotation_handle, zoom_percent)
 
 
@@ -352,7 +352,7 @@ class DesignCanvas(Gtk.DrawingArea):
             if editor_model.shown(project, shape):
                 if shape.shadow:
                     self.draw_shadow(cr, shape)
-                self.draw_shape(cr, shape, i in indices and colors[i], scale)
+                self.draw_shape(cr, shape, i in indices and colors[i], scale, dragging=editor.drag is not None)
         preview = editor.preview() if hasattr(editor, 'preview') else ()
         if preview:
             cr.save()
@@ -846,7 +846,7 @@ class DesignCanvas(Gtk.DrawingArea):
         cr.restore()
 
     @staticmethod
-    def draw_shape(cr, shape, selected, scale):
+    def draw_shape(cr, shape, selected, scale, dragging=False):
         """`selected` is the color a selected shape is outlined in (its layer's), or falsy."""
         if shape.sticker:
             image = _sticker_surface(shape.sticker.png_bytes())
@@ -872,12 +872,31 @@ class DesignCanvas(Gtk.DrawingArea):
             cr.set_source(fill_source(shape))
             cr.fill_preserve()
             cr.restore()
+        outline = cr.copy_path()
+        cr.new_path()
         color = _rgb(selected or shape.stroke or {1: '#b2323a', 2: '#244b9a'}.get(shape.holder, '#384552'))
         cr.set_source_rgb(*color)
         line_width = shape.line_width_mm or (2 if selected else 1.25) / scale
         cr.set_line_width(line_width)
         dashes = perforation.pattern(shape.line_style)
-        if dashes:
+        if shape.sketch:
+            try:
+                sketched = editor_model.sketch_lines(shape, wait=not dragging) or ()
+            except ValueError:      # too dense: Send says so
+                sketched = ()
+            for path in sketched:
+                cr.move_to(*path.points[0])
+                cr.line_to(*path.points[1])
+            if shape.action == 'Score':
+                cr.set_dash([3 * line_width, 2 * line_width])
+            cr.stroke()
+            cr.set_dash([])
+        cr.append_path(outline)
+        if not editor_model.outline_cut(shape) and not selected:
+            cr.set_source_rgb(*_rgb(UNSENT_OUTLINE_COLOR))
+            cr.set_line_width(1 / scale)
+            cr.set_dash([4 / scale, 3 / scale])
+        elif dashes:
             cr.set_dash(list(dashes))   # millimeters, as cut
         elif shape.action == 'Score':
             cr.set_dash([3 * line_width, 2 * line_width])

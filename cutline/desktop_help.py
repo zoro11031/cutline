@@ -151,6 +151,8 @@ DESIGN_HELP = {
     "object_layer": "The layer the selected objects are on. Its material and settings decide how they cut.",
     "rotate_objects": "Rotate objects with the page when orientation changes: "
                       "clockwise into landscape, counterclockwise into portrait.",
+    "sketch_fill": "Fill closed shapes with lines, cut or drawn with the object's action, layer and tool.",
+    "sketch_outline": "Cut or draw the outline as well as the lines inside it.",
 }
 
 # The Tool Path view of the sheet preview: the same words in both frontends.
@@ -583,6 +585,16 @@ GLOSSARY = (
                 ("End color", "Sets the color a gradient ends at."),
                 ("Angle", "Sets the direction of a gradient, in degrees."),
                 ("Tile width", "Sets the width of one tile of a pattern fill."),
+            )),
+            ("Sketch fill", (
+                ("Sketch fill", "Fills a closed shape with lines the tool follows, such as a pen drawing in a "
+                                "letter. The lines use the object's action, layer and tool holder. A blade cuts "
+                                "them, so choose a pen in Send to draw them. To cut the outline and draw the "
+                                "lines, use Detach Lines and give each object its own tool."),
+                ("Pattern", "Sets lines in one direction, or Crosshatch for lines in two."),
+                ("Line spacing", "Sets the distance between the lines."),
+                ("Line angle", "Sets the direction of the lines, in degrees."),
+                ("Include outline", DESIGN_HELP["sketch_outline"]),
             )),
             ("Shadow", (
                 ("Shadow", "Adds a copy of the object in one color, offset and printed under it. A shadow is "

@@ -1960,6 +1960,9 @@ def _not_written(project, margin):
     shadows = sum(1 for shape in project.shapes if shape.shadow)
     if shadows:
         notes.append(f"{_plural(shadows, 'shadow')} not saved. StencilCraft has no shadows.")
+    sketches = sum(1 for shape in project.shapes if shape.sketch)
+    if sketches:
+        notes.append(f"{_plural(sketches, 'sketch fill')} not saved. Only the outlines are.")
     if project.mat != "auto":
         notes.append("The cutting mat is not saved. StencilCraft has no mat setting.")
     return notes

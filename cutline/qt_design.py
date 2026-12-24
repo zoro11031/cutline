@@ -23,12 +23,12 @@ from . import (canvas_hud, config, design_text, design_tools, editor_model as mo
                sticker_print, sticker_trace, twomf)
 from .desktop_help import CONTROL_HELP, DESIGN_HELP, LAYER_HELP
 from .design_tools import (ALIGNMENT_ROWS, CLICK_PATH_TOOLS, COMMAND_ICONS, DRAWING_TOOLS, OBJECT_ICONS, PREVIEW_COLOR,
-                           IMAGE_EFFECTS, TRANSFORM_FIELDS, TRANSFORM_ICONS, TURN_RIGHT, WORKSPACE_KEYS, WORKSPACE_TOOLS, contextual_hint,
+                           UNSENT_OUTLINE_COLOR, IMAGE_EFFECTS, TRANSFORM_FIELDS, TRANSFORM_ICONS, TURN_RIGHT, WORKSPACE_KEYS, WORKSPACE_TOOLS, contextual_hint,
                            grid_lines, guide_at, place_guide, radius_at, radius_handle, rotation_handle, ruler_scale,
                            scale_from_corner, segment_measurement, stretch_factor)
 from .qt_canvas import (SheetView, ZoomControls, draw_contours, draw_feed_arrow, draw_guides, draw_marks, draw_paper,
                         draw_path, pen, rect)
-from . import qt_regmarks, qt_stencilcraft
+from . import qt_regmarks, qt_stencilcraft, sketch
 from . import warp
 from .qt_controls import (ColorSwatch, DesignIconButton, DockPanel, Inspector, OriginGrid, Tasks, ToggleSwitch,
                           ToolStrip, UI_TOKENS, accent_color, align_form_labels, bar, button, design_divider, design_icon,
@@ -1027,6 +1027,18 @@ class Canvas(SheetView):
                      else shape.stroke or {1: "#b2323a", 2: "#244b9a"}.get(shape.holder, "#313945"))
             fill = fill_brush(shape) if shape.closed and (shape.fill or shape.pattern) else Qt.BrushStyle.NoBrush
             line = pen(color, shape.line_width_mm, dashed=shape.action == "Score")
+            if shape.sketch:
+                try:
+                    sketched = model.sketch_lines(shape, wait=self.edit is None)
+                except ValueError:      # too dense: Send says so
+                    sketched = ()
+                if fill != Qt.BrushStyle.NoBrush:
+                    draw_contours(scene, shape.paths(), QPen(Qt.PenStyle.NoPen), fill)
+                    fill = Qt.BrushStyle.NoBrush
+                draw_contours(scene, sketched or (), line)
+                if not model.outline_cut(shape) and not selected:
+                    draw_contours(scene, shape.paths(), pen(UNSENT_OUTLINE_COLOR, dashed=True))
+                    continue
             if perforation.pattern(shape.line_style):
                 # Draw the dashes that are cut, not a screen dash pattern.
                 if fill != Qt.BrushStyle.NoBrush:
@@ -2973,6 +2985,16 @@ class Design(QWidget):
         fill.addRow(self.pattern_button)
         self.pattern_width = fill.number("Tile width (mm)", 20, 1, 500, 1, 1, self.change_pattern_width)
         # One tick box; its settings appear only while it is on.
+        sketched = panel.form()
+        self.sketch_form = sketched
+        self.sketch_check = sketched.check("Sketch fill", changed=self.change_sketch)
+        self.sketch_check.setToolTip(DESIGN_HELP["sketch_fill"])
+        self.sketch_pattern = sketched.choice("Pattern", sketch.PATTERNS, changed=self.change_sketch)
+        self.sketch_spacing = sketched.number("Line spacing (mm)", sketch.DEFAULT[0], *sketch.SPACING_MM, 0.5, 2,
+                                              self.change_sketch)
+        self.sketch_angle = sketched.number("Line angle (°)", sketch.DEFAULT[1], -360, 360, 15, 0, self.change_sketch)
+        self.sketch_outline = sketched.check("Include outline", True, changed=self.change_sketch)
+        self.sketch_outline.setToolTip(DESIGN_HELP["sketch_outline"])
         shadow = panel.form()
         self.shadow_form = shadow
         self.shadow_check = shadow.check("Shadow", changed=self.change_shadow)
@@ -3032,6 +3054,24 @@ class Design(QWidget):
         self.commit_shapes(tuple(replace(shape, pattern=(shape.pattern[0], round(self.pattern_width.value(), 1)))
                                  if index in selection and shape.pattern else shape
                                  for index, shape in enumerate(self.project.shapes)), selection)
+
+    def change_sketch(self):
+        if self.loading:
+            return
+        selection = self.selection()
+        if not selection or self.refuse_locked(selection):
+            self.refresh_selection()
+            return
+        value = (round(self.sketch_spacing.value(), 2), int(self.sketch_angle.value()),
+                 bool(self.sketch_pattern.currentData()),
+                 self.sketch_outline.isChecked()) if self.sketch_check.isChecked() else ()
+        try:
+            shapes = model.set_sketch(self.project.shapes, selection, value)
+        except ValueError as error:
+            self.refresh_selection()
+            self.message(str(error), level="warning")
+            return
+        self.commit_shapes(shapes, selection)
 
     def change_shadow(self):
         if self.loading:
@@ -4957,6 +4997,16 @@ class Design(QWidget):
         for widget, shown in ((self.gradient_end, kind == "gradient"), (self.gradient_angle, kind == "gradient"),
                               (self.pattern_button, kind == "pattern"), (self.pattern_width, kind == "pattern")):
             self.fill_form.setRowVisible(widget, shown)
+        sketched = model.selected_sketch(shapes, indices)
+        self.sketch_check.setChecked(bool(sketched))
+        self.sketch_check.setEnabled(any(model.sketchable(shapes[i]) for i in indices))
+        spacing, angle, cross, outline = sketched or sketch.DEFAULT
+        self.sketch_spacing.setValue(spacing)
+        self.sketch_angle.setValue(angle)
+        self.sketch_pattern.setCurrentIndex(self.sketch_pattern.findData(cross))
+        self.sketch_outline.setChecked(outline)
+        for widget in (self.sketch_pattern, self.sketch_spacing, self.sketch_angle, self.sketch_outline.parentWidget()):
+            self.sketch_form.setRowVisible(widget, bool(sketched))
         shadow = shape.shadow if shape else ()
         self.shadow_check.setChecked(bool(shadow))
         x, y, color, opacity = shadow or model.SHADOW_DEFAULT
@@ -5351,7 +5401,7 @@ class Design(QWidget):
             self.message("Select target shapes, then click source shape.")
             return
         shape = self.project.shapes[source]
-        self.change_selected(action=shape.action, stroke=shape.stroke, fill=shape.fill, line_style=shape.line_style,
+        self.change_selected(action=shape.action, stroke=shape.stroke, fill=shape.fill, line_style=shape.line_style, sketch=shape.sketch,
                              line_width_mm=shape.line_width_mm, holder=shape.holder)
 
     def knife(self, start, end):

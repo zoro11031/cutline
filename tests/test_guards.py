@@ -920,6 +920,8 @@ class TestStencilCraftSaveNotes(unittest.TestCase):
                 (dict(shapes=(editor_model.Shape("Rectangle", 10, 10, 20, 20, line_style="dashed"),)), "line style"),
                 (dict(shapes=(editor_model.Shape("Rectangle", 10, 10, 20, 20, shadow=(1.0, 1.0, "#000000", 50)),)),
                  "shadow"),
+                (dict(shapes=(editor_model.Shape("Rectangle", 10, 10, 20, 20, sketch=(2.0, 45, False, True)),)),
+                 "sketch fill"),
                 (dict(mat=next(iter(graphtec.MATS))), "cutting mat")):
             with self.subTest(phrase):
                 notes = self.notes(dataclasses.replace(plain, **change))
@@ -931,6 +933,33 @@ class TestStencilCraftSaveNotes(unittest.TestCase):
         fails when a note is given for a design StencilCraft can hold."""
         box = editor_model.Shape("Rectangle", 10, 10, 20, 20, stroke="#ff0000", line_width_mm=0.5)
         self.assertEqual(self.notes(editor_model.Project(200, 200, (box,), layers=(editor_model.Layer("A"),))), [])
+
+
+class TestSketchFillDensity(unittest.TestCase):
+    """A sketch fill with too many lines is refused before it is worked out (sketch._work)."""
+
+    def setUp(self):
+        from cutline import sketch
+        sketch._cache.clear()   # lines already worked out are not refused
+
+    def shape(self, spacing):
+        return editor_model.Shape("Ellipse", 10, 10, 190, 190, sketch=(spacing, 45, True, True))
+
+    def test_too_many_lines_are_refused(self):
+        from cutline import sketch
+        with mock.patch.object(sketch, "MAX_WORK", 20_000):
+            dense = self.shape(0.2)
+            with self.assertRaisesRegex(ValueError, "Increase its line spacing"):
+                editor_model.set_sketch((dataclasses.replace(dense, sketch=()),), (0,), dense.sketch)
+            project = editor_model.Project(215.9, 279.4, (dense,))
+            verdict, reason = editor_model.send_handoff(project, None, None)
+            self.assertEqual(verdict, "invalid")
+            self.assertIn("Increase its line spacing", reason)
+
+    def test_an_ordinary_sketch_is_not(self):
+        project = editor_model.Project(215.9, 279.4, (self.shape(10.0),))
+        self.assertEqual(editor_model.send_handoff(project, None, None), ("apply", "Cut"))
+        self.assertGreater(len(project.artwork().paths), 20)
 
 
 class TestUnopenableProjectGuard(unittest.TestCase):

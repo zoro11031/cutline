@@ -757,6 +757,7 @@ PREVIEW_LABEL = "Show preview"
 WARP_HINT = "Warped text becomes a path and can no longer be retyped."
 # The dashed outline of an operation's result before it is applied: the accent.
 PREVIEW_COLOR = "#4c64ad"
+UNSENT_OUTLINE_COLOR = "#9aa3ab"     # an outline left out of the job: a sketch fill without one
 PATH_OPERATION_HINT = "Select two or more shapes to combine them."
 # The path operations that work on one selected shape; the rest need two.
 SINGLE_SHAPE_OPERATIONS = ("Release Compound Path", "Detach Lines")

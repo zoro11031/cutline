@@ -17,7 +17,7 @@ from .design_tools import (ALIGNMENT_ROWS, CLICK_PATH_TOOLS, COMMAND_ICONS, DRAW
                            contextual_hint, radius_at, radius_handle, rotation_handle, scale_from_corner,
                            segment_measurement, stretch_factor)
 from .desktop_help import CONTROL_HELP, DESIGN_HELP, GLOSSARY_TITLE, LAYER_HELP
-from . import gtk_regmarks, gtk_stencilcraft
+from . import gtk_regmarks, gtk_stencilcraft, sketch
 from . import warp
 from .editor_canvas import DesignCanvas, draw_strokes
 from .editor_model import (ACTIONS, ALIGNMENTS,
@@ -2930,6 +2930,26 @@ class DesignWorkspace:
         self.pattern_button = self.button(inspector, 'Choose Pattern Image…', lambda *_: self.choose_pattern())
         self.pattern_width = self.spin(inspector, 'Tile width (mm)', 1, 500, 20, step=1, digits=1)
         self.pattern_width.connect('value-changed', lambda *_: self.change_pattern_width())
+        # One tick box; its settings appear only while it is on.
+        self.sketch_check = Gtk.CheckButton(label='Sketch fill', margin_top=6)
+        self.sketch_check.set_tooltip_text(DESIGN_HELP['sketch_fill'])
+        self.sketch_check.connect('toggled', lambda *_: self.change_sketch())
+        inspector.append(self.sketch_check)
+        self.sketch_pattern_row = Gtk.Box(spacing=6)
+        self.sketch_pattern_row.append(Gtk.Label(label='Pattern', xalign=0, hexpand=True))
+        self.sketch_pattern = Gtk.DropDown.new_from_strings(list(sketch.PATTERNS.values()))
+        self.sketch_pattern.update_property([Gtk.AccessibleProperty.LABEL], ['Sketch fill pattern'])
+        self.sketch_pattern.connect('notify::selected', lambda *_: self.change_sketch())
+        self.sketch_pattern_row.append(self.sketch_pattern)
+        inspector.append(self.sketch_pattern_row)
+        self.sketch_spacing = self.spin(inspector, 'Line spacing (mm)', *sketch.SPACING_MM, sketch.DEFAULT[0], step=0.5)
+        self.sketch_angle = self.spin(inspector, 'Line angle (°)', -360, 360, sketch.DEFAULT[1], step=15, digits=0)
+        for spin in (self.sketch_spacing, self.sketch_angle):
+            spin.connect('value-changed', lambda *_: self.change_sketch())
+        self.sketch_outline = Gtk.CheckButton(label='Include outline', active=True)
+        self.sketch_outline.set_tooltip_text(DESIGN_HELP['sketch_outline'])
+        self.sketch_outline.connect('toggled', lambda *_: self.change_sketch())
+        inspector.append(self.sketch_outline)
         self.heading(inspector, 'Line Style')
         self.line_style = Gtk.DropDown.new_from_strings(list(editor_model.LINE_STYLES.values()))
         self.line_style.set_tooltip_text('Cuts as separate dashes.')
@@ -3017,6 +3037,25 @@ class DesignWorkspace:
         width = round(self.pattern_width.get_value(), 1)
         self.commit(tuple(replace(shape, pattern=(shape.pattern[0], width)) if i in indices and shape.pattern
                           else shape for i, shape in enumerate(self.project.shapes)), indices)
+
+    def change_sketch(self):
+        if self.loading:
+            return
+        indices = self.selected_indices()
+        if not indices or self.refuse_locked(indices):
+            self.select_shape()
+            return
+        value = (round(self.sketch_spacing.get_value(), 2), int(self.sketch_angle.get_value()),
+                 tuple(sketch.PATTERNS)[self.sketch_pattern.get_selected()],
+                 self.sketch_outline.get_active()) if self.sketch_check.get_active() else ()
+        try:
+            shapes = editor_model.set_sketch(self.project.shapes, indices, value)
+        except ValueError as error:
+            self.select_shape()
+            self.show_message(str(error), level='warning')
+            return
+        if shapes != self.project.shapes:
+            self.commit(shapes, indices)
 
     def change_shadow(self):
         if self.loading:
@@ -3693,6 +3732,17 @@ class DesignWorkspace:
         self.gradient_angle.get_parent().set_visible(kind == 'gradient')
         self.pattern_button.set_visible(kind == 'pattern')
         self.pattern_width.get_parent().set_visible(kind == 'pattern')
+        sketched = editor_model.selected_sketch(shapes, indices)
+        self.sketch_check.set_active(bool(sketched))
+        self.sketch_check.set_sensitive(any(editor_model.sketchable(shapes[i]) for i in indices))
+        spacing, angle, cross, outline = sketched or sketch.DEFAULT
+        self.sketch_spacing.set_value(spacing)
+        self.sketch_angle.set_value(angle)
+        self.sketch_pattern.set_selected(tuple(sketch.PATTERNS).index(cross))
+        self.sketch_outline.set_active(outline)
+        for row in (self.sketch_pattern_row, self.sketch_spacing.get_parent(), self.sketch_angle.get_parent(),
+                    self.sketch_outline):
+            row.set_visible(bool(sketched))
         shadow = obj.shadow if obj else ()
         self.shadow_check.set_active(bool(shadow))
         x, y, color, opacity = shadow or editor_model.SHADOW_DEFAULT
@@ -4074,7 +4124,7 @@ class DesignWorkspace:
         shape = self.project.shapes[source]
         self.change_properties(action=shape.action, stroke=shape.stroke, fill=shape.fill,
                                line_style=shape.line_style, line_width_mm=shape.line_width_mm,
-                               holder=shape.holder)
+                               holder=shape.holder, sketch=shape.sketch)
 
     def knife_slice(self, start, end):
         shapes = self.project.shapes
