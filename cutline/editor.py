@@ -9,7 +9,7 @@ import threading
 import cairo
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango
 
-from . import config, design_text, design_tools, editor_model, geometry, graphtec, importer, linux_usb, new_design, path_edit, pixscan, presets, regmarks, sticker_assets, sticker_print, sticker_trace, transforms, twomf
+from . import config, design_text, design_tools, editor_model, geometry, graphtec, importer, linux_usb, new_design, path_edit, pixscan, presets, regmarks, sources, sticker_assets, sticker_print, sticker_trace, transforms, twomf
 from .design_tools import (ALIGNMENT_ROWS, CLICK_PATH_TOOLS, COMMAND_ICONS, DRAWING_TOOLS, OBJECT_ICONS,
                            PANEL_ICONS, PANEL_ORDER, GTK_TOOL_GROUPS as TOOL_GROUPS, GTK_TOOL_KEYS as TOOL_KEYS,
                            GTK_TOOL_NAMES as TOOL_NAMES, GTK_TOOLS as TOOLS, TRANSFORM_FIELDS, TRANSFORM_ICONS,
@@ -1140,13 +1140,14 @@ class DesignWorkspace:
         color_row.append(self.layer_color)
         grid.attach(Gtk.Label(label='Color', xalign=0), 0, 1, 1, 1)
         grid.attach(color_row, 1, 1, 1, 1)
+        self.picking_layer_option = False
         self.layer_materials = ('',)
         self.layer_material_names = Gtk.StringList.new(['Current Send settings'])
         self.layer_material = Gtk.DropDown(model=self.layer_material_names, hexpand=True)
         self.layer_material.set_tooltip_text('The material this layer cuts with')
         self.layer_material.update_property([Gtk.AccessibleProperty.LABEL], ['Layer material'])
-        self.layer_material.connect('notify::selected', lambda drop, _p: self.edit_layer(
-            material=self.layer_materials[drop.get_selected()]) if 0 <= drop.get_selected() < len(self.layer_materials) else None)
+        self.layer_material.connect('notify::selected', lambda drop, _p: self.pick_layer_option(
+            'material', self.layer_materials, drop.get_selected()))
         grid.attach(Gtk.Label(label='Material', xalign=0), 0, 2, 1, 1)
         grid.attach(self.layer_material, 1, 2, 1, 1)
         self.layer_holders = (None, 1, 2) if self.cutter.two_tools else (None, 1)
@@ -1154,8 +1155,8 @@ class DesignWorkspace:
             ('From material', '1', '2') if self.cutter.two_tools else ('From material', '1'))
         self.layer_holder.set_hexpand(True)
         self.layer_holder.update_property([Gtk.AccessibleProperty.LABEL], ['Layer tool holder'])
-        self.layer_holder.connect('notify::selected', lambda drop, _p: self.edit_layer(
-            holder=self.layer_holders[drop.get_selected()]) if 0 <= drop.get_selected() < len(self.layer_holders) else None)
+        self.layer_holder.connect('notify::selected', lambda drop, _p: self.pick_layer_option(
+            'holder', self.layer_holders, drop.get_selected()))
         grid.attach(Gtk.Label(label='Tool Holder', xalign=0), 0, 3, 1, 1)
         grid.attach(self.layer_holder, 1, 3, 1, 1)
         details.append(grid)
@@ -1303,7 +1304,19 @@ class DesignWorkspace:
         self.set_current_layer(layer)
         self.refresh_objects(selected)
 
+    def pick_layer_option(self, field, choices, index):
+        """Apply a choice from the material or tool holder drop-down."""
+        if not 0 <= index < len(choices):
+            return
+        previous, self.picking_layer_option = self.picking_layer_option, True
+        try:
+            self.edit_layer(**{field: choices[index]})
+        finally:
+            self.picking_layer_option = previous
+
     def refresh_layer_materials(self):
+        if self.picking_layer_option:
+            return   # GTK crashes when a drop-down's list is replaced while it reports a choice
         names = sorted(presets.all_presets(self.cutter.name),
                        key=lambda name: (name != presets.STARTING_NAME, name.lower()))
         wanted_materials = ('', *names)
@@ -2084,7 +2097,7 @@ class DesignWorkspace:
             PaletteCommand('Open Grid and Guides', 'Panel', lambda: self.open_panel('grid'), '', 'snap rulers'),
             PaletteCommand('Review in Send', 'Workspace', lambda: self.send_workspace.emit('clicked'), 'Ctrl+F2', 'cut send'),
             PaletteCommand('New Design', 'File', lambda: self.new_project(None), 'Ctrl+N', 'blank'),
-            PaletteCommand('Open…', 'File', lambda: self.open(None), 'Ctrl+O', 'load project'),
+            PaletteCommand('Open…', 'File', lambda: self.open_project(None), 'Ctrl+O', 'load project'),
             PaletteCommand('Save', 'File', lambda: self.save(None), 'Ctrl+S', 'write'),
             PaletteCommand('Import…', 'File', lambda: self.import_vector(None), 'Ctrl+I', 'svg dxf pdf studio3'),
             PaletteCommand('Library…', 'File', self.open_library, 'Ctrl+L', 'saved shapes'),
@@ -2432,7 +2445,7 @@ class DesignWorkspace:
                 return
             self.show_message(' '.join((f'Saved {path.name}.', *notes)))
 
-        stem = self.project_path.stem if self.project_path else (self.source_name or 'design').rsplit('.', 1)[0]
+        stem = self.project_path.stem if self.project_path else self.source_stem()
         self.file_dialog('Export Studio3 File', chosen, filters=('*.studio3',), save_name=f'{stem}.studio3')
 
     def export_stickers(self):
@@ -2949,6 +2962,7 @@ class DesignWorkspace:
                                                          int(self.gradient_angle.get_value())), pattern=())
         else:
             self.choose_pattern()
+            self.select_shape()   # until an image is chosen, the fill is what it was
 
     def change_gradient(self):
         if self.loading or self.fill_kinds[self.fill_kind.get_selected()] != 'gradient':
@@ -3209,6 +3223,16 @@ class DesignWorkspace:
         updated = tuple(replace(shape, locked=locked) if i in targets else shape for i, shape in enumerate(shapes))
         self.commit(updated, self.selected_indices())
 
+    def edit_inline_name(self, label, index, row, own):
+        """The row reads name · layer · tool; only the name is edited."""
+        if label.get_editing():
+            label.set_text(own)
+            label.select_region(0, -1)
+        elif label.get_text() in (row, own):   # canceled, or left as it was
+            label.set_text(row)
+        else:
+            self.commit_inline_name(index, label.get_text())
+
     def commit_inline_name(self, index, text):
         if self.loading or index >= len(self.project.shapes):
             return
@@ -3226,6 +3250,7 @@ class DesignWorkspace:
         self.commit(shapes[:index] + (replace(shape, name=cleaned),) + shapes[index + 1:], (index,))
 
     def refresh_objects(self, selection=()):
+        self.drop_drag()   # an edit made during a drag, as by a shortcut: its draft and indices are out of date
         self.loading = True
         self.refresh_page()
         self.loading = True
@@ -3320,8 +3345,8 @@ class DesignWorkspace:
             name_label.update_property([Gtk.AccessibleProperty.LABEL], [name + layer_note])
             if layer_note:
                 name_label.add_css_class('dim-label')
-            name_label.connect('notify::editing', lambda lbl, _p, index=i:
-                               (not lbl.get_editing()) and self.commit_inline_name(index, lbl.get_text()))
+            name_label.connect('notify::editing', lambda lbl, _p, index=i, row=name, own=display:
+                               self.edit_inline_name(lbl, index, row, own))
             box.append(name_label)
             source = Gtk.DragSource(actions=Gdk.DragAction.MOVE)
             source.connect('prepare', lambda _src, _x, _y, index=i:
@@ -3432,8 +3457,12 @@ class DesignWorkspace:
     def refresh_status(self):
         p = self.project
         action = editor_model.send_action(p.shapes)
-        count = len(p.artwork(action).paths) if action else 0
-        self.status.set_text(editor_model.document_summary(p, count, len(self.selected_indices()), unit=self.unit))
+        count, problem = 0, ''
+        try:
+            count = len(p.artwork(action).paths) if action else 0
+        except ValueError as error:   # paths Cut Edge cannot weld; Send refuses them with the same reason
+            problem = str(error)
+        self.status.set_text(problem or editor_model.document_summary(p, count, len(self.selected_indices()), unit=self.unit))
         name = self.project_path.name if self.project_path else self.source_name or "Untitled"
         self.document_title.update_property([Gtk.AccessibleProperty.LABEL], [name])
         self.document_title.set_text(name)
@@ -3524,6 +3553,7 @@ class DesignWorkspace:
         elif indices and indices != getattr(self, '_layer_selection', ()):
             # A newly selected object makes its layer the current one, as in Illustrator.
             self.set_current_layer(editor_model.layer_of(self.project, self.project.shapes[indices[0]]))
+        reselected = indices != getattr(self, '_layer_selection', ())
         self._layer_selection = indices
         shapes = self.project.shapes
         obj = shapes[indices[0]] if len(indices) == 1 else None
@@ -3547,7 +3577,7 @@ class DesignWorkspace:
         for hint, body in ((self.trace_hint, self.trace_body), (self.effects_hint, self.effects_body)):
             hint.set_visible(not image)
             body.set_visible(image)
-        if not image:
+        if not image or reselected:   # an area belongs to the image it was drawn on
             self.trace_area = None
         self.menu_actions.lookup_action('trace-sticker').set_enabled(can_trace)
         self.menu_actions.lookup_action('save-selection').set_enabled(bool(indices))
@@ -4626,12 +4656,16 @@ class DesignWorkspace:
             self.cancel_drag()
             self.set_selection(indices)
 
-    def cancel_drag(self, *_args):
+    def drop_drag(self):
+        """Forget the drag in progress and its draft."""
         if self.drag and self.drag.mode in ('rotate', 'scale', 'stretch', 'radius', 'center'):
             self.refresh_cursor()
         self.drag = self.draft = self.marquee = self.knife = None
         self.eraser_stroke = []
         self.drawing = False
+
+    def cancel_drag(self, *_args):
+        self.drop_drag()
         self.select_shape()
 
     def active_node(self, shape):
@@ -5056,7 +5090,10 @@ class DesignWorkspace:
         self.menu_actions.lookup_action('clear-recent').set_enabled(bool(recent))
 
     def remember_design(self, path):
-        config.remember_design(path)
+        try:
+            config.remember_design(path)
+        except OSError:   # Open Recent only: the design itself is already open or saved
+            pass
         self.refresh_recent_menu()
 
     def open_recent(self, path):
@@ -5066,7 +5103,10 @@ class DesignWorkspace:
             self.show_message(f'Could not open {path.name}. {error}', level='warning')
 
     def clear_recent(self):
-        config.clear_recent_designs()
+        try:
+            config.clear_recent_designs()
+        except OSError as error:
+            self.show_message(f'Could not clear recent designs. {error}', level='warning')
         self.refresh_recent_menu()
 
     def save_selection(self):
@@ -5138,6 +5178,15 @@ class DesignWorkspace:
 
         self.confirm_discard(make, canceled=dialog.present, saving=dialog.close)
 
+    def source_stem(self):
+        """A file name for the unsaved design: its source file's, or the name typed in New Design, which
+        may hold a period, a slash, or a Windows drive or path separator."""
+        name = self.source_name or ''
+        path = Path(name)
+        if f'*{path.suffix.lower()}' in sources.OPEN_PATTERNS:
+            name = path.stem
+        return name.translate(str.maketrans('/\\:', '---')).strip('. ') or 'design'
+
     def save(self, _button, *, continuation=None):
         if self.project_path is None:
             self.save_as(None, continuation=continuation)
@@ -5145,8 +5194,7 @@ class DesignWorkspace:
             self.write_design(self.project_path, continuation)
 
     def save_as(self, _button, *, continuation=None):
-        name = self.project_path.name if self.project_path else (
-            Path(self.source_name).with_suffix('.scc-template').name if self.source_name else 'design.scc-template')
+        name = self.project_path.name if self.project_path else f'{self.source_stem()}.scc-template'
         self.file_dialog('Save design project', lambda path: self.write_design(path, continuation),
                          save_name=name)
 
