@@ -375,6 +375,11 @@ def anchor(spec):
     return _with_canvas(work)
 
 
+def outline(spec):
+    """The text as a shape, placed from the top-left corner of its text box or on its guide path."""
+    return editor_model.compound_shape(_contours(spec), text=spec)
+
+
 def shape(spec, x, y, original=None):
     if not editor_model.valid_text(spec):
         raise ValueError("Enter text (up to 2,048 characters), a font, a size from 1 to 100 mm, and spacing "
@@ -385,7 +390,7 @@ def shape(spec, x, y, original=None):
             raise ValueError(f"Install {family} or select another font to edit this text.")
     if original is not None and spec == original.text:
         return original
-    outlined = editor_model.compound_shape(_contours(spec), text=spec)
+    outlined = outline(spec)
     if spec.path:
         # Text on a path sits where its guide line is.
         if original is None:

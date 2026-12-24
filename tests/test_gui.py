@@ -2742,6 +2742,28 @@ class TestDesignWorkspace(unittest.TestCase):
             design.drag_end(gesture, 5, 0)
             self.assertEqual(design.project.shapes[0].radius, 8)
 
+    def test_the_text_box_handle_sets_where_lines_wrap(self):
+        from cutline import design_text, text_box
+        if 'DejaVu Sans' not in design_text.installed_families():
+            self.skipTest('test font DejaVu Sans is not installed')
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        text = design_text.shape(editor_model.TextSpec('one two three', 'DejaVu Sans', 10), 60, 60)
+        design.commit((text,), (0,))
+        from gi.repository import Gdk
+        gesture = mock.Mock()
+        gesture.get_current_event_state.return_value = Gdk.ModifierType(0)
+        with mock.patch.object(design.canvas, 'viewport', return_value=(0, 0, 1)):
+            x, y = text_box.wrap_handle(design.project.shapes, (0,), 1).point
+            design.drag_begin(gesture, x, y)
+            self.assertEqual(design.drag.mode, 'wrap')
+            design.drag_end(gesture, -40, 0)
+        wrapped = design.project.shapes[0]
+        self.assertAlmostEqual(wrapped.text.wrap_mm, text.width - 40, delta=2)
+        self.assertGreater(wrapped.height, text.height * 1.5)
+        self.assertAlmostEqual(design.text_wrap.get_value(), wrapped.text.wrap_mm)
+
     def test_offset_dialog_offers_internal_offset_and_round_corners(self):
         win = self.make_window()
         win.on_edit_template()

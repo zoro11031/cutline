@@ -639,7 +639,8 @@ GLOSSARY = (
                 ("Size", "Sets the text height in points. 72 pt is about 25 mm."),
                 ("Character spacing", "Sets the space between letters, as a percentage of the normal spacing."),
                 ("Line spacing", "Sets the space between lines, as a percentage of the normal spacing."),
-                ("Box width", "Wraps the text onto a new line at this width. No wrap keeps each line as typed."),
+                ("Box width", "Wraps the text onto a new line at this width. The green handle beside a selected "
+                              "text drags it. 0 keeps each line as typed."),
             )),
             ("Text to Path", (
                 ("Text to Path", "Sets the text along a line or shape. Select the text and the line, then "

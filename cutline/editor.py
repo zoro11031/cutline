@@ -17,7 +17,7 @@ from .design_tools import (ALIGNMENT_ROWS, CLICK_PATH_TOOLS, COMMAND_ICONS, DRAW
                            contextual_hint, radius_at, radius_handle, rotation_handle, scale_from_corner,
                            segment_measurement, stretch_factor)
 from .desktop_help import CONTROL_HELP, DESIGN_HELP, GLOSSARY_TITLE, LAYER_HELP
-from . import gtk_regmarks, gtk_rhinestone, gtk_stencilcraft, gtk_text_runs, open_designs, sketch, stipple, text_runs
+from . import gtk_regmarks, gtk_rhinestone, gtk_stencilcraft, gtk_text_runs, open_designs, sketch, stipple, text_box, text_runs
 from . import warp
 from .open_designs import Document, OpenDesigns, document_field
 from .editor_canvas import DesignCanvas, draw_strokes
@@ -4568,6 +4568,13 @@ class DesignWorkspace:
             self.drag = Drag('radius', x, y, scale, indices)
             self.canvas.set_cursor_from_name('grabbing')
             return
+        wrap = text_box.wrap_handle(self.project.shapes, indices, scale) if mode in HANDLE_SCALE_MODES else None
+        if wrap and math.dist(wrap.point, (x, y)) <= 8 / scale:
+            if self.refuse_locked(indices):
+                return
+            self.drag = Drag('wrap', x, y, scale, indices)
+            self.canvas.set_cursor_from_name('grabbing')
+            return
         if scale_anchor is not None:
             if self.refuse_locked(indices):
                 return
@@ -4805,6 +4812,14 @@ class DesignWorkspace:
             shapes = list(base.shapes)
             shapes[index] = replace(shapes[index], radius=radius_at(shapes[index], (x, y)))
             self.draft = replace(base, shapes=tuple(shapes))
+        elif drag.mode == 'wrap':
+            index = drag.indices[0]
+            try:
+                wrapped = text_box.dragged(base.shapes[index], (drag.x, drag.y), (x, y))
+            except ValueError:
+                self.draft = None
+            else:
+                self.draft = replace(base, shapes=(*base.shapes[:index], wrapped, *base.shapes[index + 1:]))
         elif drag.mode == 'scale':
             factor = scale_from_corner((drag.x, drag.y), (x, y), drag.scale_anchor)
             try:
@@ -4911,7 +4926,7 @@ class DesignWorkspace:
 
     def drop_drag(self):
         """Forget the drag in progress and its draft."""
-        if self.drag and self.drag.mode in ('rotate', 'scale', 'stretch', 'radius', 'center'):
+        if self.drag and self.drag.mode in ('rotate', 'scale', 'stretch', 'radius', 'wrap', 'center'):
             self.refresh_cursor()
         self.drag = self.draft = self.marquee = self.knife = None
         self.eraser_stroke = []

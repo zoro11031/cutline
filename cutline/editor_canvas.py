@@ -9,7 +9,7 @@ import cairo
 
 from gi.repository import Adw, Gdk, Gtk
 
-from . import canvas_hud, editor_model, path_edit, perforation, sticker_print, sticker_trace
+from . import canvas_hud, editor_model, path_edit, perforation, sticker_print, sticker_trace, text_box
 from .design_tools import (DRAWING_TOOLS, HANDLE_ROTATE_MODES, HANDLE_SCALE_MODES, PREVIEW_COLOR, TRANSFORM_MODES, TURN_RIGHT, UNSENT_OUTLINE_COLOR, grid_lines, radius_handle, ruler_scale,
                            rotation_handle, zoom_percent)
 
@@ -424,6 +424,23 @@ class DesignCanvas(Gtk.DrawingArea):
                 cr.set_source_rgb(0.75, 0.12, 0.18)
                 cr.set_line_width(1.2 / scale)
                 cr.stroke()
+            wrap = text_box.wrap_handle(project.shapes, indices, scale) if mode in HANDLE_SCALE_MODES else None
+            if wrap:
+                if wrap.frame:
+                    for corner in wrap.frame:
+                        cr.line_to(*corner)
+                    cr.close_path()
+                    cr.set_source_rgb(*_rgb(text_box.COLOR))
+                    cr.set_line_width(1.2 / scale)
+                    cr.set_dash((4 / scale, 3 / scale))
+                    cr.stroke()
+                    cr.set_dash(())
+                cr.arc(*wrap.point, 5 / scale, 0, 2 * math.pi)
+                cr.set_source_rgb(*_rgb(text_box.COLOR))
+                cr.fill_preserve()
+                cr.set_source_rgb(1, 1, 1)
+                cr.set_line_width(1.2 / scale)
+                cr.stroke()
         if point_edit:
             shape = project.shapes[indices[0]]
             if path_edit.editable(shape):
@@ -574,6 +591,10 @@ class DesignCanvas(Gtk.DrawingArea):
             shape = draft.shapes[drag.indices[0]]
             text = canvas_hud.format_radius(shape.radius, unit)
             fallback = (origin_x + (shape.x + shape.radius) * scale, origin_y + shape.y * scale)
+        elif drag.mode == 'wrap' and drag.indices:
+            shape = draft.shapes[drag.indices[0]]
+            text = canvas_hud.format_box_width(shape.text.wrap_mm, unit)
+            fallback = (origin_x + (shape.x + shape.width) * scale, origin_y + shape.y * scale)
         elif drag.mode in DRAWING_TOOLS and len(draft.shapes) > len(base):
             box = editor_model.bounds((draft.shapes[-1],))
             text = canvas_hud.format_size(box.w, box.h, unit)
