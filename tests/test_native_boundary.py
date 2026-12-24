@@ -10,8 +10,10 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 import textwrap
 import unittest
 from pathlib import Path
@@ -272,6 +274,30 @@ class TestNativeBoundary(unittest.TestCase):
         """)
         self.assertEqual(r, {"parse_nan_tolerance": 0, "parse_null_text": 0,
                              "bulge_count_overflow": 0, "bulge_inf_tolerance": 0})
+
+
+@unittest.skipUnless(sys.platform.startswith("linux"), "the running-window crash is specific to Linux")
+class RebuildTests(unittest.TestCase):
+    def test_a_rebuild_leaves_the_library_a_running_window_has_loaded(self):
+        # Writing over a mapped library clears its relocated pointers, and the
+        # next call into it crashes the process. The old file must stay intact.
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            for name in ("tools", "cutline", "bin", "rust/cutline_core/target/release"):
+                (root / name).mkdir(parents=True)
+            shutil.copy(_ROOT / "tools/build-native.sh", root / "tools")
+            cargo = root / "bin/cargo"
+            cargo.write_text("#!/bin/sh\n")
+            cargo.chmod(0o755)
+            (root / "rust/cutline_core/target/release/libcutline_core.so").write_bytes(b"new")
+            staged = root / "cutline/libcutline_core.so"
+            staged.write_bytes(b"old")
+            with staged.open("rb") as loaded:
+                subprocess.run(["sh", str(root / "tools/build-native.sh")], check=True, capture_output=True,
+                               env={**os.environ, "PATH": f"{root / 'bin'}{os.pathsep}{os.environ['PATH']}"})
+                self.assertEqual(loaded.read(), b"old")
+            self.assertEqual(staged.read_bytes(), b"new")
+            self.assertEqual([path.name for path in staged.parent.iterdir()], [staged.name])
 
 
 if __name__ == "__main__":
