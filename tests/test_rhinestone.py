@@ -247,6 +247,13 @@ class TestOwnStones(unittest.TestCase):
         out, holes = stones((BOX,), size="Pearl 4", hole_mm=4.4)
         self.assertEqual(rhinestone.count(out), {("Pearl 4", 4.4): len(holes)})
 
+    def test_a_name_like_the_ones_objects_get_is_counted_whole(self):
+        for size in ("Single Pearl", "Pearl single stones", "Pearl rhinestones"):
+            out, holes = stones((BOX,), size=size, hole_mm=4.4)
+            out, _moved = rhinestone.click(em.Project(216, 279, out), (150, 150),
+                                           rhinestone.Settings(size=size, hole_mm=4.4))
+            self.assertEqual(rhinestone.count(out), {(size, 4.4): len(holes) + 1})
+
     def test_damaged_settings_are_skipped(self):
         good = {"name": "Pearl", "stone_mm": 4, "hole_mm": 4.4}
         for raw in (None, 3, {"a": 1}, [None, 4, {}, {**good, "name": 5}, {**good, "hole_mm": "x"},
