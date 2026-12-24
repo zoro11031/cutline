@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest import mock
 
-from cutline import editor_model as em, importer, job, kerf, pattern_fill, presets, sketch, twomf, verify
+from cutline import design_tiles, editor_model as em, importer, job, kerf, pattern_fill, presets, sketch, twomf, verify
 
 BOX = em.Shape("Rectangle", 20, 20, 40, 30, stroke="#ff0000", sketch=(5, 0, False, True))
 
@@ -100,6 +100,16 @@ class TestSketchJob(unittest.TestCase):
             path = Path(folder, "sketch.2mf")
             twomf.write(path, None, (presets.get("Plain paper test"),), "Plain paper test", project)
             self.assertEqual(importer.load(path).paths, project.artwork().paths)
+
+    def test_tiled_cut_files_carry_the_fills_once(self):
+        shapes = (em.Shape("Rectangle", 20, 20, 300, 200, sketch=(10, 45, False, True)),
+                  em.Shape("Ellipse", 40, 40, 50, 50, sketch=("stipple", 10, 1, True)))
+        project = em.Project(400, 300, shapes)
+        plan = design_tiles.plan(project, design_tiles.Options(215.9, 279.4, overlap=0, registration=False))
+        self.assertGreater(len(plan.sheets), 1)
+        sent = sum(path.length_mm() for sheet in plan.sheets
+                   for path in design_tiles.sheet_project(plan, sheet).artwork().paths)
+        self.assertAlmostEqual(sent, sum(path.length_mm() for path in project.artwork().paths), delta=1)
 
     def test_a_kerf_moves_the_outline_and_not_the_lines(self):
         paths = em.artwork((BOX,), 216, 279).paths

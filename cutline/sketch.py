@@ -1,8 +1,9 @@
-"""Sketch fills: hatch lines inside a closed Design object.
+"""Sketch fills: hatch lines or stipple dots inside a closed Design object.
 
 A sketch is (line spacing in mm, angle in degrees, crosshatch, outline). The lines take the
 object's action, layer and tool holder; the outline is left out of the job when `outline` is
-False. The hatching itself is pattern_fill.hatch_contours.
+False. The hatching itself is pattern_fill.hatch_contours. A stipple fill takes the place of the
+lines with dots, as ("stipple", dots per square cm, dot size in mm, outline): see stipple.py.
 """
 
 from __future__ import annotations
@@ -10,10 +11,10 @@ from __future__ import annotations
 from collections import OrderedDict
 import math
 
-from . import pattern_fill
+from . import pattern_fill, stipple
 
 DEFAULT = (2.0, 45, False, True)
-PATTERNS = {False: "Lines", True: "Crosshatch"}
+PATTERNS = {"lines": "Lines", "crosshatch": "Crosshatch", stipple.KIND: "Stipple"}
 SPACING_MM = (0.2, 100)
 TOO_DENSE = "The sketch fill has too many lines for this shape. Increase its line spacing."
 
@@ -27,6 +28,18 @@ _CACHE_SIZE = 256
 _cache: OrderedDict = OrderedDict()
 
 
+def pattern(sketch):
+    """Which of PATTERNS a sketch fill draws."""
+    return stipple.KIND if sketch[0] == stipple.KIND else "crosshatch" if sketch[2] else "lines"
+
+
+def make(kind, spacing, angle, density, size, outline):
+    """The sketch fill for a pattern, from the settings that pattern uses."""
+    if kind == stipple.KIND:
+        return kind, int(density), round(size, 2), outline
+    return round(spacing, 2), int(angle), kind == "crosshatch", outline
+
+
 def _work(contours, spacing, angles):
     points = sum(len(ring) for ring in contours)
     rows = 0
@@ -37,12 +50,11 @@ def _work(contours, spacing, angles):
     return rows * points
 
 
-def lines(key, contours, sketch, *, wait=True):
-    """The hatch lines inside `contours`, as (start, end) pairs. `key` names the outline, so the lines
-    of an outline seen before are not worked out again. With wait=False, None when they would take
+def marks(key, contours, sketch, *, wait=True):
+    """The hatch lines inside `contours`, as (start, end) pairs, or the dots of a stipple fill, as
+    rings of points. `key` names the outline, so the marks of an outline seen before are not worked out again. With wait=False, None when they would take
     too long to draw during a drag. Raises ValueError when there are too many."""
-    spacing, angle, cross, _outline = sketch
-    key = (key, spacing, angle, cross)
+    key = (key, *sketch[:3])
     found = _cache.get(key)
     if found is not None:
         _cache.move_to_end(key)
@@ -50,6 +62,16 @@ def lines(key, contours, sketch, *, wait=True):
     contours = tuple(contours() if callable(contours) else contours)
     if not contours:
         return ()
+    found = (stipple.dots(contours, *sketch[1:3], wait=wait) if sketch[0] == stipple.KIND
+             else _hatch(contours, *sketch[:3], wait))
+    if found is not None:
+        _cache[key] = found
+        while len(_cache) > _CACHE_SIZE:
+            _cache.popitem(last=False)
+    return found
+
+
+def _hatch(contours, spacing, angle, cross, wait):
     work = _work(contours, spacing, (angle, angle + 90) if cross else (angle,))
     if work > MAX_WORK:
         raise ValueError(TOO_DENSE)
@@ -60,8 +82,4 @@ def lines(key, contours, sketch, *, wait=True):
         segments = pattern_fill.hatch_contours(contours, settings)
     except ValueError as error:
         raise ValueError(TOO_DENSE) from error
-    found = tuple((tuple(a), tuple(b)) for a, b in segments if math.dist(a, b) >= MIN_LINE_MM)
-    _cache[key] = found
-    while len(_cache) > _CACHE_SIZE:
-        _cache.popitem(last=False)
-    return found
+    return tuple((tuple(a), tuple(b)) for a, b in segments if math.dist(a, b) >= MIN_LINE_MM)

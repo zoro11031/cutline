@@ -4648,7 +4648,7 @@ class TestQtDesignEditor(unittest.TestCase):
         self.assertEqual(len(design.canvas.scene().items()), plain + 1, "the lines are drawn")
         design.sketch_spacing.setValue(4)
         design.sketch_angle.setValue(0)
-        design.sketch_pattern.setCurrentIndex(1)
+        design.sketch_pattern.setCurrentIndex(design.sketch_pattern.findData("crosshatch"))
         design.sketch_outline.setChecked(False)
         self.assertEqual(design.project.shapes[0].sketch, (4, 0, True, False))
         self.assertEqual(len(design.project.artwork().paths), 11)
@@ -4660,6 +4660,27 @@ class TestQtDesignEditor(unittest.TestCase):
         design.sketch_check.setChecked(False)
         self.assertEqual(design.project.shapes[0].sketch, ())
         self.assertFalse(design.sketch_form.isRowVisible(design.sketch_outline.parentWidget()))
+
+    def test_a_stipple_fill_is_set_drawn_and_kept_apart(self):
+        design = self.editor(editor_model.Project(279.4, 215.9, (editor_model.Shape("Ellipse", 10, 10, 40, 40),)))
+        design.select((0,))
+        plain = len(design.canvas.scene().items())
+        design.sketch_check.setChecked(True)
+        design.sketch_pattern.setCurrentIndex(design.sketch_pattern.findData("stipple"))
+        self.assertEqual(design.project.shapes[0].sketch, ("stipple", 20, 0.8, True))
+        rows = {name: design.sketch_form.isRowVisible(getattr(design, name))
+                for name in ("sketch_spacing", "sketch_angle", "stipple_density", "stipple_size")}
+        self.assertEqual(rows, {"sketch_spacing": False, "sketch_angle": False, "stipple_density": True,
+                                "stipple_size": True})
+        self.assertEqual(len(design.canvas.scene().items()), plain + 1, "the dots are drawn")
+        design.stipple_density.setValue(10)
+        self.assertEqual(design.project.shapes[0].sketch, ("stipple", 10, 0.8, True))
+        design.stipple_size.setValue(9)
+        self.assertEqual(design.project.shapes[0].sketch, ("stipple", 10, 0.8, True), "dots that overlap are refused")
+        self.assertEqual(design.stipple_size.value(), 0.8)
+        self.assertIn("too large", design.notice_label.text())
+        design.sketch_pattern.setCurrentIndex(design.sketch_pattern.findData("lines"))
+        self.assertEqual(design.project.shapes[0].sketch, (2.0, 45, False, True))
 
     def test_a_sketch_fill_with_too_many_lines_is_not_applied(self):
         from cutline import sketch

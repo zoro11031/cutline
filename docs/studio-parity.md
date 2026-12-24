@@ -18,7 +18,7 @@ verified commands (such as path ordering, weed paths, test cuts, action
 filtering, and end position) count as working; options whose protocol
 commands are not yet confirmed on hardware stay partial.
 
-**Parity: 77.0%** (63 ✅, 28 🟡, 9 ❌ across 100 features; 3 ➖ not counted; ✅ counts 1, 🟡 counts ½).
+**Parity: 77.5%** (63 ✅, 29 🟡, 8 ❌ across 100 features; 3 ➖ not counted; ✅ counts 1, 🟡 counts ½).
 
 ## Design walkthrough
 
@@ -111,7 +111,7 @@ either frontend is partial.
 | Image effects (brightness, color) | The Image section of Properties in both: brightness, contrast, saturation, and hue on a placed image, kept as settings (the original is untouched), shown on the canvas and printed; tracing reads the original | ✅ |
 | Sketch fills and edges | Sketch fill in Cut and Fill in both: parallel or crosshatched lines at a chosen spacing and angle, with or without the outline, shown on the canvas and sent with the object's action, layer, and tool holder; Detach Lines gives the lines and the outline an object each. Checked by decoding the stream, not yet drawn on a cutter; no sketch edges or other line patterns | 🟡 |
 | Rhinestones (single, multi-pattern, custom library, counts) | — | ❌ |
-| Stipple (edge, fill patterns, Stipple Trace, Stipple Tool) | — | ❌ |
+| Stipple (edge, fill patterns, Stipple Trace, Stipple Tool) | Stipple in Cut and Fill's Sketch fill in both: scattered dots at a chosen density and size, with or without the outline, sent as small circles with the object's action, layer, and tool holder. Checked by decoding the stream, not yet drawn on a cutter; one pattern, and no stipple edge, Stipple Trace, or Stipple Tool | 🟡 |
 | Emboss, Score & Emboss, and Print & Emboss | — | ❌ |
 | Specialty tools (Power Engraver, Heat Pen, Leather Punch / Knife) | — | ❌ |
 
