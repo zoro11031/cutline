@@ -1485,6 +1485,45 @@ class TestRhinestoneGuards(unittest.TestCase):
                 rhinestone.check_stone(name, stone, hole)
 
 
+class TestEmbossGuards(unittest.TestCase):
+    def refuses(self, message, shapes, **settings):
+        from cutline import emboss
+        with self.assertRaisesRegex(ValueError, message):
+            emboss.add_lines(shapes, range(len(shapes)), emboss.Settings(**settings))
+
+    def test_lines_that_cannot_be_pressed_are_refused_and_others_are_not(self):
+        from cutline import emboss, sticker_assets
+        box = editor_model.Shape("Rectangle", 10, 10, 40, 40)
+        line = editor_model.Shape("Line", 10, 10, 40, 40)
+        narrow = editor_model.Shape("Rectangle", 0, 0, 2, 40)
+        photo = editor_model.Shape("Sticker", 0, 0, 10, 10, sticker=sticker_assets.Sticker("", "photo.png"))
+        out, made = emboss.add_lines((box, line), (0, 1), emboss.Settings())
+        self.assertEqual(len(made), 2)
+        self.refuses("Select a shape", ())
+        self.refuses("Select a shape", (out[made[0]],))
+        self.refuses("placed image", (box, photo))
+        self.refuses("closed shape", (line,), pattern="lines")
+        self.refuses("closed shape", (line,), score=True)
+        self.refuses("No emboss line fits", (narrow,), score=True, tip="wide")
+        self.assertTrue(emboss.add_lines((narrow,), (0,), emboss.Settings(score=True))[1])
+        self.refuses("spacing", (box,), spacing_mm=0.1)
+        self.refuses("spacing", (box,), spacing_mm=float("nan"))
+        self.refuses("emboss lines", (box,), score=True, passes=11)
+        big = editor_model.Shape("Rectangle", 0, 0, 900, 900)
+        for pattern in ("concentric", "spiral"):
+            self.assertTrue(emboss.add_lines((big,), (0,), emboss.Settings(pattern, 5))[1])
+            self.refuses("too many lines", (big,), pattern=pattern, spacing_mm=0.5)
+
+    def test_a_mirrored_design_is_refused_only_with_registration_marks(self):
+        from cutline import emboss
+        project = editor_model.Project(215.9, 279.4, (editor_model.Shape("Rectangle", 60, 60, 40, 40),))
+        for mirrored, registration in ((False, False), (False, True), (True, False), (True, True)):
+            built = job_mod.build(imported=dataclasses.replace(project, mirrored=mirrored).artwork(),
+                                  use_document_page=True, registration=registration)
+            with self.subTest(mirrored=mirrored, registration=registration):
+                self.assertEqual(built.blocked, [emboss.MIRROR_WITH_MARKS] if mirrored and registration else [])
+
+
 class TestLayerDropGuard(unittest.TestCase):
     """Objects dragged in the Layers panel never land on a hidden or locked layer."""
 

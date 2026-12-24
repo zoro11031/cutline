@@ -225,6 +225,9 @@ PANEL_ICONS = {
                         ((21.0, 10.0), (20.3, 11.8), (18.5, 12.5), (16.7, 11.8), (16.0, 10.0), (16.7, 8.2), (18.5, 7.5), (20.3, 8.2), (21.0, 10.0)),
                         ((10.5, 18.0), (9.8, 19.8), (8.0, 20.5), (6.2, 19.8), (5.5, 18.0), (6.2, 16.2), (8.0, 15.5), (9.8, 16.2), (10.5, 18.0)),
                         ((18.5, 18.0), (17.8, 19.8), (16.0, 20.5), (14.2, 19.8), (13.5, 18.0), (14.2, 16.2), (16.0, 15.5), (17.8, 16.2), (18.5, 18.0)))),
+    "emboss": Tool("Emboss", "", "Press lines along or inside shapes with an embossing tool.",
+                   (((12.0, 2.5), (14.2, 7.9), (20.1, 8.4), (15.6, 12.2), (17.0, 17.9), (12.0, 14.8), (7.0, 17.9), (8.4, 12.2), (3.9, 8.4), (9.8, 7.9), (12.0, 2.5)),
+                    ((4, 21), (20, 21)))),
     "replicate": Tool("Replicate", "", "Duplicate in rows, columns, presets, or along a path.",
                       (((4, 4), (10, 4), (10, 10), (4, 10), (4, 4)),
                        ((14, 4), (20, 4), (20, 10), (14, 10), (14, 4)),
@@ -243,7 +246,7 @@ PANEL_ICONS = {
     "grid": Tool("Grid and Guides", "", "Grid spacing, style, snapping, rulers, and borders.",
                  COMMAND_ICONS["grid"].strokes),
 }
-PANEL_ORDER = ("properties", "page", "transform", "offset", "warp", "rhinestone", "replicate", "modify", "trace", "nesting", "grid")
+PANEL_ORDER = ("properties", "page", "transform", "offset", "warp", "rhinestone", "emboss", "replicate", "modify", "trace", "nesting", "grid")
 
 def _tool(name):
     return TOOLS[TOOL_NAMES.index(name)]
@@ -725,7 +728,7 @@ SHARED_DESIGN_COMMANDS = frozenset((
     'Bring Forward', 'Bring to Front', 'Center Horizontally', 'Center Vertically', 'Center on Page',
     'Clear Recent',
     'Convert to Path', 'Copy', 'Crop', 'Cross', 'Crosshairs', 'Cut', 'Cut Border', 'Cutting Mat', 'Delete',
-    'Deselect', 'Diamond', 'Divide', 'Double Arrow', 'Duplicate', 'Export Print & Cut',
+    'Deselect', 'Diamond', 'Divide', 'Double Arrow', 'Duplicate', 'Emboss', 'Export Print & Cut',
     'Fill Color', 'Fit All', 'Fit to Mat', 'Fit to Page', 'Fit to Selection', 'Flip Horizontally',
     'Flip Vertically', 'Grid Settings', 'Group', 'Guides', 'Heart', 'Hexagon', 'Image Effects', 'Import', 'Inches (in)',
     'Intersect', 'Left', 'Library', 'Line Color', 'Lock / Unlock', 'Make Compound Path', 'Mat Grid',

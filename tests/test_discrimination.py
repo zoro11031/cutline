@@ -20,7 +20,7 @@ import math
 import unittest
 from unittest import mock
 
-from cutline import (actions, presets, ble, calibration, config, corner_test, design_tools, importer, materials, matrix_copy, pixscan, cutters, editor_model, graphtec, job, regmarks, rfcomm, sheet, sketch, stipple,
+from cutline import (actions, presets, ble, calibration, config, corner_test, design_tools, emboss, importer, materials, matrix_copy, pixscan, cutters, editor_model, graphtec, job, regmarks, rfcomm, sheet, sketch, stipple,
                          starting_guide, stencilcraft, sticker_print, testcut, tooling, transport, twomf, studio3_export, verify)
 
 
@@ -424,6 +424,11 @@ CASES += (
      ["tests.test_guards.TestMatrixCopyRegistration"]),
     (matrix_copy, "registration_errors", lambda _layout: ["refused"], "every registered job refused as a copy",
      ["tests.test_guards.TestMatrixCopyRegistration"]),
+    (emboss, "registration_errors", lambda _drawing: [], "a mirrored design cut to marks printed the other way round",
+     ["tests.test_guards.TestEmbossGuards"]),
+    (emboss, "registration_errors", lambda _drawing: ["refused"], "every registered design refused as mirrored",
+     ["tests.test_guards.TestEmbossGuards"]),
+    (emboss, "MAX_RINGS", 1, "every emboss fill has too many lines", ["tests.test_guards.TestEmbossGuards"]),
     (editor_model, "unsaveable", lambda *a: "", "every project written, whether it opens again or not",
      ["tests.test_guards.TestUnopenableProjectGuard"]),
     (editor_model, "unsaveable", lambda *a: "refused", "every project refused",

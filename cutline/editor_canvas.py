@@ -373,7 +373,7 @@ class DesignCanvas(Gtk.DrawingArea):
             cr.set_line_width(1.5 / scale)
             cr.set_dash([4 / scale, 3 / scale])
             for shape in preview:
-                for path in shape.paths():
+                for path in editor_model.preview_paths(shape):
                     if path.points:
                         cr.move_to(*path.points[0])
                         for point in path.points[1:]:

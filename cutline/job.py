@@ -21,7 +21,7 @@ import dataclasses
 import pathlib
 import math
 
-from . import actions, config, geometry, graphtec, layout_presets, matrix_copy, presets, regmarks, template, toolpath, verify
+from . import actions, config, emboss, geometry, graphtec, layout_presets, matrix_copy, presets, regmarks, template, toolpath, verify
 
 
 @dataclasses.dataclass
@@ -452,6 +452,7 @@ def build(sheet: str = config.DEFAULT_SHEET,
             off += imported_page_errors(imported, grid)
             off += inkscape_registration_errors(imported, device)
             off += matrix_copy.registration_errors(copied)
+            off += emboss.registration_errors(imported)
     skip = tuple(sorted({i for i in skip if 0 <= i < grid.count}))
     skipped = frozenset(skip)
     if radius_mm is not None and imported is None:

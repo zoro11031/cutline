@@ -165,6 +165,10 @@ bytes are checked, but no cutter has done them yet:
 - **Rhinestones** (2026-12-24): the number, diameter and spacing of the holes,
   with one size and with a pattern of sizes, are checked in decoded jobs. No template has been cut, and no hole size has
   been tried with real stones.
+- **Emboss and Score & Emboss** (2026-12-24): the lines, the tool holders, and
+  scoring before pressing are checked in decoded jobs. The embossing tool is
+  sent the same commands as a pen. Nothing has been pressed, and no force or
+  speed for an embossing tool has been tried.
 - **Kerf** (2026-12-10): compensated outlines are checked in decoded jobs and,
   for StencilCraft documents, against StencilCraft's own outlines (within
   0.009 mm on straight-sided shapes). No compensated cut has been measured.

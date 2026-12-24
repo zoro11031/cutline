@@ -17,6 +17,7 @@ from .design_tools import (ALIGNMENT_ROWS, CLICK_PATH_TOOLS, COMMAND_ICONS, DRAW
                            contextual_hint, radius_at, radius_handle, rotation_handle, scale_from_corner,
                            segment_measurement, stretch_factor)
 from .desktop_help import CONTROL_HELP, DESIGN_HELP, GLOSSARY_TITLE, LAYER_HELP
+from . import gtk_emboss
 from . import gtk_regmarks, gtk_rhinestone, gtk_stencilcraft, gtk_text_runs, open_designs, sketch, stipple, text_box, text_runs
 from . import warp
 from .open_designs import Document, OpenDesigns, document_field
@@ -485,6 +486,7 @@ class DesignWorkspace:
             ('offset', 'Offset', self.offset_panel, True),
             ('warp', 'Warp', self.warp_panel, True),
             ('rhinestone', 'Rhinestones', lambda inspector: gtk_rhinestone.build(self, inspector), True),
+            ('emboss', 'Emboss', lambda inspector: gtk_emboss.build(self, inspector), True),
             ('replicate', 'Replicate', self.replicate_panel, True),
             ('modify', 'Path Operations', self.modify_panel, True),
             ('trace', 'Trace', self.trace_panel, True),
@@ -718,12 +720,13 @@ class DesignWorkspace:
             self.inspector_stack.set_visible_child_name(key)
             self.panel_heading.set_label(self.panel_titles.get(key, 'Properties'))
             self.panel_back_button.set_visible(key != 'properties')
-            self.operation_key = key if key in ('offset', 'warp', 'replicate', 'nesting', 'rhinestone') else None
+            self.operation_key = key if key in ('offset', 'warp', 'replicate', 'nesting', 'rhinestone', 'emboss') else None
             if not self.dock.get_visible():
                 self.set_sidebar_visible(True, persist=False)
             self._sync_panel_rail()
             self.refresh_context_fields()
             gtk_rhinestone.refresh(self)
+            gtk_emboss.refresh(self)
             self.canvas.queue_draw()
             return
         if key in self.panel_sections:
@@ -2110,6 +2113,7 @@ class DesignWorkspace:
         command(paths, 'Offset…', 'offset', self.offset_selection)
         command(paths, 'Warp…', 'warp', lambda: self.open_panel('warp'))
         command(paths, 'Rhinestones…', 'rhinestone', lambda: self.open_panel('rhinestone'))
+        command(paths, 'Emboss…', 'emboss', lambda: self.open_panel('emboss'))
         command(paths, 'Simplify', 'simplify', lambda: self.convert_selection(True), '<Control>j')
         command(paths, 'Convert to Path', 'convert', self.convert_selection)
         basic = Gio.Menu()
@@ -2176,6 +2180,7 @@ class DesignWorkspace:
             PaletteCommand('Open Offset', 'Panel', lambda: self.open_panel('offset'), '', 'outline inset contour'),
             PaletteCommand('Open Warp', 'Panel', lambda: self.open_panel('warp'), '', 'arc arch bulge wave bend text'),
             PaletteCommand('Open Rhinestones', 'Panel', lambda: self.open_panel('rhinestone'), '', 'stones gems hotfix template'),
+            PaletteCommand('Open Emboss', 'Panel', lambda: self.open_panel('emboss'), '', 'deboss score press mirror'),
             PaletteCommand('Open Replicate', 'Panel', lambda: self.open_panel('replicate'), '', 'grid copy mirror fill'),
             PaletteCommand('Open Path Operations', 'Panel', lambda: self.open_panel('modify'), '', 'weld subtract boolean'),
             PaletteCommand('Open Trace', 'Panel', lambda: self.open_panel('trace'), '', 'image sticker vectorize'),
@@ -2742,6 +2747,8 @@ class DesignWorkspace:
                                          self.warp_amount.get_value()), {}
         if key == 'rhinestone':
             return gtk_rhinestone.call(self)
+        if key == 'emboss':
+            return gtk_emboss.call(self)
         if key == 'nesting':
             return transforms.nest_selection, (
                 list(transforms.NEST_AREAS)[self.nest_area.get_selected()],
@@ -2774,10 +2781,11 @@ class DesignWorkspace:
     def preview_state(self):
         """What the docked Offset, Warp, Replicate or Nest panel would run now, or None."""
         key = self._active_panel
-        if key not in ('offset', 'warp', 'replicate', 'nesting', 'rhinestone') or not self.dock.get_visible():
+        if key not in ('offset', 'warp', 'replicate', 'nesting', 'rhinestone', 'emboss') or not self.dock.get_visible():
             return None
         check = {'offset': self.offset_preview, 'warp': self.warp_preview, 'replicate': self.replicate_preview,
-                 'nesting': self.nest_preview, 'rhinestone': self.stone_preview}[key]
+                 'nesting': self.nest_preview, 'rhinestone': self.stone_preview,
+                 'emboss': self.emboss_preview}[key]
         selection = tuple(self.selected_indices())
         if not (check and check.get_active() and selection):
             return None
@@ -3956,6 +3964,7 @@ class DesignWorkspace:
         for widget in (self.preset_button, self.direction_button, self.nest_button, self.warp_button):
             widget.set_sensitive(bool(indices))
         gtk_rhinestone.refresh(self)
+        gtk_emboss.refresh(self)
         self.path_button.set_sensitive(len(indices) >= 2)
         can_group = (len(indices) >= 2 and
                      (shapes[indices[0]].group is None or len({shapes[i].group for i in indices}) > 1))

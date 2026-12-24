@@ -13,7 +13,7 @@ from pathlib import Path
 import shutil
 import tempfile
 
-from . import actions, editor_model, geometry, graphtec, job, regmarks, sticker_print, template, tiling, toolpath
+from . import actions, editor_model, emboss, geometry, graphtec, job, regmarks, sticker_print, template, tiling, toolpath
 from .geometry import Rect
 
 MAX_SHEETS = 100
@@ -205,13 +205,15 @@ def _uses_kerf(project):
 
 def _drawing(project, options):
     """The cut paths to split. A Print & Cut file holds Cut lines only, as Export Print & Cut's does."""
-    return replace(project, kerf=None).artwork("Cut" if options.registration else editor_model.ALL_ACTIONS)
+    return replace(project, kerf=None, mirrored=False).artwork("Cut" if options.registration else editor_model.ALL_ACTIONS)
 
 
 def plan(project, options):
     """How `project` splits, or ValueError saying what to change."""
     if problem := options.problem():
         raise ValueError(problem)
+    if options.registration and project.mirrored:
+        raise ValueError(emboss.MIRROR_WITH_MARKS)
     drawing = _drawing(project, options)
     if not drawing.paths:
         raise ValueError("Set a shape to Cut before tiling the design.")
@@ -274,6 +276,8 @@ def plan(project, options):
         notes.append("Score lines are left out of Print & Cut sheets.")
     if not options.registration and prints_anything(project):
         notes.append("Printed artwork is left out. Turn on registration marks to print it.")
+    if project.mirrored:
+        notes.append("Each sheet is mirrored when it is sent, to emboss from the back.")
     if _uses_kerf(project):
         notes.append("The design's kerf is not applied to tiled sheets.")
     return Plan(project, options, registration, marks, content, area, rows, cols, tuple(sheets), tuple(notes))
@@ -448,7 +452,8 @@ def sheet_project(plan, sheet):
         shapes.append(replace(editor_model.shape_from_path(path), fill="", layer=original.layer, stroke=original.stroke,
                               action=original.action, holder=original.holder, name=original.name))
     layers = tuple(replace(layer, cut_edge=False) for layer in project.layers)
-    return editor_model.Project(plan.options.width, plan.options.height, tuple(shapes), None, project.mat, (), layers)
+    return editor_model.Project(plan.options.width, plan.options.height, tuple(shapes), None, project.mat, (), layers,
+                                mirrored=project.mirrored)
 
 
 def _new_folder(parent, name):

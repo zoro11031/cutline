@@ -161,6 +161,14 @@ DESIGN_HELP = {
     "stone_pattern": "Adds the stone and hole above to a pattern that repeats along each row.",
     "stone_single": "Click the page to add one stone, or a stone to remove it. Escape stops.",
     "stone_add": "Adds the holes and sets the selected shapes to None, so only the holes cut.",
+    "emboss_score": "Score the outline with the blade in Tool Holder 1, then press just inside it with the "
+                    "embossing tool in Tool Holder 2.",
+    "emboss_tip": "Match the tool in the holder. The wide tip presses farther from the scored edge.",
+    "emboss_passes": "How many lines to press inside the scored edge, each farther in than the last.",
+    "emboss_add": "Adds the lines. Unless the edge is scored, the selected shapes are set to None, so only the "
+                  "lines are pressed.",
+    "emboss_mirror": "Flip the whole design left to right in Send, to press the back of a sheet loaded face "
+                     "down. The design is then raised on the front. Off presses it into the front.",
 }
 
 # The Tool Path view of the sheet preview: the same words in both frontends.
@@ -695,7 +703,7 @@ GLOSSARY = (
                 ("Shear", "Slants the selection by the Horizontal and Vertical angles."),
             )),
         )),
-        ("Replicate, Offset, Warp, Rhinestones and Nesting", (
+        ("Replicate, Offset, Warp, Rhinestones, Emboss and Nesting", (
             ("Replicate", (
                 ("Method", "Sets how copies are placed: from a preset, in a grid, in a direction, or along a "
                            "path."),
@@ -748,6 +756,28 @@ GLOSSARY = (
                                "holes are cut."),
                 ("Place Single Stones", "Click the page to add one stone of the chosen size, or click a stone to "
                                         "remove it. Escape stops. Single stones of one size share an object."),
+            )),
+            ("Emboss", (
+                ("Emboss", "Adds lines for an embossing tool, which presses the sheet into a soft embossing mat. "
+                           "In Send, give the tool's holder a preset without a blade, such as Pen, no blade, "
+                           "and test the force on scrap."),
+                ("Fill", "Sets what is pressed inside the outline. None presses the outline alone. Lines and "
+                         "Crosshatch are straight lines. Concentric repeats the outline inward. Spiral works "
+                         "inward without lifting the tool where the shape allows."),
+                ("Spacing", "Sets the distance between the lines of the fill."),
+                ("Angle", "Turns the lines of a Lines or Crosshatch fill."),
+                ("Score the edge first", "Scores the outline with the blade in Tool Holder 1, then presses inside "
+                                         "it with the tool in Tool Holder 2. This raises the paper more. Set a "
+                                         "light score for Tool Holder 1 in Send, or the blade cuts through."),
+                ("Embossing tip", "Match the tool in the holder. The fine tip is 1 mm wide and presses close to the "
+                                  "scored edge. The wide tip is 3 mm wide and presses farther in, for a softer "
+                                  "edge."),
+                ("Edge lines", "Sets how many lines are pressed inside the scored edge, each half a tip farther in."),
+                ("Tool holder", "Sets which holder has the embossing tool."),
+                ("Add Emboss Lines", "Adds the lines. A scored shape is grouped with its lines. Otherwise the Action "
+                                     "of the selected shapes becomes None, so only the lines are pressed."),
+                ("Mirror when sent", "Flips the whole design left to right in Send. Load the sheet face down, and the "
+                                     "design is raised on its front. It cannot be used with registration marks."),
             )),
             ("Nesting", (
                 ("Nest in", "Sets where Nest packs the selection. Cut area uses the area the cutter can reach. "
