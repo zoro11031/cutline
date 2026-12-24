@@ -342,8 +342,10 @@ Selection…** saves only the selected objects as a new design.
 shapes, their curves, line and fill colors, the page and mat, which line
 colors are cut, and three-mark registration marks. Score lines are saved with
 cutting off in a line color of their own, which the export names: in Studio's
-Send, choose **Line**, turn that color on and pick a scoring action. Text as
-text, images, layers and the four-mark pattern are not written; the export
+Send, choose **Line**, turn that color on and pick a scoring action. Placed
+images are saved too; one with a cut outline is saved as it prints, trimmed to
+the outline and its bleed. Text as text, shadows, pattern and gradient fills,
+layers and the four-mark pattern are not written; the export
 lists what it left out.
 
 To save a design together with the materials it cuts with, open it in Send and

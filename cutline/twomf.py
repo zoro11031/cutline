@@ -472,7 +472,7 @@ def from_send(project, studio3, mode, rows, edited, cutter):
                             for key, (on, material, holder, order) in sorted(rows.items(), key=lambda kv: kv[1][3])))
     if project is not None and studio3 is None and not studio3_export.has_score(project):
         try:
-            studio3, _ = studio3_export.document(project)
+            studio3, _ = studio3_export.document(project, images=False)
         except studio3_export.ExportError:
             studio3 = None   # the project alone: a version 2 package
     named = [material for _key, (_on, material, _holder, _order) in sorted(rows.items(), key=lambda kv: kv[1][3])

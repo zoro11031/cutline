@@ -1,5 +1,5 @@
 """Write Silhouette Studio 5 `.studio3` documents: any number of shapes, closed and open
-paths, cubic Beziers, compound paths, a page size and the 12x12 or 12x24 mat.
+paths, cubic Beziers, compound paths, placed PNG images, a page size and the 12x12 or 12x24 mat.
 
 A shape is a sequence of `studio3_paths.Outline` subpaths (several make a compound path) in
 page millimeters, y down, with handles as offsets from their vertex, the same form
@@ -21,7 +21,7 @@ from pathlib import Path
 
 from . import studio3_derived as derived
 from .studio3 import MAGIC, Studio3Error
-from .studio3_paths import Outline, Vertex
+from .studio3_paths import Outline, PlacedImage, Vertex
 
 TEMPLATE = Path(__file__).parent / "assets" / "studio3" / "one-polygon.studio3"
 
@@ -43,6 +43,17 @@ LINE_RGBA = 0x12        # 4 x f32 line color, 0..1 (the template's: black)
 LINE_WIDTH = 0x26       # f32 line width in mm / 100 (2 pt is 0.0070556; the template's: 0, a hairline)
 FILL = 0x6C             # after the 2nd "rounded": 00 no fill, or 01 then 4 x f32 RGBA (16 more bytes)
 FILL_BLOCKS = (0x5, 0xB)  # the two blocks inside the properties block that enclose FILL, each [tag][u32 len]
+# A placed image's record is the Polygon record with these differences (Studio 5.0.556.1 saves, 2026-12-10), which
+# give Studio's own bytes for each of the four image fixtures:
+TYPE = 0x5              # 01 where a Polygon has 02
+LINE = 0x10             # where the line color, width and cut style start: absent, so 12 zero bytes
+FILL_FLAG = FILL + 0xB  # 00 where a Polygon has 01 (unexplained)
+FILL_MATRIX = 0xB0      # a Polygon has 00; an image 01 then 9 x f32, image pixels -> the -1..1 square
+IMAGE_FILL = 5          # at FILL, then the u32-prefixed key of the image in section 0x18
+IMAGE_SQUARE = ((-1.0, -1.0), (-1.0, 1.0), (1.0, 1.0), (1.0, -1.0))   # the frame, in Studio's order
+IMAGE_DPI = 300         # as Studio 5 stores for every image, whatever the file says
+# The three u64 after an image's size and resolution, the same in every sample (unexplained).
+IMAGE_FIELDS = (32, 0, 992)
 # Cut on/off is per line color, in the table Send's "Cut by Line Color" adds to the cut-settings map (cutline#6):
 CUT_MAP = 0x1023        # cut-settings map: 01 [u32 len] [u32 mode] 00 [u32 entries - 1], entries, current key
 CUT_MODE_BY_LINE = 2    # the map's mode after "Cut by Line Color" (the template's 4 is Standard)
@@ -235,6 +246,39 @@ class _Template:
         self.next_serial = 1 + max(struct.unpack_from("<Q", d, o)[0]
                                    for o in (self.path_end + 1, 0xA0D, 0xF9C, ROOT_OBJ + 0x315))
 
+    def image_record(self, image: PlacedImage, size, key: bytes, serial: int, by_line=False) -> bytes:
+        """A placed image: the frame Studio fills with it, drawn without a line, so never cut."""
+        d, p = self.d, self.props
+        _require(d[p + TYPE] == 2 and d[p + FILL_FLAG] == 1 and d[p + FILL_MATRIX] == 0, "style before an image")
+        rounded = struct.pack("<I", 7) + b"rounded"
+        head = bytearray(d[RECORD:p + LINE])
+        head[p - RECORD + TYPE] = 1
+        w, h = size
+        fill = bytes([IMAGE_FILL]) + struct.pack("<I", len(key)) + key
+        head += (bytes(12) + rounded + b"\x01" + rounded + fill + d[p + FILL + 1:p + FILL_FLAG] + b"\x00"
+                 + d[p + FILL_FLAG + 1:p + FILL_MATRIX] + b"\x01"
+                 + struct.pack("<9f", 2 / w, 0, -1, 0, 2 / h, -1, 0, 0, 1) + d[p + FILL_MATRIX + 1:self.geom])
+        grow = len(head) - (self.geom - RECORD)
+        for b in FILL_BLOCKS:
+            struct.pack_into("<I", head, p - RECORD + b + 1, _u32(head, p - RECORD + b + 1) + grow)
+        a, b, tx, c, e, ty = image.matrix
+        square = derived.flatten([[(True, [(u, v, None, None) for u, v in IMAGE_SQUARE])]])
+        page = derived.flatten([[(True, [(a * u + b * v + tx, c * u + e * v + ty, None, None)
+                                         for u, v in IMAGE_SQUARE])]])
+        geom = derived.native_buffer("Studio3 document packing", "doc_pack_local_geometry", square, 0)
+        xf = struct.pack("<15f", *image.matrix, 0, 0, 1, tx, ty, a, c, b, e)
+        path = _page_path(page)
+        tail = bytearray(d[self.path_end:self.rec_end])
+        tail[self.id_at - self.path_end:self.id_at - self.path_end + 32] = secrets.token_hex(16).encode()
+        struct.pack_into("<Q", tail, 1, serial)
+        mode = bytearray(d[self.xform + 60:self.path])
+        if by_line:
+            mode[0] = 1          # as for a shape; Studio's image saves hold either value
+        rec = head + geom + xf + mode + path + tail
+        struct.pack_into("<I", rec, 1, len(rec) - 1)
+        struct.pack_into("<I", rec, 7, len(head) + len(geom) - 7)      # the properties block, from its length on
+        return bytes(rec)
+
     def record(self, shape, flat, box, serial: int, style: Style = Style(), by_line=False) -> bytes:
         d = self.d
         geom, xf, path = _local_geometry(shape, flat), _transform(box), _page_path(flat)
@@ -260,8 +304,39 @@ class _Template:
         return bytes(rec)
 
 
+def _png_size(image):
+    """(width, height) in pixels of a placed image's PNG; its place on the page is checked too."""
+    data = image.data
+    if not isinstance(data, bytes) or data[:8] != b"\x89PNG\r\n\x1a\n" or data[12:16] != b"IHDR" or len(data) < 33:
+        raise Studio3Error(f"{image.name} is not a PNG image")
+    size = struct.unpack_from(">2I", data, 16)
+    if not all(size):
+        raise Studio3Error(f"{image.name} has no pixels")
+    if len(image.matrix) != 6:
+        raise Studio3Error(f"{image.name} needs six numbers to place it")
+    for v in image.matrix:
+        _f(v)
+    a, b, _tx, c, d, _ty = image.matrix
+    if a * d == b * c:
+        raise Studio3Error(f"{image.name} has no area on the page")
+    return size
+
+
+def _image_table(images) -> bytes:
+    """Section 0x18: 01, u64 length, i64 entries - 1, then the entries. `images` holds (key, size, PNG bytes)."""
+    entries = b""
+    for key, size, data in images:
+        name = b"unknown"      # as Studio 5.0.539 stores an image whose key is 32 hex digits
+        about = struct.pack("<Q", len(name)) + name + struct.pack("<6Q", *size, IMAGE_DPI, *IMAGE_FIELDS) + b"\x00"
+        body = (struct.pack("<Q", len(key)) + key + struct.pack("<Q", 8 + len(about)) + about
+                + struct.pack("<Q", len(data)) + data + bytes(8))
+        entries += struct.pack("<Q", 8 + len(body)) + body
+    return b"\x01" + struct.pack("<Qq", 16 + len(entries), len(images) - 1) + entries
+
+
 def write_document(shapes, page_mm=None, mat="12x12", styles=None, marks=None) -> bytes:
-    """Return the bytes of a .studio3 document holding these shapes.
+    """Return the bytes of a .studio3 document holding these shapes, in stacking order. A shape may be a
+    studio3_paths.PlacedImage with PNG bytes; its Style is ignored, and it is never cut.
 
     page_mm: (width, height) in millimeters, at most the mat; None makes the page the mat's size.
     mat: "12x12" or "12x24" (CAMEO cutting mats).
@@ -280,14 +355,18 @@ def write_document(shapes, page_mm=None, mat="12x12", styles=None, marks=None) -
     shapes = list(shapes)
     if not shapes:
         raise Studio3Error("at least one shape is required")
-    flats = [_flat(s) for s in shapes]              # (flat, box) of each shape
+    sizes = [_png_size(s) if isinstance(s, PlacedImage) else None for s in shapes]
+    # (flat, box) of each shape; an image has none, as Studio leaves it out of everything it derives for cutting
+    flats = [(derived.Flat(), None) if size else _flat(s) for s, size in zip(shapes, sizes)]
     styles = [Style()] * len(shapes) if styles is None else list(styles)
     if len(styles) != len(shapes):
         raise Studio3Error(f"styles must have one Style per shape ({len(shapes)}), got {len(styles)}")
     for st in styles:
         _style_bytes(st)
     cut_by_color = {}
-    for st in styles:
+    for st, size in zip(styles, sizes):
+        if size:
+            continue
         key = _line_key(st.line_rgba)
         if cut_by_color.setdefault(key, st.cut) != st.cut:
             raise Studio3Error(f"shapes with line color {key} disagree on cut: Studio keeps one setting per line color")
@@ -303,8 +382,15 @@ def write_document(shapes, page_mm=None, mat="12x12", styles=None, marks=None) -
     _root_bbox(out, cut)                    # template coordinates: before any splice
     if by_line:
         _cut_by_line_color(out, cut_by_color)   # after the records' place, so RECORD still holds
-    records = b"".join(t.record(s, flat, box, t.next_serial + i, st, by_line)
-                       for i, (s, (flat, box), st) in enumerate(zip(shapes, flats, styles)))
+    table = {}      # PNG bytes -> (key, size): objects that share an image share its entry
+    records = []
+    for i, (s, (flat, box), st, size) in enumerate(zip(shapes, flats, styles, sizes)):
+        if size:
+            key, _ = table.setdefault(s.data, (secrets.token_hex(16).encode(), size))
+            records.append(t.image_record(s, size, key, t.next_serial + i, by_line))
+        else:
+            records.append(t.record(s, flat, box, t.next_serial + i, st, by_line))
+    records = b"".join(records)
     out = out[:RECORD] + records + out[t.rec_end:]
     grow = len(records) - (t.rec_end - RECORD)
     struct.pack_into("<i", out, LAYERS + 5, 2 + len(shapes) - 1)
@@ -314,7 +400,10 @@ def write_document(shapes, page_mm=None, mat="12x12", styles=None, marks=None) -
     out = _set_page(out, page_mm, mat)
     if marks is not None:
         _set_marks(out, page_mm, mat, marks)
-    out = _replace_sections(out, _derived_sections(every, cut, page_mm, mat))
+    sections = _derived_sections(every, cut, page_mm, mat)
+    if table:
+        sections[0x18] = _image_table([(key, size, data) for data, (key, size) in table.items()])
+    out = _replace_sections(out, sections)
     return bytes(out)
 
 

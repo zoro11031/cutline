@@ -177,9 +177,11 @@ other object uses, and the export names that color so the scoring action can be
 chosen in Studio's Send (see [Score lines](#score-lines-2026-12-24)). A line
 color both cut and not cut, objects
 above or left of the page, and mats other than the CAMEO 12×12 and 12×24 are
-refused by name. Registration marks, text as text, images, fills other than a
-plain color, and layers are not written yet; the export says which it left
-out.
+refused by name. Placed images go in stacking order, turned and flipped, with
+their image effects applied. One with a cut outline goes as Cutline prints it: a
+300 dpi image trimmed to the outline and its bleed, under the outline. Text as
+text, shadows, fills other than a plain color, and layers are not written yet;
+the export says which it left out.
 
 ## GSD drawings
 
@@ -488,12 +490,35 @@ as a path, which Studio does not cut, and which Cutline therefore skips. A rotat
 45° clockwise sample has a = c and b = −d. Cutline opens images in Design as placed images, moved, scaled,
 turned and flipped as saved, and leaves out a slanted one (axes not at right angles) with a note.
 
+Compared byte by byte with a Polygon record, an image's record differs only here (2026-12-24; offsets from the
+properties block's start):
+
+| Offset | Polygon | Image |
+|---|---|---|
+| +0x05 | `02` | `01` |
+| +0x10 | `00 01`, line color, width, cut style | 12 zero bytes: no line |
+| fill | `00`, or `01` and a color | `05`, u32 length, the key |
+| 10 bytes after the fill | `01` | `00` (unexplained) |
+| +0xB0 for a Polygon | `00` | `01`, 9 x f32 taking image pixels to the −1..1 square: 2/width, 0, −1, 0, 2/height, −1, 0, 0, 1 |
+
+After the 3x3 matrix come the center and then a, c, b, d. The writer gives the same bytes as Studio for the four
+saved images, apart from the serial and id, the byte after the transform (`01` in three saves, `02` in one), and
+the last bit of some rotated coordinates.
+
+The table entry was checked against three more files: two older saves with JPEGs, shared by a planner blog
+(Studio 3), and one from the MIT-licensed [shadow-garage](https://github.com/spuder/shadow-garage) with a transparent
+PNG (5.0.539). They are not in the repository. After the size and resolution, 32, 0, 992 and a zero byte are the same
+in all of them, whatever the image, and 8 zero bytes follow the file. A key is `name_number`, or 32 hex digits with
+the file name `unknown`; the writer uses the second form, with random digits, which shadow-garage reports Studio
+5.0.539 opens. Studio has not opened a file with an image Cutline wrote.
+
 ### Limits
 
+- The PNG thumbnail and cutter preview do not show placed images until Studio saves the file.
 - The cutter preview (section 0x28) and the PNG thumbnail match Studio's placement and
   style but not its pixels.
 - Every shape takes the template's layer and its material, action and tool settings; line color,
-  width, fill and cut on/off come from its Style. Text and images are not written; registration marks are
+  width, fill and cut on/off come from its Style. Text is not written; registration marks are
   written only in the three-mark pattern with Card Maker's 5 mm square.
 - Only Studio 5.0.414 was studied, and no written document has been cut on a cutter.
 

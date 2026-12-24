@@ -4,9 +4,10 @@ Turns a project's objects into the shapes and styles `studio3_document.write_doc
 cubic curves and ellipses are written as four curves, both exact through the object's rotation and flips (an affine
 map keeps a Bezier a Bezier); other objects go as the outlines Cutline cuts. Score lines go with cutting off, in a
 line color no other object uses: how Studio stores a scoring action is not known, so a note asks for it to be
-chosen in Send. What the writer cannot represent yet is refused by name rather than approximated: a line color that
-is cut on some objects and not others (Studio keeps cut per line color), objects above or left of the page, and mats
-other than the CAMEO 12x12 and 12x24.
+chosen in Send. Images go as placed; one with a cut outline goes as Cutline prints it, trimmed to the outline with
+its bleed, under the outline. What the writer cannot represent yet is refused by name rather than approximated: a
+line color that is cut on some objects and not others (Studio keeps cut per line color), objects above or left of the
+page, and mats other than the CAMEO 12x12 and 12x24.
 """
 
 from __future__ import annotations
@@ -14,17 +15,18 @@ from __future__ import annotations
 import dataclasses
 import itertools
 import math
+from io import BytesIO
 from pathlib import Path
 
-from . import editor_model, files, regmarks, studio3_document
+from . import editor_model, files, regmarks, sticker_print, studio3_document
 from .studio3 import Studio3Error
-from .studio3_paths import Outline, Vertex
+from .studio3_paths import Outline, PlacedImage, Vertex
 
 KAPPA = 4 * (math.sqrt(2) - 1) / 3   # a quarter ellipse as one cubic
 MATS = {"cameo-12x12": "12x12", "cameo-12x24": "12x24"}   # Cutline's mat keys -> Studio's mat names
 
 
-# Line colors for Score lines whose own color another object uses. Not red, which Studio's cut table always lists as cut.
+# Line colors for Score lines whose own color another object uses. Not red, which Studio's cut table always lists.
 SCORE_COLORS = ("#0000ff", "#00c000", "#ff00ff", "#00c0c0", "#ff8000", "#8000ff")
 
 
@@ -91,6 +93,24 @@ def outlines(shape):
     return _outline_from_paths(shape)
 
 
+def placed_image(shape):
+    """A Sticker's image where Studio keeps it: pixels over a -1..1 square, mapped to the page in mm."""
+    if shape.contours:
+        try:
+            pixels, left, top, scale = sticker_print.stamp(shape)
+        except ValueError as error:
+            raise ExportError(str(error)) from error
+        data = BytesIO()
+        pixels.save(data, "PNG")
+        half_w, half_h = pixels.width / scale / 2, pixels.height / scale / 2
+        return PlacedImage(shape.sticker.name, data.getvalue(), (half_w, 0, left + half_w, 0, half_h, top + half_h))
+    place = _placer(shape)
+    center, right, bottom = place((.5, .5)), place((1, .5)), place((.5, 1))
+    return PlacedImage(shape.sticker.name, shape.sticker.png_bytes(),
+                       (right[0] - center[0], bottom[0] - center[0], center[0],
+                        right[1] - center[1], bottom[1] - center[1], center[1]))
+
+
 def _rgba(color, default):
     if not color:
         return default
@@ -130,8 +150,8 @@ def has_score(project):
 def shape_problem(shape, index, cut, cut_by_color):
     """Why this object cannot go in a .studio3 yet, or None. `cut_by_color` collects each line color's cut
     setting as objects are checked, since Studio keeps one per line color."""
-    box = editor_model.bounds((shape,))
-    if box.x < 0 or box.y < 0:
+    points = [point for path in shape.paths() for point in path.points]   # an image itself may run off the page
+    if min(x for x, _ in points) < 0 or min(y for _, y in points) < 0:
         return f"{_name(shape, index)} reaches above or left of the page. Move it onto the page."
     key = _line_color(shape)
     if cut_by_color.setdefault(key, cut) != cut:
@@ -170,28 +190,41 @@ def studio3_marks(project):
     return (*insets, marks.length_mm, marks.thickness_mm), ""
 
 
-def document(project):
-    """(bytes of a .studio3 document, notes on what it leaves out). Raises ExportError when it cannot be written."""
+def document(project, *, images=True):
+    """(bytes of a .studio3 document, notes on what it leaves out). Raises ExportError when it cannot be written.
+    `images` False leaves placed images out."""
     shapes, styles, cut_by_color = [], [], {}
     # Hidden objects and layers stay out, as on the canvas; a layer set not to cut keeps its objects, uncut.
     chosen = [(i, shape) for i, shape in enumerate(project.shapes) if editor_model.shown(project, shape)]
     no_cut = {layer.name for layer in project.layers if not layer.cut}
-    drawn = [(index, shape, geometry) for index, shape in chosen if (geometry := outlines(shape))]
 
     def scores(shape):
         return shape.action == "Score" and shape.layer.strip() not in no_cut
 
-    scored = score_colors([shape for _, shape, _ in drawn if scores(shape)],
-                          [shape for _, shape, _ in drawn if not scores(shape)])
+    def cuts(shape):
+        return shape.action == "Cut" and shape.layer.strip() not in no_cut
+
+    # An image is written with its outline only when something is done along it.
+    drawn = [(index, shape, () if images and shape.sticker and not (cuts(shape) or scores(shape)) else outlines(shape))
+             for index, shape in chosen]
+
+    scored = score_colors([shape for _, shape, geometry in drawn if geometry and scores(shape)],
+                          [shape for _, shape, geometry in drawn if geometry and not scores(shape)])
     for index, shape, geometry in drawn:
+        if images and shape.sticker:
+            shapes.append(placed_image(shape))
+            styles.append(studio3_document.Style())
+        if not geometry:
+            continue
         if scores(shape):
             shape = dataclasses.replace(shape, stroke=scored[_line_color(shape)])
-        cut = shape.action == "Cut" and shape.layer.strip() not in no_cut
+        cut = cuts(shape)
         if problem := shape_problem(shape, index, cut, cut_by_color):
             raise ExportError(problem)
         line = _rgba(shape.stroke, (0.0, 0.0, 0.0, 1.0))
         shapes.append(geometry)
-        styles.append(studio3_document.Style(line, max(0.0, shape.line_width_mm), _rgba(shape.fill, None), cut))
+        fill = _rgba("" if shape.sticker else shape.fill, None)
+        styles.append(studio3_document.Style(line, max(0.0, shape.line_width_mm), fill, cut))
     if not shapes:
         raise ExportError("Nothing to save: the design has no visible objects on a layer that cuts.")
     marks, mark_note = studio3_marks(project)
@@ -205,8 +238,10 @@ def document(project):
         colors = " and ".join(color.upper() for color in dict.fromkeys(scored.values()))
         notes.append(f"Score lines are saved with cutting off, in line color {colors}. In Studio's Send, choose "
                      "Line, turn that color on and pick a scoring action.")
-    if any(shape.kind in ("Text", "Sticker") or shape.gradient or shape.pattern for _, shape in chosen):
-        notes.append("Text is saved as outlines, and images and pattern or gradient fills are left out.")
+    if any(shape.kind == "Text" for _, shape in chosen):
+        notes.append("Text is saved as outlines.")
+    if any(shape.gradient or shape.pattern or shape.shadow for _, shape in chosen):
+        notes.append("Shadows and pattern or gradient fills are left out.")
     if any(shape.sketch for _, shape in chosen):
         notes.append("Sketch fills are left out. Only the outlines are saved.")
     if project.layers or any(shape.layer.strip() for _, shape in chosen):
