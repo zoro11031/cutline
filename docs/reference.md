@@ -224,6 +224,12 @@ Text cuts as the outlines of its letters.
 - **Offset…**: an outline a set distance outside a shape (positive) or inside
   it (negative), with sharp or rounded corners. The result is drawn dashed
   before it is applied.
+- **Warp…**: bends the selected text and shapes together. **Style** is Arc,
+  Arch, Dome, Bowl, Bulge, Wave, Rise or Taper. **Amount** runs from -100 to
+  100%, and a negative amount bends the other way. The result is drawn dashed
+  before it is applied. Warped text becomes a path and can no longer be
+  retyped; Undo brings the text back. Objects turned by the same angle warp
+  along that angle. Placed images cannot be warped.
 - **Simplify** (Ctrl+J): removes points that do not change the shape much.
 - **Convert to Path**: turns a rectangle, ellipse or text into an editable
   path.

@@ -283,7 +283,7 @@ class TestQtFrontend(unittest.TestCase):
         window.resize(1200, 760)
         window.show()
         self.app.processEvents()
-        for key in ("offset", "replicate", "nesting", "page"):
+        for key in ("offset", "warp", "replicate", "nesting", "page"):
             with self.subTest(key=key):
                 design.dock.open(key)
                 self.app.processEvents()
@@ -4740,7 +4740,7 @@ class TestQtDesignEditor(unittest.TestCase):
         self.app.processEvents()
         dock = design.dock
         self.assertEqual(list(dock.panels), ["line", "text", "effects", "align", "page", "grid", "transform",
-                                             "replicate", "modify", "offset", "trace", "nesting"])
+                                             "replicate", "modify", "offset", "warp", "trace", "nesting"])
         # Nothing selected: Properties says so and offers Page Setup.
         self.assertEqual(dock.shown(), [])
         self.assertTrue(dock.empty.isVisibleTo(design))
@@ -5442,6 +5442,24 @@ class TestQtDesignEditor(unittest.TestCase):
         design.preset_button.click()
         x, y, w, h = design.cut_area()
         self.assertEqual(len(design.project.shapes), int((w + 2) // 22) * int((h + 2) // 22))
+
+    def test_warp_applies_what_it_previewed_as_one_undo_step(self):
+        shapes = (editor_model.Shape("Rectangle", 30, 40, 60, 10), editor_model.Shape("Ellipse", 100, 40, 20, 20))
+        design = self.editor(editor_model.Project(279.4, 215.9, shapes))
+        design.select((0, 1))
+        design.dock.open("warp")
+        first = design.preview()
+        self.assertEqual(len(first), 2)
+        design.warp_style.setCurrentIndex(design.warp_style.findData("wave"))
+        design.warp_amount.setValue(-80)
+        moved = design.preview()
+        self.assertNotEqual(moved, first)
+        self.assertEqual(design.project.shapes, shapes, "a preview never enters the design")
+        design.warp_button.click()
+        self.assertEqual(design.project.shapes, moved)
+        self.assertEqual(design.preview(), (), "no preview right after Apply")
+        design.undo()
+        self.assertEqual(design.project.shapes, shapes)
 
     def test_modify_offset_and_nesting_panels(self):
         shapes = (editor_model.Shape("Rectangle", 0, 0, 40, 40), editor_model.Shape("Rectangle", 20, 20, 40, 40))
