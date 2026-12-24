@@ -1623,7 +1623,10 @@ def package_artwork(path, package, tolerance=CHORD_TOLERANCE_MM):
         if action is None:
             from pathlib import Path
             raise ImportError_(f"{Path(path).name} has no objects to cut.")
-        return project.artwork(action)
+        try:
+            return project.artwork(action)
+        except ValueError as error:     # a sketch fill too dense to cut
+            raise ImportError_(str(error)) from error
     return load_studio3(path, tolerance, package.studio3)
 
 

@@ -145,6 +145,8 @@ bytes are checked, but no cutter has done them yet:
   into all three page-setup copies at the offsets read from ten Studio
   5.0.556.1 saves, and read back by Cutline's own reader. Studio has not yet
   opened a file with marks Cutline wrote.
+- **Sketch fills** (2026-12-24): the lines, with and without the outline, are
+  checked in decoded jobs. No sketch fill has been drawn or cut.
 - **Kerf** (2026-12-10): compensated outlines are checked in decoded jobs and,
   for StencilCraft documents, against StencilCraft's own outlines (within
   0.009 mm on straight-sided shapes). No compensated cut has been measured.

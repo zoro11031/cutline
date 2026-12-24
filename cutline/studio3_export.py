@@ -166,6 +166,8 @@ def document(project):
     notes = [mark_note] if mark_note else []
     if any(shape.kind in ("Text", "Sticker") or shape.gradient or shape.pattern for _, shape in chosen):
         notes.append("Text is saved as outlines, and images and pattern or gradient fills are left out.")
+    if any(shape.sketch for _, shape in chosen):
+        notes.append("Sketch fills are left out. Only the outlines are saved.")
     if project.layers or any(shape.layer.strip() for _, shape in chosen):
         notes.append("Layers and their materials are not saved; a .2mf keeps them.")
     return data, notes
