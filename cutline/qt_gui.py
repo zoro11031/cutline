@@ -1653,8 +1653,8 @@ class Window(QMainWindow):
         self.kerf_state.join, self.kerf_state.limit = self.kerf_join.currentData(), float(self.kerf_limit.value())
         try:
             config.save_kerf_corners(self.kerf_state.join, self.kerf_state.limit)
-        except (OSError, ValueError):
-            pass
+        except (OSError, ValueError) as error:
+            self.message(f"Kerf corner settings were not saved: {error}")
         self.sync_kerf()
         self.rebuild()
 

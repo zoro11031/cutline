@@ -2856,6 +2856,9 @@ class Design(QWidget):
             return
         index = selection[0]
         old = self.project.shapes[index]
+        if self.refuse_locked(selection):
+            self.show_text_settings(old.text)
+            return
         try:
             updated = design_text.shape(replace(self.text_settings(old.text.value, old.text), value=old.text.value),
                                         old.x, old.y, old)
@@ -2937,6 +2940,8 @@ class Design(QWidget):
         self.commit_shapes(shapes, selection)
 
     def text_to_path(self):
+        if self.refuse_locked(self.selection()):
+            return
         try:
             shapes, selected = design_text.set_on_path(self.project.shapes, self.selection(),
                                                        self.path_offset.value(), self.path_start.value())
@@ -2947,6 +2952,8 @@ class Design(QWidget):
         self.message(design_text.PATH_NOTICE)
 
     def release_text_path(self):
+        if self.refuse_locked(self.selection()):
+            return
         try:
             shapes, selected = design_text.release_path(self.project.shapes, self.selection())
         except ValueError as error:

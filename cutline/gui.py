@@ -999,7 +999,7 @@ class Preview(Gtk.DrawingArea):
                 cr.rectangle(s.x, s.y, s.w, s.h)
                 cr.fill()
             cr.set_line_width(mk.thickness_mm)
-            cr.set_line_cap(1)      # butt
+            cr.set_line_cap(cairo.LINE_CAP_BUTT)   # flat ends, as printed (1 would be ROUND)
             for ell in mk.ells:
                 for x1, y1, x2, y2 in ell.arms():
                     cr.move_to(x1, y1)
@@ -4885,7 +4885,7 @@ class Window(Adw.ApplicationWindow):
                 path = chooser.open_finish(result).get_path()
             except GLib.Error:
                 return
-            if path is None:
+            if path is None or self._job_locked or self._sending:
                 return
             cutter = self._text(self.r_cutter)
             try:
@@ -6156,8 +6156,8 @@ class Window(Adw.ApplicationWindow):
         self.kerf_state.limit = float(self.r_kerf_limit.get_value())
         try:
             config.save_kerf_corners(self.kerf_state.join, self.kerf_state.limit)
-        except (OSError, ValueError):
-            pass
+        except (OSError, ValueError) as error:
+            self.toast(f"Kerf corner settings were not saved: {error}")
         self.on_changed()
 
     def on_tool_selection(self, *_args):
