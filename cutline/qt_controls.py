@@ -1667,7 +1667,8 @@ class Form(QFormLayout):
             track.setSingleStep(step)
             track.setValue(value)
             track.valueChanged.connect(field.setValue)
-            field.valueChanged.connect(track.setValue)
+            # The number as it is now: what a change set off may have corrected it already.
+            field.valueChanged.connect(lambda: track.setValue(field.value()))
             content.addWidget(track, 1)
             field.setMinimumWidth(76)
             field.setSizePolicy(QSizePolicy.Policy.Fixed, field.sizePolicy().verticalPolicy())

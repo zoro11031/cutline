@@ -5029,9 +5029,11 @@ class TestDesignWorkspace(unittest.TestCase):
 
         def drag(slider, *values):
             slider.set_state_flags(gui.Gtk.StateFlags.ACTIVE, False)     # as GTK does while the button is down
-            for value in values:
-                slider.get_adjustment().set_value(value)
+            for value in values:      # a pointer lands between whole numbers
+                slider.emit("change-value", gui.Gtk.ScrollType.JUMP, value + 0.4)
                 self.assertEqual([s.depth for s in win._effective_stages()][-1], value)
+                if not win.tuning:
+                    self.assertEqual(win.job.action_groups[-1].settings.depth, value)
                 self.assertTrue(win.tuning or win.send_rows["depth"].get_visible())
             slider.unset_state_flags(gui.Gtk.StateFlags.ACTIVE)
 
@@ -5040,8 +5042,28 @@ class TestDesignWorkspace(unittest.TestCase):
             win._apply_staged_passes(manual)
 
         start()
-        drag(win.send_sliders["depth"], 0, 1, 5)
+        slider = win.send_sliders["depth"]
+        drag(slider, 0, 1, 5)
         self.assertEqual([g.settings.depth for g in win.job.action_groups], [5, 5])
+        start()
+        for value in (2.6, 4.5):
+            drag_to = round(value + 0.01)
+            slider.emit("change-value", gui.Gtk.ScrollType.JUMP, value)
+            self.assertEqual(win.r_depth.get_value(), drag_to)
+        # While the slider is held, the job has the depth shown in every stage.
+        start()
+        slider.set_state_flags(gui.Gtk.StateFlags.ACTIVE, False)
+        slider.emit("change-value", gui.Gtk.ScrollType.JUMP, 3)
+        self.assertEqual([g.settings.depth for g in win.job.action_groups], [3, 3])
+        # A tool that sets no depth, reported during the drag, still sends the depth to Manual.
+        win.apply_tool_detection((3, 0))
+        slider.emit("change-value", gui.Gtk.ScrollType.JUMP, 4)
+        slider.unset_state_flags(gui.Gtk.StateFlags.ACTIVE)
+        self.assertEqual(win.r_depth.get_value(), -1)
+        self.assertEqual([g.settings.depth for g in win.job.action_groups], [None, None])
+        win.apply_tool_detection(())
+        start()
+        drag(slider, 5)
         # Its row goes once the stages differ, but only after the slider is let go.
         drag(win.send_sliders["depth"], 7)
         self.assertFalse(win.send_rows["depth"].get_visible())
@@ -6833,6 +6855,10 @@ class TestMachineCalibrationGtk(unittest.TestCase):
                                      (200, 200))
             # A save that failed after its write is not added again.
             win.r_bluetooth.set_selected(1)
+            win.r_machine_refine_across.set_value(200.5)
+            win.store_machine_calibration("distance", refine=True)
+            self.assertEqual((cutters[1, 2].stored, toast.call_args.args[0]),
+                             (held, gui.MACHINE_CALIBRATION["unread"]), "nothing is added to values never read")
             win.read_machine_calibration()
             cutter = cutters[1, 2]
             win.r_machine_refine_across.set_value(200.5)

@@ -2198,6 +2198,10 @@ class Window(QMainWindow):
                               confirm_label="Set to Zero", destructive=True):
                 self.run_machine_calibration(kind, offer[0], absolute=True)
             return
+        if known is None and not absolute and kind != "reset":
+            # A save can fail after its write: only what was read shows whether this was added already.
+            self.calibration_message(MACHINE_CALIBRATION["unread"])
+            return
         try:
             prompt = machine_calibration.store_preview(kind, readings, current=known, absolute=absolute)
         except ValueError as error:
@@ -3703,7 +3707,8 @@ class Window(QMainWindow):
             self.rebuild()
 
     def correct_detected_depth(self):
-        if self.active_job is not None or self.busy or self.tool_selection.selected(1):
+        # Not under a held slider, whose next move would undo it: letting go asks again.
+        if self.active_job is not None or self.busy or self.tool_selection.selected(1) or self.depth_held():
             return
         device = graphtec.device_by_name(self.choice("cutter"))
         if device.two_tools and self.blade["holder"].value() != 1:

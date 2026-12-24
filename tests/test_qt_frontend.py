@@ -543,6 +543,11 @@ worker, = set(threading.enumerate()) - before
         window = self.window
         cutter = SimulatedCutter("Silhouette Cameo 4", calibration.MachineCalibration(0, 0, -50, 0))
         self.simulated_calibration(window, {(1, 2): cutter})
+        window.machine_refine_across.setValue(200.5)
+        with mock.patch.object(window, "confirm", return_value=True):
+            window.store_machine_calibration("distance", refine=True)
+        self.assertEqual(cutter.stored.stretch_x, -50, "nothing is added to values never read")
+        self.assertEqual(window.machine_feedback.text(), qt_gui.MACHINE_CALIBRATION["unread"])
         window.read_machine_calibration()
         window.machine_refine_across.setValue(200.5)
         with mock.patch.object(window, "confirm", return_value=True):
@@ -2428,6 +2433,18 @@ worker, = set(threading.enumerate()) - before
         depth.slider.setSliderDown(False)
         self.assertFalse(depth.slider.isVisibleTo(window))
         self.assertEqual([g.settings.depth for g in window.job.action_groups], [5, 7])
+
+        # A tool that sets no depth, reported during the drag, still sends the depth to Manual.
+        window.set_blade_settings(manual)
+        depth.slider.setSliderDown(True)
+        depth.slider.setSliderPosition(3)
+        QApplication.processEvents()
+        window.apply_tool_detection((3, 0))
+        depth.slider.setSliderPosition(4)
+        depth.slider.setSliderDown(False)
+        self.assertEqual(depth.value(), -1)
+        self.assertEqual([g.settings.depth for g in window.job.action_groups], [None, None])
+        window.apply_tool_detection(())
 
         # The same when each step is slow and the stages follow only once the handle rests or is let go.
         window.set_blade_settings(manual)

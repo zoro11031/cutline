@@ -3643,6 +3643,7 @@ class Window(Adw.ApplicationWindow):
         # the same x and, with one width for every value box, ends at the same x too.
         slider = Gtk.Scale(orientation=Gtk.Orientation.HORIZONTAL, adjustment=adjustment,
                            draw_value=False, hexpand=True)
+        slider.set_round_digits(0)      # a drag stops only on the whole numbers the value box shows
         slider.update_property([Gtk.AccessibleProperty.LABEL], [title])
         precision = Gtk.SpinButton(adjustment=adjustment, width_chars=max(map(len, BLADE_VALUE_TEXT.values())))
         precision.update_property([Gtk.AccessibleProperty.LABEL], [f"{title} value"])
@@ -3792,9 +3793,9 @@ class Window(Adw.ApplicationWindow):
 
     def _blade_options(self):
         acceleration = int(self.r_acceleration.get_value())
-        stages = self.pass_stages
-        if not self._sends_blade_depth():
-            stages = graphtec.stage_depths(stages, None)
+        # Stages not yet given a depth (its slider is held) are cut at the one shown, not at the preset's.
+        stages = graphtec.stage_depths(
+            self.pass_stages, int(self.r_depth.get_value()) if self._sends_blade_depth() else None)
         return dict(holder=int(self.r_holder.get_value()) if self.r_holder.get_sensitive() else 1,
                     acceleration=acceleration if acceleration >= 0 else None,
                     blade_diameter_mm=round(self.r_diameter.get_value(), 2),
@@ -6002,6 +6003,10 @@ class Window(Adw.ApplicationWindow):
                     kind, lambda: self.run_machine_calibration(kind, offer[0], absolute=True),
                     "Set to Zero", body=offer[1], destructive=True)
             return
+        if known is None and not absolute and kind != "reset":
+            # A save can fail after its write: only what was read shows whether this was added already.
+            self.toast(MACHINE_CALIBRATION["unread"])
+            return
         try:
             body = machine_calibration.store_preview(kind, readings, current=known, absolute=absolute)
         except ValueError as error:
@@ -6596,7 +6601,8 @@ class Window(Adw.ApplicationWindow):
             self.on_changed()
 
     def correct_detected_depth(self):
-        if self.active_job is not None or self._sending:
+        # Not under a held slider, whose next move would undo it: letting go asks again.
+        if self.active_job is not None or self._sending or self._depth_held():
             return
         device = graphtec.device_by_name(self._text(self.r_cutter))
         if device.two_tools and self.r_holder.get_value() != 1:
