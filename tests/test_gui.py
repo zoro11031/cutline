@@ -1449,6 +1449,30 @@ class TestDesignWorkspace(unittest.TestCase):
                 win.on_save_package()
             self.assertIn('Open a Studio3', toast.call_args.args[0])
 
+    def test_package_marks_apply_immediately_and_do_not_follow_a_plain_cut_file(self):
+        from cutline import regmarks, twomf
+
+        win = self.make_window()
+        marks = editor_model.Registration.from_marks(win.job.marks)
+        material = win.job.preset
+        project = editor_model.Project(279.4, 215.9, (editor_model.Shape('Rectangle', 40, 40, 30, 30),),
+                                       registration=replace(marks, square_mm=6, anchor=regmarks.OUTER))
+        with tempfile.TemporaryDirectory() as folder:
+            package = Path(folder, 'marks.2mf')
+            twomf.write(package, None, [material], material.name, project)
+            # A later preset refresh can repair the preview after an incorrect first build.
+            win.r_register.set_active(False)
+            with mock.patch.object(job, "build", wraps=job.build) as build:
+                win.open_any_path(package)
+            first = next(call.kwargs for call in build.call_args_list if call.kwargs.get("imported") is not None)
+            self.assertTrue(first["registration"])
+            self.assertEqual((first["mark_square_mm"], first["mark_anchor"]), (6, regmarks.OUTER))
+            self.assertEqual((win.job.marks.square_mm, win.job.marks.anchor), (6, regmarks.OUTER))
+            svg = Path(folder, 'plain.svg')
+            svg.write_text(DROP_SVG)
+            win.open_any_path(svg)
+            self.assertEqual((win.job.marks.square_mm, win.job.marks.anchor), (regmarks.SQUARE_MM, regmarks.CENTER))
+
     def test_a_running_job_locks_the_material_and_its_library(self):
         win = self.make_window()
         with tempfile.TemporaryDirectory() as folder, \
