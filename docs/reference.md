@@ -326,9 +326,10 @@ Backup…** adds the designs from one.
 
 ### Opening and saving
 
-Choose **File → New** (Ctrl+N) to open **New Design**. Select a preset under
-**Cut Mats**, **Paper and Card**, or **Print and Cut**, edit the page name, size,
-units, orientation, mat, or registration marks, then choose **Create**. The last
+Choose **File → New** (Ctrl+N) or the toolbar's **New Design** button to open
+**New Design**. Select a preset under **Cut Mats**, **Paper and Card**, or
+**Print and Cut**, edit the page name, size, units, orientation, mat, or
+registration marks, then choose **Create**. The last
 eight pages created are listed under **Recent**. A card layout preset has the
 registration marks Send prints for that layout, on a blank page. Double-click a
 preset to create the design immediately.
