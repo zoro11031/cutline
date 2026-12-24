@@ -7,10 +7,10 @@ from PySide6.QtGui import QBrush, QColor, QImage, QLinearGradient, QPainter, QPa
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFrame, QGraphicsItem, QGraphicsScene, QGraphicsView, QHBoxLayout,
                                QSlider, QVBoxLayout, QWidget)
 
-from . import toolpath, toolpath_preview
+from . import toolpath, toolpath_preview, ui_tokens
 from .desktop_help import TOOL_PATH_HELP
 from .design_tools import zoom_percent
-from .qt_controls import button, set_choices, styled_label
+from .qt_controls import button, draw_check_badge, set_choices, styled_label
 
 PREVIEW_MODES = ("Cut paths", "Print PDF", "Overlay")
 HALF_UNIT_TICK_PX = 4.0
@@ -45,9 +45,9 @@ def draw_contours(scene, contours, line, fill=Qt.BrushStyle.NoBrush):
     return None if path.isEmpty() else scene.addPath(path, line, fill if isinstance(fill, QBrush) else QBrush(fill))
 
 
-def draw_marks(scene, marks, *, ink=True, outline=False):
+def draw_marks(scene, marks, *, ink=True, outline=False, zones=True):
     hatch = QBrush(QColor(124, 108, 97, 115), Qt.BrushStyle.DiagCrossPattern)
-    for zone in marks.corner_zones():
+    for zone in marks.corner_zones() if zones else ():
         scene.addRect(rect(zone), QPen(Qt.PenStyle.NoPen), hatch)
     if outline:
         x, y = marks.origin_mm
@@ -121,6 +121,43 @@ def crosshair(scene, x, y, color, radius):
     stroke = pen(color, 0.27)
     scene.addLine(x - radius, y, x + radius, y, stroke)
     scene.addLine(x, y - radius, x, y + radius, stroke)
+
+
+class MarkBadge(QGraphicsItem):
+    """A check result beside a mark, on its page-corner side, the same size at every zoom."""
+
+    RADIUS = 10
+
+    def __init__(self, found, box, colorblind):
+        super().__init__()
+        self.good, self.colorblind = found.matches, colorblind
+        right, down = found.outward
+        self.center = QPointF(right, down) * (self.RADIUS + 1)
+        self.setPos(box.x2 if right > 0 else box.x, box.y2 if down > 0 else box.y)
+        self.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIgnoresTransformations)
+        self.setZValue(1)
+        self.setToolTip(found.describe())
+
+    def boundingRect(self):
+        reach = self.RADIUS + 2
+        return QRectF(self.center.x() - reach, self.center.y() - reach, 2 * reach, 2 * reach)
+
+    def paint(self, painter, _option, _widget=None):
+        draw_check_badge(painter, self.center, self.RADIUS, self.good, self.colorblind, ring="white")
+
+
+def draw_found_mark(scene, found, colorblind):
+    """One measured mark: a badge, and for a mismatch the expected place (dashed) and the ink found."""
+    box = found.ink_box if found.matches else found.expected_box
+    if not found.matches:
+        line = pen(ui_tokens.check_color(False, colorblind), 2, dashed=True)
+        line.setCosmetic(True)
+        scene.addRect(rect(box), line)
+        if found.ink_box:
+            line = QPen(line)
+            line.setStyle(Qt.PenStyle.SolidLine)
+            scene.addRect(rect(found.ink_box), line)
+    scene.addItem(MarkBadge(found, box, colorblind))
 
 
 class SheetView(QGraphicsView):
@@ -576,8 +613,7 @@ class Preview(SheetView):
             self.ensureVisible(rect(active_rect), 20, 20)
 
     def draw_job(self, scene, job, image):
-        good = "#1764ad" if self.colorblind else "#15784e"
-        bad = "#b55713" if self.colorblind else "#ae3332"
+        good, bad = (ui_tokens.check_color(value, self.colorblind) for value in (True, False))
         if not image:
             crowded = {hint["index"] for hint in job.mask_hints}
             skipped = set(job.skip)
@@ -602,7 +638,8 @@ class Preview(SheetView):
                         tint = QColor(48, 126, 165, 18)
                         scene.addRect(rect(box), QPen(Qt.PenStyle.NoPen), QBrush(tint))
         if job.registration:
-            draw_marks(scene, job.marks, ink=not image)
+            # Over a print, the keep-out hatching would hide the marks. It stays while the job has a problem.
+            draw_marks(scene, job.marks, ink=not image, zones=not image or bool(job.blocked))
             crosshair(scene, *job.marks.origin_mm, "#ad561b", 2.2)
         if self.toolpath_view and self.toolpath is not None:
             # The stream already carries the calibration and start shift.
@@ -617,17 +654,7 @@ class Preview(SheetView):
                 item.setPos(*offset)
         if image and job.registration and self.report:
             for found in self.report.marks:
-                credible = found.is_credible and (found.error_mm or 0) <= 0.5
-                color = good if credible else bad
-                if found.ink_box:
-                    scene.addRect(rect(found.ink_box), pen(color, 0.35, not credible))
-                    if self.colorblind:
-                        tag = scene.addSimpleText("OK" if credible else "!")
-                        tag.setBrush(QColor(color))
-                        tag.setScale(0.26)
-                        tag.setPos(found.ink_box.x, found.ink_box.y - 4)
-                if found.measured is not None:
-                    crosshair(scene, *found.measured, color, 1.5)
+                draw_found_mark(scene, found, self.colorblind)
 
 
 class ToolPathBar(QWidget):

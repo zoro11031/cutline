@@ -6076,8 +6076,7 @@ class TestSheetRequestGuard(unittest.TestCase):
     def test_current_result_updates_artwork_and_measurement(self):
         token = object()
         window = self.make_window(token)
-        report = mock.Mock(marks=[], found=[], page_w_mm=279.4, page_h_mm=215.9)
-        report.diagnosis.return_value = 'marks are where the template expects them'
+        report = gui.sheet_mod.SheetReport("print.pdf", 1, 279.4, 215.9, 200, [])
         gui.Window._sheet_done(window, report, [], b'png', token)
         self.assertIs(window.sheet_report, report)
         window.preview.set_pdf.assert_called_once_with(b'png', 279.4, 215.9)
