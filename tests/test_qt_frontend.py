@@ -4895,7 +4895,7 @@ worker, = set(threading.enumerate()) - before
         window = self.window
         project = editor_model.Project(1200, 300, (editor_model.Shape("Rectangle", 40, 40),))
         self.assertTrue(editor_model.unsaveable(project))
-        with mock.patch.object(window, "packaged_project", return_value=project):
+        with mock.patch.object(window, "job_project", return_value=project):
             window.open_design(replace_design=True)
         design = window.design
         self.assertFalse(window.send_open)

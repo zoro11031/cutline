@@ -4,14 +4,16 @@ closed without asking, and Send only ever cuts the design in the open tab.
 The same checks run on both frontends. No cutter is reached: the link is a stand-in."""
 
 import contextlib
+from dataclasses import replace
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 from unittest import mock
 
-from cutline import design_tiles, editor_model, matrix_copy, open_designs, presets, send_sections, twomf
+from cutline import design_tiles, editor_model, matrix_copy, open_designs, presets, regmarks, send_sections, twomf
 from cutline.editor_model import Layer, Project, Shape
+from cutline.importer import InkscapeMarks
 
 try:
     from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox
@@ -308,6 +310,17 @@ class TabChecks:
         self.window.edit_in_design()
         self.assertIsNotNone(self.design.project.registration, "a file with no design of its own")
         self.copies(None)
+        for own in (dict(inkscape_marks=InkscapeMarks(15, "three", 18, 0.5, insets_mm=(15, 15, 15, 15))),
+                    dict(sheet_marks=editor_model.Registration(
+                        15, 18, 0.5, "three", square_mm=6, anchor=regmarks.OUTER).on_page(215.9, 279.4))):
+            self.use_cut_file(page(Shape("Rectangle", 40, 40, 10, 10)), **own)
+            self.choose_marks()
+            printed = editor_model.Registration.from_marks(self.window.job.marks)
+            self.assertEqual(printed.inset_mm, 15, "the job uses the marks the file has itself")
+            self.copies(matrix_copy.Options(2, 1))
+            self.window.edit_in_design()
+            self.assertEqual(self.design.project.registration, printed)
+            self.copies(None)
         marks = editor_model.Registration(12, 15, 0.6, "three")
         self.open_layered(registration=marks)
         self.copies(matrix_copy.Options(2, 1))
@@ -328,21 +341,22 @@ class TabChecks:
         self.assertIsNotNone(saved.registration)
         self.assertEqual([layer.name for layer in saved.layers], ["Die", "Kiss"])
 
+    def test_saving_an_unchanged_package_keeps_its_studio3_document(self):
+        """PASSES ON BASE: the fork always wrote the page the file was opened with; a page changed in Send must not cost an unchanged one its document."""
+        for marks in (editor_model.Registration(12, 15, 0.6, "three", insets_mm=(12, 14, 13, 15)),
+                      editor_model.Registration(9.525, 15, 0.6, "three")):
+            self.open_layered(registration=marks)
+            artwork, _studio3, project = self.window.package_design
+            self.window.package_design = (artwork, b"as opened", project)
+            with mock.patch.object(twomf, "from_send", side_effect=ValueError("stop here")) as packed:
+                self.save_package(self.folder / "saved.2mf")
+            self.assertEqual(packed.call_args.args[:2], (project, b"as opened"))
+
     def test_edit_in_design_does_not_open_a_cut_file_twice(self):
         self.fresh_window()
         self.open_layered()
         self.window.edit_in_design()
         self.assertEqual(len(self.window.design.designs), 1)
-
-    def test_a_design_is_sent_again_after_send_went_back_to_its_card_layout(self):
-        self.two()
-        self.send()
-        self.clear_send()
-        self.assertIsNone(self.artwork())
-        self.back_to_design()
-        self.send()
-        self.assertIsNotNone(self.artwork(), "Send still holds its card layout")
-        self.assertEqual(self.sending(), self.outline(CIRCLE))
 
     def test_a_blank_page_started_from_send_does_not_hide_later_edits(self):
         self.two()
@@ -566,17 +580,14 @@ class QtTabTests(TabChecks, unittest.TestCase):
     def refusal(self):
         return self.window.send_refusal(self.window.job, self.window.connection())
 
-    def use_cut_file(self, project):
+    def use_cut_file(self, project, **marks):
         self.window.forget_sent_design()
-        self.window.use_artwork(project.artwork("Cut"), "part.svg", kind=qt_gui.sources.CUT_FILE)
+        self.window.use_artwork(replace(project.artwork("Cut"), **marks), "part.svg", kind=qt_gui.sources.CUT_FILE)
 
     def fresh_window(self):
         self.window = qt_gui.Window()
         with mock.patch.object(self.window, "check_device"):
             self.window.refresh_usb()
-
-    def clear_send(self):
-        self.window.reset_artwork()
 
     def copies(self, options):
         self.window.set_matrix_copy(options)
@@ -585,6 +596,10 @@ class QtTabTests(TabChecks, unittest.TestCase):
     def save_package(self, path):
         with mock.patch.object(self.window, "choose_output", return_value=path):
             self.window.save_package()
+
+    def choose_marks(self):
+        self.window.controls["registration"].setChecked(True)
+        self.window.rebuild()
 
     def choose_page(self):
         window = self.window
@@ -776,14 +791,11 @@ class GtkTabTests(TabChecks, unittest.TestCase):
     def refusal(self):
         return gui.sheet_refusal(self.window)
 
-    def use_cut_file(self, project):
-        self.window.set_artwork(project.artwork("Cut"), "part.svg", kind=gui.sources.CUT_FILE)
+    def use_cut_file(self, project, **marks):
+        self.window.set_artwork(replace(project.artwork("Cut"), **marks), "part.svg", kind=gui.sources.CUT_FILE)
 
     def fresh_window(self):
         self.window = gtk_base.TestDesignWorkspace.make_window(self)
-
-    def clear_send(self):
-        self.window.on_clear_artwork()
 
     def copies(self, options):
         self.window.set_matrix_copy(options)
@@ -792,6 +804,9 @@ class GtkTabTests(TabChecks, unittest.TestCase):
     def save_package(self, path):
         with mock.patch.object(gui, "save_file", side_effect=lambda _p, _t, _n, chosen: chosen(path)):
             self.window.on_save_package()
+
+    def choose_marks(self):
+        self.window.r_register.set_active(True)
 
     def choose_page(self):
         window = self.window

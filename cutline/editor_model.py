@@ -1956,6 +1956,35 @@ def document_registration(drawing):
     return None, drawing.inkscape_mark_error or ""
 
 
+def sent_registration(plan, drawing, *, paused=False):
+    """The marks a design drawn from Send's job gets, or None. `paused`: Matrix Copy took the mark scan off
+    this job, not off the design. The job then does not hold the marks `drawing` has itself, which
+    job.build puts before Send's settings."""
+    if plan.registration:
+        return Registration.from_marks(plan.marks)
+    if not paused:
+        return None
+    if drawing is not None and (own := drawing.inkscape_marks) is not None:
+        return Registration(own.inset_mm, own.length_mm, own.thickness_mm, own.pattern, own.insets_mm)
+    if drawing is not None and drawing.sheet_marks is not None:
+        return Registration.from_marks(drawing.sheet_marks)
+    return Registration.from_marks(plan.marks)
+
+
+def same_sheet(one, other):
+    """Whether two projects have the same page, mat and marks, to the 0.01 mm Send's fields keep."""
+    def sizes(project):
+        marks = project.registration
+        return (project.width, project.height, *(() if marks is None else (
+            *(marks.insets_mm or (marks.inset_mm,) * 4), marks.length_mm, marks.thickness_mm, marks.square_mm)))
+
+    def kinds(project):
+        marks = project.registration
+        return project.mat, marks and (marks.pattern, marks.anchor)
+
+    return kinds(one) == kinds(other) and all(abs(a - b) <= 0.0051 for a, b in zip(sizes(one), sizes(other)))
+
+
 def import_shapes(path):
     return editable_import(importer.load(path))
 

@@ -4300,6 +4300,7 @@ class Window(Adw.ApplicationWindow):
     def on_save_package(self, *_args):
         """Write the open design and the material as set now to a .2mf: a Studio3
         file as opened, or a design sent from Design with its layers and theirs."""
+        from . import editor_model
         artwork, design, project = getattr(self, "package_design", (None, None, None))
         if getattr(self, "reviewed_design", None) is not None:   # Send holds a design from Design
             design, project = None, self.reviewed_design
@@ -4307,7 +4308,7 @@ class Window(Adw.ApplicationWindow):
             self.toast("Open a Studio3 or .2mf file, or send from Design.")
             return
         elif (project is not None and self.job is not None and not twomf.is_stencilcraft(design)
-              and (shown := self.job_project(self.job)) != project):
+              and not editor_model.same_sheet(shown := self.job_project(self.job), project)):
             design, project = None, shown   # the sheet, mat or marks were changed in Send
         preset, settings = self.current_holder_profile()
         preset = replace(preset, settings=asdict(settings))
@@ -4429,11 +4430,10 @@ class Window(Adw.ApplicationWindow):
         return True
 
     def design_registration(self, plan):
-        """The marks a design drawn from Send's job gets. Matrix Copy turns the mark scan off
-        for the job, not for the design."""
-        from .editor_model import Registration
+        """The marks a design drawn from Send's job gets."""
+        from .editor_model import sent_registration
 
-        return Registration.from_marks(plan.marks) if plan.registration or self.copies_hid_marks else None
+        return sent_registration(plan, self.imported, paused=self.copies_hid_marks)
 
     def job_project(self, plan, *, blank=False):
         """Send's job as a design: its sheet, mat and marks, and its cut paths as shapes. A .2mf
@@ -4532,7 +4532,7 @@ class Window(Adw.ApplicationWindow):
         except ValueError as error:
             self.toast(str(error))
             return
-        self.give_design(project, plan, follows=not blank, own_tab=not self.design_untouched())
+        self.give_design(project, plan, follows=not blank, own_tab=blank or not self.design_untouched())
         self.show_workspace(False)
         if problem := editor_model.unsaveable(project):   # a cut file's page may be longer than a design's
             self.design.show_message(f"This design cannot be saved. {problem}", level="warning")
@@ -4835,8 +4835,6 @@ class Window(Adw.ApplicationWindow):
         self.imported = None
         self.set_matrix_copy(None)
         self.forget_sent_design()
-        if self.design is not None and self.design.project.shapes and not self.design_untouched():
-            self.forget_design_origin()   # the card layout is not this design: Send takes the design when next chosen
         self.template_shapes = ()
         was, self._suppress = self._suppress, True
         self.r_layout_preset.set_selected(0)

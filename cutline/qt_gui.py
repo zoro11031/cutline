@@ -2416,7 +2416,7 @@ class Window(QMainWindow):
                          "A .2mf keeps materials.")
             return
         elif (project is not None and self.job is not None and not twomf.is_stencilcraft(design)
-              and (shown := self.job_project(self.job)) != project):
+              and not editor_model.same_sheet(shown := self.job_project(self.job), project)):
             design, project = None, shown   # the sheet, mat or marks were changed in Send
         preset, settings = self.current_holder_profile()
         preset = replace(preset, settings=asdict(settings))
@@ -2452,9 +2452,6 @@ class Window(QMainWindow):
         self.project_shapes = None
         self.design_mark_shape = None
         self.forget_sent_design()
-        if self.design is not None and self.design.project.shapes and not self.design_untouched():
-            # The card layout is not this design: Send takes the design when next chosen.
-            self.design_origin = self.origin_document = None
         with self.editing():
             self.select("layout_preset", "")
         self.use_artwork(None, "", kind=sources.CARD)
@@ -4596,11 +4593,8 @@ class Window(QMainWindow):
         return True
 
     def design_registration(self, plan):
-        """The marks a design drawn from Send's job gets. Matrix Copy turns the mark scan off
-        for the job, not for the design."""
-        if not (plan.registration or self.copies_hid_marks):
-            return None
-        return editor_model.Registration.from_marks(plan.marks)
+        """The marks a design drawn from Send's job gets."""
+        return editor_model.sent_registration(plan, self.artwork, paused=self.copies_hid_marks)
 
     def job_project(self, plan, *, blank=False):
         """Send's job as a design: its sheet, mat and marks, and its cut paths as shapes. A .2mf
