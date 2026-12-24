@@ -8,7 +8,7 @@ from pathlib import Path
 import unittest
 import types
 from unittest import mock
-from cutline import desktop_help, config, corner_test, cutters, editor_model, graphtec, importer, job, linux_usb, presets, starting_guide
+from cutline import desktop_help, config, corner_test, cutters, editor_model, graphtec, importer, job, linux_usb, presets, sketch, starting_guide
 from cutline.design_tools import GTK_TOOL_NAMES
 from tests.test_vector_editing import compound_project
 from tests.test_sticker_print import make_image
@@ -1828,12 +1828,16 @@ class TestDesignWorkspace(unittest.TestCase):
         design.change_history(design.history.undo)
         self.assertEqual(design.project.shapes[0].sketch, (4, 0, True, True))
         design.refresh_objects((0,))
-        design.sketch_pattern.set_selected(2)
+        design.sketch_pattern.set_selected(list(sketch.PATTERNS).index('stipple'))
         self.assertEqual(design.project.shapes[0].sketch, ('stipple', 20, 0.8, True))
         self.assertTrue(design.stipple_density.get_parent().get_visible())
         self.assertFalse(design.sketch_spacing.get_parent().get_visible())
         design.stipple_size.set_value(1.2)
         self.assertEqual(design.project.shapes[0].sketch, ('stipple', 20, 1.2, True))
+        design.sketch_pattern.set_selected(list(sketch.PATTERNS).index('spiral'))
+        self.assertEqual(design.project.shapes[0].sketch, ('spiral', 2, 0, True))
+        self.assertTrue(design.sketch_spacing.get_parent().get_visible())
+        self.assertFalse(design.sketch_angle.get_parent().get_visible(), 'a spiral has no angle')
         design.canvas.draw(design.canvas, cairo.Context(surface), 400, 300)
         design.refresh_objects((0,))
         design.sketch_check.set_active(False)

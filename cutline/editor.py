@@ -3902,19 +3902,18 @@ class DesignWorkspace:
         self.sketch_check.set_active(bool(sketched))
         self.sketch_check.set_sensitive(any(editor_model.sketchable(shapes[i]) for i in indices))
         kind = sketch.pattern(sketched or sketch.DEFAULT)
-        dotted = kind == stipple.KIND
-        spacing, angle = (sketch.DEFAULT if dotted or not sketched else sketched)[:2]
-        density, size = (sketched if dotted else stipple.DEFAULT)[1:3]
+        spacing, angle, density, size = sketch.settings(sketched or sketch.DEFAULT)
         self.sketch_spacing.set_value(spacing)
         self.sketch_angle.set_value(angle)
         self.stipple_density.set_value(density)
         self.stipple_size.set_value(size)
         self.sketch_pattern.set_selected(tuple(sketch.PATTERNS).index(kind))
         self.sketch_outline.set_active(not sketched or sketched[3])
-        for row, used in ((self.sketch_pattern_row, True), (self.sketch_spacing.get_parent(), not dotted),
-                          (self.sketch_angle.get_parent(), not dotted), (self.stipple_density.get_parent(), dotted),
-                          (self.stipple_size.get_parent(), dotted), (self.sketch_outline, True)):
-            row.set_visible(bool(sketched) and used)
+        for row in (self.sketch_pattern_row, self.sketch_outline):
+            row.set_visible(bool(sketched))
+        for spin, used in zip((self.sketch_spacing, self.sketch_angle, self.stipple_density, self.stipple_size),
+                              sketch.fields(kind)):
+            spin.get_parent().set_visible(bool(sketched) and used)
         shadow = obj.shadow if obj else ()
         self.shadow_check.set_active(bool(shadow))
         x, y, color, opacity = shadow or editor_model.SHADOW_DEFAULT

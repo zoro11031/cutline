@@ -1,9 +1,9 @@
-"""Stipple fills: scattered dots inside a closed Design object.
+"""Stipple fills: dots inside a closed Design object.
 
-A stipple is ("stipple", dots per square cm, dot size in mm, outline), kept where a sketch fill's
-lines are (editor_model.Shape.sketch). Each dot is a small circle the tool draws or cuts. The dots
-sit on a staggered grid and are moved a little off it, by the same amounts every time, so what is
-sent is what the canvas showed.
+A stipple is (layout, dots per square cm, dot size in mm, outline), kept where a sketch fill's
+lines are (editor_model.Shape.sketch). Each dot is a small circle the tool draws or cuts. The
+"stipple" layout is a staggered grid whose dots are moved a little off it, by the same amounts
+every time, so what is sent is what the canvas showed. "staggered" and "grid" dots are not moved.
 """
 
 from __future__ import annotations
@@ -14,6 +14,7 @@ import random
 from . import vector_regions
 
 KIND = "stipple"
+KINDS = {KIND: "Stipple", "staggered": "Staggered dots", "grid": "Dot grid"}
 DEFAULT = (KIND, 20, 0.8, True)
 DENSITY = (1, 400)          # dots per square cm
 SIZE_MM = (0.2, 10)
@@ -26,14 +27,14 @@ OVERLAP = "The stipple dots are too large for this density. Lower the dot size o
 _SCATTER = 0.35
 
 
-def spacing_mm(density):
-    """The distance between dots on the staggered grid that has `density` dots per square cm."""
-    return math.sqrt(100 / density * 2 / math.sqrt(3))
+def spacing_mm(density, kind=KIND):
+    """The distance between dots where there are `density` of them per square cm."""
+    return math.sqrt(100 / density * (1 if kind == "grid" else 2 / math.sqrt(3)))
 
 
-def problem(density, size):
+def problem(density, size, kind=KIND):
     """Why dots this large and this dense cannot be drawn apart from each other, or ""."""
-    return OVERLAP if size > spacing_mm(density) else ""
+    return OVERLAP if size > spacing_mm(density, kind) else ""
 
 
 def estimate(contours, density):
@@ -50,11 +51,11 @@ def _nested(contours):
     return vector_regions.outlines(tuple(contours), nonzero=False)
 
 
-def dots(contours, density, size, *, wait=True):
+def dots(contours, density, size, kind=KIND, *, wait=True):
     """The dots inside `contours` as rings of points, none crossing the outline. With wait=False,
     None when they would take too long to draw during a drag. Raises ValueError when there are too
     many or they would overlap."""
-    if text := problem(density, size):
+    if text := problem(density, size, kind):
         raise ValueError(text)
     inside = vector_regions.modify("Offset", (tuple(contours),), distance=-size / 2)
     if not inside:
@@ -64,7 +65,7 @@ def dots(contours, density, size, *, wait=True):
         raise ValueError(TOO_DENSE)
     if not wait and about > DRAG_DOTS:
         return None
-    centers = _centers(inside, density, size)
+    centers = _centers(inside, density, size, kind)
     if len(centers) > MAX_DOTS:
         raise ValueError(TOO_DENSE)
     # Within one plotter unit (0.05 mm) of a circle, and never fewer sides than an octagon.
@@ -74,11 +75,11 @@ def dots(contours, density, size, *, wait=True):
     return tuple(tuple((x + dx, y + dy) for dx, dy in turns) for x, y in centers)
 
 
-def _centers(contours, density, size):
-    gap = spacing_mm(density)
-    row_gap = gap * math.sqrt(3) / 2
+def _centers(contours, density, size, kind):
+    gap = spacing_mm(density, kind)
+    row_gap = gap if kind == "grid" else gap * math.sqrt(3) / 2
     # Two neighbors each moved this far toward the other still do not touch.
-    scatter = min(_SCATTER * gap, (gap - size) / 2)
+    scatter = min(_SCATTER * gap, (gap - size) / 2) if kind == KIND else 0
     xs = [x for ring in contours for x, _ in ring]
     ys = [y for ring in contours for _, y in ring]
     left, right, top, bottom = min(xs), max(xs), min(ys), max(ys)
@@ -89,7 +90,7 @@ def _centers(contours, density, size):
     placed = []
     levels = [y0 + row * row_gap for row in range(-1, rows + 1)]
     for row, (y, reached) in enumerate(zip(levels, _reached(contours, levels, scatter)), -1):
-        shift = x0 + ((gap / 4 if row % 2 else -gap / 4) if rows > 1 else 0)
+        shift = x0 + ((gap / 4 if row % 2 else -gap / 4) if rows > 1 and kind != "grid" else 0)
         columns = set()
         for start, end in reached:
             columns.update(range(math.ceil((start - scatter - shift) / gap),
