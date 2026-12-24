@@ -115,9 +115,9 @@ Cutline has been tested physically on a Silhouette Cameo 4 over USB and
 Bluetooth (firmware 1.05 and 1.20), including design, Print & Cut registration,
 and multi-pass cutting. One Cameo 3 owner reported a registered Print & Cut over
 USB (2026-12-10). Other Silhouette models are untested on hardware. Some
-Silhouette Studio features, such as rhinestones, stipple, and emboss, are
+Silhouette Studio features, such as emboss and the Power Engraver, are
 missing. See the [Silhouette Studio parity chart](docs/studio-parity.md)
-(76.0% as of 2026-12-24) for the status of each feature.
+(79.0% as of 2026-12-24) for the status of each feature.
 
 ## Thanks
 

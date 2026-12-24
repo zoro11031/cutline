@@ -288,6 +288,15 @@ rescaled to the guide's numbers, which was reverted when the table
 contradicted it. Each preset follows its own source, and the question stays
 open until a cut settles it.
 
+**Rhinestone hole sizes** (published advice, read 2026-12-24; not cut here).
+The stone diameters are the upper end of the ranges in
+[the rhinestonesu.com chart](https://rhinestonesu.com/blog/rhinestone-size-chart-ss-mm-inches/).
+[JenniferMaker's template guide](https://jennifermaker.com/rhinestone-templates-with-cricut)
+gives holes of 0.102, 0.13, 0.177 and 0.21 in for SS6, SS10, SS16 and SS20,
+which are 2.6, 3.3, 4.5 and 5.3 mm. Those are 0.4 to 0.5 mm wider than the
+stones, so the other sizes add 0.5 mm. Silhouette Studio's own hole sizes have
+not been read.
+
 **Coated, core and foil stock** (community report, 2026-11-20; not cut here).
 The printed coating is weaker than the core, so a few light passes should come
 first and fewer full passes finish the cut. One example: 4 passes at force 10,

@@ -283,7 +283,7 @@ class TestQtFrontend(unittest.TestCase):
         window.resize(1200, 760)
         window.show()
         self.app.processEvents()
-        for key in ("offset", "warp", "replicate", "nesting", "page"):
+        for key in ("offset", "warp", "rhinestone", "replicate", "nesting", "page"):
             with self.subTest(key=key):
                 design.dock.open(key)
                 self.app.processEvents()
@@ -4921,7 +4921,7 @@ class TestQtDesignEditor(unittest.TestCase):
         self.app.processEvents()
         dock = design.dock
         self.assertEqual(list(dock.panels), ["line", "text", "effects", "align", "page", "grid", "transform",
-                                             "replicate", "modify", "offset", "warp", "trace", "nesting"])
+                                             "replicate", "modify", "offset", "warp", "rhinestone", "trace", "nesting"])
         # Nothing selected: Properties says so and offers Page Setup.
         self.assertEqual(dock.shown(), [])
         self.assertTrue(dock.empty.isVisibleTo(design))
@@ -5705,6 +5705,28 @@ class TestQtDesignEditor(unittest.TestCase):
         design.warp_button.click()
         self.assertEqual(design.project.shapes, moved)
         self.assertEqual(design.preview(), (), "no preview right after Apply")
+        design.undo()
+        self.assertEqual(design.project.shapes, shapes)
+
+    def test_rhinestones_apply_what_they_previewed_as_one_undo_step(self):
+        shapes = (editor_model.Shape("Rectangle", 30, 40, 60, 40),)
+        design = self.editor(editor_model.Project(279.4, 215.9, shapes))
+        design.select(())
+        design.dock.open("rhinestone")
+        self.assertFalse(design.stone_button.isEnabled())
+        design.select((0,))
+        first = design.preview()
+        self.assertTrue(first)
+        design.stone_size.setCurrentIndex(design.stone_size.findData("SS16"))
+        self.assertEqual(design.stone_hole.value(), 4.5, "the hole follows the stone size")
+        design.stone_place.setCurrentIndex(design.stone_place.findData("linear"))
+        shown = design.preview()
+        self.assertNotEqual(shown, first)
+        self.assertEqual(design.project.shapes, shapes, "a preview never enters the design")
+        design.stone_button.click()
+        self.assertEqual(design.project.shapes, shown)
+        self.assertEqual(design.preview(), (), "no preview right after Add Stones")
+        self.assertIn(f"{len(shown[1].contours)} SS16", design.stone_summary.text())
         design.undo()
         self.assertEqual(design.project.shapes, shapes)
 
