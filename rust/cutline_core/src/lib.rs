@@ -1,5 +1,6 @@
 //! Native acceleration core for Cutline.
 
+pub mod dxf;
 pub mod dxf_write;
 pub mod editor_geom;
 pub mod encode;
@@ -25,7 +26,7 @@ pub mod verify_scan;
 use std::panic::{self, AssertUnwindSafe};
 use std::ptr;
 
-pub const ABI_VERSION: u32 = 3;
+pub const ABI_VERSION: u32 = 4;
 
 /// Runs the body of an `extern "C"` function and returns `on_panic` if it panics.
 ///

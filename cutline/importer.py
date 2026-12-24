@@ -57,7 +57,6 @@ INKSCAPE_MARK_IDS = ("regmark-tl", "regmark-tr", "regmark-bl", "regmark-br")
 MAX_SVG_BYTES = 50 * 1024 * 1024
 MAX_SVG_NODES = 100_000
 MAX_SVG_DEPTH = 200  # nested elements; deeper files would exhaust Python's recursion limit
-# The group pairs take about 17 times the file size in memory.
 MAX_DXF_BYTES = 20 * 1024 * 1024
 MAX_DXF_ENTITIES = MAX_SVG_NODES
 MAX_STUDIO3_BYTES = 50 * 1024 * 1024
@@ -361,6 +360,7 @@ def _ascii_path_text(text: str) -> bytes:
 
 
 _svgpath_lib = None
+_Matrix = ctypes.c_double * 6
 
 
 def _native_svgpath():
@@ -374,6 +374,10 @@ def _native_svgpath():
         lib.cutline_svgpath_parse.argtypes = [
             ctypes.c_char_p, ctypes.c_size_t, ctypes.c_double, out_ptr, out_len]
         lib.cutline_svgpath_parse.restype = ctypes.c_int32
+        lib.cutline_svgpath_parse_transformed.argtypes = [
+            ctypes.c_char_p, ctypes.c_size_t, ctypes.c_double,
+            _Matrix, out_ptr, out_len]
+        lib.cutline_svgpath_parse_transformed.restype = ctypes.c_int32
         lib.cutline_svgpath_expand_bulges.argtypes = [
             dptr, ctypes.c_size_t, dptr, ctypes.c_size_t, ctypes.c_int32,
             ctypes.c_double, out_ptr, out_len]
@@ -384,63 +388,55 @@ def _native_svgpath():
     return lib
 
 
+def _doubles(ptr, n) -> list[float]:
+    """Copy n doubles from a native buffer."""
+    vals = array.array("d")
+    vals.frombytes(ctypes.string_at(ptr, 8 * n))
+    return vals.tolist()
+
+
 def _take_buffer(lib, ptr, n):
     """Copy a native result into a Python list and release it."""
     try:
-        vals = array.array("d")
-        vals.frombytes(ctypes.string_at(ptr, 8 * n))
-        return vals.tolist()
+        return _doubles(ptr, n)
     finally:
         lib.cutline_svgpath_free(ptr, n)
 
 
 def parse_path_d(d: str, tolerance: float = CHORD_TOLERANCE_MM):
     """SVG path data to a list of (points, closed) subpaths in user units."""
+    return [(list(points), closed) for points, closed, _finite in _path_subpaths(d, tolerance)]
+
+
+def _path_subpaths(d: str, tolerance: float, mat=None):
+    """SVG path data to a list of (points, closed, finite) subpaths.
+
+    With `mat`, the points are transformed after flattening, and `finite` is
+    False for a subpath with a coordinate that is not a finite number.
+    """
     lib = _native_svgpath()
     data = _ascii_path_text(d or "")
     ptr = ctypes.POINTER(ctypes.c_double)()
     n = ctypes.c_size_t()
-    status = lib.cutline_svgpath_parse(data, len(data), float(tolerance),
-                                       ctypes.byref(ptr), ctypes.byref(n))
+    if mat is None:
+        status = lib.cutline_svgpath_parse(data, len(data), float(tolerance),
+                                           ctypes.byref(ptr), ctypes.byref(n))
+    else:
+        status = lib.cutline_svgpath_parse_transformed(
+            data, len(data), float(tolerance), _Matrix(*mat), ctypes.byref(ptr), ctypes.byref(n))
     if status != 1:
         if status == _NATIVE_TOO_MANY:
             raise _too_many_points("SVG")
         if status in _NATIVE_SYNTAX_MESSAGES:
             raise ImportError_(_NATIVE_SYNTAX_MESSAGES[status].format(n.value))
         raise ImportError_(_UNFLATTENABLE)
-    vals = _take_buffer(lib, ptr, n.value)
+    vals = iter(_take_buffer(lib, ptr, n.value))
+    points = zip(vals, vals)
     subpaths = []
-    pos = 1
-    for _ in range(int(vals[0])):
-        closed = vals[pos] != 0.0
-        count = int(vals[pos + 1])
-        pos += 2
-        chunk = iter(vals[pos:pos + 2 * count])
-        subpaths.append((list(zip(chunk, chunk)), closed))
-        pos += 2 * count
+    for _ in range(int(next(vals))):
+        flags, count = next(points)
+        subpaths.append((tuple(islice(points, int(count))), flags % 2 == 1, flags < 2))
     return subpaths
-
-
-def _expand_bulges(pts, bulges, closed, tolerance):
-    """Polyline vertices and DXF bulge values to flattened points."""
-    lib = _native_svgpath()
-    flat = array.array("d", [c for p in pts for c in p])
-    bul = array.array("d", bulges)
-    dptr = ctypes.POINTER(ctypes.c_double)
-    pbuf = (ctypes.c_double * max(len(flat), 1)).from_buffer(flat) if len(flat) else None
-    bbuf = (ctypes.c_double * len(bul)).from_buffer(bul) if len(bul) else None
-    ptr = dptr()
-    n = ctypes.c_size_t()
-    status = lib.cutline_svgpath_expand_bulges(
-        pbuf, len(pts), bbuf, len(bul), 1 if closed else 0, float(tolerance),
-        ctypes.byref(ptr), ctypes.byref(n))
-    if status == _NATIVE_TOO_MANY:
-        raise _too_many_points("DXF")
-    if status != 1:
-        raise ImportError_(_UNFLATTENABLE)
-    vals = _take_buffer(lib, ptr, n.value)
-    it = iter(vals)
-    return list(zip(it, it))
 
 
 # --------------------------------------------------------------------------
@@ -584,15 +580,22 @@ def _user_length(value: str | None, default: float = 0.0, *, ref: float | None =
     return number * (_UNITS_MM[unit] / _UNITS_MM["px"])
 
 
-def _shape_subpaths(el, tolerance, viewport: tuple[float | None, float | None] = (None, None)):
-    """A shape element to subpaths in user units."""
+def _transformed(points, closed, mat):
+    """One (points, closed, finite) subpath, transformed by `mat`."""
+    a, b, c, d, e, f = mat
+    points = tuple([(a * x + c * y + e, b * x + d * y + f) for x, y in points])
+    return [(points, closed, all(map(math.isfinite, chain.from_iterable(points))))]
+
+
+def _shape_subpaths(el, tolerance, mat, viewport: tuple[float | None, float | None] = (None, None)):
+    """A shape element to (points, closed, finite) subpaths, transformed by `mat`."""
     name = _tag(el)
     vw, vh = viewport
     vdiag = math.hypot(vw, vh) / math.sqrt(2.0) if vw and vh else None
     gx = lambda k, d=0.0: _user_length(el.get(k), d, ref=vw)      # noqa: E731
     gy = lambda k, d=0.0: _user_length(el.get(k), d, ref=vh)      # noqa: E731
     if name == "path":
-        return parse_path_d(el.get("d", ""), tolerance)
+        return _path_subpaths(el.get("d", ""), tolerance, mat)
     if name == "rect":
         x, y, w, h = gx("x"), gy("y"), gx("width"), gy("height")
         if w <= 0 or h <= 0:
@@ -605,17 +608,17 @@ def _shape_subpaths(el, tolerance, viewport: tuple[float | None, float | None] =
         raw_ry = _user_length(ry_attr, 0.0, ref=vh) if has_ry else raw_rx
         rx, ry = max(0.0, min(raw_rx, w / 2)), max(0.0, min(raw_ry, h / 2))
         if rx <= 0 or ry <= 0:
-            return [([(x, y), (x + w, y), (x + w, y + h), (x, y + h)], True)]
+            return _transformed([(x, y), (x + w, y), (x + w, y + h), (x, y + h)], True, mat)
         d = (f"M{x + rx},{y} H{x + w - rx} A{rx},{ry} 0 0 1 {x + w},{y + ry} "
              f"V{y + h - ry} A{rx},{ry} 0 0 1 {x + w - rx},{y + h} "
              f"H{x + rx} A{rx},{ry} 0 0 1 {x},{y + h - ry} "
              f"V{y + ry} A{rx},{ry} 0 0 1 {x + rx},{y} Z")
-        return parse_path_d(d, tolerance)
+        return _path_subpaths(d, tolerance, mat)
     if name == "line":
         p0, p1 = (gx("x1"), gy("y1")), (gx("x2"), gy("y2"))
         if math.dist(p0, p1) <= 1e-9:
             return []
-        return [([p0, p1], False)]
+        return _transformed([p0, p1], False, mat)
     if name in ("polyline", "polygon"):
         found = _NUM.finditer(el.get("points", ""))
         nums = [float(m[0]) for m in islice(found, 2 * MAX_IMPORT_POINTS + 2)]
@@ -627,7 +630,7 @@ def _shape_subpaths(el, tolerance, viewport: tuple[float | None, float | None] =
             pts.pop()
         if len(pts) < 2 or not any(math.dist(a, b) > 1e-9 for a, b in zip(pts, pts[1:])):
             return []
-        return [(pts, closed)]
+        return _transformed(pts, closed, mat)
     if name in ("circle", "ellipse"):
         cx, cy = gx("cx"), gy("cy")
         if name == "circle":
@@ -638,7 +641,7 @@ def _shape_subpaths(el, tolerance, viewport: tuple[float | None, float | None] =
             return []
         d = (f"M{cx - rx},{cy} A{rx},{ry} 0 1 0 {cx + rx},{cy} "
              f"A{rx},{ry} 0 1 0 {cx - rx},{cy} Z")
-        return parse_path_d(d, tolerance)
+        return _path_subpaths(d, tolerance, mat)
     return []
 
 
@@ -1064,6 +1067,7 @@ def _load_svg_bytes(raw: bytes, source: str, tolerance: float = CHORD_TOLERANCE_
     depth = 0
     unread_transforms: set[str] = set()
     clipped = False
+    all_finite = True
 
     def walk(*args, **kwargs):
         nonlocal depth
@@ -1077,7 +1081,7 @@ def _load_svg_bytes(raw: bytes, source: str, tolerance: float = CHORD_TOLERANCE_
 
     def walk_element(el, mat, stroke, fill="#000000", layer=(), visibility="visible",
                      in_marks=False, instance=(), color="#000000"):
-        nonlocal has_inkscape_marks, visited, clipped
+        nonlocal has_inkscape_marks, visited, clipped, all_finite
         visited += 1
         if visited > MAX_SVG_NODES:
             raise ImportError_("SVG exceeds the maximum element expansion limit.")
@@ -1133,10 +1137,9 @@ def _load_svg_bytes(raw: bytes, source: str, tolerance: float = CHORD_TOLERANCE_
             elif selected_bounds is not None:
                 marker = ""
             if marker in INKSCAPE_MARK_IDS and visibility == "visible":
-                parts = _shape_subpaths(el, tolerance, viewport)
+                parts = _shape_subpaths(el, tolerance, mat, viewport)
                 if len(parts) == 1 and marker not in mark_paths:
-                    points, closed = parts[0]
-                    mark_paths[marker] = tuple(apply(mat, x, y) for x, y in points), closed
+                    mark_paths[marker] = parts[0][:2]
                 else:
                     mark_paths[marker] = (), False
             for child in el:
@@ -1171,13 +1174,11 @@ def _load_svg_bytes(raw: bytes, source: str, tolerance: float = CHORD_TOLERANCE_
         if not math.isfinite(norm2*norm2):
             raise ImportError_("the SVG has a scale that is too large to read")
         stretch = math.sqrt((norm2 + math.sqrt(max(0.0, norm2*norm2 - 4*(a*d-b*c)**2))) / 2)
-        subpaths = (_shape_subpaths(el, tolerance / max(stretch, 1e-9), viewport)
+        subpaths = (_shape_subpaths(el, tolerance / max(stretch, 1e-9), mat, viewport)
                     if visibility == "visible" else ())
         element = len(paths)        # one element's subpaths are one object: an inner one is its hole
-        for sub, closed in subpaths:
-            budget.spend(len(sub))
-            ma, mb, mc, md, me, mf = mat
-            pts = tuple([(ma * x + mc * y + me, mb * x + md * y + mf) for x, y in sub])
+        for pts, closed, finite in subpaths:
+            budget.spend(len(pts))
             if len(pts) > 1:
                 if selected_bounds is not None:
                     x_min, y_min = map(min, zip(*pts))
@@ -1193,6 +1194,8 @@ def _load_svg_bytes(raw: bytes, source: str, tolerance: float = CHORD_TOLERANCE_
                         raise ImportError_(f"A cut path crosses the edge of Inkscape page {page}. "
                                            "Split it at the page edge before importing.")
                     pts = tuple((min(w_mm, max(0, x)), min(h_mm, max(0, y))) for x, y in pts)
+                    finite = True   # every coordinate is now on the page
+                all_finite = all_finite and finite
                 # The color rides in the label so the whole pipeline can
                 # carry it without a second channel.
                 line_color = color if stroke == "currentcolor" else stroke
@@ -1240,7 +1243,7 @@ def _load_svg_bytes(raw: bytes, source: str, tolerance: float = CHORD_TOLERANCE_
             "from attributes and simple style rules only")
     if not paths:
         raise ImportError_("no cuttable geometry found in this SVG")
-    if not all(all(map(math.isfinite, chain.from_iterable(path.points))) for path in paths):
+    if not all_finite:
         raise ImportError_("the SVG has coordinates that are not finite numbers")
 
     return Imported(tuple(paths), w_mm or 0.0, h_mm or 0.0, source, note,
@@ -1252,14 +1255,6 @@ def _load_svg_bytes(raw: bytes, source: str, tolerance: float = CHORD_TOLERANCE_
 # DXF
 # --------------------------------------------------------------------------
 
-def _dxf_pairs(text: str):
-    lines = text.splitlines()
-    for code, value in zip(lines[0::2], lines[1::2]):
-        code = code.strip()
-        if code.lstrip("-").isdigit():
-            yield int(code), value.strip()
-
-
 # $INSUNITS length codes from the DXF header reference, in millimeters.
 _DXF_UNITS = {
     1: ("inches", MM_PER_INCH), 2: ("feet", 304.8), 4: ("millimeters", 1.0),
@@ -1269,14 +1264,68 @@ _DXF_UNITS = {
 }
 
 
-def _dxf_number(code, value) -> float:
-    try:
-        number = float(value)
-    except ValueError:
-        raise ImportError_(f"group {code} holds {value!r}, which is not a number") from None
-    if not math.isfinite(number):
-        raise ImportError_(f"group {code} holds {value!r}, which is not a finite number")
-    return number
+_DXF_UNIT_SCALES = array.array("d", chain.from_iterable(
+    (code, scale) for code, (_name, scale) in _DXF_UNITS.items()))
+
+# Result values of cutline_dxf_parse, in the order of dxf.rs.
+_DXF_ENTITIES = ("LINE", "CIRCLE", "ARC", "LWPOLYLINE", "POLYLINE")
+_DXF_IGNORED = ("ELLIPSE", "INSERT", "MTEXT", "SPLINE", "TEXT")
+_ACI_COLORS = {1: "#ff0000", 2: "#ffff00", 3: "#00ff00", 4: "#00ffff",
+               5: "#0000ff", 6: "#ff00ff"}
+
+
+class _DxfResult(ctypes.Structure):
+    """`DxfResult` in dxf.rs."""
+    _fields_ = [
+        ("points", ctypes.POINTER(ctypes.c_double)), ("n_points", ctypes.c_size_t),
+        ("paths", ctypes.POINTER(ctypes.c_int64)), ("n_paths", ctypes.c_size_t),
+        ("layers", ctypes.POINTER(ctypes.c_size_t)), ("n_layers", ctypes.c_size_t),
+        ("width", ctypes.c_double), ("height", ctypes.c_double),
+        ("units_offset", ctypes.c_size_t), ("units_len", ctypes.c_size_t),
+        ("has_units", ctypes.c_int32), ("has_extent", ctypes.c_int32),
+        ("ignored", ctypes.c_uint32), ("error_group", ctypes.c_int32),
+        ("error_offset", ctypes.c_size_t), ("error_len", ctypes.c_size_t),
+    ]
+
+
+def _native_dxf():
+    """The native library with the DXF entry points bound."""
+    lib = _native.require()
+    if lib.cutline_dxf_parse.argtypes is None:
+        size = ctypes.c_size_t
+        lib.cutline_dxf_free.argtypes = [ctypes.POINTER(_DxfResult)]
+        lib.cutline_dxf_free.restype = None
+        lib.cutline_dxf_parse.restype = ctypes.c_int32
+        lib.cutline_dxf_parse.argtypes = [
+            ctypes.c_char_p, size, ctypes.c_void_p, size, ctypes.c_void_p, size,
+            ctypes.c_double, size, size, ctypes.POINTER(_DxfResult)]
+    return lib
+
+
+def _raise_dxf_error(status: int, group: int, value: str):
+    if status == -1:
+        int(value)      # raises: str.isdigit accepts more than int() reads
+    if status == -9:
+        math.cos(group * math.inf)      # raises: an arc angle overflowed
+    if status == -11:
+        math.ceil(-math.inf)      # raises: the chord count of an arc overflowed
+    raise ImportError_({
+        -2: "no ENTITIES section; not a DXF we can read",
+        -3: f"group {group} holds {value!r}, which is not a number",
+        -4: f"group {group} holds {value!r}, which is not a finite number",
+        -5: f"The DXF has more than {MAX_DXF_ENTITIES:,} entities.",
+        -6: str(_too_many_points("DXF")),
+        -7: "no cuttable entities found in this DXF",
+        -8: "the DXF has coordinates that are not finite numbers",
+        -10: _UNFLATTENABLE,
+    }.get(status, "the native library could not read this DXF"))
+
+
+def _dxf_color(color: int) -> str:
+    """The color of a native path: an RGB value, or -n for color index n."""
+    if color >= 0:
+        return f"#{color:06x}"
+    return _ACI_COLORS.get(-color, f"aci {-color}" if color > -256 else "")
 
 
 def _arc_steps(sweep, radius, tolerance, least):
@@ -1295,224 +1344,85 @@ def load_dxf(path, tolerance: float = CHORD_TOLERANCE_MM) -> Imported:
     exports contain. DXF has no reliable units, so `$INSUNITS` is honored
     when present and millimeters assumed otherwise; the assumption is
     reported rather than hidden.
+
+    The y axis is flipped about the page, whose top is $EXTMAX when the file
+    has it, so a drawing keeps its place on the sheet.
     """
-    text = _read_text(path, MAX_DXF_BYTES, "DXF")
-    pairs = list(_dxf_pairs(text))
-    del text
-    if not any(c == 2 and v == "ENTITIES" for c, v in pairs):
-        raise ImportError_("no ENTITIES section; not a DXF we can read")
+    data = _read_bytes(path, MAX_DXF_BYTES, "DXF")
+    digits = array.array("I")
+    if not data.isascii():
+        text = data.decode("utf-8", errors="replace")
+        # Group codes and numbers may use any digits that Python reads.
+        for c in sorted(c for c in set(text) if c.isdigit() and not c.isascii()):
+            digits.extend((ord(c), int(c) if c.isdecimal() else 255))
+        data = text.encode()
+        del text
 
-    units = None
-    for i, (code, value) in enumerate(pairs):
-        if code == 9 and value == "$INSUNITS" and i + 1 < len(pairs):
-            try:
-                units = int(pairs[i + 1][1])
-            except ValueError:
-                units = None
-            break
+    lib = _native_dxf()
+    out = _DxfResult()
+    status = lib.cutline_dxf_parse(
+        data, len(data), digits.buffer_info()[0], len(digits) // 2,
+        _DXF_UNIT_SCALES.buffer_info()[0], len(_DXF_UNITS), float(tolerance),
+        MAX_DXF_ENTITIES, MAX_IMPORT_POINTS, ctypes.byref(out))
+
+    def part(offset, length):
+        return data[offset:offset + length].decode()
+
+    if status != 1:
+        _raise_dxf_error(status, out.error_group, part(out.error_offset, out.error_len))
+    try:
+        coords = iter(_doubles(out.points, 2 * out.n_points))
+        records = iter(out.paths[:5 * out.n_paths])
+        ranges = iter(out.layers[:2 * out.n_layers])
+        units_text = part(out.units_offset, out.units_len) if out.has_units else ""
+        width, height, ignored, has_extent = out.width, out.height, out.ignored, out.has_extent
+    finally:
+        lib.cutline_dxf_free(ctypes.byref(out))
+
+    try:
+        units = int(units_text)
+    except ValueError:
+        units = None
     if units is None:
-        scale, note = 1.0, "no $INSUNITS; millimeters assumed"
+        note = "no $INSUNITS; millimeters assumed"
     elif units in _DXF_UNITS:
-        name, scale = _DXF_UNITS[units]
-        note = f"$INSUNITS says {name}"
+        note = f"$INSUNITS says {_DXF_UNITS[units][0]}"
     elif units == 0:
-        scale, note = 1.0, "$INSUNITS says unitless; millimeters assumed"
+        note = "$INSUNITS says unitless; millimeters assumed"
     else:
-        scale, note = 1.0, f"unknown $INSUNITS {units}; millimeters assumed"
+        note = f"unknown $INSUNITS {units}; millimeters assumed"
 
-    # Walk the ENTITIES section.
-    start = next(i for i, (c, v) in enumerate(pairs)
-                 if c == 2 and v == "ENTITIES")
-    paths: list[CutPath] = []
-    budget = _PointBudget("DXF")
-    warnings: list[str] = []
-    entity = None
-    data: dict[int, list[str]] = {}
-    ordered: list[tuple[int, str]] = []
-    verts: list[tuple[float, float, float]] = []
-    poly_closed = False
-    in_polyline = False
-    seen_other: set[str] = set()
-    entities = 0
+    layers = [("0",), *((part(*r),) for r in zip(ranges, ranges))]
+    labels: dict[tuple[int, int], str] = {}
+    points = zip(coords, coords)
+    paths = []
+    for kind, closed, count, color, layer in zip(*[records] * 5):
+        label = labels.get((kind, color))
+        if label is None:
+            name, stroke = _DXF_ENTITIES[kind], _dxf_color(color)
+            label = labels[kind, color] = f"{name}|{stroke}" if stroke else name
+        paths.append(CutPath(tuple(islice(points, count)), closed != 0, label, layer=layers[layer]))
 
-    def num(code, default=0.0, which=0):
-        vals = data.get(code)
-        if not vals or which >= len(vals):
-            return default
-        return _dxf_number(code, vals[which])
-
-    def color_num(code, default):
-        try:
-            return num(code, default)
-        except ImportError_:
-            return default
-
-    def finish():
-        nonlocal entity, data, ordered, verts, poly_closed, in_polyline
-        first = len(paths)
-        if entity == "LINE":
-            paths.append(CutPath(
-                ((num(10), num(20)), (num(11), num(21))), False, "LINE"))
-        elif entity == "CIRCLE":
-            cx, cy, r = num(10), num(20), num(40)
-            if r > 0:
-                n = _arc_steps(2 * math.pi, r, tolerance, 8)
-                paths.append(CutPath(tuple(
-                    (cx + r * math.cos(2 * math.pi * i / n),
-                     cy + r * math.sin(2 * math.pi * i / n))
-                    for i in range(n)), True, "CIRCLE"))
-        elif entity == "ARC":
-            cx, cy, r = num(10), num(20), num(40)
-            a0, a1 = math.radians(num(50)), math.radians(num(51))
-            if a1 <= a0:
-                a1 += 2 * math.pi
-            if r > 0:
-                n = _arc_steps(a1 - a0, r, tolerance, 2)
-                paths.append(CutPath(tuple(
-                    (cx + r * math.cos(a0 + (a1 - a0) * i / n),
-                     cy + r * math.sin(a0 + (a1 - a0) * i / n))
-                    for i in range(n + 1)), False, "ARC"))
-        elif entity == "LWPOLYLINE":
-            # Group 42 follows only the vertices that have a bulge, so
-            # pair each one with the vertex before it.
-            pts, bulges = [], []
-            for code, value in ordered:
-                if code == 10:
-                    pts.append([_dxf_number(code, value), 0.0])
-                    bulges.append(0.0)
-                elif code == 20 and pts:
-                    pts[-1][1] = _dxf_number(code, value)
-                elif code == 42 and pts:
-                    bulges[-1] = _dxf_number(code, value)
-            pts = [tuple(p) for p in pts]
-            closed = int(num(70)) & 1 == 1
-            if len(pts) > 1:
-                paths.append(CutPath(
-                    tuple(_expand_bulges(pts, bulges, closed, tolerance)),
-                    closed, "LWPOLYLINE"))
-        elif entity == "POLYLINE" and verts:
-            pts = [(x, y) for x, y, _b in verts]
-            bulges = [b for _x, _y, b in verts]
-            if len(pts) > 1:
-                paths.append(CutPath(
-                    tuple(_expand_bulges(pts, bulges, poly_closed,
-                                         tolerance)),
-                    poly_closed, "POLYLINE"))
-        elif entity in ("SPLINE", "ELLIPSE", "TEXT", "MTEXT", "INSERT"):
-            seen_other.add(entity)
-        if len(paths) > first:
-            budget.spend(sum(len(path.points) for path in paths[first:]))
-            layer = data.get(8, ["0"])[0]
-            true_color = color_num(420, -1)
-            aci_value = color_num(62, 256)
-            aci = int(aci_value) if math.isfinite(aci_value) else 256
-            primary = {1: "#ff0000", 2: "#ffff00", 3: "#00ff00", 4: "#00ffff",
-                       5: "#0000ff", 6: "#ff00ff"}
-            color = (f"#{int(true_color):06x}" if 0 <= true_color <= 0xffffff
-                      else primary.get(aci, f"aci {aci}" if 0 < aci < 256 else ""))
-            paths[first:] = [CutPath(
-                path.points, path.closed, f"{path.label}|{color}" if color else path.label,
-                path.fill, (layer,), path.shape, path.kerf)
-                for path in paths[first:]]
-        entity, data, ordered, verts, poly_closed, in_polyline = None, {}, [], [], False, False
-
-    i = start
-    while i < len(pairs):
-        code, value = pairs[i]
-        if code == 0:
-            if value == "VERTEX" and in_polyline:
-                # Collect the vertex that follows.
-                vx = vy = vb = 0.0
-                j = i + 1
-                while j < len(pairs) and pairs[j][0] != 0:
-                    c, v = pairs[j]
-                    if c == 10: vx = _dxf_number(c, v)
-                    elif c == 20: vy = _dxf_number(c, v)
-                    elif c == 42: vb = _dxf_number(c, v)
-                    j += 1
-                verts.append((vx, vy, vb))
-                i = j
-                continue
-            if value == "SEQEND":
-                finish()
-                i += 1
-                continue
-            if entity is not None:
-                finish()
-            if value == "ENDSEC":
-                break
-            entities += 1
-            if entities > MAX_DXF_ENTITIES:
-                raise ImportError_(f"The DXF has more than {MAX_DXF_ENTITIES:,} entities.")
-            entity = value
-            data, ordered = {}, []
-            if value == "POLYLINE":
-                in_polyline = True
-        elif entity is not None:
-            data.setdefault(code, []).append(value)
-            ordered.append((code, value))
-            if code == 70 and entity == "POLYLINE":
-                try:
-                    poly_closed = int(float(value)) & 1 == 1
-                except (ValueError, OverflowError):
-                    pass
-        i += 1
-    if entity is not None:
-        finish()
-
-    if seen_other:
-        warnings.append(
-            f"ignored entity type(s): {', '.join(sorted(seen_other))}. "
-            f"Explode splines and blocks before exporting.")
-    if not paths:
-        raise ImportError_("no cuttable entities found in this DXF")
-
-    # DXF counts y upward; everything here counts downward from the top.
-    #
-    # Flip about the PAGE, not about the geometry's own bounding box.
-    # Flipping about the bounds moves the drawing to y=0 and silently
-    # discards where it sat on the sheet - which for a registered cut is
-    # the whole point. $EXTMAX carries the page top when the writer set it
-    # (ours does); without it there is nothing better than the geometry,
-    # and the caller is told.
-    ys = [y for p in paths for _x, y in p.points]
-    top = max(ys)
-    for i, (code, value) in enumerate(pairs):
-        if code == 9 and value == "$EXTMAX":
-            for c2, v2 in pairs[i + 1:i + 6]:
-                if c2 == 20:
-                    try:
-                        extent = float(v2)
-                    except ValueError:
-                        extent = math.nan
-                    if math.isfinite(extent):
-                        top = max(top, extent)
-                    break
-            break
-    else:
+    warnings = []
+    if ignored:
+        names = ", ".join(name for bit, name in enumerate(_DXF_IGNORED) if ignored >> bit & 1)
+        warnings.append(f"ignored entity type(s): {names}. "
+                        f"Explode splines and blocks before exporting.")
+    if not has_extent:
         warnings.append(
             "no $EXTMAX in this DXF, so the page height is unknown and the "
             "drawing is positioned from its own extent; check the placement "
             "against the marks before cutting")
-    flipped = tuple(
-        CutPath(tuple([(x * scale, (top - y) * scale) for x, y in p.points]),
-                p.closed, p.label, p.fill, p.layer, p.shape, p.kerf)
-        for p in paths)
-    xs = [x for p in flipped for x, _y in p.points]
-    ys2 = [y for p in flipped for _x, y in p.points]
-    if not all(map(math.isfinite, xs)) or not all(map(math.isfinite, ys2)):
-        raise ImportError_("the DXF has coordinates that are not finite numbers")
-    return Imported(flipped, max(xs) - min(xs), max(ys2) - min(ys2),
-                    str(path), note + "; y flipped to top-left origin",
-                    warnings)
+    return Imported(tuple(paths), width, height, str(path),
+                    note + "; y flipped to top-left origin", warnings)
 
 
-def _read_text(path, limit: int, kind: str) -> str:
+def _read_bytes(path, limit: int, kind: str) -> bytes:
     with open(path, "rb") as fh:
         raw = fh.read(limit + 1)
     if len(raw) > limit:
         raise ImportError_(f"{kind} file exceeds the {limit // (1024 * 1024)} MiB size limit.")
-    return raw.decode("utf-8", errors="replace")
+    return raw
 
 
 def load_studio3(path, tolerance: float = CHORD_TOLERANCE_MM, data: bytes | None = None) -> Imported:
