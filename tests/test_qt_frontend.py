@@ -5155,7 +5155,9 @@ class TestQtDesignEditor(unittest.TestCase):
         # A changed design keeps its tab, and the new page opens in another.
         design.add_default_shape()
         changed = design.project
-        fourth = design.new_project()
+        design.new_button.click()
+        fourth = design.new_design_dialog
+        self.assertTrue(fourth.isVisible())
         fourth.select("sheet:A4")
         fourth.name.setText("Kept")
         fourth.name.textEdited.emit("Kept")

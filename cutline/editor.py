@@ -307,11 +307,14 @@ class DesignWorkspace:
         self.tools_bar = toolbar = workspace_tools(margin_start=8, margin_end=8, margin_top=4, margin_bottom=4)
         self.commands.append(toolbar)
         doc_tools = Gtk.Box(spacing=4)
-        # Save and Import only: New and Open live in the File menu (Ctrl+N, Ctrl+O).
+        # Save, Import and New. Open lives in the File menu (Ctrl+O).
         self.save_button = self.icon_button(doc_tools, 'save', self.save)
         self.save_button.set_tooltip_text('Save (Ctrl+S)')
         self.import_button = self.icon_button(doc_tools, 'import', lambda *_: self.import_vector(None))
         self.import_button.set_tooltip_text('Import… (Ctrl+I)\nAdd artwork or an image to the page.')
+        self.new_button = self.icon_button(doc_tools, 'new', lambda *_: self.new_project(None))
+        self.new_button.set_tooltip_text('New Design (Ctrl+N)')
+        self.new_button.update_property([Gtk.AccessibleProperty.LABEL], ['New Design'])
         self.add_button = design_icon_button(COMMAND_ICONS['plus'], size=32, icon_size=18)
         self.add_button.set_tooltip_text(editor_model.ADD_SHAPE_TIP)
         self.add_button.update_property([Gtk.AccessibleProperty.LABEL], ['Add Shape'])
