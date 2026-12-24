@@ -739,6 +739,7 @@ class DesignWorkspace:
             self._pinned_panel = key
             self._sync_panel_rail()
             self.refresh_context_fields()
+            gtk_rhinestone.refresh(self)
 
     def set_unit(self, unit, *, persist=True):
         if unit not in ('mm', 'in'):
@@ -4367,6 +4368,7 @@ class DesignWorkspace:
         self.canvas.grab_focus()
         self.selected_node = None
         self.polygon.clear()
+        gtk_rhinestone.stop(self)
         self.cancel_drag()
         self.measurement = None
         self.measure_options.set_visible(self.active_tool == 'Measure')
@@ -4410,7 +4412,7 @@ class DesignWorkspace:
         return None
 
     def pick_polygon_point(self, gesture, presses, x, y):
-        if self.space_pan:
+        if self.space_pan or gtk_rhinestone.pressed(self, presses, x, y):
             return
         if self.active_tool == 'Select':
             if presses == 2:
@@ -4486,6 +4488,8 @@ class DesignWorkspace:
         mode = 'Hand' if self.space_pan else self.active_tool
         if self.tracing_area:
             self.drag = Drag('trace-area', x, y, scale)
+            return
+        if gtk_rhinestone.takes(self, raw_x, raw_y):       # pick_polygon_point places it
             return
         if self.begin_guide(raw_x, raw_y, x, y, scale, mode):
             return
@@ -5055,6 +5059,8 @@ class DesignWorkspace:
         indices = self.selected_indices()
         arrows = {Gdk.KEY_Left: (-1, 0), Gdk.KEY_Right: (1, 0),
                   Gdk.KEY_Up: (0, -1), Gdk.KEY_Down: (0, 1)}
+        if key == Gdk.KEY_Escape and gtk_rhinestone.stop(self):
+            return True
         if key == Gdk.KEY_Escape:
             in_progress = bool(self.drag is not None or self.polygon)
             self.cancel_drag()

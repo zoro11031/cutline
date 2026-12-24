@@ -260,6 +260,16 @@ it crosses, so they cut as one outline.
   second size, select the original shape again and choose a fill: new holes
   keep the spacing from the ones already there. **Release Compound Path**
   separates the holes. A kerf in the design widens them by its width.
+  - **Add to Pattern** adds the chosen stone and hole to a pattern of up to 12
+    stones, such as one SS16 and two SS6. Add Stones repeats the pattern along
+    each row and makes one object for each size, grouped. **Clear Pattern** goes
+    back to one stone.
+  - **New Stone…** saves a stone of your own with its name, diameter and hole.
+    It is listed after the standard sizes in every design. **Delete Stone**
+    deletes it, and holes already in a design stay.
+  - **Place Single Stones** adds one stone where you click the page, and removes
+    a stone you click. A click too close to another stone adds nothing. Escape,
+    another tool or another panel stops it.
 - **Simplify** (Ctrl+J): removes points that do not change the shape much.
 - **Convert to Path**: turns a rectangle, ellipse or text into an editable
   path.
