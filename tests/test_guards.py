@@ -962,6 +962,31 @@ class TestSketchFillDensity(unittest.TestCase):
         self.assertGreater(len(project.artwork().paths), 20)
 
 
+class TestStippleDensity(unittest.TestCase):
+    """A stipple fill with too many dots, or dots that would overlap, is refused (stipple.dots)."""
+
+    def setUp(self):
+        from cutline import sketch
+        sketch._cache.clear()   # dots already worked out are not refused
+
+    def verdict(self, density, size):
+        shape = editor_model.Shape("Rectangle", 10, 10, 190, 190, sketch=("stipple", density, size, True))
+        return editor_model.send_handoff(editor_model.Project(215.9, 279.4, (shape,)), None, None)
+
+    def test_too_many_dots_are_refused(self):
+        verdict, reason = self.verdict(400, 0.2)
+        self.assertEqual(verdict, "invalid")
+        self.assertIn("Lower its density", reason)
+
+    def test_dots_that_overlap_are_refused(self):
+        verdict, reason = self.verdict(5, 9)
+        self.assertEqual(verdict, "invalid")
+        self.assertIn("too large", reason)
+
+    def test_an_ordinary_stipple_fill_is_not(self):
+        self.assertEqual(self.verdict(5, 0.8), ("apply", "Cut"))
+
+
 class TestUnopenableProjectGuard(unittest.TestCase):
     """Cutline never writes a project file it would refuse to open (editor_model.unsaveable)."""
 

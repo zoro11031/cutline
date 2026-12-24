@@ -12,7 +12,7 @@ import zlib
 
 from . import _native, actions, files, geometry, graphtec, importer, perforation, regmarks, template, toolpath, vector_regions
 from .sticker_assets import Sticker
-from . import sketch
+from . import sketch, stipple
 
 
 KINDS = ("Rectangle", "Rounded rectangle", "Ellipse", "Line")
@@ -190,7 +190,8 @@ class Shape:
     # Studio's pattern fill: (PNG as base64, tile width in mm), or ().
     pattern: tuple = ()
     # A sketch fill (cutline/sketch.py): (line spacing in mm, angle in degrees,
-    # crosshatch, outline), or (). Its lines are cut or drawn as the object is.
+    # crosshatch, outline), a stipple fill (cutline/stipple.py), or (). Its lines or
+    # dots are cut or drawn as the object is.
     sketch: tuple = ()
     # What a foreign document said about this object that Cutline has no field
     # for, kept as JSON text so saving back to that format loses nothing (see
@@ -1060,8 +1061,14 @@ def valid_pattern(pattern):
 
 
 def valid_sketch(value):
-    """A sketch fill: line spacing, angle, and whether it is crosshatched and keeps the outline."""
-    return (isinstance(value, (tuple, list)) and len(value) == 4 and _number(value[0], *sketch.SPACING_MM)
+    """A sketch fill: line spacing, angle, and whether it is crosshatched and keeps the outline.
+    A stipple fill: its name, density, dot size, and whether it keeps the outline."""
+    if not isinstance(value, (tuple, list)) or len(value) != 4:
+        return False
+    if value[0] == stipple.KIND:
+        return (type(value[1]) is int and _number(value[1], *stipple.DENSITY) and _number(value[2], *stipple.SIZE_MM)
+                and not stipple.problem(value[1], value[2]) and type(value[3]) is bool)
+    return (_number(value[0], *sketch.SPACING_MM)
             and _number(value[1], -360, 360) and type(value[2]) is bool and type(value[3]) is bool)
 
 
@@ -1071,7 +1078,8 @@ def sketchable(shape):
 
 
 def sketch_lines(shape, *, wait=True):
-    """The lines of a shape's sketch fill on the page, as open paths. See sketch.lines for `wait`
+    """The lines of a shape's sketch fill on the page, as open paths, or its stipple dots, as
+    closed ones. See sketch.marks for `wait`
     and the ValueError for a fill that is too dense."""
     if not shape.sketch or not sketchable(shape):
         return ()
@@ -1082,11 +1090,12 @@ def sketch_lines(shape, *, wait=True):
         outline = Shape(shape.kind, 0, 0, shape.width, shape.height, shape.radius, shape.rotation,
                         shape.flip_x, shape.flip_y, points=shape.points, contours=shape.contours,
                         handles=shape.handles)
-        found = sketch.lines(outline, lambda: (path.points for path in outline.paths()), shape.sketch, wait=wait)
+        found = sketch.marks(outline, lambda: (path.points for path in outline.paths()), shape.sketch, wait=wait)
         if found is None:
             return None
         label = f"Sketch|{shape.stroke}" if shape.stroke else "Sketch"
-        cached = tuple(template.CutPath(tuple((shape.x + x, shape.y + y) for x, y in line), closed=False,
+        dotted = shape.sketch[0] == stipple.KIND
+        cached = tuple(template.CutPath(tuple((shape.x + x, shape.y + y) for x, y in line), closed=dotted,
                                         label=label, fill=shape.fill, kerf=False) for line in found)
         object.__setattr__(shape, "_sketch_lines", ((shape.x, shape.y), cached))
     return cached
@@ -1802,6 +1811,8 @@ def project_version(project):
         version = 14
     if any(shape.sketch for shape in project.shapes):
         version = 15
+    if any(shape.sketch and shape.sketch[0] == stipple.KIND for shape in project.shapes):
+        version = 16
     return version
 
 
@@ -2118,7 +2129,7 @@ def load_project(path, legacy_registration=None):
 
 def project_from_document(document, legacy_registration=None):
     """A project from its saved JSON, every field checked (a .2mf carries one)."""
-    if not isinstance(document, dict) or document.get("version") not in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15):
+    if not isinstance(document, dict) or document.get("version") not in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16):
         raise ValueError("Unsupported template project version.")
     page = document.get("page_mm")
     if not isinstance(page, list) or len(page) != 2 or not all(_number(v, 1) for v in page):
@@ -2193,7 +2204,8 @@ def project_from_document(document, legacy_registration=None):
                      (not shape.shadow or (document["version"] >= 9 and valid_shadow(shape.shadow))) and
                      (not shape.gradient or (document["version"] >= 10 and valid_gradient(shape.gradient))) and
                      (not shape.pattern or (document["version"] >= 10 and valid_pattern(shape.pattern))) and
-                     (not shape.sketch or (document["version"] >= 15 and valid_sketch(shape.sketch))) and
+                     (not shape.sketch or (valid_sketch(shape.sketch) and document["version"] >=
+                                           (16 if shape.sketch[0] == stipple.KIND else 15))) and
                      (not shape.extra or (document["version"] >= 13 and valid_extra(shape.extra))) and
                      all(type(v) is bool for v in (shape.closed, shape.visible, shape.flip_x, shape.flip_y)))
             shape = replace(shape, stroke=stroke_color(shape.stroke), fill=stroke_color(shape.fill),

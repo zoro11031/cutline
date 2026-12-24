@@ -17,7 +17,7 @@ from .design_tools import (ALIGNMENT_ROWS, CLICK_PATH_TOOLS, COMMAND_ICONS, DRAW
                            contextual_hint, radius_at, radius_handle, rotation_handle, scale_from_corner,
                            segment_measurement, stretch_factor)
 from .desktop_help import CONTROL_HELP, DESIGN_HELP, GLOSSARY_TITLE, LAYER_HELP
-from . import gtk_regmarks, gtk_stencilcraft, sketch
+from . import gtk_regmarks, gtk_stencilcraft, sketch, stipple
 from . import warp
 from .editor_canvas import DesignCanvas, draw_strokes
 from .editor_model import (ACTIONS, ALIGNMENTS,
@@ -3011,7 +3011,9 @@ class DesignWorkspace:
         inspector.append(self.sketch_pattern_row)
         self.sketch_spacing = self.spin(inspector, 'Line spacing (mm)', *sketch.SPACING_MM, sketch.DEFAULT[0], step=0.5)
         self.sketch_angle = self.spin(inspector, 'Line angle (°)', -360, 360, sketch.DEFAULT[1], step=15, digits=0)
-        for spin in (self.sketch_spacing, self.sketch_angle):
+        self.stipple_density = self.spin(inspector, 'Dots per cm²', *stipple.DENSITY, stipple.DEFAULT[1], step=5, digits=0)
+        self.stipple_size = self.spin(inspector, 'Dot size (mm)', *stipple.SIZE_MM, stipple.DEFAULT[2])
+        for spin in (self.sketch_spacing, self.sketch_angle, self.stipple_density, self.stipple_size):
             spin.connect('value-changed', lambda *_: self.change_sketch())
         self.sketch_outline = Gtk.CheckButton(label='Include outline', active=True)
         self.sketch_outline.set_tooltip_text(DESIGN_HELP['sketch_outline'])
@@ -3112,9 +3114,10 @@ class DesignWorkspace:
         if not indices or self.refuse_locked(indices):
             self.select_shape()
             return
-        value = (round(self.sketch_spacing.get_value(), 2), int(self.sketch_angle.get_value()),
-                 tuple(sketch.PATTERNS)[self.sketch_pattern.get_selected()],
-                 self.sketch_outline.get_active()) if self.sketch_check.get_active() else ()
+        value = sketch.make(tuple(sketch.PATTERNS)[self.sketch_pattern.get_selected()],
+                            self.sketch_spacing.get_value(), self.sketch_angle.get_value(),
+                            self.stipple_density.get_value(), self.stipple_size.get_value(),
+                            self.sketch_outline.get_active()) if self.sketch_check.get_active() else ()
         try:
             shapes = editor_model.set_sketch(self.project.shapes, indices, value)
         except ValueError as error:
@@ -3802,14 +3805,20 @@ class DesignWorkspace:
         sketched = editor_model.selected_sketch(shapes, indices)
         self.sketch_check.set_active(bool(sketched))
         self.sketch_check.set_sensitive(any(editor_model.sketchable(shapes[i]) for i in indices))
-        spacing, angle, cross, outline = sketched or sketch.DEFAULT
+        kind = sketch.pattern(sketched or sketch.DEFAULT)
+        dotted = kind == stipple.KIND
+        spacing, angle = (sketch.DEFAULT if dotted or not sketched else sketched)[:2]
+        density, size = (sketched if dotted else stipple.DEFAULT)[1:3]
         self.sketch_spacing.set_value(spacing)
         self.sketch_angle.set_value(angle)
-        self.sketch_pattern.set_selected(tuple(sketch.PATTERNS).index(cross))
-        self.sketch_outline.set_active(outline)
-        for row in (self.sketch_pattern_row, self.sketch_spacing.get_parent(), self.sketch_angle.get_parent(),
-                    self.sketch_outline):
-            row.set_visible(bool(sketched))
+        self.stipple_density.set_value(density)
+        self.stipple_size.set_value(size)
+        self.sketch_pattern.set_selected(tuple(sketch.PATTERNS).index(kind))
+        self.sketch_outline.set_active(not sketched or sketched[3])
+        for row, used in ((self.sketch_pattern_row, True), (self.sketch_spacing.get_parent(), not dotted),
+                          (self.sketch_angle.get_parent(), not dotted), (self.stipple_density.get_parent(), dotted),
+                          (self.stipple_size.get_parent(), dotted), (self.sketch_outline, True)):
+            row.set_visible(bool(sketched) and used)
         shadow = obj.shadow if obj else ()
         self.shadow_check.set_active(bool(shadow))
         x, y, color, opacity = shadow or editor_model.SHADOW_DEFAULT

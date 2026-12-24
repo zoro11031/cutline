@@ -886,7 +886,10 @@ class DesignCanvas(Gtk.DrawingArea):
                 sketched = ()
             for path in sketched:
                 cr.move_to(*path.points[0])
-                cr.line_to(*path.points[1])
+                for point in path.points[1:]:
+                    cr.line_to(*point)
+                if path.closed:
+                    cr.close_path()
             if shape.action == 'Score':
                 cr.set_dash([3 * line_width, 2 * line_width])
             cr.stroke()

@@ -166,12 +166,13 @@ and shear by entered amounts.
 - **Fill**: a solid color, a gradient from the fill color to an end color at
   an angle, or a pattern tiled from an image. Fills print on the Print & Cut
   sheet and are never cut.
-- **Sketch fill**: lines inside a closed shape, cut or drawn with the object's
-  action, layer and tool holder. Set the pattern (lines or crosshatch), line
-  spacing and line angle. Clear **Include outline** to send only the lines. A
-  blade cuts the lines, so choose a pen in Send to draw them. To cut the
-  outline and draw the lines, use **Detach Lines** and give each object its
-  own tool.
+- **Sketch fill**: lines or dots inside a closed shape, cut or drawn with the
+  object's action, layer and tool holder. For **Lines** and **Crosshatch**, set
+  the line spacing and line angle. For **Stipple**, set the dots per cm² and
+  the dot size; each dot is a small circle. Clear **Include outline** to send
+  only the fill. A blade cuts the fill, so choose a pen in Send to draw it. To
+  cut the outline and draw the fill, use **Detach Lines** and give each object
+  its own tool.
 - **Shadow**: an offset copy in one color, printed under the object. A shadow
   is never cut.
 
