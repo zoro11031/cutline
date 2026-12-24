@@ -16,10 +16,11 @@ cheap: nine sub-suites of a few tests each.
 """
 
 import io
+import math
 import unittest
 from unittest import mock
 
-from cutline import (actions, presets, ble, calibration, config, corner_test, design_tools, importer, materials, pixscan, cutters, editor_model, graphtec, job, regmarks, rfcomm, sheet,
+from cutline import (actions, presets, ble, calibration, config, corner_test, design_tools, importer, materials, pixscan, cutters, editor_model, graphtec, job, regmarks, rfcomm, sheet, sketch,
                          starting_guide, stencilcraft, sticker_print, testcut, tooling, transport, twomf, studio3_export, verify)
 
 
@@ -423,6 +424,10 @@ CASES += (
      ["tests.test_guards.TestUnopenableProjectGuard"]),
     (editor_model, "unsaveable", lambda *a: "refused", "every project refused",
      ["tests.test_guards.TestUnopenableProjectGuard"]),
+    (sketch, "_work", lambda *a: 0, "a sketch fill of any density is worked out",
+     ["tests.test_guards.TestSketchFillDensity"]),
+    (sketch, "_work", lambda *a: math.inf, "every sketch fill is refused",
+     ["tests.test_guards.TestSketchFillDensity"]),
     (stencilcraft, "_not_written", lambda *a: [], "nothing ever named as left out of a StencilCraft save",
      ["tests.test_guards.TestStencilCraftSaveNotes"]),
     (stencilcraft, "_not_written", lambda *a: ["Something is not written."],

@@ -1743,6 +1743,37 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertEqual(design.project.shapes[0].shadow, ())
         self.assertFalse(design.shadow_x.get_parent().get_visible())
 
+    def test_a_sketch_fill_is_set_drawn_and_cleared(self):
+        import cairo
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        design.history = editor_model.History(editor_model.Project(215.9, 279.4, (
+            editor_model.Shape('Rectangle', 10, 10, 20, 20), editor_model.Shape('Line', 60, 10, 20, 20))))
+        design.refresh_objects((1,))
+        self.assertFalse(design.sketch_check.get_sensitive(), 'a line has no inside')
+        design.refresh_objects((0,))
+        self.assertFalse(design.sketch_pattern_row.get_visible(), 'settings hide while it is off')
+        design.sketch_check.set_active(True)
+        self.assertEqual(design.project.shapes[0].sketch, (2.0, 45, False, True))
+        self.assertTrue(design.sketch_pattern_row.get_visible())
+        design.sketch_spacing.set_value(4)
+        design.sketch_angle.set_value(0)
+        design.sketch_pattern.set_selected(1)
+        design.sketch_outline.set_active(False)
+        self.assertEqual(design.project.shapes[0].sketch, (4, 0, True, False))
+        self.assertEqual(len(design.project.artwork().paths), 11)
+        with mock.patch.object(editor_model, 'sketch_lines', wraps=editor_model.sketch_lines) as lines:
+            surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, 400, 300)
+            design.canvas.draw(design.canvas, cairo.Context(surface), 400, 300)
+        lines.assert_called_once()
+        design.change_history(design.history.undo)
+        self.assertEqual(design.project.shapes[0].sketch, (4, 0, True, True))
+        design.refresh_objects((0,))
+        design.sketch_check.set_active(False)
+        self.assertEqual(design.project.shapes[0].sketch, ())
+        self.assertFalse(design.sketch_outline.get_visible())
+
     def test_gradient_and_pattern_fills_from_line_and_fill(self):
         import cairo
         win = self.make_window()

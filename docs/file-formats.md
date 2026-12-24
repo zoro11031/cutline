@@ -555,8 +555,8 @@ text (see Text).
 
 StencilCraft has no field for Page Setup's registration marks (its only
 registration setting prints its own sheet, 12 mm larger than the board on every
-side; see Registration marks), line styles, shadows or the cutting mat. They are not
-written, and the save's notes name each one (Save As in both windows,
+side; see Registration marks), line styles, shadows or the cutting mat, and
+sketch fills are saved as their outlines only. They are not written, and the save's notes name each one (Save As in both windows,
 `cutline export`); a dashed or dotted line is written solid.
 
 ### Round trips

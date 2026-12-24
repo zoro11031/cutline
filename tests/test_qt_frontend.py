@@ -4598,6 +4598,47 @@ class TestQtDesignEditor(unittest.TestCase):
         self.assertEqual(design.project.shapes[0].shadow, ())
         self.assertFalse(design.shadow_form.isRowVisible(design.shadow_opacity))
 
+    def test_a_sketch_fill_is_set_drawn_and_cleared(self):
+        design = self.editor(editor_model.Project(279.4, 215.9, (
+            editor_model.Shape("Rectangle", 10, 10, 20, 20), editor_model.Shape("Line", 60, 10, 20, 20))))
+        design.select((1,))
+        self.assertFalse(design.sketch_check.isEnabled(), "a line has no inside")
+        design.select((0,))
+        self.assertFalse(design.sketch_form.isRowVisible(design.sketch_spacing), "settings hide while it is off")
+        plain = len(design.canvas.scene().items())
+        design.sketch_check.setChecked(True)
+        self.assertEqual(design.project.shapes[0].sketch, (2.0, 45, False, True))
+        self.assertTrue(design.sketch_form.isRowVisible(design.sketch_spacing))
+        self.assertEqual(len(design.canvas.scene().items()), plain + 1, "the lines are drawn")
+        design.sketch_spacing.setValue(4)
+        design.sketch_angle.setValue(0)
+        design.sketch_pattern.setCurrentIndex(1)
+        design.sketch_outline.setChecked(False)
+        self.assertEqual(design.project.shapes[0].sketch, (4, 0, True, False))
+        self.assertEqual(len(design.project.artwork().paths), 11)
+        design.select((0, 1))
+        self.assertTrue(design.sketch_check.isChecked(), "the line does not hide the rectangle's sketch")
+        design.undo()
+        self.assertEqual(design.project.shapes[0].sketch, (4, 0, True, True))
+        design.select((0,))
+        design.sketch_check.setChecked(False)
+        self.assertEqual(design.project.shapes[0].sketch, ())
+        self.assertFalse(design.sketch_form.isRowVisible(design.sketch_outline.parentWidget()))
+
+    def test_a_sketch_fill_with_too_many_lines_is_not_applied(self):
+        from cutline import sketch
+        design = self.editor(editor_model.Project(279.4, 215.9, (editor_model.Shape("Ellipse", 10, 10, 90, 90),)))
+        design.select((0,))
+        design.sketch_check.setChecked(True)
+        with mock.patch.object(sketch, "MAX_WORK", 20_000):
+            design.sketch_spacing.setValue(0.2)
+            self.assertEqual(design.project.shapes[0].sketch[0], 2)
+            self.assertEqual(design.sketch_spacing.value(), 2, "the field shows the spacing in use")
+            self.assertIn("Increase its line spacing", design.notice_label.text())
+        with mock.patch.object(sketch, "MAX_WORK", 100):
+            design.fields["width"].setValue(280)
+            self.assertIn("Increase its line spacing", design.status.text(), "resized past the limit: the reason, no crash")
+
     def test_gradient_and_pattern_fills_from_line_and_fill(self):
         design = self.editor(editor_model.Project(279.4, 215.9, (
             editor_model.Shape("Rectangle", 10, 10, 40, 20, fill="#000000"),)))

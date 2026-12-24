@@ -18,7 +18,7 @@ verified commands (such as path ordering, weed paths, test cuts, action
 filtering, and end position) count as working; options whose protocol
 commands are not yet confirmed on hardware stay partial.
 
-**Parity: 76.0%** (63 ✅, 26 🟡, 11 ❌ across 100 features; 3 ➖ not counted; ✅ counts 1, 🟡 counts ½).
+**Parity: 76.5%** (63 ✅, 27 🟡, 10 ❌ across 100 features; 3 ➖ not counted; ✅ counts 1, 🟡 counts ½).
 
 ## Design walkthrough
 
@@ -109,7 +109,7 @@ either frontend is partial.
 | Grid and snap | Both have square and isometric grids with divisions and color, rulers, crosshairs, guides dragged from the rulers (and back to remove), grid snapping, and smart snapping | ✅ |
 | Layers | Objects supports custom names, locking, visibility, collapsible groups, drag reordering, and context menus. Both Designs' Layers panels nest objects in their layers as Illustrator's does: every object is in a layer (Layer 1 from the start), objects drag between layers and layers drag to reorder, a double-click opens Layer Options, and deleting a layer deletes its objects. Properties has a Layer picker, and a hidden or locked layer takes no new, moved or dropped objects. No sublayers. | 🟡 |
 | Image effects (brightness, color) | The Image section of Properties in both: brightness, contrast, saturation, and hue on a placed image, kept as settings (the original is untouched), shown on the canvas and printed; tracing reads the original | ✅ |
-| Sketch fills and edges | — | ❌ |
+| Sketch fills and edges | Sketch fill in Cut and Fill in both: parallel or crosshatched lines at a chosen spacing and angle, with or without the outline, shown on the canvas and sent with the object's action, layer, and tool holder; Detach Lines gives the lines and the outline an object each. Checked by decoding the stream, not yet drawn on a cutter; no sketch edges or other line patterns | 🟡 |
 | Rhinestones (single, multi-pattern, custom library, counts) | — | ❌ |
 | Stipple (edge, fill patterns, Stipple Trace, Stipple Tool) | — | ❌ |
 | Emboss, Score & Emboss, and Print & Emboss | — | ❌ |
@@ -168,7 +168,7 @@ either frontend is partial.
 | Test cut | Corner Test Cut, Test-Cut Matrix, Dial In a Material | ✅ |
 | Pause and cancel | Pause Cut and Cancel Cut, tested on a Cameo 4 | ✅ |
 | Feed and end position | After cutting (feed the sheet out by a distance, or return to start) in More Cut Options | ✅ |
-| Sketch pen and pen styles | The pen as a tool; no sketch fills | 🟡 |
+| Sketch pen and pen styles | The pen as a tool; sketch fills in Design; no pen styles | 🟡 |
 
 ## The cutter
 
@@ -215,7 +215,7 @@ Not counted above, since Studio has no equivalent:
   `fill`, and `raster` operation settings warn on load and round-trip intact.
   Compressed `.svgz` files import through the SVG importer. Offline helper
   modules `cutline/tiling.py` (tile splitting with overlap and separate marks),
-  `cutline/pattern_fill.py` (hatch/cross-hatch fills and wavy edges), and
+  the wavy edges in `cutline/pattern_fill.py`, and
   `cutline/stencil_bridges.py` (punch points and stencil bridge gaps) are
   implemented and tested, not yet wired into the desktop UI. Raster trace
   helpers (`despeckle_mask`, `low_pass_mask`, `extract_palette`, and

@@ -8,6 +8,7 @@ import zlib
 
 from . import actions, files, geometry, graphtec, importer, perforation, regmarks, template, toolpath, vector_regions
 from .sticker_assets import Sticker
+from . import sketch
 
 
 KINDS = ("Rectangle", "Rounded rectangle", "Ellipse", "Line")
@@ -122,6 +123,9 @@ class Shape:
     gradient: tuple = ()
     # Studio's pattern fill: (PNG as base64, tile width in mm), or ().
     pattern: tuple = ()
+    # A sketch fill (cutline/sketch.py): (line spacing in mm, angle in degrees,
+    # crosshatch, outline), or (). Its lines are cut or drawn as the object is.
+    sketch: tuple = ()
     # What a foreign document said about this object that Cutline has no field
     # for, kept as JSON text so saving back to that format loses nothing (see
     # cutline/stencilcraft.py). Opaque here; "" for none.
@@ -662,16 +666,24 @@ def _split_operation(shapes, indices, operation, selected):
 
 def detach_lines(shapes, indices):
     """Studio's Detach Lines: a filled shape becomes its fill (printed, not cut)
-    and its outline (cut), as two objects."""
-    filled = [i for i in indices if shapes[i].fill and shapes[i].closed]
+    and its outline (cut), as two objects. A sketch fill becomes an object of its
+    own too, so its lines and the outline can use different tools."""
+    filled = [i for i in indices if shapes[i].closed
+              and (shapes[i].fill or (sketchable(shapes[i]) and shapes[i].sketch and shapes[i].sketch[3]))]
     if not filled:
-        raise ValueError("Detach Lines needs a selected shape with a fill.")
+        raise ValueError("Detach Lines needs a selected shape with a fill or sketch fill.")
     out, made = [], []
     for index, shape in enumerate(shapes):
         if index in filled:
-            out.append(replace(shape, stroke="", line_width_mm=0.0, action="None", group=None))
-            made.append(len(out))
-            out.append(replace(shape, fill="", group=None))
+            if shape.fill:
+                out.append(replace(shape, stroke="", line_width_mm=0.0, action="None", group=None, sketch=()))
+            if shape.sketch:
+                made.append(len(out))
+                out.append(replace(shape, fill="", gradient=(), pattern=(), shadow=(), group=None,
+                                   sketch=(*shape.sketch[:3], False)))
+            if not shape.sketch or shape.sketch[3]:
+                made.append(len(out))
+                out.append(replace(shape, fill="", group=None, sketch=()))
         else:
             out.append(shape)
     return tuple(out), tuple(made)
@@ -904,6 +916,61 @@ def valid_pattern(pattern):
     return True
 
 
+def valid_sketch(value):
+    """A sketch fill: line spacing, angle, and whether it is crosshatched and keeps the outline."""
+    return (isinstance(value, (tuple, list)) and len(value) == 4 and _number(value[0], *sketch.SPACING_MM)
+            and _number(value[1], -360, 360) and type(value[2]) is bool and type(value[3]) is bool)
+
+
+def sketchable(shape):
+    """Whether a sketch fill has an inside to fill: a closed outline, not a placed image."""
+    return shape.sticker is None and shape.kind != "Line" and shape.closed
+
+
+def sketch_lines(shape, *, wait=True):
+    """The lines of a shape's sketch fill on the page, as open paths. See sketch.lines for `wait`
+    and the ValueError for a fill that is too dense."""
+    if not shape.sketch or not sketchable(shape):
+        return ()
+    # Kept with the place it was worked out for, so a copy of the shape elsewhere does not reuse it.
+    place, cached = shape.__dict__.get("_sketch_lines", (None, None))
+    if place != (shape.x, shape.y):
+        # The same outline anywhere on the page has the same lines, so a move does not hatch again.
+        outline = Shape(shape.kind, 0, 0, shape.width, shape.height, shape.radius, shape.rotation,
+                        shape.flip_x, shape.flip_y, points=shape.points, contours=shape.contours,
+                        handles=shape.handles)
+        found = sketch.lines(outline, lambda: (path.points for path in outline.paths()), shape.sketch, wait=wait)
+        if found is None:
+            return None
+        label = f"Sketch|{shape.stroke}" if shape.stroke else "Sketch"
+        cached = tuple(template.CutPath(tuple((shape.x + x, shape.y + y) for x, y in line), closed=False,
+                                        label=label, fill=shape.fill, kerf=False) for line in found)
+        object.__setattr__(shape, "_sketch_lines", ((shape.x, shape.y), cached))
+    return cached
+
+
+def outline_cut(shape):
+    """Whether the shape's outline is part of the job, not only the lines of its sketch fill."""
+    return not (shape.sketch and sketchable(shape)) or shape.sketch[3]
+
+
+def set_sketch(shapes, indices, value):
+    """The shapes with a sketch fill, or none for (), on every selected object that can hold one.
+    Raises ValueError when the lines would be too many for one of them."""
+    out = list(shapes)
+    for i in indices:
+        if not value or sketchable(out[i]):
+            out[i] = replace(out[i], sketch=value)
+            sketch_lines(out[i])
+    return tuple(out)
+
+
+def selected_sketch(shapes, indices):
+    """The sketch fill the selected objects share, or ()."""
+    found = {shapes[i].sketch for i in indices if sketchable(shapes[i])}
+    return found.pop() if len(found) == 1 else ()
+
+
 def pattern_image(encoded):
     """A pattern's tile image, checked as a placed image is."""
     from . import sticker_assets
@@ -1047,6 +1114,9 @@ def artwork(shapes, width, height, action="Cut", layers=(), *, kerf=None):
         layer_tuple = ((base_layer, *scored, actions.HOLDER_SETTINGS[shape.holder])
                        if shape.holder else (base_layer, *scored))
         moves = shape.action == "Cut" and kerf_applies(shape)
+        paths.extend(replace(path, layer=layer_tuple, shape=number) for path in sketch_lines(shape))
+        if not outline_cut(shape):
+            continue
         if home in edged and shape.action == "Cut" and perforation.pattern(shape.line_style) is None:
             rings = [path.points for path in shape.paths() if path.closed]
             if rings:
@@ -1587,6 +1657,8 @@ def project_version(project):
         version = 13
     if project.registration and not project.registration.card_maker_shape:
         version = 14
+    if any(shape.sketch for shape in project.shapes):
+        version = 15
     return version
 
 
@@ -1634,7 +1706,7 @@ def project_document(project):
         for name, default in (("holder", None), ("line_style", "solid"), ("line_width_mm", 0.0),
                               ("text", None), ("contours", ()), ("sticker", None), ("layer", ""),
                               ("handles", ()), ("name", ""), ("locked", False), ("shadow", ()),
-                              ("gradient", ()), ("pattern", ()), ("extra", "")):
+                              ("gradient", ()), ("pattern", ()), ("sketch", ()), ("extra", "")):
             if fields[name] == default:
                 del fields[name]
         if fields.get("sticker"):
@@ -1780,7 +1852,8 @@ def styled_contours(paths, original, *, compound=False):
     return replace(converted, stroke=original.stroke, fill=original.fill, visible=original.visible,
                    action=original.action, group=original.group, holder=original.holder,
                    line_style=original.line_style, line_width_mm=original.line_width_mm,
-                   layer=original.layer, name=original.name, locked=original.locked)
+                   layer=original.layer, name=original.name, locked=original.locked,
+                   sketch=original.sketch)
 
 
 def compound_shape(rings, *, text=None):
@@ -1902,7 +1975,7 @@ def load_project(path, legacy_registration=None):
 
 def project_from_document(document, legacy_registration=None):
     """A project from its saved JSON, every field checked (a .2mf carries one)."""
-    if not isinstance(document, dict) or document.get("version") not in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14):
+    if not isinstance(document, dict) or document.get("version") not in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15):
         raise ValueError("Unsupported template project version.")
     page = document.get("page_mm")
     if not isinstance(page, list) or len(page) != 2 or not all(_number(v, 1) for v in page):
@@ -1953,7 +2026,7 @@ def project_from_document(document, legacy_registration=None):
             required = fields if legacy else fields - {"stroke", "fill", "group", "holder", "line_style",
                                                         "line_width_mm", "contours", "text", "sticker", "layer",
                                                         "handles", "name", "locked", "shadow", "gradient",
-                                                        "pattern", "extra"}
+                                                        "pattern", "sketch", "extra"}
             if not isinstance(item, dict) or not required <= item.keys() <= fields:
                 raise TypeError("incomplete shape")
             shape = Shape(**item)
@@ -1977,12 +2050,14 @@ def project_from_document(document, legacy_registration=None):
                      (not shape.shadow or (document["version"] >= 9 and valid_shadow(shape.shadow))) and
                      (not shape.gradient or (document["version"] >= 10 and valid_gradient(shape.gradient))) and
                      (not shape.pattern or (document["version"] >= 10 and valid_pattern(shape.pattern))) and
+                     (not shape.sketch or (document["version"] >= 15 and valid_sketch(shape.sketch))) and
                      (not shape.extra or (document["version"] >= 13 and valid_extra(shape.extra))) and
                      all(type(v) is bool for v in (shape.closed, shape.visible, shape.flip_x, shape.flip_y)))
             shape = replace(shape, stroke=stroke_color(shape.stroke), fill=stroke_color(shape.fill),
                             shadow=tuple(shape.shadow) if valid and shape.shadow else (),
                             gradient=tuple(shape.gradient) if valid and shape.gradient else (),
-                            pattern=tuple(shape.pattern) if valid and shape.pattern else ())
+                            pattern=tuple(shape.pattern) if valid and shape.pattern else (),
+                            sketch=tuple(shape.sketch) if valid and shape.sketch else ())
             if shape.kind == "Path":
                 points = tuple(tuple(p) for p in shape.points)
                 valid = (valid and len(points) >= 2 and min(shape.width, shape.height) >= 0 and
