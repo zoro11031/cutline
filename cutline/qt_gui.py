@@ -4490,6 +4490,7 @@ class Window(QMainWindow):
     def apply_project_page(self, project):
         self.select("mat", project.mat)
         self.controls["registration"].setChecked(project.registration is not None)
+        self.copies_hid_marks = False   # the project says whether to scan, not the job before it
         self.controls["separate_insets"].setChecked(False)
         self.design_mark_shape = None
         if project.registration:
