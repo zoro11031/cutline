@@ -7,6 +7,7 @@ finding is dated and says how it was established.
 |---|---|
 | SVG | [SVG import](#svg-import) |
 | DXF | [DXF export](#dxf-export) |
+| Embroidery (PES, DST, EXP, JEF, XXX) | [Embroidery import](#embroidery-import) |
 | PixScan photos | [PixScan photos](#pixscan-photos) |
 | `.2mf` packages | [`.2mf` packages](#2mf-packages) |
 | Tiled Print & Cut ZIP | [Tiled Print & Cut files](#tiled-print--cut-files) |
@@ -29,6 +30,46 @@ marks are recognized by their shape.
 explicit millimeter units. Studio 5.0.556.1 opened one about 2.84% too large
 (2026-11-08). The cause wasn't isolated, so the writer is not compensated;
 Export Studio3 File (below) is the way to hand Studio a design without DXF.
+
+## Embroidery import
+
+Cutline reads PES, DST, EXP, JEF, and XXX, the formats Silhouette Studio
+Designer Edition Plus opens according to
+[Silhouette School's file type list](https://www.silhouetteschoolblog.com/2016/10/silhouette-studio-file-types.html)
+(2016-10, read 2026-12-24). Silhouette's own edition list says only "select
+embroidery format files". The code is `cutline/embroidery.py`.
+
+An embroidery file is a list of needle moves in 0.1 mm steps. A line is drawn
+through each run of stitches. It ends at a jump, a trim, or a thread change, so
+the thread between two parts of a design is not cut. A run that returns to its
+first point without touching any other point twice is a closed outline; an
+applique placement line is usually one. Each thread is a layer named `Color 1`,
+`Color 2`, and so on. Fill and satin stitches import as dense zigzags, so delete
+them in Design and keep the lines to cut.
+
+| Format | Thread colors |
+|---|---|
+| PES | The thread list in versions 5 to 10, or the nearest of Brother's 64 threads in other versions |
+| JEF | Janome's 78 threads |
+| XXX | Stored in the file |
+| DST, EXP | None stored. Each thread gets one of eight colors in turn |
+
+DST stores a stitch over 12.1 mm as a jump followed by a stitch, which cannot
+be told apart from a travel move. Such a stitch is left out, and the import
+reports how many single stitches it left out. Sequins are not imported.
+
+The record layouts and palettes follow
+[pystitch](https://pypi.org/project/pystitch/) 1.0.1 (MIT License). Cutline has
+its own reader because pystitch reads as much of a damaged file as it can, and a
+design that stops halfway would be cut that way. On 2026-12-24, 240 random
+designs written by pystitch in the five formats gave the same points in Cutline
+as in pystitch, and the same colors in PES, JEF, and XXX. No file from a
+digitizing program has been tried, and no import has been compared with Studio.
+
+Files over 20 MiB, 1,000 thread changes, 100,000 lines, or 1,000,000 needle
+moves are refused. So is a file that ends before its stitches do, has an unknown
+stitch command, or points outside itself. EXP has no end mark, so a file cut
+short between two stitches cannot be detected.
 
 ## PixScan photos
 

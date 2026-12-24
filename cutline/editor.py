@@ -5183,8 +5183,8 @@ class DesignWorkspace:
 
     def open_project(self, _button):
         self.file_dialog('Open Design', self.open_path, filters=('*.scc-template', '*.2mf', '*.2MF', '*.svg', '*.SVG',
-                         '*.dxf', '*.DXF', '*.gsd', '*.GSD', '*.studio3', '*.STUDIO3', '*.pdf', '*.PDF', '*.ai', '*.AI',
-                         '*.eps', '*.EPS', '*.stencilcraft', '*.STENCILCRAFT'))
+                         '*.dxf', '*.DXF', '*.gsd', '*.GSD', '*.studio3', '*.STUDIO3', '*.pdf', '*.PDF', '*.ai', '*.AI', '*.eps', '*.EPS',
+                         '*.stencilcraft', '*.STENCILCRAFT', *sources.EMBROIDERY_PATTERNS))
 
     def open_path(self, path):
         native_project = path.suffix.lower() == '.scc-template'
@@ -5400,7 +5400,7 @@ class DesignWorkspace:
         images = tuple(pattern for suffix in sticker_assets.SUFFIXES for pattern in (f'*{suffix}', f'*{suffix.upper()}'))
         self.file_dialog('Import', lambda path: self.open_dropped([path]),
                          filters=('*.svg', '*.dxf', '*.SVG', '*.DXF', '*.gsd', '*.GSD', '*.studio3', '*.STUDIO3', '*.pdf', '*.PDF',
-                                  '*.ai', '*.AI', '*.eps', '*.EPS', '*.stencilcraft', '*.STENCILCRAFT', *images))
+                                  '*.ai', '*.AI', '*.eps', '*.EPS', '*.stencilcraft', '*.STENCILCRAFT', *sources.EMBROIDERY_PATTERNS, *images))
 
     def import_art_path(self, path):
         if gtk_stencilcraft.import_design(self, path):

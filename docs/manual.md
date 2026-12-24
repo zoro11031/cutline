@@ -335,9 +335,13 @@ slightly past the cut line to avoid white borders from small alignment shifts.
 ### Open and import other files
 
 **File → Open…** opens Cutline designs (`.scc-template`), `.2mf` packages,
-SVG, DXF, PDF, Silhouette Studio (`.studio3`), Ai, EPS, ROBO Master (`.gsd`),
-and StencilCraft (`.stencilcraft`) files. When importing an SVG, Cutline reports the scale it
-used; verify dimensions before cutting.
+SVG, DXF, PDF, Silhouette Studio (`.studio3`), Ai, EPS, ROBO Master
+(`.gsd`), StencilCraft (`.stencilcraft`), and embroidery (PES, DST, EXP, JEF, XXX) files. When importing
+an SVG, Cutline reports the scale it used; verify dimensions before cutting.
+
+An embroidery file opens with one layer per thread color, and every stitch is a
+line to cut. For an applique, keep the placement line and delete the layers with
+the tack-down and satin stitches.
 
 ### Layers
 
