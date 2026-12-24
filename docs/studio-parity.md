@@ -80,7 +80,7 @@ either frontend is partial.
 | Eraser | Both erase along a sized brush stroke | ✅ |
 | Eyedropper | Both copy cut action, line, and fill from another object | ✅ |
 | Measure | Both measure and scale to a known length | ✅ |
-| Pan and zoom | Both have Hand and Zoom tools, fit-to-selection, and temporary Space-drag panning | ✅ |
+| Pan and zoom | Both have Hand and Zoom tools, a zoom slider, fit-to-selection, and temporary Space-drag panning | ✅ |
 | Undo, redo, cut, copy, paste, paste in front, duplicate | Both | ✅ |
 | Select All and Select Same | Both, Select Same by line or fill color | ✅ |
 | Basic shapes library (hearts, stars, arrows…) | Object → Basic Shapes in both places a triangle, right triangle, diamond, pentagon, hexagon, octagon, star, heart, arrow, double arrow, or cross as an editable path; Add Shape places the drawing tools' shapes | ✅ |

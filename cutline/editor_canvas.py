@@ -168,6 +168,7 @@ class DesignCanvas(Gtk.DrawingArea):
         self.add_controller(scroll)
 
     RULER_BAND = 24
+    ZOOM_LIMITS = 0.25, 8.0     # times the zoom that fits the sheet
 
     def track_pointer(self, _motion, x, y):
         self.pointer = (x, y)
@@ -185,7 +186,7 @@ class DesignCanvas(Gtk.DrawingArea):
         px, py = anchor if anchor is not None else (width / 2, height / 2)
         x, y, scale = self.viewport(width, height)
         paper_x, paper_y = (px - x) / scale, (py - y) / scale
-        self.zoom = max(0.25, min(8.0, self.zoom * factor))
+        self.zoom = max(self.ZOOM_LIMITS[0], min(self.ZOOM_LIMITS[1], self.zoom * factor))
         x, y, scale = self.viewport(width, height)
         self.pan = (self.pan[0] + px - x - paper_x * scale,
                     self.pan[1] + py - y - paper_y * scale)
@@ -207,7 +208,7 @@ class DesignCanvas(Gtk.DrawingArea):
         base_scale /= max(0.01, self.zoom)
         margin = max(4.0, max(bw, bh) * pad_ratio)
         desired = min(avail_w / (bw + 2 * margin), avail_h / (bh + 2 * margin))
-        self.zoom = max(0.25, min(8.0, desired / max(0.01, base_scale)))
+        self.zoom = max(self.ZOOM_LIMITS[0], min(self.ZOOM_LIMITS[1], desired / max(0.01, base_scale)))
         self.pan = (0.0, 0.0)
         left, top, scale = self.viewport(width, height)
         cx = band + (width - band) / 2
@@ -215,6 +216,16 @@ class DesignCanvas(Gtk.DrawingArea):
         self.pan = (cx - left - (bx + bw / 2) * scale,
                     cy - top - (by + bh / 2) * scale)
         self.show_zoom()
+        self.queue_draw()
+
+    def center_page(self):
+        """Keep the zoom; bring the page to the middle of the area beside the rulers."""
+        width, height = self.get_width(), self.get_height()
+        band = self.RULER_BAND if self.editor.show_rulers.get_active() else 0
+        x, y, scale = self.viewport(width, height)
+        project = self.editor.project
+        self.pan = (self.pan[0] + (width + band - project.width * scale) / 2 - x,
+                    self.pan[1] + (height + band - project.height * scale) / 2 - y)
         self.queue_draw()
 
     def fit_page(self):
@@ -248,6 +259,8 @@ class DesignCanvas(Gtk.DrawingArea):
         """100% is actual size: the canvas draws in millimeters at 96 px per inch."""
         _, _, scale = self.viewport(max(1, self.get_width()), max(1, self.get_height()))
         self.editor.zoom_readout.set_label(f'{zoom_percent(scale)}%')
+        with self.editor.zoom_slider.handler_block(self.editor.zoom_slid):
+            self.editor.zoom_slider.set_value(math.log10(self.zoom))
 
     def viewport(self, width, height):
         project = self.editor.project

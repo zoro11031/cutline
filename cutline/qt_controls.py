@@ -233,7 +233,7 @@ QPushButton[role="workspaceTool"], QToolButton[role="workspaceTool"] {
     border: 1px solid @hairline;
     border-radius: 4px;
     padding: 4px 8px;
-    min-height: 28px;
+    min-height: 18px;
 }
 QPushButton[role="workspaceTool"]:hover, QPushButton[role="workspaceTool"]:focus,
 QToolButton[role="workspaceTool"]:hover, QToolButton[role="workspaceTool"]:focus {

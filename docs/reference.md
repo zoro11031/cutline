@@ -69,7 +69,9 @@ tool strip on the left, the canvas in the middle, and panels on the right:
 **Properties** at the top and **Layers** below it. **F9** hides and shows the
 panels. The bar at the bottom shows hints for the current tool, the page
 size, the number of paths and how many are selected, Snap and Grid switches,
-the unit, and the zoom.
+the unit, the zoom slider and percentage, the Fit menu, and **Center**.
+**Center** moves the page to the middle of the canvas at the current zoom. The
+slider and **Center** are hidden in windows narrower than 1040 pixels.
 
 ### The page and the view
 

@@ -6118,6 +6118,51 @@ class TestQtDesignEditor(unittest.TestCase):
         self.assertGreater(canvas.horizontalScrollBar().value(), before)
         self.assertEqual(design.project.shapes, shapes, "the Hand tool never edits")
 
+    def test_the_zoom_slider_follows_the_zoom_and_center_puts_the_page_in_the_middle(self):
+        design = self.editor()
+        design.resize(1100, 720)
+        design.show()
+        self.app.processEvents()
+        canvas, slider = design.canvas, design.zoom.slider
+        design.zoom.in_button.click()
+        self.assertAlmostEqual(10 ** (slider.value() / 100), 1.25, delta=0.02)
+        before = canvas.actual_percent()
+        slider.setValue(slider.value() + 30)    # hundredths of log10: twice the zoom
+        self.assertAlmostEqual(canvas.actual_percent() / before, 2, delta=0.05)
+        for end, limit in ((slider.minimum(), 0.2), (slider.maximum(), 20)):
+            slider.setValue(end)
+            self.assertAlmostEqual(canvas.transform().m11() / canvas.fit_scale / limit, 1, delta=0.03)
+            self.assertEqual(design.zoom.level.text(), f"{canvas.actual_percent()}%")
+        for value in (slider.minimum(), 0, 60):   # the sheet smaller than the view, fitted, and larger
+            slider.setValue(value)
+            canvas.horizontalScrollBar().setValue(canvas.horizontalScrollBar().minimum())
+            before = canvas.actual_percent()
+            design.zoom.center_button.click()
+            self.assertEqual(canvas.actual_percent(), before)
+            page = canvas.mapFromScene(QPointF(279.4 / 2, 215.9 / 2))
+            band = canvas.RULER_BAND
+            self.assertAlmostEqual(page.x(), (canvas.viewport().width() + band) / 2, delta=2)
+            self.assertAlmostEqual(page.y(), (canvas.viewport().height() + band) / 2, delta=2)
+        # Switching tabs keeps the view where it is.
+        slider.setValue(-50)
+        design.zoom.center_button.click()
+        before = canvas.mapFromScene(QPointF(0, 0))
+        for _ in range(10):
+            design._leave_design()
+            design._enter_design(design.selection())
+        self.assertLessEqual((canvas.mapFromScene(QPointF(0, 0)) - before).manhattanLength(), 2)
+        # The room Center made around the sheet goes with Fit, so a fitted sheet does not scroll away.
+        design.canvas.fit()
+        for bar in (canvas.horizontalScrollBar(), canvas.verticalScrollBar()):
+            self.assertLessEqual(bar.maximum() - bar.minimum(), canvas.RULER_BAND)
+        # A step of the zoom buttons that the slider cannot show exactly is not rounded to it.
+        design.zoom.in_button.click()
+        self.assertAlmostEqual(canvas.transform().m11() / canvas.fit_scale, 1.25, places=6)
+        design.resize(900, 720)
+        self.app.processEvents()
+        self.assertFalse(slider.isVisibleTo(design))
+        self.assertFalse(design.zoom.center_button.isVisibleTo(design))
+
     def test_measure_tool_scales_a_photo_to_a_known_length(self):
         photo = editor_model.Shape("Rectangle", 20, 20, 100, 50)
         other = editor_model.Shape("Rectangle", 150, 20, 10, 10)
