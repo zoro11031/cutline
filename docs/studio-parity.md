@@ -18,7 +18,7 @@ verified commands (such as path ordering, weed paths, test cuts, action
 filtering, and end position) count as working; options whose protocol
 commands are not yet confirmed on hardware stay partial.
 
-**Parity: 76.5%** (63 ✅, 27 🟡, 10 ❌ across 100 features; 3 ➖ not counted; ✅ counts 1, 🟡 counts ½).
+**Parity: 77.0%** (63 ✅, 28 🟡, 9 ❌ across 100 features; 3 ➖ not counted; ✅ counts 1, 🟡 counts ½).
 
 ## Design walkthrough
 
@@ -183,7 +183,7 @@ either frontend is partial.
 | Firmware updates | Out of scope: the update protocol is undocumented and a bad write could brick the cutter; use Studio | ➖ |
 | Several cutters at once and machine naming (Business edition) | One at a time; no custom machine names | ❌ |
 | Media Layout View and Matrix Copy (Business edition) | — | ❌ |
-| Tiling a large design (Business edition) | — | ❌ |
+| Tiling a large design (Business edition) | File → Tile Design splits a design across sheets with overlap, a preview, and registration marks or plain cut files; not yet tried on a cutter | 🟡 |
 | Other cutters (Portrait, Curio) | Portrait 1–4 and every Cameo are known; a Cameo 4 and a Cameo 3 have cut registered Print & Cut sheets over USB (the Cameo 3 by a user report, 2026-12-10); no Portrait tried yet; no Curio | 🟡 |
 | Windows and macOS | Linux; a Windows installer for Windows 10 version 1903 or later (unsigned); no macOS package | 🟡 |
 | Help | Setup Guide and Troubleshoot a Cut | ✅ |
@@ -213,10 +213,9 @@ Not counted above, since Studio has no equivalent:
   size, curves, layers, placed images, text and kerf; a `.2mf` can carry one
   ([details](file-formats.md#stencilcraft-documents)). Non-default `strategy`,
   `fill`, and `raster` operation settings warn on load and round-trip intact.
-  Compressed `.svgz` files import through the SVG importer. Offline helper
-  modules `cutline/tiling.py` (tile splitting with overlap and separate marks),
-  the wavy edges in `cutline/pattern_fill.py`, and
-  `cutline/stencil_bridges.py` (punch points and stencil bridge gaps) are
+  Compressed `.svgz` files import through the SVG importer. Offline helpers
+  for wavy edges (`cutline/pattern_fill.py`) and for punch points and stencil
+  bridge gaps (`cutline/stencil_bridges.py`) are
   implemented and tested, not yet wired into the desktop UI. Raster trace
   helpers (`despeckle_mask`, `low_pass_mask`, `extract_palette`, and
   `color_mask`) are in `cutline/sticker_trace.py`, and the Qt Send preview

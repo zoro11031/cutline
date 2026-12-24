@@ -186,6 +186,15 @@ def capture_all():
             win.open_design()
         dialog = win.design.new_project()
         _save(app, dialog, "new-design.png")
+
+        # 9. Tile Design: a poster split across Letter sheets.
+        from cutline.qt_design_tiles import TileDialog
+        shapes = (editor_model.Shape("Rounded rectangle", 10, 10, 580, 380, radius=20, fill="#dbe8f4"),
+                  editor_model.Shape("Ellipse", 60, 60, 280, 280, fill="#d98a3d"),
+                  editor_model.Shape("Rectangle", 400, 110, 120, 180, rotation=15, fill="#4a7f55"))
+        dialog = TileDialog(editor_model.Project(600, 400, shapes), win)
+        dialog.show()
+        _save(app, dialog, "tile-design.png")
         dialog.close()
 
 

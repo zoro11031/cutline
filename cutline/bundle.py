@@ -63,10 +63,22 @@ class Bundle:
         raise BundleError('Choose --bundle-sheet from ' +
                           ', '.join(str(row['sheet']) for row in self.rows) + '.')
 
+    @property
+    def first_cut(self):
+        """The position of the first sheet with something to cut."""
+        return next(number for number, row in enumerate(self.rows) if row['cards'])
+
+    def describe(self, row):
+        """'Sheet 2 (row 1, column 2) · PDF front page 2'; the place is only for a tiled design."""
+        place = f' (row {row["tile"][0]}, column {row["tile"][1]})' if 'tile' in row else ''
+        return f'Sheet {row["sheet"]}{place} · PDF front page {row["frontPage"]}'
+
     def artwork(self, row):
         self.check_current()
         if 'svg' not in row:
             raise BundleError('This Print & Cut file has a legacy cut file. Export a current Print & Cut file with a cut SVG for direct cutting.')
+        if not row['cards']:
+            raise BundleError(f'Sheet {row["sheet"]} has nothing to cut. Print it, then choose another sheet.')
         try:
             with zipfile.ZipFile(self.path) as archive:
                 info = archive.getinfo(row['svg'])
@@ -230,10 +242,12 @@ def load(path):
         matched_sheet = geometry.match_sheet((width, height))
         if not sticker and matched_sheet is None:
             raise BundleError('This paper size is unavailable in Cutline.')
+        # A design split across sheets has a row for each, and some may only print.
+        tiled = sticker and isinstance(data.get('tiles'), dict)
         paper = matched_sheet[0] if matched_sheet else 'Document Size'
         cutting_mat = data.get('cuttingMat', 'auto')
         if sticker and (not all(1 <= edge <= 1000 for edge in (width, height)) or turned
-                        or cutting_mat not in graphtec.MAT_OPTIONS or len(rows) != 1):
+                        or cutting_mat not in graphtec.MAT_OPTIONS or (len(rows) != 1 and not tiled)):
             raise BundleError('Invalid paper size, mat or page count for a sticker sheet.')
         pattern = {3: regmarks.THREE, 4: regmarks.FOUR}[reg['pattern']]
         inset, arm, weight = (float(reg[k]) for k in ('inset', 'armLength', 'thickness'))
@@ -263,7 +277,7 @@ def load(path):
             cut_file = row.get('cutFile')
             valid_source = (svg == f'sheet-{n}.svg' and svg in entries) or (
                 legacy and svg is None and cut_file in (f'sheet-{n}.studio3', f'sheet-{n}.dxf') and cut_file in entries)
-            if (any(type(row[key]) is not int or row[key] < 1
+            if (any(type(row[key]) is not int or row[key] < (0 if tiled and key == 'cards' else 1)
                     for key in ('sheet', 'frontPage', 'cards')) or n in seen or
                     row['frontPage'] != page_number or
                     (row['backPage'] is not None and
@@ -272,6 +286,11 @@ def load(path):
                 raise BundleError(f'Sheet {n} has an invalid PDF page mapping or is missing its matching cut file.')
             seen.add(n)
             page_number += 2 if row['backPage'] is not None else 1
+            if tiled and (not isinstance(row.get('tile'), list) or len(row['tile']) != 2
+                          or any(type(place) is not int or place < 1 for place in row['tile'])):
+                raise BundleError(f'Sheet {n} is missing its place in the tiled design.')
+        if not any(row['cards'] for row in rows):
+            raise BundleError('The Print & Cut file has no cut paths.')
     except BundleError:
         raise
     except files.ARCHIVE_ERRORS as exc:

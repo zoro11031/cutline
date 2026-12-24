@@ -9,6 +9,7 @@ finding is dated and says how it was established.
 | DXF | [DXF export](#dxf-export) |
 | PixScan photos | [PixScan photos](#pixscan-photos) |
 | `.2mf` packages | [`.2mf` packages](#2mf-packages) |
+| Tiled Print & Cut ZIP | [Tiled Print & Cut files](#tiled-print--cut-files) |
 | Silhouette Studio `.studio3` | [Silhouette Studio documents](#silhouette-studio-documents), [Writing `.studio3` documents](#writing-studio3-documents) |
 | StencilCraft `.stencilcraft` | [StencilCraft documents](#stencilcraft-documents) |
 
@@ -94,6 +95,20 @@ the widest range any cutter takes, a preset matching a saved one by name and
 settings is reused, any other is saved as derived and renamed "Name
 (imported)" if the name is taken, and no saved preset is changed. Tested
 marks are not exported (2026-12-12).
+
+## Tiled Print & Cut files
+
+A Print & Cut ZIP from **Tile Design** has the layout of any other: `print.pdf`,
+`registration.json`, and `sheet-N.svg` for each sheet. Three things differ in
+`registration.json`:
+
+- `tiles` gives the number of `rows` and `columns` and the `overlap` in mm. Only
+  a design file with `tiles` may list more than one sheet.
+- Each entry in `sheets` has `tile`, its row and column counted from 1.
+- `cards`, the number of cut paths, is 0 for a sheet that only prints. At least
+  one sheet must have cut paths.
+
+Cutline 0.9.0 and earlier refuse a tiled file with more than one sheet.
 
 ## Silhouette Studio documents
 

@@ -1935,6 +1935,7 @@ class Design(QWidget):
         panes.setHandleWidth(3)
         workspace.addWidget(panes, 1)
         self.export_tasks = Tasks(self)
+        self.tile_options = None   # what Tile Design last saved with
         self.exporting_stickers = False
         # Set by the window: loads a finished Print & Cut export into Send.
         self.on_exported = None
@@ -4062,6 +4063,7 @@ class Design(QWidget):
         command(files, "Page Setup…", self.open_page_setup)
         files.addSeparator()
         self.export_action = command(files, "Export Print && Cut…", self.export_stickers)
+        command(files, "Tile Design…", self.open_tiles)
         command(files, "Export Studio3 File…", self.export_studio3)
 
         edit = self.menu_bar.addMenu("&Edit")
@@ -4475,6 +4477,15 @@ class Design(QWidget):
             self.message(str(error))
             return
         project, cutter = self.project, self.device.name
+
+        def message(path, opened):
+            return (f"Saved {path.name} and opened in Send. Print at 100% scale before cutting." if opened
+                    else f"Saved {path.name}. Open it in Send → Printed Sheet.")
+
+        self.run_print_export(project, lambda: sticker_print.export(target, project, cutter=cutter), message)
+
+    def run_print_export(self, project, write, message):
+        """Write a Print & Cut file in the background, open it in Send, and show message(path, opened)."""
         self.exporting_stickers = True
         self.refresh_sticker_actions()
         self.message("Exporting Print & Cut…")
@@ -4484,12 +4495,56 @@ class Design(QWidget):
             self.refresh_sticker_actions()
             if error:
                 self.message(str(error))
-            elif self.on_exported is not None and self.on_exported(path, project):
-                self.message(f"Saved {path.name} and opened in Send. Print at 100% scale before cutting.")
-            else:
-                self.message(f"Saved {path.name}. Open it in Send → Printed Sheet.")
+                return
+            self.message(message(path, self.on_exported is not None and self.on_exported(path, project)))
 
-        self.export_tasks.run(lambda: sticker_print.export(target, project, cutter=cutter), done)
+        self.export_tasks.run(write, done)
+
+    def open_tiles(self):
+        """Split the design across several sheets, with a preview."""
+        from .qt_design_tiles import TileDialog
+        self.finish_text()
+        dialog = self.tile_dialog = TileDialog(self.project, self, unit=self.unit, options=self.tile_options)
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        dialog.chosen.connect(lambda plan: self.export_tiles(plan, dialog))
+        dialog.open()
+        return dialog
+
+    def export_tiles(self, plan, dialog):
+        """Ask where the sheets go, then save them. Canceling returns to the Tile Design window."""
+        from . import design_tiles
+        if self.exporting_stickers:
+            return
+        stem = design_tiles.file_stem(self.path.name if self.path else self.source)
+        cutter, count = self.device.name, len(plan.sheets)
+        if plan.marks is not None:
+            name, _ = QFileDialog.getSaveFileName(dialog, "Export Print & Cut", str(config.save_folder() / f"{stem}-tiles.zip"),
+                                                  "Print & Cut files (*.zip)",
+                                                  options=QFileDialog.Option.HideNameFilterDetails)
+            if not name:
+                return
+            try:
+                target = sticker_print.destination(Path(name))
+            except ValueError as error:
+                QMessageBox.warning(dialog, "Tile Design", str(error))
+                return
+            config.remember_save_folder(name)
+            self.tile_options = plan.options
+            dialog.accept()
+            self.run_print_export(plan.project, lambda: design_tiles.export_print_and_cut(target, plan, cutter=cutter),
+                                  lambda path, opened: design_tiles.exported_message(path.name, count, opened))
+            return
+        name = QFileDialog.getExistingDirectory(dialog, "Save Cut Files", str(config.save_folder()))
+        if not name:
+            return
+        config.remember_save_folder(Path(name) / stem)
+        self.tile_options = plan.options
+        dialog.accept()
+        self.message("Saving cut files…")
+        self.export_tasks.run(lambda: design_tiles.export_cut_files(name, stem, plan, cutter=cutter),
+                              lambda folder, error: self.message(
+                                  str(error) if error else design_tiles.cut_files_message(folder, count),
+                                  **({"level": "warning"} if error else {})))
 
     def refuse_locked(self, indices=None):
         indices = self.selection() if indices is None else tuple(indices)
@@ -5554,6 +5609,7 @@ class Design(QWidget):
             PaletteCommand("Import…", "File", self.import_art, "Ctrl+I", "svg dxf pdf studio3"),
             PaletteCommand("Library…", "File", self.open_library, "Ctrl+L", "saved shapes"),
             PaletteCommand("Export Print & Cut…", "File", self.export_stickers, "", "pdf zip sticker"),
+            PaletteCommand("Tile Design…", "File", self.open_tiles, "", "split oversized large sheets poster banner"),
             PaletteCommand("Export Studio3 File…", "File", self.export_studio3, "", "silhouette"),
             PaletteCommand("Place Image…", "Image", self.place_sticker, "", "png jpg photo"),
             PaletteCommand("Trace and Bleed…", "Image", self.trace_sticker, "", "sticker outline"),
