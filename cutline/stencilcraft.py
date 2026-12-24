@@ -1743,7 +1743,9 @@ def document(project):
         layer_name = editor_model._home(shape, layers)
         home.setdefault(layer_name, []).append(number)
         kind = extra.get("kind") if isinstance(extra.get("kind"), str) else None
-        if shape.action == "Cut":
+        if not editor_model.outline_cut(shape):
+            kind = None     # a sketch fill alone: its outline is not cut here, so not there either
+        elif shape.action == "Cut":
             kind = kind if kind in CUT_KINDS else "cut"
         elif shape.action == "Score":
             kind = "score"
@@ -1949,6 +1951,7 @@ def _write_groups(groups, kept, original_to_new, new_to_original):
 def _not_written(project, margin):
     """What a Cutline design has that a StencilCraft document has no field for, in words:
     document() leaves it out, and the save says so."""
+    from . import editor_model
     notes = []
     if project.registration is not None and not margin:
         notes.append("The registration marks set in Page Setup are not saved. StencilCraft prints its own sheet "
@@ -1963,6 +1966,8 @@ def _not_written(project, margin):
     sketches = sum(1 for shape in project.shapes if shape.sketch)
     if sketches:
         notes.append(f"{_plural(sketches, 'sketch fill')} not saved. Only the outlines are.")
+    if any(not editor_model.outline_cut(shape) for shape in project.shapes):
+        notes.append("Outlines left out of the cut are saved as objects that do not cut.")
     if project.mat != "auto":
         notes.append("The cutting mat is not saved. StencilCraft has no mat setting.")
     return notes
