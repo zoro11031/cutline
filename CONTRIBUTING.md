@@ -169,6 +169,9 @@ suite offline under the assertion audit (which flags tests that pass without
 asserting anything). You can pass `-k PATTERN` to run a subset of tests. Tests
 that need Qt or GTK must skip cleanly when those toolkits are absent.
 
+GitHub runs the Rust tests and this suite, with Qt and GTK installed, on every
+pull request and every push to `main` (`.github/workflows/tests.yml`).
+
 When writing tests:
 
 - Test behavior that can break: a cut, a file format, a crash, or UI layout
