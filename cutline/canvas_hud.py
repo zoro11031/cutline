@@ -47,6 +47,12 @@ def format_radius(r_mm: float, unit: str = "mm") -> str:
     return f"R {radius:.{decimals}f} {label}"
 
 
+def format_box_width(width_mm: float, unit: str = "mm") -> str:
+    """Format a text box's width for the live canvas HUD."""
+    scale, decimals, label = _unit_spec(unit)
+    return f"Box width {_clean(width_mm / scale, decimals):.{decimals}f} {label}"
+
+
 @dataclass(frozen=True)
 class SnapGuides:
     """Smart-snap offset and alignment guide segments in page millimeters.

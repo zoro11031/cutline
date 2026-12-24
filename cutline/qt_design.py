@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QApplication,
 from . import (canvas_hud, config, design_text, design_tools, editor_model as model, geometry, graphtec, importer, new_design, path_edit, perforation, pixscan, presets, regmarks,
                transforms,
                sources, sticker_assets,
-               sticker_print, sticker_trace, text_runs, twomf)
+               sticker_print, sticker_trace, text_box, text_runs, twomf)
 from .desktop_help import CONTROL_HELP, DESIGN_HELP, LAYER_HELP
 from .design_tools import (ALIGNMENT_ROWS, CLICK_PATH_TOOLS, COMMAND_ICONS, DRAWING_TOOLS, OBJECT_ICONS, PREVIEW_COLOR,
                            UNSENT_OUTLINE_COLOR, IMAGE_EFFECTS, TRANSFORM_FIELDS, TRANSFORM_ICONS, TURN_RIGHT, WORKSPACE_KEYS, WORKSPACE_TOOLS, contextual_hint,
@@ -659,6 +659,10 @@ class Canvas(SheetView):
         """Studio's red control point on a selected rounded rectangle."""
         return radius_handle(self.design.project.shapes, self.design.selection())
 
+    def wrap_handle(self):
+        """The handle that sets where a selected text's lines wrap."""
+        return text_box.wrap_handle(self.design.project.shapes, self.design.selection(), self.transform().m11())
+
     def drawForeground(self, painter, area):
         super().drawForeground(painter, area)
         self.paint_guides(painter)
@@ -686,6 +690,15 @@ class Canvas(SheetView):
                     painter.setPen(pen("#be1e2d", 1.2 / scale))
                     painter.setBrush(QColor("#e0313f"))
                     painter.drawEllipse(QPointF(*radius), 3.2 / scale, 3.2 / scale)
+                wrap = self.wrap_handle()
+                if wrap:
+                    if wrap.frame:
+                        painter.setPen(pen(text_box.COLOR, 1.2 / scale, dashed=True))
+                        painter.setBrush(Qt.BrushStyle.NoBrush)
+                        painter.drawPolygon(QPolygonF([QPointF(*corner) for corner in wrap.frame]))
+                    painter.setPen(pen("#ffffff", 1.2 / scale))
+                    painter.setBrush(QColor(text_box.COLOR))
+                    painter.drawEllipse(QPointF(*wrap.point), 5 / scale, 5 / scale)
                 painter.restore()
         self.paint_hud(painter)
 
@@ -729,6 +742,10 @@ class Canvas(SheetView):
             shape = self.draft[self.active[0]]
             text = canvas_hud.format_radius(shape.radius, unit)
             fallback = QPointF(shape.x + shape.radius, shape.y)
+        elif self.edit == "wrap" and self.active:
+            shape = self.draft[self.active[0]]
+            text = canvas_hud.format_box_width(shape.text.wrap_mm, unit)
+            fallback = QPointF(shape.x + shape.width, shape.y)
         elif self.edit == "draw" and len(self.draft) > len(base):
             box = model.bounds((self.draft[-1],))
             text = canvas_hud.format_size(box.w, box.h, unit)
@@ -918,12 +935,14 @@ class Canvas(SheetView):
             painter.drawLine(center - delta, center + delta)
         painter.setBrush(QColor("white"))
         painter.drawEllipse(grip, 10 / scale, 10 / scale)
+        painter.save()
         painter.translate(grip)
         painter.scale(0.75 / scale, 0.75 / scale)
         painter.translate(-12, -12)
         painter.setPen(pen(outline, 1.8))
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.drawPath(self.rotation_icon)
+        painter.restore()
 
     def edited_nodes(self):
         """(index, nodes) of the shape in Point Edit, or None."""
@@ -1384,12 +1403,15 @@ class Canvas(SheetView):
         point = (self.start.x(), self.start.y())
         handle = None if shift else self.rotation_handle()
         radius = None if shift else self.radius_handle()
+        wrap = None if shift else self.wrap_handle()
         scale_anchor = handle.opposite_corner(point) if handle else None
         side = handle.side_at(point) if handle else None
         if self.rotation_center and math.dist(self.rotation_center, point) <= self.px(7):
             self.edit = "center"
         elif radius and math.dist(radius, point) <= self.px(6):
             self.edit = "radius"
+        elif wrap and math.dist(wrap.point, point) <= self.px(8):
+            self.edit = "wrap"
         elif handle and handle.hit(point):
             self.edit, self.rotation = "rotate", handle
         elif scale_anchor is not None:
@@ -1401,12 +1423,12 @@ class Canvas(SheetView):
         else:
             self.edit = "move"
         self.active = self.design.selection()
-        if self.edit in ("rotate", "scale", "stretch", "radius", "move") and model.has_locked(
+        if self.edit in ("rotate", "scale", "stretch", "radius", "wrap", "move") and model.has_locked(
                 self.design.project.shapes, self.active, self.design.project.layers):
             self.edit = self.rotation = self.scale_anchor = None
             self.design.message(model.LOCKED_MESSAGE, level="warning")
             return
-        if self.edit in ("rotate", "scale", "stretch", "radius", "center"):
+        if self.edit in ("rotate", "scale", "stretch", "radius", "wrap", "center"):
             self.setCursor(Qt.CursorShape.ClosedHandCursor)
 
     def begin_node_edit(self):
@@ -1543,6 +1565,14 @@ class Canvas(SheetView):
             index = self.active[0]
             shape = base[index]
             self.draft = self.replaced(index, replace(shape, radius=radius_at(shape, (point.x(), point.y()))), base)
+        elif self.edit == "wrap":
+            index = self.active[0]
+            try:
+                wrapped = text_box.dragged(base[index], (self.start.x(), self.start.y()), (point.x(), point.y()))
+            except ValueError:
+                self.draft = None
+            else:
+                self.draft = self.replaced(index, wrapped, base)
         elif self.edit == "move" and self.active:
             anchor = base[self.active[0]]
             x, y = self.point(QPointF(anchor.x + delta.x(), anchor.y + delta.y()))
@@ -1792,7 +1822,7 @@ class Canvas(SheetView):
         self.design.add_shape(shape)
 
     def cancel(self):
-        if self.edit in ("rotate", "scale", "stretch", "radius", "center"):
+        if self.edit in ("rotate", "scale", "stretch", "radius", "wrap", "center"):
             self.unsetCursor()
         self.rotation, self.angle = None, 0
         self.scale_anchor = None
@@ -1861,7 +1891,7 @@ class Canvas(SheetView):
             else:
                 editor.select(())
             return
-        if self.edit in ("rotate", "scale", "stretch", "radius", "node"):
+        if self.edit in ("rotate", "scale", "stretch", "radius", "wrap", "node"):
             return
         if tool in CLICK_PATH_TOOLS and event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
             self.finish_polygon(closed=False)

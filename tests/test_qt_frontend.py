@@ -6149,8 +6149,37 @@ class TestQtDesignEditor(unittest.TestCase):
         self.assertAlmostEqual(stretched.x, 40, places=9, msg="only one axis stretches")
         self.assertAlmostEqual(stretched.height, 40, places=9, msg="only one axis stretches")
         design.undo()
+        self.assertEqual(self.color_at(canvas, canvas.radius_handle()), "#e0313f", "drawn where it is grabbed")
         self.drag(canvas, canvas.radius_handle(), (52, 40))
         self.assertAlmostEqual(design.project.shapes[0].radius, 12, delta=0.6)
+
+    @staticmethod
+    def color_at(canvas, point):
+        return canvas.viewport().grab().toImage().pixelColor(canvas.mapFromScene(QPointF(*point))).name()
+
+    def test_the_text_box_handle_sets_where_lines_wrap(self):
+        from cutline import design_text, text_box
+
+        if "DejaVu Sans" not in design_text.installed_families():
+            self.skipTest("test font DejaVu Sans is not installed")
+        text = design_text.shape(editor_model.TextSpec("one two three", "DejaVu Sans", 10), 60, 60)
+        design = self.editor(editor_model.Project(279.4, 215.9, (text,)))
+        design.resize(900, 640)
+        design.show()
+        self.app.processEvents()
+        design.select((0,))
+        x, y = design.canvas.wrap_handle().point
+        self.assertEqual(self.color_at(design.canvas, (x, y)), text_box.COLOR, "drawn where it is grabbed")
+        self.drag(design.canvas, (x, y), (x - 40, y))
+        wrapped = design.project.shapes[0]
+        self.assertAlmostEqual(wrapped.text.wrap_mm, text.width - 40, delta=2)
+        self.assertGreater(wrapped.height, text.height * 1.5)
+        self.assertEqual(design.wrap_width.value(), wrapped.text.wrap_mm)
+        design.undo()
+        self.assertEqual(design.project.shapes[0], text)
+        design.commit_shapes((replace(text, locked=True),), (0,))
+        self.drag(design.canvas, (x, y), (x - 40, y))
+        self.assertEqual(design.project.shapes[0].text, text.text)
 
     def test_color_swatches_offer_studio_colors_clear_and_canvas_sampling(self):
         shapes = (editor_model.Shape("Rectangle", 20, 20, 40, 40),
