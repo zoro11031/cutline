@@ -1012,7 +1012,7 @@ class Preview(Gtk.DrawingArea):
                 cr.rectangle(s.x, s.y, s.w, s.h)
                 cr.fill()
             cr.set_line_width(mk.thickness_mm)
-            cr.set_line_cap(1)      # butt
+            cr.set_line_cap(cairo.LINE_CAP_BUTT)   # flat ends, as printed (1 would be ROUND)
             for ell in mk.ells:
                 for x1, y1, x2, y2 in ell.arms():
                     cr.move_to(x1, y1)
@@ -3882,6 +3882,14 @@ class Window(Adw.ApplicationWindow):
         self.clear_bundle()
         self.template_shapes = ()
         name = f"{path.name} · Page {page}" if page is not None else path.name
+        self.design_mark_shape = None
+        if package and project is not None:
+            # The first build must use the package’s marks, even if only the square or anchor differs.
+            was, self._suppress = self._suppress, True
+            try:
+                self.apply_project_page(project)
+            finally:
+                self._suppress = was
         self.set_artwork(artwork, name)
         self.package_name = path.stem
         self.package_design = (artwork, design_bytes, project)
@@ -3889,8 +3897,6 @@ class Window(Adw.ApplicationWindow):
             self.refresh_preset_choices(material)
             self._load_materials()
             self.on_preset()
-            if project is not None:
-                self.apply_project_page(project)
             if project is not None and project.layers and package.send is None:
                 from .editor_model import send_defaults, send_overrides
                 self.package_design = (artwork, self.package_design[1], project)
@@ -4865,7 +4871,7 @@ class Window(Adw.ApplicationWindow):
                 path = chooser.open_finish(result).get_path()
             except GLib.Error:
                 return
-            if path is None:
+            if path is None or self._job_locked or self._sending:
                 return
             cutter = self._text(self.r_cutter)
             try:
@@ -5841,7 +5847,9 @@ class Window(Adw.ApplicationWindow):
         if self._sending or self._wireless_scanning or self._checking_status:
             return False
         if self._connection_mode() != "auto":
-            if not search and self._connection() == self.verified_wireless:
+            connection = self._connection()
+            if (not search and connection == self.verified_wireless
+                    and cutters.refresh_reads(connection, self.verified_wireless)):
                 self.on_refresh_status(quiet=True)
             return False
         self._wireless_scanning = True
@@ -5865,7 +5873,10 @@ class Window(Adw.ApplicationWindow):
         last_label = self._wireless_choices.get(selected)
         self._wireless_choices = dict(choices)
         if last_label and cutters.wireless_endpoint(selected):
-            self._wireless_choices.setdefault(selected, last_label)
+            # The selected cutter keeps the label it was chosen under, found again or not. A scan
+            # can name it differently (an advertisement without its name), and a changed label
+            # rebuilds the list, which reads the cutter's status as if it had just been chosen.
+            self._wireless_choices[selected] = last_label
         self.refresh_usb()
         self._update_scan_ui()
         startup = self._startup_wireless_autoconnect
@@ -5881,7 +5892,8 @@ class Window(Adw.ApplicationWindow):
                 self.preferred_endpoint = auto
                 self.on_refresh_status(pending="Connecting…", endpoint=auto)
                 return False
-        if cutters.wireless_endpoint(self._automatic_endpoint()):
+        if (cutters.wireless_endpoint(self._automatic_endpoint())
+                and cutters.refresh_reads(self._connection(), self.verified_wireless)):
             self.on_refresh_status()
         return False
 
@@ -6130,8 +6142,8 @@ class Window(Adw.ApplicationWindow):
         self.kerf_state.limit = float(self.r_kerf_limit.get_value())
         try:
             config.save_kerf_corners(self.kerf_state.join, self.kerf_state.limit)
-        except (OSError, ValueError):
-            pass
+        except (OSError, ValueError) as error:
+            self.toast(f"Kerf corner settings were not saved: {error}")
         self.on_changed()
 
     def on_tool_selection(self, *_args):

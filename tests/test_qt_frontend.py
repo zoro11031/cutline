@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest import mock
 
-from cutline import actions, cli, desktop_help, corner_test, cutters, editor_model, job, materials, path_edit, presets, sticker_trace, transport
+from cutline import actions, cli, config, corner_test, desktop_help, cutters, editor_model, job, materials, path_edit, presets, sticker_trace, transport
 from tests.test_vector_editing import compound_project
 from tests.test_sticker_print import make_image
 
@@ -663,6 +663,92 @@ worker, = set(threading.enumerate()) - before
             window.find_cutters()                            # Refresh Cutters
             run.call_args.args[0]()
             self.assertEqual(choices.call_args, mock.call(search=True))
+
+    def test_the_refresh_timer_reads_a_verified_cutter_again_only_on_a_held_link(self):
+        # LE has no held link: each read is a new session, and the window is busy, refusing to cut, while it lasts.
+        device = qt_gui.graphtec.device_by_name("Silhouette Cameo 4")
+
+        def answers(work, done):
+            done((device, "Silhouette Cameo 4 · ready", ()), None)
+
+        for endpoint, label, again in (
+                (("ble", "C0:00:00:00:00:01"), "CAMEO 5 ALPHA · Bluetooth LE · C0:00:00:00:00:01", False),
+                (("bluetooth", "AA:BB:CC:00:11:22"), "CAMEO 4-1234 · Bluetooth Classic · AA:BB:CC:00:11:22", True)):
+            with self.subTest(mode=endpoint[0]), \
+                 mock.patch.object(transport, "usb_endpoints", return_value=[]), \
+                 mock.patch.object(cutters, "unpaired", return_value=False):
+                window = qt_gui.Window()                                      # its own: the first cutter stays preferred
+                self.addCleanup(window.deleteLater)
+                window._wireless_done({}, None)
+                window._wireless_done({endpoint: label}, None)
+                with mock.patch.object(window.tasks, "run", side_effect=answers):
+                    window.detected.setCurrentIndex(window.detected.findData(endpoint))
+                self.assertEqual(window.verified_wireless, (*endpoint, None))
+                with mock.patch.object(window, "check_device") as check:
+                    window._wireless_done({endpoint: label}, None)          # the 30 s timer
+                self.assertEqual(check.call_count, 1 if again else 0)
+                with mock.patch.object(window, "check_device") as check:      # found again under another name: not a new choice
+                    window._wireless_done({endpoint: "Unknown Silhouette cutter" + label[label.index(" · "):]}, None)
+                self.assertEqual(check.call_count, 1 if again else 0)
+                window.verified_wireless = None                               # one that has not answered is read
+                with mock.patch.object(window, "check_device") as check:
+                    window._wireless_done({endpoint: label}, None)
+                self.assertEqual(check.call_count, 1)
+
+    def indicator_contrast(self, widget, element):
+        """The strongest contrast with the panel along the indicator's outermost two
+        pixels (its edge), and inside them (its tick or dot)."""
+        from PySide6.QtWidgets import QStyle, QStyleOptionButton
+        from cutline import qt_controls
+        option = QStyleOptionButton()
+        widget.initStyleOption(option)
+        box = widget.style().subElementRect(element, option, widget)
+        image = widget.grab().toImage()
+        panel = image.pixelColor(widget.width() - 2, widget.height() - 2)
+        depth = {(x, y): min(x - box.left(), box.right() - x, y - box.top(), box.bottom() - y)
+                 for x in range(box.left(), box.right() + 1) for y in range(box.top(), box.bottom() + 1)}
+        ring = [point for point, inside in depth.items() if inside < 2]
+        middle = [point for point, inside in depth.items() if inside >= 3]
+        self.assertGreater(len(ring), 20, "the indicator was found")
+
+        def strongest(points):
+            return max(qt_controls._contrast(image.pixelColor(x, y), panel) for x, y in points)
+
+        return strongest(ring), strongest(middle)
+
+    def test_ticked_and_unticked_check_boxes_have_a_visible_edge_in_dark_and_light(self):
+        from PySide6.QtWidgets import QCheckBox, QStyle, QVBoxLayout, QWidget
+        from cutline import qt_controls
+
+        def restore(style=self.app.style().name()):
+            self.app.setStyle(style)
+            qt_controls.apply_appearance(self.app, "System", "Default")
+
+        self.addCleanup(restore)
+        self.app.setStyle("Fusion")
+        qt_controls.install_indicator_style(self.app)
+        for theme in ("Dark", "Light"):
+            qt_controls.apply_appearance(self.app, theme, "Default")
+            panel = QWidget()
+            self.addCleanup(panel.deleteLater)
+            panel.setObjectName("workspace")   # as the app's workspaces are styled
+            panel.setStyleSheet(qt_controls.workspace_style(self.app.palette()))
+            column = QVBoxLayout(panel)
+            boxes = {ticked: QCheckBox("Option") for ticked in (True, False)}
+            for ticked, box in boxes.items():
+                box.setChecked(ticked)
+                column.addWidget(box)
+            panel.show()
+            self.app.processEvents()
+            for ticked, box in boxes.items():
+                with self.subTest(theme=theme, ticked=ticked):
+                    edge, middle = self.indicator_contrast(box, QStyle.SubElement.SE_CheckBoxIndicator)
+                    self.assertGreaterEqual(edge, 3.0, "the box shows")
+                    if ticked:
+                        self.assertGreaterEqual(middle, 3.0, "the tick shows")
+                    else:
+                        self.assertLess(middle, 3.0, "an unticked box is empty")
+            panel.hide()
 
     def test_choosing_a_cutter_reads_its_status_and_pairs_an_unpaired_one(self):
         # As in Studio: selecting a cutter reads it, and pairs one the search found.
@@ -2136,6 +2222,30 @@ worker, = set(threading.enumerate()) - before
             self.assertEqual(window.choice("send_mode"), "line")
             self.assertEqual(window.group_rows[red][1].currentData(), "Cardstock")
 
+    def test_package_marks_apply_immediately_and_do_not_follow_a_plain_cut_file(self):
+        from cutline import regmarks, twomf
+
+        window = self.window
+        marks = editor_model.Registration.from_marks(window.job.marks)
+        material = window.job.preset
+        project = editor_model.Project(279.4, 215.9, (editor_model.Shape("Rectangle", 40, 40, 30, 30),),
+                                       registration=replace(marks, square_mm=6, anchor=regmarks.OUTER))
+        with TemporaryDirectory() as folder:
+            package = Path(folder, "marks.2mf")
+            twomf.write(package, None, [material], material.name, project)
+            # A later preset refresh can repair the preview after an incorrect first build.
+            window.controls["registration"].setChecked(False)
+            with mock.patch.object(job, "build", wraps=job.build) as build:
+                window.load_artwork(package)
+            first = next(call.kwargs for call in build.call_args_list if call.kwargs.get("imported") is not None)
+            self.assertTrue(first["registration"])
+            self.assertEqual((first["mark_square_mm"], first["mark_anchor"]), (6, regmarks.OUTER))
+            self.assertEqual((window.job.marks.square_mm, window.job.marks.anchor), (6, regmarks.OUTER))
+            svg = Path(folder, "plain.svg")
+            svg.write_text(DROP_SVG)
+            window.load_artwork(svg)
+            self.assertEqual((window.job.marks.square_mm, window.job.marks.anchor), (regmarks.SQUARE_MM, regmarks.CENTER))
+
     def test_a_2mf_opens_with_its_material_and_saves_the_settings_as_set(self):
         from cutline import twomf
         source = Path(__file__).parent / "fixtures" / "studio3" / "letter-catan-v2.studio3"
@@ -3183,6 +3293,11 @@ worker, = set(threading.enumerate()) - before
         self.assertTrue(window.controls["pattern"].isEnabled())
         self.assertTrue(window.controls["mark_inset_mm"].isEnabled())
         self.assertTrue(window.skip.isEnabled())
+
+    def test_kerf_corners_that_cannot_be_saved_are_reported(self):
+        with mock.patch.object(config, "save_kerf_corners", side_effect=OSError("disk full")):
+            self.window.change_kerf_corners()
+        self.assertEqual(self.window.last_message, "Kerf corner settings were not saved: disk full")
 
     def test_a_running_job_locks_the_material_and_its_library(self):
         window = self.window
@@ -5883,6 +5998,24 @@ class TestQtDesignEditor(unittest.TestCase):
         QTest.keyClick(design.text_box, Qt.Key.Key_Escape)
         self.assertEqual(len(design.project.shapes), 1)
         self.assertEqual(design.project.shapes[0].text.value, "AB")
+
+    def test_locked_text_refuses_the_text_panel_and_the_path_commands(self):
+        from cutline import design_text
+
+        family = design_text.installed_families()[0]
+        text = replace(design_text.shape(editor_model.TextSpec("Hi", family, 10), 30, 30), locked=True)
+        design = self.editor(editor_model.Project(279.4, 215.9, (text,)))
+        design.select((0,))
+        before = design.project
+        design.text_style_buttons["bold"].click()
+        self.assertEqual(design.project, before)
+        self.assertFalse(design.text_style_buttons["bold"].isChecked(), "the panel shows the text as it is")
+        with mock.patch.object(design_text, "release_path") as release, \
+             mock.patch.object(design_text, "set_on_path") as set_on_path:
+            design.release_text_path()
+            design.text_to_path()
+        release.assert_not_called()
+        set_on_path.assert_not_called()
 
     def test_text_style_panel_restyles_text_and_sets_it_on_a_path(self):
         from cutline import design_text

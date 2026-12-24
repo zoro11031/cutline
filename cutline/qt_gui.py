@@ -32,7 +32,7 @@ from .desktop_help import SCAN_OFFSET_HELP, SCAN_OFFSET_NAMES, SCAN_OFFSET_NOT_S
 from .desktop_help import START_SHIFT_HELP, START_SHIFT_NAMES, START_SHIFT_NOT_SAVED
 from .qt_canvas import PREVIEW_MODES, Preview, ToolPathBar, ZoomControls
 from .qt_controls import (AdaptiveActions, Form, Page, add_hint, SectionColumn, SettingsWheel, Tasks, ToastBanner,
-                          align_form_labels, apply_appearance, bar, button, describe, design_divider, dialog_footer, footer_bar_widget, set_choices,
+                          align_form_labels, apply_appearance, install_indicator_style, bar, button, describe, design_divider, dialog_footer, footer_bar_widget, set_choices,
                           styled_label, themed_icon, workspace_header, workspace_layout, workspace_style,
                           workspace_tools)
 
@@ -1655,8 +1655,8 @@ class Window(QMainWindow):
         self.kerf_state.join, self.kerf_state.limit = self.kerf_join.currentData(), float(self.kerf_limit.value())
         try:
             config.save_kerf_corners(self.kerf_state.join, self.kerf_state.limit)
-        except (OSError, ValueError):
-            pass
+        except (OSError, ValueError) as error:
+            self.message(f"Kerf corner settings were not saved: {error}")
         self.sync_kerf()
         self.rebuild()
 
@@ -2240,15 +2240,15 @@ class Window(QMainWindow):
         self.forget_sent_design()
         with self.editing():
             self.select("layout_preset", "")
-        self.use_artwork(drawing, path.name + (f" · Page {page}" if page else ""), kind=sources.CUT_FILE)
+            if package and project is not None:
+                self.apply_project_page(project)
+        # Kept with the artwork it came from: Save offers it only while that artwork is open.
         self.package_design = (drawing, design_bytes, project)
+        self.use_artwork(drawing, path.name + (f" · Page {page}" if page else ""), kind=sources.CUT_FILE)
         if package:
             self.refresh_preset_choices(name)
             self.load_materials()
             self.load_preset()
-            if project is not None:
-                with self.editing():
-                    self.apply_project_page(project)
             if project is not None and project.layers and package.send is None:
                 self.use_artwork(drawing, path.name, "layer", editor_model.send_defaults(project, drawing),
                                  kind=sources.CUT_FILE, group_overrides=editor_model.send_overrides(project, drawing))
@@ -3485,7 +3485,9 @@ class Window(QMainWindow):
         if self.busy or self.wireless_scanning:
             return
         if self.link.currentData() != "auto":
-            if not search and self.connection() == self.verified_wireless:
+            connection = self.connection()
+            if (not search and connection == self.verified_wireless
+                    and cutters.refresh_reads(connection, self.verified_wireless)):
                 self.check_device(quiet=True)
             return
         self.wireless_scanning = True
@@ -3498,7 +3500,10 @@ class Window(QMainWindow):
         last_label = self.wireless_choices.get(selected)
         self.wireless_choices = dict(value) if not error else {}
         if last_label and cutters.wireless_endpoint(selected):
-            self.wireless_choices.setdefault(selected, last_label)
+            # The selected cutter keeps the label it was chosen under, found again or not. A scan
+            # can name it differently (an advertisement without its name), and a changed label
+            # rebuilds the list, which reads the cutter's status as if it had just been chosen.
+            self.wireless_choices[selected] = last_label
         self.refresh_usb()
         self._update_scan_ui()
         startup = self._startup_wireless_autoconnect
@@ -3514,7 +3519,8 @@ class Window(QMainWindow):
                 self.preferred_endpoint = auto
                 self.check_device(pending="Connecting…", endpoint=auto)
                 return
-        if cutters.wireless_endpoint(self.detected.currentData()):
+        if (cutters.wireless_endpoint(self.detected.currentData())
+                and cutters.refresh_reads(self.connection(), self.verified_wireless)):
             self.check_device()
 
     def on_scan_cutters(self):
@@ -4555,6 +4561,7 @@ def main(argv=None):
     icon = _app_icon()
     if not icon.isNull():
         app.setWindowIcon(icon)
+    install_indicator_style(app)
     apply_appearance(app, config.theme(), config.text_size())
     window = Window()
     window.show()

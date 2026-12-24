@@ -1,5 +1,6 @@
 """GUI handlers and a display-backed Design button smoke test."""
 from dataclasses import replace
+import math
 import os
 import tempfile
 import time
@@ -635,6 +636,25 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertFalse(application.handler_is_connected(other._removed), 'the application still calls a destroyed window')
         self.assertTrue(application.handler_is_connected(win._removed))
 
+    def test_a_destroyed_window_takes_its_design_timers_and_saves_the_dock_split(self):
+        from gi.repository import GLib
+
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        design.show_message("Cut file opened")
+        with mock.patch.object(design.dock, "get_height", return_value=500), \
+             mock.patch.object(design.dock, "get_visible", return_value=True):
+            design._on_dock_split()
+        timers = [design._notice_timer_id, design._split_save_id]
+        context = GLib.MainContext.default()
+        self.assertEqual([source for source in timers if context.find_source_by_id(source) is None], [])
+        with mock.patch.object(design, "_persist_ui") as persist:
+            win.destroy()
+        self.assertEqual([source for source in timers if context.find_source_by_id(source) is not None], [],
+                         'a timer of a destroyed window is still running')
+        persist.assert_called_once()
+
     def test_a_destroyed_window_is_freed(self):
         """GTK 4's destroy frees nothing while Python still refers to the window, and every signal
         handler does. Each test here builds a window, so each one kept 29 MB for the rest of the
@@ -921,6 +941,46 @@ class TestDesignWorkspace(unittest.TestCase):
                                  "Pairing with cutter…" if unpaired else "Connecting…")
                 self.assertEqual(detect.call_count, 0)
                 self.assertEqual(thread.call_count, 1)   # the status read, which pairs first
+                win._checking_status = False
+
+    def test_the_refresh_timer_reads_a_verified_cutter_again_only_on_a_held_link(self):
+        # LE has no held link: each read is a new session, and the window is busy, refusing to cut, while it lasts.
+        for endpoint, label, again in (
+                (("ble", "C0:00:00:00:00:01"), "CAMEO 5 ALPHA · Bluetooth LE · C0:00:00:00:00:01", False),
+                (("bluetooth", "AA:BB:CC:00:11:22"), "CAMEO 4-1234 · Bluetooth Classic · AA:BB:CC:00:11:22", True)):
+            # Its own window: the first cutter stays preferred in a shared one. Made before the
+            # patches below, so make_window's USB cutter is not the one this test's list holds.
+            win = self.make_window()
+            cutter = mock.MagicMock()
+            cutter.status_and_tools.return_value = ("ready", None)
+            cutter.firmware_version.return_value = "1.20"
+            cutter.device = graphtec.device_by_name("Silhouette Cameo 4")
+            link = mock.MagicMock()
+            link.__enter__.return_value = cutter
+            with self.subTest(mode=endpoint[0]), \
+                 mock.patch.object(gui.transport, "usb_endpoints", return_value=[]), \
+                 mock.patch.object(cutters, "unpaired", return_value=False), \
+                 mock.patch.object(cutters, "open_link", return_value=link), \
+                 mock.patch.object(gui.GLib, "idle_add", side_effect=lambda f, *a: f(*a)), \
+                 mock.patch.object(gui.threading, "Thread") as thread:
+                win._wireless_done({})
+                win._wireless_done({endpoint: label})
+                win.r_bluetooth.set_selected(1)
+                thread.call_args.kwargs["target"]()              # the first read, which it answers
+                self.assertEqual(win._connection(), endpoint)
+                self.assertEqual(win.verified_wireless, endpoint)
+                thread.reset_mock()
+                win._wireless_done({endpoint: label})            # the 30 s timer
+                self.assertEqual(thread.call_count, 1 if again else 0)
+                win._checking_status = False
+                thread.reset_mock()                              # found again under another name: not a new choice
+                win._wireless_done({endpoint: "Unknown Silhouette cutter" + label[label.index(" · "):]})
+                self.assertEqual(thread.call_count, 1 if again else 0)
+                win._checking_status = False
+                win.verified_wireless = None                     # one that has not answered is read
+                thread.reset_mock()
+                win._wireless_done({endpoint: label})
+                self.assertEqual(thread.call_count, 1)
                 win._checking_status = False
 
     def test_a_listed_cutter_that_does_not_answer_is_not_shown_as_available(self):
@@ -1408,6 +1468,52 @@ class TestDesignWorkspace(unittest.TestCase):
             with mock.patch.object(win, 'toast') as toast:
                 win.on_save_package()
             self.assertIn('Open a Studio3', toast.call_args.args[0])
+
+    def test_package_marks_apply_immediately_and_do_not_follow_a_plain_cut_file(self):
+        from cutline import regmarks, twomf
+
+        win = self.make_window()
+        marks = editor_model.Registration.from_marks(win.job.marks)
+        material = win.job.preset
+        project = editor_model.Project(279.4, 215.9, (editor_model.Shape('Rectangle', 40, 40, 30, 30),),
+                                       registration=replace(marks, square_mm=6, anchor=regmarks.OUTER))
+        with tempfile.TemporaryDirectory() as folder:
+            package = Path(folder, 'marks.2mf')
+            twomf.write(package, None, [material], material.name, project)
+            # A later preset refresh can repair the preview after an incorrect first build.
+            win.r_register.set_active(False)
+            with mock.patch.object(job, "build", wraps=job.build) as build:
+                win.open_any_path(package)
+            first = next(call.kwargs for call in build.call_args_list if call.kwargs.get("imported") is not None)
+            self.assertTrue(first["registration"])
+            self.assertEqual((first["mark_square_mm"], first["mark_anchor"]), (6, regmarks.OUTER))
+            self.assertEqual((win.job.marks.square_mm, win.job.marks.anchor), (6, regmarks.OUTER))
+            svg = Path(folder, 'plain.svg')
+            svg.write_text(DROP_SVG)
+            win.open_any_path(svg)
+            self.assertEqual((win.job.marks.square_mm, win.job.marks.anchor), (regmarks.SQUARE_MM, regmarks.CENTER))
+
+    def test_presets_chosen_after_a_send_has_started_are_not_imported(self):
+        win = self.make_window()
+        with mock.patch.object(gui.Gtk, "FileDialog") as dialog, \
+             mock.patch.object(gui.preset_files, "import_file") as import_file:
+            win.on_import_presets()
+            done = dialog.return_value.open.call_args.args[2]
+            dialog.return_value.open_finish.return_value.get_path.return_value = "/tmp/presets.json"
+            win._sending = True
+            done(dialog.return_value, mock.Mock())
+            import_file.assert_not_called()
+            win._sending = False
+            import_file.side_effect = ValueError("not a preset file")
+            done(dialog.return_value, mock.Mock())
+            import_file.assert_called_once()
+
+    def test_kerf_corners_that_cannot_be_saved_are_reported(self):
+        win = self.make_window()
+        with mock.patch.object(config, "save_kerf_corners", side_effect=OSError("disk full")), \
+             mock.patch.object(win, "toast") as toast:
+            win.on_kerf_corners()
+        toast.assert_called_once_with("Kerf corner settings were not saved: disk full")
 
     def test_a_running_job_locks_the_material_and_its_library(self):
         win = self.make_window()
@@ -2410,6 +2516,55 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertEqual((spec.bold, spec.italic, spec.align), (True, True, 'center'))
         self.assertEqual((spec.char_spacing, spec.line_spacing, spec.wrap_mm), (150, 120, 30))
         self.assertEqual(spec.value, 'Hi there')
+
+    def test_locked_text_refuses_the_text_panel_and_the_path_commands(self):
+        from cutline import design_text
+
+        family = design_text.installed_families()[0]
+        text = replace(design_text.shape(editor_model.TextSpec("Hi", family, 10), 30, 30), locked=True)
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        design.commit((text,), (0,))
+        before = design.project
+        design.text_bold.set_active(True)
+        self.assertEqual(design.project, before)
+        self.assertEqual(design.notice_label.get_text(), editor_model.LOCKED_MESSAGE)
+        self.assertFalse(design.text_bold.get_active(), "the panel shows the text as it is")
+        with mock.patch.object(design_text, "release_path") as release:
+            design.release_text_path()
+        release.assert_not_called()
+
+    def test_send_preview_draws_the_mark_arms_with_flat_ends_as_printed(self):
+        import cairo
+
+        win = self.make_window()
+        preview = win.preview
+        job_ = preview.job
+        self.assertTrue(job_.registration)
+        image = cairo.ImageSurface(cairo.FORMAT_RGB24, 3200, 2400)
+        cr = cairo.Context(image)
+        preview.draw_sheet(cr, 3200, 2400)   # leaves the sheet's millimetres as the user space
+        image.flush()
+        data, stride = image.get_data(), image.get_stride()
+
+        def dark(x_mm, y_mm):
+            x, y = (round(value) for value in cr.user_to_device(x_mm, y_mm))
+            blue, green, red = data[y * stride + x * 4:y * stride + x * 4 + 3]
+            return max(red, green, blue) < 90
+
+        marks = job_.marks
+        step = marks.thickness_mm * 0.3   # inside a round cap (half a line), past a flat end
+        for ell in marks.ells:
+            for x1, y1, x2, y2 in ell.arms():
+                # The arm's free end: the one away from the corner, where the other arm does not cross.
+                if math.hypot(x1 - ell.corner_x, y1 - ell.corner_y) > math.hypot(x2 - ell.corner_x, y2 - ell.corner_y):
+                    x1, y1, x2, y2 = x2, y2, x1, y1
+                length = math.hypot(x2 - x1, y2 - y1)
+                ux, uy = (x2 - x1) / length, (y2 - y1) / length
+                with self.subTest(arm=(x1, y1, x2, y2)):
+                    self.assertTrue(dark(x2 - ux * step, y2 - uy * step), 'the arm is drawn up to its end')
+                    self.assertFalse(dark(x2 + ux * step, y2 + uy * step), 'and stops there: no cap past it')
 
     def test_text_can_be_set_on_a_path_and_released(self):
         from cutline import design_text
