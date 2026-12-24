@@ -40,7 +40,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango  # noqa: E402
 
-from . import (actions, bluetooth, bundle, config, confirmation, corner_test, debug_log, geometry, graphtec, job as job_mod, layout_presets, linux_usb, matrix_copy, preset_files, presets, regmarks, sources,
+from . import (actions, bluetooth, bundle, config, confirmation, corner_test, debug_log, geometry, graphtec, job as job_mod, layout_presets, linux_usb, matrix_copy, nest_job, preset_files, presets, regmarks, sources,
                sheet as sheet_mod, starting_guide, template, testcut, toolpath, toolpath_preview, tooling, transport, twomf)  # noqa: E402
 
 _log = debug_log.get_logger("gtk")
@@ -1267,6 +1267,7 @@ class Window(Adw.ApplicationWindow):
         self.imported = None
         self.matrix_copy = self.last_matrix_copy = None   # copies in this job, and the last ones applied
         self.copies_hid_marks = False   # applying them turned the mark scan off
+        self.job_nest = self.last_job_nest = None         # Nest Job's options in this job, and the last ones applied
         self._send_source = None
         self._send_mode = "simple"
         self._send_profiles = ()
@@ -1500,6 +1501,7 @@ class Window(Adw.ApplicationWindow):
         self.package_action = command(files, "Save Design and Material as .2mf…", "save-2mf", self.on_save_package)
         # The same two choices as Send's "What to cut", by the same names.
         command(files, "Edit in Design", "design", lambda: self.edit_in_design())
+        self.nest_job_action = command(files, "Nest Job…", "nest-job", self.open_nest_job)
         self.matrix_copy_action = command(files, "Matrix Copy…", "matrix-copy", self.open_matrix_copy)
         self.reset_layout_action = command(files, "Use Card Layout", "reset-layout", self.on_clear_artwork)
         command(files, "Export Cut Templates…", "export-templates", self.on_export)
@@ -1562,6 +1564,7 @@ class Window(Adw.ApplicationWindow):
             PaletteCommand("Open File…", "File", self.on_open_any, "Ctrl+O", "svg dxf pdf zip 2mf"),
             PaletteCommand("Open Print File…", "File", self.on_pick_pdf, "", "pdf sheet"),
             PaletteCommand("Check PDF Marks", "Printed Sheet", self.measure_sheet, "", "registration align"),
+            PaletteCommand("Nest Job…", "Send", self.open_nest_job, "", "pack layout media interlock material"),
             PaletteCommand("Matrix Copy…", "Send", self.open_matrix_copy, "", "repeat grid rows columns fill page"),
             PaletteCommand("Toggle Tool Path", "View", lambda: self.toolpath_toggle.set_active(not self.toolpath_toggle.get_active()), "", "preview animation"),
             PaletteCommand("Dial In a Material…", "Cutter", self.open_material_guide, "", "test pass stock"),
@@ -1785,6 +1788,10 @@ class Window(Adw.ApplicationWindow):
         self.reset_layout_action.set_enabled(editable and can_reset_layout)
         self.use_generated.set_sensitive(editable and can_reset_layout)
         self.use_generated.set_visible(can_reset_layout)
+        self.nest_job_action.set_enabled(self.can_matrix_copy())
+        self.nest_job_button.set_sensitive(self.can_matrix_copy())
+        self.nest_job_button.set_visible(self.imported is not None and self.pdf_bundle is None)
+        self.nest_job_button.set_label(nest_job.button_label(self.job_nest))
         self.matrix_copy_action.set_enabled(self.can_matrix_copy())
         self.matrix_copy_button.set_sensitive(self.can_matrix_copy())
         self.matrix_copy_button.set_visible(self.imported is not None and self.pdf_bundle is None)
@@ -2325,6 +2332,10 @@ class Window(Adw.ApplicationWindow):
         pair.append(open_btn)
         pair.append(draw_btn)
         actions.append(pair)
+        self.nest_job_button = Gtk.Button(label=nest_job.button_label(None), visible=False)
+        self.nest_job_button.set_tooltip_text("Pack the objects of this job onto the sheet. The design stays as drawn.")
+        self.nest_job_button.connect("clicked", lambda *_: self.open_nest_job())
+        actions.append(self.nest_job_button)
         self.matrix_copy_button = Gtk.Button(label=matrix_copy.button_label(None), visible=False)
         self.matrix_copy_button.set_tooltip_text("Cut the whole job several times on one sheet, in rows and columns.")
         self.matrix_copy_button.connect("clicked", lambda *_: self.open_matrix_copy())
@@ -3078,6 +3089,7 @@ class Window(Adw.ApplicationWindow):
         options = profile.options()
         was, self._suppress = self._suppress, True
         self.imported = None
+        self.job_nest = None
         self.set_matrix_copy(None)
         self.forget_sent_design()
         self.template_shapes = ()
@@ -3162,6 +3174,7 @@ class Window(Adw.ApplicationWindow):
             weed_lines=(list(toolpath.WEED_LINES)[self.r_weed_lines.get_selected()]
                         if self.imported and self.r_weed_border.get_value() else "none"),
             copies=self.matrix_copy,
+            nest=self.job_nest,
         )
         if holder_profiles and send_mode != "simple":
             options["holder_profiles"] = self.holder_state.profiles(*self.current_holder_profile())
@@ -4252,6 +4265,7 @@ class Window(Adw.ApplicationWindow):
     def set_artwork(self, artwork, name, group_defaults=None, *, kind=None, group_overrides=None):
         self.forget_sent_design()
         self.imported = artwork
+        self.job_nest = None
         self.set_matrix_copy(None, restore_marks=kind != sources.DESIGN)   # a design brings its own setting
         self.source_kind = kind or (sources.CARD if artwork is None else sources.CUT_FILE)
         self.source_name = name if artwork is not None else ""
@@ -4278,19 +4292,45 @@ class Window(Adw.ApplicationWindow):
                 and not self._job_locked and not self._sending)
 
     def set_matrix_copy(self, copies, *, restore_marks=True):
-        """Copies are cut without the mark scan. Taking them away turns it back on if they turned it off."""
-        copies = matrix_copy.in_force(copies)
+        self.matrix_copy = matrix_copy.in_force(copies)
+        self.last_matrix_copy = self.matrix_copy or self.last_matrix_copy
+        self.sync_layout_marks(restore_marks)
+
+    def sync_layout_marks(self, restore=True):
+        """Copied and nested jobs are cut without the mark scan. Taking both away turns it back on
+        if they turned it off."""
         was, self._suppress = self._suppress, True
-        if copies and matrix_copy.moves_copies(copies) and self.r_register.get_active():
+        moved = self.job_nest or (self.matrix_copy and matrix_copy.moves_copies(self.matrix_copy))
+        if moved and self.r_register.get_active():
             self.copies_hid_marks = True
             self.r_register.set_active(False)
-        elif not copies:
-            if self.copies_hid_marks and restore_marks:
+        elif not (self.matrix_copy or self.job_nest):
+            if self.copies_hid_marks and restore:
                 self.r_register.set_active(True)
             self.copies_hid_marks = False
         self._suppress = was
-        self.matrix_copy = copies
-        self.last_matrix_copy = copies or self.last_matrix_copy
+
+    def open_nest_job(self):
+        """Pack the job's objects onto the sheet, leaving the design as it is."""
+        from .gtk_nest_job import NestJobDialog
+
+        if not self.can_matrix_copy():
+            self.toast("Open a cut file or send a design first. Printed sheets cannot be nested.")
+            return None
+        options = self.options()
+
+        def chosen(nest):
+            if not self.can_matrix_copy():
+                return
+            self.job_nest, self.last_job_nest = nest, nest or self.last_job_nest
+            self.sync_layout_marks()
+            self.on_changed()
+
+        dialog = self.nest_job_dialog = NestJobDialog(
+            self, options["imported"], job_mod.sheet_size_mm(**options), chosen, active=self.job_nest is not None,
+            options=self.job_nest or self.last_job_nest, registration=options["registration"])
+        dialog.present()
+        return dialog
 
     def choose_copy_sheet(self, index):
         """Show and cut another of the sheets the copies are spread over."""
@@ -4319,6 +4359,12 @@ class Window(Adw.ApplicationWindow):
             self.toast("Open a cut file or send a design first. Printed sheets cannot be copied.")
             return None
         options = self.options()
+        sheet_mm = job_mod.sheet_size_mm(**options)
+        try:
+            artwork = nest_job.in_job(options["imported"], self.job_nest, sheet_mm)
+        except ValueError as error:
+            self.toast(str(error))
+            return None
 
         def chosen(copies):
             if not self.can_matrix_copy():
@@ -4330,7 +4376,7 @@ class Window(Adw.ApplicationWindow):
             self.on_changed()
 
         dialog = self.matrix_copy_dialog = MatrixCopyDialog(
-            self, options["imported"], job_mod.sheet_size_mm(**options), chosen, active=self.matrix_copy is not None,
+            self, artwork, sheet_mm, chosen, active=self.matrix_copy is not None,
             options=matrix_copy.starting_options(self.last_matrix_copy, self.matrix_copy),
             registration=options["registration"])
         dialog.present()
@@ -4356,6 +4402,7 @@ class Window(Adw.ApplicationWindow):
             return
         self.clear_bundle()
         self.imported = None
+        self.job_nest = None
         self.set_matrix_copy(None)
         self.forget_sent_design()
         self.template_shapes = ()

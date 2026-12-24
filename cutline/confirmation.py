@@ -127,6 +127,8 @@ def build_send_confirmation(
 
     # 2. Settings next
     settings.append(plan.grid.describe())
+    if plan.nest:
+        settings.append(f"Nest Job: {plan.nest.describe()}")
     if plan.copies:
         settings.append(f"Matrix Copy: {plan.copies.describe()}")
     if plan.action_groups:

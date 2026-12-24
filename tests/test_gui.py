@@ -2319,6 +2319,45 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertIsNone(win.matrix_copy, 'another file is not copied unasked')
         self.assertTrue(win.r_register.get_active())
 
+    def test_nest_job_packs_the_job_and_gives_it_back(self):
+        from cutline import nest_job
+        win = self.make_window()
+        self.assertIsNone(win.open_nest_job())
+        project = editor_model.Project(900, 900, tuple(
+            editor_model.Shape('Rectangle', 200 * i, 150 * i, 30, 40) for i in range(5)))
+        artwork = project.artwork('Cut')
+        win.set_artwork(artwork, 'part.svg')
+        win.r_sheet.set_selected(sorted(gui.geometry.SHEETS).index('Letter'))
+        self.assertTrue(win.r_register.get_active())
+        dialog = win.open_nest_job()
+        self.assertTrue(dialog.marks_note.get_visible())
+        self.assertFalse(dialog.remove_button.get_visible())
+        dialog.margin.set_value(100)
+        self.assertFalse(dialog.apply_button.get_sensitive(), 'five do not fit in 16 mm')
+        dialog.margin.set_value(6)
+        dialog.apply_button.emit('clicked')
+        self.assertEqual(win.job.blocked, [])
+        self.assertLess(max(y for p in win.job.paths for _, y in p.points), 100)
+        self.assertIs(win.imported, artwork, 'Edit in Design still opens the original')
+        self.assertFalse(win.r_register.get_active())
+        win.r_register.set_active(True)
+        self.assertIn(nest_job.REGISTRATION_ERROR, win.job.blocked)
+        win.r_register.set_active(False)
+
+        dialog = win.open_matrix_copy()
+        dialog.columns.set_value(1)
+        dialog.apply_button.emit('clicked')
+        self.assertEqual(len(win.job.paths), 10)
+        win.open_matrix_copy().remove_button.emit('clicked')
+        self.assertEqual(len(win.job.paths), 5)
+        win.open_nest_job().remove_button.emit('clicked')
+        self.assertIsNone(win.job_nest)
+        self.assertTrue(win.r_register.get_active(), 'the scan it turned off is back on')
+        win.open_nest_job().apply_button.emit('clicked')
+        win.set_artwork(artwork, 'next.svg')
+        self.assertIsNone(win.job_nest, 'another file is not nested unasked')
+        self.assertTrue(win.r_register.get_active())
+
     def test_a_package_without_marks_stays_without_them_after_matrix_copy(self):
         from cutline import twomf
         win = self.make_window()
