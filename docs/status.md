@@ -159,6 +159,9 @@ bytes are checked, but no cutter has done them yet:
   opened a file with marks Cutline wrote.
 - **Sketch and stipple fills** (2026-12-24): the lines and dots, with and
   without the outline, are checked in decoded jobs. None has been drawn or cut.
+- **Rhinestones** (2026-12-24): the number, diameter and spacing of the holes
+  are checked in decoded jobs. No template has been cut, and no hole size has
+  been tried with real stones.
 - **Kerf** (2026-12-10): compensated outlines are checked in decoded jobs and,
   for StencilCraft documents, against StencilCraft's own outlines (within
   0.009 mm on straight-sided shapes). No compensated cut has been measured.

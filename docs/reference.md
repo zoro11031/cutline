@@ -237,6 +237,17 @@ Text cuts as the outlines of its letters.
   before it is applied. Warped text becomes a path and can no longer be
   retyped; Undo brings the text back. Objects turned by the same angle warp
   along that angle. Placed images cannot be warped.
+- **Rhinestones…**: cuts a template of round holes that hold rhinestones.
+  **Place** is Edge (along the outline, with a stone on each sharp corner),
+  Linear Fill (straight rows) or Radial Fill (rows that follow the outline
+  inward). **Stone size** runs from SS6 to SS48 and sets **Hole**, the diameter
+  cut; change Hole if your stones do not fit. **Spacing** is the least material
+  left between two holes. The panel lists how many stones will be added and how
+  many of each size the design has. **Add Stones** sets the Action of the
+  selected shapes to None, so only the holes are cut. To fill an edge with a
+  second size, select the original shape again and choose a fill: new holes
+  keep the spacing from the ones already there. **Release Compound Path**
+  separates the holes. A kerf in the design widens them by its width.
 - **Simplify** (Ctrl+J): removes points that do not change the shape much.
 - **Convert to Path**: turns a rectangle, ellipse or text into an editable
   path.
