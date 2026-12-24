@@ -17,7 +17,7 @@ from .design_tools import (ALIGNMENT_ROWS, CLICK_PATH_TOOLS, COMMAND_ICONS, DRAW
                            contextual_hint, radius_at, radius_handle, rotation_handle, scale_from_corner,
                            segment_measurement, stretch_factor)
 from .desktop_help import CONTROL_HELP, DESIGN_HELP, GLOSSARY_TITLE, LAYER_HELP
-from . import gtk_regmarks, gtk_rhinestone, gtk_stencilcraft, open_designs, sketch, stipple
+from . import gtk_regmarks, gtk_rhinestone, gtk_stencilcraft, gtk_text_runs, open_designs, sketch, stipple, text_runs
 from . import warp
 from .open_designs import Document, OpenDesigns, document_field
 from .editor_canvas import DesignCanvas, draw_strokes
@@ -1005,9 +1005,10 @@ class DesignWorkspace:
         family = self.type_font.get_selected()
         if family >= len(self.type_families):
             return
-        spec = replace(spec, family=self.type_families[family],
-                       size_mm=round(self.type_size.get_value() / POINTS_PER_MM, 3),
-                       align=('left', 'center', 'right')[self.type_align.get_selected()])
+        spec = text_runs.restyled(spec, replace(
+            text_runs.shown(spec), family=self.type_families[family],
+            size_mm=round(self.type_size.get_value() / POINTS_PER_MM, 3),
+            align=('left', 'center', 'right')[self.type_align.get_selected()]))
         try:
             shapes, selection = design_text.edit(self.project, spec, index)
         except ValueError as error:
@@ -1646,8 +1647,8 @@ class DesignWorkspace:
         family_index = self.text_font.get_selected()
         if family_index >= len(self.text_panel_families):
             return
-        updated = replace(
-            spec,
+        updated = text_runs.restyled(spec, replace(
+            text_runs.shown(spec),
             family=self.text_panel_families[family_index],
             size_mm=round(self.text_size.get_value() / POINTS_PER_MM, 3),
             bold=self.text_bold.get_active(),
@@ -1657,7 +1658,7 @@ class DesignWorkspace:
             char_spacing=self.text_char_spacing.get_value(),
             line_spacing=self.text_line_spacing.get_value(),
             wrap_mm=self.text_wrap.get_value(),
-        )
+        ))
         try:
             shapes, selection = design_text.edit(self.project, updated, index)
         except ValueError as error:
@@ -2391,16 +2392,25 @@ class DesignWorkspace:
         form.append(status)
         protect_settings_wheel(form)
 
+        buffer = value.get_buffer()
+
+        def wanted():
+            return editor_model.TextSpec(
+                buffer.get_text(*buffer.get_bounds(), False), family=families[fonts.get_selected()],
+                size_mm=round(size.get_value() / POINTS_PER_MM, 3),
+                bold=bold.get_active(), italic=italic.get_active(), underline=underline.get_active(),
+                align=editor_model.TEXT_ALIGNMENTS[align.get_selected()],
+                char_spacing=char_spacing.get_value(), line_spacing=line_spacing.get_value(),
+                wrap_mm=wrap.get_value(), path=spec.path if spec else (),
+                path_offset=spec.path_offset if spec else 0.0, path_start=spec.path_start if spec else 0.0)
+
+        # Letters selected in the text take a change of font, size, bold, italic or underline on their own.
+        styles_of = gtk_text_runs.LetterStyles(
+            buffer, spec or wanted(), wanted, dict(family=(fonts, families), size_mm=(size, POINTS_PER_MM), bold=bold,
+                                                   italic=italic, underline=underline))
+
         def apply(_button):
-            buffer = value.get_buffer()
-            text = buffer.get_text(*buffer.get_bounds(), False)
-            style = dict(family=families[fonts.get_selected()],
-                         size_mm=round(size.get_value() / POINTS_PER_MM, 3),
-                         bold=bold.get_active(), italic=italic.get_active(), underline=underline.get_active(),
-                         align=editor_model.TEXT_ALIGNMENTS[align.get_selected()],
-                         char_spacing=char_spacing.get_value(), line_spacing=line_spacing.get_value(),
-                         wrap_mm=wrap.get_value())
-            updated = (replace(spec, value=text, **style) if spec else editor_model.TextSpec(text, **style))
+            updated = styles_of.finished()
             try:
                 shapes, selected = design_text.edit(self.project, updated, selection[0] if spec else None)
                 if at is not None and not spec:
@@ -3803,7 +3813,7 @@ class DesignWorkspace:
                 self.prop_radius.set_range(0, self._to_unit(1000))
                 self.prop_radius.set_value(self._to_unit(obj.radius))
         if hasattr(self, 'text_font'):
-            text_spec = obj.text if obj and obj.text else None
+            text_spec = text_runs.shown(obj.text) if obj and obj.text else None
             if text_spec is not None:
                 if text_spec.family in self.text_panel_families:
                     self.text_font.set_selected(self.text_panel_families.index(text_spec.family))

@@ -12,7 +12,7 @@ import zlib
 
 from . import _native, actions, files, geometry, graphtec, importer, perforation, regmarks, template, toolpath, vector_regions
 from .sticker_assets import Sticker
-from . import sketch, stipple
+from . import sketch, stipple, text_runs
 
 
 KINDS = ("Rectangle", "Rounded rectangle", "Ellipse", "Line")
@@ -67,6 +67,7 @@ class TextSpec:
     path_offset: float = 0.0        # mm above (+) or below (-) the guide line
     path_start: float = 0.0         # mm along the guide line where the text begins
     underline: bool = False
+    runs: tuple = ()                # letters in another style (text_runs)
 
     @property
     def styled(self):
@@ -77,12 +78,25 @@ class TextSpec:
 TEXT_ALIGNMENTS = ("left", "center", "right")
 
 
+def _valid_runs(spec):
+    end = 0
+    for run in spec.runs:
+        if not (isinstance(run, tuple) and len(run) == 7 and type(run[0]) is int and type(run[1]) is int
+                and end <= run[0] < run[1] <= len(spec.value) and _valid_style(*run[2:])):
+            return False
+        end = run[1]
+    return True
+
+
+def _valid_style(family, size_mm, bold, italic, underline):
+    return (isinstance(family, str) and 1 <= len(family) <= 200 and "\0" not in family and _number(size_mm, 1, 100)
+            and all(type(value) is bool for value in (bold, italic, underline)))
+
+
 def valid_text(spec):
     return (isinstance(spec.value, str) and 1 <= len(spec.value) <= 2048 and bool(spec.value.strip())
-            and "\0" not in spec.value and isinstance(spec.family, str) and 1 <= len(spec.family) <= 200
-            and "\0" not in spec.family and _number(spec.size_mm, 1, 100)
-            and type(spec.bold) is bool and type(spec.italic) is bool and type(spec.underline) is bool
-            and spec.align in TEXT_ALIGNMENTS
+            and "\0" not in spec.value and _valid_style(*text_runs.style(spec))
+            and isinstance(spec.runs, tuple) and _valid_runs(spec) and spec.align in TEXT_ALIGNMENTS
             and _number(spec.char_spacing, 10, 500) and _number(spec.line_spacing, 10, 500)
             and _number(spec.wrap_mm, 0, SHAPE_LIMIT) and _number(spec.path_offset, -100, 100)
             and _number(spec.path_start, 0, 10 * SHAPE_LIMIT) and isinstance(spec.path, tuple)
@@ -1817,6 +1831,8 @@ def project_version(project):
         version = 16
     if any(shape.text and shape.text.underline for shape in project.shapes):
         version = 17
+    if any(shape.text and shape.text.runs for shape in project.shapes):
+        version = 18
     return version
 
 
@@ -1867,8 +1883,10 @@ def project_document(project):
                               ("gradient", ()), ("pattern", ()), ("sketch", ()), ("extra", "")):
             if fields[name] == default:
                 del fields[name]
-        if fields.get("text") and not fields["text"]["underline"]:
-            del fields["text"]["underline"]  # so older releases still open the file
+        if fields.get("text"):
+            for name in ("underline", "runs"):  # so older releases still open the file
+                if not fields["text"][name]:
+                    del fields["text"][name]
         if fields.get("sticker"):
             # Unused image effects stay out, so older releases still open the file.
             for effect in ("brightness", "contrast", "saturation", "hue"):
@@ -2135,7 +2153,7 @@ def load_project(path, legacy_registration=None):
 
 def project_from_document(document, legacy_registration=None):
     """A project from its saved JSON, every field checked (a .2mf carries one)."""
-    if not isinstance(document, dict) or document.get("version") not in range(1, 18):
+    if not isinstance(document, dict) or document.get("version") not in range(1, 19):
         raise ValueError("Unsupported template project version.")
     page = document.get("page_mm")
     if not isinstance(page, list) or len(page) != 2 or not all(_number(v, 1) for v in page):
@@ -2238,9 +2256,11 @@ def project_from_document(document, legacy_registration=None):
                 if shape.kind == "Text":
                     fields = dict(shape.text)
                     fields["path"] = tuple(tuple(point) for point in fields.get("path", ()))
+                    fields["runs"] = tuple(tuple(run) for run in fields.get("runs", ()))
                     spec = TextSpec(**fields)
                     valid = (valid and (not spec.styled or document["version"] >= 6) and
-                             (not spec.underline or document["version"] >= 17))
+                             (not spec.underline or document["version"] >= 17) and
+                             (not spec.runs or document["version"] >= 18))
                 else:
                     spec = None
                 valid = valid and (valid_text(spec) if spec else shape.text is None)
