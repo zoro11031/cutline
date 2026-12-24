@@ -279,6 +279,10 @@ def build(sheet: str = config.DEFAULT_SHEET,
         requested.depth = None
     if requested.passes < 1:
         raise ValueError("Set at least one cutting pass.")
+    # A negative bleed shrinks each card in the collision check, which then passes a cut through a mark.
+    for label, value in (("bleed", bleed_mm), ("corner radius", radius_mm), ("mark inset", mark_inset_mm)):
+        if value is not None and not (math.isfinite(value) and value >= 0):
+            raise ValueError(f"Set the {label} to 0 mm or more.")
     # The square and the L anchor are new settings (2026-12-10); left unset
     # they are Card Maker's, so every earlier job builds exactly as before.
     shape = dict(square_mm=regmarks.SQUARE_MM if mark_square_mm is None else mark_square_mm,

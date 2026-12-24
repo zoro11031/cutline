@@ -2147,7 +2147,7 @@ class TestUnknownNamesInTheCli(unittest.TestCase):
         from cutline import cli
         printed = io.StringIO()
         with tempfile.TemporaryDirectory() as out, contextlib.redirect_stderr(printed), \
-                mock.patch.object(cli, "_console", None):
+                contextlib.redirect_stdout(io.StringIO()), mock.patch.object(cli, "_console", None):
             argv = [a.replace("{out}", out) for a in argv]
             with self.assertRaises(SystemExit) as ctx:
                 cli.main(list(argv))
@@ -2159,12 +2159,63 @@ class TestUnknownNamesInTheCli(unittest.TestCase):
             (("cut", "--dry-run", "--preset", "nosuch"), "unknown preset 'nosuch'"),
             (("testcut", "--dry-run", "--cutter", "nosuch"), "unknown cutter 'nosuch'"),
             (("testcut", "--dry-run", "--preset", "nosuch"), "unknown preset 'nosuch'"),
+            (("layouts", "--card", "foo"), "unknown card size 'foo'"),
+            (("presets", "nosuch"), "unknown preset 'nosuch'"),
+            (("presets", "--cutter", "nosuch"), "unknown cutter 'nosuch'"),
+            (("pack", "design.studio3", "out.2mf", "--cutter", "nosuch"), "unknown cutter 'nosuch'"),
         )
         for argv, message in cases:
             with self.subTest(argv=argv):
                 code, printed = self.run_cli(*argv)
                 self.assertEqual(code, 1)
                 self.assertIn(f"x {message}", printed)
+
+    def test_unusable_files_and_values_end_in_a_message(self):
+        cases = (
+            (("cut", "--dry-run", "--dump", "{out}"), "Is a directory"),
+            (("testcut", "--dry-run", "--dump", "{out}"), "Is a directory"),
+            (("calibrate", "--x", "nan"), "finite"),
+            (("library", "import", "{out}/missing.zip"), "not found"),
+            (("library", "save", "x", __file__), "line 1"),
+        )
+        for argv, message in cases:
+            with self.subTest(argv=argv):
+                code, printed = self.run_cli(*argv)
+                self.assertEqual(code, 1)
+                self.assertIn("x ", printed)
+                self.assertIn(message, printed)
+
+    def test_a_lost_link_at_the_status_read_ends_in_a_message(self):
+        from cutline import transport
+        cutter = mock.MagicMock(can_read=True)
+        cutter.__enter__.return_value = cutter
+        cutter.status.side_effect = transport.TransportError("USB read failed: disconnected")
+        with mock.patch.object(transport, "open_transport", return_value=cutter):
+            code, printed = self.run_cli("testcut", "--yes")
+        self.assertEqual(code, 1)
+        self.assertIn("x USB read failed: disconnected", printed)
+        cutter.run.assert_not_called()
+
+    def test_ctrl_c_ends_without_a_traceback(self):
+        from cutline import cli
+        with mock.patch.object(cli, "cmd_layouts", side_effect=KeyboardInterrupt), mock.patch.object(cli, "say"):
+            self.assertEqual(cli.main(["layouts"]), 130)
+
+    def test_a_skipped_slot_the_sheet_does_not_have_is_refused(self):
+        for slot in ("8", "-1"):
+            code, printed = self.run_cli("cut", "--dry-run", "--skip", slot)
+            self.assertEqual(code, 1)
+            self.assertIn(f"--skip {slot}: slots are numbered 0 to 7.", printed)
+        from cutline import cli
+        with mock.patch.object(cli, "say"), mock.patch.object(cli, "show_summary"), \
+                mock.patch.object(cli, "show_checks"):
+            self.assertEqual(cli.main(["cut", "--dry-run", "--skip", "7"]), 0)
+
+    def test_a_test_cut_axis_that_is_not_a_number_is_refused(self):
+        for value in ("25,oops", "inf"):
+            code, printed = self.run_cli("testcut", "--dry-run", "--force", value)
+            self.assertEqual(code, 2)
+            self.assertIn("not a number", printed)
 
     def test_the_lookup_error_reads_without_quotes(self):
         with self.assertRaises(ValueError) as ctx:
@@ -2185,6 +2236,41 @@ class TestSkippedPresetIsLogged(unittest.TestCase):
             with self.assertLogs("cutline.presets", "WARNING") as logged:
                 self.assertEqual(list(presets._read_presets(folder)), [])
         self.assertEqual(len(logged.records), 2)
+
+    def test_a_field_of_the_wrong_type_skips_only_that_file(self):
+        import json
+        import pathlib
+        import tempfile
+        from cutline import presets
+        good = dict(name="Good", settings=dict(force=10, speed=5))
+        damaged = (dict(settings=dict(force="x")), dict(settings=dict(bogus=1)), dict(note=[]), dict(description=3),
+                   dict(settings=dict(blade_diameter_mm=10**400)), dict(factory_holder="1"))
+        with tempfile.TemporaryDirectory() as folder:
+            folder = pathlib.Path(folder)
+            (folder / "good.json").write_text(json.dumps(good))
+            for number, change in enumerate(damaged):
+                (folder / f"bad{number}.json").write_text(json.dumps({**good, "name": f"Bad {number}", **change}))
+            (folder / "nested.json").write_text("[" * 200000)
+            with self.assertLogs("cutline.presets", "WARNING") as logged:
+                found = [preset.name for _, preset in presets._read_presets(folder)]
+        self.assertEqual(found, ["Good"])
+        self.assertEqual(len(logged.records), len(damaged) + 1)
+
+
+class TestBuildRanges(unittest.TestCase):
+    def test_a_negative_bleed_cannot_hide_a_cut_through_a_mark(self):
+        options = dict(sheet="Letter", portrait=False, mark_length_mm=20, mark_inset_mm=10)
+        self.assertTrue(job_mod.build(**options).collisions)
+        for bleed in (-20, float("nan"), float("inf")):
+            with self.subTest(bleed=bleed), self.assertRaisesRegex(ValueError, "Set the bleed"):
+                job_mod.build(**options, bleed_mm=bleed)
+        self.assertEqual(job_mod.build(portrait=False, bleed_mm=0.625).blocked, [])
+
+    def test_unusable_radius_and_inset_are_refused(self):
+        for key in ("radius_mm", "mark_inset_mm"):
+            for value in (-1e9, float("nan"), float("inf")):
+                with self.subTest(key=key, value=value), self.assertRaisesRegex(ValueError, "0 mm or more"):
+                    job_mod.build(**{key: value})
 
 
 class TestRunWhenReady(unittest.TestCase):
