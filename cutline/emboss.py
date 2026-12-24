@@ -15,7 +15,7 @@ import dataclasses
 import math
 
 from . import editor_model as model
-from . import geometry, sketch, vector_regions
+from . import insets, sketch
 
 PATTERNS = {"outline": "None", "lines": "Lines", "crosshatch": "Crosshatch", "concentric": "Concentric",
             "spiral": "Spiral"}
@@ -28,10 +28,6 @@ HOLDERS = (1, 2)
 DEFAULT_SPACING_MM = 1.0
 SCORE_COLOR, EMBOSS_COLOR = "#ff0000", "#0000ff"      # as Studio colors them
 NAME = "Emboss lines"
-
-MAX_RINGS = 400
-MAX_POINTS = 100_000
-MIN_RING_MM = 0.2       # smaller than this is a dent, and too small for a saved object
 
 TOO_DENSE = "The emboss fill has too many lines for this shape. Increase its spacing."
 MIRROR_WITH_MARKS = ("A design mirrored for embossing cannot use registration marks: the cutter would look for the "
@@ -65,77 +61,6 @@ def is_lines(shape):
     return shape.name == NAME and shape.action == "Score"
 
 
-def _inset(rings, distance):
-    """The outline moved inward, without pieces too small to press."""
-    if distance <= 0:
-        return tuple(rings)
-    moved = vector_regions.modify("Offset", (rings,), distance=-distance, join="corner")
-    return tuple(ring for ring in moved if min(_size(ring)) >= MIN_RING_MM)
-
-
-def _size(ring):
-    left, top, right, bottom = geometry.points_bounds(ring)
-    return right - left, bottom - top
-
-
-def _levels(rings, start, spacing):
-    """(depth, rings) from `start` inward until nothing is left."""
-    levels, points = [], 0
-    while True:
-        depth = start + len(levels) * spacing
-        level = _inset(rings, depth)
-        if not level:
-            return levels
-        points += sum(map(len, level))
-        if len(levels) == MAX_RINGS or points > MAX_POINTS:
-            raise ValueError(TOO_DENSE)
-        levels.append((depth, level))
-
-
-def _nearest(ring, point):
-    """(distance, edge index, place) of the closest place on a ring to a point."""
-    best = (math.inf, 0, point)
-    x, y = point
-    for i, ((ax, ay), (bx, by)) in enumerate(zip(ring, (*ring[1:], ring[0]))):
-        dx, dy = bx - ax, by - ay
-        length = dx * dx + dy * dy
-        t = min(max(((x - ax) * dx + (y - ay) * dy) / length, 0.0), 1.0) if length else 0.0
-        place = ax + t * dx, ay + t * dy
-        distance = math.dist(point, place)
-        if distance < best[0]:
-            best = distance, i, place
-    return best
-
-
-def _turn(ring, edge, place):
-    """Once around a ring from a place on one of its edges back to it."""
-    points = [place, *ring[edge + 1:], *ring[:edge + 1], place]
-    return [p for i, p in enumerate(points) if not i or math.dist(p, points[i - 1]) > 1e-9]
-
-
-def _spiral(levels):
-    """Lines that work inward one turn at a time without lifting. A turn steps in to the next one
-    only where the step stays inside the shape; elsewhere a new line starts."""
-    lines, ends = [], []
-    for depth, rings in levels:
-        waiting, ends = ends, []
-        for ring in rings:
-            found = min(((*_nearest(ring, line[-1]), line) for line in waiting), key=lambda f: f[0], default=None)
-            # A place on this turn is at least `depth` inside the outline, so a shorter step cannot cross it.
-            if found and found[0] <= depth + 1e-6:
-                _distance, edge, place, line = found
-                waiting = [other for other in waiting if other is not line]
-            else:
-                # Mid-edge, where the next turn in is closest.
-                edge = max(range(len(ring)), key=lambda i: math.dist(ring[i], ring[(i + 1) % len(ring)]))
-                (ax, ay), (bx, by) = ring[edge], ring[(edge + 1) % len(ring)]
-                place, line = ((ax + bx) / 2, (ay + by) / 2), []
-                lines.append(line)
-            line.extend(_turn(ring, edge, place))
-            ends.append(line)
-    return lines
-
-
 def _made(shape, holder, drawn):
     """An object of emboss lines, on the layer of the shape they press."""
     return dataclasses.replace(drawn, action="Score", stroke=EMBOSS_COLOR, fill="", holder=holder,
@@ -150,7 +75,7 @@ def _lines(rings, shape, settings):
     if settings.score:
         half = TIPS_MM[settings.tip] / 2
         depths = [half * (i + 1) for i in range(settings.passes)]
-    edges = [(depth, inset) for depth in depths if (inset := _inset(rings, depth))]
+    edges = [(depth, inset) for depth in depths if (inset := insets.inset(rings, depth))]
     if not edges:
         raise ValueError(f"No emboss line fits inside this shape. Choose the Fine tip or a shape wider than "
                          f"{TIPS_MM[settings.tip]:g} mm.")
@@ -166,10 +91,11 @@ def _lines(rings, shape, settings):
         if before:
             made.append(model.compound_shape(before))
         made.extend(model.shape_from_path(model.template.CutPath(tuple(line), closed=False))
-                    for line in _spiral(_levels(rings, start, settings.spacing_mm)))
+                    for line in insets.spiral(insets.levels(rings, start, settings.spacing_mm, TOO_DENSE)))
     else:
         if settings.pattern == "concentric":
-            inner = [ring for _depth, level in _levels(rings, start, settings.spacing_mm) for ring in level]
+            inner = [ring for _depth, level in insets.levels(rings, start, settings.spacing_mm, TOO_DENSE)
+                     for ring in level]
         made.append(model.compound_shape([*before, *inner]))
     return [_made(shape, holder, drawn) for drawn in made]
 

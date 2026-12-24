@@ -1016,6 +1016,17 @@ class TestSketchFillDensity(unittest.TestCase):
             self.assertEqual(verdict, "invalid")
             self.assertIn("Increase its line spacing", reason)
 
+    def test_too_many_dashes_waves_or_rings_are_refused(self):
+        for fill in (("dashes", 0.2, 0, True), ("waves", 0.2, 0, True), ("concentric", 0.2, 0, True)):
+            with self.subTest(fill=fill):
+                shape = editor_model.Shape("Rectangle", 10, 10, 190, 190, sketch=fill)
+                project = editor_model.Project(215.9, 279.4, (shape,))
+                verdict, reason = editor_model.send_handoff(project, None, None)
+                self.assertEqual(verdict, "invalid")
+                self.assertIn("Increase its line spacing", reason)
+                project = dataclasses.replace(project, shapes=(dataclasses.replace(shape, sketch=(fill[0], 5, 0, True)),))
+                self.assertEqual(editor_model.send_handoff(project, None, None), ("apply", "Cut"))
+
     def test_an_ordinary_sketch_is_not(self):
         project = editor_model.Project(215.9, 279.4, (self.shape(10.0),))
         self.assertEqual(editor_model.send_handoff(project, None, None), ("apply", "Cut"))

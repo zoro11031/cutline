@@ -410,6 +410,16 @@ def _lines(data):
     return ()
 
 
+def clip_lines(paths, lines):
+    """The pieces of open `lines` inside closed contours, by the odd-even rule."""
+    if not lines:
+        return ()
+    with ExitStack() as stack:
+        context = _RegionContext(stack)
+        inside = context.geom("GEOSIntersection", context.read("MultiLineString", lines), context.region(paths))
+        return _lines(context.write(inside))
+
+
 def erase(shapes, stroke, radius):
     """Studio's Eraser: remove a round brush dragged along `stroke` from each shape.
 

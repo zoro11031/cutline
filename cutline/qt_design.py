@@ -5284,18 +5284,16 @@ class Design(QWidget):
         self.sketch_check.setChecked(bool(sketched))
         self.sketch_check.setEnabled(any(model.sketchable(shapes[i]) for i in indices))
         kind = sketch.pattern(sketched or sketch.DEFAULT)
-        dotted = kind == stipple.KIND
-        spacing, angle = (sketch.DEFAULT if dotted or not sketched else sketched)[:2]
-        density, size = (sketched if dotted else stipple.DEFAULT)[1:3]
+        spacing, angle, density, size = sketch.settings(sketched or sketch.DEFAULT)
         self.sketch_spacing.setValue(spacing)
         self.sketch_angle.setValue(angle)
         self.stipple_density.setValue(density)
         self.stipple_size.setValue(size)
         self.sketch_pattern.setCurrentIndex(self.sketch_pattern.findData(kind))
         self.sketch_outline.setChecked(not sketched or sketched[3])
-        for widget, used in ((self.sketch_pattern, True), (self.sketch_spacing, not dotted),
-                             (self.sketch_angle, not dotted), (self.stipple_density, dotted),
-                             (self.stipple_size, dotted), (self.sketch_outline.parentWidget(), True)):
+        for widget, used in zip((self.sketch_pattern, self.sketch_outline.parentWidget(), self.sketch_spacing,
+                                 self.sketch_angle, self.stipple_density, self.stipple_size),
+                                (True, True, *sketch.fields(kind))):
             self.sketch_form.setRowVisible(widget, bool(sketched) and used)
         shadow = shape.shadow if shape else ()
         self.shadow_check.setChecked(bool(shadow))
