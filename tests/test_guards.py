@@ -962,6 +962,15 @@ class TestStencilCraftSaveNotes(unittest.TestCase):
                 self.assertTrue(any(phrase in note and ("not saved" in note or "saved as solid" in note) for note in notes),
                         notes)
 
+    def test_an_outline_a_sketch_fill_leaves_out_is_not_cut_there_either(self):
+        from cutline import editor_model, stencilcraft
+        box = editor_model.Shape("Rectangle", 10, 10, 20, 20, sketch=(2.0, 45, False, True))
+        for outline in (True, False):
+            shape = dataclasses.replace(box, sketch=(2.0, 45, False, outline))
+            document, notes = stencilcraft.document(editor_model.Project(200, 200, (shape,)))
+            self.assertEqual([op["kind"] for op in document["operations"]], ["cut"] if outline else [])
+            self.assertEqual(any("do not cut" in note for note in notes), not outline)
+
     def test_a_design_stencilcraft_holds_whole_saves_without_a_note(self):
         """PASSES ON BASE: the half that must stay quiet; the base says nothing either way. It
         fails when a note is given for a design StencilCraft can hold."""

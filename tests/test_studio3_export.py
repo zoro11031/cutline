@@ -29,6 +29,46 @@ def read_back(data):
         return importer.load(path).paths
 
 
+class TestWhatStudioCuts(unittest.TestCase):
+    """Studio cuts an outline only when Send would."""
+
+    def cuts(self, design):
+        with mock.patch.object(studio3_document, "write_document", wraps=studio3_document.write_document) as write:
+            _, notes = export.document(design)
+        return [(style.line_rgba, style.cut) for style in write.call_args.kwargs["styles"]], notes
+
+    def test_an_outline_a_sketch_fill_leaves_out_is_not_cut(self):
+        for sketch in ((2.0, 45, False, False), ("stipple", 20, 0.8, False)):
+            with self.subTest(sketch=sketch):
+                alone, _ = self.cuts(project(em.Shape("Rectangle", 20, 20, 30, 30, sketch=sketch)))
+                self.assertEqual([cut for _, cut in alone], [False])
+        kept, _ = self.cuts(project(em.Shape("Rectangle", 20, 20, 30, 30, sketch=(2.0, 45, False, True))))
+        self.assertEqual([cut for _, cut in kept], [True])
+
+    def test_an_object_with_no_layer_follows_the_first_one(self):
+        design = project(em.Shape("Rectangle", 20, 20, 30, 30), layers=(em.Layer("Base", cut=False), em.Layer("Top")))
+        self.assertEqual(design.artwork(em.ALL_ACTIONS).paths, ())
+        self.assertEqual([cut for _, cut in self.cuts(design)[0]], [False])
+
+    def test_a_rhinestone_template_exports_with_only_its_holes_cut(self):
+        from cutline import rhinestone
+        shapes, _ = rhinestone.add_stones((em.Shape("Rectangle", 20, 20, 30, 30),), (0,), rhinestone.Settings())
+        (source, source_cut), (holes, holes_cut) = self.cuts(project(*shapes))[0]
+        self.assertEqual((source_cut, holes_cut), (False, True))
+        self.assertNotEqual(source, holes, "Studio keeps one cut setting per line color")
+
+    def test_a_package_leaves_out_a_studio3_that_older_releases_would_cut_whole(self):
+        from cutline import presets, twomf
+        material = presets.get(presets.STARTING_NAME, "Silhouette Cameo 4")
+        square = em.Shape("Rectangle", 20, 20, 30, 30)
+        for shape, packed in ((square, True), (em.replace(square, action="None"), False),
+                              (em.replace(square, sketch=(2.0, 45, False, False)), False)):
+            with self.subTest(shape=shape):
+                studio3, *_ = twomf.from_send(project(square, em.replace(shape, x=80)), None, "simple", {}, material,
+                                              "Silhouette Cameo 4")
+                self.assertEqual(studio3 is not None, packed)
+
+
 class TestGeometry(unittest.TestCase):
     def test_adding_a_suffix_never_overwrites_another_document(self):
         with tempfile.TemporaryDirectory() as folder:

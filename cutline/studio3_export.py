@@ -126,6 +126,11 @@ def _line_color(shape):
     return shape.stroke.lower() or "#000000"
 
 
+def spare_colors():
+    """Line colors to try for an object that needs one nothing else uses."""
+    return itertools.chain(SCORE_COLORS, map("#{:06x}".format, range(1, 1 << 24)))
+
+
 def score_colors(scores, others):
     """{a Score line's color in the design: its color in the file}, given the Score lines and the other objects.
     Studio picks an action per line color, so a color another object uses is replaced by one nothing uses."""
@@ -134,17 +139,25 @@ def score_colors(scores, others):
     used, colors = others | set(scored), {}
     for color in scored:
         if color in others:
-            colors[color] = next(c for c in itertools.chain(SCORE_COLORS, map("#{:06x}".format, range(1, 1 << 24)))
-                                 if c not in used)
+            colors[color] = next(c for c in spare_colors() if c not in used)
             used.add(colors[color])
         else:
             colors[color] = color
     return colors
 
 
-def has_score(project):
-    """Whether a visible object is a Score line."""
-    return any(shape.action == "Score" and editor_model.shown(project, shape) for shape in project.shapes)
+def _action(project, shape):
+    """What is done along the object's outline, as Send does it: "Cut", "Score", or "None" for an object on a layer
+    set not to cut or with a sketch fill that leaves the outline out."""
+    off = {layer.name for layer in project.layers if not layer.cut}
+    if editor_model._home(shape, project.layers) in off or not editor_model.outline_cut(shape):
+        return "None"
+    return shape.action
+
+
+def cuts_every_outline(project):
+    """Whether every visible object's outline is cut, so a program that reads each outline as a cut is right."""
+    return all(_action(project, shape) == "Cut" for shape in project.shapes if editor_model.shown(project, shape))
 
 
 def shape_problem(shape, index, cut, cut_by_color):
@@ -196,13 +209,12 @@ def document(project, *, images=True):
     shapes, styles, cut_by_color = [], [], {}
     # Hidden objects and layers stay out, as on the canvas; a layer set not to cut keeps its objects, uncut.
     chosen = [(i, shape) for i, shape in enumerate(project.shapes) if editor_model.shown(project, shape)]
-    no_cut = {layer.name for layer in project.layers if not layer.cut}
 
     def scores(shape):
-        return shape.action == "Score" and shape.layer.strip() not in no_cut
+        return _action(project, shape) == "Score"
 
     def cuts(shape):
-        return shape.action == "Cut" and shape.layer.strip() not in no_cut
+        return _action(project, shape) == "Cut"
 
     # An image is written with its outline only when something is done along it.
     drawn = [(index, shape, () if images and shape.sticker and not (cuts(shape) or scores(shape)) else outlines(shape))
@@ -210,6 +222,11 @@ def document(project, *, images=True):
 
     scored = score_colors([shape for _, shape, geometry in drawn if geometry and scores(shape)],
                           [shape for _, shape, geometry in drawn if geometry and not scores(shape)])
+    # An uncut object with no line color of its own takes one nothing uses, or it would share the default's cut.
+    taken = {_line_color(shape) for _, shape, geometry in drawn if geometry} | set(scored.values())
+    uncut = next(color for color in spare_colors() if color not in taken)
+    recolored = "#000000" in {_line_color(shape) for _, shape, geometry in drawn if geometry and cuts(shape)}
+    unstroked = False
     for index, shape, geometry in drawn:
         if images and shape.sticker:
             shapes.append(placed_image(shape))
@@ -219,6 +236,8 @@ def document(project, *, images=True):
         if scores(shape):
             shape = dataclasses.replace(shape, stroke=scored[_line_color(shape)])
         cut = cuts(shape)
+        if recolored and not shape.stroke and not cut:
+            shape, unstroked = dataclasses.replace(shape, stroke=uncut), True
         if problem := shape_problem(shape, index, cut, cut_by_color):
             raise ExportError(problem)
         line = _rgba(shape.stroke, (0.0, 0.0, 0.0, 1.0))
@@ -238,6 +257,8 @@ def document(project, *, images=True):
         colors = " and ".join(color.upper() for color in dict.fromkeys(scored.values()))
         notes.append(f"Score lines are saved with cutting off, in line color {colors}. In Studio's Send, choose "
                      "Line, turn that color on and pick a scoring action.")
+    if unstroked:
+        notes.append(f"Objects that do not cut are saved with cutting off, in line color {uncut.upper()}.")
     if any(shape.kind == "Text" for _, shape in chosen):
         notes.append("Text is saved as outlines.")
     if any(shape.gradient or shape.pattern or shape.shadow for _, shape in chosen):
