@@ -6,6 +6,7 @@ from pathlib import Path
 
 from .editor_model import ADD_SHAPE_TIP, ALIGNMENTS, KINDS, bounds, rotate_point
 from .geometry import MM_PER_INCH, Rect
+from .sources import EMBROIDERY_SUFFIXES
 
 
 @dataclass(frozen=True)
@@ -473,7 +474,7 @@ def contextual_hint(tool, *, shape_count, selected_count, is_sticker=False, is_t
 
 PROJECT_SUFFIX = ".scc-template"
 PROJECT_SUFFIXES = (PROJECT_SUFFIX, ".2mf")   # opened (replacing the design), never imported
-ARTWORK_SUFFIXES = (".svg", ".dxf", ".gsd", ".studio3", ".pdf", ".ai", ".eps", ".stencilcraft")
+ARTWORK_SUFFIXES = (".svg", ".dxf", ".gsd", ".studio3", ".pdf", ".ai", ".eps", ".stencilcraft", *EMBROIDERY_SUFFIXES)
 from .sticker_assets import SUFFIXES as IMAGE_SUFFIXES  # noqa: E402
 
 

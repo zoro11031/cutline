@@ -42,6 +42,7 @@ import zlib
 
 from . import _native
 from .geometry import MM_PER_INCH, Rect, cubic_point
+from .sources import EMBROIDERY_SUFFIXES
 from .template import CHORD_TOLERANCE_MM, CutPath
 
 SVG_NS = "http://www.w3.org/2000/svg"
@@ -1579,7 +1580,7 @@ def load_studio3(path, tolerance: float = CHORD_TOLERANCE_MM, data: bytes | None
 
 def load(path, tolerance: float = CHORD_TOLERANCE_MM, *,
          page: int | None = None) -> Imported:
-    """Read an SVG, SVGZ, DXF, GSD, Studio3, StencilCraft, or PDF file, chosen by extension.
+    """Read an SVG, SVGZ, DXF, GSD, Studio3, StencilCraft, PDF, or embroidery file, chosen by extension.
     The paths are as drawn: a kerf is applied when the job is built (job.build)."""
     name = str(path).lower()
     if name.endswith(".svg"):
@@ -1604,6 +1605,9 @@ def load(path, tolerance: float = CHORD_TOLERANCE_MM, *,
     if name.endswith(".stencilcraft"):
         from . import stencilcraft
         return stencilcraft.load(path, tolerance)
+    if name.endswith(EMBROIDERY_SUFFIXES):
+        from . import embroidery
+        return embroidery.load(path)
     if name.endswith(".2mf"):
         from . import twomf
         try:
@@ -1611,7 +1615,8 @@ def load(path, tolerance: float = CHORD_TOLERANCE_MM, *,
         except twomf.TwoMFError as exc:
             raise ImportError_(str(exc)) from exc
         return package_artwork(path, package, tolerance)
-    raise ImportError_(f"Unsupported cut file {path}. Expected SVG, SVGZ, DXF, GSD, Studio3, StencilCraft, 2MF, PDF, Ai, or EPS.")
+    raise ImportError_(f"Unsupported cut file {path}. Expected SVG, SVGZ, DXF, GSD, Studio3, StencilCraft, 2MF, PDF, "
+                       "Ai, EPS, PES, DST, EXP, JEF, or XXX.")
 
 
 def package_artwork(path, package, tolerance=CHORD_TOLERANCE_MM):
