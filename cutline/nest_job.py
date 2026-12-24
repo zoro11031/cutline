@@ -61,6 +61,14 @@ class Layout:
         return f"{count} {'object' if count == 1 else 'objects'} nested"
 
 
+def _ground(paths):
+    """The Part one object's paths take. Between the lines and dots of a sketch or stipple fill
+    or edge the material is not free, though no outline may be cut round them."""
+    if all(path.label.partition("|")[0] == "Sketch" for path in paths):
+        return nesting.part(paths, spread=True)
+    return nesting.part(paths, holes=all(path.closed and path.kerf for path in paths))
+
+
 def _units(paths):
     """Path numbers grouped by what must move as one: an object, a group, and whatever touches
     or lies inside something else, since a file does not say why it was drawn there."""
@@ -69,8 +77,7 @@ def _units(paths):
         if path.points:
             objects.setdefault(("path", number) if path.shape is None else ("shape", path.shape), []).append(number)
     members = list(objects.values())
-    parts = [nesting.part([paths[i] for i in numbers],
-                          holes=all(paths[i].closed and paths[i].kerf for i in numbers)) for numbers in members]
+    parts = [_ground([paths[i] for i in numbers]) for numbers in members]
     root = nesting.touching(parts)
 
     def find(i):
@@ -119,34 +126,17 @@ def arrange(artwork, options, sheet_mm):
     layouts = []
     for places in results:
         moves, end = [], 0.0
-        for (numbers, _parts), place in zip(units, places):
+        for (numbers, parts), place in zip(units, places):
             if place is None:
                 moves.append(None)
                 continue
-            points = [point for i in numbers for point in artwork.paths[i].points]
-            x0, y0, x1, y1 = _box(points)
-            angle, x, y = place
-            center = ((x0 + x1) / 2, (y0 + y1) / 2)
-            turned = _box(_turn(points, angle, center))
-            moves.append((angle, center, (x - turned[0], y - turned[1])))
-            end = max(end, y + turned[3] - turned[1])
+            moves.append(nesting.move(parts, place))
+            end = max(end, max(y for i in numbers for _x, y in nesting.turned(
+                artwork.paths[i].points, *moves[-1][:2])) + moves[-1][2][1])
         layouts.append((sum(move is None for move in moves), round(end, 3), len(layouts), moves))
     layout = Layout(tuple(numbers for numbers, _parts in units), tuple(min(layouts)[3]))
     _last = (artwork.paths, asked, layout)
     return layout
-
-
-def _box(points):
-    xs, ys = [x for x, _ in points], [y for _, y in points]
-    return min(xs), min(ys), max(xs), max(ys)
-
-
-def _turn(points, angle, center):
-    if not angle:
-        return points
-    c, s = math.cos(math.radians(angle)), math.sin(math.radians(angle))
-    cx, cy = center
-    return [(cx + c * (x - cx) - s * (y - cy), cy + s * (x - cx) + c * (y - cy)) for x, y in points]
 
 
 def apply(artwork, layout):
@@ -158,7 +148,7 @@ def apply(artwork, layout):
         angle, center, (dx, dy) = place
         for i in numbers:
             paths[i] = replace(paths[i], points=tuple(
-                (x + dx, y + dy) for x, y in _turn(paths[i].points, angle, center)))
+                (x + dx, y + dy) for x, y in nesting.turned(paths[i].points, angle, center)))
     return replace(artwork, paths=tuple(paths))
 
 

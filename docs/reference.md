@@ -339,9 +339,12 @@ positions are drawn dashed before **Nest** is applied.
 With **Interlock shapes** on, shapes are packed by their outlines instead of
 the boxes around them, so small shapes can sit in the gaps and holes of larger
 ones. A hole is used only when it is cut out: a compound shape or letter with a
-solid Cut line. Shapes that do not fit stay where they were, and unselected
-shapes are not avoided, so check the page for overlaps before cutting. To nest
-without moving the design, use [**Nest Job…**](#layout) in Send.
+solid Cut line.
+
+Unselected shapes that will be cut or scored stay in place, and nothing is
+nested over them. Shapes that do not fit are moved beside the page, and a
+message says how many. If nothing fits, nothing moves. To nest without moving
+the design, use [**Nest Job…**](#layout) in Send.
 
 ### Page Setup
 

@@ -2768,7 +2768,8 @@ class DesignWorkspace:
                 transforms.cut_area(self.project, self.cutter)), {
                 'padding': self.nest_padding.get_value(),
                 'rotations': list(transforms.NEST_ROTATIONS)[self.nest_rotations.get_selected()],
-                'interlock': self.nest_interlock.get_active()}
+                'interlock': self.nest_interlock.get_active(),
+                'page': (self.project.width, self.project.height), 'layers': self.project.layers}
         if key == 'replicate':
             return self.replicate_call(self.replicate_methods[self.replicate_method.get_selected()])
         return None
