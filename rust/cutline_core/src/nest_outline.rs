@@ -353,6 +353,7 @@ struct Placement {
 fn pack(
     units: &[Vec<Part>],
     border: &Part,
+    fixed: &[Part],
     area: (f64, f64, f64, f64),
     padding: f64,
     rotations: u32,
@@ -368,40 +369,48 @@ fn pack(
     let step = ROW_MM.max(height / MAX_ROWS);
     let count = ((height / step).ceil() as usize).max(1);
     let mut sheet: Rows = vec![Vec::new(); count];
-    if !border.rings.is_empty() {
-        // Rows above and below the area too, so the border's own edges there keep their distance.
-        let extra = (half / step).ceil() as usize + 2;
+    // What is blocked from the start, over rows above and below the area too, so that edges
+    // there keep their distance.
+    let mut stamp = |gap: f64, cover: &dyn Fn(f64, &mut Rows)| {
+        let extra = (gap / step).ceil() as usize + 2;
         let top = -(extra as f64) * step;
-        let moved = Part {
-            rings: border.rings.iter().map(|r| r.iter().map(|p| (p.0 - x0, p.1 - y0)).collect()).collect(),
-            closed: border.closed.clone(),
-            holes: true,
-        };
-        let mut inside: Rows = vec![Vec::new(); count + 2 * extra];
-        fill(&crossings(moved.rings.iter(), top, step, inside.len()), true, &mut inside);
-        let mut outside: Rows = inside
-            .iter_mut()
-            .map(|row| {
-                merge(row);
-                let mut from = f64::NEG_INFINITY;
-                let mut gaps = Vec::with_capacity(row.len() + 1);
-                for &(l, r) in row.iter() {
-                    gaps.push((from, l));
-                    from = r;
-                }
-                gaps.push((from, f64::INFINITY));
-                gaps
-            })
-            .collect();
-        for ring in &moved.rings {
-            for (a, b) in ring_edges(ring, true) {
-                cover_edge(a, b, top, step, &mut outside);
-            }
+        let mut covered: Rows = vec![Vec::new(); count + 2 * extra];
+        cover(top, &mut covered);
+        covered.iter_mut().for_each(merge);
+        let mut all: Rows = vec![Vec::new(); covered.len()];
+        block(&covered, 0, 0.0, gap, step, &mut all);
+        for (row, blocked) in sheet.iter_mut().zip(&mut all[extra..]) {
+            row.append(blocked);
+            merge(row);
         }
-        outside.iter_mut().for_each(merge);
-        let mut all: Rows = vec![Vec::new(); outside.len()];
-        block(&outside, 0, 0.0, half, step, &mut all);
-        sheet = all[extra..extra + count].to_vec();
+    };
+    let moved = |part: &Part| Part {
+        rings: part.rings.iter().map(|r| r.iter().map(|p| (p.0 - x0, p.1 - y0)).collect()).collect(),
+        closed: part.closed.clone(),
+        holes: part.holes,
+    };
+    if !border.rings.is_empty() {
+        let border = moved(border);
+        stamp(half, &|top, outside| {
+            let crossed = crossings(border.rings.iter(), top, step, outside.len());
+            for (row, xs) in outside.iter_mut().zip(crossed) {
+                let mut from = f64::NEG_INFINITY;
+                for pair in xs.chunks_exact(2) {
+                    row.push((from, pair[0].0));
+                    from = pair[1].0;
+                }
+                row.push((from, f64::INFINITY));
+            }
+            for ring in &border.rings {
+                for (a, b) in ring_edges(ring, true) {
+                    cover_edge(a, b, top, step, outside);
+                }
+            }
+        });
+    }
+    if !fixed.is_empty() {
+        let fixed: Vec<Part> = fixed.iter().map(moved).collect();
+        stamp(padding, &|top, covered| fixed.iter().for_each(|part| cover_part(part, top, step, covered)));
     }
 
     let mut room: Vec<f64> = sheet.iter().map(|row| widest_gap(row, width)).collect();
@@ -561,7 +570,8 @@ unsafe fn read_parts(
 ///
 /// Rings are listed with offsets into `coords` (in points), flags and a part number; parts
 /// are listed with a unit number. Both are ascending from 0 without gaps. With
-/// `border_parts` = 1, part 0 is the closed border to stay inside and the units follow it.
+/// `border_parts` = 1, part 0 is the closed border to stay inside. The next `fixed_parts` stay
+/// where they are and the units keep `padding` from them. The units follow.
 /// With `boxes`, units keep their bounding boxes apart instead of their outlines.
 ///
 /// Writes `1` or `0` into `out_placed[u]`, degrees into `out_angles[u]`, and the top left
@@ -585,6 +595,7 @@ pub unsafe extern "C" fn cutline_nest_outlines(
     n_parts: usize,
     n_units: usize,
     border_parts: u32,
+    fixed_parts: usize,
     area_x: f64,
     area_y: f64,
     area_w: f64,
@@ -614,17 +625,21 @@ pub unsafe extern "C" fn cutline_nest_outlines(
             Ok(parts) => parts,
             Err(status) => return status,
         };
-        if parts.len() != n_parts || border_parts > 1 || n_units == 0 || n_units > n_parts {
+        if parts.len() != n_parts || border_parts > 1 || fixed_parts > n_parts || n_units == 0 || n_units > n_parts {
             return STATUS_INVALID_OFFSETS;
         }
         let numbers = unsafe { slice::from_raw_parts(part_unit, n_parts) };
         let mut border = Part { rings: Vec::new(), closed: Vec::new(), holes: true };
-        let rest = parts.split_off(border_parts as usize);
+        let mut fixed = parts.split_off(border_parts as usize);
+        if fixed_parts > fixed.len() {
+            return STATUS_INVALID_OFFSETS;
+        }
+        let rest = fixed.split_off(fixed_parts);
         if let Some(part) = parts.pop() {
             border = part;
         }
         let mut units: Vec<Vec<Part>> = Vec::with_capacity(n_units);
-        for (part, &unit) in rest.into_iter().zip(&numbers[border_parts as usize..]) {
+        for (part, &unit) in rest.into_iter().zip(&numbers[border_parts as usize + fixed_parts..]) {
             if unit as usize == units.len() {
                 units.push(Vec::new());
             } else if unit as usize + 1 != units.len() {
@@ -635,7 +650,7 @@ pub unsafe extern "C" fn cutline_nest_outlines(
         if units.len() != n_units {
             return STATUS_INVALID_OFFSETS;
         }
-        let placed = pack(&units, &border, (area_x, area_y, area_w, area_h), padding, rotations, boxes != 0);
+        let placed = pack(&units, &border, &fixed, (area_x, area_y, area_w, area_h), padding, rotations, boxes != 0);
         let out_placed = unsafe { slice::from_raw_parts_mut(out_placed, n_units) };
         let out_angles = unsafe { slice::from_raw_parts_mut(out_angles, n_units) };
         let out_at = unsafe { slice::from_raw_parts_mut(out_at, 2 * n_units) };
@@ -705,7 +720,7 @@ mod tests {
 
     fn place(units: &[Vec<Part>], area: (f64, f64, f64, f64), padding: f64) -> Vec<Option<Point>> {
         let border = Part { rings: vec![], closed: vec![], holes: true };
-        pack(units, &border, area, padding, 1, false).into_iter().map(|p| p.map(|p| p.at)).collect()
+        pack(units, &border, &[], area, padding, 1, false).into_iter().map(|p| p.map(|p| p.at)).collect()
     }
 
     fn frame(holes: bool) -> Vec<Part> {

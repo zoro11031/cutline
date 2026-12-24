@@ -92,9 +92,90 @@ class InterlockTests(unittest.TestCase):
                         rotations=turns, interlock=interlock)
                     self.check(out, placed, border.paths()[0].points, padding)
                     self.assertEqual(sorted((*placed, *left)), list(range(len(shapes))))
-                    self.assertTrue(all(out[i] == shapes[i] for i in left))
+                    self.check_aside(out, placed, left, (5 + w, 5 + h))
                     fitted, boxed = fitted + interlock * len(placed), boxed + (not interlock) * len(placed)
         self.assertGreater(fitted, boxed)
+
+    def check_aside(self, shapes, placed, left, page):
+        """What did not fit is clear of the page and of everything on it."""
+        boxes = [em.bounds((shape,)) for shape in shapes]
+        for i in left if placed else ():
+            a = boxes[i]
+            self.assertTrue(a.x >= page[0] or a.y >= page[1] or a.x + a.w <= 0 or a.y + a.h <= 0)
+            for j, b in enumerate(boxes):
+                self.assertTrue(i == j or a.x >= b.x + b.w or b.x >= a.x + a.w or a.y >= b.y + b.h
+                                or b.y >= a.y + a.h)
+
+    def test_nothing_is_nested_over_unselected_shapes_that_are_cut(self):
+        blocked = 0
+        for seed in range(40):
+            rng = random.Random(1000 + seed)
+            still = [dataclasses.replace(random_shape(rng), x=rng.uniform(-30, 130), y=rng.uniform(-30, 130))
+                     for _ in range(rng.randint(1, 4))]
+            shapes = (*still, *(random_shape(rng) for _ in range(rng.randint(3, 14))))
+            chosen, padding = range(len(still), len(shapes)), rng.choice((0.3, 1, 4))
+            for interlock in (True, False):
+                with self.subTest(seed=seed, interlock=interlock):
+                    out, placed, left = transforms.nest_selection(
+                        shapes, chosen, "cut", (0, 0, 140, 140), padding=padding, rotations=4, interlock=interlock,
+                        page=(150, 150))
+                    self.assertEqual(out[:len(still)], shapes[:len(still)])
+                    self.assertEqual(sorted((*placed, *left)), list(chosen))
+                    self.check(out, placed, ((0, 0), (140, 0), (140, 140), (0, 140)), padding)
+                    self.check_aside(out, placed, left, (150, 150))
+                    for i in placed:
+                        rings = [path.points for path in out[i].paths()]
+                        lines = [edge for ring in rings for edge in edges(ring)]
+                        for other in still:
+                            fixed = [path.points for path in other.paths()]
+                            self.assertGreaterEqual(gap(lines, [e for ring in fixed for e in edges(ring)]),
+                                                    padding - 1e-4)
+                            self.assertFalse(covers(fixed, rings[0][0]) or covers(rings, fixed[0][0]))
+                    blocked += len(left)
+        self.assertGreater(blocked, 0)
+
+    def test_the_strokes_and_dots_of_an_edge_stay_clear_too(self):
+        def marks(shape):
+            return [e for path in em.sketch_lines(shape) for e in edges(path.points, path.closed)]
+
+        for edge in (("sketch", 2, 4), ("dots", 5.0, 4.0), ("stipple", 8.0, 3.0)):
+            still = em.Shape("Rectangle", 40, 40, 30, 30, edge=edge)
+            boxes = tuple(em.Shape("Rectangle", 200, 0, 14 + i, 18, rotation=20 * i, edge=edge) for i in range(3))
+            for interlock in (True, False):
+                with self.subTest(edge=edge, interlock=interlock):
+                    out, placed, left = transforms.nest_selection(
+                        (still, *boxes), range(1, 4), "cut", (0, 0, 120, 120), padding=0.5, interlock=interlock,
+                        page=(120, 120))
+                    self.assertEqual(left, ())
+                    drawn = [marks(shape) for shape in out]
+                    for i, first in enumerate(drawn):
+                        inside = all(0 <= value <= 120 for line in first for point in line for value in point)
+                        self.assertTrue(i == 0 or inside)
+                        for second in drawn[:i]:
+                            self.assertGreaterEqual(gap(first, second), 0.5 - 1e-4)
+
+    def test_only_shapes_that_will_be_cut_are_kept_clear_of(self):
+        piece, page = em.Shape("Rectangle", 200, 0, 40, 40), dict(page=(50, 50))
+        cover = em.Shape("Rectangle", 5, 5, 40, 40)
+
+        def left(other, **options):
+            return transforms.nest_selection((other, piece), (1,), "cut", (0, 0, 50, 50), **page, **options)[2]
+
+        self.assertEqual(left(cover), (1,))
+        self.assertEqual(left(dataclasses.replace(cover, action="Score")), (1,))
+        self.assertEqual(left(dataclasses.replace(cover, action="None")), ())
+        self.assertEqual(left(dataclasses.replace(cover, visible=False)), ())
+        self.assertEqual(left(dataclasses.replace(cover, layer="Off"), layers=(em.Layer("Off", cut=False),)), ())
+        # A page-sized outline runs round everything that is nested.
+        self.assertEqual(left(em.Shape("Rectangle", 0, 0, 50, 50, radius=0)), ())
+
+    def test_shapes_that_do_not_fit_stay_when_nothing_fits_or_has_room(self):
+        big = tuple(em.Shape("Rectangle", 30 * i, 0, 90, 90) for i in range(3))
+        out, placed, left = transforms.nest_selection(big, range(3), "cut", (0, 0, 50, 50), page=(50, 50))
+        self.assertEqual((out, placed, left), (big, (), (0, 1, 2)))
+        many = (em.Shape("Rectangle", 0, 0, 40, 40), *(em.Shape("Rectangle", 0, 0, 900, 900) for _ in range(9)))
+        with self.assertRaisesRegex(ValueError, "no room beside the page"):
+            transforms.nest_selection(many, range(10), "cut", (0, 0, 50, 50), page=(50, 50))
 
     def nest(self, *shapes, **options):
         return transforms.nest(shapes, range(len(shapes)), (0, 0, 82, 82), interlock=True, **options)
@@ -160,6 +241,12 @@ class NestJobTests(unittest.TestCase):
         spread = [round(math.dist(built.paths[a].points[0], built.paths[b].points[0]), 3) for a, b in ((0, 1), (2, 3))]
         self.assertEqual(spread, [round(math.dist((0, 0), (10, 10)), 3), 30])
         self.assertTrue(all(x >= 5 and y >= 5 for x, y in at))
+        # So are the dots of a fill or an edge that has no outline cut round it.
+        for look in (dict(edge=("dots", 12.0, 2.0)), dict(sketch=("stipple", 5, 1.0, False))):
+            big = em.Shape("Rectangle", 0, 0, 80, 80, **look)
+            dotted = em.Project(1000, 1000, (big, em.Shape("Rectangle", 700, 800, 12, 12))).artwork(em.ALL_ACTIONS)
+            layout = nest_job.arrange(dotted, nest_job.Options(margin=0, padding=0), (83, 83))
+            self.assertEqual((len(layout.units), layout.left_out), (2, 1), look)
         # The dashes of an outline are one object, and nothing goes between them.
         dashed = dataclasses.replace(FRAME, line_style="dashed")
         artwork = em.Project(1000, 1000, (dashed, em.Shape("Rectangle", 700, 800, 40, 40))).artwork(em.ALL_ACTIONS)
