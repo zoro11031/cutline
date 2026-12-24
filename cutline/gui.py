@@ -1258,6 +1258,7 @@ class Window(Adw.ApplicationWindow):
         self.corrected_tools = None
         self._machine_cal = None
         self._machine_cal_connection = None
+        self._machine_readings_connection = None   # the cutter the distance fields were typed for
         self._bundle_locked = False
         self._job_locked = False
         self._job_control_states = {}
@@ -5369,7 +5370,7 @@ class Window(Adw.ApplicationWindow):
         offset_group.add(self.r_machine_y)
         self.r_machine_absolute = Adw.SwitchRow(
             title="Replace stored total",
-            subtitle="Adds to stored values when off, or replaces stored offset and distance when on.")
+            subtitle="Adds to the stored offset when off, or replaces it when on.")
         self.r_machine_absolute.connect("notify::active", self.on_machine_mode_changed)
         offset_group.add(self.r_machine_absolute)
         offset = Gtk.Button(label="Save Hardware Offset", halign=Gtk.Align.END, margin_top=8,
@@ -5408,10 +5409,27 @@ class Window(Adw.ApplicationWindow):
         self.machine_distance_preview.add_suffix(distance)
         distance_row.add_row(self.machine_distance_preview)
 
+        # Lines cut again with an adjustment stored are measured through it, so that measurement
+        # is not a ruler reading: it is added to what is stored. This was Save Distance's default.
+        refine_row = Adw.ExpanderRow(title=MACHINE_CALIBRATION["refine_title"])
+        more_group.add(refine_row)
+        self.r_machine_refine_across = _spin("A to B (mm)", 196, 204, 200, 0.1, 1)
+        self.r_machine_refine_along = _spin("1 to 2 (mm)", 196, 204, 200, 0.1, 1)
+        self.r_machine_refine_across.connect("notify::value", lambda *_: self.update_machine_distance_preview())
+        self.r_machine_refine_along.connect("notify::value", lambda *_: self.update_machine_distance_preview())
+        refine_row.add_row(self.r_machine_refine_across)
+        refine_row.add_row(self.r_machine_refine_along)
+        self.machine_refine_preview = Adw.ActionRow(title=MACHINE_CALIBRATION["refine_hint"])
+        self.machine_refine_preview.set_subtitle_lines(0)
+        refine = Gtk.Button(label="Add to Distance", valign=Gtk.Align.CENTER)
+        refine.connect("clicked", lambda *_: self.store_machine_calibration("distance", refine=True))
+        self.machine_refine_preview.add_suffix(refine)
+        refine_row.add_row(self.machine_refine_preview)
+
         box.append(more_group)
         protect_settings_wheel(view)
         self.calibration_box = box
-        self.machine_buttons = [read, squares, offset, lines, distance, reset]
+        self.machine_buttons = [read, squares, offset, lines, distance, refine, reset]
 
     def calibration_sheet_name(self):
         name = self._text(self.r_sheet)
@@ -5447,20 +5465,21 @@ class Window(Adw.ApplicationWindow):
         if hasattr(self, "machine_status"):
             self.machine_status.set_subtitle(self.format_machine_status())
 
+    def clear_machine_distances(self):
+        for field in (self.r_machine_across, self.r_machine_along,
+                      self.r_machine_refine_across, self.r_machine_refine_along):
+            field.set_value(200)
+
     def sync_machine_inputs(self, stored=None):
+        # The offset readings follow the exact-total switch. The distances are not touched here:
+        # they are always exact readings, and start at 200 mm, which is no adjustment.
         if self.r_machine_absolute.get_active() and stored is not None:
             ox, oy = stored.offset_mm
-            across = round(machine_calibration.measured_distance(stored.stretch_x), 1)
-            along = round(machine_calibration.measured_distance(stored.stretch_y), 1)
             self.r_machine_x.set_value(ox)
             self.r_machine_y.set_value(oy)
-            self.r_machine_across.set_value(across)
-            self.r_machine_along.set_value(along)
         elif not self.r_machine_absolute.get_active():
             self.r_machine_x.set_value(0)
             self.r_machine_y.set_value(0)
-            self.r_machine_across.set_value(200)
-            self.r_machine_along.set_value(200)
         self.update_machine_distance_preview()
 
     def on_machine_mode_changed(self, *_args):
@@ -5472,9 +5491,11 @@ class Window(Adw.ApplicationWindow):
             return
         known = self._machine_cal if self._machine_cal_connection == self._connection() else None
         readout = machine_calibration.distance_readout(
-            self.r_machine_across.get_value(), self.r_machine_along.get_value(),
-            current=known, absolute=self.r_machine_absolute.get_active())
+            self.r_machine_across.get_value(), self.r_machine_along.get_value(), current=known, absolute=True)
         self.machine_distance_preview.set_subtitle(readout)
+        if hasattr(self, "machine_refine_preview"):
+            self.machine_refine_preview.set_subtitle(machine_calibration.distance_readout(
+                self.r_machine_refine_across.get_value(), self.r_machine_refine_along.get_value(), current=known))
 
     def update_machine_calibration(self):
         connection = self._connection()
@@ -5491,6 +5512,10 @@ class Window(Adw.ApplicationWindow):
             if has_offset:
                 self.machine_offset_warning.set_subtitle(
                     MACHINE_CALIBRATION["software_offset_warning"].format(dx=dx, dy=dy))
+        if hasattr(self, "r_machine_refine_along") and connection[1] and connection != self._machine_readings_connection:
+            if self._machine_readings_connection is not None:   # another cutter's distances
+                self.clear_machine_distances()
+            self._machine_readings_connection = connection
         if hasattr(self, "machine_status") and not self._checking_status:
             if self._machine_cal_connection != connection:
                 self._machine_cal = None
@@ -5501,8 +5526,8 @@ class Window(Adw.ApplicationWindow):
                                              else self.format_machine_status(known))
         self.update_machine_distance_preview()
 
-    def _machine_confirm(self, kind, then, label, *, body=None, destructive=False):
-        dialog = Adw.AlertDialog(heading=MACHINE_CALIBRATION[f"{kind}_title"],
+    def _machine_confirm(self, kind, then, label, *, body=None, destructive=False, heading=None):
+        dialog = Adw.AlertDialog(heading=heading or MACHINE_CALIBRATION[f"{kind}_title"],
                                  body=MACHINE_CALIBRATION[f"{kind}_prompt"] if body is None else body)
         dialog.add_response("cancel", "Cancel")
         dialog.add_response("ok", label)
@@ -5608,32 +5633,48 @@ class Window(Adw.ApplicationWindow):
     def read_machine_calibration(self):
         self.run_machine_calibration(None)
 
-    def store_machine_calibration(self, kind):
+    def store_machine_calibration(self, kind, *, refine=False):
         if not self.machine_ready():
             self.toast(self.machine_calibration_reason() or "Connect an available cutter first.")
             return
-        absolute = self.r_machine_absolute.get_active()
+        # The distances are stored as the readings they are, as Studio's rulers are: 200 mm is the
+        # default, whatever the cutter holds. The offset has an adding mode, and so has the
+        # adjusted measurement (`refine`), which has its own two fields.
+        absolute = not refine if kind == "distance" else self.r_machine_absolute.get_active()
         readings = dict(x=self.r_machine_x.get_value(), y=self.r_machine_y.get_value(),
                         across=self.r_machine_across.get_value(), along=self.r_machine_along.get_value())
+        if refine:
+            readings.update(across=self.r_machine_refine_across.get_value(),
+                            along=self.r_machine_refine_along.get_value())
         if kind == "offset":
             readings.update(across=None, along=None)
         elif kind == "distance":
             readings.update(x=None, y=None)
         known = self._machine_cal if self._machine_cal_connection == self._connection() else None
         if machine_calibration.nothing_measured(kind, absolute=absolute, current=known, **readings):
-            self.toast(MACHINE_CALIBRATION["nothing_measured"])
+            # Readings that add nothing cannot take a stored value out again: offer that instead.
+            offer = None if absolute else machine_calibration.zero_offer(kind, known)
+            if offer is None:
+                self.toast(MACHINE_CALIBRATION[
+                    "distance_unchanged" if kind == "distance" and absolute else "nothing_measured"])
+            else:
+                self._machine_confirm(
+                    kind, lambda: self.run_machine_calibration(kind, offer[0], absolute=True),
+                    "Set to Zero", body=offer[1], destructive=True)
             return
         try:
             body = machine_calibration.store_preview(kind, readings, current=known, absolute=absolute)
         except ValueError as error:
             self.toast(str(error))
             return
-        label = "Reset" if kind == "reset" else ("Save Distance" if kind == "distance" else "Save Offset")
+        label = ("Reset" if kind == "reset" else "Save Offset" if kind == "offset"
+                 else "Add to Distance" if refine else "Save Distance")
         self._machine_confirm(
-            kind, lambda: self.run_machine_calibration(kind, readings, absolute=absolute),
-            label, body=body, destructive=kind == "reset")
+            kind, lambda: self.run_machine_calibration(kind, readings, absolute=absolute, known=known),
+            label, body=body, destructive=kind == "reset",
+            heading=MACHINE_CALIBRATION["refine_confirm"] if refine else None)
 
-    def run_machine_calibration(self, kind, readings=None, *, absolute=False):
+    def run_machine_calibration(self, kind, readings=None, *, absolute=False, known=None):
         if not self.machine_ready():
             self.toast(self.machine_calibration_reason() or "Connect an available cutter first.")
             return
@@ -5660,9 +5701,13 @@ class Window(Adw.ApplicationWindow):
             elif kind == "offset":
                 self.r_machine_x.set_value(0)
                 self.r_machine_y.set_value(0)
-            elif kind == "distance":
-                self.r_machine_across.set_value(200)
-                self.r_machine_along.set_value(200)
+            # Saved exact readings stay as typed: they are what is stored. A reset, or a measurement
+            # added, leaves them saying something the cutter no longer holds, so they go back to
+            # 200 mm (0.1 mm is too coarse to show what it holds: saved again it would change it).
+            # The adjusted measurement goes back too: it is added once.
+            if kind == "reset" or (kind == "distance" and not absolute):
+                self.clear_machine_distances()
+            self.update_machine_distance_preview()
             self.update_send_actions()
             key = "read" if kind is None else "reset_done" if kind == "reset" else "stored"
             self.toast(MACHINE_CALIBRATION[key])
@@ -5674,6 +5719,10 @@ class Window(Adw.ApplicationWindow):
                     if errors:
                         raise ValueError(errors[0])
                     current = machine_calibration.read(cutter)
+                    # The question showed what adding to `known` gives. A store that failed after its
+                    # write, or another program, may have changed it since.
+                    if known is not None and not absolute and kind != "reset" and current != known:
+                        raise ValueError(MACHINE_CALIBRATION["changed"])
                     stored = current if kind is None else machine_calibration.write(
                         cutter, machine_calibration.target_for(
                             current, kind, absolute=absolute, **(readings or {})),
