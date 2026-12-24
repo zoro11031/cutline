@@ -455,7 +455,8 @@ def sheet_project(plan, sheet):
     window = sheet.window
     whole = {}
     for number in {path.shape for path in sheet.paths} - {None}:
-        x0, y0, x1, y1 = _union([_box(path.points) for path in live[number].paths()])
+        x0, y0, x1, y1 = _union([_box(path.points) for path in
+                                 (*live[number].paths(), *editor_model.sketch_lines(live[number]))])
         whole[number] = (window.x <= x0 and window.y <= y0 and x1 <= window.x2 and y1 <= window.y2
                          and (live[number].layer.strip() or first) not in edged)
     shapes, kept = [], set()
