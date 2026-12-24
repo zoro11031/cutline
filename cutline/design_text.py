@@ -2,13 +2,17 @@
 
 from collections import Counter
 from contextlib import ExitStack
-from ctypes import CDLL, POINTER, Structure, Union, byref, c_char_p, c_double, c_float, c_int, c_void_p
+from ctypes import CDLL, POINTER, Structure, Union, byref, c_char_p, c_double, c_float, c_int, c_uint, c_void_p, cast
 from dataclasses import replace
 from functools import lru_cache
 import math
 import sys
 
-from . import editor_model, vector_regions
+from . import editor_model, text_runs, vector_regions
+
+
+class _PangoAttribute(Structure):
+    _fields_ = [("klass", c_void_p), ("start", c_uint), ("end", c_uint)]
 
 
 class _PathHeader(Structure):
@@ -83,7 +87,8 @@ def _library():
             "pango_font_description_set_style": (None, p, c_int),
             "pango_layout_set_alignment": (None, p, c_int), "pango_layout_set_width": (None, p, c_int),
             "pango_layout_set_wrap": (None, p, c_int), "pango_layout_set_line_spacing": (None, p, c_float),
-            "pango_attr_letter_spacing_new": (p, c_int), "pango_attr_underline_new": (p, c_int), "pango_layout_get_baseline": (c_int, p),
+            "pango_attr_letter_spacing_new": (p, c_int), "pango_attr_underline_new": (p, c_int),
+            "pango_attr_font_desc_new": (p, p), "pango_layout_get_baseline": (c_int, p),
             "pango_layout_get_extents": (None, p, POINTER(_PangoRectangle), POINTER(_PangoRectangle)),
             "cairo_new_path": (None, p),
         }
@@ -108,7 +113,7 @@ def installed_families():
 
 
 def unavailable_fonts(project):
-    families = {s.text.family for s in project.shapes if s.text is not None}
+    families = {name for s in project.shapes if s.text is not None for name in text_runs.families(s.text)}
     if not families:
         return ""
     try:
@@ -144,25 +149,42 @@ def _layout(text, string, stack, lib, cr):
         return handle
 
     layout = own(lib.pango_cairo_create_layout, lib.g_object_unref, cr)
-    description = own(lib.pango_font_description_new, lib.pango_font_description_free)
-    lib.pango_font_description_set_family(description, text.family.encode())
-    lib.pango_font_description_set_absolute_size(description, text.size_mm * SCALE * 1024)
-    lib.pango_font_description_set_weight(description, 700 if text.bold else 400)
-    lib.pango_font_description_set_style(description, 2 if text.italic else 0)
     context = lib.pango_layout_get_context(layout)
-    font = own(lib.pango_context_load_font, lib.g_object_unref, context, description)
-    used = own(lib.pango_font_describe, lib.pango_font_description_free, font)
-    actual = lib.pango_font_description_get_family(used)
-    if not actual or actual.decode().casefold() != text.family.casefold():
-        raise ValueError(f"Install {text.family} or select another font to edit this text.")
-    lib.pango_layout_set_font_description(layout, description)
+
+    def describe(family, size_mm, bold, italic):
+        description = own(lib.pango_font_description_new, lib.pango_font_description_free)
+        lib.pango_font_description_set_family(description, family.encode())
+        lib.pango_font_description_set_absolute_size(description, size_mm * SCALE * 1024)
+        lib.pango_font_description_set_weight(description, 700 if bold else 400)
+        lib.pango_font_description_set_style(description, 2 if italic else 0)
+        font = own(lib.pango_context_load_font, lib.g_object_unref, context, description)
+        used = own(lib.pango_font_describe, lib.pango_font_description_free, font)
+        actual = lib.pango_font_description_get_family(used)
+        if not actual or actual.decode().casefold() != family.casefold():
+            raise ValueError(f"Install {family} or select another font to edit this text.")
+        return description
+
+    lib.pango_layout_set_font_description(layout, describe(text.family, text.size_mm, text.bold, text.italic))
     attributes = own(lib.pango_attr_list_new, lib.pango_attr_list_unref)
     lib.pango_attr_list_insert(attributes, lib.pango_attr_fallback_new(0))
-    if text.char_spacing != 100:
-        extra = (text.char_spacing - 100) / 100 * text.size_mm * SCALE * 1024
-        lib.pango_attr_list_insert(attributes, lib.pango_attr_letter_spacing_new(round(extra)))
-    if text.underline:
-        lib.pango_attr_list_insert(attributes, lib.pango_attr_underline_new(1))  # single
+
+    def add(attribute, start, end):
+        if text.runs:  # Pango counts UTF-8 bytes
+            span = cast(attribute, POINTER(_PangoAttribute)).contents
+            span.start, span.end = len(string[:start].encode()), len(string[:end].encode())
+        lib.pango_attr_list_insert(attributes, attribute)
+
+    # Fonts and underlines are set apart, so an underline that starts mid-word leaves the kerning alone.
+    whole = replace(text, value=string)
+    for start, end, (family, size_mm, bold, italic, _) in text_runs.sections(text_runs.without_underline(whole)):
+        if text.runs:
+            add(lib.pango_attr_font_desc_new(describe(family, size_mm, bold, italic)), start, end)
+        if text.char_spacing != 100:
+            extra = (text.char_spacing - 100) / 100 * size_mm * SCALE * 1024
+            add(lib.pango_attr_letter_spacing_new(round(extra)), start, end)
+    for start, end, style in text_runs.sections(whole):
+        if style[-1]:
+            add(lib.pango_attr_underline_new(1), start, end)  # single
     lib.pango_layout_set_attributes(layout, attributes)
     lib.pango_layout_set_alignment(layout, editor_model.TEXT_ALIGNMENTS.index(text.align))
     if text.wrap_mm > 0:
@@ -172,7 +194,7 @@ def _layout(text, string, stack, lib, cr):
         lib.pango_layout_set_line_spacing(layout, text.line_spacing / 100)
     lib.pango_layout_set_text(layout, string.encode(), -1)
     if lib.pango_layout_get_unknown_glyphs_count(layout):
-        raise ValueError(f"{text.family} is missing characters in this text. Choose another font.")
+        raise ValueError(f"{' or '.join(sorted(text_runs.families(text)))} is missing characters in this text. Choose another font.")
     return layout
 
 
@@ -223,8 +245,8 @@ def _with_canvas(work):
 
 def _parts(text, string, stack, lib, cr):
     """The outlines of the letters and, apart from them, of the underlines."""
-    letters = _rings(lib, cr, _layout(replace(text, underline=False), string, stack, lib, cr))
-    if not text.underline:
+    letters = _rings(lib, cr, _layout(text_runs.without_underline(text), string, stack, lib, cr))
+    if not text_runs.underlined(text):
         return letters, ()
     # Pango adds the underlines to the same path; what the plain layout lacks is underline.
     plain = Counter(letters)
@@ -296,22 +318,29 @@ def _along_path(text):
         rings = []
         underlines = []  # [start, end, top, bottom] of each run of underlined letters
         cursor = text.path_start
-        spacing = (text.char_spacing - 100) / 100 * text.size_mm
-        for character in text.value.replace("\n", " "):
-            layout = _layout(replace(text, char_spacing=100.0, wrap_mm=0.0), character, stack, lib, cr)
+        joined = False
+        for character, style in zip(text.value.replace("\n", " "), text_runs.letters(text)):
+            single = replace(text, char_spacing=100.0, wrap_mm=0.0, runs=(), **dict(zip(text_runs.STYLE, style)))
+            spacing = (text.char_spacing - 100) / 100 * single.size_mm
+            layout = _layout(single, character, stack, lib, cr)
             logical = _PangoRectangle()
             lib.pango_layout_get_extents(layout, None, byref(logical))
             advance = logical.width / 1024 / SCALE
             baseline = lib.pango_layout_get_baseline(layout) / 1024 / SCALE
             (px, py), angle = place(cursor + advance / 2)
             c, s_ = math.cos(angle), math.sin(angle)
-            letters, lines = _parts(replace(text, char_spacing=100.0, wrap_mm=0.0), character, stack, lib, cr)
+            letters, lines = _parts(single, character, stack, lib, cr)
             if lines and not character.isspace():
                 ys = [y - baseline - text.path_offset for ring in lines for _, y in ring]
-                if underlines:
+                if joined:
+                    underlines[-1][1] = cursor
+                if joined and underlines[-1][2:] == [min(ys), max(ys)]:
                     underlines[-1][1] = cursor + advance
                 else:
                     underlines.append([cursor, cursor + advance, min(ys), max(ys)])
+                joined = True
+            elif not single.underline:
+                joined = False
             for ring in letters:
                 moved = []
                 for x, y in ring:
@@ -350,8 +379,10 @@ def shape(spec, x, y, original=None):
     if not editor_model.valid_text(spec):
         raise ValueError("Enter text (up to 2,048 characters), a font, a size from 1 to 100 mm, and spacing "
                          "from 10% to 500%.")
-    if spec.family.casefold() not in {family.casefold() for family in installed_families()}:
-        raise ValueError(f"Install {spec.family} or select another font to edit this text.")
+    available = {family.casefold() for family in installed_families()}
+    for family in sorted(text_runs.families(spec)):
+        if family.casefold() not in available:
+            raise ValueError(f"Install {family} or select another font to edit this text.")
     if original is not None and spec == original.text:
         return original
     outlined = editor_model.compound_shape(_contours(spec), text=spec)

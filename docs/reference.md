@@ -220,6 +220,11 @@ line spacing, and a box width at which lines wrap.
 **Offset** lifts the text above the line or drops it below, and **Start** sets
 where along the path it begins. **Release Path** takes the text off the path.
 
+To style part of a text, select those letters while editing it (double-click the
+text in Qt, **Edit Text…** in GTK) and change the font, size, bold, italic or
+underline. With nothing selected, a change applies to the whole text. In Qt,
+**Ctrl+B**, **Ctrl+I** and **Ctrl+U** work in the text box.
+
 Text cuts as the outlines of its letters. An underline is joined to the letters
 it crosses, so they cut as one outline.
 

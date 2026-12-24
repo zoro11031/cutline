@@ -6012,6 +6012,65 @@ class TestQtDesignEditor(unittest.TestCase):
         release.assert_not_called()
         set_on_path.assert_not_called()
 
+    def test_letters_selected_in_the_text_box_are_styled_on_their_own(self):
+        from cutline import design_text, text_runs
+
+        if "DejaVu Sans" not in design_text.installed_families():
+            self.skipTest("test font DejaVu Sans is not installed")
+        lettering = design_text.shape(editor_model.TextSpec("Hi you", "DejaVu Sans", 10), 30, 30)
+        design = self.editor(editor_model.Project(279.4, 215.9, (lettering,)))
+        design.show()
+        design.activateWindow()
+        self.app.processEvents()
+        design.begin_text(index=0)
+        box = design.text_box
+
+        def select(start, end):
+            cursor = box.textCursor()
+            cursor.setPosition(start)
+            cursor.setPosition(end, cursor.MoveMode.KeepAnchor)
+            box.setTextCursor(cursor)
+
+        def letters(at):
+            return "".join(c for c, style in zip(design.project.shapes[0].text.value,
+                                                 text_runs.letters(design.project.shapes[0].text)) if style[at])
+
+        select(3, 6)
+        bold = design.text_style_buttons["bold"]
+        bold.setFocus()
+        self.assertIs(design.text_box, box, "the style controls keep the text box open")
+        bold.click()
+        QTest.keyClick(box, Qt.Key.Key_U, Qt.KeyboardModifier.ControlModifier)
+        select(0, 2)
+        self.assertFalse(bold.isChecked(), "the panel shows the selected letters")
+        design.text_size.setValue(60)
+        cursor = box.textCursor()
+        cursor.movePosition(cursor.MoveOperation.End)
+        box.setTextCursor(cursor)
+        QTest.keyClicks(box, "r")
+        QTest.keyClick(box, Qt.Key.Key_Escape)
+        self.assertEqual((letters(2), letters(4)), ("your", "your"))
+        self.assertEqual([round(style[1]) for style in text_runs.letters(design.project.shapes[0].text)],
+                         [21, 21, 10, 10, 10, 10, 10])
+        design.char_spacing.setValue(120)
+        self.assertEqual(letters(2), "your", "a change to the whole text keeps the letters' styles")
+        design.undo_action.trigger()
+        design.undo_action.trigger()
+        self.assertEqual(design.project.shapes[0], lettering, "all the typing is one undo")
+
+    def test_leaving_the_text_style_controls_finishes_the_text(self):
+        design = self.editor(editor_model.Project(200, 200))
+        design.show()
+        design.activateWindow()
+        self.app.processEvents()
+        design.begin_text(at=(50, 50))
+        QTest.keyClicks(design.text_box, "hi")
+        design.text_size.setFocus()
+        self.assertIsNotNone(design.text_box)
+        design.canvas.setFocus()
+        self.assertIsNone(design.text_box)
+        self.assertEqual(design.project.shapes[0].text.value, "hi")
+
     def test_text_style_panel_restyles_text_and_sets_it_on_a_path(self):
         from cutline import design_text
 

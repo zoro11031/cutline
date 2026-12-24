@@ -2467,6 +2467,40 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertEqual((spec.char_spacing, spec.line_spacing, spec.wrap_mm), (150, 120, 30))
         self.assertEqual(spec.value, 'Hi there')
 
+    def test_letters_selected_in_the_text_dialog_are_styled_on_their_own(self):
+        from cutline import design_text, text_runs
+        if 'DejaVu Sans' not in design_text.installed_families():
+            self.skipTest('test font DejaVu Sans is not installed')
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        text = design_text.shape(editor_model.TextSpec('Hi you', 'DejaVu Sans', 10), 10, 10, None)
+        design.commit((text,), (0,))
+
+        def bold():
+            spec = design.project.shapes[0].text
+            return ''.join(c for c, style in zip(spec.value, text_runs.letters(spec)) if style[2])
+
+        design.text_dialog()
+        parts = design.text_dialog_parts
+        buffer = parts['value'].get_buffer()
+
+        def select(start, end):
+            buffer.select_range(buffer.get_iter_at_offset(start), buffer.get_iter_at_offset(end))
+
+        select(3, 6)
+        parts['bold'].set_active(True)
+        select(0, 2)
+        self.assertFalse(parts['bold'].get_active(), 'the controls show the selected letters')
+        buffer.place_cursor(buffer.get_end_iter())
+        buffer.insert_at_cursor('r')
+        parts['char_spacing'].set_value(120)
+        parts['apply'].emit('clicked')
+        self.assertEqual((bold(), design.project.shapes[0].text.char_spacing), ('your', 120))
+        self.assertEqual(design.project.shapes[0].text.size_mm, 10)
+        design.text_italic.set_active(True)
+        self.assertEqual(bold(), 'your', "a change to the whole text keeps the letters' styles")
+
     def test_locked_text_refuses_the_text_panel_and_the_path_commands(self):
         from cutline import design_text
 
