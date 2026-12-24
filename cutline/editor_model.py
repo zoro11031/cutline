@@ -45,7 +45,6 @@ CENTER_REFERENCE = REFERENCE_POINTS.index("Center")
 SHAPE_LIMIT = 1000
 _COLOR = re.compile(r"#[0-9a-fA-F]{6}")
 MULTI_CONTOUR_KINDS = ("Compound", "Text", "Sticker")
-POINT_EDIT_KINDS = ("Line", "Path", "Compound")
 PATH_OPERATIONS = ("Weld", "Subtract", "Subtract All", "Intersect", "Divide", "Crop",
                    "Make Compound Path", "Release Compound Path")
 
@@ -127,7 +126,7 @@ def _native_editor():
     try:
         pointer, size, real, flag = ctypes.c_void_p, ctypes.c_size_t, ctypes.c_double, ctypes.c_int32
         lib.cutline_editor_outline.argtypes = [flag, pointer, size, pointer, size, pointer, flag,
-                                               pointer, flag, pointer, size, pointer]
+                                               pointer, flag, pointer, size, pointer, pointer]
         lib.cutline_editor_outline.restype = ctypes.c_int64
         lib.cutline_editor_hit.argtypes = [pointer, pointer, size, size, flag, real, real, real]
         lib.cutline_editor_hit.restype = ctypes.c_int64
@@ -191,9 +190,10 @@ class Shape:
     text: TextSpec | None = None
     sticker: Sticker | None = None
     layer: str = ""
-    # Bezier handles for a Path, one entry per point: () for a plain corner,
-    # or (in handle, out handle, smooth) in the same 0..1 frame as `points`
-    # (handles may lie outside it). Empty for every other kind.
+    # Bezier handles for a Path or Compound, one entry per point (a Compound's
+    # contours one after another): () for a plain corner, or (in handle, out
+    # handle, smooth) in the same 0..1 frame as the points (handles may lie
+    # outside it). Empty for every other kind.
     handles: tuple = ()
     name: str = ""
     locked: bool = False
@@ -221,7 +221,8 @@ class Shape:
         if cached is None:
             if self.kind not in MULTI_CONTOUR_KINDS:
                 cached = (self.path(),)
-            elif (self.rotation or self.flip_x or self.flip_y) and sum(map(len, self.contours)) > _FEW_TURNED:
+            elif self.handles or ((self.rotation or self.flip_x or self.flip_y)
+                                  and sum(map(len, self.contours)) > _FEW_TURNED):
                 flat, offsets = self._outline()
                 points = _pairs(flat)
                 cached = tuple(self._labeled(points[a:b], True) for a, b in zip(offsets, offsets[1:]))
@@ -230,6 +231,13 @@ class Shape:
                                                     for x, y in ring), True) for ring in self.contours)
             object.__setattr__(self, "_paths", cached)
         return cached
+
+    def rings(self):
+        """(points, handles) of each contour of a Path or Compound, in the shape's 0..1 frame."""
+        contours = self.contours if self.kind in MULTI_CONTOUR_KINDS else (self.points,)
+        handles = self.handles or ((),) * sum(map(len, contours))
+        starts = itertools.accumulate(map(len, contours), initial=0)
+        return tuple((ring, handles[start:start + len(ring)]) for ring, start in zip(contours, starts))
 
     def path(self):
         if self.kind in MULTI_CONTOUR_KINDS:
@@ -268,17 +276,17 @@ class Shape:
             if self.kind == "Path":
                 count = len(self.points)
                 flat = _pack(self.points)
-                if self.handles:
-                    # A point without a handle stands for its own handles.
-                    ends = []
-                    for i, p in enumerate(self.points):
-                        entry = self.handles[i]
-                        ends += (entry[0], entry[1]) if entry else (p, p)
-                    handles = _pack(ends)
             else:
                 flat = _pack(tuple(itertools.chain.from_iterable(self.contours)))
                 offsets = _offsets(self.contours)
                 count, rings = len(flat) // 2, len(self.contours)
+            if self.handles:
+                # A point without a handle stands for its own handles.
+                ends = []
+                for points, entries in self.rings():
+                    for p, entry in zip(points, entries):
+                        ends += (entry[0], entry[1]) if entry else (p, p)
+                handles = _pack(ends)
             cached = _FRAME, flat, offsets, handles, count, rings
             object.__setattr__(self, "_input", cached)
         return cached
@@ -294,23 +302,26 @@ class Shape:
         return _FRAME_PARAMS.pack(self.x, self.y, self.width, self.height, self.x + self.width / 2,
                                   self.y + self.height / 2, c * fx, s * fy, s * fx, c * fy), True
 
-    def _call(self, source, out, cap, extent):
+    def _call(self, source, out, cap, extent, starts=None):
         mode, flat, offsets, handles, count, rings = source
         params, turned = self._params()
         return _checked(_native_editor().cutline_editor_outline(
             mode, _address(flat), count, _address(offsets), rings, _address(handles), self.closed,
-            params, turned, _address(out), cap, extent))
+            params, turned, _address(out), cap, extent, _address(starts)))
 
     def _outline(self):
         """The outline from the library, flat: (x, y, x, y, ...) and each ring's first point."""
         source = self._local()
-        _, _, offsets, handles, count, _ = source
+        _, _, offsets, handles, count, rings = source
+        starts = None
         extent = (ctypes.c_double * 4)()
         if handles is not None:
             # A segment gives at most 64 points. Long paths are counted first.
-            count = 1 + 64 * count if count <= 16 else self._call(source, None, 0, extent)
+            count = max(rings, 1) + 64 * count if count <= 16 else self._call(source, None, 0, extent)
+            if offsets is not None:
+                offsets = starts = array.array(_UINT_PTR, offsets)
         out = array.array("d", bytes(16 * count))
-        written = self._call(source, out, count, extent)
+        written = self._call(source, out, count, extent, starts)
         del out[2 * written:]
         return out, offsets if offsets is not None else array.array(_UINT_PTR, (0, written))
 
@@ -772,6 +783,10 @@ def modify_selection(shapes, indices, operation):
         start = indices[0]
         shape = shapes[start]
         replacement = tuple(styled_contours((path,), shape) for path in shape.paths())
+        if shape.handles:
+            from . import path_edit
+            replacement = tuple(path_edit.to_shape(ring, path)
+                                for ring, path in zip(path_edit.nodes(replace(shape, visible=True)).split(), replacement))
     else:
         if len(indices) < 2:
             raise ValueError(f"Select at least two closed objects for {operation.lower()}.")
@@ -1848,6 +1863,8 @@ def project_version(project):
         version = 18
     if project.mirrored:
         version = 19
+    if any(shape.kind == "Compound" and shape.handles for shape in project.shapes):
+        version = 20
     return version
 
 
@@ -2063,19 +2080,6 @@ def compound_shape(rings, *, text=None):
     return Shape("Text" if text else "Compound", x, y, w, h, contours=normalized, text=text)
 
 
-def nearest_vertex(shape, pointer):
-    return min((math.dist(pointer, point), (i, j)) for i, path in enumerate(shape.paths())
-               for j, point in enumerate(path.points))
-
-
-def move_vertex(shape, index, position):
-    contour, vertex = (0, index) if isinstance(index, int) else index
-    paths = list(shape.paths())
-    path = paths[contour]
-    paths[contour] = replace(path, points=path.points[:vertex] + (position,) + path.points[vertex+1:])
-    return styled_contours(paths, shape)
-
-
 def smooth_points(points, *, closed=True, steps=10):
     """A Catmull-Rom curve through every placed point, flattened to a polyline.
 
@@ -2170,7 +2174,7 @@ def load_project(path, legacy_registration=None):
 
 def project_from_document(document, legacy_registration=None):
     """A project from its saved JSON, every field checked (a .2mf carries one)."""
-    if not isinstance(document, dict) or document.get("version") not in range(1, 20):
+    if not isinstance(document, dict) or document.get("version") not in range(1, 21):
         raise ValueError("Unsupported template project version.")
     page = document.get("page_mm")
     if not isinstance(page, list) or len(page) != 2 or not all(_number(v, 1) for v in page):
@@ -2262,7 +2266,7 @@ def project_from_document(document, legacy_registration=None):
                 valid = valid and (not shape.handles or (handles is not None and document["version"] >= 6))
                 shape = replace(shape, points=points, handles=handles or ())
             else:
-                valid = (valid and not shape.points and not shape.handles and
+                valid = (valid and not shape.points and (not shape.handles or shape.kind == "Compound") and
                          (shape.kind == "Line" or min(shape.width, shape.height) >= 0.1))
                 shape = replace(shape, points=())
             if shape.kind in MULTI_CONTOUR_KINDS:
@@ -2280,6 +2284,10 @@ def project_from_document(document, legacy_registration=None):
                              (not spec.runs or document["version"] >= 18))
                 else:
                     spec = None
+                if shape.handles:
+                    handles = _valid_handles(shape.handles, sum(map(len, rings)))
+                    valid = valid and handles is not None and document["version"] >= 20
+                    shape = replace(shape, handles=handles or ())
                 valid = valid and (valid_text(spec) if spec else shape.text is None)
                 shape = replace(shape, contours=rings, text=spec)
             else:

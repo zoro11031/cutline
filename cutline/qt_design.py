@@ -972,10 +972,8 @@ class Canvas(SheetView):
             painter.setPen(pen("#d0202e", 2.4 / scale))
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.drawPath(outline)
-        count = len(nodes.points)
-        near = set() if chosen is None else {chosen, (chosen - 1) % count, (chosen + 1) % count}
         accent = accent_color(self.palette()).name()
-        for i in near:
+        for i in path_edit.adjacent_points(nodes, chosen):
             if not nodes.handles or not nodes.handles[i]:
                 continue
             p = nodes.points[i]
@@ -1157,13 +1155,6 @@ class Canvas(SheetView):
                 draw_contours(scene, shape.paths(), line, fill)
         for shape in editor.preview():
             draw_contours(scene, model.preview_paths(shape), pen(PREVIEW_COLOR, self.px(1.5), dashed=True))
-        if point_edit and len(selection) == 1:
-            shape = project.shapes[selection[0]]
-            if shape.kind in model.POINT_EDIT_KINDS and not path_edit.editable(shape) and model.shown(project, shape):
-                dot = min(2.5, self.px(4))
-                for path in shape.paths():
-                    for x, y in path.points:
-                        scene.addEllipse(x - dot / 2, y - dot / 2, dot, dot, pen("#2264aa"), QBrush(Qt.GlobalColor.white))
         if self.polygon:
             tool = editor.tool.currentData()
             preview = (self.preview_nodes() if tool == "Curve" else
@@ -1271,8 +1262,7 @@ class Canvas(SheetView):
         index = self.shape_at(position)
         if index is not None:
             self.last_selected = index
-        if index is not None and (group or shapes[index].kind in model.POINT_EDIT_KINDS
-                                  or path_edit.editable(shapes[index])):
+        if index is not None and (group or path_edit.editable(shapes[index])):
             members = set(model.group_members(shapes, index)) if group else {index}
             selected = set(self.design.selection())
             if shift:
@@ -1475,15 +1465,6 @@ class Canvas(SheetView):
                 self.edit = "node"
                 self.active = (index,)
                 return
-        selected = editor.selection()
-        if len(selected) == 1 and not found:
-            shape = editor.project.shapes[selected[0]]
-            if shape.kind in model.POINT_EDIT_KINDS and model.shown(editor.project, shape):
-                distance, vertex = model.nearest_vertex(shape, position)
-                if distance <= self.px(7):
-                    self.active = (selected[0], vertex)
-                    self.edit = "point"
-                    return
         self.node_point = None
         self.select_at(self.start, group=False)
         self.start = None
@@ -1634,14 +1615,6 @@ class Canvas(SheetView):
                 self.draft = self.replaced(index, path_edit.to_shape(moved, base[index]), base)
             except ValueError:
                 self.draft = None
-        elif self.edit == "point":
-            index, vertex = self.active
-            try:
-                shape = model.move_vertex(base[index], vertex, self.point(point))
-            except ValueError:
-                self.draft = None
-            else:
-                self.draft = self.replaced(index, shape, base)
         elif self.edit == "draw":
             try:
                 shape = self.shape_between(self.point(self.start), self.point(point), shift=snap, alt=alt)
@@ -1808,7 +1781,7 @@ class Canvas(SheetView):
                 self.cancel()
                 editor.select((index,))
                 editor.begin_text(index=index)
-            elif shape is not None and (path_edit.editable(shape) or shape.kind in model.POINT_EDIT_KINDS):
+            elif shape is not None and path_edit.editable(shape):
                 self.cancel()
                 editor.select((index,))
                 editor.tool.setCurrentText("Point Edit")

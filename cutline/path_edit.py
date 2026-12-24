@@ -11,6 +11,7 @@ curves for everything downstream.
 from __future__ import annotations
 
 import array
+import bisect
 import ctypes
 import dataclasses
 import itertools
@@ -21,7 +22,7 @@ from . import _native
 from . import editor_model as model
 
 KAPPA = 0.5522847498  # handle length for a quarter circle, as a fraction of the radius
-EDITABLE_KINDS = ("Path", "Line", "Rectangle", "Rounded rectangle", "Ellipse")
+EDITABLE_KINDS = ("Path", "Compound", "Line", "Rectangle", "Rounded rectangle", "Ellipse")
 
 _bound_lib = None
 
@@ -115,6 +116,28 @@ class Nodes:
     points: tuple
     handles: tuple      # per point: () or (in handle, out handle, smooth), page coordinates
     closed: bool
+    starts: tuple = ()  # a compound path: the index of each contour's first point; () for a single outline
+
+    def contour(self, i):
+        """(first, end) of the points in the same contour as point i."""
+        if not self.starts:
+            return 0, len(self.points)
+        k = bisect.bisect_right(self.starts, i)
+        return self.starts[k - 1], self.starts[k] if k < len(self.starts) else len(self.points)
+
+    def neighbor(self, i, step):
+        """The point before (-1) or after (1) point i on its contour, or None past an open end."""
+        first, end = self.contour(i)
+        if not self.closed and not first <= i + step < end:
+            return None
+        return first + (i - first + step) % (end - first)
+
+    def split(self):
+        """Each contour as nodes of its own."""
+        if not self.starts:
+            return (self,)
+        return tuple(_with(self, self.points[a:b], self.handles[a:b], starts=())
+                     for a, b in (self.contour(start) for start in self.starts))
 
     def handle(self, i):
         """(in, out, smooth) for point i, a plain corner giving its own position twice."""
@@ -127,16 +150,17 @@ class Nodes:
 
     def curve(self, i):
         """The cubic from point i to the next: (a, c1, c2, b)."""
-        j = (i + 1) % len(self.points)
+        j = self.neighbor(i, 1)
         return self.points[i], self.handle(i)[1], self.handle(j)[0], self.points[j]
 
 
-def _with(nodes, points=None, handles=None, closed=None):
+def _with(nodes, points=None, handles=None, closed=None, starts=None):
     points = nodes.points if points is None else tuple(points)
     handles = nodes.handles if handles is None else tuple(handles)
     if handles and all(not h or (h[0] == p and h[1] == p and not h[2]) for h, p in zip(handles, points)):
         handles = ()
-    return Nodes(points, handles, nodes.closed if closed is None else closed)
+    return Nodes(points, handles, nodes.closed if closed is None else closed,
+                 nodes.starts if starts is None else tuple(starts))
 
 
 def _full(nodes):
@@ -154,8 +178,12 @@ def nodes(shape) -> Nodes:
     if not editable(shape):
         raise ValueError("Release or convert this object to a path before editing its points.")
     x, y, w, h = shape.x, shape.y, shape.width, shape.height
-    if shape.kind == "Path":
-        points = [(x + px * w, y + py * h) for px, py in shape.points]
+    starts = ()
+    if shape.kind in ("Path", "Compound"):
+        contours = shape.contours if shape.kind == "Compound" else (shape.points,)
+        if shape.kind == "Compound":
+            starts = tuple(itertools.accumulate(map(len, contours[:-1]), initial=0))
+        points = [(x + px * w, y + py * h) for ring in contours for px, py in ring]
         handles = [((x + e[0][0] * w, y + e[0][1] * h), (x + e[1][0] * w, y + e[1][1] * h), e[2]) if e else ()
                    for e in shape.handles] if shape.handles else []
         closed = shape.closed
@@ -182,19 +210,23 @@ def nodes(shape) -> Nodes:
         closed = True
     flat = list(points) + [p for entry in handles if entry for p in entry[:2]]
     moved = list(shape._cut_path(flat, False).points)
-    placed, rest = moved[:len(points)], moved[len(points):]
+    placed, rest = moved[:len(points)], iter(moved[len(points):])
     out = []
     for entry in handles:
         if entry:
-            out.append((rest.pop(0), rest.pop(0), entry[2]))
+            out.append((next(rest), next(rest), entry[2]))
         else:
             out.append(())
-    return _with(Nodes(tuple(placed), tuple(out), closed))
+    return _with(Nodes(tuple(placed), tuple(out), closed, starts))
 
 
 def to_shape(nodes, original) -> model.Shape:
-    """Nodes as a Path, keeping the original's style, action, group and holder."""
-    if len(set(nodes.points)) < (3 if nodes.closed else 2):
+    """Nodes as a Path, or a Compound when they have contours, keeping the original's
+    style, action, group and holder."""
+    if nodes.starts:
+        if any(len(set(nodes.points[slice(*nodes.contour(start))])) < 3 for start in nodes.starts):
+            raise ValueError("Each contour of a compound path needs at least three points.")
+    elif len(set(nodes.points)) < (3 if nodes.closed else 2):
         raise ValueError("A path needs at least two points, or three when closed.")
     every = list(nodes.points) + [p for entry in nodes.handles if entry for p in entry[:2]]
     xs, ys = [p[0] for p in every], [p[1] for p in every]
@@ -202,11 +234,15 @@ def to_shape(nodes, original) -> model.Shape:
     w, h = max(xs) - x, max(ys) - y
     if not all(model._number(v) for v in (x, y, w, h)):
         raise ValueError("The points are outside the design workspace's editable range.")
+    if nodes.starts and min(w, h) < 0.1:
+        raise ValueError("A compound path cannot be smaller than 0.1 mm.")
     norm = lambda p: ((p[0] - x) / (w or 1), (p[1] - y) / (h or 1))  # noqa: E731
     handles = tuple((norm(e[0]), norm(e[1]), e[2]) if e else () for e in nodes.handles)
-    return replace(original, kind="Path", x=x, y=y, width=w, height=h, rotation=0, flip_x=False, flip_y=False,
-                   points=tuple(norm(p) for p in nodes.points), handles=handles, closed=nodes.closed,
-                   radius=model.Shape.radius, contours=(), text=None, sticker=None)
+    points = tuple(norm(p) for p in nodes.points)
+    contours = tuple(points[slice(*nodes.contour(start))] for start in nodes.starts)
+    return replace(original, kind="Compound" if contours else "Path", x=x, y=y, width=w, height=h, rotation=0,
+                   flip_x=False, flip_y=False, points=() if contours else points, handles=handles,
+                   closed=nodes.closed, radius=model.Shape.radius, contours=contours, text=None, sticker=None)
 
 
 def from_clicks(points, *, closed, smooth=True) -> Nodes:
@@ -286,6 +322,9 @@ def _point_on(curve, t):
 
 def nearest_segment(nodes, position):
     """(distance, segment, t) of the outline point closest to `position`."""
+    if nodes.starts:
+        found = zip(nodes.starts, (nearest_segment(part, position) for part in nodes.split()))
+        return min(((distance, start + i, t) for start, (distance, i, t) in found), key=lambda item: item[0])
     count = len(nodes.points)
     lib = _native_path_edit()
     pts_buf = _pack_points(nodes.points)
@@ -310,7 +349,7 @@ def insert_point(nodes, position, tolerance):
     if distance > tolerance or t <= 1e-6 or t >= 1 - 1e-6:
         raise ValueError("Click on the outline, between two points, to add a point.")
     a, c1, c2, b = nodes.curve(i)
-    j = (i + 1) % len(nodes.points)
+    j = nodes.neighbor(i, 1)
     lib = _native_path_edit()
     split = (ctypes.c_double * 12)()
     ok = lib.cutline_path_edit_split_cubic(
@@ -334,21 +373,26 @@ def insert_point(nodes, position, tolerance):
     points = list(nodes.points)
     points.insert(i + 1, new)
     handles.insert(i + 1, entry)
-    return _with(nodes, points, handles), i + 1
+    return _with(nodes, points, handles, starts=(s + (s > i) for s in nodes.starts)), i + 1
 
 
 def delete_point(nodes, i):
     minimum = 3 if nodes.closed else 2
-    if len(nodes.points) <= minimum:
+    first, end = nodes.contour(i)
+    if len(nodes.starts) > 1 and end - first <= minimum:
+        raise ValueError("Each contour needs at least three points. To delete this one, use Release Compound Path first.")
+    if end - first <= minimum:
         raise ValueError("A path needs at least two points, or three when closed. Delete the object instead.")
     points, handles = list(nodes.points), _full(nodes)
     del points[i], handles[i]
-    return _with(nodes, points, handles)
+    return _with(nodes, points, handles, starts=(s - (s > i) for s in nodes.starts))
 
 
 def break_path(nodes, i):
     """Studio's Break Path: a closed path opens at point i; an open path splits
     in two there. Returns a tuple of node sets."""
+    if len(nodes.starts) > 1:
+        raise ValueError("The contours of a compound path stay closed. Use Release Compound Path before Break Path.")
     points, handles = list(nodes.points), _full(nodes)
     p, (a, b, _smooth) = points[i], handles[i]
     if nodes.closed:
@@ -356,7 +400,7 @@ def break_path(nodes, i):
         new_points = [points[k] for k in order] + [p]
         new_handles = [handles[k] for k in order] + [(a, p, False)]
         new_handles[0] = (p, b, False)
-        return (_with(nodes, new_points, new_handles, closed=False),)
+        return (_with(nodes, new_points, new_handles, closed=False, starts=()),)
     if i in (0, len(points) - 1):
         raise ValueError("This is already an end of the path. Choose a point between the ends.")
     first = _with(nodes, points[:i + 1], handles[:i] + [(a, p, False)], closed=False)
@@ -381,7 +425,7 @@ def make_curve(nodes, i):
     a, c1, c2, b = nodes.curve(i)
     if c1 != a or c2 != b:
         return nodes  # already a curve: Make Curve leaves its shape alone
-    j = (i + 1) % len(nodes.points)
+    j = nodes.neighbor(i, 1)
     handles = _full(nodes)
     third = ((b[0] - a[0]) / 3, (b[1] - a[1]) / 3)
     handles[i] = (handles[i][0], (a[0] + third[0], a[1] + third[1]), handles[i][2])
@@ -393,7 +437,7 @@ def make_flat(nodes, i):
     """Studio's Make Flat: the segment after point i becomes a straight line."""
     if i not in nodes.segments():
         raise ValueError("Choose a point that starts a segment.")
-    j = (i + 1) % len(nodes.points)
+    j = nodes.neighbor(i, 1)
     handles = _full(nodes)
     handles[i] = (handles[i][0], nodes.points[i], False)
     handles[j] = (nodes.points[j], handles[j][1], False)
@@ -404,10 +448,8 @@ def smooth(nodes, i):
     """Studio's Smooth: the handles line up through the point."""
     p = nodes.points[i]
     a, b, _ = nodes.handle(i)
-    count = len(nodes.points)
     if a == p and b == p:
-        before = nodes.points[(i - 1) % count] if nodes.closed or i > 0 else p
-        after = nodes.points[(i + 1) % count] if nodes.closed or i < count - 1 else p
+        before, after = (p if j is None else nodes.points[j] for j in (nodes.neighbor(i, -1), nodes.neighbor(i, 1)))
         dx, dy = (after[0] - before[0]) / 6, (after[1] - before[1]) / 6
         if not dx and not dy:
             raise ValueError("This point has no neighbors to smooth between.")
@@ -441,22 +483,24 @@ _POINT_OPERATIONS = {
 POINT_ACTIONS = (*_POINT_OPERATIONS, "Simplify")
 
 
+def after_delete(outline, index):
+    """The point to select once point `index` is deleted: the one before it on its contour."""
+    return max(outline.contour(index)[0], index - 1)
+
+
 def edit_point(shape, outline, index, action):
     """Apply a toolbar command and return the replacement shapes and active point."""
     result = _POINT_OPERATIONS[action](outline, index)
     if action == "Break Path":
         return tuple(to_shape(part, shape) for part in result), 0
-    selected = max(0, index - 1) if action == "Delete Point" else index
+    selected = after_delete(outline, index) if action == "Delete Point" else index
     return (to_shape(result, shape),), selected
 
 
 def adjacent_points(outline, index):
     if index is None:
         return ()
-    count = len(outline.points)
-    if outline.closed:
-        return ((index - 1) % count, index, (index + 1) % count)
-    return range(max(0, index - 1), min(count, index + 2))
+    return tuple(i for i in (outline.neighbor(index, -1), index, outline.neighbor(index, 1)) if i is not None)
 
 
 def nearest_node(nodes, position, *, handle_indices=None):
@@ -547,8 +591,8 @@ def stretch_selection(shapes, indices, anchor, axis, factor):
             n = nodes(shape)
             scale = lambda p: tuple(anchor[k] + (p[k] - anchor[k]) * factor if k == axis else p[k]  # noqa: E731
                                     for k in (0, 1))
-            n = Nodes(tuple(scale(p) for p in n.points),
-                      tuple((scale(e[0]), scale(e[1]), e[2]) if e else () for e in n.handles), n.closed)
+            n = replace(n, points=tuple(scale(p) for p in n.points),
+                        handles=tuple((scale(e[0]), scale(e[1]), e[2]) if e else () for e in n.handles))
             stretched = to_shape(n, shape)
         else:
             raise ValueError("Rotate this object square to the page before stretching it, or scale it from a corner.")

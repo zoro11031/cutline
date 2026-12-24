@@ -60,7 +60,6 @@ class Drag:
     scale: float
     indices: tuple[int, ...] = ()
     points: list | None = None
-    vertex: tuple[int, int] | None = None
     node: tuple[path_edit.Nodes, str, int, int | None] | None = None
     start_pan: tuple[float, float] | None = None
     rotation: RotationHandle | None = None
@@ -4438,7 +4437,7 @@ class DesignWorkspace:
                         self.cancel_drag()
                         self.set_selection((index,))
                         self.text_dialog()
-                    elif path_edit.editable(shape) or shape.kind in editor_model.POINT_EDIT_KINDS:
+                    elif path_edit.editable(shape):
                         self.cancel_drag()
                         self.set_selection((index,))
                         self.tool.set_selected(self.tools.index('Point Edit'))
@@ -4656,16 +4655,10 @@ class DesignWorkspace:
                     self.drag = Drag('node', x, y, scale, indices, node=(added, 'point', point, None))
                     self.canvas.queue_draw()
                     return
-            elif editor_model.shown(self.project, shape) and shape.kind in editor_model.POINT_EDIT_KINDS:
-                distance, vertex = editor_model.nearest_vertex(shape, position)
-                if distance <= 7 / scale:
-                    self.drag = Drag('point', x, y, scale, indices, vertex=vertex)
-                    return
         self.selected_node = None
         for index in reversed(range(len(self.project.shapes))):
             shape = self.project.shapes[index]
-            editable = path_edit.editable(shape) or shape.kind in editor_model.POINT_EDIT_KINDS
-            if editor_model.shown(self.project, shape) and editable and editor_model.hit(shape, position, 5 / scale):
+            if editor_model.shown(self.project, shape) and path_edit.editable(shape) and editor_model.hit(shape, position, 5 / scale):
                 self.set_selection((index,))
                 break
         self.refresh_tool_hint()
@@ -4783,19 +4776,6 @@ class DesignWorkspace:
                     self.show_message(str(error), level='warning')
             else:
                 self.draft = replace(base, shapes=base.shapes[:index] + (edited,) + base.shapes[index + 1:])
-        elif drag.mode == 'point':
-            index = drag.indices[0]
-            shape = base.shapes[index]
-            contour, vertex = drag.vertex
-            px, py = shape.paths()[contour].points[vertex]
-            position = self.grid_point(px + dx / drag.scale, py + dy / drag.scale)
-            try:
-                edited = editor_model.move_vertex(shape, drag.vertex, position)
-            except ValueError:
-                self.draft = None
-            else:
-                shapes = base.shapes[:index] + (edited,) + base.shapes[index+1:]
-                self.draft = replace(base, shapes=shapes)
         elif drag.mode == 'rotate':
             state = gesture.get_current_event_state() if gesture is not None else Gdk.ModifierType(0)
             snap = bool(state & Gdk.ModifierType.SHIFT_MASK)
@@ -5080,9 +5060,8 @@ class DesignWorkspace:
                 return True
             try:
                 if delete:
-                    outline = path_edit.delete_point(outline, current)
-                    edited = path_edit.to_shape(outline, shape)
-                    current = max(0, current - 1)
+                    edited = path_edit.to_shape(path_edit.delete_point(outline, current), shape)
+                    current = path_edit.after_delete(outline, current)
                 else:
                     dx, dy = arrows[key]
                     step = self.grid_spacing.get_value() if self.snap.get_active() else 1

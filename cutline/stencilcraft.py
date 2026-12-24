@@ -1531,6 +1531,25 @@ def _segments(steps, place):
     return out + ["ClosePath"]
 
 
+def _curved(shape, points, handles, place):
+    """One contour of a Path or Compound as path elements."""
+    frame = lambda p: (shape.x + p[0] * shape.width, shape.y + p[1] * shape.height)  # noqa: E731
+    anchors = [frame(p) for p in points]
+    out = [{"MoveTo": _pt(place(anchors[0]))}]
+    count = len(anchors)
+    for i in range(count if shape.closed else count - 1):
+        j = (i + 1) % count
+        first, second = handles[i], handles[j]
+        c1 = frame(first[1]) if first else anchors[i]
+        c2 = frame(second[0]) if second else anchors[j]
+        if c1 == anchors[i] and c2 == anchors[j]:
+            if j != 0:
+                out.append({"LineTo": _pt(place(anchors[j]))})
+        else:
+            out.append({"CurveTo": [_pt(place(c1)), _pt(place(c2)), _pt(place(anchors[j]))]})
+    return out + (["ClosePath"] if shape.closed else [])
+
+
 def shape_path(shape):
     """A Cutline object's outline as StencilCraft path elements: curves stay curves.
     Ellipses become four cubic arcs (within 0.03 % of the radius)."""
@@ -1552,23 +1571,8 @@ def shape_path(shape):
                           ("C", (cx + kx, cy - ry), (cx + rx, cy - ky), (cx + rx, cy))], place)
     if shape.kind == "Line":
         return _polyline(((x, y), (x + w, y + h)), False, place)
-    if shape.kind == "Path":
-        frame = lambda p: (x + p[0] * w, y + p[1] * h)  # noqa: E731
-        anchors = [frame(p) for p in shape.points]
-        handles = shape.handles or ((),) * len(anchors)
-        out = [{"MoveTo": _pt(place(anchors[0]))}]
-        count = len(anchors)
-        for i in range(count if shape.closed else count - 1):
-            j = (i + 1) % count
-            first, second = handles[i], handles[j]
-            c1 = frame(first[1]) if first else anchors[i]
-            c2 = frame(second[0]) if second else anchors[j]
-            if c1 == anchors[i] and c2 == anchors[j]:
-                if j != 0:
-                    out.append({"LineTo": _pt(place(anchors[j]))})
-            else:
-                out.append({"CurveTo": [_pt(place(c1)), _pt(place(c2)), _pt(place(anchors[j]))]})
-        return out + (["ClosePath"] if shape.closed else [])
+    if shape.kind == "Path" or shape.handles:
+        return [element for points, handles in shape.rings() for element in _curved(shape, points, handles, place)]
     out = []
     for path in shape.paths():          # compound paths, text outlines, traced stickers: page polylines
         out += _polyline(path.points, path.closed, lambda p: (float(p[0]), float(p[1])))
