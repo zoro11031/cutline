@@ -29,6 +29,10 @@ ACTIONS = ("Cut", "Score", "None")
 # Every style but Solid cuts as a perforation (perforation.PATTERNS), as in Studio.
 LINE_STYLES = {"solid": "Solid", "dotted": "Dashed 1 mm", "dashed": "Dashed 2.5 mm", "dashed-5": "Dashed 5 mm",
                "dashed-3-1": "Dashed 3 mm, 1 mm gap", "dash-dot": "Dash Dot"}
+# Studio's Corner Style and End Cap Style. They change how a line looks and prints, never how it cuts.
+LINE_CORNERS = {"corner": "Corner", "round": "Rounded"}
+LINE_CAPS = {"flat": "Flat", "square": "Square", "round": "Rounded"}
+PRINTED_LINE_MM = 0.35   # the width a hairline takes when its line is set to print: 1 point
 ALL_ACTIONS = "All actions"
 ALIGNMENTS = ("Align Left", "Center Horizontally", "Align Right",
               "Align Top", "Center Vertically", "Align Bottom",
@@ -186,6 +190,9 @@ class Shape:
     holder: int | None = None
     line_style: str = "solid"
     line_width_mm: float = 0.0
+    line_corner: str = "corner"
+    line_cap: str = "flat"
+    print_line: bool = False   # Studio's Print Lines: the line prints on the Print & Cut sheet
     contours: tuple[tuple[tuple[float, float], ...], ...] = ()
     text: TextSpec | None = None
     sticker: Sticker | None = None
@@ -839,6 +846,19 @@ def _split_operation(shapes, indices, operation, selected):
     return remaining[:start] + tuple(replacement) + remaining[start:], range(start, start + len(replacement))
 
 
+def set_print_line(shapes, indices, value):
+    """The shapes with Print line on or off. A hairline has no width to print, so it gets one."""
+    return tuple(shape if i not in indices else replace(
+        shape, print_line=value, line_width_mm=(shape.line_width_mm or PRINTED_LINE_MM) if value else shape.line_width_mm)
+        for i, shape in enumerate(shapes))
+
+
+def line_look(shape):
+    """Everything about how a shape's line looks, for replace() on another shape."""
+    return {name: getattr(shape, name) for name in
+            ("line_style", "line_width_mm", "line_corner", "line_cap", "print_line")}
+
+
 def detach_lines(shapes, indices):
     """Studio's Detach Lines: a filled shape becomes its fill (printed, not cut)
     and its outline (cut), as two objects. A sketch fill becomes an object of its
@@ -851,7 +871,8 @@ def detach_lines(shapes, indices):
     for index, shape in enumerate(shapes):
         if index in filled:
             if shape.fill:
-                out.append(replace(shape, stroke="", line_width_mm=0.0, action="None", group=None, sketch=()))
+                out.append(replace(shape, stroke="", line_width_mm=0.0, print_line=False, action="None",
+                                   group=None, sketch=()))
             if shape.sketch:
                 made.append(len(out))
                 out.append(replace(shape, fill="", gradient=(), pattern=(), shadow=(), group=None,
@@ -1865,6 +1886,8 @@ def project_version(project):
         version = 19
     if any(shape.kind == "Compound" and shape.handles for shape in project.shapes):
         version = 20
+    if any(shape.line_corner != "corner" or shape.line_cap != "flat" or shape.print_line for shape in project.shapes):
+        version = 21
     return version
 
 
@@ -1910,6 +1933,7 @@ def project_document(project):
     for shape in project.shapes:
         fields = asdict(shape)
         for name, default in (("holder", None), ("line_style", "solid"), ("line_width_mm", 0.0),
+                              ("line_corner", "corner"), ("line_cap", "flat"), ("print_line", False),
                               ("text", None), ("contours", ()), ("sticker", None), ("layer", ""),
                               ("handles", ()), ("name", ""), ("locked", False), ("shadow", ()),
                               ("gradient", ()), ("pattern", ()), ("sketch", ()), ("extra", "")):
@@ -2063,8 +2087,7 @@ def styled_contours(paths, original, *, compound=False):
         converted = compound_shape(tuple(path.points for path in paths))
     return replace(converted, stroke=original.stroke, fill=original.fill, visible=original.visible,
                    action=original.action, group=original.group, holder=original.holder,
-                   line_style=original.line_style, line_width_mm=original.line_width_mm,
-                   layer=original.layer, name=original.name, locked=original.locked,
+                   **line_look(original), layer=original.layer, name=original.name, locked=original.locked,
                    sketch=original.sketch)
 
 
@@ -2174,7 +2197,7 @@ def load_project(path, legacy_registration=None):
 
 def project_from_document(document, legacy_registration=None):
     """A project from its saved JSON, every field checked (a .2mf carries one)."""
-    if not isinstance(document, dict) or document.get("version") not in range(1, 21):
+    if not isinstance(document, dict) or document.get("version") not in range(1, 22):
         raise ValueError("Unsupported template project version.")
     page = document.get("page_mm")
     if not isinstance(page, list) or len(page) != 2 or not all(_number(v, 1) for v in page):
@@ -2225,7 +2248,8 @@ def project_from_document(document, legacy_registration=None):
             required = fields if legacy else fields - {"stroke", "fill", "group", "holder", "line_style",
                                                         "line_width_mm", "contours", "text", "sticker", "layer",
                                                         "handles", "name", "locked", "shadow", "gradient",
-                                                        "pattern", "sketch", "extra"}
+                                                        "pattern", "sketch", "extra", "line_corner",
+                                                        "line_cap", "print_line"}
             if not isinstance(item, dict) or not required <= item.keys() <= fields:
                 raise TypeError("incomplete shape")
             shape = Shape(**item)
@@ -2240,6 +2264,9 @@ def project_from_document(document, legacy_registration=None):
                      _number(shape.rotation, -360, 360) and shape.action in ACTIONS and
                      (shape.holder is None or (type(shape.holder) is int and shape.holder in (1, 2))) and
                      shape.line_style in LINE_STYLES and _number(shape.line_width_mm, 0, 5) and
+                     shape.line_corner in LINE_CORNERS and shape.line_cap in LINE_CAPS and
+                     type(shape.print_line) is bool and
+                     (document["version"] >= 21 or not {"line_corner", "line_cap", "print_line"} & item.keys()) and
                      (shape.group is None or (type(shape.group) is int and shape.group > 0)) and
                      isinstance(shape.layer, str) and len(shape.layer) <= 100 and "\0" not in shape.layer and
                      (not shape.layer or document["version"] >= 4) and

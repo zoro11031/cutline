@@ -6108,6 +6108,28 @@ class TestQtDesignEditor(unittest.TestCase):
             design.undo()
         self.assertEqual([len(ring) for ring in design.project.shapes[0].contours], [4, 5])
 
+    def test_line_corners_ends_and_print_line_follow_the_selection(self):
+        shapes = (editor_model.Shape("Line", 40, 60, 60, 0), editor_model.Shape("Rectangle", 40, 90, 60, 40, line_width_mm=2))
+        design = self.editor(editor_model.Project(279.4, 215.9, shapes))
+        design.show()
+        design.select((0,))
+        self.assertFalse(design.print_line.isChecked())
+        design.line_cap.setCurrentIndex(design.line_cap.findData("round"))
+        design.line_corner.setCurrentIndex(design.line_corner.findData("round"))
+        design.print_line.click()
+        line = design.project.shapes[0]
+        self.assertEqual((line.line_cap, line.line_corner, line.print_line, line.line_width_mm),
+                         ("round", "round", True, editor_model.PRINTED_LINE_MM))
+        self.assertEqual(design.project.shapes[1], shapes[1])
+        self.assertAlmostEqual(design.line_width.value(), editor_model.PRINTED_LINE_MM)
+        self.assertTrue(design.review_button.isVisibleTo(design), "a printed line makes a Print & Cut design")
+        design.select((0, 1))
+        self.assertEqual((design.line_cap.currentIndex(), design.print_line.isChecked()), (-1, False))
+        design.select((1,))
+        design.transfer_properties(0)
+        self.assertEqual(editor_model.line_look(design.project.shapes[1]), editor_model.line_look(line))
+        self.assertFalse(design.canvas.grab().isNull())
+
     def test_drawing_tools_and_their_modifier_keys(self):
         design = self.editor()
         design.resize(900, 640)

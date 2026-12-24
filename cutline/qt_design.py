@@ -26,7 +26,7 @@ from .design_tools import (ALIGNMENT_ROWS, CLICK_PATH_TOOLS, COMMAND_ICONS, DRAW
                            UNSENT_OUTLINE_COLOR, IMAGE_EFFECTS, TRANSFORM_FIELDS, TRANSFORM_ICONS, TURN_RIGHT, WORKSPACE_KEYS, WORKSPACE_TOOLS, contextual_hint,
                            grid_lines, guide_at, place_guide, radius_at, radius_handle, rotation_handle, ruler_scale,
                            scale_from_corner, segment_measurement, stretch_factor)
-from .qt_canvas import (SheetView, ZoomControls, draw_contours, draw_feed_arrow, draw_guides, draw_marks, draw_paper,
+from .qt_canvas import (SheetView, ZoomControls, draw_contours, draw_feed_arrow, draw_guides, draw_marks, draw_paper, shape_pen,
                         draw_path, pen, rect)
 from . import qt_emboss
 from . import open_designs, qt_regmarks, qt_rhinestone, qt_stencilcraft, sketch, stipple
@@ -1131,9 +1131,10 @@ class Canvas(SheetView):
                                                          x, y))
             selected = index in selection and not (point_edit and path_edit.editable(shape))
             color = (colors[index] if selected
+                     else sticker_print.line_color(shape) if sticker_print.prints_line(shape)
                      else shape.stroke or {1: "#b2323a", 2: "#244b9a"}.get(shape.holder, "#313945"))
             fill = fill_brush(shape) if shape.closed and (shape.fill or shape.pattern) else Qt.BrushStyle.NoBrush
-            line = pen(color, shape.line_width_mm, dashed=shape.action == "Score")
+            line = shape_pen(shape, color, dashed=shape.action == "Score" and not sticker_print.prints_line(shape))
             if shape.sketch:
                 try:
                     sketched = model.sketch_lines(shape, wait=self.edit is None)
@@ -1150,7 +1151,7 @@ class Canvas(SheetView):
                 # Draw the dashes that are cut, not a screen dash pattern.
                 if fill != Qt.BrushStyle.NoBrush:
                     draw_contours(scene, shape.paths(), QPen(Qt.PenStyle.NoPen), fill)
-                draw_contours(scene, model.drawn_paths(shape), pen(color, shape.line_width_mm))
+                draw_contours(scene, model.drawn_paths(shape), shape_pen(shape, color))
             else:
                 draw_contours(scene, shape.paths(), line, fill)
         for shape in editor.preview():
@@ -1216,7 +1217,7 @@ class Canvas(SheetView):
             item = scene.addPixmap(pixmap)
             item.setTransform(QTransform((rx - x) / pixmap.width(), (ry - y) / pixmap.width(),
                                          (bx - x) / pixmap.height(), (by - y) / pixmap.height(), x + dx, y + dy))
-        elif sticker_print.prints(shape):
+        elif sticker_print.prints_fill(shape):
             outline = QPainterPath()
             outline.setFillRule(Qt.FillRule.OddEvenFill)
             for path in shape.paths():
@@ -3156,6 +3157,13 @@ class Design(QWidget):
                                       lambda: self.change_selected(line_width_mm=self.line_width.value()))
         self.line_style.setToolTip("Dashed styles cut as separate dashes.")
         self.line_width.setSpecialValueText("Hairline")
+        self.line_corner = line.choice("Corners", model.LINE_CORNERS,
+                                       changed=lambda: self.change_selected(line_corner=self.line_corner.currentData()))
+        self.line_cap = line.choice("Ends", model.LINE_CAPS,
+                                    changed=lambda: self.change_selected(line_cap=self.line_cap.currentData()))
+        self.print_line = line.check("Print line", changed=self.change_print_line)
+        for name in ("line_corner", "line_cap", "print_line"):
+            getattr(self, name).setToolTip(DESIGN_HELP[name])
         fill = panel.form("Fill")
         self.fill_form = fill
         self.fill_color = self.color_field(fill, "Fill color", "fill")
@@ -3200,6 +3208,15 @@ class Design(QWidget):
             lambda: self.canvas.sample_color(self.shadow_color.choose))
         shadow.addRow("Color", self.shadow_color)
         self.shadow_opacity = shadow.number("Opacity (%)", 50, 1, 100, 5, 0, self.change_shadow)
+
+    def change_print_line(self):
+        selection = self.selection()
+        if self.loading or not selection:
+            return
+        if self.refuse_locked(selection):
+            self.refresh_selection()
+            return
+        self.commit_shapes(model.set_print_line(self.project.shapes, selection, self.print_line.isChecked()), selection)
 
     def change_fill_kind(self):
         if self.loading:
@@ -5222,7 +5239,8 @@ class Design(QWidget):
             body.setVisible(image)
         if self.canvas.rotation_center and not indices:
             self.center_check.setChecked(False)
-        for widget in (self.action, self.line_color, self.line_style, self.line_width, self.fill_color):
+        for widget in (self.action, self.line_color, self.line_style, self.line_width, self.line_corner, self.line_cap,
+                       self.print_line, self.fill_color):
             widget.setEnabled(bool(indices))
 
         area = model.bounds(shapes[i] for i in indices) if len(indices) > 1 else None
@@ -5266,8 +5284,10 @@ class Design(QWidget):
         set_choices(self.object_layer, {layer.name: layer.name for layer in layers})
         self.object_layer.setCurrentIndex(self.object_layer.findData(next(iter(on))) if len(on) == 1 else -1)
         self.object_layer.setEnabled(bool(indices))
-        styles = {shapes[i].line_style for i in indices}
-        self.line_style.setCurrentIndex(self.line_style.findData(styles.pop()) if len(styles) == 1 else -1)
+        for name in ("line_style", "line_corner", "line_cap"):
+            field, values = getattr(self, name), {getattr(shapes[i], name) for i in indices}
+            field.setCurrentIndex(field.findData(values.pop()) if len(values) == 1 else -1)
+        self.print_line.setChecked(bool(indices) and all(shapes[i].print_line for i in indices))
         self.line_width.setValue(shape.line_width_mm if shape else 0)
         kind = "pattern" if shape and shape.pattern else "gradient" if shape and shape.gradient else "color"
         self.fill_kind.setCurrentIndex(self.fill_kind.findData(kind))
@@ -5701,8 +5721,8 @@ class Design(QWidget):
             self.message("Select target shapes, then click source shape.")
             return
         shape = self.project.shapes[source]
-        self.change_selected(action=shape.action, stroke=shape.stroke, fill=shape.fill, line_style=shape.line_style, sketch=shape.sketch,
-                             line_width_mm=shape.line_width_mm, holder=shape.holder)
+        self.change_selected(action=shape.action, stroke=shape.stroke, fill=shape.fill, sketch=shape.sketch,
+                             holder=shape.holder, **model.line_look(shape))
 
     def knife(self, start, end):
         """Studio's Knife: split every closed shape the line crosses (the

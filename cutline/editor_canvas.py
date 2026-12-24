@@ -9,7 +9,8 @@ import cairo
 
 from gi.repository import Adw, Gdk, Gtk
 
-from . import canvas_hud, editor_model, path_edit, perforation, sticker_print, sticker_trace, text_box
+from . import (canvas_hud, editor_model, path_edit, perforation, sticker_print, sticker_trace, text_box,
+               vector_regions)
 from .design_tools import (DRAWING_TOOLS, HANDLE_ROTATE_MODES, HANDLE_SCALE_MODES, PREVIEW_COLOR, TRANSFORM_MODES, TURN_RIGHT, UNSENT_OUTLINE_COLOR, grid_lines, radius_handle, ruler_scale,
                            rotation_handle, zoom_percent)
 
@@ -125,6 +126,10 @@ def draw_feed_arrow(cr, width, color, unit=1):
         cr.line_to(center + dx * unit, y * unit)
     cr.close_path()
     cr.fill()
+
+
+LINE_JOINS = {'corner': cairo.LINE_JOIN_MITER, 'round': cairo.LINE_JOIN_ROUND}
+LINE_ENDS = {'flat': cairo.LINE_CAP_BUTT, 'square': cairo.LINE_CAP_SQUARE, 'round': cairo.LINE_CAP_ROUND}
 
 
 class DesignCanvas(Gtk.DrawingArea):
@@ -866,7 +871,7 @@ class DesignCanvas(Gtk.DrawingArea):
             cr.transform(cairo.Matrix((rx - x) / image.get_width(), (ry - y) / image.get_width(),
                                       (bx - x) / image.get_height(), (by - y) / image.get_height(), x + dx, y + dy))
             cr.mask_surface(image, 0, 0)
-        elif sticker_print.prints(shape):
+        elif sticker_print.prints_fill(shape):
             cr.set_fill_rule(cairo.FILL_RULE_EVEN_ODD)
             for path in shape.paths():
                 cr.move_to(path.points[0][0] + dx, path.points[0][1] + dy)
@@ -905,10 +910,16 @@ class DesignCanvas(Gtk.DrawingArea):
             cr.restore()
         outline = cr.copy_path()
         cr.new_path()
-        color = _rgb(selected or shape.stroke or {1: '#b2323a', 2: '#244b9a'}.get(shape.holder, '#384552'))
+        printed = sticker_print.prints_line(shape)
+        color = _rgb(selected or (printed and sticker_print.line_color(shape)) or shape.stroke or {1: '#b2323a', 2: '#244b9a'}.get(shape.holder, '#384552'))
         cr.set_source_rgb(*color)
         line_width = shape.line_width_mm or (2 if selected else 1.25) / scale
         cr.set_line_width(line_width)
+        cr.save()
+        cr.set_line_join(LINE_JOINS[shape.line_corner])
+        cr.set_miter_limit(vector_regions.MITER_LIMIT)
+        marked = shape.action == 'Score' and not printed   # dashes on screen only
+        cr.set_line_cap(LINE_ENDS['flat' if marked and shape.line_style == 'solid' else shape.line_cap])
         dashes = perforation.pattern(shape.line_style)
         if shape.sketch:
             try:
@@ -921,7 +932,7 @@ class DesignCanvas(Gtk.DrawingArea):
                     cr.line_to(*point)
                 if path.closed:
                     cr.close_path()
-            if shape.action == 'Score':
+            if marked:
                 cr.set_dash([3 * line_width, 2 * line_width])
             cr.stroke()
             cr.set_dash([])
@@ -932,7 +943,7 @@ class DesignCanvas(Gtk.DrawingArea):
             cr.set_dash([4 / scale, 3 / scale])
         elif dashes:
             cr.set_dash(list(dashes))   # millimeters, as cut
-        elif shape.action == 'Score':
+        elif marked:
             cr.set_dash([3 * line_width, 2 * line_width])
         cr.stroke()
-        cr.set_dash([])
+        cr.restore()

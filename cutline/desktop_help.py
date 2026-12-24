@@ -152,6 +152,9 @@ DESIGN_HELP = {
     "rotate_objects": "Rotate objects with the page when orientation changes: "
                       "clockwise into landscape, counterclockwise into portrait.",
     "sketch_fill": "Fill closed shapes with lines or dots, cut or drawn with the object's action, layer and tool.",
+    "line_corner": "Sets how corners of the line look and print. The cut does not change.",
+    "line_cap": "Sets how open ends of the line look and print. The cut does not change.",
+    "print_line": "Prints the line at its width on the Print & Cut sheet. A hairline becomes 0.35 mm wide.",
     "sketch_outline": "Cut or draw the outline as well as the fill inside it.",
     "stone_hole": "The diameter cut for each stone. Follows the stone size until changed. "
                   "Make it larger if stones do not drop in.",
@@ -613,7 +616,10 @@ GLOSSARY = (
             ("Line", (
                 ("Line color", "Sets the color of the object's outline. Send can group cuts by line color."),
                 ("Style", "Sets a solid or dashed outline. Dashed styles cut as separate dashes."),
-                ("Width", "Sets how thick the outline prints. Hairline is the thinnest line."),
+                ("Width", "Sets how thick the outline is on screen and when it prints. A hairline does not print."),
+                ("Corners", DESIGN_HELP["line_corner"]),
+                ("Ends", DESIGN_HELP["line_cap"]),
+                ("Print line", DESIGN_HELP["print_line"]),
             )),
             ("Fill", (
                 ("Fill color", "Sets the color inside the object. Fills print on the Print & Cut sheet."),

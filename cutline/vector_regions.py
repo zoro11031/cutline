@@ -313,6 +313,39 @@ def offset_contour(points, distance, join="miter", mitre_limit=4.0, quadrant_seg
         return _contours(context.write(result))
 
 
+LINE_JOINS = {"corner": 2, "round": 1}               # GEOS join and cap styles
+LINE_ENDS = {"flat": 2, "square": 3, "round": 1}
+MITER_LIMIT = 10.0   # a corner reaches at most this many half line widths; the canvases use the same limit
+
+
+def stroke(paths, width, corner="corner", cap="flat"):
+    """The area a line of this width covers along (points, closed) paths: polygons that do not
+    overlap, each its outer ring and then its holes."""
+    lines, loops = [], []
+    for points, closed in paths:
+        points = [p for i, p in enumerate(points) if not i or p != points[i - 1]]
+        if closed and len(points) > 2 and points[0] == points[-1]:
+            points.pop()
+        if len(points) < 2:
+            continue
+        if not closed:
+            lines.append(points)
+            continue
+        # A loop starts and ends flat inside its first segment, so all of its corners are joined.
+        (ax, ay), (bx, by) = points[:2]
+        loops.append([(ax + (bx - ax) * .4, ay + (by - ay) * .4), *points[1:], points[0],
+                      (ax + (bx - ax) * .6, ay + (by - ay) * .6)])
+    if not lines and not loops:
+        return ()
+    with ExitStack() as stack:
+        context = _RegionContext(stack)
+        parts = [context.geom("GEOSBufferWithStyle", context.read("MultiLineString", group), width / 2, 8, end,
+                              LINE_JOINS[corner], MITER_LIMIT)
+                 for group, end in ((lines, LINE_ENDS[cap]), (loops, LINE_ENDS["flat"])) if group]
+        result = parts[0] if len(parts) == 1 else context.geom("GEOSUnion", *parts)
+        return tuple(_polygons(context.write(result)))
+
+
 def _long_mitres(points, distance, limit):
     """For each corner the offset opens whose miter would be longer than `limit`
     times the distance: the region past its bevel chord, as a quadrilateral that
