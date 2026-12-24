@@ -166,7 +166,11 @@ and shear by entered amounts.
   cuts.
 - **Line**: color, style and width. The dashed styles (1, 2.5 and 5 mm dashes,
   3 mm with 1 mm gaps, and dash dot) cut as separate dashes, which makes a
-  perforated line. Width affects printing only.
+  perforated line. **Corners** (Corner or Rounded) and **Ends** (Flat, Square
+  or Rounded, for open lines and dashes) set how the line looks. **Print line**
+  prints it at its width on the Print & Cut sheet, in the line color or black.
+  A hairline becomes 0.35 mm wide when you turn on Print line. Width, corners
+  and ends never change the cut.
 - **Fill**: a solid color, a gradient from the fill color to an end color at
   an angle, or a pattern tiled from an image. Fills print on the Print & Cut
   sheet and are never cut.
@@ -398,6 +402,7 @@ cutting off in a line color of their own, which the export names: in Studio's
 Send, choose **Line**, turn that color on and pick a scoring action. Placed
 images are saved too; one with a cut outline is saved as it prints, trimmed to
 the outline and its bleed. Text as text, shadows, pattern and gradient fills,
+line corners and ends, Print line,
 layers and the four-mark pattern are not written; the export
 lists what it left out.
 

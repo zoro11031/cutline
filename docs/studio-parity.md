@@ -18,7 +18,7 @@ verified commands (such as path ordering, weed paths, test cuts, action
 filtering, and end position) count as working; options whose protocol
 commands are not yet confirmed on hardware stay partial.
 
-**Parity: 82.5%** (67 ✅, 31 🟡, 2 ❌ across 100 features; 3 ➖ not counted; ✅ counts 1, 🟡 counts ½).
+**Parity: 83.0%** (68 ✅, 30 🟡, 2 ❌ across 100 features; 3 ➖ not counted; ✅ counts 1, 🟡 counts ½).
 
 ## Design walkthrough
 
@@ -84,7 +84,7 @@ either frontend is partial.
 | Undo, redo, cut, copy, paste, paste in front, duplicate | Both | ✅ |
 | Select All and Select Same | Both, Select Same by line or fill color | ✅ |
 | Basic shapes library (hearts, stars, arrows…) | Object → Basic Shapes in both places a triangle, right triangle, diamond, pentagon, hexagon, octagon, star, heart, arrow, double arrow, or cross as an editable path; Add Shape places the drawing tools' shapes | ✅ |
-| Line styles and perforated cuts (dashed/dotted, caps, print lines) | Both have Studio's five dashed styles (1, 2.5 and 5 mm dashes, 3 mm with 1 mm gaps, and dash dot), drawn and cut as separate dashes with Studio's lengths (perforations cut on a Cameo 4, 2026-12-10); no corner or cap styles or Print Lines toggle | 🟡 |
+| Line styles and perforated cuts (dashed/dotted, caps, print lines) | Both have Studio's five dashed styles (1, 2.5 and 5 mm dashes, 3 mm with 1 mm gaps, and dash dot), drawn and cut as separate dashes with Studio's lengths (perforations cut on a Cameo 4, 2026-12-10); Corner and Rounded corners; Flat, Square and Rounded ends; Print line puts the line on the Print & Cut sheet at its width and color. A line always prints in front of its fill; Studio can also put it behind | ✅ |
 
 ## Design: panels
 

@@ -266,6 +266,8 @@ def document(project, *, images=True):
         notes.append("Text is saved as outlines.")
     if any(shape.gradient or shape.pattern or shape.shadow for _, shape in chosen):
         notes.append("Shadows and pattern or gradient fills are left out.")
+    if any(shape.line_corner != "corner" or shape.line_cap != "flat" or shape.print_line for _, shape in chosen):
+        notes.append("Line corners, line ends and Print line are not saved. Set them in Studio's Line Style panel.")
     if any(shape.sketch for _, shape in chosen):
         notes.append("Sketch fills are left out. Only the outlines are saved.")
     if project.mirrored:
