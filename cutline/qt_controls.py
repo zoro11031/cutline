@@ -8,7 +8,7 @@ from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRectF, QSize, Qt, 
 from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath, QPalette, QPen, QPixmap, QPolygonF, QWheelEvent
 from PySide6.QtWidgets import (QAbstractScrollArea, QAbstractSpinBox, QApplication, QBoxLayout, QButtonGroup, QCheckBox,
                                QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QFrame, QGridLayout, QGroupBox, QHBoxLayout, QLayout,
-                               QLabel, QLineEdit, QMenu, QMenuBar, QPushButton, QScrollArea, QSizePolicy, QSlider, QSpinBox, QStyle,
+                               QLabel, QLineEdit, QMenu, QMenuBar, QPushButton, QScrollArea, QSizePolicy, QSlider, QSpinBox, QProxyStyle, QStyle,
                                QStyleOptionToolButton, QStylePainter, QToolButton, QVBoxLayout, QWidget,
                                QWidgetAction)
 from shiboken6 import isValid
@@ -618,13 +618,14 @@ def _dimmest_legible(text, background, minimum=4.6):
     return _mix(background, text, high)
 
 
-def _control_edge(surface, text):
+def _control_edge(surface, text, *around):
     """An outline between the surface and its text, just far enough toward
-    the text to reach the 3:1 that a control's boundary needs. A theme's
-    own `mid` color falls well short of that in many dark palettes."""
+    the text to reach the 3:1 that a control's boundary needs, against the
+    surface and against anything `around` it (the panel a box sits on). A
+    theme's own `mid` color falls well short of that in many dark palettes."""
     for amount in (0.45, 0.55, 0.65, 0.8, 1.0):
         edge = QColor.fromRgbF(*(a + (b - a) * amount for a, b in zip(surface.getRgbF()[:3], text.getRgbF()[:3])))
-        if _contrast(edge, surface) >= 3:
+        if all(_contrast(edge, behind) >= 3 for behind in (surface, *around)):
             return edge
     return text
 
@@ -652,6 +653,34 @@ def _forced_palette(dark):
     for which in (role.WindowText, role.Text, role.ButtonText):
         palette.setColor(QPalette.ColorGroup.Disabled, which, QColor(muted))
     return palette
+
+
+class IndicatorStyle(QProxyStyle):
+    """Fusion with a check box edge that shows on any panel.
+
+    Fusion outlines a check box a step darker than the window behind it, which is next to invisible
+    on a dark panel: a ticked box showed its tick and no box. The stylesheet draws only the unticked
+    box, as styling the ticked one would drop Fusion's tick. So Fusion is handed a window color
+    whose darker step reaches 3:1 against the real panel."""
+
+    def __init__(self):
+        super().__init__("Fusion")
+
+    def drawPrimitive(self, element, option, painter, widget=None):
+        if element == QStyle.PrimitiveElement.PE_IndicatorCheckBox:
+            option = type(option)(option)
+            palette = QPalette(option.palette)
+            edge = _control_edge(palette.color(QPalette.ColorRole.Window), palette.color(QPalette.ColorRole.WindowText))
+            # Fusion's outline is the window's value / 1.4, then x 1.1: undo that.
+            palette.setColor(QPalette.ColorRole.Window, edge.lighter(127))
+            option.palette = palette
+        super().drawPrimitive(element, option, painter, widget)
+
+
+def install_indicator_style(app):
+    """Give Fusion's check boxes a visible edge. A desktop's own style draws its own and is left alone."""
+    if app.style().name().casefold() == "fusion":
+        app.setStyle(IndicatorStyle())
 
 
 # The font the desktop gave, which every text size scales.
@@ -739,7 +768,7 @@ def workspace_style(palette, base_pt=None):
             .replace("@destructive_edge", destructive_edge.name())
             .replace("@destructive", destructive.name())
             .replace("@card", _card_surface(base, palette.color(active, role.Text)).name())
-            .replace("@check_edge", _control_edge(input_bg, palette.color(active, role.Text)).name())
+            .replace("@check_edge", _control_edge(input_bg, palette.color(active, role.Text), window).name())
             .replace("@disabled_button", button.name())
             .replace("@disabled_text", disabled.name()))
 
