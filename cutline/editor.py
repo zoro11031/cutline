@@ -3131,6 +3131,12 @@ class DesignWorkspace:
         self.line_width = self.spin(inspector, 'Line Width (mm)', 0, 5, 0)
         self.line_width.set_tooltip_text('0 for hairline.')
         self.line_width.connect('value-changed', self.change_field, 'line_width_mm')
+        self.line_corner = self.line_choice(inspector, 'Corners', editor_model.LINE_CORNERS, 'line_corner')
+        self.line_cap = self.line_choice(inspector, 'Ends', editor_model.LINE_CAPS, 'line_cap')
+        self.print_line = Gtk.CheckButton(label='Print line')
+        self.print_line.set_tooltip_text(DESIGN_HELP['print_line'])
+        self.print_line.connect('toggled', self.change_print_line)
+        inspector.append(self.print_line)
         self.heading(inspector, 'Object Action')
         self.action = Gtk.DropDown.new_from_strings([ACTION_LABELS[a] for a in ACTIONS])
         self.action.connect('notify::selected', self.change_action)
@@ -3273,6 +3279,30 @@ class DesignWorkspace:
         choices = tuple(editor_model.LINE_STYLES)
         if index < len(choices):
             self.change_properties(line_style=choices[index])
+
+    def line_choice(self, inspector, label, choices, field):
+        def changed(picker, *_args):
+            if picker.get_selected() < len(choices):
+                self.change_properties(**{field: tuple(choices)[picker.get_selected()]})
+
+        row = Gtk.Box(spacing=6)
+        row.append(Gtk.Label(label=label, xalign=0, hexpand=True))
+        picker = Gtk.DropDown.new_from_strings(list(choices.values()))
+        picker.update_property([Gtk.AccessibleProperty.LABEL], [label])
+        picker.set_tooltip_text(DESIGN_HELP[field])
+        picker.connect('notify::selected', changed)
+        row.append(picker)
+        inspector.append(row)
+        return picker
+
+    def change_print_line(self, check):
+        indices = self.selected_indices()
+        if self.loading or not indices:
+            return
+        if self.refuse_locked(indices):
+            self.select_shape()
+            return
+        self.commit(editor_model.set_print_line(self.project.shapes, indices, check.get_active()), indices)
 
     @staticmethod
     def button(parent, label, handler, start=False):
@@ -3915,10 +3945,13 @@ class DesignWorkspace:
             if rgba.parse(entry.get_text() or '#313945'):
                 picker.set_rgba(rgba)
         self.color_edits.clear()
-        styles = {shapes[index].line_style for index in indices}
-        self.line_style.set_sensitive(bool(indices))
-        self.line_style.set_selected(tuple(editor_model.LINE_STYLES).index(styles.pop()) if len(styles) == 1
-                                     else Gtk.INVALID_LIST_POSITION)
+        for name, choices in (('line_style', editor_model.LINE_STYLES), ('line_corner', editor_model.LINE_CORNERS),
+                              ('line_cap', editor_model.LINE_CAPS)):
+            picker, values = getattr(self, name), {getattr(shapes[index], name) for index in indices}
+            picker.set_sensitive(bool(indices))
+            picker.set_selected(tuple(choices).index(values.pop()) if len(values) == 1 else Gtk.INVALID_LIST_POSITION)
+        self.print_line.set_sensitive(bool(indices))
+        self.print_line.set_active(bool(indices) and all(shapes[index].print_line for index in indices))
         self.line_width.set_sensitive(bool(indices))
         self.line_width.set_value(obj.line_width_mm if obj else 0)
         kind = 'pattern' if obj and obj.pattern else 'gradient' if obj and obj.gradient else 'color'
@@ -4352,8 +4385,8 @@ class DesignWorkspace:
             return
         shape = self.project.shapes[source]
         self.change_properties(action=shape.action, stroke=shape.stroke, fill=shape.fill,
-                               line_style=shape.line_style, line_width_mm=shape.line_width_mm,
-                               holder=shape.holder, sketch=shape.sketch, edge=shape.edge)
+                               holder=shape.holder, sketch=shape.sketch, edge=shape.edge,
+                               **editor_model.line_look(shape))
 
     def knife_slice(self, start, end):
         shapes = self.project.shapes

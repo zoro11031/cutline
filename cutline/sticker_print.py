@@ -133,8 +133,18 @@ def stamp(shape, window=None):
 
 
 def prints(shape):
-    """What the print sheet carries, as Studio prints it: placed images, and
-    closed shapes with a fill color."""
+    """What the print sheet carries, as Studio prints it: placed images,
+    closed shapes with a fill color, and lines set to print."""
+    return prints_fill(shape) or prints_line(shape)
+
+
+def prints_line(shape):
+    """Whether the shape's line prints: Print line is on, and it is wider than a hairline."""
+    return shape.visible and shape.print_line and shape.line_width_mm > 0 and bool(shape.paths())
+
+
+def prints_fill(shape):
+    """Whether the inside of the object prints: a placed image or a filled closed shape. Only these cast a shadow."""
     if not shape.visible:
         return False
     if shape.sticker:
@@ -208,6 +218,51 @@ def stamp_fill(shape, window=None):
     return pixels, left / _SCALE, top / _SCALE, _SCALE
 
 
+def line_color(shape):
+    """The color a printed line has."""
+    return shape.stroke or "#000000"
+
+
+def line_area(shape):
+    """What a printed line covers, as polygons (outer ring, then holes): the outline or its dashes,
+    and the lines of a sketch fill."""
+    lines = editor_model.sketch_lines(shape)
+    if editor_model.outline_cut(shape):
+        lines = (*lines, *editor_model.drawn_paths(shape))
+    return vector_regions.stroke([(path.points, path.closed) for path in lines], shape.line_width_mm,
+                                 shape.line_corner, shape.line_cap)
+
+
+def stamp_line(shape, window=None):
+    """Rasterize one printed line in physical page space, or None when it has no length. `window` as in stamp."""
+    from PIL import ImageDraw
+
+    Image = sticker_assets.pillow()
+    area = line_area(shape)
+    if not area:
+        return None
+    xs, ys = zip(*(point for rings in area for point in rings[0]))
+    left, top = math.floor(min(xs) * _SCALE) - 1, math.floor(min(ys) * _SCALE) - 1
+    right, bottom = math.ceil(max(xs) * _SCALE) + 1, math.ceil(max(ys) * _SCALE) + 1
+    left, top, right, bottom = _within(left, top, right, bottom, window)
+    size = (right - left, bottom - top)
+    if math.prod(size) > 30_000_000:
+        raise ValueError(f"{shape.name or shape.kind} is too large to print. Resize it on the page.")
+    # Drawn at twice the resolution, so thin lines keep their width.
+    mask = Image.new("L", (2 * size[0], 2 * size[1]), 0)
+    draw = ImageDraw.Draw(mask)
+    boxed = [(max(x for x, _ in rings[0]) - min(x for x, _ in rings[0]), rings) for rings in area]
+    # The polygons do not overlap, but one may lie in another's hole, so wider ones go first.
+    for _, rings in sorted(boxed, key=lambda item: -item[0]):
+        for hole, ring in enumerate(rings):
+            draw.polygon([(2 * (x * _SCALE - left) - .5, 2 * (y * _SCALE - top) - .5) for x, y in ring],
+                         fill=0 if hole else 255)
+    color = line_color(shape)
+    pixels = Image.new("RGBA", size, tuple(int(color[i:i + 2], 16) for i in (1, 3, 5)) + (0,))
+    pixels.putalpha(mask.reduce(2))
+    return pixels, left / _SCALE, top / _SCALE, _SCALE
+
+
 def stamp_shadow(placed, shadow):
     """Studio's Shadow for a printed object: its coverage in the shadow's
     color and opacity, offset under it."""
@@ -245,7 +300,7 @@ def export_readiness(project):
     shapes = tuple(shape for shape in project.shapes if editor_model.shown(project, shape))
     printed = tuple(shape for shape in shapes if prints(shape))
     if not printed:
-        return printed, None, "Place an image or fill a shape before exporting Print & Cut."
+        return printed, None, "Place an image, fill a shape, or turn on Print line before exporting Print & Cut."
     # A layer set not to cut still prints; the cut checks look only at what will cut.
     cutting = editor_model.live_shapes(shapes, project.layers)
     cutting_ids = {id(shape) for shape in cutting}
@@ -283,15 +338,18 @@ def export(path, project, *, cutter):
 
 
 def placed_images(shape, name, window=None):
-    """(name, pixels and place) for what one object prints: its shadow, then the object."""
-    placed = stamp(shape, window) if shape.sticker else stamp_fill(shape, window)
-    if shape.shadow:
-        source = placed
-        if window is not None:   # the part of the object whose shadow falls in the window
-            behind = replace(window, x=window.x - shape.shadow[0], y=window.y - shape.shadow[1])
-            source = stamp(shape, behind) if shape.sticker else stamp_fill(shape, behind)
-        yield f"The shadow of {name}", stamp_shadow(source, shape.shadow)
-    yield name, placed
+    """(name, pixels and place) for what one object prints: its shadow, then the object, then its line."""
+    if prints_fill(shape):
+        placed = stamp(shape, window) if shape.sticker else stamp_fill(shape, window)
+        if shape.shadow:
+            source = placed
+            if window is not None:   # the part of the object whose shadow falls in the window
+                behind = replace(window, x=window.x - shape.shadow[0], y=window.y - shape.shadow[1])
+                source = stamp(shape, behind) if shape.sticker else stamp_fill(shape, behind)
+            yield f"The shadow of {name}", stamp_shadow(source, shape.shadow)
+        yield name, placed
+    if prints_line(shape) and (placed := stamp_line(shape, window)):
+        yield f"The line of {name}", placed
 
 
 def manifest(marks, registration, mat, rows):

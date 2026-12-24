@@ -313,6 +313,57 @@ def offset_contour(points, distance, join="miter", mitre_limit=4.0, quadrant_seg
         return _contours(context.write(result))
 
 
+LINE_JOINS = {"corner": 2, "round": 1}               # GEOS join and cap styles
+LINE_ENDS = {"flat": 2, "square": 3, "round": 1}
+MITER_LIMIT = 10.0   # a corner reaches at most this many half line widths; the canvases use the same limit
+
+
+def _stroke_pieces(points, closed, half, cap):
+    """A path as short lines that each hold at most one corner, overlapping within its segments, so
+    that their flat-ended buffers join into its stroke. Square ends are added to its length."""
+    def along(a, b, part):
+        return a[0] + (b[0] - a[0]) * part, a[1] + (b[1] - a[1]) * part
+
+    if closed:
+        ring = [points[-1], *points, points[0]]
+        return [(along(a, b, .4), b, along(b, c, .6)) for a, b, c in zip(ring, ring[1:], ring[2:])]
+    ends = [points[0], points[-1]]
+    if cap == "square":
+        ends = [along(p, q, -half / math.dist(p, q)) for p, q in ((points[0], points[1]), (points[-1], points[-2]))]
+    line = [ends[0], *points[1:-1], ends[1]]
+    last = len(line) - 1
+    return [(along(line[i - 1], line[i], .4 if i > 1 else 0), line[i], along(line[i], line[i + 1], .6 if i + 1 < last else 1))
+            for i in range(1, last)] or [tuple(line)]
+
+
+def stroke(paths, width, corner="corner", cap="flat"):
+    """The area a line of this width covers along (points, closed) paths: polygons that do not
+    overlap, each its outer ring and then its holes."""
+    half = width / 2
+    with ExitStack() as stack:
+        context = _RegionContext(stack)
+
+        def buffered(points, end):
+            return context.raw("GEOSBufferWithStyle", context.read("LineString", points), half, 8, end,
+                               LINE_JOINS[corner], MITER_LIMIT)
+
+        # GEOS can lose the hole when it buffers a whole loop, or a line that crosses itself.
+        parts = []
+        for points, closed in paths:
+            points = [p for i, p in enumerate(points) if not i or p != points[i - 1]]
+            if closed and len(points) > 2 and points[0] == points[-1]:
+                points.pop()
+            if len(points) < 2:
+                continue
+            parts += [buffered(piece, LINE_ENDS["flat"]) for piece in _stroke_pieces(points, closed, half, cap)]
+            if cap == "round" and not closed:
+                parts += [buffered((end, end), LINE_ENDS["round"]) for end in (points[0], points[-1])]
+        if not parts:
+            return ()
+        joined = context.geom("GEOSUnaryUnion", context.adopt(context.collection_raw(7, parts)))
+        return tuple(_polygons(context.write(joined)))
+
+
 def _long_mitres(points, distance, limit):
     """For each corner the offset opens whose miter would be longer than `limit`
     times the distance: the region past its bevel chord, as a quadrilateral that
