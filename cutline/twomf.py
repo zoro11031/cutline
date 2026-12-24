@@ -24,7 +24,6 @@ import json
 import math
 from pathlib import Path
 import zipfile
-import zlib
 
 from . import config, files, graphtec, presets, toolpath
 from .graphtec import CutSettings
@@ -308,8 +307,8 @@ def read(path) -> Package:
                 materials.append(material(raw, name))
     except TwoMFError:
         raise
-    # RuntimeError covers encrypted members, unknown compression and nesting too deep.
-    except (zipfile.BadZipFile, OSError, EOFError, RuntimeError, zlib.error) as exc:
+    # The archive errors include RuntimeError, which also covers JSON nested too deep.
+    except (OSError, *files.ARCHIVE_ERRORS) as exc:
         raise TwoMFError(f"Could not read the .2mf package: {exc}") from exc
     selected = manifest.get("selected")
     if len({preset.name for preset in materials}) != len(materials):

@@ -699,9 +699,12 @@ class PyUsbTransport(Transport):
     def write(self, data: bytes) -> int:
         total = 0
         while total < len(data):
+            endpoint = self._out
+            if endpoint is None:
+                raise TransportError(f"The USB connection closed after {total} confirmed bytes.")
             chunk = data[total:total + 4096]
             try:
-                written = self._out.write(chunk, timeout=30000)
+                written = endpoint.write(chunk, timeout=30000)
             except (self._usb.USBError, NotImplementedError) as exc:
                 # A timeout can occur after bytes have reached the cutter.
                 # Do not replay a transfer whose accepted length is unknown.
@@ -726,8 +729,11 @@ class PyUsbTransport(Transport):
                 _log.warning("pyusb read timed out after %d ms (partial=%r)", timeout_ms, partial)
                 raise TransportError(f"The cutter did not answer within {timeout_ms} ms "
                                      f"(got {partial!r})")
+            endpoint = self._in
+            if endpoint is None:
+                raise TransportError("The USB connection is closed.")
             try:
-                chunk = self._in.read(size, timeout=max(1, min(1000, int(remaining * 1000))))
+                chunk = endpoint.read(size, timeout=max(1, min(1000, int(remaining * 1000))))
             except self._usb.USBTimeoutError:
                 continue
             except (self._usb.USBError, NotImplementedError) as exc:
@@ -756,6 +762,8 @@ class PyUsbTransport(Transport):
         finally:
             self._detached_driver = False
             self._dev = None
+            # PyUSB claims the interface again when a released endpoint is used.
+            self._out = self._in = None
 
 
 # --------------------------------------------------------------------------
@@ -848,8 +856,12 @@ class UsbLpTransport(Transport):
             f"pyusb.")
 
     def close(self) -> None:
+        # Forget the number first: once closed, it can name another open file.
+        fd, self._fd = self._fd, -1
+        if fd < 0:
+            return
         try:
-            os.close(self._fd)
+            os.close(fd)
         except OSError:
             pass
 
@@ -1225,9 +1237,12 @@ class WinUsbPrintTransport(Transport):
     def write(self, data: bytes) -> int:
         total = 0
         while total < len(data):
+            io_handle = self._io
+            if io_handle is None:
+                raise TransportError(f"The USB connection closed after {total} confirmed bytes.")
             chunk = data[total:total + 4096]
             try:
-                written = self._io.write(chunk, timeout_ms=30000)
+                written = io_handle.write(chunk, timeout_ms=30000)
             except (TimeoutError, OSError) as exc:
                 _log.warning("usbprint write failed after %d/%d bytes: %s", total, len(data), exc)
                 raise TransportError(

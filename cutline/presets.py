@@ -257,16 +257,36 @@ def _read_presets(folder: pathlib.Path):
     return presets
 
 
+def _unusable(raw) -> str:
+    """Which field of a preset file holds a value of the wrong type, or ""."""
+    from . import twomf  # twomf imports this module
+    for key in ("description", "origin", "note", "factory_id", "factory_group", "factory_tool", "factory_action"):
+        if not isinstance(raw.get(key, ""), str):
+            return key
+    if type(raw.get("factory_holder")) not in (type(None), int):
+        return "factory_holder"
+    for key, value in raw.get("settings", {}).items():
+        if key == "pass_stages":
+            continue  # checked with the finished settings
+        if key not in twomf._SETTING_TYPES or not twomf._fits(value, twomf._SETTING_TYPES[key]) \
+                or (isinstance(value, int) and abs(value) > 10**6):  # too large for a float, or for any setting
+            return f"settings.{key}"
+    return ""
+
+
 def _parse_presets(paths):
     for path in paths:
         try:
             raw = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, RecursionError) as exc:
             _log.warning("skipped preset %s: %s", path, exc)
             continue
         name = (raw.get("name") or path.stem) if isinstance(raw, dict) else None
         if not isinstance(name, str) or not isinstance(raw.get("settings", {}), dict):
             _log.warning("skipped preset %s: not a preset file", path)
+            continue
+        if field := _unusable(raw):
+            _log.warning("skipped preset %s: unusable %s", path, field)
             continue
         settings = raw.get("settings", {})
         if "pass_stages" in settings or settings.get("light_passes"):

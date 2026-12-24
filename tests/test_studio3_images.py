@@ -5,6 +5,7 @@ placed.png merged, moved to X 1 in, Y 2 in and resized to 3 in wide (Studio scal
 X -0.167 in, Y 1.417 in, 3 x 1.5 in); then a rectangle drawn beside it; then the image flipped horizontally.
 """
 
+import dataclasses
 import pathlib
 import struct
 import tempfile
@@ -83,6 +84,37 @@ class TestSend(unittest.TestCase):
         blocked = job.build(imported=importer.load(MOVED), sheet="letter", portrait=False,
                             use_document_page=True, registration=False).blocked
         self.assertIn("This file has no cut lines. Its images print but are not cut.", blocked)
+
+
+class TestDamagedDocuments(unittest.TestCase):
+    def test_a_short_document_without_a_section_table_is_refused(self):
+        def block(content):
+            return b"\x01" + struct.pack("<I", len(content) + 4) + content
+
+        page = bytes(0x29) + struct.pack("<ff", 200, 200)
+        for magic in (b"silhouette04;", b"silhouette05;"):
+            data = magic + block(block(b"") + block(page))
+            with self.subTest(magic=magic):
+                self.assertEqual(studio3_paths.load_images(data), ())
+                with self.assertRaisesRegex(importer.ImportError_, "No supported vector outlines"):
+                    importer.load_studio3("short.studio", data=data)
+
+    def test_an_image_outside_the_editable_range_is_refused(self):
+        image, = studio3_paths.load_images(MOVED.read_bytes())
+        a, b, tx, c, d, ty = image.matrix
+        (shape,), skipped = em.image_shapes((image,))
+        self.assertEqual((shape.kind, skipped), ("Sticker", 0))
+        for matrix in ((a, b, 5000, c, d, ty), (a / 1000, b, tx, c, d / 1000, ty)):
+            with self.subTest(matrix=matrix), self.assertRaisesRegex(ValueError, "outside the design workspace"):
+                em.image_shapes((dataclasses.replace(image, matrix=matrix),))
+
+    def test_a_long_image_name_still_opens_after_saving(self):
+        image, = studio3_paths.load_images(MOVED.read_bytes())
+        shapes, _ = em.image_shapes((dataclasses.replace(image, name="n" * 300),))
+        with tempfile.TemporaryDirectory() as folder:
+            path = pathlib.Path(folder) / "design.json"
+            em.save_project(path, em.Project(200, 200, shapes))
+            self.assertEqual(em.load_project(path).shapes, shapes)
 
 
 if __name__ == "__main__":

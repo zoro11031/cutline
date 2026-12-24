@@ -415,7 +415,7 @@ class Preview(SheetView):
 
     def toolpath_legend(self):
         """What the colors mean, and that a blocked job is blocked: (color, label, style, key) rows."""
-        if self.toolpath_item is None:
+        if self.toolpath_item is None or self.job is None:   # a job just dropped, its drawing not yet redone
             return ()
         # The cut colors say nothing of the checks, so the legend does.
         blocked = ((("#b55713" if self.colorblind else "#ae3332", toolpath_preview.BLOCKED_LABEL, self.colorblind, None),)

@@ -61,7 +61,7 @@ def read(path) -> tuple[tuple[presets.Preset, ...], str]:
     try:
         if path.stat().st_size > MAX_BYTES:
             raise PresetFileError(f"{path.name} is too large to be a presets file.")
-        document = json.loads(path.read_text(encoding="utf-8"))
+        document = files.parse_json(path.read_text(encoding="utf-8"))
     except PresetFileError:
         raise
     except (OSError, UnicodeDecodeError) as exc:
