@@ -1,5 +1,7 @@
 """A Design project exported as a .studio3 document: geometry kept, styles mapped, gaps refused by name."""
 
+import base64
+import io
 import json
 import math
 import tempfile
@@ -7,7 +9,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from cutline import cli, editor_model as em, importer, studio3_document, studio3_export as export
+from cutline import cli, editor_model as em, importer, studio3_document, studio3_export as export, studio3_paths
+from cutline.sticker_assets import Sticker
 
 
 def project(*shapes, **changes):
@@ -90,7 +93,8 @@ class TestStyles(unittest.TestCase):
         self.assertTrue(any("#123456" in note and "scoring action" in note for note in notes))
 
     def test_a_shared_color_is_replaced_by_one_nothing_uses(self):
-        shapes = [em.Shape("Rectangle", 20, 20, 30, 30, stroke=color) for color in ("", "#00ff00", export.SCORE_COLORS[0])]
+        shapes = [em.Shape("Rectangle", 20, 20, 30, 30, stroke=color)
+                  for color in ("", "#00ff00", export.SCORE_COLORS[0])]
         shapes += [em.Shape("Rectangle", 80, 20, 30, 30, stroke=color, action="Score")
                    for color in ("", "#00ff00", export.SCORE_COLORS[1], "")]
         styles, notes = self.styles(*shapes)
@@ -133,6 +137,85 @@ class TestStyles(unittest.TestCase):
                                            registration=reg, layers=(em.Layer("Die"),)))
         self.assertTrue(any("Registration marks are not saved" in note for note in notes))
         self.assertTrue(any("Layers" in note for note in notes))
+
+
+def sticker(width=60, height=30, **changes):
+    from PIL import Image
+    image = Image.new("RGBA", (width, height), (200, 30, 30, 255))
+    image.paste((30, 30, 200, 255), (0, 0, width // 2, height))   # left half blue, so a flip shows
+    data = io.BytesIO()
+    image.save(data, "PNG")
+    return Sticker(base64.b64encode(data.getvalue()).decode("ascii"), "art.png", **changes)
+
+
+class TestImages(unittest.TestCase):
+    def written(self, *shapes, **changes):
+        data, notes = export.document(project(*shapes, **changes))
+        drawing = importer.load_studio3("written.studio3", data=data)
+        return data, notes, drawing
+
+    def test_an_image_opens_again_where_it_was(self):
+        art = em.Shape("Sticker", 40, 50, 60, 30, rotation=30, flip_x=True, sticker=sticker(), action="None")
+        data, notes, drawing = self.written(art, em.Shape("Rectangle", 150, 40, 30, 30))
+        self.assertEqual(len(drawing.paths), 1, "the image's frame is not a cut line")
+        self.assertFalse([note for note in notes if "image" in note])
+        shapes, _ = em.editable_import(drawing)
+        back = next(shape for shape in shapes if shape.kind == "Sticker")
+        self.assertEqual(back.sticker.image().tobytes(), art.sticker.image().tobytes())
+        for a, b in zip(back.frame().points, art.frame().points):
+            self.assertAlmostEqual(math.dist(a, b), 0, delta=1e-4)
+
+    def test_image_effects_are_applied(self):
+        art = em.Shape("Sticker", 40, 50, 60, 30, sticker=sticker(brightness=-50), action="None")
+        _, _, drawing = self.written(art)
+        self.assertEqual(drawing.images[0].data, art.sticker.png_bytes())
+        self.assertNotEqual(drawing.images[0].data, sticker().png_bytes())
+
+    def test_an_image_with_a_cut_outline_goes_trimmed_under_its_outline(self):
+        ring = ((.25, .25), (.75, .25), (.75, .75), (.25, .75))
+        art = em.Shape("Sticker", 40, 50, 60, 30, contours=(ring,), sticker=sticker(bleed_mm=1.0))
+        data, _, drawing = self.written(art)
+        self.assertEqual(box(drawing.paths[0].points), (55, 57.5, 85, 72.5))
+        a, _b, tx, _c, d, ty = drawing.images[0].matrix
+        for got, want in zip((tx - a, ty - d, tx + a, ty + d), (54, 56.5, 86, 73.5)):
+            self.assertAlmostEqual(got, want, delta=0.3)   # the outline, its bleed and up to two pixels
+        styles = self.styles_of(art)
+        self.assertEqual(styles[1].cut, True)
+
+    def styles_of(self, *shapes):
+        with mock.patch.object(studio3_document, "write_document", wraps=studio3_document.write_document) as write:
+            export.document(project(*shapes))
+        return write.call_args.kwargs["styles"]
+
+    def test_an_image_that_is_not_cut_brings_no_outline(self):
+        ring = ((.25, .25), (.75, .25), (.75, .75), (.25, .75))
+        art = em.Shape("Sticker", 40, 50, 60, 30, contours=(ring,), sticker=sticker(), action="None")
+        _, _, drawing = self.written(art, em.Shape("Rectangle", 150, 40, 30, 30))
+        self.assertEqual((len(drawing.paths), len(drawing.images)), (1, 1))
+
+    def test_an_image_may_run_off_the_page(self):
+        _, _, drawing = self.written(em.Shape("Sticker", -5, -5, 60, 30, sticker=sticker(), action="None"))
+        self.assertAlmostEqual(drawing.images[0].matrix[2], 25, places=4)
+
+    def test_copies_of_an_image_share_its_file(self):
+        art = [em.Shape("Sticker", x, 50, 60, 30, sticker=sticker(), action="None") for x in (20, 100)]
+        data, _, drawing = self.written(*art)
+        self.assertEqual(data.count(sticker().png_bytes()), 1)
+        self.assertEqual(len(drawing.images), 2)
+
+    def test_stacking_order_is_kept(self):
+        order = []
+        with mock.patch.object(studio3_document, "write_document", wraps=studio3_document.write_document) as write:
+            export.document(project(em.Shape("Rectangle", 20, 20, 30, 30),
+                                    em.Shape("Sticker", 40, 50, 60, 30, sticker=sticker(), action="None"),
+                                    em.Shape("Rectangle", 80, 20, 30, 30)))
+        order = [isinstance(shape, studio3_paths.PlacedImage) for shape in write.call_args.args[0]]
+        self.assertEqual(order, [False, True, False])
+
+    def test_a_package_leaves_images_out_of_its_studio3(self):
+        art = em.Shape("Sticker", 40, 50, 60, 30, sticker=sticker(), action="None")
+        data, _ = export.document(project(art, em.Shape("Rectangle", 150, 40, 30, 30)), images=False)
+        self.assertEqual(studio3_paths.load_images(data), ())
 
 
 class TestRegistrationMarks(unittest.TestCase):
