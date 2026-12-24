@@ -1440,6 +1440,8 @@ class Window(Adw.ApplicationWindow):
         self.corrected_tools = None
         self._machine_cal = None
         self._machine_cal_connection = None
+        self._machine_readings_connection = None   # the cutter the distance fields were typed for
+        self.depth_sliders = []
         self._bundle_locked = False
         self._job_locked = False
         self._job_control_states = {}
@@ -2457,8 +2459,10 @@ class Window(Adw.ApplicationWindow):
             self.guide_fields[name] = {}
             for field, title, low, high in (("force", "Force", 1, 40), ("speed", "Speed", 1, 30),
                                             ("depth", "Blade depth", -1, 10)):
-                row, precision, _ = self._slider_row(field, title, low, high, low if low > 0 else -1,
-                                                     lambda *_a, name=name: self.change_guide_slot(name))
+                row, precision, slider = self._slider_row(field, title, low, high, low if low > 0 else -1,
+                                                          lambda *_a, name=name: self.change_guide_slot(name))
+                if field == "depth":
+                    self.add_depth_slider(slider)
                 header.add_row(row)
                 self.guide_fields[name][field] = precision
             group.add(header)
@@ -3127,6 +3131,8 @@ class Window(Adw.ApplicationWindow):
             self.send_rows[field] = row
             if field == "passes":
                 slider.set_visible(False)
+            elif field == "depth":
+                self.add_depth_slider(slider)
         self.range_warning = Gtk.Label(xalign=0, wrap=True, css_classes=["warning", "caption"],
                                        margin_top=4, margin_bottom=6, margin_start=12, margin_end=12)
         self.range_warning_row = Adw.PreferencesRow(child=self.range_warning, activatable=False,
@@ -3557,7 +3563,7 @@ class Window(Adw.ApplicationWindow):
         self.r_holder.set_sensitive(device.two_tools)
         self.r_depth.set_sensitive(device.autoblade and (not device.two_tools or self.r_holder.get_value() == 1)
                                    and not self.tool_selection.manual_depth)
-        if self.pass_stages and self._sends_blade_depth():
+        if self.pass_stages and not self._depth_held() and self._sends_blade_depth():
             self.pass_stages = graphtec.stage_depths(self.pass_stages, self.r_depth.get_value_as_int())
         self._update_staged_passes_ui()
         self.r_acceleration.set_sensitive(device.detects_tools)
@@ -3722,13 +3728,28 @@ class Window(Adw.ApplicationWindow):
             if collapsible:
                 self.stage_list_box.append(make_toggle())
 
+    def add_depth_slider(self, slider):
+        """Stages keep the depth a drag ends on, not one it passes through."""
+        self.depth_sliders.append(slider)
+        slider.connect("state-flags-changed", self._on_depth_slider_state)
+
+    def _depth_held(self):
+        # GTK marks a widget active while the mouse button is down on it.
+        return any(slider.get_state_flags() & Gtk.StateFlags.ACTIVE for slider in self.depth_sliders)
+
+    def _on_depth_slider_state(self, _slider, previous):
+        if previous & Gtk.StateFlags.ACTIVE and not self._depth_held():
+            self.on_changed()
+
     def _update_staged_passes_ui(self):
         staged = bool(self.pass_stages) and not self.tuning
         stages = self._effective_stages() if staged else ()
         varying_depth = actions.stage_has_varying_depth(stages) if staged else False
         for field in ("force", "speed", "passes", "depth"):
             if field in self.send_rows:
-                visible = not self.tuning and (not staged or (field == "depth" and not varying_depth))
+                # The depth row is never hidden from under the mouse: it goes when its slider is let go.
+                visible = not self.tuning and (
+                    not staged or (field == "depth" and (not varying_depth or self._depth_held())))
                 self.send_rows[field].set_visible(visible)
         if hasattr(self, "r_staged_passes"):
             self.r_staged_passes.set_visible(not self.tuning and not staged)
@@ -5781,10 +5802,11 @@ class Window(Adw.ApplicationWindow):
         self._machine_cal_connection = None
         if hasattr(self, "machine_status"):
             self.machine_status.set_subtitle(self.format_machine_status())
-        if hasattr(self, "r_machine_refine_across"):    # readings typed for one cutter are not another's
-            for field in (self.r_machine_across, self.r_machine_along,
-                          self.r_machine_refine_across, self.r_machine_refine_along):
-                field.set_value(200)
+
+    def clear_machine_distances(self):
+        for field in (self.r_machine_across, self.r_machine_along,
+                      self.r_machine_refine_across, self.r_machine_refine_along):
+            field.set_value(200)
 
     def sync_machine_inputs(self, stored=None):
         # The offset readings follow the exact-total switch. The distances are not touched here:
@@ -5828,6 +5850,10 @@ class Window(Adw.ApplicationWindow):
             if has_offset:
                 self.machine_offset_warning.set_subtitle(
                     MACHINE_CALIBRATION["software_offset_warning"].format(dx=dx, dy=dy))
+        if hasattr(self, "r_machine_refine_along") and connection[1] and connection != self._machine_readings_connection:
+            if self._machine_readings_connection is not None:   # another cutter's distances
+                self.clear_machine_distances()
+            self._machine_readings_connection = connection
         if hasattr(self, "machine_status") and not self._checking_status:
             if self._machine_cal_connection != connection:
                 self._machine_cal = None
@@ -5984,11 +6010,11 @@ class Window(Adw.ApplicationWindow):
         label = ("Reset" if kind == "reset" else "Save Offset" if kind == "offset"
                  else "Add to Distance" if refine else "Save Distance")
         self._machine_confirm(
-            kind, lambda: self.run_machine_calibration(kind, readings, absolute=absolute),
+            kind, lambda: self.run_machine_calibration(kind, readings, absolute=absolute, known=known),
             label, body=body, destructive=kind == "reset",
             heading=MACHINE_CALIBRATION["refine_confirm"] if refine else None)
 
-    def run_machine_calibration(self, kind, readings=None, *, absolute=False):
+    def run_machine_calibration(self, kind, readings=None, *, absolute=False, known=None):
         if not self.machine_ready():
             self.toast(self.machine_calibration_reason() or "Connect an available cutter first.")
             return
@@ -6020,9 +6046,7 @@ class Window(Adw.ApplicationWindow):
             # 200 mm (0.1 mm is too coarse to show what it holds: saved again it would change it).
             # The adjusted measurement goes back too: it is added once.
             if kind == "reset" or (kind == "distance" and not absolute):
-                for field in (self.r_machine_across, self.r_machine_along,
-                              self.r_machine_refine_across, self.r_machine_refine_along):
-                    field.set_value(200)
+                self.clear_machine_distances()
             self.update_machine_distance_preview()
             self.update_send_actions()
             key = "read" if kind is None else "reset_done" if kind == "reset" else "stored"
@@ -6035,6 +6059,10 @@ class Window(Adw.ApplicationWindow):
                     if errors:
                         raise ValueError(errors[0])
                     current = machine_calibration.read(cutter)
+                    # The question showed what adding to `known` gives. A store that failed after its
+                    # write, or another program, may have changed it since.
+                    if known is not None and not absolute and kind != "reset" and current != known:
+                        raise ValueError(MACHINE_CALIBRATION["changed"])
                     stored = current if kind is None else machine_calibration.write(
                         cutter, machine_calibration.target_for(
                             current, kind, absolute=absolute, **(readings or {})),

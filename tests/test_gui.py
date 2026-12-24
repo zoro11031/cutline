@@ -5021,6 +5021,38 @@ class TestDesignWorkspace(unittest.TestCase):
         win.r_depth.set_value(6)
         self.assertEqual([g.settings.depth for g in win.job.action_groups], [2, 6])
 
+    def test_dragging_depth_gives_unset_stages_the_depth_it_ends_on(self):
+        win = self.make_window()
+        win.present()
+        stage = gui.graphtec.PassStage
+        manual = (stage(8, 12, None, 1), stage(25, 12, None, 1))
+
+        def drag(slider, *values):
+            slider.set_state_flags(gui.Gtk.StateFlags.ACTIVE, False)     # as GTK does while the button is down
+            for value in values:
+                slider.get_adjustment().set_value(value)
+                self.assertEqual([s.depth for s in win._effective_stages()][-1], value)
+                self.assertTrue(win.tuning or win.send_rows["depth"].get_visible())
+            slider.unset_state_flags(gui.Gtk.StateFlags.ACTIVE)
+
+        def start():
+            win.r_depth.set_value(-1)
+            win._apply_staged_passes(manual)
+
+        start()
+        drag(win.send_sliders["depth"], 0, 1, 5)
+        self.assertEqual([g.settings.depth for g in win.job.action_groups], [5, 5])
+        # Its row goes once the stages differ, but only after the slider is let go.
+        drag(win.send_sliders["depth"], 7)
+        self.assertFalse(win.send_rows["depth"].get_visible())
+        self.assertEqual([g.settings.depth for g in win.job.action_groups], [5, 7])
+        start()
+        win.open_material_guide()
+        self.addCleanup(win.close_material_guide)
+        adjustment = win.guide_fields["A"]["depth"].get_adjustment()
+        drag(next(s for s in win.depth_sliders if s.get_adjustment() == adjustment), 0, 1, 5)
+        self.assertEqual([s.depth for s in win._effective_stages()], [5, 5])
+
     def test_the_material_test_compares_two_settings_and_hides_pass_counts(self):
         win = self.make_window()
         win.r_force.set_value(10)
@@ -6763,6 +6795,56 @@ class TestMachineCalibrationGtk(unittest.TestCase):
     setUp = TestDesignWorkspace.setUp
     make_window = TestDesignWorkspace.make_window
 
+    def test_distance_readings_belong_to_one_cutter_and_are_added_once(self):
+        from contextlib import nullcontext
+        from cutline import calibration
+        from tests.test_calibration import SimulatedCutter
+
+        class Now:
+            def __init__(self, target, daemon=None):
+                self.target = target
+
+            def start(self):
+                self.target()
+        held = calibration.MachineCalibration(0, 0, -50, 0)
+        cutters = {(1, 2): SimulatedCutter("Silhouette Cameo 4", held), (1, 3): SimulatedCutter("Silhouette Cameo 5"),
+                   (1, 4): SimulatedCutter("Silhouette Cameo 5")}
+        win = self.make_window()
+        with mock.patch.object(gui.threading, "Thread", Now), \
+             mock.patch.object(gui.GLib, "idle_add", lambda fn, *a: fn(*a)), \
+             mock.patch.object(gui.cutters, "open_link", side_effect=lambda c, *_a: nullcontext(cutters[c[1]])), \
+             mock.patch.object(gui.transport, "usb_endpoints", return_value=[
+                 (cutter.device, "", address) for address, cutter in cutters.items()]), \
+             mock.patch.object(win, "on_refresh_status"), mock.patch.object(win, "toast") as toast, \
+             mock.patch.object(win, "_machine_confirm", side_effect=lambda _kind, then, *_a, **_k: then()):
+            win.refresh_usb()
+            for first, second, read in ((1, 2, True), (2, 3, False)):
+                with self.subTest(first=first, read=read):
+                    win.r_bluetooth.set_selected(first)
+                    if read:
+                        win.read_machine_calibration()
+                        self.assertEqual(win._machine_cal, held)
+                    win.r_machine_across.set_value(203)
+                    win.r_machine_refine_across.set_value(203)
+                    win.update_machine_calibration()
+                    self.assertEqual(win.r_machine_across.get_value(), 203, "the same cutter keeps them")
+                    win.r_bluetooth.set_selected(second)
+                    self.assertEqual((win.r_machine_across.get_value(), win.r_machine_refine_across.get_value()),
+                                     (200, 200))
+            # A save that failed after its write is not added again.
+            win.r_bluetooth.set_selected(1)
+            win.read_machine_calibration()
+            cutter = cutters[1, 2]
+            win.r_machine_refine_across.set_value(200.5)
+            with mock.patch.object(calibration, "_settle", side_effect=ValueError("The cutter stayed busy.")):
+                win.store_machine_calibration("distance", refine=True)
+            self.assertEqual(cutter.stored.stretch_x, -75, "the write went through")
+            cutter.busy = 0
+            cutter.replies.clear()
+            win.store_machine_calibration("distance", refine=True)
+            self.assertEqual(cutter.stored.stretch_x, -75)
+            self.assertEqual(toast.call_args.args[0], gui.MACHINE_CALIBRATION["changed"])
+
     def test_reads_stores_resets_and_cuts_through_the_cutter(self):
         from contextlib import nullcontext
         from cutline.calibration import MachineCalibration
@@ -6875,11 +6957,6 @@ class TestMachineCalibrationGtk(unittest.TestCase):
             self.assertEqual(cutter.stored, MachineCalibration())
             self.assertEqual(toast.call_args.args[0], gui.MACHINE_CALIBRATION["reset_done"])
             self.assertEqual([field.get_value() for field in fields], [200] * 4)
-            # Readings typed for one cutter are not carried to the next one chosen.
-            win.r_machine_across.set_value(203)
-            win.r_machine_refine_across.set_value(203)
-            win.reset_machine_calibration_status()
-            self.assertEqual((win.r_machine_across.get_value(), win.r_machine_refine_across.get_value()), (200, 200))
             # Send's Feed Options are for Send's cuts. Left at Feed with a distance, they do not park a
             # calibration sheet below its last cut: it comes back to where it was loaded.
             win.r_end_position.set_selected(list(graphtec.END_POSITIONS).index("below"))

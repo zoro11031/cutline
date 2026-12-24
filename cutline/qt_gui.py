@@ -575,6 +575,7 @@ class Window(QMainWindow):
 
         self._machine_cal = None
         self._machine_cal_connection = None
+        self._machine_readings_connection = None   # the cutter the distance fields were typed for
         # Parented to the styled workspace so its controls match the rest of Cutline.
         self.calibration_dialog = dialog = QDialog(self.shell)
         dialog.setWindowTitle("Calibrate Cutter")
@@ -1023,6 +1024,8 @@ class Window(QMainWindow):
                 passes_layout = self.blade[key].parentWidget().layout()
                 if isinstance(passes_layout, QHBoxLayout):
                     passes_layout.insertStretch(0, 1)
+        self.depth_sliders = []
+        self.add_depth_slider(self.blade["depth"].slider)
         self.range_warning = styled_label("", "warning")
         self.range_warning.setWordWrap(True)
         self.range_warning.hide()
@@ -2062,10 +2065,6 @@ class Window(QMainWindow):
         self._machine_cal_connection = None
         if hasattr(self, "machine_status"):
             self.machine_status.setText(self.format_machine_status())
-        if hasattr(self, "machine_refine_across"):  # readings typed for one cutter are not another's
-            for field in (self.machine_across, self.machine_along,
-                          self.machine_refine_across, self.machine_refine_along):
-                field.setValue(200)
 
     def save_calibration_sheet(self):
         try:
@@ -2137,6 +2136,11 @@ class Window(QMainWindow):
         return dict(x=self.machine_x.value(), y=self.machine_y.value(),
                     across=self.machine_across.value(), along=self.machine_along.value())
 
+    def clear_machine_distances(self):
+        for field in (self.machine_across, self.machine_along,
+                      self.machine_refine_across, self.machine_refine_along):
+            field.setValue(200)
+
     def sync_machine_inputs(self, stored=None):
         # The offset readings follow the exact-total switch. The distances are not touched here:
         # they are always exact readings, and start at 200 mm, which is no adjustment.
@@ -2204,9 +2208,9 @@ class Window(QMainWindow):
         if not self.confirm(MACHINE_CALIBRATION["refine_confirm" if refine else f"{kind}_title"], prompt,
                             confirm_label=label, destructive=destructive):
             return
-        self.run_machine_calibration(kind, readings, absolute=absolute)
+        self.run_machine_calibration(kind, readings, absolute=absolute, known=known)
 
-    def run_machine_calibration(self, kind, readings=None, *, absolute=False):
+    def run_machine_calibration(self, kind, readings=None, *, absolute=False, known=None):
         connection = self.connection()
         reason = self.machine_calibration_reason(connection)
         if reason:
@@ -2226,6 +2230,10 @@ class Window(QMainWindow):
                 current = machine_calibration.read(cutter)
                 if kind is None:
                     return current
+                # The question showed what adding to `known` gives. A store that failed after its
+                # write, or another program, may have changed it since.
+                if known is not None and not absolute and kind != "reset" and current != known:
+                    raise ValueError(MACHINE_CALIBRATION["changed"])
                 return machine_calibration.write(
                     cutter, machine_calibration.target_for(
                         current, kind, absolute=absolute, **(readings or {})),
@@ -2254,9 +2262,7 @@ class Window(QMainWindow):
             # 200 mm (0.1 mm is too coarse to show what it holds: saved again it would change it).
             # The adjusted measurement goes back too: it is added once.
             if kind == "reset" or (kind == "distance" and not absolute):
-                for field in (self.machine_across, self.machine_along,
-                              self.machine_refine_across, self.machine_refine_along):
-                    field.setValue(200)
+                self.clear_machine_distances()
             self.update_machine_distance_preview()
             self.refresh_send()
             key = "read" if kind is None else "reset_done" if kind == "reset" else "stored"
@@ -2729,6 +2735,7 @@ class Window(QMainWindow):
                                           slider=True, special_text=BLADE_VALUE_TEXT.get(key, ""))
                     field.setAccessibleName(f"Cut Settings {name} {label}")
                     self.guide_fields[name][key] = field
+            self.add_depth_slider(self.guide_fields[name]["depth"].slider)
             form.addRow(header)
             form.addRow(body)
             form.setRowVisible(body, False)
@@ -2889,13 +2896,23 @@ class Window(QMainWindow):
             if collapsible:
                 self.stage_list_layout.addWidget(make_toggle())
 
+    def add_depth_slider(self, slider):
+        """Stages keep the depth a drag ends on, not one it passes through."""
+        self.depth_sliders.append(slider)
+        slider.sliderReleased.connect(self.rebuild)
+
+    def depth_held(self):
+        return any(slider.isSliderDown() for slider in self.depth_sliders)
+
     def update_staged_passes(self):
         # A material test uses the A/B controls and its own batch count.
         staged = bool(self.pass_stages) and not self.tuning
         stages = self._effective_stages() if staged else ()
         varying_depth = actions.stage_has_varying_depth(stages) if staged else False
         for key in QUICK_NUMBERS:
-            visible = not self.tuning and (not staged or (key == "depth" and not varying_depth))
+            # The depth row is never hidden from under the mouse: it goes when its slider is let go.
+            visible = not self.tuning and (
+                not staged or (key == "depth" and (not varying_depth or self.depth_held())))
             _show_row(self.cut_form, self.blade[key], visible)
         self.cut_form.setRowVisible(self.staged_passes_btn, not self.tuning and not staged)
         self.cut_form.setRowVisible(self.staged_passes_panel, staged)
@@ -2914,7 +2931,8 @@ class Window(QMainWindow):
         self.update_enabled_fields()
         self.correct_detected_depth()
         depth = self.blade["depth"]
-        if self.pass_stages and depth.isEnabled() and depth.value() >= 0 and self.blade["blade_diameter_mm"].value() > 0:
+        if (self.pass_stages and not self.depth_held() and depth.isEnabled() and depth.value() >= 0
+                and self.blade["blade_diameter_mm"].value() > 0):
             self.pass_stages = graphtec.stage_depths(self.pass_stages, depth.value())
         self.job = None
         problems = []
@@ -3140,6 +3158,10 @@ class Window(QMainWindow):
             if has_offset:
                 self.machine_offset_warning.setText(
                     MACHINE_CALIBRATION["software_offset_warning"].format(dx=dx, dy=dy))
+        if hasattr(self, "machine_refine_along") and connection[1] and connection != self._machine_readings_connection:
+            if self._machine_readings_connection is not None:   # another cutter's distances
+                self.clear_machine_distances()
+            self._machine_readings_connection = connection
         if hasattr(self, "machine_status") and not self.checking_status:
             if self._machine_cal_connection != connection:
                 self._machine_cal = None

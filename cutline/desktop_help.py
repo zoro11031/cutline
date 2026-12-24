@@ -286,6 +286,7 @@ MACHINE_CALIBRATION = {
     "refine_title": "Still off? Add an adjusted measurement",
     "refine_confirm": "Add to the cutter's distances?",
     "refine_hint": "Measured with the adjustment already stored. The difference from 200 mm is added to it.",
+    "changed": "The cutter's values have changed. Choose Read, then try again.",
     "stored": "Saved to the cutter. Cut again to check.",
     "reset_done": "Calibration reset.",
     "read": "Read from the cutter.",

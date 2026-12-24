@@ -70,6 +70,10 @@ class TestQtFrontend(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def setUp(self):
+        # A step is never slow here, however busy the machine: a slow one waits for the handle to rest.
+        steps = mock.patch.object(qt_controls.FormSlider, "SLOW", 1000)
+        steps.start()
+        self.addCleanup(steps.stop)
         folder = TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.config_path = Path(folder.name)
@@ -487,6 +491,70 @@ worker, = set(threading.enumerate()) - before
                              for b in window.calibration_dialog.findChildren(QPushButton)))
         window.calibration_dialog.close()
 
+    def simulated_calibration(self, window, cutters):
+        """Run *window*'s calibration at once, on simulated *cutters* by USB address."""
+        from contextlib import nullcontext
+
+        def run_now(work, done):
+            try:
+                value = work()
+            except Exception as error:      # noqa: BLE001 - what Tasks reports
+                done(None, error)
+            else:
+                done(value, None)
+        for patch in (mock.patch.object(window.tasks, "run", side_effect=run_now),
+                      mock.patch.object(window, "check_device"),
+                      mock.patch.object(window, "open_link", side_effect=lambda c: nullcontext(cutters[c[1]])),
+                      mock.patch.object(transport, "usb_endpoints", side_effect=lambda *_a, **_k: [
+                          (cutter.device, "", address) for address, cutter in cutters.items()])):
+            patch.start()
+            self.addCleanup(patch.stop)
+        window.refresh_usb()
+
+    def test_distance_readings_are_not_carried_to_another_cutter(self):
+        from cutline.calibration import MachineCalibration
+        from tests.test_calibration import SimulatedCutter
+        window = self.window
+        held = MachineCalibration(0, 0, -50, 0)
+        cutters = {(1, 2): SimulatedCutter("Silhouette Cameo 4", held), (1, 3): SimulatedCutter("Silhouette Cameo 5"),
+                   (1, 4): SimulatedCutter("Silhouette Cameo 5")}
+        self.simulated_calibration(window, cutters)
+
+        def choose(address):
+            window.detected.setCurrentIndex(window.detected.findData(address))
+            window.select_detected()
+            self.assertEqual(window.connection()[1], address)
+        for first, second, read in (((1, 2), (1, 3), True), ((1, 3), (1, 4), False)):
+            with self.subTest(first=first, read=read):
+                choose(first)
+                if read:
+                    window.read_machine_calibration()
+                    self.assertEqual(window._machine_cal, held)
+                window.machine_across.setValue(203)
+                window.machine_refine_across.setValue(203)
+                window.refresh_send()
+                self.assertEqual(window.machine_across.value(), 203, "the same cutter keeps them")
+                choose(second)
+                self.assertEqual((window.machine_across.value(), window.machine_refine_across.value()), (200, 200))
+
+    def test_an_adjusted_distance_is_not_added_twice_after_a_failed_save(self):
+        from cutline import calibration
+        from tests.test_calibration import SimulatedCutter
+        window = self.window
+        cutter = SimulatedCutter("Silhouette Cameo 4", calibration.MachineCalibration(0, 0, -50, 0))
+        self.simulated_calibration(window, {(1, 2): cutter})
+        window.read_machine_calibration()
+        window.machine_refine_across.setValue(200.5)
+        with mock.patch.object(window, "confirm", return_value=True):
+            with mock.patch.object(calibration, "_settle", side_effect=ValueError("The cutter stayed busy.")):
+                window.store_machine_calibration("distance", refine=True)
+            self.assertEqual(cutter.stored.stretch_x, -75, "the write went through")
+            cutter.busy = 0
+            cutter.replies.clear()
+            window.store_machine_calibration("distance", refine=True)
+        self.assertEqual(cutter.stored.stretch_x, -75)
+        self.assertEqual(window.machine_feedback.text(), qt_gui.MACHINE_CALIBRATION["changed"])
+
     def test_machine_calibration_reads_stores_resets_and_cuts(self):
         from contextlib import nullcontext
         from cutline.calibration import MachineCalibration
@@ -607,11 +675,6 @@ worker, = set(threading.enumerate()) - before
             window.store_machine_calibration("reset")
             self.assertEqual(cutter.stored, MachineCalibration())
             self.assertEqual([field.value() for field in fields], [200] * 4)
-            # Readings typed for one cutter are not carried to the next one chosen.
-            window.machine_across.setValue(203)
-            window.machine_refine_across.setValue(203)
-            window.reset_machine_calibration_status()
-            self.assertEqual((window.machine_across.value(), window.machine_refine_across.value()), (200, 200))
             # Send's Feed Options are for Send's cuts. Left at Feed with a distance, they do not park a
             # calibration sheet below its last cut: it comes back to where it was loaded.
             window.select("end_position", "below")
@@ -934,13 +997,13 @@ worker, = set(threading.enumerate()) - before
         self.assertEqual(window.blade["force"].value(), 22)
         self.assertEqual(window.job.settings.force, 22)
         self.assertEqual(window.job.settings.passes, 3)
-        # While the Force slider is dragged, its number and the job follow the handle.
+        # The number and the job follow the handle before the mouse is let go.
         window.blade["force"].slider.setSliderDown(True)
         window.blade["force"].slider.setSliderPosition(17)
+        QApplication.processEvents()
         self.assertEqual(window.blade["force"].value(), 17)
         self.assertEqual(window.job.settings.force, 17)
         window.blade["force"].slider.setSliderDown(False)
-        window.blade["force"].slider.setValue(22)
         window.blade["track_enhancing"].setChecked(False)
         self.assertFalse(window.job.settings.track_enhancing)
         cut_job = window.tabs.widget(window.tab("Send"))
@@ -2339,6 +2402,49 @@ worker, = set(threading.enumerate()) - before
         window.select("preset", "From manual")
         depth.setValue(6)
         self.assertEqual([g.settings.depth for g in window.job.action_groups], [2, 6])
+
+    def test_dragging_depth_gives_unset_stages_the_depth_it_ends_on(self):
+        window = self.window
+        stage = qt_gui.graphtec.PassStage
+        manual = qt_gui.graphtec.CutSettings().with_stages((stage(8, 12, None, 1), stage(25, 12, None, 1)))
+        window.set_blade_settings(manual)
+        depth = window.blade["depth"]
+
+        def drag(slider, *values):
+            slider.setSliderDown(True)
+            for value in values:
+                slider.setSliderPosition(value)
+                QApplication.processEvents()
+                self.assertEqual([s.depth for s in window._effective_stages()], [value, value])
+            slider.setSliderDown(False)
+
+        drag(depth.slider, 1, 5)
+        self.assertEqual([g.settings.depth for g in window.job.action_groups], [5, 5])
+        # Its row goes once the stages differ, but only after the handle is let go.
+        depth.slider.setSliderDown(True)
+        depth.slider.setSliderPosition(7)
+        QApplication.processEvents()
+        self.assertTrue(depth.slider.isVisibleTo(window))
+        depth.slider.setSliderDown(False)
+        self.assertFalse(depth.slider.isVisibleTo(window))
+        self.assertEqual([g.settings.depth for g in window.job.action_groups], [5, 7])
+
+        # The same when each step is slow and the stages follow only once the handle rests or is let go.
+        window.set_blade_settings(manual)
+        with mock.patch.object(qt_controls.FormSlider, "SLOW", -1):
+            depth.slider.setSliderDown(True)
+            for value in (1, 5):
+                depth.slider.setSliderPosition(value)
+                QApplication.processEvents()
+            self.assertEqual(depth.value(), 1)
+            depth.slider.setSliderDown(False)
+        self.assertEqual([g.settings.depth for g in window.job.action_groups], [5, 5])
+
+        window.set_blade_settings(manual)
+        window.open_material_guide()
+        self.addCleanup(window.close_material_guide)
+        drag(window.guide_fields["A"]["depth"].slider, 1, 5)
+        self.assertEqual([s.depth for s in window._effective_stages()], [5, 5])
 
     def test_send_has_the_docks_width_and_height_and_moves_nothing(self):
         window = self.window
@@ -4518,6 +4624,10 @@ class TestQtDesignEditor(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def setUp(self):
+        # A step is never slow here, however busy the machine: a slow one waits for the handle to rest.
+        steps = mock.patch.object(qt_controls.FormSlider, "SLOW", 1000)
+        steps.start()
+        self.addCleanup(steps.stop)
         delete_windows_after(self)
 
     def editor(self, project=None):
@@ -4905,14 +5015,14 @@ class TestQtDesignEditor(unittest.TestCase):
         design.reveal_mat.setValue(60)
         self.assertEqual(paper_alpha(), round(255 * 0.4))
 
-        # Dragging the slider: the number and the paper follow the handle before the mouse is let go.
+        # The number and the paper follow the handle before the mouse is let go.
         slider = design.reveal_mat.slider
         slider.setSliderDown(True)
         slider.setSliderPosition(20)
+        QApplication.processEvents()
         self.assertEqual(design.reveal_mat.value(), 20)
         self.assertEqual(paper_alpha(), round(255 * 0.8))
         slider.setSliderDown(False)
-        self.assertEqual(design.reveal_mat.value(), 20)
 
     def test_orientation_turns_objects_with_the_page_only_when_ticked(self):
         project = editor_model.Project(215.9, 279.4, (editor_model.Shape("Rectangle", 10, 20, 30, 40),))
@@ -5328,6 +5438,7 @@ class TestQtDesignEditor(unittest.TestCase):
         slider.setSliderDown(True)
         for value in (10, 25, 40):
             slider.setSliderPosition(value)
+            QApplication.processEvents()
             self.assertEqual(design.effect_fields["brightness"].value(), value)
             self.assertEqual(design.project.shapes[0].sticker.effects[0], value, "the image follows the handle")
         slider.setSliderDown(False)
@@ -5338,6 +5449,7 @@ class TestQtDesignEditor(unittest.TestCase):
         # A drag that ends where it began leaves nothing to undo.
         slider.setSliderDown(True)
         slider.setSliderPosition(30)
+        QApplication.processEvents()
         slider.setSliderPosition(0)
         slider.setSliderDown(False)
         self.assertEqual(design.project, before)
@@ -5348,6 +5460,43 @@ class TestQtDesignEditor(unittest.TestCase):
             slider.setSliderPosition(value)
             slider.setSliderDown(False)
         self.assertEqual(len(design.history.past), steps + 2)
+        # Another edit while the handle is held stays its own step, and is not merged away.
+        slider.setSliderDown(True)
+        design.add_default_shape()
+        design.select((0,))
+        edited = len(design.history.past)
+        for value in (45, 55, 65):
+            slider.setSliderPosition(value)
+            QApplication.processEvents()
+        slider.setSliderDown(False)
+        self.assertEqual(len(design.history.past), edited + 1)
+        design.undo()
+        self.assertEqual([len(design.project.shapes), design.project.shapes[0].sticker.effects[0]], [2, 35])
+
+    def test_a_slider_whose_steps_are_slow_waits_for_the_handle_to_rest(self):
+        from PySide6.QtWidgets import QWidget
+        seen = []
+        host = QWidget()
+        field = qt_controls.Form(host).number("Value", 0, 0, 100, 1, 0, lambda: seen.append(field.value()), slider=True)
+        slider = field.slider
+        slider.setSliderDown(True)
+        for value in (10, 20):
+            slider.setSliderPosition(value)
+            QApplication.processEvents()
+        self.assertEqual(seen, [10, 20])
+        slider.slow = True
+        for value in (30, 40):
+            slider.setSliderPosition(value)
+            QApplication.processEvents()
+        self.assertEqual(seen, [10, 20])
+        QTest.qWait(3 * slider.REST_MS)
+        self.assertEqual(seen, [10, 20, 40])
+        slider.slow = True
+        slider.setSliderPosition(50)
+        slider.setSliderDown(False)
+        self.assertEqual(seen, [10, 20, 40, 50], "letting go applies the last value at once, and only once")
+        slider.setValue(60)
+        self.assertEqual(seen[-1], 60)
 
     def test_an_effect_drag_that_outlives_its_selection_leaves_the_first_image_as_dragged(self):
         design = self.editor(editor_model.Project(279.4, 215.9, ()))
@@ -5359,6 +5508,7 @@ class TestQtDesignEditor(unittest.TestCase):
         slider = design.effect_fields["brightness"].slider
         slider.setSliderDown(True)
         slider.setSliderPosition(30)
+        QApplication.processEvents()
         self.assertEqual(design.project.shapes[0].sticker.effects[0], 30)
         design.select((1,))            # the selection moves while the handle is still held
         slider.setSliderPosition(50)
