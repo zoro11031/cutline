@@ -1370,8 +1370,6 @@ class Form(QFormLayout):
         field.setKeyboardTracking(False)
         if special_text:
             field.setSpecialValueText(special_text)
-        if changed:
-            field.valueChanged.connect(lambda: changed())
         if slider:
             row = QWidget()
             content = QHBoxLayout(row)
@@ -1396,6 +1394,10 @@ class Form(QFormLayout):
             self.addRow(label, row)
         else:
             self.addRow(label, field)
+        # Connected last, so the slider agrees with the field by then. When *changed* corrects the
+        # value, a slider still to be told the old one would set it again, without end.
+        if changed:
+            field.valueChanged.connect(lambda: changed())
         return field
 
     def check(self, label, value=False, changed=None):

@@ -188,6 +188,7 @@ class Window(QMainWindow):
         self.controls = {}
         self.blade = {}
         self._initial_workspace_layout = True
+        self.restyling = False
 
         self.workspaces = Workspaces()
         self.setCentralWidget(self.workspaces)
@@ -481,16 +482,16 @@ class Window(QMainWindow):
             PaletteCommand("Open Printed Sheet", "Send", lambda: self.tabs.setCurrentIndex(self.tab("Sheet")), "Ctrl+2", "pdf marks"),
             PaletteCommand("Open Cut Job", "Send", lambda: self.tabs.setCurrentIndex(self.tab("Send")), "Ctrl+3", "material force speed"),
             PaletteCommand("Open File…", "File", self.open_any, "Ctrl+O", "svg dxf pdf zip 2mf"),
-            PaletteCommand("Open Print File…", "File", self.choose_pdf, "Ctrl+Shift+O", "pdf sheet"),
-            PaletteCommand("Check PDF Marks", "Printed Sheet", self.check_pdf, "", "registration align"),
-            PaletteCommand("Toggle Tool Path", "View", lambda: self.tool_path_button.click(), "", "preview animation"),
+            PaletteCommand("Open Print File…", "File", self.open_sheet, "", "pdf sheet"),
+            PaletteCommand("Check PDF Marks", "Printed Sheet", self.measure_sheet, "", "registration align"),
+            PaletteCommand("Toggle Tool Path", "View", self.toolpath_toggle.click, "", "preview animation"),
             PaletteCommand("Dial In a Material…", "Cutter", self.open_material_guide, "", "test pass stock"),
             PaletteCommand("Calibrate Cutter…", "Cutter", self.open_machine_calibration, "", "offset distance"),
-            PaletteCommand("Refresh Cutters", "Cutter", self.refresh_cutters, "", "usb bluetooth"),
-            PaletteCommand("Check Cutter Status", "Cutter", self.check_status, "", "connection"),
-            PaletteCommand("Test Registration", "Cutter", self.test_marks, "", "scan marks"),
-            PaletteCommand("Corner Test Cut…", "Cutter", lambda: self.send(corner=True), "", "test"),
-            PaletteCommand("Send to Cutter", "Cutter", self.send, "", "cut job"),
+            PaletteCommand("Refresh Cutters", "Cutter", self.find_cutters, "", "usb bluetooth"),
+            PaletteCommand("Check Cutter Status", "Cutter", self.check_device, "", "connection"),
+            PaletteCommand("Test Registration", "Cutter", lambda: self.confirm_send(scan_only=True), "", "scan marks"),
+            PaletteCommand("Corner Test Cut…", "Cutter", self.confirm_corner_test, "", "test"),
+            PaletteCommand("Send to Cutter", "Cutter", self.confirm_send, "", "cut job"),
             PaletteCommand("Setup Guide", "Help", self.show_setup_guide, "", "getting started"),
             PaletteCommand(GLOSSARY_TITLE, "Help", self.show_glossary, "", "terms settings"),
             PaletteCommand("Troubleshoot a Cut…", "Help", self.troubleshoot_cut, "", "problem fix"),
@@ -502,10 +503,17 @@ class Window(QMainWindow):
                 if name:
                     cmds.append(PaletteCommand(
                         f"Material: {name}", "Material",
-                        lambda n=name: (self.tabs.setCurrentIndex(self.tab("Send")), self.select("preset", n)),
+                        lambda n=name: self.choose_palette_material(n),
                         "", "preset stock",
                     ))
         return cmds
+
+    def choose_palette_material(self, name):
+        self.tabs.setCurrentIndex(self.tab("Send"))
+        if self.settings_locked():
+            self.message("The cutter is running this job. Wait for it to finish before changing settings.")
+            return
+        self.select("preset", name)
 
     def open_command_palette(self):
         if self.design is not None and self.workspaces.currentWidget() is self.design:
@@ -1719,7 +1727,8 @@ class Window(QMainWindow):
         preset = getattr(self, "materials", {}).get(self.choice("preset"))
         if preset is None or preset.origin == "measured":
             return
-        config.set_preset_tested(preset.name, self.tested_preset_check.isChecked())
+        self.save_preference(lambda tested: config.set_preset_tested(preset.name, tested),
+                             self.tested_preset_check.isChecked())
         self.update_material_details()
 
     def toggle_preset_favorite(self):
@@ -1728,7 +1737,8 @@ class Window(QMainWindow):
         name = self.choice("preset")
         if not name:
             return
-        config.set_preset_favorite(name, self.favorite_preset_btn.isChecked())
+        self.save_preference(lambda favorite: config.set_preset_favorite(name, favorite),
+                             self.favorite_preset_btn.isChecked())
         self.refresh_preset_choices(name)
         self.update_material_details()
 
@@ -1763,8 +1773,8 @@ class Window(QMainWindow):
             self.message(f"Could not remove '{name}'.")
             return
         if not restore:
-            config.set_preset_tested(name, False)
-            config.set_preset_favorite(name, False)
+            self.save_preference(lambda tested: config.set_preset_tested(name, tested), False)
+            self.save_preference(lambda favorite: config.set_preset_favorite(name, favorite), False)
         self.holder_state.forget(name)
         self.refresh_preset_choices()
         self.load_materials()
@@ -2419,7 +2429,7 @@ class Window(QMainWindow):
         options["blade_options"] = values
         portrait = self.choice("portrait")
         source_sheet = self.choice("sheet")
-        skip = tuple(int(s.strip()) for s in self.skip.text().replace(";", ",").split(",") if s.strip().isdigit())
+        skip = tuple(int(s.strip()) for s in self.skip.text().replace(";", ",").split(",") if s.strip().isdecimal())
         options.update(imported=artwork, sheet=config.DEFAULT_SHEET if source_sheet == "Document Size" else source_sheet,
                        portrait=portrait if type(portrait) is bool else None, skip=skip,
                        use_document_page=source_sheet == "Document Size", offset_mm=(self.cal_x.value(), self.cal_y.value()),
@@ -3292,7 +3302,14 @@ class Window(QMainWindow):
 
     def measure_sheet(self):
         path, matched, current = self.pdf, self.bundle, self.job
-        if self.loading or self.settings_locked() or path is None or self.bundle_row_error:
+        if self.loading:
+            return
+        # The command palette reaches here with nothing to check; the button is disabled then.
+        if self.settings_locked():
+            self.message("Wait for the cutter to finish before checking PDF marks.")
+            return
+        if path is None or self.bundle_row_error:
+            self.message(self.bundle_row_error or "Open a PDF first.")
             return
         if not matched and not current:
             self.message("Check the layout before measuring the sheet.")
@@ -3744,7 +3761,7 @@ class Window(QMainWindow):
         )
         if conf.untested_presets:
             def mark_tested():
-                config.set_presets_tested(conf.untested_presets, True)
+                self.save_preference(lambda tested: config.set_presets_tested(conf.untested_presets, tested), True)
                 self.update_material_details()
 
             confirm_kwargs["checkbox_label"] = "Mark these settings as tested on this stock"
@@ -4316,11 +4333,19 @@ class Window(QMainWindow):
             self.design.device = plan.device
             self.design.second_holder_action.setEnabled(plan.device.two_tools)
             self.forget_sent_design()
+            if problem := editor_model.unsaveable(project):   # a cut file's page may be longer than a design's
+                self.design.message(f"This design cannot be saved. {problem}", level="warning")
         self.workspaces.setCurrentWidget(self.design)
 
     def send_from_design(self):
         """Hand off the current design or explain why it cannot be sent."""
         self.design.finish_text()
+        if self.settings_locked():
+            # A running job keeps its artwork, and its Pause and Cancel buttons are in Send.
+            self.leave_design()
+            if self.design.project not in (self.design_origin, self.reviewed_design):
+                self.message("Wait for the cutter to finish, then send the design again.")
+            return
         verdict, detail = editor_model.send_handoff(self.design.project, self.design_origin, self.reviewed_design)
         if verdict == "invalid":
             self.design.message(detail, level="warning")
@@ -4392,6 +4417,7 @@ class Window(QMainWindow):
         if not artwork.paths or any(path.length_mm() <= 0 for path in artwork.paths):
             self.design.message("Draw or resize the paths before reviewing.", level="warning")
             return
+        self.clear_bundle()   # a Print & Cut file's marks and layout are not this design's
         self.tuning = False
         self.project_shapes = project.shapes
         self.reviewed_design = project
@@ -4415,9 +4441,17 @@ class Window(QMainWindow):
             self.restyle()
 
     def restyle(self):
-        self.setStyleSheet("")
-        self.workspaces.setPalette(self.palette())
-        self.setStyleSheet(workspace_style(self.palette()))
+        # Setting a style sheet can send a palette change, which comes back here. A second
+        # setStyleSheet inside the first deletes the style Qt is still using, and Cutline crashes.
+        if self.restyling:
+            return
+        self.restyling = True
+        try:
+            self.setStyleSheet("")
+            self.workspaces.setPalette(self.palette())
+            self.setStyleSheet(workspace_style(self.palette()))
+        finally:
+            self.restyling = False
         align_form_labels(self.tabs)
         self.preview.render_sheet()
         if self.design is not None:

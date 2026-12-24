@@ -1306,7 +1306,7 @@ class Window(Adw.ApplicationWindow):
         self.stack = SectionStack()
         outer.add_top_bar(header)
 
-        self.banner = Adw.Banner(revealed=False)
+        self.banner = Adw.Banner(revealed=False, use_markup=False)
         outer.add_top_bar(self.banner)
         self.bundle_banner = Adw.Banner(
             title="The cut paths are locked to the printed sheet.",
@@ -1551,14 +1551,14 @@ class Window(Adw.ApplicationWindow):
             PaletteCommand("Open Printed Sheet", "Send", lambda: self.stack.set_visible_child_name("sheet"), "Ctrl+2", "pdf marks"),
             PaletteCommand("Open Cut Job", "Send", lambda: self.stack.set_visible_child_name("cut"), "Ctrl+3", "material force speed"),
             PaletteCommand("Open File…", "File", self.on_open_any, "Ctrl+O", "svg dxf pdf zip 2mf"),
-            PaletteCommand("Open Print File…", "File", self.on_open_pdf, "Ctrl+Shift+O", "pdf sheet"),
-            PaletteCommand("Check PDF Marks", "Printed Sheet", self.on_check_pdf, "", "registration align"),
-            PaletteCommand("Toggle Tool Path", "View", lambda: self.tool_path_button.set_active(not self.tool_path_button.get_active()), "", "preview animation"),
+            PaletteCommand("Open Print File…", "File", self.on_pick_pdf, "", "pdf sheet"),
+            PaletteCommand("Check PDF Marks", "Printed Sheet", self.measure_sheet, "", "registration align"),
+            PaletteCommand("Toggle Tool Path", "View", lambda: self.toolpath_toggle.set_active(not self.toolpath_toggle.get_active()), "", "preview animation"),
             PaletteCommand("Dial In a Material…", "Cutter", self.open_material_guide, "", "test pass stock"),
             PaletteCommand("Calibrate Cutter…", "Cutter", self.open_machine_calibration, "", "offset distance"),
-            PaletteCommand("Refresh Cutters", "Cutter", self.on_refresh, "", "usb bluetooth"),
-            PaletteCommand("Check Cutter Status", "Cutter", self.on_check_status, "", "connection"),
-            PaletteCommand("Test Registration", "Cutter", self.on_test_marks, "", "scan marks"),
+            PaletteCommand("Refresh Cutters", "Cutter", lambda: self._scan_bluetooth(None), "", "usb bluetooth"),
+            PaletteCommand("Check Cutter Status", "Cutter", self.on_refresh_status, "", "connection"),
+            PaletteCommand("Test Registration", "Cutter", lambda: self.on_cut(scan_only=True), "", "scan marks"),
             PaletteCommand("Corner Test Cut…", "Cutter", lambda: self.on_cut(corner=True), "", "test"),
             PaletteCommand("Send to Cutter", "Cutter", self.on_cut, "", "cut job"),
             PaletteCommand("Setup Guide", "Help", self.show_setup_guide, "", "getting started"),
@@ -2365,7 +2365,7 @@ class Window(Adw.ApplicationWindow):
 
         g4 = Adw.PreferencesGroup(title="Templates")
         row = Adw.ActionRow(
-            title="Write SVG, DXF and a proof",
+            use_markup=False, title="Write SVG, DXF and a proof",
             subtitle=str(config.TEMPLATE_DIR))
         btn = Gtk.Button(label="Export")
         btn.set_valign(Gtk.Align.CENTER)
@@ -2432,6 +2432,7 @@ class Window(Adw.ApplicationWindow):
         self.sheet_result_group = g2 = Adw.PreferencesGroup(title="PDF registration check")
         self.sheet_result = Adw.ActionRow(title="Not checked", subtitle="")
         self.sheet_result.set_subtitle_lines(0)
+        self.sheet_result.set_use_markup(False)  # errors may quote a file name or a "<"
         g2.add(self.sheet_result)
         self.sheet_marks_expander = Adw.ExpanderRow(title="Mark coordinates", visible=False)
         self.sheet_marks_details = Adw.ActionRow(title="", subtitle="")
@@ -2440,6 +2441,7 @@ class Window(Adw.ApplicationWindow):
         g2.add(self.sheet_marks_expander)
         self.scan_result = Adw.ActionRow(title="Last cutter scan")
         self.scan_result.set_subtitle_lines(0)
+        self.scan_result.set_use_markup(False)
         self.scan_result.set_visible(False)
         copy_scan_btn = Gtk.Button(label="Copy Details", valign=Gtk.Align.CENTER)
         copy_scan_btn.set_tooltip_text("Copy the last cutter scan details.")
@@ -2636,6 +2638,7 @@ class Window(Adw.ApplicationWindow):
         g2.add(self.r_bluetooth)
         self.connection_status = Adw.ActionRow(title="Cutter status")
         self.connection_status.set_subtitle_lines(0)
+        self.connection_status.set_use_markup(False)  # errors may contain "<" or "&"
         # Offered only while no cutter is available, as in Silhouette Studio.
         self._manual_scanning = False
         self.scan_cutters_button = Gtk.Button(label=cutters.SCAN_LABEL, valign=Gtk.Align.CENTER,
@@ -3203,7 +3206,7 @@ class Window(Adw.ApplicationWindow):
             if missing:  # never cut a missing material with other settings unseen
                 active = False
                 self._send_missing[key] = missing
-            row = Adw.ExpanderRow(title=key, subtitle=" · ".join(
+            row = Adw.ExpanderRow(title=key, use_markup=False, subtitle=" · ".join(   # a layer name may contain "&"
                 (f"{len(paths)} {p_unit}", *send_sections.group_notes(extra, missing))), expanded=len(found) <= 4)
             enabled = _switch("Send this group", active)
             preset = _combo("Preset", names, names.index(preset_name) if preset_name in names else 0)
@@ -3243,7 +3246,7 @@ class Window(Adw.ApplicationWindow):
         out = []
         for part in self.r_skip.get_text().replace(";", ",").split(","):
             part = part.strip()
-            if part.isdigit():
+            if part.isdecimal():
                 out.append(int(part))
         return tuple(sorted(set(out)))
 
@@ -3828,7 +3831,7 @@ class Window(Adw.ApplicationWindow):
         if target == "design":
             self.on_edit_template()
             if self.design is not None and self.workspaces.get_visible_child_name() == 'design':
-                self.design.open_path(path)
+                self.design.open_recent(path)
         elif target == "print":
             self.open_print_path(path)
         elif target == "cut":
@@ -3977,6 +3980,7 @@ class Window(Adw.ApplicationWindow):
             self.toast('Select a sheet before opening Design.')
             return
         from .editor import DesignWorkspace
+        from . import editor_model
         from .editor_model import Project, Registration, card_shapes, editable_import
 
         try:
@@ -4002,6 +4006,8 @@ class Window(Adw.ApplicationWindow):
                 self.workspaces.add_named(self.design.view, 'design')
             self.forget_sent_design()
             self.workspaces.set_visible_child(self.design.view)
+            if problem := editor_model.unsaveable(project):   # a cut file's page may be longer than a design's
+                self.design.show_message(f"This design cannot be saved. {problem}", level="warning")
 
         if self.design is None:
             open_document()
@@ -4155,6 +4161,7 @@ class Window(Adw.ApplicationWindow):
         if not artwork.paths or any(path.length_mm() <= 0 for path in artwork.paths):
             self.design.show_message('Draw or resize the paths before reviewing.', level='warning')
             return
+        self.clear_bundle()   # a Print & Cut file's marks and layout are not this design's
         self.tuning = False
         group_defaults = send_defaults(project, artwork)
         self.template_shapes = project.shapes
@@ -4219,6 +4226,7 @@ class Window(Adw.ApplicationWindow):
             return
         self.clear_bundle()
         self.imported = None
+        self.forget_sent_design()
         self.template_shapes = ()
         was, self._suppress = self._suppress, True
         self.r_layout_preset.set_selected(0)
@@ -4684,7 +4692,8 @@ class Window(Adw.ApplicationWindow):
         preset = getattr(self, "_materials", {}).get(self._text(self.r_preset))
         if preset is None or preset.origin == "measured":
             return
-        config.set_preset_tested(preset.name, self.r_preset_tested.get_active())
+        self.save_preference(lambda tested: config.set_preset_tested(preset.name, tested),
+                             self.r_preset_tested.get_active())
         self._on_select_material_preset()
         self._update_summary_note()
 
@@ -4694,7 +4703,8 @@ class Window(Adw.ApplicationWindow):
         name = self._text(self.r_preset)
         if not name:
             return
-        config.set_preset_favorite(name, self.favorite_preset_btn.get_active())
+        self.save_preference(lambda favorite: config.set_preset_favorite(name, favorite),
+                             self.favorite_preset_btn.get_active())
         self.refresh_preset_choices(name)
         self._on_select_material_preset()
 
@@ -4725,8 +4735,8 @@ class Window(Adw.ApplicationWindow):
                 self.toast(f"Could not remove '{name}'.")
                 return
             if not restore:
-                config.set_preset_tested(name, False)
-                config.set_preset_favorite(name, False)
+                self.save_preference(lambda tested: config.set_preset_tested(name, tested), False)
+                self.save_preference(lambda favorite: config.set_preset_favorite(name, favorite), False)
             self.holder_state.forget(name)
             self.refresh_preset_choices()
             self._load_materials()
@@ -4894,13 +4904,21 @@ class Window(Adw.ApplicationWindow):
     def on_save_calibration(self, *_a):
         dx = round(self.r_cal_x.get_value(), 3)
         dy = round(self.r_cal_y.get_value(), 3)
-        config.save_cut_offset(dx, dy)
+        try:
+            config.save_cut_offset(dx, dy)
+        except OSError as error:
+            self.toast(f"Could not save the offset. {error}")
+            return
         self.toast(f"Offset saved: X {dx:+g}, Y {dy:+g} mm")
         self.update_machine_calibration()
         self.rebuild()
 
     def clear_software_offset(self, *_a):
-        config.save_cut_offset(0.0, 0.0)
+        try:
+            config.save_cut_offset(0.0, 0.0)
+        except OSError as error:
+            self.toast(f"Could not clear the offset. {error}")
+            return
         self.r_cal_x.set_value(0.0)
         self.r_cal_y.set_value(0.0)
         self.toast("Cutline offset cleared.")
@@ -5233,6 +5251,7 @@ class Window(Adw.ApplicationWindow):
                            tooltip_text="Reset cutter offset and distance to zero.")
         reset.connect("clicked", lambda *_: self.store_machine_calibration("reset"))
         self.machine_status.add_suffix(reset)
+        self.machine_status.set_use_markup(False)
         self.machine_offset_warning, _ = action(
             status_group, "Cutline offset is on", "", "Clear", self.clear_software_offset)
         self.machine_offset_warning.set_visible(False)
@@ -5887,7 +5906,8 @@ class Window(Adw.ApplicationWindow):
             return
 
         def update(devices, error):
-            button.set_sensitive(True)
+            if button is not None:
+                button.set_sensitive(True)
             self._manual_scanning = False
             if mode != self._connection_mode():
                 self._update_scan_ui()
@@ -5915,7 +5935,8 @@ class Window(Adw.ApplicationWindow):
                 devices, error = [], f"Bluetooth scan failed: {exc}"
             self._idle(update, devices, error)
 
-        button.set_sensitive(False)
+        if button is not None:   # the Cutter menu and the command palette have no button of their own
+            button.set_sensitive(False)
         self._manual_scanning = True
         self._update_scan_ui()
         threading.Thread(target=work, daemon=True).start()
@@ -6312,7 +6333,7 @@ class Window(Adw.ApplicationWindow):
         if response != "cut":
             return
         if tested_check is not None and tested_check.get_active() and untested_presets:
-            config.set_presets_tested(untested_presets, True)
+            self.save_preference(lambda tested: config.set_presets_tested(untested_presets, tested), True)
             self._on_select_material_preset()
             self._update_summary_note(j)
         if refusal := sheet_refusal(self):
