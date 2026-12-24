@@ -2389,13 +2389,16 @@ class Design(QWidget):
         row.setSpacing(4)
         btn_sz, ico_sz = UI_TOKENS["toolbar_btn"], UI_TOKENS["toolbar_icon"]
 
-        # Save and Import only: New and Open live in the File menu (Ctrl+N, Ctrl+O).
+        # Save, Import and New. Open lives in the File menu (Ctrl+O).
         self.save_button = DesignIconButton(COMMAND_ICONS["save"], action=self.save_action, size=btn_sz, icon_size=ico_sz)
         row.addWidget(self.save_button)
         self.import_button = DesignIconButton(COMMAND_ICONS["import"], size=btn_sz, icon_size=ico_sz)
         self.import_button.setToolTip("Import… (Ctrl+I)")
         self.import_button.clicked.connect(lambda _checked=False: self.import_art())
         row.addWidget(self.import_button)
+        self.new_button = DesignIconButton(COMMAND_ICONS["new"], action=new, size=btn_sz, icon_size=ico_sz)
+        self.new_button.setToolTip("New Design (Ctrl+N)")
+        row.addWidget(self.new_button)
 
         self.add_shape_button = DesignIconButton(COMMAND_ICONS["plus"], size=btn_sz, icon_size=ico_sz)
         self.add_shape_button.setToolTip(model.ADD_SHAPE_TIP)

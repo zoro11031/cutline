@@ -399,7 +399,9 @@ class TestDesignWorkspace(unittest.TestCase):
         again.create()
         self.assertEqual([page.name for page in new_design.recent_pages()], ['Portrait 8 × 12 in', 'Banner'])
         self.assertEqual(design.project.mat, 'portrait-8x12')
-        third = design.new_project(None)
+        design.new_button.emit('clicked')
+        third = design.new_design_dialog
+        self.assertTrue(third.get_visible())
         third.select('recent:1')
         third.create()
         self.assertEqual([page.name for page in new_design.recent_pages()], ['Banner', 'Portrait 8 × 12 in'])
