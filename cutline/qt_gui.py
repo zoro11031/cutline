@@ -40,6 +40,7 @@ APP_ID = "io.github.zoro11031.Cutline"
 ARTWORK_FILTER = ("Cut templates (*.svg *.SVG *.dxf *.DXF *.gsd *.GSD *.studio3 *.STUDIO3 *.2mf *.2MF *.stencilcraft *.STENCILCRAFT "
                   f"{' '.join(sources.EMBROIDERY_PATTERNS)})")
 from . import cutters
+from . import open_designs
 from . import send_sections
 
 # Send's sections by window name, and the key their collapsed state is saved under.
@@ -158,6 +159,8 @@ class Window(QMainWindow):
         self.settings = config.load_settings()
         self.job = self.artwork = self.project_shapes = self.design = self.reviewed_design = self.design_origin = None
         self.exported_design = None  # (bundle path, design project) from Design's last Print & Cut export
+        # The Design tabs that Send's job, Send's own artwork, and that export were taken from or seen with.
+        self.reviewed_document = self.origin_document = self.exported_document = None
         self.pdf = self.bundle = self.sheet_token = self.report = None
         self.bundle_row_error = None
         self.matrix_copy = self.last_matrix_copy = None   # copies in this job, and the last ones applied
@@ -2208,6 +2211,7 @@ class Window(QMainWindow):
         cut paths as a new design."""
         if self.source_kind == sources.DESIGN and self.design is not None:
             self.open_design()
+            self.show_open_design(self.reviewed_document)
         else:
             self.open_design(replace_design=True)
 
@@ -2908,7 +2912,8 @@ class Window(QMainWindow):
         self.refresh_send()
 
     def pending_design(self):
-        return self.reviewed_design is not None and self.design is not None and self.design.project != self.reviewed_design
+        """Why Design must be reviewed before Send's job is cut, or "": it has unsent edits, or shows another design."""
+        return open_designs.pending_reason(self.design, self.reviewed_design, self.reviewed_document)
 
     def review_tab(self):
         if self.pending_design():
@@ -2943,8 +2948,8 @@ class Window(QMainWindow):
             return send_sections.SENDING
         if self.checking_status:
             return send_sections.CHECKING_STATUS
-        if self.pending_design():
-            return send_sections.DESIGN_PENDING
+        if reason := self.pending_design():
+            return reason
         if self.bundle and (self.artwork is None or not self.bundle_checked):
             return send_sections.bundle_refusal(row_error=self.bundle_row_error, has_artwork=self.artwork is not None,
                                                 check_state=self.pdf_check_state)
@@ -4340,6 +4345,7 @@ class Window(QMainWindow):
             # The bundle is this design's own export: go back to the design.
             # Send says to export again if it changes.
             self.workspaces.setCurrentWidget(self.design)
+            self.show_open_design(self.exported_document)
             return
         if self.bundle:
             dialog = QMessageBox(self)
@@ -4373,11 +4379,14 @@ class Window(QMainWindow):
             if not blank and (packaged := self.packaged_project()) is not None:
                 project = packaged   # the design inside a .2mf, with its layers, not its cut paths
             if self.design is None:
+                own_layout = self.artwork is None and not self.project_shapes
                 self.design = Design(project, plan.device, self.send_from_design, self.review_design)
                 self.design.view_menu.addSeparator()
                 self.design.view_menu.addAction(self.design.command("Preferences…", self.open_preferences, "Ctrl+,"))
                 self.fill_cutter_menu(self.design.menu_bar.addMenu("&Cutter"), before=self.leave_design)
                 self.design.on_exported = self.open_exported_bundle
+                self.design.on_tab_chosen = self.forget_design_origin
+                self.design.document.placeholder = own_layout and not blank
                 help_menu = self.design.menu_bar.addMenu("&Help")
                 help_menu.addAction("Setup Guide", self.show_setup_guide)
                 help_menu.addAction(GLOSSARY_TITLE, self.show_glossary)
@@ -4388,10 +4397,8 @@ class Window(QMainWindow):
                 if self.can_update_windows:
                     help_menu.addAction("Check for Updates…", self.check_for_updates)
                 self.workspaces.addWidget(self.design)
-            elif self.design.may_replace():
-                self.design.replace_document(project)
             else:
-                return
+                self.design.open_document(project)
             self.design.device = plan.device
             self.design.second_holder_action.setEnabled(plan.device.two_tools)
             self.forget_sent_design()
@@ -4402,13 +4409,16 @@ class Window(QMainWindow):
     def send_from_design(self):
         """Hand off the current design or explain why it cannot be sent."""
         self.design.finish_text()
+        verdict, detail = open_designs.handoff(
+            self.design, origin=self.design_origin, origin_document=self.origin_document,
+            sent=self.reviewed_design, sent_document=self.reviewed_document,
+            exported=self.held_export(), exported_document=self.exported_document)
         if self.settings_locked():
             # A running job keeps its artwork, and its Pause and Cancel buttons are in Send.
             self.leave_design()
-            if self.design.project not in (self.design_origin, self.reviewed_design):
+            if verdict != "keep":
                 self.message("Wait for the cutter to finish, then send the design again.")
             return
-        verdict, detail = editor_model.send_handoff(self.design.project, self.design_origin, self.reviewed_design)
         if verdict == "invalid":
             self.design.message(detail, level="warning")
             return
@@ -4429,7 +4439,12 @@ class Window(QMainWindow):
             self.forget_sent_design()
         self.leave_design()
 
-    def open_exported_bundle(self, path, project):
+    def held_export(self):
+        """The project of Design's last Print & Cut export while Send holds it, or None."""
+        path, project = self.exported_design or (None, None)
+        return project if self.bundle is not None and self.pdf == path else None
+
+    def open_exported_bundle(self, path, project, document=None):
         """Export Print & Cut from Design: open it in Printed Sheet straight
         away instead of a trip through the file manager. Returns whether it opened."""
         if self.settings_locked():
@@ -4440,14 +4455,27 @@ class Window(QMainWindow):
             self.message(str(error))
             return False
         self.exported_design = (path, project)
+        # The design it was exported from, which may no longer be the one in the open tab.
+        self.exported_document = document or (self.design.document if self.design is not None else None)
         self.refresh_send()
         return True
 
     def forget_sent_design(self):
         """Send has artwork of its own now: the design as it stands counts as
         seen, so only later edits replace that artwork."""
-        self.reviewed_design = None
+        self.reviewed_design = self.reviewed_document = None
         self.design_origin = self.design.project if self.design is not None else None
+        self.origin_document = self.design.document if self.design is not None else None
+
+    def forget_design_origin(self):
+        """The person went to another open design: going to Send from it sends it, edited or not."""
+        self.design_origin = self.origin_document = None
+        self.refresh_send()
+
+    def show_open_design(self, document):
+        """Go to a design's tab, if it is still open."""
+        if document is not None and document in self.design.designs:
+            self.design.show_design(document)
 
     def leave_design(self):
         if self.design is not None:
@@ -4482,7 +4510,7 @@ class Window(QMainWindow):
         self.clear_bundle()   # a Print & Cut file's marks and layout are not this design's
         self.tuning = False
         self.project_shapes = project.shapes
-        self.reviewed_design = project
+        self.reviewed_design, self.reviewed_document = project, self.design.document
         with self.editing():
             self.select("layout_preset", "")
             self.select("mode", template.ROUNDED)
@@ -4490,9 +4518,7 @@ class Window(QMainWindow):
             self.apply_project_page(project)
         groups = editor_model.send_defaults(project, artwork)
         grouped = groups or action == editor_model.ALL_ACTIONS
-        name = (self.design.path.name if self.design is not None and self.design.path
-                else (getattr(self.design, "source", None) or "Untitled"))
-        self.use_artwork(artwork, name, "layer" if grouped else "simple", groups, kind=sources.DESIGN,
+        self.use_artwork(artwork, self.design.document.name, "layer" if grouped else "simple", groups, kind=sources.DESIGN,
                          group_overrides=editor_model.send_overrides(project, artwork))
         self.leave_design()
         self.tabs.setCurrentIndex(self.tab("Send"))
@@ -4525,6 +4551,9 @@ class Window(QMainWindow):
             if not self.confirm(title, prompt, confirm_label=label, destructive=True):
                 event.ignore()
                 return
+            if self.design and not self.design.may_close():
+                event.ignore()
+                return
             if self.cut_control is not None:
                 try:
                     self.cut_control.cancel()
@@ -4532,7 +4561,7 @@ class Window(QMainWindow):
                     pass
             event.accept()
             return
-        if self.design and not self.design.may_replace():
+        if self.design and not self.design.may_close():
             event.ignore()
         else:
             if self.update_setup is not None:

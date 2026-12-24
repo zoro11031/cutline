@@ -18,6 +18,7 @@ SETTING = "send_collapsed"
 
 # Why Send refuses, worded the same in both windows.
 DESIGN_PENDING = "Design has unsent edits."
+OTHER_DESIGN = "Another design is open in Design."
 BUSY = "Cutter connection is busy."
 SENDING = "Sending to the cutter…"
 CHECKING_STATUS = "Checking cutter status…"

@@ -937,7 +937,7 @@ worker, = set(threading.enumerate()) - before
         self.assertEqual(window.choice("layout_preset"), "")
         self.assertTrue(window.controls["card"].isEnabled())
 
-    def test_a_blank_design_replaces_only_after_confirmation(self):
+    def test_a_blank_design_from_send_opens_beside_the_edited_one(self):
         window = self.window
         original_job = window.job
         window.open_design(blank=True)
@@ -952,22 +952,22 @@ worker, = set(threading.enumerate()) - before
         design.add_default_shape()
         design.send_workspace.click()
         previous = design.project
-        with mock.patch.object(qt_gui.QMessageBox, "question", return_value=qt_gui.QMessageBox.StandardButton.Cancel):
-            window.open_design(blank=True)
-        self.assertEqual(design.project, previous)
         self.assertIsNot(window.workspaces.currentWidget(), design)
         window.open_design()
         self.assertEqual(design.project, previous)
-        with mock.patch.object(qt_gui.QMessageBox, "question", return_value=qt_gui.QMessageBox.StandardButton.Discard):
+        with mock.patch.object(qt_gui.QMessageBox, "question") as asked:
             window.open_design(blank=True)
+            asked.assert_not_called()
         self.assertEqual(design.project.shapes, ())
+        self.assertEqual([document.history.current for document in design.designs], [previous, design.project])
         design.add_default_shape()
         previous = design.project
         target = self.config_path / "saved.scc-template"
         with mock.patch.object(qt_gui.QMessageBox, "question", return_value=qt_gui.QMessageBox.StandardButton.Save), \
                 mock.patch.object(QFileDialog, "getSaveFileName", return_value=(str(target), "")):
-            window.open_design(blank=True)
+            self.assertTrue(design.close_design())
         self.assertEqual(editor_model.load_project(target), previous)
+        window.open_design(blank=True)
         self.assertEqual(design.project.shapes, ())
         window.open_design(replace_design=True)
         self.assertTrue(design.project.shapes)
@@ -5152,21 +5152,16 @@ class TestQtDesignEditor(unittest.TestCase):
         third.select("recent:1")
         third.create()
         self.assertEqual([page.name for page in new_design.recent_pages()], ["Banner", "Portrait 8 × 12 in"])
-        # A changed design asks before it is replaced; Cancel keeps it and the dialog's page is not made.
+        # A changed design keeps its tab, and the new page opens in another.
         design.add_default_shape()
+        changed = design.project
         fourth = design.new_project()
         fourth.select("sheet:A4")
         fourth.name.setText("Kept")
         fourth.name.textEdited.emit("Kept")
-        with mock.patch.object(qt_gui.QMessageBox, "question", return_value=qt_gui.QMessageBox.StandardButton.Cancel):
-            fourth.create()
-        self.assertTrue(design.project.shapes)
-        # ... and Cancel goes back to the dialog with its choices, so the page can still be made.
-        self.assertTrue(fourth.isVisible(), "the dialog is back")
-        self.assertEqual((fourth.current_preset().key, fourth.details.name), ("sheet:A4", "Kept"))
-        with mock.patch.object(qt_gui.QMessageBox, "question", return_value=qt_gui.QMessageBox.StandardButton.Discard):
-            fourth.create()
+        fourth.create()
         self.assertFalse(fourth.isVisible())
+        self.assertIn(changed, [document.history.current for document in design.designs])
         self.assertEqual((design.project.width, design.project.height, design.source), (210, 297, "Kept"))
 
     def test_new_design_card_layouts_make_the_marks_their_sheets_print(self):
@@ -5229,7 +5224,7 @@ class TestQtDesignEditor(unittest.TestCase):
             with mock.patch.object(qt_design.QFileDialog, "getSaveFileName", return_value=(str(target), "")):
                 dialog.export_button.click()
             self.assertEqual(len(bundle.load(target).rows), count)
-        design.on_exported.assert_called_once_with(target, design.project)
+        design.on_exported.assert_called_once_with(target, design.project, design.document)
         self.assertIn(f"{count} sheets", design.status.text())
 
     def test_tile_design_settings_plan_again_and_save_cut_files(self):
