@@ -425,8 +425,18 @@ class DesignWorkspace:
                                     popover=fit_popover, tooltip_text='Fit view (Page, Mat, Selection)')
         fit_button.set_size_request(30, 30)
         fit_button.update_property([Gtk.AccessibleProperty.LABEL], ['Fit to view'])
+        # log10 of the canvas's zoom, so a step is the same change anywhere.
+        self.zoom_slider = Gtk.Scale.new_with_range(
+            Gtk.Orientation.HORIZONTAL, *(math.log10(limit) for limit in DesignCanvas.ZOOM_LIMITS), 0.01)
+        self.zoom_slider.set_draw_value(False)
+        self.zoom_slider.set_size_request(100, -1)
+        self.zoom_slider.set_tooltip_text('Zoom')
+        self.zoom_slider.update_property([Gtk.AccessibleProperty.LABEL], ['Zoom'])
+        self.zoom_slid = self.zoom_slider.connect(
+            'value-changed', lambda slider: self.canvas.zoom_by(10 ** slider.get_value() / self.canvas.zoom))
         zoom, self.zoom_readout = zoom_controls(lambda factor: self.canvas.zoom_by(factor),
-                                                lambda: self.fit(None), fit_button=fit_button)
+                                                lambda: self.fit(None), fit_button=fit_button,
+                                                slider=self.zoom_slider, center=lambda: self.canvas.center_page())
         self.tools = TOOL_NAMES
         self.tool = GtkToolStrip(changed=self.tool_changed)
         self.tool.add_css_class('scc-design-rail')
@@ -3718,7 +3728,10 @@ class DesignWorkspace:
             return
         width = (self.parent.get_width() if self.parent is not None else 0) or self.view.get_width()
         point_edit = self.active_tool == 'Point Edit'
-        compact = 0 < width < 1040 and not point_edit
+        narrow = 0 < width < 1040
+        compact = narrow and not point_edit
+        self.zoom_slider.set_visible(not narrow)
+        self.zoom_readout.get_parent().center_button.set_visible(not narrow)
         self.tool_hint.set_visible(not compact)
         self.status.set_xalign(0 if compact else 1)
 

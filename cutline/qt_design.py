@@ -923,6 +923,7 @@ class Canvas(SheetView):
             extra_left = target.width() * (band / avail_w)
             extra_top = target.height() * (band / avail_h)
             target = target.adjusted(-extra_left, -extra_top, 0, 0)
+        self.setSceneRect(self.page_bounds.adjusted(-1, -1, 1, 1))     # look_at may have widened it
         self.fitInView(target, Qt.AspectRatioMode.KeepAspectRatio)
         scale = self.transform().m11()
         if mark_fitted:
@@ -935,6 +936,26 @@ class Canvas(SheetView):
     def fit(self):
         if not self.page_bounds.isEmpty():
             self._fit_target(self.page_bounds, mark_fitted=True)
+
+    def look_at(self, point):
+        """Center the view on a point, scrolling past the sheet's edge where that takes it."""
+        view = self.mapToScene(self.viewport().rect()).boundingRect()
+        view.moveCenter(point)
+        room = 2 / self.transform().m11()       # two pixels to scroll in, for the last step below
+        self.setSceneRect(self.page_bounds.adjusted(-1, -1, 1, 1).united(view.adjusted(-room, -room, room, room)))
+        self.centerOn(point)
+        # centerOn drops the fraction of a pixel, which added up over design tab switches.
+        off = self.viewportTransform().map(point) - QRectF(self.viewport().rect()).center()
+        self.horizontalScrollBar().setValue(self.horizontalScrollBar().value() + round(off.x()))
+        self.verticalScrollBar().setValue(self.verticalScrollBar().value() + round(off.y()))
+
+    def center_page(self):
+        """Keep the zoom; bring the page to the middle of the area beside the rulers."""
+        project = self.design.project
+        band = self.RULER_BAND if self.design.rulers.isChecked() else 0
+        offset = band / 2 / self.transform().m11()
+        self.look_at(QPointF(project.width / 2 - offset, project.height / 2 - offset))
+        self.fitted = False
 
     def fit_page(self):
         project = self.design.project
@@ -2030,7 +2051,7 @@ class Design(QWidget):
         self.fit_menu.addAction("Fit All", self.canvas.fit)
         self.fit_button.setMenu(self.fit_menu)
         self.fit_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        self.zoom = ZoomControls(self.canvas, fit_button=self.fit_button)
+        self.zoom = ZoomControls(self.canvas, fit_button=self.fit_button, center=self.canvas.center_page)
         footer.addWidget(self.zoom)
         self.trace_next_button = button("Trace and Bleed…", self.trace_next_sticker, primary=True)
         footer.addWidget(self.trace_next_button)
@@ -2220,7 +2241,10 @@ class Design(QWidget):
         if not hasattr(self, "tool_hint") or not hasattr(self, "status"):
             return
         point_edit = WORKSPACE_TOOLS[self.tool.currentIndex()].name == "Point Edit"
-        compact = self.width() > 0 and self.width() < 1040 and not point_edit
+        narrow = 0 < self.width() < 1040
+        compact = narrow and not point_edit
+        self.zoom.slider.setVisible(not narrow)
+        self.zoom.center_button.setVisible(not narrow)
         self.tool_hint.setVisible(not compact)
         align = Qt.AlignmentFlag.AlignLeft if compact else Qt.AlignmentFlag.AlignRight
         self.status.setAlignment(align | Qt.AlignmentFlag.AlignVCenter)
@@ -5938,7 +5962,8 @@ class Design(QWidget):
         self.document.view = {
             "selection": self.selection(),
             "zoom": None if canvas.fitted else (
-                canvas.transform(), canvas.fit_scale, canvas.mapToScene(canvas.viewport().rect().center())),
+                canvas.transform(), canvas.fit_scale,
+                canvas.mapToScene(canvas.viewport().rect()).boundingRect().center()),
             "grid": tuple(getattr(widget, read)() for widget, read, _write in self._grid_controls()),
         }
 
@@ -5958,7 +5983,7 @@ class Design(QWidget):
         else:
             transform, canvas.fit_scale, center = zoom
             canvas.setTransform(transform)
-            canvas.centerOn(center)
+            canvas.look_at(center)
             canvas.fitted = False
             canvas.zoom_changed.emit(canvas.actual_percent())
         if not self.design_tabs.hasFocus():

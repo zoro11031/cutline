@@ -4152,6 +4152,30 @@ class TestDesignWorkspace(unittest.TestCase):
             self.assertEqual(design.zoom_readout.get_label(), f'{round(fitted * 25.4 / 96 * 100)}%')
         self.assertEqual((canvas.pan, canvas.zoom), ((0, 0), 1))
 
+    def test_the_zoom_slider_follows_the_zoom_and_center_puts_the_page_in_the_middle(self):
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        canvas, slider = design.canvas, design.zoom_slider
+        center = design.zoom_readout.get_parent().get_last_child()
+        with mock.patch.object(canvas, 'get_width', return_value=700), \
+             mock.patch.object(canvas, 'get_height', return_value=450):
+            canvas.zoom_by(1.25)
+            self.assertAlmostEqual(slider.get_value(), math.log10(1.25))
+            slider.set_value(math.log10(2.5))
+            self.assertAlmostEqual(canvas.zoom, 2.5)
+            for past, limit in ((-9, 0.25), (9, 8)):
+                slider.set_value(past)
+                self.assertAlmostEqual(canvas.zoom, limit)
+                scale = canvas.viewport(700, 450)[2]
+                self.assertEqual(design.zoom_readout.get_label(), f'{round(scale * 25.4 / 96 * 100)}%')
+                canvas.pan = (37, -12)
+                center.emit('clicked')
+                self.assertAlmostEqual(canvas.zoom, limit)
+                x, y, scale = canvas.viewport(700, 450)
+                self.assertAlmostEqual(x + design.project.width * scale / 2, (700 + canvas.RULER_BAND) / 2)
+                self.assertAlmostEqual(y + design.project.height * scale / 2, (450 + canvas.RULER_BAND) / 2)
+
     def test_sheet_measurement_survives_blade_edits_but_not_registration_changes(self):
         win = self.make_window()
         win.pdf_path = Path('sample.pdf')

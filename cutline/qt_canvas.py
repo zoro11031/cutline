@@ -1,8 +1,8 @@
 """Qt drawing primitives for the physical sheet and Design workspace."""
 
-from math import floor
+from math import ceil, floor, log10
 
-from PySide6.QtCore import QElapsedTimer, QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QElapsedTimer, QPointF, QRectF, QSignalBlocker, Qt, QTimer, Signal
 from PySide6.QtGui import QBrush, QColor, QImage, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFrame, QGraphicsItem, QGraphicsScene, QGraphicsView, QHBoxLayout,
                                QSlider, QVBoxLayout, QWidget)
@@ -162,6 +162,7 @@ def draw_found_mark(scene, found, colorblind):
 
 class SheetView(QGraphicsView):
     zoom_changed = Signal(int)
+    ZOOM_LIMITS = 0.2, 20       # times the fitted scale
 
     def __init__(self):
         super().__init__()
@@ -200,7 +201,7 @@ class SheetView(QGraphicsView):
     def zoom_by(self, factor, *, mouse=False):
         scale = self.transform().m11() * factor
         ratio = scale / self.fit_scale
-        if not 0.2 <= ratio <= 20:
+        if not self.ZOOM_LIMITS[0] <= ratio <= self.ZOOM_LIMITS[1]:
             return
         anchor = (self.ViewportAnchor.AnchorUnderMouse if mouse else self.ViewportAnchor.AnchorViewCenter)
         self.setTransformationAnchor(anchor)
@@ -234,8 +235,11 @@ class SheetView(QGraphicsView):
 
 
 class ZoomControls(QWidget):
-    def __init__(self, canvas, *, fit_button=None):
+    """Zoom out, percentage, zoom in and Fit. With `center`, as in Design, a slider and Center too."""
+
+    def __init__(self, canvas, *, fit_button=None, center=None):
         super().__init__()
+        self.canvas = canvas
         row = QHBoxLayout(self)
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(4)
@@ -259,6 +263,36 @@ class ZoomControls(QWidget):
         for widget in (self.out_button, self.level, self.in_button, self.fit_button):
             row.addWidget(widget)
         canvas.zoom_changed.connect(lambda percent: self.level.setText(f"{percent}%"))
+        if center is not None:
+            self.add_slider(row)
+            self.center_button = button("Center", center, role="workspaceTool")
+            self.center_button.setFixedHeight(28)
+            self.center_button.setToolTip("Center the page")
+            self.center_button.setMinimumWidth(1)       # as the slider
+            row.addWidget(self.center_button)
+
+    def add_slider(self, row):
+        # Hundredths of log10 of the zoom over the fitted one, so a step is the same change anywhere.
+        low, high = (100 * log10(limit) for limit in self.canvas.ZOOM_LIMITS)
+        self.slider = QSlider(Qt.Orientation.Horizontal)
+        self.slider.setRange(ceil(low), floor(high))
+        self.slider.setMinimumWidth(1)      # shrinks first, so the window can still be made as narrow
+        self.slider.setMaximumWidth(100)
+        self.slider.setProperty("role", "cutSlider")
+        self.slider.setAccessibleName("Zoom")
+        self.slider.setToolTip("Zoom")
+        self.slider.valueChanged.connect(
+            lambda value: self.canvas.zoom_by(10 ** (value / 100) / self.zoom_ratio()))
+        self.canvas.zoom_changed.connect(self.move_slider)
+        row.insertWidget(1, self.slider)
+        row.insertWidget(2, self.in_button)
+
+    def zoom_ratio(self):
+        return self.canvas.transform().m11() / self.canvas.fit_scale
+
+    def move_slider(self):
+        with QSignalBlocker(self.slider):
+            self.slider.setValue(round(100 * log10(self.zoom_ratio())))
 
 
 def _polyline(points):
