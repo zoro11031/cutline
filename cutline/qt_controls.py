@@ -1217,6 +1217,80 @@ class Page(QWidget):
         return self
 
 
+def draw_check_badge(painter, center, radius, good, colorblind=False, ring=None):
+    """A disc with a tick for a passed check or an exclamation mark for a failed one."""
+    fill = QColor(ui_tokens.check_color(good, colorblind))
+    painter.save()
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    painter.setPen(QPen(QColor(ring), 2) if ring else Qt.PenStyle.NoPen)
+    painter.setBrush(fill)
+    painter.drawEllipse(center, radius, radius)
+    line = QPen(QColor("white"), radius * 0.24)
+    line.setCapStyle(Qt.PenCapStyle.RoundCap)
+    line.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+    painter.setPen(line)
+    painter.setBrush(Qt.BrushStyle.NoBrush)
+
+    def at(point):
+        return center + QPointF(*point) * radius
+    if good:
+        painter.drawPolyline(QPolygonF([at(point) for point in ui_tokens.BADGE_TICK]))
+    else:
+        painter.drawLine(*(at(point) for point in ui_tokens.BADGE_BANG))
+        painter.drawPoint(at(ui_tokens.BADGE_BANG_DOT))
+    painter.restore()
+
+
+class CheckResult(QFrame):
+    """The outcome of a check: a badge, a title and its details, tinted by the result."""
+
+    BADGE = 11
+
+    def __init__(self, title):
+        super().__init__()
+        self.good, self.colorblind = None, False
+        self.rows = QVBoxLayout(self)
+        self.rows.setSpacing(3)
+        self.title, self.detail = Note(title), Note("")
+        self.title.setProperty("role", "heading")
+        self.detail.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.rows.addWidget(self.title)
+        self.rows.addWidget(self.detail)
+        self.show_result(None, title)
+
+    def show_result(self, good, title, detail=""):
+        """`good` is True or False for a result, and None before there is one."""
+        self.good = good
+        self.rows.setContentsMargins(*((0, 0, 0, 0) if good is None else (24 + 2 * self.BADGE, 10, 12, 10)))
+        self.title.setText(title)
+        self.detail.setText(detail)
+        self.detail.setVisible(bool(detail))
+        self.updateGeometry()
+        self.update()
+
+    def set_colorblind(self, enabled):
+        self.colorblind = enabled
+        self.update()
+
+    def text(self):
+        return "\n".join(filter(None, (self.title.text(), self.detail.text())))
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if self.good is None:
+            return
+        edge = QColor(ui_tokens.check_color(self.good, self.colorblind))
+        tint = QColor(edge)
+        tint.setAlpha(46)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(QPen(edge, 1))
+        painter.setBrush(tint)
+        painter.drawRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), 6, 6)
+        first_line = self.title.y() + self.title.fontMetrics().height() / 2
+        draw_check_badge(painter, QPointF(12 + self.BADGE, first_line + 1), self.BADGE, self.good, self.colorblind)
+
+
 class Note(QLabel):
     """A wrapping label that reserves room for every line inside a scrolling form."""
 
@@ -1448,6 +1522,11 @@ class Form(QFormLayout):
         if changed:
             field.editingFinished.connect(changed)
         self.addRow(label, field)
+        return field
+
+    def check_result(self, title):
+        field = CheckResult(title)
+        self.addRow(field)
         return field
 
     def note(self, text=""):

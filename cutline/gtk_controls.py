@@ -1,8 +1,82 @@
 """Small native controls shared by the GTK workspaces."""
 
+import math
+
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 
-from . import config
+from . import config, ui_tokens
+
+
+def set_hex_source(cr, color, alpha=1.0):
+    cr.set_source_rgba(*(int(color[i:i + 2], 16) / 255 for i in (1, 3, 5)), alpha)
+
+
+def draw_check_badge(cr, x, y, radius, good, colorblind=False, ring=0.0):
+    """A disc with a tick for a passed check or an exclamation mark for a failed one."""
+    cr.save()
+    cr.translate(x, y)
+    cr.scale(radius, radius)
+    cr.set_dash([])
+    cr.new_path()
+    if ring:
+        cr.arc(0, 0, 1 + ring, 0, 2 * math.pi)
+        cr.set_source_rgb(1, 1, 1)
+        cr.fill()
+    cr.arc(0, 0, 1, 0, 2 * math.pi)
+    set_hex_source(cr, ui_tokens.check_color(good, colorblind))
+    cr.fill()
+    cr.set_source_rgb(1, 1, 1)
+    cr.set_line_width(0.24)
+    cr.set_line_cap(1)      # round
+    cr.set_line_join(1)     # round
+    if good:
+        for point in ui_tokens.BADGE_TICK:
+            cr.line_to(*point)
+    else:
+        for point in ui_tokens.BADGE_BANG:
+            cr.line_to(*point)
+        cr.move_to(*ui_tokens.BADGE_BANG_DOT)
+        cr.close_path()
+    cr.stroke()
+    cr.restore()
+
+
+class CheckResultRow(Adw.ActionRow):
+    """The outcome of a check: a badge, a title and its details, tinted by the result."""
+
+    TINTS = ("scc-check-good", "scc-check-bad", "scc-check-good-cvd", "scc-check-bad-cvd")
+
+    def __init__(self, title):
+        super().__init__(title=title)
+        self.good, self.colorblind = None, False
+        self.set_subtitle_lines(0)
+        self.set_use_markup(False)  # errors may quote a file name or a "<"
+        self.badge = Gtk.DrawingArea(content_width=24, content_height=24, valign=Gtk.Align.CENTER, visible=False)
+        self.badge.set_draw_func(self.draw_badge)
+        self.add_prefix(self.badge)
+
+    def draw_badge(self, _area, cr, width, height):
+        if self.good is not None:
+            draw_check_badge(cr, width / 2, height / 2, min(width, height) / 2, self.good, self.colorblind)
+
+    def show_result(self, good, title, detail=""):
+        """`good` is True or False for a result, and None before there is one."""
+        self.good = good
+        self.set_title(title)
+        self.set_subtitle(detail)
+        self.badge.set_visible(good is not None)
+        self.show_tint()
+
+    def set_colorblind(self, enabled):
+        self.colorblind = enabled
+        self.show_tint()
+
+    def show_tint(self):
+        for name in self.TINTS:
+            self.remove_css_class(name)
+        if self.good is not None:
+            self.add_css_class(self.TINTS[(not self.good) + 2 * bool(self.colorblind)])
+        self.badge.queue_draw()
 
 
 def workspace_header(design, send, *, active):

@@ -1967,7 +1967,7 @@ worker, = set(threading.enumerate()) - before
             self.assertIs(window.bundle, matched)
             self.assertIsNone(window.artwork)
             self.assertIsNone(window.job)
-            self.assertEqual(window.sheet_result.text(), "Unreadable SVG")
+            self.assertIn("Unreadable SVG", window.sheet_result.text())
             window.send_workspace.click()
             self.assertEqual(window.tabs.currentIndex(), window.tab("Send"))
             self.assertFalse(window.send_button.isVisible())
@@ -3708,12 +3708,11 @@ worker, = set(threading.enumerate()) - before
         # 1. PDF registration check Note expands its QGroupBox without vertical clipping.
         window.sheet_result_box.setVisible(True)
         long_readout = (
-            "PDF marks match the template\n"
             "top-left square: expected (10.00, 10.00) found (10.03, 10.03) off by +0.03, +0.03 mm\n"
             "top-right L: expected (269.40, 10.00) found (269.41, 10.02) off by +0.01, +0.02 mm\n"
             "bottom-left L: expected (10.00, 205.90) found (10.02, 205.88) off by +0.02, -0.02 mm"
         )
-        window.sheet_result.setText(long_readout)
+        window.sheet_result.show_result(False, "PDF marks need attention", long_readout)
         self.app.processEvents()
         self.assertGreaterEqual(window.sheet_result_box.height(), window.sheet_result.height() + 20)
 

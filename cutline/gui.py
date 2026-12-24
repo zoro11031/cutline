@@ -54,8 +54,8 @@ from .desktop_help import (BLADE_VALUE_TEXT, CALIBRATE, CONTROL_HELP, CUT_PROBLE
                            TOOL_PATH_HELP, WEED_VISIBILITY_HELP, AFTER_CUTTING, GROUP_HELP, GLOSSARY_TITLE,
                            CONNECTION_HELP)
 from .editor_canvas import DesignCanvas, draw_feed_arrow, draw_mat_ticks  # noqa: E402
-from .gtk_controls import (choose_inkscape_page, disclosure, menu_item, protect_settings_wheel, save_file, workspace_header,  # noqa: E402
-                           workspace_tools, zoom_controls)
+from .gtk_controls import (CheckResultRow, choose_inkscape_page, disclosure, draw_check_badge, menu_item, protect_settings_wheel, save_file, workspace_header,  # noqa: E402
+                           set_hex_source, workspace_tools, zoom_controls)
 from .holder_settings import HolderSettings, KerfState, for_holder  # noqa: E402
 from . import kerf as kerf_mod  # noqa: E402
 from .desktop_help import PREFERENCE_HELP, PREFERENCE_NAMES, UNIT_NAMES  # noqa: E402
@@ -170,6 +170,14 @@ _CUT_SETTINGS_CSS = """
     border-color: @error_color;
     background: alpha(@error_color, 0.12);
 }
+row.scc-check-good { background: alpha(__CHECK_GOOD__, 0.18); }
+row.scc-check-bad { background: alpha(__CHECK_BAD__, 0.18); }
+row.scc-check-good-cvd { background: alpha(__CHECK_GOOD_CVD__, 0.18); }
+row.scc-check-bad-cvd { background: alpha(__CHECK_BAD_CVD__, 0.18); }
+row.scc-check-good .title, row.scc-check-bad .title,
+row.scc-check-good-cvd .title, row.scc-check-bad-cvd .title { font-weight: bold; }
+row.scc-check-good .subtitle, row.scc-check-bad .subtitle,
+row.scc-check-good-cvd .subtitle, row.scc-check-bad-cvd .subtitle { font-weight: normal; opacity: 1; }
 .scc-send-steps {
     border-bottom: 1px solid alpha(currentColor, 0.14);
 }
@@ -257,6 +265,10 @@ def _accent_css(dark):
     accent = ui_tokens.ACCENT_DARK if dark else ui_tokens.ACCENT_LIGHT
     return (_CUT_SETTINGS_CSS
             .replace("__ACCENT__", accent)
+            .replace("__CHECK_GOOD__", ui_tokens.CHECK_GOOD[0])
+            .replace("__CHECK_BAD__", ui_tokens.CHECK_BAD[0])
+            .replace("__CHECK_GOOD_CVD__", ui_tokens.CHECK_GOOD[1])
+            .replace("__CHECK_BAD_CVD__", ui_tokens.CHECK_BAD[1])
             .replace("__ACCENT_FG__", ui_tokens.ACCENT_FG))
 
 
@@ -986,9 +998,10 @@ class Preview(Gtk.DrawingArea):
         bad_color = (0.85, 0.35, 0.0) if self.colorblind else (0.85, 0.2, 0.15)
 
         if j.registration:
-            # exclusion zones, so a collision is visible rather than described
+            # exclusion zones, so a collision is visible rather than described. Over a print
+            # they would hide the marks, so there they show only while the job has a problem.
             cr.set_source_rgba(*bad_color, 0.13)
-            for z in mk.corner_zones():
+            for z in mk.corner_zones() if pdf is None or j.blocked else ():
                 cr.rectangle(z.x, z.y, z.w, z.h)
                 cr.fill()
 
@@ -1058,36 +1071,23 @@ class Preview(Gtk.DrawingArea):
         # template wants them. This is the whole alignment question, visible.
         if pdf is not None and self.sheet is not None and j.registration:
             for fm in self.sheet.marks:
-                if fm.ink_box is not None:
-                    b = fm.ink_box
-                    good = fm.is_credible and (fm.error_mm or 0) <= 0.5
-                    cr.set_source_rgba(*(good_color if good else bad_color), 0.95)
-                    cr.set_dash([1.5, 0.8] if self.colorblind and not good else [])
-                    cr.set_line_width(max(hair, 0.4))
-                    cr.rectangle(b.x, b.y, b.w, b.h)
+                box = fm.ink_box if fm.matches else fm.expected_box
+                if not fm.matches:
+                    # The expected place is dashed; the ink found, if any, is solid.
+                    set_hex_source(cr, ui_tokens.check_color(False, self.colorblind))
+                    cr.set_line_width(2 * hair)
+                    cr.set_dash([5 * hair, 3 * hair])
+                    cr.rectangle(box.x, box.y, box.w, box.h)
                     cr.stroke()
                     cr.set_dash([])
-                    if self.colorblind:
-                        # Shape and text duplicate color, including on a
-                        # grayscale display or a monochrome screenshot.
-                        label = 'OK' if good else '!'
-                        size = max(2.5, 11 * hair)
-                        cr.select_font_face('Sans')
-                        cr.set_font_size(size)
-                        extents = cr.text_extents(label)
-                        cr.set_source_rgba(1, 1, 1, 0.95)
-                        cr.rectangle(b.x, b.y - size - 1, extents.width + 1.5, size + 1)
-                        cr.fill()
-                        cr.set_source_rgb(*(good_color if good else bad_color))
-                        cr.move_to(b.x + 0.5, b.y - 1)
-                        cr.show_text(label)
-                if fm.measured is not None:
-                    mx, my = fm.measured
-                    cr.move_to(mx - 2, my)
-                    cr.line_to(mx + 2, my)
-                    cr.move_to(mx, my - 2)
-                    cr.line_to(mx, my + 2)
-                    cr.stroke()
+                    if fm.ink_box is not None:
+                        cr.rectangle(fm.ink_box.x, fm.ink_box.y, fm.ink_box.w, fm.ink_box.h)
+                        cr.stroke()
+                # Beside the mark, toward its page corner, the same size at every zoom.
+                right, down = fm.outward
+                draw_check_badge(cr, (box.x2 if right > 0 else box.x) + right * 11 * hair,
+                                 (box.y2 if down > 0 else box.y) + down * 11 * hair,
+                                 10 * hair, fm.matches, self.colorblind, ring=0.15)
 
         # the registration origin: every cut coordinate is measured from here
         if not j.registration:
@@ -2442,9 +2442,9 @@ class Window(Adw.ApplicationWindow):
         page.add(g)
 
         self.sheet_result_group = g2 = Adw.PreferencesGroup(title="PDF registration check")
-        self.sheet_result = Adw.ActionRow(title="Not checked", subtitle="")
-        self.sheet_result.set_subtitle_lines(0)
-        self.sheet_result.set_use_markup(False)  # errors may quote a file name or a "<"
+        self.sheet_result = CheckResultRow("Not checked")
+        self.sheet_result.set_colorblind(self.preview.colorblind)
+        self.colorblind_toggle.connect('toggled', lambda toggle: self.sheet_result.set_colorblind(toggle.get_active()))
         g2.add(self.sheet_result)
         self.sheet_marks_expander = Adw.ExpanderRow(title="Mark coordinates", visible=False)
         self.sheet_marks_details = Adw.ActionRow(title="", subtitle="")
@@ -3310,8 +3310,7 @@ class Window(Adw.ApplicationWindow):
             if orientation_changed:
                 self.preview.set_pdf()
             self.scan_result.set_visible(False)
-            self.sheet_result.set_title('Registration settings changed')
-            self.sheet_result.set_subtitle('Recheck after layout or mark changes.')
+            self.sheet_result.show_result(None, 'Registration settings changed', 'Check PDF Marks again.')
             self.update_send_actions()
 
     def _update_weed_controls(self):
@@ -4396,8 +4395,7 @@ class Window(Adw.ApplicationWindow):
         self.preview.set_pdf()
         self.sheet_row.set_title('No print file open')
         self.sheet_row.set_subtitle('Open a printed PDF.')
-        self.sheet_result.set_title('Not checked')
-        self.sheet_result.set_subtitle('')
+        self.sheet_result.show_result(None, 'Not checked')
         self.scan_result.set_visible(False)
         self.r_sheet_page.set_title('PDF page')
         self.r_sheet_page.set_subtitle('')
@@ -4433,8 +4431,7 @@ class Window(Adw.ApplicationWindow):
         self.set_artwork(artwork, self.pdf_path.name if self.pdf_path else (row.get('svg') or row['cutFile']),
                          kind=sources.PRINT_AND_CUT)
         if self.bundle_row_error:
-            self.sheet_result.set_title("Could not open cut paths")
-            self.sheet_result.set_subtitle(self.bundle_row_error)
+            self.sheet_result.show_result(False, "Could not open cut paths", self.bundle_row_error)
 
     def describe_bundle_sheet(self, row):
         self.sheet_row.set_subtitle(
@@ -4583,8 +4580,7 @@ class Window(Adw.ApplicationWindow):
             self.toast("Load a PDF and fix the layout first.")
             return
         self.scan_result.set_visible(False)
-        self.sheet_result.set_title("Checking PDF marks…")
-        self.sheet_result.set_subtitle("")
+        self.sheet_result.show_result(None, "Checking PDF marks…")
         marks = matched.marks() if matched else self.job.marks
         page = int(self.r_sheet_page.get_value())
         if matched:
@@ -4625,8 +4621,7 @@ class Window(Adw.ApplicationWindow):
         self.checked_marks = None
         self.preview.set_sheet(None)
         self.preview.set_pdf()
-        self.sheet_result.set_title("Could not check PDF marks")
-        self.sheet_result.set_subtitle(message)
+        self.sheet_result.show_result(False, "Could not check PDF marks", message)
         if hasattr(self, "sheet_marks_expander"):
             self.sheet_marks_expander.set_visible(False)
         self.rebuild()
@@ -4649,16 +4644,7 @@ class Window(Adw.ApplicationWindow):
                                 else sheet_mod.RegistrationDecision.PASSED)
         self.preview.set_sheet(report)
         self.preview.set_pdf(png, report.page_w_mm, report.page_h_mm)
-        summary_lines = []
-        if getattr(report, 'preview_rotation', 0) in (90, 270):
-            summary_lines.append('Load sheet face-up as shown in preview.')
-        if problems:
-            summary_lines.extend((report.diagnosis(), *problems))
-        p_unit = "problem" if len(problems) == 1 else "problems"
-        self.sheet_result.set_title(
-            "PDF marks match the template" if not problems
-            else f"PDF marks need attention · {len(problems)} {p_unit}")
-        self.sheet_result.set_subtitle("\n".join(summary_lines))
+        self.sheet_result.show_result(not problems, *report.result(problems))
         if hasattr(self, "sheet_marks_expander"):
             mark_lines = "\n".join(m.describe() for m in report.marks)
             self.sheet_marks_details.set_subtitle(mark_lines)
