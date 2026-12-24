@@ -38,8 +38,10 @@ MAX_NAME = 40
 # A hole is this regular polygon: within 0.013 mm of a true circle at SS48. Design's own
 # circles have a multiple of four points, so an odd number tells a hole from artwork.
 CIRCLE_POINTS = 49
-# After the stone in the name of an object of holes.
+# After the stone in the name of an object of holes. Neither ends with the other, so
+# any name the user gives a stone can be read back.
 _NAME = " rhinestones"
+_SINGLE = " single stones"
 # An outline that turns more sharply than this gets a stone on the corner.
 CORNER_DEGREES = 30
 _CLOSE = 1e-6
@@ -471,7 +473,7 @@ def click(project, point, settings, layer=None):
         raise ValueError(f"The design has {MAX_STONES} stones, the most it can hold.")
     circle = _circle(x, y, settings.hole_mm)
     # Single stones of one size share an object, apart from the ones on a shape.
-    name = f"Single {settings.size}{_NAME}"
+    name = settings.size + _SINGLE
     for i in reversed(same):
         shape = shapes[i]
         if (shape.name == name and shape.kind == "Compound" and shape.action == "Cut" and shape.group is None
@@ -489,7 +491,7 @@ def count(shapes):
     for shape in shapes:
         if not shape.visible or shape.action == "None":
             continue
-        size = shape.name.removesuffix(_NAME).removeprefix("Single ") if shape.name.endswith(_NAME) else ""
+        size = next((shape.name.removesuffix(end) for end in (_NAME, _SINGLE) if shape.name.endswith(end)), "")
         for _x, _y, diameter in holes(shape):
             key = (size, round(diameter, 1))
             found[key] = found.get(key, 0) + 1
