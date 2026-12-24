@@ -215,8 +215,8 @@ def common_layout_args(p, bundles=False):
     p.add_argument("--bleed", type=float, default=0.0, metavar="MM",
                    help="bleed around each card, for the collision check")
     p.add_argument("--from", dest="source", metavar="FILE",
-                   help="use paths from " + ("an SVG, DXF, GSD, Studio3, StencilCraft or matched print bundle ZIP"
-                                             if bundles else "an SVG, DXF, GSD, Studio3 or StencilCraft file"))
+                   help="use paths from " + ("an SVG, DXF, GSD, Studio3, StencilCraft, embroidery or matched print bundle ZIP"
+                                             if bundles else "an SVG, DXF, GSD, Studio3, StencilCraft or embroidery file"))
     p.add_argument("--svg-page", type=int, metavar="N",
                    help="select a page in an Inkscape SVG (starting at 1)")
     p.add_argument("--kerf", action="append", default=[], metavar="[HOLDER:]MM",
@@ -1834,7 +1834,7 @@ def main(argv=None):
     pps.set_defaults(func=cmd_print_settings)
 
     im = sub.add_parser("import",
-                        help="read an SVG, DXF, GSD, Studio3 or StencilCraft file and report what is in it")
+                        help="read an SVG, DXF, GSD, Studio3, StencilCraft or embroidery file and report what is in it")
     im.add_argument("file")
     im.add_argument("--svg-page", type=int, metavar="N",
                     help="select a page in an Inkscape SVG (starting at 1)")

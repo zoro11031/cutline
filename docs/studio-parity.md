@@ -18,7 +18,7 @@ verified commands (such as path ordering, weed paths, test cuts, action
 filtering, and end position) count as working; options whose protocol
 commands are not yet confirmed on hardware stay partial.
 
-**Parity: 79.0%** (63 ✅, 32 🟡, 5 ❌ across 100 features; 3 ➖ not counted; ✅ counts 1, 🟡 counts ½).
+**Parity: 79.5%** (63 ✅, 33 🟡, 4 ❌ across 100 features; 3 ➖ not counted; ✅ counts 1, 🟡 counts ½).
 
 ## Design walkthrough
 
@@ -52,8 +52,8 @@ Knife, Eraser, and Eyedropper tools.
 |---|---|---|
 | Home screen and Starter / Guide mode | File → New opens a New Design dialog with recent sizes and presets for mats, sheets, card layouts, and Print & Cut pages; Setup Guide and Dial In a Material exist; no Home screen, Starter mode, or step-by-step Send Guide mode | 🟡 |
 | Multiple document tabs | One project per window | ❌ |
-| Merge file, Open Recent, and Save Selection | File → Import… merges SVG, DXF, GSD, `.studio3`, `.stencilcraft`, PDF, Ai, EPS, or an image onto the page; File → Open Recent lists the last 10 designs opened or saved; Save Selection writes the selected objects to a new design | ✅ |
-| Drag-and-drop files onto the canvas | Both Design canvases take dropped files: SVG, DXF, GSD, Studio3, and StencilCraft are imported, images are placed, and a design project dropped on its own opens | ✅ |
+| Merge file, Open Recent, and Save Selection | File → Import… merges SVG, DXF, GSD, `.studio3`, `.stencilcraft`, PDF, Ai, EPS, embroidery, or an image onto the page; File → Open Recent lists the last 10 designs opened or saved; Save Selection writes the selected objects to a new design | ✅ |
+| Drag-and-drop files onto the canvas | Both Design canvases take dropped files: SVG, DXF, GSD, Studio3, StencilCraft, and embroidery files are imported, images are placed, and a design project dropped on its own opens | ✅ |
 | Reveal Cutting Mat transparency and Rotate View | Both have a Reveal cutting mat slider in Page Setup and separate paper and mat grid toggles; no Rotate View | 🟡 |
 | Preferences (units, defaults, theme, language) | Theme (System, Light, or Dark), text size, display units (mm / in), and Colorblind mode under View → Preferences… in both frontends; no default style overrides or localization | 🟡 |
 
@@ -127,7 +127,7 @@ either frontend is partial.
 | Import PDF (Designer edition) | Design opens, imports, or takes a dropped PDF page as vectors at true size (text as outlines, a page picker for several pages, through Poppler); a printed PDF opened in Send is checked for its registration marks | ✅ |
 | Import GSD / GST (ROBO Master) | GSD files import into Design and Send at true size: lines, polylines, curves, arcs, rectangles, rounded rectangles, and line colors, with touching segments joined into outlines. Text is left out and reported; registration marks, dash patterns, and fills are not read. No GST, for want of a sample file. Nothing imported from a GSD file has been cut yet | 🟡 |
 | Import Ai, EPS, and CDR (Business edition) | Ai files saved with PDF compatibility (Illustrator's default) and EPS files (through Ghostscript) import into Design and Send; no CDR | 🟡 |
-| Import embroidery files (PES, DST, EXP, JEF, XXX; Designer Plus) | — | ❌ |
+| Import embroidery files (PES, DST, EXP, JEF, XXX; Designer Plus) | All five open in Send and open, import, or drop into Design at true size: a line for each run of stitches and a layer for each thread, in the thread colors that PES, JEF, and XXX store. Checked against files written by the pystitch library, not yet with one from a digitizing program or beside Studio | 🟡 |
 | Place an image (PNG, JPG, BMP, TIFF, GIF, WMF) | Place Image and drag-and-drop take PNG, JPEG, WebP, BMP, TIFF, and still GIF; no WMF, which Pillow reads only on Windows | 🟡 |
 | PixScan (file, scanner, multi-pass stitch, camera calibration) | Single-photo file import in both frontends (synthetic photos tested); no scanner import, multi-pass stitching, or camera calibration profiles | 🟡 |
 | Offline design library (folders, tags, search, backup) | File → Library in both: search by name, category, and tag, filter by category, Insert or Open, save the selection with tags, a Recycle Bin, and Back Up / Restore Backup archives; `cutline library` on the command line; no thumbnails | ✅ |
