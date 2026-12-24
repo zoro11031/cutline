@@ -1996,6 +1996,8 @@ def _not_written(project, margin):
     if styled:
         notes.append(f"{_plural(styled, 'dashed or dotted line')} saved as solid lines. StencilCraft has no line "
                      "styles.")
+    if any(shape.line_corner != "corner" or shape.line_cap != "flat" or shape.print_line for shape in project.shapes):
+        notes.append("Line corners, line ends and Print line are not saved.")
     shadows = sum(1 for shape in project.shapes if shape.shadow)
     if shadows:
         notes.append(f"{_plural(shadows, 'shadow')} not saved. StencilCraft has no shadows.")

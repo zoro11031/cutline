@@ -7,7 +7,7 @@ from PySide6.QtGui import QBrush, QColor, QImage, QLinearGradient, QPainter, QPa
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFrame, QGraphicsItem, QGraphicsScene, QGraphicsView, QHBoxLayout,
                                QSlider, QVBoxLayout, QWidget)
 
-from . import toolpath, toolpath_preview, ui_tokens
+from . import toolpath, toolpath_preview, ui_tokens, vector_regions
 from .desktop_help import TOOL_PATH_HELP
 from .design_tools import zoom_percent
 from .qt_controls import button, draw_check_badge, set_choices, styled_label
@@ -26,6 +26,19 @@ def pen(color, width=0, dashed=False):
     if dashed:
         pen_style.setStyle(Qt.PenStyle.DashLine)
     return pen_style
+
+
+LINE_JOINS = {"corner": Qt.PenJoinStyle.SvgMiterJoin, "round": Qt.PenJoinStyle.RoundJoin}
+LINE_ENDS = {"flat": Qt.PenCapStyle.FlatCap, "square": Qt.PenCapStyle.SquareCap, "round": Qt.PenCapStyle.RoundCap}
+
+
+def shape_pen(shape, color, dashed=False):
+    """The pen for a shape's line, with its width, corners and ends. `dashed` marks a line on screen only."""
+    line = pen(color, shape.line_width_mm, dashed)
+    line.setJoinStyle(LINE_JOINS[shape.line_corner])
+    line.setMiterLimit(vector_regions.MITER_LIMIT)
+    line.setCapStyle(LINE_ENDS["flat" if dashed else shape.line_cap])
+    return line
 
 
 def draw_path(scene, contour, line, fill=Qt.BrushStyle.NoBrush):
