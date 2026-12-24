@@ -5793,7 +5793,9 @@ class Window(Adw.ApplicationWindow):
         if self._sending or self._wireless_scanning or self._checking_status:
             return False
         if self._connection_mode() != "auto":
-            if not search and self._connection() == self.verified_wireless:
+            connection = self._connection()
+            if (not search and connection == self.verified_wireless
+                    and cutters.refresh_reads(connection, self.verified_wireless)):
                 self.on_refresh_status(quiet=True)
             return False
         self._wireless_scanning = True
@@ -5817,7 +5819,10 @@ class Window(Adw.ApplicationWindow):
         last_label = self._wireless_choices.get(selected)
         self._wireless_choices = dict(choices)
         if last_label and cutters.wireless_endpoint(selected):
-            self._wireless_choices.setdefault(selected, last_label)
+            # The selected cutter keeps the label it was chosen under, found again or not. A scan
+            # can name it differently (an advertisement without its name), and a changed label
+            # rebuilds the list, which reads the cutter's status as if it had just been chosen.
+            self._wireless_choices[selected] = last_label
         self.refresh_usb()
         self._update_scan_ui()
         startup = self._startup_wireless_autoconnect
@@ -5833,7 +5838,8 @@ class Window(Adw.ApplicationWindow):
                 self.preferred_endpoint = auto
                 self.on_refresh_status(pending="Connecting…", endpoint=auto)
                 return False
-        if cutters.wireless_endpoint(self._automatic_endpoint()):
+        if (cutters.wireless_endpoint(self._automatic_endpoint())
+                and cutters.refresh_reads(self._connection(), self.verified_wireless)):
             self.on_refresh_status()
         return False
 

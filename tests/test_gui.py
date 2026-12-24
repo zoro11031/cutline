@@ -923,6 +923,46 @@ class TestDesignWorkspace(unittest.TestCase):
                 self.assertEqual(thread.call_count, 1)   # the status read, which pairs first
                 win._checking_status = False
 
+    def test_the_refresh_timer_reads_a_verified_cutter_again_only_on_a_held_link(self):
+        # LE has no held link: each read is a new session, and the window is busy, refusing to cut, while it lasts.
+        for endpoint, label, again in (
+                (("ble", "C0:00:00:00:00:01"), "CAMEO 5 ALPHA · Bluetooth LE · C0:00:00:00:00:01", False),
+                (("bluetooth", "AA:BB:CC:00:11:22"), "CAMEO 4-1234 · Bluetooth Classic · AA:BB:CC:00:11:22", True)):
+            # Its own window: the first cutter stays preferred in a shared one. Made before the
+            # patches below, so make_window's USB cutter is not the one this test's list holds.
+            win = self.make_window()
+            cutter = mock.MagicMock()
+            cutter.status_and_tools.return_value = ("ready", None)
+            cutter.firmware_version.return_value = "1.20"
+            cutter.device = graphtec.device_by_name("Silhouette Cameo 4")
+            link = mock.MagicMock()
+            link.__enter__.return_value = cutter
+            with self.subTest(mode=endpoint[0]), \
+                 mock.patch.object(gui.transport, "usb_endpoints", return_value=[]), \
+                 mock.patch.object(cutters, "unpaired", return_value=False), \
+                 mock.patch.object(cutters, "open_link", return_value=link), \
+                 mock.patch.object(gui.GLib, "idle_add", side_effect=lambda f, *a: f(*a)), \
+                 mock.patch.object(gui.threading, "Thread") as thread:
+                win._wireless_done({})
+                win._wireless_done({endpoint: label})
+                win.r_bluetooth.set_selected(1)
+                thread.call_args.kwargs["target"]()              # the first read, which it answers
+                self.assertEqual(win._connection(), endpoint)
+                self.assertEqual(win.verified_wireless, endpoint)
+                thread.reset_mock()
+                win._wireless_done({endpoint: label})            # the 30 s timer
+                self.assertEqual(thread.call_count, 1 if again else 0)
+                win._checking_status = False
+                thread.reset_mock()                              # found again under another name: not a new choice
+                win._wireless_done({endpoint: "Unknown Silhouette cutter" + label[label.index(" · "):]})
+                self.assertEqual(thread.call_count, 1 if again else 0)
+                win._checking_status = False
+                win.verified_wireless = None                     # one that has not answered is read
+                thread.reset_mock()
+                win._wireless_done({endpoint: label})
+                self.assertEqual(thread.call_count, 1)
+                win._checking_status = False
+
     def test_a_listed_cutter_that_does_not_answer_is_not_shown_as_available(self):
         # A discovered cutter may stop responding before it is selected.
         win = self.make_window()
