@@ -2968,6 +2968,36 @@ class TestDesignWorkspace(unittest.TestCase):
             self.assertEqual(rhinestone.saved_stones(), {})
             self.assertEqual(design.stone_hole.get_value(), 3.3)
 
+    def test_emboss_applies_what_it_previewed_and_mirroring_is_undoable(self):
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        shapes = (editor_model.Shape('Rectangle', 30, 40, 60, 40),)
+        design.history = editor_model.History(editor_model.Project(215.9, 279.4, shapes))
+        design.refresh_objects(())
+        design.open_panel('emboss')
+        self.assertFalse(design.emboss_button.get_sensitive())
+        design.refresh_objects((0,))
+        self.assertTrue(design.preview())
+        design.emboss_score.set_active(True)
+        design.emboss_passes.set_value(2)
+        design.emboss_pattern.set_selected(4)
+        self.assertFalse(design.emboss_angle.get_parent().get_visible())
+        self.assertTrue(design.emboss_passes.get_parent().get_visible())
+        shown = design.preview()
+        self.assertEqual(design.project.shapes, shapes, 'a preview never enters the design')
+        design.emboss_button.emit('clicked')
+        self.assertEqual(design.project.shapes, shown)
+        self.assertEqual([shape.holder for shape in shown], [1, 2, 2])
+        design.change_history(design.history.undo)
+        self.assertEqual(design.project.shapes, shapes)
+        design.emboss_mirror.set_active(True)
+        self.assertTrue(design.project.mirrored)
+        design.change_history(design.history.undo)
+        self.assertFalse(design.project.mirrored)
+        self.assertFalse(design.emboss_mirror.get_active())
+        design.panel_windows['emboss'].close()
+
     def test_undo_and_redo_follow_shift_whatever_caps_lock_does(self):
         from gi.repository import Gdk
         win = self.make_window()

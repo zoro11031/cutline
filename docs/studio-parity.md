@@ -18,7 +18,7 @@ verified commands (such as path ordering, weed paths, test cuts, action
 filtering, and end position) count as working; options whose protocol
 commands are not yet confirmed on hardware stay partial.
 
-**Parity: 81%** (65 ✅, 32 🟡, 3 ❌ across 100 features; 3 ➖ not counted; ✅ counts 1, 🟡 counts ½).
+**Parity: 81.5%** (65 ✅, 33 🟡, 2 ❌ across 100 features; 3 ➖ not counted; ✅ counts 1, 🟡 counts ½).
 
 ## Design walkthrough
 
@@ -113,7 +113,7 @@ either frontend is partial.
 | Sketch fills and edges | Sketch fill in Cut and Fill in both: parallel or crosshatched lines at a chosen spacing and angle, with or without the outline, shown on the canvas and sent with the object's action, layer, and tool holder; Detach Lines gives the lines and the outline an object each. Checked by decoding the stream, not yet drawn on a cutter; no sketch edges or other line patterns | 🟡 |
 | Rhinestones (single, multi-pattern, custom library, counts) | Path → Rhinestones… in both: stones from SS6 to SS48 along an edge, in straight rows, or in rows that follow the outline, with an adjustable hole and spacing, drawn dashed before they are added; a repeating pattern of up to 12 stones, single stones placed or removed by clicking, and a saved library of your own stones; a second size fills around the first, and the panel counts the stones of each size. Checked by decoding the stream, not yet cut | 🟡 |
 | Stipple (edge, fill patterns, Stipple Trace, Stipple Tool) | Stipple in Cut and Fill's Sketch fill in both: scattered dots at a chosen density and size, with or without the outline, sent as small circles with the object's action, layer, and tool holder. Checked by decoding the stream, not yet drawn on a cutter; one pattern, and no stipple edge, Stipple Trace, or Stipple Tool | 🟡 |
-| Emboss, Score & Emboss, and Print & Emboss | — | ❌ |
+| Emboss, Score & Emboss, and Print & Emboss | Path → Emboss… in both: the outline alone or filled with lines, crosshatch, concentric outlines, or a spiral at a chosen spacing; the edge can be scored first with the blade in holder 1, then pressed from 1 to 10 times inside it with a 1 or 3 mm tip in holder 2; Mirror when sent flips the design to emboss from the back. Checked by decoding the stream, not yet pressed on a cutter; no Print & Emboss, because how Studio scans marks on a sheet that is turned over is not known, and no material settings for an embossing tool | 🟡 |
 | Specialty tools (Power Engraver, Heat Pen, Leather Punch / Knife) | — | ❌ |
 
 ## Files

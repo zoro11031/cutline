@@ -1968,6 +1968,8 @@ def _not_written(project, margin):
         notes.append(f"{_plural(sketches, 'sketch fill')} not saved. Only the outlines are.")
     if any(not editor_model.outline_cut(shape) for shape in project.shapes):
         notes.append("Outlines left out of the cut are saved as objects that do not cut.")
+    if project.mirrored:
+        notes.append("Mirror when sent is not saved. StencilCraft has no such setting.")
     if project.mat != "auto":
         notes.append("The cutting mat is not saved. StencilCraft has no mat setting.")
     return notes
