@@ -2065,7 +2065,20 @@ def styled_contours(paths, original, *, compound=False):
                    action=original.action, group=original.group, holder=original.holder,
                    line_style=original.line_style, line_width_mm=original.line_width_mm,
                    layer=original.layer, name=original.name, locked=original.locked,
-                   sketch=original.sketch)
+                   sketch=original.sketch, extra=reshaped_extra(original.extra))
+
+
+def reshaped_extra(extra):
+    """What an object remembers from StencilCraft once its outline has changed: how it is cut (kiss
+    cut and the rest) and the number that finds its operation's settings, not the old outline."""
+    try:
+        kept = json.loads(extra) if extra else {}
+    except ValueError:
+        return ""
+    if not isinstance(kept, dict):
+        return ""
+    kept = {key: kept[key] for key in ("id", "kind", "production") if key in kept}
+    return json.dumps(kept, separators=(",", ":")) if kept else ""
 
 
 def compound_shape(rings, *, text=None):

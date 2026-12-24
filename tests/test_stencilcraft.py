@@ -7,6 +7,7 @@ points, the layer names and member lists. None was produced by running the
 loader and pasting its output.
 """
 
+import dataclasses
 import json
 import math
 import pathlib
@@ -15,7 +16,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from cutline import actions, cli, design_tools, editor_model, importer, job, sources, stencilcraft, verify
+from cutline import actions, cli, design_tools, editor_model, importer, job, sources, stencilcraft, verify, warp
 from cutline.importer import ImportError_
 from tests.exact_cuts import without_software_overcut
 
@@ -411,6 +412,24 @@ class TestRefusals(Scratch):
         self.assertIn("Image 'far' is not shown: its place or size is not usable", notes)
         self.assertIn("its size or spacing is not a number", notes)
         self.assertIn("The file's kerf corner settings were not used", notes)
+
+    def test_a_reshaped_object_is_cut_as_it_was(self):
+        doc = document("stencil-frame")
+        doc["operations"][0].update(kind="kiss-cut", settings={"force": 7})
+        project, _notes = stencilcraft.to_project(self.write(doc))
+        first = project.shapes[0]
+        count = len(project.shapes)
+        warped, _made = warp.warp_selection(project.shapes, range(count), "arch", 30)
+        for name, shapes in (("warped", warped),
+                             ("as paths", tuple(editor_model.convert_path(s) for s in project.shapes)),
+                             ("a changed copy below", (editor_model.convert_path(first), *project.shapes))):
+            with self.subTest(name):
+                self.assertFalse(any(map(editor_model.kerf_applies, shapes)))
+                saved, _notes = stencilcraft.document(dataclasses.replace(project, shapes=shapes))
+                self.assertEqual([(op["kind"], op["settings"]) for op in saved["operations"]],
+                                 [("kiss-cut", {"force": 7})])
+                again, _notes = stencilcraft.to_project(self.write(saved))
+                self.assertEqual(len(again.shapes), len(shapes))
 
     def test_the_point_cap_stops_flattening_part_way_through_a_shape(self):
         # One shape of many curves: flattening stops at the cap, not after the whole shape

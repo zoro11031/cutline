@@ -737,6 +737,11 @@ sketch fills are saved as their outlines only, set not to cut when the fill leav
 
 ### Round trips
 
+An object reshaped in Design (warped, sliced, converted to a path, or split by
+Tile Design's cut files) keeps how it is cut, such as kiss cut, and its
+operation's settings. Tile Design's Print & Cut file cannot hold them, and its
+window says so.
+
 A StencilCraft document opened in Design and saved again keeps its shapes and
 settings: each shape's own path (exact curves, hidden contours, text) is written back
 unless the object was reshaped, in which case its new outline is written; and

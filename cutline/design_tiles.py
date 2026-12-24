@@ -9,11 +9,13 @@ from the paper edge.
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+import json
 from pathlib import Path
 import shutil
 import tempfile
 
-from . import actions, editor_model, emboss, geometry, graphtec, job, regmarks, sticker_print, template, tiling, toolpath
+from . import (actions, editor_model, emboss, geometry, graphtec, job, regmarks, stencilcraft, sticker_print,
+               template, tiling, toolpath)
 from .geometry import Rect
 
 MAX_SHEETS = 100
@@ -278,6 +280,12 @@ def plan(project, options):
         notes.append("Printed artwork is left out. Turn on registration marks to print it.")
     if project.mirrored:
         notes.append("Each sheet is mirrored when it is sent, to emboss from the back.")
+    if options.registration and (kinds := stencilcraft.other_cuts(project)):
+        notes.append(f"Print & Cut sheets do not keep which lines are {kinds}. Check the material and depth in Send "
+                     "before you cut, or turn off registration marks to keep it.")
+    if not options.registration:
+        notes += [f"The Cut Edge outline of {name} joins different StencilCraft cuts, so its sheets cut it as a "
+                  "plain Cut line. Check its material in Send before you cut." for name in _mixed_edges(project)]
     if _uses_kerf(project):
         notes.append("The design's kerf is not applied to tiled sheets.")
     return Plan(project, options, registration, marks, content, area, rows, cols, tuple(sheets), tuple(notes))
@@ -419,6 +427,22 @@ def _cropped(placed, window):
     return pixels, x + left / scale, y + top / scale, scale
 
 
+def _edge_cuts(project, layer, holder):
+    """{StencilCraft kind of cut and its settings: an object's `extra`} for what a Cut Edge outline joins."""
+    operations = json.loads(stencilcraft.kept_operations(project.extra) or '{"operations": []}')["operations"]
+    first = project.layers[0].name if project.layers else ""
+    return {stencilcraft.cut_settings(shape, operations): shape.extra
+            for shape in editor_model.live_shapes(project.shapes, project.layers)
+            if shape.visible and shape.action == "Cut" and shape.holder == holder
+            and (shape.layer.strip() or first) == layer}
+
+
+def _mixed_edges(project):
+    """The Cut Edge layers that join objects StencilCraft cuts in different ways."""
+    return [layer.name for layer in project.layers if layer.cut_edge
+            and any(len(_edge_cuts(project, layer.name, holder)) > 1 for holder in (None, *actions.HOLDER_SETTINGS))]
+
+
 def sheet_project(plan, sheet):
     """One sheet without marks as a design of its own. Objects wholly on the sheet stay as they
     are; one that crosses its edge becomes the lines that are on it. Layers keep their settings."""
@@ -437,8 +461,10 @@ def sheet_project(plan, sheet):
     shapes, kept = [], set()
     for path in sheet.paths:
         if path.shape is None:   # the welded outline of a Cut Edge layer
-            shapes.append(replace(editor_model.shape_from_path(path), layer=path.layer[0],
-                                  holder=holders.get(path.layer[-1])))
+            holder = holders.get(path.layer[-1])
+            cuts = _edge_cuts(project, path.layer[0], holder)
+            shapes.append(replace(editor_model.shape_from_path(path), layer=path.layer[0], holder=holder,
+                                  extra=editor_model.reshaped_extra(*cuts.values()) if len(cuts) == 1 else ""))
             continue
         original = live[path.shape]
         if whole[path.shape]:
@@ -450,10 +476,11 @@ def sheet_project(plan, sheet):
                                       fill="", gradient=(), pattern=(), shadow=()))
             continue
         shapes.append(replace(editor_model.shape_from_path(path), fill="", layer=original.layer, stroke=original.stroke,
-                              action=original.action, holder=original.holder, name=original.name))
+                              action=original.action, holder=original.holder, name=original.name,
+                              extra=editor_model.reshaped_extra(original.extra)))
     layers = tuple(replace(layer, cut_edge=False) for layer in project.layers)
     return editor_model.Project(plan.options.width, plan.options.height, tuple(shapes), None, project.mat, (), layers,
-                                mirrored=project.mirrored)
+                                extra=stencilcraft.kept_operations(project.extra), mirrored=project.mirrored)
 
 
 def _new_folder(parent, name):
