@@ -2,6 +2,7 @@
 
 import atexit
 import threading
+import time
 from contextlib import nullcontext
 
 from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRectF, QSize, Qt, QTimer, Signal, Slot
@@ -1448,6 +1449,28 @@ class CheckCaption(QLabel):
         super().mouseReleaseEvent(event)
 
 
+class FormSlider(QSlider):
+    """The slider beside a number. While it is dragged the number follows, and with it whatever the number
+    changes. A step that takes long is left until the handle rests, so a drag never waits for each one."""
+
+    SLOW, REST_MS = 0.1, 200      # seconds a step may take; milliseconds without a move
+
+    def __init__(self, field):
+        super().__init__(Qt.Orientation.Horizontal)
+        self.field, self.slow = field, False
+        self.setTracking(False)
+        self.follow = QTimer(self, singleShot=True, timeout=self.apply)
+        self.sliderPressed.connect(lambda: setattr(self, "slow", False))
+        self.sliderMoved.connect(lambda _value: self.follow.start(self.REST_MS if self.slow else 0))
+        self.sliderReleased.connect(self.apply)     # first, so what else runs on release sees the final number
+
+    def apply(self):
+        self.follow.stop()
+        started = time.monotonic()
+        self.field.setValue(self.sliderPosition())
+        self.slow = time.monotonic() - started > self.SLOW
+
+
 class Form(QFormLayout):
     def __init__(self, widget):
         super().__init__(widget)
@@ -1482,7 +1505,7 @@ class Form(QFormLayout):
             content = QHBoxLayout(row)
             content.setContentsMargins(0, 0, 0, 0)
             content.setSpacing(9)
-            track = QSlider(Qt.Orientation.Horizontal)
+            track = FormSlider(field)
             track.setProperty("role", "cutSlider")
             track.setMinimumWidth(84)
             track.setAccessibleName(label)
@@ -1490,7 +1513,6 @@ class Form(QFormLayout):
             track.setRange(minimum, maximum)
             track.setSingleStep(step)
             track.setValue(value)
-            track.setTracking(False)
             track.valueChanged.connect(field.setValue)
             field.valueChanged.connect(track.setValue)
             content.addWidget(track, 1)
